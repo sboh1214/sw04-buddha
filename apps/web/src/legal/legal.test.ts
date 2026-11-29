@@ -10,6 +10,7 @@ import {
   PAYMENT_REFUND_WINDOW_DAYS,
   POLICY_RETENTION_DAYS,
   PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
+  PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
   RETENTION_PERIODS,
   type RetentionPeriod,
   WRITE_LIMIT_DAY_SECONDS,
@@ -40,8 +41,16 @@ import {
   sectionHeading,
   table,
 } from './document';
-import { DAILY_BACKUPS_KEPT, PRIVACY } from './privacy';
+import {
+  CUSTOMER_MAIL_RETENTION_DAYS,
+  DAILY_BACKUPS_KEPT,
+  GOOGLE_DELETION_MAX_DAYS,
+  GOOGLE_MAIL_PROCESSOR,
+  GOOGLE_MAIL_PROCESSOR_ADDRESS,
+  PRIVACY,
+} from './privacy';
 import { PRIVACY_2026_11_28 } from './privacy-2026-11-28';
+import { PRIVACY_2026_11_29 } from './privacy-2026-11-29';
 import { REFUND } from './refund';
 import { SERVICE_FACTS, SERVICE_FACT_LIST } from './service-facts';
 import { TERMS } from './terms';
@@ -241,14 +250,16 @@ function fingerprint(strings: readonly string[]): string {
  * version is a literal copy (versions.ts), so its pin never moves; add one here when a version is
  * archived. #137's three versions took effect on LEGAL_FIRST_EFFECTIVE_DATE: their pins never move,
  * and the next revision of each freezes it (the policy's is in privacy-2026-11-28.ts). #339's
- * (ADR-0181) has not taken effect until its pull request is merged and deployed, and is re-pinned
- * with PINNED if its 시행일 (PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE), which its 부칙 writes out,
- * moves to the deploy day.
+ * (ADR-0181) took effect on 2026-11-29 and is frozen in privacy-2026-11-29.ts, its pin unchanged.
+ * #137's mail service revision (ADR-0182) has not taken effect until its pull request is merged
+ * and deployed, and is re-pinned with PINNED if its 시행일 (PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE),
+ * which its 부칙 writes out, moves to the deploy day.
  */
 const VERSION_FINGERPRINTS: Readonly<Record<string, string>> = {
   [`terms:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '88d1d59a8646b5eb',
   [`privacy:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '2eb446a4f4d62e91',
-  [`privacy:${PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE}`]: '037f491e1904d9a6',
+  'privacy:2026-11-29': '037f491e1904d9a6',
+  [`privacy:${PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE}`]: 'c08c857ab33dccd2',
   [`refund:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '59a9c170d1ed38da',
 };
 
@@ -270,14 +281,17 @@ describe('the versions of the three documents (owner answer 137-2c, #137)', () =
       expect(legalVersionParams(kind), kind).toEqual(dates.map((date) => ({ date })));
       expect(legalVersionPath(kind, dates.at(-1)!)).toBe(`/${kind}/${dates.at(-1)!}`);
     }
-    // #137's revision is the first that takes effect; #339's (ADR-0181) the policy's second, #137's
-    // archived before it as a literal copy.
+    // #137's revision is the first that takes effect; #339's (ADR-0181) the policy's second and
+    // #137's mail service revision (ADR-0182) its third, each earlier one archived before it as a
+    // literal copy.
     expect(LEGAL_VERSIONS.terms.map(effectiveDateOf)).toEqual([LEGAL_FIRST_EFFECTIVE_DATE]);
     expect(LEGAL_VERSIONS.privacy.map(effectiveDateOf)).toEqual([
       LEGAL_FIRST_EFFECTIVE_DATE,
       PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
+      PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
     ]);
     expect(LEGAL_VERSIONS.privacy[0]).toBe(PRIVACY_2026_11_28);
+    expect(LEGAL_VERSIONS.privacy[1]).toBe(PRIVACY_2026_11_29);
     expect(LEGAL_VERSIONS.refund.map(effectiveDateOf)).toEqual([LEGAL_FIRST_EFFECTIVE_DATE]);
   });
 
@@ -480,6 +494,10 @@ describe('legal document contents (#137, ADR-0176)', () => {
       DAILY_BACKUPS_KEPT,
       // The approved retention periods (133-8).
       ...Object.values(POLICY_RETENTION_DAYS).filter((days) => days !== null),
+      // The customer centre's mail: its period (owner answer 137-14) and the longest Google keeps
+      // what the company deleted (Cloud Data Processing Addendum §6.1, ADR-0182).
+      CUSTOMER_MAIL_RETENTION_DAYS,
+      GOOGLE_DELETION_MAX_DAYS,
       // The notice days of a future revision (137-2b) and of the service's end.
       7,
       30,
@@ -487,8 +505,11 @@ describe('legal document contents (#137, ADR-0176)', () => {
     const stripped = ALL_TEXT
       // The 시행일 (written by effectiveDateText).
       .replaceAll(/\d{4}년 \d{1,2}월 \d{1,2}일/g, '')
-      // Statutes' and the documents' own article, paragraph and item numbers.
-      .replaceAll(/제\d+(?:조|항|호)/g, '')
+      // Statutes' and the documents' own article, paragraph and item numbers, a branch article
+      // ('제28조의8') included.
+      .replaceAll(/제\d+(?:조(?:의\d+)?|항|호)/g, '')
+      // The office address of the mail's recipient abroad (ADR-0182).
+      .replaceAll(GOOGLE_MAIL_PROCESSOR_ADDRESS, '')
       // The 권익침해 구제 기관's numbers (국번 없이).
       .replaceAll(/\(국번 없이\) [\d-]+/g, '')
       // A count of one contract ('계약 1개', 'YES 1개').
@@ -636,7 +657,22 @@ describe('legal document contents (#137, ADR-0176)', () => {
     const raw = legalDocumentStrings(PRIVACY);
     expect(raw).toContain('개인정보 보호책임자: {{privacyOfficer}}');
     expect(raw).toContain('이메일: {{email}}(고객센터와 같은 주소입니다)');
-    expect(raw.join('\n')).not.toContain('{{phone}}');
+    // The officer's lines name no phone. The customer centre's phone is in the policy only for the
+    // requests one may make without mail (owner answer 137-13, ADR-0182): the rights clause and
+    // the refusal of the transfer abroad.
+    const officer = PRIVACY.sections.find((section) => section.heading === '개인정보 보호책임자');
+    const officerText = legalDocumentStrings({
+      ...PRIVACY,
+      title: '',
+      intro: [],
+      sections: officer === undefined ? [] : [officer],
+      addendum: [],
+    }).join('\n');
+    expect(officerText).toContain('{{privacyOfficer}}');
+    expect(officerText).not.toContain('{{phone}}');
+    expect(officerText).not.toContain('전화');
+    expect(raw.filter((string) => string.includes('{{phone}}'))).toHaveLength(2);
+    expect(text(PRIVACY_2026_11_29)).not.toContain('고객센터 전화');
     expect(copy.footerPrivacyOfficer).toContain('{{privacyOfficer}}');
     expect(copy.footerPrivacyOfficer).toContain('{{email}}');
   });
@@ -650,6 +686,12 @@ describe('legal document contents (#137, ADR-0176)', () => {
     expect(text(PRIVACY_2026_11_28)).toContain(
       '다시 접속하지 않은 만료 세션은 계정이 있는 동안 남습니다',
     );
+    // #137's mail service revision (ADR-0182): #339's version had no mail service, and said every
+    // channel was encrypted.
+    expect(text(PRIVACY_2026_11_29)).not.toContain('Google Workspace');
+    expect(text(PRIVACY_2026_11_29)).not.toContain('국외 이전');
+    expect(text(PRIVACY_2026_11_29)).toContain('모든 통신 구간을 암호화(HTTPS)');
+    expect(privacy).not.toContain('모든 통신 구간을 암호화');
     expect(privacy).toContain('서버 로그의 용량 한도 안에서 오래된 것부터 지우며');
     expect(privacy).toContain(`자동 백업은 지금 설정으로 최근 ${String(DAILY_BACKUPS_KEPT)}개까지`);
     // The figure is the infrastructure's current setting: a change there revises the policy.
@@ -663,6 +705,228 @@ describe('legal document contents (#137, ADR-0176)', () => {
     expect(Number(setting?.[1])).toBe(DAILY_BACKUPS_KEPT);
     // No statutory period the deployment does not keep (Q-PG-13, closed under D11).
     expect(privacy).not.toContain('3개월');
+  });
+});
+
+/** The rows of a document's table, by its caption, placeholders unfilled. */
+function tableRows(doc: LegalDocument, caption: string): readonly (readonly string[])[] {
+  const tables = doc.sections
+    .flatMap((section) => section.blocks)
+    .filter((block) => block.kind === 'table' && block.caption === caption);
+  expect(tables, caption).toHaveLength(1);
+  const [found] = tables;
+  return found?.kind === 'table' ? found.rows : [];
+}
+
+/**
+ * The countries the customer centre's mail may be kept or processed in (ADR-0182): the union of
+ * the data centres Google runs (https://datacenters.google/locations/) and the countries of the
+ * Google Workspace subprocessors that may reach the mail without the company's choice — data
+ * centre operations, service maintenance and Wipro's security risk detection
+ * (https://workspace.google.com/intl/en/terms/subprocessors.html, last modified 2026-11-16) —
+ * Korea left out, as both pages read on 2026-11-29. A copy of its own: a change of either page
+ * that changes the list is a new version of the policy.
+ */
+const MAIL_TRANSFER_COUNTRIES = [
+  '미국',
+  '캐나다',
+  '멕시코',
+  '브라질',
+  '아르헨티나',
+  '칠레',
+  '우루과이',
+  '아일랜드',
+  '영국',
+  '네덜란드',
+  '벨기에',
+  '덴마크',
+  '핀란드',
+  '독일',
+  '프랑스',
+  '이탈리아',
+  '스페인',
+  '스웨덴',
+  '스위스',
+  '폴란드',
+  '이스라엘',
+  '인도',
+  '필리핀',
+  '일본',
+  '대만',
+  '홍콩',
+  '싱가포르',
+  '말레이시아',
+  '호주',
+  '뉴질랜드',
+] as const;
+
+describe("the customer centre's mail at Google Workspace (#137, ADR-0182)", () => {
+  const raw = legalDocumentStrings(PRIVACY);
+
+  it('keeps the mail 1,095 days from the last mail of its conversation (137-14)', () => {
+    expect(CUSTOMER_MAIL_RETENTION_DAYS).toBe(1_095);
+    const rows = tableRows(PRIVACY, '처리하는 개인정보와 보유 기간').filter(([item]) =>
+      item?.startsWith('고객센터 주소({{email}})로 주고받은 메일('),
+    );
+    expect(rows).toEqual([
+      [
+        '고객센터 주소({{email}})로 주고받은 메일(보낸 사람의 이메일 주소와 이름, 제목·본문·첨부 파일과 그 안에 적은 정보, 받은 시각과 발신 인증 결과 같은 메일의 머리 정보, 회사가 보낸 회신, 운영자가 메일에 단 표시와 메모)',
+        '문의와 불만 처리, 휴대전화 번호 변경, 제재 이의, 결과 확정 뒤의 판정 오류 제보, 개인정보 보호책임자에게 하는 요구의 처리와 회신',
+        '보관 기간은 같은 대화의 마지막 메일을 받거나 보낸 때부터 1,095일이며, 탈퇴한 뒤에도 그 기간까지 보관합니다. 기간이 지난 메일은 메일함의 자동 삭제 설정으로 지우고, 처리 중인 문의·요구와 제재 이의의 메일은 처리가 끝날 때까지 보관합니다.',
+      ],
+    ]);
+    // The customer centre's phone, the channel of one who refuses the transfer (137-13): what it
+    // processes and for how long, right after the mail's row (ADR-0182).
+    const items = tableRows(PRIVACY, '처리하는 개인정보와 보유 기간').map(([item]) => item ?? '');
+    const mailRow = items.findIndex((item) => item.startsWith('고객센터 주소({{email}})'));
+    expect(items[mailRow + 1]).toMatch(/^고객센터 전화로 받은 /);
+    expect(items.at(-1)).toMatch(/^서버의 요청 기록\(/);
+    expect(items).toHaveLength(24);
+    expect(
+      tableRows(PRIVACY, '처리하는 개인정보와 보유 기간').filter(([item]) =>
+        item?.startsWith('고객센터 전화로 받은 '),
+      ),
+    ).toEqual([
+      [
+        '고객센터 전화로 받은 문의와 요구(건 사람의 전화번호와 통화 시각, 말한 요구의 내용)',
+        '문의와 불만 처리, 결과 확정 뒤의 판정 오류 제보, 개인정보에 관한 권리 요구의 처리와 회신(본인확인한 휴대전화 번호로 다시 걸어 하는 본인 확인 포함)',
+        '요구의 내용은 따로 적어 두지 않습니다. 고객센터 전화기의 통화 기록은 그 문의·요구의 처리가 끝나면 지웁니다.',
+      ],
+    ]);
+    // The mailbox's auto-delete, not the daily purge, deletes it (제3조 2).
+    expect(raw).toContain(
+      '보관 기간이 지난 기록은 매일 한 번 하는 처리에서 지웁니다(고객센터 메일은 제2조의 표에 적은 대로 메일함의 자동 삭제 설정으로 지웁니다). 처리 중인 신고·운영 조치·판정 이의와 처리를 기다리는 시장 제안의 기록은 처리가 끝날 때까지 보관합니다.',
+    );
+  });
+
+  it('names Google Workspace as a processor, beside the hosting kept in Korea (137-11)', () => {
+    expect(GOOGLE_MAIL_PROCESSOR).toBe('Google Asia Pacific Pte. Ltd.');
+    expect(tableRows(PRIVACY, '개인정보 처리 업무의 위탁')).toEqual([
+      ['알리고(㈜알리는사람들)', '본인확인 인증번호 문자(SMS) 발송', '휴대전화 번호, 문자의 내용'],
+      [
+        '{{hostingProvider}}',
+        '서버와 데이터베이스 운영(호스팅), 이미지 저장, 백업, 이메일 발송(Amazon SES)',
+        '고객센터 메일을 뺀, 서비스 운영에 필요한 개인정보. 데이터는 {{hostingRegion}}(대한민국)에 보관합니다.',
+      ],
+      [
+        'Google Asia Pacific Pte. Ltd.(Google Workspace)',
+        '고객센터 주소({{email}})의 메일 수신·발송·보관',
+        '고객센터 주소로 주고받은 메일과 첨부 파일, 운영자가 메일에 단 표시와 메모. 대한민국 밖에서 보관·처리하며, 국외 이전의 내용과 재수탁자는 제7조에 적습니다.',
+      ],
+    ]);
+    const privacy = text(PRIVACY);
+    expect(privacy).not.toContain('서비스 운영에 필요한 개인정보 전부');
+    expect(privacy).toContain('Amazon Web Services');
+    expect(privacy).toContain('서울');
+    // The deletions Google makes after the company's, as the 파기 article says the backups'.
+    expect(raw).toContain(
+      '고객센터 메일은 메일함에서 지운 뒤에도 Google의 시스템에 남을 수 있으며, 제7조에 적은 대로 지워집니다.',
+    );
+    // HTTPS is the web/app-to-server traffic — not the service's email and SMS, nor the customer
+    // centre's mail, sent as 제7조 says and kept where Google keeps it.
+    expect(raw).toContain(
+      '기술적 조치: 비밀번호를 복원할 수 없는 방식으로 암호화하여 저장하고, 웹·앱과 서버가 주고받는 통신을 암호화(HTTPS)하며, 데이터베이스 접근 권한을 제한합니다. 고객센터 메일의 전송은 제7조에 적었습니다.',
+    );
+    expect(raw).toContain(
+      '물리적 조치: 개인정보를 저장하는 서버를 {{hostingProvider}}의 데이터센터에서 운영하여 물리적 접근을 통제합니다. 고객센터 메일은 Google이 운영하는 데이터센터에 보관되며, 그 보안 조치는 Google과 맺은 계약이 정합니다.',
+    );
+  });
+
+  it('states the transfer abroad: every item 법 제28조의8 제2항 asks, and its ground', () => {
+    const rows = tableRows(PRIVACY, '개인정보의 국외 이전');
+    expect(rows.map(([name]) => name)).toEqual([
+      '근거',
+      '이전하는 개인정보',
+      '이전 국가',
+      '이전 시기와 방법',
+      '이전받는 자',
+      '이용 목적',
+      '보유·이용 기간',
+    ]);
+    const cell = (name: string) => rows.find(([first]) => first === name)?.[1] ?? '';
+    // 제1항 제3호 가목, in the statute's words ('필요한' kept).
+    expect(cell('근거')).toBe(
+      '「개인정보 보호법」 제28조의8 제1항 제3호 가목: 정보주체와의 계약의 체결 및 이행을 위하여 개인정보의 처리위탁·보관이 필요한 경우로서, 같은 조 제2항 각 호의 사항을 이 개인정보처리방침에 공개합니다.',
+    );
+    expect(cell('이전하는 개인정보')).toBe(
+      '고객센터 주소로 주고받은 메일: 보낸 사람의 이메일 주소와 이름, 제목·본문·첨부 파일과 그 안에 적은 정보, 메일의 머리 정보, 회사가 보낸 회신, 운영자가 메일에 단 표시와 메모',
+    );
+    // Every country, as Google's pages read; Korea is not abroad. Technical support's countries
+    // are not among them: the company grants no support case access to the mailbox.
+    expect(MAIL_TRANSFER_COUNTRIES).toHaveLength(30);
+    expect(new Set(MAIL_TRANSFER_COUNTRIES).size).toBe(30);
+    expect(cell('이전 국가')).toBe(
+      `${MAIL_TRANSFER_COUNTRIES.join(', ')}. 이 국가·지역은 Google이 공개한 곳입니다: Google이 데이터센터를 운영하는 곳, 그리고 Google과 그 재수탁자가 데이터센터 운영·서비스 유지보수·계정 침해와 남용의 검토를 위해 메일을 보관하거나 처리할 수 있는 곳입니다. 회사는 Google의 기술 지원에 메일함 접근을 허용하지 않으므로, 기술 지원만 맡는 재수탁자의 국가는 적지 않습니다.`,
+    );
+    expect(cell('이전 국가')).not.toMatch(/대한민국|한국/);
+    // Both directions and the operator's labels: the reply tries TLS first; the incoming mail is
+    // the sender's server's.
+    expect(cell('이전 시기와 방법')).toBe(
+      '메일을 주고받거나 메일에 표시·메모를 달 때마다 정보통신망으로 전송되어 Google의 시스템에 보관됩니다. 곧 보낸 사람의 메일 서버가 Google의 메일 서버로 보낼 때, 회사가 회신을 보낼 때, 운영자가 메일에 표시나 메모를 달 때입니다. 회사가 보내는 회신은 먼저 암호화(TLS)를 시도하며, 받는 메일 서버가 이를 지원하지 않으면 암호화 없이 전달될 수 있습니다. 받는 메일의 암호화 여부는 보낸 사람의 메일 서버에 따릅니다.',
+    );
+    // The contracting entity and its office (https://cloud.google.com/terms/google-entity).
+    expect(GOOGLE_MAIL_PROCESSOR_ADDRESS).toBe(
+      '70 Pasir Panjang Road, #03-71, Mapletree Business City II Singapore 117371',
+    );
+    expect(cell('이전받는 자')).toBe(
+      'Google Asia Pacific Pte. Ltd.(싱가포르, 연락처: 70 Pasir Panjang Road, #03-71, Mapletree Business City II Singapore 117371). 재수탁자는 Google LLC(미국) 등 Google 그룹 회사와 Wipro 등 제3자 회사입니다. 그 목록과 업무·국가는 Google Workspace 수탁자 목록(https://workspace.google.com/intl/en/terms/subprocessors.html)에서 볼 수 있습니다.',
+    );
+    expect(cell('이용 목적')).toBe(
+      '회사가 맡긴 고객센터 메일의 수신·발송·보관, 그리고 그 서비스의 제공·보안·모니터링(계정 침해·남용의 검토와 기술 문제의 해결을 포함합니다)',
+    );
+    // The mail's own period, then Google's deletion after the company's (CDPA §6.1).
+    expect(GOOGLE_DELETION_MAX_DAYS).toBe(180);
+    expect(cell('보유·이용 기간')).toBe(
+      '제2조의 표에서 고객센터 메일 행에 적은 기간. 회사가 지운 메일은 회사가 더는 되살릴 수 없게 된 때부터 Google과 맺은 계약에 따라 최대 180일 안에 Google의 시스템에서도 지워집니다. 다만 법령이 보관을 요구하는 경우는 그렇지 않습니다.',
+    );
+  });
+
+  it('says how to refuse it, and what is left by the phone (137-13)', () => {
+    // 법 제28조의8 제2항 제5호: the way, and its effect.
+    expect(raw).toContain(
+      '국외 이전을 원하지 않으면 고객센터 주소로 메일을 보내지 않고 회사가 보낸 메일에 답장하지 않는 방법으로 거부할 수 있습니다. 이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 위임장 제출은 할 수 없습니다. 그 밖의 문의와 개인정보에 관한 권리 요구(이미 보낸 메일의 삭제 요구를 포함합니다)는 고객센터 전화({{phone}})로 할 수 있습니다. MY의 설정 화면에서 하는 확인과 수정, 신고, 판정 이의, 시장 제안, 탈퇴는 국외 이전 없이 그대로 할 수 있습니다.',
+    );
+    // The rights clause: the officer's address or the customer centre's phone — the number only
+    // by the customer centre's email, since the phone does not take it (137-13).
+    expect(raw).toContain(
+      '닉네임, 이메일 주소, 실명은 MY의 설정 화면에서 직접 확인하고 고칠 수 있습니다. 휴대전화 번호는 고객센터 이메일({{email}})로 요청해야만 바꿀 수 있습니다. 마케팅 정보 수신 동의는 MY의 설정 화면에서 켜고 끌 수 있습니다. 그 밖의 요구는 개인정보 보호책임자에게 이메일({{email}})로 하거나 고객센터 전화({{phone}})로 할 수 있으며, 회사는 지체 없이 조치합니다.',
+    );
+    // The phone is the footer's 사업자 정보 line, given with the business facts (137-9).
+    expect(OWNER_SUPPLIED_KEYS).toContain('phone');
+    expect(FOOTER_BUSINESS_LINES).toContain(copy.footerPhone);
+    expect(copy.footerPhone).toContain('{{phone}}');
+  });
+
+  it('refers to its own articles by the numbers they have', () => {
+    const article = (heading: string) =>
+      sectionHeading(
+        'article',
+        PRIVACY.sections.findIndex((section) => section.heading === heading),
+        heading,
+      );
+    expect(PRIVACY.sections).toHaveLength(15);
+    expect(article('처리하는 개인정보의 항목과 보유 기간')).toBe(
+      '제2조(처리하는 개인정보의 항목과 보유 기간)',
+    );
+    expect(article('개인정보 처리의 위탁')).toBe('제6조(개인정보 처리의 위탁)');
+    expect(article('개인정보의 국외 이전')).toBe('제7조(개인정보의 국외 이전)');
+    const privacy = text(PRIVACY);
+    for (const reference of [
+      '다만 제2조의 표에 탈퇴한 뒤에도 보관한다고 적거나',
+      '고객센터 메일은 제2조의 표에 적은 대로',
+      '제2조의 표에서 고객센터 메일 행에 적은 기간',
+      '국외 이전의 내용과 재수탁자는 제7조에 적습니다',
+      'Google의 시스템에 남을 수 있으며, 제7조에 적은 대로 지워집니다',
+      '고객센터 메일의 전송은 제7조에 적었습니다',
+    ]) {
+      expect(privacy).toContain(reference);
+    }
+    // Every other article number is a statute's: none of its own but those above.
+    const own = privacy
+      .replaceAll(/「[^」]+」 제\d+조(?:의\d+)?(?: 제\d+(?:항|호))*(?: 가목)?(?:와 제\d+조)?/g, '')
+      .match(/제\d+조/g);
+    // In order: 제3조 (twice), the processors' table, 제7조's period, 파기, the security measures.
+    expect(own).toEqual(['제2조', '제2조', '제7조', '제2조', '제7조', '제7조']);
   });
 });
 
