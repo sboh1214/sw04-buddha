@@ -867,6 +867,48 @@ describe('excluded features in stored data (#113)', () => {
     expect(personalTables().map((table) => table.name)).not.toContain('signup_allowlist');
   });
 
+  it('names the market news, its CHECKs, index and admin action types, each read above (#82)', () => {
+    // ADR-0184, migration 0086: a market's 관련 소식 — title, source name, source
+    // address and publish time (82-5), who added it and when — and what its writes record (82-6).
+    // 'news', 'source' and 'published' name no excluded feature (the test above reads each).
+    expect(storageNames()).toEqual(
+      expect.arrayContaining([
+        { where: 'table', name: 'market_news' },
+        ...[
+          'market_news_market_id_published_at_idx',
+          'market_news_title_check',
+          'market_news_source_name_check',
+          'market_news_source_url_check',
+          'market_news_published_at_check',
+          // The foreign keys as the schema objects name them (the migration's are snake_case).
+          'market_news_marketId_markets_id_fk',
+          'market_news_createdBy_user_id_fk',
+        ].map((name) => ({ where: 'market_news constraint', name })),
+        ...['market_news_create', 'market_news_update', 'market_news_delete'].map((name) => ({
+          where: 'admin_actions.type value',
+          name,
+        })),
+      ]),
+    );
+    expect(
+      TABLES.find((table) => table.name === 'market_news')?.columns.map((column) => column.name),
+    ).toEqual([
+      'id',
+      'marketId',
+      'title',
+      'sourceName',
+      'sourceUrl',
+      'publishedAt',
+      'createdBy',
+      'createdAt',
+      'editedAt',
+    ]);
+    // No fixed list of values: every column is the operator's text or a time.
+    expect(Object.keys(VARCHAR_VALUES).filter((key) => key.startsWith('market_news'))).toEqual([]);
+    // The adding admin makes it a personal table, holding no personal probability (below).
+    expect(personalTables().map((table) => table.name)).toContain('market_news');
+  });
+
   it('names the market cancel’s stored values, each read above (#20)', () => {
     // ADR-0117, no migration: the SCHEDULED cancel's approval kind, the one market event type of
     // every path to CANCELLED and the cancel's admin action types — varchar values the test above

@@ -450,6 +450,58 @@ describe('an entry’s details', () => {
     ).toBeUndefined();
   });
 
+  it('names 관련 소식’s add, edit and delete and reads their fields, the time in KST (#82, I-23)', () => {
+    const action = (type: AdminMarketWorkEntry['type'], details: Record<string, unknown>) =>
+      workEntry({
+        source: 'admin_action',
+        id: 'a:n',
+        type,
+        kind: 'other',
+        details,
+        reasonBasis: 'actor_time',
+      });
+    expect(
+      (['market_news_create', 'market_news_update', 'market_news_delete'] as const).map((type) =>
+        marketWorkLabel({ type, details: {} }),
+      ),
+    ).toEqual(['관련 소식 등록', '관련 소식 수정', '관련 소식 삭제']);
+    const newsId = 'a1b2c3d4-0000-4000-8000-000000000001';
+    const item = {
+      title: '가상 경제신문의 소식',
+      sourceName: '예시 통신',
+      sourceUrl: 'https://example.com/news/1',
+      publishedAt: '2026-11-21T03:00:00.000Z',
+    };
+    const fourRows = [
+      { label: copy.adminMarketNewsTitle, value: item.title },
+      { label: copy.adminMarketNewsSourceName, value: item.sourceName },
+      { label: copy.adminMarketNewsSourceUrl, value: item.sourceUrl },
+      { label: copy.adminMarketNewsPublishedAt, value: formatKst(item.publishedAt) },
+    ];
+    // An add's and a delete's four fields: the values added, or the ones deleted.
+    expect(marketWorkRows(action('market_news_create', { newsId, item }))).toEqual(fourRows);
+    expect(marketWorkRows(action('market_news_delete', { newsId, item }))).toEqual(fourRows);
+    // An edit's changed fields only, each '이전 → 새', in the panel's order.
+    expect(
+      marketWorkRows(
+        action('market_news_update', {
+          newsId,
+          previous: { publishedAt: item.publishedAt, title: item.title },
+          next: { publishedAt: '2026-11-21T02:30:00.000Z', title: '고친 제목' },
+        }),
+      ),
+    ).toEqual([
+      { label: copy.adminMarketNewsTitle, value: `${item.title} → 고친 제목` },
+      {
+        label: copy.adminMarketNewsPublishedAt,
+        value: `${formatKst(item.publishedAt)} → ${formatKst('2026-11-21T02:30:00.000Z')}`,
+      },
+    ]);
+    // Another shape: one JSON line.
+    expect(marketWorkRows(action('market_news_update', { newsId }))).toBeUndefined();
+    expect(marketWorkRows(action('market_news_create', { newsId, item: {} }))).toBeUndefined();
+  });
+
   it('leaves out of the JSON line what the row already says: the reason and a retry’s error', () => {
     const retry = workEntry({
       source: 'admin_action',

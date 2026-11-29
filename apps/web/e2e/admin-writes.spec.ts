@@ -14,11 +14,14 @@ import {
   closeMarket,
   coinText,
   createDraftMarket,
+  createMarketNews,
   createOpenMarket,
   expect,
   freshEmail,
   freshTag,
+  kstLocalOf,
   meOf,
+  minuteIsoOf,
   nextMeRead,
   secondAdminAccount,
   signIn,
@@ -437,6 +440,51 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
           query: '',
           body: { marketId: second.id, expectedAccountId: a.id },
         },
+      ]);
+      expect(await dataOf<unknown[]>(await admin.get(path))).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  test('관련 소식 넣기는 그 화면의 관리자를 대어 거절되고, 소식은 넣어지지 않는다 (#82)', async ({
+    browser,
+    page,
+    admin,
+    secondAdmin,
+  }) => {
+    const market = await createOpenMarket(admin);
+    const panel = page.getByTestId('admin-market-news');
+    const submit = panel.getByTestId('admin-market-news-new-submit');
+    const { a, close } = await underTheSecondAdmin(
+      browser,
+      page,
+      secondAdmin,
+      `/admin/markets/${market.id}`,
+      () => expect(submit).toBeEnabled(),
+    );
+    try {
+      const tag = freshTag();
+      const news = {
+        title: `가상 경제신문 소식 ${tag}`,
+        sourceName: '예시 통신',
+        sourceUrl: `https://example.com/e2e-news/${tag}`,
+        publishedAt: minuteIsoOf(Date.now() - 60 * 60 * 1_000),
+      };
+      await panel.getByTestId('admin-market-news-new-title').fill(news.title);
+      await panel.getByTestId('admin-market-news-new-source-name').fill(news.sourceName);
+      await panel.getByTestId('admin-market-news-new-source-url').fill(news.sourceUrl);
+      await panel
+        .getByTestId('admin-market-news-new-published-at')
+        .fill(kstLocalOf(news.publishedAt));
+      const writes = adminWrites(page);
+      const path = `/api/v1/admin/markets/${market.id}/news`;
+      const answered = answerOf(page, 'POST', path);
+      await submit.click();
+      expect(await answered).toBe(403);
+      await expect(sessionChangedToast(page)).toBeVisible();
+      expect(writes).toEqual([
+        { method: 'POST', path, query: '', body: { ...news, expectedAccountId: a.id } },
       ]);
       expect(await dataOf<unknown[]>(await admin.get(path))).toEqual([]);
     } finally {
@@ -1085,6 +1133,51 @@ test.describe('탭의 세션이 아직 앞 관리자를 말하는데 `GET /me`�
         'unchecked',
       );
       await expect(form.getByTestId('market-judgement-submit')).toBeDisabled();
+    } finally {
+      await close();
+    }
+  });
+
+  test('시장 상세의 관련 소식에서 앞 관리자가 열어 고치던 소식은 닫히고 넣던 소식은 다른 관리자의 것으로 비어 다시 그려지며, 소식은 그대로다 (#82)', async ({
+    browser,
+    page,
+    admin,
+    secondAdmin,
+  }) => {
+    const market = await createOpenMarket(admin);
+    const news = await createMarketNews(admin, market.id);
+    const edit = page.getByTestId(`admin-market-news-edit-${news.id}`);
+    const { toB, close } = await aThenBInPlace(
+      browser,
+      page,
+      secondAdmin,
+      `/admin/markets/${market.id}`,
+      () => expect(edit).toBeEnabled(),
+    );
+    try {
+      // 고치기 opens the item's form in its place, held for A like a dialog.
+      await edit.click();
+      const form = page.getByTestId(`admin-market-news-edit-form-${news.id}`);
+      await form
+        .getByTestId(`admin-market-news-edit-form-${news.id}-title`)
+        .fill('앞 관리자가 고치던 제목');
+      const added = page.getByTestId('admin-market-news-new-title');
+      await added.fill('앞 관리자가 넣던 제목');
+      const writes = adminWrites(page);
+
+      await toB();
+      await expect(form).toHaveCount(0);
+      await expect(edit).toBeEnabled();
+      // B's add form: empty, and on — B is known.
+      await expect(added).toHaveValue('');
+      await expect(added).toBeEnabled();
+      expect(writes).toEqual([]);
+      const after = await dataOf<{ id: string; title: string; editedAt: string | null }[]>(
+        await admin.get(`/api/v1/admin/markets/${market.id}/news`),
+      );
+      expect(after.map((row) => [row.id, row.title, row.editedAt])).toEqual([
+        [news.id, news.title, null],
+      ]);
     } finally {
       await close();
     }

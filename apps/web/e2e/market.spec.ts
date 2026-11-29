@@ -8,6 +8,7 @@ import {
   adminAccount,
   approveSupplementAsReviewer,
   closeMarket,
+  createMarketNews,
   createOpenMarket,
   dataOf,
   detailCopyTestId,
@@ -193,11 +194,19 @@ test.describe('시장 상세', () => {
     expect(html).toMatch(/data-testid="order-entry-yes"[^>]*>YES 매수</);
     expect(html).toMatch(/data-testid="order-entry-no"[^>]*>NO 매수</);
     expect(html).not.toMatch(/<[a-z]+ [^<>]*data-testid="order-sheet/);
-    // …and 관련 시장 (#65) after them, public too and one shared section at both widths, with its
-    // notice for a market nothing is linked to.
-    for (const slot of ['market-order-book', 'market-discussion', 'market-related']) {
+    // …and 관련 소식 (#82, ADR-0184) and 관련 시장 (#65) after them, public too and one shared
+    // section each at both widths: 관련 소식 with 82-8's line and its empty line for a market no
+    // operator added news to, 관련 시장 with its notice for a market nothing is linked to.
+    for (const slot of [
+      'market-order-book',
+      'market-discussion',
+      'market-news',
+      'market-related',
+    ]) {
       expect(html, slot).toContain(`data-testid="${slot}"`);
     }
+    expect(html).toContain(copy.marketNewsNotice);
+    expect(html).toContain(copy.marketNewsEmpty);
     expect(html).toContain('data-testid="market-discussion-loading"');
     expect(html).not.toContain(copy.marketDiscussionEmpty);
     expect(html).not.toContain('data-testid="market-discussion-count"');
@@ -855,14 +864,21 @@ test.describe('시장 상세 · 375px', () => {
     page,
   }) => {
     const market = await createOpenMarket(admin);
+    // 관련 소식 (#82) with a long title of no space, which has to wrap anywhere rather than push
+    // the page sideways (checked at the end).
+    const news = await createMarketNews(admin, market.id, {
+      title: '관련소식의아주긴제목'.repeat(10),
+    });
     await page.goto(`/markets/${market.slug}`);
+    await expect(page.getByTestId(`market-news-title-${news.id}`)).toHaveText(news.title);
     // Hydrated (the toggle has left its placeholder), so no late height change moves the end.
     await expect(page.getByTestId('watch-button')).toBeVisible();
     await expect(page.getByTestId('order-entry-bar')).toBeVisible();
 
     // One position, the end of the document, where a sticky bar and a `fixed` one part: the
     // first screen (AC 5 above) has both meeting the tab bar. Here the last section (관련 시장,
-    // #65 — it took 토론's place as the last, ADR-0068) ends above the bar, and the bar has come off
+    // #65 — it took 토론's place as the last, ADR-0068; whichever section `DETAIL_SLOTS` puts last,
+    // so a P3 관련 소식 would be this box, ADR-0184 결정 7) ends above the bar, and the bar has come off
     // the tab bar with the detail — it is the detail's last box, above the footer — instead of
     // staying over the footer as a fixed bar would (ADR-0067).
     await page.evaluate(() => {
@@ -1111,6 +1127,7 @@ test.describe('시장 상세 · 375px', () => {
       'market-judging-record-base',
       'market-personal-signed-out',
       'market-discussion',
+      'market-news',
       'market-related',
     ]);
     await expectSummaryOrder(page);
@@ -1122,6 +1139,7 @@ test.describe('시장 상세 · 375px', () => {
       copy.ruleVersionsTitle,
       copy.marketJudgingRecord,
       copy.marketDiscussion,
+      copy.marketNewsHeading,
       copy.marketRelated,
     ]);
 
@@ -1264,6 +1282,7 @@ test.describe('시장 상세 · 1280px', () => {
       'market-fills',
       'market-personal-signed-out',
       'market-discussion',
+      'market-news',
       'market-related',
     ]);
     await expect(
@@ -1282,6 +1301,7 @@ test.describe('시장 상세 · 1280px', () => {
       copy.marketOrderBook,
       copy.marketRecentFills,
       copy.marketDiscussion,
+      copy.marketNewsHeading,
       copy.marketRelated,
     ]);
 
@@ -1368,6 +1388,7 @@ test.describe('시장 상세 · 상태와 로그인', () => {
       'market-order-book',
       detailCopyTestId(page, 'market-judging-record'),
       'market-discussion',
+      'market-news',
       'market-related',
     ]) {
       await expect(page.getByTestId(slot), slot).toHaveCount(1);

@@ -114,6 +114,7 @@ import { MarketCancelPanel } from './market-cancel-panel';
 import { MarketLiquidityPanel } from './market-liquidity-panel';
 import { MarketMakerPanel } from './market-maker-panel';
 import { MarketMakerMetricsPanel } from './market-maker-metrics-panel';
+import { MarketNewsPanel } from './market-news-panel';
 import { MarketJudgementPanel } from './market-judgement-panel';
 import { MarketPausePanel } from './market-pause-panel';
 import { PriceProtectionItem } from './market-price-protection';
@@ -352,6 +353,11 @@ export function AdminMarketDetail({ id }: { id: string }) {
       {/* Keyed by the market: a title link in it opens another market's detail on this same
           route, and that one starts with its own empty search. */}
       <RelatedMarketsPanel key={`related-${data.id}`} market={data} />
+      {/* 관련 소식 (#82, ADR-0184): keyed and prefixed as the panels above — its edit form and its
+          delete's confirmation name the market they were opened on. `readAt` judges the close
+          (82-7): the detail re-reads an OPEN or PAUSED market at its close
+          (`tradingMarketPollDelay`), so the form gives way to its line by itself. */}
+      <MarketNewsPanel key={`news-${data.id}`} market={data} readAt={market.dataUpdatedAt} />
 
       <TradeStatsPanel market={data} />
       <EventLog market={data} />

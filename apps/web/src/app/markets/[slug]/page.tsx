@@ -7,6 +7,7 @@ import { LiveQuestionHeading } from '@/components/market/live-question-heading';
 import { LiveRulesSection } from '@/components/market/live-rules-section';
 import { copy } from '@/copy';
 import {
+  fetchMarketNewsServer,
   fetchMarketServer,
   fetchMarketThemesServer,
   fetchRelatedMarketsPageServer,
@@ -14,6 +15,7 @@ import {
 } from '@/lib/api.server';
 import { dehydratePublic, relatedMarketsKey } from '@/lib/market-keys';
 import { detailWindowEnd, prefetchRelatedMarkets, seedMarketDetail } from '@/lib/market-ssr';
+import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
 import { prefetchMarketThemes } from '@/lib/themes';
 import { initialTickRange } from '@/lib/ticks';
@@ -42,6 +44,10 @@ import { RelatedMarkets } from './related-markets';
  * text or author — the post page and the community list are kept out of search, and so are the
  * posts here. `app/robots.ts` keeps crawlers off `/api/`, where the browser reads them. The page
  * itself stays open to search engines (no `robots` in `generateMetadata`).
+ *
+ * 관련 소식 (#82, ADR-0184) IS read here: the items an operator entered are public (ADR-0061
+ * decision 1, item 18) and in every visitor's HTML, each its title, source name, source address
+ * and publish time — never who entered it or when (`GET /markets/:id/news`).
  */
 
 /**
@@ -107,7 +113,8 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
   // header comment above), its loading state in the HTML.
   const queryClient = getQueryClient();
   // The themes it is in (#81, ADR-0088) are read beside them the same way: once, a failure left
-  // to the browser.
+  // to the browser. So is 관련 소식 (#82, ADR-0184 I-17): one more server read per render, and none
+  // in the browser at mount while it is fresh (ADR-0138).
   // The range the chart opens on — 1일 before trading ends, 전체 after (ADR-0135 C4) — is the
   // one read here and seeded, so the first paint draws it without a request.
   const range = initialTickRange(market.status);
@@ -115,6 +122,7 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
     fetchTicksServer(market.id, range),
     prefetchRelatedMarkets(queryClient, market.id, fetchRelatedMarketsPageServer),
     prefetchMarketThemes(queryClient, market.id, fetchMarketThemesServer),
+    prefetchMarketNews(queryClient, market.id, fetchMarketNewsServer),
   ]);
   seedMarketDetail(queryClient, market, series, range);
   // The related cards' countdowns measure against the server's read of them, as the home's do
@@ -174,7 +182,7 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
           // 관련 시장 (#65, ADR-0068), the last section at both widths, so one node: the home's
           // cards for the markets an admin linked to this one, first page read above. 토론 (#47)
           // needs nothing from here: `MarketDetail` builds it from the id, and it reads its posts
-          // in the browser.
+          // in the browser. Nor does 관련 소식 (#82): it reads the list seeded above by the id.
           // The themes this market is in (#81, ADR-0088): links at the end of 요약, public.
           themes={<MarketThemes marketId={market.id} />}
           related={

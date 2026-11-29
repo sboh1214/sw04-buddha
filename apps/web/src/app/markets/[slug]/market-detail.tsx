@@ -79,6 +79,7 @@ import { serviceGuideHref } from '@/lib/service-guide';
 import { initialTickRange } from '@/lib/ticks';
 import { useSession } from '@/lib/use-session';
 import { MarketDiscussion } from './market-discussion';
+import { MarketNews } from './market-news';
 import { MarketTags } from './market-tags';
 
 /**
@@ -101,10 +102,12 @@ import { MarketTags } from './market-tags';
  * category, status, countdown, 관심 등록, YES·NO, 거래량 and 참여자, and at its end the links out:
  * the tags (#17) and the themes (#81) — then 배경, 규칙 (the rule items of #23, the VOID payout
  * and 마감), 공개 판정 기록, the chart, 호가창 with 최근 체결 and 내 거래, 내 포지션 and 내 대기 주문,
- * 토론 (#47, ADR-0075), and then 관련 시장 (#65, ADR-0068). The order at each width is
- * `lib/market-detail.ts`'s — the sections are rendered by iterating `DETAIL_SLOTS`, where 배경, 규칙
- * and 공개 판정 기록 have one copy for each width's place, so the DOM holds what each width draws in
- * the order it draws it — and this file builds each section and lays the two columns out.
+ * 토론 (#47, ADR-0075), and then 관련 시장 (#65, ADR-0068) — and 관련 소식 (#82, ADR-0184) where
+ * its one line in `DETAIL_SLOTS` puts it (the owner's place from screen mocks). The order at each
+ * width is `lib/market-detail.ts`'s — the sections are rendered by iterating `DETAIL_SLOTS`, where
+ * 배경, 규칙 and 공개 판정 기록 have one copy for each width's place, so the DOM holds what each
+ * width draws in the order it draws it — and this file builds each section and lays the two
+ * columns out.
  *
  * - From md up: two columns. The left one holds every section; the right one is the order panel
  *   (#66, ADR-0140), sticky under the header so it stays beside the chart and the 호가 while the
@@ -340,6 +343,10 @@ export function MarketDetail({
     // heading and 글쓰기 always there. Public, but read in the browser only — no post in the
     // server's HTML (market-discussion.tsx). One slot at both widths: it holds a query.
     discussion: <MarketDiscussion marketId={marketId} now={now} />,
+    // 관련 소식 (#82, ADR-0184): the news items an operator entered, under 82-8's fixed line, newest
+    // publish time first. Public: the page read the list on the server (market-news.tsx). One slot
+    // at both widths — it holds a query — whose place is `DETAIL_SLOTS`' one line (I-14).
+    news: <MarketNews marketId={marketId} />,
     // 관련 시장 (#65, ADR-0068), after 토론: the last of N02 §4's list, at both widths. Public, so
     // the page renders it with the first page it read (related-markets.tsx).
     related,

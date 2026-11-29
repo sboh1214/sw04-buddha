@@ -15,6 +15,7 @@ import {
 } from '@playwright/test';
 import type {
   AdminMarket,
+  AdminMarketNewsItem,
   Category,
   MarketPausePath,
   MarketPauseReason,
@@ -1449,6 +1450,56 @@ async function unwrap<T>(response: APIResponse): Promise<T> {
     throw new Error(`${response.url()} -> ${String(response.status())} ${body}`);
   }
   return (JSON.parse(body) as { data: T }).data;
+}
+
+// ---- 관련 소식 (#82, ADR-0184) ----------------------------------------------------------
+
+/** A 관련 소식's four fields as `createMarketNews` takes them: each over a neutral default. */
+export interface MarketNewsFields {
+  title: string;
+  sourceName: string;
+  sourceUrl: string;
+  publishedAt: string;
+}
+
+/** The ISO instant of the whole minute `ms` falls in: what the panel's `datetime-local` sends. */
+export function minuteIsoOf(ms: number): string {
+  return new Date(Math.floor(ms / 60_000) * 60_000).toISOString();
+}
+
+/**
+ * Adds a 관련 소식 to `marketId` through the admin API (`POST /admin/markets/:id/news`, ADR-0184
+ * I-24), naming the admin `admin` is signed in as (`expectedAccountId`, ADR-0092), for a spec
+ * whose subject is not the panel. The defaults are neutral (no probability-input or scoring word,
+ * an outlet that does not exist and an `https://example.com/…` address — the screen acceptance
+ * reads the rendered list, ADR-0184 I-24), the title unique per call, published an hour before
+ * now on the minute (82-5: never later than the server's clock). Answers the added item, its
+ * `createdBy` the admin.
+ */
+export async function createMarketNews(
+  admin: APIRequestContext,
+  marketId: string,
+  fields: Partial<MarketNewsFields> = {},
+): Promise<AdminMarketNewsItem> {
+  const tag = freshTag();
+  const body: MarketNewsFields = {
+    title: `가상 경제신문의 소식 ${tag}`,
+    sourceName: '예시 통신',
+    sourceUrl: `https://example.com/e2e-news/${tag}`,
+    publishedAt: minuteIsoOf(Date.now() - 60 * 60 * 1_000),
+    ...fields,
+  };
+  const list = await unwrap<AdminMarketNewsItem[]>(
+    await admin.post(`/api/v1/admin/markets/${marketId}/news`, {
+      data: { ...body, expectedAccountId: await accountIdOf(admin) },
+    }),
+  );
+  // The answer is the market's whole list; the new item is the latest one with the title sent.
+  const added = list
+    .filter((item) => item.title === body.title.trim())
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (added === undefined) throw new Error(`the news item ${body.title} is not in the answer`);
+  return added;
 }
 
 /**

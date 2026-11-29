@@ -30,7 +30,10 @@ export interface ReplacedTerm {
  * The term mapping of #14 (ADR-0052): the expressions user and admin screens no longer use, and
  * the plan's term that replaces each. docs/TERMS.md is this list as a table, row for row
  * (terms.test.ts compares the two), and the regression check of #113 imports it from here.
- * Nothing reads it at run time.
+ * One run-time reader: the market-news title check (#82, 82-10, ADR-0184,
+ * `marketNewsExcludedWords`) refuses a news title holding a `gambling` or `prediction-word` hit,
+ * so a change to those words or to an 'everywhere' allowance changes what the API accepts. Stored
+ * titles are not re-checked.
  *
  * Out of its reach until its own issue: the charge copy hidden while paid Coin is closed (#111) —
  * docs/TERMS.md lists it. The legal document bodies, revised by #137, are held to it as the

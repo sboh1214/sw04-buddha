@@ -750,6 +750,25 @@ export const ADMIN_ACTION_TYPES = [
   /** The link ended (#65): the same target and payload, written only when a row was deleted. */
   'market_unlink',
   /**
+   * 관련 소식 (#82, ADR-0184): an admin added a news item to a market — target `market` / the
+   * market's id, payload `{newsId, item: {title, sourceName, sourceUrl, publishedAt}}`
+   * (MarketNewsItemPayload, the time as ISO) — in the transaction that inserts the `market_news`
+   * row. Every news record has the same target and records the actor and the time alone: one
+   * admin, no reason, no second admin's approval (owner answer 82-6, as `market_link`).
+   */
+  'market_news_create',
+  /**
+   * An item's fields changed: payload `{newsId, previous, next}` (MarketNewsUpdatePayload), the
+   * changed fields only, written only when something changed. Not `before`/`after`: the work
+   * history reads an object `after` as a market snapshot (`marketWorkDetailsOf`).
+   */
+  'market_news_update',
+  /**
+   * An item was deleted — its row removed, off the detail at once (82-6): payload `{newsId, item}`,
+   * the deleted values, which this record alone keeps.
+   */
+  'market_news_delete',
+  /**
    * 테마 (#81): an admin made a theme — target `theme` / its id, payload `{slug, name, intro,
    * startDate, endDate}`, the dates as stored (Korean dates, `YYYY-MM-DD`) — in the transaction
    * that inserts the `themes` row. Every theme record below has the same target and records the

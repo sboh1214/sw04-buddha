@@ -4,6 +4,7 @@ import {
   type Category,
   type ChargePackage,
   type Market,
+  type MarketNewsItem,
   type MarketSummary,
   type Notice,
   type NoticeSummary,
@@ -331,5 +332,15 @@ export async function fetchThemeResultsPageServer(
 export async function fetchMarketThemesServer(marketId: string): Promise<ThemeSummary[]> {
   return unwrap(
     await serverApi.GET('/api/v1/markets/{id}/themes', { params: { path: { id: marketId } } }),
+  ).data;
+}
+
+/**
+ * A market's 관련 소식 (#82, ADR-0184 I-17), for its detail's section: every item, newest publish
+ * time first, public — the same list for every visitor.
+ */
+export async function fetchMarketNewsServer(marketId: string): Promise<MarketNewsItem[]> {
+  return unwrap(
+    await serverApi.GET('/api/v1/markets/{id}/news', { params: { path: { id: marketId } } }),
   ).data;
 }

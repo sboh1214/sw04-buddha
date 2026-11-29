@@ -94,6 +94,7 @@ import {
   createMarket,
   createMarketLink,
   createMarketMakerAccount,
+  createMarketNews,
   createMarketPause,
   createComment,
   createCommentLike,
@@ -206,6 +207,12 @@ interface Fixture {
   market: MarketRow;
   /** The open market linked to `market` (#65): the one item of `market`'s 관련 시장. */
   relatedMarket: MarketRow;
+  /**
+   * The admin's news item on `market` (#82, ADR-0184): the one item of its 관련 소식, so that
+   * answer's field names are checked on an item rather than an empty list, and an answer naming
+   * the admin who added it would carry the admin's id.
+   */
+  news: { id: string };
   /**
    * A's post on `market` with A's image in it (#46): what the post routes and the image route are
    * called with, so their answers name A as the author and serve A's upload.
@@ -1872,6 +1879,9 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       relatedMarketId: related.id,
       createdBy: admin.id,
     });
+    // 관련 소식 (#82): the admin's item on A's market, so `GET /markets/:id/news` answers an item
+    // whose field names and values are checked, and whose operator must not show.
+    const news = await createMarketNews(t.db, { marketId: market.id, createdBy: admin.id });
 
     // A's post (#46) on the market A trades, with A's image in it (its object in the test's
     // store): the post routes name A as its author — A's nickname and public id, which those
@@ -2443,6 +2453,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       watched,
       visited,
       relatedMarket: related,
+      news: { id: news.id },
       post: { id: post.id, mediaId: media.id },
       comment: { id: comment.id },
       notice: { id: notice.id },
@@ -3198,6 +3209,17 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       (parse(bodies.get(key)!) as { data: Record<string, string>[] }).data.map((row) => row[field]);
     expect(ids('GET /themes')).toEqual([f.theme.id]);
     expect(ids('GET /markets/:id/themes')).toEqual([f.theme.id]);
+    // 관련 소식 (#82, ADR-0184): the admin's one item, exactly its id and four fields — no operator,
+    // entry time or edit time — and (below) not the admin's account id.
+    expect(ids('GET /markets/:id/news')).toEqual([f.news.id]);
+    const [newsItem] = (parse(bodies.get('GET /markets/:id/news')!) as { data: object[] }).data;
+    expect(Object.keys(newsItem!).sort()).toEqual([
+      'id',
+      'publishedAt',
+      'sourceName',
+      'sourceUrl',
+      'title',
+    ]);
     expect(ids('GET /themes/:id/markets').sort()).toEqual(
       [
         f.market.id,
@@ -3272,6 +3294,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       ...Object.keys(PUBLIC_ROUTE_PARAMS),
       'GET /themes',
       'GET /markets/:id/themes',
+      'GET /markets/:id/news',
     ]) {
       expect(bodies.get(key), key).not.toContain(f.admin.id);
     }

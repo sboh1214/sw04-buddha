@@ -15,6 +15,7 @@ import {
   type AdminMarketJudgementIncidentQueueItem,
   type AdminMarketJudgementQueueItem,
   type AdminMarketCancelItem,
+  type AdminMarketNewsItem,
   type AdminMarketPauseDecisionItem,
   type AdminMarketReviewItem,
   type AdminMarketSupplementItem,
@@ -31,6 +32,7 @@ import {
   MARKET_RELATED_KEY,
   marketFillsKey,
 } from '@/lib/market-keys';
+import { marketNewsKey } from '@/lib/market-news';
 import { relatedSearchQuery } from '@/lib/related-markets';
 import { THEME_MARKETS_KEY, THEME_RESULTS_KEY } from '@/lib/themes';
 import { ADMIN_THEME_MARKETS_KEY } from './use-admin-themes';
@@ -144,6 +146,15 @@ export const adminRelatedMarketsKey = (id: string) =>
   [...ADMIN_RELATED_MARKETS_KEY, id.toLowerCase()] as const;
 
 /**
+ * 관련 소식 (#82, ADR-0184) on the admin detail: one market's items with who added each and when,
+ * under the private `['admin']` root (never SSR'd) and a segment of its own, so `applyMarket`'s
+ * seed of the detail never lands on it. The public list is `marketNewsKey` (lib/market-news.ts).
+ */
+export const ADMIN_MARKET_NEWS_KEY = ['admin', 'market-news'] as const;
+export const adminMarketNewsKey = (id: string) =>
+  [...ADMIN_MARKET_NEWS_KEY, id.toLowerCase()] as const;
+
+/**
  * The 관련 시장 picker's search: `GET /admin/markets?q=`, under the admin list's prefix so an admin
  * write that invalidates the lists (`invalidateMarket`) refreshes the statuses it shows too. An
  * object as the third element, never a status string, so no status filter's entry is it.
@@ -232,6 +243,37 @@ export function useAdminRelatedMarkets(id: string) {
       unwrap(await api.GET('/api/v1/admin/markets/{id}/related', { params: { path: { id } } }))
         .data,
   });
+}
+
+/**
+ * One market's 관련 소식 for the admin (`GET /admin/markets/:id/news`): any status, newest publish
+ * time first (the public order), each with who added it and when and its last edit.
+ */
+export function useAdminMarketNews(id: string) {
+  return useQuery({
+    queryKey: adminMarketNewsKey(id),
+    queryFn: async (): Promise<AdminMarketNewsItem[]> =>
+      unwrap(await api.GET('/api/v1/admin/markets/{id}/news', { params: { path: { id } } })).data,
+  });
+}
+
+/**
+ * After a news write (#82, ADR-0184): the list the write answered goes on screen now — a refetch
+ * that fails cannot leave the old list under a toast that says otherwise — then the market's
+ * public list, which no socket event moves (82-9), and every market's 작업 이력 (#145, ADR-0164:
+ * the write is an entry there) are marked. Only mounted observers ask again (PLAN 11.5). Seed and
+ * invalidations stay in one synchronous block, as in `applyMarket`.
+ */
+export function applyMarketNews(
+  queryClient: QueryClient,
+  id: string,
+  fresh: AdminMarketNewsItem[],
+) {
+  queryClient.setQueryData(adminMarketNewsKey(id), fresh);
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: marketNewsKey(id) }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_MARKET_WORK_KEY }),
+  ]);
 }
 
 /**

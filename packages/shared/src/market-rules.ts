@@ -45,8 +45,12 @@ export const RULE_ITEMS = [
 export type RuleItem = (typeof RULE_ITEMS)[number];
 export const ruleItemSchema = z.enum(RULE_ITEMS);
 
-/** A source's address: http or https (ADR-0093 decision 3 '#23 출처 주소'). */
-const sourceUrlSchema = z.url({ protocol: /^https?$/ });
+/**
+ * A source's address: http or https (ADR-0093 decision 3 '#23 출처 주소'). Exported for the one
+ * other address held to the same rule: a market news item's 원문 링크 (#82, owner answer 82-5,
+ * ADR-0184 — `marketNewsSourceUrlSchema`, market-news.ts).
+ */
+export const marketSourceUrlSchema = z.url({ protocol: /^https?$/ });
 
 /**
  * One source of a market's rules (#23): a name and an http(s) address (ADR-0093 decision 3 '#23
@@ -63,7 +67,7 @@ export const marketSourceSchema = z
       .string()
       .trim()
       .max(MARKET_SOURCE_URL_MAX)
-      .refine((url) => url === '' || sourceUrlSchema.safeParse(url).success, 'Invalid URL'),
+      .refine((url) => url === '' || marketSourceUrlSchema.safeParse(url).success, 'Invalid URL'),
   })
   .refine((source) => source.name !== '' || source.url !== '', 'empty source')
   .meta({ id: 'MarketSource' });

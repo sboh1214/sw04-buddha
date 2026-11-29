@@ -117,6 +117,7 @@ import {
   marketDisputes,
   marketEvents,
   marketLinks,
+  marketNews,
   marketPauses,
   marketProposals,
   marketRuleVersions,
@@ -1018,6 +1019,52 @@ export async function createMarketLink(db: Db, input: CreateMarketLinkInput) {
       ...pair,
       createdBy,
       ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
+    })
+    .returning();
+  return row!;
+}
+
+export interface CreateMarketNewsInput {
+  marketId: string;
+  /** The adding admin (a fresh admin is never made here: the caller names one). */
+  createdBy: string;
+  /** Default: '테스트 소식'. */
+  title?: string;
+  /** Default: '예시 통신'. */
+  sourceName?: string;
+  /** Default: 'https://example.com/news/1'. */
+  sourceUrl?: string;
+  /**
+   * Default: an hour before `createdAt` (or before now, when `createdAt` is the database's),
+   * floored to the minute — so `market_news_published_at_check` holds.
+   */
+  publishedAt?: Date;
+  /** Default: the database clock. An order test sets it, since items can share a millisecond. */
+  createdAt?: Date;
+  /** Default: null (never edited). */
+  editedAt?: Date | null;
+}
+
+/**
+ * A 관련 소식 item (#82, ADR-0184) as `POST /admin/markets/:id/news` leaves the `market_news` row
+ * — and only the row: no `admin_actions` record, no status or close check (a test puts an item on
+ * a market in any status, as one added before the close and kept after it).
+ */
+export async function createMarketNews(db: Db, input: CreateMarketNewsInput) {
+  const base = input.createdAt?.getTime() ?? Date.now();
+  const publishedAt =
+    input.publishedAt ?? new Date(Math.floor((base - 60 * 60 * 1000) / 60_000) * 60_000);
+  const [row] = await db
+    .insert(marketNews)
+    .values({
+      marketId: input.marketId,
+      title: input.title ?? '테스트 소식',
+      sourceName: input.sourceName ?? '예시 통신',
+      sourceUrl: input.sourceUrl ?? 'https://example.com/news/1',
+      publishedAt,
+      createdBy: input.createdBy,
+      ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
+      ...(input.editedAt === undefined ? {} : { editedAt: input.editedAt }),
     })
     .returning();
   return row!;

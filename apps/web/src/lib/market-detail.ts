@@ -25,7 +25,9 @@ import { BOTTOM_TABS_HEIGHT_PX, HEADER_HEIGHT_PX, ORDER_ENTRY_BAR_HEIGHT_PX } fr
  * 가격 차트, YES/NO 호가, 최근 체결, 주문 패널, 내 포지션·대기 주문, 토론, 관련 시장 — and below md
  * N02 §4's own exception for the first screen: 요약 and the chart, then 호가·거래 내역 to switch
  * between. Where the list leaves a gap (the public judging record, 내 거래) the owner placed it from
- * this PR's screenshots (owner decisions 2026-10-17, ADR-0067 decision 2).
+ * this PR's screenshots (owner decisions 2026-10-17, ADR-0067 decision 2). 관련 소식 (#82, ADR-0184)
+ * is placed the same way: by the owner from screen mocks (ADR-0061 decision 1, item 16). Its place
+ * is the `news` line of `DETAIL_SLOTS` below, which says what it is until that approval.
  */
 
 /**
@@ -51,9 +53,10 @@ export type CopiedSection = 'background' | 'rules' | 'judging';
  * fetch are here — the chart and its range, the switch and 최근 체결 (`activity`), 요약 with 관심
  * 등록, 내 포지션, 토론 with its query, 관련 시장 with its query and its cards' socket rooms — and are
  * mounted once: the two orders differ only in where the three copied sections stand around them.
+ * 관련 소식 (#82) holds a query too, so it is one of them.
  */
 export type SharedSection =
-  'summary' | 'chart' | 'activity' | 'position' | 'discussion' | 'related';
+  'summary' | 'chart' | 'activity' | 'position' | 'discussion' | 'news' | 'related';
 
 /**
  * The detail's sections. The order panel is not one of them — it is the right column from md up
@@ -80,6 +83,11 @@ export type SharedSection =
  *   beside the heading and 글쓰기 always there (ADR-0069 decision 4 #47). Public, yet its posts are
  *   read in the browser only: the server's HTML holds its heading, 글쓰기 and its loading state,
  *   never a post (owner decision 2026-10-20).
+ * - `news`: 관련 소식 (#82, ADR-0184; owner answers 82-4·82-8) — the news items an operator entered
+ *   for this market, newest publish time first, each its title (linked to the original), source
+ *   name and publish time in the reader's zone, under the one fixed line 82-8 gives, or a notice
+ *   that there are none. Public (ADR-0061 decision 1, item 18), so it is in the server's HTML.
+ *   Never on the chart (82-4).
  * - `related`: 관련 시장 (#65, ADR-0068), the last of N02 §4's list at both widths — the markets an
  *   admin linked to this one, as the home's cards in 추천 order, or a notice that there are none
  *   (ADR-0061 decision 1, item 19). Public (item 18), so it is in the server's HTML.
@@ -119,6 +127,11 @@ export const DETAIL_SLOTS: readonly DetailSlot[] = [
   { section: 'judging', width: 'base' },
   { section: 'position', width: 'all' },
   { section: 'discussion', width: 'all' },
+  // 관련 소식 (#82, ADR-0184 I-14): one shared slot, so its rendered place is this one line. P2 —
+  // after 토론, before 관련 시장 — is the default until the owner approves a place from the screen
+  // mocks (ADR-0061 decision 1, item 16): P1 moves this line above `discussion`, P3 below
+  // `related`. The order pins, e2e checks and prose that follow it are listed in ADR-0184 결정 7.
+  { section: 'news', width: 'all' },
   // 관련 시장 (#65, ADR-0068): N02 §4's last, after 토론 at both widths, so one shared slot.
   { section: 'related', width: 'all' },
 ];
@@ -587,6 +600,16 @@ function isHttpAddress(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * `url` as an `href` when it is an http(s) address (`isHttpAddress`), else null: 관련 소식's title
+ * link (#82, ADR-0184 I-16). The API stores only such an address (82-5: the rule source's rule),
+ * so this is the second lock before an `href`, as for a rule source; a title whose address is not
+ * one is drawn as plain text.
+ */
+export function httpHrefOf(url: string): string | null {
+  return isHttpAddress(url) ? url : null;
 }
 
 /**

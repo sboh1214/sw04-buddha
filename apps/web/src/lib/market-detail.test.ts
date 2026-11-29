@@ -36,6 +36,7 @@ import {
   detailViewOf,
   drawnAnchor,
   drawnOrder,
+  httpHrefOf,
   judgingRecordPath,
   longDelayText,
   marketRefreshNotice,
@@ -62,7 +63,9 @@ const WIDTHS: readonly DetailWidth[] = ['md', 'base'];
 describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
   it("draws N02 §4's list from md up", () => {
     // 질문·배경·규칙·출처·마감(·판정 기록), 가격 차트, 호가·최근 체결, 내 포지션·대기 주문, 토론, 관련 시장
-    // — the last one #65's (ADR-0068), in the place #122 left after 토론.
+    // — the last one #65's (ADR-0068), in the place #122 left after 토론 — and 관련 소식 (#82,
+    // ADR-0184) between those two: P2, the default until the owner approves a place from the
+    // mocks (I-14).
     expect(drawnOrder('md')).toEqual([
       'summary',
       'background',
@@ -72,6 +75,7 @@ describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
       'activity',
       'position',
       'discussion',
+      'news',
       'related',
     ]);
   });
@@ -87,6 +91,7 @@ describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
       'judging',
       'position',
       'discussion',
+      'news',
       'related',
     ]);
   });
@@ -108,6 +113,7 @@ describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
       'judging:base',
       'position:all',
       'discussion:all',
+      'news:all',
       'related:all',
     ]);
     // …and what CSS draws at a width is that subsequence: the shared slots and the width's own
@@ -129,8 +135,8 @@ describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
       expect(new Set(drawn).size, width).toBe(drawn.length);
       expect([...drawn].sort(), width).toEqual([...drawnOrder('md')].sort());
     }
-    // The chart, the switch with 최근 체결, 요약 with 관심 등록, 내 포지션, 토론 and 관련 시장 hold
-    // state or fetch: one slot each, so each is mounted once.
+    // The chart, the switch with 최근 체결, 요약 with 관심 등록, 내 포지션, 토론, 관련 소식 and 관련
+    // 시장 hold state or fetch: one slot each, so each is mounted once.
     const copied = DETAIL_SLOTS.filter((slot) => slot.width !== 'all');
     expect(copied.map((slot) => slot.section).sort()).toEqual([
       'background',
@@ -140,7 +146,15 @@ describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
       'rules',
       'rules',
     ]);
-    for (const section of ['summary', 'chart', 'activity', 'position', 'discussion', 'related']) {
+    for (const section of [
+      'summary',
+      'chart',
+      'activity',
+      'position',
+      'discussion',
+      'news',
+      'related',
+    ]) {
       expect(
         DETAIL_SLOTS.filter((slot) => slot.section === section),
         section,
@@ -194,6 +208,31 @@ describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
     const source = readFileSync(path.join(SRC, 'app/markets/[slug]/market-detail.tsx'), 'utf8');
     expect(source).toContain('discussion: <MarketDiscussion marketId={marketId} now={now} />');
     expect(source).not.toContain('copy.marketDiscussion');
+  });
+
+  it('draws 관련 소식 between 토론 and 관련 시장 at both widths, one shared slot moved by one line (#82, ADR-0184 I-14)', () => {
+    // P2: after 토론, before 관련 시장, which stays the last section at both widths. The place is
+    // the owner's from the screen mocks (ADR-0061 decision 1, item 16). The component builds 관련
+    // 소식 by name and draws it where `DETAIL_SLOTS` puts it, so the rendered place is that one
+    // line; the order pins in this file, the e2e order checks and the prose ADR-0184 결정 7 lists
+    // move with it.
+    for (const width of WIDTHS) {
+      const drawn = drawnOrder(width);
+      expect(drawn.indexOf('news'), width).toBe(drawn.indexOf('discussion') + 1);
+      expect(drawn.indexOf('related'), width).toBe(drawn.indexOf('news') + 1);
+      expect(drawn.at(-1), width).toBe('related');
+    }
+    expect(DETAIL_SLOTS.filter((slot) => slot.section === 'news')).toEqual([
+      { section: 'news', width: 'all' },
+    ]);
+    // The detail fills the slot with the section, built from the market's id alone.
+    const source = readFileSync(path.join(SRC, 'app/markets/[slug]/market-detail.tsx'), 'utf8');
+    expect(source).toContain('news: <MarketNews marketId={marketId} />');
+    expect(source).toContain("import { MarketNews } from './market-news';");
+    expect(source.match(/<MarketNews\b/g)).toHaveLength(1);
+    // The page reads the list on the server beside the themes (ADR-0184 I-17).
+    const page = readFileSync(path.join(SRC, 'app/markets/[slug]/page.tsx'), 'utf8');
+    expect(page).toContain('prefetchMarketNews(queryClient, market.id, fetchMarketNewsServer),');
   });
 
   it('draws 내 거래 and 내 대기 주문 as the account’s own now, no longer 준비 중 slots (#123, ADR-0141)', () => {
@@ -822,6 +861,17 @@ describe('sourceView (ADR-0093 decision 3 #23 출처 주소)', () => {
     });
     expect(sourceView({ name: ' ', url: ' ' })).toBeNull();
     expect(sourceView(null)).toBeNull();
+  });
+});
+
+describe('httpHrefOf (관련 소식의 제목 링크, #82, ADR-0184 I-16)', () => {
+  it('passes an http(s) address as it is, and nothing else', () => {
+    expect(httpHrefOf('https://example.com/news/1')).toBe('https://example.com/news/1');
+    expect(httpHrefOf('http://example.com/a?b=1')).toBe('http://example.com/a?b=1');
+    expect(httpHrefOf('HTTPS://EXAMPLE.COM')).toBe('HTTPS://EXAMPLE.COM');
+    for (const url of ['', 'ftp://example.com', 'javascript:alert(1)', 'www.example.com']) {
+      expect(httpHrefOf(url), url).toBeNull();
+    }
   });
 });
 

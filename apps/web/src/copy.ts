@@ -2237,6 +2237,50 @@ export const copy = {
   adminRelatedAlreadyLinked: '연결됨',
   adminRelatedThisMarket: '이 시장',
   errRelatedSelf: '같은 시장끼리는 연결할 수 없습니다.',
+  // 관리자 상세의 관련 소식 (#82, ADR-0184; 오너 답 82-2·82-5·82-6·82-7·82-10): 운영자가 소식마다
+  // 제목·출처 이름·원문 링크·게시 시각(한국 시간)을 넣고 고치고 삭제한다. 관리자 한 명이 하고 담당자와
+  // 시각만 기록에 남는다(사유·승인 없음). 개장 예정·거래 중·거래 일시 중단이고 거래 마감 전에만 쓸 수
+  // 있고, 그 뒤에는 보이기만 한다. 상태 이름은 화면의 상태 라벨에서 온다(lib/admin-market-news.ts
+  // `newsHint`).
+  adminMarketNews: '관련 소식',
+  adminMarketNewsHint: '시장 상세의 관련 소식에 게시 시각 최신순으로 보입니다.',
+  adminMarketNewsHintEditableTail:
+    '인 시장에 거래 마감 전까지 넣고 고치고 삭제할 수 있습니다. 마감 뒤에는 넣거나 고치거나 삭제할 수 없고, 넣은 소식은 그대로 보입니다.',
+  adminMarketNewsHintNoEffect:
+    '소식은 시장의 상태·가격·차트·판정을 바꾸지 않고, 판정의 출처가 아닙니다. 사유와 다른 관리자의 승인은 받지 않습니다.',
+  adminMarketNewsEmpty: '넣은 소식이 없습니다.',
+  adminMarketNewsTitle: '제목',
+  adminMarketNewsSourceName: '출처 이름',
+  adminMarketNewsSourceUrl: '원문 링크',
+  adminMarketNewsPublishedAt: '게시 시각 (KST)',
+  adminMarketNewsCreate: '소식 넣기',
+  adminMarketNewsCreated: '소식을 넣었습니다.',
+  adminMarketNewsEdit: '고치기',
+  adminMarketNewsSaved: '소식을 고쳤습니다.',
+  adminMarketNewsDelete: '삭제',
+  adminMarketNewsDeleteTitle: '소식을 삭제합니다',
+  adminMarketNewsDeleteBody:
+    '삭제한 소식은 되살릴 수 없고, 시장 상세의 관련 소식에서 바로 없어집니다. 계속할까요?',
+  adminMarketNewsDeleted: '소식을 삭제했습니다.',
+  adminMarketNewsPublishedLabel: '게시',
+  adminMarketNewsCreatedBy: '등록',
+  adminMarketNewsEditedAt: '고침',
+  adminMarketNewsNotPublic:
+    '초안·검수 중인 시장에는 소식을 넣거나 고치거나 삭제할 수 없습니다. 개장 예정이 된 뒤에 해 주세요.',
+  adminMarketNewsEnded:
+    '거래 마감이나 취소 뒤에는 소식을 넣거나 고치거나 삭제할 수 없습니다. 넣은 소식은 시장 상세에 그대로 보입니다.',
+  errMarketNewsTitle: '제목을 100자 이하의 한 줄로 입력해 주세요.',
+  errMarketNewsSourceName: '출처 이름을 500자 이하의 한 줄로 입력해 주세요.',
+  errMarketNewsSourceUrl: 'http 또는 https로 시작하는 500자 이하의 주소를 입력해 주세요.',
+  errMarketNewsPublishedAtRequired: '게시 시각을 입력해 주세요.',
+  errMarketNewsPublishedAtTime: '날짜와 시각으로 입력해 주세요.',
+  errMarketNewsPublishedAtAfter: '게시 시각은 지금보다 늦을 수 없습니다.',
+  // 82-10: 서버가 거절한 제목의 낱말을 그대로 되돌려 보인다 — {words}는 운영자가 적은 낱말이다
+  // (ADR-0184 I-25). '예측'이 들면 장르 이름은 그대로 쓸 수 있다는 한 문장을 덧붙인다.
+  errMarketNewsTitleExcluded:
+    '제목에 쓸 수 없는 낱말이 있습니다: {words}. 이 낱말 없이 고쳐 적어 주세요.',
+  errMarketNewsTitleGenreTail: " 장르 이름 '예측시장'은 그대로 쓸 수 있습니다.",
+  errMarketNewsGone: '이미 삭제된 소식입니다. 목록을 다시 읽었습니다.',
   // 관리자 테마 (#81, ADR-0088): 만들기·고치기(주소·이름·소개·기간), 시장 넣기·빼기(제목으로 찾기),
   // 공지 쓰기·고치기·숨기기, 공개·비공개 전환. 지우는 기능은 없다(ADR-0069 결정 4의 #81 '공개 뒤',
   // 공지는 오너 결정 2026-10-19). 담당자와 시각만 기록에 남고 사유와 다른 운영자의 승인은 받지 않는다
@@ -3001,6 +3045,15 @@ export const copy = {
   // 붙이지 않는다.
   marketRelated: '관련 시장',
   marketRelatedEmpty: '관련 시장이 없습니다.',
+  // 관련 소식 (#82, ADR-0184; 오너 답 82-4·82-8): 운영자가 이 시장에 넣은 소식의 제목(원문 링크)·출처
+  // 이름·게시 시각을 게시 시각 최신순으로. 목록 위의 한 줄은 82-8의 예 그대로이고 읽는 중·실패·빈
+  // 목록·행의 모든 상태에서 보인다(차트 아래 한 줄과 같은 방식). 키에 뒷말(Heading 등)을 붙여, 소식
+  // 표의 drizzle 식별자와 같은 이름이 되지 않게 했다 — 그 이름은 AC 6의 정적 검사가 쓰는 곳을 센다
+  // (I-20). 서비스 안내 링크는 없다(I-15).
+  marketNewsHeading: '관련 소식',
+  marketNewsNotice:
+    '소식은 참고용이며, 시장가격의 움직임이나 결과의 원인을 뜻하지 않습니다. 판정은 규칙의 출처로 합니다.',
+  marketNewsEmpty: '관련 소식이 없습니다.',
   // 테마 (#81, ADR-0088): 운영자가 이름·소개·기간으로 묶은 시장(N05 §7 '주제별 시장 묶음'). 화면 이름은
   // '테마'이고 순위·보상이 없다는 안내는 두지 않는다(ADR-0069 결정 4의 #81 '이름', 서비스 안내 #136이
   // 맡는다). 기간으로 예정·진행 중·종료를 나눠 보인다('진행 기간'). 공개 목록·테마 페이지·홈·시장 상세의
@@ -5498,6 +5551,10 @@ export const copy = {
   adminMarketWorkCancelRetract: '시장 취소 요청 철회',
   adminMarketWorkLink: '관련 시장 연결',
   adminMarketWorkUnlink: '관련 시장 연결 해제',
+  // 관련 소식 (#82, ADR-0184 I-23): 그 밖, 담당자와 시각만.
+  adminMarketWorkNewsCreate: '관련 소식 등록',
+  adminMarketWorkNewsUpdate: '관련 소식 수정',
+  adminMarketWorkNewsDelete: '관련 소식 삭제',
   adminMarketWorkFillClassificationRequest: '비정상 체결 분류 요청',
   adminMarketWorkFillClassificationApprove: '비정상 체결 분류 승인',
   adminMarketWorkFillClassificationReject: '비정상 체결 분류 반려',

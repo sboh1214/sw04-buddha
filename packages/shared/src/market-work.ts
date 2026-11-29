@@ -39,8 +39,9 @@ export type MarketWorkKind = (typeof MARKET_WORK_KINDS)[number];
  * - 지급: 정산 다시 시도 (145-7), 대사 보류 복구 (145-12 "대사 보류 복구는 지급"), and 판정 오류
  *   보상의 요청·승인·반려·철회 (#144, ADR-0166 — Coin paid out of the market's outcome, the same
  *   parity);
- * - 그 밖: 개설 검수 (제출·승인·반려·되돌림·일정 변경), 취소, 관련 시장, 대사 실행, 비정상 체결 분류,
- *   시장 제안 채택·연결, and the retired interim open and one-admin close.
+ * - 그 밖: 개설 검수 (제출·승인·반려·되돌림·일정 변경), 취소, 관련 시장, 관련 소식 (#82, ADR-0184 —
+ *   its 등록·수정·삭제), 대사 실행, 비정상 체결 분류, 시장 제안 채택·연결, and the retired interim
+ *   open and one-admin close.
  * Which of these are bound to a market by something other than their target (145-13: the other
  * end of a link, the market's reconciliation runs and hold recoveries, its fills'
  * classifications, a linked proposal) is the reader's (@buddha/db `market-work.ts`).
@@ -91,6 +92,9 @@ export const MARKET_WORK_ACTION_KIND = {
   market_cancel_retract: 'other',
   market_link: 'other',
   market_unlink: 'other',
+  market_news_create: 'other',
+  market_news_update: 'other',
+  market_news_delete: 'other',
   reconciliation_run: 'other',
   fill_classification_request: 'other',
   fill_classification_approve: 'other',
@@ -285,7 +289,8 @@ export type MarketWorkSource = (typeof MARKET_WORK_SOURCES)[number];
  *   in the details; 유동성 설정: its reason);
  * - `changed_items`: 초안 만들기·수정·검수 제출 and 개장 뒤 카테고리·태그·이미지 수정 — the changes
  *   ('바뀐 항목', 항목: 이전 → 새; ADR-0093 결정 3 #78, #172 14항);
- * - `actor_time`: 관련 시장, 시장 제안 채택·연결, 대사 실행 — 담당자와 시각만 (ADR-0068, ADR-0119);
+ * - `actor_time`: 관련 시장, 관련 소식 (82-6, ADR-0184), 시장 제안 채택·연결, 대사 실행 — 담당자와
+ *   시각만 (ADR-0068, ADR-0119);
  * - `retracted`: 요청 철회 — the reason is on the request's own entry;
  * - `system`: the worker's processing — the rule is the reason (the web names it from the type
  *   and the details; the no-fill cancel's stored sentence is returned as is).
@@ -353,6 +358,9 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_cancel_retract: 'retracted',
   market_link: 'actor_time',
   market_unlink: 'actor_time',
+  market_news_create: 'actor_time',
+  market_news_update: 'actor_time',
+  market_news_delete: 'actor_time',
   reconciliation_run: 'actor_time',
   fill_classification_request: 'recorded',
   fill_classification_approve: 'recorded',
