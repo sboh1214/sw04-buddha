@@ -1,6 +1,6 @@
 import {
   NICKNAME_HOLD_DAYS,
-  PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
+  PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
   WRITE_LIMIT_DAY_SECONDS,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -17,10 +17,13 @@ import { retentionPeriodText as kept } from './retention-periods';
 /**
  * 개인정보처리방침 (ADR-0044), following the items 「개인정보 보호법」 제30조 asks a policy to state,
  * revised by #137 (ADR-0176) to say what the code actually stores, for what, and for how long —
- * the list ADR-0170 결과 6 and the decision ADRs handed to #137 — and by #339 (ADR-0181) to state
- * the expired sessions' period (owner answers 339-1 and 339-2). #137's version is frozen in
- * privacy-2026-11-28.ts. Business facts are `{{placeholders}}` (business-info.ts). No external
- * legal review (D11).
+ * the list ADR-0170 결과 6 and the decision ADRs handed to #137 — by #339 (ADR-0181) to state the
+ * expired sessions' period (owner answers 339-1 and 339-2), and by #137's mail service revision
+ * (ADR-0182) to name Google Workspace, which receives, sends and keeps the customer centre's mail
+ * outside Korea (owner answers 137-11 to 137-14): the mail's row, the processor and the transfer
+ * abroad (제7조, made public under 법 제28조의8 제1항 제3호 가목 — the later articles move down
+ * one). #137's version is frozen in privacy-2026-11-28.ts, #339's in privacy-2026-11-29.ts.
+ * Business facts are `{{placeholders}}` (business-info.ts). No external legal review (D11).
  *
  * - **Items.** better-auth's `user`/`account`/`session` (email, password hash, the social provider's
  *   member id and email, the session's IP and browser), `phone_verifications` and
@@ -31,9 +34,12 @@ import { retentionPeriodText as kept } from './retention-periods';
  *   target, time and the liker's number hash), the write and link records of #187, reports (with the
  *   reporter's number hash), actions and 판정 이의, `admin_actions`, market proposals (with the
  *   proposer's number hash), watches and their events, search history (ADR-0061), notifications,
- *   market visits (#151, ADR-0170 — by notice on 정당한 이익, no consent) and the API's request log.
- *   No payment data: sales are closed and nothing is collected (D9). Every number hash is a
- *   '키 있는 해시' (owner answer 2 of 2026-11-27 on #137, ADR-0176).
+ *   market visits (#151, ADR-0170 — by notice on 정당한 이익, no consent), the API's request log
+ *   and the customer centre's mail (the mailbox at Google Workspace, ADR-0182) and phone (the
+ *   caller's number and time in the phone's call log until handled, owner answer 137-13; what was
+ *   asked is not written down — docs/OPERATIONS.md). No payment data:
+ *   sales are closed and nothing is collected (D9). Every number hash is a '키 있는 해시' (owner
+ *   answer 2 of 2026-11-27 on #137, ADR-0176).
  * - **Periods.** The nine retention settings are figures from POLICY_RETENTION_DAYS
  *   (@buddha/shared; owner answer 133-8, the values owner answer 2 on #137 and owner answer 339-1
  *   approved — a null would read '미정', `retention-periods.ts`); each `from` is the moment the
@@ -42,9 +48,18 @@ import { retentionPeriodText as kept } from './retention-periods';
  *   backups say what the deployment does now (owner answer 137-7): a session goes at a sign-out or
  *   a withdrawal, an expired one when its cookie comes back, and the expired ones nobody returns
  *   to once their period has passed since their expiry (#339, ADR-0181). Manual backups go when
- *   their purpose ends (owner answer 2, docs/OPERATIONS.md).
+ *   their purpose ends (owner answer 2, docs/OPERATIONS.md). The customer centre's mail is kept
+ *   CUSTOMER_MAIL_RETENTION_DAYS from a conversation's last mail by the mailbox's auto-delete, not
+ *   by the daily purge (owner answer 137-14).
+ * - **The transfer abroad** (제7조, ADR-0182): the items, the countries, when and how, the
+ *   recipient and its contact, the purpose, the period and how to refuse it (법 제28조의8 제2항);
+ *   the countries are the union of the data centres Google runs and the countries of the
+ *   subprocessors that may reach the mail without the company's choice, as Google's pages read on
+ *   2026-11-29. One who refuses it may still ask by the customer centre's phone (owner answer
+ *   137-13).
  * - **Numbers** (137-6 (a)): the age, the nickname hold's days and the write records' hours from
- *   their constants; the backups kept from the infrastructure (DAILY_BACKUPS_KEPT).
+ *   their constants; the backups kept from the infrastructure (DAILY_BACKUPS_KEPT); the mail's
+ *   period and Google's deletion from the constants below.
  *
  * Changing a word changes what members agreed to: add a version (versions.ts, and the `privacy`
  * consent version in CONSENT_DOCUMENTS) rather than rewriting this one in place.
@@ -58,6 +73,33 @@ import { retentionPeriodText as kept } from './retention-periods';
 export const DAILY_BACKUPS_KEPT = 7;
 
 /**
+ * The customer centre's mail, kept this many days from the last mail of its conversation, received
+ * or sent, the conversations still being handled excepted (owner answer 137-14, ADR-0182). Gmail's
+ * auto-delete, set to delete for good, keeps it (docs/OPERATIONS.md) — not a release setting the
+ * daily purge reads, so not in POLICY_RETENTION_DAYS. Written in days: the policy never says '3년'
+ * (legal.test.ts).
+ */
+export const CUSTOMER_MAIL_RETENTION_DAYS = 1_095;
+
+/**
+ * At most this many days after the company can no longer recover a mail it deleted, Google deletes
+ * it from its systems too, unless a law requires it to keep it: Google's Cloud Data Processing
+ * Addendum §6.1 (https://cloud.google.com/terms/data-processing-addendum), a term of the contract.
+ */
+export const GOOGLE_DELETION_MAX_DAYS = 180;
+
+/**
+ * The processor of the customer centre's mail and recipient of its transfer abroad: Google
+ * Workspace's contracting entity for a billing address in the APAC region but Australia, India and
+ * New Zealand, and the office address its page gives (https://cloud.google.com/terms/google-entity,
+ * last modified 2026-11-24, read 2026-11-29). It assumes a billing address in Korea, a reseller's
+ * as well (ADR-0182): a different entity on the invoice means a new version of the policy first.
+ */
+export const GOOGLE_MAIL_PROCESSOR = 'Google Asia Pacific Pte. Ltd.';
+export const GOOGLE_MAIL_PROCESSOR_ADDRESS =
+  '70 Pasir Panjang Road, #03-71, Mapletree Business City II Singapore 117371';
+
+/**
  * The write and link records' window (#187): a day of hours. Both windows are the same day
  * (WRITE_LIMIT_DAY_SECONDS, LINK_REPEAT_WINDOW_SECONDS — legal.test.ts holds them equal), and the
  * worker deletes a record an hour past it, hourly (`community.records_purge`,
@@ -68,7 +110,7 @@ const WRITE_RECORD_HOURS = WRITE_LIMIT_DAY_SECONDS / 3_600;
 export const PRIVACY: LegalDocument = {
   title: copy.legalPrivacyTitle,
   numbering: 'article',
-  effectiveDate: PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
+  effectiveDate: PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
   intro: [
     paragraph(
       '회사(상호: {{companyName}}, 이하 "회사")는 「개인정보 보호법」 등 관계 법령에 따라 {{serviceName}} 서비스 이용자의 개인정보를 보호하고, 이와 관련한 고충을 빠르고 원활하게 처리하기 위해 다음과 같이 개인정보처리방침을 정하여 공개합니다.',
@@ -209,6 +251,16 @@ export const PRIVACY: LegalDocument = {
               `로그아웃하거나 탈퇴할 때 지웁니다. 만료된 세션은 그 쿠키로 다시 접속할 때 지우며, 다시 접속하지 않은 만료 세션의 보관 기간은 ${kept('expired_sessions', '만료된 때부터')}입니다.`,
             ],
             [
+              '고객센터 주소({{email}})로 주고받은 메일(보낸 사람의 이메일 주소와 이름, 제목·본문·첨부 파일과 그 안에 적은 정보, 받은 시각과 발신 인증 결과 같은 메일의 머리 정보, 회사가 보낸 회신, 운영자가 메일에 단 표시와 메모)',
+              '문의와 불만 처리, 휴대전화 번호 변경, 제재 이의, 결과 확정 뒤의 판정 오류 제보, 개인정보 보호책임자에게 하는 요구의 처리와 회신',
+              `보관 기간은 같은 대화의 마지막 메일을 받거나 보낸 때부터 ${CUSTOMER_MAIL_RETENTION_DAYS.toLocaleString('ko-KR')}일이며, 탈퇴한 뒤에도 그 기간까지 보관합니다. 기간이 지난 메일은 메일함의 자동 삭제 설정으로 지우고, 처리 중인 문의·요구와 제재 이의의 메일은 처리가 끝날 때까지 보관합니다.`,
+            ],
+            [
+              '고객센터 전화로 받은 문의와 요구(건 사람의 전화번호와 통화 시각, 말한 요구의 내용)',
+              '문의와 불만 처리, 결과 확정 뒤의 판정 오류 제보, 개인정보에 관한 권리 요구의 처리와 회신(본인확인한 휴대전화 번호로 다시 걸어 하는 본인 확인 포함)',
+              '요구의 내용은 따로 적어 두지 않습니다. 고객센터 전화기의 통화 기록은 그 문의·요구의 처리가 끝나면 지웁니다.',
+            ],
+            [
               '서버의 요청 기록(요청 방법과 경로, IP 주소, 시각)',
               '운영과 보안, 장애 대응',
               '서버 로그의 용량 한도 안에서 오래된 것부터 지우며, 배포로 서버 프로그램을 새로 띄우면 함께 지워집니다.',
@@ -226,7 +278,7 @@ export const PRIVACY: LegalDocument = {
       blocks: [
         numbered(
           '회사는 회원이 탈퇴할 때까지 개인정보를 보유하며, 탈퇴하면 지체 없이 파기합니다. 다만 제2조의 표에 탈퇴한 뒤에도 보관한다고 적거나 기간을 두지 않는다고 적은 정보는 표에 적은 대로 보관합니다.',
-          '보관 기간이 지난 기록은 매일 한 번 하는 처리에서 지웁니다. 처리 중인 신고·운영 조치·판정 이의와 처리를 기다리는 시장 제안의 기록은 처리가 끝날 때까지 보관합니다.',
+          '보관 기간이 지난 기록은 매일 한 번 하는 처리에서 지웁니다(고객센터 메일은 제2조의 표에 적은 대로 메일함의 자동 삭제 설정으로 지웁니다). 처리 중인 신고·운영 조치·판정 이의와 처리를 기다리는 시장 제안의 기록은 처리가 끝날 때까지 보관합니다.',
           '회사가 보관 기간을 바꾸려면 이 개인정보처리방침을 먼저 개정합니다.',
         ),
       ],
@@ -266,7 +318,12 @@ export const PRIVACY: LegalDocument = {
             [
               '{{hostingProvider}}',
               '서버와 데이터베이스 운영(호스팅), 이미지 저장, 백업, 이메일 발송(Amazon SES)',
-              '서비스 운영에 필요한 개인정보 전부. 데이터는 {{hostingRegion}}(대한민국)에 보관합니다.',
+              '고객센터 메일을 뺀, 서비스 운영에 필요한 개인정보. 데이터는 {{hostingRegion}}(대한민국)에 보관합니다.',
+            ],
+            [
+              `${GOOGLE_MAIL_PROCESSOR}(Google Workspace)`,
+              '고객센터 주소({{email}})의 메일 수신·발송·보관',
+              '고객센터 주소로 주고받은 메일과 첨부 파일, 운영자가 메일에 단 표시와 메모. 대한민국 밖에서 보관·처리하며, 국외 이전의 내용과 재수탁자는 제7조에 적습니다.',
             ],
           ],
         ),
@@ -277,12 +334,58 @@ export const PRIVACY: LegalDocument = {
       ],
     },
     {
+      heading: '개인정보의 국외 이전',
+      blocks: [
+        paragraph(
+          '회사는 고객센터 주소({{email}})로 주고받는 메일의 수신·발송·보관을 Google Workspace에 맡기며, 이 메일은 대한민국 밖에서 보관·처리됩니다. 국외 이전의 근거와 내용은 다음과 같습니다.',
+        ),
+        table(
+          '개인정보의 국외 이전',
+          ['구분', '내용'],
+          [
+            [
+              '근거',
+              '「개인정보 보호법」 제28조의8 제1항 제3호 가목: 정보주체와의 계약의 체결 및 이행을 위하여 개인정보의 처리위탁·보관이 필요한 경우로서, 같은 조 제2항 각 호의 사항을 이 개인정보처리방침에 공개합니다.',
+            ],
+            [
+              '이전하는 개인정보',
+              '고객센터 주소로 주고받은 메일: 보낸 사람의 이메일 주소와 이름, 제목·본문·첨부 파일과 그 안에 적은 정보, 메일의 머리 정보, 회사가 보낸 회신, 운영자가 메일에 단 표시와 메모',
+            ],
+            [
+              '이전 국가',
+              '미국, 캐나다, 멕시코, 브라질, 아르헨티나, 칠레, 우루과이, 아일랜드, 영국, 네덜란드, 벨기에, 덴마크, 핀란드, 독일, 프랑스, 이탈리아, 스페인, 스웨덴, 스위스, 폴란드, 이스라엘, 인도, 필리핀, 일본, 대만, 홍콩, 싱가포르, 말레이시아, 호주, 뉴질랜드. 이 국가·지역은 Google이 공개한 곳입니다: Google이 데이터센터를 운영하는 곳, 그리고 Google과 그 재수탁자가 데이터센터 운영·서비스 유지보수·계정 침해와 남용의 검토를 위해 메일을 보관하거나 처리할 수 있는 곳입니다. 회사는 Google의 기술 지원에 메일함 접근을 허용하지 않으므로, 기술 지원만 맡는 재수탁자의 국가는 적지 않습니다.',
+            ],
+            [
+              '이전 시기와 방법',
+              '메일을 주고받거나 메일에 표시·메모를 달 때마다 정보통신망으로 전송되어 Google의 시스템에 보관됩니다. 곧 보낸 사람의 메일 서버가 Google의 메일 서버로 보낼 때, 회사가 회신을 보낼 때, 운영자가 메일에 표시나 메모를 달 때입니다. 회사가 보내는 회신은 먼저 암호화(TLS)를 시도하며, 받는 메일 서버가 이를 지원하지 않으면 암호화 없이 전달될 수 있습니다. 받는 메일의 암호화 여부는 보낸 사람의 메일 서버에 따릅니다.',
+            ],
+            [
+              '이전받는 자',
+              `${GOOGLE_MAIL_PROCESSOR}(싱가포르, 연락처: ${GOOGLE_MAIL_PROCESSOR_ADDRESS}). 재수탁자는 Google LLC(미국) 등 Google 그룹 회사와 Wipro 등 제3자 회사입니다. 그 목록과 업무·국가는 Google Workspace 수탁자 목록(https://workspace.google.com/intl/en/terms/subprocessors.html)에서 볼 수 있습니다.`,
+            ],
+            [
+              '이용 목적',
+              '회사가 맡긴 고객센터 메일의 수신·발송·보관, 그리고 그 서비스의 제공·보안·모니터링(계정 침해·남용의 검토와 기술 문제의 해결을 포함합니다)',
+            ],
+            [
+              '보유·이용 기간',
+              `제2조의 표에서 고객센터 메일 행에 적은 기간. 회사가 지운 메일은 회사가 더는 되살릴 수 없게 된 때부터 Google과 맺은 계약에 따라 최대 ${String(GOOGLE_DELETION_MAX_DAYS)}일 안에 Google의 시스템에서도 지워집니다. 다만 법령이 보관을 요구하는 경우는 그렇지 않습니다.`,
+            ],
+          ],
+        ),
+        paragraph(
+          '국외 이전을 원하지 않으면 고객센터 주소로 메일을 보내지 않고 회사가 보낸 메일에 답장하지 않는 방법으로 거부할 수 있습니다. 이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 위임장 제출은 할 수 없습니다. 그 밖의 문의와 개인정보에 관한 권리 요구(이미 보낸 메일의 삭제 요구를 포함합니다)는 고객센터 전화({{phone}})로 할 수 있습니다. MY의 설정 화면에서 하는 확인과 수정, 신고, 판정 이의, 시장 제안, 탈퇴는 국외 이전 없이 그대로 할 수 있습니다.',
+        ),
+      ],
+    },
+    {
       heading: '개인정보의 파기 절차와 방법',
       blocks: [
         numbered(
           '회사는 보유 기간이 지났거나 처리 목적을 달성한 개인정보를 지체 없이 파기합니다.',
           '전자 파일 형태의 정보는 복구할 수 없는 방법으로 삭제하고, 종이에 출력한 정보는 분쇄하거나 소각합니다.',
           `데이터베이스에서 지운 정보도 장애 복구를 위한 매일 자동 백업에는 남아 있습니다. 자동 백업은 지금 설정으로 최근 ${String(DAILY_BACKUPS_KEPT)}개까지 두고, 그보다 오래된 것은 지웁니다.`,
+          '고객센터 메일은 메일함에서 지운 뒤에도 Google의 시스템에 남을 수 있으며, 제7조에 적은 대로 지워집니다.',
           '운영자가 작업을 위해 따로 만든 백업(데이터베이스 덤프, 서버 디스크의 스냅샷)은 그 목적이 끝나면 지웁니다.',
         ),
       ],
@@ -292,7 +395,7 @@ export const PRIVACY: LegalDocument = {
       blocks: [
         numbered(
           '회원은 언제든지 자신의 개인정보에 대해 열람, 정정·삭제, 처리정지, 동의 철회를 요구할 수 있습니다.',
-          '닉네임, 이메일 주소, 실명은 MY의 설정 화면에서 직접 확인하고 고칠 수 있습니다. 휴대전화 번호는 고객센터를 통해서만 바꿀 수 있습니다. 마케팅 정보 수신 동의는 MY의 설정 화면에서 켜고 끌 수 있습니다. 그 밖의 요구는 개인정보 보호책임자에게 이메일({{email}})로 할 수 있으며, 회사는 지체 없이 조치합니다.',
+          '닉네임, 이메일 주소, 실명은 MY의 설정 화면에서 직접 확인하고 고칠 수 있습니다. 휴대전화 번호는 고객센터 이메일({{email}})로 요청해야만 바꿀 수 있습니다. 마케팅 정보 수신 동의는 MY의 설정 화면에서 켜고 끌 수 있습니다. 그 밖의 요구는 개인정보 보호책임자에게 이메일({{email}})로 하거나 고객센터 전화({{phone}})로 할 수 있으며, 회사는 지체 없이 조치합니다.',
           '권리 행사는 법정대리인이나 회원에게서 위임을 받은 사람을 통해서도 할 수 있습니다. 이 경우 위임장을 제출해야 합니다.',
           '법령에서 보존을 요구하는 정보는 삭제를 요구하더라도 그 기간 동안 보관될 수 있으며, 법령이 정한 경우에는 열람이나 처리정지 요구가 제한될 수 있습니다.',
           '회원은 자신의 개인정보를 정확하고 최신의 상태로 유지해야 하며, 다른 사람의 개인정보를 도용해서는 안 됩니다.',
@@ -316,8 +419,8 @@ export const PRIVACY: LegalDocument = {
         paragraph('회사는 개인정보를 안전하게 처리하기 위해 다음 조치를 합니다.'),
         numbered(
           '관리적 조치: 개인정보에 접근할 수 있는 사람을 최소한으로 제한하고, 접근 권한을 업무에 필요한 범위로 관리합니다.',
-          '기술적 조치: 비밀번호를 복원할 수 없는 방식으로 암호화하여 저장하고, 모든 통신 구간을 암호화(HTTPS)하며, 데이터베이스 접근 권한을 제한합니다.',
-          '물리적 조치: 개인정보를 저장하는 서버를 {{hostingProvider}}의 데이터센터에서 운영하여 물리적 접근을 통제합니다.',
+          '기술적 조치: 비밀번호를 복원할 수 없는 방식으로 암호화하여 저장하고, 웹·앱과 서버가 주고받는 통신을 암호화(HTTPS)하며, 데이터베이스 접근 권한을 제한합니다. 고객센터 메일의 전송은 제7조에 적었습니다.',
+          '물리적 조치: 개인정보를 저장하는 서버를 {{hostingProvider}}의 데이터센터에서 운영하여 물리적 접근을 통제합니다. 고객센터 메일은 Google이 운영하는 데이터센터에 보관되며, 그 보안 조치는 Google과 맺은 계약이 정합니다.',
         ),
       ],
     },
@@ -370,7 +473,7 @@ export const PRIVACY: LegalDocument = {
   ],
   addendum: [
     paragraph(
-      `이 개인정보처리방침은 ${effectiveDateText(PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE)}부터 시행합니다.`,
+      `이 개인정보처리방침은 ${effectiveDateText(PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE)}부터 시행합니다.`,
     ),
   ],
 };

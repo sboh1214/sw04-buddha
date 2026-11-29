@@ -85,14 +85,23 @@ export const LEGAL_FIRST_EFFECTIVE_DATE = '2026-11-28';
 
 /**
  * The 시행일 of the 개인정보처리방침's second version (#339, ADR-0181): the expired sessions' period
- * (owner answers 339-1 and 339-2). Like #137's, it takes effect when it is published — the day of
- * its production deploy, in KST, before the launch (owner answer 339-3) — so this is that day,
- * set when the pull request is merged and deployed. The web's 개인정보처리방침 reads it from here
- * (`effectiveDate`, apps/web/src/legal/privacy.ts), and so do the `privacy` consent item's version
- * below, the generated API contract (`pnpm api:openapi`) and the e2e copy
- * (apps/web/e2e/consent-versions.ts).
+ * (owner answers 339-1 and 339-2). Like #137's, it took effect when it was published — the day of
+ * its production deploy, in KST, before the launch (owner answer 339-3). The `privacy` consent
+ * item's version below reads it from here; the policy's archived version
+ * (apps/web/src/legal/privacy-2026-11-29.ts) writes the date out as a literal.
  */
 export const PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE = '2026-11-29';
+
+/**
+ * The 시행일 of the 개인정보처리방침's third version (#137, ADR-0182): Google Workspace receives,
+ * sends and keeps the customer centre's mail, a processor that keeps it outside Korea (owner
+ * answers 137-11, 137-13 and 137-14). It takes effect when it is published — the day of its
+ * production deploy, in KST (owner answer 137-12) — so this is that day, set when the pull request
+ * is merged and deployed. The web's 개인정보처리방침 reads it from here (`effectiveDate`,
+ * apps/web/src/legal/privacy.ts), and so do the `privacy` consent item's version below, the
+ * generated API contract (`pnpm api:openapi`) and the e2e copy (apps/web/e2e/consent-versions.ts).
+ */
+export const PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE = '2026-11-30';
 
 export const CONSENT_DOCUMENTS: ConsentDocuments = {
   // The revision (#137) changes members' rights — paid Coin's charge and refund are gone, and the
@@ -108,13 +117,17 @@ export const CONSENT_DOCUMENTS: ConsentDocuments = {
   // The 개인정보처리방침 (items, retention periods, processors) and the consent text's retention
   // periods (owner answer 137-5) are revised with it. #339's revision of the policy (ADR-0181)
   // states the expired sessions' period: announced, not asked again (owner answer 339-3 — the
-  // re-initialization before the first market leaves no member to ask).
+  // re-initialization before the first market leaves no member to ask). #137's mail service
+  // revision (ADR-0182) adds the customer centre's mail, its processor and its transfer abroad,
+  // made public in the policy (「개인정보 보호법」 제28조의8 제1항 제3호 가목): announced, not asked
+  // again (owner answer 137-12).
   privacy: {
     required: true,
     versions: [
       { version: 'draft-2026-10-18', requiresReconsent: true },
       { version: LEGAL_FIRST_EFFECTIVE_DATE, requiresReconsent: true },
       { version: PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE, requiresReconsent: false },
+      { version: PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE, requiresReconsent: false },
     ],
   },
   // The age check's line and the marketing text are unchanged: no version (only the changed items

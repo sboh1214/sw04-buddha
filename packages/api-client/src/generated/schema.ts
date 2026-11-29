@@ -8598,7 +8598,7 @@ export type components = {
                     /** @enum {boolean} */
                     agreed: true;
                     /** @enum {string} */
-                    version: "2026-11-29";
+                    version: "2026-11-30";
                 };
                 terms?: {
                     /** @enum {boolean} */

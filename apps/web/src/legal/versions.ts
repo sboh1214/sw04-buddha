@@ -1,6 +1,7 @@
 import type { LegalDocument } from './document';
 import { PRIVACY } from './privacy';
 import { PRIVACY_2026_11_28 } from './privacy-2026-11-28';
+import { PRIVACY_2026_11_29 } from './privacy-2026-11-29';
 import { REFUND } from './refund';
 import { TERMS } from './terms';
 
@@ -27,8 +28,9 @@ export const LEGAL_VERSIONS: Readonly<
   Record<LegalDocumentKind, readonly [LegalDocument, ...LegalDocument[]]>
 > = {
   terms: [TERMS],
-  // #137's version, then #339's (ADR-0181), which states the expired sessions' period.
-  privacy: [PRIVACY_2026_11_28, PRIVACY],
+  // #137's version, then #339's (ADR-0181), which states the expired sessions' period, then #137's
+  // mail service revision (ADR-0182), which adds the customer-centre mail and its transfer abroad.
+  privacy: [PRIVACY_2026_11_28, PRIVACY_2026_11_29, PRIVACY],
   refund: [REFUND],
 };
 
