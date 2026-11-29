@@ -2047,22 +2047,27 @@ test.describe('근거 글', () => {
       },
     });
     // The first line selected in the held editor, as the browser selects it there: through to
-    // the next line's start.
+    // the next line's start. The editor takes the page's selection only on the `selectionchange`
+    // the browser fires after the click, about a frame later, and a read made at once can come
+    // first and find the editor's selection from before the click (the first line's start):
+    // waited for.
     await editor.locator('p').first().click({ clickCount: 3 });
-    expect(
-      await editor.evaluate((root) => {
-        const { selection } = (
-          root as HTMLElement & {
-            editor: {
-              state: {
-                selection: { $to: { parentOffset: number; parent: { textContent: string } } };
+    await expect
+      .poll(() =>
+        editor.evaluate((root) => {
+          const { selection } = (
+            root as HTMLElement & {
+              editor: {
+                state: {
+                  selection: { $to: { parentOffset: number; parent: { textContent: string } } };
+                };
               };
-            };
-          }
-        ).editor.state;
-        return { offset: selection.$to.parentOffset, line: selection.$to.parent.textContent };
-      }),
-    ).toEqual({ offset: 0, line: '둘째 줄' });
+            }
+          ).editor.state;
+          return { offset: selection.$to.parentOffset, line: selection.$to.parent.textContent };
+        }),
+      )
+      .toEqual({ offset: 0, line: '둘째 줄' });
     expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toContain(
       '기다리던 근거 출처',
     );
