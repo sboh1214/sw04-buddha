@@ -193,9 +193,12 @@ const notFound = (what: 'Market' | 'Order') =>
  *   the anonymous public row (`marketTradeEvent`: no owner, order, taker direction or account
  *   type; #121, ADR-0116). In the transaction, last, the notices of the resting orders the
  *   intake filled (#134, ADR-0158: `order_filled` to each person whose resting order it met —
- *   never the submitter, whose answer is its result, 52-2), and after COMMIT `user:notification`
- *   to each person they reached. Nothing for a replay, a refusal, a rejected order, one that only
- *   rests, or a rollback.
+ *   never the submitter, whose answer is its result, 52-2) and, in the same one call, the 가격
+ *   변동 알림 `placeOrder` built when the fills changed the market price (#146, ADR-0183:
+ *   `market_price_moved` to the market's watchers with the switch on, both settings '승인됨' and
+ *   the 24-hour change at the threshold — never the submitter of this request, 146-7·146-15, a
+ *   resting owner included), and after COMMIT `user:notification` to each person they reached.
+ *   Nothing for a replay, a refusal, a rejected order, one that only rests, or a rollback.
  * - 취소 (`cancel`, #178, ADR-0113): the whole remainder of one of the session's live orders, ended
  *   in one transaction by `cancelOrder` (@buddha/db order-cancel.ts: the market's lock, the order
  *   again under it, the owner's Coin account, then the release and the row as 취소 완료(본인 취소))
@@ -284,8 +287,10 @@ export class OrderService {
               replayed: result.kind === 'replayed',
             };
             const placed = result.kind === 'placed' ? result : null;
-            // #134 (ADR-0158, 52-2): the resting persons' fill notices, last in the transaction
-            // (ADR-0157 결정 4: one call, after the reads too). A replay wrote nothing: none.
+            // #134 (ADR-0158, 52-2): the resting persons' fill notices, and the price alerts of a
+            // price-changing intake (#146, ADR-0183 — built in placeOrder, the submitter never
+            // among them), last in the transaction (ADR-0157 결정 4: one call, after the reads
+            // too). A replay wrote nothing: none.
             const notified = placed
               ? notifiedUserIds(await createNotifications(tx, placed.notifications))
               : [];

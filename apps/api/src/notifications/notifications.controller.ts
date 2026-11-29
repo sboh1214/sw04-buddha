@@ -153,7 +153,7 @@ export class MeNotificationsController {
     operationId: 'getMyNotificationSettings',
     summary:
       'The account’s notification settings (수신 설정, #56): whether each category (trade, ' +
-      'market, community — those with a notification type) is on; every one starts on',
+      'market, community, price — those with a notification type) is on; every one starts on',
   })
   @ApiData(notificationSettingsSchema)
   @ApiErrors('UNAUTHENTICATED', 'NOT_FOUND')

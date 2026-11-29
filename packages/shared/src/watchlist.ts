@@ -1,6 +1,13 @@
 import * as z from 'zod';
+import { pageMetaSchema } from './api/envelope.js';
 import { cursorQuerySchema } from './api/pagination.js';
-import { MARKET_SORTS, marketCategoryFilterSchema, publicMarketStatusSchema } from './market.js';
+import {
+  MARKET_SORTS,
+  marketCategoryFilterSchema,
+  marketSummarySchema,
+  publicMarketStatusSchema,
+} from './market.js';
+import { priceAlertRuleSchema } from './price-alerts.js';
 
 /**
  * 관심 시장 (#89, ADR-0064): the markets an account keeps an eye on, from the detail page's
@@ -8,7 +15,9 @@ import { MARKET_SORTS, marketCategoryFilterSchema, publicMarketStatusSchema } fr
  * watched, an ended market stays until the member removes it, the list is newest watch first
  * and draws market cards, there is no cap, and nobody but the member sees a watchlist or how
  * many watch a market (#37) — so no public shape here or anywhere carries one (the `watchlist`
- * item of PRIVATE_DATA). Watching never touches an order, a position or a price.
+ * item of PRIVATE_DATA). Watching never touches an order, a position or a price. Each watch
+ * carries its 가격 변동 알림 switch (#146, ADR-0183; 146-2, 146-12 — price-alerts.ts), private like
+ * the watch itself: nobody sees who turned a market's on, or how many did.
  */
 
 /**
@@ -45,10 +54,21 @@ export const watchlistQuerySchema = cursorQuerySchema.extend({
 export type WatchlistQuery = z.infer<typeof watchlistQuerySchema>;
 
 /**
- * Whether the caller watches one market: the answer of `GET` and `PUT /me/watchlist/:marketId`.
- * The caller's own state only; there is no count of anybody's.
+ * Whether the caller watches one market, and its 가격 변동 알림 (#146, ADR-0183): the answer of
+ * `GET` and `PUT /me/watchlist/:marketId` and of `PUT /me/watchlist/:marketId/price-alert`. The
+ * caller's own state only; there is no count of anybody's.
+ * - `priceAlert`: the watch's switch (`market_watches.price_alert`, 146-2 — off on every new watch),
+ *   false whenever `watched` is false;
+ * - `priceAlertRule`: the rule in force (146-9 — threshold and interval, both '승인됨', 146-4), null
+ *   otherwise; never a 설계 제안 or 시험값 value. Null is the '준비 중' line (146-16).
  */
-export const watchStateSchema = z.object({ watched: z.boolean() }).meta({ id: 'WatchState' });
+export const watchStateSchema = z
+  .object({
+    watched: z.boolean(),
+    priceAlert: z.boolean(),
+    priceAlertRule: priceAlertRuleSchema.nullable(),
+  })
+  .meta({ id: 'WatchState' });
 export type WatchState = z.infer<typeof watchStateSchema>;
 
 /**
@@ -67,3 +87,51 @@ export const updateWatchBodySchema = z
   })
   .meta({ id: 'UpdateWatchBody' });
 export type UpdateWatchBody = z.infer<typeof updateWatchBodySchema>;
+
+/**
+ * `PUT /me/watchlist/:marketId/price-alert` (#146, ADR-0183; 146-2, 146-8, 146-12): turn one
+ * watched market's 가격 변동 알림 on (`enabled` true) or off, and the account the screen shows (as
+ * `UpdateWatchBody`). Both keys are required.
+ */
+export const updatePriceAlertBodySchema = z
+  .object({
+    enabled: z.boolean(),
+    /** The signed-in user id the screen is showing (better-auth `user.id`, text). */
+    expectedAccountId: z.string().min(1).max(255),
+  })
+  .meta({ id: 'UpdatePriceAlertBody' });
+export type UpdatePriceAlertBody = z.infer<typeof updatePriceAlertBodySchema>;
+
+/**
+ * Why turning a market's 가격 변동 알림 ON is refused (PRICE_ALERT_NOT_ALLOWED, 409,
+ * `details.reason`); turning it off never is:
+ * - `not_watched`: the caller does not watch the market (the switch is the watch's, 146-2);
+ * - `market_ended`: the market is past 146-8's 마감 — a status from 거래 마감 on, or an OPEN or
+ *   PAUSED market whose `close_at` has passed before the worker's transition (ADR-0183 I-12,
+ *   `canEnablePriceAlert`).
+ */
+export const PRICE_ALERT_REFUSALS = ['not_watched', 'market_ended'] as const;
+export type PriceAlertRefusal = (typeof PRICE_ALERT_REFUSALS)[number];
+export const priceAlertNotAllowedDetailsSchema = z.object({
+  reason: z.enum(PRICE_ALERT_REFUSALS),
+});
+export type PriceAlertNotAllowedDetails = z.infer<typeof priceAlertNotAllowedDetailsSchema>;
+
+/**
+ * One row of `GET /me/watchlist` (#146): the `GET /markets` row the card draws, and the watch's
+ * 가격 변동 알림 switch (146-12: MY 관심 시장 turns it on and off too).
+ */
+export const watchlistItemSchema = marketSummarySchema
+  .extend({ priceAlert: z.boolean() })
+  .meta({ id: 'WatchlistItem' });
+export type WatchlistItem = z.infer<typeof watchlistItemSchema>;
+
+/**
+ * The meta of a `GET /me/watchlist` page (#146): the cursor, and the rule in force as
+ * `WatchState.priceAlertRule` says it (146-9 — every page carries it, so MY reads it from its
+ * first page).
+ */
+export const watchlistPageMetaSchema = pageMetaSchema
+  .extend({ priceAlertRule: priceAlertRuleSchema.nullable() })
+  .meta({ id: 'WatchlistPageMeta' });
+export type WatchlistPageMeta = z.infer<typeof watchlistPageMetaSchema>;

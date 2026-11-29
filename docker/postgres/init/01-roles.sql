@@ -34,11 +34,12 @@
 --                   UPDATE but of its categories_off column; post_comment_counts: SELECT
 --                   only, written by its trigger; market_visits: no UPDATE, INSERT of
 --                   user_id and market_id only; market_visit_collection: SELECT only;
---                   signup_allowlist: no UPDATE) are applied later by migrations with REVOKE
+--                   signup_allowlist: no UPDATE; market_watches: no UPDATE but of its
+--                   price_alert column) are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -148,4 +149,8 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- 0083 (#330: signup_allowlist: UPDATE): a 가입 허용 목록 entry — the keyed hash of a number —
 -- is added and removed by one admin with a reason and emptied by another admin's approval, never
 -- changed; buddha_app keeps SELECT, INSERT and DELETE.
+-- 0085 (#146: market_watches: UPDATE — then GRANT UPDATE (price_alert), the watch's 가격 변동 알림
+-- switch): it keeps SELECT, INSERT (a watch, ON CONFLICT DO NOTHING) and DELETE (an unwatch, the
+-- closure); no app write moves a watch's user_id, market_id or watched_at, and the column grant is
+-- enough for a row lock.
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

@@ -11030,7 +11030,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         [{ type: 'Bad-Type' }, 'notifications_type_check'],
         [{ type: 'a' }, 'notifications_type_check'],
         [{ type: '1st_type' }, 'notifications_type_check'],
-        [{ category: 'price' }, 'notifications_category_check'],
+        [{ category: 'email' }, 'notifications_category_check'],
         [{ params: ['x'] as never }, 'notifications_params_check'],
         [{ params: 'x' as never }, 'notifications_params_check'],
         [{ target: { slug: market.slug } as never }, 'notifications_target_check'],
@@ -11255,18 +11255,19 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       const where = eq(notificationInboxes.userId, member.id);
       const set = (value: SQL) =>
         t.db.update(notificationInboxes).set({ categoriesOff: value }).where(where);
-      // Every subset of the three is a setting (52-21: each can be off, none is locked).
+      // Every subset of the four is a setting (52-21: each can be off, none is locked; #146's
+      // 가격 변동 since migration 0085).
       for (let mask = 0; mask < 1 << NOTIFICATION_CATEGORIES.length; mask++) {
         const off = NOTIFICATION_CATEGORIES.filter((_, bit) => (mask & (1 << bit)) !== 0);
         await t.db.update(notificationInboxes).set({ categoriesOff: off }).where(where);
         expect((await inboxOf(member.id))[0]!.categoriesOff, off.join()).toEqual(off);
       }
-      // No price item and no channel (#56 AC 9), no null, no unknown word.
+      // No channel (#56 AC 9), no null, no unknown word.
       for (const bad of [
-        sql`ARRAY['price']::text[]`,
         sql`ARRAY['email']::text[]`,
         sql`ARRAY['push']::text[]`,
-        sql`ARRAY['trade', 'price']::text[]`,
+        sql`ARRAY['trade', 'email']::text[]`,
+        sql`ARRAY['price', 'push']::text[]`,
         sql`ARRAY[NULL]::text[]`,
         sql`ARRAY['market', NULL]::text[]`,
         sql`ARRAY['TRADE']::text[]`,
@@ -11763,7 +11764,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // Migration 0021: a two-person request is decided in place, never removed.
       expect(privs('approval_requests')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
       // Migration 0023 (#89): an unwatch deletes the current row; the history is append-only.
-      expect(privs('market_watches')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
+      // Migration 0085 (#146): of a watch, only its price-alert switch is updated (a column grant).
+      expect(privs('market_watches')).toEqual(['DELETE', 'INSERT', 'SELECT']);
       expect(privs('market_watch_events')).toEqual(['INSERT', 'SELECT']);
       // Migration 0025 (#15): the member deletes a recorded search, one term or all of them; and
       // migration 0026 took UPDATE away — a recorded search is never changed in place, which is
@@ -11818,6 +11820,50 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(privs('market_rule_versions')).toEqual(['INSERT', 'SELECT']);
       // Migration 0058 (#142): a 판정 지연 기록 too — a change is a new record, none withdrawn.
       expect(privs('market_judgement_delays')).toEqual(['INSERT', 'SELECT']);
+    });
+
+    it('holds a watch’s price-alert switch: NOT NULL, off by default, the one column buddha_app may update (#146, migration 0085)', async () => {
+      const { user: u } = await createUser(t.db);
+      const market = await createMarket(t.db);
+      const { watch } = await createWatch(t.db, { userId: u.id, marketId: market.id });
+      // 146-2: every new watch starts off.
+      expect(watch.priceAlert).toBe(false);
+      const { rows: columns } = await t.db.execute<{ column: string; privilege: string }>(sql`
+        SELECT column_name AS "column", privilege_type AS privilege
+        FROM information_schema.column_privileges
+        WHERE grantee = 'buddha_app' AND table_schema = 'public' AND table_name = 'market_watches'
+          AND privilege_type = 'UPDATE'`);
+      expect(columns).toEqual([{ column: 'price_alert', privilege: 'UPDATE' }]);
+      const mine = and(eq(marketWatches.userId, u.id), eq(marketWatches.marketId, market.id));
+      await t.db.update(marketWatches).set({ priceAlert: true }).where(mine);
+      expect((await t.db.select().from(marketWatches).where(mine))[0]).toEqual({
+        ...watch,
+        priceAlert: true,
+      });
+      await expect(
+        t.db
+          .update(marketWatches)
+          .set({ priceAlert: null as never })
+          .where(mine),
+      ).rejects.toSatisfy((e) => sqlState(e) === '23502');
+      const other = await createMarket(t.db);
+      for (const set of [
+        { watchedAt: new Date() },
+        { userId: 'moved' },
+        { marketId: other.id },
+      ] as const) {
+        await expect(
+          t.db.update(marketWatches).set(set).where(mine),
+          JSON.stringify(Object.keys(set)),
+        ).rejects.toSatisfy((e) => sqlState(e) === '42501');
+      }
+      // The row lock the closure's delete and a key-share reader would take is still allowed.
+      await t.db.transaction(async (tx) => {
+        const { rows } = await tx.execute(
+          sql`SELECT user_id FROM market_watches WHERE user_id = ${u.id} FOR UPDATE`,
+        );
+        expect(rows).toHaveLength(1);
+      });
     });
 
     it('cannot UPDATE or DELETE a watch event, and refuses an action outside the list (#95)', async () => {

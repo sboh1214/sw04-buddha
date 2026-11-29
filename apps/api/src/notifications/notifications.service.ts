@@ -126,7 +126,8 @@ export function toNotificationSettings(
 
 /**
  * Refuses a category 수신 설정 does not take (56-2: one with no type yet has no switch) — 400 that
- * names the path parameter, before anything is written. Unreachable today: all three have types.
+ * names the path parameter, before anything is written. Unreachable today: all four have types
+ * (가격 변동's `market_price_moved` came with it, #146, ADR-0183).
  */
 export function assertSettingCategory(
   category: NotificationCategory,

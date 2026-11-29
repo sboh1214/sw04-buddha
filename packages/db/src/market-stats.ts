@@ -77,6 +77,24 @@ export async function newHumanParticipants(
   return ids.length - before;
 }
 
+/**
+ * The last of an intake's fills by (`created_at`, `id`): the fill whose YES value is the market's
+ * 시장가격 after the intake (`recordFillStats`' `last_price`, the badge's `lastPrice`). An intake's
+ * fills share one instant, so it is the last in walk order. RangeError on an empty list.
+ */
+export function lastFillOf<Fill extends Pick<FillRow, 'id' | 'createdAt'>>(
+  fills: readonly Fill[],
+): Fill {
+  if (fills.length === 0) throw new RangeError('an intake with no fill has no last fill');
+  let last = fills[0]!;
+  for (const fill of fills) {
+    const at = fill.createdAt.getTime();
+    const lastAt = last.createdAt.getTime();
+    if (at > lastAt || (at === lastAt && fill.id > last.id)) last = fill;
+  }
+  return last;
+}
+
 export interface RecordFillStatsInput {
   marketId: string;
   /** The fills this intake recorded, every one of `marketId` (at least one). */
@@ -110,17 +128,14 @@ export async function recordFillStats(
   if (!(Number.isInteger(newParticipants) && newParticipants >= 0)) {
     throw new RangeError(`new participants must be a count, got ${String(newParticipants)}`);
   }
-  let last = input.fills[0]!;
   let volume = 0n;
   for (const fill of input.fills) {
     if (fill.marketId !== marketId) {
       throw new RangeError(`fill ${String(fill.id)} is not of market ${marketId}`);
     }
     volume += fill.amountCoin;
-    const at = fill.createdAt.getTime();
-    const lastAt = last.createdAt.getTime();
-    if (at > lastAt || (at === lastAt && fill.id > last.id)) last = fill;
   }
+  const last = lastFillOf(input.fills);
   const [row] = await tx
     .update(markets)
     .set({
@@ -163,11 +178,22 @@ export const DAY_AGO: SQL = sql`date_trunc('milliseconds', now())
   - make_interval(hours => ${RECOMMENDED_VOLUME_HOURS})`;
 
 /**
+ * DAY_AGO taken at the instant `at` (#146, ADR-0183; 146-3): `RECOMMENDED_VOLUME_HOURS` hours
+ * before it, to the millisecond (a JS Date holds no finer), with the same closed end in
+ * `marketPriceAt` (`lte`: a fill exactly 24 hours before `at` is the baseline). The price alert
+ * reads the badge's baseline as it stood at the intake's fill instant (ADR-0183 I-7).
+ */
+export function dayBefore(at: Date): SQL {
+  return sql`${at.toISOString()}::timestamptz - make_interval(hours => ${RECOMMENDED_VOLUME_HOURS})`;
+}
+
+/**
  * The 시장가격 of `marketId` as of `at` (a timestamptz expression, read inside the statement): the
  * YES value of the last fill at or before it by (`created_at`, `id`), or null when it had none —
  * the open's 50% is never a price (N02 §5). One backward descent of
  * `fills_market_id_created_at_id_idx`. The change badge's baseline (`DAY_AGO`); #146's alerts
- * and #64's chart may read it at other instants.
+ * read it at a day before the intake's fill instant (`dayBefore(at)`, price-notifications.ts —
+ * the badge's value at that instant, 146-3), and #64's chart may read it at other instants.
  */
 export async function marketPriceAt(
   executor: Reader,

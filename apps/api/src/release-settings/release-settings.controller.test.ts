@@ -23,6 +23,9 @@ import {
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
+  PRICE_ALERT_INTERVAL_MAX_HOURS,
+  PRICE_ALERT_SETTINGS,
+  PRICE_ALERT_THRESHOLD_MAX_PP,
   PRICE_PROTECTION_TICKS_SETTING,
   REGRANT_PERIOD_LIMIT_MAX,
   REGRANT_PERIOD_MAX_DAYS,
@@ -741,7 +744,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     });
   }
 
-  it('lists the start grant amount (#70), the re-grant numbers (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and width (#119) and the retention periods (#184), undecided until an admin enters a value', async () => {
+  it('lists the start grant amount (#70), the re-grant numbers (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and width (#119), the price-alert pair (#146) and the retention periods (#184), undecided until an admin enters a value', async () => {
     const retention = Object.values(RETENTION_PERIOD_SETTINGS);
     expect([...RELEASE_SETTINGS.keys()]).toEqual([
       START_COIN_SETTING.key,
@@ -757,8 +760,12 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
       MARKET_MAKER_CONCENTRATION_TOP_N_SETTING.key,
       ...Object.values(TRADING_ANOMALY_SETTINGS).map(({ key }) => key),
+      PRICE_ALERT_SETTINGS.thresholdPp.key,
+      PRICE_ALERT_SETTINGS.intervalHours.key,
       ...retention.map((definition) => definition.key),
     ]);
+    // 39 items (#146, ADR-0183: the two price-alert settings after the launch's 37).
+    expect(RELEASE_SETTINGS.size).toBe(39);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -968,6 +975,36 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         unit: definition.unit,
         description: definition.description,
         valueSchema: expect.objectContaining({ type: 'integer', minimum: 1 }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      })),
+      // 가격 변동 알림 (#146, ADR-0183; 146-4·146-13): whole %p 1–98 and whole hours 1–24,
+      // registered with no value — no alert until two admins approve both.
+      ...(
+        [
+          [
+            'price_alert.threshold_pp',
+            '가격 변동 알림 임계값',
+            PRICE_ALERT_SETTINGS.thresholdPp,
+            '%p',
+            PRICE_ALERT_THRESHOLD_MAX_PP,
+          ],
+          [
+            'price_alert.interval_hours',
+            '가격 변동 알림 재알림 간격',
+            PRICE_ALERT_SETTINGS.intervalHours,
+            '시간',
+            PRICE_ALERT_INTERVAL_MAX_HOURS,
+          ],
+        ] as const
+      ).map(([key, label, definition, unit, maximum]) => ({
+        key,
+        label,
+        unit,
+        description: definition.description,
+        valueSchema: expect.objectContaining({ type: 'integer', minimum: 1, maximum }) as unknown,
         status: 'undecided',
         value: null,
         updatedAt: null,

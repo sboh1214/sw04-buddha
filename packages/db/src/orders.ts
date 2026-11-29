@@ -51,7 +51,8 @@ import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { cancelOrder } from './order-cancel.js';
-import { newHumanParticipants, recordFillStats } from './market-stats.js';
+import { lastFillOf, newHumanParticipants, recordFillStats } from './market-stats.js';
+import { priceAlertInputs } from './price-notifications.js';
 import { getReleaseSetting } from './release-settings.js';
 import { balances, fills, markets, orders, positions, user } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -108,7 +109,9 @@ export interface PlaceOrderInput {
 export interface PlaceOrderOptions {
   /**
    * The registry `order.accepting` is read through (apps/api passes its injected one, as
-   * `ReleaseSettingsService` does). Default RELEASE_SETTINGS.
+   * `ReleaseSettingsService` does), and the price alerts' two on an intake that changed the price
+   * (#146, `readPriceAlertRule` — such a registry must hold both keys, or that intake throws).
+   * Default RELEASE_SETTINGS.
    */
   registry?: ReleaseSettingsRegistry;
 }
@@ -145,9 +148,11 @@ export type PlaceOrderResult =
       marketMakerGeneration?: bigint;
       /**
        * The notices of the resting orders' fills (#134, ADR-0158: `order_filled` to each person
-       * whose resting order filled, 52-2), for the caller's ONE `createNotifications` after its
+       * whose resting order filled, 52-2), then the price alerts of an intake that changed the
+       * price (#146, ADR-0183: `market_price_moved` to the market's opted-in watchers but the
+       * requester, price-notifications.ts), for the caller's ONE `createNotifications` after its
        * other writes — the API's `OrderService.place`, the cycle's `finish()`. Empty for a
-       * rejected order and an intake that filled no person's resting order.
+       * rejected order and an intake that filled no person's resting order and told no move.
        */
       notifications: NotificationInput[];
     }
@@ -361,7 +366,14 @@ function humanOwnersOf(
  *    resting order filled — never the incoming owner, 52-2), returned in `notifications` for the
  *    caller's one `createNotifications`: this function never calls it, because a caller may place
  *    several orders and write after them in one transaction (the cycle's `finish()`), and the
- *    write path is one call after the event's other writes (ADR-0157 결정 4).
+ *    write path is one call after the event's other writes (ADR-0157 결정 4);
+ * 10. when it filled, the price alerts (#146, ADR-0183; price-notifications.ts `priceAlertInputs`)
+ *    appended to the same `notifications`: only when the last fill's YES value differs from the
+ *    `last_price` read in step 3 (ADR-0183 I-8), both settings are '승인됨' (146-4), a fill 24
+ *    hours before the fill instant exists (146-3) and the change reaches the threshold (146-11) —
+ *    to the market's opted-in watchers but the requester of this intake (146-7, 146-15; the bot
+ *    excludes nobody) and those told of the market within the interval (146-10). Plain reads under
+ *    the market lock, no row lock; nothing written here.
  *
  * A rejected order is a row with its request id and reason (#177 7항); `replayed`, `conflict`,
  * `closed`, `not_found` and internal `bot_risk_rejected` write nothing, so the request id stays
@@ -411,7 +423,11 @@ export async function placeOrder(
   const [row] = await tx
     .select({
       status: markets.status,
+      slug: markets.slug,
       title: markets.title,
+      // #146: the 시장가격 before this intake's fills — only `recordFillStats` writes it, under
+      // this lock, so it changes after this read only by this intake's own fills.
+      priceBefore: markets.lastPrice,
       widthTicks: markets.priceProtectionTicks,
       closeAt: markets.closeAt,
       createdAt: markets.createdAt,
@@ -720,6 +736,20 @@ export async function placeOrder(
     made.length === 0
       ? null
       : await recordFillStats(tx, { marketId, fills: made, newParticipants });
+  // #146 (step 10): the price alerts of an intake that filled, after its statistics.
+  const priceInputs =
+    stats === null
+      ? []
+      : await priceAlertInputs(tx, {
+          marketId,
+          slug: row.slug,
+          title: row.title,
+          priceBefore: row.priceBefore,
+          lastFill: lastFillOf(made),
+          lastPrice: stats.lastPrice,
+          requesterId: owner.human ? ownerId : null,
+          registry: options.registry ?? RELEASE_SETTINGS,
+        });
 
   return {
     kind: 'placed',
@@ -729,11 +759,10 @@ export async function placeOrder(
     touched: await touchedOf(tx, marketId, lastEntry, touchedPositions),
     cancelledBotOrderIds,
     ...(refresh === null ? {} : { marketMakerGeneration: refresh.generation }),
-    notifications: restingFillNotificationInputs({
-      marketTitle: row.title,
-      at,
-      fills: restingFills,
-    }),
+    notifications: [
+      ...restingFillNotificationInputs({ marketTitle: row.title, at, fills: restingFills }),
+      ...priceInputs,
+    ],
   };
 }
 

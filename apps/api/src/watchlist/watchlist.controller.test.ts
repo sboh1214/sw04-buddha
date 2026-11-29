@@ -3,20 +3,37 @@
  * `PUT /me/watchlist/:marketId`. What the owner decided (ADR-0061 decision 3) is what is pinned:
  * every public status may be watched and stays listed until unwatched, newest watch first, no
  * cap, the session only (no onboarding check), each change kept as an event and a no-op kept as
- * none, and nobody else's watchlist reachable. Skips when TEST_* are unset.
+ * none, and nobody else's watchlist reachable. And each watch's 가격 변동 알림 (#146, ADR-0183;
+ * 146-2·146-4·146-8·146-12·146-16): `PUT /me/watchlist/:marketId/price-alert`, the switch on every
+ * answer about a watch, and the rule in force only while both release settings are '승인됨'.
+ * Skips when TEST_* are unset.
  */
 import { clockTimestamp, schema } from '@buddha/db';
-import { createCategory, createFill, createMarket, createUser, createWatch } from '@buddha/db/test';
+import {
+  createCategory,
+  createFill,
+  createMarket,
+  createUser,
+  createWatch,
+  passMarketClose,
+  setReleaseSetting,
+} from '@buddha/db/test';
 import {
   MARKET_SORTS,
+  PRICE_ALERT_MARKET_STATUSES,
+  PRICE_ALERT_SETTINGS,
   PUBLIC_MARKET_STATUSES,
   WATCHLIST_SORTS,
   errorEnvelopeSchema,
-  marketSummarySchema,
   watchStateSchema,
-  type MarketSummary,
+  watchlistItemSchema,
+  watchlistPageMetaSchema,
   type MarketStatus,
+  type PriceAlertRule,
+  type ReleaseSettingStatus,
   type ValidationIssue,
+  type WatchState,
+  type WatchlistItem,
 } from '@buddha/shared';
 import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
@@ -27,7 +44,17 @@ import { hasTestInfra } from '../test/setup-env.js';
 /** setup-env.ts fixes WEB_ORIGIN to this. */
 const TRUSTED_ORIGIN = 'http://localhost:3000';
 
-type ListPage = { data: MarketSummary[]; meta: { nextCursor: string | null } };
+type ListPage = {
+  data: WatchlistItem[];
+  meta: { nextCursor: string | null; priceAlertRule: PriceAlertRule | null };
+};
+
+/** A WatchState with the switch off and no rule in force unless said (#146). */
+const stateWith = (
+  watched: boolean,
+  priceAlert = false,
+  priceAlertRule: PriceAlertRule | null = null,
+): WatchState => ({ watched, priceAlert, priceAlertRule });
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -113,6 +140,60 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
       .from(schema.marketWatchEvents)
       .orderBy(asc(schema.marketWatchEvents.id));
 
+  /** `PUT /me/watchlist/:marketId/price-alert` (#146) with `payload`. */
+  const putAlert = (
+    marketId: string,
+    payload: unknown,
+    who: TestUser | null = user,
+    headers: Record<string, string> = {},
+  ) =>
+    t.app.inject({
+      method: 'PUT',
+      url: `/api/v1/me/watchlist/${marketId}/price-alert`,
+      headers: {
+        origin: TRUSTED_ORIGIN,
+        'content-type': 'application/json',
+        ...(who ? { cookie: who.cookie } : {}),
+        ...headers,
+      },
+      payload: JSON.stringify(payload),
+    });
+  const alertOn = (marketId: string, who: TestUser = user) =>
+    putAlert(marketId, { enabled: true, expectedAccountId: who.id }, who);
+  const alertOff = (marketId: string, who: TestUser = user) =>
+    putAlert(marketId, { enabled: false, expectedAccountId: who.id }, who);
+  /** A 200's WatchState. */
+  const answered = (res: { statusCode: number; body: string; json: <T>() => T }) => {
+    expect(res.statusCode, res.body).toBe(200);
+    return watchStateSchema.parse(res.json<{ data: unknown }>().data);
+  };
+  /** The whole WatchState `GET /me/watchlist/:marketId` answers (#146). */
+  const fullStateOf = async (marketId: string, who: TestUser = user) =>
+    answered(
+      await t.app.inject({
+        method: 'GET',
+        url: `/api/v1/me/watchlist/${marketId}`,
+        headers: { cookie: who.cookie },
+      }),
+    );
+  /** A refusal's error: its status, code and details. */
+  const refusalOf = (res: { statusCode: number; json: () => unknown }) => {
+    const { error } = errorEnvelopeSchema.parse(res.json());
+    return { status: res.statusCode, code: error.code, details: error.details };
+  };
+  /** One price-alert setting (146-4) as an admin changes it. */
+  const setting = (
+    key: 'thresholdPp' | 'intervalHours',
+    status: ReleaseSettingStatus,
+    value: number | null,
+  ) =>
+    setReleaseSetting(t.db, {
+      adminId: creatorId,
+      key: PRICE_ALERT_SETTINGS[key].key,
+      status,
+      value: status === 'undecided' ? null : value,
+    });
+
   // ---- watch and unwatch --------------------------------------------------------------
 
   it('watches: the row, one watch event at the same instant, the state and the list', async () => {
@@ -121,7 +202,8 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
 
     const res = await watch(m.id);
     expect(res.statusCode).toBe(200);
-    expect(res.json<{ data: unknown }>().data).toEqual({ watched: true });
+    // A new watch starts with its 가격 변동 알림 off (146-2); no setting is approved here.
+    expect(res.json<{ data: unknown }>().data).toEqual(stateWith(true));
 
     const [row] = await watchRows();
     expect(row).toMatchObject({ userId: user.id, marketId: m.id });
@@ -132,12 +214,14 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
 
     const page = await list();
     expect(page.data.map((item) => item.id)).toEqual([m.id]);
-    // The very row `GET /markets` answers, so the same card draws it.
+    // The very row `GET /markets` answers, so the same card draws it, and the watch's switch
+    // (#146: `WatchlistItem`); the meta the rule in force, none here.
     expect(Object.keys(page.data[0]!).sort()).toEqual(
-      Object.keys(marketSummarySchema.shape).sort(),
+      Object.keys(watchlistItemSchema.shape).sort(),
     );
-    expect(marketSummarySchema.parse(page.data[0])).toEqual(page.data[0]);
-    expect(page.meta).toEqual({ nextCursor: null });
+    expect(watchlistItemSchema.parse(page.data[0])).toEqual(page.data[0]);
+    expect(page.data[0]!.priceAlert).toBe(false);
+    expect(page.meta).toEqual({ nextCursor: null, priceAlertRule: null });
   });
 
   it('a repeated watch changes nothing and records nothing', async () => {
@@ -147,7 +231,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
 
     const again = await watch(m.id);
     expect(again.statusCode).toBe(200);
-    expect(again.json<{ data: unknown }>().data).toEqual({ watched: true });
+    expect(again.json<{ data: unknown }>().data).toEqual(stateWith(true));
     expect(await watchRows()).toEqual([before]);
     expect(await events()).toEqual([{ userId: user.id, marketId: m.id, action: 'watch' }]);
   });
@@ -158,14 +242,14 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
 
     const res = await unwatch(m.id);
     expect(res.statusCode).toBe(200);
-    expect(res.json<{ data: unknown }>().data).toEqual({ watched: false });
+    expect(res.json<{ data: unknown }>().data).toEqual(stateWith(false));
     expect(await watchRows()).toEqual([]);
     expect(await stateOf(m.id)).toBe(false);
     expect(await listedIds()).toEqual([]);
 
     const again = await unwatch(m.id);
     expect(again.statusCode).toBe(200);
-    expect(again.json<{ data: unknown }>().data).toEqual({ watched: false });
+    expect(again.json<{ data: unknown }>().data).toEqual(stateWith(false));
     // An unwatch of a market never watched records nothing either.
     const other = await market();
     expect((await unwatch(other.id)).statusCode).toBe(200);
@@ -638,5 +722,273 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
       { userId: other.id, marketId: shared.id, action: 'unwatch' },
     ]);
     expect((await events()).filter((event) => event.userId === user.id)).toHaveLength(2);
+  });
+
+  // ---- 가격 변동 알림 (#146, ADR-0183) ----------------------------------------------------
+
+  it('answers the rule in force only while both price-alert settings are 승인됨 (146-4, 146-9, 146-16)', async () => {
+    const m = await market();
+    await watch(m.id);
+    const ruleOf = async () => (await fullStateOf(m.id)).priceAlertRule;
+    // Both 미정, as the migrations and the seed leave them (146-13).
+    expect(await ruleOf()).toBeNull();
+    // A 설계 제안 or a 시험값 is never shown to a member, nor applied.
+    for (const status of ['proposal', 'test'] as const) {
+      await setting('thresholdPp', status, 5);
+      await setting('intervalHours', status, 6);
+      expect({ status, rule: await ruleOf() }).toEqual({ status, rule: null });
+    }
+    // One approved, the other a 시험값, then 미정: still none.
+    await setting('thresholdPp', 'approved', 5);
+    expect(await ruleOf()).toBeNull();
+    await setting('intervalHours', 'undecided', null);
+    expect(await ruleOf()).toBeNull();
+    await setting('intervalHours', 'approved', 6);
+    const rule = { thresholdPp: 5, intervalHours: 6 };
+    expect(await ruleOf()).toEqual(rule);
+    // Every answer about a watch carries it: the list's meta, the watch's, the switch's — and an
+    // account that does not watch the market hears the same rule.
+    expect((await list()).meta).toEqual({ nextCursor: null, priceAlertRule: rule });
+    expect(answered(await watch(m.id))).toEqual(stateWith(true, false, rule));
+    expect(answered(await alertOn(m.id))).toEqual(stateWith(true, true, rule));
+    const other = await signUpTestUser(t);
+    expect(await fullStateOf(m.id, other)).toEqual(stateWith(false, false, rule));
+    expect(answered(await unwatch(m.id, other))).toEqual(stateWith(false, false, rule));
+    // One admin steps the threshold down to a 시험값 (status_only, 331-5): '준비 중' again, the
+    // member's switch kept as stored (ADR-0183 I-11).
+    await setting('thresholdPp', 'test', 5);
+    expect(await fullStateOf(m.id)).toEqual(stateWith(true, true));
+    expect(watchlistPageMetaSchema.parse((await list()).meta)).toEqual({
+      nextCursor: null,
+      priceAlertRule: null,
+    });
+  });
+
+  it('turns the switch on and off idempotently, before any approval too, writing nothing but the column (146-2, I-11)', async () => {
+    const m = await market();
+    await watch(m.id);
+    const [before] = await watchRows();
+    expect(before!.priceAlert).toBe(false);
+    for (let press = 0; press < 2; press++) {
+      // Accepted and stored while the rule is not in force: inert until both are approved.
+      expect(answered(await alertOn(m.id))).toEqual(stateWith(true, true));
+    }
+    expect(await watchRows()).toEqual([{ ...before, priceAlert: true }]);
+    expect(await fullStateOf(m.id)).toEqual(stateWith(true, true));
+    expect((await list()).data.map((row) => [row.id, row.priceAlert])).toEqual([[m.id, true]]);
+    for (let press = 0; press < 2; press++) {
+      expect(answered(await alertOff(m.id))).toEqual(stateWith(true));
+    }
+    // No history of the switch: the watch's one event, the row as it was (watched_at kept).
+    expect(await watchRows()).toEqual([before]);
+    expect(await events()).toEqual([{ userId: user.id, marketId: m.id, action: 'watch' }]);
+    // Session only, as the watch: this account never verified a phone (#57, ADR-0061 #89).
+    const verified = await t.db
+      .select()
+      .from(schema.phoneVerifications)
+      .where(eq(schema.phoneVerifications.userId, user.id));
+    expect(verified).toEqual([]);
+  });
+
+  it('refuses turning on a market not watched (409 not_watched) and answers turning it off as not watched, writing nothing', async () => {
+    const m = await market();
+    expect(refusalOf(await alertOn(m.id))).toEqual({
+      status: 409,
+      code: 'PRICE_ALERT_NOT_ALLOWED',
+      details: { reason: 'not_watched' },
+    });
+    expect(answered(await alertOff(m.id))).toEqual(stateWith(false));
+    expect(await watchRows()).toEqual([]);
+    expect(await events()).toEqual([]);
+    // Nor once the watch is gone: the switch went with it.
+    await watch(m.id);
+    expect(answered(await alertOn(m.id))).toEqual(stateWith(true, true));
+    await unwatch(m.id);
+    expect(refusalOf(await alertOn(m.id))).toMatchObject({
+      status: 409,
+      details: { reason: 'not_watched' },
+    });
+    expect(await watchRows()).toEqual([]);
+  });
+
+  it('turns on only before the close (146-8): scheduled, open or paused before close_at, else market_ended — and off in every status', async () => {
+    // Each public status, its row watched with the switch off: on is taken in the three before
+    // the close and refused from 거래 마감 on, off is taken everywhere.
+    const judged = new Set<string>(['provisional', 'resolved', 'settling', 'settled']);
+    for (const status of PUBLIC_MARKET_STATUSES) {
+      const m = await market({
+        status,
+        ...(judged.has(status) ? { resolvedResult: 'YES' } : {}),
+      });
+      await watch(m.id);
+      const on = await alertOn(m.id);
+      if ((PRICE_ALERT_MARKET_STATUSES as readonly MarketStatus[]).includes(status)) {
+        expect({ status, state: answered(on) }).toEqual({ status, state: stateWith(true, true) });
+      } else {
+        expect({ status, refusal: refusalOf(on) }).toEqual({
+          status,
+          refusal: {
+            status: 409,
+            code: 'PRICE_ALERT_NOT_ALLOWED',
+            details: { reason: 'market_ended' },
+          },
+        });
+      }
+      expect({ status, state: answered(await alertOff(m.id)) }).toEqual({
+        status,
+        state: stateWith(true),
+      });
+    }
+    // An OPEN or a PAUSED market whose close_at has passed by the DB clock, before the worker's
+    // transition: the intake's own reading of 마감 (ADR-0183 I-12). A switch turned on before it
+    // stays as stored and is turned off.
+    for (const status of ['open', 'paused'] as const) {
+      const m = await market({ status });
+      await watch(m.id);
+      expect(answered(await alertOn(m.id))).toEqual(stateWith(true, true));
+      await passMarketClose(t.db, m.id);
+      expect({ status, refusal: refusalOf(await alertOn(m.id)) }).toEqual({
+        status,
+        refusal: {
+          status: 409,
+          code: 'PRICE_ALERT_NOT_ALLOWED',
+          details: { reason: 'market_ended' },
+        },
+      });
+      expect(await fullStateOf(m.id)).toEqual(stateWith(true, true));
+      expect(answered(await alertOff(m.id))).toEqual(stateWith(true));
+      expect(refusalOf(await alertOn(m.id))).toMatchObject({
+        status: 409,
+        details: { reason: 'market_ended' },
+      });
+      expect(await fullStateOf(m.id)).toEqual(stateWith(true));
+    }
+    expect(await events()).toHaveLength(PUBLIC_MARKET_STATUSES.length + 2);
+  });
+
+  it('answers NOT_FOUND for a draft, a review and an unknown market, leaving a kept switch as stored', async () => {
+    // A watched market gone back to DRAFT keeps its row and its switch (ADR-0183): hidden, and
+    // neither turned on nor off while it is not public.
+    const draft = await market({ status: 'draft' });
+    const review = await market({ status: 'review' });
+    await createWatch(t.db, { userId: user.id, marketId: draft.id, priceAlert: true });
+    await createWatch(t.db, { userId: user.id, marketId: review.id });
+    const before = await watchRows();
+    for (const id of [draft.id, review.id, randomUUID()]) {
+      for (const res of [await alertOn(id), await alertOff(id)]) {
+        expect({ id, refusal: refusalOf(res) }).toMatchObject({
+          id,
+          refusal: { status: 404, code: 'NOT_FOUND' },
+        });
+      }
+    }
+    expect(await watchRows()).toEqual(before);
+  });
+
+  it('answers 401 without a session, 403 for a foreign Origin or a body naming another account, and 400 for a malformed body or id, writing nothing', async () => {
+    const m = await market();
+    await watch(m.id);
+    const anonymous = await putAlert(m.id, { enabled: true, expectedAccountId: user.id }, null);
+    expect(refusalOf(anonymous)).toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+    for (const origin of ['https://evil.example', 'null']) {
+      const res = await putAlert(m.id, { enabled: true, expectedAccountId: user.id }, user, {
+        origin,
+      });
+      expect({ origin, refusal: refusalOf(res) }).toMatchObject({
+        origin,
+        refusal: { status: 403, code: 'FORBIDDEN' },
+      });
+    }
+    // A window still showing `user` after `other` signed in: the cookie is the other's, the body
+    // names the account on screen. Neither account's switch moves, both ways.
+    const other = await signUpTestUser(t);
+    await watch(m.id, other);
+    expect(answered(await alertOn(m.id, other))).toEqual(stateWith(true, true));
+    for (const enabled of [true, false]) {
+      const res = await putAlert(m.id, { enabled, expectedAccountId: user.id }, other);
+      expect(refusalOf(res)).toEqual({
+        status: 403,
+        code: 'FORBIDDEN',
+        details: [{ path: ['expectedAccountId'], message: 'session belongs to another account' }],
+      });
+    }
+    expect(await fullStateOf(m.id)).toEqual(stateWith(true));
+    expect(await fullStateOf(m.id, other)).toEqual(stateWith(true, true));
+
+    const cases: [unknown, string][] = [
+      [{ expectedAccountId: user.id }, 'enabled'],
+      [{ enabled: 'true', expectedAccountId: user.id }, 'enabled'],
+      [{ enabled: null, expectedAccountId: user.id }, 'enabled'],
+      [{ enabled: true }, 'expectedAccountId'],
+      [{ enabled: true, expectedAccountId: '' }, 'expectedAccountId'],
+    ];
+    for (const [payload, field] of cases) {
+      const res = await putAlert(m.id, payload);
+      const refusal = refusalOf(res);
+      expect({ payload, status: refusal.status, code: refusal.code }).toEqual({
+        payload,
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+      const paths = (refusal.details as ValidationIssue[]).map((issue) => issue.path);
+      expect({ payload, paths: [...new Set(paths.flat())] }).toEqual({ payload, paths: [field] });
+    }
+    const badId = await putAlert('not-a-uuid', { enabled: true, expectedAccountId: user.id });
+    expect(refusalOf(badId)).toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    expect(await fullStateOf(m.id)).toEqual(stateWith(true));
+  });
+
+  it('keeps the switch through a repeated watch, and an unwatch takes it: the next watch starts off (146-2)', async () => {
+    const m = await market();
+    await watch(m.id);
+    expect(answered(await alertOn(m.id))).toEqual(stateWith(true, true));
+    // A repeated watch inserts nothing and answers the row's switch as stored.
+    expect(answered(await watch(m.id))).toEqual(stateWith(true, true));
+    expect(await fullStateOf(m.id)).toEqual(stateWith(true, true));
+    // An unwatch deletes the row and its switch; a watch again is a new row, off.
+    expect(answered(await unwatch(m.id))).toEqual(stateWith(false));
+    expect(answered(await watch(m.id))).toEqual(stateWith(true));
+    expect((await watchRows()).map((row) => row.priceAlert)).toEqual([false]);
+  });
+
+  it('lists each row with its own switch and every page with the rule in force (146-9, 146-12)', async () => {
+    const rows = [await market(), await market(), await market()];
+    for (const [index, m] of rows.entries()) {
+      await createWatch(t.db, {
+        userId: user.id,
+        marketId: m.id,
+        watchedAt: new Date(Date.UTC(2026, 0, 1 + index)),
+      });
+    }
+    expect(answered(await alertOn(rows[0]!.id))).toEqual(stateWith(true, true));
+    expect(answered(await alertOn(rows[2]!.id))).toEqual(stateWith(true, true));
+    // Another account watching the same market with its own switch off changes nothing here.
+    const other = await signUpTestUser(t);
+    await watch(rows[0]!.id, other);
+    await setting('thresholdPp', 'approved', 3);
+    await setting('intervalHours', 'approved', 24);
+    const rule = { thresholdPp: 3, intervalHours: 24 };
+
+    const first = await list('limit=2');
+    expect(first.data.map((row) => [row.id, row.priceAlert])).toEqual([
+      [rows[2]!.id, true],
+      [rows[1]!.id, false],
+    ]);
+    expect(first.meta).toEqual({ nextCursor: expect.any(String) as unknown, priceAlertRule: rule });
+    const second = await list(`limit=2&cursor=${first.meta.nextCursor!}`);
+    expect(second.data.map((row) => [row.id, row.priceAlert])).toEqual([[rows[0]!.id, true]]);
+    expect(second.meta).toEqual({ nextCursor: null, priceAlertRule: rule });
+    // The public orders carry it too.
+    for (const sort of MARKET_SORTS) {
+      const page = await list(`sort=${sort}`);
+      expect({ sort, on: page.data.filter((row) => row.priceAlert).length }).toEqual({
+        sort,
+        on: 2,
+      });
+      expect(page.meta.priceAlertRule).toEqual(rule);
+    }
+    expect((await list('', other)).data.map((row) => [row.id, row.priceAlert])).toEqual([
+      [rows[0]!.id, false],
+    ]);
   });
 });

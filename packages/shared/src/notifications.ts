@@ -13,9 +13,11 @@ import {
   type ProposalStatus,
 } from './enums.js';
 import type { MarketDisputeStatus } from './market-dispute.js';
+import { PRICE_MAX, PRICE_MIN } from './constants.js';
 import { MARKET_PAUSE_REASONS } from './market-pause.js';
 import { marketSlugSchema } from './market.js';
 import { postAuthorSchema } from './post.js';
+import { PRICE_ALERT_THRESHOLD_MAX_PP } from './price-alerts.js';
 
 /**
  * 앱 내 알림함 (#53, ADR-0157; N05 §4·§8, owner answers 53-1…53-11 and #52's 52-1…52-23): what a
@@ -42,19 +44,24 @@ import { postAuthorSchema } from './post.js';
  * `market_judgement_corrected`, `market_dispute_decided`, `market_dispute_closed_by_correction`,
  * `market_settled`), #135 the 커뮤니티 six (ADR-0161 — `post_replied`, `comment_replied`,
  * `moderation_action_taken`, `moderation_action_cancelled`, `moderation_restriction_end_changed`,
- * `proposal_decided`), and #144 the 판정 오류 보상 (ADR-0166 — `market_judgement_compensated`).
+ * `proposal_decided`), #144 the 판정 오류 보상 (ADR-0166 — `market_judgement_compensated`), and #146
+ * the 가격 변동 알림 (ADR-0183 — `market_price_moved`, the fourth category's one type).
  */
 
 /**
- * The three settings units a notification belongs to (N05 §4, 52-21): every type carries exactly
- * one, and #56's 수신 설정 (ADR-0162) turns a category off. The Korean labels (거래·시장·커뮤니티)
- * are the web's copy. A fourth (N05 §4's 가격 변동, #146 — post-MVP) comes with a migration of its
- * own: two CHECKs are generated from this list, as a retention purge kind's is —
- * `notifications_category_check` and the off-list's `notification_inboxes_categories_off_check`
- * (migration 0079) — and it decides its own default first: under the off-list a new category
- * starts on, which 52-21 decided for these three only (N05 §4 makes price alerts opt-in).
+ * The settings units a notification belongs to (N05 §4, 52-21): every type carries exactly one,
+ * and #56's 수신 설정 (ADR-0162) turns a category off. The Korean labels (거래·시장·커뮤니티·가격
+ * 변동) are the web's copy. Two CHECKs are generated from this list, as a retention purge kind's
+ * is — `notifications_category_check` and the off-list's `notification_inboxes_categories_off_check`
+ * — so a new category comes with a migration of its own (0079 made the off-list; 0085 rebuilt both
+ * for the fourth), appended so the existing order and 56-2's settings order stay.
+ *
+ * 가격 변동 (`price`, #146, ADR-0183) starts on like the three: 146-2 puts 처음엔 꺼짐 on the
+ * per-watched-market switch (`market_watches.price_alert`), the unit members turn on (146-12), and
+ * adds this category as the fourth of N05 §4's 네 갈래 — so an empty off-list delivers nothing until
+ * a market's switch is on (ADR-0183 I-2).
  */
-export const NOTIFICATION_CATEGORIES = ['trade', 'market', 'community'] as const;
+export const NOTIFICATION_CATEGORIES = ['trade', 'market', 'community', 'price'] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export const notificationCategorySchema = z
   .enum(NOTIFICATION_CATEGORIES)
@@ -864,13 +871,62 @@ export const PROPOSAL_DECIDED_NOTIFICATION = defineNotification({
   merge: null,
 });
 
+// ---- 가격 변동 알림 (#146, ADR-0183) ---------------------------------------------------------
+
+/**
+ * A 시장가격 (146-5): the YES value of a fill, a whole % of PRICE_MIN..PRICE_MAX — a number like a
+ * count, not a Coin amount (it is shown as '62%', never as a probability).
+ */
+const noticePriceSchema = z.number().int().min(PRICE_MIN).max(PRICE_MAX);
+
+/**
+ * A 24-hour change in %p (146-3, 146-5): a whole, non-zero number between two prices, −98..98.
+ * Every value the producer can write passes — it tells a change of at least the threshold (1 or
+ * more), so 0 never — and a failed validation would roll the order or the bot cycle back.
+ */
+const noticePriceChangeSchema = z
+  .number()
+  .int()
+  .min(-PRICE_ALERT_THRESHOLD_MAX_PP)
+  .max(PRICE_ALERT_THRESHOLD_MAX_PP)
+  .refine((change) => change !== 0, { message: 'a change is not 0' });
+
+/**
+ * `market_price_moved` (N05 §4 가격 변동; 146-2…146-12, 146-15): a watched market whose 가격 변동
+ * 알림 the recipient turned on had an order intake whose fills changed its 시장가격, and that price
+ * stands at least the threshold (%p) away from the price 24 hours before, up or down (146-3,
+ * 146-11) — told at most once per re-alert interval per member and market (146-10), never to the
+ * member whose order request made the change (146-7, 146-15). `lastPrice` is the price after the
+ * intake (the last fill's YES value), `change` that price less the price 24 hours before the fill
+ * (the badge's calculation at the fill's instant), and `lastFillAt` the fill's server time (146-5:
+ * 가격·변화·체결 시각). The category `price` (가격 변동, 146-2), the market's detail as its target,
+ * no merge: each alert is its own row, which the interval is counted from. Built only inside
+ * `placeOrder` (@buddha/db price-notifications.ts).
+ */
+export const marketPriceMovedParamsSchema = z.object({
+  marketTitle: noticeTitleSchema,
+  lastPrice: noticePriceSchema,
+  change: noticePriceChangeSchema,
+  lastFillAt: noticeInstantSchema,
+});
+export type MarketPriceMovedParams = z.infer<typeof marketPriceMovedParamsSchema>;
+
+export const MARKET_PRICE_MOVED_NOTIFICATION = defineNotification({
+  type: 'market_price_moved',
+  category: 'price',
+  targets: ['market'],
+  params: marketPriceMovedParamsSchema,
+  merge: null,
+});
+
 /**
  * The product's notification types (N05 §4). #53 shipped none (52-20 lists no type outside N05's
  * but the post-payout correction and compensation, #144; 시작 Coin, a re-grant's result, a
  * review's rejection and a market's opening are not notifications). #134 ships the 거래 three
  * (ADR-0158), #54 the 시장 five (ADR-0159), #188 the 판정·정산 six (ADR-0160), #135 the 커뮤니티
- * six (ADR-0161, 52-19's 제안 included), #144 the 판정 오류 보상's one (ADR-0166, 144-18), each
- * with its guard entry (NOTIFICATION_TYPE_REGISTRY) and its web renderer.
+ * six (ADR-0161, 52-19's 제안 included), #144 the 판정 오류 보상's one (ADR-0166, 144-18), #146 the
+ * 가격 변동 one (ADR-0183, 146-5), each with its guard entry (NOTIFICATION_TYPE_REGISTRY) and its
+ * web renderer.
  */
 export const NOTIFICATION_DEFINITIONS = [
   ORDER_FILLED_NOTIFICATION,
@@ -894,6 +950,7 @@ export const NOTIFICATION_DEFINITIONS = [
   MODERATION_RESTRICTION_END_CHANGED_NOTIFICATION,
   PROPOSAL_DECIDED_NOTIFICATION,
   MARKET_JUDGEMENT_COMPENSATED_NOTIFICATION,
+  MARKET_PRICE_MOVED_NOTIFICATION,
 ] as const satisfies readonly NotificationDefinition[];
 export type NotificationType = (typeof NOTIFICATION_DEFINITIONS)[number]['type'];
 
@@ -910,7 +967,7 @@ export function notificationSettingCategories(
   );
 }
 
-/** The categories 수신 설정 shows and takes (52-21, 56-2): today all three. */
+/** The categories 수신 설정 shows and takes (52-21, 56-2): today all four (#146's 가격 변동 too). */
 export const NOTIFICATION_SETTING_CATEGORIES: readonly NotificationCategory[] =
   notificationSettingCategories(NOTIFICATION_DEFINITIONS);
 

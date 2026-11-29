@@ -232,7 +232,8 @@ export interface FillRecord {
  * reference the fill's price and the test width), the fill — both owners and their account types,
  * the price, the YES price and the amount (price × qty) — and the resting order then filled. No
  * asset and no market statistic moves (#121: the intake's alone; pair with `createMarket`'s
- * statistics when a read needs both). `String(fill.id)` is the key a test's ledger events of the
+ * statistics when a read needs both — a price-alert test (#146) back-dates one with `createdAt` as
+ * the 24-hour baseline and gives the market the matching `lastPrice` and `lastFillAt`). `String(fill.id)` is the key a test's ledger events of the
  * fill use. With `realization`, the seller's record of what the fill realised (#124) too.
  */
 export async function createFillRecord(db: Db, input: CreateFillRecordInput): Promise<FillRecord> {
@@ -481,7 +482,9 @@ export interface PlaceTestOrderInput extends Partial<
  * unless a `budgetCoin` is given (then an IOC buy). Intake must be open (`openOrderIntake`).
  * Delivers the intake's fill notices in the same transaction, last, as the API does (#134,
  * ADR-0158: `createNotifications` with the result's `notifications`), so every test trade —
- * `tradeOnce` included — notifies the resting person as production does.
+ * `tradeOnce` included — notifies the resting person as production does; and a test trade that
+ * changes the price makes the price alerts too (#146, ADR-0183) when both price-alert settings are
+ * '승인됨' (no suite approves them unless it tests them) and a fill 24 hours before exists.
  */
 export async function placeTestOrder(
   db: Db,

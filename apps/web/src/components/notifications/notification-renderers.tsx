@@ -8,6 +8,7 @@ import {
   MARKET_JUDGEMENT_CORRECTED_NOTIFICATION,
   MARKET_JUDGEMENT_DELAYED_NOTIFICATION,
   MARKET_PAUSED_NOTIFICATION,
+  MARKET_PRICE_MOVED_NOTIFICATION,
   MARKET_PROVISIONAL_RESULT_NOTIFICATION,
   MARKET_RESUMED_NOTIFICATION,
   MARKET_RULES_SUPPLEMENTED_NOTIFICATION,
@@ -56,6 +57,7 @@ import {
   marketRulesSupplementedTitle,
 } from '@/lib/market-notifications';
 import { notificationFallbackTitle } from '@/lib/notifications';
+import { marketPriceMovedTitle } from '@/lib/price-notifications';
 import {
   orderFilledTitle,
   ordersCancelledTitle,
@@ -141,10 +143,11 @@ function TimedTitle({
 }
 
 /**
- * A 커뮤니티 title with a restriction's end in it (#135, ADR-0161; 135-6): `text`'s sentence with
- * the end in the member's zone (`useFormatDateTime`) — one line, no 판정 기준 시간대 (`TimedTitle`'s
- * second line is a market's, and a restriction has none). A component, so the hook is called in one
- * and never in a renderer's `title`.
+ * A title with one instant and no 판정 기준 시간대: `text`'s sentence with the instant in the
+ * member's zone (`useFormatDateTime`) — one line, never `TimedTitle`'s second. A 커뮤니티 title with
+ * a restriction's end in it (#135, ADR-0161; 135-6 — a restriction has no market zone) and the
+ * 가격 변동 알림's fill time (#146, ADR-0183 I-15 — a fill is told in the member's zone alone). A
+ * component, so the hook is called in one and never in a renderer's `title`.
  */
 function TermTitle({ text }: { text: (format: FormatDateTime) => string }) {
   const format = useFormatDateTime();
@@ -178,7 +181,9 @@ const MODERATION_ACTION_WORDS = [
  * ADR-0159 — the wording of 54-1), #188 the 판정·정산 six (lib/judgement-notifications.ts,
  * ADR-0160 — the wording of 188-1; the four that carry a time through `TimedTitle`), #135 the
  * 커뮤니티 six (lib/community-notifications.ts, ADR-0161 — the wording of 135-5; a restriction's end
- * through `TermTitle`), and each later producer adds its own (#144 정정·보상).
+ * through `TermTitle`), #144 the 판정 오류 보상's one (ADR-0166) and #146 the 가격 변동 one
+ * (lib/price-notifications.ts, ADR-0183 — its fill time through `TermTitle`); each later producer
+ * adds its own.
  */
 export const NOTIFICATION_RENDERERS = {
   order_filled: rendererOf(
@@ -331,6 +336,13 @@ export const NOTIFICATION_RENDERERS = {
     MARKET_JUDGEMENT_COMPENSATED_NOTIFICATION,
     [copy.notificationJudgementCompensated, copy.yes, copy.no, copy.marketResultVoid],
     judgementCompensatedTitle,
+  ),
+  // #146 (ADR-0183; 146-5, I-15): the 가격 변동 one, to the market's detail. Its {price} and
+  // {change} are numbers with their units ('62%', '+12%p' — `deltaLabel`), so no other word fills it.
+  market_price_moved: rendererOf(
+    MARKET_PRICE_MOVED_NOTIFICATION,
+    [copy.notificationMarketPriceMoved],
+    (params) => <TermTitle text={(format) => marketPriceMovedTitle(params, format)} />,
   ),
   post_replied: rendererOf(
     POST_REPLIED_NOTIFICATION,

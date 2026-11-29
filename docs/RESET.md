@@ -41,6 +41,8 @@
 
 마이그레이션 0084(#339, ADR-0181)도 DB를 초기화하지 않는다. 보존기간 처리 기록의 종류 `expired_sessions`(CHECK `retention_purges_kind_check`를 다시 만든다)와 `session`의 만료 시각 인덱스 `session_expires_at_idx`를 더한다. 기존 행을 채우거나 바꾸지 않는다. 인덱스는 `CONCURRENTLY` 없이 만들어 그동안 `session`의 쓰기(로그인·세션 갱신)가 기다린다 — 배포 환경의 세션은 내부 테스터의 것뿐이다(D4). 출시 설정 `retention.expired_sessions`에는 값을 쓰지 않는다 — 값을 넣고 승인하기 전에는 세션을 지우지 않는다.
 
+마이그레이션 0085(#146, ADR-0183)도 DB를 초기화하지 않는다. 관심 행에 가격 변동 알림 스위치 `price_alert`(상수 기본값 거짓 — 행을 다시 쓰지 않고 기존 관심은 모두 꺼진 채로 읽힌다)와 켠 행의 부분 인덱스를 더하고, 알림의 분류 CHECK 둘(`notifications_category_check`·`notification_inboxes_categories_off_check`)을 넷째 분류 `price`를 더해 다시 만들며(상위 집합이라 기존 행이 모두 지나고, 기존 알림함의 끈 목록은 그대로라 '가격 변동'은 켜진 채로 시작한다), `buddha_app`의 관심 행 UPDATE를 그 열로 좁힌다. 기존 행을 채우거나 바꾸지 않는다. 출시 뒤에 배포하므로 세 표의 배타 잠금이 커밋까지 이어지는 동안 체결·알림 쓰기·관심 등록·탈퇴가 잠깐 기다린다(docs/OPERATIONS.md '알림함'의 0085 줄). 출시 설정 `price_alert.threshold_pp`·`price_alert.interval_hours`에는 값을 쓰지 않는다 — 두 관리자가 둘 다 '승인됨'으로 넣기 전에는 알림이 없다. '#149 첫 개장 전'의 다시 넣는 37개는 그대로다(두 항목은 출시 뒤에 더한 것이다, ADR-0183 I-22).
+
 ## 한 문장, 두 곳
 
 비우는 문장은 `packages/db/src/wipe.ts`의 `WIPE_PUBLIC_TABLES_SQL` 하나다. `public` 스키마의 테이블 목록을 실행할 때 `pg_tables`에서 읽어 `TRUNCATE … RESTART IDENTITY CASCADE`하므로, 뒤에 생기는 테이블도 빠지지 않는다. TRUNCATE는 테이블 소유자의 권한이라 `buddha_migrate`로 돈다(`buddha_app`은 할 수 없다).

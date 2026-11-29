@@ -244,7 +244,9 @@ export const PRIVATE_DATA: readonly PrivateData[] = [
     // a feature goes by elsewhere (`favoriteCount`, `bookmarked`). `interest` and `interests`
     // are left out: a market's open interest is a public trading figure. `subscribe` is the
     // realtime room message, not a watch. The member's own `GET /me/watchlist` is an owner-only
-    // route, which this list does not read.
+    // route, which this list does not read. A watch's 가격 변동 알림 switch (#146, ADR-0183:
+    // `priceAlert`, `priceAlerts`) is part of it — whom a market's alerts reach, or how many, is
+    // nobody else's (ADR-0064 결과) — and is answered on the owner-only routes alone.
     fields: [
       ['watch'],
       ['watches'],
@@ -262,6 +264,8 @@ export const PRIVATE_DATA: readonly PrivateData[] = [
       ['bookmark'],
       ['bookmarks'],
       ['bookmarked'],
+      ['price', 'alert'],
+      ['price', 'alerts'],
     ],
   },
   {

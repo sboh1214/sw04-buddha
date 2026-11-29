@@ -121,9 +121,10 @@ export async function refreshMarketMaker(
     fills: result.orders.reduce((count, order) => count + order.fills.length, 0),
     burnedQty: result.burnedQty,
     nextGeneration: result.nextGeneration?.toString() ?? null,
-    // #134 (ADR-0158): a count, never the ids — BullMQ stores this result. The accounts something
-    // reached: a member whose 거래 is off is not among them (#56, ADR-0162).
-    notifiedMembers: result.notifiedUserIds.length,
+    // #134 (ADR-0158): a count, never the ids — BullMQ stores this result. The order owners a fill
+    // notice reached: a member whose 거래 is off is not among them (#56, ADR-0162), and never the
+    // watchers a price alert reached (#146, ADR-0183 결정 8; ADR-0064, ADR-0159).
+    notifiedMembers: result.fillNotified,
   };
 }
 
@@ -200,7 +201,8 @@ function positionEvent(row: PlaceOrderTouched['positions'][number]): UserPositio
 
 /** One committed snapshot per human/position and one book signal per cycle; fills retain ids.
  * Each member whose resting order a placement filled gets one `user:notification` (#134,
- * ADR-0158: `notifiedUserIds`, delivered by the cycle's `finish()`); none when nothing filled.
+ * ADR-0158: `notifiedUserIds`, delivered by the cycle's `finish()`); none when nothing filled. The
+ * watchers a price alert of that placement reached get it too, once each (#146, ADR-0183).
  */
 async function publishCycle(
   result: Exclude<MarketMakerCycleResult, { outcome: 'skipped' }>,

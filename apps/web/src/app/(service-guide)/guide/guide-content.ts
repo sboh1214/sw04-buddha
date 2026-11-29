@@ -104,7 +104,9 @@ const SECTIONS: Readonly<Record<ServiceGuideAnchor, Omit<ServiceGuideSection, 'a
       ),
     ],
   },
-  // N02 §5, N00 §4·§7; ADR-0107 결정 4 #121, ADR-0061 결정 1 2항.
+  // N02 §5, N00 §4·§7; ADR-0107 결정 4 #121, ADR-0061 결정 1 2항. The last two: 관심 시장 가격 변동
+  // 알림 (#146, ADR-0183; 146-9 — no figure: the threshold and the interval are release settings,
+  // shown beside the switch; I-21), under this section rather than a new anchor.
   'market-price': {
     heading: copy.serviceGuideMarketPriceTitle,
     blocks: [
@@ -115,6 +117,8 @@ const SECTIONS: Readonly<Record<ServiceGuideAnchor, Omit<ServiceGuideSection, 'a
         copy.serviceGuideNotBelief,
         THREE_PRICES,
         copy.serviceGuideNoQuote,
+        copy.serviceGuidePriceAlert,
+        copy.serviceGuidePriceAlertExcluded,
       ),
     ],
   },

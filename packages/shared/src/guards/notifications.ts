@@ -27,7 +27,8 @@ import {
  * 54-1 — owner's answer of 2026-11-22), #188 the 판정·정산 six (ADR-0160, the wording of 188-1 —
  * owner's answer of 2026-11-22), #135 the 커뮤니티 six (ADR-0161, the wording of 135-5 — owner's
  * answer of 2026-11-22), #144 the 판정 오류 보상's one (ADR-0166, the wording of 144-18 — owner's
- * answer of 2026-11-23). The web's renderer words a type from its
+ * answer of 2026-11-23), #146 the 가격 변동 one (ADR-0183, 146-5 — owner's answer of 2026-11-29,
+ * the PR's sentence form, ADR-0183 I-15). The web's renderer words a type from its
  * copy (`NOTIFICATION_RENDERERS[type].copy`), whose entries equal `text` here, in order
  * (apps/web lib/notifications.test.ts): whole sentences with single-brace placeholders the web
  * fills, and the words it fills some of them with. docs/GUARDS.md has the registration rule.
@@ -247,6 +248,16 @@ export const NOTIFICATION_TYPE_REGISTRY = {
     ],
     reason:
       '지급 완료 뒤 판정 오류가 확인된 시장의 판정 오류 보상을 받은 회원에게, 지급한 때 한 건 — 정정된 결과와 내가 받은 보상 Coin. 오류 확인 때·탈퇴 계정·보상 없는 보유자·관심 등록자에게는 보내지 않는다. N03 §7, ADR-0166, 52-20·52-21·144-18',
+  },
+  // #146 (ADR-0183; 146-5 — the owner's example '○○ 시장가격 62% — 24시간 전보다 +12%p (체결
+  // 14:05)' with ' · 체결 {time}' for its parentheses, which would nest with the ' (GMT-4)' the web
+  // puts after a time outside Seoul, ADR-0183 I-15). `{price}` is the YES price ('62%'), `{change}`
+  // the 24-hour change in %p ('+12%p', '−12%p' as the badge writes it), `{time}` the fill's time in
+  // the member's zone. A price is never worded as a probability.
+  market_price_moved: {
+    text: ['{market} 시장가격 {price} — 24시간 전보다 {change} · 체결 {time}'],
+    reason:
+      '가격 변동 알림을 켠 관심 시장에서, 체결로 바뀐 시장가격(YES 기준)이 24시간 전 시장가격보다 출시 설정의 임계값(%p) 이상 오르거나 내려 있을 때 — 같은 시장은 재알림 간격에 한 번까지. 가격·24시간 변화(%p)·체결 시각만 싣는다. 그 체결을 만든 주문 요청의 회원에게는 알리지 않는다. N05 §4, ADR-0183, 146-2~146-12·146-15',
   },
 } as const satisfies Record<NotificationType, NotificationTypeText>;
 

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import {
+  type InfiniteData,
   MutationObserver,
   QueryObserver,
   type QueryClient,
@@ -7,17 +8,36 @@ import {
   hashKey,
 } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import { ApiError, type MarketSummary, type Me, type WatchState } from '@/lib/api';
+import {
+  ApiError,
+  type MarketSummary,
+  type Me,
+  type PriceAlertRule,
+  type WatchState,
+  type WatchlistItem,
+} from '@/lib/api';
 import { WATCHLIST_PAGES_KEY, watchStateKey, watchlistPagesKey } from '@/lib/market-keys';
-import { type MarketPage, type MarketPages } from '@/lib/market-live';
+import {
+  type MarketPages,
+  applyStatus,
+  applyTick,
+  applyToPages,
+  joinMarketPages,
+} from '@/lib/market-live';
 import { getQueryClient } from '@/lib/query-client';
 import { type WatchButtonView, watchButtonView } from '@/lib/watchlist';
 import { ME_QUERY_KEY } from './use-me';
 import {
+  type PriceAlertVariables,
+  WATCH_MUTATION_KEY,
   type WatchVariables,
+  type WatchlistPage,
+  optimisticWatchState,
+  updatePriceAlertOptions,
   updateWatchOptions,
   watchStateQueryOptions,
   watchlistInfiniteQueryOptions,
+  withRowPriceAlert,
 } from './use-watchlist';
 
 /**
@@ -69,6 +89,16 @@ const me = (id: string): Me => ({
 
 /** The account the screen shows, which every press here names unless it says otherwise. */
 const ACCOUNT = 'user-1';
+
+/** The rule in force once both settings are approved (146-9): the owner's sample values. */
+const RULE: PriceAlertRule = { thresholdPp: 5, intervalHours: 6 };
+
+/** A watch state as the API answers it (#146: the switch off and no rule unless given). */
+const stateOf = (
+  watched: boolean,
+  priceAlert = false,
+  priceAlertRule: PriceAlertRule | null = null,
+): WatchState => ({ watched, priceAlert, priceAlertRule });
 
 const press = (watched: boolean, account = ACCOUNT): WatchVariables => ({
   marketId: MARKET,
@@ -155,12 +185,20 @@ describe('the watchlist queries', () => {
   it('page the list on its cursor until a null one, so every watch is reachable (no cap)', async () => {
     const options = watchlistInfiniteQueryOptions({}, { user: {} });
     expect(options.initialPageParam).toBeUndefined();
-    expect(options.getNextPageParam({ items: [], nextCursor: null })).toBeUndefined();
-    expect(options.getNextPageParam({ items: [], nextCursor: 'cursor-2' })).toBe('cursor-2');
+    expect(
+      options.getNextPageParam({ items: [], nextCursor: null, priceAlertRule: null }),
+    ).toBeUndefined();
+    expect(
+      options.getNextPageParam({ items: [], nextCursor: 'cursor-2', priceAlertRule: RULE }),
+    ).toBe('cursor-2');
 
-    const row = (id: string) => ({ id }) as MarketSummary;
-    const first: MarketPage = { items: [row('m2')], nextCursor: 'cursor-2' };
-    const last: MarketPage = { items: [row('m1')], nextCursor: null };
+    const row = (id: string) => ({ id, priceAlert: false }) as WatchlistItem;
+    const first: WatchlistPage = {
+      items: [row('m2')],
+      nextCursor: 'cursor-2',
+      priceAlertRule: null,
+    };
+    const last: WatchlistPage = { items: [row('m1')], nextCursor: null, priceAlertRule: null };
     const queryClient = getQueryClient();
     try {
       // The real queryFn needs a cookie and a server; what is pinned is that the page shape and
@@ -222,8 +260,8 @@ describe('the watchlist queries', () => {
     const held = queryClient.getQueryData<MarketPages>(key)?.pages[0]?.items[0];
     expect(held).toMatchObject({ status: 'closed', lastPrice: 63, tradeCount: 11 });
     // The state under the same root is no page and is never joined as one.
-    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), { watched: true });
-    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), { watched: false });
+    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), stateOf(true));
+    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), stateOf(false));
     expect(watchedState(queryClient)).toBe(false);
   });
 });
@@ -232,7 +270,7 @@ describe('updateWatchOptions', () => {
   it('moves the state on the press, keeps the server’s answer, and refreshes the list and the state', async () => {
     const queryClient = getQueryClient();
     queryClient.setQueryData(ME_QUERY_KEY, me('user-1'));
-    const state = stateObserver(queryClient, (read) => Promise.resolve({ watched: read > 1 }));
+    const state = stateObserver(queryClient, (read) => Promise.resolve(stateOf(read > 1)));
     // A list MY fetched earlier: the press must mark it for a refetch.
     queryClient.setQueryData(watchlistPagesKey({}), {
       pages: [{ items: [], nextCursor: null }],
@@ -254,7 +292,7 @@ describe('updateWatchOptions', () => {
       expect(watchedState(queryClient)).toBe(true);
       expect(sent).toEqual([press(true)]);
 
-      answer.resolve({ watched: true });
+      answer.resolve(stateOf(true));
       await done;
       expect(watchedState(queryClient)).toBe(true);
       // The state was read again so the screen ends on the server's word; the list is stale.
@@ -276,7 +314,7 @@ describe('updateWatchOptions', () => {
     // The read after the failed press fails too (the API is down): a failed refetch keeps what
     // the cache holds, so only the rollback can have put `true` back — not the server's word.
     const state = stateObserver(queryClient, (read) =>
-      read === 1 ? Promise.resolve({ watched: true }) : Promise.reject(outage()),
+      read === 1 ? Promise.resolve(stateOf(true)) : Promise.reject(outage()),
     );
     try {
       await state.observer.refetch();
@@ -297,10 +335,10 @@ describe('updateWatchOptions', () => {
     const background = deferred<WatchState>();
     const state = stateObserver(queryClient, (read) =>
       read === 1
-        ? Promise.resolve({ watched: false })
+        ? Promise.resolve(stateOf(false))
         : read === 2
           ? background.promise
-          : Promise.resolve({ watched: true }),
+          : Promise.resolve(stateOf(true)),
     );
     try {
       await state.observer.refetch();
@@ -313,11 +351,11 @@ describe('updateWatchOptions', () => {
       expect(watchedState(queryClient)).toBe(true);
 
       // The old answer lands while the PUT is still out: the press keeps the screen.
-      background.resolve({ watched: false });
+      background.resolve(stateOf(false));
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(watchedState(queryClient)).toBe(true);
 
-      answer.resolve({ watched: true });
+      answer.resolve(stateOf(true));
       await done;
       expect(watchedState(queryClient)).toBe(true);
     } finally {
@@ -335,7 +373,7 @@ describe('updateWatchOptions', () => {
       queryKey: watchStateKey(MARKET, ACCOUNT),
       queryFn: () => {
         reads += 1;
-        return Promise.resolve({ watched: false });
+        return Promise.resolve(stateOf(false));
       },
       enabled: false,
       retry: false,
@@ -362,7 +400,7 @@ describe('updateWatchOptions', () => {
     const queryClient = getQueryClient();
     queryClient.setQueryData(ME_QUERY_KEY, me('user-1'));
     const state = stateObserver(queryClient, (read) =>
-      read === 1 ? Promise.reject(outage()) : Promise.resolve({ watched: true }),
+      read === 1 ? Promise.reject(outage()) : Promise.resolve(stateOf(true)),
     );
     const views: WatchButtonView[] = [];
     const view = (result: QueryObserverResult<WatchState>) =>
@@ -404,7 +442,7 @@ describe('updateWatchOptions', () => {
     const queryClient = getQueryClient();
     queryClient.setQueryData(ME_QUERY_KEY, me('user-1'));
     const state = stateObserver(queryClient, (read) =>
-      read === 1 ? Promise.resolve({ watched: false }) : Promise.reject(outage()),
+      read === 1 ? Promise.resolve(stateOf(false)) : Promise.reject(outage()),
     );
     const views: WatchButtonView[] = [];
     const view = (result: QueryObserverResult<WatchState>) =>
@@ -436,7 +474,7 @@ describe('updateWatchOptions', () => {
   it('asks for the session again on a refusal as another account, and puts the state back', async () => {
     const queryClient = getQueryClient();
     queryClient.setQueryData(ME_QUERY_KEY, me('user-1'));
-    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), { watched: false });
+    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), stateOf(false));
     let sessions = 0;
     const observer = toggle(
       queryClient,
@@ -471,8 +509,8 @@ describe('updateWatchOptions', () => {
     // One entry for both — the key before ADR-0091 — would carry A's press into B's toggle.
     const queryClient = getQueryClient();
     queryClient.setQueryData(ME_QUERY_KEY, me('user-1'));
-    queryClient.setQueryData(watchStateKey(MARKET, 'user-1'), { watched: false });
-    queryClient.setQueryData(watchStateKey(MARKET, 'user-2'), { watched: false });
+    queryClient.setQueryData(watchStateKey(MARKET, 'user-1'), stateOf(false));
+    queryClient.setQueryData(watchStateKey(MARKET, 'user-2'), stateOf(false));
     const answer = deferred<WatchState>();
     const observer = toggle(queryClient, () => answer.promise);
     const done = observer.mutate(press(true, 'user-1'));
@@ -482,7 +520,7 @@ describe('updateWatchOptions', () => {
 
     // The tab switched to user-2 while the press was out.
     queryClient.setQueryData(ME_QUERY_KEY, me('user-2'));
-    answer.resolve({ watched: true });
+    answer.resolve(stateOf(true));
     await done;
     expect(watchedState(queryClient, 'user-1')).toBe(true);
     expect(watchedState(queryClient, 'user-2')).toBe(false);
@@ -492,7 +530,7 @@ describe('updateWatchOptions', () => {
     const second = toggle(queryClient, () => failing.promise).mutate(press(false, 'user-1'));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(watchedState(queryClient, 'user-1')).toBe(false);
-    queryClient.setQueryData(watchStateKey(MARKET, 'user-2'), { watched: true });
+    queryClient.setQueryData(watchStateKey(MARKET, 'user-2'), stateOf(true));
     failing.reject(outage());
     await expect(second).rejects.toThrow();
     expect(watchedState(queryClient, 'user-1')).toBe(true);
@@ -528,5 +566,286 @@ describe('the account the toggle draws and names (ADR-0091)', () => {
     expect(button).toContain(
       'profileFailed: me.isLoggedIn && me.isError && accountId === undefined,',
     );
+  });
+});
+
+/** A watchlist row (#146): the card's row and the watch's switch. */
+const listed = (id: string, priceAlert: boolean): WatchlistItem => ({
+  id,
+  slug: `market-${id}`,
+  title: '기준금리 인하?',
+  category: { slug: 'economy', nameKo: '경제' },
+  imageUrl: null,
+  status: 'open',
+  judgementDelayed: false,
+  disputeUnderReview: false,
+  lastPrice: 50,
+  lastFillAt: '2026-09-07T00:00:00.000Z',
+  volumeCoin: '1000',
+  tradeCount: 10,
+  traderCount: 4,
+  statsRevision: '10',
+  closeAt: '2026-10-01T00:00:00.000Z',
+  openAt: '2026-09-01T00:00:00.000Z',
+  scheduledOpenAt: '2026-09-01T00:00:00.000Z',
+  resolvedResult: null,
+  judgementVersion: null,
+  disputeDeadline: null,
+  disputeOpen: false,
+  statusEventId: '2',
+  createdAt: '2026-08-30T00:00:00.000Z',
+  priceAlert,
+});
+
+/** MY's pages as `useInfiniteQuery` holds them, every page carrying `rule`. */
+const watchlistPages = (
+  rows: WatchlistItem[][],
+  rule: PriceAlertRule | null = RULE,
+): InfiniteData<WatchlistPage> => ({
+  pages: rows.map((items, index) => ({
+    items,
+    nextCursor: index === rows.length - 1 ? null : `cursor-${String(index + 2)}`,
+    priceAlertRule: rule,
+  })),
+  pageParams: rows.map((_, index) => (index === 0 ? undefined : `cursor-${String(index + 1)}`)),
+});
+
+const switchPress = (enabled: boolean, account = ACCOUNT): PriceAlertVariables => ({
+  marketId: MARKET,
+  enabled,
+  expectedAccountId: account,
+});
+
+describe('the watch press and the 가격 변동 알림 switch (#146, ADR-0183)', () => {
+  it('keeps the switch on a repeated watch, and draws it off on a new watch or an unwatch', () => {
+    // 146-2: a new watch is a new row, off; an unwatch deletes the row; a repeated watch keeps it.
+    expect(optimisticWatchState(stateOf(true, true, RULE), true)).toEqual(
+      stateOf(true, true, RULE),
+    );
+    expect(optimisticWatchState(stateOf(false, false, RULE), true)).toEqual(
+      stateOf(true, false, RULE),
+    );
+    expect(optimisticWatchState(stateOf(true, true, RULE), false)).toEqual(
+      stateOf(false, false, RULE),
+    );
+    // Nothing held yet (a press after a failed read): off, and no rule until one is read.
+    expect(optimisticWatchState(undefined, true)).toEqual(stateOf(true));
+    // The rule is never guessed: the one last read rides along, null included.
+    expect(optimisticWatchState(stateOf(true, true, null), true)).toEqual(stateOf(true, true));
+  });
+
+  it('writes that state on the press, under the watch mutation key the switch waits on', async () => {
+    const queryClient = getQueryClient();
+    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), stateOf(true, true, RULE));
+    const answer = deferred<WatchState>();
+    const observer = toggle(queryClient, () => answer.promise);
+    expect(updateWatchOptions(queryClient, () => undefined).mutationKey).toEqual(
+      WATCH_MUTATION_KEY,
+    );
+    expect(WATCH_MUTATION_KEY).toEqual(['watchlist', 'watch']);
+    const done = observer.mutate(press(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(queryClient.getQueryData(watchStateKey(MARKET, ACCOUNT))).toEqual(
+      stateOf(true, true, RULE),
+    );
+    // The detail's switch finds it by the key and the market (`useWatchPressPending`).
+    expect(
+      queryClient.isMutating({
+        mutationKey: WATCH_MUTATION_KEY,
+        predicate: (mutation) =>
+          (mutation.state.variables as WatchVariables | undefined)?.marketId === MARKET,
+      }),
+    ).toBe(1);
+    answer.resolve(stateOf(true, true, RULE));
+    await done;
+    expect(queryClient.isMutating({ mutationKey: WATCH_MUTATION_KEY })).toBe(0);
+  });
+
+  it('writes a switch answer into the account’s state and the row of every watchlist page, then reads both again', async () => {
+    const queryClient = getQueryClient();
+    queryClient.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const state = stateObserver(queryClient, () => Promise.resolve(stateOf(true, true, RULE)));
+    const other = '0f1e2d3c-4b5a-4c6d-8e7f-8a9b0c1d2e3f';
+    // MY's tab (two pages) and the home's 관심 시장 view, both holding the market's row.
+    queryClient.setQueryData(
+      watchlistPagesKey({}),
+      watchlistPages([[listed(other, true)], [listed(market, false)]]),
+    );
+    const view = { status: 'open', sort: 'watched' } as const;
+    queryClient.setQueryData(watchlistPagesKey(view), watchlistPages([[listed(market, false)]]));
+    try {
+      await state.observer.refetch();
+      expect(state.reads()).toBe(1);
+      queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), stateOf(true, false, RULE));
+      const sent: PriceAlertVariables[] = [];
+      const observer = new MutationObserver(
+        queryClient,
+        updatePriceAlertOptions(
+          queryClient,
+          () => undefined,
+          (variables) => {
+            sent.push(variables);
+            return Promise.resolve(stateOf(true, true, RULE));
+          },
+        ),
+      );
+      await observer.mutate(switchPress(true));
+      expect(sent).toEqual([switchPress(true)]);
+      expect(queryClient.getQueryData(watchStateKey(MARKET, ACCOUNT))).toEqual(
+        stateOf(true, true, RULE),
+      );
+      const tab = queryClient.getQueryData<InfiniteData<WatchlistPage>>(watchlistPagesKey({}));
+      expect(tab?.pages.map((page) => page.items.map((row) => row.priceAlert))).toEqual([
+        [true],
+        [true],
+      ]);
+      expect(tab?.pages.map((page) => page.priceAlertRule)).toEqual([RULE, RULE]);
+      expect(
+        queryClient.getQueryData<InfiniteData<WatchlistPage>>(watchlistPagesKey(view))?.pages[0]
+          ?.items[0]?.priceAlert,
+      ).toBe(true);
+      // Read again so every screen ends on the server's word.
+      expect(state.reads()).toBe(2);
+      for (const entry of queryClient.getQueryCache().findAll({ queryKey: WATCHLIST_PAGES_KEY })) {
+        expect(entry.state.isInvalidated).toBe(true);
+      }
+    } finally {
+      state.unsubscribe();
+    }
+  });
+
+  it('on a refusal as another account asks for the session again and writes and reads nothing', async () => {
+    const queryClient = getQueryClient();
+    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), stateOf(true, false, RULE));
+    queryClient.setQueryData(watchlistPagesKey({}), watchlistPages([[listed(market, false)]]));
+    let sessions = 0;
+    const observer = new MutationObserver(
+      queryClient,
+      updatePriceAlertOptions(
+        queryClient,
+        () => {
+          sessions += 1;
+        },
+        () => Promise.reject(forAnotherAccount()),
+      ),
+    );
+    await expect(observer.mutate(switchPress(true))).rejects.toThrow();
+    expect(sessions).toBe(1);
+    expect(queryClient.getQueryData(watchStateKey(MARKET, ACCOUNT))).toEqual(
+      stateOf(true, false, RULE),
+    );
+    expect(queryClient.getQueryState(watchStateKey(MARKET, ACCOUNT))?.isInvalidated).toBe(false);
+    expect(
+      queryClient.getQueryCache().find({ queryKey: watchlistPagesKey({}) })?.state.isInvalidated,
+    ).toBe(false);
+    expect(
+      queryClient.getQueryData<InfiniteData<WatchlistPage>>(watchlistPagesKey({}))?.pages[0]
+        ?.items[0]?.priceAlert,
+    ).toBe(false);
+  });
+
+  it('on any other refusal writes nothing and reads both again, so the place follows the server', async () => {
+    const queryClient = getQueryClient();
+    queryClient.setQueryData(watchStateKey(MARKET, ACCOUNT), stateOf(true, false, RULE));
+    queryClient.setQueryData(watchlistPagesKey({}), watchlistPages([[listed(market, false)]]));
+    let sessions = 0;
+    const refused = new ApiError(409, {
+      code: 'PRICE_ALERT_NOT_ALLOWED',
+      message: 'x',
+      details: { reason: 'not_watched' },
+    } as never);
+    const observer = new MutationObserver(
+      queryClient,
+      updatePriceAlertOptions(
+        queryClient,
+        () => {
+          sessions += 1;
+        },
+        () => Promise.reject(refused),
+      ),
+    );
+    await expect(observer.mutate(switchPress(true))).rejects.toBe(refused);
+    expect(sessions).toBe(0);
+    expect(queryClient.getQueryData(watchStateKey(MARKET, ACCOUNT))).toEqual(
+      stateOf(true, false, RULE),
+    );
+    expect(queryClient.getQueryState(watchStateKey(MARKET, ACCOUNT))?.isInvalidated).toBe(true);
+    expect(
+      queryClient.getQueryCache().find({ queryKey: watchlistPagesKey({}) })?.state.isInvalidated,
+    ).toBe(true);
+  });
+
+  it('writes only into the state of the account the press named (ADR-0091)', async () => {
+    const queryClient = getQueryClient();
+    queryClient.setQueryData(watchStateKey(MARKET, 'user-1'), stateOf(true, false, RULE));
+    queryClient.setQueryData(watchStateKey(MARKET, 'user-2'), stateOf(true, false, RULE));
+    const observer = new MutationObserver(
+      queryClient,
+      updatePriceAlertOptions(
+        queryClient,
+        () => undefined,
+        () => Promise.resolve(stateOf(true, true, RULE)),
+      ),
+    );
+    await observer.mutate(switchPress(true, 'user-1'));
+    expect(queryClient.getQueryData(watchStateKey(MARKET, 'user-1'))).toEqual(
+      stateOf(true, true, RULE),
+    );
+    expect(queryClient.getQueryData(watchStateKey(MARKET, 'user-2'))).toEqual(
+      stateOf(true, false, RULE),
+    );
+  });
+
+  it('changes the row of the market only, and costs no render when nothing changes', () => {
+    const other = '0f1e2d3c-4b5a-4c6d-8e7f-8a9b0c1d2e3f';
+    const held = watchlistPages([[listed(other, false)], [listed(market, false)]]);
+    const after = withRowPriceAlert(held, MARKET, true);
+    expect(after?.pages[0]).toBe(held.pages[0]);
+    expect(after?.pages[1]?.items[0]).toEqual({ ...listed(market, false), priceAlert: true });
+    expect(after?.pages[1]?.priceAlertRule).toEqual(RULE);
+    expect(withRowPriceAlert(after, MARKET, true)).toBe(after);
+    expect(withRowPriceAlert(held, UNSEEN_MARKET, true)).toBe(held);
+    expect(withRowPriceAlert(undefined, MARKET, true)).toBeUndefined();
+  });
+
+  it('keeps each row’s switch and each page’s rule through the realtime joins', () => {
+    // The provider writes `market:tick` and `market:status` into these pages as into the home's
+    // (`applyToPages`), and the list's structural sharing joins a late answer (`joinMarketPages`):
+    // each spreads the row and the page it rewrites, so nothing of #146 is dropped.
+    const held = watchlistPages([[listed(market, true)]]);
+    const ticked = applyToPages(held as unknown as MarketPages, (row) =>
+      applyTick(row, {
+        marketId: market,
+        lastPrice: 63,
+        volumeCoin: '1300',
+        tradeCount: 11,
+        traderCount: 5,
+        statsRevision: '11',
+        ts: '2026-09-08T00:00:00.000Z',
+      }),
+    ) as unknown as InfiniteData<WatchlistPage> | undefined;
+    expect(ticked?.pages[0]?.items[0]).toMatchObject({ lastPrice: 63, priceAlert: true });
+    expect(ticked?.pages[0]?.priceAlertRule).toEqual(RULE);
+    const closed = applyToPages(held as unknown as MarketPages, (row) =>
+      applyStatus(row, {
+        type: 'market:status',
+        marketId: market,
+        status: 'closed',
+        resolvedResult: null,
+        statusEventId: '3',
+        ts: '2026-09-08T00:00:00.000Z',
+      }),
+    ) as unknown as InfiniteData<WatchlistPage> | undefined;
+    expect(closed?.pages[0]?.items[0]).toMatchObject({ status: 'closed', priceAlert: true });
+    expect(closed?.pages[0]?.priceAlertRule).toEqual(RULE);
+    // A late answer that left before the tick: the newer price stays, the answer's switch and
+    // rule are taken (only a REST answer carries them).
+    const late = watchlistPages([[{ ...listed(market, false), lastPrice: 50 }]], null);
+    const joined = joinMarketPages(
+      ticked as unknown as MarketPages,
+      late as unknown as MarketPages,
+    ) as unknown as InfiniteData<WatchlistPage>;
+    expect(joined.pages[0]?.items[0]).toMatchObject({ lastPrice: 63, priceAlert: false });
+    expect(joined.pages[0]?.priceAlertRule).toBeNull();
   });
 });

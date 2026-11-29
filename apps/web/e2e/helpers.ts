@@ -1,6 +1,7 @@
 import {
   expect,
   test as base,
+  type APIRequest,
   type APIRequestContext,
   type APIResponse,
   type Browser,
@@ -2294,6 +2295,31 @@ export interface ReleaseSettingAdmins {
   approver: APIRequestContext;
 }
 
+/**
+ * Both seed admins as API contexts of their own, for a spec's `beforeAll` or `afterAll` — which
+ * cannot take the test-scoped `admin` and `secondAdmin` — signed in (and onboarded) as those
+ * fixtures are: price-alerts.spec.ts approves its two settings for its own run and steps them down
+ * after it (#146, ADR-0183 I-20). `dispose` closes both.
+ */
+export async function seedAdminContexts(
+  request: APIRequest,
+  baseURL: string | undefined,
+): Promise<ReleaseSettingAdmins & { dispose: () => Promise<void> }> {
+  const requester = await request.newContext({ baseURL });
+  const approver = await request.newContext({ baseURL });
+  const dispose = async () => {
+    await Promise.all([requester.dispose(), approver.dispose()]);
+  };
+  try {
+    await signInSeedAdmin(requester, FIRST_ADMIN);
+    await signInSeedAdmin(approver, SECOND_ADMIN);
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+  return { requester, approver, dispose };
+}
+
 /** The change a spec asks for: no value while 미정. */
 export interface ReleaseSettingTarget {
   status: ReleaseSetting['status'];
@@ -2327,11 +2353,14 @@ function holds(item: ReleaseSetting, target: ReleaseSettingTarget): boolean {
  * the same change waits (`request_pending`), whichever of the two did not ask approves it, and any
  * other refusal (the change found done, a decision made first) is read again — the item holding
  * the change passes. Answers the item as it then is; fails when it does not hold the change.
+ * `approvalReason` is the approver's: the suite's own '시험값을 확인했습니다' unless the spec says
+ * what it approves (price-alerts.spec.ts's '승인됨', #146 — ADR-0183 I-20).
  */
 export async function changeReleaseSettingAs(
   admins: ReleaseSettingAdmins,
   key: string,
   target: ReleaseSettingTarget,
+  approvalReason: string = E2E_RELEASE_SETTING_APPROVAL_REASON,
 ): Promise<ReleaseSetting> {
   const { requester, approver } = admins;
   const [requesterId, approverId] = await Promise.all([
@@ -2341,7 +2370,7 @@ export async function changeReleaseSettingAs(
   if (requesterId === approverId) throw new Error('a release setting change needs two admins');
   const approve = (requestId: string, by: APIRequestContext, byId: string) =>
     by.post(`${RELEASE_SETTINGS_PATH}/change-requests/${requestId}/approve`, {
-      data: { reason: E2E_RELEASE_SETTING_APPROVAL_REASON, expectedAccountId: byId },
+      data: { reason: approvalReason, expectedAccountId: byId },
     });
   const sent = await requester.patch(`${RELEASE_SETTINGS_PATH}/${key}`, {
     data: {
@@ -3707,11 +3736,12 @@ export async function setNotificationCategory(
   );
 }
 
-/** Each category's switch name on MY › 설정's '알림 수신' card (56-5). */
+/** Each category's switch name on MY › 설정's '알림 수신' card (56-5; #146's 가격 변동, I-16). */
 export const NOTIFICATION_SETTING_LABELS: Readonly<Record<NotificationCategory, string>> = {
   trade: copy.notificationSettingTrade,
   market: copy.notificationSettingMarket,
   community: copy.notificationSettingCommunity,
+  price: copy.notificationSettingPrice,
 };
 
 /** The '알림 수신' card's switch of `category`, as a screen reader finds it: by its name. */

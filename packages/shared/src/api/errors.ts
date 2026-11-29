@@ -259,6 +259,13 @@ export const ERROR_CODES = [
    */
   'SIGNUP_ALLOWLIST_NOT_ALLOWED',
   /**
+   * Turning a market's price alert on is refused, 409, #146, ADR-0183: the caller does not watch
+   * the market, or the market is past its close, 146-8 — a status from closed on, or an open or
+   * paused market whose close_at has passed. Turning it off is never refused. The details carry
+   * the reason, priceAlertNotAllowedDetailsSchema in watchlist.ts.
+   */
+  'PRICE_ALERT_NOT_ALLOWED',
+  /**
    * A release setting change or a change request's approval its rules refuse (#331, ADR-0175): a
    * two-admin change of a key whose request waits already, the approval of a request whose item
    * changed since, or whose requester is no longer an open admin. The details carry the reason,

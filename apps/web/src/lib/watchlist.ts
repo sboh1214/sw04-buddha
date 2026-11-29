@@ -1,5 +1,11 @@
+import {
+  type MarketStatus,
+  PRICE_ALERT_MARKET_STATUSES,
+  type PriceAlertRule,
+  priceAlertNotAllowedDetailsSchema,
+} from '@buddha/shared';
 import { copy } from '@/copy';
-import { type WatchState, isForAnotherAccount } from './api';
+import { type WatchState, isApiError, isForAnotherAccount } from './api';
 
 /**
  * 관심 시장 (#89, ADR-0064): the decisions of the detail's watch button and of MY's list, kept out
@@ -127,4 +133,138 @@ export function watchlistRows<Row>(
 ): { rows: Row[]; more: boolean } {
   const rows = (pages ?? []).flatMap((page) => page.items).slice(0, limit);
   return { rows, more: limit === undefined && hasNextPage };
+}
+
+// ---- 가격 변동 알림 (#146, ADR-0183; 146-2·146-8·146-9·146-12·146-16) ----------------------------
+
+/**
+ * What a press of the 가격 변동 알림 switch does: turn it on, turn it off, or nothing while a write is
+ * on the wire (`wait`, as the watch button's).
+ */
+export type PriceAlertPress = 'on' | 'off' | 'wait';
+
+/**
+ * What the switch's place draws (146-8, 146-16, ADR-0183 I-12):
+ * - `hidden`: nothing — signed out, the account or its watch state not known, the market not
+ *   watched, or past 146-8's 마감;
+ * - `preparing`: '가격 변동 알림은 준비 중입니다.' in the switch's place — the two release settings
+ *   are not both '승인됨' (no rule, 146-4), so no switch is offered (146-16);
+ * - `switch`: the switch, `checked` as the watch's flag, with the rule in force under it (146-9).
+ */
+export type PriceAlertView =
+  | { kind: 'hidden' }
+  | { kind: 'preparing' }
+  | { kind: 'switch'; checked: boolean; press: PriceAlertPress; rule: PriceAlertRule };
+
+/** What the switch's place is drawn from: the detail's state, or MY's row and its page's rule. */
+export interface PriceAlertViewInput {
+  /** Anybody is signed in (better-auth). False while the session is pending, too. */
+  signedIn: boolean;
+  /** Signed in, and `GET /me` failed without ever answering (as `WatchButtonInput`'s). */
+  profileFailed: boolean;
+  /**
+   * What is known of the watch: the detail's `WatchState` (`GET /me/watchlist/:id`, undefined
+   * before its read answered and after a first read failed), or MY's row (`priceAlert`, watched by
+   * being listed) with its page's rule.
+   */
+  watch: Pick<WatchState, 'watched' | 'priceAlert' | 'priceAlertRule'> | undefined;
+  /** The market's status, the live row's. */
+  status: MarketStatus;
+  /** `close_at` has come by the screen's clock (`useInstantReached`) — 146-8's 마감 before the worker. */
+  closeReached: boolean;
+  /** A watch press or a switch press of this market is on the wire. */
+  saving: boolean;
+}
+
+/**
+ * The switch's rung (146-8, 146-12, 146-16; ADR-0183 I-12, I-14).
+ *
+ * - Nothing until it is known whose watch it is and that the market is watched: signed out, `GET
+ *   /me` failed, the state not read yet or its read failed (the watch button's own rule — a switch
+ *   drawn off would tell a member who turned it on that it is off), or not watched.
+ * - Nothing past 146-8's 마감: a status not of PRICE_ALERT_MARKET_STATUSES (from 거래 마감 on), or
+ *   an open or paused market whose `close_at` has come before the worker's transition — the order
+ *   intake's own reading of 마감, which the API's refusal (`market_ended`) follows. The stored flag
+ *   stays, unused.
+ * - Before both release settings are '승인됨' (no rule): the '준비 중' line, never the switch
+ *   (146-16) — the flag a member left on is kept and draws again once a rule is approved.
+ * - Otherwise the switch, its flag as read, and a second press while a write is on the wire waits
+ *   (`wait`): two writes could land in either order and leave the switch and the server
+ *   disagreeing. A watch press waits it too — an unwatch in flight ends the switch.
+ */
+export function priceAlertView(input: PriceAlertViewInput): PriceAlertView {
+  if (!input.signedIn || input.profileFailed) return { kind: 'hidden' };
+  const watch = input.watch;
+  if (watch === undefined || !watch.watched) return { kind: 'hidden' };
+  const preClose = (PRICE_ALERT_MARKET_STATUSES as readonly MarketStatus[]).includes(input.status);
+  if (!preClose || input.closeReached) return { kind: 'hidden' };
+  if (watch.priceAlertRule === null) return { kind: 'preparing' };
+  const checked = watch.priceAlert;
+  return {
+    kind: 'switch',
+    checked,
+    press: input.saving ? 'wait' : checked ? 'off' : 'on',
+    rule: watch.priceAlertRule,
+  };
+}
+
+/**
+ * The state a press asks for (`PUT /me/watchlist/:id/price-alert`'s `enabled`), or `null` to send
+ * nothing: a press while a write is on the wire (`wait`) — the switch is never `disabled`, which
+ * would drop the keyboard focus it holds (ADR-0183 I-14), so the press is dropped instead.
+ */
+export function priceAlertPressAction(press: PriceAlertPress): { enabled: boolean } | null {
+  switch (press) {
+    case 'wait':
+      return null;
+    case 'on':
+      return { enabled: true };
+    case 'off':
+      return { enabled: false };
+  }
+}
+
+/**
+ * `template` with each `{name}` of `values` put in, as written (a replacer function, so a market
+ * title holding `$&` stays as it is). Here rather than trade-notifications' checked fill, which
+ * would pull the order panel's modules into the watch button's (as notifications.ts says).
+ */
+function fill(template: string, values: Readonly<Record<string, string>>): string {
+  return Object.entries(values).reduce(
+    (text, [key, value]) => text.replaceAll(`{${key}}`, () => value),
+    template,
+  );
+}
+
+/** The rule line under the switch (146-9): the owner's sentence with the values in force. */
+export function priceAlertRuleText(rule: PriceAlertRule): string {
+  return fill(copy.priceAlertRule, {
+    threshold: String(rule.thresholdPp),
+    interval: String(rule.intervalHours),
+  });
+}
+
+/**
+ * The toast of a press that failed (ADR-0183 I-14 — a success has none: the switch is the answer).
+ * In order: a refusal as another account says the session changed (the hook asked for it again,
+ * as the watch button does); PRICE_ALERT_NOT_ALLOWED says why by its reason — the market is not
+ * watched (an unwatch in another tab) or has reached its close; anything else, which change did
+ * not happen.
+ */
+export function priceAlertFailureMessage(error: unknown, enabled: boolean): string {
+  if (isForAnotherAccount(error)) return copy.sessionChanged;
+  if (isApiError(error, 'PRICE_ALERT_NOT_ALLOWED')) {
+    const details = priceAlertNotAllowedDetailsSchema.safeParse(error.details);
+    if (details.success) {
+      return details.data.reason === 'not_watched'
+        ? copy.priceAlertNotWatched
+        : copy.priceAlertMarketEnded;
+    }
+  }
+  return enabled ? copy.priceAlertOnFailed : copy.priceAlertOffFailed;
+}
+
+/** MY's screen-reader name of a card's switch (I-17): '<시장> 가격 변동 알림'. */
+export function priceAlertToggleLabelFor(marketTitle: string): string {
+  return fill(copy.priceAlertToggleFor, { market: marketTitle });
 }

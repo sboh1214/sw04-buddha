@@ -257,10 +257,21 @@ export type SellableContract = components['schemas']['SellableContract'];
 export type OrderBook = components['schemas']['OrderBook'];
 export type OrderBookContract = components['schemas']['OrderBookContract'];
 export type OrderBookLevel = components['schemas']['OrderBookLevel'];
-/** Whether the caller watches one market (#89): `GET` and `PUT /me/watchlist/{marketId}`. */
+/**
+ * Whether the caller watches one market (#89), its 가격 변동 알림 and the rule in force (#146,
+ * ADR-0183): `GET` and `PUT /me/watchlist/{marketId}` and `PUT …/price-alert`.
+ */
 export type WatchState = components['schemas']['WatchState'];
 /** `PUT /me/watchlist/{marketId}`: watch or unwatch, and the account on screen (ADR-0064). */
 export type UpdateWatchBody = components['schemas']['UpdateWatchBody'];
+/** `PUT /me/watchlist/{marketId}/price-alert` (#146): the switch, and the account on screen. */
+export type UpdatePriceAlertBody = components['schemas']['UpdatePriceAlertBody'];
+/** The 가격 변동 알림 rule in force (146-9): both release settings '승인됨', else null where carried. */
+export type PriceAlertRule = components['schemas']['PriceAlertRule'];
+/** One row of `GET /me/watchlist` (#146): the market card's row and the watch's switch. */
+export type WatchlistItem = components['schemas']['WatchlistItem'];
+/** The meta of a `GET /me/watchlist` page (#146): the cursor and the rule in force. */
+export type WatchlistPageMeta = components['schemas']['WatchlistPageMeta'];
 /** One term of the recent searches (#15, ADR-0066): `GET /me/search-history` and its writes. */
 export type RecentSearch = components['schemas']['RecentSearch'];
 /** `POST /me/search-history`: the submitted term and the account on screen (ADR-0066). */

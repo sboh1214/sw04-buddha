@@ -1,7 +1,9 @@
 'use client';
 
 import {
+  type InfiniteData,
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -9,14 +11,23 @@ import {
   type QueryKey,
   type QueryState,
 } from '@tanstack/react-query';
-import { type UpdateWatchBody, type WatchState, api, isForAnotherAccount, unwrap } from '@/lib/api';
 import {
+  type PriceAlertRule,
+  type UpdatePriceAlertBody,
+  type UpdateWatchBody,
+  type WatchState,
+  type WatchlistItem,
+  api,
+  isForAnotherAccount,
+  unwrap,
+} from '@/lib/api';
+import {
+  WATCHLIST_KEY,
   WATCHLIST_PAGES_KEY,
   type WatchlistFilters,
   watchStateKey,
   watchlistPagesKey,
 } from '@/lib/market-keys';
-import { type MarketPage } from '@/lib/market-live';
 import { useSession } from '@/lib/use-session';
 
 /**
@@ -34,12 +45,26 @@ import { useSession } from '@/lib/use-session';
 type SessionLike = { user: unknown } | null;
 
 /**
+ * One page of `GET /me/watchlist`: the home grid's page shape (`MarketPage` — every row a
+ * `MarketSummary` with the watch's 가격 변동 알림 switch, `priceAlert`), and the rule in force the
+ * page's meta carries (#146, ADR-0183; 146-9 — null until both release settings are '승인됨').
+ * Every page carries the same rule; MY reads the first's.
+ */
+export interface WatchlistPage {
+  items: WatchlistItem[];
+  nextCursor: string | null;
+  priceAlertRule: PriceAlertRule | null;
+}
+
+/**
  * `GET /me/watchlist` in the order the filters name (newest watch first when they name none, as
  * MY's do), one page per 더 보기 press — the `orderHistoryQueryOptions` idiom. The
  * pages are `MarketSummary` rows in the home grid's page shape, so the realtime provider writes a
  * `market:tick` or a `market:status` into them as it does into `['markets', …]`, and the list's
- * `structuralSharing` (query-client.ts) keeps a late refetch from rolling a card back. A filter
- * left undefined is omitted rather than sent empty: the API's query schema refuses a blank one.
+ * `structuralSharing` (query-client.ts) keeps a late refetch from rolling a card back. The
+ * provider's joins spread the rows and pages they rewrite, so a row's `priceAlert` and a page's
+ * `priceAlertRule` (#146) ride through them. A filter left undefined is omitted rather than sent
+ * empty: the API's query schema refuses a blank one.
  */
 export function watchlistInfiniteQueryOptions(
   filters: WatchlistFilters = {},
@@ -47,7 +72,7 @@ export function watchlistInfiniteQueryOptions(
 ) {
   return {
     queryKey: watchlistPagesKey(filters),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<MarketPage> => {
+    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<WatchlistPage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/me/watchlist', {
           params: {
@@ -60,10 +85,10 @@ export function watchlistInfiniteQueryOptions(
           },
         }),
       );
-      return { items: data, nextCursor: meta.nextCursor };
+      return { items: data, nextCursor: meta.nextCursor, priceAlertRule: meta.priceAlertRule };
     },
     initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last: MarketPage) => last.nextCursor ?? undefined,
+    getNextPageParam: (last: WatchlistPage) => last.nextCursor ?? undefined,
     enabled: session != null,
   };
 }
@@ -85,9 +110,10 @@ export function useWatchlist(filters: WatchlistFilters = {}) {
 }
 
 /**
- * `GET /me/watchlist/:marketId`: whether the caller watches this market — kept under the account
- * the screen shows (`accountId`, the `Me` it was drawn from: `watchStateKey`), and read only once
- * that account is known, so never for a visitor.
+ * `GET /me/watchlist/:marketId`: whether the caller watches this market, its 가격 변동 알림 and the
+ * rule in force (#146) — kept under the account the screen shows (`accountId`, the `Me` it was
+ * drawn from: `watchStateKey`), and read only once that account is known, so never for a visitor.
+ * The detail's 관심 등록 button and its 가격 변동 알림 switch read the one entry: no second request.
  */
 export function watchStateQueryOptions(marketId: string, accountId: string | undefined) {
   const id = marketId.toLowerCase();
@@ -105,6 +131,13 @@ export function watchStateQueryOptions(marketId: string, accountId: string | und
 export interface WatchVariables extends UpdateWatchBody {
   marketId: string;
 }
+
+/**
+ * The watch presses' mutation key: the detail's 가격 변동 알림 switch waits while one of its market
+ * is on the wire (`useWatchPressPending`) — a switch press racing a watch could reach the server
+ * first and be refused as not watched.
+ */
+export const WATCH_MUTATION_KEY = [...WATCHLIST_KEY, 'watch'] as const;
 
 async function putWatch({ marketId, ...body }: WatchVariables): Promise<WatchState> {
   return unwrap(
@@ -188,12 +221,16 @@ export function updateWatchOptions(
     ]);
   };
   return {
+    mutationKey: WATCH_MUTATION_KEY,
     mutationFn: put,
     onMutate: async (variables: WatchVariables): Promise<WatchSnapshot> => {
       const key = keyOf(variables);
       await queryClient.cancelQueries({ queryKey: key, exact: true });
       const entry = queryClient.getQueryState<WatchState>(key);
-      queryClient.setQueryData<WatchState>(key, { watched: variables.watched });
+      queryClient.setQueryData<WatchState>(
+        key,
+        optimisticWatchState(entry?.data, variables.watched),
+      );
       return { entry };
     },
     onSuccess: async (state: WatchState, variables: WatchVariables) => {
@@ -221,6 +258,23 @@ export function updateWatchOptions(
 }
 
 /**
+ * The state a watch press draws before its answer (#146, ADR-0183): the watch asked for; the
+ * 가격 변동 알림 switch kept only by a repeated watch — the server keeps the row, and its flag, on a
+ * watch of a watched market — and off on a new watch (146-2: a new row starts off) or an unwatch
+ * (the row is gone); and the rule as last read, which a watch does not change.
+ */
+export function optimisticWatchState(
+  previous: WatchState | undefined,
+  watched: boolean,
+): WatchState {
+  return {
+    watched,
+    priceAlert: watched && previous?.watched === true ? previous.priceAlert : false,
+    priceAlertRule: previous?.priceAlertRule ?? null,
+  };
+}
+
+/**
  * The detail's button: the state of one market for the account the screen shows (`accountId`, the
  * `Me` it was drawn from — which a press sends as `expectedAccountId`), and its toggle. Never the
  * session's account: in the render between the session naming another account and
@@ -235,4 +289,121 @@ export function useWatch(marketId: string, accountId: string | undefined) {
   const state = useQuery(watchStateQueryOptions(marketId, accountId));
   const toggle = useMutation(updateWatchOptions(queryClient, () => void refetchSession()));
   return { state, toggle, sessionPending, signedIn: session != null };
+}
+
+// ---- 가격 변동 알림 (#146, ADR-0183; 146-2·146-8·146-12) -------------------------------------------
+
+/** What a press of the 가격 변동 알림 switch sends: the market, the switch, the account on screen. */
+export interface PriceAlertVariables extends UpdatePriceAlertBody {
+  marketId: string;
+}
+
+async function putPriceAlert({ marketId, ...body }: PriceAlertVariables): Promise<WatchState> {
+  return unwrap(
+    await api.PUT('/api/v1/me/watchlist/{marketId}/price-alert', {
+      params: { path: { marketId: marketId.toLowerCase() } },
+      body,
+    }),
+  ).data;
+}
+
+/**
+ * The watchlist pages with the row of `marketId` holding `priceAlert`: the pages as they were (the
+ * same object) when no row has that id or it says so already, so a write that changed nothing
+ * costs no render.
+ */
+export function withRowPriceAlert(
+  held: InfiniteData<WatchlistPage> | undefined,
+  marketId: string,
+  priceAlert: boolean,
+): InfiniteData<WatchlistPage> | undefined {
+  if (held === undefined) return held;
+  const id = marketId.toLowerCase();
+  let changed = false;
+  const pages = held.pages.map((page) => {
+    if (!page.items.some((item) => item.id === id && item.priceAlert !== priceAlert)) return page;
+    changed = true;
+    return {
+      ...page,
+      items: page.items.map((item) => (item.id === id ? { ...item, priceAlert } : item)),
+    };
+  });
+  return changed ? { ...held, pages } : held;
+}
+
+/**
+ * `PUT /me/watchlist/:marketId/price-alert` as mutation options — not optimistic in the cache: the
+ * switch keeps the state asked for itself until the answer lands (price-alert-switch.tsx), so no
+ * other screen draws a write that may not happen.
+ *
+ * - success writes the server's answer into the state of the account the press named
+ *   (`watchStateKey(marketId, expectedAccountId)` — the detail's switch) and the row's `priceAlert`
+ *   into every watchlist page (MY's tab and preview), then reads both again so every screen ends on
+ *   the server's word;
+ * - a refusal as another account asks for the session again (`onSessionChanged`) and writes and
+ *   reads nothing: that account's state is not the cookie's, and SessionCacheGuard redraws the
+ *   screen (ADR-0091);
+ * - any other failure — the market unwatched in another tab, its close come — writes nothing and
+ *   reads both again, so the switch's place follows the server (hidden when it is no longer
+ *   watched or past its close).
+ */
+export function updatePriceAlertOptions(
+  queryClient: QueryClient,
+  onSessionChanged: () => void,
+  put: (variables: PriceAlertVariables) => Promise<WatchState> = putPriceAlert,
+) {
+  const keyOf = ({ marketId, expectedAccountId }: PriceAlertVariables) =>
+    watchStateKey(marketId, expectedAccountId);
+  const settle = async (variables: PriceAlertVariables) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: WATCHLIST_PAGES_KEY }),
+      queryClient.invalidateQueries({ queryKey: keyOf(variables), exact: true }),
+    ]);
+  };
+  return {
+    mutationFn: put,
+    onSuccess: async (state: WatchState, variables: PriceAlertVariables) => {
+      queryClient.setQueryData<WatchState>(keyOf(variables), state);
+      queryClient.setQueriesData<InfiniteData<WatchlistPage>>(
+        { queryKey: WATCHLIST_PAGES_KEY },
+        (held) => withRowPriceAlert(held, variables.marketId, state.priceAlert),
+      );
+      await settle(variables);
+    },
+    onError: async (error: Error, variables: PriceAlertVariables) => {
+      if (isForAnotherAccount(error)) {
+        onSessionChanged();
+        return;
+      }
+      await settle(variables);
+    },
+  };
+}
+
+/**
+ * One market's 가격 변동 알림 switch, on the detail or on a MY card: its write, naming the account
+ * the screen shows (`accountId` — the press sends it as `expectedAccountId`, never the session's,
+ * ADR-0091). The state it draws is the detail's `useWatch` read or MY's row, so this reads nothing.
+ */
+export function usePriceAlert() {
+  const queryClient = useQueryClient();
+  const { refetch: refetchSession } = useSession();
+  return useMutation(updatePriceAlertOptions(queryClient, () => void refetchSession()));
+}
+
+/**
+ * Whether a watch press of `marketId` is on the wire in this tab — the detail's 관심 등록 button's,
+ * a component apart from the switch — so the switch waits for it (`priceAlertView`'s `saving`).
+ */
+export function useWatchPressPending(marketId: string): boolean {
+  const id = marketId.toLowerCase();
+  return (
+    useIsMutating({
+      mutationKey: WATCH_MUTATION_KEY,
+      predicate: (mutation) =>
+        (
+          mutation.state.variables as Partial<WatchVariables> | undefined
+        )?.marketId?.toLowerCase() === id,
+    }) > 0
+  );
 }

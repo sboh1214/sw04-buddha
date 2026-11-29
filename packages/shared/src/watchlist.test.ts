@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { MARKET_SORTS, PUBLIC_MARKET_STATUSES, marketListQuerySchema } from './market.js';
+import { pageMetaSchema } from './api/envelope.js';
+import { ERROR_CODES } from './api/errors.js';
+import {
+  MARKET_SORTS,
+  PUBLIC_MARKET_STATUSES,
+  marketListQuerySchema,
+  marketSummarySchema,
+} from './market.js';
 import { findPrivateField } from './guards/private-data.js';
 import {
   DEFAULT_WATCHLIST_SORT,
+  PRICE_ALERT_REFUSALS,
   WATCHLIST_SORTS,
   WATCH_EVENT_ACTIONS,
+  priceAlertNotAllowedDetailsSchema,
+  updatePriceAlertBodySchema,
   updateWatchBodySchema,
   watchStateSchema,
+  watchlistItemSchema,
+  watchlistPageMetaSchema,
   watchlistQuerySchema,
 } from './watchlist.js';
 
@@ -64,15 +76,96 @@ describe('watchlistQuerySchema', () => {
 });
 
 describe('watchStateSchema', () => {
-  it('is the caller’s own yes or no, and no count', () => {
-    expect(watchStateSchema.parse({ watched: true })).toEqual({ watched: true });
-    expect(watchStateSchema.safeParse({ watched: 'yes' }).success).toBe(false);
-    expect(Object.keys(watchStateSchema.shape)).toEqual(['watched']);
+  const rule = { thresholdPp: 5, intervalHours: 6 };
+
+  it('is the caller’s own yes or no, its price-alert switch and the rule in force, and no count (#146)', () => {
+    for (const state of [
+      { watched: true, priceAlert: true, priceAlertRule: rule },
+      { watched: true, priceAlert: false, priceAlertRule: null },
+      { watched: false, priceAlert: false, priceAlertRule: null },
+    ]) {
+      expect(watchStateSchema.parse(state)).toEqual(state);
+    }
+    for (const bad of [
+      { watched: 'yes', priceAlert: false, priceAlertRule: null },
+      { watched: true, priceAlertRule: null },
+      { watched: true, priceAlert: false },
+      { watched: true, priceAlert: false, priceAlertRule: { thresholdPp: 0, intervalHours: 6 } },
+      { watched: true, priceAlert: false, priceAlertRule: { thresholdPp: 5, intervalHours: 25 } },
+    ]) {
+      expect(watchStateSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(Object.keys(watchStateSchema.shape)).toEqual([
+      'watched',
+      'priceAlert',
+      'priceAlertRule',
+    ]);
   });
 
-  it('names what PRIVATE_DATA keeps out of every public shape (#37)', () => {
-    // The owner-only answer may say it; a public one never may (ADR-0064).
+  it('names what PRIVATE_DATA keeps out of every public shape (#37, #146)', () => {
+    // The owner-only answer may say it; a public one never may (ADR-0064, ADR-0183).
     expect(findPrivateField('watched').map((hit) => hit.item)).toEqual(['watchlist']);
+    expect(findPrivateField('priceAlert').map((hit) => hit.item)).toEqual(['watchlist']);
+    expect(findPrivateField('priceAlerts').map((hit) => hit.item)).toEqual(['watchlist']);
+  });
+});
+
+describe('updatePriceAlertBodySchema (#146)', () => {
+  const account = { expectedAccountId: 'user-1' };
+
+  it('turns one market’s switch either way, with the account the screen shows', () => {
+    for (const enabled of [true, false]) {
+      expect(updatePriceAlertBodySchema.parse({ enabled, ...account })).toEqual({
+        enabled,
+        ...account,
+      });
+    }
+    for (const [body, path] of [
+      [account, 'enabled'],
+      [{ enabled: 'true', ...account }, 'enabled'],
+      [{ enabled: null, ...account }, 'enabled'],
+      [{ enabled: true }, 'expectedAccountId'],
+      [{ enabled: true, expectedAccountId: '' }, 'expectedAccountId'],
+      [{ enabled: true, expectedAccountId: 'a'.repeat(256) }, 'expectedAccountId'],
+    ] as const) {
+      const parsed = updatePriceAlertBodySchema.safeParse(body);
+      expect(
+        parsed.error?.issues.map((issue) => issue.path),
+        JSON.stringify(body),
+      ).toEqual([[path]]);
+    }
+  });
+
+  it('refuses turning on for two reasons only: not watched, market ended (146-8)', () => {
+    expect(ERROR_CODES).toContain('PRICE_ALERT_NOT_ALLOWED');
+    expect(PRICE_ALERT_REFUSALS).toEqual(['not_watched', 'market_ended']);
+    for (const reason of PRICE_ALERT_REFUSALS) {
+      expect(priceAlertNotAllowedDetailsSchema.parse({ reason })).toEqual({ reason });
+    }
+    for (const reason of ['closed', 'not_found', '', null]) {
+      expect(priceAlertNotAllowedDetailsSchema.safeParse({ reason }).success).toBe(false);
+    }
+  });
+});
+
+describe('the watchlist page (#146)', () => {
+  it('is the market card’s row with its switch, and the rule in force beside the cursor', () => {
+    expect(Object.keys(watchlistItemSchema.shape).sort()).toEqual(
+      [...Object.keys(marketSummarySchema.shape), 'priceAlert'].sort(),
+    );
+    expect(watchlistItemSchema.shape.priceAlert.safeParse(true).success).toBe(true);
+    expect(watchlistItemSchema.shape.priceAlert.safeParse('on').success).toBe(false);
+    expect(Object.keys(watchlistPageMetaSchema.shape)).toEqual([
+      ...Object.keys(pageMetaSchema.shape),
+      'priceAlertRule',
+    ]);
+    for (const meta of [
+      { nextCursor: null, priceAlertRule: null },
+      { nextCursor: 'c', priceAlertRule: { thresholdPp: 98, intervalHours: 24 } },
+    ]) {
+      expect(watchlistPageMetaSchema.parse(meta)).toEqual(meta);
+    }
+    expect(watchlistPageMetaSchema.safeParse({ nextCursor: null }).success).toBe(false);
   });
 });
 

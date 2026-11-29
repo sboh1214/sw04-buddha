@@ -1557,6 +1557,11 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
           },
           target: slugTarget,
         },
+        // #146 (ADR-0183, 146-2): the one 가격 변동 type, so `price` off skips it alone.
+        market_price_moved: {
+          params: { marketTitle: title, lastPrice: 62, change: -12, lastFillAt: at },
+          target: slugTarget,
+        },
       };
 
       it('has a sample of every product type and no other', () => {
@@ -1611,6 +1616,69 @@ describe.skipIf(!hasTestDb())('notifications (integration, #53)', () => {
           );
         }
       });
+    });
+
+    it('delivers a mixed call — order_filled (merging) and market_price_moved (non-merging) for the same members — in input order, the price input alone skipped with 가격 변동 off (#146, ADR-0183)', async () => {
+      const [a, b] = [await member(), await member()];
+      const market = await createMarket(t.db);
+      const orderId = randomUUID();
+      const at = new Date('2026-11-29T05:05:00.000Z');
+      const filled = (userId: string, fillId: number): NotificationInput => ({
+        userId,
+        type: 'order_filled',
+        eventKey: `fill:${String(fillId)}`,
+        mergeKey: orderId,
+        occurredAt: at,
+        target: { kind: 'order', orderId },
+        params: {
+          marketTitle: market.title,
+          outcome: 'NO',
+          side: 'buy',
+          qty: '1',
+          amountCoin: '40',
+          fullyFilled: false,
+          orderQty: '3',
+          orderFilledQty: String(fillId),
+        },
+      });
+      const moved = (userId: string, fillId: number): NotificationInput => ({
+        userId,
+        type: 'market_price_moved',
+        eventKey: `fill:${String(fillId)}`,
+        occurredAt: at,
+        target: { kind: 'market', slug: market.slug },
+        params: {
+          marketTitle: market.title,
+          lastPrice: 60,
+          change: 10,
+          lastFillAt: at.toISOString(),
+        },
+      });
+      // A's 가격 변동 is off: its price input alone is skipped; its fill notices still merge.
+      await setCategory(a, 'price', false);
+      const product = (inputs: NotificationInput[]) =>
+        t.db.transaction((tx) => createNotifications(tx, inputs));
+      const first = await product([filled(a, 1), moved(a, 1), moved(b, 1)]);
+      expect(first).toEqual([
+        { kind: 'created', id: expect.any(String) as unknown, userId: a },
+        { kind: 'skipped', userId: a, reason: 'category_off' },
+        { kind: 'created', id: expect.any(String) as unknown, userId: b },
+      ]);
+      const second = await product([moved(b, 2), filled(a, 2), moved(a, 2)]);
+      expect(second).toEqual([
+        { kind: 'created', id: expect.any(String) as unknown, userId: b },
+        { kind: 'merged', id: idOf(first[0]), userId: a, paramsReset: false },
+        { kind: 'skipped', userId: a, reason: 'category_off' },
+      ]);
+      expect((await rowsOf(a)).map((row) => [row.type, row.eventCount])).toEqual([
+        ['order_filled', 2],
+      ]);
+      expect((await rowsOf(b)).map((row) => [row.type, row.category])).toEqual([
+        ['market_price_moved', 'price'],
+        ['market_price_moved', 'price'],
+      ]);
+      // A reprocessed price input is a duplicate: one row per member and fill (53-4).
+      expect(await product([moved(b, 2)])).toEqual([{ kind: 'duplicate', userId: b }]);
     });
 
     describe('with a settings write at once (READ COMMITTED; ADR-0162 결정 3)', () => {
@@ -1903,9 +1971,10 @@ describe('the test notification types stay in the tests (static)', () => {
     const sources = productionSources();
     expect(sources.map((file) => file.path)).toContain('packages/db/src/notifications.ts');
     expect(sources.map((file) => file.path)).not.toContain('packages/db/src/test/notifications.ts');
-    // The guard is not blind: the test helper does pass a list of its own.
+    // The guard is not blind: the test helper does pass a list of its own (`createTestNotification`)
+    // — and #146's `createTestPriceAlert` the product's list, two arguments, as production does.
     const helper = readFileSync(new URL('packages/db/src/test/notifications.ts', ROOT), 'utf8');
-    expect(callArguments(helper)).toEqual([3]);
+    expect(callArguments(helper)).toEqual([3, 2]);
   });
 
   it('passes no definitions of its own and names no test type in production code', () => {

@@ -104,11 +104,12 @@ export function unreadNotificationsText(count: number): string | null {
 /** The server's cap, restated where the web relies on it (notifications.test.ts pins the two). */
 export const UNREAD_COUNT_CAP = NOTIFICATION_UNREAD_COUNT_CAP;
 
-/** Each category's name (52-21): 거래 · 시장 · 커뮤니티. */
+/** Each category's name (52-21): 거래 · 시장 · 커뮤니티, and #146's 가격 변동 (146-2, ADR-0183). */
 const CATEGORY_LABELS: Readonly<Record<NotificationCategory, string>> = {
   trade: copy.notificationCategoryTrade,
   market: copy.notificationCategoryMarket,
   community: copy.notificationCategoryCommunity,
+  price: copy.notificationCategoryPrice,
 };
 
 /** A category's name; undefined for one a newer server sends that this web does not know. */
@@ -232,7 +233,11 @@ export const NOTIFICATION_SETTINGS_PATH = `${MY_SETTINGS_PATH}#${NOTIFICATION_SE
  */
 export const NOTIFICATION_SETTINGS_HISTORY_PATH = myHistoryPath({ kind: 'settlements' });
 
-/** Each category's switch: its name and what it covers (56-5, the copy approved as written). */
+/**
+ * Each category's switch: its name and what it covers (56-5, the copy approved as written — and
+ * #146's 가격 변동, whose name and hint are the PR's words, ADR-0183 I-16: the one row that names
+ * a price, its hint saying only the markets switched on are told).
+ */
 const SETTING_TEXTS: Readonly<Record<NotificationCategory, { label: string; hint: string }>> = {
   trade: { label: copy.notificationSettingTrade, hint: copy.notificationSettingTradeHint },
   market: { label: copy.notificationSettingMarket, hint: copy.notificationSettingMarketHint },
@@ -240,6 +245,7 @@ const SETTING_TEXTS: Readonly<Record<NotificationCategory, { label: string; hint
     label: copy.notificationSettingCommunity,
     hint: copy.notificationSettingCommunityHint,
   },
+  price: { label: copy.notificationSettingPrice, hint: copy.notificationSettingPriceHint },
 };
 
 /** A category's switch name ('거래 알림'); undefined for one a newer server sends. */
