@@ -472,7 +472,8 @@ describe('copy', () => {
   it('words 알림 수신 as the owner approved, with no channel, price item, lock or reward (#56)', () => {
     // 56-5: the §6 table as written, the link '정산 기록 보기'; 56-3: the owner's sentence and a
     // period. #56 AC 9 (N05 §4, N04 §7, N06): no channel choice and no price or score item; 52-21
-    // locks nothing; 52-20/52-23 leave 지급 후 보상 to #144.
+    // locks nothing; 52-20/52-23 leave 지급 후 보상 to #144. #146 (ADR-0183 I-16) added the fourth
+    // row, 가격 변동 — its name and hint alone may say 가격 (ADR-0162 결정 7 superseded for it).
     expect(copy.settingsNotifications).toBe('알림 수신');
     expect(copy.notificationsSettingsLink).toBe('수신 설정');
     expect(copy.notificationSettingsHistoryNote).toBe(
@@ -490,12 +491,48 @@ describe('copy', () => {
         key === 'errNotificationSetting' ||
         key === 'notificationsSettingsLink',
     );
-    expect(settings).toHaveLength(14);
+    expect(settings).toHaveLength(16);
+    const priceRow = ['notificationSettingPrice', 'notificationSettingPriceHint'];
     for (const [key, text] of settings) {
       expect(text, key).not.toMatch(
-        /이메일|푸시|채널|가격|점수|순위|랭킹|Forecast|구매|충전|결제|보상|필수|잠금|잠그|끌 수 없|배지/,
+        /이메일|푸시|채널|점수|순위|랭킹|Forecast|구매|충전|결제|보상|필수|잠금|잠그|끌 수 없|배지/,
       );
+      expect(text, key).not.toMatch(/가격표|확률/);
+      if (!priceRow.includes(key)) expect(text, key).not.toMatch(/가격/);
     }
+    expect([copy.notificationSettingPrice, copy.notificationSettingPriceHint]).toEqual([
+      '가격 변동 알림',
+      '관심 시장 가운데 시장 상세나 MY 관심 시장에서 켠 시장의 시장가격 변동',
+    ]);
+  });
+
+  it('words the 가격 변동 알림 switch apart from the 알림 수신 card’s toasts (#146, I-14, I-17)', () => {
+    // The switch toasts no success (I-14), and none of its words is the card's '가격 변동 알림을
+    // 켰습니다.' / '…껐습니다.' — which stay the card's alone.
+    const switchTexts = Object.entries(copy).filter(([key]) => key.startsWith('priceAlert'));
+    expect(switchTexts).toHaveLength(8);
+    const toasts = [copy.notificationSettingOn, copy.notificationSettingOff].map((toast) =>
+      toast.replace('{label}', copy.notificationSettingPrice),
+    );
+    expect(toasts).toEqual(['가격 변동 알림을 켰습니다.', '가격 변동 알림을 껐습니다.']);
+    for (const [key, text] of switchTexts) {
+      expect(toasts, key).not.toContain(text);
+      expect(findExcludedText(text), key).toEqual([]);
+      // A price is never a probability, and a move never a surge (146-5, ADR-0061 결정 1의 2).
+      expect(text, key).not.toMatch(/확률|예측|급등|급락/);
+    }
+    // 146-9: the owner's sentence, its two values filled from the approved settings; 146-16: the
+    // '준비 중' line as written.
+    expect(copy.priceAlertRule).toBe(
+      '24시간 전보다 {threshold}%p 이상 움직이면, 같은 시장은 {interval}시간에 한 번까지',
+    );
+    expect(copy.priceAlertPreparing).toBe('가격 변동 알림은 준비 중입니다.');
+    expect(copy.notificationCategoryPrice).toBe('가격 변동');
+    // The alert's sentence (146-5, I-15): % and %p, never a probability, and no '급등'.
+    expect(copy.notificationMarketPriceMoved).toBe(
+      '{market} 시장가격 {price} — 24시간 전보다 {change} · 체결 {time}',
+    );
+    expect(findExcludedText(copy.notificationMarketPriceMoved)).toEqual([]);
   });
 
   it('names no operator in the public 판정 지연 기록 and offers no withdrawal of one (#142)', () => {

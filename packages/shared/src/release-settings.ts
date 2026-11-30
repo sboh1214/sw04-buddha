@@ -19,6 +19,12 @@ import { disputeWindowMinutesSchema } from './market-judgement.js';
 import { liquidityCurveBSchema } from './market-liquidity.js';
 import { LEAD_CLOSE_GAP_MAX_MINUTES } from './market-times.js';
 import {
+  PRICE_ALERT_INTERVAL_MAX_HOURS,
+  PRICE_ALERT_INTERVAL_MIN_HOURS,
+  PRICE_ALERT_THRESHOLD_MAX_PP,
+  PRICE_ALERT_THRESHOLD_MIN_PP,
+} from './price-alerts.js';
+import {
   REGRANT_PERIOD_LIMIT_MAX,
   REGRANT_PERIOD_MAX_DAYS,
   REGRANT_TOTAL_CAP_MAX_COIN,
@@ -135,8 +141,8 @@ export type ReleaseSettingJson =
 export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 
 /**
- * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181): 경제 값 (20),
- * 관측 값 (7), 보존기간 (9) and 주문 접수 (1).
+ * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
+ * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
   'economic',
@@ -717,6 +723,56 @@ export const TRADING_ANOMALY_SETTINGS = {
 } as const;
 
 /**
+ * What both price-alert items' descriptions end with (#146, ADR-0183; 146-4, 146-9): the two apply
+ * together and only while both are '승인됨'.
+ */
+const PRICE_ALERT_RULES =
+  '두 값이 모두 승인됨일 때만 알리고, 하나라도 미정·설계 제안·시험값이면 아무에게도 알리지 않는다(146-4). 시장가격을 바꾼 주문 접수마다 두 값을 한 번에 읽고, 바꾼 값은 그 뒤의 체결부터 적용한다. 회원 화면은 승인된 두 값을 켜는 곳 옆에 보인다(146-9).';
+
+/**
+ * 가격 변동 알림 임계값 (#146, ADR-0183; owner answers 146-3, 146-4, 146-6, 146-11): how many %p
+ * the 시장가격 must stand away from the price 24 hours before, up or down alike, for a watched
+ * market's opted-in watchers to be told — judged on each intake whose fills changed the price, by
+ * the 24시간 badge's own calculation (no fill 24 hours before, no alert). Read with the interval in
+ * one statement inside that intake (@buddha/db `readPriceAlertRule`), and applied only while both
+ * are '승인됨' (146-4, `priceAlertRule`). Registered with no value (146-13): the values come with a
+ * later record-table ADR. The economic group with no one-admin direction and 미정 stopping the
+ * alerts (146-14, as `market.lead_close_gap`): a value-to-value change is two admins', 미정 or a
+ * step down from '승인됨' one. An integer, 1 to 98 (the largest change between two prices of 1..99).
+ */
+export const PRICE_ALERT_THRESHOLD_SETTING = defineReleaseSetting({
+  key: 'price_alert.threshold_pp',
+  label: '가격 변동 알림 임계값',
+  unit: '%p',
+  description: `관심 시장에서 체결로 시장가격(YES 기준)이 바뀌었을 때, 24시간 전 시장가격보다 이 값 이상 오르거나 내려 있으면 그 시장의 가격 변동 알림을 켠 회원에게 알린다(#146, 146-3·146-11 — 위아래 같은 값). 시장 상세의 24시간 배지와 같은 계산이고, 24시간 전까지 체결이 없으면 알리지 않는다. 정수 1–98(98은 가격 1–99에서 가장 큰 변화). ${PRICE_ALERT_RULES}`,
+  schema: z.number().int().min(PRICE_ALERT_THRESHOLD_MIN_PP).max(PRICE_ALERT_THRESHOLD_MAX_PP),
+  approval: economic(null),
+});
+
+/**
+ * 가격 변동 알림 재알림 간격 (#146, ADR-0183; owner answers 146-4, 146-10, 146-13): the hours that
+ * must pass before the same member is told of the same market again — the only limit (146-10: no
+ * daily cap per member). Counted from the member's own `market_price_moved` notifications of that
+ * market (no other store), so at most 24 hours: `retention.notifications` may be as short as one
+ * day (PRICE_ALERT_INTERVAL_MAX_HOURS, 146-13). Read, approved and grouped as the threshold
+ * (146-4, 146-14). An integer, 1 to 24.
+ */
+export const PRICE_ALERT_INTERVAL_SETTING = defineReleaseSetting({
+  key: 'price_alert.interval_hours',
+  label: '가격 변동 알림 재알림 간격',
+  unit: '시간',
+  description: `같은 회원에게 같은 시장의 가격 변동 알림을 다시 보내기 전에 지나야 하는 시간(#146, 146-10 — 회원별 하루 상한은 없다). 회원의 알림함에 남은 그 시장의 가격 변동 알림으로 세는데, 알림 보존기간이 1일까지 짧아질 수 있어 정수 1–24시간이다 — 24시간보다 긴 간격은 다른 저장이 있어야 한다. ${PRICE_ALERT_RULES}`,
+  schema: z.number().int().min(PRICE_ALERT_INTERVAL_MIN_HOURS).max(PRICE_ALERT_INTERVAL_MAX_HOURS),
+  approval: economic(null),
+});
+
+/** #146's two, as the producer and the member answers read them together (`readPriceAlertRule`). */
+export const PRICE_ALERT_SETTINGS = {
+  thresholdPp: PRICE_ALERT_THRESHOLD_SETTING,
+  intervalHours: PRICE_ALERT_INTERVAL_SETTING,
+} as const;
+
+/**
  * A retention period (#184, retention.ts): whole days, 1 to RETENTION_PERIOD_MAX_DAYS. Days, the
  * unit every count of this project's periods uses (a day is 24 hours of the database clock), so
  * one value says exactly when a record is due; a year is entered as its days.
@@ -919,7 +975,8 @@ export const RETENTION_PERIOD_SETTINGS: Readonly<
  * it (#70 the start grant, #74 the re-grant's six, #22 the lead-close gap, #152 the dispute window,
  * #119 the order intake, the order rate limit and the price-protection width, #184 the retention
  * periods, #77 the market proposals' retention period, #53 the notifications', #151 the visit
- * records', #339 the expired sessions', …) — define it with
+ * records', #339 the expired sessions', #146 the price alerts' threshold and re-alert interval —
+ * operating values, after the trading-anomaly ones, ADR-0183 …) — define it with
  * `defineReleaseSetting` and list it here, then update every test that pins the list
  * (docs/SETTINGS.md, 항목 등록하기).
  * Tests inject their own registry (`createTestApp({ releaseSettings })` in apps/api).
@@ -938,6 +995,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   ...Object.values(TRADING_ANOMALY_SETTINGS),
+  ...Object.values(PRICE_ALERT_SETTINGS),
   CONSENT_RECORDS_RETENTION_SETTING,
   PHONE_VERIFICATION_RECORDS_RETENTION_SETTING,
   DELETED_POSTS_RETENTION_SETTING,

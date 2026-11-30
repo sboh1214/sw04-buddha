@@ -56,11 +56,20 @@ async function watchedBy(context: APIRequestContext, marketId: string): Promise<
   return ((await response.json()) as { data: { watched: boolean } }).data.watched;
 }
 
+/**
+ * Whether `url` is a watch write's, `PUT /me/watchlist/:id` — not the 가격 변동 알림 switch's
+ * `…/:id/price-alert` beside it (#146, ADR-0183), which this spec never presses.
+ */
+function isWatchPath(url: string): boolean {
+  const { pathname } = new URL(url);
+  return pathname.startsWith('/api/v1/me/watchlist/') && !pathname.endsWith('/price-alert');
+}
+
 /** Records every `PUT /me/watchlist/:id` body the page sends. */
 function watchWrites(page: Page): unknown[] {
   const writes: unknown[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'PUT' && request.url().includes('/api/v1/me/watchlist/')) {
+    if (request.method() === 'PUT' && isWatchPath(request.url())) {
       writes.push(request.postDataJSON());
     }
   });
@@ -71,9 +80,7 @@ function watchWrites(page: Page): unknown[] {
 async function press(page: Page, expected: 'true' | 'false'): Promise<void> {
   const saved = page.waitForResponse(
     (response) =>
-      response.request().method() === 'PUT' &&
-      response.url().includes('/api/v1/me/watchlist/') &&
-      response.ok(),
+      response.request().method() === 'PUT' && isWatchPath(response.url()) && response.ok(),
   );
   await watchButton(page).click();
   await expect(watchButton(page)).toHaveAttribute('aria-pressed', expected);
@@ -283,7 +290,9 @@ test.describe('관심 시장', () => {
           await route.fulfill({
             status: 200,
             contentType: 'application/json',
-            body: JSON.stringify({ data: { watched: false } }),
+            body: JSON.stringify({
+              data: { watched: false, priceAlert: false, priceAlertRule: null },
+            }),
           });
           return;
         }

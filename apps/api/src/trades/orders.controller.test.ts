@@ -13,7 +13,9 @@
  * an intake that filled publishes its anonymous `market:trade` rows and one `market:tick` after it
  * (#121, ADR-0116). And the resting owner's fill notice (#134, ADR-0158): merged while unread,
  * never the incoming owner's, nothing for a replay or the owner's cancel, with its signal — and
- * none while the owner's 거래 is off (#56, ADR-0162).
+ * none while the owner's 거래 is off (#56, ADR-0162). And the 가격 변동 알림 the intake leaves when
+ * its fills changed the price (#146, ADR-0183): to the opted-in watchers, never the submitter,
+ * with their signal; every gate is packages/db price-notifications.test.ts's.
  */
 import { randomUUID } from 'node:crypto';
 import { lockAdminRoles, lockLedgerAccounts, lockMarket, schema } from '@buddha/db';
@@ -31,6 +33,7 @@ import {
   createOrder,
   createStartGrant,
   createUser,
+  createWatch,
   fundMarketMakerFunds,
   openOrderIntake,
   passMarketClose,
@@ -43,6 +46,7 @@ import {
 import {
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
+  PRICE_ALERT_SETTINGS,
   orderBookSchema,
   orderRemainingLock,
   marketTickEventSchema,
@@ -861,6 +865,109 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     ]);
     // The signal goes to C alone: nothing reached A.
     expect(signalsOf(publish)).toEqual([[c.id, taken.createdAt]]);
+  });
+
+  it('tells the opted-in watchers of the price an order changed — its resting owner too, never its submitter — in the intake, and nothing for a fill at the unchanged price (#146, ADR-0183)', async () => {
+    await open();
+    // Both settings approved (146-4): 5%p, at most once in 6 hours per member and market.
+    await setReleaseSetting(t.db, {
+      adminId: admin.id,
+      key: PRICE_ALERT_SETTINGS.thresholdPp.key,
+      status: 'approved',
+      value: 5,
+    });
+    await setReleaseSetting(t.db, {
+      adminId: admin.id,
+      key: PRICE_ALERT_SETTINGS.intervalHours.key,
+      status: 'approved',
+      value: 6,
+    });
+    // The price a day and an hour ago, 40 — still the market's price (146-3: the badge's
+    // baseline). `createFillRecord` moves no statistic, so the market is given the same.
+    const [x, y] = [await member(), await member()];
+    const baselineAt = new Date(Date.now() - 25 * 3_600_000);
+    await createFillRecord(t.db, {
+      marketId: market.id,
+      incomingOwnerId: x.id,
+      restingOwnerId: y.id,
+      priceCoin: 40,
+      createdAt: baselineAt,
+    });
+    await t.db
+      .update(schema.markets)
+      .set({ lastPrice: 40, lastFillAt: baselineAt })
+      .where(eq(schema.markets.id, market.id));
+    // A rests NO at 55 (a YES seller at 45); A, B and C watch with the switch on, D with it off.
+    const [c, d] = [await member(), await member()];
+    for (const [who, priceAlert] of [
+      [a, true],
+      [b, true],
+      [c, true],
+      [d, false],
+    ] as const) {
+      await createWatch(t.db, { userId: who.id, marketId: market.id, priceAlert });
+    }
+    const resting = placed(await send(a, { outcome: 'NO', limitPriceCoin: 55 })).order;
+    const publish = vi.spyOn(t.app.get(MarketPublisher), 'publishUser');
+    // B's IOC YES buy mints the pair at A's price: the market price 40 → 45, +5 against the day
+    // before (146-6, 146-11).
+    const taken = placed(await send(b, { timeInForce: 'ioc', limitPriceCoin: 99 })).order;
+    expect(taken).toMatchObject({ status: 'filled', filledQty: 1 });
+    const alert = {
+      id: expect.any(String) as unknown,
+      type: 'market_price_moved',
+      category: 'price',
+      params: { marketTitle: market.title, lastPrice: 45, change: 5, lastFillAt: taken.createdAt },
+      target: { kind: 'market', slug: market.slug },
+      eventCount: 1,
+      occurredAt: taken.createdAt,
+      readAt: null,
+    };
+    expect(await inboxOf(c)).toEqual([alert]);
+    // The resting owner: its fill notice and the alert from the same intake (146-7).
+    expect(
+      (await inboxOf(a))
+        .map((notice) => notice.type)
+        .sort((left, right) => (left < right ? -1 : 1)),
+    ).toEqual(['market_price_moved', 'order_filled']);
+    expect((await inboxOf(a)).find((notice) => notice.type === 'market_price_moved')).toEqual(
+      alert,
+    );
+    // Never the submitter of the request that changed it (146-7, 146-15), nor a switch off.
+    expect(await inboxOf(b)).toEqual([]);
+    expect(await inboxOf(d)).toEqual([]);
+    // Nothing of the submitter or its order in the alert.
+    const raw = (await read('/me/notifications', c)).body;
+    expect(raw).not.toContain(b.id);
+    expect(raw).not.toContain(taken.id);
+    expect(raw).not.toContain(resting.id);
+    // After COMMIT, the inbox signal to each person reached.
+    expect(signalsOf(publish).sort()).toEqual(
+      [
+        [a.id, taken.createdAt],
+        [c.id, taken.createdAt],
+      ].sort(),
+    );
+
+    // E turns its switch on now, outside any interval. Y rests NO at 55 again and D takes it at
+    // 45: a fill at the unchanged price changed nothing (ADR-0183 I-8) — no alert to E, nor to B
+    // (excluded from the change it made), though the 24-hour change still stands at +5.
+    const e = await member();
+    await createWatch(t.db, { userId: e.id, marketId: market.id, priceAlert: true });
+    placed(await send(y, { outcome: 'NO', limitPriceCoin: 55 }));
+    publish.mockClear();
+    const unchanged = placed(await send(d, { timeInForce: 'ioc', limitPriceCoin: 99 })).order;
+    expect(unchanged).toMatchObject({ status: 'filled', filledQty: 1 });
+    for (const who of [b, d, e]) expect(await inboxOf(who)).toEqual([]);
+    expect(await inboxOf(c)).toEqual([alert]);
+    expect(
+      await t.db
+        .select({ n: count() })
+        .from(schema.notifications)
+        .where(eq(schema.notifications.type, 'market_price_moved')),
+    ).toEqual([{ n: 2 }]);
+    // Y's fill notice alone is signalled.
+    expect(signalsOf(publish)).toEqual([[y.id, unchanged.createdAt]]);
   });
 
   it('publishes market:book after COMMIT for an order that rested or filled, and none for one that changed no live order (#179)', async () => {

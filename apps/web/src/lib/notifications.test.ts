@@ -167,16 +167,19 @@ describe('the unread count (53-1, 53-11 ①)', () => {
 });
 
 describe('a notification’s words and its link', () => {
-  it('names the three categories (52-21) as 거래·시장·커뮤니티', () => {
+  it('names the four categories (52-21, 146-2) as 거래·시장·커뮤니티·가격 변동', () => {
     expect(NOTIFICATION_CATEGORIES.map((category) => notificationCategoryLabel(category))).toEqual([
       '거래',
       '시장',
       '커뮤니티',
+      '가격 변동',
     ]);
     // One a newer server sends: no name, and the fallback title is '알림' alone.
-    expect(notificationCategoryLabel('price' as NotificationCategory)).toBeUndefined();
-    expect(notificationFallbackTitle('price' as NotificationCategory)).toBe('알림');
+    expect(notificationCategoryLabel('email' as NotificationCategory)).toBeUndefined();
+    expect(notificationFallbackTitle('email' as NotificationCategory)).toBe('알림');
     expect(notificationFallbackTitle('market')).toBe('시장 알림');
+    // #146 (ADR-0183): a 가격 변동 type this web cannot draw is '가격 변동 알림' (53-11 ④).
+    expect(notificationFallbackTitle('price')).toBe('가격 변동 알림');
   });
 
   it('leads to the market’s detail whatever its status — 마감, 지급 완료, 취소 alike (AC 4)', () => {
@@ -297,7 +300,8 @@ describe('a notification’s words and its link', () => {
   it('has one renderer per type, its words the guard registry’s text (#113)', () => {
     // #53 shipped none (52-20); #134 the 거래 three (ADR-0158), #54 the 시장 five (ADR-0159), #188
     // the 판정·정산 six (ADR-0160), #135 the 커뮤니티 six (ADR-0161), #144 the 판정 오류 보상's one
-    // (ADR-0166). Each producer adds the definition, the guard entry and the renderer.
+    // (ADR-0166), #146 the 가격 변동 one (ADR-0183). Each producer adds the definition, the guard
+    // entry and the renderer.
     const types = NOTIFICATION_DEFINITIONS.map((definition: { type: string }) => definition.type);
     expect(types).toEqual([
       'order_filled',
@@ -321,6 +325,7 @@ describe('a notification’s words and its link', () => {
       'moderation_restriction_end_changed',
       'proposal_decided',
       'market_judgement_compensated',
+      'market_price_moved',
     ]);
     expect(Object.keys(NOTIFICATION_RENDERERS).sort()).toEqual([...types].sort());
     expect(Object.keys(NOTIFICATION_TYPE_REGISTRY).sort()).toEqual([...types].sort());
@@ -352,15 +357,23 @@ describe('a notification’s words and its link', () => {
     expect(NOTIFICATION_RENDERERS.moderation_restriction_end_changed.copy).toHaveLength(5);
     expect(NOTIFICATION_RENDERERS.proposal_decided.copy).toHaveLength(3);
     expect(NOTIFICATION_RENDERERS.market_judgement_compensated.copy).toHaveLength(4);
+    expect(NOTIFICATION_RENDERERS.market_price_moved.copy).toHaveLength(1);
     // Every 시장 type — #54's five, #188's six and #144's one (144-18) — is category `market` (52-21)
-    // and leads to the market's detail alone (54-4, 188-4).
+    // and leads to the market's detail alone (54-4, 188-4). #146's `market_price_moved` is the one
+    // `market_*` type of another category: 가격 변동 (`price`, 146-2; ADR-0183 I-5, ADR-0161's
+    // naming rule superseded for it) — to the market's detail as well, unmerged.
     for (const definition of NOTIFICATION_DEFINITIONS.filter((each) =>
       each.type.startsWith('market_'),
     )) {
-      expect(definition.category, definition.type).toBe('market');
+      expect(definition.category, definition.type).toBe(
+        definition.type === 'market_price_moved' ? 'price' : 'market',
+      );
       expect(definition.targets, definition.type).toEqual(['market']);
       expect(definition.merge, definition.type).toBeNull();
     }
+    expect(
+      NOTIFICATION_DEFINITIONS.filter((each) => each.category === 'price').map((each) => each.type),
+    ).toEqual(['market_price_moved']);
     // Every 커뮤니티 type — #135's six — is category `community` (52-16, 52-19, 52-21; N05 §4),
     // and only the two reply types merge (52-7).
     const community = [
@@ -588,6 +601,45 @@ describe('a notification’s words and its link', () => {
     }
   });
 
+  it('draws the 가격 변동 type through its renderer, and the fallback for params its definition refuses (#146)', () => {
+    // ADR-0183 (146-5, I-15): the fill time is the member's, so the title is a component — the
+    // hook for the zone lives in it (my-notifications.test.tsx draws it).
+    const target = { kind: 'market', slug: 'first-snow' } as const;
+    const viewOf = (params: InboxNotification['params']) =>
+      notificationView(
+        notification('n1', { type: 'market_price_moved', category: 'price', params, target }),
+      );
+    const lastFillAt = '2026-11-21T05:05:00.000Z';
+    for (const params of [
+      { marketTitle: '첫눈이 올까', lastPrice: 62, change: 12, lastFillAt },
+      { marketTitle: '첫눈이 올까', lastPrice: 1, change: -98, lastFillAt },
+      { marketTitle: '첫눈이 올까', lastPrice: 99, change: 98, lastFillAt },
+    ]) {
+      const view = viewOf(params);
+      if (!view.known) throw new Error('market_price_moved is a type this web renders');
+      expect(isValidElement(view.Title({ params: view.params, eventCount: 1 }))).toBe(true);
+    }
+    // It leads to the market's detail.
+    expect(notificationHref(target)).toBe('/markets/first-snow');
+    // Params the definition refuses — no change, a price outside 1–99, a fraction, a time that is
+    // no instant, a missing field — draw the category's fallback '가격 변동 알림' (53-11 ④).
+    const refused: InboxNotification['params'][] = [
+      { marketTitle: '첫눈', lastPrice: 62, change: 0, lastFillAt },
+      { marketTitle: '첫눈', lastPrice: 100, change: 12, lastFillAt },
+      { marketTitle: '첫눈', lastPrice: 0, change: 12, lastFillAt },
+      { marketTitle: '첫눈', lastPrice: 62, change: 1.5, lastFillAt },
+      { marketTitle: '첫눈', lastPrice: 62, change: 99, lastFillAt },
+      { marketTitle: '첫눈', lastPrice: 62, change: 12, lastFillAt: '오늘' },
+      { marketTitle: '첫눈', lastPrice: 62, change: 12 },
+    ];
+    for (const params of refused) {
+      expect(viewOf(params), JSON.stringify(params)).toEqual({
+        known: false,
+        title: '가격 변동 알림',
+      });
+    }
+  });
+
   it('draws each 커뮤니티 type through its renderer with the row’s count and replyAuthor, and the fallback for params its definition refuses (#135)', () => {
     const replyParams = { replyId: REPLY_ID, replyCreatedAt: '2026-11-21T03:00:00.000Z' };
     const viewOf = (fields: Partial<InboxNotification>) =>
@@ -791,6 +843,8 @@ const SETTINGS_COPY = [
   copy.notificationSettingMarketHint,
   copy.notificationSettingCommunity,
   copy.notificationSettingCommunityHint,
+  copy.notificationSettingPrice,
+  copy.notificationSettingPriceHint,
   copy.notificationSettingsHistoryNote,
   copy.notificationSettingsHistoryLink,
   copy.notificationSettingOn,
@@ -829,7 +883,12 @@ describe('알림 수신 설정 (#56, ADR-0162)', () => {
       '거래 알림',
       '시장 알림',
       '커뮤니티 알림',
+      '가격 변동 알림',
     ]);
+    // #146 (ADR-0183 I-16): the PR's words, saying only the markets switched on are told.
+    expect(notificationSettingHint('price')).toBe(
+      '관심 시장 가운데 시장 상세나 MY 관심 시장에서 켠 시장의 시장가격 변동',
+    );
     for (const category of NOTIFICATION_CATEGORIES) {
       expect(notificationSettingHint(category)?.trim(), category).toBeTruthy();
     }
@@ -838,12 +897,12 @@ describe('알림 수신 설정 (#56, ADR-0162)', () => {
       expect(notificationSettingHint(definition.category), definition.type).toBeDefined();
     }
     // A category a newer server sends: no words, so no switch.
-    expect(notificationSettingLabel('price' as NotificationCategory)).toBeUndefined();
-    expect(notificationSettingHint('price' as NotificationCategory)).toBeUndefined();
+    expect(notificationSettingLabel('email' as NotificationCategory)).toBeUndefined();
+    expect(notificationSettingHint('email' as NotificationCategory)).toBeUndefined();
   });
 
   it('draws one switch per category the answer lists, in the shared order (56-2)', () => {
-    expect(NOTIFICATION_SETTING_CATEGORIES).toEqual(['trade', 'market', 'community']);
+    expect(NOTIFICATION_SETTING_CATEGORIES).toEqual(['trade', 'market', 'community', 'price']);
     // The answer's order is not the drawing's; the shared list is.
     const rows = notificationSettingRows(
       settings(['community', true], ['trade', true], ['market', false]),
@@ -864,9 +923,9 @@ describe('알림 수신 설정 (#56, ADR-0162)', () => {
       'market',
     ]);
     expect(
-      notificationSettingRows(settings(['trade', true], ['price' as NotificationCategory, true]), [
+      notificationSettingRows(settings(['trade', true], ['email' as NotificationCategory, true]), [
         'trade',
-        'price' as NotificationCategory,
+        'email' as NotificationCategory,
       ]).map((row) => row.category),
     ).toEqual(['trade']);
     // Before a category has a type it has no switch, even if an answer listed it (56-2).
@@ -916,14 +975,22 @@ describe('알림 수신 설정 (#56, ADR-0162)', () => {
   });
 
   it('words it with no excluded item, no channel or price, nothing locked and no reward (AC 9)', () => {
+    // #146 (ADR-0183 I-16, ADR-0162 결정 7 superseded for that row alone): the 가격 변동 row's name
+    // and hint are the only lines that name a price — '가격표', '확률' and the rest stay banned.
+    const priceRow: readonly string[] = [
+      copy.notificationSettingPrice,
+      copy.notificationSettingPriceHint,
+    ];
     for (const text of SETTINGS_COPY) {
       expect(text.trim(), text).not.toBe('');
       expect(findExcludedText(text), text).toEqual([]);
       expect(text, text).not.toMatch(/배지|badge/i);
       // #56 AC 9, N05 §4, N04 §7, N06: no price item, no channel, no score or rank, no paid Coin.
       expect(text, text).not.toMatch(
-        /가격|이메일|푸시|채널|점수|순위|랭킹|Forecast|구매|충전|결제|유료/i,
+        /이메일|푸시|채널|점수|순위|랭킹|Forecast|구매|충전|결제|유료/i,
       );
+      expect(text, text).not.toMatch(/가격표|확률/);
+      if (!priceRow.includes(text)) expect(text, text).not.toMatch(/가격/);
       // 52-20/52-23 leave 지급 후 보상 to #144; 52-21 locks nothing; 52-23 needs no '필수'.
       expect(text, text).not.toMatch(/보상|필수|잠금|잠그|끌 수 없/);
       // 예측 only inside 예측시장, which no line here names.

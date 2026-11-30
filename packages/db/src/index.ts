@@ -246,6 +246,8 @@ export {
 } from './order-notifications.js';
 export {
   DAY_AGO,
+  dayBefore,
+  lastFillOf,
   marketPriceAt,
   marketTradingEndedAt,
   newHumanParticipants,
@@ -275,6 +277,23 @@ export {
   type PlaceOrderResult,
   type PlaceOrderTouched,
 } from './orders.js';
+export {
+  readWatchSwitch,
+  setPriceAlert,
+  type SetPriceAlertResult,
+  type WatchSwitch,
+} from './price-alert-switch.js';
+export {
+  priceAlertAudience,
+  priceAlertInputs,
+  priceMovedNotificationInputs,
+  priceMoveOf,
+  readPriceAlertRule,
+  type PriceAlertAudienceInput,
+  type PriceAlertIntake,
+  type PriceAlertMarket,
+  type PriceAlertMove,
+} from './price-notifications.js';
 export {
   getReleaseSetting,
   getReleaseSettings,

@@ -457,6 +457,9 @@ describe('findPrivateField', () => {
     ['bookmarkCount', 'bookmark'],
     ['bookmarks', 'bookmarks'],
     ['isBookmarked', 'bookmarked'],
+    // #146 (ADR-0183): a watch's 가격 변동 알림 switch.
+    ['priceAlert', 'price alert'],
+    ['priceAlerts', 'price alerts'],
   ];
 
   it.each(WATCHLIST_RUNS)('keeps %s private as a watchlist field (%s)', (name, words) => {

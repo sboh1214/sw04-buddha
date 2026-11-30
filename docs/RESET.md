@@ -41,6 +41,8 @@
 
 마이그레이션 0084(#339, ADR-0181)도 DB를 초기화하지 않는다. 보존기간 처리 기록의 종류 `expired_sessions`(CHECK `retention_purges_kind_check`를 다시 만든다)와 `session`의 만료 시각 인덱스 `session_expires_at_idx`를 더한다. 기존 행을 채우거나 바꾸지 않는다. 인덱스는 `CONCURRENTLY` 없이 만들어 그동안 `session`의 쓰기(로그인·세션 갱신)가 기다린다 — 배포 환경의 세션은 내부 테스터의 것뿐이다(D4). 출시 설정 `retention.expired_sessions`에는 값을 쓰지 않는다 — 값을 넣고 승인하기 전에는 세션을 지우지 않는다.
 
+마이그레이션 0085(#146, ADR-0183)도 DB를 초기화하지 않는다. 관심 행에 가격 변동 알림 스위치 `price_alert`(상수 기본값 거짓 — 행을 다시 쓰지 않고 기존 관심은 모두 꺼진 채로 읽힌다)와 켠 행의 부분 인덱스를 더하고, 알림의 분류 CHECK 둘(`notifications_category_check`·`notification_inboxes_categories_off_check`)을 넷째 분류 `price`를 더해 다시 만들며(상위 집합이라 기존 행이 모두 지나고, 기존 알림함의 끈 목록은 그대로라 '가격 변동'은 켜진 채로 시작한다), `buddha_app`의 관심 행 UPDATE를 그 열로 좁힌다. 기존 행을 채우거나 바꾸지 않는다. 출시 뒤에 배포하므로 세 표의 배타 잠금이 커밋까지 이어지는 동안 체결·알림 쓰기·관심 등록·탈퇴가 잠깐 기다린다(docs/OPERATIONS.md '알림함'의 0085 줄). 출시 설정 `price_alert.threshold_pp`·`price_alert.interval_hours`에는 값을 쓰지 않는다 — 두 관리자가 둘 다 '승인됨'으로 넣기 전에는 알림이 없다. '#149 첫 개장 전'의 다시 넣는 37개는 그대로다(두 항목은 출시 뒤에 더한 것이다, ADR-0183 I-22).
+
 ## 한 문장, 두 곳
 
 비우는 문장은 `packages/db/src/wipe.ts`의 `WIPE_PUBLIC_TABLES_SQL` 하나다. `public` 스키마의 테이블 목록을 실행할 때 `pg_tables`에서 읽어 `TRUNCATE … RESTART IDENTITY CASCADE`하므로, 뒤에 생기는 테이블도 빠지지 않는다. TRUNCATE는 테이블 소유자의 권한이라 `buddha_migrate`로 돈다(`buddha_app`은 할 수 없다).
@@ -116,7 +118,7 @@ sudo bash /data/buddha/reset-db.sh --yes
 5. **출시 설정 37개.** `/admin/settings`에서 키마다 한 관리자가 [기록 표](SETTINGS.md#출시-값-기록-표-133-adr-0171)의 값을 '승인됨'과 사유(그 줄의 '사유의 ADR' — C5 열하나는 ADR-0171, R2 여섯은 ADR-0172, 이의 기간은 ADR-0093, 주문 접수는 ADR-0175, 보존기간 여덟은 ADR-0176, 오너가 직접 정한 아홉은 ADR-0180, 만료 세션 보존기간(`retention.expired_sessions`)은 ADR-0181)로 요청하고, 다른 관리자가 '승인 요청' 칸에서 승인한다(ADR-0175 결정 6 — 묶음 승인은 없다).
    - 시작 지급액(`grant.start_coin`)을 먼저 넣는다. 그 전에 온보딩을 마친 계정의 지급은 기다렸다가 워커가 준다.
    - 주문 접수(`order.accepting`)는 먼저 한 관리자가 미정에서 거짓·'시험값'으로 바꾼다(관리자 한 명, 바로 반영 — ADR-0175 I-b). 그다음 거짓·'승인됨'으로 요청하고 다른 관리자가 승인한다. 변경 기록에 '1인 즉시'와 '2인 승인'이 함께 남아 #331의 두 경로가 운영에서 동작한다는 근거가 된다(133-23·133-24). 접수는 닫힌 채 #149의 점검을 통과한다.
-   - 끝나면 '미정만 보기'가 0이고 설계 제안·시험값 배지가 없는지(`GET /api/v1/admin/release-settings?status=approved`가 37행), 값이 기록 표와 같은지 본다. 그 뒤 #149의 수용 기준 "출시 설정 변경의 묶음별 승인(#331)이 운영 환경에서 동작한다"를 체크한다(ADR-0175 결과 5).
+   - 끝나면 '미정만 보기'에 #146의 두 항목(`price_alert.threshold_pp`·`price_alert.interval_hours` — 출시 점검 밖, ADR-0183 146-18)만 남고 설계 제안·시험값 배지가 없는지(`GET /api/v1/admin/release-settings?status=approved`가 37행), 값이 기록 표와 같은지 본다. 그 뒤 #149의 수용 기준 "출시 설정 변경의 묶음별 승인(#331)이 운영 환경에서 동작한다"를 체크한다(ADR-0175 결과 5).
    - 두 시드 관리자가 이 요청과 승인을 하므로, 이 변경 기록이 두 사람의 본인확인 근거가 된다([LAUNCH-CHECKLIST.md '관리자 셋 확인'](LAUNCH-CHECKLIST.md#관리자-셋-확인-133-15-i-4)).
 6. **서약과 셋째 관리자(133-28).** 서약 문구는 OPERATIONS.md '출시 운영'의 것이다(오너 답 133-48): 「저는 관리자 권한이 있는 동안 다른 휴대전화 번호로 만든 거래용 계정을 두지도 쓰지도 않겠습니다.」
    - 시드 관리자 A·B가 먼저 이 문구로 서약한다(오너 답 133-49). 두 사람은 부여를 거치지 않아 부여 사유에 남길 수 없으므로, '관리자 셋 확인'의 #149 댓글에 '관리자 A·B 서약'과 시각(KST)을 적는다(ADR-0180 I-3).

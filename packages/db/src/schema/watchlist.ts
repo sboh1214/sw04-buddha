@@ -1,6 +1,7 @@
 import { desc, sql } from 'drizzle-orm';
 import {
   bigserial,
+  boolean,
   check,
   index,
   pgTable,
@@ -23,7 +24,14 @@ import { markets } from './markets.js';
  * The account FK is CASCADE like `profiles` and `phone_verifications`: a watch is a preference of
  * the account and nothing references it. The market FK is RESTRICT like every other reference to
  * a market (markets are never deleted). Only a public market can be watched; one that goes back to
- * DRAFT from SCHEDULED (#78's 되돌리기) keeps its rows.
+ * DRAFT from SCHEDULED (#78's 되돌리기) keeps its rows, its switches included.
+ *
+ * buddha_app keeps SELECT, INSERT and DELETE, and UPDATE of `price_alert` only (migration 0085, as
+ * 0079 did for the inbox's `categories_off`): no app write moves a watch's account, market or
+ * `watched_at`. The switch's UPDATE changes no key column, so its foreign keys take no lock on the
+ * market row (an insert's takes it FOR KEY SHARE) and it never waits on an event holding the market
+ * FOR UPDATE; the readers under the market lock (#54's `marketAudience`, #146's
+ * `priceAlertAudience`) take no row lock, so nothing waits on it either (ADR-0183 I-18).
  */
 export const marketWatches = pgTable(
   'market_watches',
@@ -40,6 +48,15 @@ export const marketWatches = pgTable(
      * MY's 최근 등록 순 (ADR-0061 decision 3) puts it first again.
      */
     watchedAt: timestampTz().defaultNow().notNull(),
+    /**
+     * 가격 변동 알림 (#146, ADR-0183; 146-2·146-8·146-12): this watched market's switch, off on every
+     * new watch. A watch is a row: an unwatch deletes it, a re-watch inserts a new one (off again),
+     * and the account closure deletes every one. Kept but unused once the market has reached its
+     * close (146-8: hidden). Written only by `setPriceAlert` (@buddha/db price-alert-switch.ts —
+     * buddha_app may UPDATE this column only, migration 0085); read without a lock by the producer
+     * under the market lock (price-notifications.ts `priceAlertAudience`).
+     */
+    priceAlert: boolean().notNull().default(false),
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.marketId] }),
@@ -54,6 +71,10 @@ export const marketWatches = pgTable(
     ),
     /** Who watches a market now: the alerts of #54 read it by market (the PK leads by account). */
     index('market_watches_market_id_idx').on(t.marketId),
+    /** #146: who turned a market's price alert on, read by market under its lock (index-only). */
+    index('market_watches_price_alert_market_id_user_id_idx')
+      .on(t.marketId, t.userId)
+      .where(sql`${t.priceAlert}`),
   ],
 );
 

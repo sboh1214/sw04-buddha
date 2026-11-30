@@ -74,6 +74,10 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   ['trading_anomaly.round_trip_min_pairs', OBSERVATION],
   ['trading_anomaly.round_trip_window_seconds', OBSERVATION],
   ['trading_anomaly.round_trip_lookback_seconds', OBSERVATION],
+  // 146-14 (ADR-0183): the economic group with no direction, 미정 stopping the alerts — the
+  // `market.lead_close_gap` row.
+  ['price_alert.threshold_pp', economic(null)],
+  ['price_alert.interval_hours', economic(null)],
   ['retention.consent_records', RETENTION],
   ['retention.phone_verification_records', RETENTION],
   ['retention.deleted_posts', RETENTION],
@@ -142,14 +146,14 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 37 to the owner answers, in registry order', () => {
+  it('pins each of the 39 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
     }
   });
 
-  it('counts the groups of ADR-0171 결정 10의 1 and 339-2: economic 20, observation 7, retention 9, order intake 1', () => {
+  it('counts the groups of ADR-0171 결정 10의 1, 339-2 and 146-14: economic 22, observation 7, retention 9, order intake 1', () => {
     const count = (group: string) =>
       [...RELEASE_SETTINGS.values()].filter((d) => d.approval.group === group).length;
     expect([
@@ -157,7 +161,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('observation'),
       count('retention'),
       count('order_intake'),
-    ]).toEqual([20, 7, 9, 1]);
+    ]).toEqual([22, 7, 9, 1]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {
@@ -446,6 +450,35 @@ describe('classifyReleaseSettingChange, the special cases', () => {
     expect(() => classifyReleaseSettingChange(reduce, state('test', 1), state('test', 2))).toThrow(
       /three stages/,
     );
+  });
+
+  it('starts or changes the price alerts with two admins and stops them with one (#146, 146-4, 146-14)', () => {
+    for (const key of ['price_alert.threshold_pp', 'price_alert.interval_hours']) {
+      const approval = rule(key);
+      // Alerts apply at '승인됨' only (146-4): reaching it, from 미정 or a value, is two admins.
+      expect(classifyReleaseSettingChange(approval, undefined, state('approved', 5)), key).toEqual({
+        path: 'two_admin',
+        basis: 'approved_target',
+      });
+      expect(
+        classifyReleaseSettingChange(approval, state('approved', 5), state('approved', 6)),
+        key,
+      ).toEqual({ path: 'two_admin', basis: 'approved_target' });
+      // Stepping down from '승인됨' stops every alert at once: one admin (331-5, 146-14).
+      expect(
+        classifyReleaseSettingChange(approval, state('approved', 5), state('test', 5)),
+        key,
+      ).toEqual({ path: 'one_admin', basis: 'status_only' });
+      expect(classifyReleaseSettingChange(approval, state('approved', 5), UNDECIDED), key).toEqual({
+        path: 'one_admin',
+        basis: 'undecided_stop',
+      });
+      // A value-to-value change below '승인됨' has no one-admin direction (146-14).
+      expect(
+        classifyReleaseSettingChange(approval, state('test', 5), state('test', 6)),
+        key,
+      ).toEqual({ path: 'two_admin', basis: 'no_direction' });
+    }
   });
 
   it('keeps the dispute window two admins both ways, 미정 included (D:22448, 331-5)', () => {

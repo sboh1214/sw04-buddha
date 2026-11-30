@@ -685,6 +685,52 @@ describe('MyNotifications', () => {
     }
   });
 
+  it('draws a 가격 변동 알림 under 가격 변동 with the fill time in the member’s zone, to the market’s detail (#146)', () => {
+    // ADR-0183 (146-5, I-15): '<시장> 시장가격 62% — 24시간 전보다 +12%p · 체결 <time>', the time an
+    // absolute one in the member's settled zone — ' (GMT-4)' after it in New York, never nested in
+    // another parenthesis — and no 판정 기준 시간대 line (a fill has none).
+    const lastFillAt = '2026-09-07T06:05:00.000Z';
+    const target = { kind: 'market', slug: 'first-snow' } as const;
+    for (const [zone, change, changeText] of [
+      [SEOUL_TIME_ZONE, 12, '+12%p'],
+      ['America/New_York', -12, '−12%p'],
+    ] as const) {
+      const at = formatInTimeZone(lastFillAt, zone);
+      const html = renderWithQueries(
+        <TimeZoneScope zone={zone} settled>
+          <NotificationsBody
+            notifications={list([
+              {
+                items: [
+                  notification(UNREAD_ID, {
+                    type: 'market_price_moved',
+                    category: 'price',
+                    params: { marketTitle: '첫눈이 올까', lastPrice: 62, change, lastFillAt },
+                    target,
+                  }),
+                ],
+                nextCursor: null,
+              },
+            ])}
+            accountId={ACCOUNT.id}
+            testId="my-notifications"
+          />
+        </TimeZoneScope>,
+      );
+      expect(byTestId(html, 'notification-row-category')?.text, zone).toBe('가격 변동');
+      const title = byTestId(html, 'notification-row-title')?.text ?? '';
+      expect(title, zone).toBe(
+        `첫눈이 올까 시장가격 62% — 24시간 전보다 ${changeText} · 체결 ${at}`,
+      );
+      expect(title, zone).not.toMatch(/\(\(|\{|확률/);
+      if (zone === SEOUL_TIME_ZONE) expect(at).toBe(formatKst(lastFillAt));
+      else expect(title).toMatch(/\(GMT-4\)$/);
+      expect(byTestId(html, 'notification-row-judgement-zone'), zone).toBeUndefined();
+      expect(byTestId(html, 'notification-row')?.attributes.href, zone).toBe('/markets/first-snow');
+      expect(html, zone).not.toContain(`가격 변동 ${copy.notificationFallback}`);
+    }
+  });
+
   it('draws a target this web cannot lead to as a button that only marks it read', () => {
     const html = drawn(
       list([

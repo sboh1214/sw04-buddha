@@ -920,6 +920,12 @@ export interface CreateWatchInput {
    * written in one test can share a millisecond.
    */
   watchedAt?: Date;
+  /**
+   * The watch's 가격 변동 알림 switch (#146, ADR-0183; `market_watches.price_alert`). Default
+   * false, as every new watch starts (146-2). True writes the row as a member's later turning on
+   * leaves it (`setPriceAlert`), in the same transaction.
+   */
+  priceAlert?: boolean;
 }
 
 /**
@@ -935,6 +941,7 @@ export async function createWatch(db: Db, input: CreateWatchInput) {
         userId: input.userId,
         marketId: input.marketId,
         ...(input.watchedAt === undefined ? {} : { watchedAt: input.watchedAt }),
+        ...(input.priceAlert === undefined ? {} : { priceAlert: input.priceAlert }),
       })
       .returning();
     const [event] = await tx

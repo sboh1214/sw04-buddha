@@ -28,6 +28,7 @@ import { OrderBookSection } from '@/components/market/order-book';
 import { OrderEntryBar } from '@/components/market/order-entry-bar';
 import { OrderPanel } from '@/components/market/order-panel';
 import { OrderPanelProvider, useOrderPanel } from '@/components/market/order-panel-provider';
+import { MarketPriceAlert } from '@/components/market/price-alert-switch';
 import { ProbabilityChart } from '@/components/market/probability-chart';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { RecentFills } from '@/components/market/recent-fills';
@@ -528,6 +529,11 @@ function OrderColumnBody() {
  * rule every link into `/` in this app follows (the header's search form, the category rows).
  * A UrlObject rather than a template literal, so `href` takes it without a `Route` cast and
  * Next encodes the slug.
+ *
+ * Under the row, right-aligned under 관심 등록, a watcher's 가격 변동 알림 switch (#146, ADR-0183
+ * I-13; `MarketPriceAlert`) — client-only, so the HTML is the same for every visitor; for a watcher
+ * of a market before its close the question moves down once when the watch state lands (accepted:
+ * 146-12 puts it near the watch button).
  */
 function MarketHeaderRow({ market, now }: { market: Market; now?: number }) {
   const categories = useCategories();
@@ -537,36 +543,42 @@ function MarketHeaderRow({ market, now }: { market: Market; now?: number }) {
     market.category.nameKo,
   ).join(CATEGORY_TRAIL_SEPARATOR);
   return (
-    <HStack gap="2" flexWrap="wrap">
-      <Tag.Root size="sm" variant="surface" asChild>
-        <NextLink
-          href={{ pathname: '/', query: { category: market.category.slug } }}
-          prefetch={false}
-          data-testid="market-detail-category"
+    <Stack gap="1">
+      <HStack gap="2" flexWrap="wrap">
+        <Tag.Root size="sm" variant="surface" asChild>
+          <NextLink
+            href={{ pathname: '/', query: { category: market.category.slug } }}
+            prefetch={false}
+            data-testid="market-detail-category"
+          >
+            <Tag.Label>{trail}</Tag.Label>
+          </NextLink>
+        </Tag.Root>
+        <Badge
+          colorPalette={MARKET_STATUS_PALETTE[market.status]}
+          variant="subtle"
+          data-testid="market-status-badge"
         >
-          <Tag.Label>{trail}</Tag.Label>
-        </NextLink>
-      </Tag.Root>
-      <Badge
-        colorPalette={MARKET_STATUS_PALETTE[market.status]}
-        variant="subtle"
-        data-testid="market-status-badge"
-      >
-        {/* '판정 지연' in place of '거래 마감' once the scheduled judgement has passed (#22), and
+          {/* '판정 지연' in place of '거래 마감' once the scheduled judgement has passed (#22), and
             '이의 검토 중' or '판정 지연' in place of '잠정 결과' while a 판정 이의 holds it (#175). */}
-        {marketStatusLabel(market)}
-      </Badge>
-      {/* Until the market has closed — 개장 예정, 거래 중 and 거래 일시 중단, which closes on schedule
+          {marketStatusLabel(market)}
+        </Badge>
+        {/* Until the market has closed — 개장 예정, 거래 중 and 거래 일시 중단, which closes on schedule
           (ADR-0093 decision 1, item 3) — the time left to the close; after it, the status says it. */}
-      {isPreCloseMarketStatus(market.status) && <CountdownBadge market={market} now={now} />}
-      {/* 관심 등록 (#89): the end of the first row, above the question, on every public status
+        {isPreCloseMarketStatus(market.status) && <CountdownBadge market={market} now={now} />}
+        {/* 관심 등록 (#89): the end of the first row, above the question, on every public status
           (ADR-0061 decision 3) — where ADR-0064 put it and the owner kept it from this PR's
           screenshots (owner decision 2026-10-17). Client-only state behind a placeholder, so this
           row's HTML is the same for every visitor (watch-button.tsx). */}
-      <Box ms="auto">
-        <WatchButton marketId={market.id} />
-      </Box>
-    </HStack>
+        <Box ms="auto">
+          <WatchButton marketId={market.id} />
+        </Box>
+      </HStack>
+      {/* 가격 변동 알림 (#146, ADR-0183 I-13): under the row, right-aligned under 관심 등록 (146-12
+          '관심 버튼 가까이'), for a watcher of a market before its close — nothing for anybody else,
+          so this row's HTML stays the same for every visitor (price-alert-switch.tsx). */}
+      <MarketPriceAlert market={market} now={now} />
+    </Stack>
   );
 }
 

@@ -23,8 +23,8 @@ export type NotificationRow = typeof notifications.$inferSelect;
 /*
  * 앱 내 알림함 (#53, ADR-0157): the ONE write path of notifications, and the member's reads.
  * Every producer — #134 (거래), #54 (시장 상태), #188 (판정·정산), #135 (커뮤니티), #144
- * (정정·보상) — calls `createNotifications` and nothing else writes a notification. The rules it
- * holds bind them all:
+ * (정정·보상), #146 (가격 변동, ADR-0183) — calls `createNotifications` and nothing else writes a
+ * notification. The rules it holds bind them all:
  *
  * - Same transaction (53-4 '사건과 같은 DB 트랜잭션'): ONE call per transaction, with every
  *   recipient of the event, after the event's other writes — nothing locks after it but the
@@ -90,7 +90,9 @@ export type NotificationRow = typeof notifications.$inferSelect;
  *
  * Inputs are processed in one fixed order — (account, type, merge key, event key) — so concurrent
  * writers take the rows they lock in the same order: the non-merging ones first, in that order in
- * their one statement, then the merging ones. No producer mixes the two in one call today.
+ * their one statement, then the merging ones. F1 and F2 (the intake's `notifications`, #146) mix
+ * `order_filled` (merging) with `market_price_moved` (non-merging): the non-merging statement
+ * first, then the merges; the statement inserts only new rows and locks no existing notification.
  */
 
 /** One notification to deliver: who, which type, the event it tells, and what it shows. */

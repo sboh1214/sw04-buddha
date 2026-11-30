@@ -3804,7 +3804,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The account’s notification settings (수신 설정, #56): whether each category (trade, market, community — those with a notification type) is on; every one starts on */
+        /** The account’s notification settings (수신 설정, #56): whether each category (trade, market, community, price — those with a notification type) is on; every one starts on */
         get: operations["getMyNotificationSettings"];
         put?: never;
         post?: never;
@@ -4317,7 +4317,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Markets the account watches, every public status unless status narrows it (an ended market stays until unwatched); category takes either level like GET /markets; sorted watched (most recently watched first, the default) or by the GET /markets orders */
+        /** Markets the account watches, every public status unless status narrows it (an ended market stays until unwatched); category takes either level like GET /markets; sorted watched (most recently watched first, the default) or by the GET /markets orders; each row carries its price alert switch, and the meta the price alert rule in force (null unless both release settings are approved) */
         get: operations["getMyWatchlist"];
         put?: never;
         post?: never;
@@ -4334,10 +4334,27 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Whether the account watches one market (a draft or in-review one is NOT_FOUND) */
+        /** Whether the account watches one market, its price alert switch and the price alert rule in force (null unless both release settings are approved); a draft or in-review one is NOT_FOUND */
         get: operations["getMyWatch"];
-        /** Watch or unwatch one market in any public status; repeating either changes nothing (a draft or in-review one is NOT_FOUND) */
+        /** Watch or unwatch one market in any public status; repeating either changes nothing (a draft or in-review one is NOT_FOUND). A new watch starts with its price alert off, a repeated one keeps it, and an unwatch takes it away */
         put: operations["updateMyWatch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/watchlist/{marketId}/price-alert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn one watched market’s price alert on or off; repeating either changes nothing. On needs the watch and a market before its close (PRICE_ALERT_NOT_ALLOWED otherwise), off is never refused (a draft or in-review one is NOT_FOUND) */
+        put: operations["updateMyPriceAlert"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6779,7 +6796,7 @@ export type components = {
             title: string;
         };
         /** @enum {string} */
-        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION_ERROR" | "MARKET_NOT_OPEN" | "INSUFFICIENT_BALANCE" | "PRICE_MOVED" | "DUPLICATE_REQUEST" | "RATE_LIMITED" | "TRANSACTION_BUSY" | "RULES_REQUIRED" | "VERIFICATION_REQUIRED" | "REFUND_NOT_ALLOWED" | "PAYMENT_GATEWAY_REFUSED" | "PAYMENT_GATEWAY_ERROR" | "ROLE_CHANGE_NOT_ALLOWED" | "APPROVAL_NOT_ALLOWED" | "FILL_CLASSIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_LIMITED" | "VERIFICATION_CODE_REJECTED" | "SMS_SEND_FAILED" | "SMS_SEND_UNCONFIRMED" | "ONBOARDING_REQUIRED" | "NICKNAME_NOT_ALLOWED" | "POST_NOT_EDITABLE" | "IMAGE_NOT_ALLOWED" | "COMMENT_NOT_ALLOWED" | "COMMENT_NOT_EDITABLE" | "LIKE_NOT_ALLOWED" | "NOTICE_PIN_LIMIT_REACHED" | "NOTICE_EDIT_CONFLICT" | "REPORT_NOT_ALLOWED" | "REPORT_LIMITED" | "MODERATION_NOT_ALLOWED" | "RESTRICTED" | "WRITE_LIMITED" | "CLOSURE_NOT_ALLOWED" | "ACCOUNT_CLOSED" | "PROPOSAL_LIMITED" | "OPEN_ITEMS_MISSING" | "DISPUTE_NOT_ALLOWED" | "ORDER_INTAKE_CLOSED" | "MARKET_MAKER_CONTROL_NOT_ALLOWED" | "REGRANT_NOT_ALLOWED" | "SIGNUP_ALLOWLIST_NOT_ALLOWED" | "RELEASE_SETTING_NOT_ALLOWED" | "INTERNAL";
+        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION_ERROR" | "MARKET_NOT_OPEN" | "INSUFFICIENT_BALANCE" | "PRICE_MOVED" | "DUPLICATE_REQUEST" | "RATE_LIMITED" | "TRANSACTION_BUSY" | "RULES_REQUIRED" | "VERIFICATION_REQUIRED" | "REFUND_NOT_ALLOWED" | "PAYMENT_GATEWAY_REFUSED" | "PAYMENT_GATEWAY_ERROR" | "ROLE_CHANGE_NOT_ALLOWED" | "APPROVAL_NOT_ALLOWED" | "FILL_CLASSIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_LIMITED" | "VERIFICATION_CODE_REJECTED" | "SMS_SEND_FAILED" | "SMS_SEND_UNCONFIRMED" | "ONBOARDING_REQUIRED" | "NICKNAME_NOT_ALLOWED" | "POST_NOT_EDITABLE" | "IMAGE_NOT_ALLOWED" | "COMMENT_NOT_ALLOWED" | "COMMENT_NOT_EDITABLE" | "LIKE_NOT_ALLOWED" | "NOTICE_PIN_LIMIT_REACHED" | "NOTICE_EDIT_CONFLICT" | "REPORT_NOT_ALLOWED" | "REPORT_LIMITED" | "MODERATION_NOT_ALLOWED" | "RESTRICTED" | "WRITE_LIMITED" | "CLOSURE_NOT_ALLOWED" | "ACCOUNT_CLOSED" | "PROPOSAL_LIMITED" | "OPEN_ITEMS_MISSING" | "DISPUTE_NOT_ALLOWED" | "ORDER_INTAKE_CLOSED" | "MARKET_MAKER_CONTROL_NOT_ALLOWED" | "REGRANT_NOT_ALLOWED" | "SIGNUP_ALLOWLIST_NOT_ALLOWED" | "PRICE_ALERT_NOT_ALLOWED" | "RELEASE_SETTING_NOT_ALLOWED" | "INTERNAL";
         ErrorEnvelope: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -7842,7 +7859,7 @@ export type components = {
             type: string;
         };
         /** @enum {string} */
-        NotificationCategory: "trade" | "market" | "community";
+        NotificationCategory: "trade" | "market" | "community" | "price";
         NotificationCommentTarget: {
             /** Format: uuid */
             commentId: string;
@@ -8234,6 +8251,10 @@ export type components = {
             }[];
             /** @enum {string} */
             type: "tableRow";
+        };
+        PriceAlertRule: {
+            intervalHours: number;
+            thresholdPp: number;
         };
         PriceSeries: {
             /** Format: date-time */
@@ -9488,6 +9509,10 @@ export type components = {
             /** @description Optional, one line, at most 100 characters; blank is none */
             title?: string | null;
         };
+        UpdatePriceAlertBody: {
+            enabled: boolean;
+            expectedAccountId: string;
+        };
         UpdateRealNameBody: {
             expectedAccountId: string;
             realName: string;
@@ -9548,7 +9573,50 @@ export type components = {
             /** @enum {string} */
             type: "profile";
         };
+        WatchlistItem: {
+            category: {
+                nameKo: string;
+                slug: string;
+            };
+            /** Format: date-time */
+            closeAt: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            disputeDeadline: string | null;
+            disputeOpen: boolean;
+            disputeUnderReview: boolean;
+            /** Format: uuid */
+            id: string;
+            imageUrl: string | null;
+            judgementDelayed: boolean;
+            judgementVersion: number | null;
+            /** Format: date-time */
+            lastFillAt: string | null;
+            lastPrice: number | null;
+            /** Format: date-time */
+            openAt: string | null;
+            priceAlert: boolean;
+            resolvedResult: components["schemas"]["MarketResult"] | null;
+            /** Format: date-time */
+            scheduledOpenAt: string | null;
+            slug: string;
+            statsRevision: string;
+            /** @enum {string} */
+            status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
+            statusEventId: string | null;
+            title: string;
+            tradeCount: number;
+            traderCount: number;
+            volumeCoin: components["schemas"]["CoinAmount"];
+        };
+        WatchlistPageMeta: {
+            nextCursor: string | null;
+            priceAlertRule: components["schemas"]["PriceAlertRule"] | null;
+        };
         WatchState: {
+            priceAlert: boolean;
+            priceAlertRule: components["schemas"]["PriceAlertRule"] | null;
             watched: boolean;
         };
         WritingRestrictionBody: {
@@ -27697,7 +27765,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                category: "trade" | "market" | "community";
+                category: "trade" | "market" | "community" | "price";
             };
             cookie?: never;
         };
@@ -29715,8 +29783,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["MarketSummary"][];
-                        meta: components["schemas"]["PageMeta"];
+                        data: components["schemas"]["WatchlistItem"][];
+                        meta: components["schemas"]["WatchlistPageMeta"];
                     };
                 };
             };
@@ -29862,6 +29930,87 @@ export interface operations {
             };
             /** @description NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateMyPriceAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                marketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePriceAlertBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["WatchState"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description PRICE_ALERT_NOT_ALLOWED */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

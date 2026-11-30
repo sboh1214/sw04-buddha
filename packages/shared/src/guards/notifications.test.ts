@@ -45,7 +45,7 @@ describe('NOTIFICATION_TYPES (#113, #53)', () => {
     }
   });
 
-  it('registers the 거래 three of #134, the 시장 five of #54, the 판정·정산 six of #188, the 커뮤니티 six of #135 and #144’s 판정 오류 보상 with single-brace placeholders only (ADR-0158~ADR-0161, ADR-0166)', () => {
+  it('registers the 거래 three of #134, the 시장 five of #54, the 판정·정산 six of #188, the 커뮤니티 six of #135, #144’s 판정 오류 보상 and #146’s 가격 변동 with single-brace placeholders only (ADR-0158~ADR-0161, ADR-0166, ADR-0183)', () => {
     expect(Object.keys(NOTIFICATION_TYPE_REGISTRY)).toEqual([
       'order_filled',
       'orders_cancelled',
@@ -68,8 +68,9 @@ describe('NOTIFICATION_TYPES (#113, #53)', () => {
       'moderation_restriction_end_changed',
       'proposal_decided',
       'market_judgement_compensated',
+      'market_price_moved',
     ]);
-    expect(Object.keys(NOTIFICATION_TYPE_REGISTRY)).toHaveLength(21);
+    expect(Object.keys(NOTIFICATION_TYPE_REGISTRY)).toHaveLength(22);
     // `{{key}}` in the web's copy must be a business fact (legal.test.ts): never here.
     for (const candidate of NOTIFICATION_TYPES) {
       for (const text of candidate.text) {
@@ -188,6 +189,22 @@ describe('NOTIFICATION_TYPES (#113, #53)', () => {
       );
       expect(sentence).not.toMatch(/[0-9]/);
     }
+  });
+
+  it('words the 가격 변동 알림 as 146-5 answered: price, 24-hour change and fill time, never a probability', () => {
+    const { text, reason } = NOTIFICATION_TYPE_REGISTRY.market_price_moved;
+    // 146-5's example with ' · 체결 {time}' for its parentheses (ADR-0183 I-15).
+    expect(text).toEqual(['{market} 시장가격 {price} — 24시간 전보다 {change} · 체결 {time}']);
+    expect(reason).toContain('ADR-0183');
+    expect(reason).toContain('146-2');
+    expect(findExcludedNotification({ type: 'market_price_moved', text, reason })).toEqual([]);
+    for (const sentence of [...text, reason]) {
+      // A price is never a probability (146-5, ADR-0061 결정 1의 2), nor a surge alarm or a score.
+      expect(sentence).not.toMatch(/확률|가능성|예측|급등|급락|점수|순위|랭킹|적중|수익률/);
+    }
+    // No price, change or time is written into the copy: each is a placeholder ('24시간' is the
+    // rule's window, 146-3, not a value).
+    expect(text[0].replace('24시간', '')).not.toMatch(/[0-9]/);
   });
 
   it('words the 커뮤니티 six as 135-5 answered: the action words as MY 조치·신고 내역 shows them', () => {
@@ -321,7 +338,7 @@ const planted = (change: Partial<NotificationDefinition> = {}): NotificationDefi
 });
 
 describe('findNotificationDefinitionProblems (ADR-0157)', () => {
-  it('finds nothing in the product list (#134’s three, #54’s five, #188’s six, #135’s six) or in a definition that keeps the rules', () => {
+  it('finds nothing in the product list (#134’s three, #54’s five, #188’s six, #135’s six, #144’s and #146’s one each) or in a definition that keeps the rules', () => {
     expect(NOTIFICATION_DEFINITIONS.length).toBeGreaterThan(0);
     expect(findNotificationDefinitionProblems(NOTIFICATION_DEFINITIONS)).toEqual([]);
     expect(
@@ -404,7 +421,7 @@ describe('findNotificationDefinitionProblems (ADR-0157)', () => {
         planted(),
         planted({
           type: 'planted_other',
-          category: 'price' as NotificationDefinition['category'],
+          category: 'email' as NotificationDefinition['category'],
           targets: ['dispute' as NotificationDefinition['targets'][number]],
           merge: 'sum' as unknown as NotificationDefinition['merge'],
         }),
@@ -413,7 +430,7 @@ describe('findNotificationDefinitionProblems (ADR-0157)', () => {
     ).toEqual([
       'Bad-Type: type shape',
       'planted_notice: listed twice',
-      'planted_other: category price',
+      'planted_other: category email',
       'planted_other: target kind dispute',
       'planted_other: merge',
       'planted_nowhere: no target kind',

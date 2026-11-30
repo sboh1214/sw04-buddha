@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CONTRACT_TERMS,
   ORDER_ACCEPTING_SETTING,
+  ORDER_FILLED_NOTIFICATION,
   RELEASE_SETTINGS,
   isOrderIntakeOpen,
   quoteLadder,
@@ -61,18 +62,39 @@ export type MarketMakerCycleResult =
       nextGeneration: bigint | null;
       /**
        * The members a placement's fill notified (#134, ADR-0158: a bot order filling a member's
-       * resting order, `order_filled`): publish `user:notification` to them after COMMIT. Ids for
-       * the publisher only — a job's stored result carries counts, never ids.
+       * resting order, `order_filled`; #146, ADR-0183: the price alerts of a placement that changed
+       * the price, `market_price_moved` to the market's opted-in watchers): publish
+       * `user:notification` to them after COMMIT. Ids for the publisher only — a job's stored
+       * result carries counts, never ids, and its count is `fillNotified`, not this list's length.
        */
       notifiedUserIds: string[];
+      /**
+       * How many members its `order_filled` notices reached (#134's meaning of the worker's
+       * `notifiedMembers`): the resting owners only, once each — a count with the price alerts'
+       * watchers in it would tell how many turned the market's switch on, which no surface shows,
+       * a job result an operator reads included (ADR-0183 결정 8; ADR-0064 결과 3, ADR-0159 — as
+       * `CloseMarketAtCloseResult.expiryNotified`). Those with 거래 off are not in it (#56): nothing
+       * reached them, even when a price alert did.
+       */
+      fillNotified: number;
     });
 
 /** One bounded pass. Caller commits before enqueue/publish, or rolls back before error recording.
  * All potentially encountered people are prelocked once before the first cancellation or fill:
  * several placements must not acquire new shared balances after an earlier placement wrote one.
  * No runtime is created for old OPEN markets. Price follows actual holdings, never last trade.
- * Every exit through `finish()` delivers the placements' fill notices last (#134, ADR-0158: one
- * `createNotifications` after the run record; none filled, no SQL) and names whom they reached.
+ * Every exit through `finish()` delivers the placements' notices last (#134, ADR-0158: one
+ * `createNotifications` after the run record; none filled, no SQL): their fill notices and the
+ * price alerts of a placement that changed the price (#146, ADR-0183: `placeOrder` appends them to
+ * its `notifications`, so `finish()` passes them unfiltered). It names everyone they reached, for
+ * the signal, and counts only whom the fill notices reached, for the job's result (`fillNotified`,
+ * ADR-0183 결정 8).
+ *
+ * One filling placement per transaction (#146's invariant, price-notifications.test.ts pins it):
+ * the cycle returns right after the first placement that filled (`if (result.fills.length > 0)
+ * return await finish(…)` below), so `placeOrder`'s per-intake price evaluation runs at most once
+ * here. Were the cycle ever to keep placing after a fill, `finish()` would have to keep only the
+ * last `market_price_moved` input per member, or a member could be told twice in one run.
  */
 export async function runMarketMakerCycle(
   tx: Tx,
@@ -115,10 +137,18 @@ export async function runMarketMakerCycle(
         },
       });
       if (!recorded) throw new Error('Allocated runtime disappeared');
-      // #134: the members whose resting orders the placements filled, last in the transaction.
+      // #134: the members whose resting orders the placements filled, and #146's price alerts of a
+      // placement that changed the price, last in the transaction.
       const notified = await createNotifications(
         tx,
         placed.flatMap((result) => result.notifications),
+      );
+      // The outcomes answer in the inputs' order (`createNotifications`), so each one's type is the
+      // same flattening's at its index. Picked by type rather than by position: the flattening is
+      // per placement, its fill notices then its price alerts (ADR-0183 결정 8: no watchers counted).
+      const types = placed.flatMap((result) => result.notifications.map((input) => input.type));
+      const fillNotices = notified.filter(
+        (_, index) => types[index] === ORDER_FILLED_NOTIFICATION.type,
       );
       return {
         ...context,
@@ -133,6 +163,7 @@ export async function runMarketMakerCycle(
         nextGeneration:
           recorded.runtime.generation > context.generation ? recorded.runtime.generation : null,
         notifiedUserIds: notifiedUserIds(notified),
+        fillNotified: notifiedUserIds(fillNotices).length,
       };
     };
     const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');

@@ -900,8 +900,9 @@ const OWNER_CASES: Readonly<Record<string, OwnerCase>> = {
     status: 200,
     own: ['watched market id', 'watched market slug'],
   },
-  // B asking about A's watched market answers B's own state, false (checked below): the answer
-  // is a yes or no with no market in it, so no `own` label can show the check is not blind.
+  // B asking about A's watched market answers B's own state, not watched (checked below): the
+  // answer is the WatchState of flags and the rule (#146) with no market in it, so no `own` label
+  // can show the check is not blind.
   'GET /me/watchlist/:marketId': {
     params: { marketId: (fixture) => fixture.watched.id },
     status: 200,
@@ -911,6 +912,14 @@ const OWNER_CASES: Readonly<Record<string, OwnerCase>> = {
   'PUT /me/watchlist/:marketId': {
     params: { marketId: (fixture) => fixture.watched.id },
     body: (fixture) => ({ watched: false, expectedAccountId: fixture.a.id }),
+    status: 403,
+  },
+  // B's cookie naming A's account, turning off the 가격 변동 알림 A turned on for the open market
+  // A watches (#146, ADR-0183): refused before anything is written, and A's switch stays on
+  // (below). The answer is a WatchState, which can hold no sentinel: no `own`.
+  'PUT /me/watchlist/:marketId/price-alert': {
+    params: { marketId: (fixture) => fixture.market.id },
+    body: (fixture) => ({ enabled: false, expectedAccountId: fixture.a.id }),
     status: 403,
   },
   // B's recent searches: B searched nothing, so nothing of A's may come back (#15, ADR-0066).
@@ -1838,6 +1847,8 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     // id and slug are sentinels (a public list of A's watches), and the market every public call
     // reads (a public list of a market's watchers). The second is newer, so the cursor below,
     // which starts just after the first, leaves it out of every page as well as the status does.
+    // On the second, open one, A turned the 가격 변동 알림 on (#146, ADR-0183) — a switch a real
+    // toggle could turn on, and that B's refused write must leave on (below).
     const watched = await createMarket(t.db, { createdBy: admin.id, status: 'closed' });
     const [watchedCategory] = await t.db
       .select({ slug: schema.categories.slug })
@@ -1848,6 +1859,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       userId: a.id,
       marketId: market.id,
       watchedAt: new Date(watch.watch.watchedAt.getTime() + 1_000),
+      priceAlert: true,
     });
 
     // 관련 시장 (#65): A's market linked by the admin to another open market, so `GET
@@ -3532,14 +3544,22 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     expect(await onboardingState()).toEqual(onboardingBefore);
 
     // B's refused unwatch left A's watches and their `watch` events, and wrote nothing for B. B
-    // asking about that market heard its own state, and A hears A's (#89).
+    // asking about either market heard its own state, and A hears A's (#89) — on the open one
+    // with the 가격 변동 알림 still on: B's refused switch-off naming A wrote nothing (#146). The
+    // rule is null: no release setting is approved in this suite.
     const watches = await t.db
       .select()
       .from(schema.marketWatches)
       .orderBy(schema.marketWatches.watchedAt);
-    expect(watches.map((row) => ({ userId: row.userId, marketId: row.marketId }))).toEqual([
-      { userId: f.a.id, marketId: f.watched.id },
-      { userId: f.a.id, marketId: f.market.id },
+    expect(
+      watches.map((row) => ({
+        userId: row.userId,
+        marketId: row.marketId,
+        priceAlert: row.priceAlert,
+      })),
+    ).toEqual([
+      { userId: f.a.id, marketId: f.watched.id, priceAlert: false },
+      { userId: f.a.id, marketId: f.market.id, priceAlert: true },
     ]);
     const events = await t.db
       .select()
@@ -3552,11 +3572,28 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       { userId: f.a.id, marketId: f.market.id, action: 'watch' },
     ]);
     const stateRoute = routeOf('GET /me/watchlist/:marketId');
-    const params = { marketId: f.watched.id };
-    const stateOf = async (cookie: string) =>
-      (await call(stateRoute, { params, cookie })).json<{ data: unknown }>().data;
-    expect(await stateOf(f.b.cookie)).toEqual({ watched: false });
-    expect(await stateOf(f.a.cookie)).toEqual({ watched: true });
+    const stateOf = async (marketId: string, cookie: string) =>
+      (await call(stateRoute, { params: { marketId }, cookie })).json<{ data: unknown }>().data;
+    expect(await stateOf(f.watched.id, f.b.cookie)).toEqual({
+      watched: false,
+      priceAlert: false,
+      priceAlertRule: null,
+    });
+    expect(await stateOf(f.watched.id, f.a.cookie)).toEqual({
+      watched: true,
+      priceAlert: false,
+      priceAlertRule: null,
+    });
+    expect(await stateOf(f.market.id, f.b.cookie)).toEqual({
+      watched: false,
+      priceAlert: false,
+      priceAlertRule: null,
+    });
+    expect(await stateOf(f.market.id, f.a.cookie)).toEqual({
+      watched: true,
+      priceAlert: true,
+      priceAlertRule: null,
+    });
 
     // B's refused unlikes left A's likes (in `postState` below), and B asking what it liked on A's
     // post heard its own nothing while A hears A's (#49).
@@ -3632,7 +3669,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     const settingsOf = async (cookie: string) =>
       (await call(settingsRoute, { cookie })).json<{ data: unknown }>().data;
     const switches = (off: readonly string[]) => ({
-      categories: ['trade', 'market', 'community'].map((category) => ({
+      categories: ['trade', 'market', 'community', 'price'].map((category) => ({
         category,
         enabled: !off.includes(category),
       })),

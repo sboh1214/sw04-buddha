@@ -31,3 +31,15 @@ export function pageEnvelope<T extends z.ZodType>(item: T) {
 export function countedPageEnvelope<T extends z.ZodType>(item: T) {
   return z.object({ data: z.array(item), meta: countedPageMetaSchema });
 }
+
+/**
+ * A cursor page whose meta carries more than the cursor (`meta` extends `PageMeta`, as
+ * `CountedPageMeta` does): `{ data: T[], meta }` — `GET /me/watchlist`'s rule in force (#146,
+ * `WatchlistPageMeta`).
+ */
+export function pageEnvelopeWithMeta<T extends z.ZodType, M extends z.ZodType<PageMeta>>(
+  item: T,
+  meta: M,
+) {
+  return z.object({ data: z.array(item), meta });
+}

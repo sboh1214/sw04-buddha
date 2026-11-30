@@ -27,14 +27,21 @@ function sanitized(error) {
  */
 const SPACING_MS = 10;
 
+/** A whole number in `min..max`, or a refusal naming `name` (the fixture takes nothing else). */
+function wholeIn(value, min, max, name) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < min || number > max) {
+    throw new Error(`Notification E2E fixture takes a whole ${name} of ${min} to ${max}`);
+  }
+  return number;
+}
+
 async function startWorker() {
   // Validate before importing the DB graph or opening a connection, even for direct invocation.
   const urls = correctionFixtureUrls();
   if (!process.send) throw new Error('Notification E2E fixture requires a parent IPC channel');
-  const [{ createDb, closeDb }, { createTestNotification }] = await Promise.all([
-    import('@buddha/db'),
-    import('@buddha/db/test'),
-  ]);
+  const [{ createDb, closeDb }, { createTestNotification, createTestPriceAlert }] =
+    await Promise.all([import('@buddha/db'), import('@buddha/db/test')]);
   const db = createDb(urls.appUrl, {
     max: 2,
     applicationName: 'e2e-notifications',
@@ -81,6 +88,24 @@ async function startWorker() {
         ids.push(outcome.id);
       }
       return ids;
+    }
+    if (name === 'priceAlert') {
+      // #146 (ADR-0183 I-20): one 가격 변동 알림 through the real write path with the product's
+      // definition (`createTestPriceAlert`) — the row a fill 24 hours after another would make,
+      // which a run cannot wait for. Its fill time is now; the price and the change as given.
+      const change = wholeIn(args.change, -98, 98, 'change');
+      if (change === 0) throw new Error('Notification E2E fixture takes a change other than 0');
+      const outcome = await createTestPriceAlert(db, {
+        userId: String(args.userId),
+        slug: String(args.slug),
+        title: String(args.title),
+        lastPrice: wholeIn(args.lastPrice, 1, 99, 'price'),
+        change,
+      });
+      if (outcome.kind !== 'created') {
+        throw new Error(`Notification E2E fixture was answered ${outcome.kind}`);
+      }
+      return outcome.id;
     }
     throw new Error('Unknown notification E2E fixture operation');
   }

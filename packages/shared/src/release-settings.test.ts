@@ -19,6 +19,9 @@ import {
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
+  PRICE_ALERT_INTERVAL_SETTING,
+  PRICE_ALERT_SETTINGS,
+  PRICE_ALERT_THRESHOLD_SETTING,
   PRICE_PROTECTION_TICKS_SETTING,
   RELEASE_SETTINGS,
   RELEASE_SETTING_STATUS_LABELS,
@@ -45,6 +48,12 @@ import {
   REGRANT_TOTAL_CAP_MAX_COIN,
   REGRANT_WAIT_MAX_HOURS,
 } from './regrant.js';
+import {
+  PRICE_ALERT_INTERVAL_MAX_HOURS,
+  PRICE_ALERT_INTERVAL_MIN_HOURS,
+  PRICE_ALERT_THRESHOLD_MAX_PP,
+  PRICE_ALERT_THRESHOLD_MIN_PP,
+} from './price-alerts.js';
 import { RETENTION_PERIODS, RETENTION_PERIOD_MAX_DAYS } from './retention.js';
 import { START_GRANT_MAX_COIN } from './start-grant.js';
 
@@ -70,7 +79,7 @@ const window = defineReleaseSetting({
 });
 
 describe('release settings registry', () => {
-  it('ships the items the issues that use them registered: the start grant (#70), the re-grant (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and price-protection width (#119) and the retention periods (#184, #77)', () => {
+  it('ships the items the issues that use them registered: the start grant (#70), the re-grant (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and price-protection width (#119), the price alerts’ two (#146) and the retention periods (#184, #77)', () => {
     expect([...RELEASE_SETTINGS.keys()]).toEqual([
       'grant.start_coin',
       // 제한적 재지급의 여섯 값 (#74, ADR-0155): beside the start grant.
@@ -104,6 +113,10 @@ describe('release settings registry', () => {
       'trading_anomaly.round_trip_min_pairs',
       'trading_anomaly.round_trip_window_seconds',
       'trading_anomaly.round_trip_lookback_seconds',
+      // 가격 변동 알림의 임계값·재알림 간격 (#146, ADR-0183, 146-4): operating values, after the
+      // trading-anomaly ones and before the retention periods; registered with no value (146-13).
+      'price_alert.threshold_pp',
+      'price_alert.interval_hours',
       'retention.consent_records',
       'retention.phone_verification_records',
       'retention.deleted_posts',
@@ -137,6 +150,61 @@ describe('release settings registry', () => {
     for (const definition of Object.values(REGRANT_SETTINGS)) {
       expect(RELEASE_SETTINGS.get(definition.key)).toBe(definition);
     }
+    // And the price alerts their two (@buddha/db `readPriceAlertRule`, #146).
+    expect(RELEASE_SETTINGS.get('price_alert.threshold_pp')).toBe(PRICE_ALERT_THRESHOLD_SETTING);
+    expect(RELEASE_SETTINGS.get('price_alert.interval_hours')).toBe(PRICE_ALERT_INTERVAL_SETTING);
+    expect(Object.values(PRICE_ALERT_SETTINGS)).toEqual([
+      PRICE_ALERT_THRESHOLD_SETTING,
+      PRICE_ALERT_INTERVAL_SETTING,
+    ]);
+  });
+
+  it('takes the price alerts’ threshold in whole %p, 1 to 98, and the re-alert interval in whole hours, 1 to 24 (#146, 146-4, 146-13)', () => {
+    expect(PRICE_ALERT_THRESHOLD_SETTING).toMatchObject({
+      key: 'price_alert.threshold_pp',
+      label: '가격 변동 알림 임계값',
+      unit: '%p',
+    });
+    expect(PRICE_ALERT_INTERVAL_SETTING).toMatchObject({
+      key: 'price_alert.interval_hours',
+      label: '가격 변동 알림 재알림 간격',
+      unit: '시간',
+    });
+    const accepts = (definition: { schema: z.ZodType }, value: unknown) =>
+      definition.schema.safeParse(value).success;
+    // 98: the largest change between two prices of 1..99; 24: the shortest notification retention
+    // (one day) the interval is counted inside (146-13).
+    expect([PRICE_ALERT_THRESHOLD_MIN_PP, PRICE_ALERT_THRESHOLD_MAX_PP]).toEqual([1, 98]);
+    expect([PRICE_ALERT_INTERVAL_MIN_HOURS, PRICE_ALERT_INTERVAL_MAX_HOURS]).toEqual([1, 24]);
+    for (const value of [1, 5, 98]) {
+      expect(accepts(PRICE_ALERT_THRESHOLD_SETTING, value), String(value)).toBe(true);
+    }
+    for (const value of [0, -1, 99, 1.5, '5', null]) {
+      expect(accepts(PRICE_ALERT_THRESHOLD_SETTING, value), String(value)).toBe(false);
+    }
+    for (const value of [1, 6, 24]) {
+      expect(accepts(PRICE_ALERT_INTERVAL_SETTING, value), String(value)).toBe(true);
+    }
+    for (const value of [0, -1, 25, 1.5, '5', null]) {
+      expect(accepts(PRICE_ALERT_INTERVAL_SETTING, value), String(value)).toBe(false);
+    }
+    // Undecided until two admins enter both (146-13): no value anywhere in the code.
+    for (const definition of Object.values(PRICE_ALERT_SETTINGS)) {
+      expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toEqual({
+        key: definition.key,
+        status: 'undecided',
+        value: null,
+      });
+      expect(definition.description).toContain('두 값이 모두 승인됨일 때만 알리고');
+      expect(definition.description).toContain('#146');
+      // A price is never worded as a probability (146-5).
+      expect(definition.description).not.toMatch(/확률|가능성|예측|급등/);
+    }
+    expect(PRICE_ALERT_THRESHOLD_SETTING.description).toContain('위아래 같은 값');
+    expect(PRICE_ALERT_THRESHOLD_SETTING.description).toContain(
+      '24시간 전까지 체결이 없으면 알리지 않는다',
+    );
+    expect(PRICE_ALERT_INTERVAL_SETTING.description).toContain('회원별 하루 상한은 없다');
   });
 
   it('takes the six re-grant numbers as bounded integers, each undecided until entered (#74)', () => {

@@ -17,6 +17,7 @@ import {
   MARKET_JUDGEMENT_CORRECTED_NOTIFICATION,
   MARKET_JUDGEMENT_DELAYED_NOTIFICATION,
   MARKET_PAUSED_NOTIFICATION,
+  MARKET_PRICE_MOVED_NOTIFICATION,
   MARKET_PROVISIONAL_RESULT_NOTIFICATION,
   MARKET_RESUMED_NOTIFICATION,
   MARKET_RULES_SUPPLEMENTED_NOTIFICATION,
@@ -43,6 +44,7 @@ import {
   PROPOSAL_DECIDED_NOTIFICATION,
   RESTRICTION_ACTION_TYPES,
   defineNotification,
+  marketPriceMovedParamsSchema,
   notificationCategorySchema,
   notificationParamsSchema,
   notificationReadResultSchema,
@@ -55,6 +57,7 @@ import {
   notificationUnreadCountSchema,
   replyParamsSchema,
   updateNotificationSettingBodySchema,
+  type MarketPriceMovedParams,
   type Notification,
   type OrderFilledParams,
   type ReplyParams,
@@ -71,20 +74,22 @@ const notification: Notification = {
   readAt: null,
 };
 
-describe('notification categories (N05 §4, 52-21)', () => {
-  it('are the three settings units, exactly', () => {
-    expect(NOTIFICATION_CATEGORIES).toEqual(['trade', 'market', 'community']);
+describe('notification categories (N05 §4, 52-21; #146)', () => {
+  it('are the four settings units, exactly, #146’s 가격 변동 appended last (migration 0085)', () => {
+    expect(NOTIFICATION_CATEGORIES).toEqual(['trade', 'market', 'community', 'price']);
     for (const category of NOTIFICATION_CATEGORIES) {
       expect(notificationCategorySchema.parse(category)).toBe(category);
     }
-    // N05 §4's 가격 변동 (#146) is post-MVP: a fourth category comes with its own migration.
-    expect(notificationCategorySchema.safeParse('price').success).toBe(false);
+    // No channel (email and push are #97) and no other word.
+    for (const bad of ['email', 'push', 'all', 'TRADE', 'Price', '']) {
+      expect(notificationCategorySchema.safeParse(bad).success, bad).toBe(false);
+    }
   });
 });
 
 describe('수신 설정 (#56, ADR-0162; 52-21, 56-2)', () => {
-  it('lists the categories that have a type, in the categories’ order — today all three', () => {
-    expect(NOTIFICATION_SETTING_CATEGORIES).toEqual(['trade', 'market', 'community']);
+  it('lists the categories that have a type, in the categories’ order — today all four (#146)', () => {
+    expect(NOTIFICATION_SETTING_CATEGORIES).toEqual(['trade', 'market', 'community', 'price']);
     for (const category of NOTIFICATION_SETTING_CATEGORIES) {
       expect(NOTIFICATION_CATEGORIES).toContain(category);
     }
@@ -114,13 +119,13 @@ describe('수신 설정 (#56, ADR-0162; 52-21, 56-2)', () => {
   it('answers a category and whether it is on, and nothing else (#56 AC 7·9)', () => {
     const setting = { category: 'trade', enabled: false };
     expect(notificationSettingSchema.parse(setting)).toEqual(setting);
-    // No field but the two: no lock, no channel, no price item (extra keys are stripped).
+    // No field but the two: no lock and no channel (extra keys are stripped).
     expect(notificationSettingSchema.parse({ ...setting, locked: true, channel: 'email' })).toEqual(
       setting,
     );
     expect(Object.keys(notificationSettingSchema.shape).sort()).toEqual(['category', 'enabled']);
     for (const bad of [
-      { category: 'price', enabled: true },
+      { category: 'email', enabled: true },
       { category: 'trade', enabled: 'false' },
       { category: 'trade' },
     ]) {
@@ -152,11 +157,12 @@ describe('수신 설정 (#56, ADR-0162; 52-21, 56-2)', () => {
     }
   });
 
-  it('names the category in the path by the list, never a channel or a price item', () => {
+  it('names the category in the path by the list, never a channel', () => {
     for (const category of NOTIFICATION_CATEGORIES) {
       expect(notificationSettingCategoryParamSchema.parse(category)).toBe(category);
     }
-    for (const bad of ['price', 'email', 'push', 'all', 'TRADE', '']) {
+    expect(notificationSettingCategoryParamSchema.parse('price')).toBe('price');
+    for (const bad of ['email', 'push', 'all', 'TRADE', 'PRICE', '']) {
       expect(notificationSettingCategoryParamSchema.safeParse(bad).success, bad).toBe(false);
     }
     // A plain enum, no OpenAPI id: an inline enum path parameter, not a `$ref`.
@@ -403,7 +409,7 @@ describe('notification DTOs', () => {
     );
     for (const bad of [
       { type: 'Bad-Type' },
-      { category: 'price' },
+      { category: 'email' },
       { eventCount: 0 },
       { eventCount: 1.5 },
       { occurredAt: '2026-11-21 03:00' },
@@ -481,9 +487,9 @@ describe('notification DTOs', () => {
   });
 });
 
-describe('NOTIFICATION_DEFINITIONS (#53, 52-20; #134; #54; #188; #135; #144)', () => {
-  it('holds the 거래 three of #134, the 시장 five of #54, the 판정·정산 six of #188, the 커뮤니티 six of #135, then #144’s 판정 오류 보상', () => {
-    // Pinned. Each producer edits this pin as it appends its own: #144 (ADR-0166) the last. 시작
+describe('NOTIFICATION_DEFINITIONS (#53, 52-20; #134; #54; #188; #135; #144; #146)', () => {
+  it('holds the 거래 three of #134, the 시장 five of #54, the 판정·정산 six of #188, the 커뮤니티 six of #135, #144’s 판정 오류 보상, then #146’s 가격 변동', () => {
+    // Pinned. Each producer edits this pin as it appends its own: #146 (ADR-0183) the last. 시작
     // Coin, a re-grant's result, a review's rejection and a market's opening are no notification
     // (52-20); nor is a like or a report's intake (D5, 52-20).
     const market = (type: string) => ({
@@ -542,6 +548,8 @@ describe('NOTIFICATION_DEFINITIONS (#53, 52-20; #134; #54; #188; #135; #144)', (
       community('proposal_decided', 'proposal'),
       // #144 (ADR-0166; 144-18: at the payout, a 시장 notification, the market's detail).
       market('market_judgement_compensated'),
+      // #146 (ADR-0183; 146-2: the fourth category 가격 변동, the market's detail, no merge).
+      { type: 'market_price_moved', category: 'price', targets: ['market'], merges: false },
     ]);
     expect(NOTIFICATION_DEFINITIONS).toEqual([
       ORDER_FILLED_NOTIFICATION,
@@ -565,16 +573,18 @@ describe('NOTIFICATION_DEFINITIONS (#53, 52-20; #134; #54; #188; #135; #144)', (
       MODERATION_RESTRICTION_END_CHANGED_NOTIFICATION,
       PROPOSAL_DECIDED_NOTIFICATION,
       MARKET_JUDGEMENT_COMPENSATED_NOTIFICATION,
+      MARKET_PRICE_MOVED_NOTIFICATION,
     ]);
-    expect(NOTIFICATION_DEFINITIONS).toHaveLength(21);
+    expect(NOTIFICATION_DEFINITIONS).toHaveLength(22);
     for (const definition of NOTIFICATION_DEFINITIONS) {
       expect(NOTIFICATION_TYPE_PATTERN.test(definition.type), definition.type).toBe(true);
     }
   });
 
-  it('keeps 시장 for the market_ names and 커뮤니티 for #135’s, the two reply types merging alone', () => {
-    // The web holds every `market_*` type to `market` and the market target: no #135 type takes
-    // the prefix (`proposal_decided`, not `market_proposal_decided`).
+  it('keeps 시장 for the market_ names but #146’s, 커뮤니티 for #135’s, the two reply types merging alone', () => {
+    // The web holds every `market_*` type to the market target: no #135 type takes the prefix
+    // (`proposal_decided`, not `market_proposal_decided`). Every one is a 시장 notification but
+    // #146's `market_price_moved`, the one type of the fourth category 가격 변동 (146-2).
     const COMMUNITY = [
       'post_replied',
       'comment_replied',
@@ -585,7 +595,9 @@ describe('NOTIFICATION_DEFINITIONS (#53, 52-20; #134; #54; #188; #135; #144)', (
     ];
     for (const definition of NOTIFICATION_DEFINITIONS) {
       if (definition.type.startsWith('market_')) {
-        expect(definition.category, definition.type).toBe('market');
+        expect(definition.category, definition.type).toBe(
+          definition.type === 'market_price_moved' ? 'price' : 'market',
+        );
         expect(definition.targets, definition.type).toEqual(['market']);
       }
       expect(definition.category === 'community', definition.type).toBe(
@@ -597,6 +609,11 @@ describe('NOTIFICATION_DEFINITIONS (#53, 52-20; #134; #54; #188; #135; #144)', (
         (definition) => definition.category === 'community' && definition.merge !== null,
       ).map((definition) => definition.type),
     ).toEqual(['post_replied', 'comment_replied']);
+    expect(
+      NOTIFICATION_DEFINITIONS.filter((definition) => definition.category === 'price').map(
+        (definition) => definition.type,
+      ),
+    ).toEqual(['market_price_moved']);
   });
 
   it('types a definition by its own params, its merge included', () => {
@@ -1473,6 +1490,81 @@ describe('커뮤니티 알림 (#135, ADR-0161; 52-7·52-15~52-19, 135-1~135-7)',
           `${definition.type}.${key}`,
         ).toBe(false);
       }
+    }
+  });
+});
+
+describe('가격 변동 알림 (#146, ADR-0183; 146-2·146-3·146-5·146-11)', () => {
+  const { params } = MARKET_PRICE_MOVED_NOTIFICATION;
+  const moved = (change: Partial<MarketPriceMovedParams> = {}): MarketPriceMovedParams => ({
+    marketTitle: '첫눈이 올까',
+    lastPrice: 62,
+    change: 12,
+    lastFillAt: '2026-11-29T05:05:00.000Z',
+    ...change,
+  });
+
+  it('is the fourth category’s one type, leading to the market’s detail, never merged', () => {
+    expect(MARKET_PRICE_MOVED_NOTIFICATION).toMatchObject({
+      type: 'market_price_moved',
+      category: 'price',
+      targets: ['market'],
+      merge: null,
+    });
+  });
+
+  it('takes the YES price in %, the 24-hour change in %p either way and the fill’s instant', () => {
+    expect(params.parse(moved())).toEqual(moved());
+    // The ends of what the producer writes: prices 1..99, changes ±1..±98 (146-11: both ways).
+    for (const lastPrice of [1, 99]) {
+      expect(params.parse(moved({ lastPrice })).lastPrice).toBe(lastPrice);
+    }
+    for (const change of [-98, -1, 1, 98]) {
+      expect(params.parse(moved({ change })).change).toBe(change);
+    }
+    // A 120-code-point title of astral characters is 240 UTF-16 units: still a title here.
+    const astral = '𝔸'.repeat(120);
+    expect(params.parse(moved({ marketTitle: astral })).marketTitle).toBe(astral);
+  });
+
+  it('refuses a price outside 1..99, a change of 0 or past ±98, a non-integer and a bad instant', () => {
+    for (const bad of [
+      { lastPrice: 0 },
+      { lastPrice: 100 },
+      { lastPrice: 1.5 },
+      { lastPrice: '62' },
+      { change: 0 },
+      { change: 99 },
+      { change: -99 },
+      { change: 1.5 },
+      { change: '+12' },
+      { lastFillAt: '2026-11-29 14:05' },
+      { lastFillAt: '14:05' },
+      { lastFillAt: 1_795_000_000_000 },
+      { marketTitle: '' },
+      { marketTitle: 'x'.repeat(NOTIFICATION_PARAM_STRING_MAX + 1) },
+    ]) {
+      expect(params.safeParse({ ...moved(), ...bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+    const { change: _omitted, ...missing } = moved();
+    expect(params.safeParse(missing).success).toBe(false);
+  });
+
+  it('stores flat public values only: no requester, holding, count or probability (146-5, 146-7)', () => {
+    expect(Object.keys(marketPriceMovedParamsSchema.shape).sort()).toEqual([
+      'change',
+      'lastFillAt',
+      'lastPrice',
+      'marketTitle',
+    ]);
+    // An extra key is never stored (stripped), an account's least of all.
+    expect(params.parse({ ...moved(), requesterId: 'user-1', watcherCount: 3 })).toEqual(moved());
+    for (const key of Object.keys(marketPriceMovedParamsSchema.shape)) {
+      expect(NOTIFICATION_IDENTITY_PARAM.test(key), key).toBe(false);
+      expect(
+        /probab|odds|chance|forecast|qty|count|holder|watcher|requester|baseline/i.test(key),
+        key,
+      ).toBe(false);
     }
   });
 });

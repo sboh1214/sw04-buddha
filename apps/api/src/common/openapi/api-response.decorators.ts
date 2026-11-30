@@ -6,6 +6,8 @@ import {
   type ErrorCode,
   errorEnvelopeSchema,
   pageEnvelope,
+  pageEnvelopeWithMeta,
+  type PageMeta,
 } from '@buddha/shared';
 import type * as z from 'zod';
 import { HTTP_STATUS_BY_CODE } from '../errors/app-error.js';
@@ -27,6 +29,18 @@ export function ApiPageOf(item: z.ZodType, status = 200): MethodDecorator {
 /** Documents a `{ data: T[], meta: { nextCursor, total } }` cursor page that counts its list. */
 export function ApiCountedPageOf(item: z.ZodType, status = 200): MethodDecorator {
   return ApiResponse({ status, standardSchema: countedPageEnvelope(item) });
+}
+
+/**
+ * Documents a `{ data: T[], meta }` cursor page whose meta carries more than the cursor (`meta`
+ * extends `PageMeta`): `GET /me/watchlist`'s rule in force (#146, `WatchlistPageMeta`).
+ */
+export function ApiPageWithMetaOf(
+  item: z.ZodType,
+  meta: z.ZodType<PageMeta>,
+  status = 200,
+): MethodDecorator {
+  return ApiResponse({ status, standardSchema: pageEnvelopeWithMeta(item, meta) });
 }
 
 /**

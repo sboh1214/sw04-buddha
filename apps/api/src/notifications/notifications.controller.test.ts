@@ -657,7 +657,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/notifications (integration)', () => {
       });
     /** The switches of a member whose off-list is `off`, in the order the API answers them. */
     const switches = (...off: NotificationCategory[]): NotificationSettings => ({
-      categories: (['trade', 'market', 'community'] as const).map((category) => ({
+      categories: (['trade', 'market', 'community', 'price'] as const).map((category) => ({
         category,
         enabled: !off.includes(category),
       })),
@@ -679,7 +679,8 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/notifications (integration)', () => {
       (await t.db.select({ n: count() }).from(schema.notificationKeys))[0]!.n;
 
     it('answers every category on to a member who never saved (52-21 처음엔 켜짐), in NOTIFICATION_CATEGORIES order', async () => {
-      expect(NOTIFICATION_SETTING_CATEGORIES).toEqual(['trade', 'market', 'community']);
+      // 가격 변동 (#146, ADR-0183) is the fourth, last, and starts on like the others (I-2).
+      expect(NOTIFICATION_SETTING_CATEGORIES).toEqual(['trade', 'market', 'community', 'price']);
       const res = await get(SETTINGS);
       expect(res.json()).toEqual({ data: switches() });
       expect(await storedOff()).toEqual([[]]);
@@ -701,20 +702,34 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/notifications (integration)', () => {
       expect(await settingsOf(other)).toEqual(switches());
     });
 
+    it('turns 가격 변동 off and on again, idempotently, leaving the other three (#146, ADR-0183)', async () => {
+      expect(await setOf('community', false)).toEqual(switches('community'));
+      expect(await setOf('price', false)).toEqual(switches('community', 'price'));
+      expect(await setOf('price', false)).toEqual(switches('community', 'price'));
+      expect(await storedOff()).toEqual([['community', 'price']]);
+      expect(await setOf('price', true)).toEqual(switches('community'));
+      expect(await setOf('price', true)).toEqual(switches('community'));
+      expect(await storedOff()).toEqual([['community']]);
+      expect(await settingsOf()).toEqual(switches('community'));
+      expect(await settingsOf(other)).toEqual(switches());
+    });
+
     it('lets every category be turned off — none is locked (52-21 잠그는 알림은 없다, AC 7)', async () => {
       for (const category of NOTIFICATION_SETTING_CATEGORIES) {
         const res = await put(category, { enabled: false, expectedAccountId: member.id });
         expect({ category, status: res.statusCode }).toEqual({ category, status: 200 });
       }
-      expect(await settingsOf()).toEqual(switches('trade', 'market', 'community'));
-      // Each entry is a category and a switch, nothing else (#56 AC 9: no channel, no price item).
+      expect(await settingsOf()).toEqual(switches('trade', 'market', 'community', 'price'));
+      // Each entry is a category and a switch, nothing else (#56 AC 9: no channel, and no value
+      // of a category's own — 가격 변동's threshold and interval are release settings, #146).
       for (const entry of (await settingsOf()).categories) {
         expect(Object.keys(entry).sort()).toEqual(['category', 'enabled']);
       }
     });
 
     it('refuses an unknown category and a malformed body (400), writing nothing', async () => {
-      for (const category of ['price', 'email', 'push', 'all', 'TRADE']) {
+      // 'price' is a category since #146 (ADR-0183): the unknown ones are channels and spellings.
+      for (const category of ['email', 'push', 'sms', 'all', 'TRADE', 'PRICE', 'prices']) {
         const details = errorOf(
           await put(category, { enabled: false, expectedAccountId: member.id }),
           400,

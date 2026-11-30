@@ -17,6 +17,7 @@ const SETTINGS: NotificationSettings = {
     { category: 'trade', enabled: true },
     { category: 'market', enabled: false },
     { category: 'community', enabled: true },
+    { category: 'price', enabled: true },
   ],
 };
 
@@ -57,19 +58,27 @@ describe('NotificationSettingsSection', () => {
     expect(switches(html)).toEqual([]);
   });
 
-  it('draws exactly three switches, each as the answer has it, named and explained (52-21, 56-2)', () => {
+  it('draws exactly four switches, each as the answer has it, named and explained (52-21, 56-2, #146)', () => {
     const html = drawn(SETTINGS);
     expect(switches(html)).toEqual([
       'settings-notifications-trade-switch',
       'settings-notifications-market-switch',
       'settings-notifications-community-switch',
+      'settings-notifications-price-switch',
     ]);
     expect(checked(html, 'trade')).toBe(true);
     expect(checked(html, 'market')).toBe(false);
     expect(checked(html, 'community')).toBe(true);
+    expect(checked(html, 'price')).toBe(true);
     expect(byTestId(html, 'settings-notifications-trade-switch')?.text).toBe('거래 알림');
     expect(byTestId(html, 'settings-notifications-market-switch')?.text).toBe('시장 알림');
     expect(byTestId(html, 'settings-notifications-community-switch')?.text).toBe('커뮤니티 알림');
+    // #146 (ADR-0183 I-16, I-24): the fourth, shown before the two release settings are approved
+    // — its hint says only the markets switched on are told.
+    expect(byTestId(html, 'settings-notifications-price-switch')?.text).toBe('가격 변동 알림');
+    expect(byTestId(html, 'settings-notifications-price-hint')?.text).toBe(
+      '관심 시장 가운데 시장 상세나 MY 관심 시장에서 켠 시장의 시장가격 변동',
+    );
     expect(byTestId(html, 'settings-notifications-trade-hint')?.text).toBe(
       '대기 주문의 체결과 만료, 내가 하지 않은 대기 주문의 일괄 취소',
     );
@@ -80,9 +89,28 @@ describe('NotificationSettingsSection', () => {
       copy.notificationSettingCommunityHint,
     );
     // A checkbox each, named by its label (the accessible name), none locked (52-21).
-    expect(html.match(/type="checkbox"/g)).toHaveLength(3);
-    expect(html.match(/aria-labelledby="[^"]*:label"/g)).toHaveLength(3);
+    expect(html.match(/type="checkbox"/g)).toHaveLength(4);
+    expect(html.match(/aria-labelledby="[^"]*:label"/g)).toHaveLength(4);
     expect(html).not.toMatch(/\sdisabled=""|data-disabled/);
+  });
+
+  it('draws all four on by default — a new member’s answer, in the shared order (52-21, I-2)', () => {
+    const html = drawn({
+      categories: [
+        { category: 'price', enabled: true },
+        { category: 'community', enabled: true },
+        { category: 'market', enabled: true },
+        { category: 'trade', enabled: true },
+      ],
+    });
+    expect(switches(html)).toEqual(
+      ['trade', 'market', 'community', 'price'].map(
+        (category) => `settings-notifications-${category}-switch`,
+      ),
+    );
+    for (const category of ['trade', 'market', 'community', 'price']) {
+      expect(checked(html, category), category).toBe(true);
+    }
   });
 
   it('follows the shared order whatever the answer’s, and draws only what it lists (56-2)', () => {
@@ -135,7 +163,7 @@ describe('NotificationSettingsSection', () => {
         .find({ queryKey: notificationSettingsKey(ACCOUNT.id), exact: true })
         ?.setState({ status: 'error', error: new Error('read again failed') });
     });
-    expect(switches(stale)).toHaveLength(3);
+    expect(switches(stale)).toHaveLength(4);
   });
 
   it('reads another account’s settings under its own key only (ADR-0091)', () => {

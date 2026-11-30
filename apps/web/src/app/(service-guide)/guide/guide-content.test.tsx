@@ -188,6 +188,34 @@ describe('서비스 안내 (#136)', () => {
     expect(TEXT).not.toContain(copy.sortRecommended);
   });
 
+  it('ends 시장가격의 뜻 with the 가격 변동 알림’s two lines, with no figure (#146, 146-9, I-21)', () => {
+    const block = SERVICE_GUIDE.sections
+      .find((section) => section.anchor === 'market-price')
+      ?.blocks.at(-1);
+    const items = block?.kind === 'list' ? block.items : [];
+    expect(items.slice(-2)).toEqual([
+      copy.serviceGuidePriceAlert,
+      copy.serviceGuidePriceAlertExcluded,
+    ]);
+    const section = byTestId(html, 'service-guide-market-price')?.text ?? '';
+    expect(section).toContain(copy.serviceGuidePriceAlert);
+    expect(section).toContain(copy.serviceGuidePriceAlertExcluded);
+    // The threshold and the interval are release settings, shown beside the switch: no figure,
+    // no %p, and the switch's own rule sentence is not repeated here (146-9).
+    for (const text of [copy.serviceGuidePriceAlert, copy.serviceGuidePriceAlertExcluded]) {
+      expect(text).not.toMatch(/\d|%p|확률|급등/);
+    }
+    expect(copy.serviceGuidePriceAlert).toContain('처음에는 꺼져 있습니다');
+    expect(copy.serviceGuidePriceAlert).toContain('그 폭과 간격은 켜는 곳에 표시합니다');
+    // The changed-price rule (I-8) and the requester's own intake only (146-15).
+    expect(copy.serviceGuidePriceAlertExcluded).toContain(
+      '시장가격이 그대로인 체결로는 알리지 않고',
+    );
+    expect(copy.serviceGuidePriceAlertExcluded).toContain(
+      '내 주문 요청으로 생긴 체결이 시장가격을 바꾼 때에는 나에게 알리지 않습니다',
+    );
+  });
+
   it('labels the states as the screens do, VOID as 무효 (ADR-0093 결정 1 #173 12항)', () => {
     const table = SERVICE_GUIDE.sections
       .find((section) => section.anchor === 'judgement')

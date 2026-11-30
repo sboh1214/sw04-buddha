@@ -51,8 +51,9 @@ import {
  * 알림 수신 설정 (#56, ADR-0162; owner answers 52-21…52-23, 56-1…56-5) on the screens, every event
  * through the API as production makes it, on fresh accounts.
  *
- * 1: MY › 설정's '알림 수신' card — three switches (거래·시장·커뮤니티) all on at first (52-21), none
- * locked, no channel or price item (AC 9), the 56-3 line and its link to the 정산 list (52-23); a
+ * 1: MY › 설정's '알림 수신' card — four switches (거래·시장·커뮤니티 and #146's 가격 변동, ADR-0183
+ * I-16·I-24) all on at first (52-21), none locked, no channel item and no price but the 가격 변동
+ * row's own name and hint (AC 9), the 56-3 line and its link to the 정산 list (52-23); a
  * press saves at once and holds across a reload; MY › 알림's '수신 설정' link opens the card (56-4);
  * a tab whose account changed under it is refused and changes nobody's settings (AC 2); a visitor
  * is sent to the login. 2: 거래 — while A's 거래 is off a fill of A's resting order neither makes nor
@@ -87,9 +88,15 @@ const YES_TAKE: OrderTerms = {
   qty: 1,
 };
 
-/** What no line of the card may name (#56 AC 9, N05 §4, N04 §7, N06). */
+/**
+ * What no line of the card may name (#56 AC 9, N05 §4, N04 §7, N06). '가격' only in the 가격 변동
+ * row's name and hint (#146, ADR-0183 I-16 — ADR-0162 결정 7 superseded for that row alone):
+ * `PRICE_WORDS` is checked on every other line.
+ */
+const PRICE_WORDS = ['가격'];
 const EXCLUDED_WORDS = [
-  '가격',
+  '가격표',
+  '확률',
   '이메일',
   '푸시',
   '점수',
@@ -121,7 +128,7 @@ function noticeById(inbox: readonly Notification[], id: string): Notification | 
 }
 
 test.describe('알림 수신 설정 (#56)', () => {
-  test('MY › 설정의 알림 수신 카드는 거래·시장·커뮤니티 스위치 셋이 처음엔 모두 켜져 있고, 누르면 바로 저장되어 다시 들어와도 유지되며, 정산 기록 안내와 정산 목록 링크가 있고, MY › 알림의 수신 설정 링크가 이 카드로 오며, 계정이 바뀐 탭의 저장은 거절되고, 비로그인은 로그인으로 간다', async ({
+  test('MY › 설정의 알림 수신 카드는 거래·시장·커뮤니티·가격 변동 스위치 넷이 처음엔 모두 켜져 있고, 누르면 바로 저장되어 다시 들어와도 유지되며, 정산 기록 안내와 정산 목록 링크가 있고, MY › 알림의 수신 설정 링크가 이 카드로 오며, 계정이 바뀐 탭의 저장은 거절되고, 비로그인은 로그인으로 간다', async ({
     browser,
     page,
   }) => {
@@ -136,30 +143,56 @@ test.describe('알림 수신 설정 (#56)', () => {
       await signUp(page, freshEmail());
       const a = await meOf(page.request);
 
-      // --- Never saved: all three on (52-21 '처음엔 켜짐'), in the shared order.
+      // --- Never saved: all four on (52-21 '처음엔 켜짐'; 가격 변동 too — ADR-0183 I-2), in the
+      // shared order.
       expect(await notificationSettingsOf(page.request)).toEqual({
         categories: [
           { category: 'trade', enabled: true },
           { category: 'market', enabled: true },
           { category: 'community', enabled: true },
+          { category: 'price', enabled: true },
         ],
       });
 
-      // --- The card: titled and hinted as approved (56-5), exactly three switches, all on and
-      // none locked (52-21), each with what it covers; no channel, price or score item (AC 9).
+      // --- The card: titled and hinted as approved (56-5), exactly four switches, all on and
+      // none locked (52-21), each with what it covers; no channel or score item, and no price but
+      // the 가격 변동 row's (AC 9, I-16) — shown before its two settings are approved (I-24).
       await openSettings(page);
       const card = page.getByTestId('settings-notifications');
       await expect(card.getByRole('heading', { name: copy.settingsNotifications })).toBeVisible();
       await expect(card).toContainText(copy.settingsNotificationsHint);
-      await expect(card.getByRole('checkbox')).toHaveCount(3);
-      await expect(card.locator('[data-testid$="-switch"]')).toHaveCount(3);
-      for (const category of ['trade', 'market', 'community'] as const) {
+      await expect(card.getByRole('checkbox')).toHaveCount(4);
+      await expect(card.locator('[data-testid$="-switch"]')).toHaveCount(4);
+      for (const category of ['trade', 'market', 'community', 'price'] as const) {
         const box = notificationSettingBox(page, category);
         await expect(box).toBeChecked();
         await expect(box).toBeEnabled();
         await expect(card.getByTestId(`settings-notifications-${category}-hint`)).toBeVisible();
       }
+      await expect(card.getByTestId('settings-notifications-price-switch')).toHaveText(
+        copy.notificationSettingPrice,
+      );
+      await expect(card.getByTestId('settings-notifications-price-hint')).toHaveText(
+        copy.notificationSettingPriceHint,
+      );
       for (const word of EXCLUDED_WORDS) await expect(card).not.toContainText(word);
+      // '가격' on the card's other lines: none (the other rows' names and hints, the 56-3 line and
+      // its link; the title and its hint are copy.test.ts's).
+      for (const testId of [
+        'settings-notifications-trade-switch',
+        'settings-notifications-trade-hint',
+        'settings-notifications-market-switch',
+        'settings-notifications-market-hint',
+        'settings-notifications-community-switch',
+        'settings-notifications-community-hint',
+        'settings-notifications-note',
+        'settings-notifications-history-link',
+      ]) {
+        for (const word of PRICE_WORDS) {
+          await expect(card.getByTestId(testId), testId).not.toContainText(word);
+        }
+      }
+
       // The card sits after 화면 모드 and before 조치·신고 내역 (56-4).
       const order = await page
         .locator('section[data-testid^="settings-"]')
@@ -187,6 +220,7 @@ test.describe('알림 수신 설정 (#56)', () => {
       await expect(notificationSettingBox(page, 'market')).not.toBeChecked();
       await expect(notificationSettingBox(page, 'trade')).toBeChecked();
       await expect(notificationSettingBox(page, 'community')).toBeChecked();
+      await expect(notificationSettingBox(page, 'price')).toBeChecked();
       expect(await notificationCategoryOn(page.request, 'market')).toBe(false);
       expect(await notificationCategoryOn(page.request, 'trade')).toBe(true);
 
@@ -520,9 +554,10 @@ test.describe('알림 수신 설정 (#56)', () => {
       const before = await inboxOf(s);
       expect(noticesOf(before, 'order_filled')).toHaveLength(1);
 
-      // --- S turns all three off on screen (52-21 '모두 끌 수 있고', AC 7); H keeps them on.
+      // --- S turns all four off on screen (52-21 '모두 끌 수 있고', AC 7 — 가격 변동 too, #146);
+      // H keeps them on.
       await openSettings(page);
-      for (const category of ['trade', 'market', 'community'] as const) {
+      for (const category of ['trade', 'market', 'community', 'price'] as const) {
         await switchNotificationCategoryOnScreen(page, category, false);
       }
 

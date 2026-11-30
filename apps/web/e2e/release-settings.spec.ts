@@ -112,6 +112,16 @@ const TRADING_ANOMALY_KEYS = [
   'trading_anomaly.round_trip_lookback_seconds',
 ] as const;
 
+/**
+ * #146 (ADR-0183; 146-4, 146-14): the 가격 변동 알림's two, in the economic group after the
+ * trading-pattern six — key, label, unit and bounds. Their status is not asserted: 미정 on a fresh
+ * database (146-13), 시험값 once price-alerts.spec.ts has stepped its '승인됨' down (I-20).
+ */
+const PRICE_ALERT_ITEMS = [
+  ['price_alert.threshold_pp', '가격 변동 알림 임계값', '%p', 1, 98],
+  ['price_alert.interval_hours', '가격 변동 알림 재알림 간격', '시간', 1, 24],
+] as const;
+
 const RETENTION_ITEMS = [
   ['retention.consent_records', '동의 기록 보존기간'],
   ['retention.phone_verification_records', '본인확인 기록 보존기간'],
@@ -148,6 +158,7 @@ const SHIPPED_KEYS = [
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
   ...TRADING_ANOMALY_KEYS,
+  ...PRICE_ALERT_ITEMS.map(([key]) => key),
   ...RETENTION_ITEMS.map(([key]) => key),
 ];
 
@@ -177,13 +188,23 @@ async function expectForbidden(response: APIResponse): Promise<void> {
 }
 
 test.describe('출시 설정 (#170)', () => {
-  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·집중도 인원·거래 패턴 여섯 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
+  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·집중도 인원·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
     page,
     admin,
   }) => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
+    expect(SHIPPED_KEYS).toHaveLength(39);
+    // #146's two: whole numbers in their bounds, in the economic group with no direction (146-14).
+    for (const [key, label, unit, minimum, maximum] of PRICE_ALERT_ITEMS) {
+      const item = items.find((entry) => entry.key === key);
+      expect(item, key).toMatchObject({ key, label, unit });
+      expect(item?.valueSchema.type, key).toBe('integer');
+      expect(item?.valueSchema.minimum, key).toBe(minimum);
+      expect(item?.valueSchema.maximum, key).toBe(maximum);
+      expect(item?.approval.group, key).toBe('economic');
+    }
     const startCoin = items.find((item) => item.key === START_COIN_KEY);
     if (startCoin === undefined) throw new Error('unreachable');
     expect(startCoin).toMatchObject({ key: START_COIN_KEY, label: '시작 지급액', unit: 'Coin' });

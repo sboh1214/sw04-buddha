@@ -1,11 +1,14 @@
 import { MarketRankingCursors } from '../markets/market-ranking-cursor.js';
 import { Inject, Injectable } from '@nestjs/common';
-import { schema, type Db } from '@buddha/db';
+import { readPriceAlertRule, readWatchSwitch, schema, setPriceAlert, type Db } from '@buddha/db';
 import {
   decodeKeyset,
   encodeKeyset,
-  type MarketSummary,
+  type PriceAlertNotAllowedDetails,
+  type PriceAlertRule,
+  type ReleaseSettingsRegistry,
   type WatchState,
+  type WatchlistItem,
   type WatchlistQuery,
 } from '@buddha/shared';
 import { and, desc, eq } from 'drizzle-orm';
@@ -25,10 +28,25 @@ import {
   marketWithCategory,
   toMarketSummary,
 } from '../markets/market.service.js';
+import { RELEASE_SETTINGS_REGISTRY } from '../release-settings/release-settings.registry.js';
 import { type Page } from '../wallet/wallet.service.js';
 
 /** A watchlist row: the market and its order fields, and when the caller watched it. */
 type WatchRow = MarketOrderRow & { watchedAt: Date };
+
+/** A page of `GET /me/watchlist`: the rows, the cursor and the rule in force (#146, its meta). */
+export interface WatchlistPage extends Page<WatchlistItem> {
+  priceAlertRule: PriceAlertRule | null;
+}
+
+/** The 409 of turning a market's 가격 변동 알림 on (#146, ADR-0183): nothing written. */
+export function priceAlertNotAllowed(details: PriceAlertNotAllowedDetails): AppError {
+  const messages = {
+    not_watched: 'The market is not on the watchlist',
+    market_ended: 'The market has reached its close',
+  } as const satisfies Record<PriceAlertNotAllowedDetails['reason'], string>;
+  return new AppError('PRICE_ALERT_NOT_ALLOWED', { message: messages[details.reason], details });
+}
 
 /**
  * 최근 관심 등록 순: `(watched_at DESC, market_id DESC)`, which only a watchlist has, in the shape
@@ -64,12 +82,22 @@ function watchedOrder(cursor: string | undefined): MarketOrder<WatchRow> {
  * public status is watchable, SCHEDULED, PAUSED and CANCELLED included (ADR-0093 decision 3).
  * A market can go back to DRAFT (SCHEDULED → DRAFT, #78's 되돌리기), so the list filters by the public
  * statuses too (`isPublicMarket`): the watch stays, off the list until the market is public again.
+ *
+ * 가격 변동 알림 (#146, ADR-0183; 146-2·146-8·146-12): each watch carries its switch
+ * (`market_watches.price_alert`, off on every new watch), answered with the watch — every
+ * `WatchState` and every list row — together with the rule in force (`priceAlertRule`: both
+ * release settings '승인됨', 146-4, else null — the web's '준비 중' line, 146-16). The rule is read
+ * once per request through @buddha/db's `readPriceAlertRule` with the injected registry, the
+ * reading the producer applies inside `placeOrder`, so the rule shown is the rule applied. The
+ * switch is written by `setPriceAlert` alone (@buddha/db price-alert-switch.ts): no event, no
+ * history, no market lock (ADR-0183 I-18).
  */
 @Injectable()
 export class WatchlistService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly rankingCursors: MarketRankingCursors,
+    @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
   ) {}
 
   /**
@@ -83,15 +111,23 @@ export class WatchlistService {
    * markets not closed yet first and the ended ones after them, most recently closed first, as the
    * search does (ADR-0066, owner decision 2026-10-16; #174). A cursor that does not decode for the
    * order serves the first page.
+   *
+   * Each row carries its watch's 가격 변동 알림 switch, and every page the rule in force (#146,
+   * 146-12: MY turns the switch on and off under each card) — one statement more, the rule's.
    */
-  async list(userId: string, query: WatchlistQuery): Promise<Page<MarketSummary>> {
+  async list(userId: string, query: WatchlistQuery): Promise<WatchlistPage> {
     const { markets, categories, marketWatches } = schema;
     const order: MarketOrder<WatchRow> =
       query.sort === 'watched'
         ? watchedOrder(query.cursor)
         : marketOrder(this.db, query.sort, query.cursor, query.status, this.rankingCursors.codec);
     let select = this.db
-      .select({ ...marketWithCategory, watchedAt: marketWatches.watchedAt, order: order.fields })
+      .select({
+        ...marketWithCategory,
+        watchedAt: marketWatches.watchedAt,
+        priceAlert: marketWatches.priceAlert,
+        order: order.fields,
+      })
       .from(marketWatches)
       .innerJoin(markets, eq(markets.id, marketWatches.marketId))
       .innerJoin(categories, eq(categories.id, markets.categoryId))
@@ -114,25 +150,23 @@ export class WatchlistService {
     const kept = hasMore ? rows.slice(0, query.limit) : rows;
     const last = kept.at(-1);
     return {
-      items: kept.map((row) => toMarketSummary(row.market, row.category)),
+      items: kept.map((row) => ({
+        ...toMarketSummary(row.market, row.category),
+        priceAlert: row.priceAlert,
+      })),
       nextCursor: hasMore && last ? order.cursorOf(last) : null,
+      priceAlertRule: await readPriceAlertRule(this.db, this.registry),
     };
   }
 
-  /** Whether the caller watches one public market: one read, the market and the caller's row. */
+  /**
+   * Whether the caller watches one public market, the watch's 가격 변동 알림 switch and the rule in
+   * force: one read of the market and the caller's row (`readWatchSwitch`), then the rule's.
+   */
   async state(userId: string, marketId: string): Promise<WatchState> {
-    const { markets, marketWatches } = schema;
-    const [row] = await this.db
-      .select({ watcher: marketWatches.userId })
-      .from(markets)
-      .leftJoin(
-        marketWatches,
-        and(eq(marketWatches.marketId, markets.id), eq(marketWatches.userId, userId)),
-      )
-      .where(and(eq(markets.id, marketId), isPublicMarket()))
-      .limit(1);
-    if (!row) throw new AppError('NOT_FOUND', { message: 'Market not found' });
-    return { watched: row.watcher !== null };
+    const watch = await readWatchSwitch(this.db, userId, marketId);
+    if (watch === null) throw marketNotFound();
+    return { ...watch, priceAlertRule: await readPriceAlertRule(this.db, this.registry) };
   }
 
   /**
@@ -141,36 +175,89 @@ export class WatchlistService {
    * no order, position, balance or market statistic (#89 AC). A watch of an account closed since
    * the request passed SessionGuard is refused by the database (migration 0043, #140) and answered
    * as the session that ended (`closedAccountRefusal`).
+   *
+   * The answer carries the watch's 가격 변동 알림 switch as it stands after the write (#146): off for
+   * a new watch (the column's default, 146-2) and after an unwatch (the row is gone), and as stored
+   * for a repeated watch, which keeps a switch that was on — read in the same transaction.
    */
   async set(userId: string, marketId: string, watched: boolean): Promise<WatchState> {
     const { markets, marketWatches, marketWatchEvents } = schema;
-    const write = this.db.transaction(async (tx) => {
+    const write = this.db.transaction(async (tx): Promise<WatchState> => {
       const [market] = await tx
         .select({ id: markets.id })
         .from(markets)
         .where(and(eq(markets.id, marketId), isPublicMarket()))
         .limit(1);
-      if (!market) throw new AppError('NOT_FOUND', { message: 'Market not found' });
+      if (!market) throw marketNotFound();
 
+      const ownRow = and(eq(marketWatches.userId, userId), eq(marketWatches.marketId, marketId));
       const changed = watched
         ? await tx
             .insert(marketWatches)
             .values({ userId, marketId })
             .onConflictDoNothing()
-            .returning({ marketId: marketWatches.marketId })
+            .returning({ priceAlert: marketWatches.priceAlert })
         : await tx
             .delete(marketWatches)
-            .where(and(eq(marketWatches.userId, userId), eq(marketWatches.marketId, marketId)))
-            .returning({ marketId: marketWatches.marketId });
+            .where(ownRow)
+            .returning({ priceAlert: marketWatches.priceAlert });
       if (changed.length > 0) {
         await tx
           .insert(marketWatchEvents)
           .values({ userId, marketId, action: watched ? 'watch' : 'unwatch' });
       }
-      return { watched };
+      // A repeated watch inserted nothing: its row's switch as stored. None back means an unwatch
+      // committed in between, answered off (the switch went with the row).
+      const kept =
+        watched && changed.length === 0
+          ? await tx
+              .select({ priceAlert: marketWatches.priceAlert })
+              .from(marketWatches)
+              .where(ownRow)
+              .limit(1)
+          : changed;
+      return {
+        watched,
+        priceAlert: watched ? (kept[0]?.priceAlert ?? false) : false,
+        priceAlertRule: await readPriceAlertRule(tx, this.registry),
+      };
     });
     return write.catch((error: unknown) => {
       throw closedAccountRefusal(error) ?? error;
     });
   }
+
+  /**
+   * 가격 변동 알림 (#146, ADR-0183; 146-2·146-8·146-12): turns the caller's switch of one watched
+   * market on or off and answers the state it is in now, in one transaction (@buddha/db
+   * `setPriceAlert`: the market where public, with the caller's row and the DB clock in one read,
+   * then one UPDATE of `price_alert`). NOT_FOUND for a market no public route serves; turning ON
+   * a market not watched or past its close — a status from 거래 마감 on, or an OPEN or PAUSED one
+   * past its `close_at` before the worker's transition (ADR-0183 I-12) — is PRICE_ALERT_NOT_ALLOWED
+   * with the reason, nothing written. Turning off is never refused (not watched: the off state,
+   * nothing written). Turning on while the rule is not in force is accepted and stored: the switch
+   * stays inert until both settings are '승인됨' (ADR-0183 I-11). Idempotent both ways; no event,
+   * no history, no market lock.
+   */
+  async setPriceAlert(userId: string, marketId: string, enabled: boolean): Promise<WatchState> {
+    return this.db.transaction(async (tx): Promise<WatchState> => {
+      const result = await setPriceAlert(tx, { userId, marketId, enabled });
+      switch (result.kind) {
+        case 'not_found':
+          throw marketNotFound();
+        case 'refused':
+          throw priceAlertNotAllowed({ reason: result.reason });
+        case 'set':
+          return {
+            watched: result.watched,
+            priceAlert: result.priceAlert,
+            priceAlertRule: await readPriceAlertRule(tx, this.registry),
+          };
+      }
+    });
+  }
+}
+
+function marketNotFound(): AppError {
+  return new AppError('NOT_FOUND', { message: 'Market not found' });
 }

@@ -553,7 +553,7 @@ describe.skipIf(!hasTestInfra)('positions (integration)', () => {
         })
       ).body;
     const bodies = [await raw(a), await raw(b)];
-    for (const who of [a, b]) await turnOff(t, who, 'trade', 'market', 'community');
+    for (const who of [a, b]) await turnOff(t, who, 'trade', 'market', 'community', 'price');
     expect([await raw(a), await raw(b)]).toEqual(bodies);
   });
 

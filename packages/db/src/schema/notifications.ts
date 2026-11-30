@@ -57,11 +57,12 @@ const EVENT_KEY_PATTERN_SQL = sql.raw(`'${NOTIFICATION_EVENT_KEY_PATTERN.source}
  * list — empty (the default, no backfill) is every category on (52-21 '처음엔 켜짐'). The gate
  * reads it in the same statement and lock (one more column: no statement and no lock added to a
  * producer) and skips an input of an off category (`category_off`). The CHECK holds it to
- * NOTIFICATION_CATEGORIES (`<@` also refuses a NULL element); a fourth category regenerates it
- * with `notifications_category_check` in its own migration, and decides its own default first —
- * under this list it would start on, which 52-21 decided for the three only (N05 §4 makes #146's
- * price alerts opt-in per watched market). Written only by `setNotificationCategory`, one plain
- * UPDATE (FOR NO KEY UPDATE, which the producers' FOR KEY SHARE never waits on or skips).
+ * NOTIFICATION_CATEGORIES (`<@` also refuses a NULL element); a new category regenerates it with
+ * `notifications_category_check` in its own migration — #146's 가격 변동 (`price`, migration 0085,
+ * ADR-0183), which starts on like the three: the opt-in N05 §4 asks for is the per-watched-market
+ * switch, off on every watch (`market_watches.price_alert`, 146-2; ADR-0183 I-2). Written only by
+ * `setNotificationCategory`, one plain UPDATE (FOR NO KEY UPDATE, which the producers' FOR KEY
+ * SHARE never waits on or skips).
  *
  * buddha_app keeps SELECT, INSERT and DELETE, and UPDATE of `categories_off` only (migration
  * 0079): enough for a row lock (FOR KEY SHARE, FOR UPDATE need UPDATE on some column), and no

@@ -11,6 +11,7 @@ import {
 } from '@buddha/db';
 import {
   connectTestDb,
+  createFillRecord,
   createMarket,
   createMarketPause,
   createOpenedMarket,
@@ -24,10 +25,10 @@ import {
   testDbUrls,
   type TestDb,
 } from '@buddha/db/test';
-import { userChannel } from '@buddha/shared';
+import { PRICE_ALERT_SETTINGS, userChannel } from '@buddha/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { refreshMarketMaker, scanMarketMakers } from './market-maker.js';
 import type { Publish } from '../realtime.js';
 import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
@@ -205,6 +206,127 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     expect(publish.mock.calls.filter(([, event]) => event.type === 'user:notification')).toEqual(
       [],
     );
+  });
+
+  describe('가격 변동 알림 of a bot fill (#146, ADR-0183)', () => {
+    const HOUR = 3_600_000;
+    /**
+     * Both settings 승인됨 (5%p, 6 hours — 146-4), a bot market whose 시장가격 was 50 a day ago
+     * and is 50 now, A's resting YES sell at 1 that the bot's first buy fills (a fill at YES 1,
+     * −49%p), and A and a watcher W who does not trade, both with the market's switch on.
+     */
+    const prepared = async () => {
+      for (const [definition, value] of [
+        [PRICE_ALERT_SETTINGS.thresholdPp, 5],
+        [PRICE_ALERT_SETTINGS.intervalHours, 6],
+      ] as const) {
+        await setReleaseSetting(t.db, { adminId, key: definition.key, status: 'approved', value });
+      }
+      const market = await opened();
+      const user = async () => (await createUser(t.db, { balanceCoin: 4_000n })).user.id;
+      const [x, y, a, b, w] = [
+        await user(),
+        await user(),
+        await user(),
+        await user(),
+        await user(),
+      ];
+      await createFillRecord(t.db, {
+        marketId: market.id,
+        incomingOwnerId: x,
+        restingOwnerId: y,
+        priceCoin: 50,
+        createdAt: new Date(Date.now() - 25 * HOUR),
+      });
+      await t.db
+        .update(schema.markets)
+        .set({ lastPrice: 50, lastFillAt: new Date(Date.now() - HOUR) })
+        .where(eq(schema.markets.id, market.id));
+      await mintTestPairs(t.db, { marketId: market.id, yesHolderId: a, noHolderId: b, qty: 1 });
+      const resting = await placeTestOrder(t.db, {
+        marketId: market.id,
+        ownerId: a,
+        outcome: 'YES',
+        side: 'sell',
+        limitPriceCoin: 1,
+        qty: 1,
+      });
+      if (resting.kind !== 'placed') throw new Error('Resting sell fixture was not placed');
+      for (const userId of [a, w])
+        await createWatch(t.db, { userId, marketId: market.id, priceAlert: true });
+      return { market, a, w };
+    };
+    const typesOf = async (userId: string) =>
+      (
+        await t.db
+          .select({ type: schema.notifications.type })
+          .from(schema.notifications)
+          .where(eq(schema.notifications.userId, userId))
+      )
+        .map((row) => row.type)
+        .sort();
+    const signalled = (publish: Mock<Publish>) =>
+      publish.mock.calls
+        .filter(([, event]) => event.type === 'user:notification')
+        .map(([channel]) => channel)
+        .sort();
+
+    it('signals the alerted watchers after COMMIT and counts only the fill notice (ADR-0183 결정 8)', async () => {
+      const { market, a, w } = await prepared();
+      const publish = vi.fn<Publish>().mockImplementation(async (channel, event) => {
+        // The signal finds the alert committed (ADR-0157 결정 8).
+        if (event.type === 'user:notification' && channel === userChannel(w))
+          expect(await typesOf(w)).toEqual(['market_price_moved']);
+      });
+      const result = await refreshMarketMaker(
+        t.db,
+        market.id,
+        publish,
+        vi.fn().mockResolvedValue(undefined),
+        logger,
+      );
+      // A's fill notice alone: W's alert — and A's own — would tell how many turned the switch on.
+      expect(result).toMatchObject({ outcome: 'ready', fills: 1, notifiedMembers: 1 });
+      expect(JSON.stringify(result)).not.toContain(a);
+      expect(JSON.stringify(result)).not.toContain(w);
+      expect(signalled(publish)).toEqual([userChannel(a), userChannel(w)].sort());
+      for (const [, event] of publish.mock.calls.filter(
+        ([, event]) => event.type === 'user:notification',
+      ))
+        expect(event).toEqual({ type: 'user:notification', ts: result.finishedAt });
+      expect(await typesOf(a)).toEqual(['market_price_moved', 'order_filled']);
+      const [alert] = await t.db
+        .select()
+        .from(schema.notifications)
+        .where(
+          and(
+            eq(schema.notifications.userId, w),
+            eq(schema.notifications.type, 'market_price_moved'),
+          ),
+        );
+      expect(alert?.params).toEqual(expect.objectContaining({ lastPrice: 1, change: -49 }));
+    });
+
+    it('sends a watcher whose 가격 변동 is off no alert and no signal, the count unchanged (#56)', async () => {
+      const { market, a, w } = await prepared();
+      expect(await setNotificationCategory(t.db, w, 'price', false)).toEqual(['price']);
+      const publish = vi.fn<Publish>().mockResolvedValue(undefined);
+      const result = await refreshMarketMaker(t.db, market.id, publish, vi.fn(), logger);
+      expect(result).toMatchObject({ fills: 1, notifiedMembers: 1 });
+      expect(await typesOf(w)).toEqual([]);
+      expect(await typesOf(a)).toEqual(['market_price_moved', 'order_filled']);
+      expect(signalled(publish)).toEqual([userChannel(a)]);
+    });
+
+    it('counts nobody when the filled owner has 거래 off, though the price alert reaches and signals them', async () => {
+      const { market, a, w } = await prepared();
+      expect(await setNotificationCategory(t.db, a, 'trade', false)).toEqual(['trade']);
+      const publish = vi.fn<Publish>().mockResolvedValue(undefined);
+      const result = await refreshMarketMaker(t.db, market.id, publish, vi.fn(), logger);
+      expect(result).toMatchObject({ fills: 1, notifiedMembers: 0 });
+      expect(await typesOf(a)).toEqual(['market_price_moved']);
+      expect(signalled(publish)).toEqual([userChannel(a), userChannel(w)].sort());
+    });
   });
 
   it('rolls back economic writes before recording an error, emits nothing, and retries the same work', async () => {

@@ -22,7 +22,8 @@ import { SettingsSection } from './section';
 
 /**
  * 알림 수신 (#56, ADR-0162; owner answers 52-21·52-22·52-23, 56-1…56-5): one switch per category
- * that has a type (거래·시장·커뮤니티 — 56-2), all on until the member turns one off and none
+ * that has a type (거래·시장·커뮤니티 — 56-2, and #146's 가격 변동, ADR-0183 I-24 — shown before its
+ * two release settings are approved), all on until the member turns one off and none
  * locked (52-21). While a category is off nothing of it is made (52-22) and what the inbox holds
  * stays (56-1) — the card's hint says both. Under the switches the 56-3 line and its way to the
  * record 52-23 names: 거래·정산 이력's 정산 list. On MY › 설정 after 화면 모드 and before 조치·신고

@@ -793,6 +793,28 @@ describe('excluded features in stored data (#113)', () => {
     );
   });
 
+  it('names the price-alert switch, its index, the fourth category, the type and the settings, each read above (#146)', () => {
+    // ADR-0183, migration 0085: 'price' and 'alert' name no excluded feature ('pricing' is a
+    // paid-purchase token; a price is the 시장가격, never a personal probability — the test below
+    // reads `market_watches`, a personal table, for one).
+    expect(storageNames()).toEqual(
+      expect.arrayContaining([
+        { where: 'market_watches column', name: 'priceAlert' },
+        {
+          where: 'market_watches constraint',
+          name: 'market_watches_price_alert_market_id_user_id_idx',
+        },
+        { where: 'notifications.category value', name: 'price' },
+        { where: 'notification_inboxes.categories_off value', name: 'price' },
+        { where: 'notifications.type value', name: 'market_price_moved' },
+        { where: 'notification_keys.type value', name: 'market_price_moved' },
+        { where: 'release_settings.key value', name: 'price_alert.threshold_pp' },
+        { where: 'release_settings.key value', name: 'price_alert.interval_hours' },
+      ]),
+    );
+    expect(personalTables().map((table) => table.name)).toContain('market_watches');
+  });
+
   it('names the visit records, their marker and their purge kind, each read above (#151)', () => {
     // ADR-0170, migration 0082: a market-detail visit is exactly the shape an attendance feature
     // would store, so its names are the plain 'visit' ones — no check-in, attendance, streak or
