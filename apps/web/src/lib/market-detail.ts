@@ -128,9 +128,9 @@ export const DETAIL_SLOTS: readonly DetailSlot[] = [
   { section: 'position', width: 'all' },
   { section: 'discussion', width: 'all' },
   // 관련 소식 (#82, ADR-0184 I-14): one shared slot, so its rendered place is this one line. P2 —
-  // after 토론, before 관련 시장 — is the default until the owner approves a place from the screen
-  // mocks (ADR-0061 decision 1, item 16): P1 moves this line above `discussion`, P3 below
-  // `related`. The order pins, e2e checks and prose that follow it are listed in ADR-0184 결정 7.
+  // after 토론, before 관련 시장 — the place the owner approved from the screen mocks (82-11,
+  // ADR-0061 decision 1, item 16). Moving it is this line plus the order pins, e2e checks and prose
+  // listed in ADR-0184 결정 7.
   { section: 'news', width: 'all' },
   // 관련 시장 (#65, ADR-0068): N02 §4's last, after 토론 at both widths, so one shared slot.
   { section: 'related', width: 'all' },

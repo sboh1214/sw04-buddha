@@ -64,8 +64,7 @@ describe('the detail sections (#122, ADR-0061 decision 1, item 16)', () => {
   it("draws N02 §4's list from md up", () => {
     // 질문·배경·규칙·출처·마감(·판정 기록), 가격 차트, 호가·최근 체결, 내 포지션·대기 주문, 토론, 관련 시장
     // — the last one #65's (ADR-0068), in the place #122 left after 토론 — and 관련 소식 (#82,
-    // ADR-0184) between those two: P2, the default until the owner approves a place from the
-    // mocks (I-14).
+    // ADR-0184) between those two: P2, the place the owner approved from the mocks (82-11, I-14).
     expect(drawnOrder('md')).toEqual([
       'summary',
       'background',
