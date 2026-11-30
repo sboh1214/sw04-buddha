@@ -162,7 +162,7 @@
   - 시뮬레이션: C5는 #71 모형(ADR-0129, #333 재실행 252회), R2는 #332 216회와 #333 재실행 36회(ADR-0172·0173). 영수증은 [#333 README](research/333-launch-value-rerun/README.md)와 [RESULTS](research/333-launch-value-rerun/RESULTS.md).
 - **운영 승인.** ADR-0180(133-9). 오너가 직접 정한 열일곱(133-21)은 아홉이 ADR-0180(133-40\~133-45 — 주문 속도 제한 20회/분, 선행 마감 60분, N 5명, 거래 패턴 여섯)이고 보존기간 여덟이 ADR-0176(#137 오너 답 2)이다. 37번째 만료 세션 보존기간 30일은 ADR-0181(#339 오너 답 339-1)이다 — 오너가 그 ADR을 승인한 것이 그 값의 승인이다 — 2026-11-29 승인([#339 댓글](https://github.com/sboh1214/sw04-buddha/issues/339#issuecomment-7252002241)).
 - **빈칸(시험 통과).** 대상 배포 sha의 main CI.
-- **빈칸(운영 확인).** 재초기화 뒤 37개가 모두 '승인됨'이고 표의 값과 같다. `/admin/settings`의 '미정만 보기'가 0이고 설계 제안·시험값 배지가 없다. API로는 `GET /api/v1/admin/release-settings?status=approved`가 37행이다. 값은 표와 눈으로 대조한다.
+- **빈칸(운영 확인).** 재초기화 뒤 37개가 모두 '승인됨'이고 표의 값과 같다. `/admin/settings`의 '미정만 보기'에 #146의 두 항목(`price_alert.*` — 점검 밖, ADR-0183 146-18)만 남고 설계 제안·시험값 배지가 없다. API로는 `GET /api/v1/admin/release-settings?status=approved`가 37행이다. 값은 표와 눈으로 대조한다.
 
 ### 8. 고지
 
