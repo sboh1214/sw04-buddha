@@ -9,6 +9,7 @@ import {
   cursorQuerySchema,
   fillSchema,
   marketListQuerySchema,
+  marketNewsItemSchema,
   marketSchema,
   marketSummarySchema,
   priceSeriesSchema,
@@ -19,6 +20,7 @@ import {
   type Fill,
   type Market,
   type MarketListQuery,
+  type MarketNewsItem,
   type MarketSummary,
   type PriceSeries,
   type TicksQuery,
@@ -27,6 +29,7 @@ import * as z from 'zod';
 import { ApiPage } from '../common/interceptors/response-envelope.interceptor.js';
 import { ApiData, ApiErrors, ApiPageOf } from '../common/openapi/api-response.decorators.js';
 import { CURSOR_QUERY_PARAMS } from '../common/openapi/cursor-query.js';
+import { MarketNewsService } from './market-news.service.js';
 import { MarketService } from './market.service.js';
 import { RelatedMarketsService } from './related-markets.service.js';
 
@@ -62,6 +65,9 @@ export class MarketsController {
   constructor(
     private readonly markets: MarketService,
     private readonly related: RelatedMarketsService,
+    // Named `news`, never after the table: the AC 6 scan (ADR-0184 I-20) finds the table's
+    // drizzle name in the files allowed to hold it only.
+    private readonly news: MarketNewsService,
   ) {}
 
   @Get()
@@ -145,6 +151,29 @@ export class MarketsController {
   ): Promise<ApiPage<MarketSummary>> {
     const { items, nextCursor } = await this.related.listPublic(id, query.cursor, query.limit);
     return new ApiPage(items, { nextCursor });
+  }
+
+  /**
+   * 관련 소식 (#82, ADR-0184; 82-4, 82-5, 82-7): the news items an operator entered for this market
+   * by hand (82-2), newest publish time first, every item — in every public status, ended,
+   * cancelled and VOID-result markets too (82-7 "표시는 늘 한다"). Public (ADR-0061 decision 1, item
+   * 18), like the detail it is a section of. Each item is its id and its four fields (82-5): no
+   * operator, entry time or edit time (ADR-0184 결정 7, I-2; the PUBLIC_ROUTES reason). Unpaged
+   * (ADR-0184 I-1), the default rate bucket, no Cache-Control.
+   */
+  @Get(':id/news')
+  @ApiOperation({
+    operationId: 'listMarketNews',
+    summary:
+      'News items an operator entered for this market — title, source name, source URL and ' +
+      'publish time — newest publish time first, every item; every public status (ended, ' +
+      'cancelled and VOID-result markets too); a draft, in-review or unknown market is ' +
+      'NOT_FOUND; no operator, entry time or edit time',
+  })
+  @ApiData(marketNewsItemSchema.array())
+  @ApiErrors('NOT_FOUND', 'VALIDATION_ERROR')
+  listMarketNews(@Param('id', { schema: uuidParamSchema }) id: string): Promise<MarketNewsItem[]> {
+    return this.news.listPublic(id);
   }
 
   @Get(':id/ticks')

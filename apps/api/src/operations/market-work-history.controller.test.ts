@@ -5,7 +5,9 @@
  * - 수정·그 밖: a draft made, edited and given liquidity, submitted, approved past its scheduled
  *   open (opened at once by its approver), its tags and 가격 보호 폭 changed while open and a related
  *   market linked — each entry with its admin, time and reason or the basis that stands for one
- *   (바뀐 항목 with 항목: 이전 → 새, 담당자와 시각만), the twins' events never read twice;
+ *   (바뀐 항목 with 항목: 이전 → 새, 담당자와 시각만), the twins' events never read twice; and a 관련
+ *   소식 added, edited and deleted (#82, ADR-0184: 그 밖, 담당자와 시각만, its payload never read as
+ *   a market snapshot);
  * - 중단: a pause with its note, a 재개 asked and approved by another admin, and the system's
  *   pause on a ledger mismatch found by a manual reconciliation run (actor null, '시스템');
  * - 판정: a 판정 지연 기록, an 이해충돌 신고, a registration (its 설명) and approval, and the
@@ -625,6 +627,84 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     }
   });
 
+  it('그 밖: a 관련 소식 added, edited and deleted, each with its admin, time and 담당자와 시각만 (#82, ADR-0184)', async () => {
+    const market = await opened();
+    const newsUrl = `${marketUrl(market.id)}/news`;
+    const fields = {
+      title: '작업 이력 시험의 소식 제목',
+      sourceName: '예시 통신',
+      sourceUrl: 'https://example.com/news/1',
+      publishedAt: iso(floorToMinute(Date.now()) - HOUR_MS),
+    };
+    type Item = { id: string; createdAt: string; editedAt: string | null };
+    const [added] = (await post(newsUrl, creator, fields)).json<{ data: Item[] }>().data;
+    const [edited] = (
+      await ok(
+        send('PATCH', `${newsUrl}/${added!.id}`, second, { title: '작업 이력 시험의 고친 제목' }),
+      )
+    ).json<{ data: Item[] }>().data;
+    await ok(
+      t.app.inject({
+        method: 'DELETE',
+        url: `/api/v1${newsUrl}/${added!.id}?expectedAccountId=${creator.id}`,
+        headers: { origin: jsonHeaders.origin, cookie: creator.cookie },
+      }),
+    );
+
+    const all = await history(market.id);
+    expectWellFormed(all);
+    const by = { creator: await actorOf(creator), second: await actorOf(second) };
+    const news = all.filter((entry) => entry.type.startsWith('market_news_'));
+    expect(news.map((entry) => entry.type)).toEqual([
+      'market_news_create',
+      'market_news_update',
+      'market_news_delete',
+    ]);
+    const item = { ...fields, publishedAt: new Date(fields.publishedAt).toISOString() };
+    const common = {
+      kind: 'other',
+      source: 'admin_action',
+      reason: null,
+      reasonBasis: 'actor_time',
+      relatedMarket: null,
+      settlement: null,
+      retryOutcome: null,
+      // The payload is the item's, never read as a market snapshot (no 바뀐 항목).
+      changes: [],
+    };
+    expect(news[0]).toMatchObject({
+      ...common,
+      actor: by.creator,
+      at: added!.createdAt,
+      details: { newsId: added!.id, item },
+    });
+    expect(news[1]).toMatchObject({
+      ...common,
+      actor: by.second,
+      at: edited!.editedAt,
+      details: {
+        newsId: added!.id,
+        previous: { title: fields.title },
+        next: { title: '작업 이력 시험의 고친 제목' },
+      },
+    });
+    expect(news[2]).toMatchObject({
+      ...common,
+      actor: by.creator,
+      details: { newsId: added!.id, item: { ...item, title: '작업 이력 시험의 고친 제목' } },
+    });
+    // Under 그 밖 alone.
+    expect((await history(market.id, 'other')).map((entry) => entry.id)).toEqual(
+      expect.arrayContaining(news.map((entry) => entry.id)),
+    );
+    for (const kind of MARKET_WORK_KINDS.filter((other) => other !== 'other')) {
+      expect((await history(market.id, kind)).map((entry) => entry.type)).not.toContain(
+        'market_news_create',
+      );
+    }
+    await expectKindsAddUp(market.id, all);
+  });
+
   // --- 중단 ----------------------------------------------------------------------------------
   it('중단: a pause with its note, a 재개 asked and approved, and the system’s pause on a ledger mismatch', async () => {
     const market = await opened();
@@ -918,6 +998,13 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
       await recover(holdId, failureId);
       // 중단: a pause.
       await pause(market.id);
+      // 그 밖: a 관련 소식 (#82) — bound to its own market alone.
+      await post(`${marketUrl(market.id)}/news`, creator, {
+        title: '작업 이력 시험의 소식 제목',
+        sourceName: '예시 통신',
+        sourceUrl: 'https://example.com/news/1',
+        publishedAt: iso(floorToMinute(Date.now()) - HOUR_MS),
+      });
     }
     // 그 밖: the pair's one link, made from A.
     await post(`${marketUrl(a.id)}/related`, creator, { marketId: b.id });

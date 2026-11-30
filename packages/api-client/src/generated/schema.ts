@@ -1083,6 +1083,42 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/markets/{id}/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The news items of a market in any status, newest publish time first, with who added each (nickname null for a closed account) and when, and its last edit */
+        get: operations["adminListMarketNews"];
+        put?: never;
+        /** Add a news item to a scheduled, open or paused market before its close, by one admin: a title (no D21/D22 word), a source name, a source URL (http/https) and a publish time no later than now. Records the actor and the time only; nothing of the market changes and no one is notified. Answers the market’s items as they stand */
+        post: operations["adminCreateMarketNews"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{id}/news/{newsId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a news item of a scheduled, open or paused market before its close, by one admin: gone from the detail at once, its values kept in the record. Answers the market’s items as they stand */
+        delete: operations["adminDeleteMarketNews"];
+        options?: never;
+        head?: never;
+        /** Edit a news item of a scheduled, open or paused market before its close, by one admin: any of its four fields, under the same rules as an add. Fields equal to the stored ones are no change, and an edit that changes nothing records nothing. Answers the market’s items as they stand */
+        patch: operations["adminUpdateMarketNews"];
+        trace?: never;
+    };
     "/api/v1/admin/markets/{id}/pause": {
         parameters: {
             query?: never;
@@ -3345,6 +3381,23 @@ export type paths = {
         };
         /** Newest 20 fills, anonymous: each one’s contract, price, YES value, quantity, amount and server time — no account, order, taker side or account type */
         get: operations["listMarketFills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/markets/{id}/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** News items an operator entered for this market — title, source name, source URL and publish time — newest publish time first, every item; every public status (ended, cancelled and VOID-result markets too); a draft, in-review or unknown market is NOT_FOUND; no operator, entry time or edit time */
+        get: operations["listMarketNews"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5662,6 +5715,20 @@ export type components = {
             };
             treasury: components["schemas"]["AdminTreasury"];
         };
+        AdminMarketNewsItem: {
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: components["schemas"]["AdminAccountActor"];
+            /** Format: date-time */
+            editedAt: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            publishedAt: string;
+            sourceName: string;
+            sourceUrl: string;
+            title: string;
+        };
         AdminMarketPause: {
             /** Format: date-time */
             endedAt: string | null;
@@ -5773,7 +5840,7 @@ export type components = {
             /** @enum {string} */
             source: "market_event" | "admin_action" | "settlement_step";
             /** @enum {string} */
-            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "settlement_step";
+            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "settlement_step";
         };
         AdminMarketWorkRelatedMarket: {
             /** Format: uuid */
@@ -6669,6 +6736,15 @@ export type components = {
             title: string;
             yesCondition?: string;
         };
+        CreateMarketNewsBody: {
+            expectedAccountId: string;
+            /** Format: date-time */
+            publishedAt: string;
+            sourceName: string;
+            sourceUrl: string;
+            /** @description One line, not blank, at most 100 characters (code points), no D21/D22 word */
+            title: string;
+        };
         CreateNoticeBody: {
             /** @description A PostDocument (the editor’s JSON). Formatting outside the allow-list is removed; at most 5000 characters of text and 10 images, each an upload of the author's own. */
             body: unknown;
@@ -7372,6 +7448,15 @@ export type components = {
                 /** Format: date-time */
                 to: string;
             };
+        };
+        MarketNewsItem: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            publishedAt: string;
+            sourceName: string;
+            sourceUrl: string;
+            title: string;
         };
         MarketPauseDecisionLogEntry: {
             /** Format: date-time */
@@ -9484,6 +9569,15 @@ export type components = {
             tags?: string[];
             title?: string;
             yesCondition?: string;
+        };
+        UpdateMarketNewsBody: {
+            expectedAccountId: string;
+            /** Format: date-time */
+            publishedAt?: string;
+            sourceName?: string;
+            sourceUrl?: string;
+            /** @description One line, not blank, at most 100 characters (code points), no D21/D22 word */
+            title?: string;
         };
         UpdateMeBody: {
             expectedAccountId: string;
@@ -15082,6 +15176,326 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["AdminMarketMakerMetrics"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListMarketNews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketNewsItem"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCreateMarketNews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMarketNewsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketNewsItem"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminDeleteMarketNews: {
+        parameters: {
+            query: {
+                expectedAccountId: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                newsId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketNewsItem"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminUpdateMarketNews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                newsId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMarketNewsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketNewsItem"][];
                     };
                 };
             };
@@ -25967,6 +26381,56 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Fill"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listMarketNews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MarketNewsItem"][];
                     };
                 };
             };

@@ -33,6 +33,7 @@ export * from './market-judgement-delays.js';
 export * from './market-judgement-incidents.js';
 export * from './market-judgements.js';
 export * from './market-links.js';
+export * from './market-news.js';
 export * from './market-pauses.js';
 export * from './market-proposals.js';
 export * from './market-rule-versions.js';

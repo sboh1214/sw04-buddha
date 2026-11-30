@@ -601,6 +601,9 @@ describe('excluded features on screens (#113)', () => {
       // member's either — the history screen alone reads it.
       at('lib', 'market-work.ts'),
       at('app', 'admin', 'markets', '[id]', 'work-history', 'market-work-history.tsx'),
+      // 관련 소식's operator side (#82, ADR-0184): who added an item and when, and the refused
+      // title words echoed back (I-25) — the admin detail's panel alone reads it.
+      at('lib', 'admin-market-news.ts'),
     ]) {
       expect(ADMIN.has(file), file).toBe(true);
     }
@@ -628,6 +631,10 @@ describe('excluded features on screens (#113)', () => {
       // The one-shot timer the detail's 이의 기한 and 판정 지연 기록's 갱신 대기 wait with (#175,
       // #142): a member screen's, held to the member's rules.
       at('hooks', 'use-instant-reached.ts'),
+      // 관련 소식's member side (#82, ADR-0184): the detail's section, its read and its key.
+      at('app', 'markets', '[slug]', 'market-news.tsx'),
+      at('hooks', 'use-market-news.ts'),
+      at('lib', 'market-news.ts'),
     ]) {
       expect(ADMIN.has(file), file).toBe(false);
     }

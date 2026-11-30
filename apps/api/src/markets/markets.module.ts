@@ -19,6 +19,7 @@ import {
 } from './admin-market-disputes.controller.js';
 import { AdminMarketJudgementCompensationsController } from './admin-market-judgement-compensations.controller.js';
 import { AdminMarketJudgementDelaysController } from './admin-market-judgement-delays.controller.js';
+import { AdminMarketNewsController } from './admin-market-news.controller.js';
 import {
   AdminMarketJudgementIncidentQueueController,
   AdminMarketJudgementIncidentsController,
@@ -45,6 +46,7 @@ import { MarketJudgementCompensationService } from './market-judgement-compensat
 import { MarketJudgementDelayService } from './market-judgement-delay.service.js';
 import { MarketJudgementIncidentService } from './market-judgement-incident.service.js';
 import { MarketJudgementService } from './market-judgement.service.js';
+import { MarketNewsService } from './market-news.service.js';
 import { MarketPauseService } from './market-pause.service.js';
 import { MarketSupplementService } from './market-supplement.service.js';
 import { MarketService } from './market.service.js';
@@ -78,7 +80,10 @@ import { RelatedMarketsService } from './related-markets.service.js';
  * through ApprovalsModule too, with its routes and its 판정 오류 사건 검토 대기 queue; and so does 판정
  * 오류 보상 (#144 part 2, ADR-0166; MarketJudgementCompensationService) its
  * `market_judgement_compensation` requests, whose approval pays, with the per-account recipients
- * list (AdminMarketJudgementCompensationsController) — they wait in the same queue.
+ * list (AdminMarketJudgementCompensationsController) — they wait in the same queue. 관련 소식 (#82,
+ * ADR-0184; MarketNewsService) is no approval kind either: one admin adds, edits and deletes a
+ * market's news items (AdminMarketNewsController) while it is scheduled, open or paused and before
+ * its close, and the detail lists them in public (`GET /markets/:id/news`).
  */
 @Module({
   imports: [
@@ -112,6 +117,7 @@ import { RelatedMarketsService } from './related-markets.service.js';
     AdminMarketJudgementIncidentsController,
     AdminMarketJudgementIncidentQueueController,
     AdminMarketJudgementCompensationsController,
+    AdminMarketNewsController,
   ],
   providers: [
     MarketRankingCursors,
@@ -127,6 +133,7 @@ import { RelatedMarketsService } from './related-markets.service.js';
     MarketJudgementCompensationService,
     MarketDisputeService,
     RelatedMarketsService,
+    MarketNewsService,
   ],
   // MarketAdminService for the proposals (#77): a 채택 makes its draft through `createIn`.
   exports: [MarketService, MarketAdminService],

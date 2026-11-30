@@ -12,6 +12,7 @@
  * `admin-market-judgement-incidents.controller.test` for the judgement incidents (#144),
  * `admin-market-judgement-compensations.controller.test` for their compensations (#144),
  * `related-markets.controller.test` for the links between markets,
+ * `market-news.controller.test` for the news items' adds, edits and deletes (#82),
  * `moderation.controller.test` for the moderation actions and the dismissals of reports (#50),
  * `restrictions.controller.test` for the writing restrictions and their shortenings and lifts
  * (#185),
@@ -160,6 +161,11 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/markets/:id/settlement-retries': 'market_settlement_retry',
   'POST /admin/markets/:id/related': 'market_link',
   'DELETE /admin/markets/:id/related/:relatedMarketId': 'market_unlink',
+  // #82 (ADR-0184; 82-6): one admin's 관련 소식 add, edit and delete — the actor and the time, no
+  // reason or approval. An edit that changes nothing, and every refusal, write no row.
+  'POST /admin/markets/:id/news': 'market_news_create',
+  'PATCH /admin/markets/:id/news/:newsId': 'market_news_update',
+  'DELETE /admin/markets/:id/news/:newsId': 'market_news_delete',
   'POST /admin/themes': 'theme_create',
   'PATCH /admin/themes/:id': 'theme_update',
   'POST /admin/themes/:id/publish': 'theme_publish',

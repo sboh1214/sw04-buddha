@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADMIN_ACTION_TYPES, MARKET_EVENT_TYPES } from './enums.js';
 import { findExcludedIdentifier } from './guards/excluded.js';
 import { findPrivateField } from './guards/private-data.js';
+import { marketNewsItemPayloadSchema, marketNewsUpdatePayloadSchema } from './market-news.js';
 import {
   CATEGORY_CHANGE_TYPES,
   MARKET_EVENT_WORK,
@@ -19,6 +20,7 @@ import {
   adminMarketWorkEntrySchema,
   adminMarketWorkQuerySchema,
   isJudgementCorrection,
+  isMarketWorkActionType,
   marketSnapshotChanges,
   marketWorkActionTypesOf,
   marketWorkDetailsOf,
@@ -198,6 +200,10 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_cancel_retract',
         'market_link',
         'market_unlink',
+        // #82 (ADR-0184): 관련 소식의 등록·수정·삭제, beside 관련 시장.
+        'market_news_create',
+        'market_news_update',
+        'market_news_delete',
         'reconciliation_run',
         'fill_classification_request',
         'fill_classification_approve',
@@ -432,10 +438,14 @@ describe('작업 이력 reason basis (145-16)', () => {
     ).toEqual({ reason: '유동성 조정', reasonBasis: 'recorded' });
   });
 
-  it('answers 담당자와 시각만 for links, proposals and reconciliation runs', () => {
+  it('answers 담당자와 시각만 for links, news, proposals and reconciliation runs', () => {
     for (const type of [
       'market_link',
       'market_unlink',
+      // #82 (82-6, ADR-0184): one admin, no reason — the actor and the time only.
+      'market_news_create',
+      'market_news_update',
+      'market_news_delete',
       'proposal_adopt',
       'proposal_link',
       'reconciliation_run',
@@ -542,6 +552,37 @@ describe('작업 이력 changes (145-16 바뀐 항목)', () => {
     const reschedule = { before: AT, after: '2026-11-24T03:00:00.000Z', reason: '일정' };
     expect(marketWorkDetailsOf(reschedule)).toEqual({ details: reschedule, changes: [] });
     expect(marketWorkDetailsOf(null)).toEqual({ details: {}, changes: [] });
+  });
+
+  it('keeps a news edit’s previous and next as details, never as a market snapshot (#82)', () => {
+    // ADR-0184: `market_news_update` records `{newsId, previous, next}` — an object `after` would
+    // be read as a market snapshot and compared field by field (`title` among them).
+    const payload = {
+      newsId: '00000000-0000-4000-8000-000000000082',
+      previous: { title: '시장 A', publishedAt: AT },
+      next: { title: '시장 B', publishedAt: '2026-11-24T03:00:00.000Z' },
+    };
+    expect(marketNewsUpdatePayloadSchema.parse(payload)).toEqual(payload);
+    expect(marketWorkDetailsOf(payload)).toEqual({ details: payload, changes: [] });
+    const created = {
+      newsId: payload.newsId,
+      item: {
+        title: '시장 A',
+        sourceName: '예시 통신',
+        sourceUrl: 'https://example.com',
+        publishedAt: AT,
+      },
+    };
+    expect(marketNewsItemPayloadSchema.parse(created)).toEqual(created);
+    expect(marketWorkDetailsOf(created)).toEqual({ details: created, changes: [] });
+    for (const type of [
+      'market_news_create',
+      'market_news_update',
+      'market_news_delete',
+    ] as const) {
+      expect(marketWorkKindOf(type), type).toBe('other');
+      expect(isMarketWorkActionType(type), type).toBe(true);
+    }
   });
 });
 

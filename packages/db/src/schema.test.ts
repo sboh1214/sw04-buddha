@@ -70,6 +70,7 @@ import {
   marketJudgementDelays,
   marketJudgements,
   marketLinks,
+  marketNews,
   marketPauses,
   marketProposals,
   marketRuleVersions,
@@ -145,6 +146,7 @@ import {
   createMarketInReview,
   createMarketLink,
   createMarketMakerAccount,
+  createMarketNews,
   createOpenedMarket,
   createComment,
   createCommentLike,
@@ -741,6 +743,111 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       .where(eq(marketLinks.lowMarketId, low.id))
       .returning();
     expect(deleted).toHaveLength(1);
+  });
+
+  it('keeps a market’s news items with their CHECKs and RESTRICTs, deleted by buddha_app (#82)', async () => {
+    // ADR-0184, migration 0086: one market per item, the four fields, the adding
+    // admin and its times. The text CHECKs are a last line against blank text (the API's rule is
+    // stricter), the address is http(s), and the publish time is never after the write.
+    const admin = (await createUser(t.db, { role: 'admin' })).user.id;
+    const market = await createMarket(t.db, { primarySource: null });
+    const createdAt = new Date('2026-11-29T03:00:00.000Z');
+    const item = await createMarketNews(t.db, { marketId: market.id, createdBy: admin, createdAt });
+    expect(item).toMatchObject({
+      marketId: market.id,
+      title: '테스트 소식',
+      sourceName: '예시 통신',
+      sourceUrl: 'https://example.com/news/1',
+      createdBy: admin,
+      createdAt,
+      editedAt: null,
+    });
+    // The factory's default: an hour before the entry, on the minute.
+    expect(item.publishedAt).toEqual(new Date('2026-11-29T02:00:00.000Z'));
+    const insert = (values: Partial<typeof marketNews.$inferInsert>) =>
+      refusal(
+        t.db.insert(marketNews).values({
+          marketId: market.id,
+          title: '제목',
+          sourceName: '출처',
+          sourceUrl: 'https://example.com',
+          publishedAt: createdAt,
+          createdBy: admin,
+          createdAt,
+          ...values,
+        }),
+      );
+    for (const [values, constraint] of [
+      // btrim takes spaces only: a tab or a line break is the API's refusal (one line).
+      [{ title: '   ' }, 'market_news_title_check'],
+      [{ title: '' }, 'market_news_title_check'],
+      [{ sourceName: '  ' }, 'market_news_source_name_check'],
+      [{ sourceUrl: 'ftp://example.com/x' }, 'market_news_source_url_check'],
+      [{ sourceUrl: 'javascript:alert(1)' }, 'market_news_source_url_check'],
+      [{ publishedAt: new Date(createdAt.getTime() + 1) }, 'market_news_published_at_check'],
+      [
+        {
+          publishedAt: new Date(createdAt.getTime() + 2),
+          editedAt: new Date(createdAt.getTime() + 1),
+        },
+        'market_news_published_at_check',
+      ],
+    ] as const) {
+      expect(await insert(values), constraint).toEqual({ state: '23514', constraint });
+    }
+    // The address CHECK is case-blind like market_sources'; a publish time equal to the entry
+    // holds, and one after the entry holds once an edit is later still.
+    expect(await insert({ sourceUrl: 'HTTP://EXAMPLE.COM' })).toEqual({
+      state: undefined,
+      constraint: undefined,
+    });
+    expect(
+      await insert({
+        publishedAt: new Date(createdAt.getTime() + 1),
+        editedAt: new Date(createdAt.getTime() + 1),
+      }),
+    ).toEqual({ state: undefined, constraint: undefined });
+    // An edit that would leave the publish time after its own edit time is refused too.
+    expect(
+      await refusal(
+        t.db
+          .update(marketNews)
+          .set({ publishedAt: new Date(createdAt.getTime() + 5), editedAt: createdAt })
+          .where(eq(marketNews.id, item.id)),
+      ),
+    ).toEqual({ state: '23514', constraint: 'market_news_published_at_check' });
+    // Varchar bounds: 100 code points of title, 500 of source name and address.
+    expect(await insert({ title: '😀'.repeat(100) })).toEqual({
+      state: undefined,
+      constraint: undefined,
+    });
+    expect((await insert({ title: '가'.repeat(101) })).state).toBe('22001');
+    expect((await insert({ sourceName: '가'.repeat(501) })).state).toBe('22001');
+    // Both keys RESTRICT: a market and an admin are never deleted under an item.
+    expect(await insert({ marketId: randomUUID() })).toEqual({
+      state: '23503',
+      constraint: 'market_news_market_id_markets_id_fk',
+    });
+    expect(await insert({ createdBy: 'no-such-admin' })).toEqual({
+      state: '23503',
+      constraint: 'market_news_created_by_user_id_fk',
+    });
+    expect(
+      await deleteActions(
+        t.db,
+        'market_news_market_id_markets_id_fk',
+        'market_news_created_by_user_id_fk',
+      ),
+    ).toEqual({
+      market_news_market_id_markets_id_fk: 'r',
+      market_news_created_by_user_id_fk: 'r',
+    });
+    // A delete removes the row (82-6): buddha_app keeps DELETE (the history is admin_actions).
+    const deleted = await t.db
+      .delete(marketNews)
+      .where(eq(marketNews.marketId, market.id))
+      .returning();
+    expect(deleted).toHaveLength(4);
   });
 
   it('keeps a theme, its markets and its notices, a market in any number of themes (#81)', async () => {
@@ -11722,7 +11829,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
             'themes', 'theme_markets', 'theme_notices', 'tags', 'market_tags', 'categories',
             'market_sources', 'market_rule_versions', 'market_judgement_delays', 'orders',
             'fills', 'fill_realizations', 'regrants', 'market_judgement_incidents',
-            'judgement_compensations', 'signup_allowlist')
+            'judgement_compensations', 'signup_allowlist', 'market_news')
         ORDER BY 1, 2`);
       const grants = Object.groupBy(rows, (r) => r.table);
       const privs = (table: string) => grants[table]?.map((r) => r.privilege).sort() ?? [];
@@ -11775,6 +11882,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(privs('market_search_terms')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       // Migration 0027 (#65): an unlink deletes the pair's row; the history is admin_actions.
       expect(privs('market_links')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
+      // Migration 0086 (#82): a news item is edited in place and a delete removes
+      // the row; the history is admin_actions (82-6).
+      expect(privs('market_news')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       // Migration 0032 (#58): a consent record is never rewritten, and goes only after its
       // retention period (#184); holds and interest picks are written and removed freely.
       expect(privs('consent_records')).toEqual(['DELETE', 'INSERT', 'SELECT']);

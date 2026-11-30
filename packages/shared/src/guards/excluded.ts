@@ -7,8 +7,13 @@ import { REPLACED_TERMS } from '../terms.js';
  * mail templates' check (apps/api/src/mail/templates.test.ts), the seed markets' copy check
  * (packages/db/src/seed-markets.test.ts), the storage name check
  * (packages/db/src/storage-names.test.ts), the API's (apps/api/src/surface/registry.test.ts,
- * private-data.test.ts) and the queue and job names' (excluded.test.ts). Nothing reads it at run
- * time. docs/GUARDS.md says where each check lives and how a later issue registers.
+ * private-data.test.ts) and the queue and job names' (excluded.test.ts). One run-time reader: the
+ * market-news title check (#82, 82-10, ADR-0184, `marketNewsExcludedWords`) refuses a news title
+ * holding a `gambling` or `prediction-word` hit, so a change to those words or to an 'everywhere'
+ * allowance changes what the API accepts. Stored titles are not re-checked. A run-time caller
+ * bounds the text first: `findExcludedText`'s allowance check reads the whole text once per hit,
+ * so its cost is hits × length (the news title schema's wire bound aborts before it, ADR-0184
+ * I-26). docs/GUARDS.md says where each check lives and how a later issue registers.
  *
  * A feature is looked for on the surfaces it names:
  * - `screen`: text a person reads — the web's copy, string and JSX text, mail, the seed markets'

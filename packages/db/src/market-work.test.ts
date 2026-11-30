@@ -6,6 +6,7 @@ import {
   type MarketWorkKind,
 } from '@buddha/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { addMarketNews, deleteMarketNews, editMarketNews } from './market-news.js';
 import { readMarketWorkHistory } from './market-work.js';
 import {
   adminActions,
@@ -557,6 +558,87 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
         'settling',
       ].sort(),
     );
+  });
+
+  it('binds a news record to its own market’s history alone, under 그 밖 (#82, ADR-0184)', async () => {
+    // The writers' own records (target `market`): 등록·수정·삭제 on A, one 등록 on B.
+    const { user: admin, profile } = await createUser(t.db, { role: 'admin' });
+    const a = await createMarket(t.db, { title: '시장 A' });
+    const b = await createMarket(t.db, { title: '시장 B' });
+    const fields = {
+      title: '한국은행 기준금리 동결',
+      sourceName: '예시 통신',
+      sourceUrl: 'https://example.com/news/1',
+      publishedAt: new Date(
+        Math.floor((now.getTime() - 3_600_000) / 60_000) * 60_000,
+      ).toISOString(),
+    };
+    const added = await t.db.transaction((tx) =>
+      addMarketNews(tx, { marketId: a.id, adminId: admin.id, fields }),
+    );
+    const edited = await t.db.transaction((tx) =>
+      editMarketNews(tx, {
+        marketId: a.id,
+        newsId: added.newsId,
+        adminId: admin.id,
+        fields: { title: '기준금리 인하' },
+      }),
+    );
+    const deleted = await t.db.transaction((tx) =>
+      deleteMarketNews(tx, { marketId: a.id, newsId: added.newsId, adminId: admin.id }),
+    );
+    const onB = await t.db.transaction((tx) =>
+      addMarketNews(tx, { marketId: b.id, adminId: admin.id, fields }),
+    );
+
+    const history = await walk(a.id);
+    expect(
+      history.map(({ type, kind, at, actor, reason, reasonBasis, changes, relatedMarket }) => ({
+        type,
+        kind,
+        at,
+        actor,
+        reason,
+        reasonBasis,
+        changes,
+        relatedMarket,
+      })),
+    ).toEqual(
+      [
+        ['market_news_create', added.at],
+        ['market_news_update', edited.at],
+        ['market_news_delete', deleted.at],
+      ].map(([type, at]) => ({
+        type,
+        kind: 'other',
+        at: (at as Date).toISOString(),
+        actor: { id: admin.id, nickname: profile.nickname },
+        reason: null,
+        reasonBasis: 'actor_time',
+        changes: [],
+        relatedMarket: null,
+      })),
+    );
+    // The edit's previous and next stay in the details: never read as a market snapshot.
+    expect(history[1]!.details).toEqual({
+      newsId: added.newsId,
+      previous: { title: fields.title },
+      next: { title: '기준금리 인하' },
+    });
+    expect(history[2]!.details).toEqual({
+      newsId: added.newsId,
+      item: { ...fields, title: '기준금리 인하' },
+    });
+    expect((await walk(a.id, { kind: 'other' })).map((row) => row.type)).toEqual([
+      'market_news_create',
+      'market_news_update',
+      'market_news_delete',
+    ]);
+    expect(await walk(a.id, { kind: 'edit' })).toEqual([]);
+    // B sees its own record only.
+    expect((await walk(b.id)).map((row) => [row.type, row.details])).toEqual([
+      ['market_news_create', { newsId: onB.newsId, item: fields }],
+    ]);
   });
 
   it('filters by kind, the kinds together making the whole history (145-5)', async () => {

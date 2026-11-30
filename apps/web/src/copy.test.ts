@@ -654,6 +654,32 @@ describe('copy', () => {
     expect(copy.footerNavLabel).toBe('안내 및 정책');
   });
 
+  it('says 관련 소식’s line as 82-8’s example, and no other news text asserts a cause (#82 AC 4)', () => {
+    // 82-8: one line above the list, the owner's example word for word (ADR-0184).
+    expect(copy.marketNewsNotice).toBe(
+      '소식은 참고용이며, 시장가격의 움직임이나 결과의 원인을 뜻하지 않습니다. 판정은 규칙의 출처로 합니다.',
+    );
+    // Every other news text — the member's heading and empty line, the admin panel's, its errors —
+    // says no causal link between a news item and the price or the result: '원인' stands in 82-8's
+    // line alone, which says the opposite.
+    const news = Object.entries(copy).filter(
+      ([key]) =>
+        key === 'marketNewsHeading' ||
+        key === 'marketNewsEmpty' ||
+        key.startsWith('adminMarketNews') ||
+        key.startsWith('errMarketNews') ||
+        key.startsWith('adminMarketWorkNews'),
+    );
+    expect(news.length).toBeGreaterThan(30);
+    for (const [key, text] of news) {
+      expect(text, key).not.toMatch(/원인|때문|영향|덕분|탓|여파|인해|으로 인한/);
+    }
+    // The member's words hold no excluded feature (D21, D22 or the scoring and probability words).
+    for (const text of [copy.marketNewsHeading, copy.marketNewsNotice, copy.marketNewsEmpty]) {
+      expect(findExcludedText(text), text).toEqual([]);
+    }
+  });
+
   it('formats Coin via @buddha/shared (workspace wiring)', () => {
     expect(formatCoin(12345n)).toBe('12,345 Coin');
   });

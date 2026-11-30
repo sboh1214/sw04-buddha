@@ -17,7 +17,7 @@ import {
 /**
  * 관련 시장 (#65, ADR-0068; owner decisions in ADR-0061 decision 1, items 18·19, and decision 3,
  * the #65 rows, and ADR-0068's of 2026-10-17): an admin links two markets on the admin detail, and
- * each market's detail then shows the other as the home's card, in the section after 토론 — its
+ * each market's detail then shows the other as the home's card, in the 관련 시장 section after 토론 — its
  * heading over the home's grid, with no card around it — two-way, public, in the server's HTML.
  * The admin's list names who linked each market by nickname. Unlinking takes both away again, and
  * the section stays with its empty notice. The cards are live like the home's: a status change of
@@ -86,11 +86,13 @@ test.describe('관련 시장', () => {
     await expectBelow(page, 'market-discussion', 'market-related');
     // No card around the section (owner decision 2026-10-17): the heading and the grid stand on
     // the page, where the sections that hold no cards of their own are cards with a border — 호가창
-    // is one. 토론 right above holds the post cards and has no card around it either since #47
-    // (ADR-0075).
+    // is one, and so is 관련 소식 (#82, ADR-0184), right above it at its default place P2 (checked
+    // below; ADR-0184 결정 7 lists this check among those a P1 or P3 move changes). 토론 holds the
+    // post cards and has no card around it either since #47 (ADR-0075).
     await expect(related(page)).toHaveCSS('border-top-width', '0px');
     await expect(page.getByTestId('market-order-book')).not.toHaveCSS('border-top-width', '0px');
     await expect(page.getByTestId('market-discussion')).toHaveCSS('border-top-width', '0px');
+    await expectBelow(page, 'market-news', 'market-related');
 
     // --- the admin links B from A's admin detail, found by title.
     const adminContext = await browser.newContext();

@@ -1,15 +1,18 @@
 import { readFileSync } from 'node:fs';
+import { HydrationBoundary, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { copy } from '@/copy';
-import { type Market, type MarketJudgementDelay } from '@/lib/api';
+import { type Market, type MarketJudgementDelay, type MarketNewsItem } from '@/lib/api';
 import { delta24h } from '@/lib/market-detail';
-import { marketKey } from '@/lib/market-keys';
+import { dehydratePublic, marketKey } from '@/lib/market-keys';
 import { applyTick } from '@/lib/market-live';
+import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
 import { serviceGuideHref } from '@/lib/service-guide';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { MarketRefreshAlert, StatusNotice } from './market-detail';
+import { MarketNews } from './market-news';
 
 const SCHEDULED_JUDGEMENT_AT = '2026-12-01T01:00:00.000Z';
 
@@ -394,5 +397,35 @@ describe('a settled market’s 판정 정정 (#144, 144-5)', () => {
     expect(byTestId(html, 'market-detail-result')?.text).toBe(copy.yes);
     expect(byTestId(html, 'market-detail-result-corrected')).toBeUndefined();
     expect(byTestId(html, 'market-status-notice-detail')?.text).toBe(copy.marketSettledPayout);
+  });
+});
+
+/**
+ * 관련 소식 (#82, ADR-0184 I-17) in the detail: the page reads the list on the server
+ * (`prefetchMarketNews`), dehydrates it with the public state, and the section the detail places
+ * in its `news` slot draws it in the first paint — the same HTML for every visitor.
+ */
+describe('관련 소식 in the detail (#82)', () => {
+  it('draws the list the server read and dehydrated, in the slot the detail gives it', async () => {
+    const item: MarketNewsItem = {
+      id: 'a1b2c3d4-0000-4000-8000-000000000001',
+      title: '가상 경제신문의 소식',
+      sourceName: '예시 통신',
+      sourceUrl: 'https://example.com/news/1',
+      publishedAt: '2026-11-21T03:00:00.000Z',
+    };
+    const server = new QueryClient();
+    await prefetchMarketNews(server, delayed.id, () => Promise.resolve([item]));
+    const html = renderWithQueries(
+      <HydrationBoundary state={dehydratePublic(server)}>
+        <MarketNews marketId={delayed.id} />
+      </HydrationBoundary>,
+    );
+    expect(byTestId(html, 'market-news-notice')?.text).toBe(copy.marketNewsNotice);
+    expect(byTestId(html, `market-news-title-${item.id}`)?.attributes.href).toBe(item.sourceUrl);
+    expect(byTestId(html, 'market-news-loading')).toBeUndefined();
+    // The detail fills its `news` slot with this section.
+    const detail = readFileSync(new URL('./market-detail.tsx', import.meta.url), 'utf8');
+    expect(detail).toContain('news: <MarketNews marketId={marketId} />');
   });
 });

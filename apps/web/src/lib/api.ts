@@ -92,6 +92,15 @@ export type AdminMarket = components['schemas']['AdminMarket'];
 /** One of a market's 관련 시장 on the admin detail (#65): the list row, who linked it and when. */
 export type AdminRelatedMarket = components['schemas']['AdminRelatedMarket'];
 /**
+ * 관련 소식 (#82, ADR-0184): one item as a market's detail lists it (`GET /markets/:id/news` — the
+ * four fields and its id), one as the admin detail lists it (who added it and when, its last
+ * edit), and the admin's add and edit bodies.
+ */
+export type MarketNewsItem = components['schemas']['MarketNewsItem'];
+export type AdminMarketNewsItem = components['schemas']['AdminMarketNewsItem'];
+export type CreateMarketNewsBody = components['schemas']['CreateMarketNewsBody'];
+export type UpdateMarketNewsBody = components['schemas']['UpdateMarketNewsBody'];
+/**
  * 개설 검수 (#78, ADR-0099): `AdminMarket.review` — the pending request, the creator, the editors, the
  * markets with the same conditions and the 검수 기록 — one entry of that record, and a row of the
  * 검수 대기 queue (`GET /admin/market-reviews`).

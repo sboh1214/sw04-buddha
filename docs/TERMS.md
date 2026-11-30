@@ -4,6 +4,8 @@
 
 **같은 목록이 코드에 있다.** `packages/shared/src/terms.ts`의 `REPLACED_TERMS`(`@buddha/shared`에서 가져온다)가 아래 표와 행마다 같고, `packages/shared/src/terms.test.ts`가 둘이 어긋나면 실패한다. 표를 고치면 상수도 함께 고친다. 쓰지 않는 표현의 자동 검사(#113)는 상수를 가져다 쓴다.
 
+도박 어휘(D21)의 여섯 행은 시장 소식의 제목 검사(#82, ADR-0184)도 실행 중에 읽는다. 그 검사는 이 행들과 장르명 밖의 '예측'(D22 — 이 표가 아니라 `EXCLUDED_FEATURES`의 `prediction-word`와 허용 '예측시장')으로 관리자 API가 받는 소식 제목을 거절한다. 이 행이나 그 허용을 고치면 받는 제목이 달라지고, 이미 넣은 소식은 다시 검사하지 않는다. 표의 다른 행(띄어 쓴 '예측 시장'·'확률' 등)으로는 소식 제목을 거절하지 않는다.
+
 ## 범위
 
 - **바꾼 것.** 사람이 읽는 문구와 기본값이다. 웹 화면 문구(`apps/web/src/copy.ts`, 스크린 리더만 읽는 이름 포함), 사이트 설명, 사람이 읽는 오류 메시지, 시드 시장의 설명과 규칙(`packages/db/src/seed-markets.ts`), 가입 트리거의 자동 닉네임, `README.md`의 첫 문단과 경로 표다. 이용약관·개인정보처리방침·환불정책 본문(`apps/web/src/legal/`의 `terms.ts`·`privacy.ts`·`refund.ts`와 약관·서비스 안내가 함께 쓰는 `service-facts.ts`)은 #137이 개정했다(ADR-0176).

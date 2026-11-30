@@ -49,6 +49,13 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     'body: { marketId: relatedId, expectedAccountId: by },',
     'query: { expectedAccountId: by },',
   ],
+  // 관련 소식 (#82, ADR-0184), new since and written the same way: 넣기 and 고치기 (the changed
+  // fields) in the body, 삭제 in the query
+  '../app/admin/markets/[id]/market-news-panel.tsx': [
+    'body: { ...toCreateMarketNewsBody(values), expectedAccountId: by },',
+    'body: { ...fields, expectedAccountId: by },',
+    'query: { expectedAccountId: by },',
+  ],
   // 개설 검수 (#78, ADR-0099), new since and written the same way: 검수 제출, then 승인 · 반려 ·
   // 초안으로 되돌리기 · 예정 개장 시각 변경 from their dialogs
   '../app/admin/markets/[id]/market-review-panel.tsx': [
@@ -227,6 +234,9 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       // 저장 and its confirm, 연결, 해제's confirm; the button opening 해제, and the edit form's fields
       // (공개 went with #21, 마감 with #114, 판정 with #152)
       '../app/admin/markets/[id]/admin-market-detail.tsx': 6,
+      // 관련 소식 (#82): 넣기 and an item's 저장 (their forms' fields), the buttons opening 고치기 and
+      // 삭제, and 삭제's confirm
+      '../app/admin/markets/[id]/market-news-panel.tsx': 5,
       // 검수 제출, and the buttons opening 승인, 반려, 예정 개장 시각 변경 and 초안으로 되돌리기 (#78)
       '../app/admin/markets/[id]/market-review-panel.tsx': 5,
       // the confirms of 승인, 반려, 초안으로 되돌리기 and 예정 개장 시각 변경
@@ -361,6 +371,11 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     '../app/admin/markets/[id]/admin-market-detail.tsx': [
       'const [unlinking, setUnlinking] = useHeldForOperator<AdminRelatedMarket>();',
     ],
+    // 관련 소식 (#82): the item opened for editing, with what was typed in it, and 삭제's confirmation
+    '../app/admin/markets/[id]/market-news-panel.tsx': [
+      'const [editing, setEditing] = useHeldForOperator<string>();',
+      'const [deleting, setDeleting] = useHeldForOperator<AdminMarketNewsItem>();',
+    ],
     // 개설 검수's four dialogs (#78), with what was checked, picked and typed in them
     '../app/admin/markets/[id]/market-review-panel.tsx': [
       'const [dialog, setDialog] = useHeldForOperator<ReviewDialogKind>();',
@@ -444,6 +459,15 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       ],
       fieldsets: 1,
     },
+    // 관련 소식's add form and an item's edit form (#82): their fieldsets are NewsForm's
+    // `submitDisabled` (below), so none waits on `operatorId` itself
+    '../app/admin/markets/[id]/market-news-panel.tsx': {
+      keys: [
+        '<NewsForm\n              key={operatorId ?? \'\'}\n              testId="admin-market-news-new"',
+        "<NewsForm\n                        key={`${item.id}:${operatorId ?? ''}`}\n",
+      ],
+      fieldsets: 0,
+    },
     // 보충 요청's form (#80), with the reason and the 정산 영향 검토 typed in it
     '../app/admin/markets/[id]/market-supplement-panel.tsx': {
       keys: ["<SupplementRequestForm\n              key={operatorId ?? ''}\n"],
@@ -504,7 +528,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       expect(text.match(/= useHeldForOperator</g), file).toHaveLength(holds.length);
       // No dialog of these is opened in plain state any more.
       expect(text, file).not.toMatch(
-        /useState<(?:'close' \| 'resolve'|'resolve'|AdminRelatedMarket|PauseAction|JudgementAction|AdminThemeMarket|AdminThemeNotice|ReleaseSetting|RefundAction) \| null>|const \[(?:confirming|marking), set\w+\] = useState\(false\)|const \[editing, setEditing\] = useState<string/,
+        /useState<(?:'close' \| 'resolve'|'resolve'|AdminRelatedMarket|AdminMarketNewsItem|PauseAction|JudgementAction|AdminThemeMarket|AdminThemeNotice|ReleaseSetting|RefundAction) \| null>|const \[(?:confirming|marking), set\w+\] = useState\(false\)|const \[editing, setEditing\] = useState<string/,
       );
     }
     // The one-admin 판정 dialog went with #152 (ADR-0103): nothing on the detail opens it.
@@ -592,6 +616,10 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     const theme = source('../app/admin/themes/[id]/admin-theme-detail.tsx');
     expect(theme).toContain('<OperatorFieldset disabled={submitDisabled}>');
     expect(theme.match(/submitDisabled=\{operatorId === undefined\}/g)).toHaveLength(2);
+    // 관련 소식's forms (#82) likewise: the add form and the one opened for editing.
+    const news = source('../app/admin/markets/[id]/market-news-panel.tsx');
+    expect(news).toContain('<OperatorFieldset disabled={submitDisabled}>');
+    expect(news.match(/submitDisabled=\{operatorId === undefined\}/g)).toHaveLength(2);
     // The fieldset is a native one: what it holds off is every control inside, the radio items'
     // hidden inputs too, not only the buttons.
     expect(source('../components/ui/operator-fieldset.tsx')).toContain(
@@ -613,6 +641,11 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       ],
       '../app/admin/settings/admin-release-settings.tsx': [
         'disabled={operatorId === undefined}\n          onClick={onEdit}',
+      ],
+      // 관련 소식 (#82): 고치기 and 삭제, off too once the market takes no write (82-7)
+      '../app/admin/markets/[id]/market-news-panel.tsx': [
+        'disabled={operatorId === undefined || unavailable !== null}\n                            onClick={() => setEditing(item.id)}',
+        'disabled={operatorId === undefined || unavailable !== null}\n                            onClick={() => setDeleting(item)}',
       ],
       '../app/admin/categories/admin-categories.tsx': [
         'disabled={operatorId === undefined}\n                  onClick={() => setAddingTo(top.id)}',

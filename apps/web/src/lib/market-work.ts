@@ -6,9 +6,12 @@ import {
   type MarketWorkActionType,
   type MarketWorkEntryType,
   type MarketWorkKind,
+  type MarketNewsFields,
   isJudgementCorrection,
   isMarketEventType,
   marketJudgementCorrectionSchema,
+  marketNewsItemPayloadSchema,
+  marketNewsUpdatePayloadSchema,
   marketPausePathSchema,
   marketPauseReasonSchema,
   marketRejectReasonSchema,
@@ -122,6 +125,9 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_cancel_retract: copy.adminMarketWorkCancelRetract,
   market_link: copy.adminMarketWorkLink,
   market_unlink: copy.adminMarketWorkUnlink,
+  market_news_create: copy.adminMarketWorkNewsCreate,
+  market_news_update: copy.adminMarketWorkNewsUpdate,
+  market_news_delete: copy.adminMarketWorkNewsDelete,
   reconciliation_run: copy.reconciliationRun,
   fill_classification_request: copy.adminMarketWorkFillClassificationRequest,
   fill_classification_approve: copy.adminMarketWorkFillClassificationApprove,
@@ -451,6 +457,46 @@ function correctionRows(type: MarketWorkActionType, details: unknown): EventRow[
   }
 }
 
+/** A 관련 소식 field's name: the admin panel's own labels (#82, ADR-0184). */
+const NEWS_FIELD_LABEL: Readonly<Record<keyof MarketNewsFields, string>> = {
+  title: copy.adminMarketNewsTitle,
+  sourceName: copy.adminMarketNewsSourceName,
+  sourceUrl: copy.adminMarketNewsSourceUrl,
+  publishedAt: copy.adminMarketNewsPublishedAt,
+};
+
+const NEWS_FIELDS = Object.keys(NEWS_FIELD_LABEL) as (keyof MarketNewsFields)[];
+
+/** One side of a 관련 소식 field as a row reads it: the publish time in KST, the rest as stored. */
+function newsValueText(field: keyof MarketNewsFields, value: string | undefined): string {
+  if (value === undefined || value.trim() === '') return NONE;
+  return field === 'publishedAt' ? formatKst(value) || value : value;
+}
+
+/**
+ * A 관련 소식 record's rows (#82, ADR-0184 I-23): an add's or a delete's four fields (`{newsId,
+ * item}` — the values added, or the ones deleted), an edit's changed fields each '이전 → 새'
+ * (`{newsId, previous, next}`). `undefined` for any other shape: shown as JSON.
+ */
+function newsRows(type: MarketWorkActionType, details: unknown): EventRow[] | undefined {
+  if (type === 'market_news_update') {
+    const parsed = marketNewsUpdatePayloadSchema.safeParse(details);
+    if (!parsed.success) return undefined;
+    const { previous, next } = parsed.data;
+    return NEWS_FIELDS.filter((field) => field in next || field in previous).map((field) => ({
+      label: NEWS_FIELD_LABEL[field],
+      value: `${newsValueText(field, previous[field])} → ${newsValueText(field, next[field])}`,
+    }));
+  }
+  const parsed = marketNewsItemPayloadSchema.safeParse(details);
+  if (!parsed.success) return undefined;
+  const { item } = parsed.data;
+  return NEWS_FIELDS.map((field) => ({
+    label: NEWS_FIELD_LABEL[field],
+    value: newsValueText(field, item[field]),
+  }));
+}
+
 /**
  * An action's details as label/value rows, for the shapes worth reading (a reschedule's times, a
  * width before and after, a pause's reason code, a decision's path, a judgement's result, version
@@ -621,6 +667,10 @@ function actionRows(type: MarketWorkActionType, details: unknown): EventRow[] | 
         },
       ];
     }
+    case 'market_news_create':
+    case 'market_news_update':
+    case 'market_news_delete':
+      return newsRows(type, details);
     case 'market_reject': {
       const parsed = MARKET_REJECT.safeParse(details);
       return parsed.success
