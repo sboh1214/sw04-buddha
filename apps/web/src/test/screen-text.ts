@@ -16,8 +16,9 @@ const TEST_SUPPORT = path.dirname(fileURLToPath(import.meta.url));
 export const SRC = path.dirname(TEST_SUPPORT);
 
 /**
- * The legal bodies (#137): 이용약관, 개인정보처리방침 (with its archived versions of 2026-11-28 and
- * 2026-11-29, frozen by #339 and by #137's mail service revision), 환불정책, the no-sales sentence
+ * The legal bodies (#137): 이용약관 (with its archived version of 2026-11-28, frozen by #357's
+ * revision), 개인정보처리방침 (with its archived versions of 2026-11-28, 2026-11-29 and 2026-11-30,
+ * frozen by #339, by #137's mail service revision and by #357's), 환불정책, the no-sales sentence
  * the first and the last share, and the fact sentences the 이용약관 shares with the service guide
  * (#136). They may say what the product does not offer — '결제·충전 기능이 없습니다', '송금은 없습니다'
  * — as the guide may (owner answer 2026-11-27 137-4 (a), ADR-0176: ADR-0057 결정 1-2 widened to
@@ -29,9 +30,11 @@ export const SRC = path.dirname(TEST_SUPPORT);
  */
 export const LEGAL_BODIES: readonly string[] = [
   'terms.ts',
+  'terms-2026-11-28.ts',
   'privacy.ts',
   'privacy-2026-11-28.ts',
   'privacy-2026-11-29.ts',
+  'privacy-2026-11-30.ts',
   'refund.ts',
   'cash-notice.ts',
   'service-facts.ts',

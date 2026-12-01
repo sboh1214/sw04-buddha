@@ -4,6 +4,7 @@ import {
   CONSENT_ITEMS,
   CONSENT_VERSION_MAX_LENGTH,
   LEGAL_FIRST_EFFECTIVE_DATE,
+  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
   PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
   PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
   REQUIRED_CONSENT_ITEMS,
@@ -66,20 +67,30 @@ describe('consent items (#57-4·#57-5)', () => {
       expect(consentVersionHolds(item, LEGAL_FIRST_EFFECTIVE_DATE), item).toBe(true);
       expect(consentVersionHolds(item, 'draft-2026-10-18'), item).toBe(false);
     }
-    expect(current('terms')).toBe(LEGAL_FIRST_EFFECTIVE_DATE);
-    // #339's revision of the 개인정보처리방침 (ADR-0181) and #137's mail service revision (ADR-0182)
-    // are announced only (owner answers 339-3 and 137-12): an agreement to #137's version, or to
-    // #339's, still holds.
-    expect(current('privacy')).toBe(PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE);
-    expect(CONSENT_DOCUMENTS.privacy.versions.slice(-2)).toEqual([
+    // #357's revision of the 이용약관 (ADR-0200) is announced only (owner answer 363-1): an
+    // agreement to #137's version still holds.
+    expect(current('terms')).toBe(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE);
+    expect(CONSENT_DOCUMENTS.terms.versions.at(-1)).toEqual({
+      version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
+      requiresReconsent: false,
+    });
+    expect(consentVersionHolds('terms', LEGAL_FIRST_EFFECTIVE_DATE)).toBe(true);
+    // #339's revision of the 개인정보처리방침 (ADR-0181), #137's mail service revision (ADR-0182)
+    // and #357's (ADR-0200) are announced only (owner answers 339-3, 137-12 and 363-1): an
+    // agreement to #137's version, or to a later one, still holds.
+    expect(current('privacy')).toBe(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE);
+    expect(CONSENT_DOCUMENTS.privacy.versions.slice(-3)).toEqual([
       { version: PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE, requiresReconsent: false },
       { version: PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE, requiresReconsent: false },
+      { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, requiresReconsent: false },
     ]);
     expect(consentVersionHolds('privacy', PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE)).toBe(true);
+    expect(consentVersionHolds('privacy', PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE)).toBe(true);
     expect(PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE > LEGAL_FIRST_EFFECTIVE_DATE).toBe(true);
     expect(PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE > PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE).toBe(
       true,
     );
+    expect(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE > PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE).toBe(true);
     // The other two are unchanged, so their answers stand (only the changed items are asked).
     expect(current('age')).toBe('draft-2026-10-18');
     expect(current('marketing')).toBe('draft-2026-10-18');

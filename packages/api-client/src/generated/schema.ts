@@ -8704,13 +8704,13 @@ export type components = {
                     /** @enum {boolean} */
                     agreed: true;
                     /** @enum {string} */
-                    version: "2026-11-30";
+                    version: "2026-12-02";
                 };
                 terms?: {
                     /** @enum {boolean} */
                     agreed: true;
                     /** @enum {string} */
-                    version: "2026-11-28";
+                    version: "2026-12-02";
                 };
             };
             expectedAccountId: string;

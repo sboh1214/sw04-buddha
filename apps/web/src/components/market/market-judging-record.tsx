@@ -59,6 +59,22 @@ export function postPayoutReportText(): string {
 }
 
 /**
+ * Whether the record carries 357-4's line — 판정할 사건의 결과가 예정보다 먼저 알려진 것을 보면 고객센터
+ * 이메일로 — on a market whose trading is open (OPEN, the owner's '거래 중 시장', ADR-0196): where an
+ * early result would let members trade on it. Not while trading is paused (ADR-0200): the pause has
+ * stopped the trading the tip is about. The tips come by the customer centre's mail and phone and
+ * the report's '기타'; no form in the app (357-3).
+ */
+export function showsEarlyResultReport(status: MarketStatus): boolean {
+  return status === 'open';
+}
+
+/** 357-4's line with the customer centre's address, as 144-9's (ADR-0200). */
+export function earlyResultReportText(): string {
+  return fillBusinessInfo(copy.judgingEarlyResultReport);
+}
+
+/**
  * Public allowlisted facts only. Both responsive copies read the same live market snapshot.
  *
  * Each copy carries `data-anchor` (`JUDGING_RECORD_ANCHOR`): the place `…#judging-record` opens,
@@ -105,6 +121,11 @@ export function MarketJudgingRecord({
             <Text fontSize="sm" data-testid={`${testId}-status`}>
               {copy.judgingCurrentStatus}:{' '}
               <Badge variant="subtle">{marketStatusLabel(market)}</Badge>
+            </Text>
+          )}
+          {market && showsEarlyResultReport(market.status) && (
+            <Text fontSize="sm" color="fg.muted" data-testid={`${testId}-early-report`}>
+              {earlyResultReportText()}
             </Text>
           )}
           {market && showsPostPayoutReport(market.status) && (

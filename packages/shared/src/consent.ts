@@ -72,14 +72,14 @@ export type ConsentDocuments = Readonly<Record<ConsentItem, ConsentDocument>>;
 
 /**
  * The first 시행일 of the 이용약관, the 개인정보처리방침 and the 환불정책: the revision #137 publishes
- * (ADR-0176), and so the version a consent record names for the `terms` item from then on, and for
- * the `privacy` item until #339's revision (PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE, ADR-0181)
- * (#57-5). The revision takes effect when it is published — the day of its production deploy, in
- * KST (owner answer 137-2a) — so this is that day, the day the pull request was merged and deployed
- * (ADR-0176 결과 3). The terms and the refund policy read it from here (`effectiveDate`,
- * apps/web/src/legal/), and so do the generated API contract (the consent body's `terms` version
- * literal, `pnpm api:openapi`) and the e2e copy's `terms` (apps/web/e2e/consent-versions.ts). The
- * policy's archived #137 version (privacy-2026-11-28.ts) writes the date out as a literal.
+ * (ADR-0176), and so the version a consent record names (#57-5) for the `privacy` item until
+ * #339's revision (PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE, ADR-0181) and for the `terms` item
+ * until #357's revision (LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, ADR-0200). The revision took
+ * effect when it was published — the day of its production deploy, in KST (owner answer 137-2a) —
+ * so this is that day, the day the pull request was merged and deployed (ADR-0176 결과 3). The
+ * refund policy reads it from here (`effectiveDate`, apps/web/src/legal/refund.ts); the archived
+ * #137 versions of the terms and the policy (terms-2026-11-28.ts, privacy-2026-11-28.ts) write the
+ * date out as a literal.
  */
 export const LEGAL_FIRST_EFFECTIVE_DATE = '2026-11-28';
 
@@ -95,13 +95,28 @@ export const PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE = '2026-11-29';
 /**
  * The 시행일 of the 개인정보처리방침's third version (#137, ADR-0182): Google Workspace receives,
  * sends and keeps the customer centre's mail, a processor that keeps it outside Korea (owner
- * answers 137-11, 137-13 and 137-14). It takes effect when it is published — the day of its
+ * answers 137-11, 137-13 and 137-14). It took effect when it was published — the day of its
  * production deploy, in KST (owner answer 137-12) — so this is that day, set when the pull request
- * is merged and deployed. The web's 개인정보처리방침 reads it from here (`effectiveDate`,
- * apps/web/src/legal/privacy.ts), and so do the `privacy` consent item's version below, the
- * generated API contract (`pnpm api:openapi`) and the e2e copy (apps/web/e2e/consent-versions.ts).
+ * was merged and deployed. The `privacy` consent item's version below reads it from here; the
+ * policy's archived version (apps/web/src/legal/privacy-2026-11-30.ts) writes the date out as a
+ * literal.
  */
 export const PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE = '2026-11-30';
+
+/**
+ * The 시행일 of #357's revision (#363, ADR-0196, ADR-0200): the 이용약관's second version, which
+ * writes the basic procedure for anyone's request to hide a post or comment that infringes their
+ * rights (owner answer 357-6), and the 개인정보처리방침's fourth, which adds the early-result tips
+ * and those requests to the customer centre's purposes and the requests to what only mail can do
+ * (357-3, 357-6, 363-2). Both take effect when they are published — the day of their production
+ * deploy, in KST, before the target deploy of #149 (owner answer 357-2) — so this is that day, set
+ * when the pull request is merged and deployed. The web's 이용약관 and 개인정보처리방침 read it from
+ * here (`effectiveDate`, apps/web/src/legal/terms.ts and privacy.ts), and so do the two consent
+ * items' versions below, the generated API contract (`pnpm api:openapi`) and the e2e copy
+ * (apps/web/e2e/consent-versions.ts). The 환불정책 is not revised: it stays at
+ * LEGAL_FIRST_EFFECTIVE_DATE.
+ */
+export const LEGAL_HIDE_REQUEST_EFFECTIVE_DATE = '2026-12-02';
 
 export const CONSENT_DOCUMENTS: ConsentDocuments = {
   // The revision (#137) changes members' rights — paid Coin's charge and refund are gone, and the
@@ -112,6 +127,10 @@ export const CONSENT_DOCUMENTS: ConsentDocuments = {
     versions: [
       { version: 'draft-2026-10-18', requiresReconsent: true },
       { version: LEGAL_FIRST_EFFECTIVE_DATE, requiresReconsent: true },
+      // #357's revision (ADR-0200) adds the request procedure — a route for anyone and the
+      // company's reply, with no new member duty or company power: announced, not asked again
+      // (owner answer 363-1).
+      { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, requiresReconsent: false },
     ],
   },
   // The 개인정보처리방침 (items, retention periods, processors) and the consent text's retention
@@ -120,7 +139,9 @@ export const CONSENT_DOCUMENTS: ConsentDocuments = {
   // re-initialization before the first market leaves no member to ask). #137's mail service
   // revision (ADR-0182) adds the customer centre's mail, its processor and its transfer abroad,
   // made public in the policy (「개인정보 보호법」 제28조의8 제1항 제3호 가목): announced, not asked
-  // again (owner answer 137-12).
+  // again (owner answer 137-12). #357's revision (ADR-0200) adds two purposes of the customer
+  // centre's mail and phone and one item to what only mail can do: announced, not asked again
+  // (owner answer 363-1).
   privacy: {
     required: true,
     versions: [
@@ -128,6 +149,7 @@ export const CONSENT_DOCUMENTS: ConsentDocuments = {
       { version: LEGAL_FIRST_EFFECTIVE_DATE, requiresReconsent: true },
       { version: PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE, requiresReconsent: false },
       { version: PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE, requiresReconsent: false },
+      { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, requiresReconsent: false },
     ],
   },
   // The age check's line and the marketing text are unchanged: no version (only the changed items

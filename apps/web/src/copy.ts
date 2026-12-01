@@ -5910,6 +5910,10 @@ export const copy = {
   judgingCompensationPaidPartly: '지급 완료 · 대상 계정 {n}개 중 {m}개 지급 · 총 {coin}',
   // 144-9: 결과 확정 뒤 시장의 판정 기록에 한 줄. 주소는 사업자 정보의 고객센터 이메일이다(appealGuidance처럼).
   judgingPostPayoutReport: '결과 확정 뒤의 판정 오류는 고객센터 이메일({{email}})로 알려 주세요.',
+  // 357-4 (ADR-0196): 거래 중 시장의 판정 기록에 한 줄. 오너가 본 문장에 144-9의 줄처럼 고객센터 주소를 붙였다
+  // (ADR-0200). 처리 시간·결과·일시 중단을 약속하지 않는다.
+  judgingEarlyResultReport:
+    '판정할 사건의 결과가 예정보다 먼저 알려진 것을 보면 고객센터 이메일({{email}})로 알려 주세요.',
   adminTradingAnomalies: '거래 패턴 검토',
   anomalyPurpose:
     '반복 체결과 짧은 시간의 매수·매도 왕복을 검토할 근거입니다. 이 목록만으로 비정상 거래를 확정하지 않으며, 거래 제외나 계정 조치는 별도 검토와 승인이 필요합니다.',
