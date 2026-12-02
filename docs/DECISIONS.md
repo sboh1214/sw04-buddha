@@ -27342,7 +27342,7 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 - 날짜: 2026-12-02
 - 상태: 채택 — 오너 답(2026-12-02). ADR-0004의 `packageManager` 판을 바꾼다(결과 3).
 
-이 ADR은 이슈 없이 오너에게 바로 여쭌 패키지 관리자 갱신을 기록한다. ADR-0132 결과('이 PR의 범위 밖')가 오너에게 따로 보고한 pnpm 11.10.0의 권고는 2026-11-20에 조사하고 11.28.12로 시험했지만 오너 결정을 기다렸다. 2026-12-02에 새로 게시된 권고 셋을 더해 다시 조사했고, 오너가 추천안(11.28.13, 지금)을 골랐다(결정 1). 이 ADR을 쓰며 정한 것은 결정 5에 적었고, 그것은 오너 결정이 아니다.
+이 ADR은 이슈 없이 오너에게 바로 여쭌 패키지 관리자 갱신을 기록한다. ADR-0132 결과('이 PR의 범위 밖')가 오너에게 따로 보고한 pnpm 11.10.0의 권고는 2026-11-20에 조사하고 11.28.12로 시험했지만 오너 결정을 기다렸다. 2026-12-02에 그 뒤 게시된 권고 셋(vhr2·8phr는 2026-11-28, xwqh는 12-02)을 더해 다시 조사했고, 오너가 추천안(11.28.13, 지금)을 골랐다(결정 1). 이 ADR을 쓰며 정한 것은 결정 5에 적었고, 그것은 오너 결정이 아니다.
 
 **마이그레이션과 출시 설정.** 없다.
 
@@ -27418,7 +27418,7 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 - **판 전환.** Corepack 없이 pnpm 11.10.0을 직접 돌려도 이 `packageManager`에서 `--version`이 11.28.13이고 설치가 `using pnpm v11.28.13`으로 끝났다(결정 2의 README 줄).
 - **검사(`--force`).** `pnpm format:check`이 통과하고, `CI=true turbo run lint typecheck test build --force`의 30개 작업이 모두 통과했다(캐시 0). 시험은 shared 2,238, storage 24, web 4,262, worker 376, db 1,606(건너뜀 2), api 2,019(건너뜀 2)가 모두 통과했다. `pnpm api:openapi`로 다시 만든 계약이 같고 `drizzle-kit check`가 통과했다.
 - **Docker(arm64).** api·worker·web 대상이 빌드된다(`deps`·`prod-deps` 단계 모두 `using pnpm v11.28.13`). `prod-deps` 단계의 `node_modules/.pnpm`을 main(d2e6f51b, pnpm 11.10.0)의 같은 빌드와 견주면 429개에서 378개가 된다 — 51개가 빠지고 새로 든 것은 없다. 빠진 것은 prod 패키지의 선택 peer로 딸려 오던 dev 도구로, 2026-11-20 시험의 11.28.12에서 빠진 51개와 같다: vitest와 `@vitest/*`, chai, vite, rolldown과 그 arm64 바인딩, lightningcss와 그 arm64 바인딩, postcss, terser, yaml, `@types/node`, istanbul 계열 등. api 이미지는 1,215,228,828바이트에서 1,182,201,274바이트로 약 33MB 줄었다. 네트워크 없이 가짜 설정(닿지 않는 DB·Redis 주소)으로 띄우면 api는 main의 이미지와 같은 로그(`Nest application successfully started`까지)를 낸 뒤 Redis 연결에서 멈추고, worker는 health 서버를 띄운 뒤 Redis에 다시 붙으려 하며, web은 `Ready`다. 모듈을 찾지 못하는 오류는 없다. 만든 이미지는 지웠다.
-- **turbo 캐시.** 루트 `engines`가 turbo의 전역 해시 입력이라, `engines.pnpm`을 바꾼 이 브랜치는 lint·typecheck·test·build 40개 작업의 해시가 main과 모두 다르다(`turbo run … --dry=json`으로 비교). 그래서 이 PR의 CI는 main의 캐시를 재생하지 않고 새 pnpm으로 새로 돈다.
+- **turbo 캐시.** 루트 `engines`가 turbo의 전역 해시 입력이라, `engines.pnpm`을 바꾼 이 브랜치는 lint·typecheck·test·build의 작업 40개(위의 검사에서 돈 30개와 스크립트가 없는 10개)의 해시가 main과 모두 다르다(`turbo run … --dry=json`으로 비교). 그래서 이 PR의 CI는 main의 캐시를 재생하지 않고 새 pnpm으로 새로 돈다.
 
 **3. 상태 줄.** ADR-0004의 상태 줄에 '일부 대체됨(ADR-0201: …)'을 적었다. ADR-0004 결정의 '`pnpm@11.10.0`으로 고정한다', ADR-0132 결과의 11.10.0, `docs/research/`의 세 재현 줄(71·332·333의 'lockfile의 pnpm 11.10.0')은 그때의 사실이라 고치지 않았다. 그 결과를 지금 다시 돌리면 11.28.13이 쓰인다.
 
