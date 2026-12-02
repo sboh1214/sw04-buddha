@@ -251,11 +251,12 @@ type VerificationMail = 'verification' | 'changeEmailVerified' | 'changeEmailUnv
  *
  * The token is read the way `mailedByVerifyEmail` reads it, verified with the secret better-auth
  * signed it with. It is better-auth's own, minted a moment ago, so a failure here means the secret
- * read is not the one it signs with: the link still goes out, in the sign-up mail it went out in
- * before, and the log says so. The hook is never handed a confirmation token (`/change-email`
- * mails that one through `sendChangeEmailConfirmation`) nor, with `updateEmailWithoutVerification`
- * off and better-auth sending no change token without a `requestType` (the one `/change-email`
- * mints for an address already taken is thrown away), any other change token.
+ * read is not the one it signs with: the link still goes out, in the plain verification mail it
+ * went out in before, and the log says so. The hook is never handed a confirmation token
+ * (`/change-email` mails that one through `sendChangeEmailConfirmation`) nor, with
+ * `updateEmailWithoutVerification` off and better-auth sending no change token without a
+ * `requestType` (the one `/change-email` mints for an address already taken is thrown away), any
+ * other change token.
  */
 async function verificationMailFor(
   token: string,
@@ -498,7 +499,9 @@ export function createAuth({
       sendVerificationEmail: async ({ user, url, token }) => {
         const mail = await verificationMailFor(token, await linkSecret(), user.emailVerified);
         if (mail === undefined) {
-          logger.warn('verification link token did not verify with the auth secret: sign-up mail');
+          logger.warn(
+            'verification link token did not verify with the auth secret: verification mail',
+          );
         }
         await send(
           user.email,

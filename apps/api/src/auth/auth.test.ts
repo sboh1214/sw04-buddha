@@ -77,8 +77,8 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
 
   /**
    * The mail `template` builds for `to` from the link last mailed there: what each link should go
-   * out in (ADR-0153) — the sign-up mail, or the change of address's mail for the new address,
-   * which says what the click does for the account asking.
+   * out in (ADR-0153) — the verification mail (sign-up and resend, ADR-0202), or the change of
+   * address's mail for the new address, which says what the click does for the account asking.
    */
   const linkMail = (
     to: string,
@@ -543,7 +543,7 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
     });
     expect(confirm.statusCode).toBe(302);
     // Step 2: verification mail to the NEW address; still not applied. Its mail says the click
-    // changes the address and verifies it (ADR-0153), not the sign-up mail.
+    // changes the address and verifies it (ADR-0153), not the plain verification mail.
     expect(t.mailer.messages).toHaveLength(2);
     expect(t.mailer.messages[1]).toEqual(linkMail(newEmail, 'changeEmailVerified'));
     expect(await userRow(newEmail)).toBeUndefined();
@@ -767,7 +767,8 @@ describe.skipIf(!hasTestInfra)('auth (integration)', () => {
       payload: { email: newEmail, callbackURL: '/settings' },
     });
     expect(resend.statusCode).toBe(200);
-    // The resend's link is a plain one, in the sign-up mail (better-auth mints it the same way).
+    // The resend's link is a plain one, in the verification mail sign-ups get too (better-auth
+    // mints it the same way), whose words fit a member as well (ADR-0202).
     expect(t.mailer.messages).toEqual([linkMail(newEmail, 'verification')]);
     const verified = await t.app.inject({
       method: 'GET',

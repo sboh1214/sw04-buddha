@@ -75,7 +75,7 @@ describe('the verification mail hook', () => {
     vi.unstubAllEnvs();
   });
 
-  it('sends the sign-up and resend link in the sign-up mail', async () => {
+  it('sends the sign-up and resend link in the verification mail', async () => {
     const token = await createEmailVerificationToken(await signing(), current, undefined, 3600, {
       userId,
     });
@@ -121,7 +121,7 @@ describe('the verification mail hook', () => {
     expect(logger.warn).not.toHaveBeenCalledWith(unreadable);
   });
 
-  it('still sends a link it cannot read, in the sign-up mail, and says so', async () => {
+  it('still sends a link it cannot read, in the plain verification mail, and says so', async () => {
     const token = await changeToken('another-secret-0123456789abcdef0123456789abcdef');
     await mail({ email: next, emailVerified: true }, token);
     expect(mailer.messages).toEqual([
