@@ -72,7 +72,7 @@ describe('mail templates', () => {
     expect(mail.html).toContain(
       'href="http://localhost:3000/api/auth/verify-email?token=abc&amp;callbackURL=%2F"',
     );
-    // Not the sign-up mail's words: nobody signs up here, and the click verifies by itself.
+    // No word of signing up (nobody signs up here) nor of the resend: the click verifies alone.
     expect(mail.text).not.toContain('가입');
     expect(mail.text).not.toContain('인증 메일 다시 보내기');
   });

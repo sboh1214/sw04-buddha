@@ -27402,7 +27402,7 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 
 ### 이 ADR을 쓰며 정한 것(오너 결정이 아니다)
 
-- 코드 주석과 시험 이름에서 이 양식을 '가입 메일(sign-up mail)'로 부르던 곳을 '인증 메일(verification mail)'로 고쳤다(`auth.ts`, `auth.test.ts`, `verification-mail.test.ts`). 가입 흐름을 말하는 주석(`apps/web/src/app/login/page.tsx`, `apps/api/src/sms/dev-sms-sender.ts`)은 그대로다.
+- 코드 주석과 시험 이름에서 이 양식을 '가입 메일(sign-up mail)'로 부르던 곳을 '인증 메일(verification mail)'로 고쳤다(`auth.ts`, `auth.test.ts`, `verification-mail.test.ts`). `templates.test.ts`의 변경 메일 시험이 '가입'이 없음을 '가입 메일의 낱말이 아님'으로 설명하던 주석은 '가입을 말하지 않음'으로 고쳤다 — 이제 인증 메일에도 그 낱말이 없다. 가입 흐름을 말하는 주석(`apps/web/src/app/login/page.tsx`, `apps/api/src/sms/dev-sms-sender.ts`)은 그대로다.
 - 토큰을 읽지 못해 이 양식으로 보낼 때의 경고 로그 끝을 `sign-up mail`에서 `verification mail`로 바꿨다. 시험(`verification-mail.test.ts`)은 앞부분만 보고, 운영 문서는 이 로그를 인용하지 않는다.
 - 새 시험은 '가입'이 없음을 텍스트뿐 아니라 HTML에서도 본다.
 
@@ -27418,7 +27418,7 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 **1. 바뀐 것.**
 
 - 코드: `apps/api/src/mail/templates.ts`(본문 두 줄과 설명 주석), `apps/api/src/auth/auth.ts`(주석과 경고 로그의 끝 낱말).
-- 시험: `apps/api/src/mail/templates.test.ts`(새 시험 하나), `apps/api/src/auth/auth.test.ts`(주석), `apps/api/src/auth/verification-mail.test.ts`(시험 이름 둘).
+- 시험: `apps/api/src/mail/templates.test.ts`(새 시험 하나와 변경 메일 시험의 주석 하나), `apps/api/src/auth/auth.test.ts`(주석), `apps/api/src/auth/verification-mail.test.ts`(시험 이름 둘).
 - 문서: 이 ADR, ADR-0023·ADR-0153의 상태 줄, `docs/QUESTIONS.md` A-M1-6의 추기.
 
 **2. 그대로인 것.** 링크와 그 동작(토큰·`callbackURL`·인증과 자동 로그인), 제목과 버튼, 변경 메일 셋과 비밀번호 재설정 메일, 양식을 고르는 규칙(ADR-0153 결정 1·3), 웹 화면과 문구, API 계약, 보내는 메일의 수, `docs/GUARDS.md`의 메일 규칙. 배포 전에 보낸 메일은 옛 문구 그대로이고 링크는 그대로 통한다.
