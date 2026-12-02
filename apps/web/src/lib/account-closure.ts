@@ -106,7 +106,11 @@ export interface ClosureLine {
  * that the same number gets no start Coin again on a new sign-up (#57-1). A grant still waiting is
  * cancelled by the closure and its number may receive the start Coin with the next account (owner
  * decision 2026-10-18 on #70), so that account is told nothing, and no other limit counted by
- * number is mentioned.
+ * number is mentioned. Last, on every screen, that the records kept after the closure and how long
+ * each is kept are in the privacy policy (owner answer 2026-12-02 '보강 + 안내 줄', ADR-0203 — the
+ * same answer added 시간대, 관심 시장, 검색 기록 and 알림 to what goes at once). It goes after the
+ * proposals' and the start Coin's lines so neither moves. The waiting orders the closure cancels
+ * have no line (ADR-0113 12-10; the answer did not cover them).
  */
 export function closureLines(
   check: Pick<AccountClosureCheck, 'startGrantReceived' | 'pendingProposals'>,
@@ -121,6 +125,7 @@ export function closureLines(
     ...(check.startGrantReceived
       ? [{ testId: 'closure-start-grant', text: copy.closureStartGrant }]
       : []),
+    { testId: 'closure-privacy-pointer', text: copy.closurePrivacyPointer },
   ];
 }
 

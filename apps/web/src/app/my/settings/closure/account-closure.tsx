@@ -50,8 +50,9 @@ import { LoadFailed, SessionEnded, useSessionEnded } from '../../portfolio';
  * (`closureLines`: the 본인확인 record kept for the retention period, and the start Coin not given
  * again to the same number only for an account that received it — owner decision 2026-10-23 (3차)
  * 7 and 9 — and, only for an account with a market proposal 접수 or 검토, that the operators process
- * it as it is and the member will not see it once closed — #77's owner decision 2026-10-24) and
- * says that the closure is immediate and cannot be undone (#57-17). While something
+ * it as it is and the member will not see it once closed — #77's owner decision 2026-10-24 — and,
+ * last, that the privacy policy names what stays and for how long — owner answer 2026-12-02,
+ * ADR-0203) and says that the closure is immediate and cannot be undone (#57-17). While something
  * refuses it, the field and the button are off and the screen says why. The onboarding gate leaves
  * this screen to an account that has not finished its onboarding (owner decision 2026-10-23 (2차)
  * 3), which comes here by the small link at the bottom of every onboarding screen ((4차) 1); its
