@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   CONSENT_DOCUMENTS,
   CONSENT_ITEMS,
-  LEGAL_FIRST_EFFECTIVE_DATE,
-  PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
+  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
   currentConsentVersion,
   findExcludedText,
   type ConsentItem,
@@ -173,12 +172,13 @@ function fingerprint(strings: readonly string[]): string {
  * writes out, is set to the deployment day. #339's revision of the 개인정보처리방침 (ADR-0181) added
  * the privacy item's next version (announced, `requiresReconsent: false` — owner answer 339-3),
  * and #137's mail service revision (ADR-0182) the one after it (announced too — owner answer
- * 137-12), re-pinned the same way while its 시행일 (PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE) is not yet
- * the deploy day.
+ * 137-12). #357's revision (ADR-0200) adds the terms' and the privacy item's next versions
+ * (announced — owner answer 363-1), re-pinned the same way while their 시행일
+ * (LEGAL_HIDE_REQUEST_EFFECTIVE_DATE) is not yet the deploy day.
  */
 const PINNED: Readonly<Record<ConsentItem, { version: string; fingerprint: string }>> = {
-  terms: { version: LEGAL_FIRST_EFFECTIVE_DATE, fingerprint: 'ec14ad69e66945ab' },
-  privacy: { version: PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE, fingerprint: '5a32cda7d94dbd8a' },
+  terms: { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, fingerprint: 'de784db74397bcd5' },
+  privacy: { version: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE, fingerprint: 'acef912e5e80ae1f' },
   age: { version: 'draft-2026-10-18', fingerprint: '2b86fed295e0c120' },
   marketing: { version: 'draft-2026-10-18', fingerprint: '079d6754df83aa51' },
 };

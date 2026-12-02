@@ -9,7 +9,9 @@ import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/t
 import {
   MarketJudgingRecord,
   type JudgingRecordMarket,
+  earlyResultReportText,
   postPayoutReportText,
+  showsEarlyResultReport,
   showsPostPayoutReport,
 } from './market-judging-record';
 
@@ -514,6 +516,39 @@ describe('판정 정정 and the 결과 확정 뒤 report line (#144, ADR-0165)',
     ] as const) {
       expect(byTestId(draw({ ...EMPTY, status }), `${ID}-report`), status).toBeUndefined();
       expect(showsPostPayoutReport(status), status).toBe(false);
+    }
+  });
+
+  it('carries 357-4’s line, with the customer centre’s address, while trading is open — stale too', () => {
+    const html = draw({ ...EMPTY, status: 'open' });
+    const line = byTestId(html, `${ID}-early-report`)?.text;
+    expect(line).toBe(earlyResultReportText());
+    // The owner's sentence (ADR-0196 결정 4), with the address as 144-9's line has it (ADR-0200).
+    expect(earlyResultReportText()).toBe(
+      copy.judgingEarlyResultReport.replace('{{email}}', BUSINESS_INFO.email),
+    );
+    expect(copy.judgingEarlyResultReport.replace('({{email}})', '')).toBe(
+      '판정할 사건의 결과가 예정보다 먼저 알려진 것을 보면 고객센터 이메일로 알려 주세요.',
+    );
+    expect(line).not.toContain('{{');
+    // It promises no time, no reply and no pause (ADR-0196 결정 4).
+    expect(line).not.toMatch(/시간|안에|회신|중단|멈춥/);
+    expect(findExcludedText(copy.judgingEarlyResultReport)).toEqual([]);
+    expect(
+      byTestId(draw({ ...EMPTY, status: 'open', judgingRecordStale: true }), `${ID}-early-report`),
+    ).toBeDefined();
+    for (const status of [
+      'scheduled',
+      'paused',
+      'closed',
+      'provisional',
+      'resolved',
+      'settling',
+      'settled',
+      'cancelled',
+    ] as const) {
+      expect(byTestId(draw({ ...EMPTY, status }), `${ID}-early-report`), status).toBeUndefined();
+      expect(showsEarlyResultReport(status), status).toBe(false);
     }
   });
 });

@@ -5,6 +5,7 @@ import {
   CONSENT_DOCUMENTS,
   CONTRACT_TERMS,
   LEGAL_FIRST_EFFECTIVE_DATE,
+  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
   LINK_REPEAT_WINDOW_SECONDS,
   NICKNAME_HOLD_DAYS,
   PAYMENT_REFUND_WINDOW_DAYS,
@@ -51,9 +52,11 @@ import {
 } from './privacy';
 import { PRIVACY_2026_11_28 } from './privacy-2026-11-28';
 import { PRIVACY_2026_11_29 } from './privacy-2026-11-29';
+import { PRIVACY_2026_11_30 } from './privacy-2026-11-30';
 import { REFUND } from './refund';
 import { SERVICE_FACTS, SERVICE_FACT_LIST } from './service-facts';
 import { TERMS } from './terms';
+import { TERMS_2026_11_28 } from './terms-2026-11-28';
 import { UnknownTemplateKeyError, fillTemplate, templateKeys } from './template';
 import {
   LEGAL_DOCUMENT_KINDS,
@@ -249,17 +252,21 @@ function fingerprint(strings: readonly string[]): string {
  * retention figure it reads (service-facts.ts, copy.ts, POLICY_RETENTION_DAYS …). An archived
  * version is a literal copy (versions.ts), so its pin never moves; add one here when a version is
  * archived. #137's three versions took effect on LEGAL_FIRST_EFFECTIVE_DATE: their pins never move,
- * and the next revision of each freezes it (the policy's is in privacy-2026-11-28.ts). #339's
- * (ADR-0181) took effect on 2026-11-29 and is frozen in privacy-2026-11-29.ts, its pin unchanged.
- * #137's mail service revision (ADR-0182) has not taken effect until its pull request is merged
- * and deployed, and is re-pinned with PINNED if its 시행일 (PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE),
- * which its 부칙 writes out, moves to the deploy day.
+ * and the next revision of each freezes it (the policy's is in privacy-2026-11-28.ts, the terms' in
+ * terms-2026-11-28.ts). #339's (ADR-0181) took effect on 2026-11-29 and is frozen in
+ * privacy-2026-11-29.ts, #137's mail service revision (ADR-0182) on 2026-11-30 and is frozen in
+ * privacy-2026-11-30.ts, their pins unchanged. #357's revision (ADR-0200) of the terms and the
+ * policy has not taken effect until its pull request is merged and deployed, and is re-pinned with
+ * PINNED (consent-texts.test.ts) if its 시행일 (LEGAL_HIDE_REQUEST_EFFECTIVE_DATE), which its
+ * 부칙 writes out, moves to the deploy day.
  */
 const VERSION_FINGERPRINTS: Readonly<Record<string, string>> = {
   [`terms:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '88d1d59a8646b5eb',
+  [`terms:${LEGAL_HIDE_REQUEST_EFFECTIVE_DATE}`]: '4165d9834c1c2b63',
   [`privacy:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '2eb446a4f4d62e91',
   'privacy:2026-11-29': '037f491e1904d9a6',
   [`privacy:${PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE}`]: 'c08c857ab33dccd2',
+  [`privacy:${LEGAL_HIDE_REQUEST_EFFECTIVE_DATE}`]: '8f09ebf1e76b8d77',
   [`refund:${LEGAL_FIRST_EFFECTIVE_DATE}`]: '59a9c170d1ed38da',
 };
 
@@ -281,17 +288,23 @@ describe('the versions of the three documents (owner answer 137-2c, #137)', () =
       expect(legalVersionParams(kind), kind).toEqual(dates.map((date) => ({ date })));
       expect(legalVersionPath(kind, dates.at(-1)!)).toBe(`/${kind}/${dates.at(-1)!}`);
     }
-    // #137's revision is the first that takes effect; #339's (ADR-0181) the policy's second and
-    // #137's mail service revision (ADR-0182) its third, each earlier one archived before it as a
-    // literal copy.
-    expect(LEGAL_VERSIONS.terms.map(effectiveDateOf)).toEqual([LEGAL_FIRST_EFFECTIVE_DATE]);
+    // #137's revision is the first that takes effect; #339's (ADR-0181) the policy's second,
+    // #137's mail service revision (ADR-0182) its third and #357's (ADR-0200) its fourth and the
+    // terms' second, each earlier one archived before it as a literal copy.
+    expect(LEGAL_VERSIONS.terms.map(effectiveDateOf)).toEqual([
+      LEGAL_FIRST_EFFECTIVE_DATE,
+      LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
+    ]);
+    expect(LEGAL_VERSIONS.terms[0]).toBe(TERMS_2026_11_28);
     expect(LEGAL_VERSIONS.privacy.map(effectiveDateOf)).toEqual([
       LEGAL_FIRST_EFFECTIVE_DATE,
       PRIVACY_EXPIRED_SESSIONS_EFFECTIVE_DATE,
       PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
+      LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
     ]);
     expect(LEGAL_VERSIONS.privacy[0]).toBe(PRIVACY_2026_11_28);
     expect(LEGAL_VERSIONS.privacy[1]).toBe(PRIVACY_2026_11_29);
+    expect(LEGAL_VERSIONS.privacy[2]).toBe(PRIVACY_2026_11_30);
     expect(LEGAL_VERSIONS.refund.map(effectiveDateOf)).toEqual([LEGAL_FIRST_EFFECTIVE_DATE]);
   });
 
@@ -771,7 +784,7 @@ describe("the customer centre's mail at Google Workspace (#137, ADR-0182)", () =
     expect(rows).toEqual([
       [
         '고객센터 주소({{email}})로 주고받은 메일(보낸 사람의 이메일 주소와 이름, 제목·본문·첨부 파일과 그 안에 적은 정보, 받은 시각과 발신 인증 결과 같은 메일의 머리 정보, 회사가 보낸 회신, 운영자가 메일에 단 표시와 메모)',
-        '문의와 불만 처리, 휴대전화 번호 변경, 제재 이의, 결과 확정 뒤의 판정 오류 제보, 개인정보 보호책임자에게 하는 요구의 처리와 회신',
+        '문의와 불만 처리, 휴대전화 번호 변경, 제재 이의, 거래 중 시장의 조기 결과 제보, 결과 확정 뒤의 판정 오류 제보, 권리침해 글의 숨김 요청, 개인정보 보호책임자에게 하는 요구의 처리와 회신',
         '보관 기간은 같은 대화의 마지막 메일을 받거나 보낸 때부터 1,095일이며, 탈퇴한 뒤에도 그 기간까지 보관합니다. 기간이 지난 메일은 메일함의 자동 삭제 설정으로 지우고, 처리 중인 문의·요구와 제재 이의의 메일은 처리가 끝날 때까지 보관합니다.',
       ],
     ]);
@@ -789,7 +802,7 @@ describe("the customer centre's mail at Google Workspace (#137, ADR-0182)", () =
     ).toEqual([
       [
         '고객센터 전화로 받은 문의와 요구(건 사람의 전화번호와 통화 시각, 말한 요구의 내용)',
-        '문의와 불만 처리, 결과 확정 뒤의 판정 오류 제보, 개인정보에 관한 권리 요구의 처리와 회신(본인확인한 휴대전화 번호로 다시 걸어 하는 본인 확인 포함)',
+        '문의와 불만 처리, 거래 중 시장의 조기 결과 제보, 결과 확정 뒤의 판정 오류 제보, 개인정보에 관한 권리 요구의 처리와 회신(본인확인한 휴대전화 번호로 다시 걸어 하는 본인 확인 포함)',
         '요구의 내용은 따로 적어 두지 않습니다. 고객센터 전화기의 통화 기록은 그 문의·요구의 처리가 끝나면 지웁니다.',
       ],
     ]);
@@ -884,7 +897,7 @@ describe("the customer centre's mail at Google Workspace (#137, ADR-0182)", () =
   it('says how to refuse it, and what is left by the phone (137-13)', () => {
     // 법 제28조의8 제2항 제5호: the way, and its effect.
     expect(raw).toContain(
-      '국외 이전을 원하지 않으면 고객센터 주소로 메일을 보내지 않고 회사가 보낸 메일에 답장하지 않는 방법으로 거부할 수 있습니다. 이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 위임장 제출은 할 수 없습니다. 그 밖의 문의와 개인정보에 관한 권리 요구(이미 보낸 메일의 삭제 요구를 포함합니다)는 고객센터 전화({{phone}})로 할 수 있습니다. MY의 설정 화면에서 하는 확인과 수정, 신고, 판정 이의, 시장 제안, 탈퇴는 국외 이전 없이 그대로 할 수 있습니다.',
+      '국외 이전을 원하지 않으면 고객센터 주소로 메일을 보내지 않고 회사가 보낸 메일에 답장하지 않는 방법으로 거부할 수 있습니다. 이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 권리침해 글의 숨김 요청, 위임장 제출은 할 수 없습니다. 그 밖의 문의와 개인정보에 관한 권리 요구(이미 보낸 메일의 삭제 요구를 포함합니다)는 고객센터 전화({{phone}})로 할 수 있습니다. MY의 설정 화면에서 하는 확인과 수정, 신고, 판정 이의, 시장 제안, 탈퇴는 국외 이전 없이 그대로 할 수 있습니다.',
     );
     // The rights clause: the officer's address or the customer centre's phone — the number only
     // by the customer centre's email, since the phone does not take it (137-13).
@@ -927,6 +940,66 @@ describe("the customer centre's mail at Google Workspace (#137, ADR-0182)", () =
       .match(/제\d+조/g);
     // In order: 제3조 (twice), the processors' table, 제7조's period, 파기, the security measures.
     expect(own).toEqual(['제2조', '제2조', '제7조', '제2조', '제7조', '제7조']);
+  });
+});
+
+describe("#357's revision: the request to hide and the early-result tips (ADR-0196, ADR-0200)", () => {
+  const REQUEST =
+    '회원이 아닌 사람을 포함해 누구나 자신의 권리를 침해한 글·댓글의 숨김을 고객센터 이메일({{email}})로 요청할 수 있습니다. 요청에는 요청하는 사람, 대상 글·댓글, 침해의 내용과 그 근거를 적습니다. 운영자는 그 글·댓글이 제13조의 금지 행위인지 제2항에 따라 판단하고, 금지 행위이면 숨깁니다. 회사는 요청한 사람에게 숨겼는지를 이메일로 알립니다. 숨김을 받은 회원은 제4항에 따라 제재 이의를 낼 수 있습니다.';
+
+  it('terms: anyone asks by email, judged under the rules as they are, and is told (357-6)', () => {
+    const article = (heading: string) =>
+      TERMS.sections.findIndex((section) => section.heading === heading);
+    // 제14조 keeps its six 항 and adds the seventh; no article moves (ADR-0196 결정 7).
+    const actions = TERMS.sections[article('운영 조치와 제재 이의')]!;
+    expect(
+      sectionHeading('article', article('운영 조치와 제재 이의'), '운영 조치와 제재 이의'),
+    ).toBe('제14조(운영 조치와 제재 이의)');
+    expect(sectionHeading('article', article('금지 행위'), '금지 행위')).toBe('제13조(금지 행위)');
+    const list = actions.blocks[0]!;
+    expect(list.kind === 'list' && list.items).toHaveLength(7);
+    expect(list.kind === 'list' && list.items[6]).toBe(REQUEST);
+    expect(TERMS.sections.map((section) => section.heading)).toEqual(
+      TERMS_2026_11_28.sections.map((section) => section.heading),
+    );
+    // The 항 it points at: the prohibited post (제13조 7호), the operator's judgement case by case
+    // (제2항) and the appeal (제4항) — no temporary hide and no new power (ADR-0196 결정 6).
+    expect(text(TERMS)).toContain('다른 사람의 권리를 침해하는 글을 올리는 행위');
+    expect(text(TERMS)).toContain('운영자가 건마다 판단합니다');
+    expect(text(TERMS)).not.toMatch(/임시|30일 이내|즉시 중단|수령인/);
+    // #137's version had no route for one who is not a member.
+    expect(text(TERMS_2026_11_28)).not.toContain('회원이 아닌 사람');
+    expect(legalDocumentStrings(TERMS_2026_11_28)).not.toContain(REQUEST);
+  });
+
+  it('privacy: the purposes, the mail and phone rows, and what only mail can do (357-3, 357-6, 363-2)', () => {
+    const privacy = text(PRIVACY);
+    expect(privacy).toContain(
+      '고객 지원: 문의와 불만 처리, 거래 중 시장의 조기 결과 제보와 권리침해 글의 숨김 요청의 처리와 회신, 약관 변경 등 중요한 사항의 안내',
+    );
+    // Who gives the information: the customer centre's mail and phone take it from anyone.
+    expect(privacy).toContain('고객센터에 메일을 보내거나 전화한 사람이 알려 주거나');
+    const rows = tableRows(PRIVACY, '처리하는 개인정보와 보유 기간');
+    const purpose = (start: string) => rows.find(([item]) => item?.startsWith(start))?.[1] ?? '';
+    // The tips by mail and phone, the requests by mail only (357-6).
+    expect(purpose('고객센터 주소({{email}})로 주고받은 메일(')).toContain(
+      '거래 중 시장의 조기 결과 제보',
+    );
+    expect(purpose('고객센터 주소({{email}})로 주고받은 메일(')).toContain(
+      '권리침해 글의 숨김 요청',
+    );
+    expect(purpose('고객센터 전화로 받은 ')).toContain('거래 중 시장의 조기 결과 제보');
+    expect(purpose('고객센터 전화로 받은 ')).not.toContain('숨김 요청');
+    // One who refuses the transfer abroad cannot make the request (363-2).
+    expect(privacy).toContain(
+      '이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 권리침해 글의 숨김 요청, 위임장 제출은 할 수 없습니다.',
+    );
+    // The items are as they were: the mail's row already holds whatever a sender sends.
+    expect(rows.map(([item]) => item)).toEqual(
+      tableRows(PRIVACY_2026_11_30, '처리하는 개인정보와 보유 기간').map(([item]) => item),
+    );
+    expect(text(PRIVACY_2026_11_30)).not.toContain('조기 결과 제보');
+    expect(text(PRIVACY_2026_11_30)).not.toContain('숨김 요청');
   });
 });
 

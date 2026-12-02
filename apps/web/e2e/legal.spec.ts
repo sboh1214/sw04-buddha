@@ -8,17 +8,23 @@ import { expect, expectNoSideScroll, test } from './helpers';
  * page of its own (`/terms/<시행일>`, owner answer 137-2c) — a date no version has is not found.
  * The terms and the privacy item are agreed to at the version their 시행일 names (#57-5), so the
  * consent step's versions are the dates these pages show. The 개인정보처리방침 has a second version
- * (#339, ADR-0181) and a third (#137's mail service revision, ADR-0182): each earlier one stays
- * readable at its own address, marked as past.
+ * (#339, ADR-0181), a third (#137's mail service revision, ADR-0182) and a fourth (#357's revision,
+ * ADR-0200), and the 이용약관 a second (#357's revision): each earlier one stays readable at its own
+ * address, marked as past.
  */
 
 const DOCUMENTS = [
-  { kind: 'terms', title: copy.legalTermsTitle, consent: E2E_CONSENT_VERSIONS.terms, past: [] },
+  {
+    kind: 'terms',
+    title: copy.legalTermsTitle,
+    consent: E2E_CONSENT_VERSIONS.terms,
+    past: ['2026-11-28'],
+  },
   {
     kind: 'privacy',
     title: copy.legalPrivacyTitle,
     consent: E2E_CONSENT_VERSIONS.privacy,
-    past: ['2026-11-28', '2026-11-29'],
+    past: ['2026-11-28', '2026-11-29', '2026-11-30'],
   },
   { kind: 'refund', title: copy.legalRefundTitle, consent: undefined, past: [] },
 ] as const;

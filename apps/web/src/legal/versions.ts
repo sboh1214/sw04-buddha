@@ -2,8 +2,10 @@ import type { LegalDocument } from './document';
 import { PRIVACY } from './privacy';
 import { PRIVACY_2026_11_28 } from './privacy-2026-11-28';
 import { PRIVACY_2026_11_29 } from './privacy-2026-11-29';
+import { PRIVACY_2026_11_30 } from './privacy-2026-11-30';
 import { REFUND } from './refund';
 import { TERMS } from './terms';
+import { TERMS_2026_11_28 } from './terms-2026-11-28';
 
 /**
  * Every version of the three legal documents that took effect (owner answer 137-2c, #137,
@@ -27,10 +29,12 @@ export type LegalDocumentKind = (typeof LEGAL_DOCUMENT_KINDS)[number];
 export const LEGAL_VERSIONS: Readonly<
   Record<LegalDocumentKind, readonly [LegalDocument, ...LegalDocument[]]>
 > = {
-  terms: [TERMS],
+  // #137's version, then #357's revision (ADR-0200), which adds the request procedure.
+  terms: [TERMS_2026_11_28, TERMS],
   // #137's version, then #339's (ADR-0181), which states the expired sessions' period, then #137's
-  // mail service revision (ADR-0182), which adds the customer-centre mail and its transfer abroad.
-  privacy: [PRIVACY_2026_11_28, PRIVACY_2026_11_29, PRIVACY],
+  // mail service revision (ADR-0182), which adds the customer-centre mail and its transfer abroad,
+  // then #357's revision (ADR-0200), which adds the early-result tips and the requests to hide.
+  privacy: [PRIVACY_2026_11_28, PRIVACY_2026_11_29, PRIVACY_2026_11_30, PRIVACY],
   refund: [REFUND],
 };
 

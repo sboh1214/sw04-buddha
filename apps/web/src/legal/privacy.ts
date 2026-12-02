@@ -1,6 +1,6 @@
 import {
   NICKNAME_HOLD_DAYS,
-  PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
+  LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
   WRITE_LIMIT_DAY_SECONDS,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -22,7 +22,11 @@ import { retentionPeriodText as kept } from './retention-periods';
  * (ADR-0182) to name Google Workspace, which receives, sends and keeps the customer centre's mail
  * outside Korea (owner answers 137-11 to 137-14): the mail's row, the processor and the transfer
  * abroad (제7조, made public under 법 제28조의8 제1항 제3호 가목 — the later articles move down
- * one). #137's version is frozen in privacy-2026-11-28.ts, #339's in privacy-2026-11-29.ts.
+ * one), and by #357 (ADR-0196, ADR-0200) to add the early-result tips (mail and phone) and the
+ * requests to hide a post that infringes someone's rights (mail only) to the purposes, and the
+ * requests to what only mail can do (owner answers 357-3, 357-6 and 363-2). #137's version is
+ * frozen in privacy-2026-11-28.ts, #339's in privacy-2026-11-29.ts, the mail service revision's in
+ * privacy-2026-11-30.ts.
  * Business facts are `{{placeholders}}` (business-info.ts). No external legal review (D11).
  *
  * - **Items.** better-auth's `user`/`account`/`session` (email, password hash, the social provider's
@@ -110,7 +114,7 @@ const WRITE_RECORD_HOURS = WRITE_LIMIT_DAY_SECONDS / 3_600;
 export const PRIVACY: LegalDocument = {
   title: copy.legalPrivacyTitle,
   numbering: 'article',
-  effectiveDate: PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE,
+  effectiveDate: LEGAL_HIDE_REQUEST_EFFECTIVE_DATE,
   intro: [
     paragraph(
       '회사(상호: {{companyName}}, 이하 "회사")는 「개인정보 보호법」 등 관계 법령에 따라 {{serviceName}} 서비스 이용자의 개인정보를 보호하고, 이와 관련한 고충을 빠르고 원활하게 처리하기 위해 다음과 같이 개인정보처리방침을 정하여 공개합니다.',
@@ -130,7 +134,7 @@ export const PRIVACY: LegalDocument = {
           '관심 시장과 알림, 최근 검색어',
           '시장 제안과 판정 이의의 처리',
           '운영과 보안: 신고와 운영 조치, 제재 이의, 작성 빈도 제한과 반복 링크 검토, 부정 이용 방지, 장애 대응',
-          '고객 지원: 문의와 불만 처리, 약관 변경 등 중요한 사항의 안내',
+          '고객 지원: 문의와 불만 처리, 거래 중 시장의 조기 결과 제보와 권리침해 글의 숨김 요청의 처리와 회신, 약관 변경 등 중요한 사항의 안내',
           '서비스 개선을 위한 통계(관측 지표): 체결·정산·커뮤니티·신고 기록, 관심 등록 이력, 시장 방문 기록의 집계',
         ),
       ],
@@ -139,7 +143,7 @@ export const PRIVACY: LegalDocument = {
       heading: '처리하는 개인정보의 항목과 보유 기간',
       blocks: [
         paragraph(
-          '회사는 다음 개인정보를 처리하고, 표에 적은 기간 동안 보유합니다. 개인정보는 회원이 직접 입력하거나, 회원의 동의에 따라 소셜 로그인 제공자에게서 받거나, 서비스를 이용하는 과정에서 생성됩니다.',
+          '회사는 다음 개인정보를 처리하고, 표에 적은 기간 동안 보유합니다. 개인정보는 회원이 직접 입력하거나, 고객센터에 메일을 보내거나 전화한 사람이 알려 주거나, 회원의 동의에 따라 소셜 로그인 제공자에게서 받거나, 서비스를 이용하는 과정에서 생성됩니다.',
         ),
         table(
           '처리하는 개인정보와 보유 기간',
@@ -252,12 +256,12 @@ export const PRIVACY: LegalDocument = {
             ],
             [
               '고객센터 주소({{email}})로 주고받은 메일(보낸 사람의 이메일 주소와 이름, 제목·본문·첨부 파일과 그 안에 적은 정보, 받은 시각과 발신 인증 결과 같은 메일의 머리 정보, 회사가 보낸 회신, 운영자가 메일에 단 표시와 메모)',
-              '문의와 불만 처리, 휴대전화 번호 변경, 제재 이의, 결과 확정 뒤의 판정 오류 제보, 개인정보 보호책임자에게 하는 요구의 처리와 회신',
+              '문의와 불만 처리, 휴대전화 번호 변경, 제재 이의, 거래 중 시장의 조기 결과 제보, 결과 확정 뒤의 판정 오류 제보, 권리침해 글의 숨김 요청, 개인정보 보호책임자에게 하는 요구의 처리와 회신',
               `보관 기간은 같은 대화의 마지막 메일을 받거나 보낸 때부터 ${CUSTOMER_MAIL_RETENTION_DAYS.toLocaleString('ko-KR')}일이며, 탈퇴한 뒤에도 그 기간까지 보관합니다. 기간이 지난 메일은 메일함의 자동 삭제 설정으로 지우고, 처리 중인 문의·요구와 제재 이의의 메일은 처리가 끝날 때까지 보관합니다.`,
             ],
             [
               '고객센터 전화로 받은 문의와 요구(건 사람의 전화번호와 통화 시각, 말한 요구의 내용)',
-              '문의와 불만 처리, 결과 확정 뒤의 판정 오류 제보, 개인정보에 관한 권리 요구의 처리와 회신(본인확인한 휴대전화 번호로 다시 걸어 하는 본인 확인 포함)',
+              '문의와 불만 처리, 거래 중 시장의 조기 결과 제보, 결과 확정 뒤의 판정 오류 제보, 개인정보에 관한 권리 요구의 처리와 회신(본인확인한 휴대전화 번호로 다시 걸어 하는 본인 확인 포함)',
               '요구의 내용은 따로 적어 두지 않습니다. 고객센터 전화기의 통화 기록은 그 문의·요구의 처리가 끝나면 지웁니다.',
             ],
             [
@@ -374,7 +378,7 @@ export const PRIVACY: LegalDocument = {
           ],
         ),
         paragraph(
-          '국외 이전을 원하지 않으면 고객센터 주소로 메일을 보내지 않고 회사가 보낸 메일에 답장하지 않는 방법으로 거부할 수 있습니다. 이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 위임장 제출은 할 수 없습니다. 그 밖의 문의와 개인정보에 관한 권리 요구(이미 보낸 메일의 삭제 요구를 포함합니다)는 고객센터 전화({{phone}})로 할 수 있습니다. MY의 설정 화면에서 하는 확인과 수정, 신고, 판정 이의, 시장 제안, 탈퇴는 국외 이전 없이 그대로 할 수 있습니다.',
+          '국외 이전을 원하지 않으면 고객센터 주소로 메일을 보내지 않고 회사가 보낸 메일에 답장하지 않는 방법으로 거부할 수 있습니다. 이 경우 메일로만 할 수 있는 휴대전화 번호 변경, 제재 이의, 권리침해 글의 숨김 요청, 위임장 제출은 할 수 없습니다. 그 밖의 문의와 개인정보에 관한 권리 요구(이미 보낸 메일의 삭제 요구를 포함합니다)는 고객센터 전화({{phone}})로 할 수 있습니다. MY의 설정 화면에서 하는 확인과 수정, 신고, 판정 이의, 시장 제안, 탈퇴는 국외 이전 없이 그대로 할 수 있습니다.',
         ),
       ],
     },
@@ -473,7 +477,7 @@ export const PRIVACY: LegalDocument = {
   ],
   addendum: [
     paragraph(
-      `이 개인정보처리방침은 ${effectiveDateText(PRIVACY_MAIL_SERVICE_EFFECTIVE_DATE)}부터 시행합니다.`,
+      `이 개인정보처리방침은 ${effectiveDateText(LEGAL_HIDE_REQUEST_EFFECTIVE_DATE)}부터 시행합니다.`,
     ),
   ],
 };
