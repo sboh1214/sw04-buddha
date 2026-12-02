@@ -422,16 +422,32 @@ test.describe('근거 글', () => {
     await expect(card(page, postId).getByTestId('post-author-name')).toHaveText(
       me.profile.nickname,
     );
-    // The market filter: picked by its title in the list's own picker, then cleared.
+    // The market filter: picked by its title in the list's own picker, then cleared. Each swaps
+    // the control, and the one that took its place takes focus (ADR-0206).
     await page.goto('/community');
-    await page.getByTestId('community-market-pick').click();
+    const marketPick = page.getByTestId('community-market-pick');
+    await marketPick.click();
     await pickMarket(page, 'community-market-picker', market);
     await expect(page).toHaveURL(`/community?market=${market.id}`);
     await expect(page.getByTestId('community-market-filter')).toContainText(market.title);
+    await expect(page.getByTestId('community-market-clear')).toBeFocused();
     await expect(card(page, postId)).toBeVisible();
     await page.getByTestId('community-market-clear').click();
     await expect(page).toHaveURL('/community');
     await expect(page.getByTestId('community-market-filter')).toHaveCount(0);
+    await expect(marketPick).toBeFocused();
+    // A picker left open while Back sets the market is closed: letting that market go brings the
+    // button back, not the open picker.
+    await marketPick.click();
+    await expect(page.getByTestId('community-market-picker')).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(`/community?market=${market.id}`);
+    await expect(page.getByTestId('community-market-picker')).toHaveCount(0);
+    await page.getByTestId('community-market-clear').click();
+    await expect(page).toHaveURL('/community');
+    await expect(marketPick).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('community-market-picker')).toHaveCount(0);
+    await expect(marketPick).toBeFocused();
     await page.goto(`/community?market=${other.id}`);
     await expect(page.getByTestId('community-empty')).toHaveText(copy.communityEmptyFiltered);
     // The category select, within a search: the market's top-level category finds it, another
