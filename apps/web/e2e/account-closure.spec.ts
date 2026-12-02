@@ -238,6 +238,10 @@ test.describe('탈퇴', () => {
     await expect(page.getByTestId('closure-phone-records')).toHaveText(copy.closurePhoneRecords);
     await expect(page.getByTestId('closure-kept')).toHaveText(copy.closureKept);
     await expect(page.getByTestId('closure-start-grant')).toHaveText(copy.closureStartGrant);
+    // Last, where the privacy policy lists what stays (owner answer 2026-12-02, ADR-0203).
+    await expect(page.getByTestId('closure-privacy-pointer')).toHaveText(
+      copy.closurePrivacyPointer,
+    );
     // Nothing proposed, so nothing of proposals (#77, owner decision 2026-10-24 — proposals.spec.ts
     // shows the line to an account with one waiting).
     await expect(page.getByTestId('closure-proposals')).toHaveCount(0);
@@ -537,13 +541,20 @@ test.describe('탈퇴', () => {
     expect((await meOf(page.request)).startGrant?.status).toBe('granted');
 
     // Owner decision 2026-10-23 (3차) 9: the line, for an account whose start Coin was paid, under
-    // what stays and above the irreversibility (ADR-0086 7-33).
+    // what stays and above the irreversibility (ADR-0086 7-33), with only the privacy policy's line
+    // after it (ADR-0203).
     await openClosure(page);
     await expect(page.getByTestId('closure-start-grant')).toHaveText(copy.closureStartGrant);
     const lines = page.getByTestId('closure-deleted').locator('xpath=../*');
     expect(
       await lines.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid'))),
-    ).toEqual(['closure-deleted', 'closure-phone-records', 'closure-kept', 'closure-start-grant']);
+    ).toEqual([
+      'closure-deleted',
+      'closure-phone-records',
+      'closure-kept',
+      'closure-start-grant',
+      'closure-privacy-pointer',
+    ]);
     const line = await page.getByTestId('closure-start-grant').boundingBox();
     const irreversible = await page.getByTestId('closure-irreversible').boundingBox();
     expect(irreversible!.y).toBeGreaterThan(line!.y);

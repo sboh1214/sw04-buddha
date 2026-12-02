@@ -71,6 +71,7 @@ describe('the confirmation screen', () => {
       // for #184's retention period (ADR-0070 2차 답 1).
       { testId: 'closure-phone-records', text: copy.closurePhoneRecords },
       { testId: 'closure-kept', text: copy.closureKept },
+      { testId: 'closure-privacy-pointer', text: copy.closurePrivacyPointer },
     ]);
     expect(copy.closurePhoneRecords).toBe(
       '휴대전화 본인확인 기록(번호·실명)은 보존기간 동안 보관된 뒤 지워집니다.',
@@ -81,7 +82,9 @@ describe('the confirmation screen', () => {
 
   it('tells only an account whose start Coin was paid that its number gets none again (owner decision 2026-10-23 (3차) 9)', () => {
     const lines = closureLines(check({ startGrantReceived: true }));
-    expect(lines.at(-1)).toEqual({ testId: 'closure-start-grant', text: copy.closureStartGrant });
+    // The last of what is said of this account, with only the privacy policy's line after it
+    // (ADR-0203).
+    expect(lines.at(-2)).toEqual({ testId: 'closure-start-grant', text: copy.closureStartGrant });
     expect(copy.closureStartGrant).toBe(
       '같은 휴대전화 번호로 다시 가입해도 시작 Coin은 다시 받을 수 없습니다.',
     );
@@ -91,6 +94,7 @@ describe('the confirmation screen', () => {
       'closure-deleted',
       'closure-phone-records',
       'closure-kept',
+      'closure-privacy-pointer',
     ]);
     // No other limit counted by number is mentioned (the same answer).
     expect(copy.closureStartGrant).not.toMatch(/한도|신고|좋아요|제안|빈도/);
@@ -107,6 +111,7 @@ describe('the confirmation screen', () => {
       { testId: 'closure-phone-records', text: copy.closurePhoneRecords },
       { testId: 'closure-kept', text: copy.closureKept },
       line,
+      { testId: 'closure-privacy-pointer', text: copy.closurePrivacyPointer },
     ]);
     // None proposed, or every one decided or retracted (the API says false): nothing is said.
     expect(closureLines(check({ pendingProposals: false }))).not.toContainEqual(line);
@@ -122,10 +127,33 @@ describe('the confirmation screen', () => {
       'closure-kept',
       'closure-proposals',
       'closure-start-grant',
+      'closure-privacy-pointer',
     ]);
     // Nothing of the proposal limits counted by number (owner decision 2026-10-19 15, the start
     // Coin's line likewise).
     expect(copy.closureProposals).not.toMatch(/한도|번호|건/);
+  });
+
+  it('names what the closure deletes at once and ends with where the privacy policy lists what stays (owner answer 2026-12-02, ADR-0203)', () => {
+    // 시간대 ((3차) 6), 관심 시장 and 검색 기록 (#57-18) and 알림 (53-7) added to what goes at once.
+    expect(copy.closureDeleted).toBe(
+      '닉네임·프로필 이미지·소개·관심 카테고리·시간대, 관심 시장·검색 기록·알림과 이메일·로그인 수단은 곧바로 지워집니다.',
+    );
+    expect(copy.closurePrivacyPointer).toBe(
+      '탈퇴한 뒤에도 남는 기록과 그 보관 기간은 개인정보처리방침에서 확인할 수 있습니다.',
+    );
+    // The last line on every screen, whatever else the account is told.
+    for (const each of [
+      check(),
+      check({ startGrantReceived: true }),
+      check({ pendingProposals: true }),
+      check({ startGrantReceived: true, pendingProposals: true }),
+    ]) {
+      expect(closureLines(each).at(-1)).toEqual({
+        testId: 'closure-privacy-pointer',
+        text: copy.closurePrivacyPointer,
+      });
+    }
   });
 
   it('writes the Coin the closure forfeits as every screen writes Coin (#57-16)', () => {

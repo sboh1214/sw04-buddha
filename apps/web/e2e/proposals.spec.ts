@@ -710,7 +710,7 @@ test.describe('시장 제안', () => {
 
     // A 접수 proposal: the line, right under what stays (ADR-0089 7-34), and the start Coin's
     // line after it — the global setup gives this database a start Coin, so the account was paid
-    // one at the nickname step (#116, ADR-0109).
+    // one at the nickname step (#116, ADR-0109) — then the privacy policy's, last (ADR-0203).
     const waiting = await proposeThroughApi(page, `E2E 탈퇴 ${group}`);
     await openClosure(page);
     await expect(page.getByTestId('closure-proposals')).toHaveText(copy.closureProposals);
@@ -724,6 +724,7 @@ test.describe('시장 제안', () => {
       'closure-kept',
       'closure-proposals',
       'closure-start-grant',
+      'closure-privacy-pointer',
     ]);
 
     // It refuses nothing (ADR-0069 decision 4 #140): closed on the screen, home and signed out.
