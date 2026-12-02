@@ -19,7 +19,7 @@ import type { Route } from 'next';
 import Form from 'next/form';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PinnedNotices } from '@/components/notice/pinned-notices';
 import { MarketPicker } from '@/components/post/market-picker';
 import { PostCard } from '@/components/post/post-card';
@@ -56,6 +56,14 @@ const SKELETON_ROWS = [0, 1, 2, 3];
  * Every control writes to the URL and reads its value back out of the `filters` prop the server
  * normalised (the home's rule): the query string is the one source of truth, so a filtered list is
  * a link anyone can open.
+ *
+ * The market filter keeps MY's rules (`MarketFilterBar`, ADR-0143 결정 6 '시장'; here since
+ * ADR-0206). The picker is open only while no market is set, whichever way one was set: picked
+ * here, Back or Forward. The screen is not mounted again for a new address, so an open picker left
+ * behind would come back open when the market is let go. The chip replaces '시장 고르기' and the
+ * button comes back when the chip is let go, so the element that had focus is removed; after a
+ * pick or a clear made HERE, the control that took its place takes focus once the new address has
+ * rendered. A page load, a link or Back moves nothing.
  */
 export function CommunityScreen({
   filters,
@@ -73,6 +81,16 @@ export function CommunityScreen({
   const tree = groupCategories(categories.data ?? seeded ?? []);
   const { groups, unlisted } = searchCategoryOptions(tree, filters.category);
   const [picking, setPicking] = useState(false);
+  if (picking && filters.market !== undefined) setPicking(false);
+  const pickRef = useRef<HTMLButtonElement>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
+  const focusAfter = useRef<'pick' | 'clear' | null>(null);
+  useEffect(() => {
+    const wanted = filters.market === undefined ? 'pick' : 'clear';
+    const target = focusAfter.current;
+    focusAfter.current = null;
+    if (target === wanted) (wanted === 'pick' ? pickRef : clearRef).current?.focus();
+  }, [filters.market]);
   const go = (next: CommunityFilters) => router.push(communityPath(next) as Route);
 
   return (
@@ -101,6 +119,7 @@ export function CommunityScreen({
       <HStack gap="2" flexWrap="wrap" data-testid="community-filters">
         {filters.market === undefined ? (
           <Button
+            ref={pickRef}
             {...PILL_BUTTON}
             variant="outline"
             aria-expanded={picking}
@@ -123,9 +142,13 @@ export function CommunityScreen({
               {`${copy.communityFilterMarket}: ${marketTitle ?? copy.communityFilterMarketUnknown}`}
             </Text>
             <CloseButton
+              ref={clearRef}
               size="2xs"
               aria-label={copy.communityFilterMarketClear}
-              onClick={() => go({ ...filters, market: undefined })}
+              onClick={() => {
+                focusAfter.current = 'pick';
+                go({ ...filters, market: undefined });
+              }}
               data-testid="community-market-clear"
             />
           </HStack>
@@ -166,7 +189,11 @@ export function CommunityScreen({
           <MarketPicker
             prompt={copy.marketPickerFilterPrompt}
             onPick={(market) => {
+              // The picker (and the option that has focus) goes at once; the button holds focus
+              // until the chip that replaces it has come.
               setPicking(false);
+              pickRef.current?.focus();
+              focusAfter.current = 'clear';
               go({ ...filters, market: market.id });
             }}
             testId="community-market-picker"
