@@ -262,6 +262,7 @@ PLAN 부록 C의 다이어그램은 M4 이전 그림이라 위와 다르다(브�
 - **웹.** 지갑의 충전·쿠폰·결제 내역, 공개 `/charge`(404)와 푸터의 충전 안내 링크, 관리자 메뉴의 충전 상품·쿠폰·결제, `/admin/payments`의 환불 버튼을 그리지 않는다. 컴포넌트 파일은 남아 있다. 막힌 응답을 만나는 화면은 '이용할 수 없습니다.'만 보인다.
 - **결제 프로바이더는 mock 하나다**(`PAYMENT_PROVIDER=mock`, 돈이 움직이지 않고 바로 충전). 스마트로페이 연동(ADR-0042)은 다른 PG를 쓰기로 해 지웠고, `PAYMENT_PROVIDER=smartro`면 API가 기동하지 않는다. 운영 compose는 api에 `mock`을 그대로 준다.
 - **시험.** 보존한 충전·쿠폰·환불의 API 시험은 `createTestApp({ paidCoinSales: true })`로 판매를 켠 앱에서 돌고, `apps/api/src/payments/paid-coin-sales.test.ts`와 e2e `payment.spec.ts`가 닫힌 상태를 고정한다.
+- **다시 묻는 때**(오너 답 91-2·111-1, ADR-0198 결정 2). 유료 Coin 판매와 쿠폰(#111)은 보류다. 결제 사업자 가맹 신청·계약, 새 결제 사업자를 붙이는 코드, 판매나 쿠폰 사용을 여는 변경(스위치 켜기 포함), 약관·환불정책의 '지금은 판매하지 않음' 문장 고치기 가운데 가장 먼저 하는 일 전에 #91(0이 아닌 거래 수수료)을 먼저 여쭌 뒤 #111을 다시 여쭌다. 출시 값의 첫 재검토(133-25)와 공개 출시(#338) 때는 #111을 묻지 않는다. 넷이 가리키는 코드와 문장은 쓰는 쪽의 읽기다(ADR-0198 I-9·I-10) — 새 결제 사업자를 붙이는 코드는 `packages/shared/src/enums.ts`의 `PAYMENT_PROVIDERS`에 `mock` 밖의 값을 더하는 PR 등(API의 `PAYMENT_PROVIDER`는 이 목록의 값만 받는다), 판매나 쿠폰 사용을 여는 변경은 아래 '다시 열기'대로 `PAID_COIN_SALES_ENABLED`를 켜는 PR과 쿠폰 사용만 따로 여는 PR, 그 문장은 약관 제4조와 환불정책이 함께 쓰는 `apps/web/src/legal/cash-notice.ts`의 `LEGAL_NO_SALES_NOTICE`와 그 개정을 미리 적은 환불정책의 'Coin 판매를 시작할 때'다. 결제 사업자 가맹 신청·계약은 PR로 드러나지 않는다.
 - **다시 열기**(#111이 정한다). 상수를 `true`로 바꾸고, 닫힌 상태를 고정한 시험(`packages/shared/src/constants.test.ts`, 위 두 시험)을 고친 뒤 main에 머지한다(자동 배포). env·terraform·DB는 바꿀 것이 없다. 그대로 열면 충전은 mock이므로 실제 판매에는 다음 PG 연동이 먼저다.
 
 ## 관리자 계정과 2인 통제
