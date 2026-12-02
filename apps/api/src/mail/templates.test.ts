@@ -29,6 +29,23 @@ describe('mail templates', () => {
     );
   });
 
+  it('verification email reads right for sign-ups and for members’ resends (ADR-0202)', () => {
+    const mail = verificationEmail({ url });
+    expect(mail.subject).toBe('[buddha] 이메일 주소를 인증해 주세요');
+    expect(mail.text).toContain('buddha 계정에서 이 이메일 주소를 인증하는 메일입니다.');
+    expect(mail.text).toContain(
+      '아래 버튼을 눌러 이메일 주소를 인증해 주세요. 링크는 60분 동안만 유효합니다.',
+    );
+    expect(verificationEmail({ url, expiresInMinutes: 15 }).text).toContain('15분');
+    expect(mail.text).toContain('본인이 요청한 것이 아니라면 이 메일을 무시하셔도 됩니다.');
+    expect(mail.text).toContain(`인증하기: ${url}`);
+    expect(mail.html).toContain('>이메일 인증하기</a>');
+    // One mail for both, and the hook does not tell them apart: no thanks for signing up, and no
+    // '본인이 가입한 것이 아니라면' telling a member to ignore the mail they asked for.
+    expect(mail.text).not.toContain('가입');
+    expect(mail.html).not.toContain('가입');
+  });
+
   it('password reset email states the default 60 minute validity', () => {
     const mail = passwordResetEmail({ url });
     expect(mail.subject).toContain('비밀번호 재설정');

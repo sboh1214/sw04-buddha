@@ -46,17 +46,19 @@ function layout(title: string, paragraphs: string[], url: string, button: string
 }
 
 /**
- * 이메일 인증: 가입과 재발송의 링크 (better-auth `emailVerification.sendVerificationEmail`). 같은 훅이
- * 보내는 이메일 변경의 링크는 아래 두 양식이다 (ADR-0153).
+ * 이메일 인증: 가입과 재발송의 링크 (better-auth `emailVerification.sendVerificationEmail`). 같은
+ * 메일이 가입하는 사람(이메일 가입·재가입·소셜 가입, 가입 화면의 재발송)에게도, 이미 회원인
+ * 사람(로그인 화면·MY 설정의 재발송)에게도 가고 훅은 둘을 가르지 않으므로, 가입을 말하지 않는 중립
+ * 문구다 (ADR-0202). 같은 훅이 보내는 이메일 변경의 링크는 아래 두 양식이다 (ADR-0153).
  */
 export function verificationEmail(input: { url: string; expiresInMinutes?: number }): EmailContent {
   // better-auth default emailVerification.expiresIn is 3600 s.
   const minutes = input.expiresInMinutes ?? 60;
   const title = `[${SERVICE_NAME}] 이메일 주소를 인증해 주세요`;
   const paragraphs = [
-    `${SERVICE_NAME}에 가입해 주셔서 감사합니다.`,
+    `${SERVICE_NAME} 계정에서 이 이메일 주소를 인증하는 메일입니다.`,
     `아래 버튼을 눌러 이메일 주소를 인증해 주세요. 링크는 ${String(minutes)}분 동안만 유효합니다.`,
-    '본인이 가입한 것이 아니라면 이 메일을 무시하셔도 됩니다.',
+    '본인이 요청한 것이 아니라면 이 메일을 무시하셔도 됩니다.',
   ];
   return {
     subject: title,
