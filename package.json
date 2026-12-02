@@ -1,10 +1,10 @@
 {
   "name": "buddha",
   "private": true,
-  "packageManager": "pnpm@11.10.0",
+  "packageManager": "pnpm@11.28.13",
   "engines": {
     "node": ">=24.0.0",
-    "pnpm": ">=11.10.0"
+    "pnpm": ">=11.28.13"
   },
   "scripts": {
     "dev": "turbo run dev --env-mode=loose",

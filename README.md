@@ -22,7 +22,7 @@
 ## 요구 사항
 
 - **Node 24.** `.nvmrc`가 `24`, `package.json`의 `engines.node`가 `>=24.0.0`이다. nvm-windows는 `nvm install 24 && nvm use 24`, fnm은 `fnm use --install-if-missing`.
-- **pnpm 11.** 저장소가 `packageManager: "pnpm@11.10.0"`을 선언하지만, 그 값이 저절로 쓰이는 것은 **Corepack이 켜져 있을 때뿐이다.** 클론 직후 한 번 `corepack enable`을 실행한다(Node 24에 동봉되어 있다). 권한 오류가 나면 관리자 셸에서 한 번 실행하거나, Corepack을 쓰지 않고 `npm i -g pnpm@11`로 직접 설치한다 — `engines.pnpm`이 `>=11.10.0`이라 10.x로는 설치가 거절된다.
+- **pnpm 11.** 저장소가 `packageManager: "pnpm@11.28.13"`을 선언한다. Corepack이 켜져 있으면 Corepack이 이 판을 가져오고, 직접 설치한 pnpm 11도 판이 다르면 이 판을 내려받아 그것으로 실행한다(`pmOnFail: download` 기본값, ADR-0004·ADR-0201). 클론 직후 한 번 `corepack enable`을 실행한다(Node 24에 동봉되어 있다). 권한 오류가 나면 관리자 셸에서 한 번 실행하거나, Corepack을 쓰지 않고 `npm i -g pnpm@11`로 직접 설치한다 — `engines.pnpm`이 `>=11.28.13`이라 10.x로는 설치가 거절된다.
 - **Docker Desktop 4.22 이상이 실행 중일 것.** 설치되어 있는 것만으로는 부족하다. 엔진이 떠 있어야 `docker compose`가 동작한다(`docker compose version`으로 Compose 2.20.2 이상을 확인). 루트 `compose.yaml`의 `include`가 Compose 2.20.0을, `docker/docker-compose.yml`의 헬스체크 `start_interval`이 2.20.2 스키마를 요구하고, `start_interval`은 Docker Engine 25(Desktop 4.27) 이상에서만 실제로 적용된다(ADR-0014).
 - **Windows라면** 아래 [문제 해결](#문제-해결)의 첫 항목(WinNAT 예약 포트)을 기동 전에 먼저 읽는다. 안 읽으면 `docker compose up`이 bind 오류로 멈춘다.
 

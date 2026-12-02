@@ -75,7 +75,7 @@ NestJS 12 패키지 자체가 `"type": "module"`로 배포되고 `nest new` 기�
 ## ADR-0004 — pnpm 11 설정 위치, 빌드 스크립트 승인, 릴리스 연령 정책
 
 - 날짜: 2026-09-02
-- 상태: 채택
+- 상태: 채택, 일부 대체됨(ADR-0201: `packageManager`의 pnpm 판은 11.28.13 — 나머지 결정은 유효)
 
 ### 맥락
 
@@ -27336,6 +27336,99 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 - **시행일.** 병합·운영 배포가 2026-12-02(KST)가 아니면 그날로 고친다: 상수, e2e의 사본(`apps/web/src/lib/consent.test.ts`가 상수와 같은지 본다), `pnpm api:openapi`로 다시 만드는 계약, 그리고 바뀌는 문구 지문(`VERSION_FINGERPRINTS`와 `PINNED`의 새 판 — 부칙이 시행일을 적는다).
 - **병합 차례(357-2).** 사업자 정보 PR보다 먼저, #149의 대상 배포 sha 전에 병합하고 배포한다. #364(ADR-0194–0196) 뒤에 병합한다 — OPERATIONS의 '조기 결과 제보'와 '처리 중' 목록이 그 PR에 있다.
 - **GitHub(이 PR 밖).** #363을 닫고, #357과 #149에 이 ADR을 적는다.
+
+## ADR-0201 — pnpm을 11.10.0에서 11.28.13으로: 11.10.0에 걸린 공급자 권고 일곱(GHSA-c59q·vq4v·vx52·vhr2·xwqh·8phr와 CI 독립 실행 파일의 w8f5)과 pnpm에 묶인 undici의 GHSA-xjj6을 닫는다, Dependabot은 `packageManager`를 보지 않아 pnpm 권고는 손으로 본다, 11.29.x는 2026-12-06 뒤에 다시 본다, 남이 쓴 브랜치를 로컬에서 설치하는 위험은 남는다 — lockfile·실행 코드·마이그레이션·출시 설정 없음 (오너 답 2026-12-02)
+
+- 날짜: 2026-12-02
+- 상태: 채택 — 오너 답(2026-12-02). ADR-0004의 `packageManager` 판을 바꾼다(결과 3).
+
+이 ADR은 이슈 없이 오너에게 바로 여쭌 패키지 관리자 갱신을 기록한다. ADR-0132 결과('이 PR의 범위 밖')가 오너에게 따로 보고한 pnpm 11.10.0의 권고는 2026-11-20에 조사하고 11.28.12로 시험했지만 오너 결정을 기다렸다. 2026-12-02에 그 뒤 게시된 권고 셋(vhr2·8phr는 2026-11-28, xwqh는 12-02)을 더해 다시 조사했고, 오너가 추천안(11.28.13, 지금)을 골랐다(결정 1). 이 ADR을 쓰며 정한 것은 결정 5에 적었고, 그것은 오너 결정이 아니다.
+
+**마이그레이션과 출시 설정.** 없다.
+
+**API 계약.** 바뀌지 않는다.
+
+### 맥락
+
+- **판을 고정한 곳.** `package.json`의 `packageManager`(`pnpm@11.10.0`)와 `engines.pnpm`(`>=11.10.0`), Dockerfile의 `npm install -g pnpm@11.10.0`(npm의 JS 패키지를 이미지의 Node 24에서 돌린다), README의 요구 사항(ADR-0004). CI의 `.github/workflows/setup/action.yml`은 `pnpm/setup@v2`로 `packageManager`를 읽어 pnpm의 독립 실행 파일(`@pnpm/linux-x64`, Node 내장)을 받는다. 로컬은 Corepack이 `packageManager`의 JS 패키지를 받는다.
+- **11.10.0에 걸린 권고.** 앞의 일곱은 pnpm 저장소의 공급자 권고(`gh api /repos/pnpm/pnpm/security-advisories`)이고, 마지막은 pnpm이 묶어 내는 undici의 권고다. 아래 '남이 쓴 lockfile'은 남이 쓴 `pnpm-lock.yaml`·`pnpm-workspace.yaml`이나 새로 들인 의존성이 있어야 닿는다는 뜻이다.
+
+| 권고                         | 심각도     | 걸린 범위 → 수정판                        | 닿는 길                                                                                                                                                                       |
+| ---------------------------- | ---------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GHSA-c59q-g84q-2gj5          | high 7.1   | pnpm `>=11.0.0 <11.11.0` → 11.11.0        | 남이 쓴 lockfile — `packages` 키의 이름으로 가상 저장소 밖에 쓴다                                                                                                             |
+| GHSA-vq4v-j7r6-jq4m          | high 7.5   | pnpm `>=11.0.0 <11.11.0` → 11.11.0        | 남이 쓴 lockfile·새 tarball 의존성 — manifest의 `name`이 `node_modules` 밖으로 나간다(`--ignore-scripts`로도 막지 못한다)                                                     |
+| GHSA-vx52-2968-3vc6          | high 7.4   | pnpm `>=11.0.0 <11.11.0` → 11.11.0        | 남이 쓴 `pnpm-workspace.yaml` — 프록시 설정의 `${VAR}`로 환경 비밀이 밖으로 나간다                                                                                            |
+| GHSA-vhr2-359g-qgjm          | high 7.5   | pnpm `>=11.5.3 <11.28.5` → 11.28.5        | 남이 쓴 lockfile — `type: variations` 항목이 tarball URL 검사를 건너뛰고, 이름이 `allowBuilds`에 있으면 빌드 스크립트가 돈다(우리는 esbuild·msgpackr-extract가 `true`)        |
+| GHSA-xwqh-w7q3-hm98          | medium 5.4 | pnpm `>=11.0.9 <11.28.5` → 11.28.5        | git 의존성 — 묶인 심볼릭 링크로 저장소 밖의 파일을 복사한다(`--ignore-scripts`로도)                                                                                           |
+| GHSA-8phr-vrxr-cgqc          | medium 4.3 | pnpm `<11.28.1` → 11.28.1                 | 악성 tarball이 add·update·Dependabot으로 들어올 때 — gzip 폭탄으로 메모리를 다 쓴다(DoS). 이미 받은 tarball은 lockfile의 integrity 해시가 고정한다                            |
+| GHSA-w8f5-6m3h-r453          | medium     | `@pnpm/exe` `>=11.0.0 <11.28.8` → 11.28.8 | CI의 독립 실행 파일 — 내장 Node가 폐기된 eMudhra 중간 인증서를 믿는다. Docker와 로컬(JS 패키지, 시스템 Node)은 닿지 않는다                                                    |
+| GHSA-xjj6-f33q-929c (undici) | high       | undici `>=7.18.0 <7.30.1` → 7.30.1        | 모든 레지스트리 응답 — content-encoding이 많은 응답으로 DoS. 묶인 undici는 11.10.0이 7.28.0, 11.28.13이 7.30.1이다(두 판의 `dist/pnpm.mjs`에서 확인, pnpm 11.28.9부터 7.30.1) |
+
+- **우리 lockfile.** `type: variations`·`tarball:`·git·`file:` 항목이 없고 `link:`는 워크스페이스 importer뿐이다. 그래서 main과 우리 브랜치의 frozen 설치는 위의 lockfile·git 계열에 닿지 않는다. 실제로 더해지는 위험은 남이 쓴 브랜치를 로컬에서 설치할 때다. `ci.yml`은 `pull_request`에서 비밀 없이 돌고 PR이 `packageManager`로 자기 판을 고르므로, CI에 더해지는 위험은 없다.
+- **v12 전용.** GHSA-jg5c-8mvg-5wph(critical, pnpm `>=12.0.0 <12.10.0`)와 GHSA-xf7r-48j6-xg78(low, 범위 칸이 깨져 있고 설명이 12.14.0을 적는다)는 11.x에 닿지 않는다.
+- **Dependabot.** 저장소의 의존성 그래프(SBOM)에 pnpm이 없다 — Dependabot은 `packageManager`를 보지 않는다. c59q·vq4v·vx52는 2026-09부터 GitHub 전역 권고 DB에 있는데도 이 저장소에 pnpm 경고가 뜬 적이 없다. 나머지 넷(vhr2·xwqh·8phr·w8f5)은 전역 DB에 아직 없다.
+- **권고는 늦게 나온다.** vhr2·xwqh는 11.28.5(2026-10-06)에서, 8phr는 11.28.1(2026-09-28)에서 고쳐졌지만 2026-11-28·12-02에 게시됐다.
+- **후보.** 셋 다 위의 권고를 모두 닫는다.
+  - 11.28.12(2026-11-13T21:01Z): 2026-11-20에 시험한 판.
+  - 11.28.13(2026-11-17T20:01Z, 오늘 14.7일): 11.28.12 위의 patch 판. pnpm 팀이 2026-11-21 업그레이드 확인을 거쳐 `latest-11`로 올렸다. lockfile 쓰기(`write.ts`)·기본 설정(`defaultOptions.ts`)·내장 Node(26.13.1)·lockfile 판(`'9.0'`)이 11.28.12와 같다. 바뀐 해석(선택 peer #18162, 겹치는 overrides #18071)은 add·update 때만 닿는다.
+  - 11.29.0(2026-11-22T13:58Z, 9.9일): 지금의 `latest-11`. lockfile YAML 쓰기를 자체 emitter로, 읽기를 js-yaml 5로 바꿨다.
+- **발행 2주.** 조사는 발행 뒤 2주가 지난 판을 골랐다. 이 기준은 저장소에 적혀 있지 않다 — ADR-0004는 24시간(`minimumReleaseAge` 기본값)만 적는다.
+
+### 결정
+
+**1. 오너 답 (2026-12-02).** 세션의 질문으로 여쭈었고 이슈 댓글은 없다. '오너의 선택'은 고른 선택지의 이름 그대로다.
+
+| 질문                                                         | 오너 답                                                                                  |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| pnpm 11.10.0에 걸린 권고를 닫으려고 언제, 어느 판으로 올릴지 | **11.10.0에서 11.28.13으로 지금 올린다.** 오너의 선택: "11.28.13으로 지금 (Recommended)" |
+
+**2. 바꾼 곳.**
+
+- `package.json`의 `packageManager`를 `pnpm@11.28.13`으로. 로컬의 Corepack과 CI의 `pnpm/setup@v2`가 이 값을 읽으므로 `.github`는 고치지 않는다.
+- `engines.pnpm`을 `>=11.28.13`으로. 위생이다 — 브랜치가 `packageManager`로 자기 판을 고르므로 보안 통제가 아니다.
+- Dockerfile의 `npm install -g pnpm@11.28.13`(주석대로 `packageManager`를 따른다).
+- README 요구 사항의 pnpm 줄: 판, `engines.pnpm`, 그리고 '저절로 쓰이는 것은 Corepack이 켜져 있을 때뿐'. pnpm 11은 직접 설치한 것도 `packageManager`의 판이 다르면 그 판을 받아 실행한다(ADR-0004의 `pmOnFail: download`, 결과 2에서 확인).
+
+**3. 이 PR은 의존성을 add·update하지 않는다.** `pnpm-lock.yaml`·`pnpm-workspace.yaml`은 그대로다. 11.28.12 시험에서 첫 재해석이 peer 접미사 약 1,087줄을 바꿨고, 11.28.13은 peer 해석을 또 바꿨다(#18162). 그 차이는 다음 의존성 갱신 PR이 따로 본다.
+
+**4. 닫히지 않는 위험.** 남이 쓴 브랜치를 로컬에서 설치하는 위험은 남는다. 그 브랜치가 `packageManager`로 옛 판을 고르면 Corepack도 pnpm 11도 그 판을 쓰므로 우리 핀으로는 막지 못한다. vq4v·xwqh는 `--ignore-scripts`로도 막지 못한다.
+
+**5. 이 ADR을 쓰며 정한 것(오너 결정이 아니다).** 조사의 추천을 옮긴 것이다. 오너가 바꿀 수 있다.
+
+- **pnpm 권고는 손으로 본다.** Dependabot이 `packageManager`를 보지 않으므로 권고가 전역 DB에 들어가도 경고가 뜨지 않는다(맥락). 볼 곳은 pnpm 저장소의 공급자 권고(`gh api /repos/pnpm/pnpm/security-advisories`)와 릴리스 노트, 그리고 pnpm이 묶은 undici·내장 Node의 권고다. 얼마나 자주 볼지는 정하지 않았다.
+- **11.29.x는 2026-12-06 뒤에 다시 본다.** 11.29.0이 발행 2주를 넘는 때(2026-12-06T13:58Z)다. 11.29.0에는 권고가 아직 없는 보안 수정이 있다 — lockfile 항목에도 `blockExoticSubdeps`를 적용, 레지스트리 패키지가 선언한 `file:`·`link:` 하위 의존성 거절, 레지스트리 자격 증명은 HTTPS로만, `-g` 명령은 현재 디렉터리의 설정을 무시, 설정 파일의 `otp`를 읽지 않음. 나중에 그 수정에 붙는 권고가 11.28.13을 덮을 수 있고, 그 강화는 남은 위험인 남이 쓴 lockfile 계열을 좁힌다. `latest-11`이 이미 11.29.0이라 11.28.x에는 수정판이 더 나오지 않을 가능성이 크다. 11.29.0은 lockfile의 YAML 쓰기·읽기를 바꿨으므로, 그때 결과 2의 확인(특히 plain install 뒤 lockfile 바이트)을 다시 한다.
+- **물러설 판.** 11.28.13이 CI·Docker·배포에서 실패하면 시험한 11.28.12로 물러선다.
+
+### 확인하지 않은 것
+
+- **CI의 독립 실행 파일 경로.** `pnpm/setup@v2`(떠 있는 태그, 지금 v2.1.0 커밋 703c5262)가 `@pnpm/linux-x64@11.28.13`을 받아 설치하는 길은 이 PR의 CI가 처음 돈다. CI 기록에서 `Downloading pnpm 11.28.13 from the npm registry`, `Done in … using pnpm v11.28.13`, `✓ Lockfile passes supply-chain policies`를 본다. v2는 더 갱신되지 않고(지금 v3.2.0까지 나왔다), v2의 시험은 pnpm 11.17.0·11.22.0만 쓴다. `@pnpm/linux-x64`의 파일 수가 11.26.0에서 넷에서 다섯으로 바뀌었다 — v2가 묶은 get-pnpm 0.0.3은 `package/pnpm`만 꺼내므로 닿지 않는다고 읽었지만 돌려 보지 않았다.
+- **e2e와 이미지 기동.** 로컬 e2e는 돌리지 않았다(CI가 돌린다). 새 이미지는 네트워크 없이 가짜 설정으로만 띄웠다(결과 2) — DB·Redis에 붙은 기동은 배포 때 본다.
+- **게시되지 않은 권고.** 공급자가 아직 게시하지 않은 권고는 볼 수 없다(결정 5).
+- **회귀.** pnpm 저장소의 GitHub 이슈(검색과 2026-11-13 뒤의 이슈 99건)만 보았고 토론과 다른 채널은 보지 않았다. 11.x에 걸린 것 가운데 #18193(hoisted linker와 `autoInstallPeers: false`), #18175(Windows), #18218(`--trust-lockfile`)은 우리 설정에 닿지 않고, #18246(lockfile 읽기의 merge-key 상한 없음, 11.29.0에서 수정)은 남이 쓴 lockfile 계열이다.
+- **검증 캐시.** CI에서 11.28.13이 11.10.0이 남긴 `lockfile-verified.jsonl` 기록을 다시 쓰는지는 보지 않았다. 놓치면 검증 시간만 든다.
+- **2주 기준.** 저장소에 적혀 있지 않다(맥락).
+
+### 결과
+
+**1. 바뀐 것.** `package.json`(`packageManager`, `engines.pnpm`), `Dockerfile`(pnpm 설치 줄), `README.md`(요구 사항의 pnpm 줄), 이 문서(이 ADR과 ADR-0004의 상태 줄). 실행 코드·시험·`pnpm-lock.yaml`·`pnpm-workspace.yaml`·`.github`는 바꾸지 않았다. 마이그레이션·출시 설정·API 계약의 변화가 없다.
+
+**2. 확인.** main d2e6f51b 위의 이 브랜치, macOS arm64, Node 24.22.3.
+
+- **lockfile.** Corepack의 pnpm 11.28.13으로 `pnpm install --frozen-lockfile`이 통과했다(`✓ Lockfile passes supply-chain policies (1232 entries …)`, 패키지 1,113). 이어 plain `pnpm install`을 두 번(두 번째는 워크스페이스 상태 파일을 치워 '이미 최신' 지름길을 막고) 돌렸고 `git diff --exit-code pnpm-lock.yaml pnpm-workspace.yaml`이 비었다.
+- **판 전환.** Corepack 없이 pnpm 11.10.0을 직접 돌려도 이 `packageManager`에서 `--version`이 11.28.13이고 설치가 `using pnpm v11.28.13`으로 끝났다(결정 2의 README 줄).
+- **검사(`--force`).** `pnpm format:check`이 통과하고, `CI=true turbo run lint typecheck test build --force`의 30개 작업이 모두 통과했다(캐시 0). 시험은 shared 2,238, storage 24, web 4,262, worker 376, db 1,606(건너뜀 2), api 2,019(건너뜀 2)가 모두 통과했다. `pnpm api:openapi`로 다시 만든 계약이 같고 `drizzle-kit check`가 통과했다.
+- **Docker(arm64).** api·worker·web 대상이 빌드된다(`deps`·`prod-deps` 단계 모두 `using pnpm v11.28.13`). `prod-deps` 단계의 `node_modules/.pnpm`을 main(d2e6f51b, pnpm 11.10.0)의 같은 빌드와 견주면 패키지 디렉터리가 427개에서 376개가 된다(`lock.yaml`과 `node_modules`를 더한 항목 수로는 429개에서 378개) — 51개가 빠지고 새로 든 것은 없다. 빠진 것은 prod 패키지의 선택 peer로 딸려 오던 dev 도구로, 2026-11-20 시험의 11.28.12에서 빠진 51개와 같다: vitest와 `@vitest/*`, chai, vite, rolldown과 그 arm64 바인딩, lightningcss와 그 arm64 바인딩, postcss, terser, yaml, `@types/node`, istanbul 계열 등. api 이미지는 1,215,228,828바이트에서 1,182,201,274바이트로 약 33MB 줄었다. 네트워크 없이 가짜 설정(닿지 않는 DB·Redis 주소)으로 띄우면 api는 main의 이미지와 같은 로그(`Nest application successfully started`까지)를 낸 뒤 Redis 연결에서 멈추고, worker는 health 서버를 띄운 뒤 Redis에 다시 붙으려 하며, web은 `Ready`다. 모듈을 찾지 못하는 오류는 없다. 만든 이미지는 지웠다.
+- **turbo 캐시.** 루트 `engines`가 turbo의 전역 해시 입력이라, `engines.pnpm`을 바꾼 이 브랜치는 lint·typecheck·test·build의 작업 40개(위의 검사에서 돈 30개와 스크립트가 없는 10개)의 해시가 main과 모두 다르다(`turbo run … --dry=json`으로 비교). 그래서 이 PR의 CI는 main의 캐시를 재생하지 않고 새 pnpm으로 새로 돈다.
+
+**3. 상태 줄.** ADR-0004의 상태 줄에 '일부 대체됨(ADR-0201: …)'을 적었다. ADR-0004 결정의 '`pnpm@11.10.0`으로 고정한다', ADR-0132 결과의 11.10.0, `docs/research/`의 세 재현 줄(71·332·333의 'lockfile의 pnpm 11.10.0')은 그때의 사실이라 고치지 않았다. 그 결과를 지금 다시 돌리면 11.28.13이 쓰인다.
+
+**4. 운영 영향.** 머지하면 평소처럼 세 이미지를 다시 빌드해 배포한다. 새로 적용할 마이그레이션·시드는 없다. api·worker 이미지에서 dev 도구 51개가 빠진다(결과 2). 런타임에 그것을 불러오는 곳은 없다 — vitest는 better-auth의 `./test` 진입점만 쓰고 우리 코드는 그것을 import하지 않으며(2026-11-20 시험), 이번에 띄운 api의 로그가 main의 이미지와 같다. 로컬의 Corepack과 CI는 `packageManager`를 따라 11.28.13을 받는다.
+
+**5. 남은 것.**
+
+- 이 PR의 CI 기록에서 독립 실행 파일 경로를 확인한다(확인하지 않은 것의 첫 줄).
+- 2026-12-06 뒤 11.29.x를 다시 본다(결정 5).
+- 다음 의존성 갱신 PR에서 peer 재해석의 차이를 따로 본다(결정 3).
 
 ## ADR-0202 — 인증 메일 한 양식을 가입과 회원의 재발송 모두에 맞는 중립 문구로: 첫 줄 「buddha 계정에서 이 이메일 주소를 인증하는 메일입니다.」, 끝 줄 「본인이 요청한 것이 아니라면 이 메일을 무시하셔도 됩니다.」, 제목·둘째 줄·버튼·링크는 그대로이고 훅은 흐름을 가르지 않는다 — 웹·API 계약·마이그레이션·출시 설정 없음 (ADR-0153 후속, 오너 답 2026-12-02)
 

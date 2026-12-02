@@ -18,7 +18,7 @@ ENV PNPM_HOME=/pnpm \
     NEXT_TELEMETRY_DISABLED=1 \
     npm_config_store_dir=/pnpm/store
 # Pinned to package.json "packageManager"; npm rather than corepack so the version is explicit.
-RUN npm install -g pnpm@11.10.0
+RUN npm install -g pnpm@11.28.13
 WORKDIR /app
 
 # ---- manifests: everything `pnpm install --frozen-lockfile` needs to resolve the workspace -------
