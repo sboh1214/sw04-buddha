@@ -336,7 +336,8 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
       const consentsBefore = await t.db
         .select()
         .from(schema.consentRecords)
-        .where(eq(schema.consentRecords.userId, member.id));
+        .where(eq(schema.consentRecords.userId, member.id))
+        .orderBy(asc(schema.consentRecords.id));
       // Another member's rows of every kind the closure deletes, unlinks or closes — none of them
       // the member's, so every one stays as it is: a watch, a search, an interest category, a
       // nickname hold naming them, a password-reset token, an account restriction request about
@@ -504,7 +505,8 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/closure (integration)', () => {
         await t.db
           .select()
           .from(schema.consentRecords)
-          .where(eq(schema.consentRecords.userId, member.id)),
+          .where(eq(schema.consentRecords.userId, member.id))
+          .orderBy(asc(schema.consentRecords.id)),
       ).toEqual(consentsBefore);
       expect(
         await t.db
