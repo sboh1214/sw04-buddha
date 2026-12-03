@@ -59,9 +59,12 @@ RUN test -n "$NEXT_PUBLIC_API_URL" || { echo 'build-arg NEXT_PUBLIC_API_URL is r
 RUN pnpm --filter web run build
 
 # ---- prod-deps: production-only node_modules for api + worker ---------------------------------------
+# --filter-prod, not --filter (ADR-0208): `api...` would also select the workspace packages api
+# lists under devDependencies (@buddha/config-eslint, @buddha/config-ts), and --prod then installs
+# THEIR dependencies — eslint and its plugins — into the store the runtime images copy.
 FROM manifests AS prod-deps
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile --prod --filter 'api...' --filter 'worker...'
+    pnpm install --frozen-lockfile --prod --filter-prod 'api...' --filter-prod 'worker...'
 
 # ---- server-runtime: shared layout for api and worker ------------------------------------------------
 # The pnpm virtual store (node_modules/.pnpm) plus each package's node_modules directory of relative
