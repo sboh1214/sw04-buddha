@@ -27340,7 +27340,7 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 ## ADR-0201 — pnpm을 11.10.0에서 11.28.13으로: 11.10.0에 걸린 공급자 권고 일곱(GHSA-c59q·vq4v·vx52·vhr2·xwqh·8phr와 CI 독립 실행 파일의 w8f5)과 pnpm에 묶인 undici의 GHSA-xjj6을 닫는다, Dependabot은 `packageManager`를 보지 않아 pnpm 권고는 손으로 본다, 11.29.x는 2026-12-06 뒤에 다시 본다, 남이 쓴 브랜치를 로컬에서 설치하는 위험은 남는다 — lockfile·실행 코드·마이그레이션·출시 설정 없음 (오너 답 2026-12-02)
 
 - 날짜: 2026-12-02
-- 상태: 채택 — 오너 답(2026-12-02). ADR-0004의 `packageManager` 판을 바꾼다(결과 3).
+- 상태: 채택 — 오너 답(2026-12-02). ADR-0004의 `packageManager` 판을 바꾼다(결과 3). 일부 대체됨(ADR-0207: 결정 3의 '그 차이는 다음 의존성 갱신 PR이 따로 본다'와 결과 5 '남은 것'의 셋째 줄 — 했다. pnpm 11.28.13으로 lockfile을 처음 다시 쓴 Dependabot 그룹 PR #374를 머지하기 전에 Docker `prod-deps`(arm64)의 `node_modules/.pnpm`을 main(5fea5242)과 견주었다. 376개에서 399개가 되고 빠진 패키지는 없으며, 결과 2에서 빠진 dev 도구 51개는 돌아오지 않는다. 새로 든 것은 engine.io의 ws 8.23.1과, 선택 peer 해석(#18162)으로 styled-jsx 5.1.6에 이어진 babel-plugin-macros 3.1.0과 그 아래 21개다(lockfile에 이미 있던 판). 나머지는 유효)
 
 이 ADR은 이슈 없이 오너에게 바로 여쭌 패키지 관리자 갱신을 기록한다. ADR-0132 결과('이 PR의 범위 밖')가 오너에게 따로 보고한 pnpm 11.10.0의 권고는 2026-11-20에 조사하고 11.28.12로 시험했지만 오너 결정을 기다렸다. 2026-12-02에 그 뒤 게시된 권고 셋(vhr2·8phr는 2026-11-28, xwqh는 12-02)을 더해 다시 조사했고, 오너가 추천안(11.28.13, 지금)을 골랐다(결정 1). 이 ADR을 쓰며 정한 것은 결정 5에 적었고, 그것은 오너 결정이 아니다.
 
@@ -27860,3 +27860,92 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 **2. 상태 줄.** ADR-0143의 상태 줄에 '일부 대체됨(ADR-0206: …)'을 이어 적었다 — 결과 7의 '있던 틈(담당 없음)'을 했다. 본문은 고치지 않았다. ADR-0073과 ADR-0144는 그대로다 — 목록의 동작·문구·배치와 공용 바를 바꾸지 않았다.
 
 **3. 남은 것.** 없다.
+
+## ADR-0207 — 2026-12-02의 Dependabot 경고 일곱(#99\~#105): 그룹 PR #374(cross-spawn·engine.io·node-forge·terser·ws 7)는 Docker `prod-deps` 비교 뒤 머지하고, ws 8(#103)은 범위 안의 socket.io-adapter 2.5.9와 `engine.io-client>ws` override로 8.23.1에 모으며, minimatch(#101)는 '쓰이지 않음'으로 닫는다 — 저장소의 실행 코드·마이그레이션·출시 설정 없음 (오너 답 2026-12-03)
+
+- 날짜: 2026-12-03
+- 상태: 채택 — 오너 답(2026-12-03). ADR-0201 결정 3이 다음 의존성 갱신 PR로 넘긴 peer 재해석의 차이를 본다(결정 2).
+
+이 ADR은 이슈 없이 오너에게 바로 여쭌 의존성 경고 처리를 기록한다. #374의 머지와 남은 두 경고의 처리를 함께 물었다. minimatch 경고를 '쓰이지 않음'으로 닫을지는 오너가 정한다 — ADR-0133 결정 3이 #87에 대해 적은 것과 같다. 이 ADR을 쓰며 정한 것은 결정 5에 적었고, 그것은 오너 결정이 아니다.
+
+**마이그레이션·출시 설정·API 계약.** 없다. 이 저장소의 실행 코드와 시험은 바뀌지 않지만, 이미지에 드는 의존성은 바뀐다(결과 4).
+
+### 맥락
+
+2026-12-02에 Dependabot이 경고 일곱과 그룹 PR #374(npm_and_yarn, 다섯 갱신)를 열었다.
+
+| 경고 | 패키지                       | 권고                | 등급     | 고친 판 | 닫는 길       |
+| ---- | ---------------------------- | ------------------- | -------- | ------- | ------------- |
+| #99  | engine.io `<6.6.12`          | GHSA-v775-f652-7rv6 | high     | 6.6.12  | #374(6.6.13)  |
+| #100 | cross-spawn 7 `<7.1.0`       | GHSA-ghv9-86vm-4v8m | critical | 7.1.0   | #374(7.1.2)   |
+| #101 | minimatch `>=7.4.0 <=11.0.7` | GHSA-c859-jr93-m5j4 | medium   | 11.0.8  | 결정 4(닫음)  |
+| #102 | ws 7 `<7.5.14`               | GHSA-37g9-w4hg-h9qr | high     | 7.5.14  | #374(7.5.14)  |
+| #103 | ws 8 `<8.23.0`               | GHSA-37g9-w4hg-h9qr | high     | 8.23.0  | 결정 3(이 PR) |
+| #104 | terser 5 `<5.51.3`           | GHSA-6jpm-p5cq-9q44 | medium   | 5.51.3  | #374(5.51.4)  |
+| #105 | node-forge `<=1.4.3`         | GHSA-w73w-hhm4-q25p | low      | 1.4.4   | #374(1.4.4)   |
+
+- **#374.** 다섯 경고를 닫는다. engine.io 6.6.13을 위해 ws 8.23.1을 더한다. pnpm 11.28.13이 lockfile을 처음 다시 쓴 PR이라, lockfile diff 1,189줄(더한 579·뺀 610) 가운데 1,050줄이 peer 접미사만 다른 줄이다(같은 hunk 안에서 접미사를 지우면 같아지는 줄의 짝 525개). ADR-0201 결정 3은 그 차이를 '다음 의존성 갱신 PR이 따로 본다'고 넘겼다.
+- **#103이 남는 까닭.** #374 뒤에도 ws 8.21.3이 남는다. socket.io-adapter 2.5.8(socket.io 4.8.3 아래)과 engine.io-client 6.6.6(socket.io-client 4.8.3 아래)이 둘 다 `ws ~8.21.0`을 선언한다. socket.io-adapter 2.5.9(2026-11-23)는 `ws ^8.23.0`을 선언하고 socket.io의 선언(`~2.5.2`) 안이다. engine.io-client는 마지막 판 6.6.8(2026-11-10)도 `~8.21.0`이고, socket.io-client의 마지막 판 4.8.4도 `engine.io-client ~6.6.1`이라 부모를 올려도 닫히지 않는다.
+- **#103이 운영에 닿은 곳.** #374 전에는 서버의 WebSocket 연결을 engine.io 6.6.10이 ws 8.21.3으로 맡았다 — api 이미지의 유일한 ws였다. #374는 2026-12-03 07:01 UTC에 배포되었고, 그 뒤 연결은 engine.io 6.6.13의 ws 8.23.1이 맡는다. api 이미지에 남은 8.21.3은 socket.io-adapter가 브로드캐스트의 프레임을 미리 만드는 데(`WebSocket.Sender.frame`)만 쓰고 연결을 열지 않는다. web은 결정 3.
+- **#101이 남는 까닭.** 취약한 것은 `minimatch.escape()`의 결과다. lockfile의 10.2.6을 쓰는 것은 2026-11-20에 '쓰이지 않음'으로 닫은 #87(ADR-0134 결과 '#87의 남은 부모', ADR-0149 맥락)과 같은 다섯 — eslint 10.9.1, @eslint/config-array 0.23.5, @typescript-eslint/typescript-estree 8.69.0, @nestjs/cli 12.0.0, @expo/fingerprint 0.20.16 — 이다. 이 권고와, 다섯이 `escape()`를 부르지 않는다는 것은 ADR-0134 결과가 이미 적었다. 10.x에는 고친 판이 없다. eslint 10.16.0, config-array 0.23.7, typescript-estree 8.74.0, @nestjs/cli 12.0.15는 minimatch 11로 옮겼지만 @expo/fingerprint는 마지막 판 0.22.0도 `^10.2.6`이라, catalog를 올려도 경고는 닫히지 않는다.
+
+### 결정
+
+**1. 오너 답 (2026-12-03).** 세션의 질문으로 여쭈었고 이슈 댓글은 없다. '질문' 칸의 따옴표 안은 여쭌 글 그대로이고, 그 뒤는 같은 메시지에 적은 안을 이 ADR이 줄여 옮겼다. '오너의 선택'은 고른 선택지의 이름 그대로다.
+
+| 질문                                                                                                                                                                                                                                                                                                                 | 오너 답                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| "Should I merge #374 and close the other two alerts?" — 안: #374 머지, ws 8(#103)은 socket.io-adapter를 선언 범위 안에서 올리고 engine.io-client의 ws를 새 판으로 고정하는 작은 PR, minimatch(#101)는 'not used'로 닫기(개발 도구만 쓰고 어느 패키지도 `escape()`를 부르지 않는다). 선택지 "Yes, go ahead"·"Not now" | **셋 다 한다.** 오너의 선택: "Yes, go ahead" |
+
+**2. #374는 Docker `prod-deps`를 견준 뒤 머지했다(ADR-0201 결정 3).** main(5fea5242)과 #374(7bd78dca)의 `--target prod-deps`(api·worker)를 arm64로 빌드해 `node_modules/.pnpm`의 패키지 디렉터리를 견주었다.
+
+- 376개에서 399개가 된다. 빠진 패키지는 없다 — 판이 바뀐 둘(cross-spawn 7.0.6→7.1.2, engine.io 6.6.10→6.6.13)과 peer 접미사만 바뀐 디렉터리 30개뿐이다. 30개 가운데 25개는 `supports-color@10.2.2`가 붙었다. next 16.4.5·styled-jsx 5.1.6은 `babel-plugin-macros@3.1.0`도 붙었고, better-auth 1.7.26·@thallesp/nestjs-better-auth 2.7.0은 접미사 안의 next가 바뀌었으며, ajv-formats 3.0.1은 `ajv@8.20.0` 접미사가 빠졌다(ajv 8.20.0은 일반 의존성으로 그대로 잇는다). #373이 뺀 dev 도구 51개는 돌아오지 않는다.
+- 새로 든 23개: engine.io 6.6.13의 ws 8.23.1, 그리고 babel-plugin-macros 3.1.0과 그 아래 21개(cosmiconfig 7.1.0, yaml 1.10.3, resolve 1.22.12, parse-json 5.2.0 등). 뒤의 22개는 lockfile에 이미 있던 판이다. pnpm 11.28.13이 그것을 styled-jsx 5.1.6의 선택 peer로 잇는다(next 아래이고, next는 better-auth의 선택 peer로 들어온다 — ADR-0201 결정 3의 선택 peer 해석 변화 #18162). 서버가 불러 쓰지 않는다.
+- 2026-12-03 06:51 UTC에 머지했다(merge commit 4d3eea45). PR의 CI는 모두 통과했다.
+
+**3. ws 8(#103): 두 부모를 8.23.1에 모은다.**
+
+- **socket.io-adapter 2.5.9.** `pnpm update -r socket.io-adapter`로 선언 범위 안에서 올렸다. 2.5.8과 다른 것은 ws의 범위(`~8.21.0`→`^8.23.0`)와 `require("ws")`를 TypeScript의 `__importStar`로 감싼 것뿐이다. 감싼 객체에도 `WebSocket.Sender.frame`이 그대로 있어(설치된 2.5.9에서 `canPreComputeFrame`이 참) 브로드캐스트의 미리 만든 프레임 경로가 바뀌지 않는다. `@socket.io/redis-adapter` 8.3.0의 peer 범위(`^2.5.4`)도 채운다.
+- **`engine.io-client>ws`: `^8.23.0` override.** `pnpm-workspace.yaml`의 `overrides`에 한 줄을 더한다. engine.io-client의 선언 범위 밖이다. ws 8.22.0\~8.23.1은 옵션(`protocols`, `maxPendingAutoPongs`)을 더하고 버그를 고쳤다. 그 밖의 변경은 8.22.1의 둘(`bufferutil` 대신 Node의 `http.websocketMask()`를 쓰고, `Sender.frame()`이 빈 조각을 돌려주지 않는다)이고, 깨지는 변경은 없다(릴리스 노트).
+- **그 사본을 쓰는 곳.** Node에서는 apps/api의 socket.io-client 시험(`market.gateway.test.ts`, `private-data.test.ts`)과, apps/web의 서버 렌더가 실시간 provider를 불러올 때다. provider는 `useEffect` 안에서만 연결하고, 브라우저 빌드는 engine.io-client의 `browser` 필드로 ws 전송을 빼낸다. web 이미지에는 `node_modules`의 ws가 없고, Next가 socket.io-client·engine.io-client·ws를 서버 청크 하나에 묶어 넣는다. 그 ws가 8.21.3에서 8.23.1로 바뀐다(이 작업 트리의 빌드는 8.23.1만 묶었다). Next가 따로 싣는 `next/dist/compiled/ws`는 lockfile 밖이고 Node에 `WebSocket`이 없을 때만 쓰는 대체물이라 이 결정과 상관없다.
+- **lockfile.** ws 8.21.3이 빠지고 ws 8은 8.23.1 한 벌이다(ws 7은 7.5.14). 새로 드는 패키지는 없다.
+- **걷어낼 때.** engine.io-client가 ws 8.23 이상을 선언하면 이 줄을 지운다. pnpm은 쓰이지 않는 override를 알리지 않으므로 socket.io-client를 올릴 때마다 본다. 그 줄의 주석에도 적었다.
+- ADR-0133 결정 3은 minimatch에 override를 쓰지 않았다 — eslint 아래 매처를 선언 범위 밖의 major로 바꾸면 lint가 보는 파일이 조용히 달라질 수 있어서다. 이 override는 같은 major 안의 minor다.
+
+**4. minimatch(#101): '쓰이지 않음'으로 닫았다.** 2026-12-03 06:52 UTC, 사유 `not_used`, 댓글 「취약한 것은 minimatch.escape()의 결과다. lockfile의 10.2.6 사용처 5곳(…)은 모두 개발 도구이고, 그 배포 JS 어디에도 escape() 호출이 없다. 오너 승인(2026-12-03).」
+
+- 다섯 패키지의 배포 JS를 grep하면 `Minimatch`·`minimatch()`와 그 객체의 `match()`·`pattern`·`negate`만 쓰고 `escape()`는 없다(eslint의 `escape(`는 `lib/rules/spaced-comment.js`의 자체 함수다).
+- 이 가운데 eslint·@eslint/config-array·typescript-estree 셋과 minimatch 10.2.6은 api·worker 이미지의 `node_modules`에도 든다(main도 같다. @nestjs/cli·@expo/fingerprint는 들지 않는다). `--filter 'api...'`가 api의 devDependency인 `@buddha/config-eslint`까지 고르고, `--prod`가 그 패키지의 dependencies(eslint 플러그인)를 설치하기 때문이다. 서버는 그것들을 불러 쓰지 않는다.
+
+**5. 이 ADR을 쓰며 정한 것(오너 결정이 아니다).**
+
+- override를 정확한 판 대신 범위(`^8.23.0`)로 둔 것. 기존 override(`^0.25.4`)와 같은 꼴이고 lockfile이 판을 묶는다.
+- 결정 2의 비교를 이미지 기동 없이 디렉터리 목록으로 한 것. 빠진 패키지가 없어 모듈을 못 찾을 일이 없고, 바뀐 패키지의 동작은 #374의 CI(e2e 포함)가 보았다.
+
+### 확인하지 않은 것
+
+- 로컬 e2e. CI가 돈다.
+- 결정 2의 이미지 기동(api·worker)과 web 이미지(Next standalone)의 비교. web은 #374의 CI(빌드 검사·e2e)만 보았다.
+- #374 머지 커밋(4d3eea45)의 main CI. 이 ADR을 쓸 때 돌고 있었다.
+- Dependabot의 다음 검사에서 #103이 닫히는 것(머지 뒤).
+
+### 결과
+
+**1. 바뀐 것.** `pnpm-workspace.yaml`(override 한 줄과 주석), `pnpm-lock.yaml`(overrides 한 줄, socket.io-adapter 2.5.9와 그것을 peer로 잇는 @socket.io/redis-adapter의 접미사, ws 8.21.3 빠짐), 이 문서(이 ADR과 ADR-0201의 상태 줄).
+
+**2. 확인.** main 4d3eea45 위의 이 브랜치, macOS arm64.
+
+- `pnpm install --frozen-lockfile`이 통과하고, 그 뒤 `pnpm install`이 아무것도 바꾸지 않는다. engine.io-client와 socket.io-adapter에서 `ws`를 풀면 둘 다 8.23.1이다.
+- apps/api의 실시간 통합 시험(`src/realtime`, `private-data.test.ts` — 파일 3, 시험 49)을 시험 프로필의 격리 DB에서 돌려 통과했다.
+- api·web·worker의 lint·typecheck·test·build(turbo `--force`, 격리 DB): 작업 16개가 통과했다 — 시험 api 2,020(+2 skip), web 4,265, worker 376.
+- Docker `prod-deps`(arm64)를 이 브랜치로 빌드해 #374와 견주면 399개에서 398개가 된다 — socket.io-adapter가 2.5.9가 되고, @socket.io/redis-adapter의 디렉터리 이름이 바뀌며, ws 8.21.3이 빠진다. 다른 차이는 없다.
+
+**3. 상태 줄.** ADR-0201의 상태 줄에 '일부 대체됨(ADR-0207: …)'을 이어 적었다 — 결정 3의 '그 차이는 다음 의존성 갱신 PR이 따로 본다'와 결과 5 '남은 것'의 셋째 줄을 했다. 본문은 고치지 않았다. ADR-0133·ADR-0134·ADR-0149는 그대로다.
+
+**4. 운영 영향.** 머지하면 평소처럼 세 이미지를 다시 빌드해 배포한다. 새로 적용할 마이그레이션·시드는 없다. api·worker 이미지에서는 socket.io-adapter가 2.5.9가 되고(브로드캐스트마다 도는 코드다, `realtime-io.adapter.ts`의 `@socket.io/redis-adapter`) ws 8.21.3이 빠진다. web 이미지는 서버 청크에 묶인 ws가 8.23.1이 된다.
+
+**5. 남은 것.**
+
+- 머지 뒤 Dependabot이 #103을 닫는지 본다. #99·#100·#102·#104·#105는 #374 머지 뒤 2026-12-03 07:08 UTC에 닫혔다(fixed). #101은 닫았다(결정 4).
+- 2026-12-06 뒤 pnpm 11.29.x를 다시 본다(ADR-0201 결정 5, 그대로).
+- 넘긴 것(이 PR의 범위 밖): Docker `prod-deps`의 `--filter 'api...'`는 `api`·`@buddha/config-eslint`·`@buddha/config-ts`·`@buddha/db`·`@buddha/shared`·`@buddha/storage`를 고르고, `--filter-prod 'api...'`는 두 설정 패키지를 고르지 않는다(`pnpm list --depth -1`). 그것으로 바꾸면 eslint 계열이 api·worker 이미지에서 빠질 것으로 보이지만 빌드해 보지 않았다.

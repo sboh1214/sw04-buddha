@@ -36,6 +36,16 @@ overrides:
   # @esbuild-kit/core-utils is gone from pnpm-lock.yaml (drizzle-kit 1.0 drops it); pnpm does not
   # warn about an unused override, so look at each drizzle-kit bump (ADR-0133).
   "@esbuild-kit/core-utils>esbuild": "^0.25.4"
+  # ws 8.21.3 (GHSA-37g9-w4hg-h9qr, Dependabot #103: a peer that floods pings while not reading
+  # exhausts memory with queued pongs; fixed in 8.23.0) is in the tree only because engine.io-client
+  # (under socket.io-client) still DECLARES `ws ~8.21.0`, its latest 6.6.8 included. Node loads its
+  # ws in apps/api's socket.io-client tests and when apps/web's server render imports the realtime
+  # provider (it connects only in the browser, whose build maps the ws transport away). 8.22 and
+  # 8.23 add options, fix bugs and change internals, with no breaking change; engine.io and
+  # socket.io-adapter already use 8.23.1, so this adds no copy. Remove this line when
+  # engine.io-client declares ws 8.23 or above; pnpm does not warn about an unused override, so
+  # look at each socket.io-client bump (ADR-0207).
+  "engine.io-client>ws": "^8.23.0"
 
 # ---- supply-chain policy --------------------------------------------------
 # minimumReleaseAge is left at the pnpm 11 default (1440 min, non-strict). When a pinned version is
