@@ -27864,7 +27864,7 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 ## ADR-0207 — 2026-12-02의 Dependabot 경고 일곱(#99\~#105): 그룹 PR #374(cross-spawn·engine.io·node-forge·terser·ws 7)는 Docker `prod-deps` 비교 뒤 머지하고, ws 8(#103)은 범위 안의 socket.io-adapter 2.5.9와 `engine.io-client>ws` override로 8.23.1에 모으며, minimatch(#101)는 '쓰이지 않음'으로 닫는다 — 저장소의 실행 코드·마이그레이션·출시 설정 없음 (오너 답 2026-12-03)
 
 - 날짜: 2026-12-03
-- 상태: 채택 — 오너 답(2026-12-03). ADR-0201 결정 3이 다음 의존성 갱신 PR로 넘긴 peer 재해석의 차이를 본다(결정 2).
+- 상태: 채택 — 오너 답(2026-12-03). ADR-0201 결정 3이 다음 의존성 갱신 PR로 넘긴 peer 재해석의 차이를 본다(결정 2). 일부 대체됨(ADR-0208: 결과 5 '남은 것'의 셋째 줄('넘긴 것') — 했다. Docker `prod-deps`가 `--filter-prod 'api...' --filter-prod 'worker...'`로 설치해, 두 앱이 devDependency로 둔 설정 패키지 둘(`@buddha/config-eslint`·`@buddha/config-ts`)을 고르지 않는다. main(27c0aca6)과 arm64로 견주면 api·worker 이미지의 `node_modules/.pnpm` 패키지 디렉터리가 398개에서 291개가 되고(107개 빠짐) 새로 든 것은 없다. 결정 4의 '이 가운데 eslint·@eslint/config-array·typescript-estree 셋과 minimatch 10.2.6은 api·worker 이미지의 `node_modules`에도 든다' — 이제 들지 않는다(minimatch는 어느 판도 이미지에 없다). 나머지는 유효)
 
 이 ADR은 이슈 없이 오너에게 바로 여쭌 의존성 경고 처리를 기록한다. #374의 머지와 남은 두 경고의 처리를 함께 물었다. minimatch 경고를 '쓰이지 않음'으로 닫을지는 오너가 정한다 — ADR-0133 결정 3이 #87에 대해 적은 것과 같다. 이 ADR을 쓰며 정한 것은 결정 5에 적었고, 그것은 오너 결정이 아니다.
 
@@ -27949,3 +27949,64 @@ ADR-0047은 바뀌지 않는다 — 0이 아닌 수수료와 Post-only는 후속
 - 머지 뒤 Dependabot이 #103을 닫는지 본다. #99·#100·#102·#104·#105는 #374 머지 뒤 2026-12-03 07:08 UTC에 닫혔다(fixed). #101은 닫았다(결정 4).
 - 2026-12-06 뒤 pnpm 11.29.x를 다시 본다(ADR-0201 결정 5, 그대로).
 - 넘긴 것(이 PR의 범위 밖): Docker `prod-deps`의 `--filter 'api...'`는 `api`·`@buddha/config-eslint`·`@buddha/config-ts`·`@buddha/db`·`@buddha/shared`·`@buddha/storage`를 고르고, `--filter-prod 'api...'`는 두 설정 패키지를 고르지 않는다(`pnpm list --depth -1`). 그것으로 바꾸면 eslint 계열이 api·worker 이미지에서 빠질 것으로 보이지만 빌드해 보지 않았다.
+
+## ADR-0208 — api·worker 이미지의 운영 의존성 설치를 `--filter-prod`로: Docker `prod-deps`가 devDependency인 작업 공간 설정 패키지(`@buddha/config-eslint`·`@buddha/config-ts`)를 고르지 않아 eslint 계열 107개가 이미지에서 빠진다 — 저장소의 실행 코드·마이그레이션·출시 설정 없음 (ADR-0207 결과 5의 넘긴 것, 오너 답 2026-12-03)
+
+- 날짜: 2026-12-03
+- 상태: 채택 — 오너 답(2026-12-03). ADR-0207 결과 5 '남은 것'의 셋째 줄('넘긴 것')을 했다(결과 3).
+
+이 ADR은 이슈 없이 오너에게 바로 여쭌 Dockerfile 한 줄 변경을 기록한다. 이 ADR을 쓰며 정한 것은 결정 4에 적었고, 그것은 오너 결정이 아니다.
+
+**마이그레이션·출시 설정·API 계약.** 없다. 이 저장소의 실행 코드와 시험은 바뀌지 않지만, api·worker 이미지에 드는 패키지가 줄어든다(결과 4).
+
+### 맥락
+
+- **`prod-deps` 단계.** api·worker 이미지의 `node_modules`는 이 단계의 `pnpm install --frozen-lockfile --prod --filter 'api...' --filter 'worker...'`가 만든다. `server-runtime`이 그 단계의 `/app/node_modules`(가상 저장소 `.pnpm` 전체)를 통째로 복사하고, 작업 공간 패키지의 `node_modules`는 shared·db·storage의 것만 복사하며, api·worker 대상이 각 앱의 것을 더한다.
+- **`--filter 'api...'`가 고르는 것.** pnpm은 `<패키지>...`의 의존 작업 공간 패키지를 고를 때 devDependencies도 따라간다. 그래서 `api...`는 `api`·`@buddha/config-eslint`·`@buddha/config-ts`·`@buddha/db`·`@buddha/shared`·`@buddha/storage`를, `worker...`는 `api` 대신 `worker`를 넣은 같은 여섯을 고른다(`pnpm list --depth -1`). 두 설정 패키지는 두 앱의 devDependency다. `--prod`는 고른 패키지마다 dependencies를 설치하므로, `@buddha/config-eslint`의 dependencies(`@eslint/js`, `@next/eslint-plugin-next`, `eslint-config-prettier`, `eslint-plugin-react-hooks`, `globals`, `typescript-eslint`)와 그 peer인 eslint가 이미지의 저장소에 들어 있었다. 서버는 그것들을 불러 쓰지 않는다.
+- **찾은 곳.** ADR-0207 결정 4가 #101의 minimatch 10.2.6이 이 길로 이미지에 든 것을 적고, 결과 5에 `--filter-prod`를 '넘긴 것'으로 남겼다. `--filter-prod`는 `--filter`와 같되 고른 패키지의 의존을 따라갈 때 devDependencies를 보지 않는다. `--filter-prod 'api...'`는 `api`·`@buddha/db`·`@buddha/shared`·`@buddha/storage`만 고른다(worker도 같은 꼴).
+
+### 결정
+
+**1. 오너 답 (2026-12-03).** 세션의 질문으로 여쭈었고 이슈 댓글은 없다. '질문' 칸의 따옴표 안은 여쭌 글 그대로이고, '오너의 선택'은 고른 선택지의 이름 그대로다.
+
+| 질문                                                                                                                                 | 오너 답                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| "Should I try pnpm's --filter-prod in the Docker install step to drop eslint from the images?" — 선택지 "Yes, try it here"·"Not now" | **이 세션에서 해 본다.** 오너의 선택: "Yes, try it here" |
+
+**2. 바꾼 곳.** `Dockerfile`의 `prod-deps` 한 줄을 `pnpm install --frozen-lockfile --prod --filter-prod 'api...' --filter-prod 'worker...'`로 바꾸고, 그 까닭을 주석 세 줄로 적었다. `deps` 단계(빌드용, dev 포함)는 `--filter` 그대로다 — 빌드가 `@buddha/config-ts`의 tsconfig를 읽는다. web 대상은 `prod-deps`를 쓰지 않아 설치되는 패키지가 바뀌지 않는다(`COPY . .`에 Dockerfile도 들어 빌드는 다시 돈다).
+
+**3. 빠지는 것.** main(27c0aca6)과 이 브랜치의 arm64 빌드를 견주었다.
+
+- `prod-deps`의 `node_modules/.pnpm` 패키지 디렉터리: 398개에서 291개(107개 빠짐, 새로 든 것 없음). 숨은 끌어올림 디렉터리(`.pnpm/node_modules`)의 항목: 284개에서 209개(75개 빠짐, 새로 든 것 없음).
+- 빠진 것: eslint 10.9.1과 `@eslint/*`, typescript-eslint 8.69.0과 `@typescript-eslint/*`, `@next/eslint-plugin-next`, eslint-plugin-react-hooks, eslint-config-prettier, minimatch 10.2.6(#101), cross-spawn 7.1.2(#100의 패키지 — 고친 판이지만 이제 이미지에 없다), ajv 6.15.0, zod-validation-error와 그것이 쓰던 zod 4.6.6, jiti, acorn·espree, fast-glob·micromatch 등. 앱이 쓰는 zod 4.6.7, fastify 계열(`@fastify/ajv-compiler`·fast-json-stringify)이 쓰는 ajv 8.20.0, `@thallesp/nestjs-better-auth`가 peer로 받는 typescript 6.0.3은 남는다(그 패키지의 코드는 typescript를 부르지 않는다).
+- 이미지 크기: api 1,185,681,777바이트에서 1,138,933,170바이트(46,748,607바이트 줄어듦), worker 1,181,443,964바이트에서 1,134,695,355바이트(46,748,609바이트 줄어듦) — 둘 다 약 47MB 줄었다.
+
+**4. 이 ADR을 쓰며 정한 것(오너 결정이 아니다).**
+
+- `deps` 단계는 고치지 않았다. 빌드에는 dev 의존이 필요하고, 그 단계의 `node_modules`는 통째로 이미지에 들지 않는다 — api·worker 이미지는 `build-server`에서 `dist`만 받고, web 이미지는 Next가 추적해 `.next/standalone`에 담은 파일만 받는다.
+- 확인을 이미지 기동과 해석 대조로 했다(결과 2). CI의 e2e는 이미지가 아닌 일반 설치에서 돌기 때문이다.
+
+### 확인하지 않은 것
+
+- web 이미지. `prod-deps`를 쓰지 않아 설치되는 패키지가 바뀌지 않는다고 보았고, 빌드해 견주지 않았다. PR의 CI(`deploy.yml`)가 세 대상을 빌드한다.
+- 실제 S3·SMS·소셜 로그인 키가 있는 운영 환경에서의 동작. 시험은 그 키 없이 했다.
+
+### 결과
+
+**1. 바뀐 것.** `Dockerfile`(`prod-deps`의 설치 줄과 주석), 이 문서(이 ADR과 ADR-0207의 상태 줄).
+
+**2. 확인.** main 27c0aca6 위의 이 브랜치, macOS arm64. main과 이 브랜치의 `prod-deps`·api·worker 대상을 빌드해 같은 시험을 둘에 했다.
+
+- **기동(시험 프로필의 격리 DB, 이미지마다 하나).** `migrate.js`·`seed.js`가 0으로 끝났다. api의 `/api/health`가 200(db·redis 모두 ok), worker의 `/health`가 200(큐 여덟)이었다. 20초 뒤에도 둘 다 다시 시작하거나 메모리로 죽지 않았고, 수준 50 이상의 로그 줄이 없었다.
+- **재초기화 경로.** `wipe-cli.js --yes` → `migrate.js` → `seed.js`가 0으로 끝났다. `packages/storage/dist/empty-cli.js`는 `--yes` 없이 둘 다 같은 거절 줄을 내고 1로 끝났다(모듈을 찾지 못하는 오류 없음).
+- **경로.** 재초기화 경로 뒤에 api를 한 번 더 띄워, 시드한 관리자가 이메일로 로그인해(200) 경로 열세 개를 GET한 결과가 둘에서 같았다(상태 코드·응답 크기·본문 앞 70자를 견주었고, 그 안에서 다른 것은 시드가 만든 관리자의 id뿐이다). 처리기까지 간 것은 공개·회원 경로 다섯(시장·분류·공지·내 정보는 200, 충전 상품은 404 'Not available')이고, 관리자 경로 넷은 온보딩을 마치지 않은 관리자라 409(ONBOARDING_REQUIRED)에서 멈췄으며, 나머지 넷(`/api/v1/me/wallet`·`/api/v1/admin/operations`·`/api/openapi.json`·`/api/docs`)은 없는 경로라 404였다.
+- **해석 대조.** apps/api·apps/worker·packages/{db,shared,storage}의 `dist`가 부르는 맨 이름 모듈을 그 파일 자리에서 풀어 본 결과가 main과 같았다(api 이미지 44개, worker 이미지 22개를 풀었고, 풀리지 않은 몇 개는 정규식이 문자열을 잡은 것으로 둘이 같다).
+- **숨은 끌어올림과 남은 패키지.** 남은 저장소 디렉터리 291개는 파일 내용과 안의 링크까지 main과 같고, 다른 것은 빠진 107개, 숨은 끌어올림 디렉터리(빠진 75개와, 가리키는 판이 0.4.1에서 1.0.0으로 바뀐 json-schema-traverse), pnpm의 기록 파일(`.modules.yaml`·`.pnpm/lock.yaml`)뿐이다. 남은 패키지와 `dist` 다섯의 코드에서 불러오는 자리의 맨 이름을 그 파일 자리에서 풀어 main과 견주면(api 이미지 7,802쌍, worker 이미지 7,071쌍) 달라진 것은 선언하지 않은 이름을 부르는 개발용 파일 넷뿐이다 — fast-uri 3.1.9·4.2.3의 `benchmark/benchmark.mjs`(uri-js), fastify 5.12.6의 `test/build/error-serializer.test.js`(eslint), pino 10.3.1의 `eslint.config.js`(eslint/config)이고, 각 패키지의 다른 파일은 이것들을 부르지 않는다. api의 `app.module.js`를 불러오며 풀린 모듈 3,070개도 둘이 같다. 이름을 계산해 부르는 것은 이 대조에 들지 않는다.
+
+**3. 상태 줄.** ADR-0207의 상태 줄에 '일부 대체됨(ADR-0208: …)'을 적었다 — 결과 5 '남은 것'의 셋째 줄('넘긴 것')을 했고, 결정 4의 '이 가운데 eslint·@eslint/config-array·typescript-estree 셋과 minimatch 10.2.6은 api·worker 이미지의 `node_modules`에도 든다'는 이 ADR 뒤로 맞지 않는다. 본문은 고치지 않았다. ADR-0132 맥락의 '운영 이미지'(`api...`·`worker...`의 `--prod` 설치)와 ADR-0133 결과의 운영 영향(drizzle-kit을 따라 든 esbuild), ADR-0201 결과 2·4는 그대로다 — 설치의 꼴과 그때의 수를 적은 것이고, drizzle-kit 0.31.10과 esbuild 0.25.12는 이 브랜치의 이미지에도 있다.
+
+**4. 운영 영향.** 머지하면 평소처럼 세 이미지를 다시 빌드해 배포한다. 새로 적용할 마이그레이션·시드는 없다. api·worker 이미지가 각각 약 47MB 작아지고, 런타임에 불러오는 패키지는 바뀌지 않는다(결과 2).
+
+**5. 남은 것.**
+
+- 넘긴 것(이 ADR의 범위 밖): 이 변경 뒤에도 api·worker 이미지에는 next 16.4.5와 `@next/swc`(합쳐 약 285MB), playwright 계열(`@playwright/test`·playwright·playwright-core), react-dom, typescript 6.0.3이 남는다 — lockfile이 better-auth의 선택 peer(next·react-dom)를 web의 판으로, `@thallesp/nestjs-better-auth`의 peer(typescript)를 풀어 둔 것이다. api의 `app.module.js`를 불러올 때 그것들로 풀린 모듈은 없었지만, 뺄 수 있는지는 보지 않았다.
