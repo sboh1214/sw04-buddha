@@ -86,10 +86,10 @@ describe('cardIconSlug', () => {
   const LIVE: Category[] = [
     category(1, 'economy', null),
     category(2, 'weather', null),
-    category(3, 'sports', null),
+    category(3, 'lifestyle', null),
     category(11, 'housing', 1, 10),
-    category(13, 'stocks', 1, 30),
-    category(31, 'esports', 3, 10),
+    category(13, 'bonds', 1, 30),
+    category(31, 'pets', 3, 10),
   ];
 
   it('answers a seeded category from the seed alone, before any list', () => {
@@ -99,14 +99,14 @@ describe('cardIconSlug', () => {
   });
 
   it("draws an admin's leaf under a seeded parent with its parent's glyph, once listed", () => {
-    expect(cardIconSlug('stocks', LIVE)).toBe('economy');
+    expect(cardIconSlug('bonds', LIVE)).toBe('economy');
     // Before the list has come: the slug itself, the neutral glyph.
-    expect(cardIconSlug('stocks', undefined)).toBe('stocks');
+    expect(cardIconSlug('bonds', undefined)).toBe('bonds');
   });
 
   it('answers a new top-level category and its leaves with the new slug: the neutral glyph', () => {
-    expect(cardIconSlug('sports', LIVE)).toBe('sports');
-    expect(cardIconSlug('esports', LIVE)).toBe('sports');
+    expect(cardIconSlug('lifestyle', LIVE)).toBe('lifestyle');
+    expect(cardIconSlug('pets', LIVE)).toBe('lifestyle');
   });
 
   it('answers a slug the public list does not hold with itself (a hidden category)', () => {

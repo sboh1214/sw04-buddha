@@ -134,22 +134,71 @@ ${result.stderr}`);
 
 /**
  * M3 design 2 / PLAN 13 M3: 12 markets, 2-3 per top-level category — plus the two the second
- * level added (주택, 일자리), so 14, all drafts since #125. Keyed by the LEAF each market is
- * filed under; the parent is checked separately below, through the row's `parent_id`.
+ * level added (주택, 일자리), so 14, all drafts since #125 — then ADR-0209's Korean markets, each
+ * listed after the 14 under its leaf. Keyed by the LEAF each market is filed under; the parent is
+ * checked separately below, through the row's `parent_id`.
  */
 const EXPECTED_MARKETS: Record<string, string[]> = {
-  rates: ['bok-october-rate-cut-2026'],
-  prices: ['cpi-september-2026-above-2pct'],
+  rates: ['bok-october-rate-cut-2026', 'bok-january-rate-hike-2027'],
+  prices: ['cpi-september-2026-above-2pct', 'cpi-december-above-2-7pct-2026'],
   fx: ['krw-usd-yearend-2026-above-1400'],
-  housing: ['seoul-apartment-price-november-2026-up'],
-  jobs: ['unemployment-october-2026-below-3pct'],
-  rain: ['seoul-first-snow-before-nov-20-2026', 'seoul-october-2026-rain-above-50mm'],
-  temperature: ['seoul-november-2026-below-minus-5'],
-  devices: ['korea-telco-6g-trial-2026', 'samsung-trifold-korea-launch-2026'],
-  movies: ['november-2026-korean-film-3m-in-2-weeks'],
-  music: ['melon-last-week-2026-domestic-no1'],
+  housing: ['seoul-apartment-price-november-2026-up', 'molit-weekly-apartment-stats-change-2027'],
+  jobs: ['unemployment-october-2026-below-3pct', 'jobs-january-gain-150k-2027'],
+  rain: [
+    'seoul-first-snow-before-nov-20-2026',
+    'seoul-october-2026-rain-above-50mm',
+    'seoul-white-christmas-2026',
+  ],
+  temperature: [
+    'seoul-november-2026-below-minus-5',
+    'seoul-december-below-minus-10-2026',
+    'han-river-freeze-by-jan-20-2027',
+    'korea-winter-mean-temp-above-2c-2027',
+  ],
+  devices: [
+    'korea-telco-6g-trial-2026',
+    'samsung-trifold-korea-launch-2026',
+    'msit-5g-average-download-1000mbps-2026',
+    'galaxy-s27-unpacked-by-january-2027',
+  ],
+  movies: [
+    'november-2026-korean-film-3m-in-2-weeks',
+    'oscar-99-jeon-doyeon-actress-nomination-2027',
+    'korea-box-office-admissions-120m-2026',
+  ],
+  music: ['melon-last-week-2026-domestic-no1', 'golden-disc-41-digital-daesang-ive-2027'],
   exhibitions: ['national-museum-2026-visitors-above-4m'],
-  books: ['korea-new-books-2026-more-than-2025'],
+  books: ['korea-new-books-2026-more-than-2025', 'booker-intl-korean-longlist-2027'],
+  stocks: ['kospi-yearend-above-5500-2026'],
+  exports: ['exports-january-above-120b-usd-2027'],
+  assembly: ['dosi-jeongbi-act-plenary-2026', 'retirement-age-65-bill-plenary-feb-2027'],
+  government: [
+    'gallup-president-approval-40pct-jan-2027',
+    'public-institution-relocation-plan-2026',
+  ],
+  diplomacy: ['korea-china-fta-services-initialing-mar-2027', 'rok-us-scm-held-by-jan-2027'],
+  basketball: [
+    'korea-men-basketball-world-cup-qualify-2027',
+    'kbl-seoul-samsung-sole-first-jan-31-2027',
+  ],
+  volleyball: ['vleague-women-gs-caltex-first-after-round-3-2027'],
+  football: ['acl-elite-jeonbuk-round-of-16-2027', 'acl-two-fc-seoul-quarter-final-2027'],
+  baseball: ['kbo-2027-fa-all-22-signed-by-jan-31-2027'],
+  tv: ['mbc-drama-awards-daesang-iu-2026', 'kbs-drama-awards-daesang-namgoong-min-2026'],
+  games: ['ncsoft-astraea-oratio-korea-launch-2027'],
+  semiconductors: [
+    'semiconductor-exports-december-720-2026',
+    'sk-hynix-q4-operating-margin-83pct-2026',
+  ],
+  ai: ['sovereign-ai-upstage-final-two-2027', 'ai-basic-act-grace-period-extension-2027'],
+  typhoons: ['typhoon-33-by-end-of-2026'],
+  'air-quality': ['seoul-fine-dust-emergency-by-jan-2027'],
+  food: [
+    'k-food-exports-11bn-usd-2026',
+    'rice-per-capita-below-53kg-2026',
+    'michelin-seoul-busan-50-stars-2027',
+  ],
+  performances: ['kopis-ticket-bookings-up-2026'],
 };
 
 /** Which top-level category each leaf above hangs under (shared `SUBCATEGORY_SLUGS`). */
@@ -166,9 +215,26 @@ const EXPECTED_PARENT: Record<string, string> = {
   music: 'entertainment',
   exhibitions: 'culture',
   books: 'culture',
+  stocks: 'economy',
+  exports: 'economy',
+  assembly: 'politics',
+  government: 'politics',
+  diplomacy: 'politics',
+  basketball: 'sports',
+  volleyball: 'sports',
+  football: 'sports',
+  baseball: 'sports',
+  tv: 'entertainment',
+  games: 'entertainment',
+  semiconductors: 'tech',
+  ai: 'tech',
+  typhoons: 'weather',
+  'air-quality': 'weather',
+  food: 'culture',
+  performances: 'culture',
 };
 
-const SEED_MARKET_COUNT = 14;
+const SEED_MARKET_COUNT = 55;
 
 /**
  * Absolute close instants (UTC): each sits at or before its rule's own cutoff, so trading
@@ -190,6 +256,47 @@ const EXPECTED_CLOSE_AT: Record<string, string> = {
   'korea-new-books-2026-more-than-2025': '2026-12-31T14:59:59.000Z',
   'seoul-apartment-price-november-2026-up': '2026-11-30T14:59:59.000Z',
   'unemployment-october-2026-below-3pct': '2026-10-31T14:59:59.000Z',
+  'bok-january-rate-hike-2027': '2027-01-13T13:59:59.000Z',
+  'cpi-december-above-2-7pct-2026': '2026-12-30T14:59:59.000Z',
+  'kospi-yearend-above-5500-2026': '2026-12-29T14:59:59.000Z',
+  'exports-january-above-120b-usd-2027': '2027-01-31T14:59:59.000Z',
+  'jobs-january-gain-150k-2027': '2027-01-31T14:59:59.000Z',
+  'molit-weekly-apartment-stats-change-2027': '2027-02-26T14:59:59.000Z',
+  'dosi-jeongbi-act-plenary-2026': '2026-12-31T14:59:59.000Z',
+  'retirement-age-65-bill-plenary-feb-2027': '2027-02-28T14:59:59.000Z',
+  'gallup-president-approval-40pct-jan-2027': '2027-01-03T14:59:59.000Z',
+  'public-institution-relocation-plan-2026': '2026-12-31T14:59:59.000Z',
+  'korea-china-fta-services-initialing-mar-2027': '2027-03-31T14:59:59.000Z',
+  'rok-us-scm-held-by-jan-2027': '2027-01-31T14:59:59.000Z',
+  'korea-men-basketball-world-cup-qualify-2027': '2027-02-25T14:59:59.000Z',
+  'kbl-seoul-samsung-sole-first-jan-31-2027': '2026-12-30T14:59:59.000Z',
+  'vleague-women-gs-caltex-first-after-round-3-2027': '2026-12-21T14:59:59.000Z',
+  'acl-elite-jeonbuk-round-of-16-2027': '2027-02-08T14:59:59.000Z',
+  'acl-two-fc-seoul-quarter-final-2027': '2027-02-08T14:59:59.000Z',
+  'kbo-2027-fa-all-22-signed-by-jan-31-2027': '2027-01-10T14:59:59.000Z',
+  'oscar-99-jeon-doyeon-actress-nomination-2027': '2027-01-20T13:59:59.000Z',
+  'korea-box-office-admissions-120m-2026': '2026-12-21T14:59:59.000Z',
+  'mbc-drama-awards-daesang-iu-2026': '2026-12-22T14:59:59.000Z',
+  'kbs-drama-awards-daesang-namgoong-min-2026': '2026-12-22T14:59:59.000Z',
+  'golden-disc-41-digital-daesang-ive-2027': '2027-01-08T14:59:59.000Z',
+  'ncsoft-astraea-oratio-korea-launch-2027': '2026-12-22T14:59:59.000Z',
+  'semiconductor-exports-december-720-2026': '2026-12-31T13:59:59.000Z',
+  'sk-hynix-q4-operating-margin-83pct-2026': '2027-01-19T14:59:59.000Z',
+  'msit-5g-average-download-1000mbps-2026': '2026-12-20T14:59:59.000Z',
+  'galaxy-s27-unpacked-by-january-2027': '2026-12-15T14:59:59.000Z',
+  'sovereign-ai-upstage-final-two-2027': '2027-01-31T14:59:59.000Z',
+  'ai-basic-act-grace-period-extension-2027': '2026-12-15T14:59:59.000Z',
+  'seoul-white-christmas-2026': '2026-12-24T14:59:59.000Z',
+  'typhoon-33-by-end-of-2026': '2026-12-31T14:59:59.000Z',
+  'seoul-december-below-minus-10-2026': '2026-12-31T14:59:59.000Z',
+  'han-river-freeze-by-jan-20-2027': '2027-01-20T14:59:59.000Z',
+  'seoul-fine-dust-emergency-by-jan-2027': '2027-01-31T14:59:59.000Z',
+  'korea-winter-mean-temp-above-2c-2027': '2027-02-28T14:59:59.000Z',
+  'k-food-exports-11bn-usd-2026': '2026-12-23T14:59:59.000Z',
+  'booker-intl-korean-longlist-2027': '2027-03-15T13:59:59.000Z',
+  'kopis-ticket-bookings-up-2026': '2026-12-23T14:59:59.000Z',
+  'rice-per-capita-below-53kg-2026': '2027-01-17T14:59:59.000Z',
+  'michelin-seoul-busan-50-stars-2027': '2027-01-31T14:59:59.000Z',
 };
 
 /** The same CLI, not awaited: for running two seeds at once. Rejects on a non-zero exit. */
@@ -730,6 +837,67 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(rows.find((row) => row.slug === 'tv')).toBeUndefined();
       expect(rows.find((row) => row.slug === 'broadcast')).toEqual(broadcast);
     });
+
+    it("nests nothing under an operator's leaf with a seed parent's slug, and files no market under their top-level (ADR-0209)", async () => {
+      // The operators may make any slug at any level (D10). Before ADR-0209 seeded 스포츠 and 증시
+      // they could have made 'sports' a leaf (here under 문화) and 'stocks' a top-level category.
+      // The seed puts no leaf under their 'sports' (a third level) and files the KOSPI market
+      // under no top-level row: both are reported and skipped, and their rows stay as they are.
+      const [culture] = await t.db
+        .insert(categories)
+        .values({ slug: 'culture', nameKo: '문화', sortOrder: 20, parentId: null })
+        .returning();
+      const [sports] = await t.db
+        .insert(categories)
+        .values({ slug: 'sports', nameKo: 'e스포츠', sortOrder: 90, parentId: culture!.id })
+        .returning();
+      const [stocks] = await t.db
+        .insert(categories)
+        .values({ slug: 'stocks', nameKo: '주식', sortOrder: 90, parentId: null })
+        .returning();
+
+      const sportsLeaves = SUBCATEGORY_SLUGS.sports;
+      const outOfTree: readonly string[] = [...sportsLeaves, 'stocks'];
+      const skippedMarkets = SEED_MARKETS.filter((seed) => outOfTree.includes(seed.category)).map(
+        (seed) => seed.slug,
+      );
+      expect(skippedMarkets).toContain('kospi-yearend-above-5500-2026');
+      const { stdout, stderr } = runSeedIo();
+      const missing = sportsLeaves.length;
+      expect(stdout).toContain(
+        `categories: ${String(ALL_CATEGORY_SLUGS.length - 3 - missing)} inserted, 3 already there`,
+      );
+      expect(stdout).toContain(
+        `markets: ${String(SEED_MARKET_COUNT - skippedMarkets.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(skippedMarkets.length)} skipped (category not in the tree)`,
+      );
+      const errors = stderr.split(NEWLINE);
+      for (const leaf of sportsLeaves) {
+        expect(
+          errors.filter((line) => line.includes(`category ${leaf}:`)),
+          leaf,
+        ).toHaveLength(1);
+      }
+      for (const slug of skippedMarkets) {
+        expect(
+          errors.filter((line) => line.includes(`market ${slug}:`)),
+          slug,
+        ).toHaveLength(1);
+      }
+      const rows = await tree();
+      expect(rows.filter((row) => row.parentId === sports!.id)).toEqual([]);
+      for (const leaf of sportsLeaves)
+        expect(rows.find((row) => row.slug === leaf)).toBeUndefined();
+      expect(rows.find((row) => row.slug === 'sports')).toEqual(sports);
+      expect(rows.find((row) => row.slug === 'stocks')).toEqual(stocks);
+      const seeded = await t.db.select({ slug: markets.slug }).from(markets);
+      expect(seeded).toHaveLength(SEED_MARKET_COUNT - skippedMarkets.length);
+      for (const slug of skippedMarkets) {
+        expect(
+          seeded.find((row) => row.slug === slug),
+          slug,
+        ).toBeUndefined();
+      }
+    });
   });
 
   describe('markets (M3 design 2, PLAN 13 M3)', () => {
@@ -924,7 +1092,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .where(inArray(markets.slug, [...slugs]));
     }
 
-    it('creates the 14 markets as drafts with a created event, and no price or tick', async () => {
+    it('creates the seed markets as drafts with a created event, and no price or tick', async () => {
       // Drafts for a reviewer to check and approve (N03 §2, #125; #78), and no price before a fill
       // (N02 §5): the direct AMM's initial probability and opening tick are gone.
       const startedAt = await dbNow();
@@ -1084,7 +1252,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .where(eq(markets.slug, paused));
 
       const { stdout, stderr } = runSeedIo();
-      expect(stdout).toContain('markets: 0 inserted, 14 already existed');
+      expect(stdout).toContain(`markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed`);
       // Judged on THIS slug's own line, not on how many lines carry the wording: the other
       // cutoffs are absolute 2026 dates that pass on their own as the calendar advances
       // (the earliest, bok-october-rate-cut-2026, on 2026-10-21), and from then on the second
@@ -1145,7 +1313,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .where(eq(markets.slug, scheduled));
 
       const { stdout, stderr } = runSeedIo();
-      expect(stdout).toContain('markets: 0 inserted, 14 already existed');
+      expect(stdout).toContain(`markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed`);
       // Each judged on its own slug's line, as above.
       for (const slug of [inReview, scheduled]) {
         const mine = stderr.split(NEWLINE).filter((line) => line.includes(slug));
@@ -1218,7 +1386,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(first.linked.length).toBeGreaterThan(0);
       const output = runSeed();
       expect(output).toContain('already exists');
-      expect(output).toContain('markets: 0 inserted, 14 already existed');
+      expect(output).toContain(`markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed`);
       expect(await marketState()).toEqual(first);
     });
 
@@ -1253,26 +1421,26 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
     it('leaves the tags an admin gave a seed market as they are (#17)', async () => {
       // A re-seed never rewrites the tags of a market that has any: an operator replaced this
-      // one's five with one of their own.
+      // one's five with one of their own, a name no seed market uses (ADR-0209 brought 'AI').
       runSeed();
       const [market] = await t.db
         .select({ id: markets.id })
         .from(markets)
         .where(eq(markets.slug, 'korea-telco-6g-trial-2026'));
       await t.db.delete(marketTags).where(eq(marketTags.marketId, market!.id));
-      const [ai] = await t.db.insert(tags).values({ name: 'AI' }).returning();
-      await t.db.insert(marketTags).values({ marketId: market!.id, tagId: ai!.id, position: 1 });
+      const [own] = await t.db.insert(tags).values({ name: '통신 시범' }).returning();
+      await t.db.insert(marketTags).values({ marketId: market!.id, tagId: own!.id, position: 1 });
       const before = await marketState();
       runSeed();
       const after = await marketState();
       expect(after).toEqual(before);
       expect(after.linked.filter((row) => row.slug === 'korea-telco-6g-trial-2026')).toEqual([
-        { slug: 'korea-telco-6g-trial-2026', position: 1, name: 'AI' },
+        { slug: 'korea-telco-6g-trial-2026', position: 1, name: '통신 시범' },
       ]);
     });
 
     it("gives a seed market with no tag at all the seed's tags, and leaves a tagged one alone (#17 AC 9)", async () => {
-      // A database #174's 0048 wiped and seeded before #17 deployed has the 14 drafts and no
+      // A database #174's 0048 wiped and seeded before #17 deployed has the seed's drafts and no
       // market_tags row (deleted here by hand to stand in for that). The next seed tags them, so
       // they can pass the open-items check — but a market an operator already tagged keeps its set.
       runSeed();
@@ -1282,13 +1450,13 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .select({ id: markets.id })
         .from(markets)
         .where(eq(markets.slug, telco));
-      const [ai] = await t.db.insert(tags).values({ name: 'AI' }).returning();
-      await t.db.insert(marketTags).values({ marketId: market!.id, tagId: ai!.id, position: 1 });
+      const [own] = await t.db.insert(tags).values({ name: '통신 시범' }).returning();
+      await t.db.insert(marketTags).values({ marketId: market!.id, tagId: own!.id, position: 1 });
       const before = await marketState();
 
       const { stdout } = runSeedIo();
       expect(stdout).toContain(
-        "markets: 0 inserted, 14 already existed (13 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), 0 skipped",
+        `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (${String(SEED_MARKET_COUNT - 1)} of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), 0 skipped`,
       );
       const tagged = stdout.split(NEWLINE).filter((line) => line.includes('(it had none)'));
       expect(tagged).toHaveLength(SEED_MARKET_COUNT - 1);
@@ -1304,12 +1472,14 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         expect(
           bySlug[seed.slug]?.map((row) => [row.position, row.name]),
           seed.slug,
-        ).toEqual(seed.slug === telco ? [[1, 'AI']] : seed.tags.map((name, i) => [i + 1, name]));
+        ).toEqual(
+          seed.slug === telco ? [[1, '통신 시범']] : seed.tags.map((name, i) => [i + 1, name]),
+        );
       }
       // And once only: the next run finds every market tagged.
       const again = await marketState();
       expect(runSeed()).toContain(
-        "markets: 0 inserted, 14 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)",
+        `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
       );
       expect(await marketState()).toEqual(again);
     });
@@ -1335,7 +1505,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
       const { stdout } = runSeedIo();
       expect(stdout).toContain(
-        `markets: 0 inserted, 14 already existed (${SEED_MARKET_COUNT - 2} of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
+        `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (${SEED_MARKET_COUNT - 2} of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
       );
       const linked = (await marketState()).linked;
       expect(linked.filter((row) => row.slug === cleared || row.slug === opened)).toEqual([]);
@@ -1381,7 +1551,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         const readAt = await dbNow();
         const after = await marketState();
         expect(stdout).toContain(
-          "markets: 0 inserted, 14 already existed (5 of them given the seed's tags, 14 the seed's rule items, 0 the seed's times), 0 skipped",
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (5 of them given the seed's tags, ${String(SEED_MARKET_COUNT)} the seed's rule items, 0 the seed's times), 0 skipped`,
         );
         const lines = stdout.split(NEWLINE);
         const both = lines.filter((line) =>
@@ -1424,7 +1594,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
         // And once only: the next run finds every item and tag in place.
         expect(runSeed()).toContain(
-          "markets: 0 inserted, 14 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)",
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
         );
         expect(await marketState()).toEqual(after);
       }, 60_000);
@@ -1462,7 +1632,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         const { stdout } = runSeedIo();
         const left = [emptied!, written!, sourced!, opened!];
         expect(stdout).toContain(
-          `markets: 0 inserted, 14 already existed (0 of them given the seed's tags, ${String(
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, ${String(
             SEED_MARKET_COUNT - left.length,
           )} the seed's rule items, 0 the seed's times), 0 skipped`,
         );
@@ -1535,7 +1705,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
         const { stdout } = runSeedIo();
         expect(stdout).toContain(
-          `markets: 0 inserted, 14 already existed (1 of them given the seed's tags, ${String(
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (1 of them given the seed's tags, ${String(
             SEED_MARKET_COUNT - 2,
           )} the seed's rule items, 0 the seed's times), 0 skipped`,
         );
@@ -1573,7 +1743,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
         // And on every run after: the re-titled drafts stay blank for their admin.
         expect(runSeed()).toContain(
-          "markets: 0 inserted, 14 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)",
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
         );
         expect(await marketState()).toEqual(after);
       }, 60_000);
@@ -1599,7 +1769,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       it('fills the times 0051 left blank on a draft that has its tags and rule items', async () => {
         // What an environment #23 reached holds once 0051 ran: each draft with its tags and its
         // rule items, and no time. The guard that passes over a draft with both (#17, #23) must
-        // not pass over this one, or the 14 drafts could never open.
+        // not pass over this one, or the seed's drafts could never open.
         runSeed();
         const slugs = SEED_MARKETS.map((seed) => seed.slug);
         await blankTimes(slugs);
@@ -1612,7 +1782,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         const readAt = await dbNow();
         const after = await marketState();
         expect(stdout).toContain(
-          "markets: 0 inserted, 14 already existed (0 of them given the seed's tags, 0 the seed's rule items, 14 the seed's times), 0 skipped",
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, ${String(SEED_MARKET_COUNT)} the seed's times), 0 skipped`,
         );
         for (const slug of slugs) {
           expect(lineOf(stdout, slug), slug).toEqual([
@@ -1642,7 +1812,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
         // And once only: the next run finds every time in place.
         expect(runSeed()).toContain(
-          "markets: 0 inserted, 14 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)",
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
         );
         expect(await marketState()).toEqual(after);
       }, 60_000);
@@ -1705,7 +1875,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           (seed) => seed!.slug,
         );
         expect(stdout).toContain(
-          `markets: 0 inserted, 14 already existed (0 of them given the seed's tags, 0 the seed's rule items, ${String(
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, ${String(
             SEED_MARKET_COUNT - left.length,
           )} the seed's times), 0 skipped`,
         );
@@ -1744,7 +1914,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         const { stdout } = runSeedIo();
         const readAt = await dbNow();
         expect(stdout).toContain(
-          "markets: 0 inserted, 14 already existed (3 of them given the seed's tags, 5 the seed's rule items, 5 the seed's times), 0 skipped",
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (3 of them given the seed's tags, 5 the seed's rule items, 5 the seed's times), 0 skipped`,
         );
         for (const slug of oldest) {
           expect(lineOf(stdout, slug), slug).toEqual([
@@ -1783,7 +1953,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
         // And once only.
         expect(runSeed()).toContain(
-          "markets: 0 inserted, 14 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)",
+          `markets: 0 inserted, ${String(SEED_MARKET_COUNT)} already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times)`,
         );
         expect(await marketState()).toEqual(after);
       }, 60_000);
@@ -1791,7 +1961,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
     it('skips a seed market whose category the operators kept out of the tree, with a warning', async () => {
       // The seed never fails on the operators' tree: their economy sub-category 'interest' is
-      // already 금리, so the seed's 'rates' is not made, and the market filed under it is not
+      // already 금리, so the seed's 'rates' is not made, and the markets filed under it are not
       // either. Deleted by hand before any market exists, to stand in for a seed slug added later.
       runSeed({ admin: false });
       await t.db.delete(categories).where(eq(categories.slug, 'rates'));
@@ -1803,18 +1973,24 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .insert(categories)
         .values({ slug: 'interest', nameKo: '금리', sortOrder: 50, parentId: economy!.id });
 
+      const inRates = SEED_MARKETS.filter((seed) => seed.category === 'rates').map(
+        (seed) => seed.slug,
+      );
+      expect(inRates).toContain('bok-october-rate-cut-2026');
       const { stdout, stderr } = runSeedIo();
       expect(stdout).toContain(
-        "markets: 13 inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), 1 skipped (category not in the tree)",
+        `markets: ${String(SEED_MARKET_COUNT - inRates.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(inRates.length)} skipped (category not in the tree)`,
       );
-      const skipped = stderr
-        .split(NEWLINE)
-        .filter((line) => line.includes('market bok-october-rate-cut-2026:'));
-      expect(skipped).toHaveLength(1);
-      expect(skipped[0]).toContain('category "rates" is not in the tree');
+      for (const slug of inRates) {
+        const skipped = stderr.split(NEWLINE).filter((line) => line.includes(`market ${slug}:`));
+        expect(skipped, slug).toHaveLength(1);
+        expect(skipped[0], slug).toContain('category "rates" is not in the tree');
+      }
       const { rows } = await marketState();
-      expect(rows).toHaveLength(SEED_MARKET_COUNT - 1);
-      expect(rows.find((row) => row.slug === 'bok-october-rate-cut-2026')).toBeUndefined();
+      expect(rows).toHaveLength(SEED_MARKET_COUNT - inRates.length);
+      for (const slug of inRates) {
+        expect(rows.find((row) => row.slug === slug)).toBeUndefined();
+      }
     });
 
     it('skips the markets when no admin is configured', async () => {

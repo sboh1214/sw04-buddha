@@ -20,7 +20,7 @@ import {
   tagKey,
 } from '@buddha/shared';
 import { hashPassword } from 'better-auth/crypto';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { ensureMarketMakerAccount } from './account-types.js';
 import { closeDb, createDb, type Db } from './client.js';
 import { loadRootEnv } from './env.js';
@@ -115,11 +115,15 @@ const CREDENTIAL_PROVIDER = 'credential';
  * fresh database gets the whole tree; a seed slug missing from an existing one is inserted at its
  * seed place, which the admins can move. A deploy's seed never fails on the operators' tree: a
  * skipped row is reported, and its sub-categories with it when it is a parent, and a seed market
- * filed under it is skipped too (`seedMarkets`).
+ * filed under it is skipped too (`seedMarkets`). A seed parent is only ever a top-level row: the
+ * operators may make any slug at any level (D10), so a seed parent's slug they made a leaf — a
+ * `sports` under 엔터테인먼트, say, before ADR-0209 seeded one — gets no seed leaves under it (that
+ * would be a third level); its leaves are reported as missing instead.
  */
 async function seedCategories(db: Db): Promise<void> {
   // Parents first, then the leaves under them. Only an inserted row comes back from RETURNING,
-  // so a leaf's `parent_id` is read back by slug — the slug never changes once made (#17).
+  // so a leaf's `parent_id` is read back by slug — the slug never changes once made (#17) — from
+  // the top-level rows alone.
   const parents = await db
     .insert(categories)
     .values(CATEGORIES.map((category) => ({ ...category, parentId: null })))
@@ -129,7 +133,7 @@ async function seedCategories(db: Db): Promise<void> {
   const parentRows = await db
     .select({ id: categories.id, slug: categories.slug })
     .from(categories)
-    .where(inArray(categories.slug, parentSlugs));
+    .where(and(inArray(categories.slug, parentSlugs), isNull(categories.parentId)));
   const parentIds = new Map(parentRows.map((row) => [row.slug, row.id]));
 
   const leaves = CATEGORIES.flatMap((parent) => {
@@ -702,7 +706,7 @@ type SeedMarketOutcome =
  *
  * One deliberate divergence from that path: `close_at` is an absolute instant (ADR-0027), and
  * `assertFutureCloseAt` refuses a past one on create while this writes it anyway, so a late-run
- * seed still gets its 14 drafts. Submitting such a draft for review is refused until an admin
+ * seed still gets all its drafts. Submitting such a draft for review is refused until an admin
  * moves its close time; the loop below says so on every run. The times keep the database's order
  * (migration 0051) all the same: the scheduled open is the run's database clock, floored to the
  * minute and kept before the close (`seedScheduledOpenAt`) — the one seed time relative to the run
@@ -738,14 +742,16 @@ type SeedMarketOutcome =
  * seed would have inserted with the market. The rule and time fills move `updated_at`, on the
  * database clock.
  *
- * A seed market whose category is not in the tree — `seedCategories` skipped its slug because an
- * operator's sibling took the name — is skipped with a warning: like the categories, a deploy's
- * seed never fails on the operators' tree.
+ * A seed market whose category is not a leaf of the tree — `seedCategories` skipped its slug
+ * because an operator's sibling took the name or its parent was not there, or the operators made
+ * that slug a top-level category of their own — is skipped with a warning: like the categories, a
+ * deploy's seed never fails on the operators' tree, and a seed market is filed under a leaf only.
  */
 async function seedMarkets(db: Db, adminId: string): Promise<void> {
   const categoryRows = await db
     .select({ id: categories.id, slug: categories.slug })
-    .from(categories);
+    .from(categories)
+    .where(isNotNull(categories.parentId));
   const categoryIds = new Map(categoryRows.map((row) => [row.slug, row.id]));
 
   // One read of the database clock for the staleness report below and for the scheduled open of
@@ -928,7 +934,7 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
     counts[outcome.kind]++;
     if (outcome.kind === 'no-category') {
       console.warn(
-        `[db:seed] market ${seed.slug}: not seeded — its category "${seed.category}" is not in the tree (a sibling already has its name); the tree is the operators' (관리자 → 카테고리)`,
+        `[db:seed] market ${seed.slug}: not seeded — its category "${seed.category}" is not in the tree (a sibling already has its name, or its parent is not there, or it is not a leaf); the tree is the operators' (관리자 → 카테고리)`,
       );
       continue;
     }
@@ -963,8 +969,8 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
     const remainingMs = outcome.closeAt.getTime() - reportedAt.getTime();
     if (remainingMs <= 0 && outcome.status === 'draft') {
       // Seeded as written rather than skipped: skipping would make the fixture's size a
-      // function of the calendar (every cutoff is in 2026, so a fresh seed would insert
-      // nothing at all from 2027). Submitting it for review (#78) is refused until an admin
+      // function of the calendar (every cutoff is a fixed date, the last on 2027-03-31, so a
+      // fresh seed run after it would insert nothing at all). Submitting it for review (#78) is refused until an admin
       // moves the close time (관리자 → 시장 상세 → 수정). The real fix is fresh copy (Q-M3-4),
       // under a new slug.
       console.warn(

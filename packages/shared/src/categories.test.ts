@@ -10,8 +10,8 @@ import {
 import { ALL_CATEGORY_SLUGS } from './enums.js';
 
 describe('admin category bodies (#17)', () => {
-  it('takes the seed’s slug shape, and sports and politics too (D10)', () => {
-    for (const slug of [...ALL_CATEGORY_SLUGS, 'sports', 'politics', 'k-league', 'f1']) {
+  it('takes the seed’s slug shape, and an operator’s new slug too (D10)', () => {
+    for (const slug of [...ALL_CATEGORY_SLUGS, 'elections', 'esports', 'k-league', 'f1']) {
       expect(newCategorySlugSchema.safeParse(slug).success, slug).toBe(true);
     }
     for (const slug of ['a', 'Sports', 'k_league', '-x', 'x-', 'a--b', '스포츠', 'x'.repeat(33)]) {
