@@ -654,9 +654,11 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       return t.db.select().from(categories).orderBy(asc(categories.slug));
     }
 
-    it('starts a fresh database with the five top-level categories and their 21, by tens', async () => {
+    it('starts a fresh database with the top-level categories and their leaves, by tens', async () => {
       const output = runSeed({ admin: false });
-      expect(output).toContain('categories: 26 inserted, 0 already there');
+      expect(output).toContain(
+        `categories: ${String(ALL_CATEGORY_SLUGS.length)} inserted, 0 already there`,
+      );
       const rows = await tree();
       const bySlug = new Map(rows.map((row) => [row.slug, row]));
       expect(rows).toHaveLength(ALL_CATEGORY_SLUGS.length);
@@ -691,7 +693,9 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       const before = await tree();
 
       const output = runSeed({ admin: false });
-      expect(output).toContain('categories: 0 inserted, 26 already there');
+      expect(output).toContain(
+        `categories: 0 inserted, ${String(ALL_CATEGORY_SLUGS.length)} already there`,
+      );
       expect(await tree()).toEqual(before);
     });
 
@@ -711,7 +715,10 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         .returning();
 
       const { stdout, stderr } = runSeedIo({ admin: false });
-      expect(stdout).toContain('categories: 1 inserted, 24 already there');
+      // Of the two deleted, 'food' is put back and 'tv' is skipped: every other seed slug was there.
+      expect(stdout).toContain(
+        `categories: 1 inserted, ${String(ALL_CATEGORY_SLUGS.length - 2)} already there`,
+      );
       expect(stderr.split(NEWLINE).filter((line) => line.includes('category tv:'))).toHaveLength(1);
       const rows = await tree();
       const [culture] = rows.filter((row) => row.slug === 'culture');
@@ -1818,10 +1825,12 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(output).toContain('[db:seed] market maker account: created');
       expect((await marketMakerState()).held).toEqual([]);
       expect(await t.db.select().from(markets)).toHaveLength(0);
-      // The tree needs no admin: five top-level rows and every leaf under them.
+      // The tree needs no admin: every top-level row and every leaf under them.
       const categoryRows = await t.db.select().from(categories);
-      expect(categoryRows.filter((row) => row.parentId === null)).toHaveLength(5);
-      expect(categoryRows).toHaveLength(5 + ALL_CATEGORY_SLUGS.length - CATEGORY_SLUGS.length);
+      expect(categoryRows.filter((row) => row.parentId === null)).toHaveLength(
+        CATEGORY_SLUGS.length,
+      );
+      expect(categoryRows).toHaveLength(ALL_CATEGORY_SLUGS.length);
     });
   });
 

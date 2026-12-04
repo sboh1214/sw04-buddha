@@ -1326,12 +1326,22 @@ export const proposalRejectionReasonSchema = z
   .meta({ id: 'ProposalRejectionReason' });
 
 /**
- * Seed categories (PLAN 1.3, 6.2): the five TOP-LEVEL slugs the seed starts the tree with. Since
- * #17 the operators keep the tree (`/admin/categories`) and may add any category, sports and
- * politics included (owner decision D10): these lists are the first deploy's data, not the set of
- * categories there are, and the seed never changes a category that exists (`seedCategories`).
+ * Seed categories (PLAN 1.3, 6.2): the TOP-LEVEL slugs the seed starts the tree with — PLAN 1.3's
+ * five, then politics and sports (ADR-0209), which D10 allows and the seeded Korean markets file
+ * under. Since #17 the operators keep the tree (`/admin/categories`) and may add any category:
+ * these lists are the seed's data, not the set of categories there are, and the seed never changes
+ * a category that exists (`seedCategories`) — a slug added here is inserted at its seed place in
+ * a tree that lacks it, on the next deploy's seed.
  */
-export const CATEGORY_SLUGS = ['economy', 'culture', 'entertainment', 'tech', 'weather'] as const;
+export const CATEGORY_SLUGS = [
+  'economy',
+  'culture',
+  'entertainment',
+  'tech',
+  'weather',
+  'politics',
+  'sports',
+] as const;
 export type CategorySlug = (typeof CATEGORY_SLUGS)[number];
 export const categorySlugSchema = z.enum(CATEGORY_SLUGS);
 
@@ -1345,11 +1355,13 @@ export const categorySlugSchema = z.enum(CATEGORY_SLUGS);
  * a parent, because `?category=<slug>` names one row without saying which level it is on.
  */
 export const SUBCATEGORY_SLUGS = {
-  economy: ['housing', 'jobs', 'fx', 'rates', 'prices'],
+  economy: ['housing', 'jobs', 'fx', 'rates', 'prices', 'stocks', 'exports'],
   culture: ['books', 'exhibitions', 'performances', 'food'],
   entertainment: ['movies', 'music', 'tv', 'games'],
   tech: ['ai', 'devices', 'semiconductors', 'space'],
   weather: ['temperature', 'rain', 'typhoons', 'air-quality'],
+  politics: ['assembly', 'government', 'diplomacy'],
+  sports: ['baseball', 'football', 'basketball', 'volleyball'],
 } as const satisfies Record<CategorySlug, readonly string[]>;
 export type SubcategorySlug = (typeof SUBCATEGORY_SLUGS)[CategorySlug][number];
 /** Every slug on either level: what a seeded market's `category` may name. */

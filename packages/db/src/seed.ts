@@ -47,10 +47,11 @@ import {
 } from './schema/index.js';
 
 /**
- * The tree a fresh database starts with: PLAN 1.3's top-level categories, spaced by ten. Initial
- * data only — from the first seed on, the operators keep the tree on `/admin/categories` (#17):
- * they add, rename, reorder and hide, any category included, sports and politics too (D10,
- * ADR-0047 O-16), and the seed never changes a row that exists (`seedCategories`).
+ * The tree a fresh database starts with: PLAN 1.3's top-level categories, then 정치 and 스포츠
+ * (ADR-0209; D10, ADR-0047 O-16), spaced by ten. Initial data only — from the first seed on, the
+ * operators keep the tree on `/admin/categories` (#17): they add, rename, reorder and hide, and the
+ * seed never changes a row that exists (`seedCategories`); a row added here later is inserted at
+ * its place on the next deploy.
  */
 const CATEGORIES: readonly { slug: CategorySlug; nameKo: string; sortOrder: number }[] = [
   { slug: 'economy', nameKo: '경제', sortOrder: 10 },
@@ -58,6 +59,8 @@ const CATEGORIES: readonly { slug: CategorySlug; nameKo: string; sortOrder: numb
   { slug: 'entertainment', nameKo: '엔터테인먼트', sortOrder: 30 },
   { slug: 'tech', nameKo: '테크', sortOrder: 40 },
   { slug: 'weather', nameKo: '날씨', sortOrder: 50 },
+  { slug: 'politics', nameKo: '정치', sortOrder: 60 },
+  { slug: 'sports', nameKo: '스포츠', sortOrder: 70 },
 ];
 
 /**
@@ -73,6 +76,8 @@ const SUBCATEGORY_NAMES = {
   fx: '환율',
   rates: '금리',
   prices: '물가',
+  stocks: '증시',
+  exports: '수출',
   books: '출판',
   exhibitions: '전시',
   performances: '공연',
@@ -89,6 +94,13 @@ const SUBCATEGORY_NAMES = {
   rain: '강수',
   typhoons: '태풍',
   'air-quality': '대기질',
+  assembly: '국회',
+  government: '정부',
+  diplomacy: '외교',
+  baseball: '야구',
+  football: '축구',
+  basketball: '농구',
+  volleyball: '배구',
 } as const satisfies Record<SubcategorySlug, string>;
 
 /** better-auth looks a credential account up by (providerId 'credential', accountId = user id). */
