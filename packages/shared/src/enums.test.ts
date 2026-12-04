@@ -28,8 +28,9 @@ describe('enums', () => {
     expect(enums.reportReasonSchema.safeParse('wrong_forecast').success).toBe(false);
   });
 
-  it('seeds five top-level categories (the operators add any others, sports and politics too — D10)', () => {
-    expect(enums.CATEGORY_SLUGS).toHaveLength(5);
+  it('seeds seven top-level categories, politics and sports among them (ADR-0209; the operators add any others — D10)', () => {
+    expect(enums.CATEGORY_SLUGS).toHaveLength(7);
+    expect(enums.CATEGORY_SLUGS).toEqual(expect.arrayContaining(['politics', 'sports']));
     expect(enums.ADMIN_ACTION_TYPES).toEqual(
       expect.arrayContaining([
         'category_create',

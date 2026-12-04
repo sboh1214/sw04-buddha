@@ -38,7 +38,7 @@ pnpm install
 
 docker compose up -d --wait      # postgres(5432) · redis(6379) · mailpit(1025/8025)
 pnpm db:migrate                  # drizzle 마이그레이션 (스키마 + 롤 권한 + 프로필 트리거)
-pnpm db:seed                     # 카테고리 5개(+세부 21개) + 판매 중지 충전 상품 5개 + 운영 마켓메이커 계정(없을 때만) + 관리자 둘(관리자가 없을 때만) + 초안 시장 14개
+pnpm db:seed                     # 카테고리 7개(+세부 30개) + 판매 중지 충전 상품 5개 + 운영 마켓메이커 계정(없을 때만) + 관리자 둘(관리자가 없을 때만) + 초안 시장 55개
 pnpm dev                         # web(3000) · api(4000) · worker + 공유 패키지 watch
 ```
 

@@ -233,12 +233,12 @@ describe('MarketCard items (#61)', () => {
 describe('MarketCard glyph (#61)', () => {
   const categories: Category[] = [
     { id: 1, slug: 'economy', nameKo: '경제', sortOrder: 10, parentId: null },
-    { id: 13, slug: 'stocks', nameKo: '주식', sortOrder: 30, parentId: 1 },
+    { id: 13, slug: 'bonds', nameKo: '채권', sortOrder: 30, parentId: 1 },
   ];
   const cardIn = (slug: string, held?: Category[]) =>
     renderWithQueries(
       <MarketCard
-        market={{ ...TRADED, category: { slug, nameKo: '주식' } }}
+        market={{ ...TRADED, category: { slug, nameKo: '채권' } }}
         interactive={false}
         data-testid="card"
       />,
@@ -249,8 +249,8 @@ describe('MarketCard glyph (#61)', () => {
     const seeded = cardIn('economy');
     const neutral = cardIn('no-such-category');
     expect(seeded).not.toBe(neutral);
-    expect(cardIn('stocks', categories)).toBe(seeded);
+    expect(cardIn('bonds', categories)).toBe(seeded);
     // Before the list has come, the neutral glyph.
-    expect(cardIn('stocks')).toBe(neutral);
+    expect(cardIn('bonds')).toBe(neutral);
   });
 });

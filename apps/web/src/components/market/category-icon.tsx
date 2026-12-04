@@ -4,7 +4,7 @@ import { CATEGORY_SLUGS, type CategorySlug } from '@buddha/shared';
 /**
  * The small picture at the head of a card and beside a sidebar row (Kalshi draws its series
  * image there, 28px in a 6px-rounded tile with a hairline border). A market has no image of its
- * own unless an admin typed one, and a category has none at all, so the tile shows one of five
+ * own unless an admin typed one, and a category has none at all, so the tile shows one of seven
  * hand-drawn glyphs — one per TOP-LEVEL category, which a leaf inherits — on that category's
  * tint. The repo draws its own icons (components/ui/password-input.tsx); no icon package.
  *
@@ -22,6 +22,8 @@ const PALETTE: Record<CategorySlug, string> = {
   entertainment: 'pink',
   tech: 'blue',
   weather: 'cyan',
+  politics: 'orange',
+  sports: 'yellow',
 };
 
 function isTopLevel(slug: string): slug is CategorySlug {
@@ -138,6 +140,24 @@ function CategoryGlyph({ slug, size }: { slug: string; size: number }) {
         <svg {...common}>
           <path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.3 1.5A3.5 3.5 0 0 0 7 18z" />
           <path d="M17 5l1.5-1.5M20 9h2" />
+        </svg>
+      );
+    case 'politics':
+      // A columned hall under a pediment: the assembly or a ministry.
+      return (
+        <svg {...common}>
+          <path d="M3 20h18" />
+          <path d="M5 17V10M9.67 17V10M14.33 17V10M19 17V10" />
+          <path d="M3 8l9-5 9 5z" />
+        </svg>
+      );
+    case 'sports':
+      // A ball with its seams.
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3v18" />
+          <path d="M6 5.6c2.4 3.6 2.4 9.2 0 12.8M18 5.6c-2.4 3.6-2.4 9.2 0 12.8" />
         </svg>
       );
     default:

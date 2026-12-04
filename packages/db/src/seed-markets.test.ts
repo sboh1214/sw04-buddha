@@ -79,8 +79,8 @@ function allScreenTexts(market: ScreenCopy): { field: ScreenField; text: string 
 }
 
 describe('seed market copy (#125)', () => {
-  it('has 14 markets with unique, valid slugs filed under a leaf category', () => {
-    expect(SEED_MARKETS).toHaveLength(14);
+  it('has 55 markets with unique, valid slugs filed under a leaf category', () => {
+    expect(SEED_MARKETS).toHaveLength(55);
     const slugs = SEED_MARKETS.map((market) => market.slug);
     expect(new Set(slugs).size).toBe(slugs.length);
     const leaves = new Set<string>(Object.values(SUBCATEGORY_SLUGS).flat());
@@ -221,6 +221,81 @@ describe('seed market rule items (#23, ADR-0097)', () => {
       'seoul-october-2026-rain-above-50mm': ['기상자료개방포털 일자료'],
       // Three newsrooms that count alike: one primary, the other two after it in order.
       'korea-telco-6g-trial-2026': ['KT 보도자료', 'LG유플러스 뉴스룸'],
+      // ADR-0209: each where its 1차 출처 can miss the deciding figure or page.
+      'bok-january-rate-hike-2027': [
+        '한국은행 기준금리 추이',
+        '한국은행 경제통계시스템(ECOS) 한국은행 기준금리',
+      ],
+      'cpi-december-above-2-7pct-2026': [
+        '국가데이터처 소비자물가지수 누리집',
+        '국가통계포털(KOSIS)',
+      ],
+      'kospi-yearend-above-5500-2026': ['한국은행 경제통계시스템(ECOS) 주식시장(일)'],
+      'exports-january-above-120b-usd-2027': [
+        '대한민국 정책브리핑 보도자료',
+        '관세청 수출입무역통계',
+      ],
+      'jobs-january-gain-150k-2027': ['국가통계포털(KOSIS)'],
+      'molit-weekly-apartment-stats-change-2027': [
+        '국토교통부 참고·설명자료',
+        '대한민국 정책브리핑 보도자료',
+      ],
+      'dosi-jeongbi-act-plenary-2026': ['국회 의안정보시스템 본회의 처리의안'],
+      'retirement-age-65-bill-plenary-feb-2027': ['국회 의안정보시스템 본회의 처리의안'],
+      'public-institution-relocation-plan-2026': [
+        '국토교통부 참고·설명자료',
+        '대한민국 정책브리핑 보도자료',
+        '지방시대위원회 보도자료',
+      ],
+      'korea-china-fta-services-initialing-mar-2027': ['대한민국 정책브리핑 보도자료'],
+      'rok-us-scm-held-by-jan-2027': [
+        '대한민국 정책브리핑 보도자료',
+        '국방부 공동성명 게시판(한미안보협의회의 공동성명 전문)',
+      ],
+      'korea-men-basketball-world-cup-qualify-2027': [
+        'FIBA 공식 홈페이지 2027 농구 월드컵 아시아 예선 본선 진출 팀 안내(Qualified Teams)',
+      ],
+      'kbl-seoul-samsung-sole-first-jan-31-2027': ['다음스포츠(Daum) KBL 기록'],
+      'vleague-women-gs-caltex-first-after-round-3-2027': ['다음스포츠(Daum) V-리그 여자부 기록'],
+      'acl-elite-jeonbuk-round-of-16-2027': ['전북 현대 모터스 공식 홈페이지'],
+      'acl-two-fc-seoul-quarter-final-2027': ['FC서울 공식 홈페이지 경기 일정/결과'],
+      'oscar-99-jeon-doyeon-actress-nomination-2027': [
+        '아카데미(AMPAS) 보도자료실(Academy Press Office)',
+        '연합뉴스 연예 기사 목록',
+      ],
+      'korea-box-office-admissions-120m-2026': [
+        '영화진흥위원회 통합전산망(KOBIS) 월별 총 관객수 및 매출액',
+      ],
+      'mbc-drama-awards-daesang-iu-2026': ['MBC 뉴스 홈페이지', '연합뉴스 연예 기사 목록'],
+      'kbs-drama-awards-daesang-namgoong-min-2026': [
+        '연합뉴스 연예 기사 목록',
+        'iMBC 연예(MBC 자회사 iMBC의 연예 뉴스)',
+      ],
+      'golden-disc-41-digital-daesang-ive-2027': ['일간스포츠 홈페이지', '연합뉴스 연예 기사 목록'],
+      'ncsoft-astraea-oratio-korea-launch-2027': ['엔씨(NC) 뉴스룸 보도자료'],
+      'semiconductor-exports-december-720-2026': ['대한민국 정책브리핑 보도자료 게시판'],
+      'sk-hynix-q4-operating-margin-83pct-2026': [
+        'SK하이닉스 영문 뉴스룸 IR 게시판(Earnings Release)',
+      ],
+      'msit-5g-average-download-1000mbps-2026': ['대한민국 정책브리핑 보도자료 게시판'],
+      'galaxy-s27-unpacked-by-january-2027': ['삼성전자 글로벌 뉴스룸'],
+      'sovereign-ai-upstage-final-two-2027': ['대한민국 정책브리핑 보도자료 게시판'],
+      'ai-basic-act-grace-period-extension-2027': ['대한민국 정책브리핑 보도자료 게시판'],
+      'seoul-white-christmas-2026': ['기상청 기상자료개방포털 종관기상관측(ASOS) 일자료'],
+      'typhoon-33-by-end-of-2026': ['기상청 날씨누리 태풍 발생 통계'],
+      'seoul-december-below-minus-10-2026': ['기상청 기상자료개방포털 종관기상관측(ASOS) 일자료'],
+      'han-river-freeze-by-jan-20-2027': ['기상청 지방청 보도자료(수도권기상청)'],
+      'seoul-fine-dust-emergency-by-jan-2027': ['기후에너지환경부 보도자료'],
+      'korea-winter-mean-temp-above-2c-2027': ['기상청 기상자료개방포털 기온분석(전국, 계절)'],
+      'booker-intl-korean-longlist-2027': [
+        'Publishers Weekly 시상 소식(Awards & Prizes) 페이지',
+        'Kirkus Reviews 뉴스(News & Features) 페이지',
+      ],
+      'kopis-ticket-bookings-up-2026': [
+        '예술경영지원센터 동향/분석자료 게시판',
+        '공연예술통합전산망(KOPIS) 발간자료 게시판',
+      ],
+      'rice-per-capita-below-53kg-2026': ['국가통계포털(KOSIS) 1인당 연간 양곡소비량 통계표'],
     });
     const telco = SEED_MARKETS.find((market) => market.slug === 'korea-telco-6g-trial-2026')!;
     expect(telco.primarySource.name).toBe('SK텔레콤 뉴스룸');
@@ -278,6 +353,171 @@ const EXPECTED_TIMES: Record<string, { announcement: string | null; judgement: s
     announcement: null,
     judgement: '2027-06-01T01:00:00Z',
   },
+  // ADR-0209, verified with each publisher on 2026-12-04.
+  'bok-january-rate-hike-2027': {
+    announcement: '2027-01-13T15:00:00Z',
+    judgement: '2027-01-18T01:00:00Z',
+  },
+  'cpi-december-above-2-7pct-2026': {
+    announcement: '2026-12-30T23:00:00Z',
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'kospi-yearend-above-5500-2026': {
+    announcement: '2026-12-30T06:30:00Z',
+    judgement: '2026-12-31T01:00:00Z',
+  },
+  'exports-january-above-120b-usd-2027': {
+    announcement: null,
+    judgement: '2027-02-02T01:00:00Z',
+  },
+  'jobs-january-gain-150k-2027': {
+    announcement: null,
+    judgement: '2027-02-15T01:00:00Z',
+  },
+  'molit-weekly-apartment-stats-change-2027': {
+    announcement: null,
+    judgement: '2027-03-02T01:00:00Z',
+  },
+  'dosi-jeongbi-act-plenary-2026': {
+    announcement: null,
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'retirement-age-65-bill-plenary-feb-2027': {
+    announcement: null,
+    judgement: '2027-03-02T01:00:00Z',
+  },
+  'gallup-president-approval-40pct-jan-2027': {
+    announcement: null,
+    judgement: '2027-01-18T01:00:00Z',
+  },
+  'public-institution-relocation-plan-2026': {
+    announcement: null,
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'korea-china-fta-services-initialing-mar-2027': {
+    announcement: null,
+    judgement: '2027-04-01T01:00:00Z',
+  },
+  'rok-us-scm-held-by-jan-2027': {
+    announcement: null,
+    judgement: '2027-02-01T01:00:00Z',
+  },
+  'korea-men-basketball-world-cup-qualify-2027': {
+    announcement: '2027-02-28T15:00:00Z',
+    judgement: '2027-03-04T01:00:00Z',
+  },
+  'kbl-seoul-samsung-sole-first-jan-31-2027': {
+    announcement: '2027-01-28T10:00:00Z',
+    judgement: '2027-02-01T01:00:00Z',
+  },
+  'vleague-women-gs-caltex-first-after-round-3-2027': {
+    announcement: '2027-01-12T10:00:00Z',
+    judgement: '2027-01-13T01:00:00Z',
+  },
+  'acl-elite-jeonbuk-round-of-16-2027': {
+    announcement: '2027-02-16T10:00:00Z',
+    judgement: '2027-02-18T01:00:00Z',
+  },
+  'acl-two-fc-seoul-quarter-final-2027': {
+    announcement: '2027-02-16T15:00:00Z',
+    judgement: '2027-03-04T01:00:00Z',
+  },
+  'kbo-2027-fa-all-22-signed-by-jan-31-2027': {
+    announcement: null,
+    judgement: '2027-02-02T01:00:00Z',
+  },
+  'oscar-99-jeon-doyeon-actress-nomination-2027': {
+    announcement: '2027-01-20T15:00:00Z',
+    judgement: '2027-01-26T01:00:00Z',
+  },
+  'korea-box-office-admissions-120m-2026': {
+    announcement: null,
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'mbc-drama-awards-daesang-iu-2026': {
+    announcement: '2026-12-29T15:00:00Z',
+    judgement: '2027-01-05T01:00:00Z',
+  },
+  'kbs-drama-awards-daesang-namgoong-min-2026': {
+    announcement: '2026-12-30T15:00:00Z',
+    judgement: '2027-01-05T01:00:00Z',
+  },
+  'golden-disc-41-digital-daesang-ive-2027': {
+    announcement: '2027-01-09T11:00:00Z',
+    judgement: '2027-01-11T01:00:00Z',
+  },
+  'ncsoft-astraea-oratio-korea-launch-2027': {
+    announcement: null,
+    judgement: '2027-04-01T01:00:00Z',
+  },
+  'semiconductor-exports-december-720-2026': {
+    announcement: '2026-12-31T15:00:00Z',
+    judgement: '2027-01-05T01:00:00Z',
+  },
+  'sk-hynix-q4-operating-margin-83pct-2026': {
+    announcement: null,
+    judgement: '2027-01-29T01:00:00Z',
+  },
+  'msit-5g-average-download-1000mbps-2026': {
+    announcement: null,
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'galaxy-s27-unpacked-by-january-2027': {
+    announcement: null,
+    judgement: '2027-02-01T01:00:00Z',
+  },
+  'sovereign-ai-upstage-final-two-2027': {
+    announcement: null,
+    judgement: '2027-04-01T01:00:00Z',
+  },
+  'ai-basic-act-grace-period-extension-2027': {
+    announcement: null,
+    judgement: '2027-01-25T01:00:00Z',
+  },
+  'seoul-white-christmas-2026': {
+    announcement: null,
+    judgement: '2026-12-28T01:00:00Z',
+  },
+  'typhoon-33-by-end-of-2026': {
+    announcement: null,
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'seoul-december-below-minus-10-2026': {
+    announcement: null,
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'han-river-freeze-by-jan-20-2027': {
+    announcement: null,
+    judgement: '2027-01-21T01:00:00Z',
+  },
+  'seoul-fine-dust-emergency-by-jan-2027': {
+    announcement: null,
+    judgement: '2027-02-01T01:00:00Z',
+  },
+  'korea-winter-mean-temp-above-2c-2027': {
+    announcement: null,
+    judgement: '2027-03-08T01:00:00Z',
+  },
+  'k-food-exports-11bn-usd-2026': {
+    announcement: null,
+    judgement: '2027-01-04T01:00:00Z',
+  },
+  'booker-intl-korean-longlist-2027': {
+    announcement: '2027-03-15T15:00:00Z',
+    judgement: '2027-03-18T01:00:00Z',
+  },
+  'kopis-ticket-bookings-up-2026': {
+    announcement: null,
+    judgement: '2027-03-12T01:00:00Z',
+  },
+  'rice-per-capita-below-53kg-2026': {
+    announcement: null,
+    judgement: '2027-02-01T01:00:00Z',
+  },
+  'michelin-seoul-busan-50-stars-2027': {
+    announcement: null,
+    judgement: '2027-04-01T01:00:00Z',
+  },
 };
 
 /** Korea's offset, +09:00 all year (no daylight saving). */
@@ -296,7 +536,7 @@ describe('seed market times (#22, ADR-0098)', () => {
     // '없음' where the publisher has no calendar: observations, ad-hoc announcements, data with no
     // stated time (#172 item 13).
     expect(SEED_MARKETS.filter((market) => market.scheduledAnnouncementAt === null)).toHaveLength(
-      9,
+      36,
     );
   });
 
