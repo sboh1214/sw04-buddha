@@ -104,6 +104,7 @@ import {
 } from '../market-rules-content.js';
 import { transitionMarket } from '../market-transitions.js';
 import { lockMarketOrders } from '../order-cancel.js';
+import { SEED_SCHEDULED_PAYLOAD } from '../seed-scheduled.js';
 import {
   account,
   adminActions,
@@ -2052,6 +2053,69 @@ export async function createScheduledMarket(
     });
     const [market] = await tx.select().from(markets).where(eq(markets.id, review.id));
     return { market: market!, request: approved! };
+  });
+}
+
+export interface CreateSeedScheduledMarketInput extends Omit<
+  CreateMarketInput,
+  'status' | 'scheduledOpenAt' | 'statusEventId'
+> {
+  /**
+   * Which of the seed's two moves into SCHEDULED it went through (ADR-0210,
+   * `isSeedScheduledEvent`): `created` — inserted SCHEDULED, one `created` event from none to
+   * `scheduled` (`seedDisplayMarkets`); `promoted` — a seed draft (its `created` to `draft`,
+   * payload `{source: 'seed'}`) moved by `seed_scheduled` (`promoteSeedDrafts`). Default `created`.
+   */
+  shape?: 'created' | 'promoted';
+}
+
+/**
+ * A seed 개장 예정 market (ADR-0210) as the seed leaves it: SCHEDULED with no scheduled open, no
+ * 가격 보호 폭, no liquidity version, no review request and no admin record, its status event the
+ * seed's (`shape`). Its close is a week ahead unless given — one already past is what the worker's
+ * withdraw takes. `createdBy` is the seed admin, the actor of its events.
+ */
+export async function createSeedScheduledMarket(
+  db: Db,
+  input: CreateSeedScheduledMarketInput = {},
+): Promise<typeof markets.$inferSelect> {
+  const { shape = 'created', ...fields } = input;
+  const createdBy = fields.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
+  const row = await createMarket(db, {
+    priceProtectionTicks: null,
+    ...fields,
+    createdBy,
+    status: shape === 'created' ? 'scheduled' : 'draft',
+    scheduledOpenAt: shape === 'created' ? null : undefined,
+  });
+  return db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(marketEvents)
+      .values({
+        marketId: row.id,
+        type: 'created',
+        actorId: createdBy,
+        toStatus: shape === 'created' ? 'scheduled' : 'draft',
+        payload: shape === 'created' ? { ...SEED_SCHEDULED_PAYLOAD } : { source: 'seed' },
+        createdAt: row.createdAt,
+      })
+      .returning({ id: marketEvents.id });
+    await tx.update(markets).set({ statusEventId: created!.id }).where(eq(markets.id, row.id));
+    if (shape === 'promoted') {
+      await lockMarket(tx, row.id);
+      await transitionMarket(tx, {
+        marketId: row.id,
+        from: 'draft',
+        to: 'scheduled',
+        type: 'seed_scheduled',
+        actorId: createdBy,
+        payload: { ...SEED_SCHEDULED_PAYLOAD },
+        at: await clockTimestamp(tx),
+        set: { scheduledOpenAt: null, leadCloseGapMinutes: null },
+      });
+    }
+    const [market] = await tx.select().from(markets).where(eq(markets.id, row.id));
+    return market!;
   });
 }
 

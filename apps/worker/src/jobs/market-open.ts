@@ -144,7 +144,8 @@ export async function openMarket(
  * the back instead of permanently occupying the prefix. Every eligible market is reconsidered
  * without inventing funding; overlapping scans still re-check under the per-market lock.
  * The close is in the WHERE, not only in the re-check: a SCHEDULED
- * market whose close has passed waits for an admin indefinitely (`close_passed`), and read here it
+ * market whose close has passed waits for an admin indefinitely (`close_passed`) — or, a seed 개장
+ * 예정 market (ADR-0210), for the close scan's withdraw — and read here it
  * would be locked and skipped every minute while holding a slot at the head of the batch ahead of
  * the markets actually due. The current liquidity version is also joined before the limit:
  * unconfigured legacy markets must wait for an admin without starving configured markets behind

@@ -143,6 +143,21 @@ describe('status and event labels', () => {
     expect(MARKET_EVENT_LABEL.finalized).toBe(MARKET_STATUS_LABEL.settled);
   });
 
+  it('names the seed’s two 개장 예정 records apart from the review’s (ADR-0210)', () => {
+    // The seed's move of an untouched seed draft to a public 개장 예정 market, and the worker's
+    // move of a seed's 개장 예정 market back to a draft at its close: neither is an approval nor a
+    // 되돌리기, so neither borrows those names.
+    expect(MARKET_EVENT_LABEL.seed_scheduled).toBe('시드 개장 예정 공개');
+    expect(MARKET_EVENT_LABEL.seed_withdrawn).toBe('시드 개장 예정 내림');
+    expect(MARKET_EVENT_LABEL.seed_scheduled).toBe(copy.eventSeedScheduled);
+    expect(MARKET_EVENT_LABEL.seed_withdrawn).toBe(copy.eventSeedWithdrawn);
+    const others = Object.entries(MARKET_EVENT_LABEL)
+      .filter(([type]) => type !== 'seed_scheduled' && type !== 'seed_withdrawn')
+      .map(([, label]) => label);
+    expect(others).not.toContain(MARKET_EVENT_LABEL.seed_scheduled);
+    expect(others).not.toContain(MARKET_EVENT_LABEL.seed_withdrawn);
+  });
+
   it('names a result YES·NO as the contracts and VOID 무효 — never NO (#174)', () => {
     expect(MARKET_RESULT_LABEL).toEqual({ YES: copy.yes, NO: copy.no, VOID: '무효' });
     expect(MARKET_RESULT_LABEL.VOID).not.toBe(copy.no);
@@ -882,6 +897,21 @@ describe('marketEventRows', () => {
     // The worker's resolved → settling writes `{source: 'job'}` (market-finalize.ts).
     expect(marketEventRows('settling', { source: 'job' })).toEqual([]);
     expect(marketEventRows('settling', { reason: 1 })).toBeUndefined();
+  });
+
+  it('reads the seed’s 개장 예정 records as no row: the label says it all (ADR-0210)', () => {
+    // packages/db/src/seed-scheduled.ts: SEED_SCHEDULED_PAYLOAD and SEED_WITHDRAWN_PAYLOAD.
+    expect(marketEventRows('seed_scheduled', { source: 'seed', decision: 'ADR-0210' })).toEqual([]);
+    expect(
+      marketEventRows('seed_withdrawn', {
+        source: 'job',
+        reason: 'close_passed',
+        decision: 'ADR-0210',
+      }),
+    ).toEqual([]);
+    // Anything else is the JSON line, not a row read halfway.
+    expect(marketEventRows('seed_scheduled', { source: 'admin' })).toBeUndefined();
+    expect(marketEventRows('seed_withdrawn', null)).toBeUndefined();
   });
 
   it('reads the finalize summary the worker writes, with the counts optional', () => {

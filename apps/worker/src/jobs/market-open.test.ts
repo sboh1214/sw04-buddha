@@ -13,6 +13,7 @@ import {
   connectTestDb,
   createMarket,
   createScheduledMarket,
+  createSeedScheduledMarket,
   prepareMarketMakerOpening,
   fundTestTreasury,
   hasTestDb,
@@ -355,6 +356,42 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
     } finally {
       await Promise.all(subscribers.map((s) => s.quit()));
     }
+  });
+
+  it('never selects or opens a seed 개장 예정 market, the treasury funded and the stages set (ADR-0210)', async () => {
+    // An approved market due now: the stage settings are entered and the treasury funded for it.
+    const approved = await scheduled();
+    const seeds = [
+      await createSeedScheduledMarket(t.db),
+      await createSeedScheduledMarket(t.db, { shape: 'promoted' }),
+    ];
+    await expect(openDueMarkets(t.db, publish)).resolves.toEqual({
+      opened: 1,
+      skipped: 0,
+      failed: 0,
+      failures: [],
+    });
+    expect((await marketRow(approved.id)).status).toBe('open');
+    for (const seed of seeds) {
+      expect(await marketRow(seed.id)).toEqual(seed);
+      // Asked directly (a stray job), it is not due: a null scheduled open never comes.
+      await expect(openMarket(t.db, seed.id, publish)).resolves.toEqual({
+        outcome: 'skipped',
+        marketId: seed.id,
+        reason: 'not_due',
+      });
+    }
+    expect(
+      await t.db
+        .select()
+        .from(schema.marketMakerOpenAttempts)
+        .where(
+          inArray(
+            schema.marketMakerOpenAttempts.marketId,
+            seeds.map((seed) => seed.id),
+          ),
+        ),
+    ).toEqual([]);
   });
 
   it('scan reaches a configured market behind more than one batch of legacy unconfigured markets', async () => {

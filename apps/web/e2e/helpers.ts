@@ -48,8 +48,13 @@ import { E2E_CONSENT_VERSIONS } from './consent-versions';
  *
  * The market is created per run, never taken from `pnpm db:seed`. The seed's markets are drafts
  * waiting for review (#125) with absolute KST close times, so a spec pinned to them would pass
- * today and rot on a date nobody will connect to the failure. The two things a spec still needs from
- * the seed are the bootstrap admins (PLAN 10.5 — two since #171, as the two-person rule needs
+ * today and rot on a date nobody will connect to the failure. Since ADR-0210 the seed also makes
+ * its untouched drafts that close more than a day after it runs public as 개장 예정 (no liquidity,
+ * never opened, taken back to drafts at their close): they show in 검색, tag searches, pickers and
+ * the home's 개장 예정 section on 전체 and their categories, so a spec must not count public SCHEDULED
+ * markets, or the 개장 예정 cards of 전체 or a category, without isolating its own (a fresh tag, its own
+ * category). The two things a spec still needs from the seed are the bootstrap admins (PLAN 10.5 —
+ * two since #171, as the two-person rule needs
  * distinct admins in every environment), which no route can make, and the category tree: an admin
  * route makes categories since #17, but the specs file their markets under the seed's own tree
  * (`createDraftMarket`) and leave it as it is for the other workers. Both are named in the error a
@@ -1262,7 +1267,8 @@ export interface CreateOpenMarketOptions {
    * ADR-0066) opens `/?category=<slug>&sort=newest`: the market it just opened is on that first
    * page only while fewer than a page of others are opened in the category meanwhile, which the
    * default category cannot promise while other workers run. Such a spec takes a category no
-   * other spec uses: 2 is home.spec's 관심 시장 test, 3 is market.spec's AC 1.
+   * other spec uses: 2 is home.spec's (its 관심 시장 test, and its 개장 예정 section's, whose
+   * market is never opened, ADR-0210), 3 is market.spec's AC 1.
    */
   topLevelCategory?: number;
   /**
@@ -1700,12 +1706,23 @@ export async function openThroughReview(
 /**
  * A 개장 예정 market (#21, ADR-0100): approved an hour before its scheduled open, its close two
  * hours after that — the market an operator's cancel takes (#20, ADR-0117) and a member may watch
- * (#89). cancel.spec.ts' and market-notifications.spec.ts'.
+ * (#89). cancel.spec.ts' and market-notifications.spec.ts'. `topLevelCategory` and `group` are
+ * `createOpenMarket`'s: home.spec.ts files one under its own category to find it in the home's
+ * 개장 예정 section (ADR-0210), on 마감 임박 — before every seed market's on a freshly seeded
+ * database (the seed shows its own as 개장 예정 only while their close is a day away or more), not
+ * always on one kept between runs, so that spec checks the order against the API.
  */
-export async function createScheduledMarket(admin: APIRequestContext): Promise<TestMarket> {
+export async function createScheduledMarket(
+  admin: APIRequestContext,
+  options: Pick<CreateOpenMarketOptions, 'topLevelCategory' | 'group'> = {},
+): Promise<TestMarket> {
   const scheduledOpenAt = new Date(floorMinute(Date.now() + HOUR_MS)).toISOString();
   const closeAt = new Date(floorMinute(Date.now() + 3 * HOUR_MS)).toISOString();
-  const market = await createDraftMarket(admin, { closeAt, times: { scheduledOpenAt } });
+  const market = await createDraftMarket(admin, {
+    ...options,
+    closeAt,
+    times: { scheduledOpenAt },
+  });
   const submitted = await submitForReview(admin, market.id);
   expect(
     (await approveAsReviewer(admin, market.id, submitted.review.pending?.requestId)).status,

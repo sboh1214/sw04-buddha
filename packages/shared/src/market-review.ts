@@ -269,7 +269,11 @@ export interface MarketRejectedPayload {
 }
 /** `reverted`'s payload; `market_revert` adds `from`, the status it left. */
 export interface MarketRevertedPayload {
-  approvalId: string;
+  /**
+   * The request it ended (REVIEW) or the approved one (SCHEDULED); null for a seed 개장 예정
+   * market (ADR-0210), which reached SCHEDULED through the seed and no review.
+   */
+  approvalId: string | null;
   reason: string;
 }
 /** `open_rescheduled`'s payload (and `market_reschedule`'s): ISO instants. */

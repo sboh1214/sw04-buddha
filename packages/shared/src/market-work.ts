@@ -201,7 +201,9 @@ export const isMarketWorkActionType = (type: string): type is MarketWorkActionTy
  *   the same transaction (market-admin, market-pause, market-judgement, market-cancel services),
  *   and the history reads one source per fact — the action. With no actor: 예약 개장 `opened`,
  *   거래 마감 `closed` (a PAUSED market's too), 자동 취소 `cancelled`, 결과 확정 `resolved`, 지급
- *   시작·완료 `settling`/`finalized`, 원장 불일치 자동 중단 `paused` (`ledger_failure`).
+ *   시작·완료 `settling`/`finalized`, 원장 불일치 자동 중단 `paused` (`ledger_failure`), 시드 개장
+ *   예정 시장의 마감 내림 `seed_withdrawn` (ADR-0210). The seed's own events — `created` and
+ *   `seed_scheduled` (ADR-0210) — carry the seed admin as actor and no admin action: not read.
  * - `always`: `opened` also with an admin actor when its `source` is `approval` or
  *   `reschedule` — an approval or a reschedule that found the scheduled open already come opens
  *   at once with no admin action of its own (#21). A pre-#21 `opened` (no `source`) is the twin of
@@ -232,6 +234,11 @@ export const MARKET_EVENT_WORK: Readonly<
   judgement_delay_recorded: { kind: 'judgement', shown: 'system' },
   price_protection_changed: { kind: 'edit', shown: 'system' },
   cancelled: { kind: 'other', shown: 'system' },
+  // ADR-0210: the worker's withdraw of a seed 개장 예정 market at its close (actor NULL, read as
+  // 시스템), and the seed's promotion of its own untouched draft — its actor the seed admin, as on
+  // the seed's 'created', which is read no more than that is.
+  seed_withdrawn: { kind: 'other', shown: 'system' },
+  seed_scheduled: { kind: 'other', shown: 'system' },
 };
 
 /** The `opened` sources an admin actor writes with no admin action of its own (#21). */

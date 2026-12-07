@@ -6,10 +6,12 @@ import {
   DEFAULT_WATCHLIST_VIEW_SORT,
   HOME_MARKET_STATUS,
   type HomeFilters,
+  type ScheduledListFilters,
   WATCHLIST_VIEW_PARAM,
   WATCHLIST_VIEW_PARAM_VALUE,
   type WatchlistFilters,
   type WatchlistViewFilters,
+  scheduledListFilters,
 } from './market-keys';
 import { loginPathBackToPage } from './next-path';
 
@@ -121,12 +123,26 @@ export function watchlistViewFilters(filters: WatchlistViewFilters): WatchlistFi
 }
 
 /**
+ * The filters of the home's 개장 예정 section (ADR-0210, owner answer D-1 of 2026-12-05, amending
+ * ADR-0061 decision 1 item 13 and ADR-0065), or `undefined` where the URL's view has none. Every
+ * category view of the public list has one — 전체, a top-level category and a leaf alike — with the
+ * view's category and never its order (`scheduledListFilters`); the 관심 시장 view has none: it is
+ * the member's watched open markets, and its HTML carries nothing of anyone's (#37). The page's
+ * prefetch and the section itself (app/scheduled-market-list.tsx) both ask here.
+ */
+export function scheduledSectionFilters(filters: HomeFilters): ScheduledListFilters | undefined {
+  return isWatchlistView(filters) ? undefined : scheduledListFilters(filters);
+}
+
+/**
  * What the grid says when its list is empty, one message per view (ADR-0065). The public list
  * says "nothing is open yet", the state of the list itself; "no results" belongs to the search
  * screen (`copy.marketsSearchEmpty`, ADR-0066), whose list is a word someone typed. The 관심 시장
  * view has its own: watched markets may exist and have ended, which MY still lists, so it says no
  * open one is watched rather than that nothing is — and then how a market gets there, in MY's own
- * sentence (owner decision 2026-10-16, `copy.watchlistViewEmpty`).
+ * sentence (owner decision 2026-10-16, `copy.watchlistViewEmpty`). The public list keeps its line
+ * when the 개장 예정 section below it has cards (ADR-0210): no market is open, which the line says,
+ * and the section is a list of its own with its own heading.
  */
 export function listEmptyMessage(filters: HomeFilters): string {
   return isWatchlistView(filters) ? copy.watchlistViewEmpty : copy.marketsEmpty;

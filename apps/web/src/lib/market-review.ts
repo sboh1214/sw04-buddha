@@ -207,6 +207,27 @@ export function scheduledCloseLapsed(
   return !Number.isNaN(closeAt) && closeAt <= readAt;
 }
 
+/**
+ * A 개장 예정 market the seed made public with no review (ADR-0210): one of the seed's 개장 예정
+ * list, inserted straight into SCHEDULED, or a seed draft nobody had touched, which the seed moved
+ * there (`seed_scheduled`). Told by its empty 검수 기록: every other way into SCHEDULED is an
+ * approval, which leaves its submission and its approval in the record, and the record keeps the
+ * newest REVIEW_LOG_LIMIT entries, never fewer. Neither seed event is a review event
+ * (MARKET_REVIEW_EVENT_TYPES), and a seed market gains none while it stays SCHEDULED: the
+ * reschedule refuses it, and a 되돌리기 makes it a draft. A row built straight into SCHEDULED by a
+ * test fixture reads the same, which costs nothing (the note is all that changes).
+ *
+ * Such a market has no liquidity and no scheduled open, so it never opens as it is, and the
+ * worker sends it back to a draft at its close; the panel says so in place of the 개장 예정 note
+ * and the lapsed-close warning, and offers no reschedule.
+ */
+export function isSeedScheduled(market: {
+  status: MarketStatus;
+  review: { log: readonly unknown[] };
+}): boolean {
+  return market.status === 'scheduled' && market.review.log.length === 0;
+}
+
 // ---- what each dialog may send ---------------------------------------------------------------
 
 /**

@@ -6,6 +6,7 @@ import {
   focusManager,
   hashKey,
   hydrate,
+  keepPreviousData,
   partialMatchKey,
 } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +25,7 @@ import {
   marketSearchKey,
   marketsKey,
   relatedMarketsKey,
+  scheduledMarketsKey,
 } from '@/lib/market-keys';
 import {
   type MarketPage,
@@ -45,7 +47,7 @@ import {
   seedHoldingChunk,
   tickRestartsMarket,
 } from '@/lib/market-live';
-import { prefetchRelatedMarkets } from '@/lib/market-ssr';
+import { prefetchRelatedMarkets, prefetchScheduledMarkets } from '@/lib/market-ssr';
 import { getQueryClient, restartQueries } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
 import { LIVE_REFRESH_MS } from '@/lib/ticks';
@@ -60,6 +62,7 @@ import {
   orderBookQueryOptions,
   relatedMarketsInfiniteQueryOptions,
   scheduleMarketBaselineRefresh,
+  scheduledMarketsInfiniteQueryOptions,
 } from './use-markets';
 
 /**
@@ -693,6 +696,130 @@ describe('the search screen’s results (#15, ADR-0066)', () => {
       // A late answer read before the close does not roll the card back (joinMarketPages).
       queryClient.setQueryData<MarketPages>(marketSearchKey(search), pagesOf([card]));
       expect(held()?.pages[0]?.items[0]?.status).toBe('closed');
+    } finally {
+      queryClient.clear();
+    }
+  });
+});
+
+describe('the home’s 개장 예정 section (ADR-0210)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const scheduledCard: MarketSummary = {
+    ...card,
+    status: 'scheduled',
+    openAt: null,
+    scheduledOpenAt: null,
+    lastPrice: null,
+    lastFillAt: null,
+    statusEventId: '1',
+  };
+
+  it('keys the section on its category alone, asks with no cursor first and follows every cursor', () => {
+    const options = scheduledMarketsInfiniteQueryOptions({ category: 'economy' });
+    expect(options.queryKey).toEqual(scheduledMarketsKey({ category: 'economy' }));
+    expect(options.initialPageParam).toBeUndefined();
+    expect(options.getNextPageParam({ items: [], nextCursor: null })).toBeUndefined();
+    expect(options.getNextPageParam({ items: [], nextCursor: 'c' })).toBe('c');
+    // The open list's: the cards stay while the next category loads.
+    expect(options.placeholderData).toBe(keepPreviousData);
+  });
+
+  it('sends 개장 예정 by 마감 임박, with the category and the cursor when there are', async () => {
+    const spy = vi.spyOn(api, 'GET').mockResolvedValue({
+      data: { data: [], meta: { nextCursor: null } },
+      response: new Response(null, { status: 200 }),
+    } as never);
+    await scheduledMarketsInfiniteQueryOptions({}).queryFn({ pageParam: undefined });
+    await scheduledMarketsInfiniteQueryOptions({ category: 'economy' }).queryFn({
+      pageParam: 'cursor-1',
+    });
+    const calls = spy.mock.calls as unknown as [string, { params: { query: unknown } }][];
+    expect(calls.map(([path, init]) => ({ path, query: init.params.query }))).toEqual([
+      { path: '/api/v1/markets', query: { status: 'scheduled', sort: 'closing' } },
+      {
+        path: '/api/v1/markets',
+        query: { status: 'scheduled', sort: 'closing', category: 'economy', cursor: 'cursor-1' },
+      },
+    ]);
+  });
+
+  it('hands the section the page the home read on the server, without a request', async () => {
+    const serverClient = getQueryClient();
+    const asked: unknown[] = [];
+    await prefetchScheduledMarkets(serverClient, { category: 'economy' }, (filters, cursor) => {
+      asked.push(filters, cursor);
+      return Promise.resolve<MarketPage>({ items: [scheduledCard], nextCursor: 'cursor-0' });
+    });
+    expect(asked).toEqual([{ category: 'economy' }, undefined]);
+    const queryClient = getQueryClient();
+    hydrate(queryClient, dehydratePublic(serverClient));
+
+    let fetches = 0;
+    const observer = new InfiniteQueryObserver<
+      MarketPage,
+      Error,
+      MarketPages,
+      readonly unknown[],
+      string | undefined
+    >(queryClient, {
+      ...scheduledMarketsInfiniteQueryOptions({ category: 'economy' }),
+      queryFn: () => {
+        fetches += 1;
+        return Promise.resolve({ items: [], nextCursor: null });
+      },
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      const result = observer.getCurrentResult();
+      expect(result.data?.pages[0]?.items).toEqual([scheduledCard]);
+      // The seeded page carries a cursor, so 더 보기 is offered from the first paint.
+      expect(result.hasNextPage).toBe(true);
+      expect(fetches).toBe(0);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+      serverClient.clear();
+    }
+  });
+
+  it('takes the socket’s status writes and the card join of the home’s root, by prefix', () => {
+    const queryClient = getQueryClient();
+    const key = scheduledMarketsKey({});
+    try {
+      queryClient.setQueryData<MarketPages>(key, pagesOf([scheduledCard]));
+      // The worker opens it: the card reads 거래 중 in place.
+      const opened = statusEvent({ status: 'open', statusEventId: '2' });
+      queryClient.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (held) =>
+        applyToPages(held, (row) => applyStatus(row, opened)),
+      );
+      const held = () => queryClient.getQueryData<MarketPages>(key)?.pages[0]?.items[0];
+      expect(held()?.status).toBe('open');
+      // A late answer read before the open does not roll the card back (joinMarketPages).
+      queryClient.setQueryData<MarketPages>(key, pagesOf([scheduledCard]));
+      expect(held()?.status).toBe('open');
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it('leaves a seed market sent back to a draft as it was, for the next read to drop', () => {
+    // ADR-0210: the worker withdraws a seed's 개장 예정 market at its close and publishes `draft`,
+    // which no member sees — so no card is relabelled 초안; the list's next read leaves it out.
+    const queryClient = getQueryClient();
+    const key = scheduledMarketsKey({});
+    try {
+      queryClient.setQueryData<MarketPages>(key, pagesOf([scheduledCard]));
+      const withdrawn = statusEvent({ status: 'draft', statusEventId: '2' });
+      queryClient.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (held) =>
+        applyToPages(held, (row) => applyStatus(row, withdrawn)),
+      );
+      expect(queryClient.getQueryData<MarketPages>(key)?.pages[0]?.items[0]?.status).toBe(
+        'scheduled',
+      );
     } finally {
       queryClient.clear();
     }

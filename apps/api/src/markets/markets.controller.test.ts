@@ -5,7 +5,7 @@
  * with its fills (#121: 시장가격 and its time, the price a day ago, volume, participants; the
  * recent fills and the chart read the fills themselves). Skips when TEST_* are unset.
  */
-import { clockTimestamp, schema } from '@buddha/db';
+import { clockTimestamp, schema, withdrawSeedScheduledMarket } from '@buddha/db';
 import {
   closeMarketEarly,
   createCategory,
@@ -16,10 +16,12 @@ import {
   TEST_MM_TRADING_LIQUIDITY,
   createMarket,
   createOpenedMarket,
+  createSeedScheduledMarket,
   createSupplementedMarket,
   createUser,
   fundMarketMakerFunds,
   openOrderIntake,
+  passMarketClose,
   placeTestOrder,
   type CreateFillRecordInput,
   type PlaceTestOrderInput,
@@ -39,6 +41,7 @@ import {
   RULE_ITEMS,
   marketSummarySchema,
   type PriceSeries,
+  floorToMinute,
 } from '@buddha/shared';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
@@ -365,6 +368,80 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
 
     const tooLong = await get(`/api/v1/markets?q=${'a'.repeat(101)}`);
     expect(tooLong.statusCode).toBe(400);
+  });
+
+  it('lists the seed 개장 예정 markets under status=scheduled by category and soonest close, page by page (ADR-0210)', async () => {
+    // The home's 개장 예정 list: SCHEDULED, `sort=closing`, a top-level or a leaf category or
+    // none. A seed market (no scheduled open, either seed shape) lists as an approved one does.
+    const now = floorToMinute(Date.now());
+    const weather = await createCategory(t.db, { slug: 'weather', nameKo: '날씨' });
+    const temperature = await createCategory(t.db, {
+      slug: 'temperature',
+      nameKo: '기온',
+      parentId: weather.id,
+    });
+    const typhoons = await createCategory(t.db, {
+      slug: 'typhoons',
+      nameKo: '태풍',
+      parentId: weather.id,
+    });
+    const seed = (categoryId: number, days: number, shape: 'created' | 'promoted' = 'created') =>
+      createSeedScheduledMarket(t.db, {
+        createdBy: creatorId,
+        categoryId,
+        shape,
+        closeAt: new Date(now + days * DAY_MS),
+      });
+    const cold = await seed(temperature.id, 3);
+    const colder = await seed(temperature.id, 3, 'promoted');
+    const storm = await seed(typhoons.id, 2, 'promoted');
+    const topLevel = await seed(weather.id, 5);
+    const rate = await seed(category.id, 1);
+    const approved = await market({
+      status: 'scheduled',
+      categoryId: temperature.id,
+      scheduledOpenAt: new Date(now + DAY_MS),
+      closeAt: new Date(now + 4 * DAY_MS),
+    });
+    await market({ categoryId: temperature.id, closeAt: new Date(now + 2 * DAY_MS) });
+    await market({ status: 'draft', categoryId: temperature.id });
+    // Soonest close first, the id breaking the tie (the two closing on day 3).
+    const tie = [cold.id, colder.id].sort();
+    const ids = (query: string) =>
+      get(`/api/v1/markets?status=scheduled&sort=closing${query}`).then((res) => {
+        expect(res.statusCode).toBe(200);
+        return res.json<ListPage>().data.map((row) => row.id);
+      });
+
+    expect(await ids('')).toEqual([rate.id, storm.id, ...tie, approved.id, topLevel.id]);
+    expect(await ids('&category=weather')).toEqual([storm.id, ...tie, approved.id, topLevel.id]);
+    expect(await ids('&category=temperature')).toEqual([...tie, approved.id]);
+    expect(await ids('&category=typhoons')).toEqual([storm.id]);
+    expect(await ids('&category=economy')).toEqual([rate.id]);
+    for (const query of ['', '&category=weather', '&category=temperature']) {
+      expect(await walk(`/api/v1/markets?status=scheduled&sort=closing${query}&limit=2`)).toEqual(
+        await ids(query),
+      );
+    }
+    // The card: SCHEDULED with no scheduled open — nothing to show as 예정 개장.
+    const card = (await get('/api/v1/markets?status=scheduled&sort=closing&category=typhoons'))
+      .json<ListPage>()
+      .data.at(0);
+    expect(card).toMatchObject({
+      id: storm.id,
+      status: 'scheduled',
+      scheduledOpenAt: null,
+      lastPrice: null,
+      category: { slug: 'typhoons', nameKo: '태풍' },
+    });
+
+    // Withdrawn at its close by the worker: a draft, out of the list and its detail gone.
+    expect((await get(`/api/v1/markets/${storm.id}`)).statusCode).toBe(200);
+    await passMarketClose(t.db, storm.id);
+    const withdrawn = await t.db.transaction((tx) => withdrawSeedScheduledMarket(tx, storm.id));
+    expect(withdrawn.withdrawn).toBe(true);
+    expect((await get(`/api/v1/markets/${storm.id}`)).statusCode).toBe(404);
+    expect(await ids('&category=typhoons')).toEqual([]);
   });
 
   it('searches a tag by its exact name, case and spaces aside, beside the title partial match (#17)', async () => {

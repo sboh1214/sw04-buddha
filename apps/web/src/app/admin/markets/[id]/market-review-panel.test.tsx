@@ -290,6 +290,85 @@ describe('ReviewPanelBody', () => {
     });
   });
 
+  describe('a seed’s 개장 예정 market (ADR-0210)', () => {
+    // Inserted straight into SCHEDULED by the seed, or a seed draft nobody had touched that the
+    // seed moved there: no review event at all, so the 검수 기록 is empty.
+    const seeded: AdminMarket = {
+      ...base,
+      status: 'scheduled',
+      scheduledOpenAt: null,
+      liquidity: { current: null, openedVersion: null, history: [] },
+      review: { ...base.review, editors: [], log: [] },
+    };
+    const drawAt = (market: AdminMarket, readAt: string) =>
+      draw(market, THIRD, new Date(readAt).getTime());
+
+    it('says the seed made it public with no review, it never opens as it is, and leaves at its close', () => {
+      const html = drawAt(seeded, '2026-11-05T00:00:00.000Z');
+      const note = byTestId(html, 'market-review-seed-scheduled');
+      expect(note?.text).toContain(copy.adminMarketReviewSeedScheduledNote);
+      expect(note?.attributes.role).toBe('status');
+      // In place of the approved market's note, which promises an open at its scheduled time.
+      expect(byTestId(html, 'market-review-scheduled')).toBeUndefined();
+      expect(html).not.toContain(copy.adminMarketReviewScheduledNote);
+      // Both of the seed's ways in: its own list, and a seed draft it moved.
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain('ADR-0210');
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain('시드의 개장 예정 목록');
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain('아무도 손대지 않은 시드 초안');
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain('열리지 않고');
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain('자동으로 초안으로 내려갑니다');
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain('오너가 승인합니다');
+    });
+
+    it('offers 되돌리기 alone: no reschedule, which the server refuses, and no decision', () => {
+      const html = drawAt(seeded, '2026-11-05T00:00:00.000Z');
+      expect(
+        testIdsStartingWith(html, 'market-review-').filter((id) =>
+          /^market-review-(approve|reject|revert|reschedule)$/.test(id),
+        ),
+      ).toEqual(['market-review-revert']);
+      expect(isOff(html, 'market-review-revert')).toBe(false);
+      // Not until the admin on screen is known.
+      expect(isOff(draw(seeded, undefined), 'market-review-revert')).toBe(true);
+      expect(byTestId(html, 'market-review-excluded')).toBeUndefined();
+      expect(byTestId(html, 'market-review-log-empty')?.text).toBe(copy.adminMarketReviewLogEmpty);
+    });
+
+    it('keeps the seed note past its close, where the worker sends it back to a draft', () => {
+      for (const now of ['2026-11-20T00:00:00.000Z', '2026-11-21T00:00:00.000Z']) {
+        const html = drawAt(seeded, now);
+        expect(byTestId(html, 'market-review-seed-scheduled'), now).toBeDefined();
+        expect(byTestId(html, 'market-review-close-passed'), now).toBeUndefined();
+        expect(byTestId(html, 'market-review-reschedule'), now).toBeUndefined();
+      }
+    });
+
+    it('leaves an approved 개장 예정 market as it was: its note and its reschedule', () => {
+      const approved: AdminMarket = {
+        ...seeded,
+        scheduledOpenAt: base.scheduledOpenAt,
+        review: { ...inReview.review, pending: null },
+      };
+      const html = drawAt(approved, '2026-11-05T00:00:00.000Z');
+      expect(byTestId(html, 'market-review-scheduled')?.text).toContain(
+        copy.adminMarketReviewScheduledNote,
+      );
+      expect(byTestId(html, 'market-review-seed-scheduled')).toBeUndefined();
+      expect(isOff(html, 'market-review-reschedule')).toBe(false);
+      // Read after its close: the lapsed warning, not the seed note.
+      const lapsed = drawAt(approved, '2026-11-21T00:00:00.000Z');
+      expect(byTestId(lapsed, 'market-review-close-passed')).toBeDefined();
+      expect(byTestId(lapsed, 'market-review-seed-scheduled')).toBeUndefined();
+    });
+
+    it('is no seed market once it is a draft again, nor in any other status', () => {
+      for (const status of ['draft', 'review', 'open', 'closed'] as const) {
+        const html = draw({ ...seeded, status }, THIRD);
+        expect(byTestId(html, 'market-review-seed-scheduled'), status).toBeUndefined();
+      }
+    });
+  });
+
   it('draws only the 검수 기록 past the review', () => {
     for (const status of ['open', 'closed', 'settled', 'cancelled'] as const) {
       const html = draw(

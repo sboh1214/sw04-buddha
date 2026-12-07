@@ -191,6 +191,10 @@ describe('a 시스템 entry’s rule (145-16 "시스템 처리는 그 규칙을 
     expect(rule('paused', { reason: 'ledger_failure', resultPublishedAt: null })).toBe(
       copy.pauseReasonLedgerFailure,
     );
+    // ADR-0210: a seed's 개장 예정 market sent back to a draft at its close.
+    expect(rule('seed_withdrawn', { source: 'job', reason: 'close_passed' })).toBe(
+      '시드 개장 예정 시장의 거래 마감 시각',
+    );
     // A type no rule writes says nothing.
     expect(rule('resumed')).toBeNull();
     expect(

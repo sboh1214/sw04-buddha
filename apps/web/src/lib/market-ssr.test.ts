@@ -8,12 +8,14 @@ import {
   dehydratePublic,
   marketsKey,
   relatedMarketsKey,
+  scheduledMarketsKey,
 } from './market-keys';
 import { type MarketPage } from './market-live';
 import {
   detailWindowEnd,
   filtersFromSearchParams,
   prefetchRelatedMarkets,
+  prefetchScheduledMarkets,
   seedMarketDetail,
 } from './market-ssr';
 import { getQueryClient } from './query-client';
@@ -195,6 +197,45 @@ describe('prefetchRelatedMarkets (#65, ADR-0068)', () => {
     // A failed query is not dehydrated, so the section reads its page in the browser.
     expect(dehydratePublic(queryClient).queries).toEqual([]);
     expect(queryClient.getQueryState(relatedMarketsKey(MARKET_ID))?.dataUpdatedAt).toBe(0);
+  });
+});
+
+describe('prefetchScheduledMarkets (ADR-0210)', () => {
+  const scheduledCard = { ...market, status: 'scheduled' as const, openAt: null };
+
+  it('dehydrates the first page under the key the section reads, asked with no cursor', async () => {
+    const queryClient = getQueryClient();
+    const asked: unknown[] = [];
+    await prefetchScheduledMarkets(queryClient, { category: 'weather' }, (filters, cursor) => {
+      asked.push(filters, cursor);
+      return Promise.resolve<MarketPage>({ items: [scheduledCard], nextCursor: null });
+    });
+
+    expect(asked).toEqual([{ category: 'weather' }, undefined]);
+    const [query] = dehydratePublic(queryClient).queries;
+    expect(query?.queryKey).toEqual(scheduledMarketsKey({ category: 'weather' }));
+    expect(query?.state.data).toEqual({
+      pages: [{ items: [scheduledCard], nextCursor: null }],
+      pageParams: [undefined],
+    });
+  });
+
+  it('tries a failing read once, so the home never waits out the client retry rule', async () => {
+    // An optional section, as 관련 시장 is on the detail: the server client's default `retry`
+    // would hold the whole home ~3 s on a failing read, to fail anyway.
+    const queryClient = getQueryClient();
+    let reads = 0;
+    const started = Date.now();
+    await prefetchScheduledMarkets(queryClient, {}, () => {
+      reads += 1;
+      return Promise.reject(new ApiError(500, undefined));
+    });
+
+    expect(reads).toBe(1);
+    expect(Date.now() - started).toBeLessThan(500);
+    // Not dehydrated: the section reads its page in the browser, and draws nothing until a card.
+    expect(dehydratePublic(queryClient).queries).toEqual([]);
+    expect(queryClient.getQueryState(scheduledMarketsKey({}))?.dataUpdatedAt).toBe(0);
   });
 });
 

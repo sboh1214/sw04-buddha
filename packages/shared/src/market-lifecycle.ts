@@ -22,13 +22,22 @@ import type { MarketStatus } from './enums.js';
 export const MARKET_LIFECYCLE_TRANSITIONS: Readonly<Record<MarketStatus, readonly MarketStatus[]>> =
   {
     // #78: submitted for review once the open-items check passes (the content locks, #172 item 6).
-    draft: ['review'],
+    // ADR-0210: straight to SCHEDULED by the seed alone (`promoteSeedDrafts`, @buddha/db, event
+    // `seed_scheduled`), and only for its own untouched drafts — no other event, no review request,
+    // no admin record — which have no liquidity setting, and whose scheduled open it clears: such a
+    // market is public as 개장 예정 and cannot open (no liquidity version, which the database admits
+    // on a draft alone; no scheduled open). No API action takes this edge: the submission goes to
+    // REVIEW, and SCHEDULED is reached otherwise only by an approval from REVIEW; the one writer
+    // (`transitionMarket`, @buddha/db) refuses it under any event but `seed_scheduled`.
+    draft: ['review', 'scheduled'],
     // #78: approved by an admin other than the creator, the editors and the submitter; rejected
     // (반려) by such an admin, or sent back (되돌리기) by any admin with a reason (#172 items 5·6,
     // #173 item 1). Approved at or after its scheduled open, it is scheduled all the same and the
     // approval opens it in the same transaction (#21, #172 item 6): scheduled, then open, two
     // transitions.
     review: ['scheduled', 'draft'],
+    // ADR-0210: a seed 개장 예정 market (its status event the seed's) goes back to a draft at its
+    // close by the worker (actor NULL, `seed_withdrawn`), the edge #78's 되돌리기 takes too.
     // #21: opened by the worker at its scheduled open (actor NULL), or at once by the approval or
     // by #78's reschedule (a move with a reason and no new review) that finds that time already
     // come — never once its close has passed, which an admin fixes by sending it back to a draft

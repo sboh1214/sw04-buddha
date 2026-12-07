@@ -4,8 +4,9 @@ import { REPLACED_TERMS } from '../terms.js';
  * What the plan leaves out of the initial product, in one list (#113): the regression checks
  * that keep each of these from coming back read it from here and from nowhere else — the screen
  * text, screen address and menu checks of the web (apps/web/src/excluded-features.test.ts), the
- * mail templates' check (apps/api/src/mail/templates.test.ts), the seed markets' copy check
- * (packages/db/src/seed-markets.test.ts), the storage name check
+ * mail templates' check (apps/api/src/mail/templates.test.ts), the seed markets' copy checks
+ * (packages/db/src/seed-markets.test.ts, and seed-display-markets.test.ts for the seed's 개장 예정
+ * list, ADR-0210), the storage name check
  * (packages/db/src/storage-names.test.ts), the API's (apps/api/src/surface/registry.test.ts,
  * private-data.test.ts) and the queue and job names' (excluded.test.ts). One run-time reader: the
  * market-news title check (#82, 82-10, ADR-0184, `marketNewsExcludedWords`) refuses a news title

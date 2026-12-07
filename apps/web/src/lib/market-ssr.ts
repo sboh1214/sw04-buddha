@@ -5,9 +5,11 @@ import {
   DEFAULT_MARKET_FILTERS,
   DEFAULT_WATCHLIST_VIEW_SORT,
   type HomeFilters,
+  type ScheduledListFilters,
   WATCHLIST_VIEW_PARAM_VALUE,
   marketKey,
   relatedMarketsKey,
+  scheduledMarketsKey,
   ticksKey,
 } from './market-keys';
 import { type MarketPage } from './market-live';
@@ -76,6 +78,28 @@ export function prefetchRelatedMarkets(
   return queryClient.prefetchInfiniteQuery({
     queryKey: relatedMarketsKey(marketId),
     queryFn: ({ pageParam }: { pageParam: string | undefined }) => readPage(marketId, pageParam),
+    initialPageParam: undefined as string | undefined,
+    retry: false,
+  });
+}
+
+/**
+ * The home's 개장 예정 section (ADR-0210), first page, read on the server beside the open list
+ * under the key the section's own query uses (`scheduledMarketsKey`, hooks/use-markets.ts), so its
+ * cards are in the HTML and the first paint costs no request. `retry: false` for the reason
+ * `prefetchRelatedMarkets` gives: an optional section must not hold the home's whole HTML about
+ * 3 s on a failing read. A failed prefetch is not dehydrated, and the section then reads its page
+ * in the browser and draws nothing until it holds a card. `readPage` is the page's server reader
+ * (`fetchScheduledMarketsPageServer`), passed in so this can be tested without the server client.
+ */
+export function prefetchScheduledMarkets(
+  queryClient: QueryClient,
+  filters: ScheduledListFilters,
+  readPage: (filters: ScheduledListFilters, cursor?: string) => Promise<MarketPage>,
+): Promise<void> {
+  return queryClient.prefetchInfiniteQuery({
+    queryKey: scheduledMarketsKey(filters),
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) => readPage(filters, pageParam),
     initialPageParam: undefined as string | undefined,
     retry: false,
   });

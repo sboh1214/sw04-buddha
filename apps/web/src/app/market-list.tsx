@@ -27,7 +27,8 @@ import { refreshFailed, sessionListSection } from '@/lib/query-client';
  * The home grid (PLAN 11.3): one `MarketCard` per row, live. Two sources, one per view of the URL
  * (ADR-0065): the public open markets of `GET /markets` (`PublicMarketList`), or the caller's
  * watched open markets of `GET /me/watchlist` when 관심 시장 is on (`WatchlistViewList`). Both draw
- * the same grid (`MarketGrid`).
+ * the same grid (`MarketGrid`). The public list's 개장 예정 section below it, outside it, is
+ * `ScheduledMarketList` (app/scheduled-market-list.tsx, ADR-0210).
  *
  * `filters` arrives as a prop and is passed to the hook untouched, so the public list reads the
  * very entry the server dehydrated — the first paint costs no request, which is half of AC 2. The
@@ -156,7 +157,9 @@ export interface CardList {
  * (app/search/market-search.tsx), whose failure says whether the server could be reached at all,
  * and the detail's 관련 시장 (app/markets/[slug]/related-markets.tsx, #65, ADR-0068) under its
  * heading, with no card around it, whose e2e (related.spec.ts) reads this grid's own test ids,
- * and a theme page's markets (app/themes/[slug]/theme-page.tsx, #81, ADR-0088) under its section.
+ * and a theme page's markets (app/themes/[slug]/theme-page.tsx, #81, ADR-0088) under its section,
+ * and the home's 개장 예정 section (app/scheduled-market-list.tsx, ADR-0210) below the open grid,
+ * whose rungs carry test ids of their own (`idPrefix`) so the open grid's stay one each.
  */
 export function MarketGrid({
   list,
@@ -165,11 +168,16 @@ export function MarketGrid({
   errorMessage = copy.errUnknown,
   cardTitleAs,
   emptyAction,
+  idPrefix = 'markets',
   testId,
 }: {
   list: CardList;
   now: number | undefined;
-  emptyMessage: string;
+  /**
+   * The empty rung's message. Absent only where the caller draws the grid with a card in it and
+   * nothing at all otherwise (the home's 개장 예정 section, ADR-0210), so the rung says nothing.
+   */
+  emptyMessage?: string;
   errorMessage?: string;
   /** The cards' heading level: `MarketCard`'s own default (`h2`) unless a screen nests them. */
   cardTitleAs?: 'h2' | 'h3' | 'h4';
@@ -178,6 +186,12 @@ export function MarketGrid({
    * for an answer with nothing in it — never for a load that failed or is still out.
    */
   emptyAction?: ReactNode;
+  /**
+   * The first word of the rungs' test ids — `<prefix>-grid`, `-more`, `-empty`, `-skeleton`,
+   * `-error`, `-refresh-failed`, `-more-failed` — `markets` unless a second grid shares the screen
+   * with one that keeps it (the home's 개장 예정 section under its open grid, ADR-0210).
+   */
+  idPrefix?: string;
   testId: string;
 }) {
   const rows = list.data?.pages.flatMap((page) => page.items) ?? [];
@@ -199,7 +213,7 @@ export function MarketGrid({
           failed leaves nothing to show, and that is `isLoadingError` below. `refreshFailed`, not
           the bare flag: a refetch running after a failed 더 보기 reports one that never failed. */}
       {refreshFailed(list) && (
-        <Alert.Root status="warning" role="status" data-testid="markets-refresh-failed">
+        <Alert.Root status="warning" role="status" data-testid={`${idPrefix}-refresh-failed`}>
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Description>{copy.marketRefreshFailed}</Alert.Description>
@@ -207,13 +221,13 @@ export function MarketGrid({
         </Alert.Root>
       )}
       {list.isPending ? (
-        <Grid templateColumns={MARKET_GRID_COLUMNS} gap="4" data-testid="markets-skeleton">
+        <Grid templateColumns={MARKET_GRID_COLUMNS} gap="4" data-testid={`${idPrefix}-skeleton`}>
           {SKELETON_ROWS.map((row) => (
             <Skeleton key={row} height="232px" borderRadius="card" />
           ))}
         </Grid>
       ) : list.isLoadingError ? (
-        <Stack gap="3" align="flex-start" data-testid="markets-error">
+        <Stack gap="3" align="flex-start" data-testid={`${idPrefix}-error`}>
           <Alert.Root status="error" role="alert">
             <Alert.Indicator />
             <Alert.Content>
@@ -226,12 +240,14 @@ export function MarketGrid({
         </Stack>
       ) : rows.length === 0 ? (
         <>
-          <EmptyState message={emptyMessage} data-testid="markets-empty" />
+          {emptyMessage !== undefined && (
+            <EmptyState message={emptyMessage} data-testid={`${idPrefix}-empty`} />
+          )}
           {emptyAction}
         </>
       ) : (
         <>
-          <Grid templateColumns={MARKET_GRID_COLUMNS} gap="4" data-testid="markets-grid">
+          <Grid templateColumns={MARKET_GRID_COLUMNS} gap="4" data-testid={`${idPrefix}-grid`}>
             {rows.map((row, index) => (
               <MarketCard
                 key={row.id}
@@ -246,7 +262,7 @@ export function MarketGrid({
               <LoadMoreFailed
                 list={list}
                 message={errorMessage}
-                data-testid="markets-more-failed"
+                data-testid={`${idPrefix}-more-failed`}
               />
               {/* The same pill as the headline bar's controls: 40px, outlined, no fill. */}
               <Button
@@ -259,7 +275,7 @@ export function MarketGrid({
                 textStyle="emphasisSm"
                 loading={list.isFetchingNextPage}
                 onClick={() => void list.fetchNextPage()}
-                data-testid="markets-more"
+                data-testid={`${idPrefix}-more`}
               >
                 {copy.loadMore}
               </Button>

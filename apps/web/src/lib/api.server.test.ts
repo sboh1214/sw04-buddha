@@ -8,6 +8,7 @@ import type {
   fetchPostsPageServer as FetchPostsPage,
   fetchProfileServer as FetchProfile,
   fetchRelatedMarketsPageServer as FetchRelatedMarketsPage,
+  fetchScheduledMarketsPageServer as FetchScheduledMarketsPage,
   lookUpWriteMarketServer as LookUpWriteMarket,
 } from './api.server';
 import { type MarketFilters, type MarketSearch } from './market-keys';
@@ -52,6 +53,7 @@ const fakeFetch = vi.fn((input: Request) => {
 let fetchMarketsPageServer: typeof FetchMarketsPage;
 let fetchMarketSearchPageServer: typeof FetchMarketSearchPage;
 let fetchRelatedMarketsPageServer: typeof FetchRelatedMarketsPage;
+let fetchScheduledMarketsPageServer: typeof FetchScheduledMarketsPage;
 let fetchPostsPageServer: typeof FetchPostsPage;
 let lookUpWriteMarketServer: typeof LookUpWriteMarket;
 let fetchPinnedNoticesServer: typeof FetchPinnedNotices;
@@ -64,6 +66,7 @@ beforeAll(async () => {
     fetchMarketsPageServer,
     fetchMarketSearchPageServer,
     fetchRelatedMarketsPageServer,
+    fetchScheduledMarketsPageServer,
     fetchPostsPageServer,
     lookUpWriteMarketServer,
     fetchPinnedNoticesServer,
@@ -99,6 +102,22 @@ describe('fetchMarketsPageServer', () => {
         { status: 'open', sort, category: 'economy', cursor: 'cursor-1' },
       ]),
     );
+  });
+});
+
+describe('fetchScheduledMarketsPageServer (ADR-0210)', () => {
+  it('sends 개장 예정 by 마감 임박 always, and the category and cursor when there are', async () => {
+    requests.length = 0;
+    await expect(fetchScheduledMarketsPageServer({})).resolves.toEqual({
+      items: [],
+      nextCursor: null,
+    });
+    await fetchScheduledMarketsPageServer({ category: 'economy' }, 'cursor-1');
+    expect(requests.map((url) => url.pathname)).toEqual(['/api/v1/markets', '/api/v1/markets']);
+    expect(requests.map(queryOf)).toEqual([
+      { status: 'scheduled', sort: 'closing' },
+      { status: 'scheduled', sort: 'closing', category: 'economy', cursor: 'cursor-1' },
+    ]);
   });
 });
 

@@ -1,6 +1,8 @@
 // CLI entry: `pnpm db:seed` (tsx src/seed.ts). Idempotent: safe to re-run on every deploy, and
 // safe to run twice at once — every step that checks before it inserts holds the `buddha:seed`
 // advisory lock for its transaction, so a second seed waits and then finds the rows in place.
+// The steps a test calls itself — the 개장 예정 markets of ADR-0210 — are in seed-display.ts and
+// the writes they share with this file in seed-writes.ts: this file runs at import.
 //
 // Runs as the runtime role (DATABASE_URL = buddha_app): 01-roles.sql grants it DML on every
 // table created by migrations, which is all the seed needs.
@@ -8,7 +10,6 @@ import { randomUUID } from 'node:crypto';
 import {
   ALL_CATEGORY_SLUGS,
   AUTH_USER_NAME,
-  MARKET_TAGS_MIN,
   NO_EMAIL_DOMAIN,
   type MarketStatus,
   SEED_ADMIN_GRANT_REASON,
@@ -16,17 +17,27 @@ import {
   SUBCATEGORY_SLUGS,
   type SubcategorySlug,
   isNoEmailAddress,
-  marketTagsSchema,
-  tagKey,
 } from '@buddha/shared';
 import { hashPassword } from 'better-auth/crypto';
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { ensureMarketMakerAccount } from './account-types.js';
 import { closeDb, createDb, type Db } from './client.js';
 import { loadRootEnv } from './env.js';
 import type { MarketRowWrite } from './market-stats.js';
-import { SEED_MARKETS, type SeedMarket, seedScheduledOpenAt } from './seed-markets.js';
-import { clockTimestamp, tryLockAdminRoles } from './tx-helpers.js';
+import { promoteSeedDrafts, seedDisplayMarkets } from './seed-display.js';
+import { SEED_MARKETS, seedScheduledOpenAt } from './seed-markets.js';
+import {
+  assertSeedMarketLiteral,
+  dbNow,
+  insertSeedSources,
+  insertSeedTags,
+  lockSeed,
+  seedLeafCategoryIds,
+  seedRuleColumns,
+  seedTimeColumns,
+  type Tx,
+} from './seed-writes.js';
+import { tryLockAdminRoles } from './tx-helpers.js';
 import { cancelLockedOrders, lockAccountOrders } from './order-cancel.js';
 import { countFilledMarkets } from './market-conflicts.js';
 import { adminRoleChangeTimestamp, marketCreationTimestamp } from './role-boundary.js';
@@ -42,7 +53,6 @@ import {
   marketTags,
   markets,
   profiles,
-  tags,
   user,
 } from './schema/index.js';
 
@@ -197,32 +207,6 @@ const CHARGE_PACKAGES = [
   { amountCoin: 100_000n, priceKrw: 90_000, sortOrder: 50 }, // 10%
 ] as const;
 
-/**
- * Serialises the steps that check before they insert. `charge_packages` has no natural key, so
- * two seeds racing on an empty table would both pass the existence check and both insert — a
- * doubled catalogue — and two admin inserts would end in a unique violation instead of a
- * no-op. Transaction-scoped: released at commit, or on any error, whichever comes first.
- */
-const SEED_LOCK_KEY = 'buddha:seed';
-async function lockSeed(tx: Pick<Db, 'execute'>): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${SEED_LOCK_KEY}))`);
-}
-
-/**
- * The database clock (ADR-0027; `clockTimestamp` in tx-helpers.ts, which the API and the worker
- * share since M5): what the staleness report compares close times against. The seed runner and
- * Postgres are two machines — a Windows host and a Docker VM, most obviously — and every market
- * instant the seed leaves behind comes from the database (column defaults), so the report must
- * judge them on the same clock.
- */
-async function dbNow(tx: Pick<Db, 'execute'>): Promise<Date> {
-  try {
-    return await clockTimestamp(tx);
-  } catch (error) {
-    throw new Error('[db:seed] clock_timestamp() returned no value', { cause: error });
-  }
-}
-
 async function seedChargePackages(db: Db): Promise<void> {
   const outcome = await db.transaction(async (tx) => {
     await lockSeed(tx);
@@ -271,8 +255,6 @@ interface AdminInput {
   email: string;
   password: string;
 }
-
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /**
  * One bootstrap admin, the way better-auth's email sign-up makes an account: a `user` row plus a
@@ -475,40 +457,6 @@ async function seedAdmins(
 const SEED_CLOSE_SOON_DAYS = 14;
 const SEED_CLOSE_SOON_MS = SEED_CLOSE_SOON_DAYS * 24 * 60 * 60 * 1_000;
 
-/**
- * A seed market's tags, the way the admin create path writes them (`linkTags`, #17): each name a
- * tag already has (the same `name_key`, case ignored) links that tag, keeping the spelling it was
- * first made with; any other becomes a new tag — `ON CONFLICT (name_key) DO NOTHING`, then the
- * ids read back by key, so a tag another writer made meanwhile is linked rather than refused. The
- * new tags are inserted in key order, as the API inserts them, so a seed and an admin making the
- * same new tags at once wait on each other's index entries in one order and never in a cycle (a
- * deadlock would fail the deploy's seed or the admin's write). `position` is the order given,
- * 1..n. The market has no `market_tags` rows when this runs. Tags are never updated or deleted
- * (migration 0049).
- */
-async function insertSeedTags(tx: Tx, marketId: string, names: readonly string[]): Promise<void> {
-  const keys = names.map(tagKey);
-  const inKeyOrder = names
-    .map((name, index) => ({ name, key: keys[index]! }))
-    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  await tx
-    .insert(tags)
-    .values(inKeyOrder.map(({ name }) => ({ name })))
-    .onConflictDoNothing({ target: tags.nameKey });
-  const rows = await tx
-    .select({ id: tags.id, nameKey: tags.nameKey })
-    .from(tags)
-    .where(inArray(tags.nameKey, keys));
-  const ids = new Map(rows.map((row) => [row.nameKey, row.id]));
-  await tx.insert(marketTags).values(
-    keys.map((key, index) => {
-      const tagId = ids.get(key);
-      if (tagId === undefined) throw new Error(`[db:seed] tag "${key}": upsert left no row`);
-      return { marketId, tagId, position: index + 1 };
-    }),
-  );
-}
-
 /** Whether the market has any `market_tags` row: a set the seed or an admin gave it. */
 async function hasTags(tx: Tx, marketId: string): Promise<boolean> {
   const [row] = await tx
@@ -553,38 +501,6 @@ async function adminSetTags(tx: Tx, marketId: string): Promise<boolean> {
  */
 async function adminSetRuleItems(tx: Tx, marketId: string): Promise<boolean> {
   return adminSnapshotHas(tx, marketId, 'yesCondition');
-}
-
-/**
- * A seed market's rule items (#23) as `markets` columns; its sources are `market_sources` rows
- * (`insertSeedSources`). 배경 is `description`, written apart: the fill below keeps one a market
- * already has.
- */
-function seedRuleColumns(seed: SeedMarket) {
-  return {
-    yesCondition: seed.yesCondition,
-    noCondition: seed.noCondition,
-    eventDeadline: new Date(seed.eventDeadline),
-    fallbackCondition: seed.fallbackCondition,
-    longDelayDays: seed.longDelayDays,
-    delayHandling: seed.delayHandling,
-  } satisfies MarketRowWrite;
-}
-
-/**
- * A seed market's sources, the way the admin create path writes them (#23): priority 0 the 1차
- * 출처, 1..n the 대체 출처 in the order given. The market has no `market_sources` row when this
- * runs.
- */
-async function insertSeedSources(tx: Tx, marketId: string, seed: SeedMarket): Promise<void> {
-  await tx.insert(marketSources).values(
-    [seed.primarySource, ...seed.fallbackSources].map((source, priority) => ({
-      marketId,
-      priority,
-      name: source.name,
-      url: source.url,
-    })),
-  );
 }
 
 /**
@@ -641,21 +557,6 @@ async function adminSetTimes(tx: Tx, marketId: string): Promise<boolean> {
   return adminSnapshotHas(tx, marketId, 'scheduledJudgementAt');
 }
 
-/**
- * A seed market's times (#22, ADR-0098) as `markets` columns, beside its absolute `close_at`: the
- * scheduled open this run computes (`seedScheduledOpenAt`), the announcement ('없음' is null), the
- * scheduled judgement and the judgement zone.
- */
-function seedTimeColumns(seed: SeedMarket, scheduledOpenAt: Date) {
-  return {
-    scheduledOpenAt,
-    scheduledAnnouncementAt:
-      seed.scheduledAnnouncementAt === null ? null : new Date(seed.scheduledAnnouncementAt),
-    scheduledJudgementAt: new Date(seed.scheduledJudgementAt),
-    judgementTimeZone: seed.judgementTimeZone,
-  } satisfies MarketRowWrite;
-}
-
 /** The time columns (#22) a market row is read with, to tell whether they are blank. */
 const TIME_COLUMNS = {
   scheduledOpenAt: markets.scheduledOpenAt,
@@ -702,7 +603,9 @@ type SeedMarketOutcome =
  * without its history or with half its tags or sources. Drafts, because a market opens only once
  * another reviewer has checked its rules (N03 §2; #125) — the seed never opens one. No price and
  * no statistic: a market has none before its first fill (N02 §5; #121's 0063 needs that). Runs
- * after `seedAdmins`: the first admin is `created_by` and the actor of the event.
+ * after `seedAdmins`: the first admin is `created_by` and the actor of the event. The 개장 예정
+ * steps after it (ADR-0210, seed-display.ts) make the drafts no admin has touched public as
+ * SCHEDULED, with no scheduled open and no liquidity setting: they still never open by the seed.
  *
  * One deliberate divergence from that path: `close_at` is an absolute instant (ADR-0027), and
  * `assertFutureCloseAt` refuses a past one on create while this writes it anyway, so a late-run
@@ -735,12 +638,14 @@ type SeedMarketOutcome =
  *   and rule items and no time.
  *
  * A market past the draft is left alone: after the open its tags change with a record and its
- * rule items and times by a supplement (#172 item 14, #80), and the seed writes none. The market
- * row is taken FOR UPDATE before its status, its title, its close, its tags, its rule items and
- * its times are read again, the lock the admin PATCH takes, so an admin who writes it meanwhile
- * wins. No record is written: what is filled is what a fresh
- * seed would have inserted with the market. The rule and time fills move `updated_at`, on the
- * database clock.
+ * rule items and times by a supplement (#172 item 14, #80), and the seed writes none — nor on one
+ * `promoteSeedDrafts` made 개장 예정 after this step (ADR-0210), whose cleared scheduled open is
+ * never filled again (a draft again after a withdraw or a 되돌리기, its other times keep it from
+ * `blankTimes`). The market row is taken FOR UPDATE before its status, its title, its close, its
+ * tags, its rule items and its times are read again, the lock the admin PATCH takes, so an admin
+ * who writes it meanwhile wins. No record is written: what is filled is what a fresh seed would
+ * have inserted with the market. The rule and time fills move `updated_at`, on the database
+ * clock.
  *
  * A seed market whose category is not a leaf of the tree — `seedCategories` skipped its slug
  * because an operator's sibling took the name or its parent was not there, or the operators made
@@ -748,11 +653,7 @@ type SeedMarketOutcome =
  * deploy's seed never fails on the operators' tree, and a seed market is filed under a leaf only.
  */
 async function seedMarkets(db: Db, adminId: string): Promise<void> {
-  const categoryRows = await db
-    .select({ id: categories.id, slug: categories.slug })
-    .from(categories)
-    .where(isNotNull(categories.parentId));
-  const categoryIds = new Map(categoryRows.map((row) => [row.slug, row.id]));
+  const categoryIds = await seedLeafCategoryIds(db);
 
   // One read of the database clock for the staleness report below and for the scheduled open of
   // every market this run writes (`seedScheduledOpenAt`, #22); a re-run that inserts nothing
@@ -761,32 +662,11 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
 
   const counts = { inserted: 0, existed: 0, tagged: 0, ruled: 0, timed: 0, 'no-category': 0 };
   for (const seed of SEED_MARKETS) {
-    const instants = {
-      closeAt: seed.closeAt,
-      eventDeadline: seed.eventDeadline,
-      scheduledAnnouncementAt: seed.scheduledAnnouncementAt,
-      scheduledJudgementAt: seed.scheduledJudgementAt,
-    };
-    for (const [field, value] of Object.entries(instants)) {
-      if (value !== null && Number.isNaN(Date.parse(value))) {
-        throw new Error(`[db:seed] market ${seed.slug}: ${field} "${value}" is not a date`);
-      }
-    }
+    // Its instants are dates and its tags the names the API would take (#17), as written.
+    assertSeedMarketLiteral(seed);
     const closeAt = new Date(seed.closeAt);
     // Typed, not only its helper: the stats-writer guard pins `...times` by its text (#121).
     const times: MarketRowWrite = seedTimeColumns(seed, seedScheduledOpenAt(closeAt, reportedAt));
-    // The names the API would take (#17), as written: the literal is the spelling a tag the seed
-    // makes is stored with, so it must be normalised already.
-    const parsedTags = marketTagsSchema.safeParse(seed.tags);
-    if (
-      !parsedTags.success ||
-      parsedTags.data.length < MARKET_TAGS_MIN ||
-      parsedTags.data.some((name, index) => name !== seed.tags[index])
-    ) {
-      throw new Error(
-        `[db:seed] market ${seed.slug}: tags ${JSON.stringify(seed.tags)} are not valid`,
-      );
-    }
     const outcome = await db.transaction(async (tx): Promise<SeedMarketOutcome> => {
       await lockSeed(tx);
       const [existing] = await tx
@@ -1080,6 +960,14 @@ try {
     const adminId = await seedAdmins(db, firstAdmin, secondAdmin);
     if (adminId) {
       await seedMarkets(db, adminId);
+      // ADR-0210: the 개장 예정 markets — the display list inserted as SCHEDULED, then the seed's
+      // own untouched drafts made public the same way — after the drafts, so a draft this run
+      // inserted is one the promotion finds. Off only for seed.test.ts, which sets the switch on
+      // its child alone (`seedSpawnOptions`): every deploy, reset and CI run keeps them.
+      if (process.env.SEED_TEST_SKIP_DISPLAY_MARKETS !== '1') {
+        await seedDisplayMarkets(db, adminId);
+        await promoteSeedDrafts(db, adminId);
+      }
     } else {
       console.log('[db:seed] markets skipped (the SEED_ADMIN_EMAIL account is not an admin)');
     }

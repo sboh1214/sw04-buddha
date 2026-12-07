@@ -151,7 +151,11 @@ export const MARKET_RESULT_LABEL: Record<MarketResult, string> = {
  * status either. 가격 보호 폭 변경 is #119's (ADR-0112): one admin's change of an open or paused
  * market's width, with the reason, which changes no status. 취소 is #20's (ADR-0117): the worker's
  * close or an approved early close with no fill of a person's account, or an approved cancel of a
- * SCHEDULED market — named, as the payout's two, by the status it leads to.
+ * SCHEDULED market — named, as the payout's two, by the status it leads to. 시드 개장 예정 공개 and
+ * 시드 개장 예정 내림 are ADR-0210's: the seed's move of a seed draft nobody had touched to a public
+ * SCHEDULED market with no review, and the worker's move of a seed's SCHEDULED market back to a
+ * draft at its close (no actor, no notice); a market of the seed's 개장 예정 list is born SCHEDULED
+ * with its 생성 alone.
  */
 export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
   created: copy.eventCreated,
@@ -160,6 +164,8 @@ export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
   rejected: copy.eventRejected,
   reverted: copy.eventReverted,
   open_rescheduled: copy.eventOpenRescheduled,
+  seed_scheduled: copy.eventSeedScheduled,
+  seed_withdrawn: copy.eventSeedWithdrawn,
   opened: copy.eventOpened,
   closed: copy.eventClosed,
   provisional: copy.eventProvisional,
@@ -766,6 +772,13 @@ function reviewResultRows(reviewResult: MarketPauseReviewResult | null): EventRo
 /** The worker's resolved → settling (#174): `{source: 'job'}`, which the 시스템 actor already says. */
 const SETTLING_PAYLOAD = z.object({ source: z.string() });
 /**
+ * The seed's 개장 예정 records (ADR-0210): the seed's `seed_scheduled` (`{source: 'seed', decision}`,
+ * the seed admin as its actor) and the worker's `seed_withdrawn` at the close (`{source: 'job',
+ * reason: 'close_passed', decision}`, 시스템) — nothing their label and the actor beside it do not
+ * already say.
+ */
+const SEED_EVENT_PAYLOAD = z.object({ source: z.enum(['seed', 'job']), decision: z.string() });
+/**
  * 잠정 결과 공개 (#152, ADR-0103: closed → provisional, the actor the approver): the judgement
  * version the approval published, its result and the dispute deadline it fixed. The approved
  * request and its registrant are ids, which no row of this log prints: the detail's 판정 panel
@@ -880,7 +893,8 @@ function interimResolveRows(detail: {
  * its path, instant and reason and an early close's review result (#20) — the
  * finalize summary, the 개설 검수's records
  * (#78, `reviewDetailRows`) — and no row at all for the start of the payout, whose only field is
- * the `source` the 시스템 actor beside it already says, nor for a resume without a review result.
+ * the `source` the 시스템 actor beside it already says, nor for a resume without a review result,
+ * nor for the seed's 개장 예정 records (ADR-0210), whose label says all there is.
  * The payload is `unknown` on the wire (jsonb), so each shape is checked before it is read;
  * `created` (the whole create body) and anything that does not match are `undefined`, and the
  * screen shows those as `compactJson` instead of a half-read row.
@@ -949,6 +963,9 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
     }
     case 'settling':
       return SETTLING_PAYLOAD.safeParse(payload).success ? [] : undefined;
+    case 'seed_scheduled':
+    case 'seed_withdrawn':
+      return SEED_EVENT_PAYLOAD.safeParse(payload).success ? [] : undefined;
     case 'finalized': {
       const parsed = FINALIZED_PAYLOAD.safeParse(payload);
       if (!parsed.success) return undefined;

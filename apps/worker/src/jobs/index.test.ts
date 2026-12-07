@@ -16,6 +16,7 @@ import {
   createPosition,
   createProvisionalMarket,
   createScheduledMarket,
+  createSeedScheduledMarket,
   prepareMarketMakerOpening,
   createStartGrant,
   createUser,
@@ -299,6 +300,121 @@ describe.skipIf(!hasTestDb())('job handlers (integration)', () => {
       closed: 0,
       cancelled: 1,
     });
+  });
+
+  it('a market.close scan first takes the lapsed seed 개장 예정 markets down to drafts (ADR-0210)', async () => {
+    const inserted = await createSeedScheduledMarket(t.db);
+    await passMarketClose(t.db, inserted.id, new Date(Date.now() - 2 * MINUTE_MS));
+    const promoted = await createSeedScheduledMarket(t.db, { shape: 'promoted' });
+    await passMarketClose(t.db, promoted.id, new Date(Date.now() - MINUTE_MS));
+    // Still ahead: left for a later run.
+    const ahead = await createSeedScheduledMarket(t.db);
+    // An approved market whose close came before its open: no candidate, it waits for an admin.
+    const { market: approved } = await createScheduledMarket(t.db, {
+      scheduledOpenAt: new Date(Date.now() + 60 * MINUTE_MS),
+    });
+    await passMarketClose(t.db, approved.id, new Date(Date.now() - MINUTE_MS));
+
+    // The close scan's own result, as before: none of these is OPEN or PAUSED.
+    await expect(run({ name: JOB_NAMES.marketClose, data: {} })).resolves.toEqual({
+      closed: 0,
+      cancelled: 0,
+      skipped: 0,
+      failed: 0,
+      failures: [],
+    });
+
+    expect((await marketRow(inserted.id)).status).toBe('draft');
+    expect((await marketRow(promoted.id)).status).toBe('draft');
+    expect((await marketRow(ahead.id)).status).toBe('scheduled');
+    expect((await marketRow(approved.id)).status).toBe('scheduled');
+    // Oldest close first, each `market:status` with `draft` after its own commit, keyed by the
+    // `seed_withdrawn` event.
+    const withdrawn = await t.db
+      .select()
+      .from(schema.marketEvents)
+      .where(eq(schema.marketEvents.type, 'seed_withdrawn'))
+      .orderBy(schema.marketEvents.id);
+    expect(withdrawn.map((event) => [event.marketId, event.actorId])).toEqual([
+      [inserted.id, null],
+      [promoted.id, null],
+    ]);
+    expect(published).toEqual(
+      withdrawn.map((event) => ({
+        channel: marketChannel(event.marketId),
+        event: {
+          type: 'market:status',
+          marketId: event.marketId,
+          status: 'draft',
+          resolvedResult: null,
+          statusEventId: String(event.id),
+          ts: event.createdAt.toISOString(),
+        },
+      })),
+    );
+    // Its own line, before the close's, which stays the last.
+    const seedLine = logs.findIndex((line) => line.msg === 'seed scheduled withdraw scan');
+    expect(logs[seedLine]).toMatchObject({
+      level: 30,
+      withdrawn: 2,
+      skipped: 0,
+      failed: 0,
+      failures: [],
+    });
+    expect(seedLine).toBeLessThan(logs.length - 1);
+    expect(logs.at(-1)).toMatchObject({ level: 20, msg: 'market close scan', closed: 0 });
+
+    // Nothing left: the seed line drops to debug with the close's.
+    logs.length = 0;
+    published.length = 0;
+    await run({ name: JOB_NAMES.marketClose });
+    expect(logs.map((line) => [line.level, line.msg])).toEqual([
+      [20, 'seed scheduled withdraw scan'],
+      [20, 'market close scan'],
+    ]);
+    expect(published).toEqual([]);
+  });
+
+  it('a market.close scan still closes when the seed withdraw read fails as a whole (ADR-0210)', async () => {
+    const due = await createMarket(t.db, { closeAt: new Date(Date.now() - MINUTE_MS) });
+    const lapsed = await createSeedScheduledMarket(t.db);
+    await passMarketClose(t.db, lapsed.id);
+    // The handler's first read is the withdraw's: refused, as a database lost mid-scan refuses
+    // it. Every later call reaches the test database.
+    let refused = false;
+    const db = new Proxy(t.db, {
+      get(target, property) {
+        if (property === 'select' && !refused) {
+          refused = true;
+          return () => {
+            throw new Error('seed read refused');
+          };
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+    const processor = createProcessor({ ...deps, db });
+
+    await expect(processor(job({ name: JOB_NAMES.marketClose }))).resolves.toEqual({
+      closed: 0,
+      cancelled: 1,
+      skipped: 0,
+      failed: 0,
+      failures: [],
+    });
+
+    expect(refused).toBe(true);
+    expect((await marketRow(due.id)).status).toBe('cancelled');
+    // Left for the next run.
+    expect((await marketRow(lapsed.id)).status).toBe('scheduled');
+    const failedLine = logs.findIndex((line) => line.msg === 'seed scheduled withdraw scan failed');
+    expect(logs[failedLine]).toMatchObject({ level: 50, message: 'seed read refused' });
+    expect(logs.some((line) => line.msg === 'seed scheduled withdraw scan')).toBe(false);
+    expect(failedLine).toBeLessThan(logs.length - 1);
+    expect(logs.at(-1)).toMatchObject({ level: 30, msg: 'market close scan', cancelled: 1 });
   });
 
   it('market.close names none of the members its notices were for when they fail (#54)', async () => {

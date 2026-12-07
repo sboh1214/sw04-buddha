@@ -280,7 +280,12 @@ export const marketResultSchema = z.enum(MARKET_RESULTS).meta({ id: 'MarketResul
  * #152's confirmation the `resolved` the interim judgement wrote.
  */
 export const MARKET_EVENT_TYPES = [
-  /** → draft: the row is written (`to_status` only). */
+  /**
+   * → draft: the row is written (`to_status` only) — the admin create (payload the body) or the
+   * seed (payload `{source: 'seed'}`). Since ADR-0210 also → scheduled for a seed 개장 예정 market
+   * the seed inserts public (`SEED_DISPLAY_MARKETS`, @buddha/db), payload `{source: 'seed',
+   * decision: 'ADR-0210'}`: no other writer puts a new row in SCHEDULED (`isSeedScheduledEvent`).
+   */
   'created',
   /**
    * draft → review: 검수 제출 (#78, ADR-0099; ADR-0093 decision 2 #172 item 6): the open-items
@@ -303,7 +308,8 @@ export const MARKET_EVENT_TYPES = [
   /**
    * review or scheduled → draft: 되돌리기 by any admin, with a reason (#172 item 6). Payload
    * `{approvalId, reason}`: in REVIEW the request it ended (retracted by its submitter, rejected
-   * with this reason by anyone else), in SCHEDULED the approved one.
+   * with this reason by anyone else), in SCHEDULED the approved one — null for a seed 개장 예정
+   * market (ADR-0210), which no review approved.
    */
   'reverted',
   /**
@@ -434,6 +440,24 @@ export const MARKET_EVENT_TYPES = [
    * result type stays null; never from CLOSED (no closed → cancelled edge).
    */
   'cancelled',
+  /**
+   * scheduled → draft: the worker took a seed 개장 예정 market down at its close (ADR-0210;
+   * `withdrawSeedScheduledMarket`, @buddha/db seed-scheduled.ts) — actor NULL, no notice, no admin
+   * record. Only a SCHEDULED market whose status event is the seed's own (`isSeedScheduledEvent`:
+   * its 'created' into SCHEDULED or its `seed_scheduled`) and whose `close_at` has passed. Payload
+   * `{source: 'job', reason: 'close_passed', decision: 'ADR-0210'}`. From then on it is a draft
+   * like any other: it opens only through a new review.
+   */
+  'seed_withdrawn',
+  /**
+   * draft → scheduled: the seed made one of its own untouched drafts public as 개장 예정 (ADR-0210;
+   * `promoteSeedDrafts`, @buddha/db seed-display.ts) — the actor is the seed admin, as on its
+   * 'created'. Only a SEED_MARKETS draft whose one event is the seed's 'created', with no review
+   * request, no admin record, no liquidity setting and its close more than a day ahead; its
+   * scheduled open is cleared, so it never opens as seeded. Payload `{source: 'seed', decision:
+   * 'ADR-0210'}`. The one writer of the draft → scheduled edge (MARKET_LIFECYCLE_TRANSITIONS).
+   */
+  'seed_scheduled',
 ] as const;
 export type MarketEventType = (typeof MARKET_EVENT_TYPES)[number];
 export const marketEventTypeSchema = z.enum(MARKET_EVENT_TYPES);

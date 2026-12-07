@@ -1,0 +1,166 @@
+// The writes the seed's market steps share: the CLI's own `seedMarkets` (seed.ts) and the 개장 예정
+// steps of ADR-0210 (seed-display.ts). Apart from seed.ts because that file is the CLI entry and
+// runs at import, so a test could not import the steps that use these.
+import { MARKET_TAGS_MIN, marketTagsSchema, tagKey } from '@buddha/shared';
+import { inArray, isNotNull, sql } from 'drizzle-orm';
+import type { Db } from './client.js';
+import type { MarketRowWrite } from './market-stats.js';
+import type { SeedMarket } from './seed-markets.js';
+import { clockTimestamp } from './tx-helpers.js';
+import { categories, marketSources, marketTags, tags } from './schema/index.js';
+
+export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/**
+ * Serialises the steps that check before they insert. `charge_packages` has no natural key, so
+ * two seeds racing on an empty table would both pass the existence check and both insert — a
+ * doubled catalogue — and two admin inserts would end in a unique violation instead of a
+ * no-op. Transaction-scoped: released at commit, or on any error, whichever comes first.
+ */
+const SEED_LOCK_KEY = 'buddha:seed';
+export async function lockSeed(tx: Pick<Db, 'execute'>): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${SEED_LOCK_KEY}))`);
+}
+
+/**
+ * The database clock (ADR-0027; `clockTimestamp` in tx-helpers.ts, which the API and the worker
+ * share since M5): what the staleness report compares close times against. The seed runner and
+ * Postgres are two machines — a Windows host and a Docker VM, most obviously — and every market
+ * instant the seed leaves behind comes from the database (column defaults), so the report must
+ * judge them on the same clock.
+ */
+export async function dbNow(tx: Pick<Db, 'execute'>): Promise<Date> {
+  try {
+    return await clockTimestamp(tx);
+  } catch (error) {
+    throw new Error('[db:seed] clock_timestamp() returned no value', { cause: error });
+  }
+}
+
+/**
+ * The tree's leaves by slug: where a seed market is filed. `seedCategories` (seed.ts) ran first
+ * and skipped only what the operators' tree blocks; a slug the operators made a top-level
+ * category of their own is no leaf and is not here.
+ */
+export async function seedLeafCategoryIds(db: Db): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ id: categories.id, slug: categories.slug })
+    .from(categories)
+    .where(isNotNull(categories.parentId));
+  return new Map(rows.map((row) => [row.slug, row.id]));
+}
+
+/**
+ * Refuses a seed market literal the seed must not write, before anything of it is: an instant
+ * that is not a date, or tags the API would not take as written — the literal is the spelling a
+ * tag the seed makes is stored with (#17), so it must be normalised already.
+ */
+export function assertSeedMarketLiteral(seed: SeedMarket): void {
+  const instants = {
+    closeAt: seed.closeAt,
+    eventDeadline: seed.eventDeadline,
+    scheduledAnnouncementAt: seed.scheduledAnnouncementAt,
+    scheduledJudgementAt: seed.scheduledJudgementAt,
+  };
+  for (const [field, value] of Object.entries(instants)) {
+    if (value !== null && Number.isNaN(Date.parse(value))) {
+      throw new Error(`[db:seed] market ${seed.slug}: ${field} "${value}" is not a date`);
+    }
+  }
+  const parsedTags = marketTagsSchema.safeParse(seed.tags);
+  if (
+    !parsedTags.success ||
+    parsedTags.data.length < MARKET_TAGS_MIN ||
+    parsedTags.data.some((name, index) => name !== seed.tags[index])
+  ) {
+    throw new Error(
+      `[db:seed] market ${seed.slug}: tags ${JSON.stringify(seed.tags)} are not valid`,
+    );
+  }
+}
+
+/**
+ * A seed market's tags, the way the admin create path writes them (`linkTags`, #17): each name a
+ * tag already has (the same `name_key`, case ignored) links that tag, keeping the spelling it was
+ * first made with; any other becomes a new tag — `ON CONFLICT (name_key) DO NOTHING`, then the
+ * ids read back by key, so a tag another writer made meanwhile is linked rather than refused. The
+ * new tags are inserted in key order, as the API inserts them, so a seed and an admin making the
+ * same new tags at once wait on each other's index entries in one order and never in a cycle (a
+ * deadlock would fail the deploy's seed or the admin's write). `position` is the order given,
+ * 1..n. The market has no `market_tags` rows when this runs. Tags are never updated or deleted
+ * (migration 0049).
+ */
+export async function insertSeedTags(
+  tx: Tx,
+  marketId: string,
+  names: readonly string[],
+): Promise<void> {
+  const keys = names.map(tagKey);
+  const inKeyOrder = names
+    .map((name, index) => ({ name, key: keys[index]! }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  await tx
+    .insert(tags)
+    .values(inKeyOrder.map(({ name }) => ({ name })))
+    .onConflictDoNothing({ target: tags.nameKey });
+  const rows = await tx
+    .select({ id: tags.id, nameKey: tags.nameKey })
+    .from(tags)
+    .where(inArray(tags.nameKey, keys));
+  const ids = new Map(rows.map((row) => [row.nameKey, row.id]));
+  await tx.insert(marketTags).values(
+    keys.map((key, index) => {
+      const tagId = ids.get(key);
+      if (tagId === undefined) throw new Error(`[db:seed] tag "${key}": upsert left no row`);
+      return { marketId, tagId, position: index + 1 };
+    }),
+  );
+}
+
+/**
+ * A seed market's rule items (#23) as `markets` columns; its sources are `market_sources` rows
+ * (`insertSeedSources`). 배경 is `description`, written apart: the fill in `seedMarkets` keeps one
+ * a market already has.
+ */
+export function seedRuleColumns(seed: SeedMarket) {
+  return {
+    yesCondition: seed.yesCondition,
+    noCondition: seed.noCondition,
+    eventDeadline: new Date(seed.eventDeadline),
+    fallbackCondition: seed.fallbackCondition,
+    longDelayDays: seed.longDelayDays,
+    delayHandling: seed.delayHandling,
+  } satisfies MarketRowWrite;
+}
+
+/**
+ * A seed market's sources, the way the admin create path writes them (#23): priority 0 the 1차
+ * 출처, 1..n the 대체 출처 in the order given. The market has no `market_sources` row when this
+ * runs.
+ */
+export async function insertSeedSources(tx: Tx, marketId: string, seed: SeedMarket): Promise<void> {
+  await tx.insert(marketSources).values(
+    [seed.primarySource, ...seed.fallbackSources].map((source, priority) => ({
+      marketId,
+      priority,
+      name: source.name,
+      url: source.url,
+    })),
+  );
+}
+
+/**
+ * A seed market's times (#22, ADR-0098) as `markets` columns, beside its absolute `close_at`: the
+ * scheduled open — the one `seedMarkets` computes for this run (`seedScheduledOpenAt`), or null
+ * for a seed 개장 예정 market (ADR-0210), which never opens as seeded — the announcement ('없음' is
+ * null), the scheduled judgement and the judgement zone.
+ */
+export function seedTimeColumns(seed: SeedMarket, scheduledOpenAt: Date | null) {
+  return {
+    scheduledOpenAt,
+    scheduledAnnouncementAt:
+      seed.scheduledAnnouncementAt === null ? null : new Date(seed.scheduledAnnouncementAt),
+    scheduledJudgementAt: new Date(seed.scheduledJudgementAt),
+    judgementTimeZone: seed.judgementTimeZone,
+  } satisfies MarketRowWrite;
+}
