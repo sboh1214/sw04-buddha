@@ -1,4 +1,4 @@
-import { type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { copy } from '../src/copy';
 import {
   E2E_PASSWORD,
@@ -79,6 +79,67 @@ async function expectScheduledOrder(
     )
   ).map((market) => `market-card-${market.id}`);
   await expect.poll(() => scheduledCardIds(page)).toEqual(expected);
+}
+
+/** The path of the markets list the section reads, one page at a time. */
+const SCHEDULED_LIST_PATH = '/api/v1/markets';
+
+/**
+ * Whether a 개장 예정 market is on the first page of its category's section — the page the server
+ * renders — reading the API's pages (`GET /markets?status=scheduled&sort=closing`) until it turns
+ * up. A database seeded more than a day earlier may hold more than a page of the seed's 개장 예정
+ * markets that close before it (ADR-0211's list closes many at 2026-12-31 23:59:59 KST).
+ */
+async function onFirstScheduledPage(
+  request: APIRequestContext,
+  category: string,
+  marketId: string,
+): Promise<boolean> {
+  let cursor: string | null = null;
+  for (let read = 0; read < 50; read += 1) {
+    const after = cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+    const response = await request.get(
+      `${SCHEDULED_LIST_PATH}?status=scheduled&sort=closing&category=${category}${after}`,
+    );
+    const body = await response.text();
+    expect(response.ok(), `${response.url()} -> ${String(response.status())} ${body}`).toBe(true);
+    const page = JSON.parse(body) as {
+      data: { id: string }[];
+      meta: { nextCursor: string | null };
+    };
+    if (page.data.some((market) => market.id === marketId)) return read === 0;
+    cursor = page.meta.nextCursor;
+    if (cursor === null) break;
+  }
+  throw new Error(`${marketId} is not among ${category}'s 개장 예정 markets`);
+}
+
+/**
+ * Shows a card of the 개장 예정 section, pressing its 더 보기 until the card is there and waiting
+ * for each page and for the button to settle (reconciliation.spec.ts' `showHold`). On a hydrated
+ * page only (`sessionKnown`): the server renders the first page with its 더 보기, and a press before
+ * hydration has no handler, so no page would come.
+ */
+async function showScheduledCard(page: Page, card: Locator): Promise<void> {
+  const more = page.getByTestId('scheduled-markets-more');
+  for (let count = 0; count < 50; count += 1) {
+    await expect(more.or(card).first()).toBeVisible();
+    if (await card.isVisible()) return;
+    const loaded = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname === SCHEDULED_LIST_PATH &&
+        url.searchParams.get('status') === 'scheduled'
+      );
+    });
+    await more.click();
+    await loaded;
+    await expect(page.locator('[data-testid="scheduled-markets-more"][data-loading]')).toHaveCount(
+      0,
+    );
+  }
+  await expect(card).toBeVisible();
 }
 
 /** The `data-testid`s of the cards in the home grid, in their order on screen. */
@@ -353,9 +414,11 @@ test.describe('탐색 홈', () => {
   }) => {
     // In home.spec's own category (helpers.ts `topLevelCategory`), where no other spec makes a
     // 개장 예정 market: closing in three hours, it comes before every market the seed shows as 개장
-    // 예정 (ADR-0210) on a freshly seeded database, but a database kept between runs may have seed
-    // ones closing sooner, so the order is checked against the API (`expectScheduledOrder`). Sent
-    // back to a draft at the end, so it never opens there.
+    // 예정 (ADR-0210, ADR-0211) on a freshly seeded database, but a database kept between runs may
+    // have seed ones closing sooner — more than a page of them, near 2026-12-31 — so the order is
+    // checked against the API (`expectScheduledOrder`, the first page) before 더 보기 brings the
+    // card (`showScheduledCard`), and the server's HTML has the card only when the API's first page
+    // does. Sent back to a draft at the end, so it never opens there.
     const market = await createScheduledMarket(admin, { topLevelCategory: 2 });
     const { leaf } = await marketCategoryOf(admin, 2);
     const elsewhere = (await marketCategoryOf(admin, 1)).top;
@@ -366,28 +429,32 @@ test.describe('탐색 홈', () => {
     try {
       // The top-level category, every sub-category under it; then the one it is filed under.
       for (const category of [market.categorySlug, leaf.slug]) {
+        const onFirstPage = await onFirstScheduledPage(request, category, market.id);
         await page.goto(`/?category=${category}`);
+        await sessionKnown(page, false);
         await expect(section.getByRole('heading', { level: 2 })).toHaveText(
           copy.homeScheduledTitle,
         );
-        await expect(card).toBeVisible();
-        await expect(card.getByText(copy.marketStatusScheduled, { exact: true })).toBeVisible();
         await expectScheduledOrder(page, request, category);
+        await showScheduledCard(page, card);
+        await expect(card.getByText(copy.marketStatusScheduled, { exact: true })).toBeVisible();
         // Outside the public list, which holds open markets alone (its cards counted as before),
         // and below it.
         await expect(list).toBeVisible();
         await expect(list.getByTestId(`market-card-${market.id}`)).toHaveCount(0);
         await expectBelow(page, 'market-list', 'scheduled-market-list');
-        // The server read it with the public list: the HTML has the section and the card.
+        // The server read it with the public list: the HTML has the section, and the card when it
+        // is on the first page.
         const html = await (await request.get(`/?category=${category}`)).text();
         expect(html).toContain('data-testid="scheduled-market-list"');
-        expect(html).toContain(`market-card-${market.id}`);
+        if (onFirstPage) expect(html).toContain(`market-card-${market.id}`);
       }
 
       // The public list's order is not the section's: on 신규 it is still there, on 마감 임박.
       await page.goto(`/?category=${market.categorySlug}&sort=newest`);
-      await expect(card).toBeVisible();
+      await sessionKnown(page, false);
       await expectScheduledOrder(page, request, market.categorySlug);
+      await showScheduledCard(page, card);
 
       // Another category's view does not list it.
       await page.goto(`/?category=${elsewhere.slug}`);

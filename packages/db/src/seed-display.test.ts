@@ -39,7 +39,7 @@ import { clockTimestamp } from './tx-helpers.js';
 
 /**
  * The seed's 개장 예정 steps (ADR-0210) in process, against the test database, on a synthetic list
- * of a few markets — SEED_DISPLAY_MARKETS ships empty, and seed.test.ts runs the CLI with it: the
+ * of a few markets — seed.test.ts runs the CLI with the shipped SEED_DISPLAY_MARKETS: the
  * display insert (`seedDisplayMarkets`) — what the row and its record are, the skips, the re-run
  * that touches nothing — the database guards that keep such a row from opening, and the promotion
  * of untouched seed drafts (`promoteSeedDrafts`): which drafts it takes, which it leaves, and a
@@ -280,9 +280,6 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
       });
       expect(lines).toEqual([summary(0, 0, 0, 0)]);
       expect(await rows(markets)).toBe(0);
-      // And the shipped list, which is empty.
-      await seedDisplayMarkets(t.db, adminId);
-      expect(lines).toEqual([summary(0, 0, 0, 0), summary(0, 0, 0, 0)]);
     });
 
     it('judges the day by the database clock, not the runner’s (ADR-0027)', async () => {
