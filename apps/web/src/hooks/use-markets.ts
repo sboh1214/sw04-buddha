@@ -16,6 +16,7 @@ import { settlementPollInterval } from '@/lib/market-admin';
 import {
   type MarketFilters,
   type MarketSearch,
+  type ScheduledListFilters,
   holdingMarketsKey,
   marketBookKey,
   marketKey,
@@ -24,6 +25,8 @@ import {
   publicListQuery,
   relatedMarketsKey,
   relatedMarketsQuery,
+  scheduledListQuery,
+  scheduledMarketsKey,
   searchListQuery,
 } from '@/lib/market-keys';
 import {
@@ -43,8 +46,8 @@ import {
 import { useMarketFills as useMarketFillsQuery } from './use-admin-markets';
 
 /**
- * The public market screens' reads (PLAN 11.4-11.5): the home list, the detail row, its price
- * series, its fills and its book.
+ * The public market screens' reads (PLAN 11.4-11.5): the home list and its 개장 예정 section, the
+ * detail row, its price series, its fills and its book.
  *
  * Not one query key is declared here. `lib/market-keys.ts` owns them all because the server
  * components seed the cache under those keys, and a server component cannot take a key from a
@@ -96,6 +99,37 @@ export function marketsInfiniteQueryOptions(filters: MarketFilters) {
 /** The home list. Rows are `MarketSummary`, which is everything a card draws. */
 export function useMarkets(filters: MarketFilters) {
   return useInfiniteQuery(marketsInfiniteQueryOptions(filters));
+}
+
+/**
+ * The home's 개장 예정 section (ADR-0210): `GET /markets` for the SCHEDULED markets of the open
+ * list's category, by 마감 임박, one page per 더 보기 — the home list's page shape under its root
+ * (`['markets', 'scheduled', …]`, market-keys.ts), so the same grid, card and socket reducers serve
+ * it. The page reads the first page on the server with the same request
+ * (`fetchScheduledMarketsPageServer`) and dehydrates it, so the first paint costs no request; the
+ * key holds the category alone, so a change of the open list's order reads nothing here.
+ * `keepPreviousData` as the open list: the cards stay while the next category loads.
+ */
+export function scheduledMarketsInfiniteQueryOptions(filters: ScheduledListFilters) {
+  return {
+    queryKey: scheduledMarketsKey(filters),
+    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<MarketPage> => {
+      // The same query the server twin sends (`scheduledListQuery`), so the two cannot drift.
+      const { data, meta } = unwrap(
+        await api.GET('/api/v1/markets', {
+          params: { query: scheduledListQuery(filters, pageParam) },
+        }),
+      );
+      return { items: data, nextCursor: meta.nextCursor };
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: MarketPage) => last.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+  };
+}
+
+export function useScheduledMarkets(filters: ScheduledListFilters) {
+  return useInfiniteQuery(scheduledMarketsInfiniteQueryOptions(filters));
 }
 
 /**

@@ -29,6 +29,7 @@ import {
   createPauseDecision,
   createPausedMarket,
   createScheduledMarket,
+  createSeedScheduledMarket,
   prepareMarketMakerOpening,
 } from '@buddha/db/test';
 import {
@@ -485,6 +486,48 @@ describe.skipIf(!hasTestInfra)('admin market cancels (integration)', () => {
     // Terminal: nothing more to ask, decide or open.
     expectRefused(await requestCancel(market.id, third), 'status', 'not scheduled');
     expectNotAllowed(await approve(market.id, requestId, third), 'decided');
+  });
+
+  it('cancels a seed 개장 예정 market the same way: two admins, CANCELLED, the status published (ADR-0210)', async () => {
+    const market = await createSeedScheduledMarket(t.db, {
+      createdBy: asker.id,
+      categoryId: category.id,
+    });
+    expect((await requestCancel(market.id)).statusCode).toBe(200);
+    const requestId = await pendingId(market.id);
+    // The asker never decides their own request.
+    expectNotAllowed(await approve(market.id, requestId, asker), 'requester');
+    await listening(market.id, async (received) => {
+      const res = await approve(market.id, requestId);
+      expect(res.statusCode, res.body).toBe(200);
+      const event = (await eventsFor(market.id)).at(-1)!;
+      expect(event).toMatchObject({
+        type: 'cancelled',
+        actorId: approver.id,
+        fromStatus: 'scheduled',
+        toStatus: 'cancelled',
+        payload: { source: 'operator', reason: REASON, approvalId: requestId },
+      });
+      expect(detail(res)).toMatchObject({ status: 'cancelled', resolvedResult: null });
+      expect(await marketRow(market.id)).toMatchObject({
+        status: 'cancelled',
+        statusEventId: event.id,
+        scheduledOpenAt: null,
+      });
+      await waitForMessages(received, 1, 'market:status of the cancel');
+      expect(JSON.parse(received[0]!)).toMatchObject({
+        type: 'market:status',
+        marketId: market.id,
+        status: 'cancelled',
+        statusEventId: String(event.id),
+      });
+    });
+    // No open job was ever registered, and none is now.
+    expect(
+      (await jobQueue.getJobs(['waiting', 'delayed'])).filter(
+        (job) => job.name === JOB_NAMES.marketOpen,
+      ),
+    ).toEqual([]);
   });
 
   it('keeps a cancelled market public with its status, out of the home list and the related lists, found by its label, watchable, its book empty, and refused by every judgement route', async () => {

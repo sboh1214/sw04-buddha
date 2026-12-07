@@ -8,6 +8,7 @@ import {
   DAY_AGO,
   MarketLiquidityError,
   MarketTransitionError,
+  isSeedScheduledMarket,
   marketPriceAt,
   openScheduledMarket,
   readJudgementDelays,
@@ -1192,6 +1193,12 @@ export class MarketAdminService {
    * read — and the approval's jobs cancelled: `market.open` at the scheduled open and
    * `market.close` at the close, which the 되돌리기 leaves as they were. Hygiene, as an early close's
    * cancel (MarketPauseService): either job finds a draft under the market lock and skips it.
+   *
+   * A seed 개장 예정 market (ADR-0210; `isSeedScheduledMarket`, its status event the seed's own) has
+   * no approval to name: it is taken back all the same, `approvalId` null in the `reverted` event
+   * and `market_revert` — the way an admin opens one, through its settings as a draft and a new
+   * review. Any other SCHEDULED market with no approved review is a broken record, refused as
+   * INTERNAL. The seed registered no job for it, so the cancels find none.
    */
   async revert(
     adminId: string,
@@ -1203,7 +1210,7 @@ export class MarketAdminService {
       const current = await lockedMarketRow(tx, id);
       const from = current.status;
       if (from !== 'review' && from !== 'scheduled') throw wrongStatus(from);
-      let approvalId: string;
+      let approvalId: string | null;
       let now: Date;
       if (from === 'review') {
         const request = await pendingReview(tx, id);
@@ -1214,8 +1221,10 @@ export class MarketAdminService {
         approvalId = request.id;
         now = ended.retractedAt ?? decisionInstant(ended);
       } else {
-        const approved = await approvedReviewRequestId(tx, id);
-        if (approved === null) {
+        // ADR-0210: the seed's 개장 예정 market was never reviewed — no approval to name.
+        const seed = await isSeedScheduledMarket(tx, current);
+        const approved = seed ? null : await approvedReviewRequestId(tx, id);
+        if (!seed && approved === null) {
           throw new AppError('INTERNAL', { message: `Scheduled market ${id} has no approval` });
         }
         approvalId = approved;
@@ -1281,6 +1290,11 @@ export class MarketAdminService {
    * still SCHEDULED — the status and key unchanged, as an edit of an open market republishes it, so
    * a viewer refetches the time. The open job moves with the instant: the one under the old
    * scheduled open is cancelled, and one under the new instant registered unless the market opened.
+   *
+   * A seed 개장 예정 market (ADR-0210; `isSeedScheduledMarket`) is refused as VALIDATION_ERROR on
+   * `status`, 'seed scheduled': nothing reviewed it, so a scheduled open would open it on the
+   * seed's word alone (it has no liquidity setting either, which the open would refuse). It opens
+   * after 되돌리기, its settings as a draft and a new review.
    */
   async reschedule(
     adminId: string,
@@ -1291,6 +1305,13 @@ export class MarketAdminService {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
       if (current.status !== 'scheduled') throw wrongStatus(current.status);
+      if (await isSeedScheduledMarket(tx, current)) {
+        throw fieldError(
+          'status',
+          'A seed-scheduled market opens only after a revert and a new review',
+          'seed scheduled',
+        );
+      }
       // After the market lock (clock.ts): the change sorts after whatever committed meanwhile.
       const now = await clockTimestamp(tx);
       assertFutureCloseAt(current.closeAt, now);

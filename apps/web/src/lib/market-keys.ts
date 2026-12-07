@@ -200,9 +200,10 @@ export const watchStateKey = (marketId: string, accountId: string | undefined) =
 
 /**
  * The status the home lists, always (ADR-0061 decision 1, item 13): open markets only, with no
- * status filter on the screen — the other statuses are the search screen's (#15). Sent by the
- * public list's query (`publicListQuery`, for its SSR prefetch and its queryFn) and by the 관심
- * 시장 view, never part of a key's choices.
+ * status filter on the screen — the other statuses are the search screen's (#15), but for the 개장
+ * 예정 section below the open grid (ADR-0210, `HOME_SCHEDULED_STATUS`). Sent by the public list's
+ * query (`publicListQuery`, for its SSR prefetch and its queryFn) and by the 관심 시장 view, never
+ * part of a key's choices.
  */
 export const HOME_MARKET_STATUS = 'open' satisfies PublicMarketStatus;
 
@@ -246,6 +247,68 @@ export function publicListQuery(filters: MarketFilters, cursor?: string): Public
   return {
     status: HOME_MARKET_STATUS,
     sort: filters.sort,
+    ...(filters.category === undefined ? {} : { category: filters.category }),
+    ...(cursor === undefined ? {} : { cursor }),
+  };
+}
+
+/**
+ * 개장 예정 on the home (ADR-0210, owner answer D-1 of 2026-12-05, amending ADR-0061 decision 1
+ * item 13 and ADR-0065): every category view — 전체 and each top-level and leaf `?category=`, never
+ * the 관심 시장 view — lists the public SCHEDULED markets of its category in a section of their own
+ * below the open grid (app/scheduled-market-list.tsx). Under the public list's root, so every duty
+ * `['markets']` carries reaches it by prefix: the card join of query-client.ts, the socket's
+ * `market:tick` and `market:status` writes (a scheduled market that opens reads 거래 중 in place,
+ * as an open one that closes reads 마감됨 on the open grid, and the list drops a market sent back to
+ * a draft at its next read — `applyStatus`) and a reconnect's re-read (realtime-provider.tsx). The
+ * second element is this string, never a filter object, so it never matches the open list's
+ * entries, the search's results or a detail's 관련 시장.
+ */
+export const MARKET_SCHEDULED_KEY = [...MARKETS_KEY, 'scheduled'] as const;
+
+/**
+ * The status and the order the section asks for, always: 개장 예정 by 마감 임박 (the owner's
+ * "sorted by close"), whatever order the open list above it is on — so a change of order is no new
+ * entry for it, and never part of its key.
+ */
+export const HOME_SCHEDULED_STATUS = 'scheduled' satisfies PublicMarketStatus;
+export const HOME_SCHEDULED_SORT = 'closing' satisfies MarketSort;
+
+/** The section's filters, which are its cache key: the open list's category, and nothing else. */
+export interface ScheduledListFilters {
+  category?: string;
+}
+
+/** The section's filters for the open list's (`MarketFilters`): its category only. */
+export function scheduledListFilters(filters: MarketFilters): ScheduledListFilters {
+  return filters.category === undefined ? {} : { category: filters.category };
+}
+
+export const scheduledMarketsKey = (filters: ScheduledListFilters) =>
+  [...MARKET_SCHEDULED_KEY, filters] as const;
+
+/** The query of one page of the section, as `GET /markets` takes it (`scheduledListQuery`). */
+export interface ScheduledListQuery {
+  status: typeof HOME_SCHEDULED_STATUS;
+  sort: typeof HOME_SCHEDULED_SORT;
+  category?: string;
+  cursor?: string;
+}
+
+/**
+ * One page of the section as `GET /markets` is asked for it, by the SSR prefetch
+ * (`fetchScheduledMarketsPageServer`, api.server.ts) and the client's queryFn
+ * (`scheduledMarketsInfiniteQueryOptions`, hooks/use-markets.ts) alike, as `publicListQuery` is the
+ * open list's: the status and the order always (the API's defaults are `open` and 추천), the
+ * category and the cursor only when there is one.
+ */
+export function scheduledListQuery(
+  filters: ScheduledListFilters,
+  cursor?: string,
+): ScheduledListQuery {
+  return {
+    status: HOME_SCHEDULED_STATUS,
+    sort: HOME_SCHEDULED_SORT,
     ...(filters.category === undefined ? {} : { category: filters.category }),
     ...(cursor === undefined ? {} : { cursor }),
   };

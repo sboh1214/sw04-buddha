@@ -10,6 +10,7 @@ import {
   homePath,
   isWatchlistView,
   listEmptyMessage,
+  scheduledSectionFilters,
   sidebarLinks,
   sortOptions,
   watchlistToggleTarget,
@@ -22,6 +23,7 @@ import {
   type HomeFilters,
   type MarketFilters,
   type WatchlistViewFilters,
+  scheduledMarketsKey,
   watchlistPagesKey,
 } from './market-keys';
 import { filtersFromSearchParams } from './market-ssr';
@@ -201,6 +203,35 @@ describe('the 관심 시장 view’s list and sign-in prompt', () => {
   it('is told apart from the public list by the URL alone', () => {
     expect(isWatchlistView(WATCHING)).toBe(true);
     expect(isWatchlistView(DEFAULT_MARKET_FILTERS)).toBe(false);
+  });
+});
+
+describe('scheduledSectionFilters (ADR-0210, owner answer D-1)', () => {
+  it('gives every category view of the public list the section, of its category: 전체, a top-level slug and a leaf', () => {
+    expect(scheduledSectionFilters(DEFAULT_MARKET_FILTERS)).toEqual({});
+    expect(scheduledSectionFilters(withCategory('economy'))).toEqual({ category: 'economy' });
+    expect(scheduledSectionFilters(withCategory('housing'))).toEqual({ category: 'housing' });
+    // A slug the tree does not know is the open list's filter too, so the section's.
+    expect(scheduledSectionFilters(withCategory('retired'))).toEqual({ category: 'retired' });
+  });
+
+  it('never takes the open list’s order: one entry per category, whatever order is picked', () => {
+    const keys = new Set(
+      MARKET_SORTS.map((sort) =>
+        hashKey(scheduledMarketsKey(scheduledSectionFilters({ sort, category: 'jobs' }) ?? {})),
+      ),
+    );
+    expect(keys.size).toBe(1);
+    for (const sort of MARKET_SORTS) {
+      expect(scheduledSectionFilters({ sort })).toEqual({});
+    }
+  });
+
+  it('gives the 관심 시장 view none, whatever its order and category', () => {
+    expect(scheduledSectionFilters(WATCHING)).toBeUndefined();
+    expect(scheduledSectionFilters({ ...WATCHING, sort: 'closing', category: 'jobs' })).toBe(
+      undefined,
+    );
   });
 });
 

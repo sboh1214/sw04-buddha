@@ -408,15 +408,17 @@ export class AdminMarketsController {
       'before the close in whole minutes, and an instant already passed opens the market at ' +
       'once (status open: there is no early open, move the scheduled open earlier instead); ' +
       'once the close has passed it is refused (closeAt) — send the market back to a draft ' +
-      '(revert) to fix its times',
+      '(revert) to fix its times; a seed-scheduled market (ADR-0210) is refused naming status ' +
+      '— revert it and review it',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `scheduledOpenAt` (not an instant, or before 1900) or `reason` from the
-  // body, then `status` (not scheduled), then `closeAt` 'must be in the future' (the close has
-  // passed), then `scheduledOpenAt` 'unchanged' (the stored instant), then the order:
-  // `scheduledOpenAt` 'must be before closeAt' and `closeAt` 'must be after scheduledOpenAt', as
-  // the PATCH names a broken rule (TIME_RULE_MESSAGES). A legacy market with no current liquidity
-  // version cannot open now: OPEN_ITEMS_MISSING names liquidity; revert and review its settings.
+  // body, then `status` (not scheduled, then 'seed scheduled' — ADR-0210), then `closeAt` 'must be
+  // in the future' (the close has passed), then `scheduledOpenAt` 'unchanged' (the stored instant),
+  // then the order: `scheduledOpenAt` 'must be before closeAt' and `closeAt` 'must be after
+  // scheduledOpenAt', as the PATCH names a broken rule (TIME_RULE_MESSAGES). A legacy market with
+  // no current liquidity version cannot open now: OPEN_ITEMS_MISSING names liquidity; revert and
+  // review its settings.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',

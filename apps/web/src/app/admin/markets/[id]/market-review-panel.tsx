@@ -28,6 +28,7 @@ import {
 import {
   REVIEW_EXCLUSION_NOTE,
   excludedAdmins,
+  isSeedScheduled,
   reviewActorName,
   reviewExclusion,
   reviewLogRows,
@@ -120,7 +121,10 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
  *   locked — or, read still 개장 예정 once its close had passed (`scheduledCloseLapsed` at `readAt`;
  *   the detail re-reads it at the close, `scheduledMarketPollDelay`), the warning that it will not
  *   open and goes back to a draft to fix its times; 예정 개장 시각 변경 and 초안으로 되돌리기 for
- *   anyone.
+ *   anyone. A seed's 개장 예정 market (ADR-0210, `isSeedScheduled`: its 검수 기록 is empty) gets
+ *   the seed note in place of both — no liquidity and no scheduled open, so it never opens as it
+ *   is, and the worker sends it back to a draft at its close — and 초안으로 되돌리기 alone: the
+ *   server refuses its reschedule.
  * - 초안 and 검수 중: 승인·반려할 수 없는 관리자 — the creator, every editor, the submitter — one row per
  *   account, '(나)' after the admin on screen.
  * - every status: the 검수 기록, newest first — who, when, which record, the status change and what
@@ -143,6 +147,7 @@ export function ReviewPanelBody({
   const { review, status } = market;
   const exclusion = status === 'review' ? reviewExclusion(review, operatorId) : null;
   const revertable = status === 'review' || status === 'scheduled';
+  const seed = isSeedScheduled(market);
   const closeLapsed = scheduledCloseLapsed(market, readAt);
   return (
     <Card.Root data-testid="market-review" data-status={status}>
@@ -169,7 +174,7 @@ export function ReviewPanelBody({
               </Alert.Content>
             </Alert.Root>
           )}
-          {status === 'scheduled' && !closeLapsed && (
+          {status === 'scheduled' && !seed && !closeLapsed && (
             <Alert.Root status="info" role="status" data-testid="market-review-scheduled">
               <Alert.Indicator />
               <Alert.Content>
@@ -177,7 +182,15 @@ export function ReviewPanelBody({
               </Alert.Content>
             </Alert.Root>
           )}
-          {closeLapsed && (
+          {seed && (
+            <Alert.Root status="info" role="status" data-testid="market-review-seed-scheduled">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description>{copy.adminMarketReviewSeedScheduledNote}</Alert.Description>
+              </Alert.Content>
+            </Alert.Root>
+          )}
+          {closeLapsed && !seed && (
             <Alert.Root status="warning" role="status" data-testid="market-review-close-passed">
               <Alert.Indicator />
               <Alert.Content>
@@ -221,7 +234,7 @@ export function ReviewPanelBody({
                   </Button>
                 </>
               )}
-              {status === 'scheduled' && (
+              {status === 'scheduled' && !seed && (
                 <Button
                   size="sm"
                   variant="outline"

@@ -293,6 +293,8 @@ describe('the notice above a 더 보기 that failed', () => {
         'useMemberCorrections',
         'useMarketSearch',
         'useMarkets',
+        // 개장 예정 on the home (ADR-0210)
+        'useScheduledMarkets',
         'useMyDisputes',
         'useMyMarketFills',
         'useMyModerationActions',

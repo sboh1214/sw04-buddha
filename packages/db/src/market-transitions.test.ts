@@ -131,6 +131,46 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
     }
   });
 
+  it('takes draft → scheduled under the seed event alone (ADR-0210)', async () => {
+    // The lifecycle allows the edge for the seed's promotion; any other event (an API action that
+    // lost its own status check, say) is refused before anything is written.
+    expect(canTransitionMarket('draft', 'scheduled')).toBe(true);
+    const { user: admin } = await createUser(t.db, { role: 'admin' });
+    for (const type of ['approved', 'submitted', 'created'] as const) {
+      const market = await createMarket(t.db, { status: 'draft' });
+      await expect(
+        t.db.transaction((tx) =>
+          transitionMarket(tx, {
+            marketId: market.id,
+            from: 'draft',
+            to: 'scheduled',
+            type,
+            actorId: admin.id,
+            at: new Date(),
+          }),
+        ),
+      ).rejects.toThrow(new MarketTransitionError('draft', 'scheduled'));
+      expect(await eventsOf(market.id)).toEqual([]);
+      const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
+      expect(row!.status).toBe('draft');
+    }
+    const market = await createMarket(t.db, { status: 'draft' });
+    await t.db.transaction((tx) =>
+      transitionMarket(tx, {
+        marketId: market.id,
+        from: 'draft',
+        to: 'scheduled',
+        type: 'seed_scheduled',
+        actorId: admin.id,
+        payload: { source: 'seed', decision: 'ADR-0210' },
+        at: new Date(),
+        set: { scheduledOpenAt: null, leadCloseGapMinutes: null },
+      }),
+    );
+    const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
+    expect(row!.status).toBe('scheduled');
+  });
+
   it('fails loudly, and rolls the event back, when the row is no longer in `from`', async () => {
     const market = await createMarket(t.db, { status: 'closed' });
     await expect(

@@ -1,13 +1,17 @@
-import { type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
 import { copy } from '../src/copy';
 import {
   E2E_PASSWORD,
   closeMarket,
   createOpenMarket,
+  createScheduledMarket,
+  dataOf,
   expect,
   freshEmail,
   freshTag,
   logOut,
+  marketCategoryOf,
+  sendBackToDraft,
   signUp,
   test,
   watchThroughApi,
@@ -23,7 +27,10 @@ import {
  * in the sidebar or in the header, which keeps the view on — starting on 최근 관심 등록 순, the
  * last of its five orders. Turning it off is the public list on 추천. The watchlist is the
  * member's alone, so the server's HTML of that view carries none of it, and its header is the
- * same for every visitor.
+ * same for every visitor. Below the public list and outside it, the category's 개장 예정 markets
+ * have a section of their own on 마감 임박 (ADR-0210, owner answer D-1 of 2026-12-05), on every
+ * category view and never in the 관심 시장 view; with none it is not drawn at all
+ * (app/scheduled-market-list.test.tsx).
  */
 
 const toggle = (page: Page) => page.getByTestId('market-watchlist-toggle');
@@ -35,6 +42,43 @@ function headerHtml(html: string): string {
   const header = /<header[\s\S]*?<\/header>/.exec(html)?.[0];
   expect(header, 'the server HTML has a header').toBeDefined();
   return header ?? '';
+}
+
+/** The vertical order of two elements: the second starts below the first ends. */
+async function expectBelow(page: Page, upper: string, lower: string): Promise<void> {
+  const [a, b] = await Promise.all([
+    page.getByTestId(upper).boundingBox(),
+    page.getByTestId(lower).boundingBox(),
+  ]);
+  if (a === null || b === null) throw new Error(`${upper} or ${lower} has no box`);
+  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+}
+
+/** The `data-testid`s of the 개장 예정 section's cards, in their order on screen. */
+function scheduledCardIds(page: Page): Promise<(string | null)[]> {
+  return page
+    .getByTestId('scheduled-market-list')
+    .getByRole('article')
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute('data-testid')));
+}
+
+/**
+ * The 개장 예정 section's cards are the API's first page of the same query, in its order
+ * (`GET /markets?status=scheduled&sort=closing`, the category's; ADR-0210). Checked against the
+ * data, not an assumed first place: what closes before a market there depends on the database — one
+ * seeded a day or more earlier still has seed 개장 예정 markets closing within hours.
+ */
+async function expectScheduledOrder(
+  page: Page,
+  request: APIRequestContext,
+  category: string,
+): Promise<void> {
+  const expected = (
+    await dataOf<{ id: string }[]>(
+      await request.get(`/api/v1/markets?status=scheduled&sort=closing&category=${category}`),
+    )
+  ).map((market) => `market-card-${market.id}`);
+  await expect.poll(() => scheduledCardIds(page)).toEqual(expected);
 }
 
 /** The `data-testid`s of the cards in the home grid, in their order on screen. */
@@ -300,5 +344,72 @@ test.describe('탐색 홈', () => {
       await page.request.get(`/?category=${first.categorySlug}&sort=newest`)
     ).text();
     expect(publicHtml).toContain(`market-card-${unwatched.id}`);
+  });
+
+  test('공개 목록 아래 그 밖의 개장 예정 칸이 카테고리와 그 세부 카테고리의 개장 예정 시장을 마감 임박 순으로 보이고, 다른 카테고리와 관심 시장 보기에는 없다', async ({
+    page,
+    admin,
+    request,
+  }) => {
+    // In home.spec's own category (helpers.ts `topLevelCategory`), where no other spec makes a
+    // 개장 예정 market: closing in three hours, it comes before every market the seed shows as 개장
+    // 예정 (ADR-0210) on a freshly seeded database, but a database kept between runs may have seed
+    // ones closing sooner, so the order is checked against the API (`expectScheduledOrder`). Sent
+    // back to a draft at the end, so it never opens there.
+    const market = await createScheduledMarket(admin, { topLevelCategory: 2 });
+    const { leaf } = await marketCategoryOf(admin, 2);
+    const elsewhere = (await marketCategoryOf(admin, 1)).top;
+    expect(elsewhere.slug).not.toBe(market.categorySlug);
+    const list = page.getByTestId('market-list');
+    const section = page.getByTestId('scheduled-market-list');
+    const card = section.getByTestId(`market-card-${market.id}`);
+    try {
+      // The top-level category, every sub-category under it; then the one it is filed under.
+      for (const category of [market.categorySlug, leaf.slug]) {
+        await page.goto(`/?category=${category}`);
+        await expect(section.getByRole('heading', { level: 2 })).toHaveText(
+          copy.homeScheduledTitle,
+        );
+        await expect(card).toBeVisible();
+        await expect(card.getByText(copy.marketStatusScheduled, { exact: true })).toBeVisible();
+        await expectScheduledOrder(page, request, category);
+        // Outside the public list, which holds open markets alone (its cards counted as before),
+        // and below it.
+        await expect(list).toBeVisible();
+        await expect(list.getByTestId(`market-card-${market.id}`)).toHaveCount(0);
+        await expectBelow(page, 'market-list', 'scheduled-market-list');
+        // The server read it with the public list: the HTML has the section and the card.
+        const html = await (await request.get(`/?category=${category}`)).text();
+        expect(html).toContain('data-testid="scheduled-market-list"');
+        expect(html).toContain(`market-card-${market.id}`);
+      }
+
+      // The public list's order is not the section's: on 신규 it is still there, on 마감 임박.
+      await page.goto(`/?category=${market.categorySlug}&sort=newest`);
+      await expect(card).toBeVisible();
+      await expectScheduledOrder(page, request, market.categorySlug);
+
+      // Another category's view does not list it.
+      await page.goto(`/?category=${elsewhere.slug}`);
+      await expect(list).toBeVisible();
+      await expect(page.getByTestId(`market-card-${market.id}`)).toHaveCount(0);
+
+      // 전체 has the section too. (Whether this market is on its first page depends on what the
+      // specs running beside this one have scheduled in the meantime, so only the section.)
+      await page.goto('/');
+      await expect(section.getByRole('heading', { level: 2 })).toHaveText(copy.homeScheduledTitle);
+
+      // The 관심 시장 view has none (signed out here; signed in it reads the watchlist alone,
+      // app/scheduled-market-list.test.tsx), and neither has its HTML.
+      const watchlistView = `/?category=${market.categorySlug}&watchlist=1`;
+      await page.goto(watchlistView);
+      await expect(page.getByTestId('markets-signed-out')).toBeVisible();
+      await expect(section).toHaveCount(0);
+      expect(await (await request.get(watchlistView)).text()).not.toContain(
+        'scheduled-market-list',
+      );
+    } finally {
+      await sendBackToDraft(admin, market.id);
+    }
   });
 });

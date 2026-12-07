@@ -351,13 +351,29 @@ const OPAQUE_WRITES: Record<string, Record<string, Pin>> = {
     '...transition.set': { count: 1, why: 'MarketRowSet, built from MarketRowWrite' },
   },
   'packages/db/src/seed.ts': {
-    '...seedRuleColumns(seed)': { count: 2, why: 'satisfies MarketRowWrite' },
+    '...seedRuleColumns(seed)': {
+      count: 2,
+      why: 'satisfies MarketRowWrite',
+      helperIn: 'packages/db/src/seed-writes.ts',
+    },
     '...(blank.description ? { description: seed.description } : {})': {
       count: 1,
       why: 'literals the scan reads',
     },
     '...times': {
       count: 2,
+      why: 'declared MarketRowWrite (from seedTimeColumns, which satisfies it)',
+    },
+  },
+  // ADR-0210: the seed's 개장 예정 insert, with the helpers seed.ts shares (seed-writes.ts).
+  'packages/db/src/seed-display.ts': {
+    '...seedRuleColumns(seed)': {
+      count: 1,
+      why: 'satisfies MarketRowWrite',
+      helperIn: 'packages/db/src/seed-writes.ts',
+    },
+    '...times': {
+      count: 1,
       why: 'declared MarketRowWrite (from seedTimeColumns, which satisfies it)',
     },
   },

@@ -20,6 +20,7 @@ import {
   createMarket,
   createMarketInReview,
   createScheduledMarket,
+  createSeedScheduledMarket,
   prepareMarketMakerOpening,
   setReleaseSetting,
   TEST_PRICE_PROTECTION_TICKS,
@@ -949,6 +950,105 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       'pending',
     ]);
   });
+
+  // --- the seed's 개장 예정 markets (ADR-0210) --------------------------------------------------
+  it.each(['created', 'promoted'] as const)(
+    'sends a seed 개장 예정 market (%s) back with no approval to name, and it leaves the public (ADR-0210)',
+    async (shape) => {
+      const market = await createSeedScheduledMarket(t.db, {
+        createdBy: creator.id,
+        categoryId: category.id,
+        shape,
+      });
+      expect((await publicDetail(market.id)).statusCode).toBe(200);
+      await listening(market.id, async (received) => {
+        const res = await revert(market.id, second, { reason: '실제 시장으로 다시 검수한다' });
+        expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+        expect(detail(res).status).toBe('draft');
+        const event = (await eventsFor(market.id)).at(-1)!;
+        expect(event).toMatchObject({
+          type: 'reverted',
+          actorId: second.id,
+          fromStatus: 'scheduled',
+          toStatus: 'draft',
+          payload: { approvalId: null, reason: '실제 시장으로 다시 검수한다' },
+        });
+        expect(await reviewActionsFor(market.id)).toEqual([
+          expect.objectContaining({
+            adminId: second.id,
+            type: 'market_revert',
+            payload: { approvalId: null, reason: '실제 시장으로 다시 검수한다', from: 'scheduled' },
+          }),
+        ]);
+        expect(await requestsFor(market.id)).toEqual([]);
+        expect(await marketRow(market.id)).toMatchObject({
+          status: 'draft',
+          statusEventId: event.id,
+          leadCloseGapMinutes: null,
+        });
+        await waitForMessages(received, 1, 'market:status of the 되돌리기');
+        expect(JSON.parse(received[0]!)).toMatchObject({
+          type: 'market:status',
+          marketId: market.id,
+          status: 'draft',
+          statusEventId: String(event.id),
+        });
+        expect((await publicDetail(market.id)).statusCode).toBe(404);
+      });
+      // The seed registered no job, and the 되돌리기 registers none.
+      expect(await jobIds()).toEqual([]);
+      expectWrongStatus(await revert(market.id, creator), 'draft');
+    },
+  );
+
+  it('still refuses as INTERNAL a scheduled market with neither an approval nor the seed event', async () => {
+    // A SCHEDULED row written outside the review and the seed (createMarket's): a broken record.
+    const market = await createMarket(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      status: 'scheduled',
+      scheduledOpenAt: new Date(floorToMinute(Date.now()) + HOUR_MS),
+      closeAt: new Date(week()),
+    });
+    const before = { row: await marketRow(market.id), events: await eventsFor(market.id) };
+    const res = await revert(market.id, second);
+    expect(res.statusCode).toBe(500);
+    expect(errorOf(res).code).toBe('INTERNAL');
+    expect(await marketRow(market.id)).toEqual(before.row);
+    expect(await eventsFor(market.id)).toEqual(before.events);
+    expect(await reviewActionsFor(market.id)).toEqual([]);
+  });
+
+  it.each(['created', 'promoted'] as const)(
+    'refuses to move the open of a seed 개장 예정 market (%s) on its status, writing nothing (ADR-0210)',
+    async (shape) => {
+      const market = await createSeedScheduledMarket(t.db, {
+        createdBy: creator.id,
+        categoryId: category.id,
+        shape,
+      });
+      const before = {
+        row: await marketRow(market.id),
+        events: await eventsFor(market.id),
+        actions: await reviewActionsFor(market.id),
+        jobs: await jobIds(),
+      };
+      // A time ahead (which would register an open job) and one already come (which would open).
+      for (const at of [floorToMinute(Date.now()) + HOUR_MS, floorToMinute(Date.now())]) {
+        const res = await reschedule(market.id, second, { scheduledOpenAt: iso(at) });
+        expect(res.statusCode).toBe(400);
+        expect(errorOf(res)).toEqual({
+          code: 'VALIDATION_ERROR',
+          message: 'A seed-scheduled market opens only after a revert and a new review',
+          details: [{ path: ['status'], message: 'seed scheduled' }],
+        });
+      }
+      expect(await marketRow(market.id)).toEqual(before.row);
+      expect(await eventsFor(market.id)).toEqual(before.events);
+      expect(await reviewActionsFor(market.id)).toEqual(before.actions);
+      expect(await jobIds()).toEqual(before.jobs);
+    },
+  );
 
   // --- the scheduled open ---------------------------------------------------------------------
   it.each(['now', 'past'] as const)(

@@ -41,8 +41,11 @@ export interface MarketTransition {
 
 /**
  * The one way either app changes `markets.status` (#174): refuses a pair the lifecycle does not
- * allow (`canTransitionMarket`), then writes the `market_events` row — who, when, from and to —
- * and the market row with that event's id as `status_event_id`, in the caller's transaction.
+ * allow (`canTransitionMarket`) — and draft → scheduled under any event but the seed's
+ * `seed_scheduled` (ADR-0210: the edge is `promoteSeedDrafts`'s alone, so an API action that lost
+ * its own status check cannot move a draft past the review) — then writes the `market_events` row
+ * — who, when, from and to — and the market row with that event's id as `status_event_id`, in the
+ * caller's transaction.
  *
  * Call it under `lockMarket` with the status read `FOR UPDATE` after the lock: the UPDATE matches
  * `from` too, and a row that has moved on (which the lock rules out) fails loudly rather than
@@ -55,6 +58,9 @@ export async function transitionMarket(
 ): Promise<number> {
   const { marketId, from, to, at } = transition;
   if (!canTransitionMarket(from, to)) throw new MarketTransitionError(from, to);
+  if (from === 'draft' && to === 'scheduled' && transition.type !== 'seed_scheduled') {
+    throw new MarketTransitionError(from, to);
+  }
   const [event] = await tx
     .insert(marketEvents)
     .values({

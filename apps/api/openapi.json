@@ -10988,7 +10988,7 @@
             "session": []
           }
         ],
-        "summary": "Move a scheduled market’s scheduled open without a new review, with a reason; it stays before the close in whole minutes, and an instant already passed opens the market at once (status open: there is no early open, move the scheduled open earlier instead); once the close has passed it is refused (closeAt) — send the market back to a draft (revert) to fix its times",
+        "summary": "Move a scheduled market’s scheduled open without a new review, with a reason; it stays before the close in whole minutes, and an instant already passed opens the market at once (status open: there is no early open, move the scheduled open earlier instead); once the close has passed it is refused (closeAt) — send the market back to a draft (revert) to fix its times; a seed-scheduled market (ADR-0210) is refused naming status — revert it and review it",
         "tags": [
           "admin"
         ]
@@ -42296,7 +42296,9 @@
               "judgement_corrected",
               "judgement_delay_recorded",
               "price_protection_changed",
-              "cancelled"
+              "cancelled",
+              "seed_withdrawn",
+              "seed_scheduled"
             ]
           },
           "actorId": {
@@ -55596,6 +55598,8 @@
               "judgement_delay_recorded",
               "price_protection_changed",
               "cancelled",
+              "seed_withdrawn",
+              "seed_scheduled",
               "settlement_step"
             ]
           },

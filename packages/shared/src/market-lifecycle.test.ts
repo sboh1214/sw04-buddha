@@ -39,9 +39,24 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
         'paused>closed',
         'open>cancelled',
         'paused>cancelled',
+        // ADR-0210: the seed's promotion of its own untouched drafts to 개장 예정.
+        'draft>scheduled',
         // No interim edge: #21 removed the direct open from a draft, #152 the immediate judgement.
       ].sort(),
     );
+  });
+
+  it('lets a draft reach SCHEDULED straight only for the seed, never OPEN (ADR-0210)', () => {
+    // The seed's `seed_scheduled` takes it; every API action names its own `from` and reaches
+    // SCHEDULED from REVIEW alone (the approval). Into SCHEDULED: the approval and the seed.
+    expect(MARKET_LIFECYCLE_TRANSITIONS.draft).toEqual(['review', 'scheduled']);
+    expect(MARKET_STATUSES.filter((from) => canTransitionMarket(from, 'scheduled'))).toEqual([
+      'draft',
+      'review',
+    ]);
+    // Out of SCHEDULED to a draft: the 되돌리기 and the worker's seed withdraw share the edge.
+    expect(canTransitionMarket('scheduled', 'draft')).toBe(true);
+    expect(canTransitionMarket('draft', 'open')).toBe(false);
   });
 
   it('judges a closed market only through PROVISIONAL (#152, #173 item 1)', () => {
@@ -60,7 +75,9 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
   });
 
   it('opens a market only from SCHEDULED, besides the resume of a paused one (#21)', () => {
-    // The interim draft → open is gone: a draft reaches OPEN only through review and approval.
+    // The interim draft → open is gone: a draft reaches OPEN only through SCHEDULED — review and
+    // approval, since the seed's straight draft → scheduled (ADR-0210) leaves no liquidity version
+    // and no scheduled open, so that market never opens as seeded.
     expect(canTransitionMarket('draft', 'open')).toBe(false);
     expect(MARKET_STATUSES.filter((from) => canTransitionMarket(from, 'open'))).toEqual([
       'scheduled',

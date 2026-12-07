@@ -19,8 +19,10 @@ import {
 import {
   type MarketFilters,
   type MarketSearch,
+  type ScheduledListFilters,
   publicListQuery,
   relatedMarketsQuery,
+  scheduledListQuery,
   searchListQuery,
 } from './market-keys';
 import {
@@ -134,6 +136,26 @@ export async function fetchMarketsPageServer(
 ): Promise<{ items: MarketSummary[]; nextCursor: string | null }> {
   const { data, meta } = unwrap(
     await serverApi.GET('/api/v1/markets', { params: { query: publicListQuery(filters, cursor) } }),
+  );
+  return { items: data, nextCursor: meta.nextCursor };
+}
+
+/**
+ * One page of the home's 개장 예정 section (ADR-0210): `GET /markets` with the section's own
+ * query (`scheduledListQuery`, market-keys.ts) — 개장 예정 by 마감 임박, of the open list's
+ * category when there is one — in the page shape and with the request of the browser's own
+ * `queryFn` (`scheduledMarketsInfiniteQueryOptions`, hooks/use-markets.ts), so the page read here
+ * is picked up under the same key. Rejects on failure, which the page's prefetch swallows
+ * (`prefetchScheduledMarkets`, market-ssr.ts). Pinned by api.server.test.ts.
+ */
+export async function fetchScheduledMarketsPageServer(
+  filters: ScheduledListFilters,
+  cursor?: string,
+): Promise<{ items: MarketSummary[]; nextCursor: string | null }> {
+  const { data, meta } = unwrap(
+    await serverApi.GET('/api/v1/markets', {
+      params: { query: scheduledListQuery(filters, cursor) },
+    }),
   );
   return { items: data, nextCursor: meta.nextCursor };
 }

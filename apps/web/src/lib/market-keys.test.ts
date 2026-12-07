@@ -19,11 +19,14 @@ import {
   DEFAULT_MARKET_FILTERS,
   DEFAULT_SEARCH_FILTERS,
   HOME_MARKET_STATUS,
+  HOME_SCHEDULED_SORT,
+  HOME_SCHEDULED_STATUS,
   MARKETS_KEY,
   MARKET_BOOK_KEY,
   MARKET_FILLS_KEY,
   MARKET_KEY,
   MARKET_RELATED_KEY,
+  MARKET_SCHEDULED_KEY,
   MARKET_SEARCH_KEY,
   MY_FILL_HISTORY_KEY,
   MY_ORDERS_LIVE_KEY,
@@ -58,6 +61,9 @@ import {
   publicListQuery,
   relatedMarketsKey,
   relatedMarketsQuery,
+  scheduledListFilters,
+  scheduledListQuery,
+  scheduledMarketsKey,
   searchHistoryKey,
   searchListQuery,
   sellableKey,
@@ -169,6 +175,54 @@ describe('publicListQuery', () => {
       'status',
       'sort',
     ]);
+  });
+});
+
+describe('the home’s 개장 예정 section: key and query (ADR-0210)', () => {
+  it('asks for 개장 예정 by 마감 임박, always, with the category and cursor only when there is one', () => {
+    // The API's defaults are `open` and 추천: a section that lost either would list the open
+    // markets again, or the scheduled ones in the wrong order, and still answer.
+    expect(HOME_SCHEDULED_STATUS).toBe('scheduled');
+    expect(HOME_SCHEDULED_SORT).toBe('closing');
+    expect(scheduledListQuery({})).toEqual({ status: 'scheduled', sort: 'closing' });
+    expect(scheduledListQuery({ category: 'economy' }, '1788408306789_abc')).toEqual({
+      status: 'scheduled',
+      sort: 'closing',
+      category: 'economy',
+      cursor: '1788408306789_abc',
+    });
+    expect(Object.keys(scheduledListQuery({ category: undefined }))).toEqual(['status', 'sort']);
+  });
+
+  it('takes the open list’s category and never its order', () => {
+    for (const sort of MARKET_SORTS) {
+      expect(scheduledListFilters({ sort })).toEqual({});
+      expect(scheduledListFilters({ sort, category: 'economy' })).toEqual({ category: 'economy' });
+    }
+    expect(Object.keys(scheduledListFilters({ sort: 'newest', category: undefined }))).toEqual([]);
+  });
+
+  it('keys each category apart, under the home list’s root but never as one of its lists', () => {
+    const keys = [scheduledMarketsKey({}), scheduledMarketsKey({ category: 'economy' })];
+    expect(keys[0]).toEqual(['markets', 'scheduled', {}]);
+    expect(new Set(keys.map((key) => hashKey(key))).size).toBe(2);
+    // An absent category hashes as one spelled undefined: the page's seed and the hook meet.
+    expect(hashKey(scheduledMarketsKey({ category: undefined }))).toBe(hashKey(keys[0] ?? []));
+    for (const key of keys) {
+      // Under ['markets'], so the card join, the socket's card writes and a reconnect's re-read
+      // reach it; never the open list's entries, the search's, the related markets' or the row.
+      expect(partialMatchKey(key, MARKETS_KEY)).toBe(true);
+      expect(partialMatchKey(key, MARKET_SCHEDULED_KEY)).toBe(true);
+      expect(partialMatchKey(key, MARKET_SEARCH_KEY)).toBe(false);
+      expect(partialMatchKey(key, MARKET_RELATED_KEY)).toBe(false);
+      expect(partialMatchKey(key, MARKET_KEY)).toBe(false);
+      // Public: the home's HTML carries its first page for every visitor.
+      expect(isPrivateQueryKey(key)).toBe(false);
+    }
+    expect(partialMatchKey(marketsKey(DEFAULT_MARKET_FILTERS), MARKET_SCHEDULED_KEY)).toBe(false);
+    expect(
+      partialMatchKey(marketSearchKey({ ...DEFAULT_SEARCH_FILTERS, q: 'x' }), MARKET_SCHEDULED_KEY),
+    ).toBe(false);
   });
 });
 

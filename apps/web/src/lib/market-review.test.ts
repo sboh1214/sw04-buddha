@@ -17,6 +17,7 @@ import {
   type ReviewParties,
   approveDraft,
   excludedAdmins,
+  isSeedScheduled,
   rejectDraft,
   rejectReasonOf,
   rescheduleDraft,
@@ -383,6 +384,29 @@ describe('scheduledCloseLapsed (#21, ADR-0100; #172 item 6)', () => {
       expect(scheduledCloseLapsed({ status, closeAt }, later), status).toBe(false);
     }
     expect(scheduledCloseLapsed({ status: 'scheduled', closeAt: 'nope' }, later)).toBe(false);
+  });
+});
+
+describe('isSeedScheduled (ADR-0210)', () => {
+  it('is a 개장 예정 market with an empty 검수 기록: the seed made it public with no review', () => {
+    expect(isSeedScheduled({ status: 'scheduled', review: { log: [] } })).toBe(true);
+  });
+
+  it('is never an approved one, whose submission and approval stay in the record', () => {
+    const approved = [
+      entry({ type: 'approved', fromStatus: 'review', toStatus: 'scheduled' }),
+      entry({}),
+    ];
+    expect(isSeedScheduled({ status: 'scheduled', review: { log: approved } })).toBe(false);
+    // A reschedule alone is an approved market's too: the seed's is refused.
+    const rescheduled = [entry({ type: 'open_rescheduled', fromStatus: null, toStatus: null })];
+    expect(isSeedScheduled({ status: 'scheduled', review: { log: rescheduled } })).toBe(false);
+  });
+
+  it('is never another status’s, an empty record or not', () => {
+    for (const status of MARKET_STATUSES.filter((value) => value !== 'scheduled')) {
+      expect(isSeedScheduled({ status, review: { log: [] } }), status).toBe(false);
+    }
   });
 });
 

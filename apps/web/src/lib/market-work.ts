@@ -214,9 +214,9 @@ const OPENED_AT_ONCE_SOURCES: readonly unknown[] = ['approval', 'reschedule'];
 /**
  * A system entry's rule, its reason (145-16 "시스템 처리는 그 규칙을 사유로 보인다"): the scheduled
  * open or close, the dispute deadline with nothing left holding the result, the payout's start and
- * end, the ledger failure that paused it (the pause reason's own words), and the no-fill cancel's
- * stored sentence. Null for the step record — its attempts and error stand there — and for a type
- * no rule writes.
+ * end, the ledger failure that paused it (the pause reason's own words), the no-fill cancel's
+ * stored sentence, and the close that sends a seed's 개장 예정 market back to a draft (ADR-0210).
+ * Null for the step record — its attempts and error stand there — and for a type no rule writes.
  */
 export function marketWorkSystemRule(
   entry: Pick<AdminMarketWorkEntry, 'type' | 'details' | 'reason'>,
@@ -231,6 +231,8 @@ export function marketWorkSystemRule(
         : copy.adminMarketWorkRuleOpened,
     closed: () => copy.adminMarketWorkRuleClosed,
     cancelled: () => copy.adminMarketWorkRuleClosed,
+    // ADR-0210: a seed's 개장 예정 market sent back to a draft at its close.
+    seed_withdrawn: () => copy.adminMarketWorkRuleSeedWithdrawn,
     resolved: () => copy.adminMarketWorkRuleResolved,
     settling: () => copy.adminMarketWorkRuleSettling,
     finalized: () => copy.adminMarketWorkRuleFinalized,
