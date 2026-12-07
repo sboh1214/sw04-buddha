@@ -23,12 +23,11 @@ import {
 import { SEED_MARKETS, SEED_RULE_NO_DELAY_NO, type SeedMarket } from './seed-markets.js';
 
 /**
- * The seed's 개장 예정 list (ADR-0210) held to SEED_MARKETS' copy rules (seed-markets.test.ts),
- * whatever it holds: each check is a function over a list, run on SEED_DISPLAY_MARKETS — empty
- * until the verified markets are generated into it, so vacuous until then — and on a sample made
- * from a SEED_MARKETS entry, so a check that never finds anything is caught here too. The count per
- * leaf comes with the list (not here); the times are checked by rule, not pinned by hand (owner
- * point, ADR-0210).
+ * The seed's 개장 예정 list (ADR-0210, the markets of ADR-0211) held to SEED_MARKETS' copy rules
+ * (seed-markets.test.ts): each check is a function over a list, run on SEED_DISPLAY_MARKETS and on a
+ * sample made from a SEED_MARKETS entry, so a check that never finds anything is caught here too.
+ * The count per leaf is the owner's (more than 10 in each of the 30 sub-categories, still public on
+ * 2026-12-31); the times are checked by rule, not pinned by hand (owner point, ADR-0210).
  */
 
 /** No list entry closes before 2026-12-20 00:00 KST (owner answer 2026-12-05, ADR-0210). */
@@ -280,6 +279,20 @@ describe('seed 개장 예정 timing (ADR-0210)', () => {
     );
     // The earliest close a list entry may have is before it, so it can be checked against both.
     expect(Date.parse(EARLIEST_CLOSE)).toBeLessThan(Date.parse(SEED_DISPLAY_VISIBLE_UNTIL));
+    // A seed 개장 예정 market is public until its close (the worker then withdraws it): each of the
+    // 30 sub-categories keeps at least 11 that close at that instant or later — one closing at
+    // 23:59:59 itself is public through the whole of 2026-12-31.
+    const visible = new Map<string, number>();
+    for (const market of SEED_DISPLAY_MARKETS) {
+      if (Date.parse(market.closeAt) >= Date.parse(SEED_DISPLAY_VISIBLE_UNTIL)) {
+        visible.set(market.category, (visible.get(market.category) ?? 0) + 1);
+      }
+    }
+    const leaves = Object.values(SUBCATEGORY_SLUGS).flat();
+    expect(leaves).toHaveLength(30);
+    for (const leaf of leaves) {
+      expect(visible.get(leaf) ?? 0, leaf).toBeGreaterThanOrEqual(11);
+    }
   });
 
   it('makes public only a market closing more than a day after the run', () => {

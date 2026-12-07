@@ -1709,8 +1709,9 @@ export async function openThroughReview(
  * (#89). cancel.spec.ts' and market-notifications.spec.ts'. `topLevelCategory` and `group` are
  * `createOpenMarket`'s: home.spec.ts files one under its own category to find it in the home's
  * 개장 예정 section (ADR-0210), on 마감 임박 — before every seed market's on a freshly seeded
- * database (the seed shows its own as 개장 예정 only while their close is a day away or more), not
- * always on one kept between runs, so that spec checks the order against the API.
+ * database (the seed puts its own up as 개장 예정 only when their close is more than a day away,
+ * and they stay until it), not always on one kept between runs, so that spec checks the order
+ * against the API and presses the section's 더 보기 until the card shows.
  */
 export async function createScheduledMarket(
   admin: APIRequestContext,
