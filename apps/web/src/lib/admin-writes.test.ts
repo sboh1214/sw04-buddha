@@ -133,6 +133,14 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   '../app/admin/operations/settlement-retry-dialog.tsx': [
     "await api.POST('/api/v1/admin/markets/{id}/settlement-retries', {\n      params: { path: { id: marketId } },\n      body: { reason, expectedAccountId: by },",
   ],
+  // 시드 시장 일괄 개장 (ADR-0213), new since and written the same way: 일괄 준비 and 일괄 승인, each
+  // chunk of a run naming the admin on screen when it was confirmed
+  '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
+    "await api.POST('/api/v1/admin/seed-opening/prepare', {\n            body: { batchId, marketIds, scheduledOpenAt, settings, reason, expectedAccountId: by },",
+  ],
+  '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
+    "await api.POST('/api/v1/admin/seed-opening/batches/{batchId}/approve', {\n            params: { path: { batchId: sent } },\n            body: { items, checklist, reason, expectedAccountId: by },",
+  ],
   '../app/admin/themes/admin-themes.tsx': [
     '.mutateAsync({ ...toCreateThemeBody(values), expectedAccountId: operatorId })',
   ],
@@ -275,6 +283,12 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       '../app/admin/operations/operations-failures.tsx': 1,
       // the confirm of 정산 다시 시도, and its reason's fieldset (#145, 145-7)
       '../app/admin/operations/settlement-retry-dialog.tsx': 2,
+      // 일괄 준비 (the button opening its confirmation) and the confirmation, and the form's fields
+      // (ADR-0213)
+      '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': 3,
+      // 일괄 승인 (the button opening its confirmation) and the confirmation, and the checklist's
+      // fields (ADR-0213)
+      '../app/admin/markets/seed-opening/seed-opening-approve.tsx': 3,
       // 만들기, and the form's fields
       '../app/admin/themes/admin-themes.tsx': 2,
       // 공개, 비공개의 confirm, 저장, 넣기, 빼기의 confirm, 공지 쓰기·고치기, 보이기, 숨기기의 confirm;
@@ -414,6 +428,14 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     '../app/admin/markets/[id]/market-judgement-compensation-panel.tsx': [
       'const [action, setAction] = useHeldForOperator<CompensationAction>();',
     ],
+    // 시드 시장 일괄 개장 (ADR-0213): 일괄 준비's confirmation, with the phrase typed, and 일괄 승인's,
+    // with the batch it was opened on
+    '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
+      'const [confirming, setConfirming] = useHeldForOperator<true>();',
+    ],
+    '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
+      'const [confirming, setConfirming] = useHeldForOperator<string>();',
+    ],
     // 정산 다시 시도 (#145, 145-7): the dialog, with the market it was opened on and the reason typed
     '../app/admin/operations/operations-failures.tsx': [
       'const [retrying, setRetrying] = useHeldForOperator<SettlementRetryTarget>();',
@@ -477,6 +499,17 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     // same form drawn again when the action turns from one to the other
     '../app/admin/markets/[id]/market-judgement-panel.tsx': {
       keys: ["<JudgementRegisterForm\n              key={`${action}:${operatorId ?? ''}`}\n"],
+      fieldsets: 1,
+    },
+    // 시드 시장 일괄 개장 (ADR-0213): 일괄 준비's form, with the open time, the liquidity and the
+    // reason typed — and the run it started — and 일괄 승인's, with the batch picked, the checklist
+    // checked and the reason typed
+    '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': {
+      keys: ["<PrepareCard key={operatorId ?? ''} {...props} />"],
+      fieldsets: 1,
+    },
+    '../app/admin/markets/seed-opening/seed-opening-approve.tsx': {
+      keys: ["<ApproveCard key={operatorId ?? ''} {...props} />"],
       fieldsets: 1,
     },
     '../app/admin/themes/admin-themes.tsx': {
@@ -661,6 +694,13 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       // 정산 다시 시도 on each 지급 중 row of 정산 실패 (#145, 145-14)
       '../app/admin/operations/operations-failures.tsx': [
         'disabled={operatorId === undefined}\n                    onClick={() => setRetrying({ id: row.id, title: row.title })}',
+      ],
+      // 시드 시장 일괄 개장 (ADR-0213): 일괄 준비, and 일괄 승인 — off for the batch's preparer too
+      '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
+        "disabled={\n                operatorId === undefined || !draft.ready || !settled || eligible === 0 || running\n              }\n              onClick={() => {\n                setConfirmation('');\n                setConfirming(true);",
+      ],
+      '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
+        'disabled={\n                    operatorId === undefined ||\n                    preparer ||\n                    !draft.ready ||\n                    rows.length === 0 ||\n                    running\n                  }\n                  onClick={() => {\n                    if (batchId === null) return;\n                    setPicked(batchId);\n                    setConfirming(batchId);',
       ],
       // The panel is drawn for the admin `MarketReviewPanel` passes in (`useOperatorId`).
       '../app/admin/markets/[id]/market-review-panel.tsx': [

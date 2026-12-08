@@ -1123,9 +1123,13 @@ export const copy = {
   // 시드 개장 예정 (ADR-0210): 시드가 검수 없이 공개한 개장 예정 시장 — 시드의 개장 예정 목록이 넣은 것과,
   // 아무도 손대지 않아 시드가 개장 예정으로 올린 시드 초안. 검수 기록이 빈 개장 예정으로 알아보고, 위의
   // 개장 예정 안내와 거래 마감 경고 대신 이것을 보인다. 유동성 설정과 예정 개장 시각이 없어 열리지 않고,
-  // 거래 마감 시각에 워커가 초안으로 내린다. 서버가 예정 개장 시각 변경을 거절하므로 그 버튼은 없다.
+  // 거래 마감 시각에 워커가 초안으로 내린다. 서버가 예정 개장 시각 변경을 거절하므로 그 버튼은 없다. 여는
+  // 길은 #149의 재초기화 전의 데모 기간에만 시드 시장 일괄 개장 화면이다(ADR-0213, 오너 요청·답
+  // 2026-12-08): 한 관리자가 준비하고 다른 관리자가 승인한다. 재초기화 뒤에는 ADR-0210 결정 9 그대로
+  // 되돌려 검수 제출하고 운영에서는 오너가 승인한다(ADR-0213 결정 2·I-10). 아래 링크가 그 화면으로 간다.
   adminMarketReviewSeedScheduledNote:
-    '시드가 검수 없이 공개한 개장 예정 시장입니다(ADR-0210: 시드의 개장 예정 목록, 또는 아무도 손대지 않은 시드 초안). 유동성 설정과 예정 개장 시각이 없어 열리지 않고, 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다. 열려면 초안으로 되돌리고 예정 개장 시각과 유동성을 넣어 검수 제출하세요. 운영에서는 오너가 승인합니다(ADR-0210 결정 9).',
+    '시드가 검수 없이 공개한 개장 예정 시장입니다(ADR-0210: 시드의 개장 예정 목록, 또는 아무도 손대지 않은 시드 초안). 유동성 설정과 예정 개장 시각이 없어 이대로는 열리지 않고, 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다. 재초기화 전의 데모 기간에는 시드 시장 일괄 개장 화면에서 한 관리자가 준비하고 다른 관리자가 승인합니다(ADR-0213). 재초기화 뒤에는 초안으로 되돌리고 예정 개장 시각과 유동성을 넣어 검수 제출하며, 운영에서는 오너가 승인합니다(ADR-0210 결정 9).',
+  adminMarketReviewSeedScheduledLink: '시드 시장 일괄 개장으로 가기',
   adminMarketReviewApprove: '승인',
   adminMarketReviewReject: '반려',
   adminMarketReviewRevert: '초안으로 되돌리기',
@@ -6060,6 +6064,165 @@ export const copy = {
   adminSignupAllowlistEntries: '항목',
   adminSignupAllowlistEntriesEmpty: '목록이 비어 있습니다. 지금은 누구나 가입할 수 있습니다.',
   adminSignupAllowlistAddedAt: '넣은 시각',
+
+  // --- admin: 시드 시장 일괄 개장 (ADR-0213; 오너 요청·답 2026-12-08) ---
+  // 시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)을 여는 화면(/admin/markets/seed-opening).
+  // 오너의 "Make feasible markets be opened"·"Open them without following #149"·"Open as many
+  // as possible"과 답 "Bulk admin tool": 한 관리자가 일괄 준비하고(시장마다 한 트랜잭션 —
+  // 초안으로 되돌리기 → 예정 개장 시각 → 유동성 설정 버전 1 → 검수 제출), 준비하지도 만들지도
+  // 않은 다른 관리자가 체크리스트를 한 번 확인해 일괄 승인한다. 시장마다 검수 요청·결정·검수
+  // 기록이 따로 남고, 승인은 시장 하나의 승인과 같은 길이라 예정 개장 시각이 지난 시장은
+  // 승인하는 즉시 열린다. 25개씩 나누어 보낸다(I-1). 메뉴에는 없고 시장 목록과 시드 개장 예정
+  // 시장의 검수 안내에서 들어온다(I-7).
+  adminSeedOpening: '시드 시장 일괄 개장',
+  adminSeedOpeningIntro:
+    '시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)을 한 번에 엽니다. 한 관리자가 대상 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출하면, 다른 관리자가 한 번에 승인합니다. 시장마다 검수 기록이 따로 남습니다(ADR-0213).',
+  adminSeedOpeningRuleTwoAdmins:
+    '준비한 관리자와 시장을 만든 관리자는 승인할 수 없습니다. 준비와 승인은 서로 다른 관리자가 합니다.',
+  adminSeedOpeningRuleOneWay:
+    '준비한 시장은 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다.',
+  adminSeedOpeningRuleChunks:
+    '25개씩 나누어 한 요청으로 보냅니다. 멈추면 보내던 요청까지만 처리되고, 이어서 보내면 남은 시장부터 처리합니다.',
+  // 보내는 동안 화면을 떠나려 할 때(앱의 링크·뒤로·앞으로는 이 문구로, 닫기·새로 고침은 브라우저의 창으로 묻는다,
+  // useLeaveGuard): 떠나면 보내던 요청까지만 처리하고 멈추며, 보낸 결과와 이어서 보내기는 화면과 함께 사라진다.
+  adminSeedOpeningLeaveConfirm:
+    '보내는 중입니다. 이 화면을 떠나면 보내던 요청까지만 처리하고 멈춥니다. 남은 시장은 다시 일괄 준비·승인해야 합니다. 떠날까요?',
+  adminSeedOpeningCategory: '카테고리',
+  adminSeedOpeningCategoryAll: '모든 카테고리',
+  adminSeedOpeningCategoryHint:
+    '고르면 그 카테고리와 세부 카테고리의 시장만 세고 준비합니다. 나누어 열 때 씁니다.',
+  // 열기 전에 확인할 것: 서버가 따로 판정하지 않고, 이 화면이 출시 설정 목록과 금고를 읽어 그대로 보인다
+  // (ADR-0213의 운영 차례). 설정은 출시 설정 화면에서, 금고는 금고 화면에서 두 관리자가 바꾼다.
+  adminSeedOpeningReadiness: '열기 전에 확인할 것',
+  adminSeedOpeningReadinessHint:
+    '미정인 설정이 있으면 시장이 열리지 않거나 열린 뒤 거래·판정이 되지 않습니다. 주문 접수가 꺼져 있으면 열린 시장에서도 주문을 받지 않습니다. 설정은 출시 설정 화면에서, 금고는 금고 화면에서 두 관리자가 바꿉니다.',
+  adminSeedOpeningTreasuryAvailable: '쓸 수 있는 금고',
+  adminSeedOpeningTreasuryUnknown: '금고를 읽지 못했습니다.',
+  // 상태별 개수(SEED_OPENING_STATES의 순서): 일괄 준비가 받는 것(열 수 있는 시장)과 그대로 두는 것. 그대로
+  // 둔 시장은 공개된 개장 예정으로 남고, 거래 마감에 워커가 초안으로 내린다(ADR-0210). 48시간은
+  // SEED_OPENING_MIN_CLOSE_LEAD_MS(I-2)다.
+  adminSeedOpeningCounts: '시드 개장 예정 시장',
+  adminSeedOpeningCountEligible: '열 수 있는 시장',
+  adminSeedOpeningCountTouched: '처리를 기다리는 요청이 있어 제외',
+  adminSeedOpeningCountNoApprover: '승인할 다른 관리자가 없어 제외',
+  adminSeedOpeningCountCloseSoon: '거래 마감이 48시간 안이라 제외',
+  adminSeedOpeningCountOpenItems: '개설 항목이 모자라 제외',
+  adminSeedOpeningCountValue: '{n}개',
+  adminSeedOpeningExcludedHint:
+    '제외한 시장은 공개된 개장 예정으로 남고, 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다.',
+  adminSeedOpeningMissing: '모자란 항목',
+  adminSeedOpeningCreators: '열 수 있는 시장을 만든 관리자',
+  adminSeedOpeningCreatorsHint:
+    '만든 관리자는 그 시장을 승인할 수 없습니다. 준비는 만든 관리자가 하고 승인은 다른 관리자가 하면 됩니다.',
+  // 1단계 일괄 준비: 열 수 있는 시장 모두에 같은 예정 개장 시각·유동성 설정·사유. 유동성 칸은 출시 설정의
+  // 유동성 표준값 여섯(출시 설정)이 있으면 미리 채운다(I-6). 확인 창에서 문구를 그대로 입력해야 준비하기가
+  // 눌린다.
+  adminSeedOpeningPrepareTitle: '1단계 일괄 준비',
+  adminSeedOpeningPrepareIntro:
+    '열 수 있는 시장을 모두 초안으로 되돌리고 같은 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 시장마다 따로 처리해, 중간에 실패한 시장은 처음 그대로 남습니다.',
+  adminSeedOpeningOpenAt: '예정 개장 시각 (KST)',
+  adminSeedOpeningOpenAtHint:
+    '지난 시각이면 승인하는 즉시 열립니다. 거래 마감이 이 시각(지난 시각이면 지금)보다 48시간 넘게 남은 시장만 준비합니다.',
+  adminSeedOpeningLiquidity: '유동성 설정',
+  adminSeedOpeningLiquidityHint:
+    '모든 시장에 같은 값이 설정 버전 1로 들어갑니다. 출시 설정에 표준값이 있으면 미리 채워집니다.',
+  adminSeedOpeningReasonHint:
+    '시장마다 되돌리기와 유동성 설정의 사유로 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
+  adminSeedOpeningTreasuryNeed: '필요한 금고 {need} (시장 {n}개 × 배정 예산 + 예비분 {reserve})',
+  adminSeedOpeningTreasuryShort:
+    '금고가 모자랍니다. 모자라면 승인한 시장이 개장 예정으로 기다리다가 금고를 채운 뒤 1분 안에 열립니다. 승인 전에 금고 발행을 요청해 주세요.',
+  adminSeedOpeningPrepare: '{n}개 일괄 준비',
+  adminSeedOpeningPrepareConfirmTitle: '시드 시장을 일괄 준비합니다',
+  adminSeedOpeningPrepareConfirmBody:
+    '각 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다. 준비한 관리자는 이 시장들을 승인할 수 없습니다.',
+  adminSeedOpeningConfirmation: '확인 문구',
+  adminSeedOpeningConfirmationHint: "'일괄 준비'를 그대로 입력하세요.",
+  adminSeedOpeningPrepareRun: '준비하기',
+  adminSeedOpeningPrepared: '{n}개를 검수 제출했습니다.',
+  // 준비가 끝났는데 모두 또는 일부를 그대로 두었거나 실패했을 때: 성공 알림 대신, 시장마다의 이유는 아래 표에.
+  adminSeedOpeningPreparedNone: '검수 제출한 시장이 없습니다.',
+  adminSeedOpeningPreparedLeft: '{n}개는 준비하지 않았습니다. 시장마다 이유는 아래 표에 있습니다.',
+  // 보내는 동안과 끝난 뒤(두 단계가 같이 쓴다): 처리한 수, 멈추기, 429의 기다림(남은 시장은 이어서 보낸다),
+  // 끝난 까닭, 이어서 보내기.
+  adminSeedOpeningProgress: '{done}/{total}개 처리',
+  adminSeedOpeningListing: '열 수 있는 시장을 읽는 중입니다.',
+  adminSeedOpeningStop: '멈추기',
+  adminSeedOpeningResume: '이어서 보내기',
+  adminSeedOpeningRateLimited: '요청이 많아 {n}초 뒤에 이어서 보냅니다.',
+  adminSeedOpeningStopped:
+    '멈췄습니다. 보낸 요청까지만 처리했고, 남은 시장은 이어서 보내기로 보냅니다.',
+  // 멈췄는데 이어서 보낼 시장이 없을 때 — 지금은 1단계가 시장을 읽는 중에 멈춰 읽은 시장이 없을 때뿐이다(읽기가
+  // 429 뒤에 멈췄거나 읽은 것이 0개). 이어서 보내기가 없고, 남은 시장은 다시 일괄 준비한다. 마지막 요청 중의
+  // 멈추기는 모두 보낸 것으로 끝난다(모두 보냈습니다).
+  adminSeedOpeningStoppedEnd: '멈췄습니다. 보낸 요청까지만 처리했습니다.',
+  adminSeedOpeningRunFailed: '보내지 못해 멈췄습니다',
+  adminSeedOpeningRunDone: '모두 보냈습니다.',
+  adminSeedOpeningNothing: '열 수 있는 시장이 없습니다.',
+  adminSeedOpeningOutcomePrepared: '검수 제출',
+  adminSeedOpeningOutcomeAlreadyPrepared: '이 묶음으로 이미 제출',
+  adminSeedOpeningOutcomeSkipped: '그대로 둠',
+  adminSeedOpeningOutcomeFailed: '실패',
+  adminSeedOpeningPrepareResults: '준비하지 않은 시장',
+  adminSeedOpeningColMarket: '시장',
+  adminSeedOpeningColWhy: '이유',
+  adminSeedOpeningSkipNotFound: '시장을 찾을 수 없습니다',
+  adminSeedOpeningSkipNotSeedScheduled:
+    '더 이상 시드의 개장 예정이 아닙니다(이미 준비됐거나 되돌려졌거나 내려갔습니다)',
+  adminSeedOpeningSkipTouched: '처리를 기다리는 요청(시장 취소 등)이 있습니다',
+  adminSeedOpeningSkipNoApprover:
+    '준비한 관리자·만든 관리자·수정한 관리자 말고 승인할 관리자가 없습니다',
+  adminSeedOpeningSkipCloseSoon: '거래 마감이 48시간 안입니다',
+  adminSeedOpeningSkipOpenItems: '개설 항목이 모자랍니다',
+  adminSeedOpeningOtherAdminBatch:
+    '다른 관리자가 준비한 묶음입니다. 화면을 새로 고친 뒤 다시 준비해 주세요.',
+  // 2단계 일괄 승인: 한 묶음(일괄 준비 한 번)의 검수 대기를 체크리스트 한 번, 사유 하나로 승인한다. 묶음을
+  // 준비한 관리자는 승인하지 못해 버튼이 꺼진다. 만든 관리자의 시장은 시장마다 거절되어 결과에 따로 보인다.
+  adminSeedOpeningApproveTitle: '2단계 일괄 승인',
+  adminSeedOpeningApproveIntro:
+    '한 묶음의 검수를 한 번에 승인합니다. 확인한 체크리스트와 사유는 이 묶음의 모든 시장의 검수 기록에 남고, 승인 기록도 시장마다 따로 남습니다. 예정 개장 시각이 지난 시장은 승인하는 즉시 열립니다.',
+  adminSeedOpeningBatch: '묶음',
+  adminSeedOpeningBatchNone: '준비한 묶음이 없습니다.',
+  adminSeedOpeningBatchOption: '{at} · {by} · 검수 대기 {pending}개',
+  adminSeedOpeningBatchPreparedBy: '준비한 관리자',
+  adminSeedOpeningBatchCounts:
+    '검수 대기 {pending} · 승인 {approved} · 반려 {rejected} · 철회 {retracted} · 열림 {opened}',
+  adminSeedOpeningBatchWaiting: '승인했지만 개장 예정으로 기다리는 시장',
+  adminSeedOpeningApproverIsPreparer:
+    '이 묶음을 준비한 관리자는 승인할 수 없습니다. 다른 관리자가 승인합니다.',
+  adminSeedOpeningReviewsEmpty: '이 묶음에 검수를 기다리는 시장이 없습니다.',
+  adminSeedOpeningReviewsFailed: '검수 대기를 읽지 못했습니다.',
+  adminSeedOpeningColCategory: '카테고리',
+  adminSeedOpeningColCloseAt: '거래 마감',
+  adminSeedOpeningColOpenAt: '예정 개장',
+  adminSeedOpeningColAnnouncement: '발표 예정',
+  // 유동성 칸: 검수 요청이 고정한 설정 버전 하나의 전부 — 버전, 배정 예산 A·최대 손실 L, 호가 설정 넷, 그 버전의
+  // 사유 — 체크리스트의 '봇 예산·유동성 설정'이 묻는 것. 출시 설정의 유동성 표준값(미정이 아닌 것)과 다른 값은
+  // 따로 짚는다.
+  adminSeedOpeningColLiquidity: '유동성 설정',
+  adminSeedOpeningLiquidityVersion: '설정 버전 {n}',
+  adminSeedOpeningLiquidityCoins: 'A {budget} · L {maxLoss}',
+  adminSeedOpeningLiquidityLadder:
+    'b {b} · 호가 단계 {levels} · 기본 물량 {quantity} · 안전 간격 {safetyTicks}',
+  adminSeedOpeningLiquidityReason: '사유: {reason}',
+  adminSeedOpeningLiquidityOffDefault: '표준값과 다른 값: {fields}',
+  adminSeedOpeningColSameCondition: '같은 조건',
+  adminSeedOpeningColCreatedBy: '만든 관리자',
+  // 화면의 관리자가 만든 시장만 줄마다 짚는다. 준비(검수 제출)한 관리자인 것은 묶음 위의 안내가 말한다.
+  adminSeedOpeningOwnMarket: '내가 만든 시장이라 승인되지 않습니다',
+  adminSeedOpeningApprove: '{n}개 일괄 승인',
+  adminSeedOpeningApproveConfirmTitle: '묶음을 일괄 승인합니다',
+  adminSeedOpeningApproveConfirmBody:
+    '확인한 체크리스트와 사유가 이 묶음의 모든 시장의 검수 기록에 남습니다. 예정 개장 시각이 지난 시장은 승인하는 즉시 열리고, 금고가 모자라면 개장 예정으로 기다리다가 금고를 채운 뒤 1분 안에 열립니다.',
+  adminSeedOpeningApproveRun: '승인하기',
+  adminSeedOpeningOpened: '{n}개가 열렸습니다.',
+  adminSeedOpeningApprovedCount: '{n}개를 승인했습니다.',
+  adminSeedOpeningWaiting: '{n}개는 개장 예정으로 기다립니다.',
+  adminSeedOpeningAlreadyApproved: '{n}개는 이미 승인돼 있었습니다.',
+  adminSeedOpeningRefused: '{n}개는 승인하지 못했습니다.',
+  adminSeedOpeningApproveResults: '열리지 않은 시장',
+  adminSeedOpeningNotInBatch: '이 묶음의 검수가 아닙니다.',
+  adminSeedOpeningWaitNotDue: '예정 개장 시각 전',
+  adminSeedOpeningWaitPending: '개장 작업을 기다리는 중',
 } as const;
 
 export type CopyKey = keyof typeof copy;

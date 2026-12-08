@@ -1,0 +1,365 @@
+import * as z from 'zod';
+import { adminAccountActorSchema } from './admin-accounts.js';
+import { coinAmountSchema } from './api/coin-amount.js';
+import { errorCodeSchema } from './api/errors.js';
+import { cursorQuerySchema } from './api/pagination.js';
+import { uuidSchema } from './api/uuid.js';
+import { approvalReasonSchema } from './approvals.js';
+import { INT4_MAX } from './constants.js';
+import { expectedAccountIdSchema } from './expected-account.js';
+import { marketLiquiditySettingsInputSchema } from './market-liquidity.js';
+import { openItemSchema } from './market-open-items.js';
+import {
+  isCompleteReviewChecklist,
+  marketReviewChecklistItemSchema,
+  REVIEW_CHECKLIST_INCOMPLETE,
+} from './market-review.js';
+import { storableInstantSchema } from './market-rules.js';
+
+/**
+ * 시드 시장 일괄 개장 (ADR-0213; the owner's "Make feasible markets be opened", "Open them without
+ * following #149", "Open as many as possible" and the answer "Bulk admin tool", 2026-12-08): the
+ * seed's 개장 예정 markets (ADR-0210, `isSeedScheduledMarket` — SCHEDULED by the seed, never
+ * reviewed, no scheduled open, no liquidity) opened through the ordinary review, many at once and
+ * still one market at a time:
+ *
+ * - 일괄 준비 (`POST /admin/seed-opening/prepare`): one admin, one reason, one scheduled open and one
+ *   liquidity setting for a chunk of at most SEED_OPENING_CHUNK_MAX markets. Each market, in ONE
+ *   transaction of its own, goes back to a draft (되돌리기), takes the scheduled open (the PATCH's
+ *   `market_update`), records liquidity version 1 (`market_update`) and is submitted for review
+ *   (`market_submit`, its `market_review` request carrying the batch). All or nothing per market:
+ *   a failure leaves it as the seed left it, never a hidden half-prepared draft. A market that is
+ *   not one to take is skipped and left as it is (`SeedOpeningSkipReason`).
+ * - 일괄 승인 (`POST /admin/seed-opening/batches/:batchId/approve`): another admin, the review
+ *   checklist confirmed once for the chunk, one reason; each market through the unchanged
+ *   single-market approval, which refuses the creator, the editors (the preparer is one) and the
+ *   submitter, and opens a market whose scheduled open has come. Two-person control stays per
+ *   market: every market keeps its own request, decision and 검수 기록.
+ *
+ * Prepare is one way: a market sent back is a draft like any other, and the seed never makes it
+ * 개장 예정 again (`promoteSeedDrafts` takes untouched drafts alone). So the prepare skips a market
+ * nobody could approve afterwards (`no_approver`) rather than leaving it unapprovable.
+ */
+
+/** The most markets one prepare or approve request takes (ADR-0213 I-1). */
+export const SEED_OPENING_CHUNK_MAX = 25;
+
+/**
+ * The least trading a prepared market keeps (ADR-0213 I-2): its close at least 48 hours after the
+ * later of now and its scheduled open. At least the seed's own one-day display rule, so the tool
+ * never takes a market the worker is about to withdraw, and a day of trading remains even when the
+ * approval comes a day after the prepare.
+ */
+export const SEED_OPENING_MIN_CLOSE_LEAD_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Where a seed 개장 예정 market stands for the tool, the first that holds in this order:
+ * - `touched`: an approval request of any kind targets it and waits (a `market_cancel`, say);
+ * - `no_approver`: no active, onboarded admin but the preparer, its creator and its editors could
+ *   approve it — prepared, it would wait for a decider who does not exist;
+ * - `close_soon`: its close is less than SEED_OPENING_MIN_CLOSE_LEAD_MS after the later of now and
+ *   the scheduled open (`seedOpeningCloseLeadOk`);
+ * - `open_items_missing`: the open-items check misses something other than the scheduled open and
+ *   the liquidity the prepare enters (a release setting still 미정, a category hidden since);
+ * - `eligible`: none of these — the prepare takes it.
+ */
+export const SEED_OPENING_STATES = [
+  'touched',
+  'no_approver',
+  'close_soon',
+  'open_items_missing',
+  'eligible',
+] as const;
+export type SeedOpeningState = (typeof SEED_OPENING_STATES)[number];
+export const seedOpeningStateSchema = z.enum(SEED_OPENING_STATES).meta({ id: 'SeedOpeningState' });
+
+/** Whether `closeAt` leads the later of `now` and `scheduledOpenAt` by the minimum (I-2). */
+export function seedOpeningCloseLeadOk(
+  closeAt: Date,
+  now: Date,
+  scheduledOpenAt: Date | null,
+): boolean {
+  const from = Math.max(now.getTime(), scheduledOpenAt?.getTime() ?? -Infinity);
+  return closeAt.getTime() - from >= SEED_OPENING_MIN_CLOSE_LEAD_MS;
+}
+
+/** How one market of a prepare chunk ended. */
+export const SEED_OPENING_PREPARE_OUTCOMES = [
+  'prepared',
+  'already_prepared',
+  'skipped',
+  'failed',
+] as const;
+export type SeedOpeningPrepareOutcome = (typeof SEED_OPENING_PREPARE_OUTCOMES)[number];
+
+/**
+ * Why the prepare left a market as it was: `not_found`, `not_seed_scheduled` (no longer the
+ * seed's 개장 예정 — sent back, cancelled, withdrawn or prepared by another batch), or the state
+ * that keeps it out (`SEED_OPENING_STATES` but `eligible`).
+ */
+export const SEED_OPENING_SKIP_REASONS = [
+  'not_found',
+  'not_seed_scheduled',
+  'touched',
+  'no_approver',
+  'close_soon',
+  'open_items_missing',
+] as const;
+export type SeedOpeningSkipReason = (typeof SEED_OPENING_SKIP_REASONS)[number];
+
+/** How one market of an approve chunk ended. */
+export const SEED_OPENING_APPROVE_OUTCOMES = [
+  'opened',
+  'scheduled',
+  'already_approved',
+  'refused',
+] as const;
+export type SeedOpeningApproveOutcome = (typeof SEED_OPENING_APPROVE_OUTCOMES)[number];
+
+/**
+ * The refusal of an approve item whose request is no `market_review` of this market made by this
+ * batch (`error.reason`, VALIDATION_ERROR on `requestId`): a market submitted one by one, or by
+ * another batch, is approved on its own screen.
+ */
+export const SEED_OPENING_NOT_IN_BATCH = 'not_in_batch';
+
+/** The refusal of a batch id another admin's prepare used already (VALIDATION_ERROR, `batchId`). */
+export const SEED_OPENING_OTHER_ADMIN_BATCH = 'other admin';
+
+/**
+ * A write's refusal for one market, as the single-market route would have answered it: the code,
+ * and its first detail — the field (`details[0].path[0]`) and the message (`details[0].message`,
+ * the reason a screen picks its copy by: APPROVAL_NOT_ALLOWED's `creator`, `editor`, …). An
+ * OPEN_ITEMS_MISSING names every missing item as a detail of its own, so `missingItems` carries
+ * them all in the refusal's order (the first is also `field`), and a screen names each as the
+ * single review does; empty for any other code.
+ */
+export const seedOpeningErrorSchema = z
+  .object({
+    code: errorCodeSchema,
+    field: z.string().nullable(),
+    reason: z.string().nullable(),
+    missingItems: z.array(openItemSchema),
+  })
+  .meta({ id: 'SeedOpeningError' });
+export type SeedOpeningError = z.infer<typeof seedOpeningErrorSchema>;
+
+// ---- queries --------------------------------------------------------------------------
+const categoryIdQuerySchema = z.coerce.number().int().positive().max(INT4_MAX);
+
+/**
+ * `GET /admin/seed-opening` (no `.meta`: query DTO). `categoryId` narrows every count to the
+ * markets filed under that category or one of its sub-categories — a wave, or an e2e's own.
+ */
+export const seedOpeningQuerySchema = z.object({ categoryId: categoryIdQuerySchema.optional() });
+export type SeedOpeningQuery = z.infer<typeof seedOpeningQuerySchema>;
+
+/**
+ * `GET /admin/seed-opening/candidates` (no `.meta`: query DTO): the seed 개장 예정 markets in one
+ * state, the earliest close first, under the category as above.
+ */
+export const seedOpeningCandidatesQuerySchema = cursorQuerySchema.extend({
+  state: seedOpeningStateSchema,
+  categoryId: categoryIdQuerySchema.optional(),
+});
+export type SeedOpeningCandidatesQuery = z.infer<typeof seedOpeningCandidatesQuerySchema>;
+
+// ---- bodies ---------------------------------------------------------------------------
+const uniqueIds = (ids: readonly string[]) => new Set(ids).size === ids.length;
+
+/**
+ * `POST /admin/seed-opening/prepare`: the batch (a uuid the screen makes once per run and sends
+ * with every chunk, so a rerun finds its own markets `already_prepared`), at most
+ * SEED_OPENING_CHUNK_MAX distinct markets, the scheduled open every one takes (a past one opens the
+ * market at its approval), the liquidity version 1 every one records (#72's input, as
+ * `setMarketLiquidityBodySchema` takes it), the reason of the 되돌리기 and of the liquidity, and the
+ * admin on screen (ADR-0092).
+ */
+export const prepareSeedOpeningBodySchema = z
+  .object({
+    batchId: uuidSchema,
+    marketIds: z
+      .array(uuidSchema)
+      .min(1)
+      .max(SEED_OPENING_CHUNK_MAX)
+      .refine(uniqueIds, 'must be unique'),
+    scheduledOpenAt: storableInstantSchema,
+    settings: marketLiquiditySettingsInputSchema,
+    reason: approvalReasonSchema,
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .strict()
+  .meta({ id: 'PrepareSeedOpeningBody' });
+export type PrepareSeedOpeningBody = z.infer<typeof prepareSeedOpeningBodySchema>;
+
+/**
+ * `POST /admin/seed-opening/batches/:batchId/approve`: at most SEED_OPENING_CHUNK_MAX markets, each
+ * with the pending request the approving admin loaded (`requestId`, as the single approval names
+ * it), the review checklist confirmed once for them all (`isCompleteReviewChecklist`), the reason
+ * every decision keeps, and the admin on screen.
+ */
+export const approveSeedOpeningBodySchema = z
+  .object({
+    items: z
+      .array(z.object({ marketId: uuidSchema, requestId: uuidSchema }).strict())
+      .min(1)
+      .max(SEED_OPENING_CHUNK_MAX)
+      .refine((items) => uniqueIds(items.map((item) => item.marketId)), 'must be unique'),
+    checklist: z
+      .array(marketReviewChecklistItemSchema)
+      .refine(isCompleteReviewChecklist, REVIEW_CHECKLIST_INCOMPLETE),
+    reason: approvalReasonSchema,
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .strict()
+  .meta({ id: 'ApproveSeedOpeningBody' });
+export type ApproveSeedOpeningBody = z.infer<typeof approveSeedOpeningBodySchema>;
+
+// ---- answers --------------------------------------------------------------------------
+/**
+ * One prepare batch, as its `market_review` requests say (ADR-0213 I-3): who prepared it, when its
+ * first and last market were submitted, its requests by status, how many of the approved markets
+ * opened, and the approved ones still SCHEDULED by why (`waiting`: `not_due` while the scheduled
+ * open is ahead, else the last open attempt's reason, else `pending` — the open job has not run).
+ */
+export const adminSeedOpeningBatchSchema = z
+  .object({
+    batchId: z.uuid(),
+    preparedBy: adminAccountActorSchema,
+    firstPreparedAt: z.iso.datetime(),
+    lastPreparedAt: z.iso.datetime(),
+    pending: z.number().int().nonnegative(),
+    approved: z.number().int().nonnegative(),
+    rejected: z.number().int().nonnegative(),
+    retracted: z.number().int().nonnegative(),
+    opened: z.number().int().nonnegative(),
+    waiting: z.array(z.object({ reason: z.string(), count: z.number().int().positive() }).strict()),
+  })
+  .meta({ id: 'AdminSeedOpeningBatch' });
+export type AdminSeedOpeningBatch = z.infer<typeof adminSeedOpeningBatchSchema>;
+
+/**
+ * `GET /admin/seed-opening`: the seed 개장 예정 markets by state for the admin reading it (the
+ * preparer-to-be: `no_approver` counts the admins but them), what the `open_items_missing` ones
+ * miss, who created the eligible ones (an approver must be someone else), and the latest batches.
+ */
+export const adminSeedOpeningSchema = z
+  .object({
+    minCloseLeadHours: z.number().int().positive(),
+    chunkMax: z.number().int().positive(),
+    counts: z
+      .object({
+        eligible: z.number().int().nonnegative(),
+        touched: z.number().int().nonnegative(),
+        noApprover: z.number().int().nonnegative(),
+        closeSoon: z.number().int().nonnegative(),
+        openItemsMissing: z.number().int().nonnegative(),
+      })
+      .strict(),
+    missingItems: z.array(
+      z.object({ item: openItemSchema, count: z.number().int().positive() }).strict(),
+    ),
+    creators: z.array(
+      z.object({ actor: adminAccountActorSchema, count: z.number().int().positive() }).strict(),
+    ),
+    batches: z.array(adminSeedOpeningBatchSchema),
+  })
+  .meta({ id: 'AdminSeedOpening' });
+export type AdminSeedOpening = z.infer<typeof adminSeedOpeningSchema>;
+
+/** One row of `GET /admin/seed-opening/candidates`: a seed 개장 예정 market and its state. */
+export const adminSeedOpeningCandidateSchema = z
+  .object({
+    id: z.uuid(),
+    slug: z.string(),
+    title: z.string(),
+    categoryName: z.string(),
+    closeAt: z.iso.datetime(),
+    scheduledAnnouncementAt: z.iso.datetime().nullable(),
+    createdBy: adminAccountActorSchema,
+    state: seedOpeningStateSchema,
+    /** What the open-items check misses beyond the scheduled open and the liquidity; empty else. */
+    missingItems: z.array(openItemSchema),
+  })
+  .meta({ id: 'AdminSeedOpeningCandidate' });
+export type AdminSeedOpeningCandidate = z.infer<typeof adminSeedOpeningCandidateSchema>;
+
+/**
+ * One market of a prepare chunk, in the order sent: `requestId` its batch's pending review
+ * (`prepared`, `already_prepared`), `reason` why it was skipped, `missingItems` what it misses when
+ * that is `open_items_missing`, `error` the refusal that rolled its transaction back (`failed`).
+ */
+export const seedOpeningPrepareResultSchema = z
+  .object({
+    marketId: z.uuid(),
+    outcome: z.enum(SEED_OPENING_PREPARE_OUTCOMES),
+    requestId: z.uuid().nullable(),
+    reason: z.enum(SEED_OPENING_SKIP_REASONS).nullable(),
+    missingItems: z.array(openItemSchema),
+    error: seedOpeningErrorSchema.nullable(),
+  })
+  .meta({ id: 'SeedOpeningPrepareResult' });
+export type SeedOpeningPrepareResult = z.infer<typeof seedOpeningPrepareResultSchema>;
+
+export const seedOpeningPrepareAnswerSchema = z
+  .object({ batchId: z.uuid(), results: z.array(seedOpeningPrepareResultSchema) })
+  .meta({ id: 'SeedOpeningPrepareAnswer' });
+export type SeedOpeningPrepareAnswer = z.infer<typeof seedOpeningPrepareAnswerSchema>;
+
+/**
+ * One pending review of a batch, the oldest submission first: what the approving admin reads for
+ * the checklist — the times, the liquidity version the request pins (its six values and the
+ * reason it was recorded with, the checklist's '봇 예산·유동성 설정' item), who created and who
+ * submitted it (neither may approve it), and how many other unfinished markets have its YES
+ * condition and event deadline (the 중복 aid, as the single review shows them).
+ */
+export const adminSeedOpeningReviewSchema = z
+  .object({
+    marketId: z.uuid(),
+    requestId: z.uuid(),
+    slug: z.string(),
+    title: z.string(),
+    categoryName: z.string(),
+    closeAt: z.iso.datetime(),
+    scheduledOpenAt: z.iso.datetime().nullable(),
+    scheduledAnnouncementAt: z.iso.datetime().nullable(),
+    createdBy: adminAccountActorSchema,
+    requestedBy: adminAccountActorSchema,
+    requestedAt: z.iso.datetime(),
+    liquidity: z
+      .object({
+        version: z.number().int().positive(),
+        budgetCoin: coinAmountSchema,
+        maxLossCoin: coinAmountSchema,
+        b: z.number(),
+        levels: z.number().int(),
+        quantity: z.number().int(),
+        safetyTicks: z.number().int(),
+        reason: z.string(),
+      })
+      .nullable(),
+    sameConditionCount: z.number().int().nonnegative(),
+  })
+  .meta({ id: 'AdminSeedOpeningReview' });
+export type AdminSeedOpeningReview = z.infer<typeof adminSeedOpeningReviewSchema>;
+
+/**
+ * One market of an approve chunk, in the order sent: `opened` (the approval opened it at once),
+ * `scheduled` (approved, still SCHEDULED: `waitReason` says why — `not_due`, an open attempt's
+ * reason such as `treasury_insufficient`, or `pending` while the open job has not run; a string,
+ * as the open attempts record it), `already_approved`, or `refused` with the refusal.
+ */
+export const seedOpeningApproveResultSchema = z
+  .object({
+    marketId: z.uuid(),
+    outcome: z.enum(SEED_OPENING_APPROVE_OUTCOMES),
+    waitReason: z.string().nullable(),
+    error: seedOpeningErrorSchema.nullable(),
+  })
+  .meta({ id: 'SeedOpeningApproveResult' });
+export type SeedOpeningApproveResult = z.infer<typeof seedOpeningApproveResultSchema>;
+
+export const seedOpeningApproveAnswerSchema = z
+  .object({ batchId: z.uuid(), results: z.array(seedOpeningApproveResultSchema) })
+  .meta({ id: 'SeedOpeningApproveAnswer' });
+export type SeedOpeningApproveAnswer = z.infer<typeof seedOpeningApproveAnswerSchema>;

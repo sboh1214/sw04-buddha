@@ -1,4 +1,5 @@
 import {
+  clockTimestamp,
   lockMarket,
   MarketMakerCycleError,
   readMarketMakerRuntime,
@@ -12,6 +13,7 @@ import {
   type PlaceOrderTouched,
 } from '@buddha/db';
 import {
+  MARKET_MAKER_IDLE_REFRESH_MINUTES,
   MARKET_SCAN_BATCH_MAX,
   marketBookEvent,
   marketChannel,
@@ -23,7 +25,7 @@ import {
   type UserBalanceEvent,
   type UserPositionEvent,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
 import type { Publish } from '../realtime.js';
@@ -128,19 +130,94 @@ export async function refreshMarketMaker(
   };
 }
 
-/** Periodic settings changes also need work even when the last inventory generation completed.
- * Dirty/blocked work retains its generation; a completed enabled market gets exactly one new
- * generation under its lock. Queue delivery is after each transaction, never while assets lock.
+/** The idle refresh interval (MARKET_MAKER_IDLE_REFRESH_MINUTES) in milliseconds. */
+const IDLE_REFRESH_MS = MARKET_MAKER_IDLE_REFRESH_MINUTES * 60_000;
+
+/**
+ * How much short of the idle interval a last attempt may be and still be due (ADR-0213 결정 7).
+ * The scan runs on the minute, but the cycle it queues stamps `last_attempt_at` when it finishes,
+ * a few seconds later; ten scans on, that attempt is a few seconds short of ten minutes old, so a
+ * strict comparison would take the bot only at the eleventh scan. Half a minute absorbs a cycle
+ * that finishes within it and leaves the ninth scan, which finds the attempt about nine minutes
+ * old, half a minute short; so an idle bot looks again every ten minutes. The scan's select and
+ * `idleRefreshDue` under the lock both subtract it. Exported for the tests.
  */
-export async function scanMarketMakers(db: Db, enqueue: EnqueueMarketMaker) {
-  const { marketMakerRuntime: runtime, markets } = schema;
+export const IDLE_REFRESH_SLACK_SECONDS = 30;
+
+/** The idle interval less its slack: a last attempt older than this, at the scan, is due. */
+const IDLE_REFRESH_DUE_MS = IDLE_REFRESH_MS - IDLE_REFRESH_SLACK_SECONDS * 1_000;
+
+/** What `idleRefreshDue` weighs a completed, enabled runtime against, read under the market lock. */
+interface IdleRefreshInputs {
+  /** The scan's instant: the database clock unless a test moves it. */
+  now: Date;
+  /** The latest release setting change (`max(release_settings.updated_at)`), or null if none. */
+  settingsChangedAt: Date | null;
+  /** The instant of the market's current status event (its `status_event_id`), or null. */
+  statusChangedAt: Date | null;
+}
+
+/**
+ * Whether a completed, enabled runtime is due a new generation (ADR-0213 결정 7): never attempted;
+ * or, since its last attempt, touched (`updated_at` — a control or a refresh), a release setting
+ * changed (the risk stages, `order.accepting` or any other: changes are rare, so any wakes every
+ * bot once) or its market's status changed (a pause or a 재개); or last attempted more than
+ * MARKET_MAKER_IDLE_REFRESH_MINUTES ago, less IDLE_REFRESH_SLACK_SECONDS. So an idle bot sees a
+ * change of what its cycle reads at the next scan, as before the throttle, and otherwise looks
+ * again every ten minutes. A cycle that read a setting just before the change committed and
+ * finished just after its instant is caught by the interval.
+ */
+function idleRefreshDue(
+  runtime: { lastAttemptAt: Date | null; updatedAt: Date },
+  { now, settingsChangedAt, statusChangedAt }: IdleRefreshInputs,
+): boolean {
+  if (runtime.lastAttemptAt === null) return true;
+  const last = runtime.lastAttemptAt.getTime();
+  return (
+    runtime.updatedAt.getTime() > last ||
+    (settingsChangedAt !== null && settingsChangedAt.getTime() > last) ||
+    (statusChangedAt !== null && statusChangedAt.getTime() > last) ||
+    last < now.getTime() - IDLE_REFRESH_DUE_MS
+  );
+}
+
+export interface ScanMarketMakersOptions {
+  /** The scan's instant for the idle interval; default the database clock. Tests move it. */
+  now?: Date;
+}
+
+/** Periodic settings changes also need work even when the last inventory generation completed.
+ * Dirty/blocked work retains its generation and is picked up every minute, enabled or stopped
+ * (ADR-0124 결정 7·8). A completed enabled market gets exactly one new generation under its lock,
+ * but only when `idleRefreshDue` (ADR-0213 결정 7): every cycle leaves a permanent run row, so an
+ * idle bot with nothing new looks again every MARKET_MAKER_IDLE_REFRESH_MINUTES, not every minute.
+ * The select narrows by the same rule, and the lock checks it again, since a run may have finished
+ * in between. Queue delivery is after each transaction, never while assets lock.
+ */
+export async function scanMarketMakers(
+  db: Db,
+  enqueue: EnqueueMarketMaker,
+  options: ScanMarketMakersOptions = {},
+) {
+  const { marketMakerRuntime: runtime, markets, marketEvents, releaseSettings } = schema;
+  const nowSql =
+    options.now === undefined
+      ? sql`clock_timestamp()`
+      : sql`${options.now.toISOString()}::timestamptz`;
   const due = await db
     .select({ id: runtime.marketId })
     .from(runtime)
     .innerJoin(markets, eq(markets.id, runtime.marketId))
     .where(
       and(
-        sql`(${runtime.desiredEnabled} OR ${runtime.generation} > ${runtime.completedGeneration})`,
+        sql`(${runtime.generation} > ${runtime.completedGeneration} OR (${runtime.desiredEnabled} AND (
+          ${runtime.lastAttemptAt} IS NULL
+          OR ${runtime.updatedAt} > ${runtime.lastAttemptAt}
+          OR ${runtime.lastAttemptAt} < (SELECT max(${releaseSettings.updatedAt}) FROM ${releaseSettings})
+          OR ${runtime.lastAttemptAt} < (SELECT ${marketEvents.createdAt} FROM ${marketEvents} WHERE ${marketEvents.id} = ${markets.statusEventId})
+          OR ${runtime.lastAttemptAt} < ${nowSql} - make_interval(mins => ${MARKET_MAKER_IDLE_REFRESH_MINUTES})
+            + make_interval(secs => ${IDLE_REFRESH_SLACK_SECONDS})
+        )))`,
         inArray(markets.status, ['open', 'paused']),
       ),
     )
@@ -153,15 +230,24 @@ export async function scanMarketMakers(db: Db, enqueue: EnqueueMarketMaker) {
         await lockMarket(tx, marketId);
         const current = await readMarketMakerRuntime(tx, marketId);
         const [market] = await tx
-          .select({ status: markets.status })
+          .select({ status: markets.status, statusChangedAt: marketEvents.createdAt })
           .from(markets)
+          .leftJoin(marketEvents, eq(marketEvents.id, markets.statusEventId))
           .where(eq(markets.id, marketId));
         if (!current || !market || !['open', 'paused'].includes(market.status)) return null;
-        if (!current.desiredEnabled)
-          return current.generation > current.completedGeneration ? current.generation : null;
-        return current.generation > current.completedGeneration
-          ? current.generation
-          : (await requestMarketMakerRefresh(tx, marketId))!.generation;
+        if (current.generation > current.completedGeneration) return current.generation;
+        if (!current.desiredEnabled) return null;
+        // After the lock: a run that completed meanwhile has just attempted.
+        const [settings] = await tx
+          .select({ changedAt: max(releaseSettings.updatedAt) })
+          .from(releaseSettings);
+        const wake = idleRefreshDue(current, {
+          now: options.now ?? (await clockTimestamp(tx)),
+          settingsChangedAt: settings?.changedAt ?? null,
+          statusChangedAt: market.statusChangedAt,
+        });
+        if (!wake) return null;
+        return (await requestMarketMakerRefresh(tx, marketId))!.generation;
       });
       if (generation !== null) await enqueue(marketId, generation);
       return generation !== null;

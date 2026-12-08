@@ -6,6 +6,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import {
   DAY_AGO,
+  lockAdminRoles,
   MarketLiquidityError,
   MarketTransitionError,
   isSeedScheduledMarket,
@@ -39,6 +40,7 @@ import {
   missingOpenItems,
   rulesEditedPayload,
   sameTimeItem,
+  seedOpeningCloseLeadOk,
   serializeCoinAmount,
   SETTLEMENT_STEPS,
   slugify,
@@ -56,6 +58,7 @@ import {
   type CreateMarketBody,
   type CursorQuery,
   type MarketApprovedPayload,
+  type MarketLiquiditySettingsInput,
   type MarketRejectedPayload,
   type MarketRevertedPayload,
   type MarketRuleItems,
@@ -69,6 +72,7 @@ import {
   type SetMarketLiquidityBody,
   type RevertMarketBody,
   type RuleVersionItem,
+  type SeedOpeningSkipReason,
   type RulesEditedValues,
   type TimeRuleViolation,
   type UpdateMarketBody,
@@ -121,6 +125,13 @@ import {
   type ReviewRequest,
 } from './market-review.js';
 import {
+  hasPendingMarketRequest,
+  hasSeedOpeningApprover,
+  pendingBatchReview,
+  seedOpeningApprovers,
+  seedOpeningMissingItems,
+} from './seed-opening.js';
+import {
   readMarketSources,
   replaceMarketSources,
   sameSources,
@@ -150,6 +161,38 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Executor = Db | Tx;
 
 type MarketEventRow = typeof schema.marketEvents.$inferSelect;
+/**
+ * The seed opening's batch (ADR-0213 I-3), which its prepare's writes record: the `market_revert`,
+ * both `market_update` and the `market_submit` records carry it, and so does the `market_review`
+ * request's immutable payload, which is how the batch's approval tells its requests.
+ */
+interface SeedOpeningMark {
+  bulkBatchId: string;
+}
+
+/** What a record's payload adds for `mark`: nothing for an admin's own single write. */
+function markOf(mark: SeedOpeningMark | undefined): { bulkBatchId?: string } {
+  return mark ? { bulkBatchId: mark.bulkBatchId } : {};
+}
+
+/** What the seed opening's prepare enters into every market of its chunk (ADR-0213 결정 3). */
+export interface SeedMarketPrepareInput {
+  batchId: string;
+  /** An ISO instant (`storableInstantSchema`); one already past opens the market at its approval. */
+  scheduledOpenAt: string;
+  settings: MarketLiquiditySettingsInput;
+  /** The 되돌리기's reason and the liquidity version's. */
+  reason: string;
+}
+
+/**
+ * How `prepareSeedMarket` left one market: submitted by this batch now (`prepared`) or before
+ * (`already_prepared`) with its pending request, or left as it was, and why (`skipped`).
+ */
+export type SeedMarketPreparation =
+  | { outcome: 'prepared' | 'already_prepared'; requestId: string }
+  | { outcome: 'skipped'; reason: SeedOpeningSkipReason; missingItems: OpenItem[] };
+
 type SettlementStepRow = typeof schema.marketSettlementSteps.$inferSelect;
 
 /** UNIQUE (slug) on markets (migration 0000). */
@@ -800,178 +843,10 @@ export class MarketAdminService {
     body: WithoutExpectedAccount<UpdateMarketBody>,
   ): Promise<AdminMarket> {
     const { market, moved } = await this.db.transaction(async (tx) => {
-      const current = await lockedMarketRow(tx, id);
-      // OPEN or PAUSED (#114): the market's edits after the open, whichever of the two it is in.
-      const afterOpen = current.status === 'open' || current.status === 'paused';
-      if (afterOpen) {
-        if (body.slug !== undefined) {
-          throw fieldError(
-            'slug',
-            `slug cannot change while the market is ${current.status}`,
-            'immutable while open',
-          );
-        }
-      } else if (current.status !== 'draft') {
-        throw wrongStatus(current.status);
-      }
-      // Under the row lock every writer of a market's sources holds, so the set read is the set
-      // replaced.
-      const currentSources = await readMarketSources(tx, id);
-      const before = ruleItemsOf(current, currentSources);
-      const storedTimes: MarketTimeItems = {
-        ...timesOf(current),
-        closeAt: current.closeAt.toISOString(),
-      };
-      if (afterOpen) {
-        // #80: the rule version's items stay as the open recorded them or a supplement since made
-        // them, and a live market keeps the tags its review required.
-        const stored = ruleContentOf(current, currentSources);
-        const changed = changedRuleVersionItems(stored, withContent(stored, body));
-        if (changed.length > 0) {
-          throw supplementOnlyWhileOpen(changed, current.ruleVersion, current.status);
-        }
-        if (body.tags !== undefined && body.tags.length < MARKET_TAGS_MIN) {
-          throw fieldError(
-            'tags',
-            `Tags cannot be removed while the market is ${current.status}`,
-            'required while open',
-          );
-        }
-      }
-      // An open or paused market's version items are its stored ones (refused above otherwise),
-      // so what follows writes them for a draft alone.
-      const items = afterOpen ? before : withRuleItems(before, body);
-      const times = afterOpen ? storedTimes : withTimes(storedTimes, body);
-      if (
-        !afterOpen &&
-        (body.fallbackSources !== undefined || body.fallbackCondition !== undefined)
-      ) {
-        assertFallbackCondition(items);
-      }
-
-      // A category change takes the new category's rows FOR SHARE (`readCategorySelectability`)
-      // before the clock is read: that read can wait behind a category write, and this edit's rows
-      // must sort after it too. The refusal is thrown below, where the check has always stood
-      // (after the status checks, before the close time's), so the error precedence is unchanged.
-      const categoryChange =
-        body.categoryId !== undefined && body.categoryId !== current.categoryId
-          ? {
-              id: body.categoryId,
-              selectability: await readCategorySelectability(tx, body.categoryId),
-            }
-          : null;
-      // After the row lock and the category's this transaction waited on: a transition (or
-      // another PATCH, or a category write) may have committed meanwhile, and this edit's rows
-      // must sort after it (clock.ts).
-      const now = await clockTimestamp(tx);
-      // Never a statistic (`MarketRowWrite`, #121): an edit does not move them.
-      const set: MarketRowWrite = { updatedAt: now };
-      if (body.imageUrl !== undefined) set.imageUrl = body.imageUrl ?? null;
-      if (body.slug !== undefined) set.slug = body.slug;
-      if (categoryChange) {
-        assertSelectableCategory(categoryChange.selectability);
-        set.categoryId = categoryChange.id;
-      }
-      if (!afterOpen) {
-        if (body.title !== undefined) set.title = body.title;
-        // The rule items the body sends, as `items` holds them; the sources are written below.
-        const columns = ruleItemColumns(items);
-        if (body.description !== undefined) set.description = columns.description;
-        if (body.yesCondition !== undefined) set.yesCondition = columns.yesCondition;
-        if (body.noCondition !== undefined) set.noCondition = columns.noCondition;
-        if (body.eventDeadline !== undefined) set.eventDeadline = columns.eventDeadline;
-        if (body.fallbackCondition !== undefined) {
-          set.fallbackCondition = columns.fallbackCondition;
-        }
-        if (body.longDelayDays !== undefined) set.longDelayDays = columns.longDelayDays;
-        if (body.delayHandling !== undefined) set.delayHandling = columns.delayHandling;
-        const timeSet = timeColumns(times);
-        if (body.closeAt !== undefined) {
-          assertFutureCloseAt(timeSet.closeAt, now);
-          set.closeAt = timeSet.closeAt;
-        }
-        assertTimeOrder({ ...times, eventDeadline: items.eventDeadline }, sentTimeFields(body));
-        if (body.scheduledOpenAt !== undefined) set.scheduledOpenAt = timeSet.scheduledOpenAt;
-        if (body.scheduledAnnouncementAt !== undefined) {
-          set.scheduledAnnouncementAt = timeSet.scheduledAnnouncementAt;
-        }
-        if (body.scheduledJudgementAt !== undefined) {
-          set.scheduledJudgementAt = timeSet.scheduledJudgementAt;
-        }
-        if (body.judgementTimeZone !== undefined) {
-          set.judgementTimeZone = timeSet.judgementTimeZone;
-        }
-      }
-
-      let row: MarketRow | undefined;
-      try {
-        [row] = await tx
-          .update(schema.markets)
-          .set(set)
-          .where(eq(schema.markets.id, id))
-          .returning();
-      } catch (error) {
-        if (isPgError(error, PG_UNIQUE_VIOLATION, MARKET_SLUG_UNIQUE)) {
-          throw new AppError('VALIDATION_ERROR', {
-            message: 'This slug is already taken',
-            details: [{ path: ['slug'], message: 'already exists' }],
-            cause: error,
-          });
-        }
-        throw error;
-      }
-      if (!row) throw new AppError('INTERNAL', { message: 'Market update failed' });
-
-      // Under the row lock every writer of a market's tags holds, so the set read is the set
-      // replaced.
-      const currentTags = await marketTagNames(tx, id);
-      let tags = currentTags;
-      if (body.tags !== undefined && !sameTags(body.tags, currentTags)) {
-        await tx.delete(schema.marketTags).where(eq(schema.marketTags.marketId, id));
-        tags = await linkTags(tx, id, body.tags);
-      }
-      let sources = currentSources;
-      const nextSources: MarketSources = {
-        primarySource: items.primarySource,
-        fallbackSources: items.fallbackSources,
-      };
-      if (!sameSources(nextSources, currentSources)) {
-        await replaceMarketSources(tx, id, nextSources);
-        sources = nextSources;
-      }
-
-      const edited = rulesEditedPayload(
-        rulesEditedValues(before, storedTimes),
-        rulesEditedValues(ruleItemsOf(row, sources), timesOf(row)),
-      );
-      if (edited) {
-        await tx.insert(schema.marketEvents).values({
-          marketId: id,
-          type: 'rules_edited',
-          actorId: adminId,
-          payload: { ...edited },
-          createdAt: now,
-        });
-      }
-      const beforeSnapshot = snapshot(current, currentTags, currentSources);
-      const afterSnapshot = snapshot(row, tags, sources);
-      await tx.insert(schema.adminActions).values({
-        adminId,
-        type: 'market_update',
-        targetType: 'market',
-        targetId: current.id,
-        payload: { before: beforeSnapshot, after: afterSnapshot },
-        createdAt: now,
-      });
-      // Gated twice, so a no-op PATCH costs no viewer a request. Of the statuses an edit reaches,
-      // OPEN and PAUSED have viewers — a draft is on no public route — and only a row that
-      // actually MOVED leaves one holding something stale. The gate is the AUDIT projection
-      // rather than "the body was non-empty": `snapshot` carries every column a PATCH can reach
-      // and not `updatedAt`, so resaving identical text differs nowhere, and the gate stays exact
-      // when the next editable column is added.
+      const edited = await this.updateIn(tx, adminId, id, body);
       return {
-        market: await this.toAdminMarket(tx, row, tags, sources),
-        moved: afterOpen && JSON.stringify(beforeSnapshot) !== JSON.stringify(afterSnapshot),
+        market: await this.toAdminMarket(tx, edited.row, edited.tags, edited.sources),
+        moved: edited.moved,
       };
     });
     // Outside the transaction, exactly as the transitions publish: a subscriber answers
@@ -980,6 +855,192 @@ export class MarketAdminService {
     // close moves by a supplement alone (MarketSupplementService).
     if (moved) await this.publishStatus(market);
     return market;
+  }
+
+  /**
+   * `update`'s work inside the caller's transaction, answering the row as written, its tags and
+   * sources, and whether it MOVED an open or paused market (the publish gate, `update`). The seed
+   * opening's prepare (ADR-0213) sets a reverted seed market's scheduled open through it, in the
+   * prepare's one transaction, `mark` naming its batch in the `market_update` record.
+   */
+  private async updateIn(
+    tx: Tx,
+    adminId: string,
+    id: string,
+    body: WithoutExpectedAccount<UpdateMarketBody>,
+    mark?: SeedOpeningMark,
+  ): Promise<{ row: MarketRow; tags: string[]; sources: MarketSources; moved: boolean }> {
+    const current = await lockedMarketRow(tx, id);
+    // OPEN or PAUSED (#114): the market's edits after the open, whichever of the two it is in.
+    const afterOpen = current.status === 'open' || current.status === 'paused';
+    if (afterOpen) {
+      if (body.slug !== undefined) {
+        throw fieldError(
+          'slug',
+          `slug cannot change while the market is ${current.status}`,
+          'immutable while open',
+        );
+      }
+    } else if (current.status !== 'draft') {
+      throw wrongStatus(current.status);
+    }
+    // Under the row lock every writer of a market's sources holds, so the set read is the set
+    // replaced.
+    const currentSources = await readMarketSources(tx, id);
+    const before = ruleItemsOf(current, currentSources);
+    const storedTimes: MarketTimeItems = {
+      ...timesOf(current),
+      closeAt: current.closeAt.toISOString(),
+    };
+    if (afterOpen) {
+      // #80: the rule version's items stay as the open recorded them or a supplement since made
+      // them, and a live market keeps the tags its review required.
+      const stored = ruleContentOf(current, currentSources);
+      const changed = changedRuleVersionItems(stored, withContent(stored, body));
+      if (changed.length > 0) {
+        throw supplementOnlyWhileOpen(changed, current.ruleVersion, current.status);
+      }
+      if (body.tags !== undefined && body.tags.length < MARKET_TAGS_MIN) {
+        throw fieldError(
+          'tags',
+          `Tags cannot be removed while the market is ${current.status}`,
+          'required while open',
+        );
+      }
+    }
+    // An open or paused market's version items are its stored ones (refused above otherwise),
+    // so what follows writes them for a draft alone.
+    const items = afterOpen ? before : withRuleItems(before, body);
+    const times = afterOpen ? storedTimes : withTimes(storedTimes, body);
+    if (
+      !afterOpen &&
+      (body.fallbackSources !== undefined || body.fallbackCondition !== undefined)
+    ) {
+      assertFallbackCondition(items);
+    }
+
+    // A category change takes the new category's rows FOR SHARE (`readCategorySelectability`)
+    // before the clock is read: that read can wait behind a category write, and this edit's rows
+    // must sort after it too. The refusal is thrown below, where the check has always stood
+    // (after the status checks, before the close time's), so the error precedence is unchanged.
+    const categoryChange =
+      body.categoryId !== undefined && body.categoryId !== current.categoryId
+        ? {
+            id: body.categoryId,
+            selectability: await readCategorySelectability(tx, body.categoryId),
+          }
+        : null;
+    // After the row lock and the category's this transaction waited on: a transition (or
+    // another PATCH, or a category write) may have committed meanwhile, and this edit's rows
+    // must sort after it (clock.ts).
+    const now = await clockTimestamp(tx);
+    // Never a statistic (`MarketRowWrite`, #121): an edit does not move them.
+    const set: MarketRowWrite = { updatedAt: now };
+    if (body.imageUrl !== undefined) set.imageUrl = body.imageUrl ?? null;
+    if (body.slug !== undefined) set.slug = body.slug;
+    if (categoryChange) {
+      assertSelectableCategory(categoryChange.selectability);
+      set.categoryId = categoryChange.id;
+    }
+    if (!afterOpen) {
+      if (body.title !== undefined) set.title = body.title;
+      // The rule items the body sends, as `items` holds them; the sources are written below.
+      const columns = ruleItemColumns(items);
+      if (body.description !== undefined) set.description = columns.description;
+      if (body.yesCondition !== undefined) set.yesCondition = columns.yesCondition;
+      if (body.noCondition !== undefined) set.noCondition = columns.noCondition;
+      if (body.eventDeadline !== undefined) set.eventDeadline = columns.eventDeadline;
+      if (body.fallbackCondition !== undefined) {
+        set.fallbackCondition = columns.fallbackCondition;
+      }
+      if (body.longDelayDays !== undefined) set.longDelayDays = columns.longDelayDays;
+      if (body.delayHandling !== undefined) set.delayHandling = columns.delayHandling;
+      const timeSet = timeColumns(times);
+      if (body.closeAt !== undefined) {
+        assertFutureCloseAt(timeSet.closeAt, now);
+        set.closeAt = timeSet.closeAt;
+      }
+      assertTimeOrder({ ...times, eventDeadline: items.eventDeadline }, sentTimeFields(body));
+      if (body.scheduledOpenAt !== undefined) set.scheduledOpenAt = timeSet.scheduledOpenAt;
+      if (body.scheduledAnnouncementAt !== undefined) {
+        set.scheduledAnnouncementAt = timeSet.scheduledAnnouncementAt;
+      }
+      if (body.scheduledJudgementAt !== undefined) {
+        set.scheduledJudgementAt = timeSet.scheduledJudgementAt;
+      }
+      if (body.judgementTimeZone !== undefined) {
+        set.judgementTimeZone = timeSet.judgementTimeZone;
+      }
+    }
+
+    let row: MarketRow | undefined;
+    try {
+      [row] = await tx.update(schema.markets).set(set).where(eq(schema.markets.id, id)).returning();
+    } catch (error) {
+      if (isPgError(error, PG_UNIQUE_VIOLATION, MARKET_SLUG_UNIQUE)) {
+        throw new AppError('VALIDATION_ERROR', {
+          message: 'This slug is already taken',
+          details: [{ path: ['slug'], message: 'already exists' }],
+          cause: error,
+        });
+      }
+      throw error;
+    }
+    if (!row) throw new AppError('INTERNAL', { message: 'Market update failed' });
+
+    // Under the row lock every writer of a market's tags holds, so the set read is the set
+    // replaced.
+    const currentTags = await marketTagNames(tx, id);
+    let tags = currentTags;
+    if (body.tags !== undefined && !sameTags(body.tags, currentTags)) {
+      await tx.delete(schema.marketTags).where(eq(schema.marketTags.marketId, id));
+      tags = await linkTags(tx, id, body.tags);
+    }
+    let sources = currentSources;
+    const nextSources: MarketSources = {
+      primarySource: items.primarySource,
+      fallbackSources: items.fallbackSources,
+    };
+    if (!sameSources(nextSources, currentSources)) {
+      await replaceMarketSources(tx, id, nextSources);
+      sources = nextSources;
+    }
+
+    const edited = rulesEditedPayload(
+      rulesEditedValues(before, storedTimes),
+      rulesEditedValues(ruleItemsOf(row, sources), timesOf(row)),
+    );
+    if (edited) {
+      await tx.insert(schema.marketEvents).values({
+        marketId: id,
+        type: 'rules_edited',
+        actorId: adminId,
+        payload: { ...edited },
+        createdAt: now,
+      });
+    }
+    const beforeSnapshot = snapshot(current, currentTags, currentSources);
+    const afterSnapshot = snapshot(row, tags, sources);
+    await tx.insert(schema.adminActions).values({
+      adminId,
+      type: 'market_update',
+      targetType: 'market',
+      targetId: current.id,
+      payload: { before: beforeSnapshot, after: afterSnapshot, ...markOf(mark) },
+      createdAt: now,
+    });
+    // Gated twice, so a no-op PATCH costs no viewer a request. Of the statuses an edit reaches,
+    // OPEN and PAUSED have viewers — a draft is on no public route — and only a row that
+    // actually MOVED leaves one holding something stale. The gate is the AUDIT projection
+    // rather than "the body was non-empty": `snapshot` carries every column a PATCH can reach
+    // and not `updatedAt`, so resaving identical text differs nowhere, and the gate stays exact
+    // when the next editable column is added.
+    return {
+      row,
+      tags,
+      sources,
+      moved: afterOpen && JSON.stringify(beforeSnapshot) !== JSON.stringify(afterSnapshot),
+    };
   }
 
   /**
@@ -1001,48 +1062,72 @@ export class MarketAdminService {
    */
   async submit(adminId: string, id: string): Promise<AdminMarket> {
     return this.db.transaction(async (tx) => {
-      await lockMarket(tx, id);
-      const current = await lockedMarketRow(tx, id);
-      if (current.status !== 'draft') throw wrongStatus(current.status);
-      const tags = await marketTagNames(tx, id);
-      const sources = await readMarketSources(tx, id);
-      const category = await readCategorySelectability(tx, current.categoryId);
-      const leadCloseGapMinutes = await this.leadCloseGap(tx, current);
-      const priceProtectionTicks = await this.priceProtection(tx, current);
-      assertOpenItems(current, tags, sources, category, leadCloseGapMinutes, priceProtectionTicks);
-      const request = await this.approvals.request(
-        {
-          kind: MARKET_REVIEW_APPROVAL_KIND,
-          targetType: 'market',
-          targetId: id,
-          payload: { title: current.title },
-          requestedBy: adminId,
-          reason: MARKET_REVIEW_REQUEST_REASON,
-        },
-        tx,
-      );
-      // The request's instant, read after every lock this write queued on (class doc). A past
-      // close refused after the INSERT rolls it back with the rest.
-      const now = request.requestedAt;
-      assertFutureCloseAt(current.closeAt, now);
-      const row = await this.transition(tx, current, {
-        to: 'review',
-        type: 'submitted',
-        actorId: adminId,
-        payload: { approvalId: request.id, leadCloseGapMinutes } satisfies MarketSubmittedPayload,
-        at: now,
-        set: { leadCloseGapMinutes, priceProtectionTicks },
-      });
-      await tx.insert(schema.adminActions).values({
-        adminId,
-        type: 'market_submit',
-        targetType: 'market',
-        targetId: id,
-        payload: { approvalId: request.id, after: snapshot(row, tags, sources) },
-        createdAt: now,
-      });
+      const { row, tags, sources } = await this.submitIn(tx, adminId, id);
       return await this.toAdminMarket(tx, row, tags, sources);
     });
+  }
+
+  /**
+   * `submit`'s work inside the caller's transaction, answering the row in REVIEW, the request it
+   * opened, and the tags and sources it checked. The seed opening's prepare (ADR-0213) submits
+   * through it as its last step, `mark` naming its batch in the `market_submit` record and in the
+   * request's payload `{title, bulkBatchId, liquidityVersion}` — immutable (migration 0021), so the
+   * batch's approval can tell its requests (`not_in_batch`), and the version pinned for the
+   * allocation, which checks an explicit pin (`allocateMarketMakerInitial`).
+   */
+  private async submitIn(
+    tx: Tx,
+    adminId: string,
+    id: string,
+    mark?: SeedOpeningMark,
+  ): Promise<{ row: MarketRow; request: ApprovalRequest; tags: string[]; sources: MarketSources }> {
+    await lockMarket(tx, id);
+    const current = await lockedMarketRow(tx, id);
+    if (current.status !== 'draft') throw wrongStatus(current.status);
+    const tags = await marketTagNames(tx, id);
+    const sources = await readMarketSources(tx, id);
+    const category = await readCategorySelectability(tx, current.categoryId);
+    const leadCloseGapMinutes = await this.leadCloseGap(tx, current);
+    const priceProtectionTicks = await this.priceProtection(tx, current);
+    assertOpenItems(current, tags, sources, category, leadCloseGapMinutes, priceProtectionTicks);
+    const request = await this.approvals.request(
+      {
+        kind: MARKET_REVIEW_APPROVAL_KIND,
+        targetType: 'market',
+        targetId: id,
+        payload: mark
+          ? {
+              title: current.title,
+              bulkBatchId: mark.bulkBatchId,
+              liquidityVersion: current.currentLiquidityVersion,
+            }
+          : { title: current.title },
+        requestedBy: adminId,
+        reason: MARKET_REVIEW_REQUEST_REASON,
+      },
+      tx,
+    );
+    // The request's instant, read after every lock this write queued on (class doc). A past
+    // close refused after the INSERT rolls it back with the rest.
+    const now = request.requestedAt;
+    assertFutureCloseAt(current.closeAt, now);
+    const row = await this.transition(tx, current, {
+      to: 'review',
+      type: 'submitted',
+      actorId: adminId,
+      payload: { approvalId: request.id, leadCloseGapMinutes } satisfies MarketSubmittedPayload,
+      at: now,
+      set: { leadCloseGapMinutes, priceProtectionTicks },
+    });
+    await tx.insert(schema.adminActions).values({
+      adminId,
+      type: 'market_submit',
+      targetType: 'market',
+      targetId: id,
+      payload: { approvalId: request.id, after: snapshot(row, tags, sources), ...markOf(mark) },
+      createdAt: now,
+    });
+    return { row, request, tags, sources };
   }
 
   /**
@@ -1206,55 +1291,13 @@ export class MarketAdminService {
     body: WithoutExpectedAccount<RevertMarketBody>,
   ): Promise<AdminMarket> {
     const { market, from, registered } = await this.db.transaction(async (tx) => {
-      await lockMarket(tx, id);
-      const current = await lockedMarketRow(tx, id);
-      const from = current.status;
-      if (from !== 'review' && from !== 'scheduled') throw wrongStatus(from);
-      let approvalId: string | null;
-      let now: Date;
-      if (from === 'review') {
-        const request = await pendingReview(tx, id);
-        const ended =
-          request.requestedBy.id === adminId
-            ? await this.approvals.retract(adminId, request.id, tx)
-            : await this.approvals.reject(adminId, request.id, body.reason, tx);
-        approvalId = request.id;
-        now = ended.retractedAt ?? decisionInstant(ended);
-      } else {
-        // ADR-0210: the seed's 개장 예정 market was never reviewed — no approval to name.
-        const seed = await isSeedScheduledMarket(tx, current);
-        const approved = seed ? null : await approvedReviewRequestId(tx, id);
-        if (!seed && approved === null) {
-          throw new AppError('INTERNAL', { message: `Scheduled market ${id} has no approval` });
-        }
-        approvalId = approved;
-        // After the market lock (clock.ts): no request step reads the clock here.
-        now = await clockTimestamp(tx);
-      }
-      const detail = { approvalId, reason: body.reason } satisfies MarketRevertedPayload;
-      const row = await this.transition(tx, current, {
-        to: 'draft',
-        type: 'reverted',
-        actorId: adminId,
-        payload: detail,
-        at: now,
-        set: { leadCloseGapMinutes: null },
-      });
-      await tx.insert(schema.adminActions).values({
-        adminId,
-        type: 'market_revert',
-        targetType: 'market',
-        targetId: id,
-        payload: { ...detail, from },
-        createdAt: now,
-      });
+      const reverted = await this.revertIn(tx, adminId, id, body);
       const tags = await marketTagNames(tx, id);
       const sources = await readMarketSources(tx, id);
       return {
-        market: await this.toAdminMarket(tx, row, tags, sources),
-        from,
-        // The instants the approval (or a reschedule) registered the jobs under.
-        registered: { scheduledOpenAt: current.scheduledOpenAt, closeAt: current.closeAt },
+        market: await this.toAdminMarket(tx, reverted.row, tags, sources),
+        from: reverted.from,
+        registered: reverted.registered,
       };
     });
     if (from === 'scheduled') {
@@ -1267,6 +1310,73 @@ export class MarketAdminService {
       ]);
     }
     return market;
+  }
+
+  /**
+   * `revert`'s work inside the caller's transaction, answering the draft, the status it left and
+   * the instants the approval's jobs were registered under (the caller cancels them after COMMIT).
+   * The seed opening's prepare (ADR-0213) takes a seed 개장 예정 market back through it as its
+   * first step, `mark` naming its batch in the `market_revert` record.
+   */
+  private async revertIn(
+    tx: Tx,
+    adminId: string,
+    id: string,
+    body: WithoutExpectedAccount<RevertMarketBody>,
+    mark?: SeedOpeningMark,
+  ): Promise<{
+    row: MarketRow;
+    from: MarketStatus;
+    registered: { scheduledOpenAt: Date | null; closeAt: Date };
+  }> {
+    await lockMarket(tx, id);
+    const current = await lockedMarketRow(tx, id);
+    const from = current.status;
+    if (from !== 'review' && from !== 'scheduled') throw wrongStatus(from);
+    let approvalId: string | null;
+    let now: Date;
+    if (from === 'review') {
+      const request = await pendingReview(tx, id);
+      const ended =
+        request.requestedBy.id === adminId
+          ? await this.approvals.retract(adminId, request.id, tx)
+          : await this.approvals.reject(adminId, request.id, body.reason, tx);
+      approvalId = request.id;
+      now = ended.retractedAt ?? decisionInstant(ended);
+    } else {
+      // ADR-0210: the seed's 개장 예정 market was never reviewed — no approval to name.
+      const seed = await isSeedScheduledMarket(tx, current);
+      const approved = seed ? null : await approvedReviewRequestId(tx, id);
+      if (!seed && approved === null) {
+        throw new AppError('INTERNAL', { message: `Scheduled market ${id} has no approval` });
+      }
+      approvalId = approved;
+      // After the market lock (clock.ts): no request step reads the clock here.
+      now = await clockTimestamp(tx);
+    }
+    const detail = { approvalId, reason: body.reason } satisfies MarketRevertedPayload;
+    const row = await this.transition(tx, current, {
+      to: 'draft',
+      type: 'reverted',
+      actorId: adminId,
+      payload: detail,
+      at: now,
+      set: { leadCloseGapMinutes: null },
+    });
+    await tx.insert(schema.adminActions).values({
+      adminId,
+      type: 'market_revert',
+      targetType: 'market',
+      targetId: id,
+      payload: { ...detail, from, ...markOf(mark) },
+      createdAt: now,
+    });
+    return {
+      row,
+      from,
+      // The instants the approval (or a reschedule) registered the jobs under.
+      registered: { scheduledOpenAt: current.scheduledOpenAt, closeAt: current.closeAt },
+    };
   }
 
   /**
@@ -1445,54 +1555,7 @@ export class MarketAdminService {
     body: WithoutExpectedAccount<SetMarketLiquidityBody>,
   ): Promise<AdminMarket> {
     return this.db.transaction(async (tx) => {
-      await lockMarket(tx, id);
-      await assertMarketConflictAdmin(tx, adminId);
-      const current = await lockedMarketRow(tx, id);
-      if (current.status !== 'draft') throw wrongStatus(current.status);
-      if (current.currentLiquidityVersion !== body.baseVersion) {
-        throw fieldError('baseVersion', 'The liquidity version has changed', 'stale');
-      }
-      const before = await readMarketMakerConfig(tx, id);
-      const version = await setMarketLiquidity(tx, {
-        marketId: id,
-        actorId: adminId,
-        baseVersion: body.baseVersion,
-        reason: body.reason,
-        settings: body.settings,
-      }).catch((error: unknown) => {
-        if (!(error instanceof MarketLiquidityError)) throw error;
-        switch (error.code) {
-          case 'unchanged':
-            throw fieldError('settings', 'The liquidity settings are unchanged', 'unchanged');
-          case 'stale':
-            throw fieldError('baseVersion', 'The liquidity version has changed', 'stale');
-          case 'non_draft':
-            throw wrongStatus(current.status);
-          case 'forbidden':
-            throw new AppError('FORBIDDEN');
-          case 'not_found':
-            throw new AppError('NOT_FOUND');
-        }
-      });
-      await tx.insert(schema.adminActions).values({
-        adminId,
-        type: 'market_update',
-        targetType: 'market',
-        targetId: id,
-        payload: {
-          liquidity: {
-            beforeVersion: before?.version ?? null,
-            afterVersion: version.version,
-            settings: {
-              ...body.settings,
-              budgetCoin: serializeCoinAmount(body.settings.budgetCoin),
-              maxLossCoin: serializeCoinAmount(body.settings.maxLossCoin),
-            },
-          },
-          reason: body.reason,
-        },
-        createdAt: version.createdAt,
-      });
+      await this.setLiquidityIn(tx, adminId, id, body);
       return this.toAdminMarket(
         tx,
         await lockedMarketRow(tx, id),
@@ -1500,6 +1563,176 @@ export class MarketAdminService {
         await readMarketSources(tx, id),
       );
     });
+  }
+
+  /**
+   * `setLiquidity`'s work inside the caller's transaction, answering the version it recorded. The
+   * seed opening's prepare (ADR-0213) records version 1 of a reverted seed market through it,
+   * `mark` naming its batch in the `market_update` record.
+   */
+  private async setLiquidityIn(
+    tx: Tx,
+    adminId: string,
+    id: string,
+    body: WithoutExpectedAccount<SetMarketLiquidityBody>,
+    mark?: SeedOpeningMark,
+  ): Promise<{ version: number }> {
+    await lockMarket(tx, id);
+    await assertMarketConflictAdmin(tx, adminId);
+    const current = await lockedMarketRow(tx, id);
+    if (current.status !== 'draft') throw wrongStatus(current.status);
+    if (current.currentLiquidityVersion !== body.baseVersion) {
+      throw fieldError('baseVersion', 'The liquidity version has changed', 'stale');
+    }
+    const before = await readMarketMakerConfig(tx, id);
+    const version = await setMarketLiquidity(tx, {
+      marketId: id,
+      actorId: adminId,
+      baseVersion: body.baseVersion,
+      reason: body.reason,
+      settings: body.settings,
+    }).catch((error: unknown) => {
+      if (!(error instanceof MarketLiquidityError)) throw error;
+      switch (error.code) {
+        case 'unchanged':
+          throw fieldError('settings', 'The liquidity settings are unchanged', 'unchanged');
+        case 'stale':
+          throw fieldError('baseVersion', 'The liquidity version has changed', 'stale');
+        case 'non_draft':
+          throw wrongStatus(current.status);
+        case 'forbidden':
+          throw new AppError('FORBIDDEN');
+        case 'not_found':
+          throw new AppError('NOT_FOUND');
+      }
+    });
+    await tx.insert(schema.adminActions).values({
+      adminId,
+      type: 'market_update',
+      targetType: 'market',
+      targetId: id,
+      payload: {
+        liquidity: {
+          beforeVersion: before?.version ?? null,
+          afterVersion: version.version,
+          settings: {
+            ...body.settings,
+            budgetCoin: serializeCoinAmount(body.settings.budgetCoin),
+            maxLossCoin: serializeCoinAmount(body.settings.maxLossCoin),
+          },
+        },
+        reason: body.reason,
+        ...markOf(mark),
+      },
+      createdAt: version.createdAt,
+    });
+    return { version: version.version };
+  }
+
+  /**
+   * 일괄 준비 of one seed 개장 예정 market (ADR-0213 결정 3·4), in ONE transaction: the 되돌리기
+   * (`revertIn`), the scheduled open (`updateIn`), liquidity version 1 (`setLiquidityIn`) and the
+   * review submission (`submitIn`) — the single routes' own writes, records and refusals, each
+   * record naming the batch — so the market is either submitted by this batch or exactly as the
+   * seed left it, never a hidden half-prepared draft. Any refusal of a step rolls all of them back
+   * and is thrown as that step's.
+   *
+   * First, under the market lock and the row FOR UPDATE, it decides whether to take the market at
+   * all, writing nothing when it does not (`skipped`): `not_found`; a market in REVIEW is
+   * `already_prepared` when its pending request is this batch's (a rerun of the chunk), else
+   * `not_seed_scheduled`, as is anything no longer the seed's 개장 예정 (`isSeedScheduledMarket`);
+   * then `touched` (an approval request of any kind waits on it, `hasPendingMarketRequest`),
+   * `no_approver` (no active, onboarded admin but this one, the creator and the editors — prepared,
+   * it would wait for nobody, and it never becomes 개장 예정 again), `close_soon` (the close within
+   * SEED_OPENING_MIN_CLOSE_LEAD_MS of the later of now and the scheduled open) and
+   * `open_items_missing` (the submission's check at that scheduled open, the liquidity counted
+   * as entered). The category is read FOR SHARE before the shared admin-roles lock the approver
+   * check and the liquidity take — the class's lock order — and the clock after both.
+   *
+   * After COMMIT, `market:status` with REVIEW: the market left SCHEDULED, which is public, so a
+   * viewer's detail refetches and finds it gone and a list drops it. The seed registered no job.
+   */
+  async prepareSeedMarket(
+    adminId: string,
+    marketId: string,
+    input: SeedMarketPrepareInput,
+  ): Promise<SeedMarketPreparation> {
+    const { result, row } = await this.db.transaction(
+      async (tx): Promise<{ result: SeedMarketPreparation; row: MarketRow | null }> => {
+        const skip = (reason: SeedOpeningSkipReason, missingItems: OpenItem[] = []) => ({
+          result: { outcome: 'skipped' as const, reason, missingItems },
+          row: null,
+        });
+        await lockMarket(tx, marketId);
+        const [current] = await tx
+          .select()
+          .from(schema.markets)
+          .where(eq(schema.markets.id, marketId))
+          .limit(1)
+          .for('update');
+        if (!current) return skip('not_found');
+        if (current.status === 'review') {
+          const requestId = await pendingBatchReview(tx, marketId, input.batchId);
+          return requestId === null
+            ? skip('not_seed_scheduled')
+            : { result: { outcome: 'already_prepared', requestId }, row: null };
+        }
+        if (!(await isSeedScheduledMarket(tx, current))) return skip('not_seed_scheduled');
+        if (await hasPendingMarketRequest(tx, marketId)) return skip('touched');
+        const tags = await marketTagNames(tx, marketId);
+        const sources = await readMarketSources(tx, marketId);
+        const category = await readCategorySelectability(tx, current.categoryId);
+        await lockAdminRoles(tx, 'shared');
+        const editors = await marketEditors(tx, marketId);
+        const excluded = [adminId, current.createdBy, ...editors.map((editor) => editor.id)];
+        if (!hasSeedOpeningApprover(await seedOpeningApprovers(tx), excluded)) {
+          return skip('no_approver');
+        }
+        const gap = await this.leadCloseGapSetting(tx);
+        const ticks = await this.priceProtectionSetting(tx);
+        // After every lock this check queued on (clock.ts); each step reads its own after it.
+        const now = await clockTimestamp(tx);
+        const scheduledOpenAt = new Date(input.scheduledOpenAt);
+        if (!seedOpeningCloseLeadOk(current.closeAt, now, scheduledOpenAt)) {
+          return skip('close_soon');
+        }
+        const missing = seedOpeningMissingItems(
+          {
+            row: current,
+            sources,
+            tagCount: tags.length,
+            categorySelectable: category.found && category.reason === null,
+          },
+          scheduledOpenAt,
+          gap,
+          ticks,
+        );
+        if (missing.length > 0) return skip('open_items_missing', missing);
+        const mark: SeedOpeningMark = { bulkBatchId: input.batchId };
+        await this.revertIn(tx, adminId, marketId, { reason: input.reason }, mark);
+        await this.updateIn(
+          tx,
+          adminId,
+          marketId,
+          { scheduledOpenAt: input.scheduledOpenAt },
+          mark,
+        );
+        await this.setLiquidityIn(
+          tx,
+          adminId,
+          marketId,
+          { settings: input.settings, baseVersion: null, reason: input.reason },
+          mark,
+        );
+        const submitted = await this.submitIn(tx, adminId, marketId, mark);
+        return {
+          result: { outcome: 'prepared', requestId: submitted.request.id },
+          row: submitted.row,
+        };
+      },
+    );
+    if (row) await this.publishStatus(publishedStatusOf(row));
+    return result;
   }
 
   /** `GET /admin/market-reviews` (검수 대기, #78): `listMarketReviews`, the oldest request first. */

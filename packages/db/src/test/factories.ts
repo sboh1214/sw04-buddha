@@ -1282,9 +1282,9 @@ export interface SetReleaseSettingInput {
 
 /**
  * A release setting changed as the admin screen changes it (#170, migration 0020): the row and its
- * `release_setting_change` record in one transaction, at an instant after the key's last change.
- * For a suite that needs an item's value where the API's ReleaseSettingsService is not at hand
- * (the worker); it checks neither the registry nor the item's schema.
+ * `release_setting_change` record in one transaction, at the database clock's instant after the
+ * key's last change. For a suite that needs an item's value where the API's ReleaseSettingsService
+ * is not at hand (the worker); it checks neither the registry nor the item's schema.
  */
 export async function setReleaseSetting(db: Db, input: SetReleaseSettingInput) {
   const { adminId, key, status, value } = input;
@@ -1297,7 +1297,12 @@ export async function setReleaseSetting(db: Db, input: SetReleaseSettingInput) {
       })
       .from(releaseSettings)
       .where(eq(releaseSettings.key, key));
-    const at = new Date(Math.max(Date.now(), (current?.updatedAt.getTime() ?? 0) + 1));
+    // The database clock, strictly after the key's last change, as ReleaseSettingsService.write
+    // stamps it: suites weigh this instant against ones the database stamped (an idle bot's last
+    // attempt, ADR-0213 결정 7), and the test database's clock need not agree with this host's to
+    // the millisecond (it also rounds where `Date.now()` floors).
+    const clock = await clockTimestamp(tx);
+    const at = new Date(Math.max(clock.getTime(), (current?.updatedAt.getTime() ?? -Infinity) + 1));
     await tx.insert(adminActions).values({
       adminId,
       type: 'release_setting_change',
