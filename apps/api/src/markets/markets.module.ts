@@ -38,6 +38,7 @@ import {
   AdminMarketSupplementsController,
 } from './admin-market-supplements.controller.js';
 import { AdminMarketsController } from './admin-markets.controller.js';
+import { AdminSeedOpeningController } from './admin-seed-opening.controller.js';
 import { MarketAdminService } from './market-admin.service.js';
 import { MarketCancelService } from './market-cancel.service.js';
 import { MarketDisputeService } from './market-dispute.service.js';
@@ -52,6 +53,7 @@ import { MarketSupplementService } from './market-supplement.service.js';
 import { MarketService } from './market.service.js';
 import { CategoriesController, MarketsController } from './markets.controller.js';
 import { RelatedMarketsService } from './related-markets.service.js';
+import { SeedOpeningService } from './seed-opening.service.js';
 
 /**
  * Markets (PLAN 5.2, 7.1, 7.3, M3): public reads and the admin CRUD / transitions, and the links
@@ -83,7 +85,10 @@ import { RelatedMarketsService } from './related-markets.service.js';
  * list (AdminMarketJudgementCompensationsController) — they wait in the same queue. 관련 소식 (#82,
  * ADR-0184; MarketNewsService) is no approval kind either: one admin adds, edits and deletes a
  * market's news items (AdminMarketNewsController) while it is scheduled, open or paused and before
- * its close, and the detail lists them in public (`GET /markets/:id/news`).
+ * its close, and the detail lists them in public (`GET /markets/:id/news`). 시드 시장 일괄 개장
+ * (ADR-0213; SeedOpeningService) is no approval kind of its own: one admin prepares a chunk of the
+ * seed's 개장 예정 markets into `market_review` requests and another approves them, each through
+ * the single review's writes (AdminSeedOpeningController).
  */
 @Module({
   imports: [
@@ -118,6 +123,7 @@ import { RelatedMarketsService } from './related-markets.service.js';
     AdminMarketJudgementIncidentQueueController,
     AdminMarketJudgementCompensationsController,
     AdminMarketNewsController,
+    AdminSeedOpeningController,
   ],
   providers: [
     MarketRankingCursors,
@@ -134,6 +140,7 @@ import { RelatedMarketsService } from './related-markets.service.js';
     MarketDisputeService,
     RelatedMarketsService,
     MarketNewsService,
+    SeedOpeningService,
   ],
   // MarketAdminService for the proposals (#77): a 채택 makes its draft through `createIn`.
   exports: [MarketService, MarketAdminService],

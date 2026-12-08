@@ -21,15 +21,24 @@ import {
   mintTestPairs,
   openOrderIntake,
   placeTestOrder,
+  resumeMarket,
   setReleaseSetting,
   testDbUrls,
   type TestDb,
 } from '@buddha/db/test';
-import { PRICE_ALERT_SETTINGS, userChannel } from '@buddha/shared';
+import {
+  MARKET_MAKER_IDLE_REFRESH_MINUTES,
+  PRICE_ALERT_SETTINGS,
+  userChannel,
+} from '@buddha/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { refreshMarketMaker, scanMarketMakers } from './market-maker.js';
+import {
+  IDLE_REFRESH_SLACK_SECONDS,
+  refreshMarketMaker,
+  scanMarketMakers,
+} from './market-maker.js';
 import type { Publish } from '../realtime.js';
 import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
 
@@ -59,6 +68,16 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
   });
   const opened = async () =>
     (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
+  /**
+   * The scan `seconds` after the runtime's last attempt, as if that much time had passed and
+   * nothing had changed since (the idle interval reads the scan's instant, ADR-0213 결정 7).
+   */
+  const scanLater = async (marketId: string, seconds: number, enqueue: EnqueueMarketMaker) => {
+    const { lastAttemptAt } = (await readMarketMakerRuntime(t.db, marketId))!;
+    return scanMarketMakers(t.db, enqueue, {
+      now: new Date(lastAttemptAt!.getTime() + seconds * 1_000),
+    });
+  };
 
   it('publishes one committed book, no trade/tick for quotes, and a duplicate publishes nothing', async () => {
     const market = await opened();
@@ -393,6 +412,8 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     ]) {
       await setReleaseSetting(t.db, { adminId, key, value: 0, status: 'test' });
     }
+    // A release setting changed since the idle bot's last cycle: it looks again at the next scan
+    // (ADR-0213 결정 7; the idle interval's own tests are below).
     await scanMarketMakers(t.db, enqueue);
     expect(enqueue).toHaveBeenLastCalledWith(market.id, 2n);
     expect(await readMarketMakerRuntime(t.db, legacy.id)).toBeNull();
@@ -698,6 +719,229 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     expect(await readMarketMakerRuntime(t.db, market.id)).toEqual(stopped);
     await scanMarketMakers(t.db, enqueue);
     expect(enqueue).toHaveBeenLastCalledWith(market.id, stopped.generation);
+  });
+
+  // --- the idle refresh (ADR-0213 결정 7) ------------------------------------------------------
+  it('gives an idle completed bot a new generation at the tenth scan after its last cycle, not the ninth', async () => {
+    const market = await opened();
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger);
+    expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
+      generation: 1n,
+      completedGeneration: 1n,
+    });
+    enqueue.mockClear();
+    // Just completed: nothing, and no generation spent.
+    expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 0, failed: 0 });
+    expect(enqueue).not.toHaveBeenCalled();
+    // The scan this many seconds after the last cycle, and whether the bot is due then. A cycle
+    // finishes a few seconds after the scan that queued it, so the tenth scan finds it a few
+    // seconds short of the interval: the slack takes it there rather than at the eleventh, and the
+    // ninth, a minute short, stays clear of it.
+    const interval = MARKET_MAKER_IDLE_REFRESH_MINUTES * 60;
+    for (const [seconds, due] of [
+      [interval - 60, false],
+      [interval - IDLE_REFRESH_SLACK_SECONDS, false],
+      [interval - 5, true],
+      [interval, true],
+      [interval + 60, true],
+    ] as const) {
+      const { generation } = (await readMarketMakerRuntime(t.db, market.id))!;
+      enqueue.mockClear();
+      expect(await scanLater(market.id, seconds, enqueue), `${seconds} s`).toMatchObject({
+        queued: due ? 1 : 0,
+        failed: 0,
+      });
+      expect(enqueue.mock.calls, `${seconds} s`).toEqual(due ? [[market.id, generation + 1n]] : []);
+      if (!due) {
+        expect((await readMarketMakerRuntime(t.db, market.id))?.generation).toBe(generation);
+        continue;
+      }
+      // The new generation is dirty, so every minute's scan takes it until a cycle completes it.
+      await scanMarketMakers(t.db, enqueue);
+      expect(enqueue).toHaveBeenLastCalledWith(market.id, generation + 1n);
+      await refreshMarketMaker(t.db, market.id, vi.fn(), vi.fn(), logger);
+      expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
+        generation: generation + 1n,
+        completedGeneration: generation + 1n,
+      });
+    }
+  });
+
+  it('picks up at the next scan a completed bot touched since its last attempt', async () => {
+    const market = await opened();
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger);
+    enqueue.mockClear();
+    // A write to the runtime the last cycle did not see (`updated_at` after `last_attempt_at`).
+    await t.db
+      .update(schema.marketMakerRuntime)
+      .set({ updatedAt: sql`${schema.marketMakerRuntime.lastAttemptAt} + interval '1 second'` })
+      .where(eq(schema.marketMakerRuntime.marketId, market.id));
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue.mock.calls).toEqual([[market.id, 2n]]);
+  });
+
+  it('wakes an idle bot at the next scan when a release setting changes after its last cycle', async () => {
+    const market = await opened();
+    const other = await opened();
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger);
+    await refreshMarketMaker(t.db, other.id, vi.fn(), enqueue, logger);
+    enqueue.mockClear();
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue).not.toHaveBeenCalled();
+    // Any change wakes every idle bot once: here a risk stage moved within its valid range.
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.halt_at_bp',
+      value: 9500,
+      status: 'test',
+    });
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue.mock.calls).toEqual(
+      expect.arrayContaining([
+        [market.id, 2n],
+        [other.id, 2n],
+      ]),
+    );
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    // Each looks once: after its cycle the change is behind it again.
+    expect(await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger)).toMatchObject({
+      outcome: 'ready',
+    });
+    enqueue.mockClear();
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue.mock.calls).toEqual([[other.id, 2n]]);
+    // The emergency stop of every bot (331-2) is such a change: the idle bot does not wait the
+    // interval, and its next cycle stops quoting.
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.halt_at_bp',
+      value: 0,
+      status: 'test',
+    });
+    enqueue.mockClear();
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue).toHaveBeenCalledWith(market.id, 3n);
+    expect(await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger)).toMatchObject({
+      outcome: 'waiting',
+    });
+  });
+
+  it('wakes an idle bot at the next scan when its market resumes (재개) after its last cycle', async () => {
+    const market = await opened();
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger);
+    enqueue.mockClear();
+    // A pause and its approved 재개 (the pause cancelled the bot's quotes), within the interval.
+    await resumeMarket(t.db, market.id);
+    expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
+      generation: 1n,
+      completedGeneration: 1n,
+    });
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue.mock.calls).toEqual([[market.id, 2n]]);
+  });
+
+  it('weighs the rule again under the lock: a cycle that completes after the select is not woken again', async () => {
+    const market = await opened();
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    await refreshMarketMaker(t.db, market.id, vi.fn(), enqueue, logger);
+    // A release setting changed after its last cycle: the scan's select picks the bot.
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.halt_at_bp',
+      value: 9500,
+      status: 'test',
+    });
+    // Between that select and the scan's lock of the market, a refresh (a control, or the job an
+    // earlier scan queued) runs a cycle that reads the change and completes.
+    let raced = false;
+    const racing = new Proxy(t.db, {
+      get(target, prop, receiver) {
+        if (prop !== 'transaction') return Reflect.get(target, prop, receiver) as unknown;
+        return async (callback: Parameters<Db['transaction']>[0]) => {
+          if (!raced) {
+            raced = true;
+            await target.transaction((tx) => requestMarketMakerRefresh(tx, market.id));
+            await refreshMarketMaker(target, market.id, vi.fn(), vi.fn(), logger);
+          }
+          return target.transaction(callback);
+        };
+      },
+    });
+    enqueue.mockClear();
+    expect(await scanMarketMakers(racing, enqueue)).toMatchObject({
+      queued: 0,
+      skipped: 1,
+      failed: 0,
+    });
+    expect(raced).toBe(true);
+    expect(enqueue).not.toHaveBeenCalled();
+    // The raced cycle's generation, completed; the scan spent none.
+    expect(await readMarketMakerRuntime(t.db, market.id)).toMatchObject({
+      generation: 2n,
+      completedGeneration: 2n,
+    });
+  });
+
+  it('keeps scanning a dirty bot every minute, waiting, failed or stopped, however fresh its last attempt', async () => {
+    const waiting = await opened();
+    const failed = await opened();
+    const stopped = await opened();
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    // A failed attempt, retried: its generation is not completed.
+    await expect(
+      refreshMarketMaker(failOneTransaction(), failed.id, vi.fn(), enqueue, logger, {
+        attempt: 1,
+        maxAttempts: 3,
+      }),
+    ).rejects.toThrow('rolled-back fixture failure');
+    // Waiting on a hold: the generation stays dirty, the attempt just made.
+    await createMarketPause(t.db, { marketId: waiting.id, reason: 'ledger_failure', by: adminId });
+    expect(await refreshMarketMaker(t.db, waiting.id, vi.fn(), enqueue, logger)).toMatchObject({
+      outcome: 'waiting',
+      reason: 'ledger_hold',
+    });
+    // Stopped by exhaustion with its cleanup still pending (held locks of a paused market).
+    await refreshMarketMaker(t.db, stopped.id, vi.fn(), enqueue, logger);
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, stopped.id));
+    await createMarketPause(t.db, { marketId: stopped.id, reason: 'ledger_failure', by: adminId });
+    await expect(
+      refreshMarketMaker(failOneTransaction(), stopped.id, vi.fn(), enqueue, logger, {
+        attempt: 3,
+        maxAttempts: 3,
+      }),
+    ).rejects.toThrow('rolled-back fixture failure');
+    const runtimes = {
+      waiting: (await readMarketMakerRuntime(t.db, waiting.id))!,
+      failed: (await readMarketMakerRuntime(t.db, failed.id))!,
+      stopped: (await readMarketMakerRuntime(t.db, stopped.id))!,
+    };
+    expect(runtimes.waiting.generation).toBeGreaterThan(runtimes.waiting.completedGeneration);
+    expect(runtimes.failed).toMatchObject({ desiredEnabled: true, state: 'error' });
+    expect(runtimes.failed.lastAttemptAt).not.toBeNull();
+    expect(runtimes.failed.generation).toBeGreaterThan(runtimes.failed.completedGeneration);
+    expect(runtimes.stopped).toMatchObject({ desiredEnabled: false, state: 'stopped' });
+    expect(runtimes.stopped.generation).toBeGreaterThan(runtimes.stopped.completedGeneration);
+    enqueue.mockClear();
+    for (let minute = 0; minute < 2; minute++) {
+      await scanMarketMakers(t.db, enqueue);
+    }
+    const calls = (id: string) => enqueue.mock.calls.filter(([marketId]) => marketId === id);
+    expect(calls(waiting.id)).toEqual([
+      [waiting.id, runtimes.waiting.generation],
+      [waiting.id, runtimes.waiting.generation],
+    ]);
+    expect(calls(failed.id)).toEqual([
+      [failed.id, runtimes.failed.generation],
+      [failed.id, runtimes.failed.generation],
+    ]);
+    expect(calls(stopped.id)).toEqual([
+      [stopped.id, runtimes.stopped.generation],
+      [stopped.id, runtimes.stopped.generation],
+    ]);
   });
 
   it('normal final-attempt waiting never stops the bot or increments failures', async () => {

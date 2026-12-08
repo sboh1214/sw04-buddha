@@ -2721,6 +2721,91 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/seed-opening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
+        get: operations["adminGetSeedOpening"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/seed-opening/batches/{batchId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, each through the single approval (which opens a market whose scheduled open has come); per-market results in the order sent */
+        post: operations["adminApproveSeedOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/seed-opening/batches/{batchId}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A prepare batch's pending reviews, the oldest submission first, with the times, the liquidity version, the creator, the submitter and the same-condition count */
+        get: operations["adminListSeedOpeningReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/seed-opening/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The seed's scheduled markets in one bulk-opening state, the earliest close first; categoryId narrows them to a category and its sub-categories */
+        get: operations["adminListSeedOpeningCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/seed-opening/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare up to 25 seed-scheduled markets of one batch, each in its own transaction: back to a draft, the scheduled open, liquidity version 1 and the review submission, or left as it was with why; per-market results in the order sent */
+        post: operations["adminPrepareSeedOpening"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/signup-allowlist": {
         parameters: {
             query?: never;
@@ -6320,6 +6405,88 @@ export type components = {
             settlementImpact: string | null;
             version: number;
         };
+        AdminSeedOpening: {
+            batches: components["schemas"]["AdminSeedOpeningBatch"][];
+            chunkMax: number;
+            counts: {
+                closeSoon: number;
+                eligible: number;
+                noApprover: number;
+                openItemsMissing: number;
+                touched: number;
+            };
+            creators: {
+                actor: components["schemas"]["AdminAccountActor"];
+                count: number;
+            }[];
+            minCloseLeadHours: number;
+            missingItems: {
+                count: number;
+                item: components["schemas"]["OpenItem"];
+            }[];
+        };
+        AdminSeedOpeningBatch: {
+            approved: number;
+            /** Format: uuid */
+            batchId: string;
+            /** Format: date-time */
+            firstPreparedAt: string;
+            /** Format: date-time */
+            lastPreparedAt: string;
+            opened: number;
+            pending: number;
+            preparedBy: components["schemas"]["AdminAccountActor"];
+            rejected: number;
+            retracted: number;
+            waiting: {
+                count: number;
+                reason: string;
+            }[];
+        };
+        AdminSeedOpeningCandidate: {
+            categoryName: string;
+            /** Format: date-time */
+            closeAt: string;
+            createdBy: components["schemas"]["AdminAccountActor"];
+            /** Format: uuid */
+            id: string;
+            missingItems: components["schemas"]["OpenItem"][];
+            /** Format: date-time */
+            scheduledAnnouncementAt: string | null;
+            slug: string;
+            state: components["schemas"]["SeedOpeningState"];
+            title: string;
+        };
+        AdminSeedOpeningReview: {
+            categoryName: string;
+            /** Format: date-time */
+            closeAt: string;
+            createdBy: components["schemas"]["AdminAccountActor"];
+            liquidity: {
+                b: number;
+                budgetCoin: components["schemas"]["CoinAmount"];
+                levels: number;
+                maxLossCoin: components["schemas"]["CoinAmount"];
+                quantity: number;
+                reason: string;
+                safetyTicks: number;
+                version: number;
+            } | null;
+            /** Format: uuid */
+            marketId: string;
+            /** Format: date-time */
+            requestedAt: string;
+            requestedBy: components["schemas"]["AdminAccountActor"];
+            /** Format: uuid */
+            requestId: string;
+            sameConditionCount: number;
+            /** Format: date-time */
+            scheduledAnnouncementAt: string | null;
+            /** Format: date-time */
+            scheduledOpenAt: string | null;
+            slug: string;
+            title: string;
+        };
         AdminSettlementRetryBody: {
             expectedAccountId: string;
             reason: string;
@@ -6541,6 +6708,17 @@ export type components = {
         };
         ApprovePauseDecisionBody: {
             expectedAccountId: string;
+            reason: string;
+        };
+        ApproveSeedOpeningBody: {
+            checklist: components["schemas"]["MarketReviewChecklistItem"][];
+            expectedAccountId: string;
+            items: {
+                /** Format: uuid */
+                marketId: string;
+                /** Format: uuid */
+                requestId: string;
+            }[];
             reason: string;
         };
         AuditFailure: {
@@ -8337,6 +8515,23 @@ export type components = {
             /** @enum {string} */
             type: "tableRow";
         };
+        PrepareSeedOpeningBody: {
+            /** Format: uuid */
+            batchId: string;
+            expectedAccountId: string;
+            marketIds: string[];
+            reason: string;
+            /** Format: date-time */
+            scheduledOpenAt: string;
+            settings: {
+                b: number;
+                budgetCoin: components["schemas"]["CoinAmount"];
+                levels: number;
+                maxLossCoin: components["schemas"]["CoinAmount"];
+                quantity: number;
+                safetyTicks: number;
+            };
+        };
         PriceAlertRule: {
             intervalHours: number;
             thresholdPp: number;
@@ -9196,6 +9391,44 @@ export type components = {
         SearchHistoryWriteBody: {
             expectedAccountId: string;
         };
+        SeedOpeningApproveAnswer: {
+            /** Format: uuid */
+            batchId: string;
+            results: components["schemas"]["SeedOpeningApproveResult"][];
+        };
+        SeedOpeningApproveResult: {
+            error: components["schemas"]["SeedOpeningError"] | null;
+            /** Format: uuid */
+            marketId: string;
+            /** @enum {string} */
+            outcome: "opened" | "scheduled" | "already_approved" | "refused";
+            waitReason: string | null;
+        };
+        SeedOpeningError: {
+            code: components["schemas"]["ErrorCode"];
+            field: string | null;
+            missingItems: components["schemas"]["OpenItem"][];
+            reason: string | null;
+        };
+        SeedOpeningPrepareAnswer: {
+            /** Format: uuid */
+            batchId: string;
+            results: components["schemas"]["SeedOpeningPrepareResult"][];
+        };
+        SeedOpeningPrepareResult: {
+            error: components["schemas"]["SeedOpeningError"] | null;
+            /** Format: uuid */
+            marketId: string;
+            missingItems: components["schemas"]["OpenItem"][];
+            /** @enum {string} */
+            outcome: "prepared" | "already_prepared" | "skipped" | "failed";
+            /** @enum {string|null} */
+            reason: "not_found" | "not_seed_scheduled" | "touched" | "no_approver" | "close_soon" | "open_items_missing" | null;
+            /** Format: uuid */
+            requestId: string | null;
+        };
+        /** @enum {string} */
+        SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "eligible";
         Sellable: {
             contracts: components["schemas"]["SellableContract"][];
             /** Format: uuid */
@@ -23243,6 +23476,361 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["RetentionPurge"][];
                         meta: components["schemas"]["PageMeta"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetSeedOpening: {
+        parameters: {
+            query?: {
+                categoryId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminSeedOpening"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminApproveSeedOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveSeedOpeningBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeedOpeningApproveAnswer"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListSeedOpeningReviews: {
+        parameters: {
+            query?: {
+                /** @description Opaque; `meta.nextCursor` of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminSeedOpeningReview"][];
+                        meta: components["schemas"]["PageMeta"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListSeedOpeningCandidates: {
+        parameters: {
+            query: {
+                categoryId?: number;
+                cursor?: string;
+                limit?: number;
+                state: components["schemas"]["SeedOpeningState"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminSeedOpeningCandidate"][];
+                        meta: components["schemas"]["PageMeta"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPrepareSeedOpening: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareSeedOpeningBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeedOpeningPrepareAnswer"];
                     };
                 };
             };

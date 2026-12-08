@@ -97,6 +97,14 @@ export function AdminMarkets() {
     <Stack gap="4">
       <CreateMarketCard key={operatorId ?? ''} />
 
+      {/* 시드 시장 일괄 개장 (ADR-0213 I-7): not in the menu; the market list is where an admin looks
+          for the seed's 개장 예정 markets. */}
+      <ChakraLink asChild alignSelf="flex-start" fontSize="sm" fontWeight="medium">
+        <NextLink href="/admin/markets/seed-opening" data-testid="admin-markets-seed-opening">
+          {copy.adminSeedOpening}
+        </NextLink>
+      </ChakraLink>
+
       {/* A Field, not a Text beside the select: only the label's `htmlFor` gives the select an
           accessible name. Horizontal and shrink-wrapped, so it reads as the one-line filter it
           was. */}

@@ -163,3 +163,21 @@ export const SETTLEMENT_STEP_ERROR_MAX = 1_000;
  * several runs instead of holding one job for as long as it takes.
  */
 export const MARKET_SCAN_BATCH_MAX = 500;
+
+/**
+ * How often, in minutes, the maker scan asks an idle bot with nothing new to look again (ADR-0213
+ * 결정 7; ADR-0124 결정 7's 'every minute' for a completed market). A completed, enabled runtime
+ * gets a new generation at the next one-minute scan when (a) it was never attempted, or since its
+ * last attempt (b) its runtime was touched (`updated_at` after `last_attempt_at`: a control, a
+ * refresh), (c) any release setting changed (`max(release_settings.updated_at)`: the risk stages,
+ * `order.accepting`, 331-2's emergency stop of every bot — changes are rare, so any one wakes every
+ * idle bot once) or (d) its market's status changed (the status event's instant: a pause, a 재개);
+ * otherwise only (e) once its last attempt is this old, less the worker's half-minute slack
+ * (IDLE_REFRESH_SLACK_SECONDS in apps/worker), so at the tenth scan after it. Every cycle writes a permanent
+ * `market_maker_runs` row (no pruning, migration 0069), so ~540 idle markets at one a minute would
+ * fill the 10 GiB data volume in weeks. Unfinished work — a dirty generation, a stop's cleanup, an
+ * error's retry — keeps the one-minute scan (ADR-0124 결정 7·8); a fill or a control enqueues at
+ * once as before. What is left to this interval: a cycle that read a setting just before its
+ * change committed but finished after the change's instant.
+ */
+export const MARKET_MAKER_IDLE_REFRESH_MINUTES = 10;

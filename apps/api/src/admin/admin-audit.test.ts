@@ -5,6 +5,7 @@
  * row — `charge-package.controller.test` and `coupon.controller.test` for the catalogue,
  * `admin-markets.controller.test` and `admin-markets-lifecycle.controller.test` for the market
  * transitions, `admin-markets-review.controller.test` for the market review (#78),
+ * `admin-seed-opening.controller.test` for the seed markets' bulk prepare and approval (ADR-0213),
  * `admin-markets-supplement.controller.test` for the rule supplements (#80),
  * `admin-market-pauses.controller.test` for the pauses and their next paths (#114),
  * `admin-market-judgements.controller.test` for the judgements (#152),
@@ -102,6 +103,13 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/markets/:id/reject': 'market_reject',
   'POST /admin/markets/:id/revert': 'market_revert',
   'POST /admin/markets/:id/reschedule': 'market_reschedule',
+  // ADR-0213: the seed markets' bulk opening writes the single routes' records, per market in its
+  // own transaction — the prepare a revert, two edits (the scheduled open and liquidity version 1)
+  // and the submission, each with `bulkBatchId` (as the `market_review` request's payload); the
+  // approval the single approval's, which names the batch only through its review request
+  // (`approvalId`).
+  'POST /admin/seed-opening/prepare': ['market_revert', 'market_update', 'market_submit'],
+  'POST /admin/seed-opening/batches/:batchId/approve': 'market_approve',
   // #119: one admin changes an open or paused market's 가격 보호 폭, with the market's own event
   // (`price_protection_changed`).
   'POST /admin/markets/:id/price-protection': 'market_price_protection_change',
@@ -294,20 +302,38 @@ describe('admin audit log completeness', () => {
     expect(audited).toEqual([]);
   });
 
-  it('uses every active audit type, sharing market_update only for the two draft editing routes and release_setting_change only for a release setting change and its approval', () => {
+  it('uses every active audit type, sharing market_update only for the draft editing routes, the review records only with the bulk opening and release_setting_change only for a release setting change and its approval', () => {
     const used = Object.values(AUDITED).flat();
     const retired = Object.keys(RETIRED) as AdminActionType[];
     // Every type is produced by some route: a value nothing writes is a value a reader of the
     // enum would look for in the audit log and never find — unless it is retired, which only
     // history carries.
     expect([...new Set(used), ...retired].sort()).toEqual([...ADMIN_ACTION_TYPES].sort());
-    // Both edits participate in the review's editor exclusion. Keep their shared type explicit,
-    // so another accidentally duplicated audit mapping still fails this inventory.
-    const shared = Object.entries(AUDITED).filter(([, type]) => type === 'market_update');
-    expect(shared.map(([route]) => route).sort()).toEqual([
+    // Every edit participates in the review's editor exclusion — the bulk prepare's too, which
+    // makes its preparer an editor (ADR-0213). Keep their shared type explicit, so another
+    // accidentally duplicated audit mapping still fails this inventory.
+    const routesOf = (audited: AdminActionType) =>
+      Object.entries(AUDITED)
+        .filter(([, type]) => ([] as AdminActionType[]).concat(type).includes(audited))
+        .map(([route]) => route)
+        .sort();
+    expect(routesOf('market_update')).toEqual([
       'PATCH /admin/markets/:id',
       'POST /admin/markets/:id/liquidity-settings',
+      'POST /admin/seed-opening/prepare',
     ]);
+    // The bulk opening's other records are the single review's, each shared with its one route.
+    const bulk: Partial<Record<AdminActionType, readonly string[]>> = {
+      market_revert: ['POST /admin/markets/:id/revert', 'POST /admin/seed-opening/prepare'],
+      market_submit: ['POST /admin/markets/:id/submit', 'POST /admin/seed-opening/prepare'],
+      market_approve: [
+        'POST /admin/markets/:id/approve',
+        'POST /admin/seed-opening/batches/:batchId/approve',
+      ],
+    };
+    for (const [type, routes] of Object.entries(bulk) as [AdminActionType, string[]][]) {
+      expect(routesOf(type)).toEqual([...routes].sort());
+    }
     // A one-admin release setting change and an approved two-admin one write the same record —
     // the one migration 0020's trigger requires of every write (#331, ADR-0175).
     const changes = Object.entries(AUDITED).filter(([, type]) =>
@@ -318,7 +344,8 @@ describe('admin audit log completeness', () => {
       'POST /admin/release-settings/change-requests/:requestId/approve',
     ]);
     const others = used.filter(
-      (type) => type !== 'market_update' && type !== 'release_setting_change',
+      (type) =>
+        type !== 'market_update' && type !== 'release_setting_change' && bulk[type] === undefined,
     );
     expect(new Set(others).size).toBe(others.length);
     expect(used.filter((type) => retired.includes(type))).toEqual([]);

@@ -1,0 +1,495 @@
+import {
+  MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  ORDER_ACCEPTING_SETTING,
+  START_COIN_SETTING,
+} from '@buddha/shared';
+import { type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
+import { copy } from '@/copy';
+import {
+  seedOpeningCandidatesKey,
+  seedOpeningReviewsKey,
+  seedOpeningSummaryKey,
+} from '@/hooks/use-admin-seed-opening';
+import { ME_QUERY_KEY } from '@/hooks/use-me';
+import { treasuryBalanceKey } from '@/hooks/use-treasury';
+import {
+  type AdminSeedOpening as Summary,
+  type AdminSeedOpeningBatch,
+  type AdminSeedOpeningCandidate,
+  type AdminSeedOpeningReview,
+  type AdminTreasury,
+  type Category,
+  type Me,
+  type ReleaseSetting,
+} from '@/lib/api';
+import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
+import { LIQUIDITY_LABEL } from '@/lib/market-liquidity';
+import { fillText } from '@/lib/seed-opening';
+import { byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
+import { AdminSeedOpening, CategoryFilter } from './admin-seed-opening';
+import { BatchSelect } from './seed-opening-approve';
+import { SeedOpeningRunProgress, type SeedOpeningRunView } from './seed-opening-run';
+
+// The category select moves the address (`router.replace`); no app router is mounted under node.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+
+const PREPARER = { id: 'preparer', nickname: '준비한이' };
+const OTHER = { id: 'other', nickname: '다른이' };
+const BATCH = '0b0b0b0b-0000-4000-8000-000000000001';
+const OLD_BATCH = '0b0b0b0b-0000-4000-8000-000000000002';
+const MARKET_A = 'aaaaaaaa-0000-4000-8000-000000000001';
+const MARKET_B = 'bbbbbbbb-0000-4000-8000-000000000002';
+const SOON = 'cccccccc-0000-4000-8000-000000000003';
+
+const batch = (over: Partial<AdminSeedOpeningBatch> = {}): AdminSeedOpeningBatch => ({
+  batchId: BATCH,
+  preparedBy: PREPARER,
+  firstPreparedAt: '2026-12-08T00:00:00.000Z',
+  lastPreparedAt: '2026-12-08T00:01:00.000Z',
+  pending: 2,
+  approved: 0,
+  rejected: 0,
+  retracted: 0,
+  opened: 0,
+  waiting: [],
+  ...over,
+});
+
+const summary = (over: Partial<Summary> = {}): Summary => ({
+  minCloseLeadHours: 48,
+  chunkMax: 25,
+  counts: { eligible: 3, touched: 0, noApprover: 0, closeSoon: 1, openItemsMissing: 0 },
+  missingItems: [],
+  creators: [{ actor: OTHER, count: 3 }],
+  batches: [batch()],
+  ...over,
+});
+
+const LIQUIDITY_REASON = '시드 시장 일괄 개장 (ADR-0213)';
+
+const review = (
+  marketId: string,
+  createdBy = OTHER,
+  liquidity: Partial<NonNullable<AdminSeedOpeningReview['liquidity']>> = {},
+): AdminSeedOpeningReview => ({
+  marketId,
+  requestId: marketId.replace(/^./, 'f'),
+  slug: `seed-${marketId.slice(0, 4)}`,
+  title: `시드 ${marketId.slice(0, 4)}`,
+  categoryName: '경제 · 금리',
+  closeAt: '2027-01-31T00:00:00.000Z',
+  scheduledOpenAt: '2026-12-08T00:00:00.000Z',
+  scheduledAnnouncementAt: null,
+  createdBy,
+  requestedBy: PREPARER,
+  requestedAt: '2026-12-08T00:01:00.000Z',
+  liquidity: {
+    version: 1,
+    budgetCoin: '10000',
+    maxLossCoin: '5000',
+    b: 100,
+    levels: 3,
+    quantity: 10,
+    safetyTicks: 1,
+    reason: LIQUIDITY_REASON,
+    ...liquidity,
+  },
+  sameConditionCount: 0,
+});
+
+const soon: AdminSeedOpeningCandidate = {
+  id: SOON,
+  slug: 'seed-soon',
+  title: '곧 마감하는 시드',
+  categoryName: '경제 · 금리',
+  closeAt: '2026-12-09T00:00:00.000Z',
+  scheduledAnnouncementAt: null,
+  createdBy: OTHER,
+  state: 'close_soon',
+  missingItems: [],
+};
+
+const setting = (key: string, status: ReleaseSetting['status'], value: unknown): ReleaseSetting =>
+  ({
+    key,
+    label: key,
+    unit: null,
+    description: '',
+    valueSchema: {},
+    status,
+    value,
+    updatedAt: null,
+    updatedBy: null,
+    approval: { kind: 'one_admin' },
+    pendingRequest: null,
+  }) as unknown as ReleaseSetting;
+
+const settings: ReleaseSetting[] = [
+  setting(ORDER_ACCEPTING_SETTING.key, 'test', true),
+  setting(START_COIN_SETTING.key, 'undecided', null),
+  setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.budgetCoin.key, 'test', '10000'),
+];
+
+const treasury: AdminTreasury = {
+  accountId: '1',
+  status: 'ready',
+  availableCoin: '20000',
+  lockedCoin: '0',
+  ledgerCoin: '20000',
+  issuedCoin: '20000',
+};
+
+const categories: Category[] = [
+  { id: 1, slug: 'economy', nameKo: '경제', sortOrder: 1, parentId: null },
+  { id: 2, slug: 'economy-rates', nameKo: '금리', sortOrder: 1, parentId: 1 },
+];
+
+/**
+ * The screen for `operator` on screen, with the summary, one batch's reviews and the lists; the
+ * treasury as given (`null`: not read yet), and `prepare` for a state no seed reaches.
+ */
+const drawn = (
+  operator: string | null,
+  data: Summary | null = summary(),
+  reviews: AdminSeedOpeningReview[] = [review(MARKET_A), review(MARKET_B, PREPARER)],
+  options: { treasury?: AdminTreasury | null; prepare?: (queryClient: QueryClient) => void } = {},
+) =>
+  renderWithQueries(
+    <AdminSeedOpening categoryId={undefined} />,
+    [
+      ...(operator === null ? [] : [[ME_QUERY_KEY, { id: operator } as Me] as const]),
+      ...(data === null ? [] : [[seedOpeningSummaryKey(undefined), data] as const]),
+      [seedOpeningCandidatesKey('close_soon', undefined), [soon]],
+      [seedOpeningReviewsKey(BATCH), reviews],
+      [['admin', 'release-settings', 'list'], settings],
+      ...(options.treasury === null
+        ? []
+        : [[treasuryBalanceKey, options.treasury ?? treasury] as const]),
+      [CATEGORIES_QUERY_KEY, categories],
+    ],
+    options.prepare,
+  );
+
+/** A first read that failed, nothing held (no retry on mount, so it stays failed). */
+const failedFirstRead = (queryKey: QueryKey) => (queryClient: QueryClient) => {
+  queryClient.setQueryDefaults(queryKey, { retryOnMount: false });
+  queryClient
+    .getQueryCache()
+    .build(queryClient, { queryKey })
+    .setState({ status: 'error', error: new Error('503'), fetchStatus: 'idle' });
+};
+
+/** A read again that failed over the data held. */
+const failedRefresh = (queryKey: QueryKey) => (queryClient: QueryClient) => {
+  queryClient
+    .getQueryCache()
+    .find({ queryKey, exact: true })
+    ?.setState({ status: 'error', error: new Error('503') });
+};
+
+const isOff = (html: string, testId: string) => {
+  const element = byTestId(html, testId);
+  expect(element, testId).toBeDefined();
+  return Object.hasOwn(element?.attributes ?? {}, 'disabled');
+};
+
+/**
+ * 시드 시장 일괄 개장 as drawn (ADR-0213): the rules, the counts by state with the excluded markets
+ * listed by why, what to check before opening, 1단계 일괄 준비 and 2단계 일괄 승인 — off for the
+ * batch's preparer alone, a market the admin on screen created marked as one its approval refuses.
+ */
+describe('AdminSeedOpening', () => {
+  it('draws the rules, the counts by state and the excluded markets by why', () => {
+    const html = drawn(OTHER.id);
+    const screen = byTestId(html, 'admin-seed-opening')?.text ?? '';
+    expect(screen).toContain(copy.adminSeedOpening);
+    expect(screen).toContain(copy.adminSeedOpeningRuleTwoAdmins);
+    expect(byTestId(html, 'seed-opening-count-eligible-value')?.text).toBe('3개');
+    expect(byTestId(html, 'seed-opening-count-close_soon-value')?.text).toBe('1개');
+    expect(byTestId(html, 'seed-opening-count-touched-value')?.text).toBe('0개');
+    // Only the states with markets are listed, each market linked to its detail.
+    expect(testIdsStartingWith(html, 'seed-opening-excluded-')).toEqual([
+      'seed-opening-excluded-close_soon',
+      `seed-opening-excluded-close_soon-${SOON}`,
+    ]);
+    expect(byTestId(html, 'seed-opening-excluded-close_soon')?.text).toContain(soon.title);
+    expect(byTestId(html, `seed-opening-excluded-close_soon-${SOON}`)).toBeDefined();
+    expect(byTestId(html, 'seed-opening-excluded-touched')).toBeUndefined();
+    expect(byTestId(html, 'seed-opening-creators')?.text).toContain(`${OTHER.nickname} 3`);
+  });
+
+  it('shows the release settings the open reads and the treasury, as they stand', () => {
+    const html = drawn(OTHER.id);
+    const order = byTestId(html, `seed-opening-readiness-${ORDER_ACCEPTING_SETTING.key}`);
+    expect(order?.attributes['data-status']).toBe('test');
+    expect(
+      byTestId(html, `seed-opening-readiness-${START_COIN_SETTING.key}`)?.attributes['data-status'],
+    ).toBe('undecided');
+    expect(byTestId(html, 'seed-opening-readiness-treasury')?.text).toContain('20,000');
+  });
+
+  it('reads a treasury before its first issuance as empty: 금고 준비 전, and short of the need', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      treasury: {
+        accountId: null,
+        status: 'uninitialized',
+        availableCoin: null,
+        lockedCoin: null,
+        ledgerCoin: null,
+        issuedCoin: '0',
+      },
+    });
+    expect(byTestId(html, 'seed-opening-readiness-treasury')?.text).toContain(
+      copy.treasuryUninitialized,
+    );
+    expect(byTestId(html, 'seed-opening-treasury-need')?.text).toContain(
+      copy.treasuryUninitialized,
+    );
+    expect(html).not.toContain(copy.adminSeedOpeningTreasuryUnknown);
+    // 3 × 10,000 + 4,000 against nothing: the one state the warning matters most in.
+    expect(byTestId(html, 'seed-opening-treasury-short')).toBeDefined();
+  });
+
+  it('holds a place for the treasury while it is read, and says it failed only when it did', () => {
+    const reading = drawn(OTHER.id, summary(), undefined, { treasury: null });
+    expect(testIdsStartingWith(reading, 'seed-opening-treasury-pending')).toHaveLength(2);
+    expect(reading).not.toContain(copy.adminSeedOpeningTreasuryUnknown);
+    expect(byTestId(reading, 'seed-opening-treasury-short')).toBeUndefined();
+    const failed = drawn(OTHER.id, summary(), undefined, {
+      treasury: null,
+      prepare: failedFirstRead(treasuryBalanceKey),
+    });
+    expect(byTestId(failed, 'seed-opening-readiness-treasury')?.text).toContain(
+      copy.adminSeedOpeningTreasuryUnknown,
+    );
+    expect(testIdsStartingWith(failed, 'seed-opening-treasury-pending')).toEqual([]);
+  });
+
+  it('keeps both steps drawn when the summary’s read again fails, under a notice', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: failedRefresh(seedOpeningSummaryKey(undefined)),
+    });
+    expect(byTestId(html, 'admin-seed-opening-stale')?.text).toBe(copy.adminMarketRefreshFailed);
+    expect(byTestId(html, 'admin-seed-opening-error')).toBeUndefined();
+    expect(byTestId(html, 'seed-opening-count-eligible-value')?.text).toBe('3개');
+    expect(byTestId(html, 'seed-opening-prepare')).toBeDefined();
+    expect(byTestId(html, 'seed-opening-approve')).toBeDefined();
+    // Its first read failing, nothing to show: the error and 다시 시도 alone.
+    const none = drawn(OTHER.id, null, undefined, {
+      prepare: failedFirstRead(seedOpeningSummaryKey(undefined)),
+    });
+    expect(byTestId(none, 'admin-seed-opening-error')).toBeDefined();
+    expect(byTestId(none, 'seed-opening-prepare')).toBeUndefined();
+    expect(byTestId(none, 'admin-seed-opening-stale')).toBeUndefined();
+  });
+
+  it('prepares the eligible markets, the treasury the approval needs beside what it holds', () => {
+    const html = drawn(OTHER.id);
+    expect(byTestId(html, 'seed-opening-prepare-submit')?.text).toBe('3개 일괄 준비');
+    // The liquidity budget pre-filled from its 표준값: 3 × 10,000 + 4,000.
+    expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('10000');
+    expect(byTestId(html, 'seed-opening-treasury-need')?.text).toContain('34,000');
+    // 20,000 held: short of it.
+    expect(byTestId(html, 'seed-opening-treasury-short')).toBeDefined();
+    // Off until the reason is typed and the other fields are whole.
+    expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
+  });
+
+  it('waits for `GET /me` before anything can be pressed', () => {
+    const html = drawn(null);
+    expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
+    expect(isOff(html, 'seed-opening-approve-submit')).toBe(true);
+  });
+
+  it('lists the batch’s pending reviews and marks a market the admin on screen created', () => {
+    const html = drawn(OTHER.id);
+    expect(byTestId(html, 'seed-opening-batch')?.text).toContain('검수 대기 2개');
+    expect(byTestId(html, 'seed-opening-batch-counts')?.text).toContain('검수 대기 2');
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}`)?.attributes['data-own']).toBe('true');
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}`)?.attributes['data-own']).toBe(
+      undefined,
+    );
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}`)?.text).toContain(
+      copy.adminSeedOpeningOwnMarket,
+    );
+    // Not the preparer: no notice, and the button waits only for the checklist and the reason.
+    expect(byTestId(html, 'seed-opening-approve-preparer')).toBeUndefined();
+    expect(byTestId(html, 'seed-opening-approve-submit')?.text).toBe('2개 일괄 승인');
+  });
+
+  it('turns the approval off for the batch’s preparer, and says another admin approves', () => {
+    const html = drawn(PREPARER.id);
+    expect(byTestId(html, 'seed-opening-approve-preparer')?.text).toBe(
+      copy.adminSeedOpeningApproverIsPreparer,
+    );
+    expect(isOff(html, 'seed-opening-approve-submit')).toBe(true);
+    // Each row marks the markets the preparer created alone, never every one it submitted: that
+    // is the notice's to say.
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}`)?.attributes['data-own']).toBe(
+      undefined,
+    );
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}`)?.text).not.toContain(
+      copy.adminSeedOpeningOwnMarket,
+    );
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}`)?.attributes['data-own']).toBe('true');
+  });
+
+  it('shows the whole liquidity version each review pins, and a value off its 표준값', () => {
+    const html = drawn(OTHER.id, summary(), [
+      review(MARKET_A),
+      review(MARKET_B, PREPARER, { version: 2, budgetCoin: '12000', b: 0.5 }),
+    ]);
+    const same = byTestId(html, `seed-opening-review-${MARKET_A}-liquidity`)?.text ?? '';
+    expect(same).toContain(fillText(copy.adminSeedOpeningLiquidityVersion, { n: 1 }));
+    expect(same).toContain('A 10,000 Coin · L 5,000 Coin');
+    expect(same).toContain('b 100 · 호가 단계 3 · 기본 물량 10 · 안전 간격 1');
+    expect(same).toContain(
+      fillText(copy.adminSeedOpeningLiquidityReason, { reason: LIQUIDITY_REASON }),
+    );
+    // The budget's 표준값 is 10,000 (the settings drawn): this one is on it.
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-off-default`)).toBeUndefined();
+    const off = byTestId(html, `seed-opening-review-${MARKET_B}-liquidity`)?.text ?? '';
+    expect(off).toContain(fillText(copy.adminSeedOpeningLiquidityVersion, { n: 2 }));
+    expect(off).toContain('A 12,000 Coin · L 5,000 Coin');
+    expect(off).toContain('b 0.5 ·');
+    // b has no 표준값 among the settings drawn, so only the budget is pointed out.
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}-off-default`)?.text).toBe(
+      fillText(copy.adminSeedOpeningLiquidityOffDefault, { fields: LIQUIDITY_LABEL.budgetCoin }),
+    );
+  });
+
+  it('keeps the reviews drawn under a notice when their read again fails', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: failedRefresh(seedOpeningReviewsKey(BATCH)),
+    });
+    expect(byTestId(html, 'seed-opening-reviews-stale')?.text).toBe(copy.adminMarketRefreshFailed);
+    expect(byTestId(html, 'seed-opening-reviews-failed')).toBeUndefined();
+    // What the button counts is what the table shows.
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}`)).toBeDefined();
+    expect(byTestId(html, `seed-opening-review-${MARKET_B}`)).toBeDefined();
+    expect(byTestId(html, 'seed-opening-approve-submit')?.text).toBe('2개 일괄 승인');
+    // Its first read failing, nothing to show or send: the failure alone, the button off.
+    const none = drawn(OTHER.id, summary(), undefined, {
+      prepare: (queryClient) => {
+        queryClient.removeQueries({ queryKey: seedOpeningReviewsKey(BATCH), exact: true });
+        failedFirstRead(seedOpeningReviewsKey(BATCH))(queryClient);
+      },
+    });
+    expect(byTestId(none, 'seed-opening-reviews-failed')?.text).toBe(
+      copy.adminSeedOpeningReviewsFailed,
+    );
+    expect(byTestId(none, 'seed-opening-reviews-stale')).toBeUndefined();
+    expect(testIdsStartingWith(none, `seed-opening-review-${MARKET_A}`)).toEqual([]);
+    expect(byTestId(none, 'seed-opening-approve-submit')?.text).toBe('0개 일괄 승인');
+    expect(isOff(none, 'seed-opening-approve-submit')).toBe(true);
+  });
+
+  it('shows the latest batch with a review waiting first, and says when there is none', () => {
+    const html = drawn(
+      OTHER.id,
+      summary({
+        batches: [batch({ batchId: OLD_BATCH, pending: 0, approved: 3, opened: 3 }), batch()],
+      }),
+    );
+    expect(html).toMatch(new RegExp(`<option value="${BATCH}" selected=""`));
+    expect(html).not.toMatch(new RegExp(`<option value="${OLD_BATCH}" selected=""`));
+    const none = drawn(OTHER.id, summary({ batches: [] }));
+    expect(byTestId(none, 'seed-opening-batch-none')?.text).toBe(copy.adminSeedOpeningBatchNone);
+    expect(byTestId(none, 'seed-opening-approve-submit')).toBeUndefined();
+  });
+});
+
+/**
+ * The two selects a run holds still: Chakra's select takes its disabled state from the Field
+ * around it before its own `disabled`, so the flag must be on the Field for the `<select>` to be
+ * off — a category or a batch changed mid-run would take the run's progress and 멈추기 off screen.
+ */
+describe('the selects while a step runs', () => {
+  it('turns the category select off while either step runs', () => {
+    const drawnFilter = (disabled: boolean) =>
+      renderWithQueries(<CategoryFilter categoryId={undefined} disabled={disabled} />, [
+        [CATEGORIES_QUERY_KEY, categories],
+      ]);
+    expect(isOff(drawnFilter(true), 'seed-opening-category')).toBe(true);
+    expect(isOff(drawnFilter(false), 'seed-opening-category')).toBe(false);
+  });
+
+  it('turns the batch select off while an approval runs', () => {
+    const drawnSelect = (disabled: boolean) =>
+      renderWithQueries(
+        <BatchSelect batches={[batch()]} batchId={BATCH} disabled={disabled} onPick={() => {}} />,
+      );
+    expect(isOff(drawnSelect(true), 'seed-opening-batch')).toBe(true);
+    expect(isOff(drawnSelect(false), 'seed-opening-batch')).toBe(false);
+  });
+});
+
+describe('SeedOpeningRunProgress', () => {
+  const view = (over: Partial<SeedOpeningRunView>): SeedOpeningRunView => ({
+    done: 25,
+    total: 60,
+    phase: 'sending',
+    waitMs: null,
+    failure: null,
+    ...over,
+  });
+  const drawnRun = (run: SeedOpeningRunView, resume = true) =>
+    renderWithQueries(
+      <SeedOpeningRunProgress
+        testId="run"
+        run={run}
+        stopping={false}
+        onStop={() => {}}
+        onResume={resume ? () => {} : null}
+      >
+        {null}
+      </SeedOpeningRunProgress>,
+    );
+
+  it('counts what was answered and offers 멈추기 while it goes', () => {
+    const html = drawnRun(view({}));
+    expect(byTestId(html, 'run-progress')?.text).toBe('25/60개 처리');
+    expect(byTestId(html, 'run-stop')?.text).toBe(copy.adminSeedOpeningStop);
+    expect(byTestId(html, 'run-resume')).toBeUndefined();
+  });
+
+  it('says a 429’s wait, which the run goes on after', () => {
+    const html = drawnRun(view({ phase: 'waiting', waitMs: 12_000 }));
+    expect(byTestId(html, 'run-waiting')?.text).toBe('요청이 많아 12초 뒤에 이어서 보냅니다.');
+    expect(byTestId(html, 'run-stop')).toBeDefined();
+  });
+
+  it('says why a run ended, with 이어서 보내기 when markets are left', () => {
+    const failed = drawnRun(view({ phase: 'failed', failure: copy.adminOnly }));
+    expect(byTestId(failed, 'run-failed')?.text).toContain(copy.adminOnly);
+    expect(byTestId(failed, 'run-failed')?.attributes.role).toBe('alert');
+    expect(byTestId(failed, 'run-resume')?.text).toBe(copy.adminSeedOpeningResume);
+    expect(byTestId(failed, 'run-stop')).toBeUndefined();
+    const stopped = drawnRun(view({ phase: 'stopped' }));
+    expect(byTestId(stopped, 'run-stopped')?.text).toBe(copy.adminSeedOpeningStopped);
+    const done = drawnRun(view({ phase: 'done', done: 60 }), false);
+    expect(byTestId(done, 'run-done')?.text).toBe(copy.adminSeedOpeningRunDone);
+    expect(byTestId(done, 'run-resume')).toBeUndefined();
+    const nothing = drawnRun(view({ phase: 'done', done: 0, total: 0 }), false);
+    expect(byTestId(nothing, 'run-done')?.text).toBe(copy.adminSeedOpeningNothing);
+  });
+
+  it('promises 이어서 보내기 on a stop only when markets are left to send', () => {
+    const left = drawnRun(view({ phase: 'stopped' }));
+    expect(byTestId(left, 'run-stopped')?.text).toBe(copy.adminSeedOpeningStopped);
+    expect(byTestId(left, 'run-resume')?.text).toBe(copy.adminSeedOpeningResume);
+    const none = drawnRun(view({ phase: 'stopped', done: 0, total: 0 }), false);
+    expect(byTestId(none, 'run-stopped')?.text).toBe(copy.adminSeedOpeningStoppedEnd);
+    expect(byTestId(none, 'run-resume')).toBeUndefined();
+  });
+
+  it('keeps the bar busy only while a run goes without its whole', () => {
+    const busy = (html: string) => html.includes('data-state="indeterminate"');
+    expect(busy(drawnRun(view({ phase: 'listing', done: 0, total: 0 })))).toBe(true);
+    expect(busy(drawnRun(view({ phase: 'sending' })))).toBe(false);
+    expect(busy(drawnRun(view({ phase: 'stopped', done: 0, total: 0 }), false))).toBe(false);
+    expect(busy(drawnRun(view({ phase: 'failed', done: 0, total: 0 }), false))).toBe(false);
+    expect(busy(drawnRun(view({ phase: 'done', done: 0, total: 0 }), false))).toBe(false);
+  });
+});

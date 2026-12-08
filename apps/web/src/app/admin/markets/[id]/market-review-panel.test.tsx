@@ -317,7 +317,21 @@ describe('ReviewPanelBody', () => {
       expect(copy.adminMarketReviewSeedScheduledNote).toContain('아무도 손대지 않은 시드 초안');
       expect(copy.adminMarketReviewSeedScheduledNote).toContain('열리지 않고');
       expect(copy.adminMarketReviewSeedScheduledNote).toContain('자동으로 초안으로 내려갑니다');
-      expect(copy.adminMarketReviewSeedScheduledNote).toContain('오너가 승인합니다');
+      // The way they open before the #149 reset (ADR-0213 결정 2): the bulk screen, one admin
+      // preparing and another approving — linked under the note. After the reset ADR-0210 결정 9
+      // holds again (ADR-0213 I-10): back to a draft, submitted, and the owner approves.
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain(
+        '재초기화 전의 데모 기간에는 시드 시장 일괄 개장 화면에서 한 관리자가 준비하고 다른 관리자가 승인합니다(ADR-0213)',
+      );
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain(
+        '재초기화 뒤에는 초안으로 되돌리고',
+      );
+      expect(copy.adminMarketReviewSeedScheduledNote).toContain(
+        '운영에서는 오너가 승인합니다(ADR-0210 결정 9)',
+      );
+      const link = byTestId(html, 'market-review-seed-opening-link');
+      expect(link?.attributes.href).toBe('/admin/markets/seed-opening');
+      expect(link?.text).toBe(copy.adminMarketReviewSeedScheduledLink);
     });
 
     it('offers 되돌리기 alone: no reschedule, which the server refuses, and no decision', () => {

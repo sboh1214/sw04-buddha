@@ -187,6 +187,16 @@ export function ReviewPanelBody({
               <Alert.Indicator />
               <Alert.Content>
                 <Alert.Description>{copy.adminMarketReviewSeedScheduledNote}</Alert.Description>
+                {/* The way the seed's markets open (ADR-0213): prepared by one admin and approved
+                    by another, in bulk. */}
+                <ChakraLink asChild fontSize="sm" fontWeight="medium">
+                  <NextLink
+                    href="/admin/markets/seed-opening"
+                    data-testid="market-review-seed-opening-link"
+                  >
+                    {copy.adminMarketReviewSeedScheduledLink}
+                  </NextLink>
+                </ChakraLink>
               </Alert.Content>
             </Alert.Root>
           )}

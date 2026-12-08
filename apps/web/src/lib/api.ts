@@ -109,6 +109,20 @@ export type AdminMarketReview = components['schemas']['AdminMarketReview'];
 export type MarketReviewLogEntry = components['schemas']['MarketReviewLogEntry'];
 export type AdminMarketReviewItem = components['schemas']['AdminMarketReviewItem'];
 /**
+ * 시드 시장 일괄 개장 (ADR-0213): the summary (`GET /admin/seed-opening` — the counts by state, what
+ * the excluded ones miss, the creators and the batches), one batch, one seed 개장 예정 market by
+ * state, one pending review of a batch, and each write's body and per-market result.
+ */
+export type AdminSeedOpening = components['schemas']['AdminSeedOpening'];
+export type AdminSeedOpeningBatch = components['schemas']['AdminSeedOpeningBatch'];
+export type AdminSeedOpeningCandidate = components['schemas']['AdminSeedOpeningCandidate'];
+export type AdminSeedOpeningReview = components['schemas']['AdminSeedOpeningReview'];
+export type PrepareSeedOpeningBody = components['schemas']['PrepareSeedOpeningBody'];
+export type ApproveSeedOpeningBody = components['schemas']['ApproveSeedOpeningBody'];
+export type SeedOpeningPrepareResult = components['schemas']['SeedOpeningPrepareResult'];
+export type SeedOpeningApproveResult = components['schemas']['SeedOpeningApproveResult'];
+export type SeedOpeningError = components['schemas']['SeedOpeningError'];
+/**
  * 규칙 버전과 보충 (#80, ADR-0101): one rule version as the public detail lists it
  * (`Market.ruleVersions`: its full text, changed items, reason and time) and as the admin's
  * (`AdminMarket.ruleVersions`, with who asked for it and made it and the 정산 영향 검토), a version's
