@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buddha 베타 UI 프로토타입</title>
+<style>
+/* 한 개의 마크업에 두 가지 테마(clean / dolmaeng)를 CSS 변수로 입힌다. 기획서 10.1: 디자인은 교체 가능하게 */
+:root{
+  --font:-apple-system,"Apple SD Gothic Neo","Pretendard","Noto Sans KR",sans-serif;
+  --mono:"SF Mono",Menlo,monospace;
+}
+body[data-theme="clean"]{
+  --bg:#F4F6F8;--card:#fff;--ink:#17191C;--sub:#667085;--line:#E3E7EC;--soft:#F0F3F6;
+  --acc:#3182F6;--acc-ink:#fff;--acc-soft:#E8F1FE;
+  --yes:#1B64DA;--yes-bg:#E8F1FE;--yes-line:#BBD3F8;
+  --no:#E5484D;--no-bg:#FDECEC;--no-line:#F5C2C4;
+  --warn:#B7791F;--warn-bg:#FDF4E3;
+  --r:10px;--r-sm:7px;--r-pill:7px;--bw:1px;--shadow:none;--btn-shadow:none;--head:#fff;--tag:#EEF1F5;--tagink:#51596A;
+}
+body[data-theme="dolmaeng"]{
+  --bg:#FFF8EC;--card:#fff;--ink:#3B3226;--sub:#8E7F68;--line:#F0DFBC;--soft:#FFF1D6;
+  --acc:#E8833A;--acc-ink:#fff;--acc-soft:#FFE9D2;
+  --yes:#1F9A63;--yes-bg:#DDF5E8;--yes-line:#A9E3C4;
+  --no:#E0504E;--no-bg:#FFE3E1;--no-line:#F5B8B6;
+  --warn:#B7791F;--warn-bg:#FFF0CC;
+  --r:24px;--r-sm:14px;--r-pill:99px;--bw:3px;--shadow:0 5px 0 var(--line);--btn-shadow:0 4px 0 rgba(0,0,0,.14);--head:#fff;--tag:#FFF1D6;--tagink:#C0651E;
+}
+*{box-sizing:border-box;margin:0}
+html,body{background:var(--bg)}
+body{font-family:var(--font);color:var(--ink);font-size:14px;line-height:1.55;transition:background .2s}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+
+/* 상단 프로토타입 도구줄 */
+.tool{position:sticky;top:0;z-index:50;background:#111418;color:#fff;display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:9px 20px;font-size:13px}
+.tool b{font-weight:800}
+.seg{display:flex;background:#2A2F36;border-radius:8px;padding:3px;gap:2px}
+.seg button{padding:5px 12px;border-radius:6px;font-weight:700;color:#B8C0CC;font-size:13px}
+.seg button.on{background:#fff;color:#111418}
+.tool .scr{margin-left:auto}
+.notice{background:#FFF8E1;color:#6B4E00;font-size:12px;padding:6px 20px;border-bottom:1px solid #F0E2B2}
+
+/* 스테이지 */
+.stagewrap{padding:20px;display:flex;justify-content:center}
+.stage{container-type:inline-size;width:100%;max-width:1240px;background:var(--bg);position:relative}
+.stage.mobile{max-width:390px;border:10px solid #111418;border-radius:42px;overflow:hidden;min-height:820px;background:var(--bg)}
+.app{min-height:700px;display:flex;flex-direction:column}
+
+/* 헤더 */
+.hd{background:var(--head);border-bottom:var(--bw) solid var(--line);display:flex;align-items:center;gap:18px;padding:12px 28px;position:relative}
+.logo{display:flex;align-items:center;gap:8px;font-weight:900;font-size:21px;letter-spacing:-.5px;cursor:pointer}
+body[data-theme="clean"] .logo i{width:11px;height:11px;background:var(--acc);border-radius:3px}
+body[data-theme="clean"] .logo .peb{display:none}
+body[data-theme="dolmaeng"] .logo{color:var(--acc);font-size:25px}
+body[data-theme="dolmaeng"] .logo i{display:none}
+.peb{display:inline-block;width:30px;height:24px}
+.search{flex:1;max-width:380px;background:var(--soft);border-radius:var(--r-pill);padding:9px 16px;color:var(--sub);font-size:13px}
+.sp{flex:1}
+.iconbtn{min-width:36px;height:36px;padding:0 10px;font-size:12px;font-weight:800;border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;background:var(--soft);font-size:15px;position:relative}
+.iconbtn .dot{position:absolute;top:6px;right:7px;width:8px;height:8px;border-radius:50%;background:var(--no)}
+.bal{font-weight:800;background:var(--soft);padding:8px 13px;border-radius:var(--r-pill)}
+.bal small{color:var(--sub);font-weight:600;margin-right:5px}
+.btn{border-radius:var(--r-sm);padding:9px 16px;font-weight:800;background:var(--acc);color:var(--acc-ink);box-shadow:var(--btn-shadow)}
+body[data-theme="dolmaeng"] .btn{border-radius:var(--r-pill)}
+.btn.ghost{background:var(--soft);color:var(--ink);box-shadow:none}
+.btn.line{background:var(--card);border:var(--bw) solid var(--line);color:var(--ink);box-shadow:none}
+.btn.sm{padding:6px 12px;font-size:12px}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+
+.cats{background:var(--head);border-bottom:var(--bw) solid var(--line);display:flex;gap:6px;padding:0 28px;overflow-x:auto}
+.cats button{padding:12px 12px;font-weight:700;color:var(--sub);border-bottom:3px solid transparent;white-space:nowrap}
+.cats button.on{color:var(--ink);border-color:var(--ink)}
+body[data-theme="dolmaeng"] .cats button.on{border-color:var(--acc);color:var(--acc)}
+
+.main{padding:22px 28px 40px;flex:1}
+.sec{margin-top:26px}
+.sec:first-child{margin-top:0}
+.sech{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.sech h2{font-size:18px;letter-spacing:-.3px;font-weight:800}
+.sech a,.sech button{color:var(--sub);font-size:13px;font-weight:700}
+
+.card{background:var(--card);border:var(--bw) solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.pad{padding:18px 20px}
+
+/* 칩·배지 */
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;padding:2px 8px;border-radius:var(--r-pill);background:var(--tag);color:var(--tagink);white-space:nowrap}
+.tag.rec{background:var(--acc-soft);color:var(--acc)}
+.tag.new{background:var(--yes-bg);color:var(--yes)}
+.tag.soon{background:var(--no-bg);color:var(--no)}
+.tag.live{background:var(--no);color:#fff}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
+.chip{padding:7px 14px;border-radius:var(--r-pill);background:var(--card);border:var(--bw) solid var(--line);font-weight:700;font-size:13px;white-space:nowrap}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+/* 온보딩 안내 */
+.guide{display:flex;gap:16px;align-items:center;background:var(--acc-soft);border-radius:var(--r);padding:14px 20px;margin-bottom:22px}
+.guide .peb{width:52px;height:42px;flex:none}
+body[data-theme="clean"] .guide .peb{display:none}
+.guide b{font-weight:800}
+.guide p{color:var(--sub);font-size:13px}
+.guide .btn{margin-left:auto;white-space:nowrap}
+
+/* 시장 카드 */
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+.mk{padding:16px 18px;display:flex;flex-direction:column;gap:10px;cursor:pointer;transition:transform .12s}
+.mk:hover{transform:translateY(-2px)}
+.mk .top{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mk .ttl{display:flex;gap:12px;align-items:flex-start}
+.thumb{width:44px;height:44px;flex:none;border-radius:var(--r-sm);background:var(--soft);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;color:var(--acc)}
+body[data-theme="dolmaeng"] .thumb{font-size:24px;background:var(--acc-soft)}
+.mk h3{font-size:15px;line-height:1.45;font-weight:800;letter-spacing:-.3px}
+.mk .meta{display:flex;justify-content:space-between;color:var(--sub);font-size:12px;font-weight:600}
+.last{display:flex;align-items:baseline;gap:6px}
+.last b{font-size:24px;font-weight:900;letter-spacing:-1px}
+.last small{color:var(--sub);font-size:12px}
+.yn{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.yb{padding:10px 8px;border-radius:var(--r-sm);font-weight:800;font-size:13px;text-align:center;border:var(--bw) solid transparent}
+.yb.y{background:var(--yes-bg);color:var(--yes);border-color:var(--yes-line)}
+.yb.n{background:var(--no-bg);color:var(--no);border-color:var(--no-line)}
+.yb small{display:block;font-weight:600;font-size:11px;opacity:.75}
+body[data-theme="dolmaeng"] .yb{box-shadow:0 3px 0 var(--yes-line)}
+body[data-theme="dolmaeng"] .yb.n{box-shadow:0 3px 0 var(--no-line)}
+
+/* 주요 이슈 */
+.hero{padding:22px 24px;display:flex;flex-direction:column;gap:12px;cursor:pointer}
+.hero h3{font-size:20px;font-weight:900;letter-spacing:-.5px;line-height:1.4}
+.hero .last b{font-size:36px}
+.herogrid{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:16px}
+.hero.main1{background:linear-gradient(180deg,var(--card),var(--acc-soft))}
+
+/* 상세 */
+.crumb{color:var(--sub);font-size:13px;margin-bottom:10px}
+.crumb button{color:var(--sub);font-weight:700}
+.detail{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:22px;align-items:start}
+.dh h1{font-size:26px;font-weight:900;letter-spacing:-.6px;line-height:1.35;margin:8px 0 12px}
+.sumrow{display:flex;gap:26px;flex-wrap:wrap;margin-bottom:14px;align-items:flex-end}
+.sumrow div small{display:block;color:var(--sub);font-size:12px;font-weight:600}
+.sumrow div b{font-size:17px;font-weight:800}
+.sumrow .big b{font-size:30px;letter-spacing:-1px;font-weight:900}
+.rule{padding:16px 18px;margin-bottom:16px}
+.rulegrid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.rulegrid small{display:block;color:var(--sub);font-size:11px;font-weight:700;margin-bottom:2px}
+.rulegrid b{font-size:13px;font-weight:800;line-height:1.4;display:block}
+.rule .more{margin-top:10px;color:var(--acc);font-weight:800;font-size:13px}
+.charthd{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.rng button{padding:4px 10px;border-radius:var(--r-pill);font-weight:700;color:var(--sub);font-size:12px}
+.rng button.on{background:var(--ink);color:#fff}
+.chartbox{position:relative}
+.chartbox svg{width:100%;height:auto;display:block}
+.chartnote{color:var(--sub);font-size:12px;margin-top:4px}
+.empty{padding:34px 14px;text-align:center;color:var(--sub)}
+.empty b{display:block;color:var(--ink);font-size:15px;margin-bottom:2px}
+.empty .peb{width:56px;height:45px;margin-bottom:8px}
+body[data-theme="clean"] .empty .peb{display:none}
+.mid{display:grid;grid-template-columns:1.15fr 1fr;gap:16px;margin-top:16px}
+.ob{width:100%;border-collapse:collapse;font-size:13px}
+.ob td,.ob th{padding:5px 8px;text-align:right}
+.ob th{color:var(--sub);font-size:11px;font-weight:700}
+.ob td:first-child,.ob th:first-child{text-align:left}
+.ob tr.ask td:first-child{color:var(--no);font-weight:800}
+.ob tr.bid td:first-child{color:var(--yes);font-weight:800}
+.ob tr.row{cursor:pointer}.ob tr.row:hover{background:var(--soft)}
+.ob .bar{position:relative}
+.ob .bar i{position:absolute;top:2px;bottom:2px;right:0;opacity:.14;border-radius:3px}
+.ob tr.ask .bar i{background:var(--no)}.ob tr.bid .bar i{background:var(--yes)}
+.ob .spread td{text-align:center;color:var(--sub);font-size:12px;background:var(--soft)}
+.tabs{display:flex;gap:20px;border-bottom:var(--bw) solid var(--line);margin:20px 0 14px}
+.tabs button{padding:0 0 10px;font-weight:800;color:var(--sub);border-bottom:3px solid transparent}
+.tabs button.on{color:var(--ink);border-color:var(--ink)}
+.prose p{margin:6px 0;color:#444b57}
+body[data-theme="dolmaeng"] .prose p{color:#5a4d3a}
+.prose h4{margin:14px 0 4px;font-size:14px;font-weight:800}
+.tl{list-style:none;padding:0}
+.tl li{display:grid;grid-template-columns:130px 1fr auto;gap:10px;padding:10px 0;border-bottom:1px dashed var(--line);align-items:center}
+.tl li:last-child{border:0}
+.tl .st{font-size:12px;font-weight:800;padding:2px 8px;border-radius:var(--r-pill);background:var(--soft);color:var(--sub)}
+.tl .st.cur{background:var(--acc);color:#fff}
+.tl .st.done{background:var(--yes-bg);color:var(--yes)}
+.pay{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:8px 0 12px}
+.pay div{padding:12px;border-radius:var(--r-sm);background:var(--soft);text-align:center}
+.pay small{display:block;color:var(--sub);font-size:12px}
+.pay b{font-size:16px;font-weight:900}
+.cm{padding:12px 0;border-bottom:1px solid var(--line)}
+.cm b{font-weight:800}.cm small{color:var(--sub);margin-left:6px}
+.cm p{margin-top:2px}
+
+/* 주문 패널 */
+.ticket{padding:18px;position:sticky;top:62px}
+.tk-h{font-weight:800;font-size:14px;margin-bottom:12px;display:flex;justify-content:space-between}
+.sidepick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.sidepick button{padding:11px 6px;border-radius:var(--r-sm);border:var(--bw) solid var(--line);font-weight:800;color:var(--sub);background:var(--card)}
+.sidepick button small{display:block;font-weight:600;font-size:11px}
+.sidepick button.y.on{background:var(--yes-bg);border-color:var(--yes);color:var(--yes)}
+.sidepick button.n.on{background:var(--no-bg);border-color:var(--no);color:var(--no)}
+.mini{display:flex;gap:6px;margin-bottom:12px}
+.mini button{flex:1;padding:7px 0;border-radius:var(--r-sm);background:var(--soft);font-weight:700;font-size:13px;color:var(--sub)}
+.mini button.on{background:var(--ink);color:#fff}
+.lab{font-size:12px;color:var(--sub);font-weight:700;margin-bottom:4px;display:flex;justify-content:space-between}
+.field{display:flex;align-items:center;border:var(--bw) solid var(--line);border-radius:var(--r-sm);padding:4px 12px;margin-bottom:10px;background:var(--card)}
+.field input{flex:1;border:0;outline:0;font:inherit;font-size:19px;font-weight:800;padding:7px 0;width:100%;background:transparent;color:var(--ink)}
+.field span{color:var(--sub);font-weight:700;font-size:13px}
+.qk{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
+.qk button{padding:6px 0;border-radius:var(--r-sm);background:var(--soft);font-size:12px;font-weight:700;color:var(--sub)}
+.sum{border-top:1px dashed var(--line);padding-top:10px;margin-bottom:12px}
+.sum div{display:flex;justify-content:space-between;padding:3px 0;color:var(--sub);font-size:13px}
+.sum b{color:var(--ink);font-weight:800}
+.sum .pr b{color:var(--yes)}
+.go{width:100%;padding:14px;border-radius:var(--r-sm);font-weight:900;font-size:15px;color:#fff;background:var(--yes);box-shadow:var(--btn-shadow)}
+.go.no{background:var(--no)}
+.go[disabled]{background:#AAB1BC;box-shadow:none;cursor:not-allowed}
+body[data-theme="dolmaeng"] .go{border-radius:var(--r-pill)}
+.hold{background:var(--soft);border-radius:var(--r-sm);padding:10px 12px;font-size:13px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center}
+.fine{color:var(--sub);font-size:11px;text-align:center;margin-top:10px}
+
+/* 배너 */
+.banner{display:flex;flex-direction:column;gap:3px;align-items:stretch;padding:13px 16px;border-radius:var(--r);margin-bottom:14px;font-size:13px;border:var(--bw) solid var(--line);background:var(--card)}
+.banner b{display:block;font-size:14px}
+.banner.warn{background:var(--warn-bg);border-color:#EBD29B}
+.banner.stop{background:var(--no-bg);border-color:var(--no-line)}
+.banner.ok{background:var(--yes-bg);border-color:var(--yes-line)}
+.banner.info{background:var(--acc-soft);border-color:transparent}
+.banner small{display:block;color:var(--sub);margin-top:3px}
+.stsel{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.stsel span{font-size:12px;color:var(--sub);font-weight:700;margin-right:4px}
+.stsel button{padding:4px 10px;border-radius:var(--r-pill);border:1px solid var(--line);font-size:12px;font-weight:700;color:var(--sub);background:var(--card)}
+.stsel button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+/* 모달 */
+.modal{position:fixed;inset:0;background:rgba(15,18,24,.45);display:flex;align-items:center;justify-content:center;z-index:60;padding:16px}
+#modalroot{--r:inherit}
+.mbox{background:var(--card);border-radius:var(--r);width:100%;max-width:400px;padding:22px;border:var(--bw) solid var(--line)}
+.mbox h3{font-size:17px;font-weight:900;margin-bottom:12px}
+.mbox .sum div{font-size:14px}
+.mbtns{display:grid;grid-template-columns:1fr 1.4fr;gap:8px;margin-top:6px}
+.mbtns .go{padding:12px}
+
+/* 표 */
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{color:var(--sub);font-size:12px;font-weight:700;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+.tbl td{padding:11px 10px;border-bottom:1px solid var(--line)}
+.tbl tr:last-child td{border:0}
+.tbl .r{text-align:right}
+.pos{color:var(--yes);font-weight:800}.neg{color:var(--no);font-weight:800}
+.assets{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px}
+.assets .card{padding:16px 18px}
+.assets small{color:var(--sub);font-weight:700;font-size:12px}
+.assets b{display:block;font-size:24px;font-weight:900;letter-spacing:-.6px}
+
+/* 관리자 */
+.admin{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.chk{list-style:none;padding:0}
+.chk li{display:flex;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13px}
+.chk li:last-child{border:0}
+.ic{flex:none;width:20px;height:20px;border-radius:50%;font-size:11px;font-weight:900;display:flex;align-items:center;justify-content:center;color:#fff}
+.ic.ok{background:var(--yes)}.ic.wr{background:#D69A1B}.ic.er{background:var(--no)}
+.meter{height:10px;background:var(--soft);border-radius:99px;position:relative;margin:8px 0 4px;overflow:visible}
+.meter i{display:block;height:100%;border-radius:99px;background:var(--acc)}
+.meter u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--sub);opacity:.6}
+.kv{display:flex;justify-content:space-between;padding:6px 0;font-size:13px;border-bottom:1px dashed var(--line)}
+.kv span{color:var(--sub)}
+
+/* 하단 탭 (모바일) */
+.bnav{display:none;position:sticky;bottom:0;background:var(--head);border-top:var(--bw) solid var(--line);justify-content:space-around;padding:8px 0 16px;z-index:20}
+.bnav button{display:flex;flex-direction:column;align-items:center;font-size:11px;font-weight:700;color:var(--sub);gap:2px}
+.bnav button.on{color:var(--acc)}
+.bnav button span{font-size:19px}
+.mbar{display:none;position:sticky;bottom:60px;z-index:21;background:var(--head);border-top:var(--bw) solid var(--line);padding:10px 14px;gap:8px;grid-template-columns:1fr 1fr}
+
+/* 모바일 전환(컨테이너 폭 기준) */
+@container (max-width:860px){
+  .hd{padding:10px 16px;gap:10px}.search,.hd .btn.dsk,.hd .bal small{display:none}
+  .cats{padding:0 10px}
+  .main{padding:16px 16px 24px}
+  .grid3,.grid2,.herogrid{grid-template-columns:1fr}
+  .detail{grid-template-columns:1fr}
+  .ticket{position:static}
+  .rulegrid{grid-template-columns:1fr 1fr}
+  .mid{grid-template-columns:1fr}
+  .assets{grid-template-columns:1fr 1fr}
+  .admin{grid-template-columns:1fr}
+  .guide{flex-wrap:wrap}.guide .btn{margin-left:0}
+  .tl li{grid-template-columns:100px 1fr}
+  .tl li>:last-child{display:none}
+  .bnav{display:flex}
+  .mbar.show{display:grid}
+  .dh h1{font-size:21px}
+  .pay{grid-template-columns:1fr}
+  .ticket-wrap.m-hidden{display:none}
+}
+</style>
+</head>
+<body data-theme="clean">
+<div class="tool">
+  <b>Buddha 베타 UI</b>
+  <div class="seg" id="seg-theme"><button data-v="clean" class="on">클린</button><button data-v="dolmaeng">돌맹</button></div>
+  <div class="seg" id="seg-dev"><button data-v="desktop" class="on">데스크톱</button><button data-v="mobile">모바일</button></div>
+  <div class="seg scr" id="seg-scr"></div>
+</div>
+<div class="notice">모든 시장 제목·수치·사용자 이름은 예시용 가상 데이터입니다. 서비스명은 임시로 Buddha를 사용했습니다.</div>
+<div class="stagewrap"><div class="stage" id="stage"><div class="app" id="app"></div></div></div>
+<div id="modalroot"></div>
+
+<script>
+/* ---------- 데이터 ---------- */
+var CATS=['전체','관심','정치·정책','경제·기업','사회·교육','과학·IT','문화·엔터'];
+var ICON={'정치·정책':['정','🏛️'],'경제·기업':['경','📈'],'사회·교육':['사','🎓'],'과학·IT':['IT','🤖'],'문화·엔터':['문','🎬']};
+var M=[
+ {id:1,t:'12월 금융통화위원회에서 기준금리가 동결될까요?',c:'경제·기업',topic:'기준금리',last:72,at:'3분 전',y:73,n:29,left:'D-24',p:3902,b:['운영 추천']},
+ {id:2,t:'이번 주 금요일까지 서울에 첫눈이 관측될까요?',c:'사회·교육',topic:'날씨',last:61,at:'8분 전',y:63,n:39,left:'22시간 남음',p:1284,b:['마감 임박']},
+ {id:3,t:'올해 수능 영어 1등급 비율이 5% 이상일까요?',c:'사회·교육',topic:'수능',last:44,at:'12분 전',y:46,n:56,left:'D-31',p:2210,b:['신규']},
+ {id:4,t:'내년도 예산안이 법정 기한 안에 본회의를 통과할까요?',c:'정치·정책',topic:'예산안',last:38,at:'1시간 전',y:40,n:62,left:'D-18',p:1730,b:[]},
+ {id:5,t:'이번 달 안에 대형 AI 모델 신규 발표가 3건 이상 나올까요?',c:'과학·IT',topic:'AI',last:66,at:'5분 전',y:68,n:34,left:'D-14',p:2954,b:['운영 추천']},
+ {id:6,t:'이번 주말 박스오피스 1위 영화가 관객 100만 명을 넘을까요?',c:'문화·엔터',topic:'박스오피스',last:35,at:'20분 전',y:37,n:65,left:'D-3',p:2017,b:[]},
+ {id:7,t:'다음 달 소비자물가 상승률이 2.0% 이하일까요?',c:'경제·기업',topic:'물가',last:57,at:'35분 전',y:59,n:43,left:'D-21',p:1560,b:['신규']}
+];
+var SETTLED=[
+ {t:'지난주 한국 대표 게임 신작이 출시 첫날 서버 점검 없이 운영될까요?',r:'NO',c:'과학·IT',pay:'NO 계약 100 Coin 지급'},
+ {t:'지난 금요일 종합주가지수가 직전 거래일보다 상승 마감했을까요?',r:'YES',c:'경제·기업',pay:'YES 계약 100 Coin 지급'}
+];
+var TOPICS=['기준금리','수능','AI','지방선거','예산안','날씨'];
+
+/* ---------- 상태 ---------- */
+var S={theme:'clean',dev:'desktop',scr:'home',cat:'전체',mid:1,side:'YES',act:'매수',type:'즉시',qty:20,limit:63,range:'1일',tab:'규칙·근거',state:'normal',confirm:false,sheet:false,adm:'질문 검토',topicSel:'기준금리'};
+var SCR=[['home','홈'],['market','시장 상세·거래'],['topic','주제'],['my','MY'],['admin','관리자']];
+
+/* ---------- 도우미 ---------- */
+function $(s){return document.querySelector(s)}
+function pebble(){return '<svg class="peb" viewBox="0 0 60 48"><ellipse cx="30" cy="26" rx="27" ry="20" fill="#C9B79C"/><ellipse cx="25" cy="31" rx="20" ry="13" fill="#B39F82" opacity=".35"/><circle cx="21" cy="24" r="2.6" fill="#3B3226"/><circle cx="39" cy="24" r="2.6" fill="#3B3226"/><path d="M26 31q4 3 8 0" stroke="#3B3226" stroke-width="2" fill="none" stroke-linecap="round"/></svg>'}
+function fmt(n){return n.toLocaleString('ko-KR')}
+function mk(id){return M.filter(function(m){return m.id==id})[0]}
+function bdg(b){var c=b=='운영 추천'?'rec':b=='신규'?'new':'soon';return '<span class="tag '+c+'">'+b+'</span>'}
+function thumb(c){var i=ICON[c]||['?','•'];return '<div class="thumb">'+(S.theme=='clean'?i[0]:i[1])+'</div>'}
+
+/* 시장 카드 */
+function card(m){
+ return '<article class="card mk" data-go="'+m.id+'"><div class="top"><span class="tag">'+m.c+'</span><span class="tag">'+m.topic+'</span>'+m.b.map(bdg).join('')+'</div>'+
+ '<div class="ttl">'+thumb(m.c)+'<h3>'+m.t+'</h3></div>'+
+ '<div class="last"><b class="num">'+m.last+'</b><small>Coin · 최근 체결 '+m.at+'</small></div>'+
+ '<div class="yn"><div class="yb y num">YES 구매 '+m.y+' Coin</div><div class="yb n num">NO 구매 '+m.n+' Coin</div></div>'+
+ '<div class="meta"><span>마감 '+m.left+'</span><span class="num">참여 '+fmt(m.p)+'명</span></div></article>'
+}
+function hero(m,big){
+ return '<article class="card hero'+(big?' main1':'')+'" data-go="'+m.id+'"><div class="top" style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag">'+m.c+'</span>'+m.b.map(bdg).join('')+'</div>'+
+ '<h3>'+m.t+'</h3><div class="last"><b class="num">'+m.last+'</b><small>Coin · 최근 체결 '+m.at+'</small></div>'+
+ '<div class="yn"><div class="yb y num">YES 구매 '+m.y+' Coin</div><div class="yb n num">NO 구매 '+m.n+' Coin</div></div>'+
+ '<div class="meta" style="display:flex;justify-content:space-between;color:var(--sub);font-size:12px;font-weight:600"><span>마감 '+m.left+'</span><span class="num">참여 '+fmt(m.p)+'명</span></div></article>'
+}
+
+/* ---------- 공통 헤더 ---------- */
+function header(){
+ return '<header class="hd"><div class="logo" data-scr="home">'+pebble()+'<i></i>Buddha</div><div class="search">시장·주제 검색</div><div class="sp"></div>'+
+ '<button class="iconbtn" aria-label="알림">'+(S.theme=='clean'?'알림':'🔔')+'<span class="dot"></span></button><span class="bal num"><small>보유</small>12,450 Coin</span><button class="btn ghost dsk" data-scr="my">MY</button></header>'
+}
+function bnav(){
+ var it=[['home','홈','🏠'],['topic','주제','🧭'],['market','거래','📊'],['my','MY','👤']];
+ return '<nav class="bnav">'+it.map(function(x){return '<button class="'+(S.scr==x[0]?'on':'')+'" data-scr="'+x[0]+'">'+(S.theme=='clean'?'<span style="font-size:14px;font-weight:800">'+x[1]+'</span>':'<span>'+x[2]+'</span>'+x[1])+'</button>'}).join('')+'</nav>'
+}
+
+/* ---------- 홈 ---------- */
+function home(){
+ var list=M.filter(function(m){return S.cat=='전체'||S.cat=='관심'||m.c==S.cat});
+ var soon=M.filter(function(m){return m.b.indexOf('마감 임박')>=0});
+ var cats='<div class="cats">'+CATS.map(function(c){return '<button class="'+(S.cat==c?'on':'')+'" data-cat="'+c+'">'+c+'</button>'}).join('')+'</div>';
+ var h='<div class="main">';
+ h+='<div class="guide">'+pebble()+'<div><b>정답이면 계약 1개당 100 Coin을 받아요</b><p>YES 63 Coin에 사서 맞히면 37 Coin 이익. 틀리면 0 Coin이에요. 언제든 중간에 팔 수도 있어요.</p></div><button class="btn line sm">처음이세요? 3분 가이드</button></div>';
+ h+='<div class="sec"><div class="sech"><h2>추천 주제</h2></div><div class="chips">'+TOPICS.map(function(t){return '<button class="chip" data-topic="'+t+'">'+t+'</button>'}).join('')+'</div></div>';
+ h+='<div class="sec"><div class="sech"><h2>주요 이슈</h2><span style="color:var(--sub);font-size:12px">운영자 편성</span></div><div class="herogrid">'+hero(M[0],true)+hero(M[4])+hero(M[1])+'</div></div>';
+ h+='<div class="sec"><div class="sech"><h2>거래 가능한 시장</h2><span style="color:var(--sub);font-size:12px">'+list.length+'개</span></div><div class="grid3">'+list.map(card).join('')+'</div></div>';
+ h+='<div class="sec"><div class="sech"><h2>마감 임박</h2></div><div class="grid3">'+soon.map(card).join('')+'</div></div>';
+ h+='<div class="sec"><div class="sech"><h2>최근 정산된 시장</h2></div><div class="grid2">'+SETTLED.map(function(s){return '<div class="card pad"><div style="display:flex;gap:6px;margin-bottom:8px"><span class="tag">'+s.c+'</span><span class="tag new">정산 완료</span></div><h3 style="font-size:15px;font-weight:800;line-height:1.45">'+s.t+'</h3><p style="margin-top:8px;color:var(--sub);font-size:13px">확정 결과 <b style="color:var(--ink)">'+s.r+'</b> · '+s.pay+'</p></div>'}).join('')+'</div></div>';
+ h+='</div>';
+ return cats+h
+}
+
+/* ---------- 차트 ---------- */
+var SERIES={
+ '1시간':[[0,66],[8,67],[15,65],[24,68],[31,70],[40,71],[48,70],[56,72],[60,72]],
+ '1일':[[0,58],[10,60],[20,57],[30,63],[40,66],[50,64],[60,69],[70,68],[80,71],[90,70],[100,72]],
+ '1주':[[0,52],[14,55],[28,50],[42,58],[56,62],[70,66],[84,70],[100,72]],
+ '전체':[[0,50],[12,54],[24,61],[36,57],[48,64],[60,68],[72,66],[86,71],[100,72]]
+};
+function chart(){
+ var W=640,H=230,pl=34,pr=10,pt=12,pb=22;
+ var s=SERIES[S.range];
+ if(S.state=='notrade'){return '<div class="empty">'+pebble()+'<b>아직 체결이 없어요</b>실제 체결이 생기면 차트가 시작돼요. 아래 호가는 지금도 거래할 수 있어요.</div>'}
+ function x(v){return pl+(W-pl-pr)*v/100}
+ function y(p){return pt+(H-pt-pb)*(1-(p-40)/50)}
+ var g='';[40,55,70,85].forEach(function(p){g+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y(p)+'" y2="'+y(p)+'" stroke="var(--line)"/><text x="4" y="'+(y(p)+4)+'" font-size="11" fill="var(--sub)">'+p+'</text>'});
+ var pts=s.map(function(a){return x(a[0])+','+y(a[1])}).join(' ');
+ var area='M'+x(s[0][0])+','+y(s[0][1])+' '+s.slice(1).map(function(a){return 'L'+x(a[0])+','+y(a[1])}).join(' ')+' L'+x(100)+','+(H-pb)+' L'+x(0)+','+(H-pb)+'Z';
+ var lp=s[s.length-1];
+ /* 무거래 구간: 마지막 체결가 유지(점선) */
+ var gapStart=S.range=='1일'?72:null;
+ var gap=gapStart?'<rect x="'+x(gapStart)+'" y="'+pt+'" width="'+(x(100)-x(gapStart))+'" height="'+(H-pt-pb)+'" fill="var(--soft)" opacity=".7"/>':'';
+ return '<div class="chartbox"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="YES 체결가 차트"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--acc)" stop-opacity=".22"/><stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>'+g+gap+
+ '<path d="'+area+'" fill="url(#ga)"/><polyline points="'+pts+'" fill="none" stroke="var(--acc)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>'+
+ '<circle cx="'+x(lp[0])+'" cy="'+y(lp[1])+'" r="4.5" fill="var(--acc)"/><rect x="'+(x(lp[0])-72)+'" y="'+(y(lp[1])-34)+'" width="96" height="24" rx="6" fill="var(--ink)"/><text x="'+(x(lp[0])-64)+'" y="'+(y(lp[1])-18)+'" font-size="11" fill="#fff" font-weight="700">72 · 14:32 체결</text>'+
+ '<text x="'+pl+'" y="'+(H-4)+'" font-size="11" fill="var(--sub)">'+(S.range=='1시간'?'13:35':S.range=='1일'?'어제 14:35':S.range=='1주'?'11/9':'공개')+'</text><text x="'+(W-pr)+'" y="'+(H-4)+'" font-size="11" fill="var(--sub)" text-anchor="end">지금</text></svg></div>'+
+ '<p class="chartnote">YES 기준 실제 체결가입니다. 체결이 없는 구간은 마지막 체결가를 유지하고 회색으로 표시해요.'+(gapStart?' (현재 14:32 이후 무거래)':'')+'</p>'
+}
+
+/* ---------- 호가 ---------- */
+function book(){
+ var asks=[[66,40],[65,25],[64,60],[63,30]],bids=[[61,50],[60,80],[58,120],[55,200]];
+ if(S.state=='thin'){asks=[[66,4],[65,2]];bids=[[60,5]]}
+ var max=200;
+ function row(k,a){return '<tr class="'+k+' row" data-px="'+a[0]+'"><td class="num">'+a[0]+'</td><td class="num bar"><i style="width:'+Math.max(8,a[1]/max*100)+'%"></i>'+a[1]+'</td><td class="num">'+a[1]+'</td></tr>'}
+ var h='<table class="ob"><thead><tr><th>YES 가격</th><th>수량</th><th>누적</th></tr></thead><tbody>';
+ h+=asks.map(function(a){return row('ask',a)}).join('');
+ h+='<tr class="spread"><td colspan="3">최근 체결 72 · 스프레드 '+(asks[asks.length-1][0]-bids[0][0])+' Coin</td></tr>';
+ h+=bids.map(function(a){return row('bid',a)}).join('');
+ h+='</tbody></table><p class="chartnote">행을 누르면 지정가 가격이 채워져요. 자동으로 제출되지 않아요. NO 보완 표시도 같은 원주문을 한 번만 집계해요.</p>';
+ return h
+}
+
+/* ---------- 시장 상세 ---------- */
+var STATES=[['normal','거래 중'],['notrade','첫 체결 전'],['thin','호가 부족'],['protect','봇 보호'],['halt','시장 중단'],['delay','판정 지연'],['prov','잠정 결과'],['settled','정산 완료']];
+function banner(){
+ var s=S.state;
+ if(s=='thin')return '<div class="banner warn"><b>호가가 부족해요</b><div>원하는 수량의 일부만 체결될 수 있어요.<small>남은 수량은 지정가 주문으로 대기시킬 수 있어요. 최대 매수가는 확인 화면에서 확인하세요.</small></div></div>';
+ if(s=='protect')return '<div class="banner info"><b>운영 봇이 보호 상태예요</b><div>시장은 계속 거래할 수 있어요. 봇 호가 수량이 줄거나 한쪽 호가가 비어 있을 수 있어요.<small>마지막 갱신 14:32:10</small></div></div>';
+ if(s=='halt')return '<div class="banner stop"><b>거래가 일시 중단됐어요</b><div>사유: 판정에 영향을 줄 수 있는 공식 발표 가능성 확인 중<small>확인 시각 14:30 · 다음 안내 예정 15:00 · 중단 중에는 새 주문과 취소 외 거래가 제한돼요.</small></div></div>';
+ if(s=='delay')return '<div class="banner warn"><b>판정이 지연되고 있어요</b><div>사유: 공식 출처의 결과 게시가 아직 확인되지 않았어요.<small>다음 검토 시각 12/11 16:00 · 최종 확인 기한 12/13 · 지급·정산 기준은 변하지 않아요.</small></div></div>';
+ if(s=='prov')return '<div class="banner info"><b>잠정 결과: YES</b><div>한국은행 보도자료(12/11 10:02) 기준으로 기준금리가 직전 수준으로 유지되었어요.<small>이의 신청 기한 12/12 10:02까지 · 기한 후 결과가 확정되고 정산돼요.</small></div></div>';
+ if(s=='settled')return '<div class="banner ok"><b>정산이 완료됐어요 · 내 지급액 +2,000 Coin</b><div>확정 결과 YES · YES 20계약 × 100 Coin<small>12/12 10:10 정산 · 내 순이익 +720 Coin</small></div></div>';
+ return '';
+}
+function market(){
+ var m=mk(S.mid)||M[0];
+ var closed=['halt','delay','prov','settled'].indexOf(S.state)>=0;
+ var lastTxt=S.state=='notrade'?'체결 없음':'72';
+ var h='<div class="main"><div class="crumb"><button data-scr="home">홈</button> › '+m.c+' › '+m.topic+'</div>';
+ h+='<div class="stsel"><span>상태 미리보기</span>'+STATES.map(function(a){return '<button class="'+(S.state==a[0]?'on':'')+'" data-state="'+a[0]+'">'+a[1]+'</button>'}).join('')+'</div>';
+ h+='<div class="detail"><div>';
+ h+='<div class="dh"><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag">'+m.c+'</span><span class="tag">'+m.topic+'</span>'+(closed?'<span class="tag">거래 종료</span>':'<span class="tag live">거래 중</span>')+'</div><h1>'+m.t+'</h1>';
+ h+='<div class="sumrow"><div class="big"><small>최근 체결가 (YES)</small><b class="num">'+lastTxt+(S.state=='notrade'?'':' Coin')+'</b><small>'+(S.state=='notrade'?'첫 체결 전':'14:32 체결')+'</small></div><div><small>거래 마감</small><b class="num">12/10 17:00 KST</b></div><div><small>판정 예정</small><b class="num">12/11 10:00 KST</b></div><div><small>참여자</small><b class="num">'+fmt(m.p)+'명</b></div><div style="margin-left:auto;display:flex;gap:6px"><button class="btn line sm">☆ 관심</button><button class="btn line sm">공유</button></div></div></div>';
+ h+=banner();
+ h+='<div class="card rule"><div class="rulegrid"><div><small>YES 조건</small><b>12월 금통위 결과에서 기준금리가 직전 수준 유지로 의결</b></div><div><small>거래 마감</small><b>12/10 17:00</b></div><div><small>판정 출처</small><b>한국은행 보도자료</b></div><div><small>정답 계약당</small><b>100 Coin</b></div><div><small>VOID 계약당</small><b>YES·NO 각 50 Coin</b></div></div><button class="more" data-tab="규칙·근거">전체 규칙 보기 ›</button></div>';
+ h+='<div class="card pad"><div class="charthd"><b>체결가 차트</b><div class="rng">'+['1시간','1일','1주','전체'].map(function(r){return '<button class="'+(S.range==r?'on':'')+'" data-range="'+r+'">'+r+'</button>'}).join('')+'</div></div>'+chart()+'</div>';
+ h+='<div class="mid"><div class="card pad"><b style="display:block;margin-bottom:6px">호가</b>'+book()+'</div><div class="card pad"><b style="display:block;margin-bottom:6px">최근 체결</b>'+trades()+'</div></div>';
+ h+=tabsBlock();
+ h+='<div class="sec"><div class="sech"><h2>같은 주제의 시장</h2></div><div class="grid3">'+M.filter(function(x){return x.id!=m.id}).slice(0,3).map(card).join('')+'</div></div>';
+ h+='</div><div class="ticket-wrap'+(S.dev=='mobile'?' m-hidden':'')+'">'+ticket(closed)+'</div></div></div>';
+ h+='<div class="mbar show"><button class="go no" data-open="NO">NO 구매 '+m.n+'</button><button class="go" data-open="YES">YES 구매 '+m.y+'</button></div>';
+ return h
+}
+function trades(){
+ if(S.state=='notrade')return '<div class="empty"><b>체결 내역이 없어요</b></div>';
+ var t=[['14:32','YES',72,10],['14:28','YES',71,5],['14:20','NO',29,12],['13:55','YES',70,30],['13:41','YES',70,8]];
+ return '<table class="tbl"><thead><tr><th>시각</th><th>방향</th><th class="r">가격</th><th class="r">수량</th></tr></thead><tbody>'+t.map(function(r){return '<tr><td class="num">'+r[0]+'</td><td class="'+(r[1]=='YES'?'pos':'neg')+'">'+r[1]+'</td><td class="r num">'+r[2]+'</td><td class="r num">'+r[3]+'</td></tr>'}).join('')+'</tbody></table>'
+}
+function tabsBlock(){
+ var T=['규칙·근거','지급·정산','진행 일정','토론'];
+ var h='<div class="tabs">'+T.map(function(t){return '<button class="'+(S.tab==t?'on':'')+'" data-tab="'+t+'">'+t+(t=='토론'?' 128':'')+'</button>'}).join('')+'</div><div class="card pad prose">';
+ if(S.tab=='규칙·근거')h+='<h4>배경</h4><p>통화당국이 다음 회의에서 정책금리를 조정할지에 대한 관심이 높아지고 있어요. 최근 물가와 환율 흐름을 종합해 시장 참가자의 전망이 갈리고 있습니다.</p><h4>YES 조건</h4><p>2026년 12월 금융통화위원회 본회의 결과 발표에서 기준금리가 직전 수준으로 유지되면 YES.</p><h4>NO 조건</h4><p>같은 발표에서 인상 또는 인하가 결정되면 NO. 발표가 이뤄지지 않은 경우는 NO가 아니라 지연·VOID 절차로 처리돼요.</p><h4>판정 기준 시점·대체 출처</h4><p>한국은행 보도자료 게시 시점 기준. 대체 출처는 한국은행 통화정책 결정문, 주요 통신사 속보 순서예요.</p><h4>변경 이력</h4><p style="color:var(--sub)">v3 · 11/15 10:20 · 대체 출처 순서 명확화 (관리자 승인)</p>';
+ if(S.tab=='지급·정산')h+='<div class="pay"><div><small>YES 결과</small><b>YES 100 · NO 0</b></div><div><small>NO 결과</small><b>NO 100 · YES 0</b></div><div><small>VOID</small><b>YES 50 · NO 50</b></div></div><p>VOID는 원금 환불이 아니에요. 매입 가격에 따라 손익이 생겨요. (예: YES를 70에 샀다면 VOID 시 50을 받아 -20)</p><h4>내 보유량 기준 예시</h4><p>YES 20계약 보유 시 YES 확정 +2,000 Coin / NO 확정 0 Coin / VOID +1,000 Coin</p>';
+ if(S.tab=='진행 일정')h+='<ul class="tl"><li><span class="st done">공개</span><span>11/15 09:00</span><span></span></li><li><span class="st '+(['normal','notrade','thin','protect','halt'].indexOf(S.state)>=0?'cur':'done')+'">거래 마감</span><span>12/10 17:00 KST</span><span></span></li><li><span class="st '+(S.state=='prov'?'cur':S.state=='settled'?'done':'')+'">잠정 결과</span><span>12/11 10:00 KST 예정</span><span></span></li><li><span class="st">이의 종료</span><span>잠정 결과 24시간 후</span><span></span></li><li><span class="st '+(S.state=='settled'?'cur':'')+'">정산</span><span>결과 확정 직후</span><span></span></li></ul><p style="color:var(--sub);font-size:12px">판정 예정 시각은 지급 완료 시각이 아니에요.</p>';
+ if(S.tab=='토론')h+=['점쟁이곰|근거 있음|지난 회의 의사록 톤이 아직 신중해서 동결 쪽이 맞다고 봄','눈치백단|근거 있음|환율이 변수라 변동 가능성 5% 정도는 남아있음','도토리|신고 가능|YES 계속 사는 중'].map(function(x){var a=x.split('|');return '<div class="cm"><b>'+a[0]+'</b><small>'+a[1]+'</small><p>'+a[2]+'</p></div>'}).join('');
+ return h+'</div>'
+}
+function ticket(closed){
+ var m=mk(S.mid)||M[0];
+ var yes=S.side=='YES';
+ var ask=yes?m.y:m.n,price=S.type=='즉시'?ask:S.limit;
+ var maxp=S.type=='즉시'?ask+5:S.limit;
+ var qty=Math.max(1,+S.qty||1);
+ var total=price*qty,payout=qty*100,profit=payout-total;
+ var dis=closed||S.state=='halt';
+ var h='<div class="card ticket"><div class="tk-h"><span>주문</span><span style="color:var(--sub);font-weight:600">가용 12,450 Coin</span></div>';
+ h+='<div class="hold"><span>내 보유 <b>YES 20계약</b> · 매도 가능 20</span><button class="btn ghost sm" data-act="매도">중도 매도</button></div>';
+ h+='<div class="sidepick"><button class="y '+(yes?'on':'')+'" data-side="YES">YES<small>'+m.y+' Coin에 구매</small></button><button class="n '+(!yes?'on':'')+'" data-side="NO">NO<small>'+m.n+' Coin에 구매</small></button></div>';
+ h+='<div class="mini">'+['매수','매도'].map(function(a){return '<button class="'+(S.act==a?'on':'')+'" data-act="'+a+'">'+a+'</button>'}).join('')+'</div>';
+ h+='<div class="mini">'+['즉시','지정가'].map(function(a){return '<button class="'+(S.type==a?'on':'')+'" data-type="'+a+'">'+a+'</button>'}).join('')+'</div>';
+ if(S.type=='지정가')h+='<div class="lab"><span>가격</span><span>1~99 Coin</span></div><div class="field"><input id="lim" type="number" min="1" max="99" value="'+S.limit+'" aria-label="지정가"><span>Coin</span></div>';
+ h+='<div class="lab"><span>수량</span><span>계약</span></div><div class="field"><input id="qty" type="number" min="1" value="'+qty+'" aria-label="수량"><span>계약</span></div><div class="qk"><button data-q="5">+5</button><button data-q="10">+10</button><button data-q="50">+50</button><button data-q="max">최대</button></div>';
+ h+='<div class="sum"><div><span>'+(S.type=='즉시'?'예상 평균 체결가':'지정가')+'</span><b class="num">'+price+' Coin</b></div>'+(S.type=='즉시'?'<div><span>가격 보호 한도(최대 매수가)</span><b class="num">'+maxp+' Coin</b></div>':'')+'<div><span>총금액</span><b class="num">'+fmt(total)+' Coin</b></div><div><span>정답 시 총지급액</span><b class="num">'+fmt(payout)+' Coin</b></div><div class="pr"><span>예상 순이익</span><b class="num">+'+fmt(profit)+' Coin</b></div></div>';
+ h+='<button class="go '+(yes?'':'no')+'" data-confirm="1" '+(dis?'disabled':'')+'>'+(dis?'지금은 주문할 수 없어요':S.side+' '+S.act+' 확인')+'</button>';
+ h+='<div class="fine">가상 코인으로 진행되며 실제 금전과 무관해요 · 제출 후 가격 보호 한도는 자동으로 넓어지지 않아요</div></div>';
+ return h
+}
+function confirmModal(){
+ var m=mk(S.mid)||M[0];var yes=S.side=='YES';var ask=yes?m.y:m.n;var price=S.type=='즉시'?ask:S.limit;var qty=Math.max(1,+S.qty||1);
+ return '<div class="modal" data-close="1"><div class="mbox" onclick="event.stopPropagation()"><h3>주문 확인</h3><div class="sum"><div><span>'+S.side+' '+S.act+' · '+S.type+'</span><b class="num">'+qty+'계약</b></div><div><span>예상 평균 체결가</span><b class="num">'+price+' Coin</b></div><div><span>가격 보호 한도</span><b class="num">'+(S.type=='즉시'?(ask+5)+' Coin 이하':'지정가 유지')+'</b></div><div><span>총금액</span><b class="num">'+fmt(price*qty)+' Coin</b></div><div class="pr"><span>정답 시 총지급액 / 예상 순이익</span><b class="num">'+fmt(qty*100)+' / +'+fmt(qty*100-price*qty)+'</b></div></div><p style="font-size:12px;color:var(--sub);margin-bottom:12px">호가가 부족하면 일부만 체결될 수 있어요. 남은 수량은 '+(S.type=='즉시'?'자동 취소돼요.':'지정가로 대기해요.')+'</p><div class="mbtns"><button class="btn line" data-close="1">취소</button><button class="go '+(yes?'':'no')+'" data-submit="1">주문 제출</button></div></div></div>'
+}
+
+/* ---------- 주제 ---------- */
+function topic(){
+ var items=M.filter(function(m){return m.topic==S.topicSel});
+ if(!items.length)items=[M[0],M[6]];
+ var h='<div class="main"><div class="sech"><h2>주제</h2></div><div class="chips" style="margin-bottom:18px">'+TOPICS.map(function(t){return '<button class="chip '+(S.topicSel==t?'on':'')+'" data-topic="'+t+'">'+t+'</button>'}).join('')+'</div>';
+ h+='<div class="card pad" style="margin-bottom:16px"><h2 style="font-size:22px;font-weight:900;letter-spacing:-.5px">'+S.topicSel+'</h2><p style="color:var(--sub);margin-top:4px">'+S.topicSel+'와 관련된 시장 '+items.length+'개 · 시리즈 2개 진행 중</p></div>';
+ h+='<div class="banner info"><div><b>여러 후보가 있는 사건은 독립된 YES/NO 질문으로 나뉘어 있어요</b>각 시장의 가격을 모아도 합이 100이 되지 않을 수 있어요. 후보별 시장은 서로 따로 거래돼요.</div></div>';
+ h+='<div class="sech" style="margin-top:20px"><h2>관련 시장</h2></div><div class="grid3">'+items.map(card).join('')+'</div>';
+ h+='<div class="sec"><div class="sech"><h2>시리즈</h2></div><div class="card pad"><table class="tbl"><thead><tr><th>시리즈</th><th>주기</th><th>다음 회차</th><th class="r">진행 회차</th></tr></thead><tbody><tr><td><b>월간 소비자물가 상승률</b></td><td>월 1회</td><td class="num">12/02 발표 대상</td><td class="r num">6</td></tr><tr><td><b>금통위 기준금리 결정</b></td><td>연 8회</td><td class="num">12/10 마감</td><td class="r num">11</td></tr></tbody></table></div></div></div>';
+ return h
+}
+
+/* ---------- MY ---------- */
+function my(){
+ var h='<div class="main"><div class="sech"><h2>MY</h2></div>';
+ h+='<div class="assets"><div class="card"><small>가용 Coin</small><b class="num">12,450</b></div><div class="card"><small>주문 담보</small><b class="num">1,260</b></div><div class="card"><small>보유 계약 평가</small><b class="num">3,820</b></div><div class="card"><small>이번 주 손익</small><b class="num pos">+1,480</b></div></div>';
+ h+='<div class="sech"><h2>보유 계약</h2></div><div class="card pad" style="overflow-x:auto"><table class="tbl"><thead><tr><th>시장</th><th>방향</th><th class="r">수량</th><th class="r">평균가</th><th class="r">현재가</th><th class="r">평가손익</th><th></th></tr></thead><tbody>'+
+ [['12월 금통위 기준금리 동결','YES',20,63,72,'+180'],['서울 첫눈 관측','NO',15,41,39,'-30'],['AI 신규 발표 3건 이상','YES',10,60,66,'+60']].map(function(r){return '<tr><td><b>'+r[0]+'</b></td><td class="'+(r[1]=='YES'?'pos':'neg')+'">'+r[1]+'</td><td class="r num">'+r[2]+'</td><td class="r num">'+r[3]+'</td><td class="r num">'+r[4]+'</td><td class="r num '+(r[5][0]=='+'?'pos':'neg')+'">'+r[5]+'</td><td class="r"><button class="btn ghost sm" data-scr="market">중도 매도</button></td></tr>'}).join('')+'</tbody></table></div>';
+ h+='<div class="sec"><div class="sech"><h2>미체결 주문</h2></div><div class="card pad"><table class="tbl"><thead><tr><th>시장</th><th>주문</th><th class="r">가격</th><th class="r">잔량</th><th></th></tr></thead><tbody><tr><td><b>수능 영어 1등급 5% 이상</b></td><td>YES 매수 · 지정가</td><td class="r num">44</td><td class="r num">30</td><td class="r"><button class="btn line sm">취소</button></td></tr></tbody></table></div></div>';
+ h+='<div class="sec"><div class="sech"><h2>정산 내역</h2></div><div class="card pad"><table class="tbl"><tbody><tr><td><b>지난 금요일 종합주가지수 상승 마감</b></td><td>YES 확정</td><td class="r num pos">+720 Coin</td></tr><tr><td><b>신작 게임 첫날 서버 점검 없음</b></td><td>NO 확정</td><td class="r num neg">-250 Coin</td></tr></tbody></table></div></div></div>';
+ return h
+}
+
+/* ---------- 관리자 ---------- */
+function admin(){
+ var h='<div class="main"><div class="sech"><h2>관리자</h2></div><div class="tabs" style="margin-top:0">'+['질문 검토','봇 운영'].map(function(t){return '<button class="'+(S.adm==t?'on':'')+'" data-adm="'+t+'">'+t+'</button>'}).join('')+'</div>';
+ if(S.adm=='질문 검토'){
+  h+='<div class="admin"><div><div class="sech"><h2 style="font-size:15px">사용자 노출 미리보기</h2><span class="tag">초안 v3</span></div>'+card(M[0])+'<div class="card rule" style="margin-top:14px"><div class="rulegrid" style="grid-template-columns:1fr 1fr"><div><small>YES 조건</small><b>12월 금통위 결과에서 기준금리가 직전 수준 유지로 의결</b></div><div><small>판정 출처</small><b>한국은행 보도자료</b></div><div><small>거래 마감</small><b>12/10 17:00 KST</b></div><div><small>정답 / VOID</small><b>100 Coin / 각 50 Coin</b></div></div></div></div>';
+  h+='<div style="display:grid;gap:14px"><div class="card pad"><b>근거</b><ul class="chk" style="margin-top:6px"><li><span class="ic ok">✓</span><span>한국은행 일정 공지 · 발행 11/12 09:00 · 수집 11/15 08:15</span></li><li><span class="ic ok">✓</span><span>통신사 기사 (독립 출처 2곳) · 수집 11/15 08:30</span></li><li><span class="ic wr">!</span><span>재전재 기사 4건은 독립 근거로 세지 않았어요</span></li></ul></div>';
+  h+='<div class="card pad"><b>자동 검증</b><ul class="chk" style="margin-top:6px"><li><span class="ic ok">✓</span>필수 항목 · 거래 마감·판정 일정 순서 정상 (서버 검사)</li><li><span class="ic ok">✓</span>제목과 YES·NO 조건 일치 (Claude 검토)</li><li><span class="ic wr">!</span>유사 시장 1개: “11월 금통위 기준금리 결정” (다른 회차) — 사유 입력 후 진행 가능</li><li><span class="ic ok">✓</span>출처 지연·취소 시 처리 규칙 포함</li></ul></div>';
+  h+='<div class="card pad"><b>운영 설정</b><div class="kv" style="margin-top:6px"><span>봇 프리셋 · 버전</span><b>표준 · v1</b></div><div class="kv"><span>배정 예산 / 위험 한도</span><b class="num">40,000 / 10,000 Coin</b></div><div class="kv"><span>담당 관리자</span><b>김관리 (검토 중)</b></div></div>';
+  h+='<div class="card pad"><div class="lab"><span>경고 무시 사유</span></div><div class="field"><input style="font-size:14px;font-weight:600" placeholder="다른 회차라 중복이 아님" aria-label="사유"></div><div style="display:flex;gap:8px"><button class="btn line" style="flex:1">반려</button><button class="btn" style="flex:2">승인하고 공개 준비</button></div><p class="fine" style="text-align:left">승인 후 제목 의미·조건·일정·출처·지급 규칙이 바뀌면 승인이 해제돼요. 필수 오류가 있으면 이 버튼은 비활성화돼요.</p></div></div></div>';
+ }else{
+  h+='<div class="assets"><div class="card"><small>가동 시장 / 최대</small><b class="num">1 / 3</b></div><div class="card"><small>배정 총액</small><b class="num">40,000</b><small>한도 120,000</small></div><div class="card"><small>전체 예약 위험</small><b class="num">8,400</b><small>한도 30,000</small></div><div class="card"><small>누적 운영 손실 예산</small><b class="num">6,200</b><small>한도 30,000</small></div></div>';
+  h+='<div class="card pad"><b>시장별 예약 위험 (한도 10,000)</b><div class="meter"><i style="width:84%;background:var(--no)"></i><u style="left:70%"></u><u style="left:90%"></u></div><div style="display:flex;justify-content:space-between;color:var(--sub);font-size:12px"><span>0</span><span>70% 위험 증가 공급 10계약으로 축소</span><span>90% 위험 증가 공급 중단</span></div></div>';
+  h+='<div class="sec"><div class="card pad" style="overflow-x:auto"><table class="tbl"><thead><tr><th>시장</th><th>상태</th><th class="r">재고(YES)</th><th class="r">보유 위험</th><th class="r">예약 위험</th><th>다음 조치</th></tr></thead><tbody><tr><td><b>12월 금통위 기준금리 동결</b></td><td><span class="tag rec">보호 상태</span></td><td class="r num">+180</td><td class="r num">3,620</td><td class="r num">8,400</td><td><button class="btn ghost sm">시험 공급 승인 (5계약)</button></td></tr><tr><td>서울 첫눈 관측</td><td><span class="tag new">정상</span></td><td class="r num">-40</td><td class="r num">900</td><td class="r num">2,100</td><td style="color:var(--sub)">—</td></tr></tbody></table></div></div>';
+  h+='<div class="banner info" style="margin-top:14px"><div><b>개별 호가를 수동으로 움직이는 기능은 제공하지 않아요</b>프리셋 선택과 중지·재개 승인만 가능하며, 승인으로 손실·재고·한도가 초기화되지 않아요.</div></div>';
+ }
+ return h+'</div>'
+}
+
+/* ---------- 렌더 ---------- */
+function render(){
+ document.body.dataset.theme=S.theme;
+ $('#stage').className='stage '+(S.dev=='mobile'?'mobile':'');
+ var body={home:home,market:market,topic:topic,my:my,admin:admin}[S.scr]();
+ $('#app').innerHTML=header()+body+bnav();
+ $('#modalroot').innerHTML=S.confirm&&S.scr=='market'?confirmModal():'';
+ document.querySelectorAll('#seg-theme button').forEach(function(b){b.className=b.dataset.v==S.theme?'on':''});
+ document.querySelectorAll('#seg-dev button').forEach(function(b){b.className=b.dataset.v==S.dev?'on':''});
+ $('#seg-scr').innerHTML=SCR.map(function(a){return '<button data-scr="'+a[0]+'" class="'+(S.scr==a[0]?'on':'')+'">'+a[1]+'</button>'}).join('');
+}
+document.addEventListener('click',function(e){
+ var t=e.target.closest('[data-v],[data-scr],[data-cat],[data-go],[data-topic],[data-state],[data-range],[data-tab],[data-side],[data-act],[data-type],[data-q],[data-px],[data-confirm],[data-close],[data-submit],[data-open],[data-adm]');
+ if(!t)return;var d=t.dataset;
+ if(t.parentElement&&t.parentElement.id=='seg-theme'){S.theme=d.v}
+ else if(t.parentElement&&t.parentElement.id=='seg-dev'){S.dev=d.v}
+ else if(d.scr){S.scr=d.scr;S.confirm=false;window.scrollTo(0,0)}
+ else if(d.cat)S.cat=d.cat;
+ else if(d.go){S.mid=+d.go;S.scr='market';S.state='normal';window.scrollTo(0,0)}
+ else if(d.topic){S.topicSel=d.topic;S.scr='topic'}
+ else if(d.state)S.state=d.state;
+ else if(d.range)S.range=d.range;
+ else if(d.tab)S.tab=d.tab;
+ else if(d.side){S.side=d.side;S.limit=d.side=='YES'?mk(S.mid).y:mk(S.mid).n}
+ else if(d.act)S.act=d.act;
+ else if(d.type)S.type=d.type;
+ else if(d.q){S.qty=d.q=='max'?190:(+S.qty||0)+(+d.q)}
+ else if(d.px){S.type='지정가';S.limit=+d.px}
+ else if(d.confirm||d.open){if(d.open)S.side=d.open;S.confirm=true}
+ else if(d.close||d.submit){S.confirm=false}
+ else if(d.adm)S.adm=d.adm;
+ render();
+});
+document.addEventListener('input',function(e){
+ if(e.target.id=='qty'){S.qty=e.target.value;var p=e.target.selectionStart;render();var n=$('#qty');if(n){n.focus();try{n.setSelectionRange(p,p)}catch(x){}}}
+ if(e.target.id=='lim'){S.limit=+e.target.value;var p2=e.target.selectionStart;render();var n2=$('#lim');if(n2){n2.focus();try{n2.setSelectionRange(p2,p2)}catch(x){}}}
+});
+var h=location.hash.replace('#','');if(h=='dolmaeng'||h=='clean')S.theme=h;
+render();
+</script>
+</body>
+</html>
