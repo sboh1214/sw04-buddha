@@ -90,6 +90,12 @@ const FLAT_MENU = [
   '/admin/observation-metrics',
 ];
 
+/** Screens added to the menu since #395, each with its ADR: not in the flat menu or D32's ten. */
+const ADDED_SINCE_395 = [
+  // 디자인 미리보기 (#396, ADR-0217): in 기타 관리, just before 관측 지표.
+  '/admin/design',
+];
+
 describe('ADMIN_NAV', () => {
   it('lists N07 §9’s five areas in its order, then 기타 관리 last and alone secondary (M15-D32)', () => {
     expect(ADMIN_NAV.map((area) => [area.key, area.label, area.secondary])).toEqual([
@@ -137,7 +143,7 @@ describe('ADMIN_NAV', () => {
   it('holds D32’s ten in 기타 관리: 가입 허용 목록 after 운영자 계정, 관측 지표 last', () => {
     expect(PAID_COIN_SALES_ENABLED).toBe(false);
     const other = linksOf(areaOf('other'));
-    expect([...other].sort()).toEqual(
+    expect(other.filter((href) => !ADDED_SINCE_395.includes(href)).sort()).toEqual(
       [
         '/admin/users',
         '/admin/reports',
@@ -157,9 +163,19 @@ describe('ADMIN_NAV', () => {
     expect(menuLinks().at(-1)).toBe('/admin/observation-metrics');
   });
 
+  it('puts 디자인 미리보기 in 기타 관리, just before 관측 지표 (#396, ADR-0217)', () => {
+    const other = linksOf(areaOf('other'));
+    expect(other.slice(-2)).toEqual(['/admin/design', '/admin/observation-metrics']);
+    expect(areaOf('other').items).toContainEqual({
+      kind: 'link',
+      href: '/admin/design',
+      label: '디자인 미리보기',
+    });
+  });
+
   it('keeps each area’s screens in the order the flat menu had them', () => {
     for (const area of ADMIN_NAV) {
-      const links = linksOf(area);
+      const links = linksOf(area).filter((href) => !ADDED_SINCE_395.includes(href));
       const positions = links.map((href) => FLAT_MENU.indexOf(href));
       expect(
         positions.every((position) => position >= 0),
@@ -169,11 +185,11 @@ describe('ADMIN_NAV', () => {
     }
   });
 
-  it('lists every screen the flat menu listed, each once, and nothing else', () => {
+  it('lists every screen the flat menu listed, each once, and nothing else but the added', () => {
     const links = menuLinks();
     expect(new Set(links).size).toBe(links.length);
     expect([...links].sort()).toEqual(
-      FLAT_MENU.filter((href) => !PAID_PAGES.includes(href)).sort(),
+      [...FLAT_MENU.filter((href) => !PAID_PAGES.includes(href)), ...ADDED_SINCE_395].sort(),
     );
   });
 

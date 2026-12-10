@@ -613,6 +613,25 @@ export const copy = {
   adminNavSeries: '시리즈',
   adminNavPending: '준비 중',
 
+  // --- admin: 디자인 미리보기 (#396, ADR-0217; M15-Q10·M15-D35) ---
+  // 회원 화면의 기본 디자인은 클린(M15-Q10)이다. 후보는 관리자의 이 탭에서만 바뀐다 — 고른 디자인은 이 탭의
+  // 세션 저장소에 남고 관리자 계정에만 입힌다. 라이트·다크는 따로 바꾼다(MY 설정, 머리의 버튼).
+  adminDesign: '디자인 미리보기',
+  adminDesignIntro:
+    '회원 화면의 기본 디자인은 클린입니다. 여기서 고른 디자인은 이 탭에서 관리자에게만 보이고, 탭을 닫으면 기본으로 돌아갑니다. 라이트·다크 모드는 MY 설정이나 위의 버튼으로 바꿉니다.',
+  adminDesignChoice: '미리 볼 디자인',
+  designCurrent: '기존 디자인',
+  designCurrentHint: 'M15 전의 모양입니다.',
+  designClean: '클린',
+  designCleanHint: '회원 화면의 기본 디자인입니다.',
+  designDolmaeng: '돌맹',
+  designDolmaengHint: '디자인 예시의 돌맹입니다.',
+  designDefaultBadge: '기본',
+  // 미리보기 중인 관리자에게 디자인 미리보기 화면 밖에서도 보이는 작은 표시. {design}은 위의 디자인 이름.
+  designPreviewing: '디자인 미리보기: {design}',
+  designPreviewChange: '바꾸기',
+  designPreviewOff: '기본 디자인으로',
+
   // --- admin: markets (M3, PLAN 12) ---
   adminMarkets: '시장',
   adminPayments: '결제',
