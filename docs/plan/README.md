@@ -54,3 +54,26 @@
 - [04 프로필과 활동 기록 · 스코어링 보류](04-profile-activity.md)
 - [05 소셜과 챌린지 · Social & Challenge](05-social-challenge.md)
 - [06 유료 코인 판매 · 도입 전 검토사항](06-paid-coin-sales.md)
+
+---
+
+## 저장소에서 덧붙인 것 (ADR-0215)
+
+이 절 위의 글은 Notion에서 내보낸 그대로다(ADR-0047). 이 절만 저장소가 덧붙였다.
+
+### 추가 기획안 (M15 베타 운영안)
+
+- [07 추가 기획안](07-beta-operations.md) — 2026-12-10 오너가 전달한 Notion 내보내기(페이지 id `42b2ead2a317807aa350cfaf38b6ce76`). 질문 생성·관리자 승인·마켓메이커 운영·홈과 거래 화면을 다루고, 스코어링과 유료 코인 판매는 다루지 않는다. ADR의 인용 표기는 N07이다.
+- [디자인 예시 buddha-ui.html](07-beta-operations/buddha-ui.html) — 화면 시안. 브라우저로 여는 한 파일이고, 화면 위의 '클린/돌맹' 단추로 두 테마를 바꿔 본다.
+
+내보내기에는 시안 HTML이 셋이었다 — `buddha-ui.html`, `buddha-ui-clean.html`, `buddha-ui-dolmaeng.html`. `buddha-ui.html`과 `buddha-ui-clean.html`은 바이트가 같고, `buddha-ui-dolmaeng.html`은 기본 테마를 정하는 한 줄(326행, `theme:'clean'` 대신 `theme:'dolmaeng'`)만 다르다. 그래서 `buddha-ui.html` 하나만 두었다. 오너 답 M15-Q10('clean으로 전환')으로 기본 디자인은 clean이다.
+
+본문에서 고친 것은 Notion 내보내기의 흔적 셋뿐이다 — 머리의 디자인 예시 링크 셋을 위 HTML 하나의 링크로, §8.3 인용 끝의 빈 인용 줄을 지움, 파일 끝 줄바꿈.
+
+### 무엇이 앞서는가
+
+1. 오너 답과 ADR — M15에서는 [ADR-0215](../DECISIONS.md)(오너 답 M15-Q1\~Q10, 권장안대로 승인한 M15-D1\~D40)와 그 뒤의 ADR.
+2. 추가 기획안(07) — 기획서 v0.2에 더하고, v0.2·기존 ADR과 다른 곳에서는 07의 마지막 '기존 문서에서 변경할 항목' 9줄이 말하는 범위에서 v0.2보다 앞선다.
+3. 기획서 v0.2(이 README와 00\~06) — 그 밖의 모든 곳.
+
+07이 v0.2와 어긋나는데 변경 목록 밖이면 ADR-0215가 기록한 답을 따르고, 거기도 없으면 바꾸기 전에 오너에게 묻는다. 시안 HTML은 예시이고 동작의 기준이 아니다.
