@@ -396,18 +396,17 @@ test.describe('운영 대기열 (#145)', () => {
       expect(ids.includes(far.id), within).toBe(within === '7d');
     }
 
-    // --- the menu: 운영 대기열 right after 이의 접수, the first four as they were.
+    // --- the menu: 운영 대기열 in 판정·정산, right after 이의 접수 (#395, ADR-0216).
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto('/admin/markets');
-    const nav = page.getByTestId('admin-nav');
-    expect((await nav.getByRole('link').allTextContents()).slice(0, 5)).toEqual([
-      copy.adminMarkets,
-      copy.adminMarketReviews,
-      copy.adminThemes,
+    const area = page
+      .getByTestId('admin-nav')
+      .getByRole('group', { name: copy.adminNavJudgement, exact: true });
+    expect((await area.getByRole('link').allTextContents()).slice(0, 2)).toEqual([
       copy.adminDisputes,
       copy.adminOperations,
     ]);
-    await nav.getByRole('link', { name: copy.adminOperations, exact: true }).click();
+    await area.getByRole('link', { name: copy.adminOperations, exact: true }).click();
     await expect(page).toHaveURL('/admin/operations');
     const screen = page.getByTestId('admin-operations');
     await expect(screen).toHaveAttribute('data-list', 'closing');

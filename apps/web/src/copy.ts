@@ -596,6 +596,23 @@ export const copy = {
   adminClosedBadge: '탈퇴',
   adminOnly: '관리자만 접근할 수 있습니다.',
 
+  // --- admin: menu (#395, ADR-0216, M15-D32) ---
+  // N07 §9의 다섯 영역(이름은 기획안 표의 '메뉴' 칸 그대로)과 그 아래 보조 묶음 '기타 관리'. 주제·시리즈의
+  // 새 기능 넷은 화면이 생길 때까지 링크 없는 '준비 중' 자리다 — 이름은 기획안 표의 낱말('시리즈 활성화'는
+  // '시리즈'). 자리를 채우는 이슈가 링크로 바꾼다.
+  adminNav: '관리자 메뉴',
+  adminNavTopics: '주제·시리즈',
+  adminNavReview: '질문 검토',
+  adminNavMarkets: '공개·시장 운영',
+  adminNavBots: '봇 운영',
+  adminNavJudgement: '판정·정산',
+  adminNavOther: '기타 관리',
+  adminNavKeywords: '관심 키워드',
+  adminNavSources: '출처',
+  adminNavSchedules: '반복 일정',
+  adminNavSeries: '시리즈',
+  adminNavPending: '준비 중',
+
   // --- admin: markets (M3, PLAN 12) ---
   adminMarkets: '시장',
   adminPayments: '결제',

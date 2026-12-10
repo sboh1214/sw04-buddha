@@ -695,14 +695,12 @@ test.describe('판정 이의', () => {
     try {
       await signIn(page, adminAccount.email, adminAccount.password);
       await page.goto('/admin/markets');
-      const nav = page.getByTestId('admin-nav');
-      expect((await nav.getByRole('link').allTextContents()).slice(0, 4)).toEqual([
-        copy.adminMarkets,
-        copy.adminMarketReviews,
-        copy.adminThemes,
-        copy.adminDisputes,
-      ]);
-      await nav.getByRole('link', { name: copy.adminDisputes, exact: true }).click();
+      // 이의 접수 leads 판정·정산 in the menu (#395, ADR-0216: N07 §9's 이의 처리).
+      const area = page
+        .getByTestId('admin-nav')
+        .getByRole('group', { name: copy.adminNavJudgement, exact: true });
+      expect((await area.getByRole('link').allTextContents())[0]).toBe(copy.adminDisputes);
+      await area.getByRole('link', { name: copy.adminDisputes, exact: true }).click();
       await expect(page).toHaveURL('/admin/disputes');
       const screen = page.getByTestId('admin-disputes');
       await expect(screen).toHaveAttribute('data-status', 'pending');

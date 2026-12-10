@@ -371,19 +371,17 @@ test.describe('개설 검수', () => {
         ),
       ).toEqual([{ path: ['request'], message: 'creator' }]);
 
-      // --- admin 2: 검수 대기, right after 시장 in the menu, lists it with who submitted it and
-      // who made it.
+      // --- admin 2: 검수 대기, first in the menu's 질문 검토 (#395, ADR-0216), lists it with who
+      // submitted it and who made it.
       const secondPage = await secondContext.newPage();
       await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
       await secondPage.goto('/admin/markets');
-      const nav = secondPage.getByTestId('admin-nav');
-      const queueLink = nav.getByRole('link', { name: copy.adminMarketReviews, exact: true });
+      const area = secondPage
+        .getByTestId('admin-nav')
+        .getByRole('group', { name: copy.adminNavReview, exact: true });
+      const queueLink = area.getByRole('link', { name: copy.adminMarketReviews, exact: true });
       await expect(queueLink).toBeVisible();
-      expect((await nav.getByRole('link').allTextContents()).slice(0, 3)).toEqual([
-        copy.adminMarkets,
-        copy.adminMarketReviews,
-        copy.adminThemes,
-      ]);
+      expect((await area.getByRole('link').allTextContents())[0]).toBe(copy.adminMarketReviews);
       await queueLink.click();
       await expect(secondPage).toHaveURL(/\/admin\/markets\/reviews$/);
       await expect(secondPage.getByTestId('admin-market-reviews')).toBeVisible();
