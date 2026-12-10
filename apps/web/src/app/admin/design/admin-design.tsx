@@ -3,17 +3,20 @@
 import { Badge, Button, HStack, Heading, RadioGroup, Stack, Text } from '@chakra-ui/react';
 import { useDesignPreview } from '@/components/ui/design-preview';
 import { copy } from '@/copy';
-import { designHint, designName, writeDesignPreview } from '@/lib/design-preview';
+import { useMe } from '@/hooks/use-me';
+import { designHint, designName, designPreviewFor, writeDesignPreview } from '@/lib/design-preview';
 import { DEFAULT_DESIGN, DESIGNS, isDesign } from '@/theme/designs';
 
 /**
  * 디자인 미리보기 (#396, ADR-0217): the three designs, the members' default marked, and the one
- * this tab draws picked. Picking one draws it at once on every screen of this tab
- * (lib/design-preview.ts); picking the default, or 기본 디자인으로, ends the preview. Light and dark
- * stay MY's switch and the header's button, under any design.
+ * this tab draws for this admin picked. Picking one draws it at once on every screen of this tab
+ * for this account (lib/design-preview.ts); picking the default, or 기본 디자인으로, ends the
+ * preview. The choice waits for the profile, whose account the pick is kept under. Light and dark
+ * stay MY's switch (and the header's button from md up), under any design.
  */
 export function AdminDesign() {
-  const preview = useDesignPreview();
+  const { data: me } = useMe();
+  const preview = designPreviewFor(useDesignPreview(), me);
   return (
     <Stack gap="5" data-testid="admin-design">
       <Heading as="h3" size="lg">
@@ -24,8 +27,11 @@ export function AdminDesign() {
       </Text>
       <RadioGroup.Root
         value={preview ?? DEFAULT_DESIGN}
+        disabled={me === undefined}
         onValueChange={(details) => {
-          if (isDesign(details.value)) writeDesignPreview(details.value);
+          if (me !== undefined && isDesign(details.value)) {
+            writeDesignPreview({ design: details.value, account: me.id });
+          }
         }}
         colorPalette="brand"
       >

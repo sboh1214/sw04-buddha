@@ -51,12 +51,13 @@ import { CountdownBadge } from './countdown-badge';
  * are plain text rather than ADR-0041's outlined pill — Kalshi's buy button — so neither looks
  * like a control (owner decision 2026-10-16, ADR-0062).
  *
- * The two rows take `row.first` and `row.second` — Kalshi's green and blue — and not the `yes`
- * and `no` palettes the detail screen paints. The pair is what Kalshi draws on every tile, and
- * it can be borrowed without borrowing a meaning: each row is labelled YES or NO in words, the
- * bar is named "YES 63%" (PLAN 11.2, colour never alone), and the bar's length repeats the number
- * beside it, so the colour is decoration on a reading the text already gives. theme/system.ts
- * says the same at the token, and why neither bar is measured for WCAG 1.4.11.
+ * The two rows take `row.first` and `row.second`, whose colours are the design's (ADR-0217 I-3):
+ * Kalshi's green and blue in `current`, the pair Kalshi draws on every tile, and the YES and NO
+ * strokes in clean and 돌맹, as the mockup's card draws them. Either way the colour carries no
+ * meaning of its own: each row is labelled YES or NO in words, the bar is named "YES 63%" (PLAN
+ * 11.2, colour never alone), and the bar's length repeats the number beside it, so the colour is
+ * decoration on a reading the text already gives. theme/system.ts says the same at the token, and
+ * why neither bar is measured for WCAG 1.4.11.
  *
  * The probability is plain text, never `RollingNumber`. AC 1 requires a card to UPDATE within a
  * second, not to animate; PLAN 11.1-1 says a card shows "63%" only; and the rolling markup

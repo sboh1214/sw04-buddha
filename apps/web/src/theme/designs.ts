@@ -242,7 +242,7 @@ const CURRENT: DesignSet = {
   fonts: { body: CURRENT_FONT, heading: CURRENT_FONT },
 };
 
-/** The mockup's 클린 (M15-Q10's choice). Values the M15-D35 search moved: ADR-0217 결정 4. */
+/** The mockup's 클린 (M15-Q10's choice). Values the M15-D35 search moved: ADR-0217 결정 7. */
 const CLEAN: DesignSet = {
   colors: {
     light: {
@@ -263,7 +263,7 @@ const CLEAN: DesignSet = {
       'row.first': '#1b64da',
       'row.firstTint': 'rgba(27, 100, 218, 0.12)',
       'row.second': '#e5484d',
-      'brand.solid': '#0a64e4',
+      'brand.solid': '#0a63e3',
       'brand.contrast': '#ffffff',
       'brand.fg': '#095dd6',
       'brand.muted': '#d1e3fd',
@@ -271,7 +271,7 @@ const CLEAN: DesignSet = {
       'brand.emphasized': '#bad5fc',
       'brand.focusRing': '#3182f6',
       'brand.border': '#3182f6',
-      'yes.solid': '#1b64da',
+      'yes.solid': '#1b63d9',
       'yes.contrast': '#ffffff',
       'yes.fg': '#195ece',
       'yes.muted': '#d2e2fb',
@@ -279,7 +279,7 @@ const CLEAN: DesignSet = {
       'yes.emphasized': '#bbd3f8',
       'yes.focusRing': '#1b64da',
       'yes.border': '#1b64da',
-      'no.solid': '#da1f25',
+      'no.solid': '#d91f25',
       'no.contrast': '#ffffff',
       'no.fg': '#c21c21',
       'no.muted': '#f9d7d8',
@@ -338,7 +338,7 @@ const CLEAN: DesignSet = {
   fonts: { body: MOCKUP_FONT, heading: MOCKUP_FONT },
 };
 
-/** The mockup's 돌맹, a candidate for the admin's preview. Moved values: ADR-0217 결정 4. */
+/** The mockup's 돌맹, a candidate for the admin's preview. Moved values: ADR-0217 결정 7. */
 const DOLMAENG: DesignSet = {
   colors: {
     light: {
@@ -346,7 +346,7 @@ const DOLMAENG: DesignSet = {
       'bg.subtle': '#fff1d6',
       'bg.muted': '#fff1d6',
       'bg.panel': '#ffffff',
-      fg: '#1e1913',
+      fg: '#201b15',
       'fg.muted': '#7a6d5a',
       border: '#f0dfbc',
       'border.subtle': '#f0dfbc',
@@ -367,7 +367,7 @@ const DOLMAENG: DesignSet = {
       'brand.emphasized': '#f9d0ac',
       'brand.focusRing': '#de6c1a',
       'brand.border': '#e46f1b',
-      'yes.solid': '#18784d',
+      'yes.solid': '#18774d',
       'yes.contrast': '#ffffff',
       'yes.fg': '#17734a',
       'yes.muted': '#c3ecd6',

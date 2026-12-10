@@ -3,8 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { POST_TEXT_COLORS } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
+import { CATEGORY_PALETTE } from '@/components/market/category-icon';
 import { CATEGORY_ITEM_OPACITY } from '@/lib/nav';
-import { channels, mix, nearestPassingLightness, paint } from './color-math';
+import { RELEASE_SETTING_STATUS_BADGE } from '@/lib/release-settings';
+import { channels, hueDistance, mix, nearestPassingLightness, paint } from './color-math';
 import { contrastChecks } from './design-checks';
 import { DARK_BASE, MOCKUP, type MockupDesign } from './design-sources';
 import {
@@ -199,14 +201,15 @@ const CHECKS = contrastChecks({
 
 /**
  * Every colour M15-D35 moved, from the mockup's (or the dark reading's) value to the nearest
- * lightness that passes its pairs — ADR-0217 결정 4 lists the same moves.
+ * lightness that passes its pairs — ADR-0217 결정 7 lists the same moves.
  */
 const MOVES = [
   'clean light fg.muted #667085 → #646e83',
-  'clean light brand.solid #3182f6 → #0a64e4',
+  'clean light brand.solid #3182f6 → #0a63e3',
   'clean light brand.fg #3182f6 → #095dd6',
+  'clean light yes.solid #1b64da → #1b63d9',
   'clean light yes.fg #1b64da → #195ece',
-  'clean light no.solid #e5484d → #da1f25',
+  'clean light no.solid #e5484d → #d91f25',
   'clean light no.fg #e5484d → #c21c21',
   'clean dark brand.solid #3182f6 → #1470f5',
   'clean dark brand.fg #3182f6 → #69a4f8',
@@ -214,13 +217,13 @@ const MOVES = [
   'clean dark yes.focusRing #1b64da → #1f6ae3',
   'clean dark no.solid #e5484d → #e12f35',
   'clean dark no.fg #e5484d → #ed7d81',
-  'dolmaeng light fg #3b3226 → #1e1913',
+  'dolmaeng light fg #3b3226 → #201b15',
   'dolmaeng light fg.muted #8e7f68 → #7a6d5a',
   'dolmaeng light brand.solid #e8833a → #a75214',
   'dolmaeng light brand.fg #e8833a → #a04e13',
   'dolmaeng light brand.focusRing #e8833a → #de6c1a',
   'dolmaeng light brand.border #e8833a → #e46f1b',
-  'dolmaeng light yes.solid #1f9a63 → #18784d',
+  'dolmaeng light yes.solid #1f9a63 → #18774d',
   'dolmaeng light yes.fg #1f9a63 → #17734a',
   'dolmaeng light no.solid #e0504e → #d42825',
   'dolmaeng light no.fg #e0504e → #b72220',
@@ -408,5 +411,44 @@ describe('the system', () => {
       borderWidth: 'card',
       boxShadow: 'card',
     });
+  });
+});
+
+/**
+ * A screen that sets brand beside a palette of Chakra's own keeps them apart by colour only while
+ * their hues differ — and brand's hue is the design's: green, clean's blue, 돌맹's orange. Clean
+ * made it blue, the hue 시험값's badge and 테크's tile had (ADR-0217 I-15).
+ */
+describe('the palettes beside brand', () => {
+  /** At least this many degrees apart on the colour wheel: a neighbouring family, not a shade. */
+  const APART = 45;
+
+  it('keep 설계 제안 and 시험값 apart from 승인됨 in every design and mode (ADR-0055)', () => {
+    const { approved, proposal, test: testValue } = RELEASE_SETTING_STATUS_BADGE;
+    expect(approved.palette).toBe('brand');
+    for (const mode of COLOR_MODES) {
+      const own = (palette: string, key: string) => resolved(`${palette}.${key}`, `_${mode}`);
+      for (const key of ['fg', 'subtle']) {
+        // The two that are not the release value, apart from each other too.
+        expect(
+          hueDistance(own(proposal.palette, key), own(testValue.palette, key)),
+          `${mode} ${key}`,
+        ).toBeGreaterThanOrEqual(APART);
+        for (const design of DESIGNS) {
+          const brand = resolved(`brand.${key}`, conditionOf(design, mode));
+          for (const { palette } of [proposal, testValue]) {
+            expect(
+              hueDistance(brand, own(palette, key)),
+              `${design} ${mode} ${palette}.${key}`,
+            ).toBeGreaterThanOrEqual(APART);
+          }
+        }
+      }
+    }
+  });
+
+  it('give no category tile brand’s tint, which another category’s would match', () => {
+    expect(Object.values(CATEGORY_PALETTE)).not.toContain('brand');
+    expect(CATEGORY_PALETTE.economy).toBe('green');
   });
 });

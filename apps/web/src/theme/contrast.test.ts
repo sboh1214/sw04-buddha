@@ -97,14 +97,16 @@ describe('palette contrast', () => {
     expect(new Set(labels).size).toBe(labels.length);
     for (const palette of ['brand', 'yes', 'no']) {
       expect(labels).toContain(`${palette}.contrast on ${palette}.solid`);
-      expect(labels).toContain(`${palette}.contrast on ${palette}.solid/90`);
-      expect(labels).toContain(`${palette}.solid on bg`);
+      for (const ground of ['bg', 'bg.panel', 'surface.card', 'surface.header']) {
+        expect(labels).toContain(`${palette}.contrast on ${palette}.solid/90 over ${ground}`);
+        expect(labels).toContain(`${palette}.solid on ${ground}`);
+      }
       expect(labels).toContain(`${palette}.fg on ${palette}.subtle`);
       expect(labels).toContain(`${palette}.border on surface.card`);
       expect(labels).toContain(`${palette}.focusRing on surface.input`);
     }
     expect(labels).toContain('orange.contrast on orange.solid');
-    expect(labels).toContain(`fg at ${String(CATEGORY_ITEM_OPACITY)} on bg`);
+    expect(labels).toContain(`fg at ${String(CATEGORY_ITEM_OPACITY)} on surface.header`);
     expect(labels).toContain('fg.muted on surface.header');
     expect(labels).toContain('yellow.fg on yellow.subtle');
     expect(labels).toContain('black/50 stroke on yellow.solid');
@@ -112,8 +114,9 @@ describe('palette contrast', () => {
   });
 
   it('passes every pair in every design and mode, but the old look’s YES ring', () => {
-    // The label on a solid fill (YES/NO, 매수/매도, 마감 임박) at 4.5:1 at rest and under `/90`,
-    // the fill against the page at 3:1, body and palette text at 4.5:1 on every ground, control
+    // The label on a solid fill (YES/NO, 매수/매도, 마감 임박) at 4.5:1 at rest and under `/90`
+    // over each ground the fill sits on, the fill against those grounds at 3:1, body and palette
+    // text at 4.5:1 on every ground, the header's dimmed category items on its ground, control
     // strokes and focus rings at 3:1 (1.4.11), the warning line, post colours and every 주의 안내
     // in yellow (ADR-0070) — in each design, light and dark.
     const failures = DESIGNS.flatMap((design) =>

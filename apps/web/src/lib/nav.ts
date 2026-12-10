@@ -95,8 +95,9 @@ export const ORDER_SHEET_MAX_HEIGHT = `min(85dvh, calc(100dvh - ${ORDER_SHEET_TO
  * The resting opacity of row 2's inactive category items. Kalshi rests them at 0.5, which puts
  * 15px text at 3.74:1 on the light page (`fg` is gray.950, #09090b, not black) — under the
  * 4.5:1 WCAG 1.4.3 asks of text and the theme file otherwise measures (AC 6). 0.6 is the first
- * tenth that clears it in both modes (light 5.32:1, dark 7.03:1 on `#0a0c0f`), pinned in
- * theme/contrast.test.ts; the difference from Kalshi's value is not visible side by side.
+ * tenth that clears it in both modes (light 5.32:1, dark 7.03:1 on `#0a0c0f`, the look before
+ * #396); theme/contrast.test.ts holds every design to it on the header's ground (`surface.header`,
+ * ADR-0217); the difference from Kalshi's value is not visible side by side.
  */
 export const CATEGORY_ITEM_OPACITY = 0.6;
 

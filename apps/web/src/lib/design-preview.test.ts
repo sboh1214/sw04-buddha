@@ -6,6 +6,8 @@ import {
   currentDesignPreview,
   designHint,
   designName,
+  designPreviewFor,
+  parseDesignPreview,
   readDesignPreview,
   subscribeDesignPreview,
   writeDesignPreview,
@@ -43,15 +45,34 @@ afterEach(() => {
 });
 
 describe('design preview (#396, ADR-0217)', () => {
-  it('reads only a design other than the default from the storage', () => {
+  /** The value `writeDesignPreview` keeps for `design` picked by `account`. */
+  const kept = (design: string, account: string) => JSON.stringify({ design, account });
+
+  it('reads only a design other than the default, with the account that picked it', () => {
     const storage = (value: string | null) => ({ getItem: () => value });
-    expect(readDesignPreview(storage('dolmaeng'))).toBe('dolmaeng');
-    expect(readDesignPreview(storage('current'))).toBe('current');
-    // The default is no preview; anything else is not a design.
-    expect(readDesignPreview(storage('clean'))).toBeNull();
-    for (const value of [null, '', 'kalshi', 'DOLMAENG', '<script>']) {
-      expect(readDesignPreview(storage(value))).toBeNull();
+    expect(readDesignPreview(storage(kept('dolmaeng', 'admin-1')))).toEqual({
+      design: 'dolmaeng',
+      account: 'admin-1',
+    });
+    expect(readDesignPreview(storage(kept('current', 'admin-1')))?.design).toBe('current');
+    // The default is no preview; anything else is not a pick.
+    expect(readDesignPreview(storage(kept('clean', 'admin-1')))).toBeNull();
+    for (const value of [
+      null,
+      '',
+      'dolmaeng',
+      'null',
+      '[]',
+      kept('kalshi', 'admin-1'),
+      kept('DOLMAENG', 'admin-1'),
+      kept('dolmaeng', ''),
+      JSON.stringify({ design: 'dolmaeng' }),
+      JSON.stringify({ design: 'dolmaeng', account: 1 }),
+      '<script>',
+    ]) {
+      expect(readDesignPreview(storage(value)), String(value)).toBeNull();
     }
+    expect(parseDesignPreview(null)).toBeNull();
     expect(readDesignPreview(null)).toBeNull();
     // A browser that refuses the storage has no preview rather than an error.
     const refusing = {
@@ -62,29 +83,49 @@ describe('design preview (#396, ADR-0217)', () => {
     expect(readDesignPreview(refusing)).toBeNull();
   });
 
+  it('draws a pick only for the admin account that made it', () => {
+    const pick = { design: 'dolmaeng', account: 'admin-1' } as const;
+    const account = (id: string, role: 'user' | 'admin') => ({ id, profile: { role } });
+    expect(designPreviewFor(pick, account('admin-1', 'admin'))).toBe('dolmaeng');
+    // A member who wrote the key by hand — their own id in it, or the admin's.
+    expect(designPreviewFor({ ...pick, account: 'member-1' }, account('member-1', 'user'))).toBe(
+      null,
+    );
+    expect(designPreviewFor(pick, account('admin-1', 'user'))).toBeNull();
+    // Another admin signed in on the same tab, the profile not read yet, signed out.
+    expect(designPreviewFor(pick, account('admin-2', 'admin'))).toBeNull();
+    expect(designPreviewFor(pick, undefined)).toBeNull();
+    expect(designPreviewFor(null, account('admin-1', 'admin'))).toBeNull();
+  });
+
   it('has none on the server, where there is no tab', () => {
     expect(currentDesignPreview()).toBeNull();
-    expect(() => writeDesignPreview('dolmaeng')).not.toThrow();
+    expect(() => {
+      writeDesignPreview({ design: 'dolmaeng', account: 'admin-1' });
+    }).not.toThrow();
   });
 
   it('keeps a pick in this tab’s storage, tells the tab, and clears it for the default', () => {
     const { items } = fakeTab();
     const changed = vi.fn();
     const unsubscribe = subscribeDesignPreview(changed);
-    writeDesignPreview('dolmaeng');
-    expect(items.get(DESIGN_PREVIEW_KEY)).toBe('dolmaeng');
-    expect(currentDesignPreview()).toBe('dolmaeng');
-    writeDesignPreview('current');
-    expect(currentDesignPreview()).toBe('current');
-    writeDesignPreview('clean');
+    const current = () => parseDesignPreview(currentDesignPreview());
+    writeDesignPreview({ design: 'dolmaeng', account: 'admin-1' });
+    expect(items.get(DESIGN_PREVIEW_KEY)).toBe(kept('dolmaeng', 'admin-1'));
+    expect(current()).toEqual({ design: 'dolmaeng', account: 'admin-1' });
+    // The snapshot is the string kept, so the same pick reads as the same snapshot.
+    expect(currentDesignPreview()).toBe(currentDesignPreview());
+    writeDesignPreview({ design: 'current', account: 'admin-1' });
+    expect(current()?.design).toBe('current');
+    writeDesignPreview({ design: 'clean', account: 'admin-1' });
     expect(items.has(DESIGN_PREVIEW_KEY)).toBe(false);
-    writeDesignPreview('dolmaeng');
+    writeDesignPreview({ design: 'dolmaeng', account: 'admin-1' });
     writeDesignPreview(null);
     expect(items.has(DESIGN_PREVIEW_KEY)).toBe(false);
     expect(currentDesignPreview()).toBeNull();
     expect(changed).toHaveBeenCalledTimes(5);
     unsubscribe();
-    writeDesignPreview('dolmaeng');
+    writeDesignPreview({ design: 'dolmaeng', account: 'admin-1' });
     expect(changed).toHaveBeenCalledTimes(5);
   });
 

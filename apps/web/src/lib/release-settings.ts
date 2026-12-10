@@ -54,16 +54,18 @@ export const RELEASE_SETTING_STATUS_HINT: Readonly<Record<ReleaseSettingStatus, 
 /**
  * The badge of each status. Only 승인됨 wears brand, the colour of a settled value; 설계 제안 and
  * 시험값 have palettes of their own, so neither reads as the release value (N01 §10, owner
- * decision 2026-10-13: test values shown apart from release values). 미정 is the solid orange
- * "needs attention" of the 판정 대기 badge: it is what #149's launch check looks for. Never colour
- * alone — the label is inside every badge (PLAN 11.2).
+ * decision 2026-10-13: test values shown apart from release values). Brand's hue is the design's
+ * (green, clean's blue, 돌맹's orange — ADR-0217), so 시험값 is pink, far from all three; it was
+ * blue until clean made brand blue too. 미정 is the solid orange "needs attention" of the 판정 대기
+ * badge: it is what #149's launch check looks for. Never colour alone — the label is inside every
+ * badge (PLAN 11.2).
  */
 export const RELEASE_SETTING_STATUS_BADGE: Readonly<
   Record<ReleaseSettingStatus, { palette: string; variant: 'solid' | 'subtle' }>
 > = {
   undecided: { palette: 'orange', variant: 'solid' },
   proposal: { palette: 'purple', variant: 'subtle' },
-  test: { palette: 'blue', variant: 'subtle' },
+  test: { palette: 'pink', variant: 'subtle' },
   approved: { palette: 'brand', variant: 'subtle' },
 };
 

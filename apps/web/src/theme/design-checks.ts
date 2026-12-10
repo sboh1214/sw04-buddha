@@ -56,6 +56,13 @@ const paletteTextGrounds = (palette: string) => [
   `${palette}.muted`,
 ];
 
+/**
+ * Where a solid fill sits: the page, a panel or a card (the login form, a dialog, the order panel)
+ * and the header's ground (its 회원가입, the 매수 bar's YES·NO). `/90` lets the ground show through,
+ * so the hovered label is measured over each.
+ */
+const SOLID_GROUNDS = ['bg', 'bg.panel', 'surface.card', 'surface.header'] as const;
+
 /** Where an outline control's stroke sits: the page, a panel, a card. */
 const BORDER_GROUNDS = ['bg', 'bg.panel', 'surface.card'] as const;
 
@@ -94,21 +101,27 @@ export interface CheckOptions {
 /** Every pair one design is measured on in one mode. */
 export function contrastChecks({ categoryOpacity, postTextColors }: CheckOptions): ContrastCheck[] {
   return [
-    // Body text, and the header's dimmed category items over the page (Kalshi's, ADR-0041).
+    // Body text, and the header's dimmed category items (Kalshi's, ADR-0041) on the header's
+    // ground, the only place nav.tsx draws them.
     ...['fg', 'fg.muted'].flatMap((text) =>
       TEXT_GROUNDS.map((ground) => on(text, ground, TEXT_MIN)),
     ),
     {
       subject: 'fg',
-      label: `fg at ${String(categoryOpacity)} on bg`,
+      label: `fg at ${String(categoryOpacity)} on surface.header`,
       min: TEXT_MIN,
-      measure: (colour) => ratio(over(colour('fg'), colour('bg'), categoryOpacity), colour('bg')),
+      measure: (colour) =>
+        ratio(
+          over(colour('fg'), colour('surface.header'), categoryOpacity),
+          colour('surface.header'),
+        ),
     },
     ...DESIGN_PALETTES.flatMap((palette) =>
       paletteTextGrounds(palette).map((ground) => on(`${palette}.fg`, ground, TEXT_MIN)),
     ),
     // The label a solid fill carries — YES/NO, 매수/매도, 마감 임박 — at rest and hovered, and the
-    // fill against the page. The button and badge recipes pair `solid` with `contrast`.
+    // fill against each ground it sits on. The button and badge recipes pair `solid` with
+    // `contrast`.
     ...SOLID_PALETTES.flatMap((palette) => [
       {
         subject: `${palette}.solid`,
@@ -117,18 +130,20 @@ export function contrastChecks({ categoryOpacity, postTextColors }: CheckOptions
         measure: (colour: (token: string) => string) =>
           ratio(colour(`${palette}.contrast`), colour(`${palette}.solid`)),
       },
-      on(`${palette}.solid`, 'bg', GRAPHIC_MIN),
+      ...SOLID_GROUNDS.map((ground) => on(`${palette}.solid`, ground, GRAPHIC_MIN)),
     ]),
-    ...DESIGN_PALETTES.map((palette) => ({
-      subject: `${palette}.solid`,
-      label: `${palette}.contrast on ${palette}.solid/90`,
-      min: TEXT_MIN,
-      measure: (colour: (token: string) => string) =>
-        ratio(
-          colour(`${palette}.contrast`),
-          over(colour(`${palette}.solid`), colour('bg'), HOVER_ALPHA),
-        ),
-    })),
+    ...DESIGN_PALETTES.flatMap((palette) =>
+      SOLID_GROUNDS.map((ground) => ({
+        subject: `${palette}.solid`,
+        label: `${palette}.contrast on ${palette}.solid/90 over ${ground}`,
+        min: TEXT_MIN,
+        measure: (colour: (token: string) => string) =>
+          ratio(
+            colour(`${palette}.contrast`),
+            over(colour(`${palette}.solid`), colour(ground), HOVER_ALPHA),
+          ),
+      })),
+    ),
     ...DESIGN_PALETTES.flatMap((palette) => [
       ...BORDER_GROUNDS.map((ground) => on(`${palette}.border`, ground, GRAPHIC_MIN)),
       ...RING_GROUNDS.map((ground) => on(`${palette}.focusRing`, ground, GRAPHIC_MIN)),

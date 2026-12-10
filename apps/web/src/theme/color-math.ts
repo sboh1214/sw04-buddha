@@ -104,6 +104,18 @@ function fromHsl([hue, saturation, lightness]: readonly [number, number, number]
   return toHex([channel(hue + 1 / 3) * 255, channel(hue) * 255, channel(hue - 1 / 3) * 255]);
 }
 
+/**
+ * The degrees between two colours' hues on the colour wheel, 0..180 — how far apart two palettes
+ * read whatever their lightness. A grey has no hue: it is 180 from anything.
+ */
+export function hueDistance(a: string, b: string): number {
+  const [hueA, saturationA] = toHsl(a);
+  const [hueB, saturationB] = toHsl(b);
+  if (saturationA === 0 || saturationB === 0) return 180;
+  const degrees = Math.abs(hueA - hueB) * 360;
+  return Math.min(degrees, 360 - degrees);
+}
+
 /** The HSL lightness steps the search takes: a tenth of a percent. */
 const LIGHTNESS_STEPS = 1000;
 

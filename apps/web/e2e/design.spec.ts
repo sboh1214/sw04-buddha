@@ -1,7 +1,17 @@
 import type { Page } from '@playwright/test';
 import { copy } from '../src/copy';
 import { DESIGN_PREVIEW_KEY } from '../src/lib/design-preview';
-import { adminAccount, expect, freshEmail, signIn, signUp, test } from './helpers';
+import {
+  adminAccount,
+  expect,
+  freshEmail,
+  logOut,
+  meOf,
+  secondAdminAccount,
+  signIn,
+  signUp,
+  test,
+} from './helpers';
 
 /**
  * 디자인 층 (#396, ADR-0217; M15-Q10, M15-D35): every member and visitor gets the clean design —
@@ -36,6 +46,24 @@ const PAGE = {
 const myLink = (page: Page) =>
   page.getByTestId(/^(nav-primary|bottom-tab)-my$/).filter({ visible: true });
 
+/**
+ * Waits for the tab to have read the profile (`GET /me`), which is what the preview's admin gate
+ * waits for: the header's chip shows the account's balance only from then on, so an assertion
+ * that nothing is drawn after it is not one made before the gate could decide.
+ */
+async function profileRead(page: Page): Promise<void> {
+  const chip = page.getByTestId('balance-chip');
+  await expect(chip).toBeVisible();
+  await expect(chip).not.toContainText(copy.loading);
+}
+
+/** What /admin/design keeps for `design` picked by the account `account`. */
+const pickFor = (design: string, account: string) => JSON.stringify({ design, account });
+
+/** This tab's kept preview, as written. */
+const keptPreview = (page: Page) =>
+  page.evaluate((key) => sessionStorage.getItem(key), DESIGN_PREVIEW_KEY);
+
 test.describe('디자인 층 (#396)', () => {
   test('방문자와 회원은 클린을 보고, 회원이 저장소에 적은 미리보기는 그려지지 않는다', async ({
     page,
@@ -51,10 +79,18 @@ test.describe('디자인 층 (#396)', () => {
       /^-apple-system, "Apple SD Gothic Neo", "Pretendard Variable"/,
     );
 
+    // A member who writes a pick into the storage by hand, kept under their own account as the
+    // admin screen keeps one: the gate draws nothing once it has the member's profile.
     await signUp(page, freshEmail());
-    await page.evaluate((key) => sessionStorage.setItem(key, 'dolmaeng'), DESIGN_PREVIEW_KEY);
+    const member = await meOf(page.request);
+    await page.evaluate(([key, value]) => sessionStorage.setItem(key, value), [
+      DESIGN_PREVIEW_KEY,
+      pickFor('dolmaeng', member.id),
+    ] as const);
     await page.reload();
     await expect(myLink(page)).toBeVisible();
+    await profileRead(page);
+    expect(await keptPreview(page)).toBe(pickFor('dolmaeng', member.id));
     await expect(page.getByTestId('design-preview-mark')).toHaveCount(0);
     await expect(html).not.toHaveAttribute('data-design');
     expect(await pageBackground(page)).toBe(PAGE.cleanLight);
@@ -63,15 +99,20 @@ test.describe('디자인 층 (#396)', () => {
   test('관리자만 이 탭에서 후보 디자인을 미리 보고, 라이트·다크는 MY의 스위치로 따로 바뀐다', async ({
     page,
     admin,
+    secondAdmin,
   }) => {
-    // The fixture verifies the seed admin's phone, so the onboarding gate lets it through.
+    // The fixtures verify the seed admins' phones, so the onboarding gate lets them through.
     void admin;
+    void secondAdmin;
     const html = page.locator('html');
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto('/admin/design');
     await expect(page.getByRole('heading', { name: copy.adminDesign })).toBeVisible();
     await expect(page.getByTestId('design-option-clean')).toHaveAttribute('data-state', 'checked');
     await expect(html).not.toHaveAttribute('data-design');
+    // The pick is kept under the account, so the choice opens once the profile is read.
+    await profileRead(page);
+    await expect(page.getByTestId('design-option-dolmaeng')).not.toHaveAttribute('data-disabled');
 
     await page.getByTestId('design-option-dolmaeng').click();
     await expect(html).toHaveAttribute('data-design', 'dolmaeng');
@@ -120,5 +161,17 @@ test.describe('디자인 층 (#396)', () => {
     await expect.poll(() => pageBackground(page)).toBe(PAGE.cleanDark);
     await expect(page.getByTestId('design-option-clean')).toHaveAttribute('data-state', 'checked');
     await expect(page.getByTestId('design-preview-off')).toHaveCount(0);
+
+    // The pick is this admin's: signed out it is gone from the root, and another admin who signs
+    // in on the same tab, which still holds it, does not get it.
+    await page.getByTestId('design-option-dolmaeng').click();
+    await expect(html).toHaveAttribute('data-design', 'dolmaeng');
+    await logOut(page);
+    await expect(html).not.toHaveAttribute('data-design');
+    await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
+    await profileRead(page);
+    expect(await keptPreview(page)).toContain('dolmaeng');
+    await expect(page.getByTestId('design-preview-mark')).toHaveCount(0);
+    await expect(html).not.toHaveAttribute('data-design');
   });
 });
