@@ -124,9 +124,14 @@ const CURRENT_FONT = [
 /**
  * The mockup's `--font`, with the bundled Pretendard's family name before the one it writes. It
  * loads nothing: an Apple system font where there is one, the bundled Pretendard everywhere else.
+ * `BlinkMacSystemFont` is Chromium's name for the Mac system font, which only WebKit and Firefox
+ * know as `-apple-system`: without it Chromium on a Mac draws Latin text and digits in Apple SD
+ * Gothic Neo, whose digits are proportional with no `tnum`, so the body's `tabular-nums` (and
+ * RollingNumber's fixed digit cells) would do nothing there. Other platforms ignore both names.
  */
 const MOCKUP_FONT = [
   '-apple-system',
+  'BlinkMacSystemFont',
   'Apple SD Gothic Neo',
   'Pretendard Variable',
   'Pretendard',

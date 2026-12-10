@@ -50,9 +50,10 @@ export async function verifyBrowserRuntime(baseURL) {
       }),
     ]).finally(() => clearTimeout(fontTimer));
     // The design's font stack (apps/web/src/theme/designs.ts) may name Apple's system fonts first
-    // (the clean design, ADR-0217); a non-Apple host such as CI's has neither, so the first family
-    // it can draw must be the bundled Pretendard.
-    const APPLE_ONLY_FAMILIES = ['-apple-system', 'Apple SD Gothic Neo'];
+    // (the clean design, ADR-0217); a non-Apple host such as CI's has none, so the first family
+    // it can draw must be the bundled Pretendard. Chromium on a Mac writes `BlinkMacSystemFont`
+    // as `"system-ui"`, so, like the glyph check below, this holds only off a Mac.
+    const APPLE_ONLY_FAMILIES = ['-apple-system', 'BlinkMacSystemFont', 'Apple SD Gothic Neo'];
     const families = loaded.family
       .split(',')
       .map((name) => name.trim().replace(/^['"]|['"]$/g, ''));

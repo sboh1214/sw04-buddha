@@ -314,8 +314,14 @@ describe('the designs', () => {
 
   it('takes the card’s shape and the font from the mockup', () => {
     const font = MOCKUP.font.split(',').map((name) => name.replace(/"/g, '').trim());
+    // Before the mockup's `Pretendard`, the bundled font's name; after `-apple-system`, Chromium's
+    // name for the same Mac system font (designs.ts).
     const withBundled = font.flatMap((name) =>
-      name === 'Pretendard' ? ['Pretendard Variable', name] : [name],
+      name === 'Pretendard'
+        ? ['Pretendard Variable', name]
+        : name === '-apple-system'
+          ? [name, 'BlinkMacSystemFont']
+          : [name],
     );
     for (const design of ['clean', 'dolmaeng'] as const) {
       const m = MOCKUP[design];
@@ -335,6 +341,23 @@ describe('the designs', () => {
       }
       expect(set.fonts.body).toEqual(withBundled);
       expect(set.fonts.heading).toEqual(withBundled);
+    }
+  });
+
+  it('reaches a font with tabular digits on a Mac before Apple SD Gothic Neo, in every browser', () => {
+    // Apple SD Gothic Neo's digits are proportional and it has no `tnum`, so the body's
+    // `tabular-nums` (ADR-0009) holds on a Mac only if the system font comes first: WebKit and
+    // Firefox know it as `-apple-system`, Chromium only as `BlinkMacSystemFont`.
+    for (const design of DESIGNS) {
+      for (const font of ['body', 'heading'] as const) {
+        const stack = DESIGN_SETS[design].fonts[font];
+        const gothic = stack.indexOf('Apple SD Gothic Neo');
+        for (const system of ['-apple-system', 'BlinkMacSystemFont']) {
+          const at = stack.indexOf(system);
+          expect(at, `${design} ${font} ${system}`).toBeGreaterThanOrEqual(0);
+          expect(at, `${design} ${font} ${system}`).toBeLessThan(gothic);
+        }
+      }
     }
   });
 });

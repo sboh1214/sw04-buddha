@@ -33,6 +33,18 @@ const headerBackground = (page: Page) =>
 
 const bodyFont = (page: Page) => page.evaluate(() => getComputedStyle(document.body).fontFamily);
 
+/**
+ * The head of clean's font stack as Chromium computes it. On a Mac it writes `BlinkMacSystemFont`
+ * as the system font's `"system-ui"`; anywhere else it keeps a name it does not know, so the
+ * bundled Pretendard is the first font it can draw (ADR-0217 I-7).
+ */
+const CLEAN_FONT_HEAD = [
+  '-apple-system',
+  process.platform === 'darwin' ? '"system-ui"' : 'BlinkMacSystemFont',
+  '"Apple SD Gothic Neo"',
+  '"Pretendard Variable"',
+].join(', ');
+
 /** `bg` of each design and mode (theme/designs.ts), as `getComputedStyle` writes it. */
 const PAGE = {
   cleanLight: 'rgb(244, 246, 248)',
@@ -72,12 +84,11 @@ test.describe('디자인 층 (#396)', () => {
     await page.goto('/');
     await expect(html).not.toHaveAttribute('data-design');
     expect(await pageBackground(page)).toBe(PAGE.cleanLight);
-    // A white header over the grey page (`--head`), and the mockup's font with the bundled
-    // Pretendard before its own name (verify-runtime.mjs checks the glyphs come from it).
+    // A white header over the grey page (`--head`), and the mockup's font with Chromium's name for
+    // the Mac system font after `-apple-system` and the bundled Pretendard before the mockup's own
+    // name (verify-runtime.mjs checks the glyphs come from it).
     expect(await headerBackground(page)).toBe('rgb(255, 255, 255)');
-    expect(await bodyFont(page)).toMatch(
-      /^-apple-system, "Apple SD Gothic Neo", "Pretendard Variable"/,
-    );
+    expect((await bodyFont(page)).slice(0, CLEAN_FONT_HEAD.length)).toBe(CLEAN_FONT_HEAD);
 
     // A member who writes a pick into the storage by hand, kept under their own account as the
     // admin screen keeps one: the gate draws nothing once it has the member's profile.
