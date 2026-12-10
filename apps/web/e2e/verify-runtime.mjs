@@ -68,6 +68,8 @@ export async function verifyBrowserRuntime(baseURL) {
 
     // FontFaceSet.check() can succeed with fallback glyphs. Chromium's actual rendered
     // font list proves these Hangul glyphs came from the app's custom Pretendard font.
+    // On a Mac they come from Apple SD Gothic Neo instead, which the clean stack names first
+    // (ADR-0217), so this holds only on a host without Apple's fonts, such as CI's Linux runner.
     const session = await page.context().newCDPSession(page);
     await session.send('DOM.enable');
     await session.send('CSS.enable');
