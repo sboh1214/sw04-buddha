@@ -272,6 +272,7 @@ describe('the designs', () => {
     expect(current.fonts.heading.join(', ')).toBe(BEFORE_FONT);
     expect(current.borderWidths.card).toBe('1px');
     expect(current.shadows.card).toEqual({ light: 'none', dark: 'none' });
+    expect(current.shadows.button).toBe('none');
   });
 
   it('copies the mockup’s variables as the file writes them', () => {
@@ -339,6 +340,7 @@ describe('the designs', () => {
         const line = mode === 'light' ? hex(m.line) : DARK_BASE[design].line;
         expect(set.shadows.card[mode]).toBe(m.shadow.replace('var(--line)', line));
       }
+      expect(set.shadows.button).toBe(m['btn-shadow']);
       expect(set.fonts.body).toEqual(withBundled);
       expect(set.fonts.heading).toEqual(withBundled);
     }
@@ -398,7 +400,7 @@ describe('the system', () => {
     });
   });
 
-  it('sets the radii, the card stroke and shadow, and the fonts by design', () => {
+  it('sets the radii, the card stroke and shadow, the button shadow and the fonts by design', () => {
     for (const radius of DESIGN_RADII) {
       const conditions = system.tokens.getByName(`radii.${radius}`)?.extensions.conditions;
       expect(conditions, radius).toEqual({
@@ -428,6 +430,12 @@ describe('the system', () => {
       _designDolmaeng: '0 5px 0 #f0dfbc',
       _designDolmaengDark: '0 5px 0 #3a3128',
     });
+    expect(system.tokens.getByName('shadows.button')?.extensions.conditions).toEqual({
+      base: 'none',
+      _designCurrent: 'none',
+      _designClean: 'none',
+      _designDolmaeng: '0 4px 0 rgba(0,0,0,.14)',
+    });
   });
 
   it('gives Chakra’s outline Card the design’s stroke and shadow', () => {
@@ -438,6 +446,17 @@ describe('the system', () => {
       borderWidth: 'card',
       boxShadow: 'card',
     });
+  });
+
+  it('gives a filled button, and no other, the design’s button shadow', () => {
+    const button = system.getRecipe('button') as {
+      variants?: { variant?: Record<string, Record<string, unknown>> };
+    };
+    const variants = button.variants?.variant ?? {};
+    expect(variants.solid).toMatchObject({ boxShadow: 'button' });
+    for (const [name, styles] of Object.entries(variants)) {
+      if (name !== 'solid') expect(styles, name).not.toHaveProperty('boxShadow');
+    }
   });
 });
 

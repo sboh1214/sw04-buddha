@@ -13,10 +13,13 @@ const LABEL: Record<SocialProvider, string> = {
 };
 
 // Brand-ish colours, but the label always names the provider (PLAN 11.2: never colour alone).
-const STYLE: Record<SocialProvider, { bg: string; color: string; borderColor?: string }> = {
-  google: { bg: 'bg', color: 'fg', borderColor: 'border' },
-  kakao: { bg: '#FEE500', color: '#191919' },
-  naver: { bg: '#03C75A', color: 'white' },
+// The same in every design (ADR-0217 I-18): Google takes the ground of the card it sits on
+// (AuthCard's Chakra Card, `bg.panel`), and Kakao and Naver stroke in their own fill — the
+// outline variant would otherwise stroke them in the design's brand (`colorPalette.border`).
+const STYLE: Record<SocialProvider, { bg: string; color: string; borderColor: string }> = {
+  google: { bg: 'bg.panel', color: 'fg', borderColor: 'border' },
+  kakao: { bg: '#FEE500', color: '#191919', borderColor: '#FEE500' },
+  naver: { bg: '#03C75A', color: 'white', borderColor: '#03C75A' },
 };
 
 /**

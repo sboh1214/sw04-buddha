@@ -1,4 +1,10 @@
-import { createSystem, defaultConfig, defineConfig, defineSlotRecipe } from '@chakra-ui/react';
+import {
+  createSystem,
+  defaultConfig,
+  defineConfig,
+  defineRecipe,
+  defineSlotRecipe,
+} from '@chakra-ui/react';
 import { alertAnatomy, cardAnatomy, toastAnatomy } from '@chakra-ui/react/anatomy';
 import {
   COLOR_MODES,
@@ -122,6 +128,12 @@ const config = defineConfig({
     [`[${DESIGN_ATTRIBUTE}]`]: { colorPalette: 'brand', fontFamily: 'body', color: 'fg', bg: 'bg' },
   },
   theme: {
+    recipes: {
+      // A filled button takes the design's button shadow (the mockup's `--btn-shadow` on its `.btn`
+      // and `.go`; none but in 돌맹). Its other variants have none, as the mockup's ghost and line
+      // buttons have none.
+      button: defineRecipe({ variants: { variant: { solid: { boxShadow: 'button' } } } }),
+    },
     slotRecipes: {
       // A Chakra Card takes the design's card stroke and shadow (1px and none but in 돌맹); its
       // radius is `l3`, which the design sets too.
@@ -291,12 +303,16 @@ const config = defineConfig({
       },
       // The card's shape and the fonts, by design (designs.ts): `card` and Chakra's `l3` the
       // card's corner, `row`/`icon` and Chakra's `l2` a button's, a field's and a tile's, `pill`
-      // the search field's and a chip's (Kalshi's `rounded-x20 / x30 / x40 / x50` in `current`).
+      // the search field's and a chip's (Kalshi's `rounded-x20 / x30 / x40 / x50` in `current`);
+      // the card's stroke and shadow, and a filled button's shadow.
       radii: Object.fromEntries(
         DESIGN_RADII.map((radius) => [radius, byDesign((set) => set.radii[radius])]),
       ),
       borderWidths: { card: byDesign((set) => set.borderWidths.card) },
-      shadows: { card: byMode((set, mode) => set.shadows.card[mode]) },
+      shadows: {
+        card: byMode((set, mode) => set.shadows.card[mode]),
+        button: byDesign((set) => set.shadows.button),
+      },
       fonts: {
         body: byDesign((set) => set.fonts.body),
         heading: byDesign((set) => set.fonts.heading),

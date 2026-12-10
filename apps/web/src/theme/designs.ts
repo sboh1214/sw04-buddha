@@ -39,7 +39,8 @@
  * - Card shape: `--r` is the `card` radius and Chakra's `l3` (its Card, dialogs, alerts), `--r-sm`
  *   the `row` and `icon` radii and Chakra's `l2` (buttons, fields, badges), `--r-pill` the `pill`
  *   radius, `--bw` the card's stroke width and `--shadow` its shadow, `var(--line)` in it read as
- *   the mode's line. The mockup's `--font` is both fonts, with the bundled Pretendard's family name
+ *   the mode's line, and `--btn-shadow` the shadow under a filled button (the mockup's `.btn` and
+ *   `.go`). The mockup's `--font` is both fonts, with the bundled Pretendard's family name
  *   (`Pretendard Variable`, app/layout.tsx) before its own `Pretendard`.
  */
 
@@ -100,8 +101,11 @@ export interface DesignSet {
   radii: Readonly<Record<DesignRadius, string>>;
   /** The stroke of a card: the app's tiles and Chakra's outline Card. */
   borderWidths: Readonly<{ card: string }>;
-  /** The shadow under a card, per mode (it is drawn in the mode's line colour). */
-  shadows: Readonly<{ card: Readonly<Record<ColorMode, string>> }>;
+  /**
+   * The shadow under a card, per mode (it is drawn in the mode's line colour), and under a filled
+   * (`solid`) button — the mockup's `--btn-shadow`, the same in both modes.
+   */
+  shadows: Readonly<{ card: Readonly<Record<ColorMode, string>>; button: string }>;
   fonts: Readonly<{ body: readonly string[]; heading: readonly string[] }>;
 }
 
@@ -243,7 +247,7 @@ const CURRENT: DesignSet = {
     l3: '{radii.md}',
   },
   borderWidths: { card: '1px' },
-  shadows: { card: { light: 'none', dark: 'none' } },
+  shadows: { card: { light: 'none', dark: 'none' }, button: 'none' },
   fonts: { body: CURRENT_FONT, heading: CURRENT_FONT },
 };
 
@@ -339,7 +343,7 @@ const CLEAN: DesignSet = {
   },
   radii: { icon: '7px', row: '7px', card: '10px', pill: '7px', l2: '7px', l3: '10px' },
   borderWidths: { card: '1px' },
-  shadows: { card: { light: 'none', dark: 'none' } },
+  shadows: { card: { light: 'none', dark: 'none' }, button: 'none' },
   fonts: { body: MOCKUP_FONT, heading: MOCKUP_FONT },
 };
 
@@ -435,7 +439,10 @@ const DOLMAENG: DesignSet = {
   },
   radii: { icon: '14px', row: '14px', card: '24px', pill: '99px', l2: '14px', l3: '24px' },
   borderWidths: { card: '3px' },
-  shadows: { card: { light: '0 5px 0 #f0dfbc', dark: '0 5px 0 #3a3128' } },
+  shadows: {
+    card: { light: '0 5px 0 #f0dfbc', dark: '0 5px 0 #3a3128' },
+    button: '0 4px 0 rgba(0,0,0,.14)',
+  },
   fonts: { body: MOCKUP_FONT, heading: MOCKUP_FONT },
 };
 
