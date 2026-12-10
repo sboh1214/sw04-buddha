@@ -29349,7 +29349,7 @@ P37은 #430, P03은 #396, P76은 #469, P77은 #470이다. #470을 닫는 것은 
 
 **3. 메뉴에 없는 화면.** 예전처럼 그 화면을 여는 목록에서 가고 그 목록의 영역에 든다 — 시장 상세(`/admin/markets/[id]`)·작업 이력·시드 시장 일괄 개장(`/admin/markets/seed-opening`)은 시장에서, 신고·조치 영역의 줄(처리 기록·반복 링크·계정 제한 요청, ADR-0083 7-12)과 대상 화면은 신고·조치에서, 공지 쓰기·상세·판은 공지에서, 시장 제안·테마 상세는 그 목록에서, 체결 상세(`/admin/fills/[id]`)는 체결 분류·거래 패턴 검토에서. 메뉴에 새 링크를 더하지 않았다.
 
-**4. '준비 중' 자리.** 주제·시리즈의 관심 키워드·출처·반복 일정·시리즈는 이름과 '준비 중' 배지만 보이고 링크가 없다(I-3). 새 주소·빈 화면을 만들지 않았다. 그 화면을 만드는 이슈(#434·#435·#447)가 자리를 그 화면의 링크로 바꾼다. 다른 M15 관리자 화면도 이 영역에 든다 — 질문 검토 화면(#403)은 질문 검토, 공개·시장 운영 화면(#429)과 운영자 편성(#455)은 공개·시장 운영, 봇 운영 화면(#428)과 봇 설정 프리셋(#427)은 봇 운영, 관리자 알림의 전달 기록(#397)·긴급 입력과 이슈(#443)·베타 지표(#466)·오늘의 점검(#465)은 그 이슈가 이 표의 영역 하나를 고른다.
+**4. '준비 중' 자리.** 주제·시리즈의 관심 키워드·출처·반복 일정·시리즈는 이름과 '준비 중' 배지만 보이고 링크가 없다(I-3). 새 주소·빈 화면을 만들지 않았다. 그 화면을 만드는 이슈(#434·#435·#447)가 자리를 그 화면의 링크로 바꾼다. 다른 M15 관리자 화면도 이 영역에 든다 — 이슈의 이름이 영역을 말하는 질문 검토 화면(#403)은 질문 검토, 공개·시장 운영 화면(#429)은 공개·시장 운영, 봇 운영 화면(#428)과 봇 설정 프리셋(#427)은 봇 운영이다. 관리자 알림의 전달 기록(#397)·긴급 입력과 이슈(#443)·홈의 운영자 편성(#455)·오늘의 점검(#465)·베타 지표(#466)는 그 이슈가 이 표의 영역 하나를 고른다 — 운영자 편성은 §9 표의 어느 '주요 기능'에도 없고 홈 구성(M15-D28)과 관리자가 정하는 홈 추천 주제 순서(M15-D3 — 주제·시리즈 쪽)에 함께 닿아, 이 PR이 정하지 않았다.
 
 **5. 화면.** `app/admin/admin-nav.tsx`의 `AdminNav`가 `lib/admin-nav.ts`의 `ADMIN_NAV`를 그린다. 메뉴 전체는 `nav`(이름 '관리자 메뉴', `data-testid="admin-nav"` 그대로 — 메뉴를 이름으로 누르는 스펙이 그대로 돈다), 영역마다 `role="group"`이고 그 이름은 영역 이름(`aria-labelledby`)이다. 영역 이름은 작은 굵은 회색 글자, 링크는 예전 메뉴와 같은 글자·색(brand, 굵게)이다. '기타 관리'는 위에 선을 두고 링크를 작은 보통 글자로 — 보조 묶음이다. 데스크톱은 영역 이름 칸 다음에 링크가 줄을 바꾸며 이어지고, 휴대폰 폭은 영역 이름 아래에 링크가 온다. 옆으로 넘치지 않는다. 관리자 화면의 폭(`Container maxW="4xl"`)과 머리 '관리자'는 그대로다. 지금 화면의 링크를 따로 표시(`aria-current`)하지는 않는다 — 예전 메뉴도 하지 않았다.
 
@@ -29364,7 +29364,7 @@ P37은 #430, P03은 #396, P76은 #469, P77은 #470이다. #470을 닫는 것은 
 - I-5. '기타 관리'의 '보조'는 같은 메뉴 안에서 아래에, 선과 작은 글자로 둔 것이다. 접기·토글은 두지 않았다 — 지금 쓰는 화면(신고·조치, 출시 설정 등)을 한 번 더 눌러야 열게 하지 않는다.
 - I-6. 메뉴 모양의 바뀜(영역 이름 줄, 선, 작은 글자)은 '지금 모양을 지킨다'(M15-Q10 읽기)의 안으로 보았다 — 색·글꼴·카드 같은 디자인은 #396이다. 관리자 화면 폭을 넓히는 것도 이 PR이 하지 않는다(#403의 두 칸 검토 화면이 필요하면 그 PR이나 #396).
 
-**8. 일부 대체.** 예전 ADR이 적은 메뉴의 자리 가운데 이 PR 뒤에 맞지 않는 것이다. #395 본문이 꼽은 일곱(ADR-0088·0099·0104·0155·0163·0169·0174)에, 조항을 읽어 찾은 셋(ADR-0055·0077·0089)을 더했다. ADR-0056('사용자 다음')·0081('사용자 다음')·0087('출시 설정 다음')·0096('테마 다음')·0167·0170('맨 끝')의 자리는 그대로 맞아 상태 줄을 고치지 않았다. 각 ADR의 상태 줄 끝에 이은 글은 결과 3이다.
+**8. 일부 대체.** 예전 ADR이 적은 메뉴의 자리 가운데 이 PR 뒤에 맞지 않는 것이다. #395 본문이 꼽은 일곱(ADR-0088·0099·0104·0155·0163·0169·0174)에, 조항을 읽어 찾은 셋(ADR-0055·0077·0089)을 더했다. ADR-0081('신고·조치'는 '사용자 다음')·0087('보존기간 처리'는 '출시 설정 다음')·0096('카테고리'는 '테마 다음')·0167·0170('관측 지표'는 '맨 끝')의 자리는 이 PR 뒤에 그대로 맞아 상태 줄을 고치지 않았다. ADR-0056 결정 7의 '운영자 계정'(사용자 다음)은 ADR-0081이 그 사이에 '신고·조치'를 둔 뒤로 이미 바로 다음이 아니었고(사용자, 신고·조치, 운영자 계정), 이 PR은 그 셋의 차례를 기타 관리 안에 그대로 두어 바꾸지 않았다 — 이 PR의 대체가 아니라 상태 줄을 고치지 않았다. 각 ADR의 상태 줄 끝에 이은 글은 결과 3이다.
 
 ### 확인하지 않은 것
 
@@ -29377,8 +29377,8 @@ P37은 #430, P03은 #396, P76은 #469, P77은 #470이다. #470을 닫는 것은 
 
 - 새 파일: `apps/web/src/lib/admin-nav.ts`(`ADMIN_NAV` — 영역과 그 화면, 유료 Coin 셋은 `PAID_COIN_SALES_ENABLED`의 가지 안), `apps/web/src/app/admin/admin-nav.tsx`(`AdminNav`), 단위 시험 `apps/web/src/lib/admin-nav.test.ts`·`apps/web/src/app/admin/admin-nav.test.tsx`, e2e `apps/web/e2e/admin-nav.spec.ts`.
 - `apps/web/src/app/admin/layout.tsx` — 한 줄 `NAV`와 그 자리 주석을 빼고 머리 '관리자' 아래에 `AdminNav`를 둔다. 서버의 관리자 확인은 그대로다.
-- `apps/web/src/copy.ts` — `adminNav`('관리자 메뉴'), 영역 이름 여섯(`adminNavTopics`·`adminNavReview`·`adminNavMarkets`·`adminNavBots`·`adminNavJudgement`·`adminNavOther`), 자리 이름 넷(`adminNavKeywords`·`adminNavSources`·`adminNavSchedules`·`adminNavSeries`), `adminNavPending`('준비 중').
-- e2e — 앞의 링크 차례를 보던 셋을 영역으로: `dispute.spec.ts`(판정·정산의 첫째가 이의 접수), `market-review.spec.ts`(질문 검토의 첫째가 검수 대기), `operations.spec.ts`(판정·정산의 이의 접수, 운영 대기열). 다른 스펙은 고치지 않았다 — 메뉴를 이름으로 누르는 스펙, `categories.spec.ts`(테마 다음 카테고리), `observation-metrics.spec.ts`(마지막 링크가 관측 지표), `signup-allowlist.spec.ts`(운영자 계정 다음, 마지막 관측 지표), `payment.spec.ts`(유료 셋 없음), `write-limits.spec.ts`(반복 링크는 메뉴에 없음)는 그대로 맞다. 회원 화면의 스펙은 바뀌지 않았다.
+- `apps/web/src/copy.ts` — `adminNav`('관리자 메뉴'), 영역 이름 여섯(`adminNavTopics`·`adminNavReview`·`adminNavMarkets`·`adminNavBots`·`adminNavJudgement`·`adminNavOther`), 자리 이름 넷(`adminNavKeywords`·`adminNavSources`·`adminNavSchedules`·`adminNavSeries`), `adminNavPending`('준비 중'). 메뉴 자리를 적은 주석 둘(검수 대기는 질문 검토의 첫째, 관측 지표는 기타 관리의 끝)도 새 자리로.
+- e2e — 앞의 링크 차례를 보던 셋을 영역으로: `dispute.spec.ts`(판정·정산의 첫째가 이의 접수 — 시험 제목과 머리 주석도), `market-review.spec.ts`(질문 검토의 첫째가 검수 대기 — 머리 주석도), `operations.spec.ts`(판정·정산의 이의 접수, 운영 대기열). 다른 스펙은 고치지 않았다 — 메뉴를 이름으로 누르는 스펙, `categories.spec.ts`(테마 다음 카테고리), `observation-metrics.spec.ts`(마지막 링크가 관측 지표), `signup-allowlist.spec.ts`(운영자 계정 다음, 마지막 관측 지표), `payment.spec.ts`(유료 셋 없음), `write-limits.spec.ts`(반복 링크는 메뉴에 없음)는 그대로 맞다. 회원 화면의 스펙은 바뀌지 않았다.
 - 문서 — docs/OPERATIONS.md에 '관리자 메뉴 (#395, ADR-0216)' 절(영역 표, 주소·권한, 준비 중, 유료 Coin, 디자인)을 '관리자 권한과 이해관계' 앞에, 금고·운영 대기열·관측 지표·거래 패턴 검토 절의 메뉴 자리. README.md의 화면 표에서 메뉴 자리를 적은 행(검수 대기·테마·이의 접수·운영 대기열·카테고리·시장 제안·가입 허용 목록·재지급 기록·관측 지표)과 표 아래 한 문단. docs/SETTINGS.md·GUARDS.md·API.md는 바뀌지 않는다.
 
 **2. 확인.** 모두 이 PR의 작업 트리에서, 고치는 동안이 아닌 때에 돌렸다.
@@ -29386,7 +29386,8 @@ P37은 #430, P03은 #396, P76은 #469, P77은 #470이다. #470을 닫는 것은 
 - `CI=true pnpm exec turbo run lint typecheck test --filter=web --force` — 일곱 작업 성공. web의 단위 시험 270개 파일, 4,361개 통과(새 `admin-nav.test.ts`·`admin-nav.test.tsx`의 12개 포함).
 - 문서를 읽는 다른 패키지의 시험(`CI=true pnpm exec vitest run <파일>`, 시험 DB 5433) — api 25개 파일 490개, worker 4개 파일 73개, db 22개 파일 717개 통과(1개는 원래 건너뜀), shared 12개 파일 257개, storage 1개 파일 10개 통과.
 - `prettier --check` — 바뀐 TS 파일과 README.md·docs/DECISIONS.md·docs/OPERATIONS.md.
-- e2e — 운영 빌드(`turbo run build --force --filter=api --filter=worker --filter=web`)를 따로 만든 DB(`buddha_e2e_m15`, redis db 14)에 마이그레이션·시드하고 `CI=true pnpm exec playwright test`로 스무 스펙(admin-nav, dispute, market-review, operations, categories, observation-metrics, signup-allowlist, payment, write-limits, themes, reports, admin-accounts, admin-sms, market-maker-metrics, notices, regrant, release-settings, retention, trading-anomalies, 그리고 회원 화면의 nav·home)을 375px·1280px 두 프로젝트로 — 158개 가운데 155개 통과, 3개는 스펙이 데스크톱에서만 돌리는 것이라 모바일에서 건너뜀, 다시 시도 0. 회원 화면의 스펙은 고치지 않고 통과했다.
+- e2e(첫 실행) — 운영 빌드(`turbo run build --force --filter=api --filter=worker --filter=web`)를 따로 만든 DB(`buddha_e2e_m15`, redis db 14)에 마이그레이션·시드하고 `CI=true pnpm exec playwright test`로 스펙 파일 스물(admin-nav, dispute, market-review, operations, categories, observation-metrics, signup-allowlist, payment, write-limits, themes, reports, admin-accounts, admin-sms, notices, regrant, release-settings, retention, trading-anomalies, 그리고 회원 화면의 nav·home)을 375px·1280px 두 프로젝트로 — 158개 가운데 155개 통과, 3개는 스펙이 데스크톱에서만 돌리는 것이라 모바일에서 건너뜀, 다시 시도 0. `market-maker-metrics`는 전용 구성(`@market-maker-quotes`)의 시험이라 이 실행에 들지 않았다(아래 전체 실행에서 돌았다).
+- e2e(전체, 리뷰 반영 뒤) — 휴대폰 폭에서 메뉴가 영역 이름의 줄만큼 길어져 모든 관리자 화면의 내용이 아래로 내려가므로(메뉴 한 줄이 늘어 휴대폰 폭의 스펙이 시간을 넘긴 전례: ADR-0089), 관리자 화면을 여는 나머지 스펙과 회원 화면의 스펙까지 모두 돌렸다. 새 운영 빌드(`--force`)와 템플릿 DB(`buddha_e2e_m15_tpl`)를 두고, 실행마다 새로 복사한 `buddha_e2e_m15`(redis db 14)에 시드해 일반 구성 세 샤드(`--shard=1/3`\~`3/3` — 인증번호 발송 한도 때문에 샤드마다 새 DB)와 전용 구성 둘(`test:e2e:market-maker`·`test:e2e:treasury`)을 `CI=true`로, 375px·1280px 두 프로젝트 — 스펙 파일 80개 전부, 912개 가운데 907개 통과, 5개는 스펙이 한 폭에서만 돌리는 것이라 건너뜀, 실패 0·flaky 0·다시 시도 0(`apps/web/scripts/e2e-summary.mjs`의 판정 '통과'). 토스트 겹침 같은 시간 초과가 없어 다른 스펙을 고치지 않았다. 회원 화면의 스펙도 고치지 않고 통과했다(#395의 인수 조건).
 
 **3. 상태 줄.** 열 ADR의 상태 줄 끝에 이었다.
 

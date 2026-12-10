@@ -26,10 +26,10 @@ import {
 /**
  * 개설 검수 (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6, decision 3 '#78 수정 기록의 사유'
  * and '#21 앞당긴 개장'): a complete draft is 검수 제출 on its admin detail, which locks its content
- * (검수 중 — the form and the API refuse an edit); the 검수 대기 list, right after 시장 in the admin
- * menu, holds it until another admin decides. Its creator, any admin who edited its content and
- * its submitter decide nothing — their 승인·반려 are off under a note, and the API refuses them
- * (APPROVAL_NOT_ALLOWED: 'creator', 'editor', 'requester', in that precedence). Another admin
+ * (검수 중 — the form and the API refuse an edit); the 검수 대기 list, first in the admin menu's 질문
+ * 검토 (#395, ADR-0216), holds it until another admin decides. Its creator, any admin who edited its
+ * content and its submitter decide nothing — their 승인·반려 are off under a note, and the API refuses
+ * them (APPROVAL_NOT_ALLOWED: 'creator', 'editor', 'requester', in that precedence). Another admin
  * approves with every checklist item confirmed and a reason (개장 예정, public), or rejects with a
  * reason from the list and a 설명 the creator reads in the 검수 기록 (초안). Any admin, the creator
  * too, sends a market in review or 개장 예정 back to a draft with a reason (되돌리기) — from 개장
