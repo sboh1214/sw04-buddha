@@ -118,7 +118,9 @@ const SHELL = {
   display: 'flex',
   flexDirection: 'column',
   borderRadius: 'card',
-  borderWidth: '1px',
+  // The design's card stroke and shadow (theme/designs.ts): 1px and none but in 돌맹.
+  borderWidth: 'card',
+  boxShadow: 'card',
   borderColor: 'border.subtle',
 } satisfies BoxProps;
 

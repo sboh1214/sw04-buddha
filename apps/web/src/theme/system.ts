@@ -1,21 +1,61 @@
 import { createSystem, defaultConfig, defineConfig, defineSlotRecipe } from '@chakra-ui/react';
-import { alertAnatomy, toastAnatomy } from '@chakra-ui/react/anatomy';
+import { alertAnatomy, cardAnatomy, toastAnatomy } from '@chakra-ui/react/anatomy';
+import {
+  COLOR_MODES,
+  type ColorMode,
+  DEFAULT_DESIGN,
+  DESIGN_ATTRIBUTE,
+  DESIGN_COLOR_TOKENS,
+  DESIGN_RADII,
+  DESIGN_SETS,
+  DESIGNS,
+  type DesignSet,
+  conditionName,
+  designConditions,
+} from './designs';
 
-// Pretendard Variable is loaded via the CSS import in app/layout.tsx.
-const fontStack = [
-  'Pretendard Variable',
-  'Pretendard',
-  '-apple-system',
-  'BlinkMacSystemFont',
-  'system-ui',
-  'Roboto',
-  'Helvetica Neue',
-  'Segoe UI',
-  'Apple SD Gothic Neo',
-  'Noto Sans KR',
-  'Malgun Gothic',
-  'sans-serif',
-];
+/**
+ * 디자인 층 (#396, ADR-0217): the tokens a design sets (theme/designs.ts) are generated here, each
+ * with the default design's values as its plain `_light`/`_dark` (or `base`) — what every member
+ * is served, with no attribute anywhere — and each design's own under its `_design…` conditions,
+ * which apply where an element carries `data-design`. The notes below on the brand, yes and no
+ * palettes, the surfaces, strokes and row bars describe the `current` design's values (the look of
+ * ADR-0041), which designs.ts keeps value for value; clean and 돌맹 are made by the rules written
+ * there and measured by the same contrast pairs (design-checks.ts).
+ */
+function byMode(pick: (set: DesignSet, mode: ColorMode) => string) {
+  const value: Record<string, string> = {
+    _light: pick(DESIGN_SETS[DEFAULT_DESIGN], 'light'),
+    _dark: pick(DESIGN_SETS[DEFAULT_DESIGN], 'dark'),
+  };
+  for (const design of DESIGNS) {
+    for (const mode of COLOR_MODES) {
+      value[`_${conditionName(design)}${mode === 'dark' ? 'Dark' : ''}`] = pick(
+        DESIGN_SETS[design],
+        mode,
+      );
+    }
+  }
+  return { value };
+}
+
+/** A token that does not change with the mode: the default design's as `base`, then each one's. */
+function byDesign<T>(pick: (set: DesignSet) => T) {
+  const value: Record<string, T> = { base: pick(DESIGN_SETS[DEFAULT_DESIGN]) };
+  for (const design of DESIGNS) value[`_${conditionName(design)}`] = pick(DESIGN_SETS[design]);
+  return { value };
+}
+
+/** `brand.solid` → `{ brand: { solid } }`, `bg` → `{ bg: { DEFAULT } }`, as Chakra nests them. */
+function designColorTokens() {
+  const tree: Record<string, Record<string, ReturnType<typeof byMode>>> = {};
+  for (const token of DESIGN_COLOR_TOKENS) {
+    const [group, key = 'DEFAULT'] = token.split('.') as [string, string?];
+    (tree[group] ??= {})[key] = byMode((set, mode) => set.colors[mode][token]);
+  }
+  return tree;
+}
+const designColors = designColorTokens();
 
 // 주의 안내는 노랑이다 (owner decision 2026-10-18, third round: 앱의 주의 안내를 모두 노란색으로,
 // ADR-0070). Chakra paints its `warning` status orange — the alert recipe's `status: warning` sets
@@ -31,8 +71,9 @@ const fontStack = [
 // on an admin, 미정 in the release settings, the admin's 재시도 button.
 const WARNING_PALETTE = 'yellow';
 
-// PLAN 11.2: brand = a green scale built around Kalshi's #28cc95 (the placeholder indigo of Q7
-// went with the Kalshi restyle, ADR-0041); yes = teal, no = red (Chakra's built-in scales).
+// The `current` design (designs.ts), as ADR-0041 drew it. PLAN 11.2: brand = a green scale built
+// around Kalshi's #28cc95 (the placeholder indigo of Q7 went with the Kalshi restyle, ADR-0041);
+// yes = teal, no = red (Chakra's built-in scales).
 // Labels always accompany colour so meaning never relies on colour alone.
 //
 // Each palette defines the same eight semantic keys a built-in palette defines. `border` is the
@@ -67,15 +108,29 @@ const WARNING_PALETTE = 'yellow';
 // The rest of the page follows Kalshi's surfaces (ADR-0041, measured off kalshi.com): the dark
 // page is #0a0c0f rather than pure black, borders are alpha strokes rather than gray steps so
 // they read the same on every surface, and a card is a 2% tint with a 6-8% stroke. The literal
-// rgba values below are Kalshi's `--stroke-x*` / `--container-x*` / `--fill-x*` variables; the
-// names keep their ladder (subtle < muted < emphasized < solid) rather than the x-numbers.
+// rgba values in designs.ts are Kalshi's `--stroke-x*` / `--container-x*` / `--fill-x*` variables;
+// the names keep their ladder (subtle < muted < emphasized < solid) rather than the x-numbers.
 const config = defineConfig({
+  conditions: designConditions(),
   globalCss: {
     html: { colorPalette: 'brand' },
     body: { fontVariantNumeric: 'tabular-nums' },
+    // An element that draws another design than its root re-declares what Chakra sets once on the
+    // root (`html`): a custom property is inherited as the value it computed where it was
+    // declared, so the root's palette, font, text colour and page would otherwise follow the
+    // root's design into it. On the root itself these restate what is already there.
+    [`[${DESIGN_ATTRIBUTE}]`]: { colorPalette: 'brand', fontFamily: 'body', color: 'fg', bg: 'bg' },
   },
   theme: {
     slotRecipes: {
+      // A Chakra Card takes the design's card stroke and shadow (1px and none but in 돌맹); its
+      // radius is `l3`, which the design sets too.
+      card: defineSlotRecipe({
+        slots: cardAnatomy.keys(),
+        variants: {
+          variant: { outline: { root: { borderWidth: 'card', boxShadow: 'card' } } },
+        },
+      }),
       alert: defineSlotRecipe({
         slots: alertAnatomy.keys(),
         variants: { status: { warning: { root: { colorPalette: WARNING_PALETTE } } } },
@@ -136,17 +191,6 @@ const config = defineConfig({
       },
     },
     tokens: {
-      // Kalshi `rounded-x20 / x30 / x40 / x50`: the icon tile, a sidebar row, a card, a pill.
-      radii: {
-        icon: { value: '6px' },
-        row: { value: '8px' },
-        card: { value: '16px' },
-        pill: { value: '100px' },
-      },
-      fonts: {
-        heading: { value: fontStack },
-        body: { value: fontStack },
-      },
       colors: {
         // Kalshi's green family: 400 = dark-mode `--green-x10` / `--brand-primary` (#28cc95),
         // 500 = light-mode `--green-x10` (#0ac285), 600/700 = its light `--green-x40`/`x50`,
@@ -168,92 +212,36 @@ const config = defineConfig({
     },
     semanticTokens: {
       colors: {
-        brand: {
-          solid: { value: { _light: '{colors.brand.700}', _dark: '{colors.brand.400}' } },
-          contrast: { value: { _light: 'white', _dark: 'black' } },
-          fg: { value: { _light: '{colors.brand.700}', _dark: '{colors.brand.300}' } },
-          muted: { value: { _light: '{colors.brand.100}', _dark: '{colors.brand.900}' } },
-          subtle: { value: { _light: '{colors.brand.50}', _dark: '{colors.brand.950}' } },
-          emphasized: { value: { _light: '{colors.brand.200}', _dark: '{colors.brand.800}' } },
-          // The ring is a component boundary too (1.4.11, 3:1) and it is painted on MORE
-          // grounds than a border: the page, a card, `bg.subtle`, and — for the search field's
-          // `inside` ring — `surface.input`. Light 500 is 2.32:1 on white and 600 only 2.77:1 on
-          // `surface.input`, so light takes the 700 step `solid` and `fg` already use (5.80 on
-          // white, 4.95 on the search ground); dark keeps 400 (9.48:1 on the page). Measured in
-          // contrast.test.ts.
-          focusRing: { value: { _light: '{colors.brand.700}', _dark: '{colors.brand.400}' } },
-          // 600 on white is 3.24:1 (1.4.11); 500 would be 2.32:1.
-          border: { value: { _light: '{colors.brand.600}', _dark: '{colors.brand.400}' } },
-        },
-        // The page and its layers (Kalshi `--surface-x10/x20/x30`). Chakra's defaults are
-        // merged, not replaced, so `bg.emphasized`, `bg.inverted`, the status tints and the
-        // whole light side except `subtle` stay built-in. Light `bg.subtle` is Kalshi's
-        // `--surface-foreground-opaque`; it is a page LAYER (panels, skeletons, Chakra's own
-        // recipes read it), not a hover fill — the tile sits on `surface.card` and only its
-        // stroke changes under the pointer.
-        bg: {
-          DEFAULT: { value: { _light: '#ffffff', _dark: '#0a0c0f' } },
-          subtle: { value: { _light: '#f7f7f7', _dark: '#13161a' } },
-          muted: { value: { _light: '{colors.gray.100}', _dark: '#1b2029' } },
-          panel: { value: { _light: '#ffffff', _dark: '#13161a' } },
-        },
-        // Alpha strokes (Kalshi `--stroke-x40 / x30 / x20`): a card's resting border, a divider,
-        // and the border a card gets under the pointer. `border.*` is what Chakra's own recipes
-        // read (`borderWidth="1px"` with no colour resolves to `border.DEFAULT`), so the header
-        // rule and every existing `borderWidth` in the app pick these up without an edit.
-        border: {
-          DEFAULT: { value: { _light: 'rgba(0, 0, 0, 0.10)', _dark: 'rgba(255, 255, 255, 0.14)' } },
-          subtle: { value: { _light: 'rgba(0, 0, 0, 0.06)', _dark: 'rgba(255, 255, 255, 0.08)' } },
-          muted: { value: { _light: 'rgba(0, 0, 0, 0.10)', _dark: 'rgba(255, 255, 255, 0.14)' } },
-          emphasized: {
-            value: { _light: 'rgba(0, 0, 0, 0.20)', _dark: 'rgba(255, 255, 255, 0.25)' },
-          },
-        },
-        // Fills that are not a page layer (Kalshi `--container-x40`, `--fill-x60`, `--fill-x50`):
-        // a card's 2% tint, the 3% wash a nav item takes on hover, the search field's ground.
-        // Alpha rather than a step so they look the same on the page and on a panel.
-        surface: {
-          card: {
-            value: { _light: 'rgba(128, 128, 128, 0.02)', _dark: 'rgba(255, 255, 255, 0.02)' },
-          },
-          hover: { value: { _light: 'rgba(0, 0, 0, 0.03)', _dark: 'rgba(255, 255, 255, 0.05)' } },
-          input: { value: { _light: 'rgba(0, 0, 0, 0.07)', _dark: 'rgba(255, 255, 255, 0.12)' } },
-        },
-        // The card's two outcome rows (Kalshi `--green-x10` and `--blue-x10`, with the green's
-        // `x20` 12% tint for a hovered pill). Row accents, not the yes/no palettes: the pair is
-        // what Kalshi draws on every tile, and the rows are labelled YES/NO in words (PLAN
-        // 11.2), so the colour carries no meaning the label does not. Neither bar is measured
-        // for 1.4.11 (light `first` is 2.32:1 on white): the bar's length repeats the number in
-        // the pill beside it, so it is redundant with text, which is the one case 1.4.11 exempts.
-        // The pill's OUTLINE is a component boundary and is not this colour — it is
-        // `brand.border` (light 600 = 3.24:1, dark 400 = this same #28cc95).
-        row: {
-          first: { value: { _light: '#0ac285', _dark: '#28cc95' } },
-          firstTint: {
-            value: { _light: 'rgba(10, 194, 133, 0.12)', _dark: 'rgba(40, 204, 149, 0.12)' },
-          },
-          second: { value: { _light: '#265cff', _dark: '#408fff' } },
-        },
-        yes: {
-          solid: { value: { _light: '{colors.teal.700}', _dark: '{colors.teal.400}' } },
-          contrast: { value: { _light: 'white', _dark: 'black' } },
-          fg: { value: { _light: '{colors.teal.700}', _dark: '{colors.teal.300}' } },
-          muted: { value: { _light: '{colors.teal.100}', _dark: '{colors.teal.900}' } },
-          subtle: { value: { _light: '{colors.teal.50}', _dark: '{colors.teal.950}' } },
-          emphasized: { value: { _light: '{colors.teal.200}', _dark: '{colors.teal.800}' } },
-          focusRing: { value: { _light: '{colors.teal.500}', _dark: '{colors.teal.400}' } },
-          border: { value: { _light: '{colors.teal.600}', _dark: '{colors.teal.400}' } },
-        },
-        no: {
-          solid: { value: { _light: '{colors.red.700}', _dark: '{colors.red.400}' } },
-          contrast: { value: { _light: 'white', _dark: 'black' } },
-          fg: { value: { _light: '{colors.red.700}', _dark: '{colors.red.300}' } },
-          muted: { value: { _light: '{colors.red.100}', _dark: '{colors.red.900}' } },
-          subtle: { value: { _light: '{colors.red.50}', _dark: '{colors.red.950}' } },
-          emphasized: { value: { _light: '{colors.red.200}', _dark: '{colors.red.800}' } },
-          focusRing: { value: { _light: '{colors.red.500}', _dark: '{colors.red.400}' } },
-          border: { value: { _light: '{colors.red.600}', _dark: '{colors.red.400}' } },
-        },
+        // The design's colours (designs.ts): the page and its layers, the strokes, the surfaces,
+        // the card's row bars and the brand, yes and no palettes. In the `current` design:
+        //
+        // - brand's focus ring is a component boundary too (1.4.11, 3:1), painted on MORE grounds
+        //   than a border: the page, a card, `bg.subtle`, and — for the search field's `inside`
+        //   ring — `surface.input`. Light 500 is 2.32:1 on white and 600 only 2.77:1 on
+        //   `surface.input`, so light takes the 700 step `solid` and `fg` already use (5.80 on
+        //   white, 4.95 on the search ground); dark keeps 400 (9.48:1 on the page). Its border is
+        //   600 on white, 3.24:1 (500 would be 2.32:1).
+        // - The page and its layers are Kalshi's `--surface-x10/x20/x30`. Chakra's defaults are
+        //   merged, not replaced, so `bg.emphasized`, `bg.inverted` and the status tints stay
+        //   built-in. Light `bg.subtle` is Kalshi's `--surface-foreground-opaque`; it is a page
+        //   LAYER (panels, skeletons, Chakra's own recipes read it), not a hover fill — the tile
+        //   sits on `surface.card` and only its stroke changes under the pointer.
+        // - The strokes are alpha (Kalshi `--stroke-x40 / x30 / x20`): a card's resting border, a
+        //   divider, and the border a card gets under the pointer. `border.*` is what Chakra's own
+        //   recipes read (`borderWidth="1px"` with no colour resolves to `border.DEFAULT`), so the
+        //   header rule and every `borderWidth` in the app pick these up without an edit.
+        // - The surfaces are not a page layer (Kalshi `--container-x40`, `--fill-x60`,
+        //   `--fill-x50`): a card's 2% tint, the 3% wash a nav item takes on hover, the search
+        //   field's ground — alpha, so they look the same on the page and on a panel.
+        //   `surface.header` is the header's and the bottom tab bar's ground: the page's own here,
+        //   white over 클린's grey page (`--head`).
+        // - The card's two outcome rows are Kalshi's `--green-x10` and `--blue-x10`, with the
+        //   green's `x20` 12% tint. Row accents, not the yes/no palettes: the rows are labelled
+        //   YES/NO in words (PLAN 11.2), so the colour carries no meaning the label does not.
+        //   Neither bar is measured for 1.4.11 (light `first` is 2.32:1 on white): the bar's
+        //   length repeats the number beside it, so it is redundant with text, which is the one
+        //   case 1.4.11 exempts.
+        ...designColors,
         // The one BUILT-IN palette this app paints `variant="solid"` on: the 마감 임박 countdown
         // badge (12px in the detail header; the card draws the same words as `orange.fg` text
         // since ADR-0041) and the admin 마감 지남 badge. Chakra
@@ -283,6 +271,7 @@ const config = defineConfig({
         // notices themselves stay `<Alert status="warning">`, yellow (ADR-0070). Measured on the
         // page, the panel and a card in contrast.test.ts.
         fg: {
+          ...designColors.fg,
           warning: { value: { _light: '{colors.orange.700}', _dark: '{colors.orange.300}' } },
         },
         // The six text colours a post's writer picks (#46, ADR-0073; owner decision 2026-10-18:
@@ -299,6 +288,18 @@ const config = defineConfig({
           purple: { value: { _light: '{colors.purple.700}', _dark: '{colors.purple.300}' } },
           gray: { value: { _light: '{colors.gray.600}', _dark: '{colors.gray.400}' } },
         },
+      },
+      // The card's shape and the fonts, by design (designs.ts): `card` and Chakra's `l3` the
+      // card's corner, `row`/`icon` and Chakra's `l2` a button's, a field's and a tile's, `pill`
+      // the search field's and a chip's (Kalshi's `rounded-x20 / x30 / x40 / x50` in `current`).
+      radii: Object.fromEntries(
+        DESIGN_RADII.map((radius) => [radius, byDesign((set) => set.radii[radius])]),
+      ),
+      borderWidths: { card: byDesign((set) => set.borderWidths.card) },
+      shadows: { card: byMode((set, mode) => set.shadows.card[mode]) },
+      fonts: {
+        body: byDesign((set) => set.fonts.body),
+        heading: byDesign((set) => set.fonts.heading),
       },
     },
   },

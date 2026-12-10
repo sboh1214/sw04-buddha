@@ -159,7 +159,8 @@ function WriteForm({
     <Stack gap="4">
       <Box
         p="4"
-        borderWidth="1px"
+        borderWidth="card"
+        boxShadow="card"
         borderColor="border.subtle"
         borderRadius="card"
         bg="surface.card"

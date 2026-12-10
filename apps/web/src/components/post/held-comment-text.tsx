@@ -175,7 +175,8 @@ export function HeldCommentText({ held, onClose }: { held: HeldText; onClose: ()
       aria-labelledby={reasonId}
       gap="2"
       p="3"
-      borderWidth="1px"
+      borderWidth="card"
+      boxShadow="card"
       borderColor="border.subtle"
       borderRadius="card"
       bg="surface.card"

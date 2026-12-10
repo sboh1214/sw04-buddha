@@ -49,7 +49,17 @@ export async function verifyBrowserRuntime(baseURL) {
         fontTimer = setTimeout(() => reject(new Error('Korean font readiness timed out')), 30_000);
       }),
     ]).finally(() => clearTimeout(fontTimer));
-    assert.match(loaded.family, /^['"]?Pretendard Variable['"]?(?:,|$)/);
+    // The design's font stack (apps/web/src/theme/designs.ts) may name Apple's system fonts first
+    // (the clean design, ADR-0217); a non-Apple host such as CI's has neither, so the first family
+    // it can draw must be the bundled Pretendard.
+    const APPLE_ONLY_FAMILIES = ['-apple-system', 'Apple SD Gothic Neo'];
+    const families = loaded.family
+      .split(',')
+      .map((name) => name.trim().replace(/^['"]|['"]$/g, ''));
+    assert.equal(
+      families.find((name) => !APPLE_ONLY_FAMILIES.includes(name)),
+      'Pretendard Variable',
+    );
     assert(loaded.faces.length > 0, 'The app must declare a matching Korean font face');
     assert(
       loaded.faces.every((face) => face.status === 'loaded'),

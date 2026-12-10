@@ -5,289 +5,139 @@ import { describe, expect, it } from 'vitest';
 import { POST_TEXT_COLORS } from '@buddha/shared';
 import { CATEGORY_ITEM_OPACITY } from '@/lib/nav';
 import { SRC, scriptKindOf, screenSources } from '@/test/screen-text';
+import { paint } from './color-math';
+import { contrastChecks, shortfalls } from './design-checks';
+import {
+  type ColorMode,
+  DEFAULT_DESIGN,
+  DESIGN_COLOR_TOKENS,
+  DESIGNS,
+  type Design,
+  conditionName,
+} from './designs';
 import { system } from './system';
 
 /**
  * AC 6 (대비 AA), measured rather than eyeballed. A type-checker cannot see a colour and the
- * Playwright specs assert no ratio, so the pairs the M4 screens actually paint are computed here
- * from the values Chakra resolves at run time — the same numbers the comments in theme/system.ts
- * quote. A palette edit that drops one of them below its threshold fails
- * the suite instead of waiting for a Lighthouse run.
+ * Playwright specs assert no ratio, so the pairs the screens actually paint are computed here from
+ * the values Chakra resolves at run time — the same numbers the comments in theme/system.ts quote.
+ * A palette edit that drops one of them below its threshold fails the suite instead of waiting for
+ * a Lighthouse run.
+ *
+ * Since #396 (ADR-0217) every design is measured, in both modes, on the one list of pairs in
+ * design-checks.ts: the members' clean, the candidate 돌맹, and the look before it (`current`).
  */
 
-/** Every semantic colour token carries these two conditions; a mode is which one is painted. */
-const MODES = ['_light', '_dark'] as const;
-type Mode = (typeof MODES)[number];
-
-/** The four palettes this app paints `variant="solid"` on, and so the four `contrast` pairs. */
-const SOLID_PALETTES = ['brand', 'yes', 'no', 'orange'] as const;
-
-/** `orange` is badge-only today; the other three are also buttons, which is what hovers. */
-const BUTTON_PALETTES = ['brand', 'yes', 'no'] as const;
-
-/** WCAG 1.4.3 for the label a solid fill carries: these are 14-16px buttons and 10-12px badges. */
-const TEXT_MIN = 4.5;
-
-/** WCAG 1.4.11 for a graphical object that is not text — a control's boundary, a focus ring. */
-const GRAPHIC_MIN = 3;
-
-/** `_hover` on the solid button recipe is `colorPalette.solid/90` over whatever is behind it. */
-const HOVER_ALPHA = 0.9;
+/** The two modes; a design paints each under its own condition (theme/designs.ts). */
+const MODES = ['light', 'dark'] as const satisfies readonly ColorMode[];
 
 /** A `contrast` value is a CSS keyword rather than a scale reference, here and in Chakra's own. */
 const KEYWORDS: Record<string, string | undefined> = { white: '#ffffff', black: '#000000' };
 
+/** The tokens a design sets; every other colour (orange, yellow, `fg.warning`, …) is shared. */
+const DESIGN_TOKENS = new Set<string>(DESIGN_COLOR_TOKENS);
+
 /**
- * The `#rrggbb` a semantic colour token paints in one mode. Three spellings reach here:
- * `{colors.teal.700}` is a reference into a scale, `white`/`black` are the keywords Chakra's own
- * `contrast` values use, and `#0a0c0f` is a literal — the page surfaces are Kalshi's measured
- * hex values (theme/system.ts) rather than a step of any scale. An alpha stroke (`rgba(...)`) is
- * deliberately NOT resolved: it has no single colour until it is painted over something, and
- * nothing this suite measures sits on one.
+ * The value Chakra holds for a colour token under one condition, as written: `{colors.teal.700}`,
+ * `white`, `#0a0c0f` or `rgba(0, 0, 0, 0.07)`.
  */
-function resolve(token: string, mode: Mode): string {
-  const raw: unknown = system.tokens.getByName(`colors.${token}`)?.extensions.conditions?.[mode];
-  if (typeof raw !== 'string') throw new Error(`colors.${token} has no ${mode} value`);
-  const value: unknown = raw.startsWith('{')
-    ? system.token(raw.slice(1, -1))
-    : raw.startsWith('#')
-      ? raw
-      : KEYWORDS[raw];
-  if (typeof value !== 'string') throw new Error(`colors.${token} ${mode} is unresolvable: ${raw}`);
-  return value;
+function rawValue(token: string, condition: string): string {
+  const raw: unknown = system.tokens.getByName(`colors.${token}`)?.extensions.conditions?.[
+    condition
+  ];
+  if (typeof raw !== 'string') throw new Error(`colors.${token} has no ${condition} value`);
+  return raw;
 }
 
-/** WCAG 2.1 relative luminance. */
-function luminance(hex: string): number {
-  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`not an #rrggbb colour: ${hex}`);
-  const channel = (at: number): number => {
-    const c = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+/**
+ * The `#rrggbb` a colour token paints in one design and mode. A token the design sets is read
+ * under the design's own condition (`_designClean`, `_designCleanDark`, …) — what an element with
+ * `data-design` draws — and any other under `_light`/`_dark`. Three spellings reach here:
+ * `{colors.teal.700}` is a reference into a scale, `white`/`black` are the keywords Chakra's own
+ * `contrast` values use, and `#0a0c0f` is a literal. An alpha fill (`rgba(...)`, the `current`
+ * design's surfaces) is composited over the page, as the browser paints it.
+ */
+function colourIn(design: Design, mode: ColorMode): (token: string) => string {
+  const condition = (token: string): string =>
+    DESIGN_TOKENS.has(token)
+      ? `_${conditionName(design)}${mode === 'dark' ? 'Dark' : ''}`
+      : `_${mode}`;
+  const literal = (token: string): string => {
+    const raw = rawValue(token, condition(token));
+    const value: unknown = raw.startsWith('{') ? system.token(raw.slice(1, -1)) : raw;
+    if (typeof value !== 'string') throw new Error(`colors.${token} is unresolvable: ${raw}`);
+    return KEYWORDS[value] ?? value;
   };
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  const page = literal('bg');
+  return (token) => paint(literal(token), page);
 }
 
-/** WCAG 2.1 contrast ratio, 1..21. */
-function ratio(a: string, b: string): number {
-  const one = luminance(a);
-  const two = luminance(b);
-  return (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05);
-}
+const CHECKS = contrastChecks({
+  categoryOpacity: CATEGORY_ITEM_OPACITY,
+  postTextColors: POST_TEXT_COLORS,
+});
 
-/** `colour` at `alpha` over `behind`, which is what a `/90` fill is once the browser paints it. */
-function over(colour: string, behind: string, alpha: number): string {
-  const mix = (at: number): string => {
-    const front = Number.parseInt(colour.slice(at, at + 2), 16);
-    const back = Number.parseInt(behind.slice(at, at + 2), 16);
-    return Math.round(front * alpha + back * (1 - alpha))
-      .toString(16)
-      .padStart(2, '0');
-  };
-  return `#${mix(1)}${mix(3)}${mix(5)}`;
-}
-
-/** `palette _light: 3.74:1`, the one line a failure needs to be actionable. */
-function shortfall(label: string, value: number, min: number): string[] {
-  return value >= min ? [] : [`${label}: ${value.toFixed(2)}:1 < ${String(min)}:1`];
-}
+/**
+ * The one set of misses the suite keeps: the `current` design's YES focus ring, teal.500 in light
+ * mode, which the look before #396 drew and this design must go on drawing value for value. The
+ * ring was never measured before (only brand's was); M15-D35 moves the members' clean and 돌맹,
+ * whose rings pass, and leaves the old look as it was.
+ */
+const KNOWN_MISSES = [
+  'current light yes.focusRing on bg: 2.49:1 < 3:1',
+  'current light yes.focusRing on bg.subtle: 2.32:1 < 3:1',
+  'current light yes.focusRing on bg.panel: 2.49:1 < 3:1',
+  'current light yes.focusRing on surface.card: 2.43:1 < 3:1',
+  'current light yes.focusRing on surface.input: 2.13:1 < 3:1',
+];
 
 describe('palette contrast', () => {
-  it('reads the label on a solid fill at 4.5:1 in both modes', () => {
-    // The button and the badge recipe both resolve `bg: colorPalette.solid` with
-    // `color: colorPalette.contrast`, so this pair — not the fill against the page — is what
-    // carries YES/NO, 매수/매도, 마감 임박 and the admin's 정산 단계 실패 badge (`no`).
-    const failures = SOLID_PALETTES.flatMap((palette) =>
-      MODES.flatMap((mode) =>
-        shortfall(
-          `${palette} solid ${mode}`,
-          ratio(resolve(`${palette}.solid`, mode), resolve(`${palette}.contrast`, mode)),
-          TEXT_MIN,
-        ),
-      ),
-    );
-    expect(failures).toEqual([]);
+  it('measures a pair for every text, fill, stroke and ring the screens paint', () => {
+    const labels = CHECKS.map((check) => check.label);
+    expect(new Set(labels).size).toBe(labels.length);
+    for (const palette of ['brand', 'yes', 'no']) {
+      expect(labels).toContain(`${palette}.contrast on ${palette}.solid`);
+      expect(labels).toContain(`${palette}.contrast on ${palette}.solid/90`);
+      expect(labels).toContain(`${palette}.solid on bg`);
+      expect(labels).toContain(`${palette}.fg on ${palette}.subtle`);
+      expect(labels).toContain(`${palette}.border on surface.card`);
+      expect(labels).toContain(`${palette}.focusRing on surface.input`);
+    }
+    expect(labels).toContain('orange.contrast on orange.solid');
+    expect(labels).toContain(`fg at ${String(CATEGORY_ITEM_OPACITY)} on bg`);
+    expect(labels).toContain('fg.muted on surface.header');
+    expect(labels).toContain('yellow.fg on yellow.subtle');
+    expect(labels).toContain('black/50 stroke on yellow.solid');
+    for (const color of POST_TEXT_COLORS) expect(labels).toContain(`postText.${color} on bg`);
   });
 
-  it('keeps that label readable while the button is hovered', () => {
-    // `_hover` thins the fill to 90% over the page, which cost the 600 step its margin: white on
-    // red.600 is 4.83:1 at rest and 4.30:1 hovered.
-    const failures = BUTTON_PALETTES.flatMap((palette) =>
-      MODES.flatMap((mode) =>
-        shortfall(
-          `${palette} solid/90 ${mode}`,
-          ratio(
-            over(resolve(`${palette}.solid`, mode), resolve('bg', mode), HOVER_ALPHA),
-            resolve(`${palette}.contrast`, mode),
-          ),
-          TEXT_MIN,
-        ),
-      ),
+  it('passes every pair in every design and mode, but the old look’s YES ring', () => {
+    // The label on a solid fill (YES/NO, 매수/매도, 마감 임박) at 4.5:1 at rest and under `/90`,
+    // the fill against the page at 3:1, body and palette text at 4.5:1 on every ground, control
+    // strokes and focus rings at 3:1 (1.4.11), the warning line, post colours and every 주의 안내
+    // in yellow (ADR-0070) — in each design, light and dark.
+    const failures = DESIGNS.flatMap((design) =>
+      MODES.flatMap((mode) => shortfalls(CHECKS, colourIn(design, mode), `${design} ${mode} `)),
     );
-    expect(failures).toEqual([]);
+    expect(failures).toEqual(KNOWN_MISSES);
   });
 
-  it('separates a solid fill from the page it sits on at 3:1', () => {
-    // 1.4.11 on the control itself for a button, and what keeps a badge from dissolving into the
-    // card. It is why dark mode brightens `solid` to the 400 step instead of following light down
-    // to the 700 step (teal.700 against the near-black page is 2.57:1).
-    const failures = SOLID_PALETTES.flatMap((palette) =>
-      MODES.flatMap((mode) =>
-        shortfall(
-          `${palette} solid on bg ${mode}`,
-          ratio(resolve(`${palette}.solid`, mode), resolve('bg', mode)),
-          GRAPHIC_MIN,
-        ),
-      ),
-    );
-    expect(failures).toEqual([]);
+  it('draws the members the default design: the plain conditions hold its values', () => {
+    // What a member is served carries no `data-design`: `_light`/`_dark` must be clean's.
+    for (const token of DESIGN_COLOR_TOKENS) {
+      for (const mode of MODES) {
+        expect(rawValue(token, `_${mode}`), `${token} ${mode}`).toBe(
+          rawValue(token, `_${conditionName(DEFAULT_DESIGN)}${mode === 'dark' ? 'Dark' : ''}`),
+        );
+      }
+    }
   });
 
-  it('keeps the focus ring visible on every ground it is painted against (1.4.11)', () => {
-    // Every pill, nav item, sidebar row and chip ADR-0041 added shows `brand.focusRing` on
-    // keyboard focus, on the page and on the card; the search field paints an `inside` ring
-    // flush with `surface.input`. Alpha grounds are composited over the page by hand, since
-    // `resolve` deliberately refuses an rgba token.
-    const grounds: Record<Mode, { name: string; hex: string }[]> = {
-      _light: [
-        { name: 'bg', hex: resolve('bg', '_light') },
-        { name: 'bg.subtle', hex: resolve('bg.subtle', '_light') },
-        // surface.card light: rgba(128,128,128,0.02); surface.input light: rgba(0,0,0,0.07).
-        { name: 'surface.card', hex: over('#808080', resolve('bg', '_light'), 0.02) },
-        { name: 'surface.input', hex: over('#000000', resolve('bg', '_light'), 0.07) },
-      ],
-      _dark: [
-        { name: 'bg', hex: resolve('bg', '_dark') },
-        { name: 'bg.subtle', hex: resolve('bg.subtle', '_dark') },
-        // surface.card dark: rgba(255,255,255,0.02); surface.input dark: rgba(255,255,255,0.12).
-        { name: 'surface.card', hex: over('#ffffff', resolve('bg', '_dark'), 0.02) },
-        { name: 'surface.input', hex: over('#ffffff', resolve('bg', '_dark'), 0.12) },
-      ],
-    };
-    const failures = MODES.flatMap((mode) =>
-      grounds[mode].flatMap((ground) =>
-        shortfall(
-          `brand.focusRing on ${ground.name} ${mode}`,
-          ratio(resolve('brand.focusRing', mode), ground.hex),
-          GRAPHIC_MIN,
-        ),
-      ),
-    );
-    expect(failures).toEqual([]);
-  });
-
-  it('reads every warning notice, drawn yellow, at 4.5:1 (1.4.3)', () => {
-    // Every 주의 안내 is yellow (owner decision 2026-10-18, third round, ADR-0070; the
-    // 본인확인 "the text may have come" notice first, second round): the subtle alert every screen
-    // draws is `yellow.fg` words and icon on `yellow.subtle`, the outline 다시 시도 button inside
-    // it `yellow.border` and `yellow.focusRing` on that ground (1.4.11, 3:1), a warning toast
-    // `yellow.contrast` on `yellow.solid`, its action button's stroke black at 50% over that fill.
-    const failures = MODES.flatMap((mode) => [
-      ...shortfall(
-        `yellow.fg on yellow.subtle ${mode}`,
-        ratio(resolve('yellow.fg', mode), resolve('yellow.subtle', mode)),
-        TEXT_MIN,
-      ),
-      ...shortfall(
-        `yellow.contrast on yellow.solid ${mode}`,
-        ratio(resolve('yellow.contrast', mode), resolve('yellow.solid', mode)),
-        TEXT_MIN,
-      ),
-      // The 다시 시도 button most warning notices hold: its outline and its focus ring.
-      ...shortfall(
-        `yellow.border on yellow.subtle ${mode}`,
-        ratio(resolve('yellow.border', mode), resolve('yellow.subtle', mode)),
-        GRAPHIC_MIN,
-      ),
-      ...shortfall(
-        `yellow.focusRing on yellow.subtle ${mode}`,
-        ratio(resolve('yellow.focusRing', mode), resolve('yellow.subtle', mode)),
-        GRAPHIC_MIN,
-      ),
-      ...shortfall(
-        `black/50 stroke on yellow.solid ${mode}`,
-        ratio(over('#000000', resolve('yellow.solid', mode), 0.5), resolve('yellow.solid', mode)),
-        GRAPHIC_MIN,
-      ),
-    ]);
-    expect(failures).toEqual([]);
-  });
-
-  it('reads a warning line (`fg.warning`) at 4.5:1 on the page, the panel and a card', () => {
-    // The order panel's block, D8, D7, 잔액 부족 and refusal lines (#66, ADR-0140 결정 2-23):
-    // 14px text on the card's or the sheet's `bg.panel`, and the column on the page. Chakra's own
-    // orange.600 was 3.56:1 on white.
-    const grounds: Record<Mode, { name: string; hex: string }[]> = {
-      _light: [
-        { name: 'bg', hex: resolve('bg', '_light') },
-        { name: 'bg.panel', hex: resolve('bg.panel', '_light') },
-        { name: 'bg.subtle', hex: resolve('bg.subtle', '_light') },
-        { name: 'surface.card', hex: over('#808080', resolve('bg.panel', '_light'), 0.02) },
-      ],
-      _dark: [
-        { name: 'bg', hex: resolve('bg', '_dark') },
-        { name: 'bg.panel', hex: resolve('bg.panel', '_dark') },
-        { name: 'bg.subtle', hex: resolve('bg.subtle', '_dark') },
-        { name: 'surface.card', hex: over('#ffffff', resolve('bg.panel', '_dark'), 0.02) },
-      ],
-    };
-    const failures = MODES.flatMap((mode) =>
-      grounds[mode].flatMap((ground) =>
-        shortfall(
-          `fg.warning on ${ground.name} ${mode}`,
-          ratio(resolve('fg.warning', mode), ground.hex),
-          TEXT_MIN,
-        ),
-      ),
-    );
-    expect(failures).toEqual([]);
-    // The theme's own value, not Chakra's orange.600 (3.56:1 on white).
-    expect(resolve('fg.warning', '_light')).toBe(system.token('colors.orange.700'));
-  });
-
-  it('reads every post text colour on the page and on a card at 4.5:1 in both modes', () => {
-    // A post's body is drawn on the page, and its card's excerpt has no colour, but the post page
-    // sits the body on the plain page and a later screen may put it on a card: both grounds are
-    // held, as the focus ring's are (#46, ADR-0073; owner decision 2026-10-18).
-    const grounds: Record<Mode, { name: string; hex: string }[]> = {
-      _light: [
-        { name: 'bg', hex: resolve('bg', '_light') },
-        { name: 'bg.subtle', hex: resolve('bg.subtle', '_light') },
-        { name: 'surface.card', hex: over('#808080', resolve('bg', '_light'), 0.02) },
-      ],
-      _dark: [
-        { name: 'bg', hex: resolve('bg', '_dark') },
-        { name: 'bg.subtle', hex: resolve('bg.subtle', '_dark') },
-        { name: 'surface.card', hex: over('#ffffff', resolve('bg', '_dark'), 0.02) },
-      ],
-    };
-    const failures = POST_TEXT_COLORS.flatMap((color) =>
-      MODES.flatMap((mode) =>
-        grounds[mode].flatMap((ground) =>
-          shortfall(
-            `postText.${color} on ${ground.name} ${mode}`,
-            ratio(resolve(`postText.${color}`, mode), ground.hex),
-            TEXT_MIN,
-          ),
-        ),
-      ),
-    );
-    expect(failures).toEqual([]);
-  });
-
-  it('reads the dimmed category items of the header at 4.5:1 (1.4.3)', () => {
-    // nav.tsx rests row 2's inactive items at `CATEGORY_ITEM_OPACITY` over the page, which is
-    // Kalshi's treatment; the opacity is the smallest step that keeps 15px text AA in both modes.
-    const failures = MODES.flatMap((mode) =>
-      shortfall(
-        `fg at ${String(CATEGORY_ITEM_OPACITY)} on bg ${mode}`,
-        ratio(
-          over(resolve('fg', mode), resolve('bg', mode), CATEGORY_ITEM_OPACITY),
-          resolve('bg', mode),
-        ),
-        TEXT_MIN,
-      ),
-    );
-    expect(failures).toEqual([]);
+  it('keeps the warning line the theme’s own orange.700, not Chakra’s orange.600', () => {
+    // The order panel's block, D8, D7, 잔액 부족 and refusal lines (#66, ADR-0140 결정 2-23);
+    // Chakra's own orange.600 was 3.56:1 on white. No design sets it.
+    expect(rawValue('fg.warning', '_light')).toBe('{colors.orange.700}');
+    expect(DESIGN_TOKENS.has('fg.warning')).toBe(false);
   });
 });
 

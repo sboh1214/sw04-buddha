@@ -77,7 +77,14 @@ export function Nav() {
   const pathname = usePathname();
 
   return (
-    <Box as="header" borderBottomWidth="1px" bg="bg" position="sticky" top="0" zIndex="sticky">
+    <Box
+      as="header"
+      borderBottomWidth="1px"
+      bg="surface.header"
+      position="sticky"
+      top="0"
+      zIndex="sticky"
+    >
       {/* The 12px above row 1 is PADDING on the container, not a margin on the row: a margin
           there collapses through the header's top edge (nothing separates them), leaving the
           header 12px shorter than it is laid out to be and the sidebar's sticky offset wrong. */}

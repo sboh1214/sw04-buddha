@@ -45,7 +45,7 @@ export function BottomTabs() {
       insetInline="0"
       bottom="0"
       zIndex="sticky"
-      bg="bg"
+      bg="surface.header"
       borderTopWidth="1px"
       gap="0"
       // The home-indicator strip on a notched phone sits over the last few pixels of the viewport.

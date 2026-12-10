@@ -185,7 +185,14 @@ export function CommunityScreen({
       </HStack>
 
       {picking && filters.market === undefined && (
-        <Box borderWidth="1px" borderColor="border.subtle" borderRadius="card" p="4" maxW="640px">
+        <Box
+          borderWidth="card"
+          boxShadow="card"
+          borderColor="border.subtle"
+          borderRadius="card"
+          p="4"
+          maxW="640px"
+        >
           <MarketPicker
             prompt={copy.marketPickerFilterPrompt}
             onPick={(market) => {
