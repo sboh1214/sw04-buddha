@@ -44,8 +44,9 @@ import {
  * provisional result, the deadline passed, an operator's account, no fill on the market. MY '판정
  * 이의' (`/my/disputes`, no tab — linked from MY 설정) lists the member's own, and an account with
  * an onboarding step left may open it, as 내 제안; the submission screen meets the gate. The
- * operators' 이의 접수 (`/admin/disputes`, after 테마 in the menu) has 검토 대기 and 처리됨, and the
- * admin detail's 판정 panel a '판정 이의' block for the current judgement version.
+ * operators' 이의 접수 (`/admin/disputes`, first in the menu's 판정·정산 — #395, ADR-0216) has 검토
+ * 대기 and 처리됨, and the admin detail's 판정 panel a '판정 이의' block for the current judgement
+ * version.
  *
  * The only fill on a market a spec judges is the helper's own pair before its close (helpers.ts
  * `closeMarket`: since #20 a market with no fill is cancelled, not closed) — two members of the
@@ -659,7 +660,7 @@ test.describe('판정 이의', () => {
     }
   });
 
-  test('관리자 메뉴의 이의 접수는 테마 다음에 있고, 빈 상태 화면 시험에서는 검토 대기와 처리됨 모두 비어 있다고 말한다', async ({
+  test('관리자 메뉴 판정·정산의 첫째가 이의 접수이고, 빈 상태 화면 시험에서는 검토 대기와 처리됨 모두 비어 있다고 말한다', async ({
     admin,
     page,
   }) => {
@@ -695,14 +696,12 @@ test.describe('판정 이의', () => {
     try {
       await signIn(page, adminAccount.email, adminAccount.password);
       await page.goto('/admin/markets');
-      const nav = page.getByTestId('admin-nav');
-      expect((await nav.getByRole('link').allTextContents()).slice(0, 4)).toEqual([
-        copy.adminMarkets,
-        copy.adminMarketReviews,
-        copy.adminThemes,
-        copy.adminDisputes,
-      ]);
-      await nav.getByRole('link', { name: copy.adminDisputes, exact: true }).click();
+      // 이의 접수 leads 판정·정산 in the menu (#395, ADR-0216: N07 §9's 이의 처리).
+      const area = page
+        .getByTestId('admin-nav')
+        .getByRole('group', { name: copy.adminNavJudgement, exact: true });
+      expect((await area.getByRole('link').allTextContents())[0]).toBe(copy.adminDisputes);
+      await area.getByRole('link', { name: copy.adminDisputes, exact: true }).click();
       await expect(page).toHaveURL('/admin/disputes');
       const screen = page.getByTestId('admin-disputes');
       await expect(screen).toHaveAttribute('data-status', 'pending');

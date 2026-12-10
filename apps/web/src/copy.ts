@@ -596,6 +596,23 @@ export const copy = {
   adminClosedBadge: '탈퇴',
   adminOnly: '관리자만 접근할 수 있습니다.',
 
+  // --- admin: menu (#395, ADR-0216, M15-D32) ---
+  // N07 §9의 다섯 영역(이름은 기획안 표의 '메뉴' 칸 그대로)과 그 아래 보조 묶음 '기타 관리'. 주제·시리즈의
+  // 새 기능 넷은 화면이 생길 때까지 링크 없는 '준비 중' 자리다 — 이름은 기획안 표의 낱말('시리즈 활성화'는
+  // '시리즈'). 자리를 채우는 이슈가 링크로 바꾼다.
+  adminNav: '관리자 메뉴',
+  adminNavTopics: '주제·시리즈',
+  adminNavReview: '질문 검토',
+  adminNavMarkets: '공개·시장 운영',
+  adminNavBots: '봇 운영',
+  adminNavJudgement: '판정·정산',
+  adminNavOther: '기타 관리',
+  adminNavKeywords: '관심 키워드',
+  adminNavSources: '출처',
+  adminNavSchedules: '반복 일정',
+  adminNavSeries: '시리즈',
+  adminNavPending: '준비 중',
+
   // --- admin: markets (M3, PLAN 12) ---
   adminMarkets: '시장',
   adminPayments: '결제',
@@ -1227,8 +1244,8 @@ export const copy = {
   reviewLogChecklistTail: '개 항목 확인',
   reviewLogOpenBefore: '이전 예정 개장',
   reviewLogOpenAfter: '이후 예정 개장',
-  // 검수 대기 목록 (GET /admin/market-reviews): 검수 중인 시장, 오래 기다린 것부터. 관리자 메뉴에서 '시장'
-  // 다음이다.
+  // 검수 대기 목록 (GET /admin/market-reviews): 검수 중인 시장, 오래 기다린 것부터. 관리자 메뉴 '질문
+  // 검토'의 첫째다(#395, ADR-0216).
   adminMarketReviews: '검수 대기',
   adminMarketReviewsIntro:
     '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 만든 관리자·수정한 관리자·제출한 관리자가 아닌 관리자가 승인하거나 반려합니다.',
@@ -5605,10 +5622,9 @@ export const copy = {
   adminCategoryChangeShownTag: '보임',
 
   // --- admin: 관측 지표 (#96, ADR-0169; 오너 답 ADR-0167 95-1~95-12·96-1~96-6, 96-7~96-9) ---
-  // 관측 지표(#96, ADR-0169): 관리자 메뉴의 맨 끝(체결 분류 다음, 96-7). 첫 체결 전환·정산 후 재참여(코호트,
-  // 7×24시간)·유효 토론·신고 처리 시간(발생 주)을 최근 한국 시간 주 12개마다 서비스 전체 값으로 보인다(95-5·95-6·
-  // 95-7). 볼 때마다 원자료에서 다시 센다(95-8). 문구는 오너가 승인한 초안 그대로다(96-9). 점수·순위·목표·보상 같은
-  // 말이 없다(95-11 — 목표치가 없다는 문장도 두지 않는다).
+  // 관측 지표(#96, ADR-0169): 관리자 메뉴의 맨 끝(기타 관리의 끝, 96-7 — ADR-0216). 첫 체결 전환·정산 후 재참여(코호트, 7×24시간)·유효
+  // 토론·신고 처리 시간(발생 주)을 최근 한국 시간 주 12개마다 서비스 전체 값으로 보인다(95-5·95-6·95-7). 볼 때마다 원자료에서 다시 센다(95-8).
+  // 문구는 오너가 승인한 초안 그대로다(96-9). 점수·순위·목표·보상 같은 말이 없다(95-11 — 목표치가 없다는 문장도 두지 않는다).
   adminObservationMetrics: '관측 지표',
   adminObservationIntro:
     '서비스 전체 값을 한국 시간 주(월요일 0시 시작)마다 봅니다. 볼 때마다 원자료에서 다시 셉니다. 봇과, 활동한 때 관리자였던 계정의 것은 빼고 셉니다.',
