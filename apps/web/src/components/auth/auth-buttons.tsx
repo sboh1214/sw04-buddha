@@ -32,8 +32,9 @@ export function AuthButtons() {
 
   if (!isLoggedIn) {
     // Kalshi's pair (ADR-0041): 로그인 an outline pill on the neutral `border.emphasized` stroke
-    // with the brand green as its text, 가입하기 the solid brand pill. Both 40px tall and both
-    // `emphasisSm`, so the two read as one control at two weights rather than two controls.
+    // with the brand colour (the design's, ADR-0217) as its text, 가입하기 the solid brand pill.
+    // Both 40px tall and both `emphasisSm`, so the two read as one control at two weights rather
+    // than two controls.
     return (
       <HStack gap="2">
         <Button

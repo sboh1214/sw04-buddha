@@ -162,15 +162,25 @@ test.describe('디자인 층 (#396)', () => {
     await expect(page.getByTestId('design-option-clean')).toHaveAttribute('data-state', 'checked');
     await expect(page.getByTestId('design-preview-off')).toHaveCount(0);
 
-    // The pick is this admin's: signed out it is gone from the root, and another admin who signs
-    // in on the same tab, which still holds it, does not get it.
+    // The pick is this admin's: 로그아웃 takes it from the root and from the tab, with the rest
+    // the account left here (`forgetAccountInTab`).
+    const first = await meOf(page.request);
     await page.getByTestId('design-option-dolmaeng').click();
     await expect(html).toHaveAttribute('data-design', 'dolmaeng');
+    expect(await keptPreview(page)).toBe(pickFor('dolmaeng', first.id));
     await logOut(page);
     await expect(html).not.toHaveAttribute('data-design');
+    expect(await keptPreview(page)).toBeNull();
+
+    // And a pick the tab still holds for it — as one that heard of a sign-out only from
+    // SessionCacheGuard would — is not drawn for another admin who signs in on the same tab.
+    await page.evaluate(([key, value]) => sessionStorage.setItem(key, value), [
+      DESIGN_PREVIEW_KEY,
+      pickFor('dolmaeng', first.id),
+    ] as const);
     await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
     await profileRead(page);
-    expect(await keptPreview(page)).toContain('dolmaeng');
+    expect(await keptPreview(page)).toBe(pickFor('dolmaeng', first.id));
     await expect(page.getByTestId('design-preview-mark')).toHaveCount(0);
     await expect(html).not.toHaveAttribute('data-design');
   });

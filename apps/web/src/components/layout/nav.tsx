@@ -91,8 +91,9 @@ export function Nav() {
       <Container maxW="1320px" px="6" pt="3">
         <HStack h="40px" mb="3" gap="3" justify="space-between">
           <HStack gap="4" flexShrink="0">
-            {/* 26px tall in brand green, Kalshi's wordmark. `letterSpacing="tight"` is what
-                keeps the lowercase name reading as a mark rather than a word. */}
+            {/* 26px tall in the brand colour (the design's, ADR-0217), Kalshi's wordmark.
+                `letterSpacing="tight"` is what keeps the lowercase name reading as a mark rather
+                than a word. */}
             <Heading
               as="h1"
               fontSize="22px"

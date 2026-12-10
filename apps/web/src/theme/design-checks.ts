@@ -46,6 +46,21 @@ const TEXT_GROUNDS = [
   'surface.header',
 ] as const;
 
+/**
+ * The tints body text is drawn on too: brand's (the header's balance chip, whose 잔액 is
+ * `fg.muted`, and MY's chosen charge package) and an alert's of each status — `info`, `success`,
+ * the yellow `warning` (ADR-0070) and `error` — since an alert may hold a DataList, whose labels
+ * are `fg.muted` (the market detail's status notice). Chakra's tints are no design's, but the text
+ * on them is.
+ */
+const TINTED_TEXT_GROUNDS = [
+  'brand.subtle',
+  'blue.subtle',
+  'green.subtle',
+  'yellow.subtle',
+  'red.subtle',
+] as const;
+
 /** Where a palette's `fg` is text: outline and ghost controls, links, and its own subtle fills. */
 const paletteTextGrounds = (palette: string) => [
   'bg',
@@ -101,10 +116,10 @@ export interface CheckOptions {
 /** Every pair one design is measured on in one mode. */
 export function contrastChecks({ categoryOpacity, postTextColors }: CheckOptions): ContrastCheck[] {
   return [
-    // Body text, and the header's dimmed category items (Kalshi's, ADR-0041) on the header's
-    // ground, the only place nav.tsx draws them.
+    // Body text on the grounds and on the tints, and the header's dimmed category items (Kalshi's,
+    // ADR-0041) on the header's ground, the only place nav.tsx draws them.
     ...['fg', 'fg.muted'].flatMap((text) =>
-      TEXT_GROUNDS.map((ground) => on(text, ground, TEXT_MIN)),
+      [...TEXT_GROUNDS, ...TINTED_TEXT_GROUNDS].map((ground) => on(text, ground, TEXT_MIN)),
     ),
     {
       subject: 'fg',

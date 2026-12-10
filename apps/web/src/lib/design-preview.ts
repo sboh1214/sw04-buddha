@@ -10,7 +10,7 @@ import type { Me } from './api';
  * admin (`designPreviewFor`, components/ui/design-preview.tsx), so a value a member writes into
  * the storage by hand draws nothing, and neither does another admin's pick left in a tab that
  * signed out and in again. Members always get `DEFAULT_DESIGN`; picking it clears the preview
- * rather than storing it.
+ * rather than storing it, and so do 로그아웃 and 탈퇴 in this tab (`clearDesignPreview`).
  */
 
 /** The `sessionStorage` key. */
@@ -107,6 +107,15 @@ export function writeDesignPreview(pick: DesignPreviewPick | null): void {
     return;
   }
   window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/**
+ * Ends this tab's preview, if it keeps one: 로그아웃 and 탈퇴 (`forgetAccountInTab`) take it with
+ * the rest the account left here. The account binding (`designPreviewFor`) still guards a tab
+ * that hears of a sign-out only from SessionCacheGuard.
+ */
+export function clearDesignPreview(): void {
+  if (currentDesignPreview() !== null) writeDesignPreview(null);
 }
 
 /** Calls `onChange` whenever this tab's preview changes (`useSyncExternalStore`'s subscribe). */

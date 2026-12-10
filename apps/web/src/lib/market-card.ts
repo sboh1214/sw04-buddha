@@ -53,7 +53,8 @@ export function noPrice(lastPrice: number): number {
 }
 
 /**
- * The two rows in the order the tile draws them: YES (green, first) then NO (blue, second).
+ * The two rows in the order the tile draws them: YES (`row.first`) then NO (`row.second`), in the
+ * design's colours (ADR-0217 I-3).
  * `null` — no fill yet — gives the same two rows with no reading, never a made-up one.
  */
 export function outcomeRows(lastPrice: number | null): [OutcomeRow, OutcomeRow] {

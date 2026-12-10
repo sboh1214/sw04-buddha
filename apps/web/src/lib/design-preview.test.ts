@@ -3,6 +3,7 @@ import { copy } from '@/copy';
 import { DESIGNS } from '@/theme/designs';
 import {
   DESIGN_PREVIEW_KEY,
+  clearDesignPreview,
   currentDesignPreview,
   designHint,
   designName,
@@ -127,6 +128,22 @@ describe('design preview (#396, ADR-0217)', () => {
     unsubscribe();
     writeDesignPreview({ design: 'dolmaeng', account: 'admin-1' });
     expect(changed).toHaveBeenCalledTimes(5);
+  });
+
+  it('ends the tab’s preview on 로그아웃 and 탈퇴, telling the tab only when there was one', () => {
+    const { items } = fakeTab();
+    const changed = vi.fn();
+    subscribeDesignPreview(changed);
+    clearDesignPreview();
+    expect(changed).not.toHaveBeenCalled();
+    writeDesignPreview({ design: 'dolmaeng', account: 'admin-1' });
+    clearDesignPreview();
+    expect(items.has(DESIGN_PREVIEW_KEY)).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+    // A value that is not a pick goes too: it is still the account's leftover.
+    items.set(DESIGN_PREVIEW_KEY, 'not-a-pick');
+    clearDesignPreview();
+    expect(items.has(DESIGN_PREVIEW_KEY)).toBe(false);
   });
 
   it('names each design as the screen writes it', () => {

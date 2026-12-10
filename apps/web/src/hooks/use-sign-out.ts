@@ -7,6 +7,7 @@ import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { signOut } from '@/lib/auth-client';
 import { clearAllSessionCommentDrafts } from '@/lib/comment-drafts';
+import { clearDesignPreview } from '@/lib/design-preview';
 import { clearSessionOrderDrafts } from '@/lib/order-drafts';
 import { clearSessionOrderRequests } from '@/lib/order-requests';
 import { clearSessionPostDrafts } from '@/lib/post-drafts';
@@ -73,6 +74,7 @@ export async function signOutInOrder(steps: SignOutSteps): Promise<void> {
  * next here never sees one — nor does a closed account's text stay behind it. Nor does a form or a
  * comment box going after this, before SessionCacheGuard hears the session name nobody, keep one:
  * the tab is nobody's from now on (`accountForgottenInTab`, lib/session-account.ts — ADR-0092 8-32).
+ * So is an admin's design preview (lib/design-preview.ts, ADR-0217 결정 9).
  */
 export function forgetAccountInTab(queryClient: QueryClient): void {
   // Nobody's from now on: a form or a comment box going after this keeps nothing, whatever the
@@ -89,6 +91,8 @@ export function forgetAccountInTab(queryClient: QueryClient): void {
   // And the toasts its orders left: those that stay until closed where no panel showed them (결정
   // 2-25), and 대기 주문's notices of an order's end or a failed cancel (#123, ADR-0141 결정 2-6).
   dismissAccountToastsExcept(null);
+  // An admin's design preview (#396, ADR-0217 결정 9): the pick and the account id kept with it.
+  clearDesignPreview();
 }
 
 /**

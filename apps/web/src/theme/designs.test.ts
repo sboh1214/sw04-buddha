@@ -3,11 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { POST_TEXT_COLORS } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
+import { ORDER_STATUS_PALETTE } from '@/components/history/order-history-list';
 import { CATEGORY_PALETTE } from '@/components/market/category-icon';
+import { ADMIN_ROLE_CHANGE_PALETTE } from '@/lib/admin-accounts';
+import { MARKET_STATUS_PALETTE, PAYMENT_STATUS_PALETTE } from '@/lib/market-admin';
 import { CATEGORY_ITEM_OPACITY } from '@/lib/nav';
+import { PROPOSAL_STATUS_PALETTE } from '@/lib/proposals';
 import { RELEASE_SETTING_STATUS_BADGE } from '@/lib/release-settings';
 import { channels, hueDistance, mix, nearestPassingLightness, paint } from './color-math';
-import { contrastChecks } from './design-checks';
+import { DESIGN_PALETTES, contrastChecks } from './design-checks';
 import { DARK_BASE, MOCKUP, type MockupDesign } from './design-sources';
 import {
   COLOR_MODES,
@@ -204,7 +208,7 @@ const CHECKS = contrastChecks({
  * lightness that passes its pairs — ADR-0217 결정 7 lists the same moves.
  */
 const MOVES = [
-  'clean light fg.muted #667085 → #646e83',
+  'clean light fg.muted #667085 → #60697d',
   'clean light brand.solid #3182f6 → #0a63e3',
   'clean light brand.fg #3182f6 → #095dd6',
   'clean light yes.solid #1b64da → #1b63d9',
@@ -218,7 +222,7 @@ const MOVES = [
   'clean dark no.solid #e5484d → #e12f35',
   'clean dark no.fg #e5484d → #ed7d81',
   'dolmaeng light fg #3b3226 → #201b15',
-  'dolmaeng light fg.muted #8e7f68 → #7a6d5a',
+  'dolmaeng light fg.muted #8e7f68 → #746755',
   'dolmaeng light brand.solid #e8833a → #a75214',
   'dolmaeng light brand.fg #e8833a → #a04e13',
   'dolmaeng light brand.focusRing #e8833a → #de6c1a',
@@ -445,6 +449,61 @@ describe('the palettes beside brand', () => {
         }
       }
     }
+  });
+
+  /**
+   * The status maps that set brand beside a hued palette — Chakra's orange and red, the design's
+   * `no` — with the label always inside the badge (PLAN 11.2), the colour only reinforcing it.
+   * Brand keeps its distance from them in the members' clean and in the old look. 돌맹's brand is
+   * orange, so there it meets them: a reading (ADR-0217 I-15) this list pins, to be settled before
+   * 돌맹 could become a default. Order detail's badge (components/orders/order-detail.tsx) is the
+   * order list's colours written inline: 체결 brand, 부분 체결 orange, 거절 `no`.
+   */
+  it('keep brand apart from the other status palettes, but in 돌맹 (pinned)', () => {
+    const maps: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      order: ORDER_STATUS_PALETTE,
+      market: MARKET_STATUS_PALETTE,
+      payment: PAYMENT_STATUS_PALETTE,
+      proposal: PROPOSAL_STATUS_PALETTE,
+      'admin role': ADMIN_ROLE_CHANGE_PALETTE,
+      'release setting': Object.fromEntries(
+        Object.entries(RELEASE_SETTING_STATUS_BADGE).map(([status, { palette }]) => [
+          status,
+          palette,
+        ]),
+      ),
+    };
+    const designOwn = new Set<string>(DESIGN_PALETTES);
+    const near = new Set<string>();
+    for (const [name, map] of Object.entries(maps)) {
+      const palettes = new Set(Object.values(map));
+      expect(palettes.has('brand'), name).toBe(true);
+      // Gray has no hue to share: it is told apart by having none.
+      for (const palette of [...palettes].filter((p) => p !== 'brand' && p !== 'gray')) {
+        for (const design of DESIGNS) {
+          for (const mode of COLOR_MODES) {
+            const of = (p: string, key: string) =>
+              resolved(`${p}.${key}`, designOwn.has(p) ? conditionOf(design, mode) : `_${mode}`);
+            for (const key of ['fg', 'subtle']) {
+              if (hueDistance(of('brand', key), of(palette, key)) < APART) {
+                near.add(`${design} ${name}: brand ~ ${palette}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect([...near]).toEqual([
+      'dolmaeng order: brand ~ orange',
+      'dolmaeng order: brand ~ no',
+      'dolmaeng market: brand ~ orange',
+      'dolmaeng payment: brand ~ orange',
+      'dolmaeng payment: brand ~ no',
+      'dolmaeng proposal: brand ~ orange',
+      'dolmaeng proposal: brand ~ no',
+      'dolmaeng admin role: brand ~ red',
+      'dolmaeng release setting: brand ~ orange',
+    ]);
   });
 
   it('give no category tile brand’s tint, which another category’s would match', () => {
