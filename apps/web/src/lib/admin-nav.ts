@@ -50,7 +50,7 @@ const pending = (key: AdminNavPendingKey, label: string): AdminNavItem => ({
 
 /**
  * Next 16 types `href`, so the entries are routes rather than plain strings. Where a screen goes
- * when N07 §9's table does not name it is ADR-0216's reading (I-2): 시장 제안 is the members'
+ * when N07 §9's table does not name it is ADR-0216's reading (I-1): 시장 제안 is the members'
  * question candidates, so 질문 검토; 금고 is where an opening's budget comes from (예산 준비), and
  * 거래 패턴 검토 and 체결 분류 watch the markets' trading, so 공개·시장 운영; 운영 대기열 is where
  * 정산 다시 시도 runs and 감사 is the ledger's 대사 and its 지급 보류, so 판정·정산. 충전 상품, 쿠폰 and
