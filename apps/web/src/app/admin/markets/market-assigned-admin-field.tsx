@@ -4,6 +4,7 @@ import { Field, NativeSelect } from '@chakra-ui/react';
 import { Controller, type UseFormReturn } from 'react-hook-form';
 import { copy } from '@/copy';
 import { useAdmins } from '@/hooks/use-admin-accounts';
+import { formerAssignedAdmin } from '@/lib/market-assigned-admin';
 import { type MarketFormValues } from '@/lib/market-form';
 
 interface MarketAssignedAdminFieldProps {
@@ -19,8 +20,10 @@ interface MarketAssignedAdminFieldProps {
  *
  * Controlled (`Controller`), not registered: the list arrives after the form's reset, and a
  * registered select written before its option exists would show '고르지 않음' for a stored pick. A
- * stored account that has since lost the role is no option either; the form keeps its id, which is
- * never sent unless the admin picks another.
+ * stored account that has since lost the role is in no list: once the list is read it gets a
+ * disabled option of its own ('관리자 권한을 잃은 계정', `formerAssignedAdmin`), so the select shows
+ * that a pick is stored and '고르지 않음' is a change that clears it — the form keeps the id, which
+ * is never sent unless the admin picks another.
  */
 export function MarketAssignedAdminField({ form, disabled }: MarketAssignedAdminFieldProps) {
   const {
@@ -45,6 +48,11 @@ export function MarketAssignedAdminField({ form, disabled }: MarketAssignedAdmin
               onBlur={field.onBlur}
             >
               <option value="">{copy.adminMarketAssignedAdminNone}</option>
+              {formerAssignedAdmin(field.value, admins.data) && (
+                <option value={field.value} disabled>
+                  {copy.adminMarketAssignedAdminFormer}
+                </option>
+              )}
               {(admins.data ?? []).map((admin) => (
                 <option key={admin.id} value={admin.id}>
                   {admin.nickname}

@@ -924,7 +924,7 @@ export const copy = {
     '배경의 근거가 되는 기사·발표의 주소를 한 줄에 하나씩 적어 주세요(http:// 또는 https://로 시작, 5개까지). 공개 상세의 배경 아래에 보입니다.',
   adminMarketBackgroundLinksPlaceholder: 'https://',
   errMarketBackgroundLink:
-    '근거 링크는 http:// 또는 https://로 시작하는 주소를 한 줄에 하나씩 적어 주세요. 아이디·비밀번호가 든 주소는 넣지 않습니다.',
+    '근거 링크는 http:// 또는 https://로 시작하는 주소를 한 줄에 하나씩 적어 주세요. 아이디·비밀번호나 공백이 든 주소는 넣지 않습니다.',
   errMarketBackgroundLinksMax: '근거 링크는 5개까지 넣을 수 있습니다.',
   errMarketBackgroundLinkDuplicate: '같은 근거 링크가 두 번 들어 있습니다.',
   // 담당 관리자 (#401, ADR-0222; M15-D14): 관리자 계정만 고를 수 있다. 초안은 폼에서 고르고, 그 뒤에는
@@ -933,6 +933,9 @@ export const copy = {
   adminMarketAssignedAdminHint:
     '이 시장의 운영을 맡을 관리자를 한 명 고르세요. 검수 제출 전에 정해야 합니다. 승인 뒤에는 시장 상세의 운영 설정에서 사유와 함께 바꿉니다.',
   adminMarketAssignedAdminNone: '고르지 않음',
+  // 초안에 저장된 담당 관리자가 그 뒤 관리자 권한을 잃은 때(M15-D14 '담당자가 관리자 권한을 잃으면') 선택에
+  // 남는 줄. 고를 수는 없고, 다른 관리자나 '고르지 않음'을 고르면 바뀐다.
+  adminMarketAssignedAdminFormer: '관리자 권한을 잃은 계정',
   errMarketAssignedAdmin: '담당 관리자는 관리자 계정만 고를 수 있습니다.',
   errMarketAssignedAdminChangeWithReason:
     '검수에 들어간 시장의 담당 관리자는 시장 상세의 운영 설정에서 사유와 함께 바꿉니다.',
@@ -1033,8 +1036,10 @@ export const copy = {
   adminMarketPriceProtectionChanged: '가격 보호 폭을 바꿨습니다.',
   // 운영 설정 (#401, ADR-0222; N07 §4.1 '운영 설정 | 봇 설정 버전·배정 예산·담당자'): 시장 상세에서 이 셋을
   // 한 묶음으로 보인다. 봇 설정 버전과 배정 예산은 아래 운영 유동성 설정의 지금 버전이고, 담당 관리자는
-  // 승인 전에 정한다(M15-D14). 승인 전에 정하지 않은 시장(시드 초안, #401 전에 승인한 시장)은 승인한
-  // 관리자를 담당자로 보이고 '승인한 관리자'라고 덧붙인다(M15-D40).
+  // 승인 전에 정한다(M15-D14). 담당 관리자 없이 승인된 시장(시드 초안 등)은 #401 뒤의 승인이 승인한
+  // 관리자를 담당자로 저장하므로 덧붙임 없이 보이고, 승인 전에는 '정하지 않음'이다. #401(0091) 전에
+  // 승인되어 담당자를 저장하지 않은 시장만 마지막 승인자를 담당자로 보이고 '승인한 관리자'라고 덧붙인다
+  // (M15-D40, ADR-0222 결정 5).
   adminMarketOperationsTitle: '운영 설정',
   adminMarketOperationsBotVersion: '봇 설정 버전',
   adminMarketOperationsBudget: '배정 예산',

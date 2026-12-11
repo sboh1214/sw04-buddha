@@ -201,6 +201,43 @@ describe('backgroundLinksSchema (#401, ADR-0222)', () => {
     expect(backgroundLinksSchema.safeParse(['https://example.com/a\nb']).success).toBe(false);
   });
 
+  it('refuses a Unicode space, control or format character inside, in the host or the path', () => {
+    // What `markets_background_links_check`'s [:space:] and [:cntrl:] take under an en_US.utf8
+    // database (U+3000 a Korean IME types, C1, U+2028), and the invisible and bidi characters: a
+    // field error here, never the CHECK's 23514 at the write (a 500).
+    for (const char of [
+      '　',
+      '\u0085',
+      '\u0080',
+      '\u009f',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      '​',
+      '‎',
+      '‮',
+      '⁦',
+      '﻿',
+      '￹',
+      '\ud800',
+    ]) {
+      const code = char.codePointAt(0)!.toString(16);
+      for (const url of [`https://example.com/a${char}b`, `https://exa${char}mple.com/`]) {
+        expect(isBackgroundLink(url), code).toBe(false);
+        expect(backgroundLinksSchema.safeParse([url]).success, code).toBe(false);
+      }
+    }
+    // Trimming takes such spaces at the ends, as it does an ASCII one.
+    expect(backgroundLinksSchema.parse(['　https://example.com/a　'])).toEqual([
+      'https://example.com/a',
+    ]);
+  });
+
   it('caps the list and refuses a link given twice, on its later index', () => {
     const links = Array.from(
       { length: MARKET_BACKGROUND_LINKS_MAX },

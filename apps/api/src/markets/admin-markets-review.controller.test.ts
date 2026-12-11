@@ -2241,6 +2241,11 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       'www.example.com',
       'https://user:pw@example.com/',
       'ftp://example.com/a',
+      // A Unicode space or control inside, which the CHECK refuses under the database's locale
+      // (en_US.utf8): a field error, not the CHECK's 500.
+      'https://news.example.com/a　b',
+      'https://example.com/a\u0085b',
+      'https://example.com/a b',
     ]) {
       expectRefused(await create([link]), 400, 'VALIDATION_ERROR', ['backgroundLinks', 0]);
     }
@@ -2320,6 +2325,50 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expectRefused(edit, 400, 'VALIDATION_ERROR', ['assignedAdminId']);
     expect(refusalMessage(edit)).toBe(ASSIGNED_ADMIN_CHANGE_WITH_REASON);
     expect((await marketRow(open.id)).assignedAdminId).toBe(creator.id);
+  });
+
+  it('changes the 담당 관리자 in review and after the end too, the review kept (#401 I-4)', async () => {
+    // In REVIEW (M15-D10 '검토 중 … 담당자는 사유를 남기고 재승인 없이 바꿈'): the request stays
+    // pending, the 내용 버전 and the events as they were — no review is released.
+    const review = await submitted();
+    const version = await versionOf(review.id);
+    const events = await eventsFor(review.id);
+    const requests = await requestsFor(review.id);
+    expect(requests.map((row) => row.status)).toEqual(['pending']);
+    const changed = await changeAssignedAdmin(review.id, second, { assignedAdminId: second.id });
+    expect(changed.statusCode).toBe(200);
+    expect(detail(changed)).toMatchObject({
+      status: 'review',
+      assignedAdmin: { id: second.id, source: 'assigned' },
+    });
+    expect(await versionOf(review.id)).toBe(version);
+    expect(await eventsFor(review.id)).toEqual(events);
+    expect(await requestsFor(review.id)).toEqual(requests);
+    // The approval of the version the reviewer read goes through and keeps the change: it names
+    // no 담당 관리자 of its own, since one is stored.
+    const approved = await approve(review.id, third, { version });
+    expect(approved.statusCode).toBe(200);
+    expect(detail(approved)).toMatchObject({
+      status: 'scheduled',
+      assignedAdmin: { id: second.id, source: 'assigned' },
+    });
+    expect(
+      (await reviewActionsFor(review.id)).find((row) => row.type === 'market_approve')!.payload,
+    ).not.toHaveProperty('assignedAdminId');
+
+    // An ended market (취소), for whoever handles what follows: the same change, its record.
+    const cancelled = await createMarket(t.db, { status: 'cancelled', createdBy: creator.id });
+    const ended = await changeAssignedAdmin(cancelled.id, second, { assignedAdminId: third.id });
+    expect(ended.statusCode).toBe(200);
+    expect(detail(ended)).toMatchObject({
+      status: 'cancelled',
+      assignedAdmin: { id: third.id, source: 'assigned' },
+    });
+    expect(
+      (await reviewActionsFor(cancelled.id)).filter(
+        (row) => row.type === 'market_assigned_admin_change',
+      ),
+    ).toMatchObject([{ adminId: second.id, payload: { before: creator.id, after: third.id } }]);
   });
 
   it('reads a pre-#401 approval as its approver; the approval fills one (M15-D40)', async () => {

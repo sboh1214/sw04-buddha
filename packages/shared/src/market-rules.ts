@@ -115,14 +115,16 @@ export const marketSourceSchema = z
   .meta({ id: 'MarketSource' });
 export type MarketSource = z.infer<typeof marketSourceSchema>;
 
-/** A character no address may hold: a space or any other C0 control, or DEL. */
-function hasControlOrSpace(text: string): boolean {
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code <= 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
+/**
+ * A character no 배경 근거 링크 may hold: any Unicode space (`White_Space` — U+0020, U+3000 a Korean
+ * IME types, U+2028…), control (`Cc` — C0, DEL and C1), format character (`Cf` — the invisible
+ * and bidi ones a shown address could hide behind) or lone surrogate (`Cs`, which jsonb refuses).
+ * A superset of what `markets_background_links_check`'s `[:space:]` and `[:cntrl:]` match under
+ * any database locale — C (ASCII alone), or production's en_US.utf8, where they also take C1,
+ * U+2000–U+200A, U+2028/2029, U+205F and U+3000 — so the API refuses (VALIDATION_ERROR) every
+ * link the CHECK would (23514, a 500).
+ */
+const LINK_FORBIDDEN_CHARACTER = /[\p{White_Space}\p{Cc}\p{Cf}\p{Cs}]/u;
 
 /**
  * The scheme and authority a 배경 근거 링크 starts with: http or https, `//`, then a host that holds
@@ -134,13 +136,14 @@ const BACKGROUND_LINK_START = /^https?:\/\/[^/?#@\\]+(?:[/?#]|$)/i;
  * Whether `url` may be a 배경 근거 링크 (#401, ADR-0222): the public detail renders it as a link a
  * visitor opens (`rel="noopener noreferrer nofollow"`, a new tab), and nothing on the server ever
  * fetches it. So only an absolute http or https address with a host — never `javascript:`,
- * `data:` or a relative one — with no credentials, no space or control character, and at most
- * MARKET_BACKGROUND_LINK_MAX characters. `markets.background_links`' CHECK holds the scheme and
- * the credentials too.
+ * `data:` or a relative one — with no credentials, no space, control or format character
+ * (LINK_FORBIDDEN_CHARACTER), and at most MARKET_BACKGROUND_LINK_MAX characters.
+ * `markets.background_links`' CHECK holds the scheme, the credentials and the spaces and controls
+ * too, and refuses no link this takes.
  */
 export function isBackgroundLink(url: string): boolean {
   if (url.length === 0 || url.length > MARKET_BACKGROUND_LINK_MAX) return false;
-  if (hasControlOrSpace(url) || !BACKGROUND_LINK_START.test(url)) return false;
+  if (LINK_FORBIDDEN_CHARACTER.test(url) || !BACKGROUND_LINK_START.test(url)) return false;
   let parsed: URL;
   try {
     parsed = new URL(url);

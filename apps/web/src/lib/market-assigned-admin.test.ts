@@ -8,6 +8,7 @@ import {
   assignedBudgetText,
   botSettingsVersionText,
   canChangeAssignedAdmin,
+  formerAssignedAdmin,
 } from './market-assigned-admin';
 
 const apiError = (status: number, code: string, message = 'x', details?: unknown) =>
@@ -37,6 +38,16 @@ describe('운영 설정 (#401, ADR-0222)', () => {
     expect(assignedAdminText(ADMIN)).toBe('운영자');
     expect(assignedAdminText({ ...ADMIN, nickname: null })).toBe(copy.postAuthorFormer);
     expect(assignedAdminText(null)).toBe(copy.adminMarketAssignedAdminUnset);
+  });
+
+  it('marks a draft’s stored 담당 관리자 that lost the role, once the admins are read', () => {
+    const admins = [{ id: 'admin-1' }, { id: 'admin-2' }];
+    expect(formerAssignedAdmin('admin-3', admins)).toBe(true);
+    expect(formerAssignedAdmin('admin-3', [])).toBe(true);
+    expect(formerAssignedAdmin('admin-2', admins)).toBe(false);
+    // None stored, or the list not read yet: nothing to mark.
+    expect(formerAssignedAdmin('', admins)).toBe(false);
+    expect(formerAssignedAdmin('admin-3', undefined)).toBe(false);
   });
 
   it('offers the change on every market past its draft', () => {

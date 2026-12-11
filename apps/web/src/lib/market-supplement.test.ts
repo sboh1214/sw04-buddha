@@ -7,6 +7,7 @@ import {
   MARKET_SUPPLEMENT_REFUSALS,
   MARKET_SUPPLEMENT_REJECT_REASONS,
   PAUSED_SUPPLEMENT_ITEMS,
+  RULE_VERSION_ITEMS,
   SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED,
   SUPPLEMENT_ITEMS,
   TIME_RULE_MESSAGES,
@@ -273,24 +274,29 @@ describe('when the panel offers a supplement (#80, #172 items 14·15)', () => {
 
 describe('what a supplement changes', () => {
   it('reads the market’s own text as its current version’s', () => {
-    // #400's items, absent from this market, read blank (ADR-0221).
+    // #400's and #401's items, absent from this market, read blank or none (ADR-0221, ADR-0222).
     expect(marketRuleContent(market)).toEqual({
       ...V1,
+      backgroundLinks: [],
       yesExplanation: '',
       noExplanation: '',
       judgementAsOf: '',
     });
     const filled = {
       ...market,
+      backgroundLinks: ['https://www.weather.go.kr/news'],
       yesExplanation: '온다',
       noExplanation: '안 온다',
       judgementAsOf: '발표',
     };
     expect(marketRuleContent(filled)).toMatchObject({
+      backgroundLinks: ['https://www.weather.go.kr/news'],
       yesExplanation: '온다',
       noExplanation: '안 온다',
       judgementAsOf: '발표',
     });
+    // Every version item, as a version's full text holds it.
+    expect(Object.keys(marketRuleContent(filled)).sort()).toEqual([...RULE_VERSION_ITEMS].sort());
   });
 
   it('says each item in its base version and after, in the admin’s KST', () => {

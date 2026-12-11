@@ -11,8 +11,9 @@
 --   ledger, treasury or admin_actions rows. A market without links shows 배경 as before, and is
 --   no missing open item while legacy_open_items (0090: true on every market there is).
 -- - markets_background_links_check: an array of at most 5 strings, each an http(s) address whose
---   host part holds no `@` and none a space or control character. The ADD scans the table once
---   under the ALTER's ACCESS EXCLUSIVE lock (every row is '[]' by the default) and fires no
+--   host part holds no `@` and none a space or control character — `[:space:]`/`[:cntrl:]` by the
+--   database's locale; the API refuses a superset (ADR-0222 decision 3). The ADD scans the table
+--   once under the ALTER's ACCESS EXCLUSIVE lock (every row is '[]' by the default) and fires no
 --   trigger.
 -- - markets.assigned_admin_id (담당 관리자): text, null on every market — metadata-only, as above.
 --   No backfill (ADR-0222 I-3): a market approved before this reads its last approver as its
@@ -29,7 +30,8 @@
 --   REPLACE and a DROP/CREATE of the trigger in this transaction leave no window without it.
 -- - markets_assigned_admin_is_admin (tail): an INSERT or an UPDATE that names a 담당 관리자 — a
 --   new value, not null — is refused unless the account holds the admin role now, its account
---   open. It reads profiles and writes nothing. It fires on no row of this migration.
+--   open. It reads public.profiles (search_path pinned) and writes nothing. It fires on no row of
+--   this migration.
 -- - Lock order (hand-ordered): every statement on markets comes before the CHECK's DROP on
 --   market_rule_versions, so the migration takes ACCESS EXCLUSIVE on markets first and on
 --   market_rule_versions second — the order the app takes them in (0090's header).
@@ -37,11 +39,13 @@ ALTER TABLE "markets" ADD COLUMN "background_links" jsonb DEFAULT '[]'::jsonb NO
 ALTER TABLE "markets" ADD COLUMN "assigned_admin_id" text;--> statement-breakpoint
 ALTER TABLE "markets" ADD CONSTRAINT "markets_background_links_check" CHECK (CASE WHEN jsonb_typeof("markets"."background_links") = 'array' THEN jsonb_array_length("markets"."background_links") <= 5 AND NOT jsonb_path_exists("markets"."background_links", '$[*] ? (@.type() != "string" || !(@ like_regex "^https?://[^/?#@[:space:][:cntrl:]]+([/?#][^[:space:][:cntrl:]]*)?$" flag "i"))'::jsonpath) ELSE false END);--> statement-breakpoint
 -- Hand-written: the 담당 관리자's guard. A write of the same value, or of null, is no naming.
+-- search_path pinned and the table named by its schema, as every guard that reads a table: a
+-- session's temporary `profiles` cannot stand in for the real one.
 CREATE FUNCTION markets_assigned_admin_is_admin() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM profiles
+    SELECT 1 FROM public.profiles
     WHERE user_id = NEW.assigned_admin_id AND role = 'admin' AND closed_at IS NULL
   ) THEN
     RAISE EXCEPTION

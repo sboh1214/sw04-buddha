@@ -29,7 +29,9 @@ const utcMinute = (column: AnyPgColumn) => sql`date_trunc('minute', ${column} AT
 /**
  * A jsonpath that finds a 배경 근거 링크 `markets_background_links_check` refuses (#401): one that
  * is no string, or no `http(s)://` address whose host part holds no `@`, space or control
- * character, with none after it either. Case-insensitive, as a URL's scheme is.
+ * character, with none after it either. Case-insensitive, as a URL's scheme is. `[:space:]` and
+ * `[:cntrl:]` follow the database's locale: under en_US.utf8 (production, the test database) they
+ * take C1, U+2000–U+200A, U+2028/2029, U+205F and U+3000 too.
  */
 const BACKGROUND_LINKS_INVALID_PATH =
   `'$[*] ? (@.type() != "string" || !(@ like_regex ` +
@@ -459,9 +461,12 @@ export const markets = pgTable(
     /**
      * 배경 근거 링크 (#401): an array of at most MARKET_BACKGROUND_LINKS_MAX strings, each
      * `http://` or `https://`, then a host part (up to the first `/`, `?` or `#`) with no `@` — no
-     * user name or password — and no space or control character anywhere. The API's
-     * `backgroundLinkSchema` is stricter (a parsed URL, at most 500 characters, no `\`); this
-     * keeps any writer from storing a `javascript:` or a credential the public detail would show.
+     * user name or password — and no space or control character anywhere (by the locale's
+     * classes). The API's `backgroundLinkSchema` refuses every link this does, and more: a parsed
+     * URL, at most 500 characters, no `\`, no Unicode space, control or format character under
+     * any locale — so a link it takes never fails here (migration-0091.test.ts reads every code
+     * point through this). This keeps any writer from storing a `javascript:` or a credential the
+     * public detail would show.
      */
     check(
       'markets_background_links_check',

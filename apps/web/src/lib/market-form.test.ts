@@ -679,6 +679,9 @@ describe('배경 근거 링크 and 담당 관리자 (#401, ADR-0222)', () => {
       'www.bok.or.kr',
       'https://user:pass@example.com/',
       'ftp://example.com',
+      // A space inside — the full-width one a Korean IME types too — which the API refuses.
+      'https://example.com/a b',
+      'https://example.com/a\u3000b',
     ]) {
       expect(linksError(`https://ok.example\n${link}`), link).toEqual([
         copy.errMarketBackgroundLink,

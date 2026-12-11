@@ -44,6 +44,20 @@ export function canChangeAssignedAdmin(status: MarketStatus): boolean {
 }
 
 /**
+ * Whether a draft form's stored 담당 관리자 (`stored`, '' for none) is missing from the accounts
+ * that hold the admin role now (`admins`, undefined while unread) — one that has since lost the
+ * role (M15-D14). The form's select then draws it as a disabled option of its own, so it shows
+ * that a pick is stored and '고르지 않음' clears it. Never while the list is unread: every stored
+ * pick would look lost.
+ */
+export function formerAssignedAdmin(
+  stored: string,
+  admins: readonly { id: string }[] | undefined,
+): boolean {
+  return stored !== '' && admins !== undefined && !admins.some((admin) => admin.id === stored);
+}
+
+/**
  * 담당 관리자 변경: the admin picked ('' for none yet) and the reason. Not ready while none is
  * picked, the pick is the one shown (`unchanged`), or the reason is blank or too long.
  */

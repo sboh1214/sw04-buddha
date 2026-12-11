@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { RULE_VERSION_ITEMS } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { isBackgroundLink, RULE_VERSION_ITEMS } from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { allowRuleSupplement } from './market-rules-content.js';
@@ -226,6 +226,39 @@ describe.skipIf(!hasTestDb())('migration 0091: 근거 링크 and 담당 관리�
     }
   });
 
+  it('refuses no link the API takes: the API refuses every character the CHECK does', async () => {
+    // The CHECK's [:space:] and [:cntrl:] follow the database's locale — under en_US.utf8, as here
+    // and in production, C1, U+2000–U+200A, U+2028/2029, U+205F and U+3000 too. A link the API
+    // took with one of them inside would fail the write with 23514, a 500 (ADR-0222 decision 3).
+    // Every code point, in the path and in the host, read through the CHECK's own expression.
+    const {
+      rows: [constraint],
+    } = await migrate.query<{ expr: string }>(
+      `SELECT pg_get_expr(conbin, conrelid) AS expr FROM pg_constraint
+       WHERE conname = 'markets_background_links_check'`,
+    );
+    for (const [before, after] of [
+      ['https://example.com/a', 'b'],
+      ['https://exa', 'mple.com/'],
+    ] as const) {
+      const { rows } = await migrate.query<{ cp: number }>(
+        `SELECT cp FROM generate_series(1, 1114111) AS cp
+         CROSS JOIN LATERAL (
+           SELECT jsonb_build_array($1::text || chr(cp) || $2::text) AS background_links
+         ) AS probe
+         WHERE cp NOT BETWEEN 55296 AND 57343 AND NOT (${constraint!.expr})
+         ORDER BY cp`,
+        [before, after],
+      );
+      const refused = rows.map((row) => row.cp);
+      expect(refused).toEqual(expect.arrayContaining([0x09, 0x0a, 0x20, 0x7f]));
+      const taken = refused.filter((cp) =>
+        isBackgroundLink(`${before}${String.fromCodePoint(cp)}${after}`),
+      );
+      expect(taken.map((cp) => `U+${cp.toString(16).padStart(4, '0')}`)).toEqual([]);
+    }
+  });
+
   it('names only an account that holds the admin role now', async () => {
     const admin = (await createUser(t.db, { role: 'admin' })).user.id;
     const member = (await createUser(t.db)).user.id;
@@ -249,5 +282,25 @@ describe.skipIf(!hasTestDb())('migration 0091: 근거 링크 and 담당 관리�
     await set(admin);
     await set(null);
     await expect(set(admin)).rejects.toMatchObject(integrity(/not an admin account/));
+  });
+
+  it('reads the real profiles: a temporary one naming a member an admin is not read', async () => {
+    const admin = (await createUser(t.db, { role: 'admin' })).user.id;
+    const member = (await createUser(t.db)).user.id;
+    const market = await createMarket(t.db, { createdBy: admin, assignedAdminId: null });
+    // As the app's role (buddha_app), which may create temporary tables: pg_temp comes first on a
+    // session's own search_path, so a guard that left it unpinned would read this table.
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`CREATE TEMP TABLE profiles (user_id text, role text, closed_at timestamptz)
+              ON COMMIT DROP`,
+        );
+        await tx.execute(sql`INSERT INTO pg_temp.profiles VALUES (${member}, 'admin', NULL)`);
+        await tx.update(markets).set({ assignedAdminId: member }).where(eq(markets.id, market.id));
+      }),
+    ).rejects.toMatchObject(integrity(/not an admin account/));
+    const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
+    expect(row?.assignedAdminId).toBeNull();
   });
 });
