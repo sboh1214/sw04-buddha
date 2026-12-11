@@ -19,11 +19,13 @@ import {
   createMarket,
   createOpenedMarket,
   createPosition,
+  createSeedScheduledMarket,
   createUser,
   setReleaseSetting,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
+  ADDED_RULE_ITEMS,
   PRICE_PROTECTION_TICKS_SETTING,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   INT4_MAX,
@@ -107,12 +109,15 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
   /** Every rule item filled in (#23), as the form sends a complete one: no fallback ('없음'). */
   const ruleItems = () => ({
     description: '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다.',
+    yesExplanation: '기준금리가 3% 이하로 내려간다.',
+    noExplanation: '기준금리가 3%보다 높게 남는다.',
     yesCondition: '사건 기한까지 한국은행이 기준금리를 3% 이하로 내리면 YES.',
     noCondition: '사건 기한까지 3% 이하로 내리지 않으면 NO.',
     eventDeadline: new Date(Date.now() + 8 * DAY_MS).toISOString(),
     primarySource: { name: '한국은행 보도자료', url: 'https://www.bok.or.kr' },
     fallbackSources: [],
     fallbackCondition: '',
+    judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
     longDelayDays: 14,
     delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
   });
@@ -1040,6 +1045,8 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     const two = { name: '대체 출처 둘', url: 'https://example.com/two' };
     const res = await create({
       description: '  배경 문장  ',
+      yesExplanation: '  쉬운 YES 설명 ',
+      noExplanation: '쉬운 NO 설명\n',
       yesCondition: '\n YES 조건 ',
       noCondition: ' NO 조건\n',
       eventDeadline: '2026-12-31T14:59:00Z',
@@ -1047,6 +1054,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       // Half-filled: stored, and the open-items check names it.
       fallbackSources: [one, { name: '대체 출처 둘', url: '' }],
       fallbackCondition: ' 1차 출처에 발표가 없으면 대체 출처를 순서대로 본다. ',
+      judgementAsOf: ' 통계청 게시 시점 기준. ',
       longDelayDays: 30,
       delayHandling: ' 장기 지연 기한까지 발표가 없으면 무효로 판정한다. ',
     });
@@ -1054,12 +1062,15 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     const created = detail(res);
     expect(itemsOf(created)).toEqual({
       description: '배경 문장',
+      yesExplanation: '쉬운 YES 설명',
+      noExplanation: '쉬운 NO 설명',
       yesCondition: 'YES 조건',
       noCondition: 'NO 조건',
       eventDeadline: '2026-12-31T14:59:00.000Z',
       primarySource: { name: '통계청', url: 'https://kostat.go.kr/board' },
       fallbackSources: [one, { name: '대체 출처 둘', url: '' }],
       fallbackCondition: '1차 출처에 발표가 없으면 대체 출처를 순서대로 본다.',
+      judgementAsOf: '통계청 게시 시점 기준.',
       longDelayDays: 30,
       delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
     });
@@ -1101,6 +1112,22 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       after: { fallbackSources: [two, one] },
     });
 
+    // #400's items edit like the others (ADR-0221): blanked, this draft — made here, a new path
+    // (M15-D40) — misses it, and the edit is recorded; filled again, it misses nothing.
+    const asOfBlank = detail(await patch(url, { judgementAsOf: '  ' }));
+    expect(asOfBlank).toMatchObject({
+      judgementAsOf: '',
+      missingOpenItems: ['judgementAsOf', 'liquidity'],
+    });
+    expect(lastRulesEdit(asOfBlank)).toEqual({
+      items: ['judgementAsOf'],
+      before: { judgementAsOf: '통계청 게시 시점 기준.' },
+      after: { judgementAsOf: '' },
+    });
+    expect(
+      detail(await patch(url, { judgementAsOf: '통계청 게시 시점 기준.' })).missingOpenItems,
+    ).toEqual(['liquidity']);
+
     // Null clears a nullable item: 배경, the event deadline, the primary source (its row goes, the
     // fallbacks keep theirs) and the long delay.
     const cleared = detail(
@@ -1136,9 +1163,10 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       },
       after: { description: null, eventDeadline: null, primarySource: null, longDelayDays: null },
     });
-    // The same sources again are no change: no rows rewritten, no event.
+    // The same sources again are no change: no rows rewritten, no event (four so far: the order,
+    // the 판정 기준 시점 blanked and filled again, the clearing).
     const resaved = detail(await patch(url, { primarySource: null, fallbackSources: [two, one] }));
-    expect(resaved.events.filter((event) => event.type === 'rules_edited')).toHaveLength(2);
+    expect(resaved.events.filter((event) => event.type === 'rules_edited')).toHaveLength(4);
     // An item a PATCH does not send keeps its value.
     const retitled = detail(await patch(url, { title: '제목만 바꾼다' }));
     expect(itemsOf(retitled)).toEqual(itemsOf(cleared));
@@ -1398,12 +1426,15 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     const blank = detail(created);
     const blankItems = [
       'description',
+      'yesExplanation',
+      'noExplanation',
       'yesCondition',
       'noCondition',
       'eventDeadline',
       'primarySource',
       'fallbackSources',
       'fallbackCondition',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
       'scheduledOpenAt',
@@ -1575,7 +1606,8 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       'tags',
       'liquidity',
     ]);
-    const legacy = await market({ status: 'open', blankRuleItems: true });
+    // Opened before #23, so before #400 too: 0090 left it legacy_open_items (ADR-0221).
+    const legacy = await market({ status: 'open', blankRuleItems: true, legacyOpenItems: true });
     expect(detail(await get(`/api/v1/admin/markets/${legacy.id}`)).missingOpenItems).toEqual([
       'description',
       'yesCondition',
@@ -1586,6 +1618,31 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       'delayHandling',
       'liquidity',
     ]);
+    // #400's items (ADR-0221, M15-D40): a draft made here — a new path — is asked for them, in
+    // RULE_ITEMS order; one from before them (as 0090 left every market) or the seed's is not.
+    const plain = detail(
+      await create({ yesExplanation: '', noExplanation: ' ', judgementAsOf: '\n' }),
+    );
+    expect(plain.missingOpenItems).toEqual([
+      'yesExplanation',
+      'noExplanation',
+      'judgementAsOf',
+      'liquidity',
+    ]);
+    expect((await marketRow(plain.id)).legacyOpenItems).toBe(false);
+    for (const older of [
+      await market({
+        status: 'draft',
+        legacyOpenItems: true,
+        yesExplanation: '',
+        noExplanation: '',
+        judgementAsOf: '',
+      }),
+      await createSeedScheduledMarket(t.db, { createdBy: admin.id, categoryId: category.id }),
+    ]) {
+      const missing = detail(await get(`/api/v1/admin/markets/${older.id}`)).missingOpenItems;
+      for (const item of ADDED_RULE_ITEMS) expect(missing, older.slug).not.toContain(item);
+    }
     // A blank title, which no route stores, is named first (the check is N03 §2's list).
     await t.db.update(schema.markets).set({ title: '   ' }).where(eq(schema.markets.id, legacy.id));
     expect(detail(await get(`/api/v1/admin/markets/${legacy.id}`)).missingOpenItems[0]).toBe(

@@ -663,10 +663,13 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     const blank = await opened({ blankRuleItems: true });
     const blankItems = [
       'description',
+      'yesExplanation',
+      'noExplanation',
       'yesCondition',
       'noCondition',
       'eventDeadline',
       'primarySource',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
     ];
@@ -698,6 +701,38 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     expect(reblanked.statusCode).toBe(422);
     expect(errorOf(reblanked).details).toEqual([
       { path: ['yesCondition'], message: 'required while open' },
+    ]);
+
+    // A market opened before #400 (ADR-0221, M15-D40 — the 547 seed markets): its 쉬운 설명 and
+    // 판정 기준 시점 blank, which the detail does not name and no supplement must fill; filled by
+    // one, the 판정 기준 시점 is the market's and may not be blanked again.
+    const before400 = await opened({
+      legacyOpenItems: true,
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    });
+    expect(
+      (await requestSupplement(before400.id, { yesCondition: '고친 YES 조건' })).statusCode,
+    ).toBe(200);
+    const kept = await approve(before400.id, await pendingId(before400.id));
+    expect(detail(kept)).toMatchObject({ missingOpenItems: [], judgementAsOf: '' });
+    expect(
+      (
+        await requestSupplement(before400.id, { judgementAsOf: '발표 게시 시점 기준.' }, asker, {
+          baseVersion: 2,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const asOf = await approve(before400.id, await pendingId(before400.id));
+    expect(detail(asOf)).toMatchObject({ judgementAsOf: '발표 게시 시점 기준.', ruleVersion: 3 });
+    expect((await versionsOf(before400.id)).at(-1)!.changedItems).toEqual(['judgementAsOf']);
+    const unset = await requestSupplement(before400.id, { judgementAsOf: ' ' }, asker, {
+      baseVersion: 3,
+    });
+    expect(unset.statusCode).toBe(422);
+    expect(errorOf(unset).details).toEqual([
+      { path: ['judgementAsOf'], message: 'required while open' },
     ]);
   });
 

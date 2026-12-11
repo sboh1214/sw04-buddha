@@ -254,12 +254,15 @@ export function generateSlug(title: string): string {
 /** The rule items a create sends none of start as these: blank, null or none (#23). */
 const BLANK_RULE_ITEMS: MarketRuleItems = {
   description: null,
+  yesExplanation: '',
+  noExplanation: '',
   yesCondition: '',
   noCondition: '',
   eventDeadline: null,
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '',
   longDelayDays: null,
   delayHandling: '',
 };
@@ -344,7 +347,9 @@ function openItemsMissing(
  * caller), 1..5 tags and a 가격 보호 폭 (`priceProtectionTicks`, #119: the market's or the one the
  * submission copies). OPEN_ITEMS_MISSING naming every missing item (`openItemsMissing`). The
  * gate of the review submission and the approval (#78, ADR-0099); the open itself does not check it
- * again — the approval was the last gate (#21, ADR-0100; `openScheduledMarket`).
+ * again — the approval was the last gate (#21, ADR-0100; `openScheduledMarket`). #400's items are
+ * asked of a draft the admin's form made, not of one `legacy_open_items` holds to the older list
+ * (M15-D40, ADR-0221).
  */
 function assertOpenItems(
   row: MarketRow,
@@ -356,6 +361,7 @@ function assertOpenItems(
 ): void {
   const input = {
     title: row.title,
+    legacyOpenItems: row.legacyOpenItems,
     ...ruleItemsOf(row, sources),
     ...timesOf(row),
     closeAt: row.closeAt.toISOString(),
@@ -699,6 +705,9 @@ export class MarketAdminService {
           openAt: null,
           ...timeColumns(times),
           priceProtectionTicks,
+          // A draft of the admin's form, a proposal's 채택 included: asked for every open item,
+          // N07 §4.1's additions too (#400, M15-D40, ADR-0221).
+          legacyOpenItems: false,
           createdBy: adminId,
           createdAt,
           updatedAt: createdAt,
@@ -942,12 +951,15 @@ export class MarketAdminService {
       // The rule items the body sends, as `items` holds them; the sources are written below.
       const columns = ruleItemColumns(items);
       if (body.description !== undefined) set.description = columns.description;
+      if (body.yesExplanation !== undefined) set.yesExplanation = columns.yesExplanation;
+      if (body.noExplanation !== undefined) set.noExplanation = columns.noExplanation;
       if (body.yesCondition !== undefined) set.yesCondition = columns.yesCondition;
       if (body.noCondition !== undefined) set.noCondition = columns.noCondition;
       if (body.eventDeadline !== undefined) set.eventDeadline = columns.eventDeadline;
       if (body.fallbackCondition !== undefined) {
         set.fallbackCondition = columns.fallbackCondition;
       }
+      if (body.judgementAsOf !== undefined) set.judgementAsOf = columns.judgementAsOf;
       if (body.longDelayDays !== undefined) set.longDelayDays = columns.longDelayDays;
       if (body.delayHandling !== undefined) set.delayHandling = columns.delayHandling;
       const timeSet = timeColumns(times);
@@ -2093,6 +2105,7 @@ export class MarketAdminService {
       events: events.map(toMarketEvent),
       missingOpenItems: missingOpenItems({
         title: row.title,
+        legacyOpenItems: row.legacyOpenItems,
         ...ruleItemsOf(row, sources),
         ...timesOf(row),
         closeAt: row.closeAt.toISOString(),

@@ -66,17 +66,26 @@ const isRejectReason = (value: unknown): value is MarketSupplementRejectReason =
 
 const sourceOf = (source: MarketSource): MarketSource => ({ name: source.name, url: source.url });
 
-/** A version's full text as stored (jsonb), in RULE_VERSION_ITEMS order. */
+/**
+ * A version's full text as stored (jsonb), in RULE_VERSION_ITEMS order. A version recorded before
+ * #400 has no key of its items (ADDED_RULE_ITEMS), and none is sent for it: the version holds
+ * none, which is not the same as one recorded blank.
+ */
 function orderedContent(content: MarketRuleContent): MarketRuleContent {
+  const added = (item: 'yesExplanation' | 'noExplanation' | 'judgementAsOf') =>
+    content[item] === undefined ? {} : { [item]: content[item] };
   return {
     title: content.title,
     description: content.description,
+    ...added('yesExplanation'),
+    ...added('noExplanation'),
     yesCondition: content.yesCondition,
     noCondition: content.noCondition,
     eventDeadline: content.eventDeadline,
     primarySource: content.primarySource === null ? null : sourceOf(content.primarySource),
     fallbackSources: content.fallbackSources.map(sourceOf),
     fallbackCondition: content.fallbackCondition,
+    ...added('judgementAsOf'),
     longDelayDays: content.longDelayDays,
     delayHandling: content.delayHandling,
     scheduledOpenAt: content.scheduledOpenAt,

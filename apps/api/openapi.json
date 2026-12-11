@@ -41303,6 +41303,12 @@
             "nullable": true,
             "type": "string"
           },
+          "yesExplanation": {
+            "type": "string"
+          },
+          "noExplanation": {
+            "type": "string"
+          },
           "yesCondition": {
             "type": "string"
           },
@@ -41331,6 +41337,9 @@
             }
           },
           "fallbackCondition": {
+            "type": "string"
+          },
+          "judgementAsOf": {
             "type": "string"
           },
           "longDelayDays": {
@@ -41513,12 +41522,15 @@
         "enum": [
           "title",
           "description",
+          "yesExplanation",
+          "noExplanation",
           "yesCondition",
           "noCondition",
           "eventDeadline",
           "primarySource",
           "fallbackSources",
           "fallbackCondition",
+          "judgementAsOf",
           "longDelayDays",
           "delayHandling",
           "scheduledOpenAt",
@@ -41536,6 +41548,12 @@
           },
           "description": {
             "nullable": true,
+            "type": "string"
+          },
+          "yesExplanation": {
+            "type": "string"
+          },
+          "noExplanation": {
             "type": "string"
           },
           "yesCondition": {
@@ -41566,6 +41584,9 @@
             }
           },
           "fallbackCondition": {
+            "type": "string"
+          },
+          "judgementAsOf": {
             "type": "string"
           },
           "longDelayDays": {
@@ -42537,6 +42558,12 @@
             "nullable": true,
             "type": "string"
           },
+          "yesExplanation": {
+            "type": "string"
+          },
+          "noExplanation": {
+            "type": "string"
+          },
           "yesCondition": {
             "type": "string"
           },
@@ -42565,6 +42592,9 @@
             }
           },
           "fallbackCondition": {
+            "type": "string"
+          },
+          "judgementAsOf": {
             "type": "string"
           },
           "longDelayDays": {
@@ -43041,12 +43071,15 @@
         "enum": [
           "title",
           "description",
+          "yesExplanation",
+          "noExplanation",
           "yesCondition",
           "noCondition",
           "eventDeadline",
           "primarySource",
           "fallbackSources",
           "fallbackCondition",
+          "judgementAsOf",
           "longDelayDays",
           "delayHandling",
           "scheduledOpenAt",
@@ -43173,12 +43206,15 @@
         "enum": [
           "title",
           "description",
+          "yesExplanation",
+          "noExplanation",
           "yesCondition",
           "noCondition",
           "eventDeadline",
           "primarySource",
           "fallbackSources",
           "fallbackCondition",
+          "judgementAsOf",
           "longDelayDays",
           "delayHandling",
           "closeAt",
@@ -43480,12 +43516,15 @@
         "enum": [
           "title",
           "description",
+          "yesExplanation",
+          "noExplanation",
           "yesCondition",
           "noCondition",
           "eventDeadline",
           "primarySource",
           "fallbackSources",
           "fallbackCondition",
+          "judgementAsOf",
           "longDelayDays",
           "delayHandling",
           "closeAt",
@@ -43503,6 +43542,14 @@
           },
           "description": {
             "nullable": true,
+            "type": "string",
+            "maxLength": 5000
+          },
+          "yesExplanation": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "noExplanation": {
             "type": "string",
             "maxLength": 5000
           },
@@ -43536,6 +43583,10 @@
             }
           },
           "fallbackCondition": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "judgementAsOf": {
             "type": "string",
             "maxLength": 5000
           },
@@ -45230,6 +45281,14 @@
             "type": "string",
             "maxLength": 5000
           },
+          "yesExplanation": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "noExplanation": {
+            "type": "string",
+            "maxLength": 5000
+          },
           "yesCondition": {
             "type": "string",
             "maxLength": 5000
@@ -45260,6 +45319,10 @@
             }
           },
           "fallbackCondition": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "judgementAsOf": {
             "type": "string",
             "maxLength": 5000
           },
@@ -45351,6 +45414,14 @@
             "type": "string",
             "maxLength": 5000
           },
+          "yesExplanation": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "noExplanation": {
+            "type": "string",
+            "maxLength": 5000
+          },
           "yesCondition": {
             "type": "string",
             "maxLength": 5000
@@ -45381,6 +45452,10 @@
             }
           },
           "fallbackCondition": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "judgementAsOf": {
             "type": "string",
             "maxLength": 5000
           },
@@ -57184,12 +57259,15 @@
               "slug",
               "title",
               "description",
+              "yesExplanation",
+              "noExplanation",
               "yesCondition",
               "noCondition",
               "eventDeadline",
               "primarySource",
               "fallbackSources",
               "fallbackCondition",
+              "judgementAsOf",
               "longDelayDays",
               "delayHandling",
               "categoryId",

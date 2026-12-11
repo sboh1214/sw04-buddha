@@ -180,12 +180,15 @@ export function toMarketSummary(
 export function ruleItemsOf(row: MarketRow, sources: MarketSources): MarketRuleItems {
   return {
     description: row.description,
+    yesExplanation: row.yesExplanation,
+    noExplanation: row.noExplanation,
     yesCondition: row.yesCondition,
     noCondition: row.noCondition,
     eventDeadline: row.eventDeadline?.toISOString() ?? null,
     primarySource: sources.primarySource,
     fallbackSources: sources.fallbackSources,
     fallbackCondition: row.fallbackCondition,
+    judgementAsOf: row.judgementAsOf,
     longDelayDays: row.longDelayDays,
     delayHandling: row.delayHandling,
   };

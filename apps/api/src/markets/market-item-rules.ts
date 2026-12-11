@@ -97,12 +97,15 @@ export type RuleItemsBody = Pick<WithoutExpectedAccount<UpdateMarketBody>, RuleI
 /**
  * The rule items a write leaves (#23): the body's value of each item it sends, the stored one of
  * each it does not — null clears a nullable item, and `fallbackSources` replaces the whole ordered
- * list. The event deadline as an ISO instant, as `ruleItemsOf` reads it back.
+ * list. The event deadline as an ISO instant, as `ruleItemsOf` reads it back. #400's items
+ * (ADDED_RULE_ITEMS) are always there, blank when neither has one.
  */
 export function withRuleItems(stored: MarketRuleItems, body: RuleItemsBody): MarketRuleItems {
   const { eventDeadline } = body;
   return {
     description: body.description === undefined ? stored.description : body.description,
+    yesExplanation: body.yesExplanation ?? stored.yesExplanation ?? '',
+    noExplanation: body.noExplanation ?? stored.noExplanation ?? '',
     yesCondition: body.yesCondition ?? stored.yesCondition,
     noCondition: body.noCondition ?? stored.noCondition,
     eventDeadline:
@@ -114,6 +117,7 @@ export function withRuleItems(stored: MarketRuleItems, body: RuleItemsBody): Mar
     primarySource: body.primarySource === undefined ? stored.primarySource : body.primarySource,
     fallbackSources: body.fallbackSources ?? stored.fallbackSources,
     fallbackCondition: body.fallbackCondition ?? stored.fallbackCondition,
+    judgementAsOf: body.judgementAsOf ?? stored.judgementAsOf ?? '',
     longDelayDays: body.longDelayDays === undefined ? stored.longDelayDays : body.longDelayDays,
     delayHandling: body.delayHandling ?? stored.delayHandling,
   };
@@ -140,16 +144,22 @@ export function withTimes(stored: MarketTimeItems, body: TimesBody): MarketTimeI
   };
 }
 
-/** The rule items of a full rule text (#80), in RULE_ITEMS order. */
+/**
+ * The rule items of a full rule text (#80), in RULE_ITEMS order; #400's blank when a version
+ * recorded before them has none.
+ */
 export function ruleItemsOfContent(content: MarketRuleContent): MarketRuleItems {
   return {
     description: content.description,
+    yesExplanation: content.yesExplanation ?? '',
+    noExplanation: content.noExplanation ?? '',
     yesCondition: content.yesCondition,
     noCondition: content.noCondition,
     eventDeadline: content.eventDeadline,
     primarySource: content.primarySource,
     fallbackSources: content.fallbackSources,
     fallbackCondition: content.fallbackCondition,
+    judgementAsOf: content.judgementAsOf ?? '',
     longDelayDays: content.longDelayDays,
     delayHandling: content.delayHandling,
   };
@@ -202,10 +212,13 @@ export function timeColumns(times: MarketTimeItems) {
 export function ruleItemColumns(items: MarketRuleItems) {
   return {
     description: items.description,
+    yesExplanation: items.yesExplanation ?? '',
+    noExplanation: items.noExplanation ?? '',
     yesCondition: items.yesCondition,
     noCondition: items.noCondition,
     eventDeadline: items.eventDeadline === null ? null : new Date(items.eventDeadline),
     fallbackCondition: items.fallbackCondition,
+    judgementAsOf: items.judgementAsOf ?? '',
     longDelayDays: items.longDelayDays,
     delayHandling: items.delayHandling,
   } satisfies MarketRowWrite;

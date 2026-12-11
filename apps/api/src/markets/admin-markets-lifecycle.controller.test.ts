@@ -123,10 +123,13 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
       // check (#17): the scheduled open passed, the judgement a day after the deadline, raised to
       // the minute, and no announcement time.
       description: '한국은행 금융통화위원회가 기준금리를 정한다.',
+      yesExplanation: '기준금리가 3% 이하로 내려간다.',
+      noExplanation: '기준금리가 3%보다 높게 남는다.',
       yesCondition: '사건 기한까지 기준금리를 3% 이하로 내리면 YES.',
       noCondition: '사건 기한까지 3% 이하로 내리지 않으면 NO.',
       eventDeadline: new Date(eventDeadline).toISOString(),
       primarySource: { name: '한국은행 보도자료', url: 'https://www.bok.or.kr' },
+      judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
       longDelayDays: 14,
       delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
       categoryId: category.id,

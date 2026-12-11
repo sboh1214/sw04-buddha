@@ -1131,6 +1131,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       slug: '한글-시장-2026',
       title: '한글 시장',
       description: '배경',
+      yesExplanation: 'YES 쉬운 설명',
+      noExplanation: 'NO 쉬운 설명',
       yesCondition: 'YES 조건',
       noCondition: 'NO 조건',
       eventDeadline,
@@ -1140,8 +1142,9 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         { name: '대체 출처 둘', url: 'https://example.com/two' },
       ],
       fallbackCondition: '전환 조건',
+      judgementAsOf: '판정 기준 시점',
       longDelayDays: 30,
-      delayHandling: '지연·취소·무효 처리',
+      delayHandling: '취소·연기·자료 미발표 처리',
       tags: ['한국', 'K-팝'],
     });
     const draft = await market({ slug: 'draft-market', status: 'draft' });
@@ -1164,6 +1167,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     const items = Object.fromEntries(RULE_ITEMS.map((item) => [item, detail[item]]));
     expect(items).toEqual({
       description: '배경',
+      yesExplanation: 'YES 쉬운 설명',
+      noExplanation: 'NO 쉬운 설명',
       yesCondition: 'YES 조건',
       noCondition: 'NO 조건',
       eventDeadline: eventDeadline.toISOString(),
@@ -1173,10 +1178,22 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         { name: '대체 출처 둘', url: 'https://example.com/two' },
       ],
       fallbackCondition: '전환 조건',
+      judgementAsOf: '판정 기준 시점',
       longDelayDays: 30,
-      delayHandling: '지연·취소·무효 처리',
+      delayHandling: '취소·연기·자료 미발표 처리',
     });
     expect(detail).not.toHaveProperty('rules');
+    // A market from before #400 (ADR-0221) answers its three new items blank, never absent.
+    const before400 = await market({
+      slug: 'before-400-market',
+      legacyOpenItems: true,
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    });
+    expect(
+      (await get(`/api/v1/markets/${before400.slug}`)).json<{ data: Market }>().data,
+    ).toMatchObject({ yesExplanation: '', noExplanation: '', judgementAsOf: '' });
     expect(detail).not.toHaveProperty('resolutionSource');
     // A card carries none of them (the detail does).
     const [card] = (await get(`/api/v1/markets?q=${encodeURIComponent('한글 시장')}`)).json<{

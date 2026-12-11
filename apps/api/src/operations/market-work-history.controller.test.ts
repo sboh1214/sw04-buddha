@@ -261,10 +261,13 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
     return {
       title: `작업 이력 시험 시장 ${String(drafts)}`,
       description: '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다.',
+      yesExplanation: '기준금리가 3% 이하로 내려간다.',
+      noExplanation: '기준금리가 3%보다 높게 남는다.',
       yesCondition: `사건 기한까지 기준금리를 3% 이하로 내리면 YES. (${String(drafts)})`,
       noCondition: '사건 기한까지 3% 이하로 내리지 않으면 NO.',
       eventDeadline: iso(closeMs + DAY_MS),
       primarySource: { name: '한국은행 보도자료', url: 'https://www.bok.or.kr' },
+      judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
       longDelayDays: 14,
       delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
       categoryId: category.id,

@@ -5325,6 +5325,7 @@ export type components = {
             id: string;
             imageUrl: string | null;
             judgement: components["schemas"]["AdminMarketJudgementState"];
+            judgementAsOf?: string;
             judgementDelay: components["schemas"]["MarketJudgementDelay"] | null;
             judgementDelayed: boolean;
             judgementDelays: components["schemas"]["AdminJudgementDelay"][];
@@ -5341,6 +5342,7 @@ export type components = {
             longDelayDays: number | null;
             missingOpenItems: components["schemas"]["OpenItem"][];
             noCondition: string;
+            noExplanation?: string;
             /** Format: date-time */
             openAt: string | null;
             openInterest: {
@@ -5379,6 +5381,7 @@ export type components = {
             updatedAt: string;
             volumeCoin: components["schemas"]["CoinAmount"];
             yesCondition: string;
+            yesExplanation?: string;
         };
         AdminMarketCancelItem: {
             /** Format: date-time */
@@ -5958,7 +5961,7 @@ export type components = {
             after: unknown;
             before: unknown;
             /** @enum {string} */
-            field: "slug" | "title" | "description" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "longDelayDays" | "delayHandling" | "categoryId" | "tags" | "imageUrl" | "scheduledOpenAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "closeAt" | "leadCloseGapMinutes" | "priceProtectionTicks" | "currentLiquidityVersion";
+            field: "slug" | "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "categoryId" | "tags" | "imageUrl" | "scheduledOpenAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "closeAt" | "leadCloseGapMinutes" | "priceProtectionTicks" | "currentLiquidityVersion";
         };
         AdminMarketWorkEntry: {
             actor: components["schemas"]["AdminAccountActor"] | null;
@@ -6894,7 +6897,7 @@ export type components = {
             version: string;
         };
         /** @enum {string} */
-        ContentVersionItem: "title" | "description" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "liquidity";
+        ContentVersionItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "liquidity";
         CountedPageMeta: {
             nextCursor: string | null;
             total: number;
@@ -6958,9 +6961,11 @@ export type components = {
             fallbackSources?: components["schemas"]["MarketSource"][];
             /** Format: uri */
             imageUrl?: string | null;
+            judgementAsOf?: string;
             judgementTimeZone?: string | null;
             longDelayDays?: number | null;
             noCondition?: string;
+            noExplanation?: string;
             primarySource?: components["schemas"]["MarketSource"] | null;
             /** Format: date-time */
             scheduledAnnouncementAt?: string | null;
@@ -6972,6 +6977,7 @@ export type components = {
             tags?: string[];
             title: string;
             yesCondition?: string;
+            yesExplanation?: string;
         };
         CreateMarketNewsBody: {
             expectedAccountId: string;
@@ -7285,6 +7291,7 @@ export type components = {
             /** Format: uuid */
             id: string;
             imageUrl: string | null;
+            judgementAsOf?: string;
             judgementDelay: components["schemas"]["MarketJudgementDelay"] | null;
             judgementDelayed: boolean;
             judgementTimeZone: string | null;
@@ -7296,6 +7303,7 @@ export type components = {
             lastPrice24hAgo: number | null;
             longDelayDays: number | null;
             noCondition: string;
+            noExplanation?: string;
             /** Format: date-time */
             openAt: string | null;
             primarySource: components["schemas"]["MarketSource"] | null;
@@ -7323,6 +7331,7 @@ export type components = {
             traderCount: number;
             volumeCoin: components["schemas"]["CoinAmount"];
             yesCondition: string;
+            yesExplanation?: string;
         };
         MarketCancelLogEntry: {
             /** Format: date-time */
@@ -7788,9 +7797,11 @@ export type components = {
             eventDeadline: string | null;
             fallbackCondition: string;
             fallbackSources: components["schemas"]["MarketSource"][];
+            judgementAsOf?: string;
             judgementTimeZone: string | null;
             longDelayDays: number | null;
             noCondition: string;
+            noExplanation?: string;
             primarySource: components["schemas"]["MarketSource"] | null;
             /** Format: date-time */
             scheduledAnnouncementAt: string | null;
@@ -7800,6 +7811,7 @@ export type components = {
             scheduledOpenAt: string | null;
             title: string;
             yesCondition: string;
+            yesExplanation?: string;
         };
         MarketRuleVersion: {
             changedItems: components["schemas"]["RuleVersionItem"][];
@@ -7858,14 +7870,17 @@ export type components = {
             eventDeadline?: string | null;
             fallbackCondition?: string;
             fallbackSources?: components["schemas"]["MarketSource"][];
+            judgementAsOf?: string;
             judgementTimeZone?: string | null;
             longDelayDays?: number | null;
             noCondition?: string;
+            noExplanation?: string;
             primarySource?: components["schemas"]["MarketSource"] | null;
             /** Format: date-time */
             scheduledAnnouncementAt?: string | null;
             title?: string;
             yesCondition?: string;
+            yesExplanation?: string;
         };
         MarketSupplementLogEntry: {
             baseVersion: number;
@@ -8264,7 +8279,7 @@ export type components = {
         /** @enum {string} */
         OnboardingStep: "consent" | "verification" | "nickname";
         /** @enum {string} */
-        OpenItem: "title" | "description" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity";
+        OpenItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity";
         Order: {
             awaitingRecovery: boolean;
             budgetCoin: components["schemas"]["CoinAmount"] | null;
@@ -9431,7 +9446,7 @@ export type components = {
             reason: string;
         };
         /** @enum {string} */
-        RuleVersionItem: "title" | "description" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone";
+        RuleVersionItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone";
         RunReconciliationBody: {
             expectedAccountId: string;
             target: {
@@ -9621,7 +9636,7 @@ export type components = {
             reason: string;
         };
         /** @enum {string} */
-        SupplementItem: "title" | "description" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "judgementTimeZone";
+        SupplementItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "judgementTimeZone";
         Theme: {
             /** Format: date */
             endDate: string;
@@ -9852,9 +9867,11 @@ export type components = {
             fallbackSources?: components["schemas"]["MarketSource"][];
             /** Format: uri */
             imageUrl?: string | null;
+            judgementAsOf?: string;
             judgementTimeZone?: string | null;
             longDelayDays?: number | null;
             noCondition?: string;
+            noExplanation?: string;
             primarySource?: components["schemas"]["MarketSource"] | null;
             /** Format: date-time */
             scheduledAnnouncementAt?: string | null;
@@ -9866,6 +9883,7 @@ export type components = {
             tags?: string[];
             title?: string;
             yesCondition?: string;
+            yesExplanation?: string;
         };
         UpdateMarketNewsBody: {
             expectedAccountId: string;
