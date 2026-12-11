@@ -15,6 +15,7 @@ import {
   type RateLimits,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
+import { ADMIN_ALERT_OUTBOUND, adminAlertOutbound } from '../admin-alerts/admin-alert-outbound.js';
 import { AppModule } from '../app.module.js';
 import { AUTH, type Auth } from '../auth/auth.js';
 import { parseTrustProxy, uncountedPeers } from '../config/env.js';
@@ -110,6 +111,13 @@ export interface CreateTestAppOptions {
    * the API writes to its log; left out, the app logs nothing (`logger: false`).
    */
   logger?: Logger;
+  /**
+   * Whether the admin alert dispatcher hands deliveries to the (memory) senders for this app only
+   * (ADMIN_ALERT_OUTBOUND, ADR-0218). Left out, the app does what a non-production deployment does
+   * (`adminAlertOutbound('test')`: it sends); `false` is what production ships until the owner's
+   * answer.
+   */
+  adminAlertOutbound?: boolean;
 }
 
 /**
@@ -137,7 +145,9 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
     .overrideProvider(PAID_COIN_SALES)
     .useValue(options.paidCoinSales ?? PAID_COIN_SALES_ENABLED)
     .overrideProvider(RELEASE_SETTINGS_REGISTRY)
-    .useValue(options.releaseSettings ?? RELEASE_SETTINGS);
+    .useValue(options.releaseSettings ?? RELEASE_SETTINGS)
+    .overrideProvider(ADMIN_ALERT_OUTBOUND)
+    .useValue(options.adminAlertOutbound ?? adminAlertOutbound('test'));
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestFastifyApplication>(
     new FastifyAdapter({

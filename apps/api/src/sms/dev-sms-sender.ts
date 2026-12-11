@@ -1,6 +1,11 @@
 import { type Mailer } from '../mail/mailer.js';
 import { MAIL_TEMPLATES } from '../mail/templates.js';
-import { SmsSendError, type SmsSender, type VerificationCodeSms } from './sms-sender.js';
+import {
+  type AdminAlertSms,
+  SmsSendError,
+  type SmsSender,
+  type VerificationCodeSms,
+} from './sms-sender.js';
 
 /** The domain the development sender mails to: Mailpit takes any, nothing else is asked to. */
 export const DEV_SMS_MAIL_DOMAIN = 'sms.buddha.local';
@@ -32,6 +37,15 @@ export function createDevSmsSender(mailer: Mailer): SmsSender {
         const name = error instanceof Error ? error.name : 'error';
         // Development only: a mail the server did not take is read as no send at all, so a
         // developer whose Mailpit is down can retry at once.
+        throw new SmsSendError('refused', `dev sender: the mail to Mailpit failed (${name})`);
+      }
+    },
+    async sendAdminAlert(sms: AdminAlertSms): Promise<void> {
+      // The urgent admin alert's text (ADR-0218), mailed the same way to the same address.
+      try {
+        await mailer.send({ to: devSmsAddress(sms.to), ...MAIL_TEMPLATES.devAdminAlertSms() });
+      } catch (error) {
+        const name = error instanceof Error ? error.name : 'error';
         throw new SmsSendError('refused', `dev sender: the mail to Mailpit failed (${name})`);
       }
     },

@@ -16,6 +16,16 @@ export interface VerificationCodeSms {
   expiresInMinutes: number;
 }
 
+/**
+ * 관리자 알림 (#397, ADR-0218): the text that tells an admin an urgent alert is waiting on the admin
+ * screen (M15-Q5). Nothing of the alert itself: the template is fixed words, so no producer's value
+ * reaches a phone.
+ */
+export interface AdminAlertSms {
+  /** The admin's verified mobile number, digits only. */
+  to: string;
+}
+
 export interface SmsSender {
   /**
    * Resolves once the provider has taken the message — never a success for a text that was not
@@ -25,6 +35,8 @@ export interface SmsSender {
    * read as `unknown`: nothing then claims a send that may have reached a phone did not happen.
    */
   sendVerificationCode(sms: VerificationCodeSms): Promise<void>;
+  /** The urgent admin alert's text (ADR-0218), resolving and rejecting as above. */
+  sendAdminAlert(sms: AdminAlertSms): Promise<void>;
 }
 
 /** Injection token of the configured sender. Tests override it with an in-memory one. */

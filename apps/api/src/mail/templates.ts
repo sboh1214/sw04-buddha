@@ -181,6 +181,45 @@ export function devVerificationCodeEmail(input: {
 }
 
 /**
+ * 관리자 알림 (#397, ADR-0218): a regular alert waits on the admin screen (M15-Q5 '정기 이메일'). The
+ * words are fixed and the link is the admin list's (`<web origin>/admin/alerts`): what happened is
+ * on the screen, so no producer's value reaches the mail.
+ */
+export function adminAlertEmail(input: { url: string }): EmailContent {
+  const title = `[${SERVICE_NAME}] 관리자 알림이 있습니다`;
+  const paragraphs = [
+    '관리자 화면의 관리자 알림 목록에 새 알림이 있습니다.',
+    '아래 버튼을 눌러 관리자 화면에서 확인해 주세요. 관리자 계정으로 로그인해야 열립니다.',
+  ];
+  return {
+    subject: title,
+    text: `${paragraphs.join('\n\n')}\n\n확인하기: ${input.url}\n`,
+    html: layout(title, paragraphs, input.url, '관리자 알림 확인하기'),
+  };
+}
+
+/**
+ * The development SMS sender's mail of the urgent admin alert's text (ADR-0218), as
+ * `devVerificationCodeEmail` is of the code: never sent in production.
+ */
+export function devAdminAlertSmsEmail(): EmailContent {
+  const title = `[${SERVICE_NAME}] 개발용 SMS: 긴급 관리자 알림`;
+  const paragraphs = [
+    '개발용 발송기가 SMS 대신 보낸 메일입니다. 받는 주소의 숫자가 알림을 받을 관리자의 휴대전화 번호입니다.',
+    `[${SERVICE_NAME}] 긴급 관리자 알림이 있습니다. 관리자 화면에서 확인해 주세요.`,
+  ];
+  const body = paragraphs.map((p) => `<p style="margin:0 0 12px">${escapeHtml(p)}</p>`).join('');
+  return {
+    subject: title,
+    text: `${paragraphs.join('\n\n')}\n`,
+    html:
+      `<!doctype html><html lang="ko"><body style="font-family:Pretendard,-apple-system,` +
+      `'Segoe UI',sans-serif;color:#1a1a1a;line-height:1.6;padding:24px">` +
+      `<h1 style="font-size:18px;margin:0 0 16px">${escapeHtml(title)}</h1>${body}</body></html>`,
+  };
+}
+
+/**
  * Every mail template, by name: functions declared in this file. The mail code sends what these
  * build and nothing else; a new mail is a new line here (with its example inputs in
  * templates.test.ts, which the compiler asks for, and any new input in its MAIL_INPUTS).
@@ -192,4 +231,6 @@ export const MAIL_TEMPLATES = {
   changeEmailVerified: changeEmailVerifiedEmail,
   changeEmailUnverified: changeEmailUnverifiedEmail,
   devVerificationCode: devVerificationCodeEmail,
+  adminAlert: adminAlertEmail,
+  devAdminAlertSms: devAdminAlertSmsEmail,
 } as const satisfies Record<string, (input: never) => EmailContent>;

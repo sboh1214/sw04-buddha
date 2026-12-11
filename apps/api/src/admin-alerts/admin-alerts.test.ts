@@ -1,0 +1,463 @@
+/**
+ * 관리자 알림 발송함과 전달 기록 (#397, ADR-0218), against the docker `test` profile: alerts written
+ * to the outbox (@buddha/db `enqueueAdminAlert`) by this process or by another connection — the
+ * worker's — go out through the API's one dispatcher, urgent ones by SMS to the admin's verified
+ * number and regular ones by email (M15-Q5), each admin once per event key; the delivery records
+ * say what became of each — and never the number or the address — and the admins read them at
+ * `GET /api/v1/admin/alerts`. With outbound off (production until the owner's answer) every
+ * delivery says '보내지 않음' (`channel_off`) and the alert is still listed.
+ */
+import { randomUUID } from 'node:crypto';
+import { closeDb, createDb, enqueueAdminAlert, schema } from '@buddha/db';
+import {
+  completeOnboarding,
+  createPhoneVerification,
+  createUser,
+  randomPhone,
+} from '@buddha/db/test';
+import {
+  ADMIN_ALERT_TIMING,
+  adminAlertSchema,
+  PHONE_VERIFICATION_LIMITS,
+  type AdminAlert,
+} from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { AdminGuard } from '../auth/admin.guard.js';
+import { createTestApp, signUpTestUser, type TestApp } from '../test/app.js';
+import { hasTestInfra } from '../test/setup-env.js';
+import { AdminAlertDispatcher } from './admin-alert-dispatcher.js';
+
+const URL = '/api/v1/admin/alerts';
+const deliveries = schema.adminAlertDeliveries;
+
+/** An admin account with a verified number, and both contacts the dispatcher would read. */
+interface Admin {
+  id: string;
+  email: string;
+  phone: string;
+}
+
+describe.skipIf(!hasTestInfra)(
+  '관리자 알림 발송함과 전달 기록 (#397, ADR-0218; integration)',
+  () => {
+    let t: TestApp;
+    let dispatcher: AdminAlertDispatcher;
+
+    beforeAll(async () => {
+      t = await createTestApp();
+      dispatcher = t.app.get(AdminAlertDispatcher);
+    });
+    afterAll(async () => {
+      await t?.close(); // undefined when beforeAll timed out waiting for the file lock
+    });
+    beforeEach(async () => {
+      await t.reset();
+    });
+
+    const createAdmin = async (options: { phone?: boolean } = {}): Promise<Admin> => {
+      const { user } = await createUser(t.db, { role: 'admin' });
+      const phone = randomPhone();
+      if (options.phone !== false) await createPhoneVerification(t.db, { userId: user.id, phone });
+      return { id: user.id, email: user.email, phone };
+    };
+
+    const deliveriesOf = (alertId: string) =>
+      t.db
+        .select()
+        .from(deliveries)
+        .where(eq(deliveries.alertId, alertId))
+        .orderBy(deliveries.recipientId);
+
+    /** Mails and texts sent from now on. */
+    const outbox = () => {
+      const mails = t.mailer.messages.length;
+      const texts = t.sms.alerts.length;
+      return {
+        mails: () => t.mailer.messages.slice(mails),
+        texts: () => t.sms.alerts.slice(texts),
+      };
+    };
+
+    /** Makes every pending delivery due now (a retry's wait passed). */
+    const makeDue = () =>
+      t.db
+        .update(deliveries)
+        .set({ nextAttemptAt: sql`now() - interval '1 second'` })
+        .where(eq(deliveries.status, 'pending'));
+
+    it('sends each admin one email for a regular alert, however often its event key is written', async () => {
+      const admins = [await createAdmin(), await createAdmin(), await createAdmin()];
+      const sent = outbox();
+      const first = await enqueueAdminAlert(t.db, {
+        type: 'market_stale',
+        eventKey: 'market:1:stale',
+        urgency: 'regular',
+        params: { marketCount: 2 },
+      });
+      const again = await enqueueAdminAlert(t.db, {
+        type: 'market_stale',
+        eventKey: 'market:1:stale',
+        urgency: 'regular',
+      });
+      expect(first.created).toBe(true);
+      expect(again).toMatchObject({ alertId: first.alertId, created: false, delivered: [] });
+      expect(again.duplicate).toHaveLength(3);
+      // Three admins, three delivery records (인수 조건 2).
+      expect(await deliveriesOf(first.alertId)).toHaveLength(3);
+
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 3, notSent: 0 });
+      // A second pass finds nothing left: each admin got it once (인수 조건 1).
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0, notSent: 0 });
+      const mails = sent.mails();
+      expect(mails.map((mail) => mail.to).sort()).toEqual(
+        admins.map((admin) => admin.email).sort(),
+      );
+      for (const mail of mails) {
+        expect(mail.subject).toBe('[buddha] 관리자 알림이 있습니다');
+        expect(mail.text).toContain('http://localhost:3000/admin/alerts');
+      }
+      expect(sent.texts()).toEqual([]);
+      const rows = await deliveriesOf(first.alertId);
+      expect(rows.map((row) => [row.channel, row.status, row.reason, row.attempts])).toEqual([
+        ['email', 'sent', null, 1],
+        ['email', 'sent', null, 1],
+        ['email', 'sent', null, 1],
+      ]);
+      for (const row of rows) expect(row.finishedAt).toBeInstanceOf(Date);
+    });
+
+    it('writes one delivery for a named admin only, and none for a named member', async () => {
+      const [onCall] = [await createAdmin(), await createAdmin(), await createAdmin()];
+      const { user: member } = await createUser(t.db);
+      const result = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:42',
+        urgency: 'urgent',
+        recipients: [onCall!.id, member.id],
+      });
+      expect(result.delivered).toEqual([onCall!.id]);
+      expect(result.skipped).toEqual([member.id]);
+      const rows = await deliveriesOf(result.alertId);
+      expect(rows.map((row) => [row.recipientId, row.channel, row.status])).toEqual([
+        [onCall!.id, 'sms', 'pending'],
+      ]);
+    });
+
+    it('texts an urgent alert to the verified number, and records no_contact for an admin without one', async () => {
+      const withPhone = await createAdmin();
+      const withoutPhone = await createAdmin({ phone: false });
+      const sent = outbox();
+      const { alertId } = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:7',
+        urgency: 'urgent',
+      });
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1, notSent: 1 });
+      expect(sent.texts()).toEqual([{ to: withPhone.phone }]);
+      expect(sent.mails()).toEqual([]);
+      const byAccount = new Map((await deliveriesOf(alertId)).map((row) => [row.recipientId, row]));
+      expect(byAccount.get(withPhone.id)).toMatchObject({ status: 'sent', reason: null });
+      expect(byAccount.get(withoutPhone.id)).toMatchObject({
+        status: 'not_sent',
+        reason: 'no_contact',
+        attempts: 0,
+      });
+    });
+
+    it('sends an alert another connection wrote — the worker’s — through the same dispatcher', async () => {
+      const admin = await createAdmin();
+      const sent = outbox();
+      // The worker's own pool as buddha_app, as apps/worker opens it: nothing of the API's.
+      const worker = createDb(process.env.TEST_DATABASE_URL!, { max: 1 });
+      try {
+        await worker.transaction(async (tx) => {
+          await enqueueAdminAlert(tx, {
+            type: 'retention_failed',
+            eventKey: 'run:2026-12-11',
+            urgency: 'regular',
+          });
+        });
+      } finally {
+        await closeDb(worker);
+      }
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1 });
+      expect(sent.mails().map((mail) => mail.to)).toEqual([admin.email]);
+    });
+
+    it('records 보내지 않음 (channel_off) and sends nothing while outbound alerts are off, and still lists the alert', async () => {
+      await t.close();
+      t = await createTestApp({ adminAlertOutbound: false });
+      dispatcher = t.app.get(AdminAlertDispatcher);
+      try {
+        await t.reset();
+        const reader = await signUpTestUser(t);
+        await t.db
+          .update(schema.profiles)
+          .set({ role: 'admin' })
+          .where(eq(schema.profiles.userId, reader.id));
+        await completeOnboarding(t.db, { userId: reader.id });
+        await t.app.get(AdminGuard).invalidate(reader.id);
+        await createAdmin();
+        const sent = outbox();
+        const urgent = await enqueueAdminAlert(t.db, {
+          type: 'bot_stopped',
+          eventKey: 'run:1',
+          urgency: 'urgent',
+        });
+        const regular = await enqueueAdminAlert(t.db, {
+          type: 'market_stale',
+          eventKey: 'market:9:stale',
+          urgency: 'regular',
+        });
+        expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0, notSent: 4 });
+        expect(sent.mails()).toEqual([]);
+        expect(sent.texts()).toEqual([]);
+        for (const alertId of [urgent.alertId, regular.alertId]) {
+          for (const row of await deliveriesOf(alertId)) {
+            expect(row).toMatchObject({ status: 'not_sent', reason: 'channel_off', attempts: 0 });
+          }
+        }
+        const response = await t.app.inject({
+          method: 'GET',
+          url: URL,
+          headers: { cookie: reader.cookie },
+        });
+        expect(response.statusCode).toBe(200);
+        const listed = response.json<{ data: AdminAlert[] }>().data;
+        expect(listed.map((alert) => alert.eventKey).sort()).toEqual(['market:9:stale', 'run:1']);
+        for (const alert of listed) {
+          expect(alert.deliveries.map((delivery) => delivery.reason)).toEqual([
+            'channel_off',
+            'channel_off',
+          ]);
+        }
+      } finally {
+        await t.close();
+        t = await createTestApp();
+        dispatcher = t.app.get(AdminAlertDispatcher);
+      }
+    });
+
+    it('retries a refused send after its wait, and records failed after the last attempt', async () => {
+      const admin = await createAdmin();
+      const sent = outbox();
+      const retried = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:retry',
+        urgency: 'urgent',
+      });
+      t.sms.failNext(1, 'refused');
+      expect(await dispatcher.dispatchDue()).toMatchObject({ retried: 1 });
+      const [waiting] = await deliveriesOf(retried.alertId);
+      expect(waiting).toMatchObject({ status: 'pending', attempts: 1, finishedAt: null });
+      // Not due before its wait.
+      expect(waiting!.nextAttemptAt.getTime()).toBeGreaterThan(
+        Date.now() + (ADMIN_ALERT_TIMING.retryDelaysSeconds[0] - 10) * 1000,
+      );
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0, retried: 0 });
+      await makeDue();
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1 });
+      expect(await deliveriesOf(retried.alertId)).toMatchObject([{ status: 'sent', attempts: 2 }]);
+      expect(sent.texts()).toEqual([{ to: admin.phone }]);
+
+      const failed = await enqueueAdminAlert(t.db, {
+        type: 'market_stale',
+        eventKey: 'market:fail',
+        urgency: 'regular',
+      });
+      t.mailer.failNext(ADMIN_ALERT_TIMING.maxAttempts);
+      for (let attempt = 1; attempt <= ADMIN_ALERT_TIMING.maxAttempts; attempt += 1) {
+        await makeDue();
+        await dispatcher.dispatchDue();
+      }
+      expect(await deliveriesOf(failed.alertId)).toMatchObject([
+        { status: 'failed', attempts: ADMIN_ALERT_TIMING.maxAttempts },
+      ]);
+    });
+
+    it('never resends an SMS whose answer was lost, nor a send cut off mid-way (unconfirmed)', async () => {
+      await createAdmin();
+      const lost = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:lost',
+        urgency: 'urgent',
+      });
+      t.sms.failNext(1, 'unknown');
+      expect(await dispatcher.dispatchDue()).toMatchObject({ unconfirmed: 1 });
+      expect(await deliveriesOf(lost.alertId)).toMatchObject([
+        { status: 'unconfirmed', attempts: 1 },
+      ]);
+
+      const cut = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:cut',
+        urgency: 'urgent',
+      });
+      // A dispatcher that claimed it and stopped before the provider answered.
+      await t.db
+        .update(deliveries)
+        .set({
+          status: 'sending',
+          attempts: 1,
+          claimedAt: sql`now() - make_interval(secs => ${ADMIN_ALERT_TIMING.sendingLeaseSeconds + 1})`,
+        })
+        .where(eq(deliveries.alertId, cut.alertId));
+      const sent = outbox();
+      expect(await dispatcher.dispatchDue()).toMatchObject({ unconfirmed: 1, sent: 0 });
+      expect(sent.texts()).toEqual([]);
+      expect(await deliveriesOf(cut.alertId)).toMatchObject([{ status: 'unconfirmed' }]);
+    });
+
+    it('records not_admin for an admin whose role went before the send', async () => {
+      const admin = await createAdmin();
+      const { alertId } = await enqueueAdminAlert(t.db, {
+        type: 'market_stale',
+        eventKey: 'market:role',
+        urgency: 'regular',
+      });
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'user' })
+        .where(eq(schema.profiles.userId, admin.id));
+      const sent = outbox();
+      expect(await dispatcher.dispatchDue()).toMatchObject({ notSent: 1 });
+      expect(sent.mails()).toEqual([]);
+      expect(await deliveriesOf(alertId)).toMatchObject([
+        { status: 'not_sent', reason: 'not_admin' },
+      ]);
+    });
+
+    it('counts the 본인확인 codes and the admin texts of the day against the service’s SMS limit', async () => {
+      const first = await createAdmin();
+      const second = await createAdmin();
+      const { serviceDailySends } = PHONE_VERIFICATION_LIMITS;
+      // The day's codes, one short of the limit (an account of their own: none of the admins).
+      const { user: member } = await createUser(t.db);
+      await t.db.insert(schema.phoneVerificationCodes).values(
+        Array.from({ length: serviceDailySends - 1 }, (_, index) => ({
+          id: randomUUID(),
+          userId: member.id,
+          phone: randomPhone(),
+          realName: '홍길동',
+          codeHash: index.toString(16).padStart(64, '0'),
+          expiresAt: new Date(Date.now() + 180_000),
+        })),
+      );
+      const sent = outbox();
+      const { alertId } = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:limit',
+        urgency: 'urgent',
+      });
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1, notSent: 1 });
+      expect(sent.texts()).toHaveLength(1);
+      const statuses = (await deliveriesOf(alertId)).map((row) => [row.status, row.reason]);
+      expect(statuses.sort()).toEqual([
+        ['not_sent', 'sms_daily_limit'],
+        ['sent', null],
+      ]);
+      // The day's admin text counts too: the next urgent alert finds no room.
+      const next = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:limit-2',
+        urgency: 'urgent',
+        recipients: [first.id, second.id],
+      });
+      await dispatcher.dispatchDue();
+      for (const row of await deliveriesOf(next.alertId)) {
+        expect(row).toMatchObject({ status: 'not_sent', reason: 'sms_daily_limit' });
+      }
+    });
+
+    it('lists the alerts with their deliveries for an admin — no number, no address — and to nobody else', async () => {
+      const reader = await signUpTestUser(t);
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'admin' })
+        .where(eq(schema.profiles.userId, reader.id));
+      await completeOnboarding(t.db, { userId: reader.id });
+      await t.app.get(AdminGuard).invalidate(reader.id);
+      const other = await createAdmin();
+      const member = await signUpTestUser(t);
+      for (let index = 0; index < 3; index += 1) {
+        const { alertId } = await enqueueAdminAlert(t.db, {
+          type: 'market_stale',
+          eventKey: `market:${String(index)}:stale`,
+          urgency: 'regular',
+          params: { marketCount: index },
+        });
+        // A minute apart, the later written the newer (buddha_app may not change an alert).
+        await t.asOwner(
+          `UPDATE admin_alerts SET created_at = now() - make_interval(mins => $2) WHERE id = $1`,
+          [alertId, 3 - index],
+        );
+      }
+      await dispatcher.dispatchDue();
+
+      const first = await t.app.inject({
+        method: 'GET',
+        url: `${URL}?limit=2`,
+        headers: { cookie: reader.cookie },
+      });
+      expect(first.statusCode).toBe(200);
+      const page = first.json<{ data: AdminAlert[]; meta: { nextCursor: string | null } }>();
+      for (const alert of page.data) adminAlertSchema.parse(alert);
+      expect(page.data.map((alert) => alert.eventKey)).toEqual([
+        'market:2:stale',
+        'market:1:stale',
+      ]);
+      expect(page.data[0]).toMatchObject({
+        type: 'market_stale',
+        urgency: 'regular',
+        params: { marketCount: 2 },
+      });
+      expect(page.data[0]!.deliveries).toHaveLength(2);
+      expect(page.data[0]!.deliveries.map((delivery) => delivery.recipient.id).sort()).toEqual(
+        [reader.id, other.id].sort(),
+      );
+      for (const delivery of page.data[0]!.deliveries) {
+        expect(delivery).toMatchObject({ channel: 'email', status: 'sent', attempts: 1 });
+        expect(delivery.recipient.nickname).not.toBeNull();
+      }
+      expect(first.body).not.toContain(other.email);
+      expect(first.body).not.toContain(other.phone);
+      expect(first.body).not.toContain(reader.email);
+      const second = await t.app.inject({
+        method: 'GET',
+        url: `${URL}?limit=2&cursor=${encodeURIComponent(page.meta.nextCursor!)}`,
+        headers: { cookie: reader.cookie },
+      });
+      expect(second.json<{ data: AdminAlert[] }>().data.map((alert) => alert.eventKey)).toEqual([
+        'market:0:stale',
+      ]);
+
+      expect(
+        (await t.app.inject({ method: 'GET', url: URL, headers: { cookie: member.cookie } }))
+          .statusCode,
+      ).toBe(403);
+      expect((await t.app.inject({ method: 'GET', url: URL })).statusCode).toBe(401);
+    });
+
+    it('keeps no number or address in the delivery records', async () => {
+      const admin = await createAdmin();
+      await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:pii',
+        urgency: 'urgent',
+      });
+      await enqueueAdminAlert(t.db, {
+        type: 'market_stale',
+        eventKey: 'market:pii',
+        urgency: 'regular',
+      });
+      await dispatcher.dispatchDue();
+      const stored = JSON.stringify([
+        await t.db.select().from(schema.adminAlerts),
+        await t.db.select().from(deliveries),
+      ]);
+      expect(stored).not.toContain(admin.phone);
+      expect(stored).not.toContain(admin.email);
+    });
+  },
+);

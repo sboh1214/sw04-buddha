@@ -1,4 +1,5 @@
 import {
+  type AdminAlertSms,
   SmsSendError,
   type SmsSender,
   type SmsSendOutcome,
@@ -8,6 +9,8 @@ import {
 export interface MemorySmsSender extends SmsSender {
   /** Every verification code sent so far, oldest first. */
   messages: VerificationCodeSms[];
+  /** Every urgent admin alert texted so far (ADR-0218), oldest first. */
+  alerts: AdminAlertSms[];
   /**
    * Makes the next sends reject. `refused` is the provider saying no, or out of reach before the
    * request left: no message is recorded. `unknown` is a send whose answer was lost after the
@@ -27,8 +30,25 @@ export function createMemorySmsSender(): MemorySmsSender {
   let failureOutcome: SmsSendOutcome = 'refused';
   let delayMs = 0;
   const messages: VerificationCodeSms[] = [];
+  const alerts: AdminAlertSms[] = [];
+  /** Waits, then fails or records `sms` in `into`, as `failNext`/`delayNext` asked. */
+  async function deliver<T>(sms: T, into: T[]): Promise<void> {
+    if (delayMs > 0) {
+      const ms = delayMs;
+      delayMs = 0;
+      await new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    if (failures > 0) {
+      failures -= 1;
+      if (failureOutcome === 'unknown') into.push(sms);
+      throw new SmsSendError(failureOutcome, 'provider unavailable (memory sender)');
+    }
+    into.push(sms);
+    await Promise.resolve();
+  }
   return {
     messages,
+    alerts,
     failNext(times, outcome = 'refused') {
       failures = times;
       failureOutcome = outcome;
@@ -42,18 +62,10 @@ export function createMemorySmsSender(): MemorySmsSender {
       return message.code;
     },
     async sendVerificationCode(sms) {
-      if (delayMs > 0) {
-        const ms = delayMs;
-        delayMs = 0;
-        await new Promise((resolve) => setTimeout(resolve, ms));
-      }
-      if (failures > 0) {
-        failures -= 1;
-        if (failureOutcome === 'unknown') messages.push(sms);
-        throw new SmsSendError(failureOutcome, 'provider unavailable (memory sender)');
-      }
-      messages.push(sms);
-      await Promise.resolve();
+      await deliver(sms, messages);
+    },
+    async sendAdminAlert(sms) {
+      await deliver(sms, alerts);
     },
   };
 }

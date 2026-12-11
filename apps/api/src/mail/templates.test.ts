@@ -8,6 +8,7 @@ import * as templates from './templates.js';
 import {
   type EmailContent,
   MAIL_TEMPLATES,
+  adminAlertEmail,
   changeEmailConfirmationEmail,
   changeEmailUnverifiedEmail,
   changeEmailVerifiedEmail,
@@ -103,6 +104,18 @@ describe('mail templates', () => {
     expect(mail.html).toContain('012345');
   });
 
+  it('admin alert mail points to the admin list in fixed words (ADR-0218)', () => {
+    const link = 'http://localhost:3000/admin/alerts';
+    const mail = adminAlertEmail({ url: link });
+    expect(mail.subject).toBe('[buddha] 관리자 알림이 있습니다');
+    expect(mail.text).toContain('관리자 화면의 관리자 알림 목록에 새 알림이 있습니다.');
+    expect(mail.text).toContain(`확인하기: ${link}`);
+    expect(mail.html).toContain(`href="${link}"`);
+    expect(MAIL_TEMPLATES.devAdminAlertSms().text).toContain(
+      '[buddha] 긴급 관리자 알림이 있습니다. 관리자 화면에서 확인해 주세요.',
+    );
+  });
+
   it('escapes html in interpolated values', () => {
     const mail = verificationEmail({ url: 'http://x/?a=<b>&c="d"' });
     expect(mail.html).not.toContain('<b>');
@@ -128,6 +141,8 @@ const EXAMPLES: {
   changeEmailVerified: [{ url }, { url, expiresInMinutes: 15 }],
   changeEmailUnverified: [{ url }, { url, expiresInMinutes: 15 }],
   devVerificationCode: [{ code: '012345', expiresInMinutes: 3 }],
+  adminAlert: [{ url: 'http://localhost:3000/admin/alerts' }],
+  devAdminAlertSms: [undefined],
 };
 
 /** Every mail each registered template builds from its examples. */
@@ -234,7 +249,10 @@ const MESSAGE_KEYS = new Set(['to', ...CONTENT_KEYS]);
 const MAIL_INPUTS: Readonly<Record<string, { type: 'string' | 'number'; what: string }>> = {
   url: {
     type: 'string',
-    what: 'the link better-auth makes and hands the mail hook (verification, reset, change of address)',
+    what:
+      'the link better-auth makes and hands the mail hook (verification, reset, change of ' +
+      'address), or the admin alert list of the web origin the admin alert dispatcher mails ' +
+      '(ADR-0218)',
   },
   newEmail: {
     type: 'string',

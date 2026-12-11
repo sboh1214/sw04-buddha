@@ -10,7 +10,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { SRC } from '../test/program.js';
 import * as templates from './templates.js';
-import { SMS_TEMPLATES, type SmsContent, verificationCodeSms } from './templates.js';
+import { SMS_TEMPLATES, type SmsContent, adminAlertSms, verificationCodeSms } from './templates.js';
 
 /**
  * Example inputs for every registered template, the widest values included. The type asks for a
@@ -26,6 +26,7 @@ const EXAMPLES: {
     { code: '012345', expiresInMinutes: PHONE_VERIFICATION_LIMITS.codeTtlSeconds / 60 },
     { code: '999999', expiresInMinutes: 99 },
   ],
+  adminAlert: [undefined],
 };
 
 /** One short SMS (알리고 `msg_type=SMS`): 90 bytes in EUC-KR. */
@@ -107,6 +108,12 @@ describe('SMS templates (ADR-0070)', () => {
   it('texts the code and how long it is valid, in Korean', () => {
     expect(verificationCodeSms({ code: '012345', expiresInMinutes: 3 }).text).toBe(
       '[buddha] 본인확인 인증번호는 012345입니다. 3분 안에 입력해 주세요.',
+    );
+  });
+
+  it('tells an admin an urgent alert waits on the admin screen, in fixed words (ADR-0218)', () => {
+    expect(adminAlertSms().text).toBe(
+      '[buddha] 긴급 관리자 알림이 있습니다. 관리자 화면에서 확인해 주세요.',
     );
   });
 

@@ -1,5 +1,10 @@
 import * as z from 'zod';
-import { SmsSendError, type SmsSender, type VerificationCodeSms } from './sms-sender.js';
+import {
+  type AdminAlertSms,
+  SmsSendError,
+  type SmsSender,
+  type VerificationCodeSms,
+} from './sms-sender.js';
 import { SMS_TEMPLATES } from './templates.js';
 
 /** 알리고's single-send endpoint (문자보내기): HTTPS POST, form-encoded, JSON answer. */
@@ -52,7 +57,8 @@ const NOT_SENT_NETWORK_CODES: ReadonlySet<string> = new Set([
 
 /**
  * 알리고 (ADR-0069 decision 1 #57-3): one short SMS (`msg_type=SMS`, the template fits 90 bytes)
- * to one receiver from the registered sender number. A send is a success only when the HTTP
+ * to one receiver from the registered sender number — the 본인확인 code, or the urgent admin alert's
+ * fixed text (#397, ADR-0218). A send is a success only when the HTTP
  * answer is 2xx, its JSON says `result_code` 1 and, when it counts receivers, it took one;
  * anything else rejects with an SmsSendError naming the provider's result code and message, never
  * the number or the code. The rejection also says whether the text may have gone anyway
@@ -68,66 +74,75 @@ const NOT_SENT_NETWORK_CODES: ReadonlySet<string> = new Set([
 export function createAligoSmsSender(options: AligoSmsSenderOptions): SmsSender {
   const send = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
+
+  /** Texts `text` (a template's) to `to`; resolves once 알리고 took it, rejects as above. */
+  async function sendText(to: string, text: string): Promise<void> {
+    const credentials = options.credentials;
+    if (credentials === undefined) {
+      throw new SmsSendError(
+        'refused',
+        'aligo: ALIGO_API_KEY, ALIGO_USER_ID and ALIGO_SENDER are not set',
+      );
+    }
+    const body = new URLSearchParams({
+      key: credentials.apiKey,
+      user_id: credentials.userId,
+      sender: credentials.sender,
+      receiver: to,
+      msg: text,
+      msg_type: 'SMS',
+    });
+    if (options.testMode) body.set('testmode_yn', 'Y');
+
+    let response: Response;
+    try {
+      response = await send(ALIGO_SEND_URL, {
+        method: 'POST',
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      const code = networkErrorCode(error);
+      throw new SmsSendError(
+        code !== undefined && NOT_SENT_NETWORK_CODES.has(code) ? 'refused' : 'unknown',
+        `aligo unreachable: ${describeNetworkError(error)}`,
+      );
+    }
+    if (!response.ok) {
+      throw new SmsSendError(
+        response.status >= 500 ? 'unknown' : 'refused',
+        `aligo answered HTTP ${String(response.status)}`,
+      );
+    }
+    let answer: z.infer<typeof aligoAnswerSchema>;
+    try {
+      answer = aligoAnswerSchema.parse(await response.json());
+    } catch {
+      // A 2xx: whatever sits in front of 알리고 accepted the request, and nothing says it did
+      // not pass it on.
+      throw new SmsSendError('unknown', 'aligo answered something other than its JSON');
+    }
+    if (answer.result_code !== 1) {
+      throw new SmsSendError(
+        'refused',
+        `aligo refused: result_code ${String(answer.result_code)} ${answer.message ?? ''}`.trim(),
+      );
+    }
+    if (answer.success_cnt !== undefined && answer.success_cnt < 1) {
+      throw new SmsSendError('refused', `aligo took no receiver: ${answer.message ?? ''}`.trim());
+    }
+  }
+
   return {
     async sendVerificationCode(sms: VerificationCodeSms): Promise<void> {
-      const credentials = options.credentials;
-      if (credentials === undefined) {
-        throw new SmsSendError(
-          'refused',
-          'aligo: ALIGO_API_KEY, ALIGO_USER_ID and ALIGO_SENDER are not set',
-        );
-      }
       const { text } = SMS_TEMPLATES.verificationCode({
         code: sms.code,
         expiresInMinutes: sms.expiresInMinutes,
       });
-      const body = new URLSearchParams({
-        key: credentials.apiKey,
-        user_id: credentials.userId,
-        sender: credentials.sender,
-        receiver: sms.to,
-        msg: text,
-        msg_type: 'SMS',
-      });
-      if (options.testMode) body.set('testmode_yn', 'Y');
-
-      let response: Response;
-      try {
-        response = await send(ALIGO_SEND_URL, {
-          method: 'POST',
-          body,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch (error) {
-        const code = networkErrorCode(error);
-        throw new SmsSendError(
-          code !== undefined && NOT_SENT_NETWORK_CODES.has(code) ? 'refused' : 'unknown',
-          `aligo unreachable: ${describeNetworkError(error)}`,
-        );
-      }
-      if (!response.ok) {
-        throw new SmsSendError(
-          response.status >= 500 ? 'unknown' : 'refused',
-          `aligo answered HTTP ${String(response.status)}`,
-        );
-      }
-      let answer: z.infer<typeof aligoAnswerSchema>;
-      try {
-        answer = aligoAnswerSchema.parse(await response.json());
-      } catch {
-        // A 2xx: whatever sits in front of 알리고 accepted the request, and nothing says it did
-        // not pass it on.
-        throw new SmsSendError('unknown', 'aligo answered something other than its JSON');
-      }
-      if (answer.result_code !== 1) {
-        throw new SmsSendError(
-          'refused',
-          `aligo refused: result_code ${String(answer.result_code)} ${answer.message ?? ''}`.trim(),
-        );
-      }
-      if (answer.success_cnt !== undefined && answer.success_cnt < 1) {
-        throw new SmsSendError('refused', `aligo took no receiver: ${answer.message ?? ''}`.trim());
-      }
+      await sendText(sms.to, text);
+    },
+    async sendAdminAlert(sms: AdminAlertSms): Promise<void> {
+      await sendText(sms.to, SMS_TEMPLATES.adminAlert().text);
     },
   };
 }
