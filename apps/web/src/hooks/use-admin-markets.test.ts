@@ -138,6 +138,7 @@ const draft: AdminMarket = {
   priceProtectionTicks: null,
   // Never submitted (#78): no request, no editor, no record.
   liquidity: { current: null, openedVersion: null, history: [] },
+  assignedAdmin: null,
   review: {
     pending: null,
     contentVersion: { version: 1, changedItems: [], by: null, at: null },

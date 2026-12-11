@@ -12,6 +12,7 @@ import {
   fillTimeInputs,
   freshTag,
   kstLocalOf,
+  meOf,
   openThroughReview,
   sendSupplement,
   signIn,
@@ -143,12 +144,18 @@ test.describe('규칙 항목', () => {
     browser,
     page,
     request,
+    secondAdmin,
   }) => {
     const own = `r${freshTag()}`;
     const title = `E2E 규칙 항목 ${own}`;
     // An ASCII address, as every e2e market has (helpers.ts `createDraftMarket`).
     const slug = `e2e-${own}`;
     const background = `배경 문단 ${own}`;
+    // 배경's 근거 링크 (#401, ADR-0222): one address a line on the form, in this order on the page.
+    const links = [
+      `https://example.com/e2e/${own}/background`,
+      `https://example.org/e2e/${own}/report`,
+    ];
     const yesExplanation = `공식 발표가 있습니다. ${own}`;
     const noExplanation = `공식 발표가 없습니다. ${own}`;
     const yes = `공식 발표가 사건 기한까지 있으면 YES입니다. ${own}`;
@@ -208,6 +215,7 @@ test.describe('규칙 항목', () => {
           .evaluateAll((inputs) => inputs.map((input) => input.getAttribute('data-testid'))),
       ).toEqual([
         'market-description',
+        'market-background-links',
         'market-yes-explanation',
         'market-no-explanation',
         'market-yes-condition',
@@ -219,6 +227,9 @@ test.describe('규칙 항목', () => {
         'market-long-delay-days',
         'market-delay-handling',
       ]);
+      // The 담당 관리자 (#401): none picked yet.
+      const assignedInput = adminPage.getByTestId('market-assigned-admin');
+      await expect(assignedInput).toHaveValue('');
       await expect(adminPage.getByTestId('market-fallback-none')).toHaveText(
         copy.adminMarketFallbackNone,
       );
@@ -251,9 +262,12 @@ test.describe('규칙 항목', () => {
           sent.method() === 'POST' && new URL(sent.url()).pathname === '/api/v1/admin/markets',
       );
       await adminPage.getByTestId('market-create').click();
-      // Every rule item goes, the blank ones as blank (trimmed, null, none).
-      expect((await created).postDataJSON()).toMatchObject({
+      // Every rule item goes, the blank ones as blank (trimmed, null, none); no 담당 관리자.
+      const createdBody = (await created).postDataJSON() as Record<string, unknown>;
+      expect(Object.keys(createdBody)).not.toContain('assignedAdminId');
+      expect(createdBody).toMatchObject({
         description: background,
+        backgroundLinks: [],
         yesExplanation: '',
         noExplanation: '',
         yesCondition: yes,
@@ -272,8 +286,10 @@ test.describe('규칙 항목', () => {
       await adminPage.reload();
 
       // --- the draft names what 검수 제출 still needs: it is off, and the API refuses it naming
-      // the same. Made on the form, it needs the 쉬운 설명 and the 판정 기준 시점 too (#400, M15-D40).
+      // the same. Made on the form, it needs the 쉬운 설명 and the 판정 기준 시점 too (#400, M15-D40),
+      // and a 근거 링크 and a 담당 관리자 (#401).
       const missing = openItems(
+        copy.openItemBackgroundLinks,
         copy.openItemYesExplanation,
         copy.openItemNoExplanation,
         copy.openItemNoCondition,
@@ -283,6 +299,7 @@ test.describe('규칙 항목', () => {
         copy.openItemLongDelayDays,
         copy.openItemDelayHandling,
         ...MISSING_TIMES,
+        copy.openItemAssignedAdmin,
       );
       const notice = adminPage.getByTestId('market-open-items');
       await expect(notice).toHaveText(`${copy.adminMarketOpenItems}: ${missing}`);
@@ -315,6 +332,7 @@ test.describe('규칙 항목', () => {
       await expect(adminPage.getByText(copy.adminMarketSaved)).toBeVisible();
       await expect(notice).toHaveText(
         `${copy.adminMarketOpenItems}: ${openItems(
+          copy.openItemBackgroundLinks,
           copy.openItemPrimarySource,
           copy.openItemFallbackSources,
           copy.openItemFallbackCondition,
@@ -322,18 +340,27 @@ test.describe('규칙 항목', () => {
           copy.openItemLongDelayDays,
           copy.openItemDelayHandling,
           ...MISSING_TIMES,
+          copy.openItemAssignedAdmin,
         )}`,
       );
       expect(patches).toHaveLength(1);
 
-      // --- an address that is not http(s) is refused under its input, and nothing is sent.
+      // --- an address that is not http(s) is refused under its input, and nothing is sent: the 1차
+      // 출처's, and a 근거 링크 — a `javascript:` one would run on the reader's page (#401).
       await letToastsGo(adminPage);
       const primaryUrl = adminPage.getByTestId('market-primary-source-url');
+      const linksInput = adminPage.getByTestId('market-background-links');
       await primaryUrl.fill(`ftp://example.com/e2e/${own}`);
+      await linksInput.fill(`${links[0]}\njavascript:alert(1)`);
       await adminPage.getByTestId('market-save').click();
       await expect(primaryUrl).toHaveAccessibleErrorMessage(copy.errMarketSourceUrl);
+      await expect(linksInput).toHaveAccessibleErrorMessage(copy.errMarketBackgroundLink);
       expect(patches).toHaveLength(1);
       await primaryUrl.fill(primary.url);
+      // Blank lines and spaces around an address are dropped.
+      await linksInput.fill(`  ${links[0]}\n\n${links[1]}  `);
+      const adminId = await accountIdOf(admin);
+      await assignedInput.selectOption(adminId);
       await adminPage.getByTestId('market-fallback-1-url').fill(second.url);
 
       // --- 나 moved up above 가: the rows swap, and the first cannot go up nor the last down.
@@ -369,6 +396,8 @@ test.describe('규칙 항목', () => {
       await adminPage.getByTestId('market-save').click();
       const body = (await saved).postDataJSON() as Record<string, unknown>;
       expect(body).toMatchObject({
+        backgroundLinks: links,
+        assignedAdminId: adminId,
         primarySource: primary,
         fallbackSources: [second, first, third],
         fallbackCondition: condition,
@@ -410,6 +439,7 @@ test.describe('규칙 항목', () => {
       await expect(yesInput).toHaveValue(yes);
       for (const input of [
         'market-description',
+        'market-background-links',
         'market-yes-explanation',
         'market-yes-condition',
         'market-primary-source-url',
@@ -442,6 +472,36 @@ test.describe('규칙 항목', () => {
         await admin.get(`/api/v1/admin/markets/${marketId}`),
       );
       expect(kept).toMatchObject({ yesCondition: yes, supplement: { pending: null } });
+
+      // --- 운영 설정 (#401, ADR-0222): the 담당 관리자 the form named, past the draft no field of
+      // the form. It changes in a dialog by one admin with a reason, and the market stays open —
+      // no new review (M15-D14); a pick of the one shown, or no reason, sends nothing.
+      await expect(assignedInput).toHaveCount(0);
+      const assigned = adminPage.getByTestId('market-operations-assigned-admin-value');
+      await expect(assigned).toHaveText((await meOf(admin)).profile.nickname);
+      await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-assigned-admin-change').click();
+      const dialog = adminPage.getByTestId('market-assigned-admin-dialog');
+      const confirm = dialog.getByTestId('market-assigned-admin-dialog-confirm');
+      const pick = dialog.getByTestId('market-assigned-admin-pick');
+      await pick.selectOption(adminId);
+      await expect(dialog.getByTestId('market-assigned-admin-pick-error')).toHaveText(
+        copy.errMarketAssignedAdminUnchanged,
+      );
+      await expect(confirm).toBeDisabled();
+      const secondId = await accountIdOf(secondAdmin);
+      await pick.selectOption(secondId);
+      await expect(confirm).toBeDisabled();
+      await dialog.getByTestId('market-assigned-admin-reason').fill(`담당 교대 ${own}`);
+      await confirm.click();
+      await expect(adminPage.getByText(copy.adminMarketAssignedAdminChanged)).toBeVisible();
+      await expect(assigned).toHaveText((await meOf(secondAdmin)).profile.nickname);
+      await expect(adminPage.getByTestId('market-detail-status')).toHaveText(copy.marketStatusOpen);
+      expect(
+        await dataOf<{ status: string; assignedAdmin: unknown }>(
+          await admin.get(`/api/v1/admin/markets/${marketId}`),
+        ),
+      ).toMatchObject({ status: 'open', assignedAdmin: { id: secondId, source: 'assigned' } });
     } finally {
       await adminContext.close();
     }
@@ -453,6 +513,15 @@ test.describe('규칙 항목', () => {
     await expect(page.getByTestId('watch-button')).toBeVisible();
     const backgroundId = detailCopyTestId(page, 'market-background');
     await expect(page.getByTestId(`${backgroundId}-text`)).toHaveText(background);
+    // Its 근거 링크 under it (#401): each address as its text, in a new tab, no referrer or follow.
+    const linkList = page.getByTestId(`${backgroundId}-links`);
+    await expect(linkList.getByRole('link')).toHaveText(links);
+    for (const link of links) {
+      const anchor = linkList.getByRole('link', { name: link, exact: true });
+      await expect(anchor).toHaveAttribute('href', link);
+      await expect(anchor).toHaveAttribute('target', '_blank');
+      await expect(anchor).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+    }
     const id = detailCopyTestId(page, 'market-rules');
     const rules = page.getByTestId(id);
     await expect(rules.getByRole('heading', { level: 2 })).toHaveText(copy.rulesSectionTitle);
@@ -518,6 +587,7 @@ test.describe('규칙 항목', () => {
       expect(html).toContain(text);
     }
     expect(html).toContain(`href="${primary.url}"`);
+    for (const link of links) expect(html).toContain(`href="${link}"`);
   });
 
   test('관리자가 대체 출처를 하나씩 모두 빼면 넘어가는 조건의 입력도 사라지고, 저장한 시장의 대체 출처는 없음이고 조건은 비어 있다', async ({

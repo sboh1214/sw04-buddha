@@ -916,6 +916,26 @@ export const copy = {
   adminMarketRuleItemsHint:
     '비워 둔 항목이 있어도 초안으로 저장됩니다. 검수를 제출하려면 모두 채워야 합니다. 대체 출처는 없어도 됩니다.',
   adminMarketDescription: '배경',
+  // 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | 확인된 사실 위주 2~4문장, 근거 링크 포함'): 배경 바로
+  // 아래 칸. 관리자 폼으로 만든 초안은 검수 제출 전에 하나 이상 넣는다(M15-D40). 주소는 http(s)만 받고
+  // 공개 상세의 배경 아래에 링크로 보인다. 서버는 이 주소를 열어 보지 않는다.
+  adminMarketBackgroundLinks: '배경 근거 링크',
+  adminMarketBackgroundLinksHint:
+    '배경의 근거가 되는 기사·발표의 주소를 한 줄에 하나씩 적어 주세요(http:// 또는 https://로 시작, 5개까지). 공개 상세의 배경 아래에 보입니다.',
+  adminMarketBackgroundLinksPlaceholder: 'https://',
+  errMarketBackgroundLink:
+    '근거 링크는 http:// 또는 https://로 시작하는 주소를 한 줄에 하나씩 적어 주세요. 아이디·비밀번호가 든 주소는 넣지 않습니다.',
+  errMarketBackgroundLinksMax: '근거 링크는 5개까지 넣을 수 있습니다.',
+  errMarketBackgroundLinkDuplicate: '같은 근거 링크가 두 번 들어 있습니다.',
+  // 담당 관리자 (#401, ADR-0222; M15-D14): 관리자 계정만 고를 수 있다. 초안은 폼에서 고르고, 그 뒤에는
+  // 시장 상세의 운영 설정에서 사유와 함께 바꾼다(재승인 없이).
+  adminMarketAssignedAdmin: '담당 관리자',
+  adminMarketAssignedAdminHint:
+    '이 시장의 운영을 맡을 관리자를 한 명 고르세요. 검수 제출 전에 정해야 합니다. 승인 뒤에는 시장 상세의 운영 설정에서 사유와 함께 바꿉니다.',
+  adminMarketAssignedAdminNone: '고르지 않음',
+  errMarketAssignedAdmin: '담당 관리자는 관리자 계정만 고를 수 있습니다.',
+  errMarketAssignedAdminChangeWithReason:
+    '검수에 들어간 시장의 담당 관리자는 시장 상세의 운영 설정에서 사유와 함께 바꿉니다.',
   // 선택지의 쉬운 설명 (#400, ADR-0221; N07 §4.1 '선택지 | YES/NO와 각각의 쉬운 설명'): 배경 다음, YES
   // 조건 앞의 두 칸. 관리자 폼으로 만든 초안은 검수 제출 전에 채운다(M15-D40). 시드 초안과 0090 전의 시장은
   // 비어도 된다.
@@ -1011,6 +1031,27 @@ export const copy = {
   adminMarketPriceProtectionNewHint:
     '1~98틱. 즉시 거래 주문의 한도를 그때의 최우선 반대 호가에서 이 틱 수 안으로 좁힙니다.',
   adminMarketPriceProtectionChanged: '가격 보호 폭을 바꿨습니다.',
+  // 운영 설정 (#401, ADR-0222; N07 §4.1 '운영 설정 | 봇 설정 버전·배정 예산·담당자'): 시장 상세에서 이 셋을
+  // 한 묶음으로 보인다. 봇 설정 버전과 배정 예산은 아래 운영 유동성 설정의 지금 버전이고, 담당 관리자는
+  // 승인 전에 정한다(M15-D14). 승인 전에 정하지 않은 시장(시드 초안, #401 전에 승인한 시장)은 승인한
+  // 관리자를 담당자로 보이고 '승인한 관리자'라고 덧붙인다(M15-D40).
+  adminMarketOperationsTitle: '운영 설정',
+  adminMarketOperationsBotVersion: '봇 설정 버전',
+  adminMarketOperationsBudget: '배정 예산',
+  adminMarketOperationsNone: '등록 전',
+  adminMarketAssignedAdminUnset: '정하지 않음',
+  adminMarketAssignedAdminApprover: '승인한 관리자',
+  // 담당 관리자 변경 (M15-D14 '승인 뒤에는 사유와 함께 재승인 없이 바꾸고'): 초안이 아닌 시장에서 관리자
+  // 한 명이 사유와 함께 바꾼다. 승인과 내용 버전은 그대로이고, 사유와 이전·이후 담당자가 감사 기록과
+  // 작업 이력에 남는다.
+  adminMarketAssignedAdminChange: '담당 관리자 변경',
+  adminMarketAssignedAdminChangeTitle: '담당 관리자를 바꿉니다',
+  adminMarketAssignedAdminChangeBody:
+    '승인은 그대로이고 내용 버전도 오르지 않습니다. 사유와 이전·이후 담당자가 감사 기록과 작업 이력에 남습니다.',
+  adminMarketAssignedAdminCurrent: '지금의 담당 관리자',
+  adminMarketAssignedAdminNew: '새 담당 관리자',
+  adminMarketAssignedAdminChanged: '담당 관리자를 바꿨습니다.',
+  errMarketAssignedAdminUnchanged: '지금의 담당 관리자와 같습니다. 다른 관리자를 고르세요.',
   marketLiquidityTitle: '운영 유동성 설정',
   marketLiquidityIntro:
     '이 시장의 예산과 호가 설정입니다. 검수 제출부터 고정되며 검수하는 관리자가 함께 검토합니다.',
@@ -1090,6 +1131,8 @@ export const copy = {
   // #172 4항). 발표 예정 시각은 개설 항목이 아니지만(없음일 수 있다) 규칙 수정 기록이 같은 이름으로 짚는다.
   openItemTitle: '질문',
   openItemDescription: '배경',
+  // 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | 확인된 사실 위주 2~4문장, 근거 링크 포함').
+  openItemBackgroundLinks: '배경 근거 링크',
   openItemYesExplanation: 'YES 쉬운 설명',
   openItemNoExplanation: 'NO 쉬운 설명',
   openItemYesCondition: 'YES 조건',
@@ -1114,6 +1157,9 @@ export const copy = {
   // 옮겨 담고 검수 제출이 저장하므로, 폼에서 채우는 항목이 아니라 출시 설정이 정해져야 채워진다.
   openItemPriceProtection: '가격 보호 폭',
   openItemLiquidity: '봇 예산·유동성 설정 버전',
+  // 담당 관리자 (#401, ADR-0222; M15-D14 '시장마다 담당 관리자 1명을 승인 전 필수로 지정'). 관리자 폼으로
+  // 만든 초안만 묻는다(M15-D40). 시드 초안과 이미 있는 시장은 승인한 관리자가 담당자가 된다.
+  openItemAssignedAdmin: '담당 관리자',
   openItemRuleLiquidity: '운영 유동성 설정을 등록한 뒤 검수 제출해 주세요',
   // 초안 상세의 안내는 시각 순서·선행 마감마다 어긋난 것을 한 줄씩 덧붙인다('시각 순서: …', 분 단위).
   // 선행 마감은 앞뒤 조각 사이에 간격의 분 수가 들어간다.
@@ -3145,6 +3191,9 @@ export const copy = {
   // 제목은 그 결정의 글 그대로다(오너 결정 2026-10-17). 내 거래와 내 대기 주문은 로그인한 본인에게만
   // 보인다(ADR-0061 결정 1의 18).
   marketBackground: '배경',
+  // 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | 확인된 사실 위주 2~4문장, 근거 링크 포함'): 공개 상세의
+  // 배경 아래 목록. 링크는 새 탭에서 열린다. 근거 링크가 없는 시장은 이 목록이 없다.
+  marketBackgroundLinks: '근거 링크',
   marketOrderBook: '호가창',
   // 호가창 (#122, ADR-0138; ADR-0135 B1·B2·B3). YES·NO는 copy.yes·copy.no다. 쪽 이름은 호가의
   // 쪽이지 계정의 방향이 아니다. 빈 쪽은 '호가 없음'(N02 §5)이고 거절 사유 '호가 부족'과 다르다.
@@ -3631,6 +3680,8 @@ export const copy = {
   ruleVersionsAfter: '새 문구',
   ruleVersionsFullText: '이 버전의 전문 보기',
   ruleVersionsItemTitle: '질문',
+  // 규칙 버전의 항목 이름 가운데 배경의 근거 링크(#401, ADR-0222). 배경과 따로 바뀔 수 있어 이름을 따로 둔다.
+  ruleVersionsItemBackgroundLinks: '배경 근거 링크',
 
   // 시장가격 추이 차트. 값의 이름은 '확률'이 아니라 시장가격이다(N02 §5). 표기 단위 %는 #60.
   chartLabel: '시장가격 추이',
@@ -5646,6 +5697,8 @@ export const copy = {
   adminMarketWorkRetryFailed: '결과: 실패',
   // 바뀐 항목의 이름 가운데 다른 화면에 없는 것.
   adminMarketWorkFieldSlug: '슬러그',
+  // 담당 관리자 변경(#401)의 줄: 바뀌기 전의 담당자가 저장된 것이 아니라 승인한 관리자를 읽은 것이었을 때.
+  adminMarketWorkAssignedAdminBefore: '이전 담당 관리자',
   // 바뀐 항목이 셋보다 많은 줄(초안 만들기처럼 한 번에 여러 필드를 정한 것)은 앞의 셋만 보이고 나머지를 한 펼침
   // 아래에 접는다 — 그 펼침의 말. {n}은 접힌 항목 수다.
   adminMarketWorkChangesMore: '바뀐 항목 {n}개 더 보기',

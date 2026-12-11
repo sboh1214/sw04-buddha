@@ -24,15 +24,15 @@ const VOID_PAYOUT = voidPayoutText();
 
 /**
  * 규칙 항목 (#23, ADR-0097; ADR-0093 decision 2 #172 items 7–10): the market form's group after the
- * question, one input per rule item in OPEN_ITEMS order — 배경 (the market's `description`), the YES
- * and NO 쉬운 설명 (#400, ADR-0221), the YES and NO conditions, the event deadline (KST, whole
- * minutes, as 마감), the primary source's name and address, the fallbacks (`MarketSourcesField`),
- * the switch condition, 판정 기준 시점 (#400), the long-delay deadline in days and 취소·연기·자료
- * 미발표 처리 (M15-D13). A draft saves with any of them blank; the draft's notice names what 검수
- * 제출 still needs (#400's three only on a draft the form made, M15-D40). After the open they change
- * by a supplement alone (#80, ADR-0101): the edit form draws them off, and the 규칙 보충 form draws
- * them again, where an item the market had may not be emptied (`supplementFormSchema`, the API's
- * RULES_REQUIRED).
+ * question, one input per rule item in OPEN_ITEMS order — 배경 (the market's `description`) and its
+ * 근거 링크 (#401, ADR-0222: one address a line), the YES and NO 쉬운 설명 (#400, ADR-0221), the YES and NO
+ * conditions, the event deadline (KST, whole minutes, as 마감), the primary source's name and
+ * address, the fallbacks (`MarketSourcesField`), the switch condition, 판정 기준 시점 (#400), the
+ * long-delay deadline in days and 취소·연기·자료 미발표 처리 (M15-D13). A draft saves with any of them blank;
+ * the draft's notice names what 검수 제출 still needs (#400's three and #401's links only on a draft
+ * the form made, M15-D40). After the open they change by a supplement alone (#80, ADR-0101): the
+ * edit form draws them off, and the 규칙 보충 form draws them again, where an item the market had may
+ * not be emptied (`supplementFormSchema`, the API's RULES_REQUIRED).
  *
  * The switch condition shows only while there is a fallback to switch to (#172 item 9) — and while
  * it still holds text another writer left with no fallback, so the refusal of that has an input to
@@ -64,6 +64,18 @@ export function MarketRuleFields({
           <Field.Label>{copy.adminMarketDescription}</Field.Label>
           <Textarea rows={3} data-testid="market-description" {...register('description')} />
           <Field.ErrorText>{errors.description?.message}</Field.ErrorText>
+        </Field.Root>
+
+        <Field.Root invalid={!!errors.backgroundLinks}>
+          <Field.Label>{copy.adminMarketBackgroundLinks}</Field.Label>
+          <Textarea
+            rows={2}
+            data-testid="market-background-links"
+            placeholder={copy.adminMarketBackgroundLinksPlaceholder}
+            {...register('backgroundLinks')}
+          />
+          <Field.HelperText>{copy.adminMarketBackgroundLinksHint}</Field.HelperText>
+          <Field.ErrorText>{errors.backgroundLinks?.message}</Field.ErrorText>
         </Field.Root>
 
         <Field.Root invalid={!!errors.yesExplanation}>

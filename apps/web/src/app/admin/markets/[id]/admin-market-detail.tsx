@@ -117,6 +117,7 @@ import { MarketMakerMetricsPanel } from './market-maker-metrics-panel';
 import { MarketNewsPanel } from './market-news-panel';
 import { MarketJudgementPanel } from './market-judgement-panel';
 import { MarketPausePanel } from './market-pause-panel';
+import { MarketOperationsSettings } from './market-operations-settings';
 import { PriceProtectionItem } from './market-price-protection';
 import { MarketReviewPanel, SubmitReviewButton } from './market-review-panel';
 import { MarketSupplementPanel } from './market-supplement-panel';
@@ -221,6 +222,9 @@ export function AdminMarketDetail({ id }: { id: string }) {
 
       <TransitionButtons market={data} />
       <OpenItemsNotice market={data} />
+      {/* 운영 설정 (#401, ADR-0222; N07 §4.1): 봇 설정 버전·배정 예산·담당 관리자 as one card, keyed
+          and prefixed as the panels are — its dialog names the market it was opened on. */}
+      <MarketOperationsSettings key={`operations-${data.id}`} market={data} />
       <MarketLiquidityPanel key={`liquidity-${data.id}`} market={data} />
       <MarketMakerPanel key={`maker-${data.id}`} marketId={data.id} />
       <MarketMakerControlsPanel key={`maker-controls-${data.id}`} market={data} />
@@ -426,18 +430,32 @@ const textOrDash = (text: string | null | undefined) =>
   text === null || text === undefined || text.trim() === '' ? '—' : text;
 
 /**
- * The market's rule items (#23, ADR-0097; #400's YES·NO 쉬운 설명 and 판정 기준 시점, ADR-0221), one
- * row each in the form's order, '—' for one not filled in — a draft's, any of a market opened
- * before #23, or #400's of a market made before it (the admin sees every item, blank ones too). The
- * admin reads them in KST like every admin time; the sources as their name, linked to the address
- * when it is http(s), and the address itself, so a half-filled one shows what it has; the fallbacks
- * numbered, or 없음.
+ * The market's rule items (#23, ADR-0097; #400's YES·NO 쉬운 설명 and 판정 기준 시점, ADR-0221; #401's
+ * 배경 근거 링크, ADR-0222), one row each in the form's order, '—' for one not filled in — a draft's, any
+ * of a market opened before #23, or #400's of a market made before it (the admin sees every item,
+ * blank ones too). The admin reads them in KST like every admin time; the sources as their name,
+ * linked to the address when it is http(s), and the address itself, so a half-filled one shows what
+ * it has; the fallbacks numbered, or 없음.
  */
 function RuleItemRows({ market }: { market: AdminMarket }) {
   return (
     <>
       <Item label={copy.adminMarketDescription} testId="market-detail-description">
         {textOrDash(market.description)}
+      </Item>
+      {/* #401: the addresses as text, one a line — the admin checks them before the approval. */}
+      <Item label={copy.adminMarketBackgroundLinks} testId="market-detail-background-links">
+        {(market.backgroundLinks ?? []).length === 0 ? (
+          '—'
+        ) : (
+          <Stack gap="0">
+            {(market.backgroundLinks ?? []).map((link) => (
+              <Text key={link} as="span" wordBreak="break-all">
+                {link}
+              </Text>
+            ))}
+          </Stack>
+        )}
       </Item>
       <Item label={copy.adminMarketYesExplanation} testId="market-detail-yes-explanation">
         {textOrDash(market.yesExplanation)}
@@ -781,6 +799,7 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
               categories={categories}
               disabled={!editable}
               versionItemsLocked={openMarket}
+              showAssignedAdmin={draft}
               timesFixed={openMarket}
               leadCloseGapMinutes={gap}
               // The row itself, so the 미리보기 of a market that has opened shows the price and volume

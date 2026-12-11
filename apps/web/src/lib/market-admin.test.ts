@@ -1136,6 +1136,7 @@ describe('openItemsNotice', () => {
     expect(OPEN_ITEMS.map((item) => OPEN_ITEM_LABEL[item])).toEqual([
       '질문',
       '배경',
+      '배경 근거 링크',
       'YES 쉬운 설명',
       'NO 쉬운 설명',
       'YES 조건',
@@ -1157,6 +1158,7 @@ describe('openItemsNotice', () => {
       '태그 1~5개',
       '가격 보호 폭',
       '봇 예산·유동성 설정 버전',
+      '담당 관리자',
     ]);
     // '정산' is Coin's payout (ADR-0052): no item is named with it any more.
     for (const item of OPEN_ITEMS) expect(OPEN_ITEM_LABEL[item], item).not.toContain('정산');
@@ -1171,11 +1173,12 @@ describe('openItemsNotice', () => {
     // The review's submission (#78) takes the check; the interim open that took it too went with
     // #21 (ADR-0100), and the open checks nothing of it again.
     expect(draft([...OPEN_ITEMS])).toBe(
-      '검수 제출 전에 채우거나 고칠 항목: 질문 · 배경 · YES 쉬운 설명 · NO 쉬운 설명 · YES 조건 · ' +
+      '검수 제출 전에 채우거나 고칠 항목: 질문 · 배경 · 배경 근거 링크 · YES 쉬운 설명 · ' +
+        'NO 쉬운 설명 · YES 조건 · ' +
         'NO 조건 · 사건 기한 · 1차 출처 · 대체 출처 · 전환 조건 · 판정 기준 시점 · 장기 지연 기한 · ' +
         '취소·연기·자료 미발표 처리 · 예정 개장 시각 · ' +
         '거래 마감 시각 · 예정 판정 시각 · 판정 기준 시간대 · 시각 순서 · 선행 마감 · 카테고리 · 태그 1~5개 · ' +
-        '가격 보호 폭 · 봇 예산·유동성 설정 버전\n' +
+        '가격 보호 폭 · 봇 예산·유동성 설정 버전 · 담당 관리자\n' +
         '가격 보호 폭: 표준값(출시 설정)이 미정이라 검수 제출할 수 없습니다\n' +
         '봇 예산·유동성 설정 버전: 운영 유동성 설정을 등록한 뒤 검수 제출해 주세요',
     );

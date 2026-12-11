@@ -1,5 +1,7 @@
 import {
+  ASSIGNED_ADMIN_CHANGE_WITH_REASON,
   AUDIT_FAILURE_KINDS,
+  BACKGROUND_LINK_DUPLICATE,
   type AdminSettlementStep,
   type AuditFailureKind,
   CONTENT_VERSION_ITEMS,
@@ -667,6 +669,7 @@ const RULES_EDITED_VALUE: {
   readonly [K in RulesEditedItem]: z.ZodType<RulesEditedValues[K]>;
 } = {
   description: z.string().nullable(),
+  backgroundLinks: z.array(z.string()),
   yesExplanation: z.string(),
   noExplanation: z.string(),
   yesCondition: z.string(),
@@ -1205,6 +1208,7 @@ function reviewPayloadRows(
 export const OPEN_ITEM_LABEL: Record<OpenItem, string> = {
   title: copy.openItemTitle,
   description: copy.openItemDescription,
+  backgroundLinks: copy.openItemBackgroundLinks,
   yesExplanation: copy.openItemYesExplanation,
   noExplanation: copy.openItemNoExplanation,
   yesCondition: copy.openItemYesCondition,
@@ -1226,6 +1230,7 @@ export const OPEN_ITEM_LABEL: Record<OpenItem, string> = {
   tags: copy.openItemTags,
   priceProtection: copy.openItemPriceProtection,
   liquidity: copy.openItemLiquidity,
+  assignedAdmin: copy.openItemAssignedAdmin,
 };
 
 /**
@@ -1235,6 +1240,7 @@ export const OPEN_ITEM_LABEL: Record<OpenItem, string> = {
  */
 const RULES_EDITED_LABEL: Record<RulesEditedItem, string> = {
   description: OPEN_ITEM_LABEL.description,
+  backgroundLinks: OPEN_ITEM_LABEL.backgroundLinks,
   yesExplanation: OPEN_ITEM_LABEL.yesExplanation,
   noExplanation: OPEN_ITEM_LABEL.noExplanation,
   yesCondition: OPEN_ITEM_LABEL.yesCondition,
@@ -1317,6 +1323,8 @@ const RULES_EDITED_TEXT: {
   ) => string;
 } = {
   description: textOrDash,
+  // One address a line, in order, as the form takes them; none '—'.
+  backgroundLinks: (links) => (links === undefined || links.length === 0 ? '—' : links.join('\n')),
   yesExplanation: textOrDash,
   noExplanation: textOrDash,
   yesCondition: textOrDash,
@@ -1548,6 +1556,7 @@ export function transitionErrorMessage(error: unknown): string {
 export type MarketFormField =
   | 'title'
   | 'description'
+  | 'backgroundLinks'
   | 'yesExplanation'
   | 'noExplanation'
   | 'yesCondition'
@@ -1570,7 +1579,8 @@ export type MarketFormField =
   | 'scheduledAnnouncementAt'
   | 'scheduledJudgementAt'
   | 'judgementTimeZone'
-  | 'slug';
+  | 'slug'
+  | 'assignedAdminId';
 
 /**
  * The body fields that are form fields of the same name, each with what its refusal says. The
@@ -1655,6 +1665,7 @@ function isTimeField(field: unknown): field is TimeRuleField | 'judgementTimeZon
  */
 const RULE_ITEM_FIELD: { readonly [K in RuleItem]: MarketFormField } = {
   description: 'description',
+  backgroundLinks: 'backgroundLinks',
   yesExplanation: 'yesExplanation',
   noExplanation: 'noExplanation',
   yesCondition: 'yesCondition',
@@ -1815,6 +1826,26 @@ export function marketFormError(
       }
       if (typeof at !== 'number') return undefined;
       return sourceRefusal(fallbackSourceInputs(at), part, message);
+    case 'backgroundLinks':
+      // #401: the list over MARKET_BACKGROUND_LINKS_MAX (naming the list), a link given twice
+      // (BACKGROUND_LINK_DUPLICATE on its later index), or an address it does not take.
+      return {
+        field: 'backgroundLinks',
+        message:
+          at === undefined
+            ? copy.errMarketBackgroundLinksMax
+            : message === BACKGROUND_LINK_DUPLICATE
+              ? copy.errMarketBackgroundLinkDuplicate
+              : copy.errMarketBackgroundLink,
+      };
+    case 'assignedAdminId':
+      return {
+        field: 'assignedAdminId',
+        message:
+          message === ASSIGNED_ADMIN_CHANGE_WITH_REASON
+            ? copy.errMarketAssignedAdminChangeWithReason
+            : copy.errMarketAssignedAdmin,
+      };
     case 'fallbackCondition':
       return {
         field: 'fallbackCondition',

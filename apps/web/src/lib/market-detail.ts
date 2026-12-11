@@ -6,6 +6,7 @@ import {
   type Outcome,
   CONTRACT_TERMS,
   formatCoin,
+  isBackgroundLink,
 } from '@buddha/shared';
 import { copy } from '@/copy';
 import { system } from '@/theme/system';
@@ -570,6 +571,17 @@ export function closeOrderSheet(state: OrderSheetState): OrderSheetState {
  */
 export function backgroundText(description: string | null): string | null {
   return description === null || description.trim() === '' ? null : description;
+}
+
+/**
+ * 배경's 근거 링크 (#401, ADR-0222), in the order the admin wrote them: each an `href` only when it is
+ * still an absolute http(s) address with no credentials (`isBackgroundLink`, the API's own rule
+ * and the database's, restated as the second lock before an `href`); any other is left out rather
+ * than drawn as text. `[]` for a market without any — then 배경 shows no list. A market served
+ * before #401 carries none (`undefined`).
+ */
+export function backgroundLinksShown(links: readonly string[] | undefined): string[] {
+  return (links ?? []).filter((link) => isBackgroundLink(link));
 }
 
 /**

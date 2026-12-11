@@ -7,6 +7,7 @@ import {
   createOpenMarket,
   expect,
   fillRuleItemInputs,
+  pickAssignedAdmin,
   fillTimeInputs,
   freshEmail,
   freshTag,
@@ -63,11 +64,13 @@ async function letToastsGo(page: Page): Promise<void> {
  * What the open-items check names for a draft made on the form with its question, category, tags
  * and close and no rule item (#23): every rule item but the fallbacks — none is fine, '없음' — and
  * their switch condition, asked for only with one (#400's too: the form is a new path, ADR-0221);
- * then the scheduled open and judgement (#22) — the 판정 기준 시간대 is pre-filled, so it is not. In
- * OPEN_ITEMS order, joined as the notice joins them.
+ * then the scheduled open and judgement (#22) — the 판정 기준 시간대 is pre-filled, so it is not —
+ * and the 담당 관리자 (#401's, with the 배경 근거 링크: ADR-0222). In OPEN_ITEMS order, joined as the
+ * notice joins them.
  */
 const MISSING_ITEMS = [
   copy.openItemDescription,
+  copy.openItemBackgroundLinks,
   copy.openItemYesExplanation,
   copy.openItemNoExplanation,
   copy.openItemYesCondition,
@@ -79,6 +82,7 @@ const MISSING_ITEMS = [
   copy.openItemDelayHandling,
   copy.openItemScheduledOpenAt,
   copy.openItemScheduledJudgementAt,
+  copy.openItemAssignedAdmin,
 ].join(' · ');
 
 const card = (page: Page, id: string) => page.getByTestId(`market-card-${id}`);
@@ -187,6 +191,7 @@ test.describe('태그', () => {
       // has passed, so the approval does at once (#21).
       const items = ruleItemsFor(own);
       await fillRuleItemInputs(adminPage, items);
+      await pickAssignedAdmin(adminPage, admin);
       await fillTimeInputs(adminPage, timesFor(closeAt, items.eventDeadline));
       await letToastsGo(adminPage);
       await adminPage.getByTestId('market-save').click();

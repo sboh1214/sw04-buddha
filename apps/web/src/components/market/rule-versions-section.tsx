@@ -8,13 +8,14 @@ import {
 import { DateTimeText, TimeZoneNameText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { type Market, type MarketRuleContent } from '@/lib/api';
-import { backgroundText, ruleText } from '@/lib/market-detail';
+import { backgroundLinksShown, backgroundText, ruleText } from '@/lib/market-detail';
 import {
   RULE_VERSION_PUBLIC_LABEL,
   type RuleVersionView,
   ruleVersionName,
   ruleVersionViews,
 } from '@/lib/rule-versions';
+import { BackgroundLinkList } from './live-background-section';
 import { RuleLongDelay, RuleRow, RuleSourceLink, RuleTime } from './rules-section';
 
 /**
@@ -184,14 +185,18 @@ function VersionEntry({ view, testId }: { view: RuleVersionView; testId: string 
 
 /**
  * Whether a version's full text has a row for `item`: every item, but the switch condition only
- * while there is a fallback to switch to — as the rules area draws it (#172 item 9) — and #400's
- * items (ADDED_RULE_ITEMS) only when the version has one: a version recorded before them holds
- * none, and a blank one is hidden as the rules area hides 판정 기준 시점 (ADR-0221).
+ * while there is a fallback to switch to — as the rules area draws it (#172 item 9) — and the
+ * items added since #400 (ADDED_RULE_ITEMS) only when the version has one: a version recorded
+ * before them holds none, and a blank one is hidden as the rules area hides 판정 기준 시점
+ * (ADR-0221) and 배경 its empty 근거 링크 (#401, ADR-0222).
  */
 function shownInFullText(item: RuleVersionItem, content: MarketRuleContent): boolean {
   if (item === 'fallbackCondition') return content.fallbackSources.length > 0;
+  if (item === 'backgroundLinks') {
+    return backgroundLinksShown(content.backgroundLinks).length > 0;
+  }
   if ((ADDED_RULE_ITEMS as readonly RuleVersionItem[]).includes(item)) {
-    return ruleText(content[item as AddedRuleItem] ?? '') !== null;
+    return ruleText(content[item as Exclude<AddedRuleItem, 'backgroundLinks'>] ?? '') !== null;
   }
   return true;
 }
@@ -215,6 +220,11 @@ function VersionItemValue({
       return ruleText(content.title) ?? EMPTY;
     case 'description':
       return backgroundText(content.description) ?? EMPTY;
+    case 'backgroundLinks': {
+      // Absent from a version recorded before #401: as none.
+      const links = backgroundLinksShown(content.backgroundLinks);
+      return links.length === 0 ? EMPTY : <BackgroundLinkList links={links} testId={testId} />;
+    }
     case 'yesCondition':
     case 'noCondition':
     case 'fallbackCondition':

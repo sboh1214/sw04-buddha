@@ -1,4 +1,5 @@
 import {
+  MARKET_ASSIGNED_ADMIN_SOURCES,
   MARKET_WORK_KINDS,
   formatCoin,
   type MarketEventType,
@@ -87,6 +88,7 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_supplement_reject: copy.adminMarketWorkSupplementReject,
   market_supplement_retract: copy.adminMarketWorkSupplementRetract,
   market_price_protection_change: copy.eventPriceProtectionChanged,
+  market_assigned_admin_change: copy.adminMarketAssignedAdminChange,
   market_pause: copy.eventPaused,
   market_pause_decision_request: copy.adminMarketWorkPauseDecisionRequest,
   market_pause_decision_approve: copy.adminMarketWorkPauseDecisionApprove,
@@ -251,6 +253,7 @@ export const MARKET_WORK_FIELD_LABEL: Readonly<Record<MarketSnapshotChangeField,
   slug: copy.adminMarketWorkFieldSlug,
   title: copy.openItemTitle,
   description: copy.openItemDescription,
+  backgroundLinks: copy.openItemBackgroundLinks,
   yesExplanation: copy.openItemYesExplanation,
   noExplanation: copy.openItemNoExplanation,
   yesCondition: copy.openItemYesCondition,
@@ -273,6 +276,7 @@ export const MARKET_WORK_FIELD_LABEL: Readonly<Record<MarketSnapshotChangeField,
   leadCloseGapMinutes: copy.adminMarketLeadCloseGap,
   priceProtectionTicks: copy.openItemPriceProtection,
   currentLiquidityVersion: copy.openItemLiquidity,
+  assignedAdminId: copy.openItemAssignedAdmin,
 };
 
 /** What a value says nothing in: null, missing, blank or an empty list. */
@@ -288,6 +292,7 @@ const INSTANT_FIELDS: ReadonlySet<MarketSnapshotChangeField> = new Set([
 
 const SOURCE = z.object({ name: z.string(), url: z.string() });
 const CATEGORY = z.object({ id: z.number(), nameKo: z.string().nullable() });
+const ACCOUNT = z.object({ id: z.string(), nickname: z.string().nullable() });
 const sourceText = (source: z.infer<typeof SOURCE>) => `${source.name} (${source.url})`;
 
 /** One side of a change as the row reads it; anything of an unexpected shape as JSON. */
@@ -303,6 +308,12 @@ export function marketWorkValueText(field: MarketSnapshotChangeField, value: unk
     if (typeof value === 'number') return `#${String(value)}`;
   }
   if (field === 'tags' && Array.isArray(value)) return value.map(String).join(', ');
+  // #401: the server's {id, nickname} for a 담당 관리자 (a closed account as former).
+  if (field === 'assignedAdminId') {
+    const account = ACCOUNT.safeParse(value);
+    if (account.success) return nicknameShown(account.data.nickname);
+  }
+  if (field === 'backgroundLinks' && Array.isArray(value)) return value.map(String).join(', ');
   if (field === 'judgementTimeZone' && typeof value === 'string') return timeZoneLabel(value);
   if (field === 'priceProtectionTicks') {
     const ticks = priceProtectionTicksSchema.safeParse(value);
@@ -357,6 +368,9 @@ const PAUSE = z.object({
   resultPublishedAt: instant.nullable().optional(),
 });
 const PAUSE_DECISION = z.object({ path: marketPausePathSchema });
+const ASSIGNED_ADMIN_CHANGE = z.object({
+  beforeSource: z.enum(MARKET_ASSIGNED_ADMIN_SOURCES).nullable(),
+});
 const JUDGEMENT_RESULT = z.object({ result: marketResultSchema });
 const CORRECTION = z.object({ correction: marketJudgementCorrectionSchema });
 const REOPENED = z.object({ reopenedDisputeIds: z.array(z.string()) });
@@ -526,6 +540,20 @@ function actionRows(type: MarketWorkActionType, details: unknown): EventRow[] | 
         { label: copy.eventRulesBefore, value: priceProtectionText(parsed.data.before) },
         { label: copy.eventRulesAfter, value: priceProtectionText(parsed.data.after) },
       ];
+    }
+    case 'market_assigned_admin_change': {
+      // #401: the ids are the row's change ('담당 관리자: A → B'); a market that stored none showed
+      // its approver (ADR-0222 I-3), said here.
+      const parsed = ASSIGNED_ADMIN_CHANGE.safeParse(details);
+      if (!parsed.success) return undefined;
+      return parsed.data.beforeSource === 'approver'
+        ? [
+            {
+              label: copy.adminMarketWorkAssignedAdminBefore,
+              value: copy.adminMarketAssignedAdminApprover,
+            },
+          ]
+        : [];
     }
     case 'market_pause': {
       const parsed = PAUSE.safeParse(details);

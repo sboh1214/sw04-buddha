@@ -1,5 +1,5 @@
 import type { APIRequestContext, APIResponse, BrowserContext, Page } from '@playwright/test';
-import type { AdminCategory, Market } from '@buddha/shared';
+import type { AdminCategory, AdminMarket, Market } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   REVIEW_CHECKLIST,
@@ -270,17 +270,25 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
       await expect(card.getByTestId('seed-opening-approve-results')).toHaveCount(0);
 
-      // --- a visitor: both open. The seed left #400's items blank, which the seed's markets may
-      // be (M15-D40, ADR-0221): the detail opens with no 판정 기준 시점 row, the API sends them
-      // blank, and the fixed 조기 결과 공개 sentence is there as on every market.
+      // --- a visitor: both open. The seed left #400's items and #401's 근거 링크 blank, which the
+      // seed's markets may be (M15-D40, ADR-0221, ADR-0222): the detail opens with no 판정 기준 시점
+      // row and no list of links, the API sends them blank, and the fixed 조기 결과 공개 sentence
+      // is there as on every market. Named by none, each took admin 2, who approved it, as its
+      // 담당 관리자 (M15-D40 '담당자는 승인한 관리자로 채운다').
+      const approverId = await accountIdOf(secondAdmin);
       for (const market of [a, b]) {
         const opened = await dataOf<Market>(await request.get(`/api/v1/markets/${market.slug}`));
         expect(opened).toMatchObject({
           status: 'open',
+          backgroundLinks: [],
           yesExplanation: '',
           noExplanation: '',
           judgementAsOf: '',
         });
+        const held = await dataOf<AdminMarket>(
+          await admin.get(`/api/v1/admin/markets/${market.id}`),
+        );
+        expect(held.assignedAdmin).toMatchObject({ id: approverId, source: 'assigned' });
       }
       const visitor = await browser.newContext();
       try {
@@ -289,6 +297,8 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
         await expect(reader.getByTestId('watch-button')).toBeVisible();
         const rules = detailCopyTestId(reader, 'market-rules');
         await expect(reader.getByTestId(`${rules}-yes`)).toBeVisible();
+        const background = detailCopyTestId(reader, 'market-background');
+        await expect(reader.getByTestId(`${background}-links`)).toHaveCount(0);
         await expect(reader.getByTestId(`${rules}-judgement-as-of`)).toHaveCount(0);
         await expect(
           reader.getByTestId(rules).locator('dt', { hasText: copy.rulesJudgementAsOf }),

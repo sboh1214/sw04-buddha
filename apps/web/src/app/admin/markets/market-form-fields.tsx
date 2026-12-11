@@ -6,6 +6,7 @@ import { copy } from '@/copy';
 import { type Category, type MarketSummary } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
 import { type MarketFormValues } from '@/lib/market-form';
+import { MarketAssignedAdminField } from './market-assigned-admin-field';
 import { MarketPreview } from './market-preview';
 import { MarketRuleFields } from './market-rule-fields';
 import { MarketTagsField } from './market-tags-field';
@@ -24,6 +25,11 @@ interface MarketFormFieldsProps {
   versionItemsLocked?: boolean;
   /** The slug is chosen at creation only. */
   showSlug?: boolean;
+  /**
+   * The 담당 관리자 select (#401, ADR-0222): on 시장 만들기 and a draft's edit. Past the draft the
+   * 운영 설정 card changes it with a reason, and the edit form leaves it out.
+   */
+  showAssignedAdmin?: boolean;
   /**
    * A market past its open: its scheduled open and scheduled judgement are fixed (#172 item 14), so
    * their inputs say so (`MarketTimeFields`).
@@ -47,8 +53,8 @@ interface MarketFormFieldsProps {
  *
  * The order is the open-items check's (OPEN_ITEMS, #23, #22): the question (and the slug, chosen
  * with it at creation), the rule items as one group (`MarketRuleFields`), the times and the
- * judgement time zone as another (`MarketTimeFields`, the close time among them), the category and
- * the tags; then the image, which the check does not ask for.
+ * judgement time zone as another (`MarketTimeFields`, the close time among them), the category,
+ * the tags and the 담당 관리자 (#401); then the image, which the check does not ask for.
  *
  * The 미리보기 beneath them (Q-M3-6) is fed from the same `watch()`, so both screens got it at
  * once and neither can show a stale card.
@@ -63,6 +69,7 @@ export function MarketFormFields({
   disabled = false,
   versionItemsLocked = false,
   showSlug = false,
+  showAssignedAdmin = true,
   timesFixed = false,
   leadCloseGapMinutes,
   base,
@@ -168,6 +175,8 @@ export function MarketFormFields({
       </Field.Root>
 
       <MarketTagsField form={form} disabled={disabled} />
+
+      {showAssignedAdmin && <MarketAssignedAdminField form={form} disabled={disabled} />}
 
       <Field.Root invalid={!!errors.imageUrl} disabled={disabled}>
         <Field.Label>{copy.adminMarketImageUrl}</Field.Label>
