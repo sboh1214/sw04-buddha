@@ -453,9 +453,11 @@ async function lockAccount(tx: Tx, userId: string): Promise<void> {
  * keeps the account's. Held only for the counting and the insert — never while the provider is
  * asked — and the service sends at most five hundred codes a day, so nothing waits on it long.
  * Taken after the account's lock, as every send takes both: no two sends wait on each other in
- * opposite orders, and a confirmation takes the account's alone.
+ * opposite orders, and a confirmation takes the account's alone. The admin alert dispatcher
+ * (ADR-0218) takes it too, alone, to count its texts with the codes: it takes no account lock,
+ * and nothing here takes its delivery rows, so no order can be reversed.
  */
-async function lockSends(tx: Tx): Promise<void> {
+export async function lockSends(tx: Tx): Promise<void> {
   // The two-key form, as lockAccount: apart from every single-key advisory lock.
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(hashtext('buddha:phone-verification:sends'), 0)`,

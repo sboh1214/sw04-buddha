@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PAID_COIN_SALES_ENABLED } from '@buddha/shared';
+import { ADMIN_ALERTS_PATH, PAID_COIN_SALES_ENABLED } from '@buddha/shared';
 import type * as Shared from '@buddha/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
@@ -94,6 +94,8 @@ const FLAT_MENU = [
 const ADDED_SINCE_395 = [
   // 디자인 미리보기 (#396, ADR-0217): in 기타 관리, just before 관측 지표.
   '/admin/design',
+  // 관리자 알림 (#397, ADR-0218): in 기타 관리, right after SMS 발송 현황.
+  '/admin/alerts',
 ];
 
 describe('ADMIN_NAV', () => {
@@ -171,6 +173,18 @@ describe('ADMIN_NAV', () => {
       href: '/admin/design',
       label: '디자인 미리보기',
     });
+  });
+
+  it('puts 관리자 알림 in 기타 관리, right after SMS 발송 현황 (#397, ADR-0218)', () => {
+    const other = linksOf(areaOf('other'));
+    expect(other[other.indexOf('/admin/sms') + 1]).toBe('/admin/alerts');
+    expect(areaOf('other').items).toContainEqual({
+      kind: 'link',
+      href: '/admin/alerts',
+      label: '관리자 알림',
+    });
+    // The page every alert mail links to (apps/api's dispatcher builds it from this constant).
+    expect(ADMIN_ALERTS_PATH).toBe('/admin/alerts');
   });
 
   it('keeps each area’s screens in the order the flat menu had them', () => {

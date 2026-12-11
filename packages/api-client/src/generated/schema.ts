@@ -72,6 +72,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The admin alerts, newest first, each with its deliveries: the admin (id, nickname), the channel its urgency gives (urgent by SMS, regular by email), the result (`not_sent` with its reason — `channel_off` while outbound alerts are off), attempts and when it finished. No phone number or email address */
+        get: operations["adminListAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/audit-failures": {
         parameters: {
             query?: never;
@@ -4950,6 +4967,37 @@ export type components = {
             id: string;
             nickname: string | null;
         };
+        AdminAlert: {
+            /** Format: date-time */
+            createdAt: string;
+            deliveries: components["schemas"]["AdminAlertDelivery"][];
+            eventKey: string;
+            /** Format: uuid */
+            id: string;
+            params: components["schemas"]["NotificationParams"];
+            type: string;
+            urgency: components["schemas"]["AdminAlertUrgency"];
+        };
+        /** @enum {string} */
+        AdminAlertChannel: "sms" | "email";
+        AdminAlertDelivery: {
+            attempts: number;
+            channel: components["schemas"]["AdminAlertChannel"];
+            /** Format: date-time */
+            finishedAt: string | null;
+            reason: components["schemas"]["AdminAlertNotSentReason"] | null;
+            recipient: {
+                id: string;
+                nickname: string | null;
+            };
+            status: components["schemas"]["AdminAlertDeliveryStatus"];
+        };
+        /** @enum {string} */
+        AdminAlertDeliveryStatus: "pending" | "sending" | "sent" | "not_sent" | "failed" | "unconfirmed";
+        /** @enum {string} */
+        AdminAlertNotSentReason: "channel_off" | "not_admin" | "no_consent" | "no_contact" | "sms_daily_limit";
+        /** @enum {string} */
+        AdminAlertUrgency: "urgent" | "regular";
         AdminAwaitingJudgementMarket: {
             /** Format: date-time */
             closeAt: string;
@@ -10282,6 +10330,77 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["AdminRoleChange"][];
+                        meta: components["schemas"]["PageMeta"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListAlerts: {
+        parameters: {
+            query?: {
+                /** @description Opaque; `meta.nextCursor` of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminAlert"][];
                         meta: components["schemas"]["PageMeta"];
                     };
                 };

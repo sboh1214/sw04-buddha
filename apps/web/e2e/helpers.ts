@@ -451,23 +451,26 @@ export async function mailMessageIds(email: string): Promise<string[]> {
   return search.messages.map((message) => message.ID);
 }
 
+/** The text of a Mailpit message. */
+export async function mailText(id: string): Promise<string> {
+  return ((await (await fetch(`${MAILPIT_URL}/api/v1/message/${id}`)).json()) as MailpitMessage)
+    .Text;
+}
+
 /**
  * The verify-email link of the newest Mailpit message addressed to `email` that is not one of
  * `seen` — the ids `mailMessageIds` gave before the mail was asked for, so a sign-up again with an
  * address a closed account freed (#140, account-closure.spec.ts) never reads the first sign-up's
- * mail for the second.
+ * mail for the second. Every fresh message is read, newest first: another mail to the address
+ * meanwhile (an admin alert to a seed admin, ADR-0218) is passed over, not taken for the link.
  */
 export async function verificationLink(
   email: string,
   seen: readonly string[] = [],
 ): Promise<string> {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const newest = (await mailMessageIds(email)).find((id) => !seen.includes(id));
-    if (newest !== undefined) {
-      const message = (await (
-        await fetch(`${MAILPIT_URL}/api/v1/message/${newest}`)
-      ).json()) as MailpitMessage;
-      const match = /https?:\/\/\S+\/verify-email\?\S+/.exec(message.Text);
+    for (const id of (await mailMessageIds(email)).filter((fresh) => !seen.includes(fresh))) {
+      const match = /https?:\/\/\S+\/verify-email\?\S+/.exec(await mailText(id));
       if (match) return match[0];
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -495,16 +498,14 @@ export async function smsMessageIds(phone: string): Promise<string[]> {
 /**
  * The six digits of the newest development SMS to `phone` that is not one of `seen` — the ids
  * `smsMessageIds` gave before the code was requested, so an older text to the same number (a
- * resend, a re-run against a persistent Mailpit) is never read for the new one.
+ * resend, a re-run against a persistent Mailpit) is never read for the new one. Every fresh text
+ * is read, newest first: an urgent admin alert to a seed admin's number meanwhile (ADR-0218) is
+ * passed over, not taken for the code.
  */
 export async function smsCode(phone: string, seen: readonly string[] = []): Promise<string> {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const fresh = (await smsMessageIds(phone)).find((id) => !seen.includes(id));
-    if (fresh !== undefined) {
-      const message = (await (
-        await fetch(`${MAILPIT_URL}/api/v1/message/${fresh}`)
-      ).json()) as MailpitMessage;
-      const match = /인증번호는 (\d{6})입니다/.exec(message.Text);
+    for (const id of (await smsMessageIds(phone)).filter((fresh) => !seen.includes(fresh))) {
+      const match = /인증번호는 (\d{6})입니다/.exec(await mailText(id));
       if (match?.[1] !== undefined) return match[1];
     }
     await new Promise((resolve) => setTimeout(resolve, 250));

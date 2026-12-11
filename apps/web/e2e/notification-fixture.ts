@@ -26,6 +26,28 @@ export interface PriceAlertInput {
   change: number;
 }
 
+/** What one `adminAlert` writes (#397, ADR-0218): an alert for every admin, or the named ones. */
+export interface AdminAlertFixtureInput {
+  type: string;
+  eventKey: string;
+  urgency: 'urgent' | 'regular';
+  /**
+   * The named accounts (`GET /me`'s ids); left out, every admin; empty, nobody — the alert on the
+   * admin list only (ADR-0218 I-12), as `enqueueAdminAlert` reads it.
+   */
+  recipients?: readonly string[];
+}
+
+/** What `enqueueAdminAlert` answered (@buddha/db `AdminAlertEnqueued`). */
+export interface AdminAlertFixtureResult {
+  alertId: string;
+  created: boolean;
+  urgency: 'urgent' | 'regular';
+  delivered: string[];
+  duplicate: string[];
+  skipped: string[];
+}
+
 /**
  * The notifications a spec needs (#53, ADR-0157), made in a native child process
  * (notification-fixture-worker.mjs) — the repository's way to reach a state neither the API nor a
@@ -39,7 +61,9 @@ export interface PriceAlertInput {
  * `notify` answers the ids it made, oldest first; a later call's are newer than an earlier one's.
  * `priceAlert` (#146, ADR-0183 I-20) makes one 가격 변동 알림 with the product's definition
  * (`createTestPriceAlert`) — no producer chain, which needs a fill 24 hours old — and answers its
- * id. `close` ends the child (call it in a `finally`).
+ * id. `adminAlert` (#397, ADR-0218) writes an admin alert through the outbox's write path
+ * (`enqueueAdminAlert`) from this process of its own, as a worker job would, and answers what it
+ * wrote; the API's dispatcher sends it. `close` ends the child (call it in a `finally`).
  */
 export async function notificationFixture({ operationTimeoutMs = 60_000 } = {}) {
   const urls = correctionFixtureUrls();
@@ -131,6 +155,12 @@ export async function notificationFixture({ operationTimeoutMs = 60_000 } = {}) 
   return {
     notify: (input: NotifyInput) => call<string[]>('notify', { ...input }),
     priceAlert: (input: PriceAlertInput) => call<string>('priceAlert', { ...input }),
+    // `recipients` crosses as JSON, and only when given: left out and empty stay apart.
+    adminAlert: ({ recipients, ...input }: AdminAlertFixtureInput) =>
+      call<AdminAlertFixtureResult>('adminAlert', {
+        ...input,
+        ...(recipients === undefined ? {} : { recipients: JSON.stringify(recipients) }),
+      }),
     async close() {
       if (closing) return;
       closing = true;

@@ -69,6 +69,26 @@ describe('createAligoSmsSender', () => {
     });
   });
 
+  it('texts the urgent admin alert’s fixed words the same way (ADR-0218)', async () => {
+    const fetch = answering({ result_code: 1, success_cnt: 1 });
+    await createAligoSmsSender({ credentials, testMode: false, fetch }).sendAdminAlert({
+      to: sms.to,
+    });
+    const body = fetch.mock.calls[0]![1]?.body as URLSearchParams;
+    expect(Object.fromEntries(body)).toMatchObject({
+      receiver: '01098765432',
+      msg: '[buddha] 긴급 관리자 알림이 있습니다. 관리자 화면에서 확인해 주세요.',
+      msg_type: 'SMS',
+    });
+    const refused = answering({ result_code: -101, message: 'denied' });
+    await refusal(
+      createAligoSmsSender({ credentials, testMode: false, fetch: refused }).sendAdminAlert({
+        to: sms.to,
+      }),
+      'refused',
+    );
+  });
+
   it('asks for the test mode when told, and takes a result code written as a string', async () => {
     const fetch = answering({ result_code: '1', message: 'success' });
     await createAligoSmsSender({ credentials, testMode: true, fetch }).sendVerificationCode(sms);
@@ -176,6 +196,17 @@ describe('createDevSmsSender (SMS_PROVIDER=dev)', () => {
     expect(mail?.to).toBe('sms-01098765432@sms.buddha.local');
     expect(mail?.subject).toContain(sms.code);
     expect(mail?.text).toContain(`본인확인 인증번호는 ${sms.code}입니다. 3분 안에`);
+  });
+
+  it('mails the urgent admin alert’s text to the Mailpit address of the number (ADR-0218)', async () => {
+    const mailer = createMemoryMailer();
+    await createDevSmsSender(mailer).sendAdminAlert({ to: sms.to });
+    expect(mailer.messages).toHaveLength(1);
+    const [mail] = mailer.messages;
+    expect(mail?.to).toBe('sms-01098765432@sms.buddha.local');
+    expect(mail?.text).toContain('긴급 관리자 알림이 있습니다.');
+    mailer.failNext(1);
+    await refusal(createDevSmsSender(mailer).sendAdminAlert({ to: sms.to }), 'refused');
   });
 
   it('fails the send when the mail fails, naming neither the number nor the code', async () => {

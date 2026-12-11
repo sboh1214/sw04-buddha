@@ -2787,6 +2787,38 @@ export const copy = {
   adminSmsDate: '날짜',
   adminSmsToday: '오늘',
 
+  // --- admin: 관리자 알림 (#397, ADR-0218) ---
+  // M15-Q5 '긴급 SMS·정기 이메일 — 모두 관리자 화면 목록에도 남김': 알림마다 관리자별 전달 기록(경로·결과·
+  // 보내지 않은 까닭·시도 횟수)을 보이고, 휴대전화 번호·이메일 주소는 보이지 않는다. 운영에서는 개인정보
+  // 처리방침·수집·이용 동의와 맞는지 오너가 답할 때까지 바깥 발송이 꺼져 '보내지 않음 · 발송 꺼짐'으로
+  // 남는다(ADR-0218 결정 7).
+  adminAlerts: '관리자 알림',
+  adminAlertsIntro:
+    '운영 중 생긴 일을 관리자에게 알린 기록입니다. 긴급 알림은 SMS로, 정기 알림은 이메일로 보내고, 보냈든 보내지 않았든 모든 알림이 이 목록에 남습니다. 관리자마다 전달 결과를 보이며, 휴대전화 번호와 이메일 주소는 보이지 않습니다. 시각은 한국 시간입니다.',
+  adminAlertsEmpty: '아직 알림이 없습니다.',
+  adminAlertsUrgent: '긴급',
+  adminAlertsRegular: '정기',
+  adminAlertsChannelSms: 'SMS',
+  adminAlertsChannelEmail: '이메일',
+  adminAlertsStatusPending: '대기',
+  adminAlertsStatusSending: '보내는 중',
+  adminAlertsStatusSent: '보냄',
+  adminAlertsStatusNotSent: '보내지 않음',
+  adminAlertsStatusFailed: '실패',
+  adminAlertsStatusUnconfirmed: '확인 안 됨',
+  adminAlertsReasonChannelOff: '발송 꺼짐',
+  adminAlertsReasonNotAdmin: '관리자 아님',
+  // 필수 동의(개인정보 수집·이용 포함)가 지금 판에 서 있지 않은 관리자 — 온보딩을 마치지 않은 시드 관리자,
+  // 다시 동의를 묻는 새 판에 아직 동의하지 않은 관리자(ADR-0218 I-13).
+  adminAlertsReasonNoConsent: '필수 동의 없음',
+  adminAlertsReasonNoContact: '확인된 연락처 없음',
+  adminAlertsReasonSmsDailyLimit: '하루 SMS 한도',
+  // `시도 2회`
+  adminAlertsAttempts: '시도',
+  adminAlertsAttemptsUnit: '회',
+  adminAlertsEventKey: '사건 키',
+  adminAlertsNoDeliveries: '전달 기록이 없습니다. 이 목록에만 남은 알림입니다.',
+
   // --- admin: 반복 링크 검토 목록 (#187, ADR-0083) ---
   // 오너 결정(ADR-0069 결정 2 #45-15, 결정 4 #187): 같은 사람이 같은 주소를 24시간에 3개 이상의 글·댓글에
   // 쓰거나, 서로 다른 3명 이상이 24시간에 같은 주소를 쓰면 운영자 검토 목록에 올린다. 글은 그대로 보인다.

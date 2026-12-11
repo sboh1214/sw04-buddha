@@ -59,6 +59,8 @@ describe('smsSenderProvider', () => {
 
   it('fails every production send without the 알리고 keys: no fetch, no mail, one warning', async () => {
     const sender = build({ NODE_ENV: 'production' }, mailer);
+    // The admin alert dispatcher records its texts as not sent instead (ADR-0218 결정 7).
+    expect(sender.configured).toBe(false);
     const error = await sender.sendVerificationCode(sms).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(SmsSendError);
     expect((error as SmsSendError).outcome).toBe('refused');
@@ -69,6 +71,7 @@ describe('smsSenderProvider', () => {
 
   it('texts through 알리고 in production, with the configured keys and no test mode', async () => {
     const sender = build({ NODE_ENV: 'production', ...aligo }, mailer);
+    expect(sender.configured).toBe(true);
     await sender.sendVerificationCode(sms);
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, init] = fetch.mock.calls[0]!;
@@ -94,7 +97,9 @@ describe('smsSenderProvider', () => {
   it('mails the code to Mailpit outside production, asking 알리고 nothing', async () => {
     for (const NODE_ENV of ['development', 'test']) {
       const local = createMemoryMailer();
-      await build({ NODE_ENV }, local).sendVerificationCode(sms);
+      const sender = build({ NODE_ENV }, local);
+      expect(sender.configured).toBe(true);
+      await sender.sendVerificationCode(sms);
       expect(local.messages.map((mail) => mail.to)).toEqual([devSmsAddress(sms.to)]);
     }
     expect(fetch).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 /**
- * The notification fixture's child process (#53, ADR-0157; notification-fixture.ts forks it). #53
+ * The notification fixture's child process (#53, ADR-0157; notification-fixture.ts forks it), and
+ * the admin alert outbox's writer for the specs (#397, ADR-0218: `adminAlert`). #53
  * ships no notification type and no producer (52-20), so nothing the API or a browser can do makes
  * a notification: this delivers the tests' own type through the real write path
  * (`createTestNotification`, @buddha/db/test — `createNotifications` with the test definitions,
@@ -40,8 +41,10 @@ async function startWorker() {
   // Validate before importing the DB graph or opening a connection, even for direct invocation.
   const urls = correctionFixtureUrls();
   if (!process.send) throw new Error('Notification E2E fixture requires a parent IPC channel');
-  const [{ createDb, closeDb }, { createTestNotification, createTestPriceAlert }] =
-    await Promise.all([import('@buddha/db'), import('@buddha/db/test')]);
+  const [
+    { createDb, closeDb, enqueueAdminAlert },
+    { createTestNotification, createTestPriceAlert },
+  ] = await Promise.all([import('@buddha/db'), import('@buddha/db/test')]);
   const db = createDb(urls.appUrl, {
     max: 2,
     applicationName: 'e2e-notifications',
@@ -106,6 +109,22 @@ async function startWorker() {
         throw new Error(`Notification E2E fixture was answered ${outcome.kind}`);
       }
       return outcome.id;
+    }
+    if (name === 'adminAlert') {
+      // #397 (ADR-0218): an admin alert through the outbox's one write path, from a process of its
+      // own as buddha_app — as a worker job writes one — so the API's dispatcher is what sends it.
+      // `recipients` is the named accounts as JSON, passed on as given — `[]` names nobody (the
+      // alert on the admin list only, ADR-0218 I-12) — or absent for every admin. The write
+      // path's schema refuses anything but a list of ids.
+      const result = await enqueueAdminAlert(db, {
+        type: String(args.type),
+        eventKey: String(args.eventKey),
+        urgency: String(args.urgency),
+        ...(args.recipients === undefined
+          ? {}
+          : { recipients: JSON.parse(String(args.recipients)) }),
+      });
+      return { ...result };
     }
     throw new Error('Unknown notification E2E fixture operation');
   }

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AccountClosureModule } from './account-closure/account-closure.module.js';
 import { AdminAccountsModule } from './admin-accounts/admin-accounts.module.js';
+import { AdminAlertsModule } from './admin-alerts/admin-alerts.module.js';
 import { AdminModule } from './admin/admin.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -142,6 +143,9 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // 가입 허용 목록 (#330, ADR-0174): the admins' /admin/signup-allowlist and its clear's approval.
     // After the modules above, so the document keeps their routes where they were.
     SignupAllowlistModule,
+    // 관리자 알림 (#397, ADR-0218): the admin alert dispatcher and the admins' /admin/alerts. After
+    // the modules above, so the document keeps their routes where they were.
+    AdminAlertsModule,
   ],
   controllers: [HealthController],
 })

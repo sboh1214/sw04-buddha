@@ -21,10 +21,20 @@ export function verificationCodeSms(input: { code: string; expiresInMinutes: num
 }
 
 /**
+ * 관리자 알림 (#397, ADR-0218): an urgent alert waits on the admin screen (M15-Q5 '긴급 SMS'). Fixed
+ * words only — what happened is on the screen, so no producer's value and no member's data reaches
+ * the text.
+ */
+export function adminAlertSms(): SmsContent {
+  return { text: `[${SERVICE_NAME}] 긴급 관리자 알림이 있습니다. 관리자 화면에서 확인해 주세요.` };
+}
+
+/**
  * Every SMS template, by name: functions declared in this file. The senders text what these
  * build and nothing else; a new text is a new line here, with its example inputs in
  * templates.test.ts, which the compiler asks for.
  */
 export const SMS_TEMPLATES = {
   verificationCode: verificationCodeSms,
+  adminAlert: adminAlertSms,
 } as const satisfies Record<string, (input: never) => SmsContent>;
