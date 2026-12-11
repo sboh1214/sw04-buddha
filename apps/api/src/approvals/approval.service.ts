@@ -6,6 +6,7 @@ import {
   approvalReasonSchema,
   type ApprovalRefusal,
   type ApprovalStatus,
+  requesterMayDecide,
 } from '@buddha/shared';
 import { and, eq, notInArray } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
@@ -50,7 +51,7 @@ export function approvalNotAllowed(reason: ApprovalRefusal): AppError {
     decided: 'The request was decided already',
     retracted: 'The request was retracted by its requester',
     not_requester: 'Only the requester can retract the request',
-    // A market review's own exclusions (#78, ADR-0099), refused by MarketAdminService first.
+    // A market review's exclusions (#78, ADR-0099), refused by no consumer since ADR-0219.
     creator: 'The creator of the market cannot decide its review',
     editor: 'An admin who edited the market cannot decide its review',
     // A market's rule supplement (#80, ADR-0101), a pause's next path (#114) and a judgement's
@@ -77,7 +78,10 @@ function parseReason(reason: string): string {
  * The two-person rule (#171; approvals.ts in @buddha/shared): a request, then exactly one decision
  * by an admin who is not its requester. Refused always and everywhere — no environment, flag or
  * role lets the requester decide (owner decision 2026-10-13), and migration 0021 refuses it again
- * at the database. Every step keeps who, when (the database clock) and why.
+ * at the database. The one-admin kinds alone (ONE_ADMIN_APPROVAL_KINDS — the market review,
+ * ADR-0219) take their requester's decision too, by its kind, as migration 0088's CHECK does;
+ * the decider is an admin now all the same. Every step keeps who, when (the database clock) and
+ * why.
  *
  * What the shared rule leaves to each consumer (#78, #152, #144, #130, #139, …): the kinds, what
  * runs on approval, and the rest of a request's life — expiry, retraction, a requester who lost
@@ -237,7 +241,8 @@ export class ApprovalService {
   /**
    * The decision, under the shared admin-roles lock so the decider's role cannot be revoked
    * between the check and the commit: FORBIDDEN unless the decider holds the admin role NOW,
-   * NOT_FOUND for no such request, APPROVAL_NOT_ALLOWED `requester` when the decider requested it,
+   * NOT_FOUND for no such request, APPROVAL_NOT_ALLOWED `requester` when the decider requested it
+   * and its kind is two-person (not `requesterMayDecide`, ADR-0219),
    * `retracted` when its requester retracted it and `decided` when it was decided (the row is
    * locked, so of two decisions at once the second finds the first). The decision is timed
    * strictly after its request.
@@ -253,7 +258,9 @@ export class ApprovalService {
     return executor.transaction(async (tx) => {
       await this.assertAdmin(tx, deciderId);
       const request = await this.lockRequest(tx, id);
-      if (request.requestedBy === deciderId) throw approvalNotAllowed('requester');
+      if (request.requestedBy === deciderId && !requesterMayDecide(request.kind)) {
+        throw approvalNotAllowed('requester');
+      }
       if (request.status === 'retracted') throw approvalNotAllowed('retracted');
       if (request.status !== 'pending') throw approvalNotAllowed('decided');
 

@@ -34,7 +34,6 @@ import {
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_TAGS_MIN,
-  marketReviewExclusion,
   PRICE_PROTECTION_TICKS_SETTING,
   marketSlugSchema,
   missingOpenItems,
@@ -445,29 +444,6 @@ async function pendingReview(tx: Tx, marketId: string): Promise<ReviewRequest> {
     });
   }
   return pending[0]!;
-}
-
-/**
- * Who may not approve or reject a review (#78, ADR-0093 decision 2 #172 item 5), checked before
- * ApprovalService's own rule so the refusal names the first that holds, in MARKET_REVIEW_EXCLUSIONS
- * order (`marketReviewExclusion`): the creator, then an admin with a `market_update` or
- * `market_reschedule` record on the market at any time (`marketEditors`), then the submitter — APPROVAL_NOT_ALLOWED `creator`,
- * `editor` or `requester`. Under the market lock, so no edit lands between the check and the
- * decision (an edit needs a draft, and the market is in REVIEW).
- */
-async function assertMayDecide(
-  tx: Tx,
-  adminId: string,
-  row: MarketRow,
-  request: ReviewRequest,
-): Promise<void> {
-  const editors = await marketEditors(tx, row.id);
-  const exclusion = marketReviewExclusion(adminId, {
-    createdBy: row.createdBy,
-    editorIds: editors.map((editor) => editor.id),
-    requestedBy: request.requestedBy.id,
-  });
-  if (exclusion !== null) throw approvalNotAllowed(exclusion);
 }
 
 /**
@@ -1134,13 +1110,15 @@ export class MarketAdminService {
    * 승인 (#78; #172 items 4·5): review → scheduled. Anything but REVIEW is refused naming `status`
    * — so of an approval and another write at once, the second finds what the first left. Then the
    * request the admin reviewed, which must still be the pending one (`assertReviewedRequest`: a
-   * market sent back and submitted again is a new request), then the deciding admin's exclusions,
-   * before the two-person rule's own (`assertMayDecide`), then the open-items check again at the
+   * market sent back and submitted again is a new request), then the open-items check again at the
    * gap the submission stored — a category hidden since refuses it (OPEN_ITEMS_MISSING) — and a
    * close still ahead (`closeAt`). The checklist was complete when the body parsed
    * (VALIDATION_ERROR on `checklist` before anything is read); the `approved` event and
    * `market_approve` keep it in MARKET_REVIEW_CHECKLIST order, with the request and the reason the
-   * request's decision keeps too.
+   * request's decision keeps too. Any one admin approves — the creator, an editor and the
+   * submitter too (ADR-0219, N07 §4.3: the review is one admin's, ONE_ADMIN_APPROVAL_KINDS; they
+   * stay a record in `AdminMarket.review` and the 검수 기록); ApprovalService still refuses a
+   * non-admin (FORBIDDEN) and a request decided or retracted already.
    *
    * Approved at or after its scheduled open, the market opens in the same transaction at the
    * decision instant (#21, ADR-0100; ADR-0093 decision 2 #172 item 6 '승인하는 즉시 연다'):
@@ -1163,7 +1141,6 @@ export class MarketAdminService {
       if (current.status !== 'review') throw wrongStatus(current.status);
       const request = await pendingReview(tx, id);
       await assertReviewedRequest(tx, id, request, body.requestId);
-      await assertMayDecide(tx, adminId, current, request);
       const tags = await marketTagNames(tx, id);
       const sources = await readMarketSources(tx, id);
       const category = await readCategorySelectability(tx, current.categoryId);
@@ -1218,8 +1195,8 @@ export class MarketAdminService {
   /**
    * 반려 (#78; #173 item 1, #172 item 4): review → draft, with one of MARKET_REJECT_REASONS and the
    * description the creator reads in the 검수 기록. Refused as the approval is: `status`, then the
-   * request the admin reviewed (`assertReviewedRequest`), then the deciding admin's exclusions
-   * (`assertMayDecide`); nothing else is asked. Rejects the request
+   * request the admin reviewed (`assertReviewedRequest`); nothing else is asked, and any one admin
+   * rejects, the submitter too (ADR-0219). Rejects the request
    * with the description as its reason and clears the stored lead-close gap: the draft is checked
    * again against the setting in force at its next submission. Not public before or after: nothing
    * is published.
@@ -1235,7 +1212,6 @@ export class MarketAdminService {
       if (current.status !== 'review') throw wrongStatus(current.status);
       const request = await pendingReview(tx, id);
       await assertReviewedRequest(tx, id, request, body.requestId);
-      await assertMayDecide(tx, adminId, current, request);
       const decided = await this.approvals.reject(adminId, request.id, body.reason, tx);
       const now = decisionInstant(decided);
       const detail = {
@@ -1389,8 +1365,8 @@ export class MarketAdminService {
    * on `scheduledOpenAt`, 'unchanged'; an instant at or after the close in whole minutes is the
    * order refusal the PATCH gives (`assertTimeOrder`: both ends, `scheduledOpenAt` first), the
    * only rule the scheduled open is an end of. An `open_rescheduled` event (no status change, as
-   * `rules_edited`) and `market_reschedule`, each `{before, after, reason}`; its admin counts as an
-   * editor in a later review cycle (`marketEditors`).
+   * `rules_edited`) and `market_reschedule`, each `{before, after, reason}`; its admin is shown as
+   * an editor in a later review cycle (`marketEditors`, a record since ADR-0219).
    *
    * An instant at or before now is allowed, and opens the market in the same transaction (#21,
    * ADR-0100): there is no early-open action — to open sooner an admin moves the scheduled open

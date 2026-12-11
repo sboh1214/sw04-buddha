@@ -683,7 +683,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** review → scheduled (승인) by an admin who neither created, edited nor submitted the market, every checklist item confirmed, with a reason; the open-items check and the close are checked again. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open */
+        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — every checklist item confirmed, with a reason; the open-items check and the close are checked again. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open */
         post: operations["adminApproveMarket"];
         delete?: never;
         options?: never;
@@ -1247,7 +1247,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** review → draft (반려) by an admin who may approve it, with a reason from the list and a description the creator reads in the review log */
+        /** review → draft (반려) by any one admin, as the approval, with a reason from the list and a description the creator reads in the review log */
         post: operations["adminRejectMarket"];
         delete?: never;
         options?: never;
@@ -1350,7 +1350,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** draft → review (검수 제출): refused with OPEN_ITEMS_MISSING when the open-items check finds the title, a rule item, a time, the time order, the lead close, the category or the tags missing, then with a past closeAt; opens the review request another admin decides, stores the lead-close gap it checked against and locks the content (no edit in review or scheduled) */
+        /** draft → review (검수 제출): refused with OPEN_ITEMS_MISSING when the open-items check finds the title, a rule item, a time, the time order, the lead close, the category or the tags missing, then with a past closeAt; opens the review request any one admin decides, stores the lead-close gap it checked against and locks the content (no edit in review or scheduled) */
         post: operations["adminSubmitMarket"];
         delete?: never;
         options?: never;

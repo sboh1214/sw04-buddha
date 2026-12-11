@@ -4,11 +4,29 @@
  * a request is decided once, and the requester, the decider, both instants and both reasons are
  * kept — the decision strictly after the request, even when the clock steps back in between. A
  * retraction (a consumer's choice, #139) is the requester's alone, of a pending request, and
- * closes it to every decision. Skips when TEST_* are unset.
+ * closes it to every decision. The market review alone is one admin's (ADR-0219): its requester
+ * decides it, while every other kind the code writes still refuses its requester. Skips when
+ * TEST_* are unset.
  */
 import { randomUUID } from 'node:crypto';
 import { type Db, schema } from '@buddha/db';
 import { createUser } from '@buddha/db/test';
+import {
+  ACCOUNT_RESTRICTION_APPROVAL_KINDS,
+  MARKET_CANCEL_APPROVAL_KIND,
+  MARKET_JUDGEMENT_APPROVAL_KIND,
+  MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
+  MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
+  MARKET_MAKER_CONTROL_KIND,
+  MARKET_PAUSE_DECISION_APPROVAL_KIND,
+  MARKET_REVIEW_APPROVAL_KIND,
+  MARKET_SUPPLEMENT_APPROVAL_KIND,
+  RECONCILIATION_CORRECTION_APPROVAL_KIND,
+  RECONCILIATION_RECOVERY_APPROVAL_KIND,
+  RELEASE_SETTING_CHANGE_APPROVAL_KIND,
+  SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
+  TREASURY_ISSUE_APPROVAL_KIND,
+} from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../common/errors/app-error.js';
@@ -59,9 +77,9 @@ describe.skipIf(!hasTestInfra)('ApprovalService (integration)', () => {
     clock.shiftMs = 0;
   });
 
-  const open = (by = requester) =>
+  const open = (by = requester, kind = KIND) =>
     approvals.request({
-      kind: KIND,
+      kind,
       targetType: 'market',
       targetId: randomUUID(),
       payload: { note: '시험' },
@@ -111,6 +129,69 @@ describe.skipIf(!hasTestInfra)('ApprovalService (integration)', () => {
       });
     }
     expect(await rows()).toEqual([request]);
+  });
+
+  it('lets the requester decide a market review alone, approve and reject alike (ADR-0219)', async () => {
+    for (const decide of ['approve', 'reject'] as const) {
+      const request = await open(requester, MARKET_REVIEW_APPROVAL_KIND);
+      const decided = await approvals[decide](requester, request.id, '혼자 검수');
+      expect(decided).toMatchObject({
+        status: decide === 'approve' ? 'approved' : 'rejected',
+        requestedBy: requester,
+        decidedBy: requester,
+        decisionReason: '혼자 검수',
+      });
+      // Decided once all the same, and only by an admin.
+      expect(await refusal(approvals.approve(requester, request.id, '다시'))).toEqual({
+        code: 'APPROVAL_NOT_ALLOWED',
+        detail: 'decided',
+      });
+    }
+    const pending = await open(requester, MARKET_REVIEW_APPROVAL_KIND);
+    expect(await refusal(approvals.approve(member, pending.id, '회원'))).toEqual({
+      code: 'FORBIDDEN',
+      detail: undefined,
+    });
+    // The submitter revoked since decides nothing: the role is read at the decision.
+    await t.db
+      .update(schema.profiles)
+      .set({ role: 'user' })
+      .where(eq(schema.profiles.userId, requester));
+    expect(await refusal(approvals.approve(requester, pending.id, '회수된 관리자'))).toEqual({
+      code: 'FORBIDDEN',
+      detail: undefined,
+    });
+    expect((await approvals.get(pending.id)).status).toBe('pending');
+  });
+
+  it('keeps every other kind two-person: its requester is refused, approve and reject alike', async () => {
+    // 판정·금고 발행·봇 제어·출시 설정 변경 and the rest still need another admin (ADR-0219 결정 3);
+    // the bot's headcount is #420·#422's to change, with their own ADR.
+    for (const kind of [
+      ...Object.values(ACCOUNT_RESTRICTION_APPROVAL_KINDS),
+      MARKET_SUPPLEMENT_APPROVAL_KIND,
+      MARKET_PAUSE_DECISION_APPROVAL_KIND,
+      MARKET_JUDGEMENT_APPROVAL_KIND,
+      MARKET_CANCEL_APPROVAL_KIND,
+      MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
+      MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
+      TREASURY_ISSUE_APPROVAL_KIND,
+      MARKET_MAKER_CONTROL_KIND,
+      RECONCILIATION_RECOVERY_APPROVAL_KIND,
+      RECONCILIATION_CORRECTION_APPROVAL_KIND,
+      'fill_classification',
+      RELEASE_SETTING_CHANGE_APPROVAL_KIND,
+      SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
+    ]) {
+      const request = await open(requester, kind);
+      for (const decide of ['approve', 'reject'] as const) {
+        expect(await refusal(approvals[decide](requester, request.id, '내가 결정')), kind).toEqual({
+          code: 'APPROVAL_NOT_ALLOWED',
+          detail: 'requester',
+        });
+      }
+      expect((await approvals.get(request.id)).status, kind).toBe('pending');
+    }
   });
 
   it("takes another admin's approval and keeps requester, decider, instants and reasons", async () => {

@@ -85,8 +85,10 @@ function isOpenItem(value: unknown): value is OpenItem {
  * in its own transaction — the prepare through `MarketAdminService.prepareSeedMarket`, the approval
  * through the unchanged single approval (`MarketAdminService.approve`) — so a refusal for one
  * market is that market's result and the rest go on, and the answer lists every market in the
- * order sent. Nothing here bypasses a rule of the single routes: the two-person control, the
- * review's exclusions, the open-items check and the open's own gates all hold per market.
+ * order sent. Nothing here bypasses a rule of the single routes: the review's approval (one
+ * admin's since ADR-0219), the open-items check and the open's own gates all hold per market. The
+ * prepare still asks for another admin to approve (`no_approver`, ADR-0213) — P12's (#405) to
+ * revisit; ADR-0219 left it as it was.
  */
 @Injectable()
 export class SeedOpeningService {
