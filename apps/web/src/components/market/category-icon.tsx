@@ -12,12 +12,14 @@ import { CATEGORY_SLUGS, type CategorySlug } from '@buddha/shared';
  * "경제" to a sighted reader would only be noise to a screen reader that just heard the word.
  *
  * The tint per category is a Chakra palette's `subtle`/`fg` pair, so it survives both modes
- * without a measurement of its own: those pairs are what Chakra's own `subtle` badge paints.
+ * without a measurement of its own: those pairs are what Chakra's own `subtle` badge paints. None
+ * is brand, whose hue is the design's (ADR-0217): 경제 was, and read as 테크's blue under clean and
+ * as 정치's orange under 돌맹, so it is green now.
  */
 
 /** Which glyph and tint a category takes; a slug the tree does not know gets the neutral pair. */
-const PALETTE: Record<CategorySlug, string> = {
-  economy: 'brand',
+export const CATEGORY_PALETTE: Readonly<Record<CategorySlug, string>> = {
+  economy: 'green',
   culture: 'purple',
   entertainment: 'pink',
   tech: 'blue',
@@ -50,7 +52,7 @@ export function CategoryIcon({
   size = 28,
   ...rest
 }: CategoryIconProps) {
-  const palette = isTopLevel(slug) ? PALETTE[slug] : 'gray';
+  const palette = isTopLevel(slug) ? CATEGORY_PALETTE[slug] : 'gray';
   return (
     <Box
       aria-hidden="true"

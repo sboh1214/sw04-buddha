@@ -46,7 +46,8 @@ export function PinnedNotices() {
       as="section"
       aria-label={copy.noticesLabel}
       data-refresh-failed={view.refreshFailed ? 'true' : undefined}
-      borderWidth="1px"
+      borderWidth="card"
+      boxShadow="card"
       borderColor="border.subtle"
       borderRadius="card"
       bg="surface.card"

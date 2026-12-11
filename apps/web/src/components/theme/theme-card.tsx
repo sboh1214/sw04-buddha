@@ -47,7 +47,8 @@ export function ThemeCard({
   return (
     <LinkBox
       as="article"
-      borderWidth="1px"
+      borderWidth="card"
+      boxShadow="card"
       borderRadius="card"
       bg="surface.card"
       p="4"

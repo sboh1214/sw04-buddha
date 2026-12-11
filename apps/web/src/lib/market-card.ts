@@ -24,9 +24,9 @@ export interface OutcomeRow {
   /** The visible label, `copy.yes` / `copy.no`: the words that carry the meaning (PLAN 11.2). */
   label: string;
   /**
-   * The bar's colour token. `row.first`/`row.second` (Kalshi's green and blue pair) rather than
-   * the `yes`/`no` palettes: theme/system.ts says why — the label beside it carries the meaning,
-   * and the pair is what Kalshi draws on every tile.
+   * The bar's colour token, `row.first`/`row.second`: the design's pair (ADR-0217 I-3) — Kalshi's
+   * green and blue in `current`, the YES and NO strokes in clean and 돌맹. theme/system.ts says
+   * why it is no contrast pair: the label beside it carries the meaning.
    */
   accent: 'row.first' | 'row.second';
   /** What the row reads at the last fill's price, or `null` before the first fill (N02 §5). */
@@ -53,7 +53,8 @@ export function noPrice(lastPrice: number): number {
 }
 
 /**
- * The two rows in the order the tile draws them: YES (green, first) then NO (blue, second).
+ * The two rows in the order the tile draws them: YES (`row.first`) then NO (`row.second`), in the
+ * design's colours (ADR-0217 I-3).
  * `null` — no fill yet — gives the same two rows with no reading, never a made-up one.
  */
 export function outcomeRows(lastPrice: number | null): [OutcomeRow, OutcomeRow] {

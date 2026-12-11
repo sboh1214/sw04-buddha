@@ -31,8 +31,9 @@ export function useColorModeValue<T>(light: T, dark: T) {
  *
  * A ghost pill, 36px tall like the header's primary items (ADR-0041): it sits in row 1 between
  * the search field and the auth buttons, and an outlined button there would read as a fourth
- * auth control. `fg` and the `surface.hover` wash rather than the ghost variant's brand green
- * and green tint, so it takes the same hover as the pills beside it.
+ * auth control. `fg` and the `surface.hover` wash rather than the ghost variant's brand text
+ * and brand tint (the design's colour, ADR-0217), so it takes the same hover as the pills beside
+ * it.
  */
 export function ColorModeButton(props: ButtonProps) {
   const { colorMode, toggleColorMode } = useColorMode();

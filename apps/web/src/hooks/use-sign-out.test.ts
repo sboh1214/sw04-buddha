@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keepSessionCommentDraft } from '@/lib/comment-drafts';
+import { DESIGN_PREVIEW_KEY } from '@/lib/design-preview';
 import { keepSessionOrderDraft, readSessionOrderDraft } from '@/lib/order-drafts';
 import { initialOrderInput } from '@/lib/order-panel';
 import { keepSessionOrderRequest, readSessionOrderRequest } from '@/lib/order-requests';
@@ -123,10 +124,13 @@ describe('forgetAccountInTab', () => {
 
   it('empties the query cache and every draft kept in the tab, and nothing else of the tab', () => {
     const storage = new MemoryStorage();
-    vi.stubGlobal('window', { sessionStorage: storage });
+    const dispatchEvent = vi.fn(() => true);
+    vi.stubGlobal('window', { sessionStorage: storage, dispatchEvent });
     const account = '0b1c2d3e-0000-4000-8000-000000000001';
     const elsewhere = 'not-a-draft';
     storage.setItem(elsewhere, 'kept');
+    // An admin's design preview (#396, ADR-0217 결정 9), kept with the account that picked it.
+    storage.setItem(DESIGN_PREVIEW_KEY, JSON.stringify({ design: 'dolmaeng', account }));
     expect(
       keepSessionPostDraft(
         { kind: 'new', marketId: '0b1c2d3e-0000-4000-8000-000000000002' },
@@ -175,12 +179,14 @@ describe('forgetAccountInTab', () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(['me'], { id: account });
     queryClient.setQueryData(['me', 'closure'], { coin: 0 });
-    expect(storage.items.size).toBe(8);
+    expect(storage.items.size).toBe(9);
 
     forgetAccountInTab(queryClient);
 
     expect(queryClient.getQueryCache().getAll()).toEqual([]);
     expect([...storage.items.keys()]).toEqual([elsewhere]);
+    // The preview's screens hear it go.
+    expect(dispatchEvent).toHaveBeenCalledOnce();
     expect(readSessionOrderDraft(market.id)).toBeNull();
     expect(readSessionOrderRequest(account, market.id)).toBeNull();
   });

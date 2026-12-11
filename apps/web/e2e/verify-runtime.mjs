@@ -49,7 +49,18 @@ export async function verifyBrowserRuntime(baseURL) {
         fontTimer = setTimeout(() => reject(new Error('Korean font readiness timed out')), 30_000);
       }),
     ]).finally(() => clearTimeout(fontTimer));
-    assert.match(loaded.family, /^['"]?Pretendard Variable['"]?(?:,|$)/);
+    // The design's font stack (apps/web/src/theme/designs.ts) may name Apple's system fonts first
+    // (the clean design, ADR-0217); a non-Apple host such as CI's has none, so the first family
+    // it can draw must be the bundled Pretendard. Chromium on a Mac writes `BlinkMacSystemFont`
+    // as `"system-ui"`, so, like the glyph check below, this holds only off a Mac.
+    const APPLE_ONLY_FAMILIES = ['-apple-system', 'BlinkMacSystemFont', 'Apple SD Gothic Neo'];
+    const families = loaded.family
+      .split(',')
+      .map((name) => name.trim().replace(/^['"]|['"]$/g, ''));
+    assert.equal(
+      families.find((name) => !APPLE_ONLY_FAMILIES.includes(name)),
+      'Pretendard Variable',
+    );
     assert(loaded.faces.length > 0, 'The app must declare a matching Korean font face');
     assert(
       loaded.faces.every((face) => face.status === 'loaded'),
@@ -58,6 +69,8 @@ export async function verifyBrowserRuntime(baseURL) {
 
     // FontFaceSet.check() can succeed with fallback glyphs. Chromium's actual rendered
     // font list proves these Hangul glyphs came from the app's custom Pretendard font.
+    // On a Mac they come from Apple SD Gothic Neo instead, which the clean stack names first
+    // (ADR-0217), so this holds only on a host without Apple's fonts, such as CI's Linux runner.
     const session = await page.context().newCDPSession(page);
     await session.send('DOM.enable');
     await session.send('CSS.enable');

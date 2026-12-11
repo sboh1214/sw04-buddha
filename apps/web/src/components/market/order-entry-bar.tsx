@@ -87,7 +87,7 @@ export function OrderEntryBar() {
         py="3"
         // 12px, the 44px buttons, 12px, and the 1px rule: the number the scroll padding counts.
         h={`${String(ORDER_ENTRY_BAR_HEIGHT_PX)}px`}
-        bg="bg"
+        bg="surface.header"
         borderTopWidth="1px"
         css={{
           // The band under the two bars is outside the place the focus is scrolled to. `auto`

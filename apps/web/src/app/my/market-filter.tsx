@@ -104,7 +104,14 @@ export function MarketFilterBar({
       </HStack>
 
       {picking && market === undefined && (
-        <Box borderWidth="1px" borderColor="border.subtle" borderRadius="card" p="4" maxW="640px">
+        <Box
+          borderWidth="card"
+          boxShadow="card"
+          borderColor="border.subtle"
+          borderRadius="card"
+          p="4"
+          maxW="640px"
+        >
           <MarketPicker
             prompt={prompt}
             onPick={(picked) => {

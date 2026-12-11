@@ -339,7 +339,8 @@ function ItemCard({ testId, children }: { testId: string; children: ReactNode })
       as="article"
       gap="1.5"
       p="3"
-      borderWidth="1px"
+      borderWidth="card"
+      boxShadow="card"
       borderColor="border.subtle"
       borderRadius="card"
       data-testid={testId}
