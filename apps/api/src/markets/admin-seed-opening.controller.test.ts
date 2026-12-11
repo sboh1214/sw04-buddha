@@ -401,9 +401,12 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
         requestedBy: second.id,
         status: 'pending',
       });
-      // The batch in the request's immutable payload, with the version the review approves.
+      // The batch in the request's immutable payload, with the version the review approves and
+      // the 내용 버전 submitted (#399: the seed's 1, 2 with the liquidity version) the batch's
+      // approval names.
       expect(request!.payload).toEqual({
         title: market.title,
+        version: 2,
         bulkBatchId: batchId,
         liquidityVersion: 1,
       });
@@ -413,6 +416,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
         status: 'review',
         scheduledOpenAt: new Date(openAt),
         currentLiquidityVersion: 1,
+        contentVersion: 2,
         priceProtectionTicks: TEST_PRICE_PROTECTION_TICKS,
       });
       expect(
@@ -669,8 +673,18 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       ['approved', third.id],
       ['opened', third.id],
     ]);
+    // The 내용 버전 the prepare submitted, approved with what changed since the seed: the
+    // preparer's liquidity version (#399, ADR-0220).
+    const record = {
+      version: 2,
+      sinceVersion: null,
+      changedItems: ['liquidity'],
+      editorIds: [second.id],
+    };
+    expect(opened.events.at(-2)!.payload).toMatchObject(record);
     expect(opened.actions.find((action) => action.type === 'market_approve')).toMatchObject({
       adminId: third.id,
+      payload: record,
     });
     // The allocation of the opened one's budget, and none for the market the treasury fell short of.
     const allocations = await t.db

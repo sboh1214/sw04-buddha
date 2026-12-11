@@ -1,16 +1,21 @@
 import { schema, type Db } from '@buddha/db';
 import {
+  CONTENT_VERSION_ITEMS,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_EVENT_TYPES,
   MARKET_REVIEW_UNFINISHED_STATUSES,
+  contentItemsInOrder,
   decodeKeyset,
   encodeKeyset,
+  recordedContentVersion,
   type AdminAccountActor,
   type AdminActionType,
+  type AdminMarketContentVersion,
   type AdminMarketReview,
   type AdminMarketReviewItem,
+  type ContentVersionItem,
   type CursorQuery,
   type MarketRejectReason,
   type MarketReviewChecklistItem,
@@ -160,6 +165,114 @@ export async function marketEditors(
   return rows.map((row) => actor(row.id, row.nickname));
 }
 
+// ---- 내용 버전 (#399, ADR-0220) --------------------------------------------------------------
+/**
+ * The 내용 버전 an `admin_actions` row's record made (`newContentVersion.version`, ContentVersionRecord
+ * of @buddha/shared), null on a row that made none — every row written before #399 among them.
+ */
+const recordedVersion = sql<
+  number | null
+>`(${adminActions.payload} -> 'newContentVersion' ->> 'version')::integer`;
+
+/** The records that make a 내용 버전: the creation (version 1) and an edit or a liquidity version. */
+const CONTENT_VERSION_ACTIONS: AdminActionType[] = ['market_create', 'market_update'];
+
+const isContentVersionItem = (value: unknown): value is ContentVersionItem =>
+  (CONTENT_VERSION_ITEMS as readonly unknown[]).includes(value);
+
+/** A record's `newContentVersion.changedItems`, the items this build knows. */
+function recordedItems(payload: Record<string, unknown> | null): ContentVersionItem[] {
+  const record = payload?.['newContentVersion'];
+  if (typeof record !== 'object' || record === null) return [];
+  const items = (record as Record<string, unknown>)['changedItems'];
+  return Array.isArray(items) ? items.filter(isContentVersionItem) : [];
+}
+
+/** The market's records of the versions `after` < version <= `upTo`, by version. */
+async function contentVersionRecords(
+  executor: Executor,
+  marketId: string,
+  after: number,
+  upTo: number,
+) {
+  if (upTo <= after) return [];
+  // One record per version, written in version order under the market lock.
+  return executor
+    .select({
+      adminId: adminActions.adminId,
+      nickname: profiles.nickname,
+      payload: adminActions.payload,
+      createdAt: adminActions.createdAt,
+    })
+    .from(adminActions)
+    .leftJoin(profiles, eq(profiles.userId, adminActions.adminId))
+    .where(
+      and(
+        eq(adminActions.targetType, 'market'),
+        eq(adminActions.targetId, marketId),
+        inArray(adminActions.type, CONTENT_VERSION_ACTIONS),
+        sql`${recordedVersion} > ${after}`,
+        sql`${recordedVersion} <= ${upTo}`,
+      ),
+    )
+    .orderBy(recordedVersion);
+}
+
+/**
+ * The 내용 버전 the market's latest approval approved (its `approved` event's, version 1 for one
+ * from before #399 — `recordedContentVersion`), null when it was never approved. Read by the next
+ * approval under the market lock, before it writes its own event.
+ */
+export async function lastApprovedContentVersion(
+  executor: Executor,
+  marketId: string,
+): Promise<number | null> {
+  const [row] = await executor
+    .select({ payload: marketEvents.payload })
+    .from(marketEvents)
+    .where(and(eq(marketEvents.marketId, marketId), eq(marketEvents.type, 'approved')))
+    .orderBy(desc(marketEvents.id))
+    .limit(1);
+  return row === undefined ? null : recordedContentVersion(row.payload);
+}
+
+/**
+ * What the versions `after` < version <= `upTo` changed (an approval's MarketApprovedPayload): the
+ * items, in CONTENT_VERSION_ITEMS order, each once, and the admins who made them, the first first.
+ * Walks `admin_actions_market_target_idx` (migration 0052), as `marketEditors`.
+ */
+export async function contentVersionChanges(
+  executor: Executor,
+  marketId: string,
+  after: number,
+  upTo: number,
+): Promise<{ changedItems: ContentVersionItem[]; editorIds: string[] }> {
+  const records = await contentVersionRecords(executor, marketId, after, upTo);
+  return {
+    changedItems: contentItemsInOrder(records.flatMap((record) => recordedItems(record.payload))),
+    editorIds: [...new Set(records.map((record) => record.adminId))],
+  };
+}
+
+/**
+ * `AdminMarket.review.contentVersion`: the market's current 내용 버전 and the record that made it —
+ * its items, its admin and its instant; none for version 1 of a market from before #399, whose
+ * content migration 0089 found (no record names a version).
+ */
+async function readContentVersion(
+  executor: Executor,
+  row: MarketRow,
+): Promise<AdminMarketContentVersion> {
+  const version = row.contentVersion;
+  const [record] = await contentVersionRecords(executor, row.id, version - 1, version);
+  return {
+    version,
+    changedItems: record ? recordedItems(record.payload) : [],
+    by: record ? actor(record.adminId, record.nickname) : null,
+    at: record ? record.createdAt.toISOString() : null,
+  };
+}
+
 /**
  * The checklist's 중복 aid (#172 item 4): the other markets in MARKET_REVIEW_UNFINISHED_STATUSES
  * with the same YES condition and the same event deadline (the same instant), the oldest first;
@@ -191,20 +304,31 @@ const isChecklistItem = (value: unknown): value is MarketReviewChecklistItem =>
 const isRejectReason = (value: unknown): value is MarketRejectReason =>
   (MARKET_REJECT_REASONS as readonly unknown[]).includes(value);
 
+/** A version a payload names, or null. */
+function versionOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : null;
+}
+
 /**
  * One review event as the 검수 기록 shows it: each field from the payload its type writes
- * (enums.ts, MarketAdminService), null where the type carries none or the payload lacks it.
+ * (enums.ts, MarketAdminService), null where the type carries none or the payload lacks it. A
+ * submission's and an approval's 내용 버전 is 1 when its payload names none (before #399,
+ * `recordedContentVersion`); an approval's changes are null then — unrecorded, not none. `names`
+ * holds the editors' nicknames (`readMarketReview` reads them once for the whole log).
  */
-function toLogEntry(row: {
-  type: string;
-  actorId: string | null;
-  actorFound: string | null;
-  nickname: string | null;
-  fromStatus: MarketReviewLogEntry['fromStatus'];
-  toStatus: MarketReviewLogEntry['toStatus'];
-  payload: Record<string, unknown> | null;
-  createdAt: Date;
-}): MarketReviewLogEntry {
+function toLogEntry(
+  row: {
+    type: string;
+    actorId: string | null;
+    actorFound: string | null;
+    nickname: string | null;
+    fromStatus: MarketReviewLogEntry['fromStatus'];
+    toStatus: MarketReviewLogEntry['toStatus'];
+    payload: Record<string, unknown> | null;
+    createdAt: Date;
+  },
+  names: ReadonlyMap<string, string | null>,
+): MarketReviewLogEntry {
   // varchar column; the query keeps MARKET_REVIEW_EVENT_TYPES only.
   const type = row.type as MarketReviewEventType;
   const payload = row.payload ?? {};
@@ -213,6 +337,9 @@ function toLogEntry(row: {
     return typeof value === 'string' ? value : null;
   };
   const rescheduled = type === 'open_rescheduled';
+  const approved = type === 'approved';
+  // An approval since #399 records all four; one before it, none.
+  const recorded = approved && Array.isArray(payload.changedItems);
   return {
     type,
     // The actor's account is gone when no profile names it (`actor_id` has no foreign key).
@@ -230,14 +357,40 @@ function toLogEntry(row: {
         : null,
     scheduledOpenBefore: rescheduled ? text('before') : null,
     scheduledOpenAfter: rescheduled ? text('after') : null,
+    version: type === 'submitted' || approved ? recordedContentVersion(payload) : null,
+    sinceVersion: recorded ? versionOf(payload.sinceVersion) : null,
+    changedItems:
+      recorded && Array.isArray(payload.changedItems)
+        ? contentItemsInOrder(payload.changedItems.filter(isContentVersionItem))
+        : null,
+    editors:
+      recorded && Array.isArray(payload.editorIds)
+        ? payload.editorIds
+            .filter((id): id is string => typeof id === 'string')
+            .map((id) => actor(id, names.get(id) ?? null))
+        : null,
   };
+}
+
+/** The nicknames of the admins `ids` (null once closed, absent for an id no profile has). */
+async function nicknamesOf(
+  executor: Executor,
+  ids: readonly string[],
+): Promise<Map<string, string | null>> {
+  if (ids.length === 0) return new Map();
+  const rows = await executor
+    .select({ id: profiles.userId, nickname: profiles.nickname })
+    .from(profiles)
+    .where(inArray(profiles.userId, [...new Set(ids)]));
+  return new Map(rows.map((row) => [row.id, row.nickname]));
 }
 
 /**
  * `AdminMarket.review` of `row` (#78, every status), through `executor` so a write answers with
- * what it wrote: the pending request, the creator, the editors, the same-condition markets and the
- * 검수 기록 — the market's MARKET_REVIEW_EVENT_TYPES events, newest first by id (the market's
- * commit order, as `events`), capped at REVIEW_LOG_LIMIT like the event log.
+ * what it wrote: the pending request, the current 내용 버전 (#399), the creator, the editors, the
+ * same-condition markets and the 검수 기록 — the market's MARKET_REVIEW_EVENT_TYPES events, newest
+ * first by id (the market's commit order, as `events`), capped at REVIEW_LOG_LIMIT like the event
+ * log.
  */
 export async function readMarketReview(
   executor: Executor,
@@ -272,6 +425,16 @@ export async function readMarketReview(
     )
     .orderBy(desc(marketEvents.id))
     .limit(REVIEW_LOG_LIMIT);
+  const names = await nicknamesOf(
+    executor,
+    log.flatMap((entry) =>
+      entry.type === 'approved' && Array.isArray(entry.payload?.['editorIds'])
+        ? (entry.payload['editorIds'] as unknown[]).filter(
+            (id): id is string => typeof id === 'string',
+          )
+        : [],
+    ),
+  );
   return {
     pending:
       pending === undefined
@@ -281,10 +444,11 @@ export async function readMarketReview(
             requestedBy: pending.requestedBy,
             requestedAt: pending.requestedAt.toISOString(),
           },
+    contentVersion: await readContentVersion(executor, row),
     createdBy: actor(row.createdBy, creator?.nickname ?? null),
     editors,
     sameCondition,
-    log: log.map(toLogEntry),
+    log: log.map((entry) => toLogEntry(entry, names)),
   };
 }
 

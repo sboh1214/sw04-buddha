@@ -9,6 +9,7 @@ import {
   SEED_OPENING_OTHER_ADMIN_BATCH,
   MARKET_REVIEW_APPROVAL_KIND,
   OPEN_ITEMS,
+  recordedContentVersion,
   type AdminSeedOpening,
   type AdminSeedOpeningCandidate,
   type AdminSeedOpeningReview,
@@ -272,7 +273,8 @@ export class SeedOpeningService {
    * them — only the screen's disabled button keeps the preparer from approving the batch, and the
    * prepare's `no_approver` stays, until P12 (#405, ADR-0219 I-5). An approval that opened the
    * market is `opened`; one that left it SCHEDULED is `scheduled` with why
-   * (`seedOpeningWaitReason`).
+   * (`seedOpeningWaitReason`). The approval names the 내용 버전 the request records (#399, ADR-0220;
+   * version 1 for a request prepared before it, `recordedContentVersion`).
    */
   async approve(
     adminId: string,
@@ -309,6 +311,9 @@ export class SeedOpeningService {
       try {
         const market = await this.markets.approve(adminId, marketId, {
           requestId,
+          // The 내용 버전 the prepare submitted (#399, ADR-0220): a market changed since is refused
+          // on `version` as the single approval refuses it.
+          version: recordedContentVersion(request.payload),
           checklist: body.checklist,
           reason: body.reason,
         });

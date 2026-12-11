@@ -93,6 +93,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
   const approve = (market: AdminMarket, user = reviewer) =>
     post(`${url(market.id)}/approve`, user, {
       requestId: market.review.pending!.requestId,
+      version: market.review.contentVersion.version,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '규칙과 예산을 독립 검수했다',
     });
