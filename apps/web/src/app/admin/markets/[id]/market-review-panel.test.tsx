@@ -131,6 +131,7 @@ const inReview: AdminMarket = {
         scheduledOpenBefore: null,
         scheduledOpenAfter: null,
         version: 3,
+        author: null,
         sinceVersion: null,
         changedItems: null,
         editors: null,
@@ -215,7 +216,7 @@ describe('ReviewPanelBody', () => {
   it('says the 내용 버전 and what made it in one line, in every status (#399)', () => {
     for (const market of [base, inReview, { ...inReview, status: 'open' as const }]) {
       expect(byTestId(draw(market, THIRD), 'market-review-content-version')?.text).toBe(
-        `${copy.adminMarketReviewContentVersion} v3 · ` +
+        `${copy.adminMarketReviewContentVersion} ${copy.contentVersionName}3 · ` +
           `${copy.adminMarketReviewContentVersionChanged} ${copy.openItemTitle} · ` +
           copy.openItemCloseAt,
       );
@@ -228,7 +229,8 @@ describe('ReviewPanelBody', () => {
       },
     };
     expect(byTestId(draw(first, THIRD), 'market-review-content-version')?.text).toBe(
-      `${copy.adminMarketReviewContentVersion} v1 · ${copy.adminMarketReviewContentVersionFirst}`,
+      `${copy.adminMarketReviewContentVersion} ${copy.contentVersionName}1 · ` +
+        copy.adminMarketReviewContentVersionFirst,
     );
   });
 
@@ -439,6 +441,7 @@ describe('ReviewPanelBody', () => {
       scheduledOpenBefore: '2026-11-10T00:00:00.000Z',
       scheduledOpenAfter: '2026-11-09T00:00:00.000Z',
       version: null,
+      author: null,
       sinceVersion: null,
       changedItems: null,
       editors: null,

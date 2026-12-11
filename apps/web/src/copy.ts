@@ -1189,6 +1189,8 @@ export const copy = {
   // 바뀔 때마다 하나 오른다. 예정 개장 시각·카테고리·태그는 버전을 올리지 않는다. 검수 칸 위의 한 줄
   // — '내용 버전 v3 · 바뀐 항목: 질문 · 거래 마감' — 이다. 승인은 화면이 본 버전이 지금의 버전일 때만 된다.
   adminMarketReviewContentVersion: '내용 버전',
+  // 내용 버전의 이름: 'v'와 번호('v3'). 검수 칸의 한 줄과 검수 기록이 쓴다.
+  contentVersionName: 'v',
   adminMarketReviewContentVersionFirst: '처음 버전',
   adminMarketReviewContentVersionChanged: '바뀐 항목:',
   // 내용 버전의 항목 가운데 규칙 버전에 없는 하나(#72의 유동성 설정 버전: 봇 설정과 배정 예산 A).
@@ -1271,11 +1273,13 @@ export const copy = {
   reviewLogChecklistTail: '개 항목 확인',
   reviewLogOpenBefore: '이전 예정 개장',
   reviewLogOpenAfter: '이후 예정 개장',
-  // 검수 제출·승인의 내용 버전(#399, ADR-0220): 제출한 버전, 승인한 버전과 그 앞 승인의 버전, 그 사이에
-  // 바뀐 항목과 그것을 고친 관리자. #399 전의 제출·승인은 버전 1이고 바뀐 항목을 적지 않았다.
+  // 검수 제출·승인의 내용 버전(#399, ADR-0220): 제출한 버전, 승인한 버전과 그 앞 승인의 버전, 작성자(버전
+  // 1을 쓴 만든 관리자), 그 사이에 바뀐 항목과 그것을 고친 관리자. #399 전의 제출·승인은 버전 1이고 작성자와
+  // 바뀐 항목을 적지 않았다. #399 전의 수정이 그 사이에 있으면 바뀐 항목도 기록되지 않아 그 줄이 없다.
   reviewLogSubmittedVersion: '제출 버전',
   reviewLogApprovedVersion: '승인 버전',
   reviewLogSinceVersion: '이전 승인 버전',
+  reviewLogAuthor: '작성자',
   reviewLogChangedItems: '바뀐 항목',
   reviewLogEditors: '고친 관리자',
   reviewLogNone: '없음',
@@ -1314,7 +1318,7 @@ export const copy = {
   adminMarketReviewVersionChanged:
     '이 창을 연 뒤 내용 버전이 바뀌었습니다. 창을 닫고 바뀐 내용을 다시 확인해 주세요.',
   errMarketReviewVersionNotLatest:
-    '최신 버전이 아니어서 승인하지 못했습니다. 다른 관리자가 내용을 고쳤습니다. 바뀐 내용을 확인한 뒤 다시 승인해 주세요.',
+    '최신 버전이 아니어서 승인하지 못했습니다. 이 화면을 연 뒤 내용이 바뀌었습니다. 바뀐 내용을 확인한 뒤 다시 승인해 주세요.',
   errMarketReviewRescheduleTime: '날짜와 시각을 입력해 주세요.',
   errMarketReviewRescheduleUnchanged: '지금의 예정 개장 시각과 같습니다.',
   // 규칙 보충 (#80, ADR-0101; ADR-0093 결정 2 #172 14·15항, 결정 3 '#80 보충의 형태'): 거래 중·거래 일시

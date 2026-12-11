@@ -323,20 +323,24 @@ export interface MarketSubmittedPayload {
 }
 /**
  * `approved`'s payload (and `market_approve`'s). Since #399 (ADR-0220; N07 §4.3 '작성자·변경
- * 내용·승인자·승인 버전을 모두 기록한다') also the 승인 버전 and what changed to it: the version the
- * market's previous approval approved (`sinceVersion`, null on its first — then counted from
- * version 1, the creation), the items the versions after it changed (`changedItems`) and the
- * admins who made them (`editorIds`, the first first). The creator is the market's. An approval
- * from before #399 has none of the four: version 1, changes unrecorded.
+ * 내용·승인자·승인 버전을 모두 기록한다') also the 승인 버전, its 작성자 and what changed to it: the
+ * market's creator (`authorId`, who wrote version 1), the version the market's previous approval
+ * approved (`sinceVersion`, null on its first — then counted from version 1, the creation), the
+ * items the versions after it changed (`changedItems`) and the admins who made them
+ * (`editorIds`, the first first). Both of the last two are null — unrecorded, never said as none —
+ * when an edit written before #399, which made no version, falls after the previous approval (or
+ * anywhere, on a first approval). An approval from before #399 has none of the five: version 1,
+ * its author and changes unrecorded.
  */
 export interface MarketApprovedPayload {
   approvalId: string;
   checklist: MarketReviewChecklistItem[];
   reason: string;
   version: number;
+  authorId: string;
   sinceVersion: number | null;
-  changedItems: ContentVersionItem[];
-  editorIds: string[];
+  changedItems: ContentVersionItem[] | null;
+  editorIds: string[] | null;
 }
 /** `rejected`'s payload (and `market_reject`'s). */
 export interface MarketRejectedPayload {
@@ -367,9 +371,10 @@ export interface MarketOpenRescheduledPayload {
  * carries none: the reason of an approval, a 반려, a 되돌리기 or a reschedule (null for a
  * submission), a 반려's reason from the list, an approval's checklist, and a reschedule's times.
  * Since #399 (ADR-0220) a submission's and an approval's 내용 버전 (`version` — 1 for one from
- * before it, `recordedContentVersion`), and an approval's changes to it (`MarketApprovedPayload`):
- * `sinceVersion`, `changedItems` and `editors` (each id as the admin records name it) — all three
- * null for an approval from before #399, which recorded none.
+ * before it, `recordedContentVersion`), and an approval's author and changes to it
+ * (`MarketApprovedPayload`): `author`, `sinceVersion`, `changedItems` and `editors` (each id as
+ * the admin records name it) — all four null for an approval from before #399, which recorded
+ * none, and the last two for one whose changes went partly unrecorded (an edit from before #399).
  */
 export const marketReviewLogEntrySchema = z
   .object({
@@ -384,6 +389,7 @@ export const marketReviewLogEntrySchema = z
     scheduledOpenBefore: z.iso.datetime().nullable(),
     scheduledOpenAfter: z.iso.datetime().nullable(),
     version: contentVersionSchema.nullable(),
+    author: adminAccountActorSchema.nullable(),
     sinceVersion: contentVersionSchema.nullable(),
     changedItems: z.array(contentVersionItemSchema).nullable(),
     editors: z.array(adminAccountActorSchema).nullable(),

@@ -118,9 +118,8 @@ import {
 } from './market-item-rules.js';
 import { lockMarket } from './market-lock.js';
 import {
+  approvedContentChanges,
   approvedReviewRequestId,
-  contentVersionChanges,
-  lastApprovedContentVersion,
   listMarketReviews,
   marketEditors,
   pendingReviewRequests,
@@ -1159,9 +1158,10 @@ export class MarketAdminService {
    * body parsed (VALIDATION_ERROR on `checklist` before anything is read); the `approved` event and
    * `market_approve` keep it in MARKET_REVIEW_CHECKLIST order, with the request and the reason the
    * request's decision keeps too, and the record of N07 §4.3 (MarketApprovedPayload): the approved
-   * version, the one the market's previous approval approved, the items the versions between
-   * changed and the admins who made them (`contentVersionChanges`). Any one admin approves — the
-   * creator, an editor and the submitter too (ADR-0219, N07 §4.3: the review is one admin's,
+   * version, its author (the creator), the one the market's previous approval approved, the items
+   * the versions between changed and the admins who made them (`approvedContentChanges`; null
+   * where an edit from before #399 left them unrecorded). Any one admin approves — the creator,
+   * an editor and the submitter too (ADR-0219, N07 §4.3: the review is one admin's,
    * ONE_ADMIN_APPROVAL_KINDS; they stay a record in `AdminMarket.review` and the 검수 기록);
    * ApprovalService still refuses a non-admin (FORBIDDEN) and a request decided or retracted
    * already.
@@ -1211,20 +1211,17 @@ export class MarketAdminService {
       const now = decisionInstant(decided);
       assertFutureCloseAt(current.closeAt, now);
       // What changed to the approved version since the market's last approval, if any (a market
-      // sent back from SCHEDULED, edited and approved again), else since version 1.
-      const sinceVersion = await lastApprovedContentVersion(tx, id);
-      const changes = await contentVersionChanges(
-        tx,
-        id,
-        sinceVersion ?? 1,
-        current.contentVersion,
-      );
+      // sent back from SCHEDULED, edited and approved again), else since version 1 — unrecorded
+      // (null) where an edit from before #399 falls in between.
+      const changes = await approvedContentChanges(tx, id, current.contentVersion);
       const detail = {
         approvalId: request.id,
         checklist: MARKET_REVIEW_CHECKLIST.filter((item) => body.checklist.includes(item)),
         reason: body.reason,
         version: current.contentVersion,
-        sinceVersion,
+        // The 작성자 (N07 §4.3): the creator, who wrote version 1.
+        authorId: current.createdBy,
+        sinceVersion: changes.sinceVersion,
         changedItems: changes.changedItems,
         editorIds: changes.editorIds,
       } satisfies MarketApprovedPayload;

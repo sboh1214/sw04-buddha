@@ -7746,6 +7746,7 @@ export type components = {
             actor: components["schemas"]["AdminAccountActor"] | null;
             /** Format: date-time */
             at: string;
+            author: components["schemas"]["AdminAccountActor"] | null;
             changedItems: components["schemas"]["ContentVersionItem"][] | null;
             checklist: components["schemas"]["MarketReviewChecklistItem"][] | null;
             editors: components["schemas"]["AdminAccountActor"][] | null;

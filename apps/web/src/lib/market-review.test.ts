@@ -61,6 +61,7 @@ const entry = (fields: Partial<MarketReviewLogEntry>): MarketReviewLogEntry => (
   scheduledOpenBefore: null,
   scheduledOpenAfter: null,
   version: null,
+  author: null,
   sinceVersion: null,
   changedItems: null,
   editors: null,
@@ -207,6 +208,7 @@ describe('the 검수 기록 (#78)', () => {
       rows({
         type: 'approved',
         version: 4,
+        author: CREATOR,
         sinceVersion: 1,
         changedItems: ['liquidity', 'closeAt'],
         editors: [EDITOR, { id: 'gone', nickname: null }],
@@ -215,19 +217,37 @@ describe('the 검수 기록 (#78)', () => {
     ).toEqual([
       { label: '승인 버전', value: 'v4' },
       { label: '이전 승인 버전', value: 'v1' },
+      { label: '작성자', value: '만든이' },
       { label: '바뀐 항목', value: `${copy.openItemCloseAt} · 봇 설정·배정 예산` },
       { label: '고친 관리자', value: `고친이 · ${copy.postAuthorFormer}` },
       { label: '사유', value: '확인' },
     ]);
-    // The first approval of version 1: nothing changed since the creation.
+    // The first approval of version 1: nothing changed since the creation, its author named — a
+    // closed account as every byline names it.
     expect(
-      rows({ type: 'approved', version: 1, sinceVersion: null, changedItems: [], editors: [] }),
+      rows({
+        type: 'approved',
+        version: 1,
+        author: { id: 'gone', nickname: null },
+        sinceVersion: null,
+        changedItems: [],
+        editors: [],
+      }),
     ).toEqual([
       { label: '승인 버전', value: 'v1' },
+      { label: '작성자', value: copy.postAuthorFormer },
       { label: '바뀐 항목', value: '없음' },
       { label: '고친 관리자', value: '없음' },
     ]);
-    // An approval from before #399: version 1, its changes unrecorded — not said as none.
+    // Its changes left unrecorded by an edit from before #399: no 바뀐 항목 or 고친 관리자 at all.
+    expect(
+      rows({ type: 'approved', version: 2, author: CREATOR, changedItems: null, editors: null }),
+    ).toEqual([
+      { label: '승인 버전', value: 'v2' },
+      { label: '작성자', value: '만든이' },
+    ]);
+    // An approval from before #399: version 1, its author and changes unrecorded — not said as
+    // none.
     expect(rows({ type: 'approved', version: 1 })).toEqual([{ label: '승인 버전', value: 'v1' }]);
     // A 반려, a 되돌리기 and a reschedule name no version.
     expect(rows({ type: 'rejected', version: null, reason: 'x' })).toEqual([
@@ -499,6 +519,14 @@ describe('reviewFailure', () => {
       refresh: true,
     });
     expect(copy.errMarketReviewVersionNotLatest).toContain('최신 버전이 아니');
+    // It names no cause the server does not know (another admin, or this one in another tab).
+    expect(copy.errMarketReviewVersionNotLatest).not.toContain('다른 관리자');
+    // A `version` the body lacked (a body this screen never sends): read again, no 'not latest'.
+    expect(invalid('version', 'Invalid input: expected number, received undefined')).toEqual({
+      kind: 'alert',
+      message: copy.errMarketInvalid,
+      refresh: true,
+    });
     expect(reviewFailure(refused(404, 'NOT_FOUND'))).toMatchObject({
       message: copy.adminMarketNotFound,
       refresh: true,

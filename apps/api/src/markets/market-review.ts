@@ -23,7 +23,7 @@ import {
   type MarketReviewLogEntry,
   type MarketReviewSameCondition,
 } from '@buddha/shared';
-import { and, asc, desc, eq, inArray, min, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, min, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { keysetPredicate } from '../common/keyset.js';
 import { type Page } from '../wallet/wallet.service.js';
@@ -219,36 +219,67 @@ async function contentVersionRecords(
 }
 
 /**
- * The 내용 버전 the market's latest approval approved (its `approved` event's, version 1 for one
- * from before #399 — `recordedContentVersion`), null when it was never approved. Read by the next
- * approval under the market lock, before it writes its own event.
+ * Whether the market has an edit record written before #399 after `since` (any, when null): a
+ * `market_update` that names no 내용 버전 it made (`newContentVersion`) and whose `after` snapshot
+ * has no `contentVersion` — every edit since #399 writes the snapshot with it and every liquidity
+ * version since writes `newContentVersion`, so only an older record lacks both. Such an edit made
+ * no version, so what it changed is not in the versions' records.
  */
-export async function lastApprovedContentVersion(
+async function hasUnversionedEdit(
   executor: Executor,
   marketId: string,
-): Promise<number | null> {
+  since: Date | null,
+): Promise<boolean> {
   const [row] = await executor
-    .select({ payload: marketEvents.payload })
+    .select({ id: adminActions.id })
+    .from(adminActions)
+    .where(
+      and(
+        eq(adminActions.targetType, 'market'),
+        eq(adminActions.targetId, marketId),
+        eq(adminActions.type, 'market_update'),
+        sql`${adminActions.payload} -> 'newContentVersion' IS NULL`,
+        sql`${adminActions.payload} -> 'after' -> 'contentVersion' IS NULL`,
+        since === null ? undefined : gt(adminActions.createdAt, since),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
+ * What an approval of version `upTo` records of the versions it approves (MarketApprovedPayload,
+ * N07 §4.3), read under the market lock before it writes its own event: the version the market's
+ * latest approval approved (its `approved` event's, version 1 for one from before #399 —
+ * `recordedContentVersion`; null when it was never approved), then the items the versions after
+ * it (after version 1, the creation, on a first approval) changed, in CONTENT_VERSION_ITEMS order,
+ * each once, and the admins who made them, the first first. Both are null — unrecorded, never
+ * said as none — when an edit from before #399 falls in that span (`hasUnversionedEdit`: after
+ * the latest approval, or anywhere on a first approval): it changed the content without a version
+ * (ADR-0220 I-7). Walks `admin_actions_market_target_idx` (migration 0052), as `marketEditors`.
+ */
+export async function approvedContentChanges(
+  executor: Executor,
+  marketId: string,
+  upTo: number,
+): Promise<{
+  sinceVersion: number | null;
+  changedItems: ContentVersionItem[] | null;
+  editorIds: string[] | null;
+}> {
+  const [last] = await executor
+    .select({ payload: marketEvents.payload, createdAt: marketEvents.createdAt })
     .from(marketEvents)
     .where(and(eq(marketEvents.marketId, marketId), eq(marketEvents.type, 'approved')))
     .orderBy(desc(marketEvents.id))
     .limit(1);
-  return row === undefined ? null : recordedContentVersion(row.payload);
-}
-
-/**
- * What the versions `after` < version <= `upTo` changed (an approval's MarketApprovedPayload): the
- * items, in CONTENT_VERSION_ITEMS order, each once, and the admins who made them, the first first.
- * Walks `admin_actions_market_target_idx` (migration 0052), as `marketEditors`.
- */
-export async function contentVersionChanges(
-  executor: Executor,
-  marketId: string,
-  after: number,
-  upTo: number,
-): Promise<{ changedItems: ContentVersionItem[]; editorIds: string[] }> {
-  const records = await contentVersionRecords(executor, marketId, after, upTo);
+  const sinceVersion = last === undefined ? null : recordedContentVersion(last.payload);
+  if (await hasUnversionedEdit(executor, marketId, last?.createdAt ?? null)) {
+    return { sinceVersion, changedItems: null, editorIds: null };
+  }
+  const records = await contentVersionRecords(executor, marketId, sinceVersion ?? 1, upTo);
   return {
+    sinceVersion,
     changedItems: contentItemsInOrder(records.flatMap((record) => recordedItems(record.payload))),
     editorIds: [...new Set(records.map((record) => record.adminId))],
   };
@@ -313,8 +344,10 @@ function versionOf(value: unknown): number | null {
  * One review event as the 검수 기록 shows it: each field from the payload its type writes
  * (enums.ts, MarketAdminService), null where the type carries none or the payload lacks it. A
  * submission's and an approval's 내용 버전 is 1 when its payload names none (before #399,
- * `recordedContentVersion`); an approval's changes are null then — unrecorded, not none. `names`
- * holds the editors' nicknames (`readMarketReview` reads them once for the whole log).
+ * `recordedContentVersion`); an approval's author and changes are null then — unrecorded, not
+ * none — and its changes are null too when it recorded them as such (`approvedContentChanges`).
+ * `names` holds the author's and the editors' nicknames (`readMarketReview` reads them once for
+ * the whole log).
  */
 function toLogEntry(
   row: {
@@ -338,8 +371,13 @@ function toLogEntry(
   };
   const rescheduled = type === 'open_rescheduled';
   const approved = type === 'approved';
-  // An approval since #399 records all four; one before it, none.
-  const recorded = approved && Array.isArray(payload.changedItems);
+  // An approval since #399 names its version, its author and the one before; one before #399,
+  // none of them. Its changes are an array where recorded, null where not (ADR-0220 I-7).
+  const versioned = approved && 'version' in payload;
+  const ids = (value: unknown) =>
+    Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : null;
+  const editorIds = versioned ? ids(payload.editorIds) : null;
+  const authorId = versioned ? text('authorId') : null;
   return {
     type,
     // The actor's account is gone when no profile names it (`actor_id` has no foreign key).
@@ -358,18 +396,21 @@ function toLogEntry(
     scheduledOpenBefore: rescheduled ? text('before') : null,
     scheduledOpenAfter: rescheduled ? text('after') : null,
     version: type === 'submitted' || approved ? recordedContentVersion(payload) : null,
-    sinceVersion: recorded ? versionOf(payload.sinceVersion) : null,
+    author: authorId === null ? null : actor(authorId, names.get(authorId) ?? null),
+    sinceVersion: versioned ? versionOf(payload.sinceVersion) : null,
     changedItems:
-      recorded && Array.isArray(payload.changedItems)
+      versioned && Array.isArray(payload.changedItems)
         ? contentItemsInOrder(payload.changedItems.filter(isContentVersionItem))
         : null,
-    editors:
-      recorded && Array.isArray(payload.editorIds)
-        ? payload.editorIds
-            .filter((id): id is string => typeof id === 'string')
-            .map((id) => actor(id, names.get(id) ?? null))
-        : null,
+    editors: editorIds === null ? null : editorIds.map((id) => actor(id, names.get(id) ?? null)),
   };
+}
+
+/** The admins an approval's record names (`authorId`, `editorIds`), whose nicknames it shows. */
+function recordedAdminIds(type: string, payload: Record<string, unknown> | null): string[] {
+  if (type !== 'approved' || payload === null) return [];
+  const editors = Array.isArray(payload['editorIds']) ? (payload['editorIds'] as unknown[]) : [];
+  return [payload['authorId'], ...editors].filter((id): id is string => typeof id === 'string');
 }
 
 /** The nicknames of the admins `ids` (null once closed, absent for an id no profile has). */
@@ -427,13 +468,7 @@ export async function readMarketReview(
     .limit(REVIEW_LOG_LIMIT);
   const names = await nicknamesOf(
     executor,
-    log.flatMap((entry) =>
-      entry.type === 'approved' && Array.isArray(entry.payload?.['editorIds'])
-        ? (entry.payload['editorIds'] as unknown[]).filter(
-            (id): id is string => typeof id === 'string',
-          )
-        : [],
-    ),
+    log.flatMap((entry) => recordedAdminIds(entry.type, entry.payload)),
   );
   return {
     pending:

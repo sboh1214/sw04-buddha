@@ -408,6 +408,7 @@ describe('the review read models', () => {
     scheduledOpenBefore: null,
     scheduledOpenAfter: null,
     version: 2,
+    author: null,
     sinceVersion: null,
     changedItems: null,
     editors: null,
@@ -434,15 +435,20 @@ describe('the review read models', () => {
       toStatus: 'scheduled',
       reason: '확인함',
       checklist: [...MARKET_REVIEW_CHECKLIST],
+      author: closed,
       sinceVersion: 1,
       changedItems: ['closeAt', 'liquidity'],
       editors: [actor, closed],
     };
     expect(marketReviewLogEntrySchema.parse(approved)).toEqual(approved);
-    // An approval from before #399: version 1, its changes unrecorded.
+    // Its changes partly unrecorded (an edit from before #399): the version and the author.
+    const unrecorded = { ...approved, changedItems: null, editors: null };
+    expect(marketReviewLogEntrySchema.parse(unrecorded)).toEqual(unrecorded);
+    // An approval from before #399: version 1, its author and changes unrecorded.
     const legacy = {
       ...approved,
       version: 1,
+      author: null,
       sinceVersion: null,
       changedItems: null,
       editors: null,

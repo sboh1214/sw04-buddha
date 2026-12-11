@@ -43317,6 +43317,14 @@
             "minimum": 1,
             "maximum": 2147483647
           },
+          "author": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminAccountActor"
+              }
+            ]
+          },
           "sinceVersion": {
             "nullable": true,
             "type": "integer",
@@ -43350,6 +43358,7 @@
           "scheduledOpenBefore",
           "scheduledOpenAfter",
           "version",
+          "author",
           "sinceVersion",
           "changedItems",
           "editors"

@@ -7,6 +7,7 @@ import {
   type MarketRejectReason,
   type MarketReviewChecklistItem,
   type MarketStatus,
+  REVIEW_VERSION_NOT_LATEST,
   TIME_RULE_MESSAGES,
   type TimeRuleInput,
   isCompleteReviewChecklist,
@@ -124,13 +125,18 @@ export function showsReviewParties(status: MarketStatus): boolean {
   return status === 'draft' || status === 'review';
 }
 
+/** A 내용 버전's name: 'v' and its number ('v3'), composed as copy composes every number. */
+export function contentVersionName(version: number): string {
+  return `${copy.contentVersionName}${String(version)}`;
+}
+
 /**
  * The review panel's one line of the 내용 버전 (#399, ADR-0220; the panel's redesign is P10's):
  * '내용 버전 v3 · 바뀐 항목: 질문 · 거래 마감' — the items the version changed against the one before,
  * '처음 버전' for version 1, nothing more for a version no record names.
  */
 export function contentVersionLine(current: AdminMarketContentVersion): string {
-  const head = `${copy.adminMarketReviewContentVersion} v${String(current.version)}`;
+  const head = `${copy.adminMarketReviewContentVersion} ${contentVersionName(current.version)}`;
   if (current.changedItems.length > 0) {
     const items = contentVersionItemList(current.changedItems);
     return `${head} · ${copy.adminMarketReviewContentVersionChanged} ${items}`;
@@ -141,19 +147,24 @@ export function contentVersionLine(current: AdminMarketContentVersion): string {
 /**
  * A 검수 기록 entry's 내용 버전 rows (#399, ADR-0220): a submission's '제출 버전 v2'; an approval's
  * '승인 버전 v3', then — recorded since #399 — the version its market's previous approval approved
- * ('이전 승인 버전', on a market approved before), the items changed since ('바뀐 항목', '없음' for
- * none) and the admins who changed them ('고친 관리자'). An approval from before #399 says its
- * version, 1, and nothing of its changes, which it did not record.
+ * ('이전 승인 버전', on a market approved before), its author ('작성자': the creator, who wrote
+ * version 1; N07 §4.3), the items changed since ('바뀐 항목', '없음' for none) and the admins who
+ * changed them ('고친 관리자'). An approval from before #399 says its version, 1, and nothing of
+ * its author or changes, which it did not record; one whose changes an edit from before #399 left
+ * unrecorded says no 바뀐 항목 or 고친 관리자 — never '없음'.
  */
 function contentVersionRows(entry: MarketReviewLogEntry): EventRow[] {
   if (entry.version === null) return [];
-  const version = `v${String(entry.version)}`;
+  const version = contentVersionName(entry.version);
   if (entry.type === 'submitted')
     return [{ label: copy.reviewLogSubmittedVersion, value: version }];
   if (entry.type !== 'approved') return [];
   const rows: EventRow[] = [{ label: copy.reviewLogApprovedVersion, value: version }];
   if (entry.sinceVersion !== null) {
-    rows.push({ label: copy.reviewLogSinceVersion, value: `v${String(entry.sinceVersion)}` });
+    rows.push({ label: copy.reviewLogSinceVersion, value: contentVersionName(entry.sinceVersion) });
+  }
+  if (entry.author !== null) {
+    rows.push({ label: copy.reviewLogAuthor, value: nicknameShown(entry.author.nickname) });
   }
   if (entry.changedItems !== null) {
     rows.push({
@@ -459,9 +470,12 @@ export function reviewFailure(error: unknown): ReviewFailure {
     switch (validationField(error)) {
       case 'status':
         return alert(copy.errMarketStatus, true);
-      // #399: the content changed after the screen read it — read it again.
+      // #399: the content changed after the screen read it — read it again. A `version` the body
+      // lacks or malformed is no such refusal: this screen always sends the one it read.
       case 'version':
-        return alert(copy.errMarketReviewVersionNotLatest, true);
+        return validationMessage(error) === REVIEW_VERSION_NOT_LATEST
+          ? alert(copy.errMarketReviewVersionNotLatest, true)
+          : alert(copy.errMarketInvalid, true);
       case 'closeAt':
         return alert(copy.errMarketReviewCloseAtPassed, true);
       case 'checklist':

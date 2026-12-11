@@ -65,18 +65,30 @@ const HOUR_MS = 60 * MINUTE_MS;
  */
 const DRAFT_VERSION = 2;
 
+/** A 내용 버전's name as the screen says it ('v3', lib/market-review.ts `contentVersionName`). */
+function versionName(version: number): string {
+  return `${copy.contentVersionName}${String(version)}`;
+}
+
 /** The 검수 기록's rows of a submission's 내용 버전 (#399). */
 function submittedVersionRow(version: number): string {
-  return `${copy.reviewLogSubmittedVersion} v${String(version)}`;
+  return `${copy.reviewLogSubmittedVersion} ${versionName(version)}`;
 }
 
 /**
- * The 검수 기록's rows of an approval's 내용 버전 (#399): the version, what changed since the last
- * approval (or version 1) and who changed it — `editors` by nickname, the first first.
+ * The 검수 기록's rows of an approval's 내용 버전 (#399): the version, its author (the creator, by
+ * nickname), what changed since the last approval (or version 1) and who changed it — `editors`
+ * by nickname, the first first.
  */
-function approvedVersionRows(version: number, changed: string[], editors: string[]): string[] {
+function approvedVersionRows(
+  version: number,
+  author: string,
+  changed: string[],
+  editors: string[],
+): string[] {
   return [
-    `${copy.reviewLogApprovedVersion} v${String(version)}`,
+    `${copy.reviewLogApprovedVersion} ${versionName(version)}`,
+    `${copy.reviewLogAuthor} ${author}`,
     `${copy.reviewLogChangedItems} ${changed.join(' · ')}`,
     `${copy.reviewLogEditors} ${editors.join(' · ')}`,
   ];
@@ -478,8 +490,14 @@ test.describe('개설 검수', () => {
         actor: secondName,
         rows: [
           statusRow(copy.marketStatusReview, copy.marketStatusScheduled),
-          // Its first approval: what changed after version 1 — admin 1's liquidity.
-          ...approvedVersionRows(DRAFT_VERSION, [copy.contentVersionItemLiquidity], [firstName]),
+          // Its first approval: admin 1 wrote it, and what changed after version 1 — admin 1's
+          // liquidity.
+          ...approvedVersionRows(
+            DRAFT_VERSION,
+            firstName,
+            [copy.contentVersionItemLiquidity],
+            [firstName],
+          ),
           `${copy.reviewLogChecklist} ${String(REVIEW_CHECKLIST.length)}${copy.reviewLogChecklistTail}`,
           `${copy.reviewLogReason} ${reason}`,
         ],
@@ -659,7 +677,7 @@ test.describe('개설 검수', () => {
       await secondPage.goto(`/admin/markets/${market.id}`);
       const versionLine = secondPage.getByTestId('market-review-content-version');
       await expect(versionLine).toContainText(
-        `${copy.adminMarketReviewContentVersion} v${String(shown)}`,
+        `${copy.adminMarketReviewContentVersion} ${versionName(shown)}`,
       );
       await secondPage.getByTestId('market-review-approve').click();
       const dialog = secondPage.getByTestId('market-review-approve-dialog');
@@ -715,7 +733,7 @@ test.describe('개설 검수', () => {
       await dialog.getByTestId('market-review-approve-dialog-cancel').click();
       await expect(dialog).toHaveCount(0);
       await expect(versionLine).toHaveText(
-        `${copy.adminMarketReviewContentVersion} v${String(shown + 1)} · ` +
+        `${copy.adminMarketReviewContentVersion} ${versionName(shown + 1)} · ` +
           `${copy.adminMarketReviewContentVersionChanged} ${copy.openItemTitle}`,
       );
       await secondPage.getByTestId('market-review-approve').click();
@@ -735,12 +753,18 @@ test.describe('개설 검수', () => {
         type: 'approved',
         actor: { id: second.id },
         version: shown + 1,
+        author: { id: first.id },
         sinceVersion: null,
         editors: [{ id: first.id }],
       });
       expect(entry?.changedItems).toContain('title');
       const rows = secondPage.getByTestId('market-review-log-0-rows');
-      await expect(rows).toContainText(`${copy.reviewLogApprovedVersion} v${String(shown + 1)}`);
+      await expect(rows).toContainText(
+        `${copy.reviewLogApprovedVersion} ${versionName(shown + 1)}`,
+      );
+      // Its author is the market's creator, admin 1, though the scheduled market lists no parties.
+      await expect(rows).toContainText(`${copy.reviewLogAuthor} ${first.profile.nickname}`);
+      await expect(secondPage.getByTestId('market-review-parties')).toHaveCount(0);
       await expect(rows).toContainText(`${copy.reviewLogChangedItems} ${copy.openItemTitle}`);
       await expect(rows).toContainText(`${copy.reviewLogEditors} ${first.profile.nickname}`);
     } finally {
@@ -954,7 +978,7 @@ test.describe('개설 검수', () => {
     expect(Date.parse(present(reread.scheduledOpenAt))).toBe(Date.parse(after));
     expect(reread.review.contentVersion).toEqual(contentVersion);
     await expect(page.getByTestId('market-review-content-version')).toContainText(
-      `${copy.adminMarketReviewContentVersion} v${String(contentVersion.version)}`,
+      `${copy.adminMarketReviewContentVersion} ${versionName(contentVersion.version)}`,
     );
   });
 
@@ -1055,6 +1079,7 @@ test.describe('개설 검수', () => {
           // Version 4: admin 1's liquidity (2), admin 2's title (3) and admin 1's own title (4).
           ...approvedVersionRows(
             DRAFT_VERSION + 2,
+            firstName,
             [copy.openItemTitle, copy.contentVersionItemLiquidity],
             [firstName, second.profile.nickname],
           ),

@@ -443,6 +443,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
             scheduledOpenBefore: null,
             scheduledOpenAfter: null,
             version: 2,
+            author: null,
             sinceVersion: null,
             changedItems: null,
             editors: null,
@@ -747,13 +748,15 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       'market_approve',
     );
 
-    // Read again, version 3 is approved: the record names it, its changes and their admins.
+    // Read again, version 3 is approved: the record names it, its author (the creator, who wrote
+    // version 1), its changes and their admins.
     const res = await approve(review.id, third, { version: 3 });
     expect(res.statusCode).toBe(200);
     const [, request] = await requestsFor(review.id);
     const record = {
       approvalId: request!.id,
       version: 3,
+      authorId: creator.id,
       sinceVersion: null,
       changedItems: ['noCondition', 'liquidity'],
       editorIds: [creator.id, second.id],
@@ -774,6 +777,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       type: 'approved',
       actor: await actorOf(third),
       version: 3,
+      author: await actorOf(creator),
       sinceVersion: null,
       changedItems: ['noCondition', 'liquidity'],
       editors: [await actorOf(creator), await actorOf(second)],
@@ -784,6 +788,54 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       ['reverted', null],
       ['submitted', 2],
     ]);
+
+    // Sent back from SCHEDULED, its YES condition changed by the third admin (version 4) and
+    // approved again: the record counts from the version approved before, 3 — version 4's item
+    // and admin alone.
+    expect((await revert(review.id, creator)).statusCode).toBe(200);
+    expect(
+      (await patch(marketUrl(review.id), third, { yesCondition: `${review.yesCondition} 고침` }))
+        .statusCode,
+    ).toBe(200);
+    expect((await submit(review.id, second)).statusCode).toBe(200);
+    expectNotLatest(await approve(review.id, second, { version: 3 }), 4);
+    const again = await approve(review.id, second, { version: 4 });
+    expect(again.statusCode).toBe(200);
+    const [, , latest] = await requestsFor(review.id);
+    const reapproval = {
+      approvalId: latest!.id,
+      version: 4,
+      authorId: creator.id,
+      sinceVersion: 3,
+      changedItems: ['yesCondition'],
+      editorIds: [third.id],
+    };
+    expect((await eventsFor(review.id)).at(-1)).toMatchObject({
+      type: 'approved',
+      actorId: second.id,
+      payload: reapproval,
+    });
+    expect((await reviewActionsFor(review.id)).at(-1)).toMatchObject({
+      adminId: second.id,
+      type: 'market_approve',
+      payload: reapproval,
+    });
+    expect(detail(again).review.log[0]).toMatchObject({
+      type: 'approved',
+      actor: await actorOf(second),
+      version: 4,
+      author: await actorOf(creator),
+      sinceVersion: 3,
+      changedItems: ['yesCondition'],
+      editors: [await actorOf(third)],
+    });
+    // The earlier approval's record stays as it was written.
+    expect(
+      detail(again).review.log.find((entry) => entry.version === 3 && entry.type === 'approved'),
+    ).toMatchObject({
+      sinceVersion: null,
+      editors: [await actorOf(creator), await actorOf(second)],
+    });
   });
 
   it('makes a version of a 질문 item, a source, a time and the liquidity — not of the scheduled open, the category, the tags, the slug or an unchanged value (#399)', async () => {
@@ -872,6 +924,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       ['approved', 1, null, null, null],
       ['submitted', 1, null, null, null],
     ]);
+    // Nor its author: the approval recorded none.
+    expect(before.log[0]!.author).toBeNull();
     // Sent back, given its liquidity and edited by another admin, then approved again.
     expect((await revert(market.id, second)).statusCode).toBe(200);
     await configureLiquidity(market.id, second);
@@ -886,9 +940,91 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       type: 'approved',
       actor: await actorOf(creator),
       version: 3,
+      author: await actorOf(creator),
       sinceVersion: 1,
       changedItems: ['noCondition', 'liquidity'],
       editors: [await actorOf(second)],
+    });
+  });
+
+  it('records the changes as unrecorded, never as none, when an edit from before #399 falls since the last approval or the creation (#399, ADR-0220 I-7)', async () => {
+    /** An edit record as written before #399: no version made, no version in its snapshot. */
+    const legacyEdit = (marketId: string, admin: TestUser, at: Date) =>
+      t.db.insert(schema.adminActions).values({
+        adminId: admin.id,
+        type: 'market_update',
+        targetType: 'market',
+        targetId: marketId,
+        payload: {
+          before: { noCondition: '예전 NO 조건' },
+          after: { noCondition: '고친 NO 조건' },
+          reason: '#399 전의 수정',
+        },
+        createdAt: at,
+      });
+    // Never approved, edited by another admin before #399: its version approved, its changes
+    // unrecorded (the factory's liquidity made version 2 and wrote no record of it).
+    const { market: draft } = await createMarketInReview(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+    });
+    await legacyEdit(draft.id, second, new Date(Date.now() - HOUR_MS));
+    const version = await versionOf(draft.id);
+    const first = await approve(draft.id, third);
+    expect(first.statusCode).toBe(200);
+    const unrecorded = { authorId: creator.id, changedItems: null, editorIds: null };
+    expect((await eventsFor(draft.id)).at(-1)!.payload).toMatchObject({
+      ...unrecorded,
+      version,
+      sinceVersion: null,
+    });
+    expect(detail(first).review.log[0]).toMatchObject({
+      type: 'approved',
+      version,
+      author: await actorOf(creator),
+      sinceVersion: null,
+      changedItems: null,
+      editors: null,
+    });
+
+    // Approved before #399, then sent back and edited before #399 too: the same, from version 1.
+    const { market: approved } = await createScheduledMarket(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      approvedBy: third.id,
+      withoutLiquidity: true,
+      scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
+    });
+    expect((await revert(approved.id, second)).statusCode).toBe(200);
+    await legacyEdit(approved.id, second, new Date());
+    await configureLiquidity(approved.id, second);
+    expect((await submit(approved.id, second)).statusCode).toBe(200);
+    const again = await approve(approved.id, creator, { version: 2 });
+    expect(again.statusCode).toBe(200);
+    expect((await eventsFor(approved.id)).at(-1)!.payload).toMatchObject({
+      ...unrecorded,
+      version: 2,
+      sinceVersion: 1,
+    });
+    // An edit from before the previous approval is that approval's, not this one's: recorded.
+    const earlier = await createScheduledMarket(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      approvedBy: third.id,
+      withoutLiquidity: true,
+      scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
+    });
+    await legacyEdit(earlier.market.id, second, new Date(Date.now() - DAY_MS));
+    expect((await revert(earlier.market.id, second)).statusCode).toBe(200);
+    await configureLiquidity(earlier.market.id, second);
+    expect((await submit(earlier.market.id, second)).statusCode).toBe(200);
+    const recorded = await approve(earlier.market.id, creator, { version: 2 });
+    expect(recorded.statusCode).toBe(200);
+    expect((await eventsFor(earlier.market.id)).at(-1)!.payload).toMatchObject({
+      version: 2,
+      sinceVersion: 1,
+      changedItems: ['liquidity'],
+      editorIds: [second.id],
     });
   });
 
@@ -1077,6 +1213,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         scheduledOpenBefore: null,
         scheduledOpenAfter: null,
         version: null,
+        author: null,
         sinceVersion: null,
         changedItems: null,
         editors: null,
@@ -1414,6 +1551,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         scheduledOpenBefore: before,
         scheduledOpenAfter: earlier,
         version: null,
+        author: null,
         sinceVersion: null,
         changedItems: null,
         editors: null,
