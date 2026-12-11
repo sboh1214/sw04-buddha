@@ -266,9 +266,12 @@ export class SeedOpeningService {
    * batch — else `refused`, VALIDATION_ERROR on `requestId`, `not_in_batch`, and nothing is
    * decided; one already approved is `already_approved` — also when an overlapping approve
    * decided it after that read and the single approval refused it on `status`; anything else goes
-   * to the single approval, unchanged, whose refusals (`creator`, `editor`, `requester`,
-   * `retracted`, `decided`, `status`, OPEN_ITEMS_MISSING, …) are the market's `refused`. An
-   * approval that opened the market is `opened`; one that left it SCHEDULED is `scheduled` with why
+   * to the single approval, unchanged, whose refusals (`retracted`, `decided`, `status`,
+   * OPEN_ITEMS_MISSING, `closeAt`, …) are the market's `refused`. That approval is one admin's
+   * (ADR-0219): it takes the preparer, the creator and the editors too, so nothing here refuses
+   * them — only the screen's disabled button keeps the preparer from approving the batch, and the
+   * prepare's `no_approver` stays, until P12 (#405, ADR-0219 I-5). An approval that opened the
+   * market is `opened`; one that left it SCHEDULED is `scheduled` with why
    * (`seedOpeningWaitReason`).
    */
   async approve(

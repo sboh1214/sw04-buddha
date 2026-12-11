@@ -30,11 +30,11 @@ export const MARKET_LIFECYCLE_TRANSITIONS: Readonly<Record<MarketStatus, readonl
     // REVIEW, and SCHEDULED is reached otherwise only by an approval from REVIEW; the one writer
     // (`transitionMarket`, @buddha/db) refuses it under any event but `seed_scheduled`.
     draft: ['review', 'scheduled'],
-    // #78: approved by an admin other than the creator, the editors and the submitter; rejected
-    // (반려) by such an admin, or sent back (되돌리기) by any admin with a reason (#172 items 5·6,
-    // #173 item 1). Approved at or after its scheduled open, it is scheduled all the same and the
-    // approval opens it in the same transaction (#21, #172 item 6): scheduled, then open, two
-    // transitions.
+    // #78: approved or rejected (반려) by any one admin — the creator, the editors and the
+    // submitter too (ADR-0219, which ended #172 item 5's exclusions) — or sent back (되돌리기) by
+    // any admin with a reason (#172 item 6, #173 item 1). Approved at or after its scheduled
+    // open, it is scheduled all the same and the approval opens it in the same transaction (#21,
+    // #172 item 6): scheduled, then open, two transitions.
     review: ['scheduled', 'draft'],
     // ADR-0210: a seed 개장 예정 market (its status event the seed's) goes back to a draft at its
     // close by the worker (actor NULL, `seed_withdrawn`), the edge #78's 되돌리기 takes too.

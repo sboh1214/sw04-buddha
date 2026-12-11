@@ -1086,7 +1086,7 @@ export const adminMarketSchema = marketSchema
     priceProtectionTicks: priceProtectionTicksSchema.nullable(),
     /**
      * 개설 검수 (#78, ADR-0099), in every status: the pending request, the creator and the editors
-     * the exclusions name, the same-condition markets and the 검수 기록.
+     * (a record — any one admin decides, ADR-0219), the same-condition markets and the 검수 기록.
      */
     review: adminMarketReviewSchema,
     /**

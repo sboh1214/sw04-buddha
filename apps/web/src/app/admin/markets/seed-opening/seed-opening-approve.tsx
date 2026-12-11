@@ -99,9 +99,10 @@ export function SeedOpeningApprove(props: ApproveProps) {
  * prepared it and its requests by status, its pending reviews as the checklist needs them, then
  * the checklist confirmed once and one reason for them all — for this batch alone: another batch
  * shown, or a run ended, starts them empty again, as the single approval's dialog does each time.
- * The admin who prepared the batch never approves it, so the button waits for another; a market
- * the admin on screen created (or edited) is refused on its own and listed after the run, as the
- * single approval refuses it. Confirmed,
+ * The admin who prepared the batch does not approve it here, so the button waits for another (the
+ * tool's own two-admin turn, until P12 #405 — ADR-0219 I-5). The single approval each market goes
+ * through is one admin's (ADR-0219) and refuses no creator or editor: a market the admin on screen
+ * created is only marked so in its row. Confirmed,
  * the pending reviews as loaded go SEED_OPENING_CHUNK_MAX at a time naming the admin on screen; a
  * 429 waits and goes on, any other refusal of a whole request ends the run, and 이어서 보내기 sends
  * the rest. A market whose scheduled open has passed opens with its approval; one still 개장 예정

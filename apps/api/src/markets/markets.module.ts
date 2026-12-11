@@ -64,15 +64,15 @@ import { SeedOpeningService } from './seed-opening.service.js';
  * reads the lead-close gap `market.lead_close_gap` the open-items check and a supplement's close or
  * announcement change hold a market to (#22, ADR-0098), and the dispute window
  * `market.dispute_window` a judgement's approval fixes the deadline with (#152, ADR-0103).
- * ApprovalsModule is the two-person rule (#171) the review takes its `market_review` requests
- * through (#78, ADR-0099), and AdminMarketReviewsController the 검수 대기 queue; the rule supplement
- * (#80, ADR-0101) takes its `market_supplement` requests through it too (MarketSupplementService),
- * with its routes and its 규칙 보충 대기 queue, the pause (#114, ADR-0102) its
- * `market_pause_decision` requests — 재개 and 조기 마감 of a paused market (MarketPauseService) —
- * with its routes and its 일시 중단 결정 대기 queue, and the judgement (#152, ADR-0103) its
- * `market_judgement` registrations (MarketJudgementService) with its routes and its 판정 승인 대기
- * queue, and the cancel of a SCHEDULED market (#20, ADR-0117) its `market_cancel` requests
- * (MarketCancelService) with its routes and its 시장 취소 대기 queue. 판정 이의 (#175, ADR-0104;
+ * ApprovalsModule is the approval rule (#171) the review takes its `market_review` requests
+ * through (#78, ADR-0099 — one admin's since ADR-0219, every other kind two-person), and
+ * AdminMarketReviewsController the 검수 대기 queue; the rule supplement (#80, ADR-0101) takes its
+ * `market_supplement` requests through it too (MarketSupplementService), with its routes and its 규칙
+ * 보충 대기 queue, the pause (#114, ADR-0102) its `market_pause_decision` requests — 재개 and 조기 마감 of a
+ * paused market (MarketPauseService) — with its routes and its 일시 중단 결정 대기 queue, and the judgement
+ * (#152, ADR-0103) its `market_judgement` registrations (MarketJudgementService) with its routes
+ * and its 판정 승인 대기 queue, and the cancel of a SCHEDULED market (#20, ADR-0117) its `market_cancel`
+ * requests (MarketCancelService) with its routes and its 시장 취소 대기 queue. 판정 이의 (#175, ADR-0104;
  * MarketDisputeService) are no approval kind: a member's
  * submission (MarketDisputesController) and own reads and 철회 (MeDisputesController,
  * `/me/disputes`), one admin's 기각·수용 (AdminMarketDisputesController) and the 이의 접수 list.

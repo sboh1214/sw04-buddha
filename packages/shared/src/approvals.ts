@@ -48,7 +48,10 @@ export const APPROVAL_KIND_MAX_LENGTH = 40;
  * `approval_requests_decider_not_requester_check` (migration 0088) refuses a decision by it
  * whatever the writer — so a kind not listed here, a new one included, needs another admin. The
  * CHECK names the same kinds (the db schema test holds them equal): an issue that makes another
- * kind one admin's changes both, with its ADR.
+ * kind one admin's changes both, with its ADR — and, for a kind whose decision a record table of
+ * its own keeps (`market_maker_controls`, `treasury_issuances`, `fill_classifications`, the
+ * reconciliation tables), that table's own two-admin CHECK, trigger and app check too (ADR-0219
+ * decision 1).
  */
 export const ONE_ADMIN_APPROVAL_KINDS = ['market_review'] as const;
 

@@ -6203,7 +6203,7 @@ export const copy = {
   adminSeedOpeningPrepare: '{n}개 일괄 준비',
   adminSeedOpeningPrepareConfirmTitle: '시드 시장을 일괄 준비합니다',
   adminSeedOpeningPrepareConfirmBody:
-    '각 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다. 준비한 관리자는 이 시장들을 승인할 수 없습니다.',
+    '각 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다. 이 화면에서는 준비한 관리자가 이 시장들을 승인하지 않고 다른 관리자가 승인합니다.',
   adminSeedOpeningConfirmation: '확인 문구',
   adminSeedOpeningConfirmationHint: "'일괄 준비'를 그대로 입력하세요.",
   adminSeedOpeningPrepareRun: '준비하기',
@@ -6244,8 +6244,9 @@ export const copy = {
   adminSeedOpeningSkipOpenItems: '개설 항목이 모자랍니다',
   adminSeedOpeningOtherAdminBatch:
     '다른 관리자가 준비한 묶음입니다. 화면을 새로 고친 뒤 다시 준비해 주세요.',
-  // 2단계 일괄 승인: 한 묶음(일괄 준비 한 번)의 검수 대기를 체크리스트 한 번, 사유 하나로 승인한다. 묶음을
-  // 준비한 관리자는 승인하지 못해 버튼이 꺼진다. 만든 관리자의 시장은 시장마다 거절되어 결과에 따로 보인다.
+  // 2단계 일괄 승인: 한 묶음(일괄 준비 한 번)의 검수 대기를 체크리스트 한 번, 사유 하나로 승인한다. 이 화면은
+  // 묶음을 준비한 관리자의 승인 버튼을 끈다(P12 #405까지, ADR-0219 I-5). 시장 하나의 승인은 관리자 1인이라
+  // 만든 관리자의 시장도 거절되지 않고, 줄에 '내가 만든 시장입니다'로 기록만 보인다(ADR-0219).
   adminSeedOpeningApproveTitle: '2단계 일괄 승인',
   adminSeedOpeningApproveIntro:
     '한 묶음의 검수를 한 번에 승인합니다. 확인한 체크리스트와 사유는 이 묶음의 모든 시장의 검수 기록에 남고, 승인 기록도 시장마다 따로 남습니다. 예정 개장 시각이 지난 시장은 승인하는 즉시 열립니다.',

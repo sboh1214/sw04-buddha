@@ -192,7 +192,9 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await expect(page.getByTestId('market-liquidity-locked')).toHaveText(
       copy.marketLiquidityLocked,
     );
-    await expect(page.getByTestId('market-review-approve')).toBeDisabled();
+    // The review is one admin's (ADR-0219, superseding ADR-0122 decision 3): the admin who saved
+    // the settings and submitted may approve too. Another admin approves below all the same.
+    await expect(page.getByTestId('market-review-approve')).toBeEnabled();
 
     const reviewer = await browser.newContext({ baseURL, viewport: page.viewportSize() });
     try {

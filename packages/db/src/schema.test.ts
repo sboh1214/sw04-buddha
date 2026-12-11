@@ -9811,7 +9811,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
      * Every kind the code writes today but the market review: two-person, the requester's decision
      * refused by the CHECK whatever the writer (ADR-0219 kept them). An issue that makes one of
      * them one admin's (M15-Q7's bot operations, #420·#422 …) moves it to ONE_ADMIN_APPROVAL_KINDS
-     * and the CHECK, and out of this list, with its ADR.
+     * and the CHECK, and out of this list, with its ADR. A kind with a record table of its own has
+     * its own two-admin rules there too, which that issue relaxes as well or the kind stays
+     * two-person: `market_maker_control` (market_maker_controls' CHECK and INSERT triggers, 0073,
+     * and market-maker-control.ts), the treasury issue (0069), the fill classification (0075) and
+     * the reconciliation recovery and correction (0065).
      */
     const TWO_ADMIN_KINDS = [
       'test_kind',

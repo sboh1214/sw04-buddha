@@ -296,13 +296,15 @@ export const MARKET_EVENT_TYPES = [
    */
   'submitted',
   /**
-   * review → scheduled: an admin other than the creator, the editors and the submitter approved
-   * it, every checklist item confirmed (#172 items 4·5). Payload `{approvalId, checklist, reason}`.
+   * review → scheduled: any one admin approved it — the creator, an editor or the submitter too,
+   * who stay a record (ADR-0219, which ended #172 item 5's exclusions) — every checklist item
+   * confirmed (#172 item 4). Payload `{approvalId, checklist, reason}`.
    */
   'approved',
   /**
-   * review → draft: 반려 by such an admin (#173 item 1, #172 item 4). Payload `{approvalId,
-   * rejectReason, reason}` — one of MARKET_REJECT_REASONS and the description the creator reads.
+   * review → draft: 반려 by any one admin, as the approval (#173 item 1, #172 item 4). Payload
+   * `{approvalId, rejectReason, reason}` — one of MARKET_REJECT_REASONS and the description the
+   * creator reads.
    */
   'rejected',
   /**
