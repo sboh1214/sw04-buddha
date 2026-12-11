@@ -6174,7 +6174,7 @@ export const copy = {
   adminSeedOpeningCounts: '시드 개장 예정 시장',
   adminSeedOpeningCountEligible: '열 수 있는 시장',
   adminSeedOpeningCountTouched: '처리를 기다리는 요청이 있어 제외',
-  adminSeedOpeningCountNoApprover: '승인할 다른 관리자가 없어 제외',
+  adminSeedOpeningCountNoApprover: '이 화면에서 승인할 다른 관리자가 없어 제외',
   adminSeedOpeningCountCloseSoon: '거래 마감이 48시간 안이라 제외',
   adminSeedOpeningCountOpenItems: '개설 항목이 모자라 제외',
   adminSeedOpeningCountValue: '{n}개',
@@ -6239,8 +6239,10 @@ export const copy = {
   adminSeedOpeningSkipNotSeedScheduled:
     '더 이상 시드의 개장 예정이 아닙니다(이미 준비됐거나 되돌려졌거나 내려갔습니다)',
   adminSeedOpeningSkipTouched: '처리를 기다리는 요청(시장 취소 등)이 있습니다',
+  // no_approver: 이 화면의 두 관리자 차례(P12 #405까지, ADR-0219 I-5)일 뿐이고, 시장 하나의 검수는 준비한·만든·
+  // 수정한 관리자의 승인도 받는다(ADR-0219). 그래서 '이 화면에서'로 좁힌다.
   adminSeedOpeningSkipNoApprover:
-    '준비한 관리자·만든 관리자·수정한 관리자 말고 승인할 관리자가 없습니다',
+    '이 화면에서 승인할, 준비하지도 만들지도 고치지도 않은 다른 관리자가 없습니다',
   adminSeedOpeningSkipCloseSoon: '거래 마감이 48시간 안입니다',
   adminSeedOpeningSkipOpenItems: '개설 항목이 모자랍니다',
   adminSeedOpeningOtherAdminBatch:

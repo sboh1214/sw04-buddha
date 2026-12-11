@@ -20,6 +20,7 @@ import {
   SEED_OPENING_PREPARE_CONFIRMATION,
   SEED_OPENING_RATE_LIMIT_DEFAULT_WAIT_MS,
   SEED_OPENING_READINESS_KEYS,
+  SEED_OPENING_STATE_LABEL,
   SEED_OPENING_TREASURY_RESERVE_COIN,
   approveEndToast,
   approveResultsLeft,
@@ -562,6 +563,15 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       expect(seedOpeningSkipText('open_items_missing', [])).toBe(
         `${copy.adminSeedOpeningSkipOpenItems}.`,
       );
+    });
+
+    it('says no_approver as this screen’s own two-admin turn, not a server refusal', () => {
+      // The single review takes the preparer's, the creator's and the editors' approval (ADR-0219);
+      // only this screen's turn wants another admin until P12 (#405, ADR-0219 I-5).
+      expect(seedOpeningSkipText('no_approver')).toMatch(
+        /^이 화면에서 승인할, .+ 다른 관리자가 없습니다\.$/,
+      );
+      expect(SEED_OPENING_STATE_LABEL.no_approver).toMatch(/^이 화면에서 /);
     });
 
     it('says one market’s refusal in the single review’s words, the bulk route’s own apart', () => {

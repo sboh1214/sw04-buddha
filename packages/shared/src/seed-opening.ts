@@ -60,8 +60,9 @@ export const SEED_OPENING_MIN_CLOSE_LEAD_MS = 48 * 60 * 60 * 1000;
 /**
  * Where a seed 개장 예정 market stands for the tool, the first that holds in this order:
  * - `touched`: an approval request of any kind targets it and waits (a `market_cancel`, say);
- * - `no_approver`: no active, onboarded admin but the preparer, its creator and its editors could
- *   approve it — prepared, it would wait for a decider who does not exist;
+ * - `no_approver`: no other active, onboarded admin could approve it on this screen — none but the
+ *   preparer, its creator and its editors. That is the tool's own two-admin turn, kept until P12
+ *   (#405, ADR-0219 I-5); the single review would still take the preparer's approval;
  * - `close_soon`: its close is less than SEED_OPENING_MIN_CLOSE_LEAD_MS after the later of now and
  *   the scheduled open (`seedOpeningCloseLeadOk`);
  * - `open_items_missing`: the open-items check misses something other than the scheduled open and
@@ -246,7 +247,8 @@ export type AdminSeedOpeningBatch = z.infer<typeof adminSeedOpeningBatchSchema>;
 /**
  * `GET /admin/seed-opening`: the seed 개장 예정 markets by state for the admin reading it (the
  * preparer-to-be: `no_approver` counts the admins but them), what the `open_items_missing` ones
- * miss, who created the eligible ones (an approver must be someone else), and the latest batches.
+ * miss, who created the eligible ones (this screen's turn wants another admin to approve them,
+ * ADR-0219 I-5), and the latest batches.
  */
 export const adminSeedOpeningSchema = z
   .object({

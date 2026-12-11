@@ -70,8 +70,9 @@ import { RelatedMarketsService } from './related-markets.service.js';
  * rest of the body: the account is never stored.
  *
  * 개설 검수 (#78, ADR-0099): submit (draft → review), approve (→ scheduled) and reject (→ draft) by
- * another admin, revert (review or scheduled → draft) by any admin with a reason, and a SCHEDULED
- * market's scheduled open moved with a reason (reschedule). An OPEN or PAUSED market's 가격 보호 폭
+ * any one admin — the creator, an editor and the submitter too (ADR-0219) — revert (review or
+ * scheduled → draft) by any admin with a reason, and a SCHEDULED market's scheduled open moved
+ * with a reason (reschedule). An OPEN or PAUSED market's 가격 보호 폭
  * changes with a reason (price-protection, #119, ADR-0112). The queue of pending reviews is
  * AdminMarketReviewsController's. No route opens a market directly (#21, ADR-0100): the worker
  * opens a SCHEDULED one at its scheduled open, and an approval or a reschedule that finds that
