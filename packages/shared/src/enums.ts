@@ -290,15 +290,22 @@ export const MARKET_EVENT_TYPES = [
   /**
    * draft → review: 검수 제출 (#78, ADR-0099; ADR-0093 decision 2 #172 item 6): the open-items
    * check passed, the close was ahead, and the content locked. Payload `{approvalId,
-   * leadCloseGapMinutes}` (`MarketSubmittedPayload`, market-review.ts) — the `market_review`
-   * approval request it opened and the lead-close gap the check used (null while the release
-   * setting is undecided and no announcement needs it), which the approval checks with again.
+   * leadCloseGapMinutes, version}` (`MarketSubmittedPayload`, market-review.ts) — the
+   * `market_review` approval request it opened, the lead-close gap the check used (null while the
+   * release setting is undecided and no announcement needs it), which the approval checks with
+   * again, and the 내용 버전 submitted (#399, ADR-0220). One written before #399 has no `version`
+   * and is read as version 1 (`recordedContentVersion`).
    */
   'submitted',
   /**
    * review → scheduled: any one admin approved it — the creator, an editor or the submitter too,
    * who stay a record (ADR-0219, which ended #172 item 5's exclusions) — every checklist item
-   * confirmed (#172 item 4). Payload `{approvalId, checklist, reason}`.
+   * confirmed (#172 item 4). Payload `{approvalId, checklist, reason, version, authorId,
+   * sinceVersion, changedItems, editorIds}` (`MarketApprovedPayload`, market-review.ts; #399,
+   * ADR-0220, N07 §4.3) — the 승인 버전, its 작성자 (the creator), the version the market's
+   * previous approval approved and what the versions since changed and who made them. One written
+   * before #399 has only the first three and is read as approving version 1
+   * (`recordedContentVersion`), its author and changes unrecorded.
    */
   'approved',
   /**
@@ -624,7 +631,13 @@ export const ADMIN_ACTION_TYPES = [
    * every field a PATCH reaches, its tags (#17) included, so an edit of an OPEN or PAUSED market's
    * category or tags is recorded with the actor, the time and both values (ADR-0093 decision 2
    * #172 item 14; PAUSED since #114). Its version items change by a supplement alone after the
-   * open (#80, `market_supplement_approve`).
+   * open (#80, `market_supplement_approve`). Since #399 (ADR-0220) the snapshot holds the market's
+   * 내용 버전 (`contentVersion`) too, and `newContentVersion` (`ContentVersionRecord`,
+   * market-review.ts) records each write that made one: the draft (`{version: 1, changedItems:
+   * []}`), an edit that changed a version item, and a liquidity setting's `market_update`
+   * (`{liquidity, reason, newContentVersion}`, changed item `liquidity`). A record from before
+   * #399 has neither: the draft is version 1, and what an edit changed is not in the versions'
+   * records (an approval counting over it writes its changes as unrecorded, null).
    */
   'market_create',
   'market_update',
@@ -634,7 +647,11 @@ export const ADMIN_ACTION_TYPES = [
    * the request it opened and the market as submitted, `market_create`'s snapshot.
    */
   'market_submit',
-  /** An approval (REVIEW → SCHEDULED): payload `{approvalId, checklist, reason}`. */
+  /**
+   * An approval (REVIEW → SCHEDULED): payload `{approvalId, checklist, reason, version, authorId,
+   * sinceVersion, changedItems, editorIds}`, the `approved` event's (`MarketApprovedPayload`;
+   * #399, ADR-0220). One written before #399 has only the first three and is read as version 1.
+   */
   'market_approve',
   /** A 반려 (REVIEW → DRAFT): payload `{approvalId, rejectReason, reason}`. */
   'market_reject',

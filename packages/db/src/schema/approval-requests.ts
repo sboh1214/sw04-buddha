@@ -31,13 +31,15 @@ import { approvalStatusEnum } from './enums.js';
  * `restriction_end_changes.approval_id`, migration 0042). Its requests may be retracted.
  *
  * The market review (#78, ADR-0099) — `kind` `market_review` (target `market`, the market's id as
- * text; payload `{title}`): the submission's request, pending exactly while the market is in
- * REVIEW. The approval (→ SCHEDULED) approves it and a 반려 (→ DRAFT) rejects it, each by any one
- * admin — the creator, the market's editors and the submitter too (ADR-0219, which ended ADR-0093
- * decision 2 #172 item 5's exclusions; the CHECK below lets its requester decide it); a 되돌리기 in
- * REVIEW retracts it when its requester sends the market back, and rejects it with the 되돌리기's
- * reason when another admin does. The market's `market_events` rows name the request
- * (`approvalId`); nothing references it by a foreign key.
+ * text; payload `{title, version}` — the 내용 버전 submitted, #399, ADR-0220 — and `{title, version,
+ * bulkBatchId, liquidityVersion}` for a seed 일괄 준비, ADR-0213; one written before #399 has no
+ * `version` and is read as version 1, `recordedContentVersion`): the submission's request, pending
+ * exactly while the market is in REVIEW. The approval (→ SCHEDULED) approves it and a 반려 (→ DRAFT)
+ * rejects it, each by any one admin — the creator, the market's editors and the submitter too
+ * (ADR-0219, which ended ADR-0093 decision 2 #172 item 5's exclusions; the CHECK below lets its
+ * requester decide it); a 되돌리기 in REVIEW retracts it when its requester sends the market back, and
+ * rejects it with the 되돌리기's reason when another admin does. The market's `market_events` rows name
+ * the request (`approvalId`); nothing references it by a foreign key.
  *
  * The rule supplement (#80, ADR-0101; ADR-0093 decision 2 #172 item 15) — `kind`
  * `market_supplement` (target `market`, the market's id as text; payload `{baseVersion, changes,
