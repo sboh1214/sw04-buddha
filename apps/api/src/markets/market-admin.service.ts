@@ -1618,8 +1618,10 @@ export class MarketAdminService {
    * `already_prepared` when its pending request is this batch's (a rerun of the chunk), else
    * `not_seed_scheduled`, as is anything no longer the seed's 개장 예정 (`isSeedScheduledMarket`);
    * then `touched` (an approval request of any kind waits on it, `hasPendingMarketRequest`),
-   * `no_approver` (no active, onboarded admin but this one, the creator and the editors — prepared,
-   * it would wait for nobody, and it never becomes 개장 예정 again), `close_soon` (the close within
+   * `no_approver` (no active, onboarded admin but this one, the creator and the editors: no other
+   * admin could approve it on the seed opening screen, and it never becomes 개장 예정 again — the
+   * tool's own two-admin turn, kept until P12 (#405, ADR-0219 I-5), though the single review
+   * would still take this preparer's approval, ADR-0219), `close_soon` (the close within
    * SEED_OPENING_MIN_CLOSE_LEAD_MS of the later of now and the scheduled open) and
    * `open_items_missing` (the submission's check at that scheduled open, the liquidity counted
    * as entered). The category is read FOR SHARE before the shared admin-roles lock the approver

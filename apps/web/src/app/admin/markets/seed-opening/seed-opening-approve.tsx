@@ -476,7 +476,8 @@ function BatchFacts({ batch }: { batch: AdminSeedOpeningBatch }) {
  * its whole 검수 stands), its category, its times, the liquidity version the request pins — its six
  * values and its reason, any value off the release settings' 표준값 pointed out — how many other
  * markets share its condition and deadline, and who created it — a market the admin on screen
- * created is marked, as its approval will be refused (one it only prepared, the notice above says).
+ * created is marked as its own, a record: the single approval takes it (ADR-0219), and one it only
+ * prepared is the notice's above to say.
  *
  * The rows are what the approval sends, so they stay drawn while they are held: a read again that
  * failed is a notice above them (`stale`), as the summary's is; 읽지 못함 only when none was read.

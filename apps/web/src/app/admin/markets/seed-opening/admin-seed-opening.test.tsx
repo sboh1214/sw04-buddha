@@ -196,8 +196,9 @@ const isOff = (html: string, testId: string) => {
 
 /**
  * 시드 시장 일괄 개장 as drawn (ADR-0213): the rules, the counts by state with the excluded markets
- * listed by why, what to check before opening, 1단계 일괄 준비 and 2단계 일괄 승인 — off for the
- * batch's preparer alone, a market the admin on screen created marked as one its approval refuses.
+ * listed by why, what to check before opening, 1단계 일괄 준비 and 2단계 일괄 승인 — off on this
+ * screen for the batch's preparer alone (ADR-0219 I-5), a market the admin on screen created
+ * marked as its own, a record the single approval does not refuse (ADR-0219).
  */
 describe('AdminSeedOpening', () => {
   it('draws the rules, the counts by state and the excluded markets by why', () => {
@@ -323,6 +324,8 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, 'seed-opening-approve-preparer')?.text).toBe(
       copy.adminSeedOpeningApproverIsPreparer,
     );
+    // This screen's own turn (ADR-0219 I-5), not a server refusal: the single review takes it.
+    expect(copy.adminSeedOpeningApproverIsPreparer).toMatch(/^이 화면에서는 /);
     expect(isOff(html, 'seed-opening-approve-submit')).toBe(true);
     // Each row marks the markets the preparer created alone, never every one it submitted: that
     // is the notice's to say.

@@ -1264,10 +1264,11 @@ export const copy = {
   reviewLogOpenBefore: '이전 예정 개장',
   reviewLogOpenAfter: '이후 예정 개장',
   // 검수 대기 목록 (GET /admin/market-reviews): 검수 중인 시장, 오래 기다린 것부터. 관리자 메뉴 '질문
-  // 검토'의 첫째다(#395, ADR-0216).
+  // 검토'의 첫째다(#395, ADR-0216). 검수는 관리자 1인이 결정하고 만든·수정한·제출한 관리자도
+  // 승인·반려한다(ADR-0219) — 승인·반려는 체크리스트가 있는 시장 상세에서 한다.
   adminMarketReviews: '검수 대기',
   adminMarketReviewsIntro:
-    '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 만든 관리자·수정한 관리자·제출한 관리자가 아닌 관리자가 승인하거나 반려합니다.',
+    '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 만든·수정한·제출한 관리자를 포함해 관리자 누구나 시장 상세에서 승인하거나 반려합니다.',
   adminMarketReviewsEmpty: '검수를 기다리는 시장이 없습니다.',
   adminMarketReviewsColTitle: '질문',
   adminMarketReviewsColCategory: '카테고리',
@@ -6258,7 +6259,7 @@ export const copy = {
     '검수 대기 {pending} · 승인 {approved} · 반려 {rejected} · 철회 {retracted} · 열림 {opened}',
   adminSeedOpeningBatchWaiting: '승인했지만 개장 예정으로 기다리는 시장',
   adminSeedOpeningApproverIsPreparer:
-    '이 묶음을 준비한 관리자는 승인할 수 없습니다. 다른 관리자가 승인합니다.',
+    '이 화면에서는 묶음을 준비한 관리자가 승인하지 않습니다. 다른 관리자가 승인합니다.',
   adminSeedOpeningReviewsEmpty: '이 묶음에 검수를 기다리는 시장이 없습니다.',
   adminSeedOpeningReviewsFailed: '검수 대기를 읽지 못했습니다.',
   adminSeedOpeningColCategory: '카테고리',
