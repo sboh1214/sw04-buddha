@@ -610,6 +610,13 @@
       "when": 1795982039464,
       "tag": "0086_market_news",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796954959417,
+      "tag": "0087_admin_alerts",
+      "breakpoints": true
     }
   ]
 }

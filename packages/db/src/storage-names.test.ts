@@ -1,6 +1,10 @@
 import {
   ACCOUNT_RESTRICTION_APPROVAL_KINDS,
   ADMIN_ACTION_TYPES,
+  ADMIN_ALERT_CHANNELS,
+  ADMIN_ALERT_DELIVERY_STATUSES,
+  ADMIN_ALERT_NOT_SENT_REASONS,
+  ADMIN_ALERT_URGENCIES,
   ALL_CATEGORY_SLUGS,
   AUDIT_FAILURE_KINDS,
   CONSENT_ITEMS,
@@ -173,6 +177,13 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   // #56 (ADR-0162): the categories a member turned off (a text[] held by a CHECK regenerated from
   // the same list, as `market_rule_versions.changed_items` is) — no price item, no channel.
   'notification_inboxes.categories_off': NOTIFICATION_CATEGORIES,
+  // #397 (ADR-0218): an admin alert's urgency, and its deliveries' channel, status and the reason
+  // of a `not_sent` one, each held by a CHECK. An alert's type is a producer's name held by a
+  // pattern only (no producer yet: P30, P51, P57 add theirs), as a notification's on its row.
+  'admin_alerts.urgency': ADMIN_ALERT_URGENCIES,
+  'admin_alert_deliveries.channel': ADMIN_ALERT_CHANNELS,
+  'admin_alert_deliveries.status': ADMIN_ALERT_DELIVERY_STATUSES,
+  'admin_alert_deliveries.reason': ADMIN_ALERT_NOT_SENT_REASONS,
 };
 
 /**
