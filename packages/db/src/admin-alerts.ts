@@ -23,7 +23,8 @@ type Executor = Db | Tx;
  *   the first call's. Concurrent calls with one key wait on the unique index: one alert.
  * - Recipients (M15-D7): every account holding the admin role now (`profiles.role`, an open
  *   account) when none are named, else the named accounts that hold it — a named account that
- *   does not is `skipped`, no delivery. The dispatcher checks the role again when it sends.
+ *   does not is `skipped`, no delivery. The dispatcher checks the role again when it sends. An
+ *   empty list names nobody: the alert alone, on the admin list only (ADR-0215 I-11).
  * - The channel is the urgency's (M15-Q5): `urgent` by SMS, `regular` by email.
  * - Anything thrown (an input the schema refuses, a database error) rolls back with the caller's
  *   transaction: a producer that wants its event to stand without the alert writes it apart.

@@ -38,12 +38,14 @@ export const ADMIN_ALERT_CHANNEL_OF = {
 /**
  * What became of one delivery (`admin_alert_deliveries.status`):
  * - `pending` (대기): waiting for the dispatcher, a retry included.
- * - `sending` (보내는 중): claimed by the dispatcher, handed to the sender.
+ * - `sending` (보내는 중): taken by the dispatcher right before its own send, and handed to the
+ *   sender (one at a time: a delivery not yet taken stays `pending`).
  * - `sent` (보냄): the provider took it (알리고's answer, the SMTP server's).
  * - `not_sent` (보내지 않음): the dispatcher did not hand it to a sender, for `reason`.
  * - `failed` (실패): every attempt was refused (ADMIN_ALERT_TIMING.maxAttempts).
- * - `unconfirmed` (확인 안 됨): it may have gone — an SMS whose answer was lost, or a send cut off
- *   mid-way (a dispatcher that stopped while sending) — so it is never sent again.
+ * - `unconfirmed` (확인 안 됨): it may have gone — an SMS whose answer was lost (or a rejection
+ *   that does not say), or a send cut off mid-way (a dispatcher that stopped while sending that
+ *   one) — so it is never sent again.
  */
 export const ADMIN_ALERT_DELIVERY_STATUSES = [
   'pending',
@@ -60,8 +62,9 @@ export const adminAlertDeliveryStatusSchema = z
 
 /**
  * Why a delivery was not sent (`not_sent` only):
- * - `channel_off`: outbound alerts are off in this deployment (ADR-0218 — production until the
- *   owner answers the privacy question, ADMIN_ALERT_OUTBOUND_IN_PRODUCTION).
+ * - `channel_off`: outbound alerts are off in this deployment (ADR-0218 결정 7 — production until
+ *   the owner answers the privacy question, ADMIN_ALERT_OUTBOUND_IN_PRODUCTION), or the channel's
+ *   sender is not configured (알리고 without its keys).
  * - `not_admin`: the account no longer holds the admin role (or closed) when it came to sending.
  * - `no_contact`: no verified phone number (SMS) or no verified email address (email).
  * - `sms_daily_limit`: the day's texts — 본인확인 codes and admin alerts — reached the service's
@@ -79,26 +82,30 @@ export const adminAlertNotSentReasonSchema = z
   .meta({ id: 'AdminAlertNotSentReason' });
 
 /**
- * Whether a production deployment sends admin alerts by SMS and email (ADR-0218 결과 2). False
+ * Whether a production deployment sends admin alerts by SMS and email (ADR-0218 결정 7). False
  * until the owner answers whether texting an admin's verified number through 알리고 and mailing
  * its address fit the purposes and the processing the privacy policy states: until then every
- * production delivery ends `not_sent` / `channel_off` and the alert is on the admin list only.
+ * production delivery ends `not_sent` / `channel_off` and the alert is on the admin list only
+ * (the question: ADR-0218 결과 5).
  * Outside production (development, the e2e stack, tests) the configured senders send — the
  * development SMS sender and Mailpit there.
  */
 export const ADMIN_ALERT_OUTBOUND_IN_PRODUCTION = false;
 
+/** The admin screen of the alerts (apps/web `/admin/alerts`): the link every alert mail carries. */
+export const ADMIN_ALERTS_PATH = '/admin/alerts';
+
 /** The dispatcher's timings: code constants, not release settings (M15-D6). */
 export const ADMIN_ALERT_TIMING = {
   /** How often the dispatcher looks for due deliveries. */
   dispatchIntervalMs: 5_000,
-  /** The most deliveries one claim takes. */
+  /** The most due deliveries one round lists (each then taken and sent one at a time). */
   batchSize: 20,
   /** Attempts before a refused delivery is `failed`. */
   maxAttempts: 3,
   /** The wait before the 2nd and the 3rd attempt. */
   retryDelaysSeconds: [60, 300],
-  /** A delivery still `sending` this long after its claim is read as cut off: `unconfirmed`. */
+  /** A delivery still `sending` this long after it was taken is read as cut off: `unconfirmed`. */
   sendingLeaseSeconds: 300,
 } as const;
 
@@ -125,14 +132,15 @@ export const adminAlertParamsSchema = notificationParamsSchema.refine(
  * a second call with the same pair adds only the recipients the first did not name), how urgent
  * it is, its parameters, and who gets it — every account holding the admin role when it is
  * written (the default), or the accounts named (M15-D7's 당직), of which only those holding the
- * role then are kept.
+ * role then are kept. An empty list names nobody: the alert is written with no delivery and is on
+ * the admin list only (ADR-0215 I-11's alerts while #423's key is 미정; an empty 당직 set).
  */
 export const adminAlertInputSchema = z.object({
   type: z.string().regex(ADMIN_ALERT_TYPE_PATTERN),
   eventKey: z.string().regex(ADMIN_ALERT_EVENT_KEY_PATTERN),
   urgency: adminAlertUrgencySchema,
   params: adminAlertParamsSchema.optional(),
-  recipients: z.array(z.string().min(1).max(255)).min(1).max(ADMIN_ALERT_RECIPIENTS_MAX).optional(),
+  recipients: z.array(z.string().min(1).max(255)).max(ADMIN_ALERT_RECIPIENTS_MAX).optional(),
 });
 export type AdminAlertInput = z.input<typeof adminAlertInputSchema>;
 

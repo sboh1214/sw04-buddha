@@ -134,6 +134,7 @@ export function createAligoSmsSender(options: AligoSmsSenderOptions): SmsSender 
   }
 
   return {
+    configured: options.credentials !== undefined,
     async sendVerificationCode(sms: VerificationCodeSms): Promise<void> {
       const { text } = SMS_TEMPLATES.verificationCode({
         code: sms.code,

@@ -29028,7 +29028,7 @@ docs/OPERATIONS.md '시드 시장 일괄 개장'의 머리, docs/LAUNCH-CHECKLIS
 ## ADR-0215 — 추가 기획안(M15 베타 운영안)을 docs/plan에 보관하고 M15의 오너 답을 기록: M15-Q1\~Q10은 오너가 고른 답, M15-D1\~D40은 권장안대로 승인, 변경 목록 9줄이 일부 대체할 기존 ADR과 맡는 이슈, 새 출시 설정 키 표(미정이면 지금 동작 유지 — ADR-0124 결정 4의 '전체 봇 멈춤'을 쓰지 않는다), 보류 이슈와의 관계, Claude 입력과 처리방침의 판단, 현금 50%가 지금의 매수 호가만과 같다는 기록, 출시 점검표의 '#149를 막지 않는 M15 운영 할 일' — 코드·마이그레이션·시드·출시 설정·API 계약 없음, 문서만 (#394, #384 오너 답 2026-12-10)
 
 - 날짜: 2026-12-10
-- 상태: 채택 — 2026-12-10 오너 승인(세션의 답 'Approve and merge', 여쭌 글 'Approve ADR-0215 and merge #474 once CI and Codex are clean?'). 오너가 이 ADR과 PR #474의 머지를 승인했다. #394의 '위험'이 '기획 SSOT를 더하는 ADR이라 머지는 오너의 명시적 승인 뒤'라 적었으므로 이 PR은 M15-Q1의 '깨끗하면 바로 머지'가 아니라 이 승인으로 머지한다 — 이 ADR은 ADR-0047 결정 1(기획의 기준)을 일부 대체하고(결정 6 뒤의 문단) 뒤의 M15 PR이 따를 읽기(결정 3·12)를 둔다. 기록한 오너 답은 이미 정해졌다 — M15-Q1\~Q10은 오너가 고른 답이고 M15-D1\~D40은 #384 2절의 권장안 그대로 승인됐다(결정 1·2, [#384 댓글 7582263004](https://github.com/sboh1214/sw04-buddha/issues/384#issuecomment-7582263004) '오너 답 — 2026-12-10'). 오너가 답하지 않은 Q·D는 없다. 오너 답이 닿지 않은 새 출시 설정 키 다섯(즉시 중단 자동화와 Claude 키 넷)의 승인 묶음·방향은 제안이고(I-5), 그 키를 등록하는 이슈가 등록 전에 오너에게 여쭌다 — 그때까지 그 키는 없고 지금 동작이다. 그 댓글의 '읽은 방식' 셋(결정 3)과 이 ADR이 읽고 정한 것(결정 12)은 오너 결정이 아니고(읽기), PR 본문이 머지 승인과 함께 그 확인을 청한 것이고(결과 5), 오너는 그 가운데 고칠 것을 말하지 않았다 — 하나씩 따로 답한 것은 아니다. 기존 ADR의 '일부 대체됨'은 이 PR이 적지 않는다 — 결정 5·6의 ADR은 맡는 이슈가 구현과 함께, 이 ADR이 일부 대체하는 ADR-0047은 #473(P80)이 적는다.
+- 상태: 채택 — 2026-12-10 오너 승인(세션의 답 'Approve and merge', 여쭌 글 'Approve ADR-0215 and merge #474 once CI and Codex are clean?'). 오너가 이 ADR과 PR #474의 머지를 승인했다. #394의 '위험'이 '기획 SSOT를 더하는 ADR이라 머지는 오너의 명시적 승인 뒤'라 적었으므로 이 PR은 M15-Q1의 '깨끗하면 바로 머지'가 아니라 이 승인으로 머지한다 — 이 ADR은 ADR-0047 결정 1(기획의 기준)을 일부 대체하고(결정 6 뒤의 문단) 뒤의 M15 PR이 따를 읽기(결정 3·12)를 둔다. 기록한 오너 답은 이미 정해졌다 — M15-Q1\~Q10은 오너가 고른 답이고 M15-D1\~D40은 #384 2절의 권장안 그대로 승인됐다(결정 1·2, [#384 댓글 7582263004](https://github.com/sboh1214/sw04-buddha/issues/384#issuecomment-7582263004) '오너 답 — 2026-12-10'). 오너가 답하지 않은 Q·D는 없다. 오너 답이 닿지 않은 새 출시 설정 키 다섯(즉시 중단 자동화와 Claude 키 넷)의 승인 묶음·방향은 제안이고(I-5), 그 키를 등록하는 이슈가 등록 전에 오너에게 여쭌다 — 그때까지 그 키는 없고 지금 동작이다. 그 댓글의 '읽은 방식' 셋(결정 3)과 이 ADR이 읽고 정한 것(결정 12)은 오너 결정이 아니고(읽기), PR 본문이 머지 승인과 함께 그 확인을 청한 것이고(결과 5), 오너는 그 가운데 고칠 것을 말하지 않았다 — 하나씩 따로 답한 것은 아니다. 기존 ADR의 '일부 대체됨'은 이 PR이 적지 않는다 — 결정 5·6의 ADR은 맡는 이슈가 구현과 함께, 이 ADR이 일부 대체하는 ADR-0047은 #473(P80)이 적는다. 일부 대체됨(ADR-0218: 결정 9 '이 판단이 다루지 않는 것'의 '고쳐야 하면 M15-Q1대로 멈추고 여쭌다' — #397은 관리자 문자·메일이 처리방침에 분명히 들지 않는다고 보았으나 처리방침 문구를 고치지 않고 운영의 바깥 발송을 끈 채(`ADMIN_ALERT_OUTBOUND_IN_PRODUCTION = false`, 운영의 전달은 '보내지 않음 · 발송 꺼짐') M15-Q1대로 머지하고 ADR-0218 결과 5로 여쭌다. 오너 답 전에는 보내지 않고, 답을 기다리는 것은 바깥 발송을 켜는 PR이다. 나머지는 유효)
 
 이슈 번호와 기획 인용 표기는 ADR-0047과 같고(`#N`, NR·N00\~N06), 추가 기획안은 N07(`docs/plan/07-beta-operations.md`)로 절 번호를 붙여 적는다. 이 ADR은 M15 베타 운영안(에픽 #385)의 첫 PR(P01, #394)이 결정 이슈 #384를 기록한다. M15의 PR 단위 이슈는 P01\~P80이고 Pn은 #(393 + n)이다(P01 = #394, P80 = #473). 아래 '맡는 이슈'·'쓰는 이슈'는 그 번호이고, 이슈마다 쓰는 결정은 그 본문의 '오너 결정 (#384)' 목록이다.
 
@@ -29651,7 +29651,7 @@ P37은 #430, P03은 #396, P76은 #469, P77은 #470이다. #470을 닫는 것은 
 ## ADR-0218 — 관리자 알림 발송함과 전달 기록: API와 워커가 같은 쓰기 길(`enqueueAdminAlert`)로 넣는 발송함 하나와 API의 발송기 하나가 기존 발송기(알리고 SMS·SES 이메일)로 보내고, 관리자마다 전달 기록(종류·계정·경로·결과·시도 — 번호·주소는 없다)을 남기며, 받는 사람은 관리자 역할 전부 또는 지정한 관리자, 모든 알림은 관리자 화면 `/admin/alerts`에 남는다 — 운영에서는 개인정보 처리방침과 맞는지 오너가 답할 때까지 바깥 발송을 끄고 '보내지 않음'으로 적는다 — 마이그레이션 0087, 출시 설정 없음, API 계약 있음 (#397, M15-Q5·M15-D6·M15-D7)
 
 - 날짜: 2026-12-11
-- 상태: 채택 — M15(#384) 오너 답에 따른 구현(머지 권한 M15-Q1). 긴급은 SMS·정기는 이메일, 모든 알림을 관리자 화면 목록에도 남김(M15-Q5), 타이밍은 출시 설정이 아닌 코드 상수(M15-D6), 받는 사람의 모형 — 관리자 전원이 기본, 지정한 관리자(야간 당직)도 됨(M15-D7)은 오너 답이다(ADR-0215 결정 2). 관리자 SMS·이메일이 개인정보 처리방침의 이용 목적·위탁 업무에 드는지는 이 PR이 보았고(ADR-0215 결정 9의 '이 판단이 다루지 않는 것'), 분명히 맞는다고 할 수 없어 운영의 바깥 발송을 끄고 오너께 여쭌다(결정 7, 결과 5). 저장 모양, 발송기의 자리, 다시 시도와 '확인 안 됨', SMS 하루 한도의 셈, 화면의 자리는 이 ADR의 읽기다(결정 10 — 오너 결정 아님). 이 PR에는 새 오너 결정, 약관·처리방침 문구, 운영 데이터 직접 변경이 없다.
+- 상태: 채택 — M15(#384) 오너 답에 따른 구현(머지 권한 M15-Q1). 긴급은 SMS·정기는 이메일, 모든 알림을 관리자 화면 목록에도 남김(M15-Q5), 타이밍은 출시 설정이 아닌 코드 상수(M15-D6), 받는 사람의 모형 — 관리자 전원이 기본, 지정한 관리자(야간 당직)도 됨(M15-D7)은 오너 답이다(ADR-0215 결정 2). 관리자 SMS·이메일이 개인정보 처리방침의 이용 목적·위탁 업무에 드는지는 이 PR이 보았고(ADR-0215 결정 9의 '이 판단이 다루지 않는 것'), 분명히 맞는다고 할 수 없어 운영의 바깥 발송을 끄고 오너께 여쭌다(결정 7, 결과 5) — 처리방침 문구를 고치지 않고 운영에서 보내지 않으므로 M15-Q1대로 머지하며, ADR-0215 결정 9의 '멈추고 여쭌다'와의 관계는 결정 7에 적고 ADR-0215의 상태 줄에 이었다. 저장 모양, 발송기의 자리, 다시 시도와 '확인 안 됨', SMS 하루 한도의 셈, '채널 미설정'과 빈 받는 사람 목록의 뜻, 화면의 자리는 이 ADR의 읽기다(결정 10 — 오너 결정 아님). 이 PR에는 새 오너 결정, 약관·처리방침 문구, 운영 데이터 직접 변경이 없다.
 
 이슈 번호와 기획 인용 표기는 ADR-0215와 같다(`#N`, 추가 기획안은 N07 — `docs/plan/07-beta-operations.md`). 이 ADR은 M15 베타 운영안의 P04(#397, 에픽 #393)를 기록한다. Pn은 #(393 + n)이다.
 
@@ -29674,7 +29674,7 @@ P37은 #430, P03은 #396, P76은 #469, P77은 #470이다. #470을 닫는 것은 
 
 - **알림 하나 = (종류, 사건 키).** `admin_alerts`에 (type, event_key) 유일 키가 있어, 같은 쌍을 다시 넣으면 처음 알림을 찾아 쓴다(`created: false`). 긴급도·값은 처음 것이 남는다. 동시에 넣어도 유일 색인이 기다리게 해 알림은 하나다.
 - **관리자마다 한 번만.** `admin_alert_deliveries`에 (alert_id, recipient_id) 유일 키가 있어, 같은 사건 키를 몇 번 넣어도 관리자마다 전달은 하나다(인수 조건 1). 다시 넣으며 다른 관리자를 지정하면 그 관리자의 전달만 더해진다.
-- **받는 사람(M15-D7).** 지정하지 않으면 그때 관리자 역할을 가진 열린 계정 전부(`profiles.role = 'admin'`)이고, 지정하면 그중 관리자 역할을 가진 계정만이다 — 관리자가 아닌 계정은 `skipped`로 돌려주고 전달을 쓰지 않는다(인수 조건 2: 관리자 셋이면 기록 셋, 한 명을 지정하면 하나). 발송기가 보낼 때 역할을 다시 본다(결정 3).
+- **받는 사람(M15-D7).** 지정하지 않으면 그때 관리자 역할을 가진 열린 계정 전부(`profiles.role = 'admin'`)이고, 지정하면 그중 관리자 역할을 가진 계정만이다 — 관리자가 아닌 계정(탈퇴한 계정 포함)은 `skipped`로 돌려주고 전달을 쓰지 않는다(인수 조건 2: 관리자 셋이면 기록 셋, 한 명을 지정하면 하나). 빈 목록(`recipients: []`)은 아무도 지정하지 않은 것이라 알림만 쓰고 전달은 없다 — 관리자 화면 목록에만 남는 알림이다(I-12). 발송기가 보낼 때 역할을 다시 본다(결정 3).
 - **종류와 값.** 종류는 생산자의 이름(알림 종류와 같은 모양 `^[a-z][a-z0-9_]{1,47}$`), 사건 키는 알림의 사건 키와 같은 모양이다. 종류의 목록은 두지 않는다 — 생산자(P30·P51·P57)가 더해질 때 저마다 쓴다. 값은 납작한 값(문자열 500자·수·참거짓·null, 스무 개까지)이고 번호·주소를 넣지 않는다.
 - **경로(M15-Q5).** 긴급(`urgent`)은 SMS, 정기(`regular`)는 이메일이다. 전달마다 쓸 때 정해 적는다.
 
@@ -29683,21 +29683,23 @@ P37은 #430, P03은 #396, P76은 #469, P77은 #470이다. #470을 닫는 것은 
 | 결과          | 화면               | 뜻                                                                                                                                              |
 | ------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pending`     | 대기               | 발송기를 기다린다(다시 시도 포함)                                                                                                               |
-| `sending`     | 보내는 중          | 발송기가 잡아 발송기에 넘겼다                                                                                                                   |
+| `sending`     | 보내는 중          | 발송기가 이 전달 하나를 보내기 바로 앞에 잡아 발송기에 넘겼다                                                                                   |
 | `sent`        | 보냄               | 사업자가 받았다(알리고의 답, SMTP 서버)                                                                                                         |
 | `not_sent`    | 보내지 않음 · 까닭 | 발송기에 넘기지 않았다 — `channel_off`(발송 꺼짐), `not_admin`(관리자 아님), `no_contact`(확인된 연락처 없음), `sms_daily_limit`(하루 SMS 한도) |
 | `failed`      | 실패               | 세 번 모두 거절되었다                                                                                                                           |
-| `unconfirmed` | 확인 안 됨         | 갔을 수 있다 — 다시 보내지 않는다                                                                                                               |
+| `unconfirmed` | 확인 안 됨         | 갔을 수 있다 — 답을 잃은 문자, 보내던 중에 멈춘 그 전달. 다시 보내지 않는다                                                                     |
 
 CHECK가 `not_sent`에만 까닭이 있게 붙든다. buddha_app은 알림을 바꾸거나 지우지 못하고(INSERT·SELECT만), 전달 기록을 지우지 못한다(진행은 UPDATE). 보존기간은 두지 않는다(I-6).
 
 **3. 발송기 하나 — API.** `apps/api/src/admin-alerts/admin-alert-dispatcher.ts`의 `AdminAlertDispatcher`가 유일한 발송기다. 발송기(알리고·SES)가 API에만 있어서다 — 워커가 넣은 알림도 이 발송기가 보낸다(인수 조건 3). 5초마다(코드 상수, `NODE_ENV=test`에서는 시험이 `dispatchDue()`를 부른다) 한 번:
 
-1. 잡은 지 5분이 넘도록 `sending`인 전달(보내다 멈춘 발송기)을 `unconfirmed`로 — 다시 보내지 않는다.
-2. 기한이 된 `pending` 전달을 20개씩 `FOR UPDATE SKIP LOCKED`로 잡아(배포 동안 API가 둘이어도 둘이 하나를 잡지 않는다), 한 트랜잭션에서 차례로 가른다 — 관리자 역할이 없으면 `not_admin`, 바깥 발송이 꺼져 있으면 `channel_off`(결정 7), 확인된 번호(SMS — `phone_verifications`)나 확인된 주소(이메일 — `email_verified`)가 없으면 `no_contact`, SMS가 하루 한도에 이르면 `sms_daily_limit`. 나머지는 `sending`, 시도 + 1.
-3. 그 트랜잭션이 끝난 뒤 하나씩 보낸다. 받으면 `sent`. 거절(알리고의 거절, 메일 실패)은 1분·5분 기다려 다시, 세 번째도 거절이면 `failed`. 답을 잃은 SMS(`SmsSendError`의 `unknown`)는 `unconfirmed`. 끝 표시는 `sending`인 행에만 쓴다.
+1. 잡은 지 5분이 넘도록 `sending`인 전달(그것을 보내다 멈춘 발송기)을 `unconfirmed`로 — 다시 보내지 않는다.
+2. 기한이 된 `pending` 전달을 20개까지 읽고, **하나씩** 저마다의 트랜잭션에서 `FOR UPDATE SKIP LOCKED`로 잡아(배포 동안 API가 둘이어도 둘이 하나를 잡지 않는다) 가른다 — 관리자 역할이 없거나 탈퇴했으면 `not_admin`, 바깥 발송이 꺼져 있거나 그 경로의 발송기가 설정되지 않았으면 `channel_off`(결정 7), 확인된 번호(SMS — `phone_verifications`)나 확인된 주소(이메일 — `email_verified`)가 없으면 `no_contact`, SMS가 하루 한도에 이르면 `sms_daily_limit`. 아니면 `sending`, 시도 + 1.
+3. 그 트랜잭션이 끝나면 그 하나를 보내고, 결과를 적은 뒤에야 다음 것을 잡는다. 받으면 `sent`. 거절(알리고의 거절, 메일 실패)은 1분·5분 기다려 다시, 세 번째도 거절이면 `failed`. 답을 잃은 SMS(`SmsSendError`의 `unknown`, 그리고 `SmsSendError`가 아닌 거절 — `SmsSender`의 약속대로 `sendOutcome`)는 `unconfirmed`. 끝 표시는 `sending`인 행에만 쓴다.
 
-**4. 하루 SMS 한도.** 관리자 문자도 서비스의 하루 한도(500) 안이다 — 본인확인 발송과 같은 잠금(`hashtext('buddha:phone-verification:sends'), 0`)을 잡고, 지난 24시간의 본인확인 코드 수와 관리자 문자(`sending`·`sent`·`unconfirmed`) 수를 더해 남은 만큼만 보낸다. 본인확인 쪽의 셈은 바꾸지 않았다(I-4).
+그래서 `sending`은 늘 발송기 손에 있는 그 하나뿐이다. 배포의 SIGTERM, 멈춤, 결과를 적다 난 DB 오류가 와도 아직 잡지 않은 전달은 `pending`으로 남아 다음 API가 보낸다. 종료가 시작되면(`beforeApplicationShutdown`) 새 전달을 잡지 않고 보내던 하나만 기다린다 — 그 하나가 컨테이너의 유예(15초)를 넘겨 끊기면 그것만 '확인 안 됨'이 된다.
+
+**4. 하루 SMS 한도.** 관리자 문자도 서비스의 하루 한도(500) 안이다 — 문자 하나를 잡을 때마다 본인확인 발송과 같은 잠금을 같은 함수(`phone-verification.service.ts`의 `lockSends`, `hashtext('buddha:phone-verification:sends'), 0`)로 잡고, 지난 24시간의 본인확인 코드 수와 관리자 문자(`sending`·`sent`·`unconfirmed`) 수를 더해 남은 자리가 있을 때만 `sending`으로 둔다. 본인확인 쪽의 셈은 바꾸지 않았다 — 본인확인은 코드만 세므로 둘을 합친 수는 한도를 넘을 수 있다(I-4).
 
 **5. 문자와 메일.** 문자는 고정 문구 `SMS_TEMPLATES.adminAlert` — '[buddha] 긴급 관리자 알림이 있습니다. 관리자 화면에서 확인해 주세요.'(EUC-KR 68바이트, 한 통) — 이고 알림의 내용은 담지 않는다. 메일은 `MAIL_TEMPLATES.adminAlert({ url })` — 제목 '[buddha] 관리자 알림이 있습니다', 고정 문단 둘과 '관리자 알림 확인하기' 단추(`<BETTER_AUTH_URL의 출처>/admin/alerts`). 개발용 SMS 발송기는 같은 문구를 `MAIL_TEMPLATES.devAdminAlertSms`로 Mailpit의 `sms-<번호>@sms.buddha.local`에 보낸다. 두 템플릿은 메일·SMS 지킴이(docs/GUARDS.md)의 등록·예시·글자 검사를 받는다.
 
@@ -29711,6 +29713,10 @@ CHECK가 `not_sent`에만 까닭이 있게 붙든다. buddha_app은 알림을 �
 
 그래서 `ADMIN_ALERT_OUTBOUND_IN_PRODUCTION = false`(`@buddha/shared`)이고, `NODE_ENV=production`에서 발송기는 모든 전달을 `not_sent`·`channel_off`('보내지 않음 · 발송 꺼짐')로 적는다 — 알림은 관리자 화면 목록에 그대로 남는다(인수 조건 4). 켜는 것은 오너 답 뒤의 코드 한 줄이고, 환경 값으로는 켜지지 않는다. 개발·e2e·시험은 보낸다(개발용 SMS 발송기·Mailpit·메모리 발송기). 운영은 `SMS_PROVIDER=dev`를 거절하므로 개발용 발송기가 운영에서 쓰일 일은 없다.
 
+켠 뒤에도 경로의 발송기가 설정되지 않았으면 그 전달은 '보내지 않음 · 발송 꺼짐'이다(I-11) — 알리고 키가 없는 SMS 발송기(`SmsSender.configured`가 거짓, 운영 compose는 빈 키로도 API를 띄운다)의 문자는 거절로 세 번 다시 시도해 '실패'로 끝나지 않고 처음부터 `channel_off`로 적는다. 메일은 운영에서 `SMTP_HOST`가 필수라 늘 설정되어 있다.
+
+ADR-0215 결정 9('이 판단이 다루지 않는 것')는 #397이 처리방침과 맞는지 보고 '고쳐야 하면 M15-Q1대로 멈추고 여쭌다'고 했다. M15-Q1이 멈추게 하는 것은 약관·처리방침 문구나 새 오너 결정이 든 PR이다. 이 PR은 처리방침 문구를 고치지 않고, 운영에서 관리자 번호·주소로 아무것도 보내지 않으며(전달은 `channel_off`), 보낼지·처리방침을 고칠지를 결과 5로 여쭌다 — 그래서 PR은 M15-Q1대로 머지하고, 오너 답을 기다리는 것은 바깥 발송을 켜는 PR이다. ADR-0215의 상태 줄에 이것을 이었다(결과 3).
+
 **8. 생산자는 아직 없다.** 이 PR은 발송함·발송기·기록·화면만 둔다. 알림을 올리는 감시(P30·P51·P57)와 당직 일정(#444)은 그 이슈들이 `enqueueAdminAlert`를 부른다. 배포 뒤 목록은 비어 있다.
 
 **9. 바뀌지 않는 것.** 회원 알림(#53의 알림함, 수신 설정, 가격 변동 알림)과 회원 화면, 본인확인의 발송·한도·셈과 `/admin/sms`의 수, 출시 설정, 워커의 코드, 다른 관리자 화면.
@@ -29719,16 +29725,18 @@ CHECK가 `not_sent`에만 까닭이 있게 붙든다. buddha_app은 알림을 �
 
 - **I-1 발송기의 자리.** API다. 발송기가 API에만 있고(워커에는 SMTP·알리고 환경 값이 없다), 발송기를 둘 두지 않으려면 한 곳이어야 한다. 워커는 넣기만 한다.
 - **I-2 '앱 안' 전달.** 이슈의 '앱 안 발송기'는 관리자 화면 목록으로 읽었다 — 회원 알림함에 관리자 알림 종류를 더하는 것은 '회원 알림 바뀜'이라 제외되어 있다. 그래서 전달 기록의 경로는 `sms`·`email` 둘이고, 모든 알림이 목록에 있다(M15-Q5).
-- **I-3 다시 시도.** 거절은 세 번까지(1분·5분 뒤), 답을 잃은 SMS와 5분 넘게 '보내는 중'인 전달은 '확인 안 됨'으로 다시 보내지 않는다 — 두 번 받는 것보다 한 번 놓치는 쪽을 골랐다. 메일 실패는 모두 거절로 다시 시도한다(메일은 두 번 받아도 해가 적다).
-- **I-4 SMS 한도.** 관리자 문자는 본인확인 코드와 합쳐 500 안에서만 보내고, 본인확인은 지금처럼 코드만 센다 — 관리자 알림이 회원의 본인확인을 막지 않게 했다. 그래서 둘을 합친 수는 500을 조금 넘을 수 있다. `/admin/sms`의 수는 본인확인 문자만이다.
+- **I-3 다시 시도.** 거절은 세 번까지(1분·5분 뒤), 답을 잃은 SMS(까닭을 말하지 않는 거절 포함)와 5분 넘게 '보내는 중'인 전달(그 하나를 보내다 멈춘 것 — 잡지 않은 전달은 '대기'로 남는다, 결정 3)은 '확인 안 됨'으로 다시 보내지 않는다 — 두 번 받는 것보다 한 번 놓치는 쪽을 골랐다. 메일 실패는 모두 거절로 다시 시도한다(메일은 두 번 받아도 해가 적다).
+- **I-4 SMS 한도.** 관리자 문자는 본인확인 코드와 합쳐 500 안에서만 보내고, 본인확인은 지금처럼 코드만 센다 — 관리자 알림이 회원의 본인확인을 막지 않게 했다. 그래서 둘을 합친 수는 500을 조금 넘을 수 있다(관리자 문자가 이른 시각에 쓴 자리를 본인확인은 세지 않는다). `/admin/sms`의 수는 본인확인 문자만이다.
 - **I-5 받는 사람의 연락처.** SMS는 본인확인한 번호(`phone_verifications`), 이메일은 확인된 로그인 주소(`user.email`, `email_verified`)다. 관리자 알림용 번호·주소를 따로 받지 않는다 — 새 개인정보 항목을 만들지 않기 위해서다.
 - **I-6 보존.** 알림과 전달 기록은 운영 기록으로 기간 없이 둔다(`admin_actions`·`retention_purges`처럼). 번호·주소를 담지 않고 받는 계정만 담는다. 보존기간 종류를 더하지 않았다.
 - **I-7 종류의 목록.** 두지 않는다 — 종류는 모양만 지키고, 화면은 종류를 그대로(코드 글꼴) 보인다. 생산자가 생기면 그 PR이 이름표를 더할 수 있다.
 - **I-8 메뉴 자리.** 기타 관리의 'SMS 발송' 뒤 — 같은 발송의 운영 화면이라서다. 다섯 영역(ADR-0216) 가운데 맞는 곳이 없다.
 - **I-9 문구.** 문자와 메일은 고정 문구이고 알림의 종류·값을 담지 않는다 — 문자 한 통(90바이트)에 들고, 생산자의 값이 바깥으로 나가지 않는다. 무엇이 일어났는지는 관리자 화면에서 본다.
 - **I-10 시간 값.** 5초 간격·20개씩·세 번·1분과 5분·5분 임대는 코드 상수(`ADMIN_ALERT_TIMING`)다(M15-D6).
+- **I-11 '채널 미설정'.** 이슈의 인수 조건 '채널 미설정이면 기록에 보내지 않음이 남는다'를 두 경우로 읽었다 — 운영의 바깥 발송 꺼짐(결정 7)과 경로의 발송기에 설정이 없음(알리고 키 없음). 둘 다 `channel_off`('발송 꺼짐')다. 키가 있는데 알리고가 거절하는 것은 설정이 아니라 거절이라 다시 시도하고 '실패'로 끝난다.
+- **I-12 빈 받는 사람 목록.** `recipients: []`는 오류가 아니라 '보낼 관리자 없음'이다 — 알림만 쓰고 전달은 쓰지 않아 관리자 화면 목록에만 남는다(화면은 '전달 기록이 없습니다. 이 목록에만 남은 알림입니다.'). ADR-0215 I-11이 #423에 둔 '미정인 동안 새 감지의 알림은 관리자 화면 목록에만'과, 당직 일정이 비어 있을 때 생산자의 사건이 입력 오류로 되돌려지지 않게 하려는 것이다. 당직이 비었을 때 관리자 전원에게 보낼지는 #444가 정한다.
 
-**11. 일부 대체.** ADR-0157(52-20)·ADR-0163(145-9)·ADR-0171(133-29)과 ADR-0216(메뉴 화면 수)의 상태 줄을 이었다(결과 3).
+**11. 일부 대체.** ADR-0157(52-20)·ADR-0163(145-9)·ADR-0171(133-29)·ADR-0216(메뉴 화면 수)과 ADR-0215(결정 9의 '멈추고 여쭌다' — 결정 7)의 상태 줄을 이었다(결과 3).
 
 ### 확인하지 않은 것
 
@@ -29739,20 +29747,21 @@ CHECK가 `not_sent`에만 까닭이 있게 붙든다. buddha_app은 알림을 �
 
 **1. 바뀐 것.**
 
-- 새 파일: `packages/shared/src/admin-alerts.ts`(긴급도·경로·결과·까닭의 목록, 경로 표, 바깥 발송 상수, 타이밍, 입력과 목록의 zod 스키마), `packages/db/src/schema/admin-alerts.ts`(표 둘), `packages/db/src/admin-alerts.ts`(`enqueueAdminAlert`·`adminAlertRecipientIds`·`adminAlertDeliveriesOf`), `packages/db/drizzle/0087_admin_alerts.sql`과 그 스냅숏, `apps/api/src/admin-alerts/`(발송기, 바깥 발송 공급자, 목록 서비스·컨트롤러·모듈), `apps/web/src/app/admin/alerts/`(화면), `apps/web/src/hooks/use-admin-alerts.ts`, `apps/web/src/lib/admin-alerts.ts`, `apps/web/e2e/admin-alerts.spec.ts`.
-- 시험: `packages/db/src/admin-alerts.test.ts`(7), `apps/api/src/admin-alerts/admin-alerts.test.ts`(11)·`admin-alert-outbound.test.ts`(2), `apps/web/src/lib/admin-alerts.test.ts`(3), 그리고 기존 시험에 더한 것 — SMS·메일 템플릿, 알리고·개발용 발송기, `admin-nav.test.ts`의 자리, `storage-names.test.ts`의 `VARCHAR_VALUES` 넷.
-- 바뀐 파일: `apps/api/src/sms/`(`SmsSender.sendAdminAlert`, 알리고 발송의 공통 함수, 개발용 발송기, `SMS_TEMPLATES.adminAlert`), `apps/api/src/mail/templates.ts`(`adminAlert`·`devAdminAlertSms`), `mail/templates.test.ts`의 `MAIL_INPUTS.url` 설명, `apps/api/src/test/`(메모리 SMS 발송기의 `alerts`, `createTestApp`의 `adminAlertOutbound`), `apps/api/src/app.module.ts`(`AdminAlertsModule`을 끝에), `docker/postgres/init/01-roles.sql`(0087의 REVOKE를 머리·꼬리에), `apps/web/src/copy.ts`·`lib/api.ts`·`lib/admin-nav.ts`, `apps/web/e2e/notification-fixture.ts`·`notification-fixture-worker.mjs`(`adminAlert`), `apps/web/e2e/helpers.ts`(`verificationLink`·`smsCode`가 새 메시지를 모두 읽는다 — 시드 관리자에게 간 관리자 알림을 코드로 읽지 않게, 공용 `mailText`).
+- 새 파일: `packages/shared/src/admin-alerts.ts`(긴급도·경로·결과·까닭의 목록, 경로 표, 바깥 발송 상수, 목록 화면의 주소 `ADMIN_ALERTS_PATH`(메일의 단추), 타이밍, 입력과 목록의 zod 스키마), `packages/db/src/schema/admin-alerts.ts`(표 둘), `packages/db/src/admin-alerts.ts`(`enqueueAdminAlert`·`adminAlertRecipientIds`·`adminAlertDeliveriesOf`), `packages/db/drizzle/0087_admin_alerts.sql`과 그 스냅숏, `apps/api/src/admin-alerts/`(발송기, 바깥 발송 공급자, 목록 서비스·컨트롤러·모듈), `apps/web/src/app/admin/alerts/`(화면), `apps/web/src/hooks/use-admin-alerts.ts`, `apps/web/src/lib/admin-alerts.ts`, `apps/web/e2e/admin-alerts.spec.ts`.
+- 시험: `packages/db/src/admin-alerts.test.ts`(8 — 빈 받는 사람 목록 포함), `apps/api/src/admin-alerts/admin-alerts.test.ts`(14 — 하나씩 잡기: 멈춘 발송기가 잡지 않은 전달은 '대기'로 남아 다음 발송기가 보냄, 까닭을 말하지 않는 문자 거절은 '확인 안 됨', 키 없는 SMS 발송기는 `channel_off`)·`admin-alert-outbound.test.ts`(4 — 운영이 쓰는 공급자를 Nest 주입기로 풀어 거짓), `apps/web/src/lib/admin-alerts.test.ts`(3), 그리고 기존 시험에 더한 것 — SMS·메일 템플릿, 알리고·개발용 발송기, `sms.provider.test.ts`의 `configured`, `admin-nav.test.ts`의 자리와 `ADMIN_ALERTS_PATH`, `storage-names.test.ts`의 `VARCHAR_VALUES` 넷.
+- 바뀐 파일: `apps/api/src/sms/`(`SmsSender.sendAdminAlert`·`configured`, 알리고 발송의 공통 함수, 개발용 발송기, `SMS_TEMPLATES.adminAlert`), `apps/api/src/phone-verification/phone-verification.service.ts`(`lockSends`를 내보내 발송기가 같은 잠금을 잡는다 — 셈은 그대로), `apps/api/src/mail/templates.ts`(`adminAlert`·`devAdminAlertSms`), `mail/templates.test.ts`의 `MAIL_INPUTS.url` 설명, `apps/api/src/test/`(메모리 SMS 발송기의 `alerts`, `createTestApp`의 `adminAlertOutbound`), `apps/api/src/app.module.ts`(`AdminAlertsModule`을 끝에), `docker/postgres/init/01-roles.sql`(0087의 REVOKE를 머리·꼬리에), `apps/web/src/copy.ts`·`lib/api.ts`·`lib/admin-nav.ts`, `apps/web/e2e/notification-fixture.ts`·`notification-fixture-worker.mjs`(`adminAlert`), `apps/web/e2e/helpers.ts`(`verificationLink`·`smsCode`가 새 메시지를 모두 읽는다 — 시드 관리자에게 간 관리자 알림을 코드로 읽지 않게, 공용 `mailText`).
 - 생성물: `apps/api/openapi.json`, `packages/api-client/src/generated/schema.ts`, `docs/API.md`(`pnpm api:openapi`).
 - 문서: docs/OPERATIONS.md(새 절 '관리자 알림', 145-9·133-29의 줄, 관리자 메뉴 표), docs/LAUNCH-CHECKLIST.md('관리자 알림 받는 사람' 행), docs/GUARDS.md(SMS 템플릿 줄), docs/RESET.md(0087), README.md(화면 표).
 
-**2. 확인.** `CI=true pnpm exec turbo run lint typecheck test --continue`(shared·db·api·web·worker·api-client)가 통과했다 — 시험은 shared 99파일 2,263개, db 85파일 1,655개(건너뜀 2), api 134파일 2,055개(건너뜀 2), web 274파일 4,383개, worker 30파일 385개다. e2e는 따로 둔 DB(`buddha_e2e_m15`, 마이그레이션 88개)와 redis db 14에서 개발용 발송기로 돌렸다 — `admin-alerts`·`admin-sms`·`phone-verification` 40개, `admin-nav`·`onboarding`·`signup-allowlist`·`auth` 72개가 통과했다(두 화면 크기). `pnpm api:openapi`를 다시 돌려도 생성물이 바뀌지 않고, `drizzle-kit check`와 바꾼 파일의 `prettier --check`가 통과했다. e2e 전체는 돌리지 않았다(CI가 돌린다).
+**2. 확인.** `CI=true pnpm exec turbo run lint typecheck test --continue`(shared·db·api·web·worker·api-client)가 통과했다 — 시험은 shared 99파일 2,263개, db 85파일 1,655개(건너뜀 2), api 134파일 2,055개(건너뜀 2), web 274파일 4,383개, worker 30파일 385개다. e2e는 따로 둔 DB(`buddha_e2e_m15`, 마이그레이션 88개)와 redis db 14에서 개발용 발송기로 돌렸다 — `admin-alerts`·`admin-sms`·`phone-verification` 40개, `admin-nav`·`onboarding`·`signup-allowlist`·`auth` 72개가 통과했다(두 화면 크기). `pnpm api:openapi`를 다시 돌려도 생성물이 바뀌지 않고, `drizzle-kit check`와 바꾼 파일의 `prettier --check`가 통과했다. e2e 전체는 돌리지 않았다(CI가 돌린다). 리뷰 뒤 고친 판(발송기가 전달을 하나씩 잡음, `SmsSender.configured`, `sendOutcome`, 빈 받는 사람 목록, `lockSends` 공유)에서 shared·db·api·web·worker의 lint·typecheck·test를 `CI=true`로 다시 돌려 통과했다 — shared 99파일 2,263개, db 85파일 1,656개(건너뜀 2), api 134파일 2,060개(건너뜀 2), web 274파일 4,383개, worker 30파일 385개. e2e `admin-alerts`·`admin-sms`·`phone-verification` 40개도 같은 따로 둔 DB(템플릿을 복사해 0087까지 마이그레이션)에서 다시 통과했다.
 
-**3. 상태 줄.** ADR-0157·0163·0171과, 메뉴 화면 수가 바뀐 ADR-0216의 상태 줄 끝에 이었다.
+**3. 상태 줄.** ADR-0157·0163·0171과, 메뉴 화면 수가 바뀐 ADR-0216, 결정 9의 '멈추고 여쭌다'를 이 PR이 다르게 따른 ADR-0215(결정 7)의 상태 줄 끝에 이었다. 이은 글은 다음과 같다.
 
-- ADR-0157: 일부 대체됨(ADR-0218: 52-20의 '관리자 작업(검수 반려·승인 대기)은 관리자 화면에서 본다' — 관리자에게는 관리자 알림 발송함(`admin_alerts`, `/admin/alerts`)이 따로 있다. 회원 알림함에는 관리자 알림을 넣지 않고, 관리자 알림은 긴급 SMS·정기 이메일(운영은 오너 답 전까지 꺼짐)과 관리자 화면 목록이다. 회원 알림은 그대로다. 나머지는 유효)
-- ADR-0163: 일부 대체됨(ADR-0218: 145-9 '바깥 알림은 없다' — 화면 밖 관리자 알림의 발송함과 발송기가 있다(M15-Q5 긴급 SMS·정기 이메일, 모든 알림은 `/admin/alerts`에도). 운영 대기열에서 알림을 올리는 생산자는 아직 없고(P30·P51·P57), 운영의 바깥 발송은 처리방침에 대한 오너 답 전까지 꺼져 있다. 나머지는 유효)
-- ADR-0171: 일부 대체됨(ADR-0218: 133-29 '화면 밖 알림은 두지 않는다' — M15-Q5가 바꿨다. 발송함·발송기·전달 기록과 `/admin/alerts`가 있고, 생산자는 P30·P51·P57, 야간 당직은 #444다. 운영의 바깥 발송은 처리방침에 대한 오너 답 전까지 꺼져 있다. 나머지는 유효)
-- ADR-0216: 일부 대체됨(ADR-0218: 결정 1의 '기타 관리'의 구성과 메뉴 화면 수 — '관리자 알림'이 'SMS 발송' 바로 뒤에 더해져 기타 관리 열둘, 메뉴 스물넷(유료 Coin 판매가 열리면 스물일곱). 나머지는 유효)
+- ADR-0157: 일부 대체됨(ADR-0218: 52-20의 '관리자 작업(검수 반려·승인 대기)은 관리자 화면에서 본다' — 관리자에게는 관리자 알림 발송함(`admin_alerts`, `/admin/alerts`)이 따로 있다. 관리자 알림은 회원 알림함에 넣지 않고, 긴급 SMS·정기 이메일(운영은 처리방침에 대한 오너 답 전까지 꺼짐)과 관리자 화면 목록이다. 회원 알림은 그대로다. 나머지는 유효)
+- ADR-0163: 일부 대체됨(ADR-0218: 145-9 '바깥 알림은 없다' — 화면 밖 관리자 알림의 발송함과 발송기가 있다(M15-Q5 긴급 SMS·정기 이메일, 모든 알림은 `/admin/alerts`에도). 운영 대기열의 일을 알림으로 올리는 생산자는 아직 없고(P30·P51·P57), 운영의 바깥 발송은 처리방침에 대한 오너 답 전까지 꺼져 있다. 판정 지연·정산 실패·대사 보류를 보는 화면은 그대로다. 나머지는 유효)
+- ADR-0171: 일부 대체됨(ADR-0218: 133-29 '화면 밖 알림은 두지 않는다' — M15-Q5가 바꿨다. 발송함·발송기·전달 기록과 `/admin/alerts`가 있고, 알림을 올리는 생산자는 P30·P51·P57, 야간 당직은 #444다. 운영의 바깥 발송은 처리방침에 대한 오너 답 전까지 꺼져 있다. 나머지는 유효)
+- ADR-0216: 일부 대체됨(ADR-0218: 결정 1의 '기타 관리'의 구성과 메뉴 화면 수 — 기타 관리에 '관리자 알림'(`/admin/alerts`)이 'SMS 발송' 바로 뒤에 더해져 열둘이고, 메뉴의 화면은 스물넷(유료 Coin 판매가 열리면 스물일곱)이다. '관측 지표'가 메뉴의 맨 끝인 것, 다섯 영역과 그 차례, 주소·권한은 유효)
+- ADR-0215: 일부 대체됨(ADR-0218: 결정 9 '이 판단이 다루지 않는 것'의 '고쳐야 하면 M15-Q1대로 멈추고 여쭌다' — #397은 관리자 문자·메일이 처리방침에 분명히 들지 않는다고 보았으나 처리방침 문구를 고치지 않고 운영의 바깥 발송을 끈 채(`ADMIN_ALERT_OUTBOUND_IN_PRODUCTION = false`, 운영의 전달은 '보내지 않음 · 발송 꺼짐') M15-Q1대로 머지하고 ADR-0218 결과 5로 여쭌다. 오너 답 전에는 보내지 않고, 답을 기다리는 것은 바깥 발송을 켜는 PR이다. 나머지는 유효)
 
 **4. 운영 영향.** 배포 때 마이그레이션 0087이 빈 표 둘을 만든다(기존 표는 `user`에 외래 키를 거는 동안의 잠금뿐). API가 5초마다 기한이 된 전달을 찾는 질의를 한 번 한다(부분 색인). 생산자가 없어 알림은 생기지 않고, 생겨도 운영에서는 문자·메일이 나가지 않는다(결정 7). 데모 시장 547개와 봇, 출시 설정, 금고, 데이터, 본인확인은 그대로다. 되돌리기는 `AdminAlertsModule`을 빼는 PR이다(표는 남는다).
 
@@ -29760,10 +29769,10 @@ CHECK가 `not_sent`에만 까닭이 있게 붙든다. buddha_app은 알림을 �
 
 > 관리자 긴급 알림을 관리자의 본인확인 휴대전화 번호로 알리고를 거쳐 SMS로, 정기 알림을 관리자의 로그인 이메일로 SES를 거쳐 보내는 것은 지금 개인정보 처리방침의 처리 목적·항목 표('휴대전화 번호 — 본인확인, …', '이메일 주소 — 로그인, 문의와 제재 이의의 확인')와 위탁 표(알리고 — '본인확인 인증번호 문자(SMS) 발송')에 분명히 들지 않습니다. 어떻게 할까요? (a) 처리방침의 새 판에서 목적·항목에 '관리자 운영 알림'을, 알리고의 위탁 업무에 '관리자 운영 알림 문자 발송'을 더하고(전달 기록 — 받는 계정·경로·결과 — 도 적음) 그 판의 시행 뒤 켭니다. (b) 관리자는 회사의 운영자이고 그 업무 연락은 회원 처리방침 밖으로 보고 새 판 없이 켭니다. (c) 바깥 발송은 두지 않고 관리자 화면 목록만 씁니다.
 
-켜는 것은 `ADMIN_ALERT_OUTBOUND_IN_PRODUCTION`을 `true`로 바꾸는 PR이다(a는 새 판 시행 뒤). 읽기(결정 10) — 특히 I-2(앱 안 = 관리자 화면 목록), I-3(확인 안 됨은 다시 보내지 않음), I-4(SMS 한도의 셈) — 에서 바꿀 것이 있으면 알려 준다.
+켜는 것은 `ADMIN_ALERT_OUTBOUND_IN_PRODUCTION`을 `true`로 바꾸는 PR이다(a는 새 판 시행 뒤). 켤 때 운영의 알리고 키(`ALIGO_API_KEY`·`ALIGO_USER_ID`·`ALIGO_SENDER`)가 있어야 문자가 나간다 — 없으면 문자 전달은 켠 뒤에도 '보내지 않음 · 발송 꺼짐'이다(결정 7, I-11). 메일은 회원 가입 메일과 같은 SES 설정을 쓴다. 읽기(결정 10) — 특히 I-2(앱 안 = 관리자 화면 목록), I-3(확인 안 됨은 다시 보내지 않음), I-4(SMS 한도의 셈), I-12(빈 목록은 목록에만) — 에서 바꿀 것이 있으면 알려 준다.
 
 **6. 남은 것.**
 
-- 알림을 올리는 감시 — P30·P51(#444, 야간 당직과 10분 재알림 — M15-D7)·P57(#450).
+- 알림을 올리는 감시 — P30·P51(#444, 야간 당직과 10분 재알림 — M15-D7)·P57(#450). 목록에만 남길 알림(#423의 키가 미정인 동안 — ADR-0215 I-11)은 `recipients: []`로 넣는다(I-12). 당직이 비었을 때 누구에게 보낼지는 #444가 정한다.
 - 바깥 발송 켜기 — 결과 5의 오너 답 뒤.
 - 생산자가 생기면 종류의 이름표(I-7).

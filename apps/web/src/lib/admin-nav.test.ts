@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PAID_COIN_SALES_ENABLED } from '@buddha/shared';
+import { ADMIN_ALERTS_PATH, PAID_COIN_SALES_ENABLED } from '@buddha/shared';
 import type * as Shared from '@buddha/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
@@ -183,6 +183,8 @@ describe('ADMIN_NAV', () => {
       href: '/admin/alerts',
       label: '관리자 알림',
     });
+    // The page every alert mail links to (apps/api's dispatcher builds it from this constant).
+    expect(ADMIN_ALERTS_PATH).toBe('/admin/alerts');
   });
 
   it('keeps each area’s screens in the order the flat menu had them', () => {

@@ -2,8 +2,8 @@
  * 관리자 알림 발송함 (#397, ADR-0218): `enqueueAdminAlert`, the outbox's one write path, against the
  * docker `test` profile — one alert per (type, event key), one delivery per admin however often
  * or concurrently it is written, every admin by default or the named ones that hold the role, the
- * channel its urgency gives (M15-Q5), nothing written for a refused input, and what buddha_app may
- * not do to the records (migration 0087).
+ * channel its urgency gives (M15-Q5), the alert alone for an empty list, nothing written for a
+ * refused input, and what buddha_app may not do to the records (migration 0087).
  */
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -34,6 +34,19 @@ describe.skipIf(!hasTestDb())('관리자 알림 발송함 (#397, ADR-0218; integ
     const admins = [await admin(), await admin(), await admin()];
     await createUser(t.db);
     expect(await adminAlertRecipientIds(t.db)).toEqual(sorted(admins));
+  });
+
+  it('writes the alert alone for an empty recipient list: on the admin list only', async () => {
+    await admin();
+    const result = await enqueueAdminAlert(t.db, {
+      type: 'market_stale',
+      eventKey: 'market:list-only:stale',
+      urgency: 'urgent',
+      recipients: [],
+    });
+    expect(result).toMatchObject({ created: true, delivered: [], duplicate: [], skipped: [] });
+    expect(await t.db.select().from(adminAlerts)).toMatchObject([{ id: result.alertId }]);
+    expect(await t.db.select().from(adminAlertDeliveries)).toEqual([]);
   });
 
   it('writes one alert and a pending delivery per admin, by the urgency’s channel', async () => {

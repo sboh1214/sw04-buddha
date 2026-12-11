@@ -34,7 +34,7 @@ const sqlList = (values: readonly string[]) =>
  * admin screen (`GET /admin/alerts`) whatever its deliveries did, newest first.
  *
  * Never changed or removed by the app: buddha_app may INSERT and SELECT only (migration 0087).
- * Kept with no period, like the other operational records (ADR-0218 결정 6).
+ * Kept with no period, like the other operational records (ADR-0218 결정 10 I-6).
  */
 export const adminAlerts = pgTable(
   'admin_alerts',
@@ -118,7 +118,7 @@ export const adminAlertDeliveries = pgTable(
       sql`(${t.status} = 'not_sent') = (${t.reason} IS NOT NULL) AND (${t.reason} IS NULL OR ${t.reason} IN (${sqlList(ADMIN_ALERT_NOT_SENT_REASONS)}))`,
     ),
     check('admin_alert_deliveries_attempts_check', sql`${t.attempts} >= 0`),
-    /** The dispatcher's claim: the due `pending` ones, oldest due first. */
+    /** The dispatcher's round: the due `pending` ones, oldest due first. */
     index('admin_alert_deliveries_due_idx')
       .on(t.nextAttemptAt, t.id)
       .where(sql`${t.status} = 'pending'`),

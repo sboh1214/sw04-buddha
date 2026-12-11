@@ -9,28 +9,30 @@ import { ConfigService } from '@nestjs/config';
 import { schema, type Db } from '@buddha/db';
 import {
   ADMIN_ALERT_TIMING,
+  ADMIN_ALERTS_PATH,
   type AdminAlertChannel,
   type AdminAlertNotSentReason,
   PHONE_VERIFICATION_LIMITS,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import { type Env } from '../config/env.js';
 import { DB } from '../infra/db/db.provider.js';
 import { MAILER } from '../mail/mail.provider.js';
 import { type Mailer } from '../mail/mailer.js';
 import { MAIL_TEMPLATES } from '../mail/templates.js';
-import { SMS_SENDER, type SmsSender, SmsSendError } from '../sms/sms-sender.js';
+import { lockSends } from '../phone-verification/phone-verification.service.js';
+import { SMS_SENDER, type SmsSender, sendOutcome } from '../sms/sms-sender.js';
 import { ADMIN_ALERT_OUTBOUND } from './admin-alert-outbound.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 const deliveries = schema.adminAlertDeliveries;
 
-/** The admin list a mail points to, under the web origin (BETTER_AUTH_URL is the web host). */
-export const ADMIN_ALERT_LIST_PATH = '/admin/alerts';
+/** The most rounds of ADMIN_ALERT_TIMING.batchSize one pass goes through; the rest wait. */
+const ROUNDS_PER_PASS = 10;
 
-/** A delivery claimed for sending, with the contact read for this send only. */
-interface Claimed {
+/** A delivery taken for its send, with the contact read for this send only. */
+interface Taken {
   readonly id: string;
   readonly channel: AdminAlertChannel;
   readonly attempts: number;
@@ -54,27 +56,34 @@ export interface AdminAlertDispatchSummary {
  *
  * Every ADMIN_ALERT_TIMING.dispatchIntervalMs (off under NODE_ENV=test, whose suites call
  * `dispatchDue`), one pass:
- * 1. A delivery left `sending` past the lease (a dispatcher that stopped mid-send) is
+ * 1. A delivery left `sending` past the lease (a dispatcher that stopped while sending it) is
  *    `unconfirmed`: it may have gone, so it is never sent again.
- * 2. It claims the due `pending` deliveries (FOR UPDATE SKIP LOCKED, so two API containers during
- *    a deploy never take one twice) and decides each in that transaction: `not_sent` for an
- *    account no longer an admin, for outbound off (`channel_off`: production until the owner's
- *    answer, ADR-0218 결과 2), for no verified number or address, or for the day's SMS limit — the
- *    본인확인 codes and the admin texts of the last 24 hours, counted under the lock every code
- *    send takes, against PHONE_VERIFICATION_LIMITS.serviceDailySends. The rest become `sending`,
- *    an attempt counted.
- * 3. After that commits it sends each, one at a time, and records the result: `sent`; a refusal
- *    (알리고's, the mail server's) waits ADMIN_ALERT_TIMING.retryDelaysSeconds and is `failed`
- *    after maxAttempts; an SMS whose answer was lost is `unconfirmed`, never resent.
+ * 2. It lists the due `pending` deliveries and takes them ONE AT A TIME, each in its own
+ *    transaction (FOR UPDATE SKIP LOCKED, so two API containers during a deploy never take one
+ *    twice): `not_sent` for an account no longer an admin, for outbound off or a sender with no
+ *    configuration (`channel_off`: production until the owner's answer, ADR-0218 결정 7), for no
+ *    verified number or address, or for the day's SMS limit — the 본인확인 codes and the admin
+ *    texts of the last 24 hours, counted under the lock every code send takes, against
+ *    PHONE_VERIFICATION_LIMITS.serviceDailySends. Otherwise `sending`, an attempt counted.
+ * 3. After that commits it sends that one and records the result: `sent`; a refusal (알리고's,
+ *    the mail server's) waits ADMIN_ALERT_TIMING.retryDelaysSeconds and is `failed` after
+ *    maxAttempts; an SMS whose answer was lost (or whose rejection does not say) is
+ *    `unconfirmed`, never resent. Only then is the next one taken.
  *
- * The number and the address are read in the claim and handed to the sender; neither is stored,
- * logged or answered.
+ * So `sending` is only ever the one delivery in a sender's hands: a stop — a deploy's SIGTERM, a
+ * crash, a database error recording a result — leaves every delivery not yet taken `pending`, and
+ * shutdown takes no new one once it starts.
+ *
+ * The number and the address are read when a delivery is taken and handed to the sender; neither
+ * is stored, logged or answered.
  */
 @Injectable()
 export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger('AdminAlertDispatcher');
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<unknown> | undefined;
+  /** Set when shutdown starts: no delivery is taken after it. */
+  private stopping = false;
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -99,7 +108,12 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
     this.timer.unref();
   }
 
+  /**
+   * Takes no new delivery and waits for the one being sent, if any: the rest stay `pending` for
+   * the next API. A send that outlives the container's grace period is the only `sending` left.
+   */
   async beforeApplicationShutdown(): Promise<void> {
+    this.stopping = true;
     clearInterval(this.timer);
     this.timer = undefined;
     await this.running;
@@ -107,7 +121,7 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
 
   /** One timer pass, skipped while the previous one still runs. */
   private tick(): void {
-    if (this.running !== undefined) return;
+    if (this.running !== undefined || this.stopping) return;
     this.running = this.dispatchDue()
       .catch((error: unknown) => {
         this.logger.error(
@@ -120,8 +134,9 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
   }
 
   /**
-   * Expires the stale sends, then claims and sends the due deliveries batch by batch until none is
-   * left (or ten batches went, the rest waiting for the next pass). The tests' entry point.
+   * Expires the stale sends, then takes and sends the due deliveries one by one, a round of
+   * ADMIN_ALERT_TIMING.batchSize at a time, until none is left, ROUNDS_PER_PASS rounds went or
+   * shutdown started (the rest wait for the next pass). The tests' entry point.
    */
   async dispatchDue(): Promise<AdminAlertDispatchSummary> {
     const summary: AdminAlertDispatchSummary = {
@@ -132,14 +147,19 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       unconfirmed: 0,
     };
     summary.unconfirmed += await this.expireStaleSends();
-    for (let round = 0; round < 10; round += 1) {
-      const { claimed, notSent, due } = await this.claim();
-      summary.notSent += notSent;
-      for (const delivery of claimed) {
-        const outcome = await this.send(delivery);
-        summary[outcome] += 1;
+    for (let round = 0; round < ROUNDS_PER_PASS && !this.stopping; round += 1) {
+      const due = await this.dueIds();
+      let decided = 0;
+      for (const id of due) {
+        if (this.stopping) break;
+        const taken = await this.take(id);
+        // Another dispatcher holds it (a deploy's second API), or it is no longer due.
+        if (taken === undefined) continue;
+        decided += 1;
+        if (taken === 'not_sent') summary.notSent += 1;
+        else summary[await this.send(taken)] += 1;
       }
-      if (due < ADMIN_ALERT_TIMING.batchSize) break;
+      if (decided === 0 || due.length < ADMIN_ALERT_TIMING.batchSize) break;
     }
     if (summary.sent + summary.retried + summary.failed + summary.unconfirmed > 0) {
       this.logger.log(
@@ -169,15 +189,26 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
     return rows.length;
   }
 
+  /** The due `pending` deliveries, oldest due first, a round's worth (unlocked: `take` locks). */
+  private async dueIds(): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: deliveries.id })
+      .from(deliveries)
+      .where(and(eq(deliveries.status, 'pending'), lte(deliveries.nextAttemptAt, sql`now()`)))
+      .orderBy(asc(deliveries.nextAttemptAt), asc(deliveries.id))
+      .limit(ADMIN_ALERT_TIMING.batchSize);
+    return rows.map((row) => row.id);
+  }
+
   /**
-   * Step 2, in one transaction: the due `pending` deliveries, each decided — `not_sent` with its
-   * reason, or `sending` with an attempt counted. Returns the ones to send, with their contact.
+   * Step 2, in one transaction for one delivery: still `pending` and due, and not held by another
+   * dispatcher, it is decided — `not_sent` with its reason, or `sending` with an attempt counted
+   * (returned with its contact, to be sent at once). Undefined when it was not there to take.
    */
-  private async claim(): Promise<{ claimed: Claimed[]; notSent: number; due: number }> {
+  private async take(id: string): Promise<Taken | 'not_sent' | undefined> {
     return this.db.transaction(async (tx) => {
-      const rows = await tx
+      const [row] = await tx
         .select({
-          id: deliveries.id,
           channel: deliveries.channel,
           attempts: deliveries.attempts,
           role: schema.profiles.role,
@@ -193,67 +224,60 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
           schema.phoneVerifications,
           eq(schema.phoneVerifications.userId, deliveries.recipientId),
         )
-        .where(and(eq(deliveries.status, 'pending'), lte(deliveries.nextAttemptAt, sql`now()`)))
-        .orderBy(asc(deliveries.nextAttemptAt), asc(deliveries.id))
-        .limit(ADMIN_ALERT_TIMING.batchSize)
+        .where(
+          and(
+            eq(deliveries.id, id),
+            eq(deliveries.status, 'pending'),
+            lte(deliveries.nextAttemptAt, sql`now()`),
+          ),
+        )
         .for('update', { of: deliveries, skipLocked: true });
+      if (row === undefined) return undefined;
 
-      const refused = new Map<AdminAlertNotSentReason, string[]>();
-      const refuse = (id: string, reason: AdminAlertNotSentReason) => {
-        refused.set(reason, [...(refused.get(reason) ?? []), id]);
-      };
-      const ready: Claimed[] = [];
-      for (const row of rows) {
-        const channel = row.channel as AdminAlertChannel;
-        const contact = channel === 'sms' ? row.phone : row.emailVerified ? row.email : null;
-        if (row.role !== 'admin' || row.closedAt !== null) refuse(row.id, 'not_admin');
-        else if (!this.outbound) refuse(row.id, 'channel_off');
-        else if (contact === null || contact === '') refuse(row.id, 'no_contact');
-        else ready.push({ id: row.id, channel, attempts: row.attempts + 1, contact });
-      }
-
-      const texts = ready.filter((delivery) => delivery.channel === 'sms');
-      const room = texts.length === 0 ? 0 : await this.smsRoom(tx);
-      const overLimit = new Set(texts.slice(room).map((delivery) => delivery.id));
-      for (const id of overLimit) refuse(id, 'sms_daily_limit');
-      const claimed = ready.filter((delivery) => !overLimit.has(delivery.id));
-
-      for (const [reason, ids] of refused) {
+      const channel = row.channel as AdminAlertChannel;
+      const contact = channel === 'sms' ? row.phone : row.emailVerified ? row.email : null;
+      const refuse = async (reason: AdminAlertNotSentReason) => {
         await tx
           .update(deliveries)
           .set({ status: 'not_sent', reason, finishedAt: sql`now()` })
-          .where(inArray(deliveries.id, ids));
-      }
-      if (claimed.length > 0) {
-        await tx
-          .update(deliveries)
-          .set({
-            status: 'sending',
-            attempts: sql`${deliveries.attempts} + 1`,
-            claimedAt: sql`now()`,
-          })
-          .where(
-            inArray(
-              deliveries.id,
-              claimed.map((delivery) => delivery.id),
-            ),
-          );
-      }
-      const notSent = [...refused.values()].reduce((total, ids) => total + ids.length, 0);
-      return { claimed, notSent, due: rows.length };
+          .where(eq(deliveries.id, id));
+        return 'not_sent' as const;
+      };
+      if (row.role !== 'admin' || row.closedAt !== null) return refuse('not_admin');
+      if (!this.outbound || !this.configured(channel)) return refuse('channel_off');
+      if (contact === null || contact === '') return refuse('no_contact');
+      if (channel === 'sms' && (await this.smsRoom(tx)) < 1) return refuse('sms_daily_limit');
+
+      await tx
+        .update(deliveries)
+        .set({
+          status: 'sending',
+          attempts: sql`${deliveries.attempts} + 1`,
+          claimedAt: sql`now()`,
+        })
+        .where(eq(deliveries.id, id));
+      return { id, channel, attempts: row.attempts + 1, contact };
     });
   }
 
   /**
+   * Whether the channel's sender can send at all: 알리고 without its keys cannot, and a delivery
+   * by it is 보내지 않음, not a refusal to retry. Mail always can — SMTP_HOST is required in
+   * production (deploy/compose.yaml) and is Mailpit elsewhere.
+   */
+  private configured(channel: AdminAlertChannel): boolean {
+    return channel === 'email' || this.sms.configured;
+  }
+
+  /**
    * How many more texts the service may send today: the daily limit less the 본인확인 codes and
-   * the admin texts of the last 24 hours. Under the lock every code send takes
-   * (phone-verification.service.ts `lockSends`, the same key spelled here), so a code send and
-   * this count never pass the limit together.
+   * the admin texts of the last 24 hours, counted under the lock every code send takes
+   * (phone-verification.service.ts `lockSends`). The dispatcher never sends an admin text past
+   * the limit counted that way, one taken at a time — but a code send counts only the codes, so
+   * the two together may pass it (ADR-0218 I-4: an admin alert never stops a member's 본인확인).
    */
   private async smsRoom(tx: Tx): Promise<number> {
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext('buddha:phone-verification:sends'), 0)`,
-    );
+    await lockSends(tx);
     const result = await tx.execute<{ codes: number; alerts: number }>(sql`
       SELECT
         (SELECT count(*)::int FROM ${schema.phoneVerificationCodes}
@@ -268,25 +292,26 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
     return Math.max(0, PHONE_VERIFICATION_LIMITS.serviceDailySends - used);
   }
 
-  /** Step 3: hands one claimed delivery to its sender and records what came of it. */
-  private async send(delivery: Claimed): Promise<'sent' | 'retried' | 'failed' | 'unconfirmed'> {
+  /** Step 3: hands one taken delivery to its sender and records what came of it. */
+  private async send(delivery: Taken): Promise<'sent' | 'retried' | 'failed' | 'unconfirmed'> {
     let outcome: 'sent' | 'refused' | 'unknown';
     try {
       if (delivery.channel === 'sms') {
         await this.sms.sendAdminAlert({ to: delivery.contact });
       } else {
         const url = new URL(
-          ADMIN_ALERT_LIST_PATH,
+          ADMIN_ALERTS_PATH,
           this.config.get('BETTER_AUTH_URL', { infer: true }),
         ).toString();
         await this.mailer.send({ to: delivery.contact, ...MAIL_TEMPLATES.adminAlert({ url }) });
       }
       outcome = 'sent';
     } catch (error) {
-      // An SMS whose answer was lost may have gone; a refused one, or a mail the server did not
-      // take, did not. The error's message names the provider's answer, never the contact.
-      outcome =
-        error instanceof SmsSendError && error.outcome === 'unknown' ? 'unknown' : 'refused';
+      // An SMS whose answer was lost may have gone, and so may one whose rejection does not say
+      // (not an SmsSendError — the SmsSender contract); a refused one did not. A mail the server
+      // did not take is a refusal (I-3). The message names the provider's answer, never the
+      // contact.
+      outcome = delivery.channel === 'sms' ? sendOutcome(error) : 'refused';
       this.logger.warn(
         `admin alert ${delivery.channel} delivery ${delivery.id} attempt ` +
           `${String(delivery.attempts)}: ${outcome} (${error instanceof Error ? error.name : 'error'})`,

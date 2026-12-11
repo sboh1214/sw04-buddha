@@ -13,9 +13,6 @@ import { type AdminAlert, type AdminAlertDelivery } from './api';
  * (admin-alerts.test.ts).
  */
 
-/** The admin screen of the alerts — the link of every alert mail (apps/api ADMIN_ALERT_LIST_PATH). */
-export const ADMIN_ALERTS_PATH = '/admin/alerts';
-
 const URGENCY_LABELS: Readonly<Record<AdminAlertUrgency, string>> = {
   urgent: copy.adminAlertsUrgent,
   regular: copy.adminAlertsRegular,

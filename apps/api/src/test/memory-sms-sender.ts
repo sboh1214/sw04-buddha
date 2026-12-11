@@ -7,6 +7,8 @@ import {
 } from '../sms/sms-sender.js';
 
 export interface MemorySmsSender extends SmsSender {
+  /** True unless a test sets it false: a sender with no keys (ADR-0218 `channel_off`). */
+  configured: boolean;
   /** Every verification code sent so far, oldest first. */
   messages: VerificationCodeSms[];
   /** Every urgent admin alert texted so far (ADR-0218), oldest first. */
@@ -47,6 +49,7 @@ export function createMemorySmsSender(): MemorySmsSender {
     await Promise.resolve();
   }
   return {
+    configured: true,
     messages,
     alerts,
     failNext(times, outcome = 'refused') {

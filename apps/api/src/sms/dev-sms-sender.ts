@@ -24,6 +24,7 @@ export function devSmsAddress(phone: string): string {
  */
 export function createDevSmsSender(mailer: Mailer): SmsSender {
   return {
+    configured: true,
     async sendVerificationCode(sms: VerificationCodeSms): Promise<void> {
       try {
         await mailer.send({

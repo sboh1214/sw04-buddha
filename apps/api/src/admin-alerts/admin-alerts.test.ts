@@ -8,6 +8,7 @@
  * delivery says '보내지 않음' (`channel_off`) and the alert is still listed.
  */
 import { randomUUID } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
 import { closeDb, createDb, enqueueAdminAlert, schema } from '@buddha/db';
 import {
   completeOnboarding,
@@ -24,6 +25,8 @@ import {
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
+import { DB } from '../infra/db/db.provider.js';
+import { type SmsSender } from '../sms/sms-sender.js';
 import { createTestApp, signUpTestUser, type TestApp } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { AdminAlertDispatcher } from './admin-alert-dispatcher.js';
@@ -78,6 +81,13 @@ describe.skipIf(!hasTestInfra)(
         texts: () => t.sms.alerts.slice(texts),
       };
     };
+
+    /**
+     * Another dispatcher on this app's database, mailer and configuration — another API process —
+     * texting through `sms`, with outbound on.
+     */
+    const otherDispatcher = (sms: SmsSender) =>
+      new AdminAlertDispatcher(t.app.get(DB), sms, t.mailer, true, t.app.get(ConfigService));
 
     /** Makes every pending delivery due now (a retry's wait passed). */
     const makeDue = () =>
@@ -307,6 +317,87 @@ describe.skipIf(!hasTestInfra)(
       expect(await dispatcher.dispatchDue()).toMatchObject({ unconfirmed: 1, sent: 0 });
       expect(sent.texts()).toEqual([]);
       expect(await deliveriesOf(cut.alertId)).toMatchObject([{ status: 'unconfirmed' }]);
+    });
+
+    it('reads a text whose rejection does not say what happened as unconfirmed, and never resends it', async () => {
+      await createAdmin();
+      const { alertId } = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:odd',
+        urgency: 'urgent',
+      });
+      // Not an SmsSendError: the SmsSender contract reads it as `unknown` — it may have gone.
+      const odd = otherDispatcher({
+        configured: true,
+        sendVerificationCode: (sms) => t.sms.sendVerificationCode(sms),
+        sendAdminAlert: () => Promise.reject(new TypeError('socket hang up')),
+      });
+      expect(await odd.dispatchDue()).toMatchObject({ unconfirmed: 1, retried: 0 });
+      await makeDue();
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0 });
+      expect(await deliveriesOf(alertId)).toMatchObject([{ status: 'unconfirmed', attempts: 1 }]);
+    });
+
+    it('takes one delivery at a time: one stopped mid-pass leaves the rest pending for the next API', async () => {
+      const admins = [await createAdmin(), await createAdmin(), await createAdmin()];
+      const { alertId } = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:stop',
+        urgency: 'urgent',
+      });
+      const sent = outbox();
+      // An API whose SIGTERM (a deploy) comes while its first text is with the provider.
+      let shutdown: Promise<void> | undefined;
+      const leaving: AdminAlertDispatcher = otherDispatcher({
+        configured: true,
+        sendVerificationCode: (sms) => t.sms.sendVerificationCode(sms),
+        async sendAdminAlert(sms) {
+          shutdown = leaving.beforeApplicationShutdown();
+          await t.sms.sendAdminAlert(sms);
+        },
+      });
+      expect(await leaving.dispatchDue()).toMatchObject({ sent: 1, notSent: 0 });
+      await shutdown;
+      const rows = await deliveriesOf(alertId);
+      expect(rows.map((row) => row.status).sort()).toEqual(['pending', 'pending', 'sent']);
+      // Never handed to a sender: no attempt, no claim — nothing for the lease to read as cut off.
+      for (const row of rows.filter((candidate) => candidate.status === 'pending')) {
+        expect(row).toMatchObject({ attempts: 0, claimedAt: null });
+      }
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 2, unconfirmed: 0 });
+      expect(
+        sent
+          .texts()
+          .map((text) => text.to)
+          .sort(),
+      ).toEqual(admins.map((admin) => admin.phone).sort());
+    });
+
+    it('records 보내지 않음 (channel_off) for a text when the SMS sender has no keys, and still mails', async () => {
+      const admin = await createAdmin();
+      t.sms.configured = false;
+      try {
+        const urgent = await enqueueAdminAlert(t.db, {
+          type: 'bot_stopped',
+          eventKey: 'run:no-keys',
+          urgency: 'urgent',
+        });
+        const regular = await enqueueAdminAlert(t.db, {
+          type: 'market_stale',
+          eventKey: 'market:no-keys:stale',
+          urgency: 'regular',
+        });
+        const sent = outbox();
+        expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1, notSent: 1, retried: 0 });
+        expect(await deliveriesOf(urgent.alertId)).toMatchObject([
+          { status: 'not_sent', reason: 'channel_off', attempts: 0 },
+        ]);
+        expect(await deliveriesOf(regular.alertId)).toMatchObject([{ status: 'sent' }]);
+        expect(sent.texts()).toEqual([]);
+        expect(sent.mails().map((mail) => mail.to)).toEqual([admin.email]);
+      } finally {
+        t.sms.configured = true;
+      }
     });
 
     it('records not_admin for an admin whose role went before the send', async () => {
