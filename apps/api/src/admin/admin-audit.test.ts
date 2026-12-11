@@ -309,9 +309,11 @@ describe('admin audit log completeness', () => {
     // enum would look for in the audit log and never find — unless it is retired, which only
     // history carries.
     expect([...new Set(used), ...retired].sort()).toEqual([...ADMIN_ACTION_TYPES].sort());
-    // Every edit participates in the review's editor exclusion — the bulk prepare's too, which
-    // makes its preparer an editor (ADR-0213). Keep their shared type explicit, so another
-    // accidentally duplicated audit mapping still fails this inventory.
+    // Every edit makes its admin one of the review's editors — the bulk prepare's too, which
+    // makes its preparer an editor (ADR-0213): a record shown with the review (ADR-0219) and
+    // read by the seed prepare's approver check (`no_approver`), not an exclusion. Keep their
+    // shared type explicit, so another accidentally duplicated audit mapping still fails this
+    // inventory.
     const routesOf = (audited: AdminActionType) =>
       Object.entries(AUDITED)
         .filter(([, type]) => ([] as AdminActionType[]).concat(type).includes(audited))

@@ -294,7 +294,8 @@ export const markets = pgTable(
     statusEventId: bigint({ mode: 'number' }),
     /**
      * The creator: the admin who made the draft, or adopted the proposal it came from (ADR-0089).
-     * Never approves or rejects its review (#78, ADR-0093 decision 2 #172 item 5).
+     * A record: it may approve or reject its review as any admin does (ADR-0219, which ended
+     * ADR-0093 decision 2 #172 item 5's exclusion).
      */
     createdBy: text()
       .notNull()

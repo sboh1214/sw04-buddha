@@ -148,6 +148,26 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
     expect((await allocateAndOpen(market.id)).outcome).toBe('allocated');
   });
 
+  it('funds a market one admin created, edited, submitted and approved alone (ADR-0219)', async () => {
+    // The market review is one admin's (migration 0088): the app check and the INSERT trigger
+    // take an approval decided by its own requester, which they refused before.
+    await createMarketMakerAccount(t.db);
+    const admin = (await createUser(t.db, { role: 'admin' })).user.id;
+    const { market, request } = await createScheduledMarket(t.db, {
+      createdBy: admin,
+      editedBy: [admin],
+      submittedBy: admin,
+      approvedBy: admin,
+    });
+    expect(request).toMatchObject({ requestedBy: admin, decidedBy: admin, status: 'approved' });
+    await treasury();
+    const result = await allocateAndOpen(market.id);
+    expect(result).toMatchObject({ outcome: 'allocated', allocation: { approvalId: request.id } });
+    expect((await t.db.select().from(markets).where(eq(markets.id, market.id)))[0]?.status).toBe(
+      'open',
+    );
+  });
+
   it('insufficient treasury leaves accounts, money, allocation and runtime untouched', async () => {
     const { market } = await prepared(9_999n);
     const entries = await t.db.select().from(ledgerEntries);

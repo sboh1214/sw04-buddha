@@ -70,8 +70,9 @@ import { RelatedMarketsService } from './related-markets.service.js';
  * rest of the body: the account is never stored.
  *
  * 개설 검수 (#78, ADR-0099): submit (draft → review), approve (→ scheduled) and reject (→ draft) by
- * another admin, revert (review or scheduled → draft) by any admin with a reason, and a SCHEDULED
- * market's scheduled open moved with a reason (reschedule). An OPEN or PAUSED market's 가격 보호 폭
+ * any one admin — the creator, an editor and the submitter too (ADR-0219) — revert (review or
+ * scheduled → draft) by any admin with a reason, and a SCHEDULED market's scheduled open moved
+ * with a reason (reschedule). An OPEN or PAUSED market's 가격 보호 폭
  * changes with a reason (price-protection, #119, ADR-0112). The queue of pending reviews is
  * AdminMarketReviewsController's. No route opens a market directly (#21, ADR-0100): the worker
  * opens a SCHEDULED one at its scheduled open, and an approval or a reschedule that finds that
@@ -279,7 +280,7 @@ export class AdminMarketsController {
     summary:
       'draft → review (검수 제출): refused with OPEN_ITEMS_MISSING when the open-items check finds ' +
       'the title, a rule item, a time, the time order, the lead close, the category or the tags ' +
-      'missing, then with a past closeAt; opens the review request another admin decides, ' +
+      'missing, then with a past closeAt; opens the review request any one admin decides, ' +
       'stores the lead-close gap it checked against and locks the content (no edit in review or ' +
       'scheduled)',
   })
@@ -311,8 +312,8 @@ export class AdminMarketsController {
   @ApiOperation({
     operationId: 'adminApproveMarket',
     summary:
-      'review → scheduled (승인) by an admin who neither created, edited nor submitted the ' +
-      'market, every checklist item confirmed, with a reason; the open-items check and the close ' +
+      'review → scheduled (승인) by any one admin — its creator, an editor or its submitter too ' +
+      '— every checklist item confirmed, with a reason; the open-items check and the close ' +
       'are checked again. The market becomes public as scheduled — and opens at once (status ' +
       'open) when its scheduled open has passed; otherwise it opens at its scheduled open',
   })
@@ -321,11 +322,10 @@ export class AdminMarketsController {
   // confirmed'; an unknown item at `checklist.N`) or `reason` (blank, over 500), before anything
   // is read; then `status` (not in review), `requestId` 'unknown' (no request of this market's
   // review) and, after the checks below, `closeAt` ('must be in the future').
-  // APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'], message}`, the first exclusion
-  // that holds: `creator`, `editor` (any market_update or market_reschedule record on it, any
-  // time), `requester` (the submitter) — or `retracted`/`decided` when `requestId` names a request
-  // no longer pending (a market sent back and submitted again). OPEN_ITEMS_MISSING as on submit,
-  // at the gap the submission stored.
+  // APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'], message}`: `retracted`/`decided`
+  // when `requestId` names a request no longer pending (a market sent back and submitted again).
+  // The creator, an editor and the submitter are not refused (ADR-0219: the review is one
+  // admin's). OPEN_ITEMS_MISSING as on submit, at the gap the submission stored.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -350,14 +350,13 @@ export class AdminMarketsController {
   @ApiOperation({
     operationId: 'adminRejectMarket',
     summary:
-      'review → draft (반려) by an admin who may approve it, with a reason from the list and a ' +
+      'review → draft (반려) by any one admin, as the approval, with a reason from the list and a ' +
       'description the creator reads in the review log',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `requestId`, `rejectReason` or `reason` from the body, then `status`
   // (not in review), then `requestId` 'unknown' (no request of this market's review).
-  // APPROVAL_NOT_ALLOWED as on approve: `retracted`/`decided` for a request no longer pending,
-  // then `creator`, `editor` or `requester`.
+  // APPROVAL_NOT_ALLOWED as on approve: `retracted`/`decided` for a request no longer pending.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',

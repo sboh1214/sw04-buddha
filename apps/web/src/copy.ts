@@ -1001,7 +1001,7 @@ export const copy = {
   adminMarketPriceProtectionChanged: '가격 보호 폭을 바꿨습니다.',
   marketLiquidityTitle: '운영 유동성 설정',
   marketLiquidityIntro:
-    '이 시장의 예산과 호가 설정입니다. 검수 제출부터 고정되며 다른 관리자가 함께 검토합니다.',
+    '이 시장의 예산과 호가 설정입니다. 검수 제출부터 고정되며 검수하는 관리자가 함께 검토합니다.',
   marketLiquidityEmpty: '아직 등록하지 않았습니다. 유동성 설정을 등록해야 검수 제출할 수 있습니다.',
   marketLiquidityMissing: '등록된 유동성 설정이 없습니다.',
   marketLiquidityEdit: '설정 등록·변경',
@@ -1141,14 +1141,16 @@ export const copy = {
   adminMarketEditPausedTitle: '거래 일시 중단 중인 시장을 수정합니다',
   adminMarketEditPausedBody:
     '거래가 일시 중단된 시장입니다. 카테고리·태그·이미지를 바꾸면 공개 화면에 바로 보입니다. 규칙은 바뀌지 않습니다. 계속할까요?',
-  // 개설 검수 (#78, ADR-0099; ADR-0093 결정 2 #172 4·5·6항, 결정 3 '#78 수정 기록의 사유'): 초안을 검수
-  // 제출하면 내용이 잠기고(검수 중·개장 예정인 시장은 고치지 않는다), 다른 관리자가 체크리스트를 모두
-  // 확인하고 승인하면 개장 예정, 반려하면 초안이다. 만든 관리자·내용을 수정한 적이 있는 관리자·제출한
-  // 관리자는 승인·반려하지 않는다(#172 5항). 되돌리기와 예정 개장 시각 변경은 어느 관리자나 사유와 함께
-  // 한다(6항). 검수 중·개장 예정의 라벨은 상태 배지(marketStatus…)의 것이다.
+  // 개설 검수 (#78, ADR-0099; ADR-0093 결정 2 #172 4·6항, 결정 3 '#78 수정 기록의 사유'): 초안을 검수
+  // 제출하면 내용이 잠기고(검수 중·개장 예정인 시장은 고치지 않는다), 관리자 한 명이 체크리스트를 모두
+  // 확인하고 승인하면 개장 예정, 반려하면 초안이다. 만든 관리자·내용을 수정한 관리자·제출한 관리자도
+  // 승인·반려한다(ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인' — #172 5항의 제외는 끝났다). 되돌리기와 예정
+  // 개장 시각 변경은 어느 관리자나 사유와 함께 한다(6항). 검수 중·개장 예정의 라벨은 상태 배지
+  // (marketStatus…)의 것이다.
   adminMarketReview: '검수',
   adminMarketReviewSubmit: '검수 제출',
-  adminMarketReviewSubmitted: '검수를 제출했습니다. 다른 관리자가 승인하거나 반려합니다.',
+  adminMarketReviewSubmitted:
+    '검수를 제출했습니다. 제출한 관리자를 포함해 관리자 누구나 승인하거나 반려할 수 있습니다.',
   adminMarketReviewPendingBy: '제출한 관리자',
   adminMarketReviewPendingAt: '제출 시각',
   adminMarketReviewPendingNote:
@@ -1174,17 +1176,11 @@ export const copy = {
   adminMarketReviewReject: '반려',
   adminMarketReviewRevert: '초안으로 되돌리기',
   adminMarketReviewReschedule: '예정 개장 시각 변경',
-  // 승인·반려할 수 없는 관리자의 안내(#172 5항, MARKET_REVIEW_EXCLUSIONS의 순서). 화면의 버튼은 꺼지고 서버도
-  // 같은 이유로 거절한다(APPROVAL_NOT_ALLOWED). 검수 화면의 그 거절도 이 문장이다.
-  adminMarketReviewExcludedCreator:
-    '이 시장을 만든 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-  adminMarketReviewExcludedEditor:
-    '이 시장의 내용을 수정한 적이 있는 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-  adminMarketReviewExcludedRequester:
-    '검수를 제출한 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-  // 승인·반려할 수 없는 관리자의 목록: 계정마다 한 줄, 해당하는 자리를 ' · '로 잇는다. 화면을 보는 관리자는
-  // 뒤에 '(나)'가 붙는다.
-  adminMarketReviewExcluded: '승인·반려할 수 없는 관리자',
+  // 만든·수정한·제출한 관리자의 기록(ADR-0219: 승인·반려를 막지 않는다): 계정마다 한 줄, 해당하는 자리를
+  // ' · '로 잇는다. 화면을 보는 관리자는 뒤에 '(나)'가 붙는다.
+  adminMarketReviewParties: '만든·수정한·제출한 관리자',
+  adminMarketReviewPartiesHint:
+    '누가 이 시장을 만들고 고치고 제출했는지 남긴 기록입니다. 이 관리자들도 승인하거나 반려할 수 있습니다.',
   adminMarketReviewRoleCreator: '만든 관리자',
   adminMarketReviewRoleEditor: '수정한 관리자',
   adminMarketReviewRoleRequester: '제출한 관리자',
@@ -1268,10 +1264,11 @@ export const copy = {
   reviewLogOpenBefore: '이전 예정 개장',
   reviewLogOpenAfter: '이후 예정 개장',
   // 검수 대기 목록 (GET /admin/market-reviews): 검수 중인 시장, 오래 기다린 것부터. 관리자 메뉴 '질문
-  // 검토'의 첫째다(#395, ADR-0216).
+  // 검토'의 첫째다(#395, ADR-0216). 검수는 관리자 1인이 결정하고 만든·수정한·제출한 관리자도
+  // 승인·반려한다(ADR-0219) — 승인·반려는 체크리스트가 있는 시장 상세에서 한다.
   adminMarketReviews: '검수 대기',
   adminMarketReviewsIntro:
-    '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 만든 관리자·수정한 관리자·제출한 관리자가 아닌 관리자가 승인하거나 반려합니다.',
+    '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 만든·수정한·제출한 관리자를 포함해 관리자 누구나 시장 상세에서 승인하거나 반려합니다.',
   adminMarketReviewsEmpty: '검수를 기다리는 시장이 없습니다.',
   adminMarketReviewsColTitle: '질문',
   adminMarketReviewsColCategory: '카테고리',
@@ -4679,8 +4676,8 @@ export const copy = {
   // 규칙 보충(#80)이 더한 거절: 요청한 운영자 말고 결정할 운영자가 없다(#139의 no_decider와 같은 규칙).
   errApprovalNoDecider:
     '이 요청을 결정할 운영자가 없습니다. 요청한 운영자가 아닌 운영자가 있어야 요청할 수 있습니다.',
-  // 시장 검수(#78)가 더한 거절: 대상을 만든 운영자, 대상을 수정한 적이 있는 운영자. 검수 화면은 제 문장
-  // (adminMarketReviewExcluded…)을 쓴다.
+  // 시장 검수(#78)가 더한 거절: 대상을 만든 운영자, 대상을 수정한 적이 있는 운영자. ADR-0219부터 검수가
+  // 관리자 1인의 것이라 어느 API도 보내지 않지만, 거절의 목록(APPROVAL_REFUSALS)에 남아 문장도 둔다.
   errApprovalCreator:
     '대상을 만든 운영자는 승인하거나 거절할 수 없습니다. 다른 운영자가 결정합니다.',
   errApprovalEditor:
@@ -6140,16 +6137,18 @@ export const copy = {
   // 시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)을 여는 화면(/admin/markets/seed-opening).
   // 오너의 "Make feasible markets be opened"·"Open them without following #149"·"Open as many
   // as possible"과 답 "Bulk admin tool": 한 관리자가 일괄 준비하고(시장마다 한 트랜잭션 —
-  // 초안으로 되돌리기 → 예정 개장 시각 → 유동성 설정 버전 1 → 검수 제출), 준비하지도 만들지도
-  // 않은 다른 관리자가 체크리스트를 한 번 확인해 일괄 승인한다. 시장마다 검수 요청·결정·검수
-  // 기록이 따로 남고, 승인은 시장 하나의 승인과 같은 길이라 예정 개장 시각이 지난 시장은
+  // 초안으로 되돌리기 → 예정 개장 시각 → 유동성 설정 버전 1 → 검수 제출), 준비하지 않은 다른
+  // 관리자가 체크리스트를 한 번 확인해 일괄 승인한다. 시장 하나의 검수는 관리자 1인이고 만든
+  // 관리자도 승인하지만(ADR-0219), 이 화면은 준비한 관리자의 승인을 끄고 준비는 준비하지도
+  // 만들지도 고치지도 않은 관리자가 따로 있을 때만 한다 — P12(#405)가 고칠 때까지 그대로다.
+  // 시장마다 검수 요청·결정·검수 기록이 따로 남고, 승인은 시장 하나의 승인과 같은 길이라 예정 개장 시각이 지난 시장은
   // 승인하는 즉시 열린다. 25개씩 나누어 보낸다(I-1). 메뉴에는 없고 시장 목록과 시드 개장 예정
   // 시장의 검수 안내에서 들어온다(I-7).
   adminSeedOpening: '시드 시장 일괄 개장',
   adminSeedOpeningIntro:
     '시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)을 한 번에 엽니다. 한 관리자가 대상 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출하면, 다른 관리자가 한 번에 승인합니다. 시장마다 검수 기록이 따로 남습니다(ADR-0213).',
   adminSeedOpeningRuleTwoAdmins:
-    '준비한 관리자와 시장을 만든 관리자는 승인할 수 없습니다. 준비와 승인은 서로 다른 관리자가 합니다.',
+    '이 화면에서는 준비한 관리자가 승인하지 않습니다. 준비와 승인은 서로 다른 관리자가 합니다.',
   adminSeedOpeningRuleOneWay:
     '준비한 시장은 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다.',
   adminSeedOpeningRuleChunks:
@@ -6175,7 +6174,7 @@ export const copy = {
   adminSeedOpeningCounts: '시드 개장 예정 시장',
   adminSeedOpeningCountEligible: '열 수 있는 시장',
   adminSeedOpeningCountTouched: '처리를 기다리는 요청이 있어 제외',
-  adminSeedOpeningCountNoApprover: '승인할 다른 관리자가 없어 제외',
+  adminSeedOpeningCountNoApprover: '이 화면에서 승인할 다른 관리자가 없어 제외',
   adminSeedOpeningCountCloseSoon: '거래 마감이 48시간 안이라 제외',
   adminSeedOpeningCountOpenItems: '개설 항목이 모자라 제외',
   adminSeedOpeningCountValue: '{n}개',
@@ -6184,7 +6183,7 @@ export const copy = {
   adminSeedOpeningMissing: '모자란 항목',
   adminSeedOpeningCreators: '열 수 있는 시장을 만든 관리자',
   adminSeedOpeningCreatorsHint:
-    '만든 관리자는 그 시장을 승인할 수 없습니다. 준비는 만든 관리자가 하고 승인은 다른 관리자가 하면 됩니다.',
+    '준비는 만든 관리자가 하고 승인은 다른 관리자가 하면 됩니다. 준비하려면 준비하지도 만들지도 고치지도 않은 관리자가 따로 있어야 합니다.',
   // 1단계 일괄 준비: 열 수 있는 시장 모두에 같은 예정 개장 시각·유동성 설정·사유. 유동성 칸은 출시 설정의
   // 유동성 표준값 여섯(출시 설정)이 있으면 미리 채운다(I-6). 확인 창에서 문구를 그대로 입력해야 준비하기가
   // 눌린다.
@@ -6205,7 +6204,7 @@ export const copy = {
   adminSeedOpeningPrepare: '{n}개 일괄 준비',
   adminSeedOpeningPrepareConfirmTitle: '시드 시장을 일괄 준비합니다',
   adminSeedOpeningPrepareConfirmBody:
-    '각 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다. 준비한 관리자는 이 시장들을 승인할 수 없습니다.',
+    '각 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다. 이 화면에서는 준비한 관리자가 이 시장들을 승인하지 않고 다른 관리자가 승인합니다.',
   adminSeedOpeningConfirmation: '확인 문구',
   adminSeedOpeningConfirmationHint: "'일괄 준비'를 그대로 입력하세요.",
   adminSeedOpeningPrepareRun: '준비하기',
@@ -6240,14 +6239,17 @@ export const copy = {
   adminSeedOpeningSkipNotSeedScheduled:
     '더 이상 시드의 개장 예정이 아닙니다(이미 준비됐거나 되돌려졌거나 내려갔습니다)',
   adminSeedOpeningSkipTouched: '처리를 기다리는 요청(시장 취소 등)이 있습니다',
+  // no_approver: 이 화면의 두 관리자 차례(P12 #405까지, ADR-0219 I-5)일 뿐이고, 시장 하나의 검수는 준비한·만든·
+  // 수정한 관리자의 승인도 받는다(ADR-0219). 그래서 '이 화면에서'로 좁힌다.
   adminSeedOpeningSkipNoApprover:
-    '준비한 관리자·만든 관리자·수정한 관리자 말고 승인할 관리자가 없습니다',
+    '이 화면에서 승인할, 준비하지도 만들지도 고치지도 않은 다른 관리자가 없습니다',
   adminSeedOpeningSkipCloseSoon: '거래 마감이 48시간 안입니다',
   adminSeedOpeningSkipOpenItems: '개설 항목이 모자랍니다',
   adminSeedOpeningOtherAdminBatch:
     '다른 관리자가 준비한 묶음입니다. 화면을 새로 고친 뒤 다시 준비해 주세요.',
-  // 2단계 일괄 승인: 한 묶음(일괄 준비 한 번)의 검수 대기를 체크리스트 한 번, 사유 하나로 승인한다. 묶음을
-  // 준비한 관리자는 승인하지 못해 버튼이 꺼진다. 만든 관리자의 시장은 시장마다 거절되어 결과에 따로 보인다.
+  // 2단계 일괄 승인: 한 묶음(일괄 준비 한 번)의 검수 대기를 체크리스트 한 번, 사유 하나로 승인한다. 이 화면은
+  // 묶음을 준비한 관리자의 승인 버튼을 끈다(P12 #405까지, ADR-0219 I-5). 시장 하나의 승인은 관리자 1인이라
+  // 만든 관리자의 시장도 거절되지 않고, 줄에 '내가 만든 시장입니다'로 기록만 보인다(ADR-0219).
   adminSeedOpeningApproveTitle: '2단계 일괄 승인',
   adminSeedOpeningApproveIntro:
     '한 묶음의 검수를 한 번에 승인합니다. 확인한 체크리스트와 사유는 이 묶음의 모든 시장의 검수 기록에 남고, 승인 기록도 시장마다 따로 남습니다. 예정 개장 시각이 지난 시장은 승인하는 즉시 열립니다.',
@@ -6259,7 +6261,7 @@ export const copy = {
     '검수 대기 {pending} · 승인 {approved} · 반려 {rejected} · 철회 {retracted} · 열림 {opened}',
   adminSeedOpeningBatchWaiting: '승인했지만 개장 예정으로 기다리는 시장',
   adminSeedOpeningApproverIsPreparer:
-    '이 묶음을 준비한 관리자는 승인할 수 없습니다. 다른 관리자가 승인합니다.',
+    '이 화면에서는 묶음을 준비한 관리자가 승인하지 않습니다. 다른 관리자가 승인합니다.',
   adminSeedOpeningReviewsEmpty: '이 묶음에 검수를 기다리는 시장이 없습니다.',
   adminSeedOpeningReviewsFailed: '검수 대기를 읽지 못했습니다.',
   adminSeedOpeningColCategory: '카테고리',
@@ -6278,8 +6280,9 @@ export const copy = {
   adminSeedOpeningLiquidityOffDefault: '표준값과 다른 값: {fields}',
   adminSeedOpeningColSameCondition: '같은 조건',
   adminSeedOpeningColCreatedBy: '만든 관리자',
-  // 화면의 관리자가 만든 시장만 줄마다 짚는다. 준비(검수 제출)한 관리자인 것은 묶음 위의 안내가 말한다.
-  adminSeedOpeningOwnMarket: '내가 만든 시장이라 승인되지 않습니다',
+  // 화면의 관리자가 만든 시장만 줄마다 짚는다 — 기록일 뿐 승인을 막지 않는다(ADR-0219). 준비(검수
+  // 제출)한 관리자인 것은 묶음 위의 안내가 말한다.
+  adminSeedOpeningOwnMarket: '내가 만든 시장입니다',
   adminSeedOpeningApprove: '{n}개 일괄 승인',
   adminSeedOpeningApproveConfirmTitle: '묶음을 일괄 승인합니다',
   adminSeedOpeningApproveConfirmBody:

@@ -88,6 +88,14 @@ describe('AdminMarketReviews', () => {
     expect(byTestId(html, 'admin-market-reviews-more')).toBeUndefined();
   });
 
+  it('says above the queue that any one admin decides, its creator and submitter too', () => {
+    const html = drawn([{ items: [row(FIRST)], nextCursor: null }]);
+    expect(byTestId(html, 'admin-market-reviews')?.text).toContain(copy.adminMarketReviewsIntro);
+    // ADR-0219: the creator, the editors and the submitter are a record, not excluded.
+    expect(copy.adminMarketReviewsIntro).toContain('제출한 관리자를 포함해 관리자 누구나');
+    expect(copy.adminMarketReviewsIntro).not.toContain('아닌 관리자');
+  });
+
   it('offers 더 보기 while another page follows', () => {
     const html = drawn([{ items: [row(FIRST)], nextCursor: 'c1' }]);
     expect(byTestId(html, 'admin-market-reviews-more')?.text).toBe(copy.loadMore);

@@ -617,6 +617,13 @@
       "when": 1796954959417,
       "tag": "0087_admin_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1796971613727,
+      "tag": "0088_one_admin_market_review",
+      "breakpoints": true
     }
   ]
 }

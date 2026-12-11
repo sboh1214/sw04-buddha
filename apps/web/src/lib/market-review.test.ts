@@ -13,23 +13,21 @@ import { formatKst } from './datetime';
 import { MARKET_STATUS_LABEL, REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from './market-admin';
 import {
   REVIEW_CHECK_HINT,
-  REVIEW_EXCLUSION_NOTE,
   type ReviewParties,
   approveDraft,
-  excludedAdmins,
   isSeedScheduled,
   rejectDraft,
   rejectReasonOf,
   rescheduleDraft,
   revertDraft,
   reviewActorName,
-  reviewExclusion,
   reviewFailure,
   reviewLogRows,
+  reviewParties,
   reviewReasonDraft,
   reviewWriteSuccess,
   scheduledCloseLapsed,
-  showsExcludedAdmins,
+  showsReviewParties,
 } from './market-review';
 
 const refused = (status: number, code: string, details?: unknown) =>
@@ -107,61 +105,36 @@ describe('the review checklist and its 반려 사유 (#78, #172 item 4)', () => 
   });
 });
 
-describe('who may decide a review (#172 item 5)', () => {
-  it('says why the admin on screen may not, in the server’s precedence', () => {
-    // The creator, though also an editor: 'creator' first.
-    expect(reviewExclusion(inReview, CREATOR.id)).toBe('creator');
-    expect(reviewExclusion(inReview, EDITOR.id)).toBe('editor');
-    expect(reviewExclusion(inReview, SUBMITTER.id)).toBe('requester');
-    // An editor who also submitted: 'editor' before 'requester'.
-    expect(
-      reviewExclusion(
-        { ...inReview, pending: { ...inReview.pending!, requestedBy: EDITOR } },
-        EDITOR.id,
-      ),
-    ).toBe('editor');
-    // A third admin decides.
-    expect(reviewExclusion(inReview, 'third')).toBeNull();
-    // Nothing is said until the admin on screen is known.
-    expect(reviewExclusion(inReview, undefined)).toBeUndefined();
-    // Every exclusion has its note, which says another admin decides.
-    for (const note of Object.values(REVIEW_EXCLUSION_NOTE)) {
-      expect(note).toContain('승인·반려할 수 없습니다');
-    }
-    expect(REVIEW_EXCLUSION_NOTE.creator).toBe(
-      '이 시장을 만든 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-    );
-  });
-
-  it('lists every excluded account once, its places joined, the admin on screen marked', () => {
-    expect(excludedAdmins(inReview, EDITOR.id)).toEqual([
+describe('who made, edited and submitted a review (#78; a record since ADR-0219)', () => {
+  it('lists every account once, its places joined, the admin on screen marked', () => {
+    expect(reviewParties(inReview, EDITOR.id)).toEqual([
       { id: CREATOR.id, name: '만든이', roles: '만든 관리자 · 수정한 관리자', viewer: false },
       { id: EDITOR.id, name: '고친이', roles: '수정한 관리자', viewer: true },
       { id: SUBMITTER.id, name: '낸이', roles: '제출한 관리자', viewer: false },
     ]);
     // A draft: no submitter yet. A closed account: '탈퇴한 사용자'.
     expect(
-      excludedAdmins(
-        { createdBy: { id: 'gone', nickname: null }, editors: [], pending: null },
-        'x',
-      ),
+      reviewParties({ createdBy: { id: 'gone', nickname: null }, editors: [], pending: null }, 'x'),
     ).toEqual([{ id: 'gone', name: copy.postAuthorFormer, roles: '만든 관리자', viewer: false }]);
     // The creator who also submitted: one row.
     expect(
-      excludedAdmins(
+      reviewParties(
         { ...inReview, editors: [], pending: { ...inReview.pending!, requestedBy: CREATOR } },
         undefined,
       ),
     ).toEqual([
       { id: CREATOR.id, name: '만든이', roles: '만든 관리자 · 제출한 관리자', viewer: false },
     ]);
+    // The list says they decide too: no word of a refusal.
+    expect(copy.adminMarketReviewPartiesHint).toContain('승인하거나 반려할 수 있습니다');
+    expect(copy.adminMarketReviewSubmitted).not.toContain('다른 관리자');
   });
 
   it('shows that list while a draft or a review, and not past the decision', () => {
-    expect(showsExcludedAdmins('draft')).toBe(true);
-    expect(showsExcludedAdmins('review')).toBe(true);
+    expect(showsReviewParties('draft')).toBe(true);
+    expect(showsReviewParties('review')).toBe(true);
     for (const status of ['scheduled', 'open', 'closed', 'cancelled'] as const) {
-      expect(showsExcludedAdmins(status), status).toBe(false);
+      expect(showsReviewParties(status), status).toBe(false);
     }
   });
 });
@@ -416,22 +389,16 @@ describe('reviewFailure', () => {
   const invalid = (path: string, message = 'bad') =>
     reviewFailure(refused(400, 'VALIDATION_ERROR', [{ path: [path], message }]));
 
-  it('says the exclusions as the panel does, and asks the screen again', () => {
-    expect(approval('creator')).toEqual({
+  it('says an approval refusal as every approval screen does, and asks the screen again', () => {
+    // A review meets `decided` and `retracted` alone since ADR-0219; the rest are an older API's.
+    expect(approval('retracted')).toEqual({
       kind: 'alert',
-      message: copy.adminMarketReviewExcludedCreator,
+      message: copy.errApprovalRetracted,
       refresh: true,
     });
-    expect(approval('editor')).toEqual({
-      kind: 'alert',
-      message: copy.adminMarketReviewExcludedEditor,
-      refresh: true,
-    });
-    expect(approval('requester')).toEqual({
-      kind: 'alert',
-      message: copy.adminMarketReviewExcludedRequester,
-      refresh: true,
-    });
+    expect(approval('creator')).toMatchObject({ message: copy.errApprovalCreator });
+    expect(approval('editor')).toMatchObject({ message: copy.errApprovalEditor });
+    expect(approval('requester')).toMatchObject({ message: copy.errApprovalRequester });
     expect(approval('decided')).toMatchObject({ message: copy.errApprovalDecided });
     expect(approval('something new')).toMatchObject({ message: copy.errUnknown });
   });

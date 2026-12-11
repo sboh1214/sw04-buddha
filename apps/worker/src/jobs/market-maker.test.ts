@@ -15,12 +15,14 @@ import {
   createMarket,
   createMarketPause,
   createOpenedMarket,
+  createScheduledMarket,
   createUser,
   createWatch,
   hasTestDb,
   mintTestPairs,
   openOrderIntake,
   placeTestOrder,
+  prepareMarketMakerOpening,
   resumeMarket,
   setReleaseSetting,
   testDbUrls,
@@ -39,6 +41,7 @@ import {
   refreshMarketMaker,
   scanMarketMakers,
 } from './market-maker.js';
+import { openDueMarkets, openMarket } from './market-open.js';
 import type { Publish } from '../realtime.js';
 import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
 
@@ -102,6 +105,53 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     });
     expect(publish).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('opens a market one admin made, submitted and approved alone at its open, funded, and quotes it (ADR-0219)', async () => {
+    // #398 인수 조건 1: the review is one admin's (migration 0088). The only admin creates, edits,
+    // submits and approves; the scheduled open is still ahead, then comes (a minute's scan).
+    const alone = { createdBy: adminId, editedBy: [adminId], submittedBy: adminId };
+    const ahead = await createScheduledMarket(t.db, {
+      ...alone,
+      approvedBy: adminId,
+      liquiditySettings: settings,
+      scheduledOpenAt: new Date(Date.now() + 60 * 60_000),
+    });
+    const { market, request } = await createScheduledMarket(t.db, {
+      ...alone,
+      approvedBy: adminId,
+      liquiditySettings: settings,
+    });
+    expect(request).toMatchObject({ status: 'approved', requestedBy: adminId, decidedBy: adminId });
+    await prepareMarketMakerOpening(t.db, market.id);
+    const publish = vi.fn<Publish>().mockResolvedValue(undefined);
+    expect(await openMarket(t.db, ahead.market.id, publish)).toMatchObject({
+      outcome: 'skipped',
+      reason: 'not_due',
+    });
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    expect(await openDueMarkets(t.db, publish, enqueue)).toMatchObject({ opened: 1 });
+    const [row] = await t.db
+      .select({ status: schema.markets.status })
+      .from(schema.markets)
+      .where(eq(schema.markets.id, market.id));
+    expect(row?.status).toBe('open');
+    // The open-time allocation takes the self-decided approval (the INSERT trigger too).
+    const allocations = await t.db
+      .select()
+      .from(schema.marketMakerAllocations)
+      .where(eq(schema.marketMakerAllocations.marketId, market.id));
+    expect(allocations).toEqual([
+      expect.objectContaining({ approvalId: request.id, amountCoin: settings.budgetCoin }),
+    ]);
+    // And the bot posts its quotes.
+    expect(await refreshMarketMaker(t.db, market.id, publish, enqueue, logger)).toMatchObject({
+      outcome: 'ready',
+      placedOrders: 2,
+    });
+    expect(
+      await t.db.select().from(schema.orders).where(eq(schema.orders.marketId, market.id)),
+    ).toHaveLength(2);
   });
 
   it('publishes a committed immediate fill once and enqueues the newer durable generation', async () => {

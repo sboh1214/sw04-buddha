@@ -27,8 +27,8 @@ import { type MarketRow } from './market.service.js';
 /**
  * 개설 검수 (#78, ADR-0099) as the admin screens read it: the market's `market_review` requests,
  * its editors, the unfinished markets with the same conditions, its 검수 기록 and the 검수 대기
- * queue. MarketAdminService's writes read the requests and the editors here too, under the market
- * lock, so the exclusions they refuse are the ones the detail shows.
+ * queue. MarketAdminService's writes read the requests here too, under the market lock. The
+ * creator, the editors and the submitter are a record (ADR-0219: any one admin decides).
  *
  * An account is named as every admin record names one (`AdminAccountActor`): its id and its
  * current nickname, read from `profiles` — null once its member closed it (#140). The joins are
@@ -133,11 +133,11 @@ export async function approvedReviewRequestId(
 }
 
 /**
- * The market's editors (MARKET_REVIEW_EXCLUSIONS' `editor`, ADR-0093 decision 2 #172 item 5):
- * every admin with a `market_update` or `market_reschedule` record on it (the scheduled open is
- * content, #172 item 7), at any time — an earlier review cycle's too — the first edit first. The
- * creator is among them when they edited it. Walks `admin_actions_market_target_idx` (migration
- * 0052).
+ * The market's editors (ADR-0093 decision 2 #172 item 5's `editor`; a record since ADR-0219, and
+ * the seed opening's preparer check, ADR-0213): every admin with a `market_update` or
+ * `market_reschedule` record on it (the scheduled open is content, #172 item 7), at any time — an
+ * earlier review cycle's too — the first edit first. The creator is among them when they edited
+ * it. Walks `admin_actions_market_target_idx` (migration 0052).
  */
 export async function marketEditors(
   executor: Executor,

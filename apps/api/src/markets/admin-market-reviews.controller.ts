@@ -16,9 +16,9 @@ import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { MarketAdminService } from './market-admin.service.js';
 
 /**
- * 검수 대기 (#78, ADR-0099): the markets submitted for review that wait for another admin's
- * approval or 반려 — the decisions themselves are the market's own routes
- * (`/admin/markets/:id/approve`, `reject`, `revert`). Guards run in order: SessionGuard (401
+ * 검수 대기 (#78, ADR-0099): the markets submitted for review that wait for an admin's approval or
+ * 반려 — any one admin, the submitter too (ADR-0219); the decisions themselves are the market's own
+ * routes (`/admin/markets/:id/approve`, `reject`, `revert`). Guards run in order: SessionGuard (401
  * without a session), AdminGuard (403 for a member), OnboardedGuard (409 ONBOARDING_REQUIRED for an
  * admin that has not finished the onboarding, ADR-0072). A read: no admin_actions row
  * (admin-audit.test).

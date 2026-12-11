@@ -7,9 +7,10 @@
  * the submission) with the batch in every record and the request's immutable payload, a skipped
  * or refused market left exactly as the seed left it, a rerun of the chunk and a batch id another
  * admin used; and the approval of a batch's reviews through the unchanged single approval: due
- * and funded it opens, short of treasury or not due yet it stays SCHEDULED with why, the review's
- * exclusions and a request outside the batch refuse that market alone, and a rerun finds it
- * approved. Skips when TEST_* are unset.
+ * and funded it opens, short of treasury or not due yet it stays SCHEDULED with why, a request
+ * outside the batch or no longer pending refuses that market alone, its preparer may approve it
+ * too (the single approval is one admin's, ADR-0219), and a rerun finds it approved. Skips when
+ * TEST_* are unset.
  */
 import { schema } from '@buddha/db';
 import {
@@ -711,7 +712,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect((await snapshot(due.id)).events).toEqual(opened.events);
   });
 
-  it('refuses a market the approving admin may not decide, or a request outside the batch, and decides the rest', async () => {
+  it('refuses a request outside the batch or no longer pending, and decides the rest, by its preparer too', async () => {
     const batchId = randomUUID();
     const kept = await seedMarket();
     const stale = await seedMarket();
@@ -735,18 +736,6 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       waitReason: null,
       error: { code, field, reason, missingItems: [] },
     });
-    // The creator, and the preparer — an editor before it is the requester.
-    for (const [who, reason] of [
-      [creator, 'creator'],
-      [second, 'editor'],
-    ] as const) {
-      const res = await approve(who, batchId, [keptItem!]);
-      expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
-      expect(data<SeedOpeningApproveAnswer>(res).results).toEqual([
-        { marketId: kept.id, ...refusal('request', reason) },
-      ]);
-    }
-    await notDecided();
     // Outside the batch: a request of no batch, a request of another market, one that is nothing,
     // and the batch's own under another batch's id.
     const outside = await approve(third, batchId, [
@@ -765,13 +754,18 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       data<SeedOpeningApproveAnswer>(nothing).results.map((result) => result.error?.reason),
     ).toEqual(['not_in_batch', 'not_in_batch']);
     await notDecided();
-    // The batch's retracted request is stale, and the kept one is decided beside it.
-    const res = await approve(third, batchId, [staleItem!, keptItem!]);
+    // The batch's retracted request is stale, and the kept one is decided beside it — by the
+    // preparer, its editor and submitter: the single approval is one admin's (ADR-0219), and the
+    // bulk approval adds no rule of its own (ADR-0213; the prepare's `no_approver` is P12's).
+    const res = await approve(second, batchId, [staleItem!, keptItem!]);
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
     expect(data<SeedOpeningApproveAnswer>(res).results).toEqual([
       { marketId: stale.id, ...refusal('request', 'retracted') },
       { marketId: kept.id, outcome: 'scheduled', waitReason: 'not_due', error: null },
     ]);
-    expect((await requestsFor(kept.id)).map((row) => row.status)).toEqual(['approved']);
+    expect(
+      (await requestsFor(kept.id)).map((row) => [row.status, row.requestedBy, row.decidedBy]),
+    ).toEqual([['approved', second.id, second.id]]);
     expect((await requestsFor(stale.id)).map((row) => row.status)).toEqual([
       'retracted',
       'pending',

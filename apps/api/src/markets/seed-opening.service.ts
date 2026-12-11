@@ -85,8 +85,10 @@ function isOpenItem(value: unknown): value is OpenItem {
  * in its own transaction — the prepare through `MarketAdminService.prepareSeedMarket`, the approval
  * through the unchanged single approval (`MarketAdminService.approve`) — so a refusal for one
  * market is that market's result and the rest go on, and the answer lists every market in the
- * order sent. Nothing here bypasses a rule of the single routes: the two-person control, the
- * review's exclusions, the open-items check and the open's own gates all hold per market.
+ * order sent. Nothing here bypasses a rule of the single routes: the review's approval (one
+ * admin's since ADR-0219), the open-items check and the open's own gates all hold per market. The
+ * prepare still asks for another admin to approve (`no_approver`, ADR-0213) — P12's (#405) to
+ * revisit; ADR-0219 left it as it was.
  */
 @Injectable()
 export class SeedOpeningService {
@@ -264,9 +266,12 @@ export class SeedOpeningService {
    * batch — else `refused`, VALIDATION_ERROR on `requestId`, `not_in_batch`, and nothing is
    * decided; one already approved is `already_approved` — also when an overlapping approve
    * decided it after that read and the single approval refused it on `status`; anything else goes
-   * to the single approval, unchanged, whose refusals (`creator`, `editor`, `requester`,
-   * `retracted`, `decided`, `status`, OPEN_ITEMS_MISSING, …) are the market's `refused`. An
-   * approval that opened the market is `opened`; one that left it SCHEDULED is `scheduled` with why
+   * to the single approval, unchanged, whose refusals (`retracted`, `decided`, `status`,
+   * OPEN_ITEMS_MISSING, `closeAt`, …) are the market's `refused`. That approval is one admin's
+   * (ADR-0219): it takes the preparer, the creator and the editors too, so nothing here refuses
+   * them — only the screen's disabled button keeps the preparer from approving the batch, and the
+   * prepare's `no_approver` stays, until P12 (#405, ADR-0219 I-5). An approval that opened the
+   * market is `opened`; one that left it SCHEDULED is `scheduled` with why
    * (`seedOpeningWaitReason`).
    */
   async approve(

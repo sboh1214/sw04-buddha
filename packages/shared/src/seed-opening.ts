@@ -32,13 +32,18 @@ import { storableInstantSchema } from './market-rules.js';
  *   not one to take is skipped and left as it is (`SeedOpeningSkipReason`).
  * - 일괄 승인 (`POST /admin/seed-opening/batches/:batchId/approve`): another admin, the review
  *   checklist confirmed once for the chunk, one reason; each market through the unchanged
- *   single-market approval, which refuses the creator, the editors (the preparer is one) and the
- *   submitter, and opens a market whose scheduled open has come. Two-person control stays per
- *   market: every market keeps its own request, decision and 검수 기록.
+ *   single-market approval, which opens a market whose scheduled open has come. Every market keeps
+ *   its own request, decision and 검수 기록. That approval is one admin's since ADR-0219 and refuses
+ *   only on the status, the request (decided, retracted, not the pending one), the checklist, the
+ *   open items and a passed close — not the creator, the editors (the preparer is one) or the
+ *   submitter. The tool's own two-admin turn stays until P12 (#405, ADR-0219 I-5): the screen
+ *   disables the preparer's approve button, and the prepare's `no_approver` below.
  *
  * Prepare is one way: a market sent back is a draft like any other, and the seed never makes it
  * 개장 예정 again (`promoteSeedDrafts` takes untouched drafts alone). So the prepare skips a market
- * nobody could approve afterwards (`no_approver`) rather than leaving it unapprovable.
+ * no other admin could approve on this screen (`no_approver`: none but the preparer, the creator
+ * and the editors) rather than leave it for the preparer alone. The single-market review would
+ * still take that preparer's approval (ADR-0219).
  */
 
 /** The most markets one prepare or approve request takes (ADR-0213 I-1). */
@@ -55,8 +60,9 @@ export const SEED_OPENING_MIN_CLOSE_LEAD_MS = 48 * 60 * 60 * 1000;
 /**
  * Where a seed 개장 예정 market stands for the tool, the first that holds in this order:
  * - `touched`: an approval request of any kind targets it and waits (a `market_cancel`, say);
- * - `no_approver`: no active, onboarded admin but the preparer, its creator and its editors could
- *   approve it — prepared, it would wait for a decider who does not exist;
+ * - `no_approver`: no other active, onboarded admin could approve it on this screen — none but the
+ *   preparer, its creator and its editors. That is the tool's own two-admin turn, kept until P12
+ *   (#405, ADR-0219 I-5); the single review would still take the preparer's approval;
  * - `close_soon`: its close is less than SEED_OPENING_MIN_CLOSE_LEAD_MS after the later of now and
  *   the scheduled open (`seedOpeningCloseLeadOk`);
  * - `open_items_missing`: the open-items check misses something other than the scheduled open and
@@ -241,7 +247,8 @@ export type AdminSeedOpeningBatch = z.infer<typeof adminSeedOpeningBatchSchema>;
 /**
  * `GET /admin/seed-opening`: the seed 개장 예정 markets by state for the admin reading it (the
  * preparer-to-be: `no_approver` counts the admins but them), what the `open_items_missing` ones
- * miss, who created the eligible ones (an approver must be someone else), and the latest batches.
+ * miss, who created the eligible ones (this screen's turn wants another admin to approve them,
+ * ADR-0219 I-5), and the latest batches.
  */
 export const adminSeedOpeningSchema = z
   .object({

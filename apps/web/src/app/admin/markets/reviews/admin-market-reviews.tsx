@@ -18,9 +18,10 @@ import { nicknameShown } from '@/lib/account-closure';
 import { formatKst } from '@/lib/datetime';
 
 /**
- * 검수 대기 (#78, ADR-0099; ADR-0093 decision 2 #172 item 5): every market in REVIEW with its pending
- * request, the one waiting longest first, 20 per page with 더 보기 — the 승인·반려 of the queue is on
- * each market's detail, where the checklist is. One row per market: the question (to its admin
+ * 검수 대기 (#78, ADR-0099): every market in REVIEW with its pending request, the one waiting
+ * longest first, 20 per page with 더 보기 — the 승인·반려 of the queue is on each market's detail,
+ * where the checklist is, and any one admin decides it, its creator, editors and submitter too
+ * (ADR-0219; they are a record there). One row per market: the question (to its admin
  * detail), the category, who submitted it and when, who made it, the scheduled open and the close,
  * every time in KST as on every admin screen. In a ScrollArea so the seven columns scroll sideways
  * inside the page at 375px rather than widening it. A refresh that failed after rows exist keeps

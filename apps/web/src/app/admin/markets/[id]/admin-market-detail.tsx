@@ -328,7 +328,7 @@ export function AdminMarketDetail({ id }: { id: string }) {
             )}
             <Item label={copy.marketCreatedAt}>{formatKst(data.createdAt)}</Item>
             <Item label={copy.marketUpdatedAt}>{formatKst(data.updatedAt)}</Item>
-            {/* By nickname (#78: the creator decides none of its review), the account id under. */}
+            {/* By nickname, the account id under: a record (ADR-0219 — the creator may decide). */}
             <Item label={copy.marketCreatedBy} testId="market-detail-created-by">
               <Stack gap="0">
                 <Text as="span">{nicknameShown(data.review.createdBy.nickname)}</Text>

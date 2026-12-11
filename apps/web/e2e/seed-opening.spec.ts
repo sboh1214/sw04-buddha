@@ -23,10 +23,11 @@ import { seedOpeningFixture } from './seed-opening-fixture';
  * market list and from a seed market's 검수 note, narrows it to the spec's own category, reads the
  * counts (two eligible, one closing within 48 hours left out and listed), types the liquidity and
  * the reason, and confirms 일괄 준비 with its phrase: one request for both markets naming the
- * admin on screen, both 검수 중 — off the public screens — and admin 1 cannot approve the batch it
- * prepared. Admin 2 (`secondAdmin`) picks the batch, reads its two reviews, confirms the checklist
- * once with a reason and approves: the scheduled open (now, to the minute) has passed, so both open
- * in the approval, and the 검수 기록 of each names admin 2.
+ * admin on screen, both 검수 중 — off the public screens — and this screen turns admin 1's approval
+ * of the batch it prepared off (the tool's two-admin turn until P12 #405, ADR-0219 I-5; the
+ * single review would take it). Admin 2 (`secondAdmin`) picks the batch, reads its two reviews,
+ * confirms the checklist once with a reason and approves: the scheduled open (now, to the minute)
+ * has passed, so both open in the approval, and the 검수 기록 of each names admin 2.
  *
  * Scoped so no other spec sees it: the markets are made in a top-level category of this run's
  * (with one sub-category), which the admin API adds last among the top-level ones — behind every
@@ -211,7 +212,7 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       expect((await request.get(`/api/v1/markets/${a.slug}`)).status()).toBe(404);
       expect((await request.get(`/api/v1/markets/${b.slug}`)).status()).toBe(404);
 
-      // The preparer never approves its batch: the button is off under a note.
+      // On this screen the preparer does not approve its batch: the button is off under a note.
       const approve = page.getByTestId('seed-opening-approve');
       await expect(approve.getByTestId('seed-opening-batch')).toHaveValue(sent.batchId);
       await expect(approve.getByTestId('seed-opening-approve-preparer')).toHaveText(

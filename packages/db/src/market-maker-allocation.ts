@@ -112,6 +112,9 @@ export async function allocateMarketMakerInitial(
     .select()
     .from(approvalRequests)
     .where(eq(approvalRequests.id, approvalId));
+  // The approval's decider may be its requester: the market review is one admin's (ADR-0219,
+  // ONE_ADMIN_APPROVAL_KINDS), so a market one admin submitted and approved opens funded. Only a
+  // `market_review` approval is taken here; migration 0088 relaxed the INSERT trigger the same way.
   if (
     !approval ||
     approval.kind !== 'market_review' ||
@@ -120,7 +123,6 @@ export async function allocateMarketMakerInitial(
     approval.targetId !== market.id ||
     !approval.decidedBy ||
     !approval.decidedAt ||
-    approval.decidedBy === approval.requestedBy ||
     config.createdAt.getTime() > approval.decidedAt.getTime()
   )
     return unavailable('approval_missing');

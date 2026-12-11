@@ -4,7 +4,9 @@ import {
   APPROVAL_KIND_PATTERN,
   APPROVAL_REASON_MAX_LENGTH,
   APPROVAL_REFUSALS,
+  ONE_ADMIN_APPROVAL_KINDS,
   approvalReasonSchema,
+  requesterMayDecide,
 } from './approvals.js';
 import { MARKET_EVENT_TYPES, MARKET_STATUSES } from './enums.js';
 import { STORABLE_INSTANT_TOO_EARLY } from './market-rules.js';
@@ -13,7 +15,6 @@ import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_EVENT_TYPES,
-  MARKET_REVIEW_EXCLUSIONS,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_REVIEW_UNFINISHED_STATUSES,
   REVIEW_CHECKLIST_INCOMPLETE,
@@ -21,7 +22,6 @@ import {
   adminMarketReviewSchema,
   approveMarketReviewBodySchema,
   isCompleteReviewChecklist,
-  marketReviewExclusion,
   marketReviewLogEntrySchema,
   rejectMarketReviewBodySchema,
   rescheduleMarketOpenBodySchema,
@@ -84,10 +84,14 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
     }
   });
 
-  it('excludes the creator, an editor and the submitter, each an approval refusal', () => {
-    expect(MARKET_REVIEW_EXCLUSIONS).toEqual(['creator', 'editor', 'requester']);
-    for (const exclusion of MARKET_REVIEW_EXCLUSIONS)
-      expect(APPROVAL_REFUSALS).toContain(exclusion);
+  it('is one admin’s: its requester decides it too, and no other kind is (ADR-0219)', () => {
+    expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([MARKET_REVIEW_APPROVAL_KIND]);
+    expect(requesterMayDecide(MARKET_REVIEW_APPROVAL_KIND)).toBe(true);
+    // A kind not listed — the rule supplement's, a judgement's, a new one — is two-person.
+    for (const kind of ['market_supplement', 'market_judgement', 'treasury_issue', 'test_kind'])
+      expect(requesterMayDecide(kind)).toBe(false);
+    // The refusals the review sent before keep their place in the shared list.
+    expect(APPROVAL_REFUSALS).toEqual(expect.arrayContaining(['creator', 'editor', 'requester']));
   });
 
   it('records five market event types, each a market event type', () => {
@@ -99,28 +103,6 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
       'open_rescheduled',
     ]);
     for (const type of MARKET_REVIEW_EVENT_TYPES) expect(MARKET_EVENT_TYPES).toContain(type);
-  });
-});
-
-describe('marketReviewExclusion', () => {
-  const parties = { createdBy: 'creator', editorIds: ['editor', 'creator'], requestedBy: 'sub' };
-
-  it('names the first exclusion that holds, in MARKET_REVIEW_EXCLUSIONS order', () => {
-    expect(marketReviewExclusion('creator', parties)).toBe('creator');
-    expect(marketReviewExclusion('editor', parties)).toBe('editor');
-    expect(marketReviewExclusion('sub', parties)).toBe('requester');
-    // The submitter who also edited it is refused as an editor; the creator who submitted it, as
-    // the creator.
-    expect(marketReviewExclusion('editor', { ...parties, requestedBy: 'editor' })).toBe('editor');
-    expect(marketReviewExclusion('creator', { ...parties, requestedBy: 'creator' })).toBe(
-      'creator',
-    );
-  });
-
-  it('lets a third admin decide, and names no requester while nothing is pending', () => {
-    expect(marketReviewExclusion('third', parties)).toBeNull();
-    expect(marketReviewExclusion('sub', { ...parties, requestedBy: null })).toBeNull();
-    expect(marketReviewExclusion('editor', { ...parties, editorIds: [] })).toBeNull();
   });
 });
 

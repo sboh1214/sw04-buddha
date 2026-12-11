@@ -2,12 +2,12 @@
  * 개설 검수 (#78, ADR-0099; ADR-0093 decision 1 #173 items 1·12, decision 2 #172 items 4·5·6·12·13,
  * decision 3 '#78 수정 기록의 사유' and '#21 앞당긴 개장') through the admin routes against the docker
  * `test` profile: the submission behind the open-items check and a close still ahead, with its
- * `market_review` request and the lead-close gap it stores; the approval and the 반려 by an admin
- * other than the creator, the editors and the submitter, the checklist complete, the gate and the
- * close checked again; the 되돌리기 from REVIEW (retracted by the submitter, rejected by anyone
- * else) and from SCHEDULED; the scheduled open moved with a reason; the 검수 대기 queue; the content
- * locked in REVIEW and SCHEDULED; `AdminMarket.review`; the admin on screen (ADR-0092); an approval
- * and a 되돌리기 at once; and what is published. The open (#21, ADR-0100): an approval or a
+ * `market_review` request and the lead-close gap it stores; the approval and the 반려 by any one
+ * admin — the creator, an editor and the submitter too (ADR-0219) — the checklist complete, the
+ * gate and the close checked again; the 되돌리기 from REVIEW (retracted by the submitter, rejected by
+ * anyone else) and from SCHEDULED; the scheduled open moved with a reason; the 검수 대기 queue; the
+ * content locked in REVIEW and SCHEDULED; `AdminMarket.review`; the admin on screen (ADR-0092); an
+ * approval and a 되돌리기 at once; and what is published. The open (#21, ADR-0100): an approval or a
  * reschedule that finds the scheduled open come opens the market at once, and the `market.open`
  * and `market.close` jobs the approval, the reschedule and the 되돌리기 register or cancel
  * (inspected with a BullMQ Queue on the test Redis, as the worker sees them); no route opens a
@@ -319,10 +319,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       details: [{ path: ['status'], message: `market is ${status}` }],
     });
   }
-  function expectNotAllowed(
-    res: Res,
-    reason: 'creator' | 'editor' | 'requester' | 'decided' | 'retracted',
-  ) {
+  function expectNotAllowed(res: Res, reason: 'decided' | 'retracted') {
     expect(res.statusCode).toBe(409);
     expect(errorOf(res).code).toBe('APPROVAL_NOT_ALLOWED');
     expect(errorOf(res).details).toEqual([{ path: ['request'], message: reason }]);
@@ -566,45 +563,63 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expectWrongStatus(await approve(review.id, second), 'scheduled');
   });
 
-  it('refuses the creator, an editor from an earlier cycle and the submitter, in that order; another admin decides', async () => {
+  it('lets any one admin decide: the creator, an editor and the submitter too, kept as a record (ADR-0219)', async () => {
     const draft = await createDraft();
     // The second admin edits the creator's draft: an editor from here on, every cycle.
     expect((await patch(marketUrl(draft.id), second, { title: '고친 질문' })).statusCode).toBe(200);
     expect((await submit(draft.id)).statusCode).toBe(200);
 
-    // The creator submitted it too: `creator` comes first.
-    expectNotAllowed(await approve(draft.id, creator), 'creator');
-    expectNotAllowed(await reject(draft.id, creator), 'creator');
-    expectNotAllowed(await approve(draft.id, second), 'editor');
-    expectNotAllowed(await reject(draft.id, second), 'editor');
-    // The third admin rejects; then submits it again and is its submitter.
-    expect((await reject(draft.id, third)).statusCode).toBe(200);
-    expect((await submit(draft.id, third)).statusCode).toBe(200);
-    expectNotAllowed(await approve(draft.id, third), 'requester');
-    expectNotAllowed(await reject(draft.id, third), 'requester');
-    // The edit was before the first submission: still an editor.
-    expectNotAllowed(await approve(draft.id, second), 'editor');
-    expectNotAllowed(await approve(draft.id, creator), 'creator');
-
-    const shown = detail(await get(marketUrl(draft.id)));
-    expect(shown.review).toMatchObject({
-      pending: { requestedBy: await actorOf(third) },
+    // The creator, who submitted it too, rejects it; the editor submits it again and rejects it.
+    expect((await reject(draft.id, creator)).statusCode).toBe(200);
+    expect((await submit(draft.id, second)).statusCode).toBe(200);
+    const reviewing = detail(await get(marketUrl(draft.id)));
+    // Who made, edited and submitted it is shown still: a record, not a refusal.
+    expect(reviewing.review).toMatchObject({
+      pending: { requestedBy: await actorOf(second) },
       createdBy: await actorOf(creator),
       editors: [await actorOf(creator), await actorOf(second)],
     });
-    const requests = await requestsFor(draft.id);
-    expect(requests.map((request) => [request.status, request.decidedBy])).toEqual([
-      ['rejected', third.id],
-      ['pending', null],
-    ]);
-
-    const fourth = await makeAdmin();
-    const res = await approve(draft.id, fourth);
+    expect((await reject(draft.id, second)).statusCode).toBe(200);
+    // Submitted again by the creator, the editor approves it.
+    expect((await submit(draft.id)).statusCode).toBe(200);
+    const res = await approve(draft.id, second);
     expect(res.statusCode).toBe(200);
     expect(detail(res).status).toBe('scheduled');
-    expect((await requestsFor(draft.id)).at(-1)).toMatchObject({
+    const requests = await requestsFor(draft.id);
+    expect(
+      requests.map((request) => [request.status, request.requestedBy, request.decidedBy]),
+    ).toEqual([
+      ['rejected', creator.id, creator.id],
+      ['rejected', second.id, second.id],
+      ['approved', creator.id, second.id],
+    ]);
+    expect(detail(res).review.log.map((entry) => [entry.type, entry.actor?.id])).toEqual([
+      ['approved', second.id],
+      ['submitted', creator.id],
+      ['rejected', second.id],
+      ['submitted', second.id],
+      ['rejected', creator.id],
+      ['submitted', creator.id],
+    ]);
+
+    // One admin alone: makes, edits, submits and approves a market of its own.
+    const alone = await makeAdmin();
+    const own = await createDraft({}, alone);
+    expect((await patch(marketUrl(own.id), alone, { title: '혼자 만든 질문' })).statusCode).toBe(
+      200,
+    );
+    expect((await submit(own.id, alone)).statusCode).toBe(200);
+    const approved = await approve(own.id, alone, { reason: '혼자 검수했다' });
+    expect(approved.statusCode).toBe(200);
+    expect(detail(approved)).toMatchObject({
+      status: 'scheduled',
+      review: { createdBy: await actorOf(alone), editors: [await actorOf(alone)] },
+    });
+    expect((await requestsFor(own.id)).at(-1)).toMatchObject({
       status: 'approved',
-      decidedBy: fourth.id,
+      requestedBy: alone.id,
+      decidedBy: alone.id,
+      decisionReason: '혼자 검수했다',
     });
   });
 
@@ -1216,12 +1231,15 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       'market_submit',
       'market_approve',
     ]);
-    // The mover of the open above may not decide the next cycle's review: an editor.
+    // The mover of the open above is an editor of the next cycle's review, and decides it as any
+    // admin does (ADR-0219).
     expect((await revert(market.id, creator, { reason: '판정 기준을 고친다' })).statusCode).toBe(
       200,
     );
     expect((await submit(market.id)).statusCode).toBe(200);
-    expectNotAllowed(await approve(market.id, second), 'editor');
+    const again = await approve(market.id, second);
+    expect(again.statusCode).toBe(200);
+    expect(detail(again).review.editors).toContainEqual(await actorOf(second));
   });
 
   // --- the open (#21) -------------------------------------------------------------------------

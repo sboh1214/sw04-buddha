@@ -99,9 +99,10 @@ export function SeedOpeningApprove(props: ApproveProps) {
  * prepared it and its requests by status, its pending reviews as the checklist needs them, then
  * the checklist confirmed once and one reason for them all — for this batch alone: another batch
  * shown, or a run ended, starts them empty again, as the single approval's dialog does each time.
- * The admin who prepared the batch never approves it, so the button waits for another; a market
- * the admin on screen created (or edited) is refused on its own and listed after the run, as the
- * single approval refuses it. Confirmed,
+ * The admin who prepared the batch does not approve it here, so the button waits for another (the
+ * tool's own two-admin turn, until P12 #405 — ADR-0219 I-5). The single approval each market goes
+ * through is one admin's (ADR-0219) and refuses no creator or editor: a market the admin on screen
+ * created is only marked so in its row. Confirmed,
  * the pending reviews as loaded go SEED_OPENING_CHUNK_MAX at a time naming the admin on screen; a
  * 429 waits and goes on, any other refusal of a whole request ends the run, and 이어서 보내기 sends
  * the rest. A market whose scheduled open has passed opens with its approval; one still 개장 예정
@@ -475,7 +476,8 @@ function BatchFacts({ batch }: { batch: AdminSeedOpeningBatch }) {
  * its whole 검수 stands), its category, its times, the liquidity version the request pins — its six
  * values and its reason, any value off the release settings' 표준값 pointed out — how many other
  * markets share its condition and deadline, and who created it — a market the admin on screen
- * created is marked, as its approval will be refused (one it only prepared, the notice above says).
+ * created is marked as its own, a record: the single approval takes it (ADR-0219), and one it only
+ * prepared is the notice's above to say.
  *
  * The rows are what the approval sends, so they stay drawn while they are held: a read again that
  * failed is a notice above them (`stale`), as the summary's is; 읽지 못함 only when none was read.
@@ -550,8 +552,9 @@ function ReviewRows({
         </Table.Header>
         <Table.Body>
           {rows.map((row) => {
-            // The creator alone: every row of a batch names its preparer as `requestedBy`, and the
-            // card's notice says the preparer never approves it.
+            // The creator alone, a record that stops no approval (ADR-0219): every row of a batch
+            // names its preparer as `requestedBy`, and the card's notice says the preparer never
+            // approves it on this screen.
             const own = operatorId !== undefined && row.createdBy.id === operatorId;
             return (
               <Table.Row

@@ -26,25 +26,23 @@ import {
   transitionErrorMessage,
 } from '@/lib/market-admin';
 import {
-  REVIEW_EXCLUSION_NOTE,
-  excludedAdmins,
   isSeedScheduled,
   reviewActorName,
-  reviewExclusion,
   reviewLogRows,
+  reviewParties,
   scheduledCloseLapsed,
-  showsExcludedAdmins,
+  showsReviewParties,
 } from '@/lib/market-review';
 import { type ReviewDialogKind, ReviewDialog } from './market-review-dialogs';
 
 /**
  * 검수 제출 (DRAFT → REVIEW, #78, ADR-0099), the one way out of a draft since the interim 열기 went
  * (#21, ADR-0100): one press, which locks the content (#172 item 6 (a)) and opens the review
- * request another admin decides. Off while the open-items check finds something missing — the
- * notice under the buttons says what — and until the admin on screen is known (ADR-0092). A
- * refusal is a transition's toast (`transitionErrorMessage`: OPEN_ITEMS_MISSING by its items, a
- * close already passed, a status another admin moved), and the detail is read again so the notice
- * says what the server found. Nothing on any other status.
+ * request any one admin decides — its submitter too (ADR-0219). Off while the open-items check
+ * finds something missing — the notice under the buttons says what — and until the admin on screen
+ * is known (ADR-0092). A refusal is a transition's toast (`transitionErrorMessage`:
+ * OPEN_ITEMS_MISSING by its items, a close already passed, a status another admin moved), and the
+ * detail is read again so the notice says what the server found. Nothing on any other status.
  */
 export function SubmitReviewButton({ market }: { market: AdminMarket }) {
   const apply = useApplyMarket(market.id);
@@ -112,11 +110,10 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
 
 /**
  * The panel as drawn for `operatorId` (undefined until `GET /me` answers):
- * - 검수 중: who submitted it and when, that the content is locked; the exclusion note when the
- *   admin on screen created it, edited it or submitted it (`reviewExclusion`, the server's
- *   precedence) with 승인 and 반려 off — the server refuses them anyway; 초안으로 되돌리기 for
- *   anyone; the markets with the same YES condition and event deadline (the 중복 aid, each to its
- *   admin detail).
+ * - 검수 중: who submitted it and when, that the content is locked; 승인, 반려 and 초안으로
+ *   되돌리기 for any admin — the creator, an editor and the submitter too (ADR-0219: the review is
+ *   one admin's); the markets with the same YES condition and event deadline (the 중복 aid, each to
+ *   its admin detail).
  * - 개장 예정: that it opens by itself at its scheduled open (#21, ADR-0100) and the content is
  *   locked — or, read still 개장 예정 once its close had passed (`scheduledCloseLapsed` at `readAt`;
  *   the detail re-reads it at the close, `scheduledMarketPollDelay`), the warning that it will not
@@ -125,8 +122,8 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
  *   the seed note in place of both — no liquidity and no scheduled open, so it never opens as it
  *   is, and the worker sends it back to a draft at its close — and 초안으로 되돌리기 alone: the
  *   server refuses its reschedule.
- * - 초안 and 검수 중: 승인·반려할 수 없는 관리자 — the creator, every editor, the submitter — one row per
- *   account, '(나)' after the admin on screen.
+ * - 초안 and 검수 중: 만든·수정한·제출한 관리자 — the creator, every editor, the submitter, a record
+ *   that refuses nothing — one row per account, '(나)' after the admin on screen.
  * - every status: the 검수 기록, newest first — who, when, which record, the status change and what
  *   it says (reason, 반려 사유, checklist, the times of a reschedule); 검수 기록이 없습니다 for a
  *   market never submitted.
@@ -145,7 +142,6 @@ export function ReviewPanelBody({
   onOpen: (kind: ReviewDialogKind) => void;
 }) {
   const { review, status } = market;
-  const exclusion = status === 'review' ? reviewExclusion(review, operatorId) : null;
   const revertable = status === 'review' || status === 'scheduled';
   const seed = isSeedScheduled(market);
   const closeLapsed = scheduledCloseLapsed(market, readAt);
@@ -208,26 +204,13 @@ export function ReviewPanelBody({
               </Alert.Content>
             </Alert.Root>
           )}
-          {exclusion !== null && exclusion !== undefined && (
-            <Alert.Root
-              status="warning"
-              role="status"
-              data-testid="market-review-exclusion"
-              data-exclusion={exclusion}
-            >
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>{REVIEW_EXCLUSION_NOTE[exclusion]}</Alert.Description>
-              </Alert.Content>
-            </Alert.Root>
-          )}
           {revertable && (
             <HStack gap="2" flexWrap="wrap" data-testid="market-review-actions">
               {status === 'review' && (
                 <>
                   <Button
                     size="sm"
-                    disabled={operatorId === undefined || exclusion !== null}
+                    disabled={operatorId === undefined}
                     onClick={() => onOpen('approve')}
                     data-testid="market-review-approve"
                   >
@@ -236,7 +219,7 @@ export function ReviewPanelBody({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={operatorId === undefined || exclusion !== null}
+                    disabled={operatorId === undefined}
                     onClick={() => onOpen('reject')}
                     data-testid="market-review-reject"
                   >
@@ -267,8 +250,8 @@ export function ReviewPanelBody({
             </HStack>
           )}
           {status === 'review' && <SameConditionList market={market} />}
-          {showsExcludedAdmins(status) && (
-            <ExcludedAdminsList market={market} operatorId={operatorId} />
+          {showsReviewParties(status) && (
+            <ReviewPartiesList market={market} operatorId={operatorId} />
           )}
           <ReviewLog market={market} />
         </Stack>
@@ -326,25 +309,31 @@ function SameConditionList({ market }: { market: AdminMarket }) {
   );
 }
 
-/** 승인·반려할 수 없는 관리자 (#172 item 5): one row per account, its places joined (`excludedAdmins`). */
-function ExcludedAdminsList({
+/**
+ * 만든·수정한·제출한 관리자 (#78; a record since ADR-0219): one row per account, its places joined
+ * (`reviewParties`).
+ */
+function ReviewPartiesList({
   market,
   operatorId,
 }: {
   market: AdminMarket;
   operatorId: string | undefined;
 }) {
-  const rows = excludedAdmins(market.review, operatorId);
+  const rows = reviewParties(market.review, operatorId);
   return (
-    <Stack gap="2" data-testid="market-review-excluded">
-      <PanelHeading>{copy.adminMarketReviewExcluded}</PanelHeading>
+    <Stack gap="2" data-testid="market-review-parties">
+      <PanelHeading>{copy.adminMarketReviewParties}</PanelHeading>
+      <Text fontSize="sm" color="fg.muted">
+        {copy.adminMarketReviewPartiesHint}
+      </Text>
       <Stack as="ul" gap="1" listStyleType="none">
         {rows.map((row) => (
           <Text
             as="li"
             key={row.id}
             fontSize="sm"
-            data-testid={`market-review-excluded-${row.id}`}
+            data-testid={`market-review-party-${row.id}`}
             data-viewer={row.viewer ? 'true' : undefined}
           >
             <Text as="span" fontWeight="medium">

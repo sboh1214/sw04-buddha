@@ -481,11 +481,12 @@ export function seedOpeningSkipText(
 }
 
 /**
- * Why one market's write was refused, in the single review's words (`reviewFailure`): the
- * exclusions (만든·수정한·제출한 관리자), a request decided or retracted since, the open items —
- * every one the refusal names (`missingItems`), as the single review lists them — a close passed,
- * a status another admin moved. The one refusal of the bulk route's own — a request this batch did
- * not make (`not_in_batch`) — in its own words.
+ * Why one market's write was refused, in the single review's words (`reviewFailure`): a request
+ * decided or retracted since, the open items — every one the refusal names (`missingItems`), as
+ * the single review lists them — a close passed, a status another admin moved. The single review
+ * is one admin's (ADR-0219), so it refuses no creator, editor or submitter; `creator`·`editor`·
+ * `requester` keep their words for an API from before it. The one refusal of the bulk route's
+ * own — a request this batch did not make (`not_in_batch`) — in its own words.
  */
 export function seedOpeningRefusalText(error: SeedOpeningError): string {
   if (error.reason === SEED_OPENING_NOT_IN_BATCH) return copy.adminSeedOpeningNotInBatch;

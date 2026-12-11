@@ -359,10 +359,11 @@ const traderPairs = new WeakMap<APIRequestContext, () => Promise<HelperTraders>>
  *
  * `reviewer` is the second seed admin too, once per worker process: the admin who approves what
  * `admin` submits, so `createOpenMarket(admin)` can open a market without every test that wants
- * one asking for a second admin (#21 — a market opens only through the review, which its creator
- * and its submitter never decide, #172 item 5), what `admin` asks to supplement (#80 — its
- * requester never decides a supplement, #172 item 15), the next path `admin` asks for a paused
- * market (#114 — its requester never decides it, #173 item 2) and the judgement `admin` registers
+ * one asking for a second admin (#21 — a market opens only through the review; one admin decides
+ * it since ADR-0219, its creator and submitter too, but the specs keep the reviewer apart as
+ * before), what `admin` asks to supplement (#80 — its requester never decides a supplement, #172
+ * item 15), the next path `admin` asks for a paused market (#114 — its requester never decides
+ * it, #173 item 2) and the judgement `admin` registers
  * (#152 — its registrant neither approves nor rejects it, ADR-0093 decision 3 '역할'). `admin`
  * depends on it and is paired with it here (`reviewers`); a spec that acts as the second admin
  * itself asks for `secondAdmin`. Worker-scoped fixtures see no test-scoped `baseURL`, so it reads

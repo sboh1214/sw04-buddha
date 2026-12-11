@@ -1,7 +1,7 @@
 import * as z from 'zod';
 import { adminAccountActorSchema } from './admin-accounts.js';
 import { uuidSchema } from './api/uuid.js';
-import { type ApprovalRefusal, approvalReasonSchema } from './approvals.js';
+import { approvalReasonSchema } from './approvals.js';
 import { type MarketEventType, type MarketStatus, marketStatusSchema } from './enums.js';
 import { expectedAccountIdSchema } from './expected-account.js';
 import { storableInstantSchema } from './market-rules.js';
@@ -15,9 +15,12 @@ import { priceProtectionTicksSchema } from './orders.js';
  *   `expectedAccountBodySchema`): any admin, once the open-items check (`missingOpenItems`) passes
  *   and the close is still ahead. It opens a `market_review` approval request (#171, approvals.ts)
  *   and locks the content (#172 item 6 (a)): nothing of a market in REVIEW or SCHEDULED is edited.
- * - 승인 (REVIEW → SCHEDULED) and 반려 (REVIEW → DRAFT, #173 item 1: no end state of its own): an
- *   admin other than the creator, anyone who edited the market's content before, and the submitter
- *   (MARKET_REVIEW_EXCLUSIONS, #172 item 5), the open-items check passing again. An approval
+ * - 승인 (REVIEW → SCHEDULED) and 반려 (REVIEW → DRAFT, #173 item 1: no end state of its own): any
+ *   one admin, the open-items check passing again — the creator, anyone who edited the market's
+ *   content and the submitter too (ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인', which ended #172
+ *   item 5's exclusions; ONE_ADMIN_APPROVAL_KINDS in approvals.ts). They stay a record: the
+ *   creator, the editors and the submitter are shown with the review (`AdminMarketReview`), and
+ *   the 검수 기록 names who decided. An approval
  *   confirms every MARKET_REVIEW_CHECKLIST item with a reason; a 반려 names one of
  *   MARKET_REJECT_REASONS with a description. An approval at or past the scheduled open also opens
  *   the market in the same transaction (SCHEDULED → OPEN, #21, ADR-0100; #172 item 6); otherwise
@@ -97,47 +100,6 @@ export const MARKET_REVIEW_UNFINISHED_STATUSES = [
   'provisional',
 ] as const satisfies readonly MarketStatus[];
 export type MarketReviewUnfinishedStatus = (typeof MARKET_REVIEW_UNFINISHED_STATUSES)[number];
-
-/**
- * Who may not approve or reject a review (#172 item 5, issue #78), in the precedence a refusal
- * names them by (APPROVAL_NOT_ALLOWED, one of APPROVAL_REFUSALS):
- * - `creator`: the market's creator (`markets.created_by`; a proposal's adopter, ADR-0089);
- * - `editor`: an admin who edited its content before (a `market_update` or `market_reschedule`
- *   record on it — the scheduled open is content, #172 item 7 — at any time, every review cycle
- *   included);
- * - `requester`: the submitter, whom the two-person rule refuses anyway (approvals.ts).
- * A 되돌리기 is open to every admin, the creator included (#172 item 6).
- */
-export const MARKET_REVIEW_EXCLUSIONS = [
-  'creator',
-  'editor',
-  'requester',
-] as const satisfies readonly ApprovalRefusal[];
-export type MarketReviewExclusion = (typeof MARKET_REVIEW_EXCLUSIONS)[number];
-
-/** The people a review's exclusions name, by account id. */
-export interface MarketReviewParties {
-  /** The market's creator. */
-  createdBy: string;
-  /** Every admin with a `market_update` or `market_reschedule` record on it. */
-  editorIds: readonly string[];
-  /** The submitter of the pending request; null when none is pending. */
-  requestedBy: string | null;
-}
-
-/**
- * Why `adminId` may not approve or reject the review — the first of MARKET_REVIEW_EXCLUSIONS that
- * holds — or null when they may. The server refuses with it; the screen disables the buttons by it.
- */
-export function marketReviewExclusion(
-  adminId: string,
-  parties: MarketReviewParties,
-): MarketReviewExclusion | null {
-  if (adminId === parties.createdBy) return 'creator';
-  if (parties.editorIds.includes(adminId)) return 'editor';
-  if (adminId === parties.requestedBy) return 'requester';
-  return null;
-}
 
 /** Whether a checklist confirms every MARKET_REVIEW_CHECKLIST item, each exactly once. */
 export function isCompleteReviewChecklist(checklist: readonly string[]): boolean {
@@ -328,7 +290,8 @@ export const marketReviewSameConditionSchema = z
 export type MarketReviewSameCondition = z.infer<typeof marketReviewSameConditionSchema>;
 
 /**
- * `AdminMarket.review`, in every status (#78): what the reviewer reads and who may not decide.
+ * `AdminMarket.review`, in every status (#78): what the reviewer reads, and who made, edited and
+ * submitted the market — a record, not a refusal (ADR-0219: any one admin decides).
  */
 export const adminMarketReviewSchema = z
   .object({
@@ -338,7 +301,8 @@ export const adminMarketReviewSchema = z
     createdBy: adminAccountActorSchema,
     /**
      * Every admin with a `market_update` or `market_reschedule` record on the market, the first
-     * edit first — the creator too when they edited it. The exclusions' `editor`.
+     * edit first — the creator too when they edited it. A record: an editor decides the review as
+     * any admin does (ADR-0219).
      */
     editors: z.array(adminAccountActorSchema),
     /**

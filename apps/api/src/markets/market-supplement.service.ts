@@ -504,9 +504,9 @@ export class MarketSupplementService {
    * The request a decision names (`requestOf`), still waiting and not the deciding admin's, under
    * the shared admin-roles lock the decision takes (the class's lock order, so the clock read
    * after it follows every lock): APPROVAL_NOT_ALLOWED `retracted` or `decided` for one no longer
-   * waiting, then `requester` — as #78's decisions refuse a request no longer pending before its
-   * exclusions. Every supplement write holds the market lock, so the status read is the one
-   * ApprovalService then decides on.
+   * waiting, then `requester` — as #78's decisions refuse a request no longer pending first. Every
+   * supplement write holds the market lock, so the status read is the one ApprovalService then
+   * decides on.
    */
   private async decidable(
     tx: Tx,

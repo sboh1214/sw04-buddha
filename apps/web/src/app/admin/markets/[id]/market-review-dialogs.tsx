@@ -123,8 +123,9 @@ interface RescheduleVariables {
 
 /**
  * One review write: sent as the admin on screen, its refusal said where `reviewFailure` puts it —
- * the detail read again when the screen behind is out of date (a status another admin moved, an
- * exclusion, the open-items check, a scheduled open another admin set) — and its answer applied.
+ * the detail read again when the screen behind is out of date (a status another admin moved, a
+ * request decided or retracted since, the open-items check, a scheduled open another admin set) —
+ * and its answer applied.
  * `success` is the toast, or how to say it from the market the write answered with (#21).
  */
 function useReviewWrite<V>(
