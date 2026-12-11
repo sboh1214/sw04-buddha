@@ -330,7 +330,9 @@ export interface MarketSubmittedPayload {
  * (`editorIds`, the first first). Both of the last two are null — unrecorded, never said as none —
  * when an edit written before #399, which made no version, falls after the previous approval (or
  * anywhere, on a first approval). An approval from before #399 has none of the five: version 1,
- * its author and changes unrecorded.
+ * its author and changes unrecorded. Since #401 (ADR-0222; M15-D40 '담당자는 승인한 관리자로
+ * 채운다') `assignedAdminId`, the 담당 관리자 the approval named — the approving admin, on a market
+ * that had none (a seed draft or one from before #401); absent when it had one already.
  */
 export interface MarketApprovedPayload {
   approvalId: string;
@@ -341,6 +343,7 @@ export interface MarketApprovedPayload {
   sinceVersion: number | null;
   changedItems: ContentVersionItem[] | null;
   editorIds: string[] | null;
+  assignedAdminId?: string;
 }
 /** `rejected`'s payload (and `market_reject`'s). */
 export interface MarketRejectedPayload {

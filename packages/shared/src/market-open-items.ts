@@ -56,9 +56,15 @@ export type TimeRelationItem = (typeof TIME_RELATION_ITEMS)[number];
  *
  * - `liquidity`: an explicit complete market liquidity version (#72), including budget and
  *   maximum loss. Defaults and a legacy market's missing version never satisfy this item.
+ * - `assignedAdmin` 담당 관리자 (#401, ADR-0222; M15-D14, N07 §4.1 '운영 설정 | 봇 설정 버전·배정
+ *   예산·담당자'): one admin account named on the market (`markets.assigned_admin_id`). Asked of a
+ *   draft made by the new paths only (M15-D40): a `legacyOpenItems` market may go without — its
+ *   approval names the approving admin (MarketAdminService.approve). The two close the list as the
+ *   §4.1 row's 운영 설정. Not §3.3's 검토 담당 표시.
  *
  * The order is the form's, which is the order a refusal names them in; each relation item comes
- * after the time items it relates.
+ * after the time items it relates. `legacyOpenItems` (`markets.legacy_open_items`, M15-D40) leaves
+ * out #400's and #401's additions: ADDED_RULE_ITEMS and `assignedAdmin`.
  */
 export const OPEN_ITEMS = [
   'title',
@@ -69,6 +75,7 @@ export const OPEN_ITEMS = [
   'tags',
   'priceProtection',
   'liquidity',
+  'assignedAdmin',
 ] as const;
 export type OpenItem = (typeof OPEN_ITEMS)[number];
 export const openItemSchema = z.enum(OPEN_ITEMS).meta({ id: 'OpenItem' });
@@ -84,6 +91,8 @@ export type OpenItemsInput = MarketRuleItems &
     legacyOpenItems: boolean;
     /** Current explicit liquidity configuration, absent for legacy markets. */
     liquidityVersion: number | null;
+    /** 담당 관리자 as stored (`markets.assigned_admin_id`, #401); null for none. */
+    assignedAdminId: string | null;
     /** 거래 마감 시각, an ISO instant. */
     closeAt: string;
     /** Whether the market's category is one a new market may be filed under (above). */
@@ -117,6 +126,7 @@ export function missingOpenItems(input: OpenItemsInput): OpenItem[] {
   if (input.tagCount < MARKET_TAGS_MIN || input.tagCount > MARKET_TAGS_MAX) missing.push('tags');
   if (input.priceProtectionTicks === null) missing.push('priceProtection');
   if (input.liquidityVersion == null) missing.push('liquidity');
+  if (input.assignedAdminId === null && !input.legacyOpenItems) missing.push('assignedAdmin');
   return missing;
 }
 

@@ -74,6 +74,7 @@ const paths = (result: { error?: { issues: { path: PropertyKey[] }[] } }) =>
 const content = {
   title: '2026년 안에 코스피 3000?',
   description: '코스피 지수의 연말 종가를 묻는다.',
+  backgroundLinks: ['https://data.krx.co.kr/kospi'],
   yesExplanation: '연말 코스피가 3000 이상으로 끝난다.',
   noExplanation: '연말 코스피가 3000 아래로 끝난다.',
   yesCondition: '12월 30일 코스피 종가가 3000 이상이면 YES.',
@@ -96,6 +97,7 @@ const content = {
 const blank = {
   title: '빈 시장',
   description: null,
+  backgroundLinks: [],
   yesExplanation: '',
   noExplanation: '',
   yesCondition: '',
@@ -121,9 +123,9 @@ describe('rule version items (#80, ADR-0093 decision 2 #172 items 7·14)', () =>
     expect(MARKET_SUPPLEMENT_APPROVAL_KIND.length).toBeLessThanOrEqual(APPROVAL_KIND_MAX_LENGTH);
   });
 
-  it('versions the title, the twelve rule items and the five times, in the form’s order', () => {
+  it('versions the title, the thirteen rule items and the five times, in the form’s order', () => {
     expect(RULE_VERSION_ITEMS).toEqual(['title', ...RULE_ITEMS, ...TIME_ITEMS]);
-    expect(RULE_VERSION_ITEMS).toHaveLength(18);
+    expect(RULE_VERSION_ITEMS).toHaveLength(19);
     expect(new Set(RULE_VERSION_ITEMS).size).toBe(RULE_VERSION_ITEMS.length);
     // `rules_edited`'s items are a part of it; the category, the tags, the image, the slug and the
     // bot's settings are none of it.
@@ -159,8 +161,9 @@ describe('rule version items (#80, ADR-0093 decision 2 #172 items 7·14)', () =>
     expect([...notified, ...silent].sort()).toEqual([...SUPPLEMENT_ITEMS].sort());
     expect(notified.filter((item) => silent.includes(item))).toEqual([]);
     expect(new Set(notified).size).toBe(notified.length);
-    // 52-10: 제목·배경만 고친 보충은 알리지 않는다; the 장기 지연 기한 notifies with 지연 처리 (54-7).
-    expect(SILENT_SUPPLEMENT_ITEMS).toEqual(['title', 'description']);
+    // 52-10: 제목·배경만 고친 보충은 알리지 않는다 — 배경's 근거 링크 too (#401); the 장기 지연 기한
+    // notifies with 지연 처리 (54-7).
+    expect(SILENT_SUPPLEMENT_ITEMS).toEqual(['title', 'description', 'backgroundLinks']);
     expect(notified).toContain('longDelayDays');
     expect(notified).toContain('closeAt');
     // The times fixed at the open are no supplement item, so in neither list.
@@ -176,6 +179,7 @@ describe('rule version items (#80, ADR-0093 decision 2 #172 items 7·14)', () =>
       [['title'], false],
       [['description'], false],
       [['title', 'description'], false],
+      [['description', 'backgroundLinks'], false],
       [['closeAt'], true],
       [['longDelayDays'], true],
       [['title', 'yesCondition'], true],

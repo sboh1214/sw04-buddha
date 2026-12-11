@@ -78,6 +78,8 @@ function openItemsOf(market: SeedMarket, leadCloseGapMinutes: number | null) {
     leadCloseGapMinutes,
     priceProtectionTicks: 5,
     liquidityVersion: null,
+    // Seed data names no 담당 관리자 (#401): its approval names the approving admin (M15-D40).
+    assignedAdminId: null,
   };
 }
 

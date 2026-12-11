@@ -42,6 +42,7 @@ const SNAPSHOT_KEYS = [
   'slug',
   'title',
   'description',
+  'backgroundLinks',
   'yesExplanation',
   'noExplanation',
   'yesCondition',
@@ -73,6 +74,7 @@ const SNAPSHOT_KEYS = [
   'currentLiquidityVersion',
   'openedLiquidityVersion',
   'contentVersion',
+  'assignedAdminId',
 ];
 
 /** A snapshot as `snapshot()` writes it. */
@@ -81,6 +83,7 @@ function snapshotOf(overrides: Record<string, unknown> = {}): Record<string, unk
     slug: 'market-a',
     title: '시장 A',
     description: null,
+    backgroundLinks: [],
     yesExplanation: '',
     noExplanation: '',
     yesCondition: 'YES 조건',
@@ -112,6 +115,7 @@ function snapshotOf(overrides: Record<string, unknown> = {}): Record<string, unk
     currentLiquidityVersion: 1,
     openedLiquidityVersion: 1,
     contentVersion: 1,
+    assignedAdminId: null,
     ...overrides,
   };
 }
@@ -202,6 +206,8 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_reject',
         'market_revert',
         'market_reschedule',
+        // #401 (ADR-0222): 담당 관리자 변경, beside the 일정 변경.
+        'market_assigned_admin_change',
         'market_cancel_request',
         'market_cancel_approve',
         'market_cancel_reject',
@@ -530,7 +536,14 @@ describe('작업 이력 changes (145-16 바뀐 항목)', () => {
     expect(fields).toContain('title');
     expect(fields).toContain('tags');
     // Blank values and ignored keys are not changes.
-    for (const field of ['description', 'fallbackSources', 'imageUrl', 'leadCloseGapMinutes']) {
+    for (const field of [
+      'description',
+      'backgroundLinks',
+      'fallbackSources',
+      'imageUrl',
+      'leadCloseGapMinutes',
+      'assignedAdminId',
+    ]) {
       expect(fields).not.toContain(field);
     }
     expect(fields).not.toContain('status');
@@ -555,6 +568,26 @@ describe('작업 이력 changes (145-16 바뀐 항목)', () => {
         snapshotOf({ yesExplanation: '' }),
       ),
     ).toEqual([{ field: 'yesExplanation', before: '오른다', after: '' }]);
+  });
+
+  it('reads #401’s 근거 링크 and 담당 관리자 as any field, absent in an older snapshot', () => {
+    const { backgroundLinks: _links, assignedAdminId: _admin, ...older } = snapshotOf();
+    expect(marketSnapshotChanges(older, snapshotOf())).toEqual([]);
+    expect(
+      marketSnapshotChanges(
+        older,
+        snapshotOf({ backgroundLinks: ['https://a.example'], assignedAdminId: 'admin-1' }),
+      ),
+    ).toEqual([
+      { field: 'backgroundLinks', before: null, after: ['https://a.example'] },
+      { field: 'assignedAdminId', before: null, after: 'admin-1' },
+    ]);
+    expect(
+      marketSnapshotChanges(
+        snapshotOf({ assignedAdminId: 'admin-1' }),
+        snapshotOf({ assignedAdminId: 'admin-2' }),
+      ),
+    ).toEqual([{ field: 'assignedAdminId', before: 'admin-1', after: 'admin-2' }]);
   });
 
   it('answers nothing for a liquidity setting, and keeps its payload as the details', () => {

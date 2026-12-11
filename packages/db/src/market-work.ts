@@ -12,6 +12,7 @@ import {
   marketWorkEventTypesOf,
   marketWorkKindOf,
   marketWorkReasonOf,
+  type AdminAccountActor,
   type AdminCategoryRef,
   type AdminMarketWorkEntry,
   type AdminMarketWorkPage,
@@ -58,7 +59,8 @@ import {
  *   (145-6 "시도 횟수와 마지막 오류"; ADR-0118 결정 8 — kept after a success as the past trail).
  *
  * A `categoryId` change names its categories by their current name, `{id, nameKo}` (one lookup of
- * the page's ids in the same transaction), as the category records do.
+ * the page's ids in the same transaction), as the category records do; an `assignedAdminId` change
+ * (#401) its accounts by their nickname, `{id, nickname}`, as the actors are.
  *
  * 145-13 leaves out themes, bots and post/comment moderation: their types are in
  * MARKET_WORK_EXCLUDED_ACTIONS and no branch reads them. Every branch is keyed on the market (or
@@ -128,6 +130,7 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_reject: 'market',
   market_revert: 'market',
   market_reschedule: 'market',
+  market_assigned_admin_change: 'market',
   market_cancel_request: 'market',
   market_cancel_approve: 'market',
   market_cancel_reject: 'market',
@@ -350,7 +353,10 @@ export async function readMarketWorkHistory(
     const read = ((await tx.execute(statement)) as unknown as { rows: WorkRow[] }).rows;
     return {
       rows: read,
-      entries: await withCategoryNames(tx, read.slice(0, query.limit).map(entryOf)),
+      entries: await withAccountNames(
+        tx,
+        await withCategoryNames(tx, read.slice(0, query.limit).map(entryOf)),
+      ),
     };
   }, READ_ONLY);
   const page = rows.slice(0, query.limit);
@@ -417,6 +423,73 @@ async function withCategoryNames(
   );
 }
 
+/** A snapshot's stored account id (`user.id`, text), or null for none or anything else. */
+const accountIdOf = (value: unknown): string | null =>
+  typeof value === 'string' && value !== '' ? value : null;
+
+/**
+ * A page's `assignedAdminId` changes (#401, ADR-0222 — a draft's edit of its 담당 관리자, and a
+ * 담당 관리자 변경 past the draft, `assignedAdminChanges`) with
+ * their account ids as `AdminAccountActor` `{id, nickname}`, as every actor of the page is: one
+ * lookup of every id the page names, in its transaction. A closed account keeps `nickname: null`.
+ */
+async function withAccountNames(
+  tx: Tx,
+  entries: AdminMarketWorkEntry[],
+): Promise<AdminMarketWorkEntry[]> {
+  const isAdminChange = (change: AdminMarketWorkEntry['changes'][number]) =>
+    change.field === 'assignedAdminId';
+  const ids = [
+    ...new Set(
+      entries.flatMap((entry) =>
+        entry.changes
+          .filter(isAdminChange)
+          .flatMap((change) => [accountIdOf(change.before), accountIdOf(change.after)])
+          .filter((id): id is string => id !== null),
+      ),
+    ),
+  ];
+  if (ids.length === 0) return entries;
+  const names = new Map(
+    (
+      await tx
+        .select({ id: profiles.userId, nickname: profiles.nickname })
+        .from(profiles)
+        .where(inArray(profiles.userId, ids))
+    ).map((row) => [row.id, row.nickname]),
+  );
+  const ref = (value: unknown): AdminAccountActor | null => {
+    const id = accountIdOf(value);
+    return id === null ? null : { id, nickname: names.get(id) ?? null };
+  };
+  return entries.map((entry) =>
+    entry.changes.some(isAdminChange)
+      ? {
+          ...entry,
+          changes: entry.changes.map((change) =>
+            isAdminChange(change)
+              ? { ...change, before: ref(change.before), after: ref(change.after) }
+              : change,
+          ),
+        }
+      : entry,
+  );
+}
+
+/**
+ * A 담당 관리자 변경 (#401, ADR-0222) as the one change it is — its payload's ids, before (null for
+ * none shown) and after — for `withAccountNames` to name, as a draft's edit of the same field is.
+ */
+function assignedAdminChanges(details: Record<string, unknown>): AdminMarketWorkEntry['changes'] {
+  return [
+    {
+      field: 'assignedAdminId',
+      before: accountIdOf(details.before),
+      after: accountIdOf(details.after),
+    },
+  ];
+}
+
 function entryOf(row: WorkRow): AdminMarketWorkEntry {
   const source = MARKET_WORK_SOURCES[row.source_order]!;
   const type = row.type as MarketWorkEntryType;
@@ -455,7 +528,11 @@ function entryOf(row: WorkRow): AdminMarketWorkEntry {
     type,
     details,
     // Event payloads carry no market snapshot worth comparing; only actions list changes.
-    changes: isMarketEventType(type) ? [] : changes,
+    changes: isMarketEventType(type)
+      ? []
+      : type === 'market_assigned_admin_change'
+        ? assignedAdminChanges(details)
+        : changes,
     relatedMarket:
       row.related_id !== null && row.related_title !== null
         ? { id: row.related_id, title: row.related_title }

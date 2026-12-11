@@ -118,10 +118,14 @@ export const NOTIFIED_SUPPLEMENT_ITEMS = [
   'judgementTimeZone',
 ] as const satisfies readonly SupplementItem[];
 
-/** 52-10: '제목·배경만 고친 보충은 알리지 않는다' — the version history still keeps it. */
+/**
+ * 52-10: '제목·배경만 고친 보충은 알리지 않는다' — the version history still keeps it. The 배경 근거
+ * 링크 (#401, ADR-0222) are part of 배경 (N07 §4.1 '배경 | … 근거 링크 포함'), so silent too.
+ */
 export const SILENT_SUPPLEMENT_ITEMS = [
   'title',
   'description',
+  'backgroundLinks',
 ] as const satisfies readonly SupplementItem[];
 
 /**

@@ -1,5 +1,7 @@
 import * as z from 'zod';
 import {
+  MARKET_BACKGROUND_LINK_MAX,
+  MARKET_BACKGROUND_LINKS_MAX,
   MARKET_FALLBACK_SOURCES_MAX,
   MARKET_LONG_DELAY_DAYS_MAX,
   MARKET_LONG_DELAY_DAYS_MIN,
@@ -14,6 +16,11 @@ import {
  * versions — and the list is in the admin form's order:
  *
  * - `description` 배경: the column keeps its name and stays nullable for older rows (ADR-0097).
+ * - `backgroundLinks` 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | 확인된 사실 위주 2~4문장,
+ *   근거 링크 포함'): the http(s) addresses the background rests on, in the order entered
+ *   (`backgroundLinkSchema`). Part of 배경, so a rule item as 배경 is — a rule version and a 내용
+ *   버전 item, locked in the review, changed after the open by a supplement that notifies no one
+ *   (52-10, SILENT_SUPPLEMENT_ITEMS) — and shown under 배경 on the public detail.
  * - `yesExplanation` YES 쉬운 설명 and `noExplanation` NO 쉬운 설명 (#400, ADR-0221; N07 §4.1
  *   '선택지 | YES/NO와 각각의 쉬운 설명'): what each answer means in plain words. The conditions
  *   below decide the judgement; these restate them for a reader.
@@ -41,6 +48,7 @@ import {
  */
 export const RULE_ITEMS = [
   'description',
+  'backgroundLinks',
   'yesExplanation',
   'noExplanation',
   'yesCondition',
@@ -57,8 +65,9 @@ export type RuleItem = (typeof RULE_ITEMS)[number];
 export const ruleItemSchema = z.enum(RULE_ITEMS);
 
 /**
- * The rule items N07 §4.1 added (#400, ADR-0221): the two 쉬운 설명 and 판정 기준 시점. Two things
- * set them apart from the others, each because markets and records existed before them:
+ * The rule items N07 §4.1 added: the two 쉬운 설명 and 판정 기준 시점 (#400, ADR-0221), and the 배경
+ * 근거 링크 (#401, ADR-0222). Two things set them apart from the others, each because markets and
+ * records existed before them:
  *
  * - M15-D40 (the seed data's exception of §4.1): a market held to the open items as they stood
  *   before them (`markets.legacy_open_items` — every market migration 0090 found, and every seed
@@ -71,6 +80,7 @@ export const ruleItemSchema = z.enum(RULE_ITEMS);
  *   the keys every version has.
  */
 export const ADDED_RULE_ITEMS = [
+  'backgroundLinks',
   'yesExplanation',
   'noExplanation',
   'judgementAsOf',
@@ -104,6 +114,73 @@ export const marketSourceSchema = z
   .refine((source) => source.name !== '' || source.url !== '', 'empty source')
   .meta({ id: 'MarketSource' });
 export type MarketSource = z.infer<typeof marketSourceSchema>;
+
+/** A character no address may hold: a space or any other C0 control, or DEL. */
+function hasControlOrSpace(text: string): boolean {
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * The scheme and authority a 배경 근거 링크 starts with: http or https, `//`, then a host that holds
+ * no `@` (no user name or password) and no `\` (which a browser reads as `/`).
+ */
+const BACKGROUND_LINK_START = /^https?:\/\/[^/?#@\\]+(?:[/?#]|$)/i;
+
+/**
+ * Whether `url` may be a 배경 근거 링크 (#401, ADR-0222): the public detail renders it as a link a
+ * visitor opens (`rel="noopener noreferrer nofollow"`, a new tab), and nothing on the server ever
+ * fetches it. So only an absolute http or https address with a host — never `javascript:`,
+ * `data:` or a relative one — with no credentials, no space or control character, and at most
+ * MARKET_BACKGROUND_LINK_MAX characters. `markets.background_links`' CHECK holds the scheme and
+ * the credentials too.
+ */
+export function isBackgroundLink(url: string): boolean {
+  if (url.length === 0 || url.length > MARKET_BACKGROUND_LINK_MAX) return false;
+  if (hasControlOrSpace(url) || !BACKGROUND_LINK_START.test(url)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    parsed.hostname !== '' &&
+    parsed.username === '' &&
+    parsed.password === ''
+  );
+}
+
+/** One 배경 근거 링크 as a body sends it: trimmed, then `isBackgroundLink`. */
+export const backgroundLinkSchema = z
+  .string()
+  .trim()
+  .max(MARKET_BACKGROUND_LINK_MAX)
+  .refine(isBackgroundLink, 'Invalid URL');
+
+/** The detail of a 배경 근거 링크 given twice, on its later index. */
+export const BACKGROUND_LINK_DUPLICATE = 'duplicate';
+
+/**
+ * 배경 근거 링크 as a create, an edit or a supplement sends them (#401): the whole ordered list —
+ * an edit with it replaces them, `[]` removes them all (a draft may hold none; the open-items
+ * check names it) — at most MARKET_BACKGROUND_LINKS_MAX, a link given twice refused on its later
+ * index (BACKGROUND_LINK_DUPLICATE).
+ */
+export const backgroundLinksSchema = z
+  .array(backgroundLinkSchema)
+  .max(MARKET_BACKGROUND_LINKS_MAX)
+  .superRefine((links, ctx) => {
+    links.forEach((link, index) => {
+      if (links.indexOf(link) !== index) {
+        ctx.addIssue({ code: 'custom', path: [index], message: BACKGROUND_LINK_DUPLICATE });
+      }
+    });
+  });
 
 /**
  * The earliest instant the API stores and reads back unchanged (#23, ADR-0097) — storage's bound,
@@ -143,12 +220,18 @@ export const marketLongDelayDaysSchema = z
  * The rule items as a market carries them (`Market`, `AdminMarket`), in RULE_ITEMS order. A blank
  * text, a null and an empty list are items not filled in: a draft may save any of them, and the
  * open-items check names them (`missingRuleItems`). A market opened before #23 has them all blank.
- * ADDED_RULE_ITEMS are optional (#400): the API sends them for every market ('' when not filled
- * in), but a rule version recorded before them has none, and a client may meet an older answer.
+ * ADDED_RULE_ITEMS are optional (#400, #401): the API sends them for every market ('' or [] when
+ * not filled in), but a rule version recorded before them has none, and a client may meet an older
+ * answer.
  */
 export const marketRuleItemsSchema = z.object({
   /** 배경. Null on a row that never had one. */
   description: z.string().nullable(),
+  /**
+   * 배경 근거 링크 (#401), in order. Empty or absent: none, and the detail shows 배경 without
+   * links. Read as stored: `backgroundLinksSchema` checks what a body sends.
+   */
+  backgroundLinks: z.array(z.string()).optional(),
   /** YES 쉬운 설명 (#400). Blank or absent: none, and the screens hide it. */
   yesExplanation: z.string().optional(),
   /** NO 쉬운 설명 (#400). Blank or absent: none, and the screens hide it. */
@@ -184,6 +267,7 @@ function isBlank(text: string | null | undefined): boolean {
 /** When each rule item counts as missing (#23). */
 const MISSING: { readonly [K in RuleItem]: (items: MarketRuleItems) => boolean } = {
   description: (items) => isBlank(items.description),
+  backgroundLinks: (items) => (items.backgroundLinks ?? []).length === 0,
   yesExplanation: (items) => isBlank(items.yesExplanation),
   noExplanation: (items) => isBlank(items.noExplanation),
   yesCondition: (items) => isBlank(items.yesCondition),
@@ -202,13 +286,13 @@ const MISSING: { readonly [K in RuleItem]: (items: MarketRuleItems) => boolean }
 
 /**
  * The rule items `items` misses, in RULE_ITEMS order — the open-items check's share (#23): a blank
- * or null text, no event deadline, no primary source or one with a blank name or address, a listed
- * fallback with either blank, no switch condition while there is a fallback, and no long-delay
- * deadline. An empty fallback list is no missing item. With `legacyOpenItems` (a market held to the
- * open items as they stood before N07 §4.1's additions: `markets.legacy_open_items`, M15-D40) a
- * blank ADDED_RULE_ITEMS item is none either. A supplement's RULES_REQUIRED compares two of these
- * without it: an added item an open market had may not be emptied, and one it never had blocks
- * nothing, as any item missing before.
+ * or null text, no 배경 근거 링크 (#401), no event deadline, no primary source or one with a blank
+ * name or address, a listed fallback with either blank, no switch condition while there is a
+ * fallback, and no long-delay deadline. An empty fallback list is no missing item. With
+ * `legacyOpenItems` (a market held to the open items as they stood before N07 §4.1's additions:
+ * `markets.legacy_open_items`, M15-D40) a blank ADDED_RULE_ITEMS item is none either. A
+ * supplement's RULES_REQUIRED compares two of these without it: an added item an open market had
+ * may not be emptied, and one it never had blocks nothing, as any item missing before.
  */
 export function missingRuleItems(items: MarketRuleItems, legacyOpenItems = false): RuleItem[] {
   return RULE_ITEMS.filter(
@@ -232,6 +316,8 @@ const SAME: {
   readonly [K in RuleItem]: (a: MarketRuleItems[K], b: MarketRuleItems[K]) => boolean;
 } = {
   description: sameText,
+  // In order, as entered: the detail lists them so.
+  backgroundLinks: (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []),
   yesExplanation: sameText,
   noExplanation: sameText,
   yesCondition: sameText,
@@ -254,10 +340,10 @@ function sameItem<K extends RuleItem>(item: K, before: MarketRuleItems, after: M
 /**
  * The rule items whose value an edit changed, in RULE_ITEMS order (#23): a text by its trimmed
  * value, null, absent (an ADDED_RULE_ITEMS item of an older version) and blank alike; the event
- * deadline by its instant; the sources by name and address,
- * in order, so a reordered fallback list is a change. The `rules_edited` event lists them
- * (`changedRulesEditedItems`, market-edits.ts), and so does a rule version among its changed items
- * (`changedRuleVersionItems`, market-supplement.ts, #80).
+ * deadline by its instant; the sources by name and address, in order, so a reordered fallback list
+ * is a change; the 배경 근거 링크 in order too, absent and empty alike. The `rules_edited` event lists
+ * them (`changedRulesEditedItems`, market-edits.ts), and so does a rule version among its changed
+ * items (`changedRuleVersionItems`, market-supplement.ts, #80).
  */
 export function changedRuleItems(before: MarketRuleItems, after: MarketRuleItems): RuleItem[] {
   return RULE_ITEMS.filter((item) => !sameItem(item, before, after));

@@ -151,6 +151,8 @@ function openItemsOf(market: SeedMarket, now: Date, leadCloseGapMinutes: number 
     // The seed writes no width; the submission fills the default (#119), its test value here.
     priceProtectionTicks: 5,
     liquidityVersion: null, // Seed examples never infer an operator budget or loss limit.
+    // Nor a 담당 관리자 (#401): its approval names the approving admin (M15-D40).
+    assignedAdminId: null,
   };
 }
 

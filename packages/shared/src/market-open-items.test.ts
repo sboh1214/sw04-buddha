@@ -13,6 +13,7 @@ import { type MarketTimes, REQUIRED_TIME_ITEMS, timeRuleViolations } from './mar
 describe('missingOpenItems (#17, #23, #22, #119)', () => {
   const ruleItems: MarketRuleItems = {
     description: '코스피가 연말에 3000을 넘는지 묻는다.',
+    backgroundLinks: ['https://data.krx.co.kr/kospi'],
     yesExplanation: '연말 코스피가 3000 이상으로 끝난다.',
     noExplanation: '연말 코스피가 3000 아래로 끝난다.',
     yesCondition: '12월 30일 종가가 3000 이상이면 YES.',
@@ -41,11 +42,13 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     leadCloseGapMinutes: null,
     priceProtectionTicks: 5,
     liquidityVersion: 1,
+    assignedAdminId: 'admin-1',
     legacyOpenItems: false,
   };
   const blank = {
     title: '  ',
     description: null,
+    backgroundLinks: [],
     yesExplanation: '',
     noExplanation: '',
     yesCondition: '',
@@ -68,6 +71,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     leadCloseGapMinutes: null,
     priceProtectionTicks: null,
     liquidityVersion: null,
+    assignedAdminId: null,
     legacyOpenItems: false,
   };
 
@@ -121,6 +125,9 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     expect(missingOpenItems({ ...ready, noExplanation: '' })).toEqual(['noExplanation']);
     // A market from before them, or a seed draft: the open items as they stood, nothing more.
     expect(missingOpenItems({ ...without, legacyOpenItems: true })).toEqual([]);
+    expect(missingOpenItems({ ...without, legacyOpenItems: true, backgroundLinks: [] })).toEqual(
+      [],
+    );
     // Every other item is asked of it as before — 취소·연기·자료 미발표 처리 included (M15-D13).
     expect(missingOpenItems({ ...without, legacyOpenItems: true, delayHandling: '' })).toEqual([
       'delayHandling',
@@ -131,9 +138,31 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
       ),
     ).toEqual(
       RULE_ITEMS.filter(
-        (item) => !['yesExplanation', 'noExplanation', 'judgementAsOf'].includes(item),
+        (item) =>
+          !['backgroundLinks', 'yesExplanation', 'noExplanation', 'judgementAsOf'].includes(item),
       ),
     );
+  });
+
+  it('asks the 근거 링크 and the 담당 관리자 of a new-path draft alone (#401, M15-D40)', () => {
+    // A draft made by the admin's form: none, or an absent list, is missing — after 배경.
+    expect(missingOpenItems({ ...ready, backgroundLinks: [] })).toEqual(['backgroundLinks']);
+    expect(missingOpenItems({ ...ready, backgroundLinks: undefined })).toEqual(['backgroundLinks']);
+    // The 담당 관리자 closes the list, as the §4.1 운영 설정 with the liquidity.
+    expect(missingOpenItems({ ...ready, assignedAdminId: null, liquidityVersion: null })).toEqual([
+      'liquidity',
+      'assignedAdmin',
+    ]);
+    // A seed draft or a market from before them: neither is asked (its approval names the
+    // approving admin).
+    expect(
+      missingOpenItems({
+        ...ready,
+        backgroundLinks: [],
+        assignedAdminId: null,
+        legacyOpenItems: true,
+      }),
+    ).toEqual([]);
   });
 
   it('names the time items, the order and the lead close after the rule items (#22)', () => {
@@ -186,6 +215,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     expect(openItemSchema.options).toEqual([
       'title',
       'description',
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'yesCondition',
@@ -207,6 +237,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
       'tags',
       'priceProtection',
       'liquidity',
+      'assignedAdmin',
     ]);
     expect(OPEN_ITEMS).toEqual([
       'title',
@@ -217,6 +248,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
       'tags',
       'priceProtection',
       'liquidity',
+      'assignedAdmin',
     ]);
     // The announcement is optional ('없음', #172 item 13): no open item.
     expect(openItemSchema.safeParse('scheduledAnnouncementAt').success).toBe(false);

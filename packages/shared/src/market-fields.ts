@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { MARKET_FALLBACK_SOURCES_MAX, MARKET_TEXT_MAX, MARKET_TITLE_MAX } from './constants.js';
 import {
+  backgroundLinksSchema,
   marketLongDelayDaysSchema,
   marketSourceSchema,
   storableInstantSchema,
@@ -26,6 +27,12 @@ const ruleTextSchema = z.string().trim().max(MARKET_TEXT_MAX);
 export const ruleItemFields = {
   /** 배경. */
   description: ruleTextSchema.nullish(),
+  /**
+   * 배경 근거 링크 (#401, ADR-0222), the whole ordered list as `fallbackSources`: an edit with it
+   * replaces them, `[]` removes them all. Absolute http(s) addresses only
+   * (`backgroundLinksSchema`).
+   */
+  backgroundLinks: backgroundLinksSchema.optional(),
   /** YES 쉬운 설명 (#400, ADR-0221): what YES means in plain words. */
   yesExplanation: ruleTextSchema.optional(),
   /** NO 쉬운 설명 (#400, ADR-0221). */
