@@ -401,6 +401,36 @@ describe('PausePanelBody', () => {
     expect(isOff(stale, 'market-pause-reject')).toBe(false);
   });
 
+  it('approves no 재개 of an early result asked before ADR-0223, and says why; 반려 and 철회 end it', () => {
+    const resume = { ...pending, path: 'resume' as const };
+    const market = { ...waiting, pause: { ...waiting.pause, pending: resume } };
+    const html = draw(market, THIRD);
+    expect(byTestId(html, 'market-pause-pending-path')?.text).toBe('재개');
+    expect(byTestId(html, 'market-pause-pending-early_close_only')?.text).toContain(
+      copy.adminMarketPausePendingEarlyCloseOnly,
+    );
+    expect(isOff(html, 'market-pause-approve')).toBe(true);
+    expect(isOff(html, 'market-pause-reject')).toBe(false);
+    expect(isOff(draw(market, REQUESTER.id), 'market-pause-retract')).toBe(false);
+    // The early close waiting on the same pause is approvable, with no note.
+    const close = draw(waiting, THIRD);
+    expect(byTestId(close, 'market-pause-pending-early_close_only')).toBeUndefined();
+    expect(isOff(close, 'market-pause-approve')).toBe(false);
+    // A ledger failure's 재개 is approvable as before.
+    const ledger = draw(
+      {
+        ...market,
+        pause: {
+          ...market.pause,
+          history: [{ ...lasting, reason: 'ledger_failure', resultPublishedAt: null }, earlier],
+        },
+      },
+      THIRD,
+    );
+    expect(byTestId(ledger, 'market-pause-pending-early_close_only')).toBeUndefined();
+    expect(isOff(ledger, 'market-pause-approve')).toBe(false);
+  });
+
   it('lists every pause newest first with how it ended, and under each its requests', () => {
     const html = draw(waiting, THIRD);
     expect(
@@ -512,14 +542,17 @@ describe('PauseFields', () => {
 });
 
 describe('PauseDecisionFields', () => {
-  const fields = (pauseReason: 'early_result' | 'basis_change', resumeOff = false) =>
+  const fields = (
+    pauseReason: 'early_result' | 'basis_change' | 'ledger_failure',
+    resumeOff: 'early_result' | 'not_judgeable' | null = null,
+  ) =>
     renderWithQueries(
       <PauseDecisionFields
         pauseReason={pauseReason}
         path=""
         onPath={() => {}}
         pathError={null}
-        review={resumeOff ? 'not_judgeable' : ''}
+        review={resumeOff === 'not_judgeable' ? 'not_judgeable' : ''}
         onReview={() => {}}
         resumeOff={resumeOff}
         reason=""
@@ -542,7 +575,7 @@ describe('PauseDecisionFields', () => {
   });
 
   it('turns 재개 off under 판정 불가 and says the judgement applies the VOID rule (#173 item 4)', () => {
-    const html = fields('basis_change', true);
+    const html = fields('basis_change', 'not_judgeable');
     expect(byTestId(html, 'market-pause-request-path-resume')?.attributes).toHaveProperty(
       'data-disabled',
     );
@@ -552,6 +585,9 @@ describe('PauseDecisionFields', () => {
     expect(byTestId(html, 'market-pause-request-early-close-only')?.text).toBe(
       copy.pauseReviewNotJudgeableHint,
     );
+    expect(byTestId(html, 'market-pause-request-early-close-only')?.attributes['data-reason']).toBe(
+      'not_judgeable',
+    );
     expect(
       byTestId(fields('basis_change'), 'market-pause-request-early-close-only'),
     ).toBeUndefined();
@@ -559,5 +595,29 @@ describe('PauseDecisionFields', () => {
     expect(
       byTagName(html, 'input').filter((input) => input.attributes.type === 'radio').length,
     ).toBe(4);
+  });
+
+  it('turns 재개 off for an early result and says why in one sentence (ADR-0223)', () => {
+    const html = fields('early_result', 'early_result');
+    expect(byTestId(html, 'market-pause-request-path-resume')?.attributes).toHaveProperty(
+      'data-disabled',
+    );
+    expect(byTestId(html, 'market-pause-request-path-early_close')?.attributes).not.toHaveProperty(
+      'data-disabled',
+    );
+    const line = byTestId(html, 'market-pause-request-early-close-only');
+    expect(line?.text).toBe(copy.pauseEarlyResultEarlyCloseOnly);
+    expect(line?.attributes['data-reason']).toBe('early_result');
+    expect(html).not.toContain(copy.pauseReviewNotJudgeableHint);
+    // No review result is asked of it: two radios, the paths.
+    expect(
+      byTagName(html, 'input').filter((input) => input.attributes.type === 'radio').length,
+    ).toBe(2);
+    // A ledger failure's 재개 stays a choice, with no line.
+    const ledger = fields('ledger_failure');
+    expect(byTestId(ledger, 'market-pause-request-path-resume')?.attributes).not.toHaveProperty(
+      'data-disabled',
+    );
+    expect(byTestId(ledger, 'market-pause-request-early-close-only')).toBeUndefined();
   });
 });

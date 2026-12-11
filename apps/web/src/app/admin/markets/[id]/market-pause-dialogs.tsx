@@ -43,8 +43,9 @@ import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
  * 조기 결과의 공개 시각', the owner's answers Q1·Q2 of 2026-11-02): 거래 일시 중단 (one admin, at once:
  * a reason of the three, the note, and for an early result the publication instant in KST — opened
  * from a 의미 변경 반려 as 실질 기준 변경 with the 반려's 설명, `offer`), 재개·조기 마감 요청 (the path,
- * a 실질 기준 변경 pause's review result — 판정 불가 turns 재개 off — and the reason), then the waiting
- * request's 승인 (the reason), 반려 (the reason) and 철회 (the requester's: nothing to fill in).
+ * a 실질 기준 변경 pause's review result — 판정 불가 turns 재개 off, as an early result's pause does,
+ * ADR-0223 — and the reason), then the waiting request's 승인 (the reason), 반려 (the reason) and
+ * 철회 (the requester's: nothing to fill in).
  * Drawn in the review's frame (`ReviewDialogShell`), each confirm off until what it would send is
  * whole and until the admin on screen is known (`useOperatorId`, ADR-0092): every write names that
  * admin. Mounted only while the panel holds it for the admin who opened it (`useHeldForOperator`),
@@ -409,10 +410,12 @@ function PauseMarketDialog({
 
 /**
  * 재개·조기 마감 요청's fields, for a pause of `pauseReason`: the path, then — for a 실질 기준 변경
- * pause alone — the review result, each choice with its line (Q1); 판정 불가 turns 재개 off and says
- * the judgement applies the VOID rule after the close (#173 item 4); then the reason. The review
- * result has no error line: the confirm waits for one where it is asked, and the server's refusal
- * of it is the dialog's alert (`pauseFailure`).
+ * pause alone — the review result, each choice with its line (Q1); `resumeOff` turns 재개 off and
+ * says why under the paths — an early result's pause closes early alone, as every market's rules
+ * say (ADR-0223), and 판정 불가 leaves the early close alone with the judgement applying the VOID
+ * rule after the close (#173 item 4); then the reason. The review result has no error line: the
+ * confirm waits for one where it is asked, and the server's refusal of it is the dialog's alert
+ * (`pauseFailure`).
  */
 export function PauseDecisionFields({
   pauseReason,
@@ -433,7 +436,7 @@ export function PauseDecisionFields({
   pathError: string | null;
   review: string;
   onReview: (value: string) => void;
-  resumeOff: boolean;
+  resumeOff: 'early_result' | 'not_judgeable' | null;
   reason: string;
   onReason: (value: string) => void;
   reasonError: string | null;
@@ -497,7 +500,7 @@ export function PauseDecisionFields({
               <RadioGroup.Item
                 key={option}
                 value={option}
-                disabled={option === 'resume' && resumeOff}
+                disabled={option === 'resume' && resumeOff !== null}
                 data-testid={`market-pause-request-path-${option}`}
               >
                 <RadioGroup.ItemHiddenInput />
@@ -507,9 +510,16 @@ export function PauseDecisionFields({
             ))}
           </Stack>
         </RadioGroup.Root>
-        {resumeOff && (
-          <Text fontSize="sm" color="fg.muted" data-testid="market-pause-request-early-close-only">
-            {copy.pauseReviewNotJudgeableHint}
+        {resumeOff !== null && (
+          <Text
+            fontSize="sm"
+            color="fg.muted"
+            data-testid="market-pause-request-early-close-only"
+            data-reason={resumeOff}
+          >
+            {resumeOff === 'early_result'
+              ? copy.pauseEarlyResultEarlyCloseOnly
+              : copy.pauseReviewNotJudgeableHint}
           </Text>
         )}
         <Field.ErrorText data-testid="market-pause-request-path-error">{pathError}</Field.ErrorText>
@@ -529,8 +539,9 @@ export function PauseDecisionFields({
 
 /**
  * 재개·조기 마감 요청 (PAUSED, #173 item 2): the confirm waits for a path the pause's reason allows
- * and a reason (`pauseDecisionDraft`). Picking 판정 불가 drops a 재개 picked before it. It names the
- * pause it was opened on (`pauseId`); refused for another ('stale'), it says to ask again.
+ * and a reason (`pauseDecisionDraft`). Picking 판정 불가 drops a 재개 picked before it; an early
+ * result's pause has 재개 off from the start (ADR-0223). It names the pause it was opened on
+ * (`pauseId`); refused for another ('stale'), it says to ask again.
  */
 function RequestPauseDecisionDialog({
   market,

@@ -363,10 +363,14 @@ test.describe('공개 판정 기록 (#24)', () => {
     try {
       await visit(page, market);
       const record = recordOf(page);
-      await pauseMarket(admin, market.id, 'early_result', { note: pauseNote });
-      await expect(record).toContainText(pauseNote);
-      await expect(record).toContainText(copy.judgingResultPublishedAt);
-      const resume = await requestPauseDecision(admin, market.id, 'resume', { reason: secret });
+      // A basis change's pause resumed first: an early result's closes early alone (ADR-0223).
+      await pauseMarket(admin, market.id, 'basis_change', {
+        note: `기준의 공개 설명을 검토합니다. ${market.tag}`,
+      });
+      const resume = await requestPauseDecision(admin, market.id, 'resume', {
+        reviewResult: 'judgeable',
+        reason: secret,
+      });
       await dataOf(
         await sendPauseDecision(
           secondAdmin,
@@ -378,11 +382,10 @@ test.describe('공개 판정 기록 (#24)', () => {
       );
       await expect(record).toContainText(copy.judgingResumedAt);
       await tradeOnce(admin, market.id);
-      await pauseMarket(admin, market.id, 'basis_change', {
-        note: `기준의 공개 설명을 검토합니다. ${market.tag}`,
-      });
+      await pauseMarket(admin, market.id, 'early_result', { note: pauseNote });
+      await expect(record).toContainText(pauseNote);
+      await expect(record).toContainText(copy.judgingResultPublishedAt);
       const early = await requestPauseDecision(admin, market.id, 'early_close', {
-        reviewResult: 'judgeable',
         reason: secret,
       });
       await dataOf(
