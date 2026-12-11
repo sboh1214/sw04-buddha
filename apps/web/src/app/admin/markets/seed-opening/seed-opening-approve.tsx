@@ -550,8 +550,9 @@ function ReviewRows({
         </Table.Header>
         <Table.Body>
           {rows.map((row) => {
-            // The creator alone: every row of a batch names its preparer as `requestedBy`, and the
-            // card's notice says the preparer never approves it.
+            // The creator alone, a record that stops no approval (ADR-0219): every row of a batch
+            // names its preparer as `requestedBy`, and the card's notice says the preparer never
+            // approves it on this screen.
             const own = operatorId !== undefined && row.createdBy.id === operatorId;
             return (
               <Table.Row

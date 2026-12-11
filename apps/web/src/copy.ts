@@ -6136,16 +6136,18 @@ export const copy = {
   // 시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)을 여는 화면(/admin/markets/seed-opening).
   // 오너의 "Make feasible markets be opened"·"Open them without following #149"·"Open as many
   // as possible"과 답 "Bulk admin tool": 한 관리자가 일괄 준비하고(시장마다 한 트랜잭션 —
-  // 초안으로 되돌리기 → 예정 개장 시각 → 유동성 설정 버전 1 → 검수 제출), 준비하지도 만들지도
-  // 않은 다른 관리자가 체크리스트를 한 번 확인해 일괄 승인한다. 시장마다 검수 요청·결정·검수
-  // 기록이 따로 남고, 승인은 시장 하나의 승인과 같은 길이라 예정 개장 시각이 지난 시장은
+  // 초안으로 되돌리기 → 예정 개장 시각 → 유동성 설정 버전 1 → 검수 제출), 준비하지 않은 다른
+  // 관리자가 체크리스트를 한 번 확인해 일괄 승인한다. 시장 하나의 검수는 관리자 1인이고 만든
+  // 관리자도 승인하지만(ADR-0219), 이 화면은 준비한 관리자의 승인을 끄고 준비는 준비하지도
+  // 만들지도 고치지도 않은 관리자가 따로 있을 때만 한다 — P12(#405)가 고칠 때까지 그대로다.
+  // 시장마다 검수 요청·결정·검수 기록이 따로 남고, 승인은 시장 하나의 승인과 같은 길이라 예정 개장 시각이 지난 시장은
   // 승인하는 즉시 열린다. 25개씩 나누어 보낸다(I-1). 메뉴에는 없고 시장 목록과 시드 개장 예정
   // 시장의 검수 안내에서 들어온다(I-7).
   adminSeedOpening: '시드 시장 일괄 개장',
   adminSeedOpeningIntro:
     '시드가 검수 없이 공개한 개장 예정 시장(ADR-0210)을 한 번에 엽니다. 한 관리자가 대상 시장을 초안으로 되돌리고 예정 개장 시각과 유동성 설정을 넣어 검수 제출하면, 다른 관리자가 한 번에 승인합니다. 시장마다 검수 기록이 따로 남습니다(ADR-0213).',
   adminSeedOpeningRuleTwoAdmins:
-    '준비한 관리자와 시장을 만든 관리자는 승인할 수 없습니다. 준비와 승인은 서로 다른 관리자가 합니다.',
+    '이 화면에서는 준비한 관리자가 승인하지 않습니다. 준비와 승인은 서로 다른 관리자가 합니다.',
   adminSeedOpeningRuleOneWay:
     '준비한 시장은 승인될 때까지 공개 화면에서 보이지 않고, 시드의 개장 예정으로 다시 돌아가지 않습니다.',
   adminSeedOpeningRuleChunks:
@@ -6180,7 +6182,7 @@ export const copy = {
   adminSeedOpeningMissing: '모자란 항목',
   adminSeedOpeningCreators: '열 수 있는 시장을 만든 관리자',
   adminSeedOpeningCreatorsHint:
-    '만든 관리자는 그 시장을 승인할 수 없습니다. 준비는 만든 관리자가 하고 승인은 다른 관리자가 하면 됩니다.',
+    '준비는 만든 관리자가 하고 승인은 다른 관리자가 하면 됩니다. 준비하려면 준비하지도 만들지도 고치지도 않은 관리자가 따로 있어야 합니다.',
   // 1단계 일괄 준비: 열 수 있는 시장 모두에 같은 예정 개장 시각·유동성 설정·사유. 유동성 칸은 출시 설정의
   // 유동성 표준값 여섯(출시 설정)이 있으면 미리 채운다(I-6). 확인 창에서 문구를 그대로 입력해야 준비하기가
   // 눌린다.
@@ -6274,8 +6276,9 @@ export const copy = {
   adminSeedOpeningLiquidityOffDefault: '표준값과 다른 값: {fields}',
   adminSeedOpeningColSameCondition: '같은 조건',
   adminSeedOpeningColCreatedBy: '만든 관리자',
-  // 화면의 관리자가 만든 시장만 줄마다 짚는다. 준비(검수 제출)한 관리자인 것은 묶음 위의 안내가 말한다.
-  adminSeedOpeningOwnMarket: '내가 만든 시장이라 승인되지 않습니다',
+  // 화면의 관리자가 만든 시장만 줄마다 짚는다 — 기록일 뿐 승인을 막지 않는다(ADR-0219). 준비(검수
+  // 제출)한 관리자인 것은 묶음 위의 안내가 말한다.
+  adminSeedOpeningOwnMarket: '내가 만든 시장입니다',
   adminSeedOpeningApprove: '{n}개 일괄 승인',
   adminSeedOpeningApproveConfirmTitle: '묶음을 일괄 승인합니다',
   adminSeedOpeningApproveConfirmBody:

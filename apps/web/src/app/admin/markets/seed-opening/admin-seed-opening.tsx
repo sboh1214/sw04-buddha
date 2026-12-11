@@ -253,7 +253,8 @@ function Readiness() {
  * The seed's 개장 예정 markets under the category by state, as the server judges them for the admin
  * on screen (the preparer-to-be): the ones the prepare takes, and the ones it leaves — each of
  * those listed by why — with the open items the excluded miss and who created the eligible ones
- * (each creator's markets want another admin's approval).
+ * (the prepare wants an admin who neither prepares, created nor edited a market; any one admin
+ * approves it, its creator too — ADR-0219).
  */
 function Counts({ summary, categoryId }: { summary: Summary; categoryId: number | undefined }) {
   const excluded = SEED_OPENING_STATES.filter(
