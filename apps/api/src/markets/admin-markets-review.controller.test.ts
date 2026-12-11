@@ -26,6 +26,10 @@ import {
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
+  ASSIGNED_ADMIN_CHANGE_WITH_REASON,
+  ASSIGNED_ADMIN_NOT_ADMIN,
+  ASSIGNED_ADMIN_UNCHANGED,
+  BACKGROUND_LINK_DUPLICATE,
   PRICE_PROTECTION_TICKS_SETTING,
   JOB_NAMES,
   MARKET_REVIEW_APPROVAL_KIND,
@@ -191,14 +195,15 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
   /**
    * A complete draft's body closing at `closeMs` (a whole minute): every rule item, the scheduled
    * open two days before the close (still ahead: the submission does not ask it), 사건 기한 a day
-   * after the close and the judgement a day after that, the zone, no announcement ('없음') and a
-   * tag.
+   * after the close and the judgement a day after that, the zone, no announcement ('없음'), a tag,
+   * a 근거 링크 and the creator as its 담당 관리자 (#401).
    */
   const draftBody = (closeMs: number, overrides: Record<string, unknown> = {}) => {
     drafts += 1;
     return {
       title: `기준금리 3% 이하로 인하? ${String(drafts)}`,
       description: '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다.',
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       yesExplanation: '기준금리가 3% 이하로 내려간다.',
       noExplanation: '기준금리가 3%보다 높게 남는다.',
       yesCondition: `사건 기한까지 한국은행이 기준금리를 3% 이하로 내리면 YES. (${String(drafts)})`,
@@ -214,6 +219,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       scheduledJudgementAt: iso(closeMs + 2 * DAY_MS),
       judgementTimeZone: 'Asia/Seoul',
       tags: ['검수'],
+      assignedAdminId: creator.id,
       ...overrides,
     };
   };
@@ -2170,5 +2176,265 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       ['reverted', 'scheduled', 'draft'],
     ]);
     expect((await reviewActionsFor(two.id)).at(-1)!.payload).toMatchObject({ from: 'scheduled' });
+  });
+
+  // --- 담당 관리자 and 배경 근거 링크 (#401, ADR-0222) ------------------------------------------
+  const assignedAdminUrl = (id: string) => `${marketUrl(id)}/assigned-admin`;
+  const changeAssignedAdmin = (id: string, who: TestUser, payload: Record<string, unknown>) =>
+    post(assignedAdminUrl(id), who, { reason: '휴가로 운영을 넘긴다', ...payload });
+  const refusalMessage = (res: Res) => errorOf(res).details?.[0]?.message;
+
+  it('names an admin alone; a new draft needs a link and a 담당 관리자 (#401 AC 1, 2)', async () => {
+    const member = await signUpTestUser(t);
+    // A member, or no account at all: refused on the create, nothing written (AC 2).
+    for (const assignedAdminId of [member.id, 'no-such-account']) {
+      const res = await post(
+        '/api/v1/admin/markets',
+        creator,
+        draftBody(week(), { assignedAdminId }),
+      );
+      expectRefused(res, 400, 'VALIDATION_ERROR', ['assignedAdminId']);
+      expect(refusalMessage(res)).toBe(ASSIGNED_ADMIN_NOT_ADMIN);
+    }
+    expect(await t.db.select().from(schema.markets)).toHaveLength(0);
+
+    // Neither a link nor a 담당 관리자: saved, and the submission names both (AC 1).
+    const bare = await createDraft({ backgroundLinks: [], assignedAdminId: undefined });
+    expect(bare.assignedAdmin).toBeNull();
+    expect(bare.missingOpenItems).toEqual(['backgroundLinks', 'assignedAdmin']);
+    const refused = await submit(bare.id);
+    expect(refused.statusCode).toBe(422);
+    expect(errorOf(refused).details).toEqual([
+      { path: ['backgroundLinks'], message: 'required' },
+      { path: ['assignedAdmin'], message: 'required' },
+    ]);
+    // The draft's edit: a member refused; an admin named, the 내용 버전 where it was (M15-D10).
+    expectRefused(
+      await patch(marketUrl(bare.id), creator, { assignedAdminId: member.id }),
+      400,
+      'VALIDATION_ERROR',
+      ['assignedAdminId'],
+    );
+    const version = await versionOf(bare.id);
+    const named = detail(await patch(marketUrl(bare.id), creator, { assignedAdminId: second.id }));
+    expect(named.assignedAdmin).toEqual({
+      id: second.id,
+      nickname: await nicknameOf(second),
+      source: 'assigned',
+    });
+    expect(named.missingOpenItems).toEqual(['backgroundLinks']);
+    expect(await versionOf(bare.id)).toBe(version);
+    const linked = detail(
+      await patch(marketUrl(bare.id), creator, { backgroundLinks: ['https://example.com/news'] }),
+    );
+    expect(linked.missingOpenItems).toEqual([]);
+    expect((await submit(bare.id)).statusCode).toBe(200);
+  });
+
+  it('takes absolute http(s) 근거 링크 alone, at most five, none twice (#401)', async () => {
+    const create = (backgroundLinks: unknown) =>
+      post('/api/v1/admin/markets', creator, draftBody(week(), { backgroundLinks }));
+    for (const link of [
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      '/news/1',
+      'www.example.com',
+      'https://user:pw@example.com/',
+      'ftp://example.com/a',
+      // A Unicode space or control inside, which the CHECK refuses under the database's locale
+      // (en_US.utf8): a field error, not the CHECK's 500.
+      'https://news.example.com/a　b',
+      'https://example.com/a\u0085b',
+      'https://example.com/a b',
+    ]) {
+      expectRefused(await create([link]), 400, 'VALIDATION_ERROR', ['backgroundLinks', 0]);
+    }
+    const six = Array.from({ length: 6 }, (_, at) => `https://example.com/${String(at)}`);
+    expectRefused(await create(six), 400, 'VALIDATION_ERROR', ['backgroundLinks']);
+    const twice = await create(['https://example.com/a', 'https://example.com/a']);
+    expectRefused(twice, 400, 'VALIDATION_ERROR', ['backgroundLinks', 1]);
+    expect(refusalMessage(twice)).toBe(BACKGROUND_LINK_DUPLICATE);
+    expect(await t.db.select().from(schema.markets)).toHaveLength(0);
+    // Five, trimmed, in order; shown under 배경 on the public detail once public (AC 4).
+    const five = six.slice(0, 5);
+    const market = await scheduled({ backgroundLinks: five.map((link) => ` ${link} `) });
+    expect(market.backgroundLinks).toEqual(five);
+    expect(data<Market>(await publicDetail(market.id)).backgroundLinks).toEqual(five);
+  });
+
+  it('changes the 담당 관리자 past the draft with a reason, approval kept (#401 AC 3)', async () => {
+    const member = await signUpTestUser(t);
+    const draft = await createDraft();
+    expectWrongStatus(
+      await changeAssignedAdmin(draft.id, second, { assignedAdminId: second.id }),
+      'draft',
+    );
+    const market = await scheduled();
+    expect(market.assignedAdmin).toMatchObject({ id: creator.id, source: 'assigned' });
+    const version = await versionOf(market.id);
+    const events = await eventsFor(market.id);
+    // No reason, the one shown, a member: refused, nothing written.
+    expectRefused(
+      await post(assignedAdminUrl(market.id), second, { assignedAdminId: second.id }),
+      400,
+      'VALIDATION_ERROR',
+      ['reason'],
+    );
+    const same = await changeAssignedAdmin(market.id, second, { assignedAdminId: creator.id });
+    expectRefused(same, 400, 'VALIDATION_ERROR', ['assignedAdminId']);
+    expect(refusalMessage(same)).toBe(ASSIGNED_ADMIN_UNCHANGED);
+    const notAdmin = await changeAssignedAdmin(market.id, second, { assignedAdminId: member.id });
+    expectRefused(notAdmin, 400, 'VALIDATION_ERROR', ['assignedAdminId']);
+    expect(refusalMessage(notAdmin)).toBe(ASSIGNED_ADMIN_NOT_ADMIN);
+    expect(
+      (await reviewActionsFor(market.id)).filter(
+        (row) => row.type === 'market_assigned_admin_change',
+      ),
+    ).toHaveLength(0);
+
+    // Another admin, with a reason: the market as it was, its approval standing, no new version,
+    // no market event — and one record with the before and after.
+    const changed = await changeAssignedAdmin(market.id, second, { assignedAdminId: second.id });
+    expect(changed.statusCode).toBe(200);
+    expect(detail(changed)).toMatchObject({
+      status: 'scheduled',
+      assignedAdmin: { id: second.id, nickname: await nicknameOf(second), source: 'assigned' },
+    });
+    expect(await versionOf(market.id)).toBe(version);
+    expect((await requestsFor(market.id)).map((row) => row.status)).toEqual(['approved']);
+    expect(await eventsFor(market.id)).toEqual(events);
+    const records = (await reviewActionsFor(market.id)).filter(
+      (row) => row.type === 'market_assigned_admin_change',
+    );
+    expect(records).toMatchObject([
+      {
+        adminId: second.id,
+        targetType: 'market',
+        payload: {
+          before: creator.id,
+          beforeSource: 'assigned',
+          after: second.id,
+          reason: '휴가로 운영을 넘긴다',
+        },
+      },
+    ]);
+
+    // An open market's edit does not take it: the change goes with a reason.
+    const open = await createMarket(t.db, { status: 'open', createdBy: creator.id });
+    const edit = await patch(marketUrl(open.id), creator, { assignedAdminId: second.id });
+    expectRefused(edit, 400, 'VALIDATION_ERROR', ['assignedAdminId']);
+    expect(refusalMessage(edit)).toBe(ASSIGNED_ADMIN_CHANGE_WITH_REASON);
+    expect((await marketRow(open.id)).assignedAdminId).toBe(creator.id);
+  });
+
+  it('changes the 담당 관리자 in review and after the end too, the review kept (#401 I-4)', async () => {
+    // In REVIEW (M15-D10 '검토 중 … 담당자는 사유를 남기고 재승인 없이 바꿈'): the request stays
+    // pending, the 내용 버전 and the events as they were — no review is released.
+    const review = await submitted();
+    const version = await versionOf(review.id);
+    const events = await eventsFor(review.id);
+    const requests = await requestsFor(review.id);
+    expect(requests.map((row) => row.status)).toEqual(['pending']);
+    const changed = await changeAssignedAdmin(review.id, second, { assignedAdminId: second.id });
+    expect(changed.statusCode).toBe(200);
+    expect(detail(changed)).toMatchObject({
+      status: 'review',
+      assignedAdmin: { id: second.id, source: 'assigned' },
+    });
+    expect(await versionOf(review.id)).toBe(version);
+    expect(await eventsFor(review.id)).toEqual(events);
+    expect(await requestsFor(review.id)).toEqual(requests);
+    // The approval of the version the reviewer read goes through and keeps the change: it names
+    // no 담당 관리자 of its own, since one is stored.
+    const approved = await approve(review.id, third, { version });
+    expect(approved.statusCode).toBe(200);
+    expect(detail(approved)).toMatchObject({
+      status: 'scheduled',
+      assignedAdmin: { id: second.id, source: 'assigned' },
+    });
+    expect(
+      (await reviewActionsFor(review.id)).find((row) => row.type === 'market_approve')!.payload,
+    ).not.toHaveProperty('assignedAdminId');
+
+    // An ended market (취소), for whoever handles what follows: the same change, its record.
+    const cancelled = await createMarket(t.db, { status: 'cancelled', createdBy: creator.id });
+    const ended = await changeAssignedAdmin(cancelled.id, second, { assignedAdminId: third.id });
+    expect(ended.statusCode).toBe(200);
+    expect(detail(ended)).toMatchObject({
+      status: 'cancelled',
+      assignedAdmin: { id: third.id, source: 'assigned' },
+    });
+    expect(
+      (await reviewActionsFor(cancelled.id)).filter(
+        (row) => row.type === 'market_assigned_admin_change',
+      ),
+    ).toMatchObject([{ adminId: second.id, payload: { before: creator.id, after: third.id } }]);
+  });
+
+  it('reads a pre-#401 approval as its approver; the approval fills one (M15-D40)', async () => {
+    // Approved before #401, as the markets ADR-0214 opened: none stored, its last approver read —
+    // no row rewritten (ADR-0222 I-3).
+    const open = await createMarket(t.db, {
+      status: 'open',
+      createdBy: creator.id,
+      legacyOpenItems: true,
+      assignedAdminId: null,
+    });
+    const decidedAt = new Date(Date.now() - DAY_MS);
+    const [request] = await t.db
+      .insert(schema.approvalRequests)
+      .values({
+        kind: MARKET_REVIEW_APPROVAL_KIND,
+        targetType: 'market',
+        targetId: open.id,
+        requestedBy: creator.id,
+        requestReason: MARKET_REVIEW_REQUEST_REASON,
+        requestedAt: new Date(decidedAt.getTime() - HOUR_MS),
+      })
+      .returning();
+    await t.db
+      .update(schema.approvalRequests)
+      .set({ status: 'approved', decidedBy: third.id, decisionReason: '검수 통과', decidedAt })
+      .where(eq(schema.approvalRequests.id, request!.id));
+    const read = detail(await get(marketUrl(open.id)));
+    expect(read.assignedAdmin).toEqual({
+      id: third.id,
+      nickname: await nicknameOf(third),
+      source: 'approver',
+    });
+    expect(read.missingOpenItems).not.toContain('assignedAdmin');
+    expect((await marketRow(open.id)).assignedAdminId).toBeNull();
+    // Changed, its record says the one it replaced was the approver read.
+    const changed = await changeAssignedAdmin(open.id, second, { assignedAdminId: second.id });
+    expect(detail(changed).assignedAdmin).toMatchObject({ id: second.id, source: 'assigned' });
+    const [record] = (await reviewActionsFor(open.id)).filter(
+      (row) => row.type === 'market_assigned_admin_change',
+    );
+    expect(record!.payload).toMatchObject({ before: third.id, beforeSource: 'approver' });
+
+    // A draft held to the older items (a seed's, or one from before #401) in review: none, and
+    // its approval names the approving admin — stored, and in the approval's record.
+    const { market: legacy } = await createMarketInReview(t.db, {
+      createdBy: creator.id,
+      legacyOpenItems: true,
+      assignedAdminId: null,
+      backgroundLinks: [],
+    });
+    expect(detail(await get(marketUrl(legacy.id))).assignedAdmin).toBeNull();
+    const approved = await approve(legacy.id, third);
+    expect(approved.statusCode).toBe(200);
+    expect(detail(approved).assignedAdmin).toMatchObject({ id: third.id, source: 'assigned' });
+    expect((await marketRow(legacy.id)).assignedAdminId).toBe(third.id);
+    const approval = (await reviewActionsFor(legacy.id)).find(
+      (row) => row.type === 'market_approve',
+    );
+    expect(approval!.payload).toMatchObject({ assignedAdminId: third.id });
+    // One that names its own keeps it: the approval writes nothing of it.
+    const own = await submitted();
+    const kept = await approve(own.id, third);
+    expect(detail(kept).assignedAdmin).toMatchObject({ id: creator.id, source: 'assigned' });
+    expect(
+      (await reviewActionsFor(own.id)).find((row) => row.type === 'market_approve')!.payload,
+    ).not.toHaveProperty('assignedAdminId');
   });
 });

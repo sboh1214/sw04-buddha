@@ -24,6 +24,8 @@ import {
   FOLLOW_SERVER_RESET,
   type MarketFormValues,
   addTags,
+  backgroundLinksOf,
+  backgroundLinksText,
   formRuleItems,
   formTimes,
   isHttpUrl,
@@ -54,6 +56,7 @@ const valid: MarketFormValues = {
   ...EMPTY_MARKET_FORM,
   title: '  10월 기준금리가 인하될까?  ',
   description: '배경',
+  backgroundLinks: 'https://www.bok.or.kr/news\n\n  https://example.com/b  ',
   yesExplanation: '기준금리가 내려간다',
   noExplanation: '기준금리가 그대로이거나 오른다',
   yesCondition: '한국은행이 기준금리를 내리면 YES',
@@ -75,6 +78,7 @@ const valid: MarketFormValues = {
   scheduledJudgementAt: '2026-11-02T10:00',
   judgementTimeZone: 'Asia/Seoul',
   slug: '',
+  assignedAdminId: 'admin-1',
 };
 
 const messages = (result: { error?: { issues: { message: string }[] } }) =>
@@ -340,6 +344,7 @@ describe('toCreateMarketBody', () => {
     expect(toCreateMarketBody({ ...valid, description: '  ', imageUrl: '' })).toEqual({
       title: '10월 기준금리가 인하될까?',
       description: null,
+      backgroundLinks: ['https://www.bok.or.kr/news', 'https://example.com/b'],
       yesExplanation: '기준금리가 내려간다',
       noExplanation: '기준금리가 그대로이거나 오른다',
       yesCondition: '한국은행이 기준금리를 내리면 YES',
@@ -359,7 +364,12 @@ describe('toCreateMarketBody', () => {
       scheduledAnnouncementAt: null,
       scheduledJudgementAt: '2026-11-02T01:00:00.000Z',
       judgementTimeZone: 'Asia/Seoul',
+      assignedAdminId: 'admin-1',
     });
+    // No 담당 관리자 picked: none sent (#401), the draft then lacks one.
+    expect(toCreateMarketBody({ ...valid, assignedAdminId: '' })).not.toHaveProperty(
+      'assignedAdminId',
+    );
   });
 
   it('sends every time (#22): a blank one null — 없음 for the announcement — and the zone', () => {
@@ -640,6 +650,68 @@ describe('toUpdateMarketBody', () => {
     const edited = { ...noCategory, title: '고친 질문' };
     expect(marketFormSchema({ now, original: noCategory }).safeParse(edited).success).toBe(true);
     expect(toUpdateMarketBody(edited, noCategory)).toEqual({ title: '고친 질문' });
+  });
+});
+
+describe('배경 근거 링크 and 담당 관리자 (#401, ADR-0222)', () => {
+  const schema = marketFormSchema({ now });
+  const linksError = (backgroundLinks: string) =>
+    messages(schema.safeParse({ ...valid, backgroundLinks }));
+
+  it('reads one address a line, trimmed, blank lines left out', () => {
+    expect(backgroundLinksOf(' https://a.example/x \n\n\thttp://b.example\n')).toEqual([
+      'https://a.example/x',
+      'http://b.example',
+    ]);
+    expect(backgroundLinksOf('')).toEqual([]);
+    expect(backgroundLinksText(['https://a.example', 'https://b.example'])).toBe(
+      'https://a.example\nhttps://b.example',
+    );
+    expect(backgroundLinksText(undefined)).toBe('');
+  });
+
+  it('refuses what the API would: a non-http(s) or credentialed address, too many, twice', () => {
+    expect(linksError('')).toEqual([]);
+    for (const link of [
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      '/relative/path',
+      'www.bok.or.kr',
+      'https://user:pass@example.com/',
+      'ftp://example.com',
+      // A space inside — the full-width one a Korean IME types too — which the API refuses.
+      'https://example.com/a b',
+      'https://example.com/a\u3000b',
+    ]) {
+      expect(linksError(`https://ok.example\n${link}`), link).toEqual([
+        copy.errMarketBackgroundLink,
+      ]);
+    }
+    const six = Array.from({ length: 6 }, (_, i) => `https://example.com/${String(i)}`);
+    expect(linksError(six.join('\n'))).toEqual([copy.errMarketBackgroundLinksMax]);
+    expect(linksError(six.slice(0, 5).join('\n'))).toEqual([]);
+    expect(linksError('https://example.com/a\nhttps://example.com/a')).toEqual([
+      copy.errMarketBackgroundLinkDuplicate,
+    ]);
+  });
+
+  it('sends a changed list whole, and the 담당 관리자 picked or cleared', () => {
+    expect(
+      toUpdateMarketBody({ ...valid, backgroundLinks: 'https://example.com/c' }, valid),
+    ).toEqual({ backgroundLinks: ['https://example.com/c'] });
+    // Typed again as it was, spacing aside: no change.
+    expect(
+      toUpdateMarketBody(
+        { ...valid, backgroundLinks: 'https://www.bok.or.kr/news\nhttps://example.com/b' },
+        valid,
+      ),
+    ).toEqual({});
+    expect(toUpdateMarketBody({ ...valid, assignedAdminId: 'admin-2' }, valid)).toEqual({
+      assignedAdminId: 'admin-2',
+    });
+    expect(toUpdateMarketBody({ ...valid, assignedAdminId: '' }, valid)).toEqual({
+      assignedAdminId: null,
+    });
   });
 });
 
@@ -941,6 +1013,7 @@ const market: AdminMarket = {
   priceProtectionTicks: null,
   // Never submitted (#78): no request, no editor, no record.
   liquidity: { current: null, openedVersion: null, history: [] },
+  assignedAdmin: null,
   review: {
     pending: null,
     contentVersion: { version: 1, changedItems: [], by: null, at: null },
@@ -1114,6 +1187,7 @@ describe('supplementFormSchema: the rule items (#23, #80)', () => {
     expect(missingRuleItems(formRuleItems(valid))).toEqual([]);
     expect(missingRuleItems(formRuleItems(EMPTY_MARKET_FORM))).toEqual([
       'description',
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'yesCondition',
@@ -1530,6 +1604,7 @@ describe('marketToFormValues', () => {
     expect(marketToFormValues(market, categories)).toEqual({
       title: '기준금리 인하?',
       description: '',
+      backgroundLinks: '',
       yesExplanation: '',
       noExplanation: '',
       yesCondition: '',
@@ -1552,7 +1627,28 @@ describe('marketToFormValues', () => {
       scheduledJudgementAt: '',
       judgementTimeZone: 'Asia/Seoul',
       slug: 'rate-cut-2026',
+      assignedAdminId: '',
     });
+  });
+
+  it('prefills the 근거 링크 one a line and the stored 담당 관리자 alone (#401)', () => {
+    const linked: AdminMarket = {
+      ...market,
+      backgroundLinks: ['https://www.bok.or.kr/news', 'https://example.com/b'],
+      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'assigned' },
+    };
+    expect(
+      pick(marketToFormValues(linked, categories), ['backgroundLinks', 'assignedAdminId']),
+    ).toEqual({
+      backgroundLinks: 'https://www.bok.or.kr/news\nhttps://example.com/b',
+      assignedAdminId: 'admin-1',
+    });
+    // An approver read for a market that stores none is no pick.
+    const approver: AdminMarket = {
+      ...market,
+      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'approver' },
+    };
+    expect(marketToFormValues(approver, categories).assignedAdminId).toBe('');
   });
 
   it('prefills the times in KST to the minute, and the zone as stored (#22)', () => {

@@ -150,6 +150,7 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       content: {
         title: scheduled.title,
         description: scheduled.description,
+        backgroundLinks: scheduled.backgroundLinks,
         yesExplanation: scheduled.yesExplanation,
         noExplanation: scheduled.noExplanation,
         yesCondition: scheduled.yesCondition,

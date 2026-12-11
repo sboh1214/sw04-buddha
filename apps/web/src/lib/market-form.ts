@@ -1,5 +1,6 @@
 import {
   DEFAULT_JUDGEMENT_TIME_ZONE,
+  MARKET_BACKGROUND_LINKS_MAX,
   MARKET_FALLBACK_SOURCES_MAX,
   MARKET_IMAGE_URL_MAX,
   MARKET_LONG_DELAY_DAYS_MAX,
@@ -21,6 +22,7 @@ import {
   type TimeRuleField,
   type TimeRuleInput,
   changedRuleItems,
+  isBackgroundLink,
   isKnownTimeZone,
   marketSlugSchema,
   missingRuleItems,
@@ -55,12 +57,18 @@ export interface MarketFormValues {
   title: string;
   /**
    * The rule items (#23, ADR-0097), in the form's order, which is OPEN_ITEMS': 배경 (the market's
-   * `description`), the YES and NO 쉬운 설명 (#400), the YES and NO conditions, the event deadline,
+   * `description`) and its 근거 링크 (#401), the YES and NO 쉬운 설명 (#400), the YES and NO
+   * conditions, the event deadline,
    * the primary source as its two inputs, the fallbacks, the switch condition, 판정 기준 시점
    * (#400), the long-delay deadline and 취소·연기·자료 미발표 처리. A draft may be saved with any of
    * them blank; the open-items check names what is.
    */
   description: string;
+  /**
+   * 배경 근거 링크 (#401, ADR-0222): the textarea's text, one address per line, in order
+   * (`backgroundLinksOf`); blank lines are no link.
+   */
+  backgroundLinks: string;
   yesExplanation: string;
   noExplanation: string;
   yesCondition: string;
@@ -113,6 +121,11 @@ export interface MarketFormValues {
   judgementTimeZone: string;
   /** Blank asks the server to derive one from the title (create only). */
   slug: string;
+  /**
+   * 담당 관리자 (#401, ADR-0222; M15-D14): the admin account's id as the select holds it; '' for
+   * none. A draft's input: past the draft it changes with a reason, on the detail.
+   */
+  assignedAdminId: string;
 }
 
 /**
@@ -122,12 +135,13 @@ export interface MarketFormValues {
  */
 export type VersionFormValues = Omit<
   MarketFormValues,
-  'categoryId' | 'tags' | 'tagInput' | 'imageUrl' | 'slug'
+  'categoryId' | 'tags' | 'tagInput' | 'imageUrl' | 'slug' | 'assignedAdminId'
 >;
 
 export const EMPTY_MARKET_FORM: MarketFormValues = {
   title: '',
   description: '',
+  backgroundLinks: '',
   yesExplanation: '',
   noExplanation: '',
   yesCondition: '',
@@ -150,6 +164,7 @@ export const EMPTY_MARKET_FORM: MarketFormValues = {
   scheduledJudgementAt: '',
   judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   slug: '',
+  assignedAdminId: '',
 };
 
 /**
@@ -244,6 +259,32 @@ export function sameTags(a: readonly string[], b: readonly string[]): boolean {
 /** A trimmed text, or null for a blank one. */
 const orNull = (value: string): string | null => (value.trim() === '' ? null : value.trim());
 
+/** 배경 근거 링크 from the textarea (#401): each line trimmed, in order, blank lines left out. */
+export function backgroundLinksOf(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+/** The textarea's text of stored links: one per line. */
+export function backgroundLinksText(links: readonly string[] | undefined): string {
+  return (links ?? []).join('\n');
+}
+
+/**
+ * Why the 근거 링크 cannot be sent as typed, or undefined: the API's rules (`backgroundLinksSchema`)
+ * in the form's words — each an absolute http(s) address with no credentials, at most
+ * MARKET_BACKGROUND_LINKS_MAX, none twice.
+ */
+function backgroundLinksRefusal(text: string): string | undefined {
+  const links = backgroundLinksOf(text);
+  if (links.some((link) => !isBackgroundLink(link))) return copy.errMarketBackgroundLink;
+  if (links.length > MARKET_BACKGROUND_LINKS_MAX) return copy.errMarketBackgroundLinksMax;
+  if (new Set(links).size !== links.length) return copy.errMarketBackgroundLinkDuplicate;
+  return undefined;
+}
+
 /** Whole days as the number input holds them: digits only (the API takes an integer). */
 const DAYS_PATTERN = /^\d+$/;
 
@@ -279,6 +320,7 @@ function primarySourceOf(values: VersionFormValues): MarketSource | null {
 export function formRuleItems(values: VersionFormValues): MarketRuleItems {
   return {
     description: orNull(values.description),
+    backgroundLinks: backgroundLinksOf(values.backgroundLinks),
     yesExplanation: values.yesExplanation.trim(),
     noExplanation: values.noExplanation.trim(),
     yesCondition: values.yesCondition.trim(),
@@ -517,8 +559,10 @@ function marketFormFields(options: {
         tagInput: z.string(),
         imageUrl: z.string(),
         slug: z.string(),
+        assignedAdminId: z.string(),
       }
     : {
+        assignedAdminId: z.string(),
         categoryId: z
           .string()
           .refine(
@@ -549,6 +593,10 @@ function marketFormFields(options: {
   return z.object({
     title: z.string().trim().min(1, copy.errMarketTitle).max(MARKET_TITLE_MAX, copy.errMarketTitle),
     description: text,
+    backgroundLinks: z.string().superRefine((value, ctx) => {
+      const refusal = backgroundLinksRefusal(value);
+      if (refusal !== undefined) ctx.addIssue({ code: 'custom', message: refusal });
+    }),
     yesExplanation: text,
     noExplanation: text,
     yesCondition: text,
@@ -716,7 +764,8 @@ export const AFTER_SAVE_RESET = {
  * tags always go, in entry order: none makes a draft without tags (#17), which the open-items
  * check then names. So does every rule item (`formRuleItems`, #23), blank or not: a draft may be
  * made with any of them blank, and the open-items check names those too — and every time (#22,
- * `formTimes`): a blank one null ('없음' for the announcement), the zone as picked.
+ * `formTimes`): a blank one null ('없음' for the announcement), the zone as picked. The 담당 관리자
+ * (#401) goes when one is picked.
  */
 export function toCreateMarketBody(values: MarketFormValues): CreateMarketFields {
   const times = formTimes(values);
@@ -731,6 +780,7 @@ export function toCreateMarketBody(values: MarketFormValues): CreateMarketFields
     scheduledAnnouncementAt: times.scheduledAnnouncementAt,
     scheduledJudgementAt: times.scheduledJudgementAt,
     judgementTimeZone: times.judgementTimeZone,
+    ...(values.assignedAdminId === '' ? {} : { assignedAdminId: values.assignedAdminId }),
     ...(values.slug.trim() ? { slug: values.slug.trim() } : {}),
   };
 }
@@ -780,6 +830,10 @@ export function toUpdateMarketBody(
   if (next.imageUrl !== before.imageUrl) body.imageUrl = next.imageUrl;
   for (const field of TIME_INPUTS) {
     if (values[field] !== original[field]) Object.assign(body, { [field]: next[field] });
+  }
+  // The 담당 관리자 (#401): a draft's pick, '' clearing it.
+  if (values.assignedAdminId !== original.assignedAdminId) {
+    body.assignedAdminId = values.assignedAdminId === '' ? null : values.assignedAdminId;
   }
   return body;
 }
@@ -836,6 +890,7 @@ export function marketToFormValues(market: AdminMarket, categories: Category[]):
   return {
     title: market.title,
     description: market.description ?? '',
+    backgroundLinks: backgroundLinksText(market.backgroundLinks),
     yesExplanation: market.yesExplanation ?? '',
     noExplanation: market.noExplanation ?? '',
     yesCondition: market.yesCondition,
@@ -861,5 +916,7 @@ export function marketToFormValues(market: AdminMarket, categories: Category[]):
     scheduledJudgementAt: localOrBlank(market.scheduledJudgementAt),
     judgementTimeZone: market.judgementTimeZone ?? '',
     slug: market.slug,
+    // The stored one alone: an approver read for a market that stores none is no input.
+    assignedAdminId: market.assignedAdmin?.source === 'assigned' ? market.assignedAdmin.id : '',
   };
 }

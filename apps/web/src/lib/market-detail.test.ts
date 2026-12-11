@@ -27,6 +27,7 @@ import {
   ORDER_COLUMN_TOP,
   ORDER_ENTRY_CONTRACTS,
   ORDER_ENTRY_SCROLL_PADDING,
+  backgroundLinksShown,
   backgroundText,
   closeOrderSheet,
   complementReading,
@@ -819,6 +820,27 @@ describe('backgroundText (배경)', () => {
     for (const description of [null, '', ' ', '\n\t ']) {
       expect(backgroundText(description), JSON.stringify(description)).toBeNull();
     }
+  });
+});
+
+describe('backgroundLinksShown (배경 근거 링크, #401)', () => {
+  it('keeps the http(s) links in the order written', () => {
+    const links = ['https://www.bok.or.kr/news?id=1', 'http://example.com/a#b'];
+    expect(backgroundLinksShown(links)).toEqual(links);
+  });
+
+  it('leaves out any link that is not one, and is nothing for a market without links', () => {
+    expect(
+      backgroundLinksShown([
+        'javascript:alert(1)',
+        'data:text/html,hi',
+        '/relative',
+        'https://user:pass@example.com/',
+        'https://example.com/ok',
+      ]),
+    ).toEqual(['https://example.com/ok']);
+    expect(backgroundLinksShown([])).toEqual([]);
+    expect(backgroundLinksShown(undefined)).toEqual([]);
   });
 });
 

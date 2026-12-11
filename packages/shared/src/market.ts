@@ -1,5 +1,7 @@
 import { statsRevisionSchema } from './market-stats.js';
 import { adminMarketLiquiditySchema } from './market-liquidity.js';
+import { adminAccountIdSchema } from './admin-accounts.js';
+import { adminMarketAssignedAdminSchema } from './market-assigned-admin.js';
 import type { BotMatchSnapshot } from './market-maker/risk-matching.js';
 import * as z from 'zod';
 import { marketJudgingRecordSchema } from './market-judging-record.js';
@@ -1045,6 +1047,12 @@ export type AdminSettlementStep = z.infer<typeof adminSettlementStepSchema>;
 export const adminMarketSchema = marketSchema
   .extend({
     liquidity: adminMarketLiquiditySchema,
+    /**
+     * 담당 관리자 (#401, ADR-0222; M15-D14): the stored one, else — on a market past its review that
+     * stores none, one approved before #401 — its last review's approver (M15-D40, `source`); null
+     * for none. With `liquidity` it is the §4.1 운영 설정. Admin-only: no member sees it.
+     */
+    assignedAdmin: adminMarketAssignedAdminSchema.nullable(),
     createdBy: z.string(),
     updatedAt: z.iso.datetime(),
     /** Σ positions.qty per outcome where settled = false. */
@@ -1204,6 +1212,14 @@ const marketFields = {
     .max(MARKET_IMAGE_URL_MAX)
     .nullish(),
   ...timeItemFields,
+  /**
+   * 담당 관리자 (#401, ADR-0222; M15-D14): an account that holds the admin role now, refused naming
+   * the field otherwise (ASSIGNED_ADMIN_NOT_ADMIN). A draft's alone: a create without it makes a
+   * draft with none, an edit without it keeps it, null clears it. Past the draft it changes with a
+   * reason (`changeMarketAssignedAdminBodySchema`); an edit naming it is refused
+   * (ASSIGNED_ADMIN_CHANGE_WITH_REASON). Not a version item: it makes no 내용 버전 (M15-D10).
+   */
+  assignedAdminId: adminAccountIdSchema.nullish(),
   /** Omitted: the server derives one from the title (`slugify` + a random tag). */
   slug: marketSlugSchema.optional(),
 };

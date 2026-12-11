@@ -39,8 +39,9 @@ export type MarketWorkKind = (typeof MARKET_WORK_KINDS)[number];
  * - 지급: 정산 다시 시도 (145-7), 대사 보류 복구 (145-12 "대사 보류 복구는 지급"), and 판정 오류
  *   보상의 요청·승인·반려·철회 (#144, ADR-0166 — Coin paid out of the market's outcome, the same
  *   parity);
- * - 그 밖: 개설 검수 (제출·승인·반려·되돌림·일정 변경), 취소, 관련 시장, 관련 소식 (#82, ADR-0184 —
- *   its 등록·수정·삭제), 대사 실행, 비정상 체결 분류, 시장 제안 채택·연결, and the retired interim
+ * - 그 밖: 개설 검수 (제출·승인·반려·되돌림·일정 변경), 담당 관리자 변경 (#401, ADR-0222 — with the
+ *   일정 변경, as M15-D10 puts the two), 취소, 관련 시장, 관련 소식 (#82, ADR-0184 — its
+ *   등록·수정·삭제), 대사 실행, 비정상 체결 분류, 시장 제안 채택·연결, and the retired interim
  *   open and one-admin close.
  * Which of these are bound to a market by something other than their target (145-13: the other
  * end of a link, the market's reconciliation runs and hold recoveries, its fills'
@@ -86,6 +87,7 @@ export const MARKET_WORK_ACTION_KIND = {
   market_reject: 'other',
   market_revert: 'other',
   market_reschedule: 'other',
+  market_assigned_admin_change: 'other',
   market_cancel_request: 'other',
   market_cancel_approve: 'other',
   market_cancel_reject: 'other',
@@ -359,6 +361,7 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_reject: 'recorded',
   market_revert: 'recorded',
   market_reschedule: 'recorded',
+  market_assigned_admin_change: 'recorded',
   market_cancel_request: 'recorded',
   market_cancel_approve: 'recorded',
   market_cancel_reject: 'recorded',
@@ -457,15 +460,16 @@ export function marketWorkReasonOf(type: MarketWorkEntryType, payload: unknown):
 /**
  * The keys of `market_update`'s snapshot (apps/api market-admin.service.ts `snapshot()`) the
  * history compares, in its order: what an operator edits — the title and slug, the rule items,
- * the category, tags and image, the times, the lead-close gap, 가격 보호 폭 and the liquidity
- * version. The rest (MARKET_SNAPSHOT_IGNORED_FIELDS) move with trading or the status and are
- * never a '바뀐 항목'. Every snapshot key is in exactly one list (the shared test and the api's
- * snapshot test pin it).
+ * the category, tags and image, the times, the lead-close gap, 가격 보호 폭, the liquidity version
+ * and the 담당 관리자 (#401 — a draft's edit of it; past the draft its own record says it). The
+ * rest (MARKET_SNAPSHOT_IGNORED_FIELDS) move with trading or the status and are never a '바뀐 항목'.
+ * Every snapshot key is in exactly one list (the shared test and the api's snapshot test pin it).
  */
 export const MARKET_SNAPSHOT_CHANGE_FIELDS = [
   'slug',
   'title',
   'description',
+  'backgroundLinks',
   'yesExplanation',
   'noExplanation',
   'yesCondition',
@@ -488,6 +492,7 @@ export const MARKET_SNAPSHOT_CHANGE_FIELDS = [
   'leadCloseGapMinutes',
   'priceProtectionTicks',
   'currentLiquidityVersion',
+  'assignedAdminId',
 ] as const;
 export type MarketSnapshotChangeField = (typeof MARKET_SNAPSHOT_CHANGE_FIELDS)[number];
 
@@ -510,7 +515,8 @@ export const MARKET_SNAPSHOT_IGNORED_FIELDS = [
 /**
  * One compared field that moved, its stored values before and after — except `categoryId`, whose
  * ids the reader turns into the categories by their CURRENT name, `AdminCategoryRef` `{id,
- * nameKo}` or null (no screen shows a category's id; the category records do the same).
+ * nameKo}` or null (no screen shows a category's id; the category records do the same), and
+ * `assignedAdminId` (#401), whose account ids it turns into `AdminAccountActor` `{id, nickname}`.
  */
 export const marketWorkChangeSchema = z
   .object({
@@ -538,8 +544,9 @@ const sameValue = (a: unknown, b: unknown): boolean =>
  * The compared fields that differ between two snapshots, in MARKET_SNAPSHOT_CHANGE_FIELDS order.
  * With no `before` (초안 만들기, 검수 제출: `{after}` alone) every compared field `after` fills in
  * is a change from null. No `after` snapshot (a liquidity setting, a payload of scalars) → [].
- * A field `before` has no key for — #400's rule items (ADDED_RULE_ITEMS) in a snapshot written
- * before them — is a change only once `after` fills it in, as with no `before`.
+ * A field `before` has no key for — #400's and #401's rule items (ADDED_RULE_ITEMS) or #401's
+ * `assignedAdminId` in a snapshot written before them — is a change only once `after` fills it
+ * in, as with no `before`.
  */
 export function marketSnapshotChanges(before: unknown, after: unknown): MarketWorkChange[] {
   if (!isSnapshot(after)) return [];

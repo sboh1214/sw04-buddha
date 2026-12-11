@@ -14,6 +14,7 @@ import {
   detailCopyTestId,
   expect,
   fillRuleItemInputs,
+  pickAssignedAdmin,
   fillTimeInputs,
   freshTag,
   helperTraders,
@@ -258,6 +259,7 @@ test.describe('시장 시간', () => {
       await adminPage.getByTestId('market-tags-input').fill(own);
       await adminPage.getByTestId('market-tags-input').press('Enter');
       await fillRuleItemInputs(adminPage, items);
+      await pickAssignedAdmin(adminPage, admin);
 
       const openInput = adminPage.getByTestId('market-scheduled-open-at');
       const closeInput = adminPage.getByTestId('market-close-at');

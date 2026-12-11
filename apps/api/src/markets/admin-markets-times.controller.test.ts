@@ -102,12 +102,14 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
   /**
    * A complete draft closing at `closeMs` (a whole minute): every rule item, the scheduled open
    * passed, 사건 기한 a day after the close and the judgement a day after that, the zone the form
-   * pre-fills, no announcement ('없음') and a tag. Tests intending to submit additionally save
+   * pre-fills, no announcement ('없음'), a tag, a 근거 링크 and its 담당 관리자 (#401). Tests intending
+   * to submit additionally save
    * an explicit liquidity version (#72); the raw creation has none.
    */
   const draftBody = (closeMs: number, overrides: Record<string, unknown> = {}) => ({
     title: '기준금리 3% 이하로 인하?',
     description: '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다.',
+    backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
     yesExplanation: '기준금리가 3% 이하로 내려간다.',
     noExplanation: '기준금리가 3%보다 높게 남는다.',
     yesCondition: '사건 기한까지 한국은행이 기준금리를 3% 이하로 내리면 YES.',
@@ -123,6 +125,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
     scheduledJudgementAt: iso(closeMs + 2 * DAY_MS),
     judgementTimeZone: 'Asia/Seoul',
     tags: ['시간'],
+    assignedAdminId: admin.id,
     ...overrides,
   });
   const create = (closeMs: number, overrides: Record<string, unknown> = {}) =>

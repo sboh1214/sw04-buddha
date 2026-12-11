@@ -90,6 +90,7 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
       expect(content).toEqual({
         title: market.title,
         description: market.description,
+        backgroundLinks: market.backgroundLinks,
         yesExplanation: market.yesExplanation,
         noExplanation: market.noExplanation,
         yesCondition: market.yesCondition,
@@ -121,6 +122,7 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
       expect(await readRuleContent(t.db, market.id)).toEqual({
         title: market.title,
         description: null,
+        backgroundLinks: [],
         yesExplanation: '',
         noExplanation: '',
         yesCondition: '',

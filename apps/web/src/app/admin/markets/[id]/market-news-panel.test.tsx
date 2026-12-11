@@ -76,6 +76,7 @@ const open: AdminMarket = {
   leadCloseGapMinutes: 60,
   priceProtectionTicks: 5,
   liquidity: { current: null, openedVersion: null, history: [] },
+  assignedAdmin: null,
   review: {
     pending: null,
     contentVersion: { version: 1, changedItems: [], by: null, at: null },

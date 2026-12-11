@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MARKET_BACKGROUND_LINK_MAX,
+  MARKET_BACKGROUND_LINKS_MAX,
   MARKET_LONG_DELAY_DAYS_MAX,
   MARKET_LONG_DELAY_DAYS_MIN,
   MARKET_SOURCE_MAX,
@@ -7,11 +9,14 @@ import {
 } from './constants.js';
 import {
   ADDED_RULE_ITEMS,
+  BACKGROUND_LINK_DUPLICATE,
   type MarketRuleItems,
   RULE_ITEMS,
   STORABLE_INSTANT_MIN,
   STORABLE_INSTANT_TOO_EARLY,
+  backgroundLinksSchema,
   changedRuleItems,
+  isBackgroundLink,
   isCompleteSource,
   marketLongDelayDaysSchema,
   marketRuleItemsSchema,
@@ -33,6 +38,7 @@ const second = { name: '연합뉴스', url: 'https://www.yna.co.kr' };
 /** Every item filled in, no fallback. */
 const complete: MarketRuleItems = {
   description: '한국은행 금융통화위원회가 11월 회의에서 기준금리를 내리는지 묻는다.',
+  backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
   yesExplanation: '11월 회의에서 기준금리가 내려간다.',
   noExplanation: '11월 회의에서 기준금리가 그대로이거나 올라간다.',
   yesCondition: '11월 회의에서 기준금리를 0.25%p 이상 내리면 YES.',
@@ -49,6 +55,7 @@ const complete: MarketRuleItems = {
 /** Every item blank, as a market opened before #23 has them. */
 const blank: MarketRuleItems = {
   description: null,
+  backgroundLinks: [],
   yesExplanation: '',
   noExplanation: '',
   yesCondition: '',
@@ -63,9 +70,10 @@ const blank: MarketRuleItems = {
 };
 
 describe('RULE_ITEMS (#23)', () => {
-  it('lists the twelve items in the form order, one key each everywhere', () => {
+  it('lists the thirteen items in the form order, one key each everywhere', () => {
     expect(RULE_ITEMS).toEqual([
       'description',
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'yesCondition',
@@ -78,8 +86,13 @@ describe('RULE_ITEMS (#23)', () => {
       'longDelayDays',
       'delayHandling',
     ]);
-    // #400's three (N07 §4.1), each a rule item.
-    expect(ADDED_RULE_ITEMS).toEqual(['yesExplanation', 'noExplanation', 'judgementAsOf']);
+    // #400's three and #401's 근거 링크 (N07 §4.1), each a rule item.
+    expect(ADDED_RULE_ITEMS).toEqual([
+      'backgroundLinks',
+      'yesExplanation',
+      'noExplanation',
+      'judgementAsOf',
+    ]);
     for (const item of ADDED_RULE_ITEMS) expect(RULE_ITEMS).toContain(item);
     // The DTO fragment carries the same keys in the same order, and the enum is closed.
     expect(Object.keys(marketRuleItemsSchema.shape)).toEqual([...RULE_ITEMS]);
@@ -105,12 +118,138 @@ describe('RULE_ITEMS (#23)', () => {
     // Required, never defaulted: a mapper that forgot one fails instead of reading as blank.
     const { eventDeadline: _deadline, ...withoutDeadline } = complete;
     expect(marketRuleItemsSchema.safeParse(withoutDeadline).success).toBe(false);
-    // But #400's three: a rule version recorded before them has none, which reads as blank.
-    const { yesExplanation: _yes, noExplanation: _no, judgementAsOf: _asOf, ...older } = complete;
+    // But #400's three and #401's links: a rule version recorded before them has none, which
+    // reads as blank.
+    const {
+      backgroundLinks: _links,
+      yesExplanation: _yes,
+      noExplanation: _no,
+      judgementAsOf: _asOf,
+      ...older
+    } = complete;
     expect(marketRuleItemsSchema.parse(older)).toEqual(older);
     expect(missingRuleItems(older)).toEqual([...ADDED_RULE_ITEMS]);
     expect(changedRuleItems(older, { ...older, judgementAsOf: ' ' })).toEqual([]);
+    expect(changedRuleItems(older, { ...older, backgroundLinks: [] })).toEqual([]);
     expect(changedRuleItems(older, complete)).toEqual([...ADDED_RULE_ITEMS]);
+  });
+
+  it('compares the 근거 링크 in order, and misses them only when there are none (#401)', () => {
+    const two = { ...complete, backgroundLinks: ['https://a.example/1', 'https://b.example/2'] };
+    expect(missingRuleItems(two)).toEqual([]);
+    expect(missingRuleItems({ ...two, backgroundLinks: [] })).toEqual(['backgroundLinks']);
+    expect(missingRuleItems({ ...two, backgroundLinks: [] }, true)).toEqual([]);
+    expect(changedRuleItems(two, { ...two })).toEqual([]);
+    expect(
+      changedRuleItems(two, { ...two, backgroundLinks: [...two.backgroundLinks].reverse() }),
+    ).toEqual(['backgroundLinks']);
+    expect(changedRuleItems(two, { ...two, backgroundLinks: ['https://a.example/1'] })).toEqual([
+      'backgroundLinks',
+    ]);
+  });
+});
+
+describe('backgroundLinksSchema (#401, ADR-0222)', () => {
+  it('takes absolute http and https addresses with a host, trimmed', () => {
+    for (const url of [
+      'https://www.bok.or.kr',
+      'http://example.com/path?q=1#top',
+      'HTTPS://EXAMPLE.COM/A',
+      'https://뉴스.한국/기사',
+      'https://example.com:8443/a',
+      `https://example.com/${'a'.repeat(MARKET_BACKGROUND_LINK_MAX - 20)}`,
+    ]) {
+      expect(isBackgroundLink(url), url).toBe(true);
+      expect(backgroundLinksSchema.safeParse([url]).success, url).toBe(true);
+    }
+    expect(backgroundLinksSchema.parse([' https://example.com/a '])).toEqual([
+      'https://example.com/a',
+    ]);
+    expect(backgroundLinksSchema.parse([])).toEqual([]);
+  });
+
+  it('refuses any other scheme, a relative address, credentials, spaces and controls', () => {
+    for (const url of [
+      '',
+      'javascript:alert(1)',
+      'JavaScript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+      'ftp://example.com/a',
+      'mailto:a@example.com',
+      '//example.com/a',
+      '/markets/a',
+      'example.com/a',
+      'https:/example.com',
+      'https:example.com',
+      'https://',
+      'https://user:pass@example.com/',
+      'https://user@example.com/',
+      'https://@example.com/',
+      'https://example.com\\@evil.example/',
+      'https://exa mple.com/',
+      'https://example.com/a b',
+      'https://exa\tmple.com/',
+      'https://example.com/\u0000',
+      'https://example.com/\u007f',
+      `https://example.com/${'a'.repeat(MARKET_BACKGROUND_LINK_MAX)}`,
+    ]) {
+      expect(isBackgroundLink(url), JSON.stringify(url)).toBe(false);
+      expect(backgroundLinksSchema.safeParse([url]).success, JSON.stringify(url)).toBe(false);
+    }
+    // A real newline inside, which trimming cannot remove.
+    expect(backgroundLinksSchema.safeParse(['https://example.com/a\nb']).success).toBe(false);
+  });
+
+  it('refuses a Unicode space, control or format character inside, in the host or the path', () => {
+    // What `markets_background_links_check`'s [:space:] and [:cntrl:] take under an en_US.utf8
+    // database (U+3000 a Korean IME types, C1, U+2028), and the invisible and bidi characters: a
+    // field error here, never the CHECK's 23514 at the write (a 500).
+    for (const char of [
+      '　',
+      '\u0085',
+      '\u0080',
+      '\u009f',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      ' ',
+      '​',
+      '‎',
+      '‮',
+      '⁦',
+      '﻿',
+      '￹',
+      '\ud800',
+    ]) {
+      const code = char.codePointAt(0)!.toString(16);
+      for (const url of [`https://example.com/a${char}b`, `https://exa${char}mple.com/`]) {
+        expect(isBackgroundLink(url), code).toBe(false);
+        expect(backgroundLinksSchema.safeParse([url]).success, code).toBe(false);
+      }
+    }
+    // Trimming takes such spaces at the ends, as it does an ASCII one.
+    expect(backgroundLinksSchema.parse(['　https://example.com/a　'])).toEqual([
+      'https://example.com/a',
+    ]);
+  });
+
+  it('caps the list and refuses a link given twice, on its later index', () => {
+    const links = Array.from(
+      { length: MARKET_BACKGROUND_LINKS_MAX },
+      (_, i) => `https://example.com/${i}`,
+    );
+    expect(backgroundLinksSchema.safeParse(links).success).toBe(true);
+    expect(
+      issuePaths(backgroundLinksSchema.safeParse([...links, 'https://example.com/x'])),
+    ).toEqual(['']);
+    expect(
+      issues(backgroundLinksSchema.safeParse(['https://example.com/a', ' https://example.com/a'])),
+    ).toEqual([`1: ${BACKGROUND_LINK_DUPLICATE}`]);
   });
 });
 

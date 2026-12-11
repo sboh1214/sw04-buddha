@@ -1312,21 +1312,28 @@ export interface CreateOpenMarketOptions {
    * for review while the release setting `market.lead_close_gap` is 미정 (ADR-0098).
    */
   times?: Partial<MarketTimes>;
+  /**
+   * The 담당 관리자 (#401, ADR-0222): the creating admin's account by default, another admin's id,
+   * or null for a draft without one — which the open-items check names and `createOpenMarket`
+   * cannot open.
+   */
+  assignedAdminId?: string | null;
 }
 
 /**
  * A complete set of rule items for the market of `tag` (#23, ADR-0097), as the create body and the
  * public `Market` carry them: every text holds the tag and none the word 규칙 (AC 2 looks for the
  * heading and the YES condition apart), and none says 환불 or 원금, or that a late result alone is
- * NO (N03 §4·§6). The 1차 출처 has an https address under `https://example.com/e2e/<tag>`, which
- * the link review then exempts for this market alone (ADR-0083 7-9); there is no fallback, so no
- * switch condition, and the detail's 대체 출처 reads 없음. The 사건 기한 is a day after the
- * `createOpenMarket` close. With a title, the times (`timesFor`), a category and a tag, the
- * open-items check passes.
+ * NO (N03 §4·§6). 배경 has one 근거 링크 under `https://example.com/e2e-background/<tag>` (#401). The 1차
+ * 출처 has an https address under `https://example.com/e2e/<tag>`, which the link review then exempts
+ * for this market alone (ADR-0083 7-9); there is no fallback, so no switch condition, and the
+ * detail's 대체 출처 reads 없음. The 사건 기한 is a day after the `createOpenMarket` close. With a title, the
+ * times (`timesFor`), a category and a tag, the open-items check passes.
  */
 export function ruleItemsFor(tag: string): MarketRuleItems {
   return {
     description: `자동화 테스트가 만든 시장의 배경입니다. 확인 코드 ${tag}.`,
+    backgroundLinks: [`https://example.com/e2e-background/${tag}`],
     yesExplanation: `확인 코드가 발표됩니다. 확인 코드 ${tag}.`,
     noExplanation: `확인 코드가 발표되지 않습니다. 확인 코드 ${tag}.`,
     yesCondition: `사건 기한까지 확인 코드가 발표되면 YES입니다. 확인 코드 ${tag}.`,
@@ -1357,6 +1364,7 @@ export function kstLocalOf(iso: string): string {
  */
 export async function fillRuleItemInputs(page: Page, items: MarketRuleItems): Promise<void> {
   await page.getByTestId('market-description').fill(items.description ?? '');
+  await page.getByTestId('market-background-links').fill((items.backgroundLinks ?? []).join('\n'));
   await page.getByTestId('market-yes-explanation').fill(items.yesExplanation ?? '');
   await page.getByTestId('market-no-explanation').fill(items.noExplanation ?? '');
   await page.getByTestId('market-yes-condition').fill(items.yesCondition);
@@ -1379,6 +1387,14 @@ export async function fillRuleItemInputs(page: Page, items: MarketRuleItems): Pr
     .getByTestId('market-long-delay-days')
     .fill(items.longDelayDays === null ? '' : String(items.longDelayDays));
   await page.getByTestId('market-delay-handling').fill(items.delayHandling);
+}
+
+/**
+ * Picks `admin`'s account as the 담당 관리자 on a draft's form (#401, ADR-0222): the select lists
+ * the accounts that hold the admin role, and a draft the form made needs one for 검수 제출.
+ */
+export async function pickAssignedAdmin(page: Page, admin: APIRequestContext): Promise<void> {
+  await page.getByTestId('market-assigned-admin').selectOption(await accountIdOf(admin));
 }
 
 /** `ms` floored to its whole minute. */
@@ -3219,6 +3235,7 @@ export async function createDraftMarket(
     closeAt = new Date(Date.now() + CLOSE_IN_MS).toISOString(),
     times,
     liquidity = TEST_MARKET_LIQUIDITY,
+    assignedAdminId,
   }: CreateOpenMarketOptions = {},
 ): Promise<TestMarket> {
   const { top, leaf } = await marketCategoryOf(admin, topLevelCategory);
@@ -3245,6 +3262,10 @@ export async function createDraftMarket(
         closeAt,
         ...marketTimes,
         slug: `e2e-${tag}`,
+        // 담당 관리자 (#401): the creating admin unless the spec leaves it out.
+        ...(assignedAdminId === null
+          ? {}
+          : { assignedAdminId: assignedAdminId ?? (await accountIdOf(admin)) }),
         expectedAccountId: await accountIdOf(admin),
       },
     }),

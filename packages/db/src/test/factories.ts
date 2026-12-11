@@ -299,6 +299,8 @@ export interface CreateMarketInput {
    * given: untrimmed, and checked by the database alone.
    */
   description?: string | null;
+  /** 배경 근거 링크 (#401): one by default, as every rule item. */
+  backgroundLinks?: string[];
   /** YES·NO 쉬운 설명 (#400): filled in by default, as every rule item. */
   yesExplanation?: string;
   noExplanation?: string;
@@ -325,6 +327,12 @@ export interface CreateMarketInput {
    * false, as the admin's form makes a draft; `createSeedScheduledMarket` writes true.
    */
   legacyOpenItems?: boolean;
+  /**
+   * `markets.assigned_admin_id` (#401, ADR-0222): the 담당 관리자 — an admin account, which
+   * migration 0091's trigger holds. Default the creator when it is an admin now (the one made
+   * here is), else none; null writes none.
+   */
+  assignedAdminId?: string | null;
   /**
    * Default `open`. A `review` or `scheduled` market made here has no review request and no event:
    * `createMarketInReview` and `createScheduledMarket` make one as the review's routes leave it,
@@ -461,6 +469,11 @@ function ruleItemsOf(input: CreateMarketInput, t: string, closeAt: Date) {
   const fallbackSources = input.fallbackSources ?? [];
   return {
     description: pick<string | null>(input.description, `테스트 시장 ${t}의 배경.`, null),
+    backgroundLinks: pick<string[]>(
+      input.backgroundLinks,
+      [`https://example.com/background/${t}`],
+      [],
+    ),
     yesExplanation: pick(input.yesExplanation, `테스트 사건 ${t}이 일어난다.`, ''),
     noExplanation: pick(input.noExplanation, `테스트 사건 ${t}이 일어나지 않는다.`, ''),
     yesCondition: pick(input.yesCondition, `사건 기한까지 테스트 사건 ${t}이 일어나면 YES.`, ''),
@@ -515,6 +528,15 @@ function timesOf(input: CreateMarketInput, now: Date, closeAt: Date, eventDeadli
   };
 }
 
+/** Whether `userId` holds the admin role now, its account open (the 담당 관리자's rule, #401). */
+async function isAdminNow(db: Db, userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: profiles.userId })
+    .from(profiles)
+    .where(and(eq(profiles.userId, userId), eq(profiles.role, 'admin'), isNull(profiles.closedAt)));
+  return row !== undefined;
+}
+
 /**
  * Inserts a market as the admin create path leaves it, in the given status: no price until a
  * fill (`lastPrice` null) and statistics at 0 unless given, its rule items complete unless
@@ -544,6 +566,7 @@ export async function createMarket(db: Db, input: CreateMarketInput = {}) {
       slug: input.slug ?? `market-${t}`,
       title: input.title ?? `테스트 시장 ${t}`,
       description: items.description,
+      backgroundLinks: items.backgroundLinks,
       yesExplanation: items.yesExplanation,
       noExplanation: items.noExplanation,
       yesCondition: items.yesCondition,
@@ -554,6 +577,12 @@ export async function createMarket(db: Db, input: CreateMarketInput = {}) {
       longDelayDays: items.longDelayDays,
       delayHandling: items.delayHandling,
       legacyOpenItems: input.legacyOpenItems ?? false,
+      assignedAdminId:
+        input.assignedAdminId !== undefined
+          ? input.assignedAdminId
+          : (await isAdminNow(db, createdBy))
+            ? createdBy
+            : null,
       categoryId,
       status,
       lastPrice,
@@ -2107,9 +2136,12 @@ export async function createSeedScheduledMarket(
     // Seed data (M15-D40, ADR-0221), as the seed scripts write it: exempt from #400's items, which
     // the seed leaves blank.
     legacyOpenItems: true,
+    backgroundLinks: [],
     yesExplanation: '',
     noExplanation: '',
     judgementAsOf: '',
+    // Nor a 담당 관리자 (#401): the seed writes none; its approval names the approving admin.
+    assignedAdminId: null,
     ...fields,
     createdBy,
     status: shape === 'created' ? 'scheduled' : 'draft',
@@ -2374,6 +2406,7 @@ export async function createRuleSupplement(
       .set({
         title: after.title,
         description: after.description,
+        backgroundLinks: after.backgroundLinks ?? [],
         yesExplanation: after.yesExplanation ?? '',
         noExplanation: after.noExplanation ?? '',
         yesCondition: after.yesCondition,

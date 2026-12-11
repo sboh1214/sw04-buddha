@@ -1055,6 +1055,13 @@ export const ADMIN_ACTION_TYPES = [
    */
   'market_price_protection_change',
   /**
+   * 담당 관리자 변경 (#401, ADR-0222; M15-D14 '승인 뒤에는 사유와 함께 재승인 없이 바꾸고'): a market
+   * past its draft named another 담당 관리자, by one admin with a reason. Target `market` / its id,
+   * payload `{before, beforeSource, after, reason}` (`MarketAssignedAdminChangePayload`). No market
+   * event, no new review, no 내용 버전: the market's content and status are as they were.
+   */
+  'market_assigned_admin_change',
+  /**
    * 시장 취소 (#20, ADR-0117; ADR-0107 결정 5 '#20 운영자의 취소 경로'): target `market` / its id,
    * as each cancel record below. An admin asked to cancel a SCHEDULED market, which opens a
    * `market_cancel` approval request and changes nothing yet: payload `{approvalId, statusEventId,

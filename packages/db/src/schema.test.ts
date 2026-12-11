@@ -1115,6 +1115,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     const primary = market!.sources.find((row) => row.priority === 0);
     return {
       description: market!.description,
+      backgroundLinks: market!.backgroundLinks,
       yesExplanation: market!.yesExplanation,
       noExplanation: market!.noExplanation,
       yesCondition: market!.yesCondition,
@@ -1132,10 +1133,12 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
   describe('the rule items and market_sources (migration 0050, #23)', () => {
     /**
      * Every rule item a market made before #23 misses once 0050 ran: all but the fallbacks — #400's
-     * among them unless the market is held to the open items as they stood (`legacy`, M15-D40).
+     * and #401's among them unless the market is held to the open items as they stood (`legacy`,
+     * M15-D40).
      */
     const ALL_MISSING = [
       'description',
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'yesCondition',
@@ -1147,7 +1150,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       'delayHandling',
     ];
     const LEGACY_MISSING = ALL_MISSING.filter(
-      (item) => !['yesExplanation', 'noExplanation', 'judgementAsOf'].includes(item),
+      (item) =>
+        !['backgroundLinks', 'yesExplanation', 'noExplanation', 'judgementAsOf'].includes(item),
     );
 
     it('replaces rules and resolution_source with the items, blank until written (D4)', async () => {
@@ -1420,6 +1424,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         leadCloseGapMinutes,
         priceProtectionTicks: row!.priceProtectionTicks ?? 5,
         liquidityVersion: 1, // This group isolates the time rules; other opening terms are supplied.
+        assignedAdminId: row!.assignedAdminId ?? 'admin',
       });
     }
 
@@ -1909,6 +1914,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           leadCloseGapMinutes: null,
           priceProtectionTicks: market.priceProtectionTicks ?? 5,
           liquidityVersion: market.currentLiquidityVersion,
+          assignedAdminId: market.assignedAdminId,
         }),
       ).toEqual([]);
 

@@ -97,13 +97,15 @@ export type RuleItemsBody = Pick<WithoutExpectedAccount<UpdateMarketBody>, RuleI
 /**
  * The rule items a write leaves (#23): the body's value of each item it sends, the stored one of
  * each it does not — null clears a nullable item, and `fallbackSources` replaces the whole ordered
- * list. The event deadline as an ISO instant, as `ruleItemsOf` reads it back. #400's items
- * (ADDED_RULE_ITEMS) are always there, blank when neither has one.
+ * list, as does `backgroundLinks` (#401). The event deadline as an ISO instant, as `ruleItemsOf`
+ * reads it back. #400's and #401's items (ADDED_RULE_ITEMS) are always there, blank or none when
+ * neither has one.
  */
 export function withRuleItems(stored: MarketRuleItems, body: RuleItemsBody): MarketRuleItems {
   const { eventDeadline } = body;
   return {
     description: body.description === undefined ? stored.description : body.description,
+    backgroundLinks: body.backgroundLinks ?? stored.backgroundLinks ?? [],
     yesExplanation: body.yesExplanation ?? stored.yesExplanation ?? '',
     noExplanation: body.noExplanation ?? stored.noExplanation ?? '',
     yesCondition: body.yesCondition ?? stored.yesCondition,
@@ -145,12 +147,13 @@ export function withTimes(stored: MarketTimeItems, body: TimesBody): MarketTimeI
 }
 
 /**
- * The rule items of a full rule text (#80), in RULE_ITEMS order; #400's blank when a version
- * recorded before them has none.
+ * The rule items of a full rule text (#80), in RULE_ITEMS order; #400's blank and #401's none when
+ * a version recorded before them has them not.
  */
 export function ruleItemsOfContent(content: MarketRuleContent): MarketRuleItems {
   return {
     description: content.description,
+    backgroundLinks: content.backgroundLinks ?? [],
     yesExplanation: content.yesExplanation ?? '',
     noExplanation: content.noExplanation ?? '',
     yesCondition: content.yesCondition,
@@ -212,6 +215,7 @@ export function timeColumns(times: MarketTimeItems) {
 export function ruleItemColumns(items: MarketRuleItems) {
   return {
     description: items.description,
+    backgroundLinks: items.backgroundLinks ?? [],
     yesExplanation: items.yesExplanation ?? '',
     noExplanation: items.noExplanation ?? '',
     yesCondition: items.yesCondition,

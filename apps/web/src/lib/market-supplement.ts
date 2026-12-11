@@ -215,6 +215,7 @@ export function marketRuleContent(market: AdminMarket): MarketRuleContent {
   return {
     title: market.title,
     description: market.description,
+    backgroundLinks: market.backgroundLinks ?? [],
     yesExplanation: market.yesExplanation ?? '',
     noExplanation: market.noExplanation ?? '',
     yesCondition: market.yesCondition,

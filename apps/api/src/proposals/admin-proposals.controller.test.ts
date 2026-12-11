@@ -521,6 +521,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       headers: { cookie: admin.cookie },
     });
     expect(draft.json<{ data: { missingOpenItems: string[] } }>().data.missingOpenItems).toEqual([
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'noCondition',
@@ -534,6 +535,8 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       'judgementTimeZone',
       'tags',
       'liquidity',
+      // #401 (ADR-0222): the adopting admin names its 담당 관리자 on the draft.
+      'assignedAdmin',
     ]);
     expect((await actions()).map((row) => row.type)).toEqual([
       'proposal_review',

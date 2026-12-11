@@ -663,6 +663,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     const blank = await opened({ blankRuleItems: true });
     const blankItems = [
       'description',
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'yesCondition',
@@ -1149,6 +1150,27 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     ]);
     expect(v2.content).toEqual({ ...v1.content, ...changes });
     expect(v2.content).toEqual(await readRuleContent(t.db, market.id));
+  });
+
+  it('supplements the 배경 근거 링크 as one versioned list, never fetched (#401)', async () => {
+    const market = await opened();
+    const v1 = (await versionsOf(market.id))[0]!;
+    expect(v1.content.backgroundLinks).toEqual(market.backgroundLinks);
+    // A bad address is refused before anything is read (the create's rule).
+    const refused = await requestSupplement(market.id, {
+      backgroundLinks: ['javascript:alert(1)'],
+    });
+    expect(refused.statusCode).toBe(400);
+    expect(errorOf(refused).details?.[0]?.path).toEqual(['changes', 'backgroundLinks', 0]);
+    // The whole list replaced, in order; the version records it.
+    const links = ['https://example.com/news/1', 'https://example.com/news/2'];
+    expect((await requestSupplement(market.id, { backgroundLinks: links })).statusCode).toBe(200);
+    expect((await approve(market.id, await pendingId(market.id))).statusCode).toBe(200);
+    expect(await marketRow(market.id)).toMatchObject({ backgroundLinks: links, ruleVersion: 2 });
+    const v2 = (await versionsOf(market.id))[1]!;
+    expect(v2.changedItems).toEqual(['backgroundLinks']);
+    expect(v2.content).toEqual({ ...v1.content, backgroundLinks: links });
+    expect(data<Market>(await publicDetail(market.id)).backgroundLinks).toEqual(links);
   });
 
   it('refuses an approval of a request that is no longer waiting, by its requester, or of an unknown one', async () => {

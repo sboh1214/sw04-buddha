@@ -107,6 +107,14 @@ export const MARKET_SOURCE_URL_MAX = 500;
 /** Fallback sources a market's rules may name, in priority order (#172 item 9: 0..3). */
 export const MARKET_FALLBACK_SOURCES_MAX = 3;
 /**
+ * 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | … 근거 링크 포함'): at most this many per market,
+ * as a judgement's evidence links (JUDGEMENT_EVIDENCE_LINKS_MAX). `markets.background_links` has
+ * the same CHECK.
+ */
+export const MARKET_BACKGROUND_LINKS_MAX = 5;
+/** One 배경 근거 링크's characters, as a source's address (MARKET_SOURCE_URL_MAX). */
+export const MARKET_BACKGROUND_LINK_MAX = 500;
+/**
  * 장기 지연 기한 (`longDelayDays`, #172 item 10): whole days after the scheduled judgement instant,
  * N × 24 hours (ADR-0097). `markets.long_delay_days` has the same CHECK.
  */

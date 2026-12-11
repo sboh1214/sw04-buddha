@@ -530,6 +530,49 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
     ]);
   });
 
+  it('names a draft’s 담당 관리자 by nickname, and keeps its own change record (#401)', async () => {
+    const admin = (await createUser(t.db, { role: 'admin', nickname: '운영자' })).user.id;
+    const other = (await createUser(t.db, { role: 'admin', nickname: '새 담당' })).user.id;
+    const market = await createMarket(t.db, { createdBy: admin });
+    const edited = await action({
+      adminId: admin,
+      type: 'market_update',
+      targetType: 'market',
+      targetId: market.id,
+      payload: {
+        before: snapshot({ assignedAdminId: null }),
+        after: snapshot({ assignedAdminId: other }),
+      },
+      createdAt: at(-2),
+    });
+    const changed = await action({
+      adminId: admin,
+      type: 'market_assigned_admin_change',
+      targetType: 'market',
+      targetId: market.id,
+      payload: { before: other, beforeSource: 'assigned', after: admin, reason: '휴가' },
+      createdAt: at(-1),
+    });
+    const rows = new Map((await walk(market.id)).map((row) => [row.id, row]));
+    expect(rows.get(`a:${edited}`)!.changes).toEqual([
+      { field: 'assignedAdminId', before: null, after: { id: other, nickname: '새 담당' } },
+    ]);
+    // The change past the draft: 그 밖, its reason recorded, its ids the one change, named.
+    expect(rows.get(`a:${changed}`)).toMatchObject({
+      kind: 'other',
+      reason: '휴가',
+      reasonBasis: 'recorded',
+      changes: [
+        {
+          field: 'assignedAdminId',
+          before: { id: other, nickname: '새 담당' },
+          after: { id: admin, nickname: '운영자' },
+        },
+      ],
+      details: { before: other, beforeSource: 'assigned', after: admin, reason: '휴가' },
+    });
+  });
+
   it('keeps the other market apart: B sees its own rows and the link that names A (AC 6)', async () => {
     const ids = await seed();
     const a = await walk(ids.a);

@@ -18,11 +18,12 @@ export function ruleVersionName(version: number): string {
 
 /**
  * The version items' names on the public detail (RULE_VERSION_ITEMS): the rules area's own row
- * names (rules-section.tsx), 배경's section name and 질문 for the title.
+ * names (rules-section.tsx), 배경's section name, 배경 근거 링크 (#401) and 질문 for the title.
  */
 export const RULE_VERSION_PUBLIC_LABEL: Readonly<Record<RuleVersionItem, string>> = {
   title: copy.ruleVersionsItemTitle,
   description: copy.marketBackground,
+  backgroundLinks: copy.ruleVersionsItemBackgroundLinks,
   yesExplanation: copy.rulesYesExplanation,
   noExplanation: copy.rulesNoExplanation,
   yesCondition: copy.rulesYes,

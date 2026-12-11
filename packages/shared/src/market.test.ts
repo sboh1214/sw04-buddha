@@ -277,6 +277,7 @@ describe('read DTOs', () => {
     const admin = {
       ...market,
       liquidity: { current: null, openedVersion: null, history: [] },
+      assignedAdmin: { id: 'admin-1', nickname: '운영자1', source: 'assigned' },
       createdBy: 'admin-1',
       updatedAt: at,
       openInterest: { yes: 10, no: 0 },
@@ -328,8 +329,9 @@ describe('read DTOs', () => {
     expect(adminMarketSchema.parse(admin)).toEqual(admin);
     // So are the judgement's registrations (#152) and the 판정 이의 (#175, #173 item 13): the
     // admin's, in every status; the public shape keeps none of them.
-    // So is the 판정 오류 사건 (#144, ADR-0165): the public record has its 판정 정정 alone.
-    for (const field of ['judgement', 'disputes', 'judgementIncident'] as const) {
+    // So is the 판정 오류 사건 (#144, ADR-0165): the public record has its 판정 정정 alone. And the
+    // 담당 관리자 (#401): an operation setting no member sees.
+    for (const field of ['judgement', 'disputes', 'judgementIncident', 'assignedAdmin'] as const) {
       expect(marketSchema.parse(admin)).not.toHaveProperty(field);
       const { [field]: _gone, ...without } = admin;
       expect(issuePaths(adminMarketSchema.safeParse(without)), field).toEqual([field]);
@@ -758,6 +760,7 @@ describe('read DTOs', () => {
     const admin = {
       ...delayed,
       liquidity: { current: null, openedVersion: null, history: [] },
+      assignedAdmin: null,
       createdBy: 'admin-1',
       updatedAt: at,
       openInterest: { yes: 0, no: 0 },
@@ -1306,6 +1309,7 @@ describe('createMarketBodySchema', () => {
     const fields = [
       'title',
       'description',
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'yesCondition',
@@ -1325,6 +1329,7 @@ describe('createMarketBodySchema', () => {
       'scheduledAnnouncementAt',
       'scheduledJudgementAt',
       'judgementTimeZone',
+      'assignedAdminId',
       'slug',
     ];
     expect(Object.keys(createMarketBodySchema.shape)).toEqual([...fields, 'expectedAccountId']);

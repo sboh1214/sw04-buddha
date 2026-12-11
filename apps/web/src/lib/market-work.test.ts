@@ -255,6 +255,25 @@ describe('바뀐 항목 (145-16: 항목: 이전 → 새)', () => {
     // An unexpected shape is one JSON line, never a blank.
     expect(marketWorkValueText('primarySource', { name: 1 })).toBe('{"name":1}');
   });
+
+  it('names a 담당 관리자 by nickname and lists the 근거 링크 (#401)', () => {
+    expect(
+      marketWorkChangeText({
+        field: 'assignedAdminId',
+        before: null,
+        after: { id: 'admin-1', nickname: '운영자' },
+      }),
+    ).toBe(`${copy.openItemAssignedAdmin}: — → 운영자`);
+    expect(marketWorkValueText('assignedAdminId', { id: 'admin-1', nickname: null })).toBe(
+      copy.postAuthorFormer,
+    );
+    expect(marketWorkValueText('backgroundLinks', ['https://a.example', 'https://b.example'])).toBe(
+      'https://a.example, https://b.example',
+    );
+    expect(MARKET_WORK_ACTION_LABEL.market_assigned_admin_change).toBe(
+      copy.adminMarketAssignedAdminChange,
+    );
+  });
 });
 
 describe('an entry’s details', () => {
@@ -279,6 +298,23 @@ describe('an entry’s details', () => {
     expect(marketWorkRows(action('market_judgement_request', { result: 'NO' }))).toEqual([
       { label: copy.marketResolvedResult, value: 'NO' },
     ]);
+    // 담당 관리자 변경 (#401): the ids are the row's change; an approver read is said.
+    const change = { before: 'a', after: 'b', reason: 'r' };
+    expect(
+      marketWorkRows(
+        action('market_assigned_admin_change', { ...change, beforeSource: 'approver' }),
+      ),
+    ).toEqual([
+      {
+        label: copy.adminMarketWorkAssignedAdminBefore,
+        value: copy.adminMarketAssignedAdminApprover,
+      },
+    ]);
+    expect(
+      marketWorkRows(
+        action('market_assigned_admin_change', { ...change, beforeSource: 'assigned' }),
+      ),
+    ).toEqual([]);
     // A 판정 정정: the version it corrects, its 정정 사유 (its 설명 is the 사유 column's, 145-16)
     // and the disputes registered with it; the approval's 정정 사유; a 반려's or 철회's disputes
     // sent back to review.

@@ -944,6 +944,9 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           delayHandling: markets.delayHandling,
           // The open items it is held to (#400, M15-D40): a seed draft's, as they stood.
           legacyOpenItems: markets.legacyOpenItems,
+          // #401's 근거 링크 and 담당 관리자: the seed writes neither (M15-D40).
+          backgroundLinks: markets.backgroundLinks,
+          assignedAdminId: markets.assignedAdminId,
           category: categories.slug,
           status: markets.status,
           lastPrice: markets.lastPrice,
@@ -1172,6 +1175,9 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         // Seed data: held to the open items as they stood before #400 (M15-D40, ADR-0221), so
         // its blank 쉬운 설명 and 판정 기준 시점 are no missing item.
         expect(row.legacyOpenItems, row.slug).toBe(true);
+        // Nor #401's: no 근거 링크 and no 담당 관리자 — its approval names the approving admin.
+        expect(row.backgroundLinks, row.slug).toEqual([]);
+        expect(row.assignedAdminId, row.slug).toBeNull();
         const iso = (instant: Date | null) => instant?.toISOString() ?? null;
         expect(
           missingOpenItems({
@@ -1200,6 +1206,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
             // (#119), here its test value.
             priceProtectionTicks: row.priceProtectionTicks ?? 5,
             liquidityVersion: null, // Seed examples do not invent operator settings.
+            assignedAdminId: row.assignedAdminId,
           }),
           row.slug,
         ).toEqual(['liquidity']);

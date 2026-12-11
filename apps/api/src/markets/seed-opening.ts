@@ -209,6 +209,8 @@ export function seedOpeningMissingItems(
     leadCloseGapMinutes: row.leadCloseGapMinutes ?? gap,
     priceProtectionTicks: row.priceProtectionTicks ?? ticks,
     liquidityVersion: 1,
+    // A seed draft names none (#401): its approval names the approving admin (M15-D40).
+    assignedAdminId: row.assignedAdminId,
   });
 }
 

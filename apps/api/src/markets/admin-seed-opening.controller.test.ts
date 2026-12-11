@@ -9,8 +9,9 @@
  * admin used; and the approval of a batch's reviews through the unchanged single approval: due
  * and funded it opens, short of treasury or not due yet it stays SCHEDULED with why, a request
  * outside the batch or no longer pending refuses that market alone, its preparer may approve it
- * too (the single approval is one admin's, ADR-0219), and a rerun finds it approved. Skips when
- * TEST_* are unset.
+ * too (the single approval is one admin's, ADR-0219), and a rerun finds it approved; a 담당 관리자
+ * named on a seed market stays through both, the approval naming the approver on one storing none
+ * (#401, ADR-0222 I-4). Skips when TEST_* are unset.
  */
 import { schema } from '@buddha/db';
 import {
@@ -32,6 +33,7 @@ import {
   marketChannel,
   marketCloseJobId,
   marketOpenJobId,
+  type AdminMarket,
   type AdminSeedOpening,
   type AdminSeedOpeningCandidate,
   type AdminSeedOpeningReview,
@@ -725,6 +727,50 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       'already_approved',
     ]);
     expect((await snapshot(due.id)).events).toEqual(opened.events);
+  });
+
+  it('names the approver 담당 관리자 of a seed market storing none, and keeps one named on its 개장 예정 (#401, ADR-0222 I-4)', async () => {
+    const batchId = randomUUID();
+    const plain = await seedMarket();
+    const named = await seedMarket();
+    const assignedOf = async (id: string) =>
+      data<AdminMarket>(await get(`/api/v1/admin/markets/${id}`, second)).assignedAdmin;
+    // No approval to read the 담당 관리자 from (ADR-0222 I-3): none until one is named.
+    expect(await assignedOf(named.id)).toBeNull();
+    const before = await snapshot(named.id);
+    const changed = await post(`/api/v1/admin/markets/${named.id}/assigned-admin`, second, {
+      assignedAdminId: creator.id,
+      reason: '시드 시장의 담당을 정한다',
+    });
+    expect(changed.statusCode, JSON.stringify(changed.json())).toBe(200);
+    // Still the seed's 개장 예정 market: no event, no request, the same 내용 버전, one record.
+    const after = await snapshot(named.id);
+    expect(after.row).toMatchObject({
+      status: 'scheduled',
+      contentVersion: before.row!.contentVersion,
+      assignedAdminId: creator.id,
+    });
+    expect(after.events).toEqual(before.events);
+    expect(after.requests).toEqual([]);
+    expect(after.actions.map((action) => [action.type, action.adminId])).toEqual([
+      ...before.actions.map((action) => [action.type, action.adminId]),
+      ['market_assigned_admin_change', second.id],
+    ]);
+
+    // Prepared and approved: the approval fills only the one storing none (M15-D40).
+    const items = await prepared(batchId, [plain.id, named.id]);
+    const res = await approve(third, batchId, items);
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(data<SeedOpeningApproveAnswer>(res).results.map((result) => result.outcome)).toEqual([
+      'scheduled',
+      'scheduled',
+    ]);
+    expect(await assignedOf(plain.id)).toMatchObject({ id: third.id, source: 'assigned' });
+    expect(await assignedOf(named.id)).toMatchObject({ id: creator.id, source: 'assigned' });
+    const approval = async (id: string) =>
+      (await snapshot(id)).actions.find((action) => action.type === 'market_approve')!.payload;
+    expect(await approval(plain.id)).toMatchObject({ assignedAdminId: third.id });
+    expect(await approval(named.id)).not.toHaveProperty('assignedAdminId');
   });
 
   it('refuses a request outside the batch or no longer pending, and decides the rest, by its preparer too', async () => {

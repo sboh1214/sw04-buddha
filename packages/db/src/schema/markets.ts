@@ -6,12 +6,14 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgTable,
   smallint,
   text,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { MARKET_BACKGROUND_LINKS_MAX } from '@buddha/shared';
 import { user } from './auth.js';
 import { categories } from './categories.js';
 import { createdAt, timestampTz, updatedAt } from './columns.js';
@@ -23,6 +25,17 @@ import { marketResultEnum, marketStatusEnum, marketVisibilityEnum } from './enum
  * `date_trunc` on a timestamptz truncates in the session's TimeZone.
  */
 const utcMinute = (column: AnyPgColumn) => sql`date_trunc('minute', ${column} AT TIME ZONE 'UTC')`;
+
+/**
+ * A jsonpath that finds a 배경 근거 링크 `markets_background_links_check` refuses (#401): one that
+ * is no string, or no `http(s)://` address whose host part holds no `@`, space or control
+ * character, with none after it either. Case-insensitive, as a URL's scheme is. `[:space:]` and
+ * `[:cntrl:]` follow the database's locale: under en_US.utf8 (production, the test database) they
+ * take C1, U+2000–U+200A, U+2028/2029, U+205F and U+3000 too.
+ */
+const BACKGROUND_LINKS_INVALID_PATH =
+  `'$[*] ? (@.type() != "string" || !(@ like_regex ` +
+  `"^https?://[^/?#@[:space:][:cntrl:]]+([/?#][^[:space:][:cntrl:]]*)?$" flag "i"))'::jsonpath`;
 
 /**
  * Binary markets (PLAN 5.2, 6.2). A market holds no pricing-engine state: the direct AMM's
@@ -46,6 +59,18 @@ export const markets = pgTable(
      * are both not filled in.
      */
     description: text(),
+    /**
+     * 배경 근거 링크 (#401, ADR-0222; N07 §4.1 '배경 | … 근거 링크 포함'): a JSON array of the http(s)
+     * addresses 배경 rests on, in the order entered — `[]` for none. Part of 배경, so a rule item as
+     * 배경 is (a rule version and a 내용 버전 item, held by `markets_keep_rule_version` after the
+     * open). Migration 0091 added it `[]` on every market (a constant default: no row was
+     * rewritten and no trigger fired); a market without one shows 배경 without links, and is no
+     * missing open item while `legacy_open_items`. The API takes absolute http(s) addresses only
+     * (@buddha/shared `backgroundLinkSchema`); `markets_background_links_check` below holds the
+     * count, the scheme and no credentials. The public detail renders them as links; nothing on
+     * the server fetches them.
+     */
+    backgroundLinks: jsonb().$type<string[]>().notNull().default([]),
     /**
      * YES 쉬운 설명 and NO 쉬운 설명 (#400, ADR-0221; N07 §4.1 '선택지'): what each answer means in
      * plain words. Migration 0090 added them blank on every market (a constant default: no row was
@@ -251,6 +276,19 @@ export const markets = pgTable(
      * true. No path changes it after the insert.
      */
     legacyOpenItems: boolean().notNull().default(false),
+    /**
+     * 담당 관리자 (#401, ADR-0222; M15-D14, N07 §4.1 '운영 설정'): the admin account answerable for
+     * the market's operation, null for none. A draft names it in its form; from the review on it
+     * changes with a reason (`market_assigned_admin_change`), never by the edit, and it makes no
+     * 내용 버전 and releases no approval (M15-D10). Asked before the approval of a draft made by
+     * the new paths; a `legacy_open_items` market approved without one is given the approving
+     * admin by that approval. Migration 0091 added it null on every market — the 547 production
+     * opened included, whose 담당 관리자 the app reads as their approver (ADR-0222 I-3), with no
+     * row rewritten. Its trigger `markets_assigned_admin_is_admin` refuses an account that holds
+     * no admin role now (the API refuses first); a role lost afterwards leaves it named (#406
+     * warns). No foreign key: the ALTER would lock "user" behind markets (ADR-0222 I-6).
+     */
+    assignedAdminId: text(),
     /** Latest explicit configuration; draft edits append immutable versions (#72). */
     currentLiquidityVersion: integer(),
     /** The current version pinned by the open; never rewritten, no legacy backfill. */
@@ -420,6 +458,20 @@ export const markets = pgTable(
     check('markets_price_protection_ticks_check', sql`${t.priceProtectionTicks} BETWEEN 1 AND 98`),
     check('markets_rule_version_check', sql`${t.ruleVersion} >= 1`),
     check('markets_content_version_check', sql`${t.contentVersion} >= 1`),
+    /**
+     * 배경 근거 링크 (#401): an array of at most MARKET_BACKGROUND_LINKS_MAX strings, each
+     * `http://` or `https://`, then a host part (up to the first `/`, `?` or `#`) with no `@` — no
+     * user name or password — and no space or control character anywhere (by the locale's
+     * classes). The API's `backgroundLinkSchema` refuses every link this does, and more: a parsed
+     * URL, at most 500 characters, no `\`, no Unicode space, control or format character under
+     * any locale — so a link it takes never fails here (migration-0091.test.ts reads every code
+     * point through this). This keeps any writer from storing a `javascript:` or a credential the
+     * public detail would show.
+     */
+    check(
+      'markets_background_links_check',
+      sql`CASE WHEN jsonb_typeof(${t.backgroundLinks}) = 'array' THEN jsonb_array_length(${t.backgroundLinks}) <= ${sql.raw(String(MARKET_BACKGROUND_LINKS_MAX))} AND NOT jsonb_path_exists(${t.backgroundLinks}, ${sql.raw(BACKGROUND_LINKS_INVALID_PATH)}) ELSE false END`,
+    ),
     check('markets_judgement_version_check', sql`${t.judgementVersion} >= 1`),
     /**
      * A PROVISIONAL market has a published judgement (#152): its version, its deadline and its

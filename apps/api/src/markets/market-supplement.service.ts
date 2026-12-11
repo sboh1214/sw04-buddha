@@ -592,6 +592,7 @@ export class MarketSupplementService {
     const set: MarketRowWrite = {};
     if (changes.title !== undefined) set.title = after.title;
     if (changes.description !== undefined) set.description = rules.description;
+    if (changes.backgroundLinks !== undefined) set.backgroundLinks = rules.backgroundLinks;
     if (changes.yesExplanation !== undefined) set.yesExplanation = rules.yesExplanation;
     if (changes.noExplanation !== undefined) set.noExplanation = rules.noExplanation;
     if (changes.yesCondition !== undefined) set.yesCondition = rules.yesCondition;
