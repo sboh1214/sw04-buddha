@@ -118,6 +118,8 @@ export async function seedDisplayMarkets(
             title: seed.title,
             description: seed.description,
             ...seedRuleColumns(seed),
+            // Seed data: the open items as they stood before #400 (M15-D40, ADR-0221).
+            legacyOpenItems: true,
             categoryId,
             status: 'scheduled',
             openAt: null,

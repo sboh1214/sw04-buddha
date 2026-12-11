@@ -42,12 +42,15 @@ const SNAPSHOT_KEYS = [
   'slug',
   'title',
   'description',
+  'yesExplanation',
+  'noExplanation',
   'yesCondition',
   'noCondition',
   'eventDeadline',
   'primarySource',
   'fallbackSources',
   'fallbackCondition',
+  'judgementAsOf',
   'longDelayDays',
   'delayHandling',
   'categoryId',
@@ -78,12 +81,15 @@ function snapshotOf(overrides: Record<string, unknown> = {}): Record<string, unk
     slug: 'market-a',
     title: '시장 A',
     description: null,
+    yesExplanation: '',
+    noExplanation: '',
     yesCondition: 'YES 조건',
     noCondition: 'NO 조건',
     eventDeadline: AT,
     primarySource: { name: '출처', url: 'https://example.com' },
     fallbackSources: [],
     fallbackCondition: null,
+    judgementAsOf: '',
     longDelayDays: 14,
     delayHandling: '연기',
     categoryId: 3,
@@ -528,6 +534,27 @@ describe('작업 이력 changes (145-16 바뀐 항목)', () => {
       expect(fields).not.toContain(field);
     }
     expect(fields).not.toContain('status');
+  });
+
+  it('reads a field an older snapshot lacks (#400) as a change once it is filled in', () => {
+    const {
+      yesExplanation: _yes,
+      noExplanation: _no,
+      judgementAsOf: _asOf,
+      ...older
+    } = snapshotOf();
+    // Still blank: no change, though the key is new.
+    expect(marketSnapshotChanges(older, snapshotOf())).toEqual([]);
+    expect(
+      marketSnapshotChanges(older, snapshotOf({ judgementAsOf: '보도자료 게시 시점 기준' })),
+    ).toEqual([{ field: 'judgementAsOf', before: null, after: '보도자료 게시 시점 기준' }]);
+    // Both with the key: compared as any field.
+    expect(
+      marketSnapshotChanges(
+        snapshotOf({ yesExplanation: '오른다' }),
+        snapshotOf({ yesExplanation: '' }),
+      ),
+    ).toEqual([{ field: 'yesExplanation', before: '오른다', after: '' }]);
   });
 
   it('answers nothing for a liquidity setting, and keeps its payload as the details', () => {

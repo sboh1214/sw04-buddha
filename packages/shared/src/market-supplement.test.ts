@@ -18,7 +18,7 @@ import { findExcludedIdentifier } from './guards/excluded.js';
 import { findPrivateField } from './guards/private-data.js';
 import * as shared from './index.js';
 import { RULES_EDITED_ITEMS } from './market-edits.js';
-import { RULE_ITEMS, STORABLE_INSTANT_TOO_EARLY } from './market-rules.js';
+import { ADDED_RULE_ITEMS, RULE_ITEMS, STORABLE_INSTANT_TOO_EARLY } from './market-rules.js';
 import {
   FIXED_AFTER_OPEN_ITEMS,
   MARKET_SUPPLEMENT_APPROVAL_KIND,
@@ -74,12 +74,15 @@ const paths = (result: { error?: { issues: { path: PropertyKey[] }[] } }) =>
 const content = {
   title: '2026년 안에 코스피 3000?',
   description: '코스피 지수의 연말 종가를 묻는다.',
+  yesExplanation: '연말 코스피가 3000 이상으로 끝난다.',
+  noExplanation: '연말 코스피가 3000 아래로 끝난다.',
   yesCondition: '12월 30일 코스피 종가가 3000 이상이면 YES.',
   noCondition: '사건 기한까지 3000 이상으로 마감하지 않으면 NO.',
   eventDeadline: '2026-12-30T06:30:00.000Z',
   primarySource: { name: '한국거래소', url: 'https://data.krx.co.kr' },
   fallbackSources: [{ name: '한국거래소 보도자료', url: 'https://www.krx.co.kr' }],
   fallbackCondition: '1차 출처에 종가가 없으면 대체 출처를 본다.',
+  judgementAsOf: '한국거래소의 12월 30일 종가 게시 시점 기준.',
   longDelayDays: 14,
   delayHandling: '장기 지연 기한까지 종가가 나오지 않으면 무효로 판정한다.',
   scheduledOpenAt: '2026-09-01T00:00:00.000Z',
@@ -93,12 +96,15 @@ const content = {
 const blank = {
   title: '빈 시장',
   description: null,
+  yesExplanation: '',
+  noExplanation: '',
   yesCondition: '',
   noCondition: '',
   eventDeadline: null,
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '',
   longDelayDays: null,
   delayHandling: '',
   scheduledOpenAt: null,
@@ -115,9 +121,9 @@ describe('rule version items (#80, ADR-0093 decision 2 #172 items 7·14)', () =>
     expect(MARKET_SUPPLEMENT_APPROVAL_KIND.length).toBeLessThanOrEqual(APPROVAL_KIND_MAX_LENGTH);
   });
 
-  it('versions the title, the nine rule items and the five times, in the form’s order', () => {
+  it('versions the title, the twelve rule items and the five times, in the form’s order', () => {
     expect(RULE_VERSION_ITEMS).toEqual(['title', ...RULE_ITEMS, ...TIME_ITEMS]);
-    expect(RULE_VERSION_ITEMS).toHaveLength(15);
+    expect(RULE_VERSION_ITEMS).toHaveLength(18);
     expect(new Set(RULE_VERSION_ITEMS).size).toBe(RULE_VERSION_ITEMS.length);
     // `rules_edited`'s items are a part of it; the category, the tags, the image, the slug and the
     // bot's settings are none of it.
@@ -246,10 +252,13 @@ describe('marketRuleContentSchema', () => {
     expect(marketRuleContentSchema.parse(blank)).toEqual(blank);
   });
 
-  it('requires every item and an instant the database stores', () => {
+  it('requires every item but #400’s, and an instant the database stores', () => {
+    const added: readonly string[] = ADDED_RULE_ITEMS;
     for (const item of RULE_VERSION_ITEMS) {
       const { [item]: _gone, ...without } = content;
-      expect(paths(marketRuleContentSchema.safeParse(without)), item).toEqual([item]);
+      expect(paths(marketRuleContentSchema.safeParse(without)), item).toEqual(
+        added.includes(item) ? [] : [item],
+      );
     }
     expect(paths(marketRuleContentSchema.safeParse({ ...content, closeAt: null }))).toEqual([
       'closeAt',

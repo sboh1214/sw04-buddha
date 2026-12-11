@@ -142,6 +142,8 @@ function openItemsOf(market: SeedMarket, now: Date, leadCloseGapMinutes: number 
     ...market,
     fallbackSources: [...market.fallbackSources],
     scheduledOpenAt: seedScheduledOpenAt(new Date(market.closeAt), now).toISOString(),
+    // Seed data: the open items as they stood before #400 (M15-D40), as the seed writes it.
+    legacyOpenItems: true,
     // The seed files it under a leaf and gives it its tags (`seedMarkets`).
     categorySelectable: true,
     tagCount: market.tags.length,

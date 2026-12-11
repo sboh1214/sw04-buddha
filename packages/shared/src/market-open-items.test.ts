@@ -13,12 +13,15 @@ import { type MarketTimes, REQUIRED_TIME_ITEMS, timeRuleViolations } from './mar
 describe('missingOpenItems (#17, #23, #22, #119)', () => {
   const ruleItems: MarketRuleItems = {
     description: '코스피가 연말에 3000을 넘는지 묻는다.',
+    yesExplanation: '연말 코스피가 3000 이상으로 끝난다.',
+    noExplanation: '연말 코스피가 3000 아래로 끝난다.',
     yesCondition: '12월 30일 종가가 3000 이상이면 YES.',
     noCondition: '사건 기한까지 3000 이상으로 마감하지 않으면 NO.',
     eventDeadline: '2026-12-30T06:30:00.000Z',
     primarySource: { name: '한국거래소', url: 'https://data.krx.co.kr' },
     fallbackSources: [],
     fallbackCondition: '',
+    judgementAsOf: '한국거래소 정보데이터시스템의 12월 30일 종가 게시 시점 기준.',
     longDelayDays: 14,
     delayHandling: '장기 지연 기한까지 종가가 나오지 않으면 무효로 판정한다.',
   };
@@ -38,16 +41,20 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     leadCloseGapMinutes: null,
     priceProtectionTicks: 5,
     liquidityVersion: 1,
+    legacyOpenItems: false,
   };
   const blank = {
     title: '  ',
     description: null,
+    yesExplanation: '',
+    noExplanation: '',
     yesCondition: '',
     noCondition: '',
     eventDeadline: null,
     primarySource: null,
     fallbackSources: [{ name: '', url: 'https://www.krx.co.kr' }],
     fallbackCondition: '',
+    judgementAsOf: '',
     longDelayDays: null,
     delayHandling: '',
     scheduledOpenAt: null,
@@ -61,6 +68,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     leadCloseGapMinutes: null,
     priceProtectionTicks: null,
     liquidityVersion: null,
+    legacyOpenItems: false,
   };
 
   it('finds nothing missing with every item, a selectable category and 1..5 tags', () => {
@@ -104,6 +112,28 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
         fallbackSources: [{ name: 'KRX 정보데이터시스템', url: 'https://data.krx.co.kr/a' }],
       }),
     ).toEqual(['primarySource', 'fallbackCondition']);
+  });
+
+  it('asks the 쉬운 설명 and 판정 기준 시점 of a new-path draft alone (#400, M15-D40)', () => {
+    const without = { ...ready, yesExplanation: ' ', noExplanation: '', judgementAsOf: undefined };
+    // A draft made by the admin's form: each is missing, in RULE_ITEMS order.
+    expect(missingOpenItems(without)).toEqual(['yesExplanation', 'noExplanation', 'judgementAsOf']);
+    expect(missingOpenItems({ ...ready, noExplanation: '' })).toEqual(['noExplanation']);
+    // A market from before them, or a seed draft: the open items as they stood, nothing more.
+    expect(missingOpenItems({ ...without, legacyOpenItems: true })).toEqual([]);
+    // Every other item is asked of it as before — 취소·연기·자료 미발표 처리 included (M15-D13).
+    expect(missingOpenItems({ ...without, legacyOpenItems: true, delayHandling: '' })).toEqual([
+      'delayHandling',
+    ]);
+    expect(
+      missingOpenItems({ ...blank, legacyOpenItems: true }).filter((item) =>
+        RULE_ITEMS.includes(item as (typeof RULE_ITEMS)[number]),
+      ),
+    ).toEqual(
+      RULE_ITEMS.filter(
+        (item) => !['yesExplanation', 'noExplanation', 'judgementAsOf'].includes(item),
+      ),
+    );
   });
 
   it('names the time items, the order and the lead close after the rule items (#22)', () => {
@@ -156,12 +186,15 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
     expect(openItemSchema.options).toEqual([
       'title',
       'description',
+      'yesExplanation',
+      'noExplanation',
       'yesCondition',
       'noCondition',
       'eventDeadline',
       'primarySource',
       'fallbackSources',
       'fallbackCondition',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
       'scheduledOpenAt',

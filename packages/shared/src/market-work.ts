@@ -466,12 +466,15 @@ export const MARKET_SNAPSHOT_CHANGE_FIELDS = [
   'slug',
   'title',
   'description',
+  'yesExplanation',
+  'noExplanation',
   'yesCondition',
   'noCondition',
   'eventDeadline',
   'primarySource',
   'fallbackSources',
   'fallbackCondition',
+  'judgementAsOf',
   'longDelayDays',
   'delayHandling',
   'categoryId',
@@ -535,13 +538,17 @@ const sameValue = (a: unknown, b: unknown): boolean =>
  * The compared fields that differ between two snapshots, in MARKET_SNAPSHOT_CHANGE_FIELDS order.
  * With no `before` (초안 만들기, 검수 제출: `{after}` alone) every compared field `after` fills in
  * is a change from null. No `after` snapshot (a liquidity setting, a payload of scalars) → [].
+ * A field `before` has no key for — #400's rule items (ADDED_RULE_ITEMS) in a snapshot written
+ * before them — is a change only once `after` fills it in, as with no `before`.
  */
 export function marketSnapshotChanges(before: unknown, after: unknown): MarketWorkChange[] {
   if (!isSnapshot(after)) return [];
   const prior = isSnapshot(before) ? before : null;
   return MARKET_SNAPSHOT_CHANGE_FIELDS.flatMap((field) => {
     const next = after[field] ?? null;
-    if (prior === null) return isBlank(next) ? [] : [{ field, before: null, after: next }];
+    if (prior === null || !(field in prior)) {
+      return isBlank(next) ? [] : [{ field, before: null, after: next }];
+    }
     const previous = prior[field] ?? null;
     return sameValue(previous, next) ? [] : [{ field, before: previous, after: next }];
   });

@@ -16,12 +16,15 @@ const fallback = { name: '한국은행 경제통계시스템', url: 'https://eco
 /** Every item filled in, no fallback, an announcement time and the zone. */
 const complete: RulesEditedValues = {
   description: '한국은행 금융통화위원회가 11월 회의에서 기준금리를 내리는지 묻는다.',
+  yesExplanation: '11월 회의에서 기준금리가 내려간다.',
+  noExplanation: '11월 회의에서 기준금리가 그대로이거나 올라간다.',
   yesCondition: '11월 회의에서 기준금리를 0.25%p 이상 내리면 YES.',
   noCondition: '사건 기한까지 기준금리를 내리지 않으면 NO.',
   eventDeadline: '2026-11-30T15:00:00.000Z',
   primarySource: primary,
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
   longDelayDays: 14,
   delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
   scheduledAnnouncementAt: '2026-11-27T01:00:00.000Z',
@@ -31,12 +34,15 @@ const complete: RulesEditedValues = {
 /** Every item blank, as a market opened before #23 and #22 has them. */
 const blank: RulesEditedValues = {
   description: null,
+  yesExplanation: '',
+  noExplanation: '',
   yesCondition: '',
   noCondition: '',
   eventDeadline: null,
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '',
   longDelayDays: null,
   delayHandling: '',
   scheduledAnnouncementAt: null,

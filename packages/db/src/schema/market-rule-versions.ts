@@ -1,4 +1,4 @@
-import { RULE_VERSION_ITEMS, type MarketRuleContent } from '@buddha/shared';
+import { ADDED_RULE_ITEMS, RULE_VERSION_ITEMS, type MarketRuleContent } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import { check, integer, jsonb, pgTable, primaryKey, text, uuid } from 'drizzle-orm/pg-core';
 import { approvalRequests } from './approval-requests.js';
@@ -6,9 +6,21 @@ import { user } from './auth.js';
 import { timestampTz } from './columns.js';
 import { markets } from './markets.js';
 
-/** RULE_VERSION_ITEMS as the SQL array the CHECKs hold the item keys to. */
-const VERSION_ITEMS_SQL = sql.raw(
-  `ARRAY[${RULE_VERSION_ITEMS.map((item) => `'${item}'`).join(', ')}]::text[]`,
+/** `items` as an SQL text array, for the CHECKs below. */
+function itemsSql(items: readonly string[]) {
+  return sql.raw(`ARRAY[${items.map((item) => `'${item}'`).join(', ')}]::text[]`);
+}
+
+/** RULE_VERSION_ITEMS: the keys `changed_items` may name. */
+const VERSION_ITEMS_SQL = itemsSql(RULE_VERSION_ITEMS);
+
+/**
+ * The keys every `content` has: RULE_VERSION_ITEMS but #400's (ADDED_RULE_ITEMS, ADR-0221), which
+ * a version recorded before them lacks — the v1 of each of the 547 seed markets production opened
+ * (ADR-0214). A version written since has them all (`ruleContentOf`).
+ */
+const CONTENT_KEYS_SQL = itemsSql(
+  RULE_VERSION_ITEMS.filter((item) => !(ADDED_RULE_ITEMS as readonly string[]).includes(item)),
 );
 
 /**
@@ -82,10 +94,10 @@ export const marketRuleVersions = pgTable(
       'market_rule_versions_changed_items_check',
       sql`${t.changedItems} <@ ${VERSION_ITEMS_SQL}`,
     ),
-    /** The full text: an object with every RULE_VERSION_ITEMS key. */
+    /** The full text: an object with every RULE_VERSION_ITEMS key but #400's (CONTENT_KEYS_SQL). */
     check(
       'market_rule_versions_content_check',
-      sql`jsonb_typeof(${t.content}) = 'object' AND ${t.content} ?& ${VERSION_ITEMS_SQL}`,
+      sql`jsonb_typeof(${t.content}) = 'object' AND ${t.content} ?& ${CONTENT_KEYS_SQL}`,
     ),
   ],
 );
