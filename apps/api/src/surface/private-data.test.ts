@@ -20,9 +20,10 @@
  * it, and rule supplements of that market A asked for (#80): one approved, with its 정산 영향 검토
  * and the approver's reason, one an admin rejected with a reason, and one waiting; and two pauses
  * of that market A made, each resumed at A's request by another admin (#114) — both for a basis
- * change (an early result's pause is not resumed since ADR-0223), the second's early close
- * reviewed 판정 불가 rejected first — each with its note, review and reasons; and a market judged
- * at A's registration (#152):
+ * change, the second's early close reviewed 판정 불가 rejected first — each with its note, review
+ * and reasons, and another market A paused for an early result with its publication instant and
+ * another admin closed early at A's request (an early result's pause is not resumed since
+ * ADR-0223), with its note and reasons; and a market judged at A's registration (#152):
  * one VOID registration of A's an admin rejected, then a judgement on a fallback source another
  * admin approved — its description, evidence links, collection instant, fallback reason, the
  * approved grounds and publication public in the detail since #24, the approval reasons and
@@ -83,6 +84,7 @@ import {
   settleMarketPositions,
 } from '@buddha/db';
 import {
+  closeMarketEarly,
   completeOnboarding,
   createApprovalRequest,
   createCategory,
@@ -281,6 +283,12 @@ interface Fixture {
    * (current: `delays.held`).
    */
   heldMarket: MarketRow;
+  /**
+   * CLOSED early at A's request (#114): A paused it for an early result, with the instant the
+   * result was published — public in its detail (#24) and in no other answer — and another admin
+   * approved the 조기 마감 (an early result's pause is not resumed, ADR-0223).
+   */
+  earlyClosedMarket: MarketRow;
   /** The current records' public reason and next review time, by market. */
   delays: Record<'closed' | 'held', { reason: string; nextReviewAt: string }>;
   /**
@@ -540,6 +548,7 @@ const PUBLIC_PARAMS: Readonly<Record<string, (fixture: Fixture) => string>> = {
 const PERSON_LABELS: readonly string[] = ['nickname', 'public id', 'profile image'];
 /** #24 / ADR-0107: only the market detail publishes these approved, anonymous records. */
 const JUDGING_RECORD_LABELS: readonly string[] = [
+  'result published at',
   'judgement description',
   'judgement evidence link',
   'judgement fallback reason',
@@ -1675,9 +1684,10 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     // time — A holds no admin role; the records are written as the routes write them: both for a
     // basis change — the first reviewed 판정 가능, the second's early close A asked for reviewed
     // 판정 불가 and the admin rejected before a resume reviewed 판정 가능. Not an early result: its
-    // pause closes early alone since ADR-0223, and this market stays open for later tests. These
-    // legacy pause notes were entered as admin-only and remain private. The completed review is
-    // public in #24; requests and decisions' reasons and all identities stay private.
+    // pause closes early alone since ADR-0223, and this market stays open for later tests (the
+    // early result's pause is another market's, below). These legacy pause notes were entered as
+    // admin-only and remain private. The completed review is public in #24; requests and
+    // decisions' reasons and all identities stay private.
     const pauseText = {
       note: `leak-pause-note-${tag}`,
       secondNote: `leak-second-pause-note-${tag}`,
@@ -1686,6 +1696,9 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       rejectedReason: `leak-rejected-pause-decision-${tag}`,
       rejection: `leak-pause-decision-rejection-${tag}`,
       secondResumeReason: `leak-second-resume-reason-${tag}`,
+      earlyResultNote: `leak-early-result-pause-note-${tag}`,
+      earlyCloseReason: `leak-early-close-reason-${tag}`,
+      earlyCloseApproval: `leak-early-close-approval-${tag}`,
     };
     await resumeMarket(t.db, market.id, {
       requestedBy: a.id,
@@ -1715,6 +1728,28 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       reviewResult: 'judgeable',
       reason: pauseText.secondResumeReason,
     });
+    // Another market A paused for an early result, which closes early alone (ADR-0223, the
+    // owner's answer of 2026-12-12 '코드에서 막기'): another admin approved the 조기 마감 A asked
+    // for. Its publication instant is public in its detail (#24) and nowhere else; the note,
+    // entered as admin-only, and the request's and approval's reasons stay private. Hours before
+    // the pause, at an odd millisecond no other instant of an answer holds.
+    const resultPublishedAt = new Date(Date.now() - 3 * 60 * 60 * 1000 - 777);
+    const { market: earlyClosed } = await closeMarketEarly(
+      t.db,
+      (await createMarket(t.db, { createdBy: admin.id })).id,
+      {
+        requestedBy: a.id,
+        approvedBy: admin.id,
+        reason: pauseText.earlyCloseReason,
+        approvalReason: pauseText.earlyCloseApproval,
+        pause: {
+          reason: 'early_result',
+          note: pauseText.earlyResultNote,
+          resultPublishedAt,
+          by: a.id,
+        },
+      },
+    );
     // A third account with a resting order of its own on A's market: neither it nor its order is
     // in any answer B reads, and nobody's but its own.
     const maker = await createUser(t.db);
@@ -2462,6 +2497,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       correctedMarket: corrected,
       delayedMarket: delayed,
       heldMarket: held!,
+      earlyClosedMarket: earlyClosed,
       delays: {
         closed: { reason: delayText.closed, nextReviewAt: closedDelay.nextReviewAt.toISOString() },
         held: { reason: delayText.held, nextReviewAt: heldDelay.nextReviewAt.toISOString() },
@@ -2537,6 +2573,10 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         text('rejected pause decision reason', pauseText.rejectedReason),
         text('pause decision rejection', pauseText.rejection),
         text('second resume request reason', pauseText.secondResumeReason),
+        text('result published at', resultPublishedAt.toISOString()),
+        text('early result pause note', pauseText.earlyResultNote),
+        text('early close request reason', pauseText.earlyCloseReason),
+        text('early close approval reason', pauseText.earlyCloseApproval),
         text('pause review result', 'not_judgeable'),
         text('judgement description', judgementText.description),
         text('judgement evidence link', judgementText.link),
@@ -3029,15 +3069,16 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         ],
       });
     }
-    // #24 also publishes previous delay reasons and review times, without recorder, record time or id.
-    const delayBodies = new Map<string, string>();
-    for (const delayedMarket of [f.delayedMarket, f.heldMarket]) {
+    // #24 also publishes previous delay reasons and review times, without recorder, record time or
+    // id, and an early result's publication instant with its pause, closed early (ADR-0223).
+    const detailBodies = new Map<string, string>();
+    for (const detailed of [f.delayedMarket, f.heldMarket, f.earlyClosedMarket]) {
       for (const [caller, cookie] of callers) {
         const res = await call(correctedDetail, {
-          params: { idOrSlug: delayedMarket.slug },
+          params: { idOrSlug: detailed.slug },
           cookie,
         });
-        if (caller === 'anonymous') delayBodies.set(delayedMarket.id, res.body);
+        if (caller === 'anonymous') detailBodies.set(detailed.id, res.body);
         answers.push({
           route: correctedDetail.key,
           caller,
@@ -3272,7 +3313,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       const card = themeCards.find((row) => row.id === delayedMarket.id);
       expect(card).toMatchObject({ status, judgementDelayed: true });
       expect(card).not.toHaveProperty('judgementDelay');
-      expect(parse(delayBodies.get(delayedMarket.id)!)).toMatchObject({
+      expect(parse(detailBodies.get(delayedMarket.id)!)).toMatchObject({
         data: {
           id: delayedMarket.id,
           status,
@@ -3281,6 +3322,25 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         },
       });
     }
+    // The early-closed market's detail carried its pause with the publication instant (#24), so
+    // the allowance for it is not vacuous — the note, entered as admin-only, not (null).
+    expect(parse(detailBodies.get(f.earlyClosedMarket.id)!)).toMatchObject({
+      data: {
+        id: f.earlyClosedMarket.id,
+        status: 'closed',
+        judgingRecord: {
+          pauses: [
+            {
+              reason: 'early_result',
+              note: null,
+              resultPublishedAt: f.sentinels.find((s) => s.label === 'result published at')!.value,
+              reviewResult: null,
+              endKind: 'early_closed',
+            },
+          ],
+        },
+      },
+    });
     expect(ids('GET /themes/:id/results', 'marketId')).toEqual([f.judgedMarket.id]);
     const page = parse(bodies.get('GET /themes/:idOrSlug')!) as { data: { notices: object[] } };
     expect(page.data.notices).toHaveLength(1);

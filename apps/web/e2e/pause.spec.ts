@@ -6,7 +6,6 @@ import { expectNoExcludedText } from './acceptance';
 import {
   accountIdOf,
   adminAccount,
-  approvePauseDecisionAsReviewer,
   createOpenMarket,
   documentSurvived,
   expect,
@@ -59,11 +58,11 @@ import {
  * and its route answers 404. A supplement rejected as 의미 변경 leaves the market open, and the admin
  * detail offers the pause it calls for, filled in.
  *
- * Admin 1 (`admin`) makes, pauses and asks for every next path here, so admin 2 — `secondAdmin`,
- * or the reviewer `admin` is paired with (helpers.ts `approvePauseDecisionAsReviewer`) — is the
- * one who decides it, as on any database with the two seed admins. The test that waits for the
- * worker's close skips when its probe is off (`WORKER_HEALTH_PORT=0`), as scheduled-open.spec.ts's
- * does.
+ * Admin 1 (`admin`) makes, pauses and asks for every next path here, so admin 2 (`secondAdmin`)
+ * is the one who decides it, as on any database with the two seed admins: a 재개 of a 담보·원장
+ * 장애 pause and the 조기 마감s are approved on its screens with a visitor watching. The test
+ * that waits for the worker's close skips when its probe is off (`WORKER_HEALTH_PORT=0`), as
+ * scheduled-open.spec.ts's does.
  *
  * Every refusal's details and order, the records (the `market_pauses` rows, the `paused`,
  * `resumed` and `closed` events, the admin actions), the database's guard of a pause, the close
@@ -675,7 +674,7 @@ test.describe('거래 일시 중단', () => {
     }
   });
 
-  test('두 번째 일시 중단은 실질 기준 변경이고 검토 결과가 판정 불가면 재개를 고를 수 없어 조기 마감만 요청하며, 다른 관리자가 승인하면 방문자의 상세가 리프레시 없이 마감되고 거래 마감 시각은 예정된 그대로다', async ({
+  test('담보·원장 장애로 멈춘 시장은 다른 관리자가 화면에서 재개를 승인하면 방문자의 상세가 리프레시 없이 다시 거래 중이 되고, 두 번째 일시 중단은 실질 기준 변경이고 검토 결과가 판정 불가면 재개를 고를 수 없어 조기 마감만 요청하며, 다른 관리자가 승인하면 방문자의 상세가 리프레시 없이 마감되고 거래 마감 시각은 예정된 그대로다', async ({
     admin,
     secondAdmin,
     browser,
@@ -690,26 +689,9 @@ test.describe('거래 일시 중단', () => {
     const note = `사건의 판정 기준이 실질적으로 바뀌었습니다 ${market.tag}`;
     const requestReason = `바뀐 기준으로는 기존 규칙으로 판정할 수 없습니다 ${market.tag}`;
     const approval = `판정 불가 검토를 확인했습니다 ${market.tag}`;
+    const resumeApproval = `원장 복구를 확인했고 거래를 이어 가도 됩니다 ${market.tag}`;
 
-    // --- a first pause, for 담보·원장 장애, resumed: a market pauses again after a resume. Its
-    // reason takes no review result, which the request refuses.
-    const firstPauseId = lastingPauseOf(await pauseMarket(admin, market.id, 'ledger_failure'));
-    try {
-      expect(
-        await refusalOf(
-          await sendPauseDecisionRequest(admin, market.id, 'resume', { reviewResult: 'judgeable' }),
-          400,
-          'VALIDATION_ERROR',
-        ),
-      ).toEqual([{ path: ['reviewResult'], message: 'only for basis_change' }]);
-      await requestPauseDecision(admin, market.id, 'resume');
-      expect((await approvePauseDecisionAsReviewer(admin, market.id)).status).toBe('open');
-    } finally {
-      // A failure before the approval leaves the request waiting; once approved, nothing waits.
-      await leaveNoPauseDecision(admin, market.id);
-    }
-
-    // --- the visitor, signed out, in the market's room first.
+    // --- the visitor, signed out, in the market's room first: 거래 중.
     const joined = subscribed(page, market.id);
     await page.goto(`/markets/${market.slug}`);
     await joined;
@@ -720,6 +702,85 @@ test.describe('거래 일시 중단', () => {
     const firstContext = await browser.newContext();
     const secondContext = await browser.newContext();
     try {
+      // --- a first pause, for 담보·원장 장애, resumed: a market pauses again after a resume, and
+      // this reason's 재개 is as it was (ADR-0223 leaves it alone). Its reason takes no review
+      // result, which the request refuses. The visitor's detail turns 거래 일시 중단 on its own.
+      const firstPauseId = lastingPauseOf(await pauseMarket(admin, market.id, 'ledger_failure'));
+      await expect(badge).toHaveText(copy.marketStatusPaused);
+      await expect(page.getByTestId('market-order-book-reason')).toHaveText(
+        copy.marketBookReasonPaused,
+      );
+      expect(
+        await refusalOf(
+          await sendPauseDecisionRequest(admin, market.id, 'resume', { reviewResult: 'judgeable' }),
+          400,
+          'VALIDATION_ERROR',
+        ),
+      ).toEqual([{ path: ['reviewResult'], message: 'only for basis_change' }]);
+      await requestPauseDecision(admin, market.id, 'resume');
+      const resumeRequestId = pendingOf(await adminMarketOf(admin, market.id));
+
+      // --- admin 2 approves its 재개 on the detail, with a reason: no note keeps 승인 off, the
+      // dialog says the market trades again, and it does at once — the pause ends as 재개.
+      const secondPage = await secondContext.newPage();
+      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+      await secondPage.goto(`/admin/markets/${market.id}`);
+      await expect(secondPage.getByTestId('market-pause-pending-path')).toHaveText(
+        copy.pausePathResume,
+      );
+      await expect(secondPage.getByTestId('market-pause-pending-early_close_only')).toHaveCount(0);
+      await letToastsGo(secondPage);
+      await secondPage.getByTestId('market-pause-approve').click();
+      const resumeDialog = secondPage.getByTestId('market-pause-approve-dialog');
+      const resumeConfirm = resumeDialog.getByTestId('market-pause-approve-dialog-confirm');
+      await expect(resumeDialog).toContainText(copy.adminMarketPauseApproveResumeBody);
+      await expect(resumeDialog.getByTestId('market-pause-approve-request')).toHaveText(
+        `${copy.adminMarketPauseRequestPath} ${copy.pausePathResume}`,
+      );
+      await expect(resumeConfirm).toBeDisabled();
+      await resumeDialog.getByTestId('market-pause-approve-reason').fill(resumeApproval);
+      await expect(resumeConfirm).toBeEnabled();
+      const resumed = nextWrite(
+        secondPage,
+        market.id,
+        `/pause-decisions/${resumeRequestId}/approve`,
+      );
+      await resumeConfirm.click();
+      expect((await resumed).postDataJSON()).toEqual({
+        reason: resumeApproval,
+        expectedAccountId: second.id,
+      });
+      await expect(secondPage.getByText(copy.adminMarketPauseResumed)).toBeVisible();
+      await expect(resumeDialog).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-pause')).toHaveAttribute('data-status', 'open');
+      await expect(secondPage.getByTestId('market-pause-pending')).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-pause-current')).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-pause-start')).toBeEnabled();
+      await expect(secondPage.getByTestId('market-pause-history-0')).toHaveAttribute(
+        'data-end',
+        'resumed',
+      );
+      await expect(secondPage.getByTestId('market-pause-history-0-end')).toHaveText(
+        copy.pauseEndResumed,
+      );
+      // The record: `resumed` by admin 2, naming the pause, with no review result (this reason
+      // takes none).
+      expect((await adminMarketOf(admin, market.id)).events[0]).toMatchObject({
+        type: 'resumed',
+        actorId: second.id,
+        fromStatus: 'paused',
+        toStatus: 'open',
+        payload: { pauseId: firstPauseId, requestedBy: first.id, reviewResult: null },
+      });
+
+      // --- the visitor's detail, never reloaded: 거래 중 again, with no notice — and the 호가창's
+      // contracts back in place of its reason line (#122, ADR-0138).
+      await expect(badge).toHaveText(copy.marketStatusOpen);
+      await expect(page.getByTestId('market-status-notice')).toHaveCount(0);
+      await expect(page.getByTestId('market-order-book-reason')).toHaveCount(0);
+      await expect(page.getByTestId('market-order-book-yes')).toHaveCount(1);
+      expect(await documentSurvived(page)).toBe(true);
+
       // --- admin 1 pauses it again, for 실질 기준 변경: no publication instant is asked.
       const firstPage = await firstContext.newPage();
       await signIn(firstPage, adminAccount.email, adminAccount.password);
@@ -834,10 +895,8 @@ test.describe('거래 일시 중단', () => {
       );
       const requestId = pendingOf(await adminMarketOf(admin, market.id));
 
-      // --- admin 2 approves it on the detail: the dialog says the market closes and is never
-      // reopened; the market closes at once.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+      // --- admin 2 approves it on the detail, read again: the dialog says the market closes and
+      // is never reopened; the market closes at once.
       await secondPage.goto(`/admin/markets/${market.id}`);
       await letToastsGo(secondPage);
       await secondPage.getByTestId('market-pause-approve').click();
