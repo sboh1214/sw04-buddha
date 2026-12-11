@@ -95,6 +95,8 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
     expect(await marketOf(market.id)).toMatchObject({
       currentLiquidityVersion: 2,
       openedLiquidityVersion: null,
+      // Each liquidity version is a 내용 버전 too (#399, ADR-0220): 1 at the creation, then 2, 3.
+      contentVersion: 3,
       updatedAt: second.createdAt,
     });
     expect(await t.db.select().from(balances)).toEqual(money);
@@ -111,6 +113,8 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
     await expect(save(market.id, actorId)).rejects.toMatchObject({ code: 'stale' });
     await expect(save(market.id, actorId, 1)).rejects.toMatchObject({ code: 'unchanged' });
     expect(await readMarketLiquidityHistory(t.db, market.id)).toHaveLength(1);
+    // Nor a 내용 버전 (#399): the one save made version 2.
+    expect((await marketOf(market.id)).contentVersion).toBe(2);
   });
 
   it('serializes simultaneous forms with the same base version', async () => {

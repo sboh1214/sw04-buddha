@@ -32,6 +32,7 @@ import {
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
   REVIEW_CHECKLIST_INCOMPLETE,
+  REVIEW_VERSION_NOT_LATEST,
   floorToMinute,
   marketChannel,
   marketCloseJobId,
@@ -155,9 +156,18 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
   /** The request a decision names (`requestId`): the pending one, or an id no market has. */
   const pendingId = async (marketId: string) =>
     (await requestsFor(marketId)).find((row) => row.status === 'pending')?.id ?? NO_REQUEST;
+  /** The market's 내용 버전 now (#399): what a screen reading it now would approve; 1 for none. */
+  const versionOf = async (marketId: string) =>
+    (
+      await t.db
+        .select({ version: schema.markets.contentVersion })
+        .from(schema.markets)
+        .where(eq(schema.markets.id, marketId))
+    )[0]?.version ?? 1;
   const approve = async (id: string, who: TestUser, payload: Record<string, unknown> = {}) =>
     post(`${marketUrl(id)}/approve`, who, {
       requestId: await pendingId(id),
+      version: await versionOf(id),
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '검수 통과',
       ...payload,
@@ -369,7 +379,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         kind: MARKET_REVIEW_APPROVAL_KIND,
         targetType: 'market',
         targetId: draft.id,
-        payload: { title: draft.title },
+        // The 내용 버전 submitted (#399): 1 at the creation, 2 with the liquidity version.
+        payload: { title: draft.title, version: 2 },
         requestedBy: creator.id,
         requestReason: MARKET_REVIEW_REQUEST_REASON,
         status: 'pending',
@@ -383,7 +394,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         actorId: creator.id,
         fromStatus: 'draft',
         toStatus: 'review',
-        payload: { approvalId: request!.id, leadCloseGapMinutes: 30 },
+        payload: { approvalId: request!.id, leadCloseGapMinutes: 30, version: 2 },
       });
       // One instant: the request's, the event's, the record's and the row's.
       expect(event.createdAt).toEqual(request!.requestedAt);
@@ -409,6 +420,13 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
           requestedBy: await actorOf(creator),
           requestedAt: request!.requestedAt.toISOString(),
         },
+        // Made by the creator's liquidity version (`draft.updatedAt` is its instant).
+        contentVersion: {
+          version: 2,
+          changedItems: ['liquidity'],
+          by: await actorOf(creator),
+          at: draft.updatedAt,
+        },
         createdBy: await actorOf(creator),
         editors: [await actorOf(creator)],
         sameCondition: [],
@@ -424,6 +442,11 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
             checklist: null,
             scheduledOpenBefore: null,
             scheduledOpenAfter: null,
+            version: 2,
+            author: null,
+            sinceVersion: null,
+            changedItems: null,
+            editors: null,
           },
         ],
       });
@@ -664,6 +687,347 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     );
   });
 
+  // --- 내용 버전 (#399, ADR-0220) --------------------------------------------------------------
+  /** A version error: VALIDATION_ERROR on `version`, 'not the latest version'. */
+  function expectNotLatest(res: Res, version: number) {
+    expect(res.statusCode).toBe(400);
+    expect(errorOf(res)).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: `The market is at content version ${String(version)}`,
+      details: [{ path: ['version'], message: REVIEW_VERSION_NOT_LATEST }],
+    });
+  }
+  /** The `newContentVersion` of the market's creation and edit records, oldest first. */
+  async function versionRecordsFor(marketId: string) {
+    const rows = await t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.targetId, marketId))
+      .orderBy(asc(schema.adminActions.createdAt));
+    return rows
+      .filter((row) => row.type === 'market_create' || row.type === 'market_update')
+      .map((row) => [row.type, row.adminId, row.payload?.['newContentVersion'] ?? null]);
+  }
+
+  it('approves only the 내용 버전 its screen read: after another admin’s edit an old screen is refused as not the latest, and the approval records the changes (#399 인수 1·2)', async () => {
+    const draft = await createDraft();
+    const review = detail(await submit(draft.id));
+    // 1 at the creation, 2 with the creator's liquidity version: what the screen shows.
+    expect(review.review.contentVersion).toEqual({
+      version: 2,
+      changedItems: ['liquidity'],
+      by: await actorOf(creator),
+      at: draft.updatedAt,
+    });
+    const seen = {
+      requestId: review.review.pending!.requestId,
+      version: review.review.contentVersion.version,
+    };
+    // Another admin sends it back and changes the NO condition: version 3.
+    expect((await revert(review.id, second)).statusCode).toBe(200);
+    const edited = await patch(marketUrl(review.id), second, { noCondition: '내리지 않으면 NO.' });
+    expect(edited.statusCode).toBe(200);
+    expect(detail(edited).review.contentVersion).toMatchObject({
+      version: 3,
+      changedItems: ['noCondition'],
+      by: await actorOf(second),
+    });
+    // The old screen is told the content changed — on the draft, and once submitted again.
+    expectNotLatest(await approve(review.id, third, seen), 3);
+    expect((await submit(review.id, second)).statusCode).toBe(200);
+    expectNotLatest(await approve(review.id, third, seen), 3);
+    // The new request with the old version: still the version first.
+    expectNotLatest(await approve(review.id, third, { version: seen.version }), 3);
+    expect((await marketRow(review.id)).status).toBe('review');
+    expect((await requestsFor(review.id)).map((row) => row.status)).toEqual([
+      'rejected',
+      'pending',
+    ]);
+    expect((await eventsFor(review.id)).map((event) => event.type)).not.toContain('approved');
+    expect((await reviewActionsFor(review.id)).map((row) => row.type)).not.toContain(
+      'market_approve',
+    );
+
+    // Read again, version 3 is approved: the record names it, its author (the creator, who wrote
+    // version 1), its changes and their admins.
+    const res = await approve(review.id, third, { version: 3 });
+    expect(res.statusCode).toBe(200);
+    const [, request] = await requestsFor(review.id);
+    const record = {
+      approvalId: request!.id,
+      version: 3,
+      authorId: creator.id,
+      sinceVersion: null,
+      changedItems: ['noCondition', 'liquidity'],
+      editorIds: [creator.id, second.id],
+    };
+    expect((await eventsFor(review.id)).at(-1)).toMatchObject({
+      type: 'approved',
+      actorId: third.id,
+      payload: record,
+    });
+    expect((await reviewActionsFor(review.id)).at(-1)).toMatchObject({
+      adminId: third.id,
+      type: 'market_approve',
+      payload: record,
+    });
+    const shown = detail(res).review;
+    expect(shown.createdBy).toEqual(await actorOf(creator));
+    expect(shown.log[0]).toMatchObject({
+      type: 'approved',
+      actor: await actorOf(third),
+      version: 3,
+      author: await actorOf(creator),
+      sinceVersion: null,
+      changedItems: ['noCondition', 'liquidity'],
+      editors: [await actorOf(creator), await actorOf(second)],
+    });
+    expect(shown.log.map((entry) => [entry.type, entry.version])).toEqual([
+      ['approved', 3],
+      ['submitted', 3],
+      ['reverted', null],
+      ['submitted', 2],
+    ]);
+
+    // Sent back from SCHEDULED, its YES condition changed by the third admin (version 4) and
+    // approved again: the record counts from the version approved before, 3 — version 4's item
+    // and admin alone.
+    expect((await revert(review.id, creator)).statusCode).toBe(200);
+    expect(
+      (await patch(marketUrl(review.id), third, { yesCondition: `${review.yesCondition} 고침` }))
+        .statusCode,
+    ).toBe(200);
+    expect((await submit(review.id, second)).statusCode).toBe(200);
+    expectNotLatest(await approve(review.id, second, { version: 3 }), 4);
+    const again = await approve(review.id, second, { version: 4 });
+    expect(again.statusCode).toBe(200);
+    const [, , latest] = await requestsFor(review.id);
+    const reapproval = {
+      approvalId: latest!.id,
+      version: 4,
+      authorId: creator.id,
+      sinceVersion: 3,
+      changedItems: ['yesCondition'],
+      editorIds: [third.id],
+    };
+    expect((await eventsFor(review.id)).at(-1)).toMatchObject({
+      type: 'approved',
+      actorId: second.id,
+      payload: reapproval,
+    });
+    expect((await reviewActionsFor(review.id)).at(-1)).toMatchObject({
+      adminId: second.id,
+      type: 'market_approve',
+      payload: reapproval,
+    });
+    expect(detail(again).review.log[0]).toMatchObject({
+      type: 'approved',
+      actor: await actorOf(second),
+      version: 4,
+      author: await actorOf(creator),
+      sinceVersion: 3,
+      changedItems: ['yesCondition'],
+      editors: [await actorOf(third)],
+    });
+    // The earlier approval's record stays as it was written.
+    expect(
+      detail(again).review.log.find((entry) => entry.version === 3 && entry.type === 'approved'),
+    ).toMatchObject({
+      sinceVersion: null,
+      editors: [await actorOf(creator), await actorOf(second)],
+    });
+  });
+
+  it('makes a version of a 질문 item, a source, a time and the liquidity — not of the scheduled open, the category, the tags, the slug or an unchanged value (#399)', async () => {
+    const draft = await createDraft();
+    const close = Date.parse(draft.closeAt);
+    const other = await createCategory(t.db, { slug: 'society', nameKo: '사회' });
+    for (const body of [
+      { scheduledOpenAt: iso(close - 3 * DAY_MS) },
+      { tags: ['검수', '버전'] },
+      { slug: `content-version-${String(drafts)}` },
+      { categoryId: other.id },
+      { title: ` ${draft.title} `, noCondition: draft.noCondition },
+    ]) {
+      const res = await patch(marketUrl(draft.id), second, body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(200);
+      expect(detail(res).review.contentVersion.version).toBe(2);
+    }
+    for (const [body, changed] of [
+      [{ closeAt: iso(close - HOUR_MS) }, ['closeAt']],
+      [{ primarySource: { name: '통계청', url: 'https://kostat.go.kr' } }, ['primarySource']],
+      [
+        { title: '바꾼 질문', noCondition: '바뀐 NO', scheduledOpenAt: iso(close - 4 * DAY_MS) },
+        ['title', 'noCondition'],
+      ],
+    ] as const) {
+      const res = await patch(marketUrl(draft.id), second, body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(200);
+      expect(detail(res).review.contentVersion).toMatchObject({ changedItems: changed });
+    }
+    const liquidity = await post(`${marketUrl(draft.id)}/liquidity-settings`, creator, {
+      baseVersion: 1,
+      reason: '예산을 늘린다',
+      settings: {
+        budgetCoin: '20000',
+        maxLossCoin: '5000',
+        b: 100,
+        levels: 3,
+        quantity: 10,
+        safetyTicks: 1,
+      },
+    });
+    expect(liquidity.statusCode).toBe(200);
+    expect(detail(liquidity).review.contentVersion).toMatchObject({
+      version: 6,
+      changedItems: ['liquidity'],
+      by: await actorOf(creator),
+    });
+    expect((await marketRow(draft.id)).contentVersion).toBe(6);
+    // The records: a version where one was made, and only there.
+    const created = (v: number, items: string[]) => ({ version: v, changedItems: items });
+    expect(await versionRecordsFor(draft.id)).toEqual([
+      ['market_create', creator.id, created(1, [])],
+      ['market_update', creator.id, created(2, ['liquidity'])],
+      ['market_update', second.id, null],
+      ['market_update', second.id, null],
+      ['market_update', second.id, null],
+      ['market_update', second.id, null],
+      ['market_update', second.id, null],
+      ['market_update', second.id, created(3, ['closeAt'])],
+      ['market_update', second.id, created(4, ['primarySource'])],
+      ['market_update', second.id, created(5, ['title', 'noCondition'])],
+      ['market_update', creator.id, created(6, ['liquidity'])],
+    ]);
+  });
+
+  it('reads a market approved before #399 as an approval of version 1, and the next approval counts from it (#399 인수 4)', async () => {
+    const { market } = await createScheduledMarket(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      approvedBy: third.id,
+      withoutLiquidity: true,
+      scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
+    });
+    const before = detail(await get(marketUrl(market.id))).review;
+    // Its content as migration 0089 found it: version 1, which no record names.
+    expect(before.contentVersion).toEqual({ version: 1, changedItems: [], by: null, at: null });
+    expect(
+      before.log.map((entry) => [
+        entry.type,
+        entry.version,
+        entry.sinceVersion,
+        entry.changedItems,
+        entry.editors,
+      ]),
+    ).toEqual([
+      ['approved', 1, null, null, null],
+      ['submitted', 1, null, null, null],
+    ]);
+    // Nor its author: the approval recorded none.
+    expect(before.log[0]!.author).toBeNull();
+    // Sent back, given its liquidity and edited by another admin, then approved again.
+    expect((await revert(market.id, second)).statusCode).toBe(200);
+    await configureLiquidity(market.id, second);
+    expect(
+      (await patch(marketUrl(market.id), second, { noCondition: '고친 NO 조건' })).statusCode,
+    ).toBe(200);
+    expect((await submit(market.id, second)).statusCode).toBe(200);
+    const res = await approve(market.id, creator, { version: 3 });
+    expect(res.statusCode).toBe(200);
+    expect(detail(res).status).toBe('scheduled');
+    expect(detail(res).review.log[0]).toMatchObject({
+      type: 'approved',
+      actor: await actorOf(creator),
+      version: 3,
+      author: await actorOf(creator),
+      sinceVersion: 1,
+      changedItems: ['noCondition', 'liquidity'],
+      editors: [await actorOf(second)],
+    });
+  });
+
+  it('records the changes as unrecorded, never as none, when an edit from before #399 falls since the last approval or the creation (#399, ADR-0220 I-7)', async () => {
+    /** An edit record as written before #399: no version made, no version in its snapshot. */
+    const legacyEdit = (marketId: string, admin: TestUser, at: Date) =>
+      t.db.insert(schema.adminActions).values({
+        adminId: admin.id,
+        type: 'market_update',
+        targetType: 'market',
+        targetId: marketId,
+        payload: {
+          before: { noCondition: '예전 NO 조건' },
+          after: { noCondition: '고친 NO 조건' },
+          reason: '#399 전의 수정',
+        },
+        createdAt: at,
+      });
+    // Never approved, edited by another admin before #399: its version approved, its changes
+    // unrecorded (the factory's liquidity made version 2 and wrote no record of it).
+    const { market: draft } = await createMarketInReview(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+    });
+    await legacyEdit(draft.id, second, new Date(Date.now() - HOUR_MS));
+    const version = await versionOf(draft.id);
+    const first = await approve(draft.id, third);
+    expect(first.statusCode).toBe(200);
+    const unrecorded = { authorId: creator.id, changedItems: null, editorIds: null };
+    expect((await eventsFor(draft.id)).at(-1)!.payload).toMatchObject({
+      ...unrecorded,
+      version,
+      sinceVersion: null,
+    });
+    expect(detail(first).review.log[0]).toMatchObject({
+      type: 'approved',
+      version,
+      author: await actorOf(creator),
+      sinceVersion: null,
+      changedItems: null,
+      editors: null,
+    });
+
+    // Approved before #399, then sent back and edited before #399 too: the same, from version 1.
+    const { market: approved } = await createScheduledMarket(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      approvedBy: third.id,
+      withoutLiquidity: true,
+      scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
+    });
+    expect((await revert(approved.id, second)).statusCode).toBe(200);
+    await legacyEdit(approved.id, second, new Date());
+    await configureLiquidity(approved.id, second);
+    expect((await submit(approved.id, second)).statusCode).toBe(200);
+    const again = await approve(approved.id, creator, { version: 2 });
+    expect(again.statusCode).toBe(200);
+    expect((await eventsFor(approved.id)).at(-1)!.payload).toMatchObject({
+      ...unrecorded,
+      version: 2,
+      sinceVersion: 1,
+    });
+    // An edit from before the previous approval is that approval's, not this one's: recorded.
+    const earlier = await createScheduledMarket(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      approvedBy: third.id,
+      withoutLiquidity: true,
+      scheduledOpenAt: new Date(floorToMinute(Date.now()) + DAY_MS),
+    });
+    await legacyEdit(earlier.market.id, second, new Date(Date.now() - DAY_MS));
+    expect((await revert(earlier.market.id, second)).statusCode).toBe(200);
+    await configureLiquidity(earlier.market.id, second);
+    expect((await submit(earlier.market.id, second)).statusCode).toBe(200);
+    const recorded = await approve(earlier.market.id, creator, { version: 2 });
+    expect(recorded.statusCode).toBe(200);
+    expect((await eventsFor(earlier.market.id)).at(-1)!.payload).toMatchObject({
+      version: 2,
+      sinceVersion: 1,
+      changedItems: ['liquidity'],
+      editorIds: [second.id],
+    });
+  });
+
   it('refuses an incomplete checklist and a blank reason before anything is read', async () => {
     const { market, request } = await createMarketInReview(t.db, {
       createdBy: creator.id,
@@ -848,6 +1212,11 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         checklist: null,
         scheduledOpenBefore: null,
         scheduledOpenAfter: null,
+        version: null,
+        author: null,
+        sinceVersion: null,
+        changedItems: null,
+        editors: null,
       });
       // A draft is not public before or after: nothing is published.
       await sleep(100);
@@ -1181,7 +1550,17 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         checklist: null,
         scheduledOpenBefore: before,
         scheduledOpenAfter: earlier,
+        version: null,
+        author: null,
+        sinceVersion: null,
+        changedItems: null,
+        editors: null,
       });
+      // No new 내용 버전 (#399, M15-D10: the scheduled open changes with a reason, not a review).
+      expect(shown.review.contentVersion.version).toBe(market.review.contentVersion.version);
+      expect((await marketRow(market.id)).contentVersion).toBe(
+        market.review.contentVersion.version,
+      );
       // The status again with the unchanged key, as an edit of an open market: viewers refetch.
       await waitForMessages(received, 1, 'market:status of the reschedule');
       expect(JSON.parse(received[0]!)).toMatchObject({
@@ -1619,6 +1998,13 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     const shown = detail(await get(marketUrl(draft.id)));
     expect(shown.review).toEqual({
       pending: null,
+      // 1 at the creation, 2 with the liquidity version, then a version per title (#399).
+      contentVersion: {
+        version: 5,
+        changedItems: ['title'],
+        by: await actorOf(second),
+        at: shown.updatedAt,
+      },
       createdBy: await actorOf(creator),
       editors: [await actorOf(creator), await actorOf(second)],
       sameCondition: listed,

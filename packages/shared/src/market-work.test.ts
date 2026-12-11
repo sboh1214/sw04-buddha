@@ -69,6 +69,7 @@ const SNAPSHOT_KEYS = [
   'priceProtectionTicks',
   'currentLiquidityVersion',
   'openedLiquidityVersion',
+  'contentVersion',
 ];
 
 /** A snapshot as `snapshot()` writes it. */
@@ -104,6 +105,7 @@ function snapshotOf(overrides: Record<string, unknown> = {}): Record<string, unk
     priceProtectionTicks: 10,
     currentLiquidityVersion: 1,
     openedLiquidityVersion: 1,
+    contentVersion: 1,
     ...overrides,
   };
 }

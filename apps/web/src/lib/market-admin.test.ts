@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import {
   AUDIT_FAILURE_KINDS,
   CATEGORY_UNSELECTABLE_REASONS,
+  CONTENT_VERSION_ITEMS,
   MARKET_CANCEL_SOURCES,
   MARKET_EVENT_TYPES,
   MARKET_NO_FILL_CANCEL_REASON,
@@ -38,6 +39,8 @@ import {
   PAUSE_REASON_LABEL,
   PAUSE_REVIEW_RESULT_LABEL,
   RULE_VERSION_ITEM_LABEL,
+  CONTENT_VERSION_ITEM_LABEL,
+  contentVersionItemList,
   SETTLEMENT_STEP_LABEL,
   SETTLEMENT_STEP_STATUS_LABEL,
   SETTLEMENT_STEP_STATUS_PALETTE,
@@ -1060,6 +1063,20 @@ describe('the rule-version items (#80, ADR-0101)', () => {
     }
     expect(ruleVersionItemList(['judgementTimeZone', 'title', 'title'])).toBe(
       '질문 · 판정 기준 시간대',
+    );
+  });
+
+  it('names every 내용 버전 item as the rule-version items, the liquidity its own (#399)', () => {
+    expect(Object.keys(CONTENT_VERSION_ITEM_LABEL).sort()).toEqual(
+      [...CONTENT_VERSION_ITEMS].sort(),
+    );
+    for (const item of CONTENT_VERSION_ITEMS) {
+      expect(CONTENT_VERSION_ITEM_LABEL[item], item).toBe(
+        item === 'liquidity' ? '봇 설정·배정 예산' : RULE_VERSION_ITEM_LABEL[item],
+      );
+    }
+    expect(contentVersionItemList(['liquidity', 'judgementTimeZone', 'title', 'title'])).toBe(
+      '질문 · 판정 기준 시간대 · 봇 설정·배정 예산',
     );
   });
 

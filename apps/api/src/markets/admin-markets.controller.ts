@@ -199,8 +199,9 @@ export class AdminMarketsController {
     operationId: 'adminGetMarket',
     summary:
       'One market with its tags, exposure, settlement steps, event log, what the open-items ' +
-      'check finds missing, its review (the pending request, the creator, the editors, the ' +
-      'unfinished markets with the same conditions and the review log), its rule versions with ' +
+      'check finds missing, its review (the pending request, the content version an approval ' +
+      'names, the creator, the editors, the unfinished markets with the same conditions and the ' +
+      'review log), its rule versions with ' +
       'who asked for and made each and its supplement requests (the waiting one and the log)',
   })
   @ApiData(adminMarketSchema)
@@ -313,15 +314,17 @@ export class AdminMarketsController {
     operationId: 'adminApproveMarket',
     summary:
       'review → scheduled (승인) by any one admin — its creator, an editor or its submitter too ' +
-      '— every checklist item confirmed, with a reason; the open-items check and the close ' +
-      'are checked again. The market becomes public as scheduled — and opens at once (status ' +
-      'open) when its scheduled open has passed; otherwise it opens at its scheduled open',
+      '— of the content version the screen read, which must be the current one, every ' +
+      'checklist item confirmed, with a reason; the open-items check and the close are checked ' +
+      'again. The market becomes public as scheduled — and opens at once (status open) when its ' +
+      'scheduled open has passed; otherwise it opens at its scheduled open',
   })
   @ApiData(adminMarketSchema)
-  // VALIDATION_ERROR names, from the body, `requestId`, `checklist` ('every item must be
-  // confirmed'; an unknown item at `checklist.N`) or `reason` (blank, over 500), before anything
-  // is read; then `status` (not in review), `requestId` 'unknown' (no request of this market's
-  // review) and, after the checks below, `closeAt` ('must be in the future').
+  // VALIDATION_ERROR names, from the body, `requestId`, `version`, `checklist` ('every item must
+  // be confirmed'; an unknown item at `checklist.N`) or `reason` (blank, over 500), before
+  // anything is read; then `version` 'not the latest version' (#399: the market's 내용 버전 is
+  // another — whatever its status), `status` (not in review), `requestId` 'unknown' (no request
+  // of this market's review) and, after the checks below, `closeAt` ('must be in the future').
   // APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'], message}`: `retracted`/`decided`
   // when `requestId` names a request no longer pending (a market sent back and submitted again).
   // The creator, an editor and the submitter are not refused (ADR-0219: the review is one

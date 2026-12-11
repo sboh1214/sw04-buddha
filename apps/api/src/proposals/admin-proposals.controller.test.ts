@@ -207,9 +207,10 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
     await prepareMarketMakerOpening(t.db, marketId);
     const submitted = await marketPost('submit', admin);
     expect(submitted.statusCode, submitted.body).toBe(200);
-    const pending = submitted.json<{ data: AdminMarket }>().data.review.pending;
+    const { pending, contentVersion } = submitted.json<{ data: AdminMarket }>().data.review;
     const approved = await marketPost('approve', second, {
       requestId: pending!.requestId,
+      version: contentVersion.version,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '검수 통과',
     });

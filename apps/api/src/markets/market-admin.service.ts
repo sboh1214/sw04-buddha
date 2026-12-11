@@ -25,6 +25,7 @@ import {
 } from '@buddha/db';
 import {
   categoryUnselectableReason,
+  changedContentItems,
   changedRuleVersionItems,
   decodeKeyset,
   DISPUTE_WINDOW_SETTING,
@@ -35,6 +36,7 @@ import {
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_TAGS_MIN,
   PRICE_PROTECTION_TICKS_SETTING,
+  REVIEW_VERSION_NOT_LATEST,
   marketSlugSchema,
   missingOpenItems,
   rulesEditedPayload,
@@ -54,6 +56,7 @@ import {
   type ApproveMarketReviewBody,
   type CategoryUnselectableReason,
   type ChangePriceProtectionBody,
+  type ContentVersionRecord,
   type CreateMarketBody,
   type CursorQuery,
   type MarketApprovedPayload,
@@ -115,6 +118,7 @@ import {
 } from './market-item-rules.js';
 import { lockMarket } from './market-lock.js';
 import {
+  approvedContentChanges,
   approvedReviewRequestId,
   listMarketReviews,
   marketEditors,
@@ -487,6 +491,8 @@ export function decisionInstant(request: ApprovalRequest): Date {
  * 14). The rule items (`ruleItemsOf`) and the times (`timesOf`, #22) are in it whole, with the
  * lead-close gap the market was last checked against, so an edit of any of them moves it, and its
  * 가격 보호 폭 (#119). A supplement's approval records the market before and after with it too (#80).
+ * Its 내용 버전 too (#399) — a count of the items above, so never a 바뀐 항목 of the history
+ * (MARKET_SNAPSHOT_IGNORED_FIELDS).
  */
 export function snapshot(
   row: MarketRow,
@@ -513,6 +519,7 @@ export function snapshot(
     priceProtectionTicks: row.priceProtectionTicks,
     currentLiquidityVersion: row.currentLiquidityVersion,
     openedLiquidityVersion: row.openedLiquidityVersion,
+    contentVersion: row.contentVersion,
   };
 }
 
@@ -745,7 +752,14 @@ export class MarketAdminService {
       type: 'market_create',
       targetType: 'market',
       targetId: row.id,
-      payload: { after: snapshot(row, tags, sources) },
+      // 내용 버전 1 (#399, ADR-0220): its writer and instant are this record's.
+      payload: {
+        after: snapshot(row, tags, sources),
+        newContentVersion: {
+          version: row.contentVersion,
+          changedItems: [],
+        } satisfies ContentVersionRecord,
+      },
       createdAt,
     });
     // Read the detail inside the transaction, as every other write path does: after the
@@ -868,11 +882,11 @@ export class MarketAdminService {
       ...timesOf(current),
       closeAt: current.closeAt.toISOString(),
     };
+    const storedContent = ruleContentOf(current, currentSources);
     if (afterOpen) {
       // #80: the rule version's items stay as the open recorded them or a supplement since made
       // them, and a live market keeps the tags its review required.
-      const stored = ruleContentOf(current, currentSources);
-      const changed = changedRuleVersionItems(stored, withContent(stored, body));
+      const changed = changedRuleVersionItems(storedContent, withContent(storedContent, body));
       if (changed.length > 0) {
         throw supplementOnlyWhileOpen(changed, current.ruleVersion, current.status);
       }
@@ -885,7 +899,12 @@ export class MarketAdminService {
       }
     }
     // An open or paused market's version items are its stored ones (refused above otherwise),
-    // so what follows writes them for a draft alone.
+    // so what follows writes them for a draft alone — and a draft's change of a 내용 버전 item
+    // makes the next version in the same UPDATE (#399, ADR-0220; the scheduled open, the
+    // category, the tags, the image and the slug make none).
+    const contentChanges = afterOpen
+      ? []
+      : changedContentItems(storedContent, withContent(storedContent, body));
     const items = afterOpen ? before : withRuleItems(before, body);
     const times = afterOpen ? storedTimes : withTimes(storedTimes, body);
     if (
@@ -947,6 +966,7 @@ export class MarketAdminService {
       if (body.judgementTimeZone !== undefined) {
         set.judgementTimeZone = timeSet.judgementTimeZone;
       }
+      if (contentChanges.length > 0) set.contentVersion = current.contentVersion + 1;
     }
 
     let row: MarketRow | undefined;
@@ -1002,7 +1022,19 @@ export class MarketAdminService {
       type: 'market_update',
       targetType: 'market',
       targetId: current.id,
-      payload: { before: beforeSnapshot, after: afterSnapshot, ...markOf(mark) },
+      payload: {
+        before: beforeSnapshot,
+        after: afterSnapshot,
+        ...(contentChanges.length > 0
+          ? {
+              newContentVersion: {
+                version: row.contentVersion,
+                changedItems: contentChanges,
+              } satisfies ContentVersionRecord,
+            }
+          : {}),
+        ...markOf(mark),
+      },
       createdAt: now,
     });
     // Gated twice, so a no-op PATCH costs no viewer a request. Of the statuses an edit reaches,
@@ -1028,8 +1060,9 @@ export class MarketAdminService {
    * the market's or the release setting's, `priceProtection`), OPEN_ITEMS_MISSING naming every
    * missing item; then a close still ahead (`closeAt`, 'must be in the future'): what
    * the market lacks comes first. The scheduled open is not asked: a market approved after it opens
-   * at the approval (#21, ADR-0100). Opens the `market_review` request (#171; payload `{title}`),
-   * moves the market with a `submitted` event naming the request and the gap the check used — which
+   * at the approval (#21, ADR-0100). Opens the `market_review` request (#171; payload `{title,
+   * version}`, the 내용 버전 submitted, #399), moves the market with a `submitted` event naming the
+   * request, the version and the gap the check used — which
    * the market keeps (`lead_close_gap_minutes`), so the approval checks with the same one and the
    * open keeps it — stores the width it checked (`price_protection_ticks`, fixed from here on but
    * for the after-open change, `changePriceProtection`; migration 0062) and writes `market_submit`
@@ -1047,9 +1080,9 @@ export class MarketAdminService {
    * `submit`'s work inside the caller's transaction, answering the row in REVIEW, the request it
    * opened, and the tags and sources it checked. The seed opening's prepare (ADR-0213) submits
    * through it as its last step, `mark` naming its batch in the `market_submit` record and in the
-   * request's payload `{title, bulkBatchId, liquidityVersion}` — immutable (migration 0021), so the
-   * batch's approval can tell its requests (`not_in_batch`), and the version pinned for the
-   * allocation, which checks an explicit pin (`allocateMarketMakerInitial`).
+   * request's payload `{title, version, bulkBatchId, liquidityVersion}` — immutable (migration
+   * 0021), so the batch's approval can tell its requests (`not_in_batch`), and the version pinned
+   * for the allocation, which checks an explicit pin (`allocateMarketMakerInitial`).
    */
   private async submitIn(
     tx: Tx,
@@ -1071,13 +1104,15 @@ export class MarketAdminService {
         kind: MARKET_REVIEW_APPROVAL_KIND,
         targetType: 'market',
         targetId: id,
+        // The 내용 버전 submitted (#399, ADR-0220), which the batch's approval names.
         payload: mark
           ? {
               title: current.title,
+              version: current.contentVersion,
               bulkBatchId: mark.bulkBatchId,
               liquidityVersion: current.currentLiquidityVersion,
             }
-          : { title: current.title },
+          : { title: current.title, version: current.contentVersion },
         requestedBy: adminId,
         reason: MARKET_REVIEW_REQUEST_REASON,
       },
@@ -1091,7 +1126,11 @@ export class MarketAdminService {
       to: 'review',
       type: 'submitted',
       actorId: adminId,
-      payload: { approvalId: request.id, leadCloseGapMinutes } satisfies MarketSubmittedPayload,
+      payload: {
+        approvalId: request.id,
+        leadCloseGapMinutes,
+        version: current.contentVersion,
+      } satisfies MarketSubmittedPayload,
       at: now,
       set: { leadCloseGapMinutes, priceProtectionTicks },
     });
@@ -1107,18 +1146,25 @@ export class MarketAdminService {
   }
 
   /**
-   * 승인 (#78; #172 items 4·5): review → scheduled. Anything but REVIEW is refused naming `status`
-   * — so of an approval and another write at once, the second finds what the first left. Then the
-   * request the admin reviewed, which must still be the pending one (`assertReviewedRequest`: a
-   * market sent back and submitted again is a new request), then the open-items check again at the
-   * gap the submission stored — a category hidden since refuses it (OPEN_ITEMS_MISSING) — and a
-   * close still ahead (`closeAt`). The checklist was complete when the body parsed
-   * (VALIDATION_ERROR on `checklist` before anything is read); the `approved` event and
+   * 승인 (#78; #172 items 4·5): review → scheduled. First the 내용 버전 the admin's screen read
+   * (#399, ADR-0220; N07 §4.3 '최신 버전을 승인'): anything but the market's current one is refused
+   * on `version`, REVIEW_VERSION_NOT_LATEST — whatever the status, so an admin whose screen is
+   * behind another's edit is told the content changed. Then anything but REVIEW is refused naming
+   * `status` — so of an approval and another write at once, the second finds what the first left.
+   * Then the request the admin reviewed, which must still be the pending one
+   * (`assertReviewedRequest`: a market sent back and submitted again is a new request), then the
+   * open-items check again at the gap the submission stored — a category hidden since refuses it
+   * (OPEN_ITEMS_MISSING) — and a close still ahead (`closeAt`). The checklist was complete when the
+   * body parsed (VALIDATION_ERROR on `checklist` before anything is read); the `approved` event and
    * `market_approve` keep it in MARKET_REVIEW_CHECKLIST order, with the request and the reason the
-   * request's decision keeps too. Any one admin approves — the creator, an editor and the
-   * submitter too (ADR-0219, N07 §4.3: the review is one admin's, ONE_ADMIN_APPROVAL_KINDS; they
-   * stay a record in `AdminMarket.review` and the 검수 기록); ApprovalService still refuses a
-   * non-admin (FORBIDDEN) and a request decided or retracted already.
+   * request's decision keeps too, and the record of N07 §4.3 (MarketApprovedPayload): the approved
+   * version, its author (the creator), the one the market's previous approval approved, the items
+   * the versions between changed and the admins who made them (`approvedContentChanges`; null
+   * where an edit from before #399 left them unrecorded). Any one admin approves — the creator,
+   * an editor and the submitter too (ADR-0219, N07 §4.3: the review is one admin's,
+   * ONE_ADMIN_APPROVAL_KINDS; they stay a record in `AdminMarket.review` and the 검수 기록);
+   * ApprovalService still refuses a non-admin (FORBIDDEN) and a request decided or retracted
+   * already.
    *
    * Approved at or after its scheduled open, the market opens in the same transaction at the
    * decision instant (#21, ADR-0100; ADR-0093 decision 2 #172 item 6 '승인하는 즉시 연다'):
@@ -1138,6 +1184,15 @@ export class MarketAdminService {
     const { market, now, closeAt, openJobAt } = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
+      // The content first (#399, ADR-0220): a screen that read another version is told so, the
+      // status it then has notwithstanding.
+      if (body.version !== current.contentVersion) {
+        throw fieldError(
+          'version',
+          `The market is at content version ${String(current.contentVersion)}`,
+          REVIEW_VERSION_NOT_LATEST,
+        );
+      }
       if (current.status !== 'review') throw wrongStatus(current.status);
       const request = await pendingReview(tx, id);
       await assertReviewedRequest(tx, id, request, body.requestId);
@@ -1155,10 +1210,20 @@ export class MarketAdminService {
       const decided = await this.approvals.approve(adminId, request.id, body.reason, tx);
       const now = decisionInstant(decided);
       assertFutureCloseAt(current.closeAt, now);
+      // What changed to the approved version since the market's last approval, if any (a market
+      // sent back from SCHEDULED, edited and approved again), else since version 1 — unrecorded
+      // (null) where an edit from before #399 falls in between.
+      const changes = await approvedContentChanges(tx, id, current.contentVersion);
       const detail = {
         approvalId: request.id,
         checklist: MARKET_REVIEW_CHECKLIST.filter((item) => body.checklist.includes(item)),
         reason: body.reason,
+        version: current.contentVersion,
+        // The 작성자 (N07 §4.3): the creator, who wrote version 1.
+        authorId: current.createdBy,
+        sinceVersion: changes.sinceVersion,
+        changedItems: changes.changedItems,
+        editorIds: changes.editorIds,
       } satisfies MarketApprovedPayload;
       const scheduled = await this.transition(tx, current, {
         to: 'scheduled',
@@ -1598,6 +1663,11 @@ export class MarketAdminService {
           },
         },
         reason: body.reason,
+        // `setMarketLiquidity` made the next 내용 버전 in its UPDATE, under this lock (#399).
+        newContentVersion: {
+          version: current.contentVersion + 1,
+          changedItems: ['liquidity'],
+        } satisfies ContentVersionRecord,
         ...markOf(mark),
       },
       createdAt: version.createdAt,

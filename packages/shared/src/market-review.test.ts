@@ -17,16 +17,23 @@ import {
   MARKET_REVIEW_EVENT_TYPES,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_REVIEW_UNFINISHED_STATUSES,
+  CONTENT_VERSION_ITEMS,
+  LEGACY_CONTENT_VERSION,
   REVIEW_CHECKLIST_INCOMPLETE,
+  REVIEW_VERSION_NOT_LATEST,
   adminMarketReviewItemSchema,
   adminMarketReviewSchema,
   approveMarketReviewBodySchema,
+  changedContentItems,
+  contentItemsInOrder,
   isCompleteReviewChecklist,
   marketReviewLogEntrySchema,
   rejectMarketReviewBodySchema,
+  recordedContentVersion,
   rescheduleMarketOpenBodySchema,
   revertMarketBodySchema,
 } from './market-review.js';
+import { RULE_VERSION_ITEMS, type MarketRuleContent } from './market-supplement.js';
 
 const at = '2026-11-01T00:00:00.000Z';
 const account = 'admin-1';
@@ -128,6 +135,7 @@ describe('isCompleteReviewChecklist', () => {
 describe('approveMarketReviewBodySchema', () => {
   const body = {
     requestId,
+    version: 3,
     checklist: [...MARKET_REVIEW_CHECKLIST],
     reason: ' 기준과 출처가 분명함 ',
     expectedAccountId: account,
@@ -211,6 +219,80 @@ describe('approveMarketReviewBodySchema', () => {
         'requestId',
       );
     }
+  });
+
+  it('names the 내용 버전 its admin saw, a whole number from 1 (#399, ADR-0220)', () => {
+    expect(approveMarketReviewBodySchema.parse({ ...body, version: 1 }).version).toBe(1);
+    for (const version of [undefined, null, 0, -1, 1.5, '3', 2_147_483_648]) {
+      expect(paths(approveMarketReviewBodySchema.safeParse({ ...body, version }))).toEqual([
+        'version',
+      ]);
+    }
+  });
+});
+
+describe('내용 버전 (#399, ADR-0220, M15-D10)', () => {
+  const content: MarketRuleContent = {
+    title: '코스피 3000?',
+    description: '설명',
+    yesCondition: '넘으면 YES',
+    noCondition: '아니면 NO',
+    eventDeadline: null,
+    primarySource: { name: '거래소', url: '' },
+    fallbackSources: [],
+    fallbackCondition: '',
+    longDelayDays: null,
+    delayHandling: '',
+    scheduledOpenAt: '2026-11-02T00:00:00.000Z',
+    closeAt: '2026-11-03T00:00:00.000Z',
+    scheduledAnnouncementAt: null,
+    scheduledJudgementAt: null,
+    judgementTimeZone: 'Asia/Seoul',
+  };
+
+  it('counts every rule-version item but the scheduled open, and the liquidity version', () => {
+    expect(CONTENT_VERSION_ITEMS).toEqual([
+      ...RULE_VERSION_ITEMS.filter((item) => item !== 'scheduledOpenAt'),
+      'liquidity',
+    ]);
+    // The category, tags, image and slug are no version item (#399).
+    for (const item of ['categorySlug', 'tags', 'imageUrl', 'slug', 'scheduledOpenAt']) {
+      expect(CONTENT_VERSION_ITEMS as readonly string[]).not.toContain(item);
+    }
+  });
+
+  it('names the changed content items, never the scheduled open', () => {
+    expect(changedContentItems(content, content)).toEqual([]);
+    expect(
+      changedContentItems(content, { ...content, scheduledOpenAt: '2026-11-02T01:00:00.000Z' }),
+    ).toEqual([]);
+    expect(
+      changedContentItems(content, {
+        ...content,
+        title: ' 코스피 3000? ',
+        noCondition: '바뀜',
+        closeAt: '2026-11-04T00:00:00.000Z',
+        scheduledOpenAt: null,
+      }),
+    ).toEqual(['noCondition', 'closeAt']);
+    expect(changedContentItems(content, { ...content, title: '코스피 3100?' })).toEqual(['title']);
+  });
+
+  it('orders a union of changes once each', () => {
+    expect(contentItemsInOrder(['liquidity', 'closeAt', 'title', 'closeAt'])).toEqual([
+      'title',
+      'closeAt',
+      'liquidity',
+    ]);
+    expect(contentItemsInOrder([])).toEqual([]);
+  });
+
+  it('reads a submission or approval from before #399 as version 1', () => {
+    expect(LEGACY_CONTENT_VERSION).toBe(1);
+    expect(recordedContentVersion({ version: 4 })).toBe(4);
+    for (const payload of [null, undefined, {}, { version: 0 }, { version: '2' }, { version: 1.5 }])
+      expect(recordedContentVersion(payload)).toBe(LEGACY_CONTENT_VERSION);
+    expect(REVIEW_VERSION_NOT_LATEST).toBe('not the latest version');
   });
 });
 
@@ -325,6 +407,11 @@ describe('the review read models', () => {
     checklist: null,
     scheduledOpenBefore: null,
     scheduledOpenAfter: null,
+    version: 2,
+    author: null,
+    sinceVersion: null,
+    changedItems: null,
+    editors: null,
   };
   const rescheduled = {
     ...submitted,
@@ -335,6 +422,7 @@ describe('the review read models', () => {
     reason: '일찍 연다',
     scheduledOpenBefore: at,
     scheduledOpenAfter: '2026-10-31T00:00:00.000Z',
+    version: null,
   };
 
   it('parses a log entry of each type, the fields its type carries none of null', () => {
@@ -347,8 +435,29 @@ describe('the review read models', () => {
       toStatus: 'scheduled',
       reason: '확인함',
       checklist: [...MARKET_REVIEW_CHECKLIST],
+      author: closed,
+      sinceVersion: 1,
+      changedItems: ['closeAt', 'liquidity'],
+      editors: [actor, closed],
     };
     expect(marketReviewLogEntrySchema.parse(approved)).toEqual(approved);
+    // Its changes partly unrecorded (an edit from before #399): the version and the author.
+    const unrecorded = { ...approved, changedItems: null, editors: null };
+    expect(marketReviewLogEntrySchema.parse(unrecorded)).toEqual(unrecorded);
+    // An approval from before #399: version 1, its author and changes unrecorded.
+    const legacy = {
+      ...approved,
+      version: 1,
+      author: null,
+      sinceVersion: null,
+      changedItems: null,
+      editors: null,
+    };
+    expect(marketReviewLogEntrySchema.parse(legacy)).toEqual(legacy);
+    expect(
+      marketReviewLogEntrySchema.safeParse({ ...approved, changedItems: ['tags'] }).success,
+    ).toBe(false);
+    expect(marketReviewLogEntrySchema.safeParse({ ...approved, version: 0 }).success).toBe(false);
     const rejected = {
       ...submitted,
       type: 'rejected',
@@ -356,6 +465,7 @@ describe('the review read models', () => {
       toStatus: 'draft',
       reason: '모호함',
       rejectReason: 'other',
+      version: null,
     };
     expect(marketReviewLogEntrySchema.parse(rejected)).toEqual(rejected);
     // Only the review's types, and every field present.
@@ -369,14 +479,26 @@ describe('the review read models', () => {
   it('parses the review of a market in REVIEW and of one with no review yet', () => {
     const review = {
       pending: { requestId, requestedBy: actor, requestedAt: at },
+      contentVersion: { version: 2, changedItems: ['liquidity'], by: actor, at },
       createdBy: actor,
       editors: [actor, closed],
       sameCondition: [{ id: marketId, slug: 'kospi-3000', title: '코스피 3000?', status: 'open' }],
       log: [submitted],
     };
     expect(adminMarketReviewSchema.parse(review)).toEqual(review);
-    const draft = { pending: null, createdBy: actor, editors: [], sameCondition: [], log: [] };
+    const draft = {
+      pending: null,
+      // Version 1 of a market from before #399: no record names its writer.
+      contentVersion: { version: 1, changedItems: [], by: null, at: null },
+      createdBy: actor,
+      editors: [],
+      sameCondition: [],
+      log: [],
+    };
     expect(adminMarketReviewSchema.parse(draft)).toEqual(draft);
+    expect(adminMarketReviewSchema.safeParse({ ...draft, contentVersion: undefined }).success).toBe(
+      false,
+    );
     expect(
       adminMarketReviewSchema.safeParse({
         ...review,

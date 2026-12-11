@@ -2,9 +2,11 @@ import * as z from 'zod';
 import { adminAccountActorSchema } from './admin-accounts.js';
 import { uuidSchema } from './api/uuid.js';
 import { approvalReasonSchema } from './approvals.js';
+import { INT4_MAX } from './constants.js';
 import { type MarketEventType, type MarketStatus, marketStatusSchema } from './enums.js';
 import { expectedAccountIdSchema } from './expected-account.js';
-import { storableInstantSchema } from './market-rules.js';
+import { RULE_ITEMS, storableInstantSchema } from './market-rules.js';
+import { type MarketRuleContent, changedRuleVersionItems } from './market-supplement.js';
 import { priceProtectionTicksSchema } from './orders.js';
 
 /**
@@ -38,6 +40,11 @@ import { priceProtectionTicksSchema } from './orders.js';
  * 검수 기록 (`AdminMarket.review.log`); an approval or a reschedule that opens the market also
  * writes its own `opened` event, outside the 검수 기록, and no admin action. The bot budget and
  * the complete liquidity configuration are checked before review (#72).
+ *
+ * 내용 버전 (#399, ADR-0220; N07 §4.3, M15-D10): the market's content before the open is counted
+ * (`markets.content_version`, CONTENT_VERSION_ITEMS), the submission and the approval record the
+ * version they were about, and the approval names the version its admin saw — refused unless it
+ * is the current one (REVIEW_VERSION_NOT_LATEST). The 예정 개장 시각 is no version item.
  */
 
 /** `approval_requests.kind` of a review (#171: lower-case words joined by `_`); target `market`. */
@@ -114,6 +121,93 @@ export function isCompleteReviewChecklist(checklist: readonly string[]): boolean
 /** The refusal of an incomplete checklist, on `checklist` (VALIDATION_ERROR). */
 export const REVIEW_CHECKLIST_INCOMPLETE = 'every item must be confirmed';
 
+// ---- 내용 버전 -------------------------------------------------------------------------
+/**
+ * What makes a new 내용 버전 (#399, ADR-0220; M15-D10 '질문 내용 전부(§4.1 항목, 담당자 제외)와
+ * 봇 설정·배정 예산'): the rule-version items (RULE_VERSION_ITEMS — the title, the rule items and
+ * the times) but the 예정 개장 시각, which changes with a reason and no new review (M15-D10), and
+ * `liquidity`, a new liquidity version (#72: the bot's settings and its budget A). The category,
+ * the tags, the image and the slug are no version item (#399 '카테고리·태그는 계기가 아님'). A
+ * rule item a later issue adds to RULE_ITEMS is one too (market-review.test.ts holds the list to
+ * RULE_VERSION_ITEMS).
+ */
+export const CONTENT_VERSION_ITEMS = [
+  'title',
+  ...RULE_ITEMS,
+  'closeAt',
+  'scheduledAnnouncementAt',
+  'scheduledJudgementAt',
+  'judgementTimeZone',
+  'liquidity',
+] as const;
+export type ContentVersionItem = (typeof CONTENT_VERSION_ITEMS)[number];
+export const contentVersionItemSchema = z
+  .enum(CONTENT_VERSION_ITEMS)
+  .meta({ id: 'ContentVersionItem' });
+
+/** A 내용 버전: 1 from the creation, one more per version-making write (`markets.content_version`). */
+export const contentVersionSchema = z.number().int().min(1).max(INT4_MAX);
+
+/**
+ * The version a submission or an approval written before #399 is read as: migration 0089 made every
+ * market's content as it stood version 1 (ADR-0220), so a request submitted or approved before it
+ * was about version 1 — its `submitted`/`approved` payload names none.
+ */
+export const LEGACY_CONTENT_VERSION = 1;
+
+/**
+ * The 내용 버전 a `submitted` or `approved` payload names: its `version`, or LEGACY_CONTENT_VERSION
+ * for one written before #399.
+ */
+export function recordedContentVersion(
+  payload: Readonly<Record<string, unknown>> | null | undefined,
+): number {
+  const version = payload?.['version'];
+  return typeof version === 'number' && Number.isInteger(version) && version >= 1
+    ? version
+    : LEGACY_CONTENT_VERSION;
+}
+
+/**
+ * The version items whose content differs between two full texts (`changedRuleVersionItems`: the
+ * title by its trimmed text, the rule items and the times by value), less the 예정 개장 시각, in
+ * CONTENT_VERSION_ITEMS order. A liquidity change is the caller's: it has no text here.
+ */
+export function changedContentItems(
+  before: MarketRuleContent,
+  after: MarketRuleContent,
+): ContentVersionItem[] {
+  return changedRuleVersionItems(before, after).filter(
+    (item): item is Exclude<typeof item, 'scheduledOpenAt'> => item !== 'scheduledOpenAt',
+  );
+}
+
+/**
+ * Items in CONTENT_VERSION_ITEMS order, each once: the union of several versions' changes (an
+ * approval's `changedItems`).
+ */
+export function contentItemsInOrder(items: Iterable<ContentVersionItem>): ContentVersionItem[] {
+  const seen = new Set(items);
+  return CONTENT_VERSION_ITEMS.filter((item) => seen.has(item));
+}
+
+/**
+ * The record of a write that made a new 내용 버전, under `newContentVersion` in its `admin_actions`
+ * payload (`market_create` for version 1, `market_update` for an edit or a liquidity version): the
+ * version it made and the items it changed against the one before (none for version 1).
+ */
+export interface ContentVersionRecord {
+  version: number;
+  changedItems: ContentVersionItem[];
+}
+
+/**
+ * The refusal of an approval that names a 내용 버전 the market is no longer at, on `version`
+ * (VALIDATION_ERROR): its content changed after the deciding admin's screen read it (N07 §4.3
+ * '검토 중인 최신 버전을 승인').
+ */
+export const REVIEW_VERSION_NOT_LATEST = 'not the latest version';
+
 // ---- bodies ---------------------------------------------------------------------------
 /**
  * `POST /admin/markets/:id/approve` (#78): every checklist item confirmed, each once, in any order
@@ -131,6 +225,12 @@ export const approveMarketReviewBodySchema = z
      * Lower-cased (`uuidSchema`), as the stored id is, so the comparison holds for any casing.
      */
     requestId: uuidSchema,
+    /**
+     * The 내용 버전 the deciding admin's screen read (`AdminMarket.review.contentVersion.version`,
+     * #399, ADR-0220): the server approves only the market's current version — otherwise
+     * VALIDATION_ERROR on `version`, REVIEW_VERSION_NOT_LATEST, checked before `requestId`.
+     */
+    version: contentVersionSchema,
     checklist: z
       .array(marketReviewChecklistItemSchema)
       .refine(isCompleteReviewChecklist, REVIEW_CHECKLIST_INCOMPLETE),
@@ -211,17 +311,36 @@ export const marketReviewEventTypeSchema = z
   .enum(MARKET_REVIEW_EVENT_TYPES)
   .meta({ id: 'MarketReviewEventType' });
 
-/** `submitted`'s payload: the request it opened and the lead-close gap the check used. */
+/**
+ * `submitted`'s payload: the request it opened, the lead-close gap the check used and the 내용 버전
+ * submitted (#399; none before it — `recordedContentVersion`).
+ */
 export interface MarketSubmittedPayload {
   approvalId: string;
   /** Null while the release setting is undecided and no announcement needs it. */
   leadCloseGapMinutes: number | null;
+  version: number;
 }
-/** `approved`'s payload (and `market_approve`'s). */
+/**
+ * `approved`'s payload (and `market_approve`'s). Since #399 (ADR-0220; N07 §4.3 '작성자·변경
+ * 내용·승인자·승인 버전을 모두 기록한다') also the 승인 버전, its 작성자 and what changed to it: the
+ * market's creator (`authorId`, who wrote version 1), the version the market's previous approval
+ * approved (`sinceVersion`, null on its first — then counted from version 1, the creation), the
+ * items the versions after it changed (`changedItems`) and the admins who made them
+ * (`editorIds`, the first first). Both of the last two are null — unrecorded, never said as none —
+ * when an edit written before #399, which made no version, falls after the previous approval (or
+ * anywhere, on a first approval). An approval from before #399 has none of the five: version 1,
+ * its author and changes unrecorded.
+ */
 export interface MarketApprovedPayload {
   approvalId: string;
   checklist: MarketReviewChecklistItem[];
   reason: string;
+  version: number;
+  authorId: string;
+  sinceVersion: number | null;
+  changedItems: ContentVersionItem[] | null;
+  editorIds: string[] | null;
 }
 /** `rejected`'s payload (and `market_reject`'s). */
 export interface MarketRejectedPayload {
@@ -251,6 +370,11 @@ export interface MarketOpenRescheduledPayload {
  * null for `open_rescheduled`) and what the event's payload says, each field null where its type
  * carries none: the reason of an approval, a 반려, a 되돌리기 or a reschedule (null for a
  * submission), a 반려's reason from the list, an approval's checklist, and a reschedule's times.
+ * Since #399 (ADR-0220) a submission's and an approval's 내용 버전 (`version` — 1 for one from
+ * before it, `recordedContentVersion`), and an approval's author and changes to it
+ * (`MarketApprovedPayload`): `author`, `sinceVersion`, `changedItems` and `editors` (each id as
+ * the admin records name it) — all four null for an approval from before #399, which recorded
+ * none, and the last two for one whose changes went partly unrecorded (an edit from before #399).
  */
 export const marketReviewLogEntrySchema = z
   .object({
@@ -264,6 +388,11 @@ export const marketReviewLogEntrySchema = z
     checklist: z.array(marketReviewChecklistItemSchema).nullable(),
     scheduledOpenBefore: z.iso.datetime().nullable(),
     scheduledOpenAfter: z.iso.datetime().nullable(),
+    version: contentVersionSchema.nullable(),
+    author: adminAccountActorSchema.nullable(),
+    sinceVersion: contentVersionSchema.nullable(),
+    changedItems: z.array(contentVersionItemSchema).nullable(),
+    editors: z.array(adminAccountActorSchema).nullable(),
   })
   .meta({ id: 'MarketReviewLogEntry' });
 export type MarketReviewLogEntry = z.infer<typeof marketReviewLogEntrySchema>;
@@ -290,6 +419,22 @@ export const marketReviewSameConditionSchema = z
 export type MarketReviewSameCondition = z.infer<typeof marketReviewSameConditionSchema>;
 
 /**
+ * The market's current 내용 버전 (#399, ADR-0220) and the write that made it: the items it changed
+ * against the version before (none for version 1), who made it and when. `by` and `at` are null
+ * where no record names them — version 1 of a market from before #399, its content as migration
+ * 0089 found it — and `by` is null too once the account is gone.
+ */
+export const adminMarketContentVersionSchema = z
+  .object({
+    version: contentVersionSchema,
+    changedItems: z.array(contentVersionItemSchema),
+    by: adminAccountActorSchema.nullable(),
+    at: z.iso.datetime().nullable(),
+  })
+  .meta({ id: 'AdminMarketContentVersion' });
+export type AdminMarketContentVersion = z.infer<typeof adminMarketContentVersionSchema>;
+
+/**
  * `AdminMarket.review`, in every status (#78): what the reviewer reads, and who made, edited and
  * submitted the market — a record, not a refusal (ADR-0219: any one admin decides).
  */
@@ -297,6 +442,8 @@ export const adminMarketReviewSchema = z
   .object({
     /** The pending `market_review` request: set exactly while the market is in REVIEW. */
     pending: marketReviewPendingSchema.nullable(),
+    /** The current 내용 버전, which an approval names (`approveMarketReviewBodySchema.version`). */
+    contentVersion: adminMarketContentVersionSchema,
     /** The creator (`AdminMarket.createdBy` is its id). */
     createdBy: adminAccountActorSchema,
     /**

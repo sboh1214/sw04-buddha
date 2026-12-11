@@ -58,7 +58,11 @@ export async function readMarketLiquidityHistory(
     .orderBy(desc(marketLiquidityVersions.version));
 }
 
-/** Market → roles; no asset locks or Coin transfers. Caller owns the transaction and audit. */
+/**
+ * Market → roles; no asset locks or Coin transfers. Caller owns the transaction and audit. A new
+ * liquidity version — the bot's settings and its budget — is a new 내용 버전 too (#399, ADR-0220:
+ * `content_version` one up in the same UPDATE), which the caller's record names.
+ */
 export async function setMarketLiquidity(
   tx: Writer,
   input: {
@@ -113,7 +117,11 @@ export async function setMarketLiquidity(
   if (!row) throw new Error('Liquidity version insert returned no row');
   await tx
     .update(markets)
-    .set({ currentLiquidityVersion: row.version, updatedAt: now })
+    .set({
+      currentLiquidityVersion: row.version,
+      contentVersion: market.contentVersion + 1,
+      updatedAt: now,
+    })
     .where(eq(markets.id, market.id));
   return row;
 }

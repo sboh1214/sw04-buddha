@@ -537,13 +537,17 @@ export async function otherBatchPreparer(
   return row?.requestedBy ?? null;
 }
 
-/** A `market_review` request as the approve checks it against the batch and the market. */
+/**
+ * A `market_review` request as the approve checks it against the batch and the market, with the
+ * payload whose 내용 버전 the approval names (`recordedContentVersion`, #399).
+ */
 export interface SeedOpeningRequest {
   kind: string;
   targetType: string | null;
   targetId: string | null;
   status: string;
   batchId: string | null;
+  payload: Record<string, unknown> | null;
 }
 
 /** The request `requestId` as the approve reads it, or null when there is none. */
@@ -558,6 +562,7 @@ export async function readSeedOpeningRequest(
       targetId: approvalRequests.targetId,
       status: approvalRequests.status,
       batchId: batchOf,
+      payload: approvalRequests.payload,
     })
     .from(approvalRequests)
     .where(eq(approvalRequests.id, requestId))

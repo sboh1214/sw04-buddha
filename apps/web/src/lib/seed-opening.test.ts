@@ -612,6 +612,15 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
           missingItems: [],
         }),
       ).toBe(copy.errMarketReviewCloseAtPassed);
+      // A market edited and submitted again since its prepare (#399, ADR-0220 결정 5).
+      expect(
+        seedOpeningRefusalText({
+          code: 'VALIDATION_ERROR',
+          field: 'version',
+          reason: 'not the latest version',
+          missingItems: [],
+        }),
+      ).toBe(copy.errMarketReviewVersionNotLatest);
       expect(
         seedOpeningRefusalText({ code: 'NOT_FOUND', field: null, reason: null, missingItems: [] }),
       ).toBe(copy.adminMarketNotFound);

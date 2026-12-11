@@ -49,6 +49,8 @@
 
 마이그레이션 0088(#398, ADR-0219)도 DB를 초기화하지 않는다. `approval_requests`의 CHECK `approval_requests_decider_not_requester_check`를 같은 이름으로 좁혀 시장 공개 검수(`market_review`)만 요청한 관리자의 결정을 받고, 최초 봇 배정의 트리거 함수(`market_maker_allocations_check_insert`, 0069)에서 '승인자 = 요청자' 거절을 뺀다. 저장된 행은 모두 더 엄격한 옛 CHECK를 지났으므로 새 CHECK도 지나고, 행을 채우거나 바꾸지 않는다. 시드와 재초기화는 그대로다.
 
+마이그레이션 0089(#399, ADR-0220)도 DB를 초기화하지 않는다. `markets`에 검수의 내용 버전 `content_version`(정수, 기본값 1, NOT NULL)과 그 CHECK(1 이상), 그 열을 초안에서 하나씩만 올리게 하는 트리거 `markets_keep_content_version`을 더한다. 상수 기본값의 열 더하기라 행을 다시 쓰거나 UPDATE하지 않고 어떤 행 트리거도 돌지 않는다 — 모든 시장의 지금 내용이 버전 1이다. #399 전의 검수 제출과 승인은 앱이 버전 1로 읽고(검수 요청과 시장 사건은 고치지 않는다), 시드와 재초기화는 그대로다(재초기화 뒤의 시장은 만들 때 버전 1이다).
+
 ## 한 문장, 두 곳
 
 비우는 문장은 `packages/db/src/wipe.ts`의 `WIPE_PUBLIC_TABLES_SQL` 하나다. `public` 스키마의 테이블 목록을 실행할 때 `pg_tables`에서 읽어 `TRUNCATE … RESTART IDENTITY CASCADE`하므로, 뒤에 생기는 테이블도 빠지지 않는다. TRUNCATE는 테이블 소유자의 권한이라 `buddha_migrate`로 돈다(`buddha_app`은 할 수 없다).

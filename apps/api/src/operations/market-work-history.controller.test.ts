@@ -318,8 +318,13 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
           eq(schema.approvalRequests.status, 'pending'),
         ),
       );
+    const [market] = await t.db
+      .select({ contentVersion: schema.markets.contentVersion })
+      .from(schema.markets)
+      .where(eq(schema.markets.id, id));
     const approved = await post(`${marketUrl(id)}/approve`, third, {
       requestId: request!.id,
+      version: market!.contentVersion,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: APPROVE_REASON,
     });

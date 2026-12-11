@@ -663,7 +663,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** One market with its tags, exposure, settlement steps, event log, what the open-items check finds missing, its review (the pending request, the creator, the editors, the unfinished markets with the same conditions and the review log), its rule versions with who asked for and made each and its supplement requests (the waiting one and the log) */
+        /** One market with its tags, exposure, settlement steps, event log, what the open-items check finds missing, its review (the pending request, the content version an approval names, the creator, the editors, the unfinished markets with the same conditions and the review log), its rule versions with who asked for and made each and its supplement requests (the waiting one and the log) */
         get: operations["adminGetMarket"];
         put?: never;
         post?: never;
@@ -683,7 +683,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — every checklist item confirmed, with a reason; the open-items check and the close are checked again. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open */
+        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open */
         post: operations["adminApproveMarket"];
         delete?: never;
         options?: never;
@@ -5417,6 +5417,13 @@ export type components = {
             conflicts: components["schemas"]["AdminMarketConflicts"];
             market: components["schemas"]["AdminMarket"];
         };
+        AdminMarketContentVersion: {
+            /** Format: date-time */
+            at: string | null;
+            by: components["schemas"]["AdminAccountActor"] | null;
+            changedItems: components["schemas"]["ContentVersionItem"][];
+            version: number;
+        };
         AdminMarketDispute: {
             /** Format: date-time */
             closedAt: string | null;
@@ -5904,6 +5911,7 @@ export type components = {
             pending: components["schemas"]["MarketPauseDecisionPending"] | null;
         };
         AdminMarketReview: {
+            contentVersion: components["schemas"]["AdminMarketContentVersion"];
             createdBy: components["schemas"]["AdminAccountActor"];
             editors: components["schemas"]["AdminAccountActor"][];
             log: components["schemas"]["MarketReviewLogEntry"][];
@@ -6749,6 +6757,7 @@ export type components = {
             reason: string;
             /** Format: uuid */
             requestId: string;
+            version: number;
         };
         ApproveMarketSupplementBody: {
             expectedAccountId: string;
@@ -6884,6 +6893,8 @@ export type components = {
             recordedAt: string;
             version: string;
         };
+        /** @enum {string} */
+        ContentVersionItem: "title" | "description" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "liquidity";
         CountedPageMeta: {
             nextCursor: string | null;
             total: number;
@@ -7735,7 +7746,10 @@ export type components = {
             actor: components["schemas"]["AdminAccountActor"] | null;
             /** Format: date-time */
             at: string;
+            author: components["schemas"]["AdminAccountActor"] | null;
+            changedItems: components["schemas"]["ContentVersionItem"][] | null;
             checklist: components["schemas"]["MarketReviewChecklistItem"][] | null;
+            editors: components["schemas"]["AdminAccountActor"][] | null;
             /** @enum {string|null} */
             fromStatus: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | null;
             reason: string | null;
@@ -7744,9 +7758,11 @@ export type components = {
             scheduledOpenAfter: string | null;
             /** Format: date-time */
             scheduledOpenBefore: string | null;
+            sinceVersion: number | null;
             /** @enum {string|null} */
             toStatus: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | null;
             type: components["schemas"]["MarketReviewEventType"];
+            version: number | null;
         };
         MarketReviewPending: {
             /** Format: date-time */

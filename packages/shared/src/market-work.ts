@@ -488,7 +488,10 @@ export const MARKET_SNAPSHOT_CHANGE_FIELDS = [
 ] as const;
 export type MarketSnapshotChangeField = (typeof MARKET_SNAPSHOT_CHANGE_FIELDS)[number];
 
-/** The snapshot keys that move with trades, statistics or the status: never a change. */
+/**
+ * The snapshot keys that move with trades, statistics or the status: never a change. The 내용 버전
+ * (`contentVersion`, #399) too — it counts the version items' changes, which are listed above.
+ */
 export const MARKET_SNAPSHOT_IGNORED_FIELDS = [
   'status',
   'lastPrice',
@@ -498,6 +501,7 @@ export const MARKET_SNAPSHOT_IGNORED_FIELDS = [
   'statsRevision',
   'openAt',
   'openedLiquidityVersion',
+  'contentVersion',
 ] as const;
 
 /**

@@ -60,6 +60,41 @@ const MINUTE_MS = 60 * 1_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
 /**
+ * The 내용 버전 of a draft helpers.ts `createDraftMarket` made (#399, ADR-0220): 1 at its creation
+ * and 2 with its liquidity version, both admin 1's.
+ */
+const DRAFT_VERSION = 2;
+
+/** A 내용 버전's name as the screen says it ('v3', lib/market-review.ts `contentVersionName`). */
+function versionName(version: number): string {
+  return `${copy.contentVersionName}${String(version)}`;
+}
+
+/** The 검수 기록's rows of a submission's 내용 버전 (#399). */
+function submittedVersionRow(version: number): string {
+  return `${copy.reviewLogSubmittedVersion} ${versionName(version)}`;
+}
+
+/**
+ * The 검수 기록's rows of an approval's 내용 버전 (#399): the version, its author (the creator, by
+ * nickname), what changed since the last approval (or version 1) and who changed it — `editors`
+ * by nickname, the first first.
+ */
+function approvedVersionRows(
+  version: number,
+  author: string,
+  changed: string[],
+  editors: string[],
+): string[] {
+  return [
+    `${copy.reviewLogApprovedVersion} ${versionName(version)}`,
+    `${copy.reviewLogAuthor} ${author}`,
+    `${copy.reviewLogChangedItems} ${changed.join(' · ')}`,
+    `${copy.reviewLogEditors} ${editors.join(' · ')}`,
+  ];
+}
+
+/**
  * The checklist's items (#172 item 4) as the approval dialog names them; the record's type makes it
  * whole. Their order is helpers.ts's `REVIEW_CHECKLIST`, MARKET_REVIEW_CHECKLIST's.
  */
@@ -108,7 +143,8 @@ async function adminMarketOf(context: APIRequestContext, id: string): Promise<Ad
 
 /**
  * `POST /admin/markets/:id/<write>` as the admin `context` is signed in as (ADR-0092). A 승인 or
- * 반려 names the pending request it decides (`requestId`), read here unless the body names one.
+ * 반려 names the pending request it decides (`requestId`), and a 승인 the 내용 버전 it approves
+ * (`version`, #399), both read here unless the body names them.
  */
 async function reviewWrite(
   context: APIRequestContext,
@@ -117,11 +153,11 @@ async function reviewWrite(
   body: Record<string, unknown> = {},
 ): Promise<APIResponse> {
   const decides = write === 'approve' || write === 'reject';
-  const requestId = decides
-    ? ((await adminMarketOf(context, id)).review.pending?.requestId ?? NO_REQUEST)
-    : undefined;
+  const review = decides ? (await adminMarketOf(context, id)).review : undefined;
+  const requestId = decides ? (review?.pending?.requestId ?? NO_REQUEST) : undefined;
+  const version = write === 'approve' ? review?.contentVersion.version : undefined;
   return context.post(`/api/v1/admin/markets/${id}/${write}`, {
-    data: { requestId, ...body, expectedAccountId: await accountIdOf(context) },
+    data: { requestId, version, ...body, expectedAccountId: await accountIdOf(context) },
   });
 }
 
@@ -321,7 +357,10 @@ test.describe('개설 검수', () => {
         type: 'submitted',
         label: copy.eventSubmitted,
         actor: firstName,
-        rows: [statusRow(copy.marketStatusDraft, copy.marketStatusReview)],
+        rows: [
+          statusRow(copy.marketStatusDraft, copy.marketStatusReview),
+          submittedVersionRow(DRAFT_VERSION),
+        ],
       });
       // The creator and liquidity editor is the submitter too: all three roles in one row.
       await expect(creatorRow).toHaveText(
@@ -425,6 +464,7 @@ test.describe('개설 검수', () => {
       await confirm.click();
       expect((await approved).postDataJSON()).toEqual({
         requestId: requested.review.pending?.requestId,
+        version: requested.review.contentVersion.version,
         checklist: REVIEW_CHECKLIST,
         reason,
         expectedAccountId: second.id,
@@ -450,6 +490,14 @@ test.describe('개설 검수', () => {
         actor: secondName,
         rows: [
           statusRow(copy.marketStatusReview, copy.marketStatusScheduled),
+          // Its first approval: admin 1 wrote it, and what changed after version 1 — admin 1's
+          // liquidity.
+          ...approvedVersionRows(
+            DRAFT_VERSION,
+            firstName,
+            [copy.contentVersionItemLiquidity],
+            [firstName],
+          ),
           `${copy.reviewLogChecklist} ${String(REVIEW_CHECKLIST.length)}${copy.reviewLogChecklistTail}`,
           `${copy.reviewLogReason} ${reason}`,
         ],
@@ -558,7 +606,10 @@ test.describe('개설 검수', () => {
       type: 'submitted',
       label: copy.eventSubmitted,
       actor: firstName,
-      rows: [statusRow(copy.marketStatusDraft, copy.marketStatusReview)],
+      rows: [
+        statusRow(copy.marketStatusDraft, copy.marketStatusReview),
+        submittedVersionRow(DRAFT_VERSION),
+      ],
     });
     await expect(page.getByTestId('market-edit-locked')).toHaveCount(0);
     await expect(page.getByTestId('market-title')).toBeEnabled();
@@ -606,6 +657,119 @@ test.describe('개설 검수', () => {
       expect(after.review.pending).not.toBeNull();
     } finally {
       await secondContext.close();
+    }
+  });
+
+  test('승인 창을 연 뒤 다른 관리자가 내용을 고쳐 다시 제출하면 그 창의 승인은 최신 버전이 아니라고 거절되고, 다시 읽은 화면은 새 내용 버전과 바뀐 항목을 보이며, 그 버전을 승인하면 검수 기록에 승인 버전·바뀐 항목·고친 관리자가 남는다', async ({
+    admin,
+    secondAdmin,
+    browser,
+  }) => {
+    // #399 (ADR-0220, M15-D10): an approval names the 내용 버전 its screen read.
+    const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
+    const market = await marketInReview(admin);
+    const shown = (await adminMarketOf(secondAdmin, market.id)).review.contentVersion.version;
+    const reason = `새 버전을 확인했습니다 ${market.tag}`;
+    const secondContext = await browser.newContext();
+    try {
+      const secondPage = await secondContext.newPage();
+      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+      await secondPage.goto(`/admin/markets/${market.id}`);
+      const versionLine = secondPage.getByTestId('market-review-content-version');
+      await expect(versionLine).toContainText(
+        `${copy.adminMarketReviewContentVersion} ${versionName(shown)}`,
+      );
+      await secondPage.getByTestId('market-review-approve').click();
+      const dialog = secondPage.getByTestId('market-review-approve-dialog');
+      for (const item of REVIEW_CHECKLIST) {
+        const box = dialog.getByTestId(`market-review-check-${item}`);
+        await box.click();
+        await expect(box).toHaveAttribute('data-state', 'checked');
+      }
+      await dialog.getByTestId('market-review-approve-reason').fill(reason);
+      const confirm = dialog.getByTestId('market-review-approve-dialog-confirm');
+      await expect(confirm).toBeEnabled();
+
+      // --- meanwhile admin 1 sends it back, changes its title and submits it again: version + 1.
+      const sentBack = await reviewWrite(admin, market.id, 'revert', { reason: '제목을 고칩니다' });
+      expect(sentBack.status(), await sentBack.text()).toBe(200);
+      const edited = await dataOf<AdminMarket>(
+        await admin.patch(`/api/v1/admin/markets/${market.id}`, {
+          data: { title: `${market.title} 고침`, expectedAccountId: first.id },
+        }),
+      );
+      expect(edited.review.contentVersion).toMatchObject({
+        version: shown + 1,
+        changedItems: ['title'],
+        by: { id: first.id },
+      });
+      const resubmitted = await reviewWrite(admin, market.id, 'submit');
+      expect(resubmitted.status(), await resubmitted.text()).toBe(200);
+
+      // --- admin 2's confirmation names the old version: refused as not the latest, nothing
+      // decided; the detail read again, the confirm stays off.
+      const refused = nextWrite(secondPage, market.id, 'approve');
+      await confirm.click();
+      expect((await refused).postDataJSON()).toMatchObject({ version: shown });
+      await expect(dialog.getByTestId('market-review-approve-dialog-refusal')).toHaveText(
+        copy.errMarketReviewVersionNotLatest,
+      );
+      await expect(confirm).toBeDisabled();
+      expect((await adminMarketOf(secondAdmin, market.id)).status).toBe('review');
+      // The API says so too.
+      expect(
+        await refusalOf(
+          await reviewWrite(secondAdmin, market.id, 'approve', {
+            ...approval(reason),
+            version: shown,
+          }),
+          400,
+          'VALIDATION_ERROR',
+        ),
+      ).toEqual([{ path: ['version'], message: 'not the latest version' }]);
+
+      // --- the screen read again: the new version and what made it; approved, the record says
+      // which version, what changed since version 1 and who changed it.
+      await dialog.getByTestId('market-review-approve-dialog-cancel').click();
+      await expect(dialog).toHaveCount(0);
+      await expect(versionLine).toHaveText(
+        `${copy.adminMarketReviewContentVersion} ${versionName(shown + 1)} · ` +
+          `${copy.adminMarketReviewContentVersionChanged} ${copy.openItemTitle}`,
+      );
+      await secondPage.getByTestId('market-review-approve').click();
+      for (const item of REVIEW_CHECKLIST) {
+        await dialog.getByTestId(`market-review-check-${item}`).click();
+      }
+      await dialog.getByTestId('market-review-approve-reason').fill(reason);
+      const approved = nextWrite(secondPage, market.id, 'approve');
+      await confirm.click();
+      expect((await approved).postDataJSON()).toMatchObject({ version: shown + 1 });
+      await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();
+      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+        copy.marketStatusScheduled,
+      );
+      const [entry] = (await adminMarketOf(secondAdmin, market.id)).review.log;
+      expect(entry).toMatchObject({
+        type: 'approved',
+        actor: { id: second.id },
+        version: shown + 1,
+        author: { id: first.id },
+        sinceVersion: null,
+        editors: [{ id: first.id }],
+      });
+      expect(entry?.changedItems).toContain('title');
+      const rows = secondPage.getByTestId('market-review-log-0-rows');
+      await expect(rows).toContainText(
+        `${copy.reviewLogApprovedVersion} ${versionName(shown + 1)}`,
+      );
+      // Its author is the market's creator, admin 1, though the scheduled market lists no parties.
+      await expect(rows).toContainText(`${copy.reviewLogAuthor} ${first.profile.nickname}`);
+      await expect(secondPage.getByTestId('market-review-parties')).toHaveCount(0);
+      await expect(rows).toContainText(`${copy.reviewLogChangedItems} ${copy.openItemTitle}`);
+      await expect(rows).toContainText(`${copy.reviewLogEditors} ${first.profile.nickname}`);
+    } finally {
+      await secondContext.close();
+      await leaveNoReview(admin, market.id);
     }
   });
 
@@ -713,6 +877,8 @@ test.describe('개설 검수', () => {
     const before = present(market.times.scheduledOpenAt);
     const reason = `발표 일정이 당겨져 일찍 엽니다 ${market.tag}`;
     const path = `/api/v1/admin/markets/${market.id}`;
+    // The 내용 버전 (#399, M15-D10): the scheduled open changes with a reason and keeps it.
+    const { contentVersion } = (await adminMarketOf(admin, market.id)).review;
 
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto(`/admin/markets/${market.id}`);
@@ -808,8 +974,11 @@ test.describe('개설 검수', () => {
         `${copy.reviewLogReason} ${reason}`,
       ],
     });
-    expect(Date.parse(present((await adminMarketOf(admin, market.id)).scheduledOpenAt))).toBe(
-      Date.parse(after),
+    const reread = await adminMarketOf(admin, market.id);
+    expect(Date.parse(present(reread.scheduledOpenAt))).toBe(Date.parse(after));
+    expect(reread.review.contentVersion).toEqual(contentVersion);
+    await expect(page.getByTestId('market-review-content-version')).toContainText(
+      `${copy.adminMarketReviewContentVersion} ${versionName(contentVersion.version)}`,
     );
   });
 
@@ -894,6 +1063,7 @@ test.describe('개설 검수', () => {
       await dialog.getByTestId('market-review-approve-dialog-confirm').click();
       expect((await approved).postDataJSON()).toEqual({
         requestId: requested.review.pending?.requestId,
+        version: requested.review.contentVersion.version,
         checklist: REVIEW_CHECKLIST,
         reason,
         expectedAccountId: first.id,
@@ -906,6 +1076,13 @@ test.describe('개설 검수', () => {
         actor: firstName,
         rows: [
           statusRow(copy.marketStatusReview, copy.marketStatusScheduled),
+          // Version 4: admin 1's liquidity (2), admin 2's title (3) and admin 1's own title (4).
+          ...approvedVersionRows(
+            DRAFT_VERSION + 2,
+            firstName,
+            [copy.openItemTitle, copy.contentVersionItemLiquidity],
+            [firstName, second.profile.nickname],
+          ),
           `${copy.reviewLogChecklist} ${String(REVIEW_CHECKLIST.length)}${copy.reviewLogChecklistTail}`,
           `${copy.reviewLogReason} ${reason}`,
         ],

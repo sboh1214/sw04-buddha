@@ -26,6 +26,7 @@ import {
   transitionErrorMessage,
 } from '@/lib/market-admin';
 import {
+  contentVersionLine,
   isSeedScheduled,
   reviewActorName,
   reviewLogRows,
@@ -152,6 +153,10 @@ export function ReviewPanelBody({
       </Card.Header>
       <Card.Body>
         <Stack gap="5">
+          {/* The 내용 버전 an approval names, and what made it (#399; one line until P10). */}
+          <Text fontSize="sm" data-testid="market-review-content-version">
+            {contentVersionLine(review.contentVersion)}
+          </Text>
           {status === 'review' && review.pending !== null && (
             <Alert.Root status="info" role="status" data-testid="market-review-pending">
               <Alert.Indicator />

@@ -401,9 +401,12 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
         requestedBy: second.id,
         status: 'pending',
       });
-      // The batch in the request's immutable payload, with the version the review approves.
+      // The batch in the request's immutable payload, with the version the review approves and
+      // the 내용 버전 submitted (#399: the seed's 1, 2 with the liquidity version) the batch's
+      // approval names.
       expect(request!.payload).toEqual({
         title: market.title,
+        version: 2,
         bulkBatchId: batchId,
         liquidityVersion: 1,
       });
@@ -413,6 +416,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
         status: 'review',
         scheduledOpenAt: new Date(openAt),
         currentLiquidityVersion: 1,
+        contentVersion: 2,
         priceProtectionTicks: TEST_PRICE_PROTECTION_TICKS,
       });
       expect(
@@ -669,8 +673,19 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       ['approved', third.id],
       ['opened', third.id],
     ]);
+    // The 내용 버전 the prepare submitted, approved with its author (the seed admin who made it)
+    // and what changed since the seed: the preparer's liquidity version (#399, ADR-0220).
+    const record = {
+      version: 2,
+      authorId: creator.id,
+      sinceVersion: null,
+      changedItems: ['liquidity'],
+      editorIds: [second.id],
+    };
+    expect(opened.events.at(-2)!.payload).toMatchObject(record);
     expect(opened.actions.find((action) => action.type === 'market_approve')).toMatchObject({
       adminId: third.id,
+      payload: record,
     });
     // The allocation of the opened one's budget, and none for the market the treasury fell short of.
     const allocations = await t.db
@@ -767,6 +782,44 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       (await requestsFor(kept.id)).map((row) => [row.status, row.requestedBy, row.decidedBy]),
     ).toEqual([['approved', second.id, second.id]]);
     expect((await requestsFor(stale.id)).map((row) => row.status)).toEqual([
+      'retracted',
+      'pending',
+    ]);
+  });
+
+  it('refuses a market edited and submitted again since its prepare on `version`, as the single approval does (#399, ADR-0220)', async () => {
+    const batchId = randomUUID();
+    const market = await seedMarket();
+    const [item] = await prepared(batchId, [market.id]);
+    // The preparer sends it back, changes its NO condition (a new 내용 버전) and submits it again.
+    const url = `/api/v1/admin/markets/${market.id}`;
+    expect((await post(`${url}/revert`, second, { reason: '다시 본다' })).statusCode).toBe(200);
+    const edited = await t.app.inject({
+      method: 'PATCH',
+      url,
+      headers: { ...jsonHeaders, cookie: second.cookie },
+      payload: { expectedAccountId: second.id, noCondition: '고친 NO 조건' },
+    });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect((await post(`${url}/submit`, second)).statusCode).toBe(200);
+
+    // The batch's approval names the version its request recorded: not the latest any more.
+    const res = await approve(third, batchId, [item!]);
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(data<SeedOpeningApproveAnswer>(res).results).toEqual([
+      {
+        marketId: market.id,
+        outcome: 'refused',
+        waitReason: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          field: 'version',
+          reason: 'not the latest version',
+          missingItems: [],
+        },
+      },
+    ]);
+    expect((await requestsFor(market.id)).map((row) => row.status)).toEqual([
       'retracted',
       'pending',
     ]);

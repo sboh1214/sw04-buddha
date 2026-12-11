@@ -2,7 +2,9 @@ import {
   AUDIT_FAILURE_KINDS,
   type AdminSettlementStep,
   type AuditFailureKind,
+  CONTENT_VERSION_ITEMS,
   COIN_UNIT,
+  type ContentVersionItem,
   type JudgementDelayStatus,
   LEAD_CLOSE_GAP_UNDECIDED,
   LEAD_CLOSE_GAP_UNDECIDED_MESSAGE,
@@ -1256,6 +1258,26 @@ export const RULE_VERSION_ITEM_LABEL: Record<RuleVersionItem, string> = {
 export function ruleVersionItemList(items: readonly RuleVersionItem[]): string {
   return RULE_VERSION_ITEMS.filter((item) => items.includes(item))
     .map((item) => RULE_VERSION_ITEM_LABEL[item])
+    .join(' · ');
+}
+
+/**
+ * The names of the 내용 버전 items (CONTENT_VERSION_ITEMS, #399, ADR-0220): the rule-version items'
+ * but the scheduled open's, which makes no version, and the liquidity version's own ('봇 설정·배정
+ * 예산'). The review panel's line and the 검수 기록 say them.
+ */
+export const CONTENT_VERSION_ITEM_LABEL: Record<ContentVersionItem, string> = {
+  title: RULE_VERSION_ITEM_LABEL.title,
+  ...RULES_EDITED_LABEL,
+  closeAt: RULE_VERSION_ITEM_LABEL.closeAt,
+  scheduledJudgementAt: RULE_VERSION_ITEM_LABEL.scheduledJudgementAt,
+  liquidity: copy.contentVersionItemLiquidity,
+};
+
+/** 내용 버전 items as one line of their names, in CONTENT_VERSION_ITEMS order, each once. */
+export function contentVersionItemList(items: readonly ContentVersionItem[]): string {
+  return CONTENT_VERSION_ITEMS.filter((item) => items.includes(item))
+    .map((item) => CONTENT_VERSION_ITEM_LABEL[item])
     .join(' · ');
 }
 

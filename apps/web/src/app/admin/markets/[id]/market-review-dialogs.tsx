@@ -88,19 +88,31 @@ type FieldError = { field: ReviewField; message: string } | null;
  * `requestId` and kept from the dialog's first draw — a refetch while it is open must not move it
  * — so a market sent back and submitted again meanwhile is decided by no confirmation its admin
  * gave the old content. `changed` once the market's pending request is another (or none): the
- * dialog says so and its confirm stays off; the server refuses the old one regardless.
+ * dialog says so and its confirm stays off; the server refuses the old one regardless. The 내용
+ * 버전 the screen showed is kept the same way (#399, ADR-0220): the approval sends it as `version`,
+ * and `versionChanged` once the market's is another — the server refuses an old one as not the
+ * latest ('version').
  */
-function useReviewedRequest(market: AdminMarket): { requestId: string | null; changed: boolean } {
+function useReviewedRequest(market: AdminMarket): {
+  requestId: string | null;
+  version: number;
+  changed: boolean;
+  versionChanged: boolean;
+} {
   const [requestId] = useState(() => market.review.pending?.requestId ?? null);
+  const [version] = useState(() => market.review.contentVersion.version);
   return {
     requestId,
+    version,
     changed: requestId === null || market.review.pending?.requestId !== requestId,
+    versionChanged: market.review.contentVersion.version !== version,
   };
 }
 
 /** What each write sends, taken from the dialog when its confirm is pressed; `by` is the admin. */
 interface ApproveVariables {
   requestId: string;
+  version: number;
   checklist: MarketReviewChecklistItem[];
   reason: string;
   by: string;
@@ -391,14 +403,15 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
     market,
     onClose,
     (approved) => reviewWriteSuccess('approve', approved.status),
-    async ({ requestId, checklist, reason, by }: ApproveVariables) =>
+    async ({ requestId, version, checklist, reason, by }: ApproveVariables) =>
       unwrap(
         await api.POST('/api/v1/admin/markets/{id}/approve', {
           params: { path: { id: market.id } },
-          body: { requestId, checklist, reason, expectedAccountId: by },
+          body: { requestId, version, checklist, reason, expectedAccountId: by },
         }),
       ).data,
   );
+  const stale = reviewed.changed || reviewed.versionChanged;
   return (
     <ReviewDialogShell
       testId="market-review-approve-dialog"
@@ -406,14 +419,22 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       body={copy.adminMarketReviewApproveBody}
       confirmLabel={copy.adminMarketReviewApprove}
       pending={mutation.isPending}
-      confirmDisabled={!draft.ready || operatorId === undefined || reviewed.changed}
-      refusal={refusal ?? (reviewed.changed ? copy.adminMarketReviewRequestChanged : null)}
+      confirmDisabled={!draft.ready || operatorId === undefined || stale}
+      refusal={
+        refusal ??
+        (reviewed.changed
+          ? copy.adminMarketReviewRequestChanged
+          : reviewed.versionChanged
+            ? copy.adminMarketReviewVersionChanged
+            : null)
+      }
       onClose={onClose}
       onConfirm={() => {
-        const { requestId } = reviewed;
+        const { requestId, version } = reviewed;
         if (operatorId === undefined || requestId === null) return;
         mutation.mutate({
           requestId,
+          version,
           checklist: draft.checklist,
           reason: draft.reason,
           by: operatorId,
