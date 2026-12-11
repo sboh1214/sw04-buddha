@@ -134,13 +134,13 @@ describe.skipIf(!hasTestInfra)(
         type: 'bot_stopped',
         eventKey: 'run:42',
         urgency: 'urgent',
-        recipients: [onCall!.id, member.id],
+        recipients: [onCall.id, member.id],
       });
-      expect(result.delivered).toEqual([onCall!.id]);
+      expect(result.delivered).toEqual([onCall.id]);
       expect(result.skipped).toEqual([member.id]);
       const rows = await deliveriesOf(result.alertId);
       expect(rows.map((row) => [row.recipientId, row.channel, row.status])).toEqual([
-        [onCall!.id, 'sms', 'pending'],
+        [onCall.id, 'sms', 'pending'],
       ]);
     });
 

@@ -127,6 +127,8 @@ describe('the notice above a 더 보기 that failed', () => {
     expect(lists.map(({ file }) => file).sort()).toEqual(
       [
         'app/admin/admins/admin-accounts.tsx',
+        // 관리자 알림 (#397, ADR-0218)
+        'app/admin/alerts/admin-alerts.tsx',
         'app/admin/audit-failures/admin-audit-failures.tsx',
         'app/admin/audit-failures/admin-reconciliation.tsx',
         'app/admin/audit-failures/admin-reconciliation-corrections.tsx',
@@ -261,6 +263,8 @@ describe('the notice above a 더 보기 that failed', () => {
     expect(pagedHooks).toEqual(
       [
         'useAdminAccountRequests',
+        // 관리자 알림 (#397, ADR-0218)
+        'useAdminAlerts',
         'useAdminGrantCandidates',
         'useAdminJudgementCompensationRecipients',
         'useAdminMarketCancelRequests',
