@@ -213,6 +213,18 @@ export const markets = pgTable(
      * no change.
      */
     ruleVersion: integer(),
+    /**
+     * The 내용 버전 (#399, ADR-0220; N07 §4.3, M15-D10): 1 from the creation, one more per write that
+     * changes a version item before the open — the title, a rule item, a time but the scheduled
+     * open (@buddha/shared CONTENT_VERSION_ITEMS) or the liquidity version (`setMarketLiquidity`).
+     * The review's submission and approval record the version they were about, and an approval
+     * names the version its admin saw — refused unless it is this one. The category, the tags,
+     * the image, the slug and the scheduled open make no version. Migration 0089 added it at 1 for
+     * every market, its content as it stood (a metadata-only ADD COLUMN: no row was rewritten and
+     * no trigger fired); its trigger `markets_keep_content_version` lets it change only to one
+     * more, and only on a draft. Not rule_version, which counts the rules after the open (#80).
+     */
+    contentVersion: integer().notNull().default(1),
     /** Latest explicit configuration; draft edits append immutable versions (#72). */
     currentLiquidityVersion: integer(),
     /** The current version pinned by the open; never rewritten, no legacy backfill. */
@@ -381,6 +393,7 @@ export const markets = pgTable(
     check('markets_lead_close_gap_minutes_check', sql`${t.leadCloseGapMinutes} >= 0`),
     check('markets_price_protection_ticks_check', sql`${t.priceProtectionTicks} BETWEEN 1 AND 98`),
     check('markets_rule_version_check', sql`${t.ruleVersion} >= 1`),
+    check('markets_content_version_check', sql`${t.contentVersion} >= 1`),
     check('markets_judgement_version_check', sql`${t.judgementVersion} >= 1`),
     /**
      * A PROVISIONAL market has a published judgement (#152): its version, its deadline and its

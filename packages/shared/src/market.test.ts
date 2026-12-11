@@ -296,6 +296,7 @@ describe('read DTOs', () => {
       priceProtectionTicks: 5,
       review: {
         pending: null,
+        contentVersion: { version: 1, changedItems: [], by: null, at: null },
         createdBy: { id: 'admin-1', nickname: '운영자1' },
         editors: [],
         sameCondition: [],
@@ -767,6 +768,7 @@ describe('read DTOs', () => {
       priceProtectionTicks: null,
       review: {
         pending: null,
+        contentVersion: { version: 1, changedItems: [], by: null, at: null },
         createdBy: { id: 'admin-1', nickname: '운영자1' },
         editors: [],
         sameCondition: [],

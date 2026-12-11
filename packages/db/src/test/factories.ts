@@ -1906,6 +1906,11 @@ export interface ReviewedMarket {
  * checked: `leadCloseGapMinutes` as given (default null), and the 가격 보호 폭 (the draft's own, else
  * TEST_PRICE_PROTECTION_TICKS, #119). Writes no `market_submit` record, as no
  * factory writes the admin records of a route (but the editors', which are the point here).
+ *
+ * Its payloads name no 내용 버전 (#399, ADR-0220): they read as a submission from before it,
+ * version 1 (`recordedContentVersion`), while the market's `content_version` is 2 once its
+ * liquidity version is set (`setMarketLiquidity`) — 1 `withoutLiquidity` — and an approval names
+ * that.
  */
 export async function createMarketInReview(
   db: Db,
@@ -2011,7 +2016,8 @@ export interface CreateScheduledMarketInput extends CreateMarketInReviewInput {
  * `createMarketInReview`'s market, its request approved by an admin with a reason, and the
  * `approved` transition — the `market_events` row (payload `{approvalId, checklist, reason}`, every
  * MARKET_REVIEW_CHECKLIST item) and the market in `scheduled` — in one transaction. Writes no
- * `market_approve` record.
+ * `market_approve` record. The `approved` payload names no 내용 버전 either: an approval from before
+ * #399, read as version 1 (ADR-0220).
  *
  * The scheduled open is createMarket's (a minute before now) unless given: due, as a SCHEDULED
  * market is once its time comes and before the worker's `market.open` job runs, which opens it
