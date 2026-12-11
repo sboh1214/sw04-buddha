@@ -2770,7 +2770,8 @@ export interface PauseDecided {
  * factory made has already cancelled them (but a `ledger_failure` one), so the 만료 meets only
  * live orders a test built by hand on the PAUSED market. No admin records and no job change (the
  * API's). `endMarketPause`'s checks are made: a market neither OPEN nor PAUSED, a close that has
- * come, or a review result the pause's reason refuses throws.
+ * come, or a path or review result the pause's reason refuses — the 재개 of an `early_result`
+ * pause among them (ADR-0223) — throws.
  */
 async function approvePauseDecision(
   db: Db,
@@ -2888,7 +2889,8 @@ export async function closeMarketEarly(
  * market is OPEN, then a next-path request `resume` approved by another admin — through
  * `approvePauseDecision` above: the market `open` again by the approver's `resumed` event (payload
  * `{pauseId, approvalId, requestedBy, reviewResult}`), `open_at` as the first open left it, the
- * pause `resumed`. A `basis_change` pause is reviewed `judgeable` unless told.
+ * pause `resumed`. A `basis_change` pause is reviewed `judgeable` unless told; an `early_result`
+ * pause is not resumed (ADR-0223 — it throws).
  */
 export async function resumeMarket(
   db: Db,

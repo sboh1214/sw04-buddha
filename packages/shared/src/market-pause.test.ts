@@ -33,6 +33,7 @@ import {
   marketPauseReviewResultSchema,
   pauseDecisionRefusal,
   pauseMarketBodySchema,
+  pauseReasonClosesEarlyOnly,
   pauseReasonNeedsPublishedAt,
   pauseReasonNeedsReview,
   rejectPauseDecisionBodySchema,
@@ -74,6 +75,8 @@ describe('the pause and its next path (#114, ADR-0093 decision 1 #173 items 2·3
     // Only an early result records the publication instant; only a basis change is reviewed.
     expect(MARKET_PAUSE_REASONS.filter(pauseReasonNeedsPublishedAt)).toEqual(['early_result']);
     expect(MARKET_PAUSE_REASONS.filter(pauseReasonNeedsReview)).toEqual(['basis_change']);
+    // Only an early result closes early whatever its review (owner answer 2026-12-12, ADR-0223).
+    expect(MARKET_PAUSE_REASONS.filter(pauseReasonClosesEarlyOnly)).toEqual(['early_result']);
   });
 
   it('reviews a basis change as judgeable or not, and ends a pause by a path or the close', () => {
@@ -185,9 +188,6 @@ describe('pauseDecisionRefusal (owner answers Q1·Q2, 2026-11-02)', () => {
     }
     for (const reason of ['early_result', 'ledger_failure'] as const) {
       for (const path of MARKET_PAUSE_PATHS) {
-        // The operator's choice, with no review (#173 items 2·4).
-        expect(pauseDecisionRefusal(reason, { path })).toBeNull();
-        expect(pauseDecisionRefusal(reason, { path, reviewResult: null })).toBeNull();
         for (const reviewResult of MARKET_PAUSE_REVIEW_RESULTS) {
           // The review result is named before the path, even where the path is refused too.
           expect(pauseDecisionRefusal(reason, { path, reviewResult })).toEqual({
@@ -197,6 +197,30 @@ describe('pauseDecisionRefusal (owner answers Q1·Q2, 2026-11-02)', () => {
         }
       }
     }
+  });
+
+  it('leaves a ledger failure either path, with no review (#173 items 2·4, ADR-0107 결정 4)', () => {
+    for (const path of MARKET_PAUSE_PATHS) {
+      expect(pauseDecisionRefusal('ledger_failure', { path })).toBeNull();
+      expect(pauseDecisionRefusal('ledger_failure', { path, reviewResult: null })).toBeNull();
+    }
+  });
+
+  it('closes an early result early only, as every market’s rules say (owner answer 2026-12-12)', () => {
+    // ADR-0221 결과 5 → '코드에서 막기' (ADR-0223): the same refusal as 판정 불가's 재개.
+    for (const reviewResult of [undefined, null]) {
+      expect(pauseDecisionRefusal('early_result', { path: 'resume', reviewResult })).toEqual({
+        path: 'path',
+        message: MARKET_PAUSE_REFUSALS.path.earlyCloseOnly,
+      });
+      expect(
+        pauseDecisionRefusal('early_result', { path: 'early_close', reviewResult }),
+      ).toBeNull();
+    }
+    // A basis change keeps Q1's choice: only 판정 불가 closes early alone.
+    expect(
+      pauseDecisionRefusal('basis_change', { path: 'resume', reviewResult: 'judgeable' }),
+    ).toBeNull();
   });
 });
 

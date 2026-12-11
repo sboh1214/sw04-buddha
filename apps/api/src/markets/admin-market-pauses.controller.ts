@@ -83,10 +83,10 @@ export class AdminMarketPausesController {
     operationId: 'adminRequestMarketPauseDecision',
     summary:
       'Ask for a paused market’s next path (재개·조기 마감 요청): the pause the admin saw ' +
-      '(refused once it is no longer the current one), resume or close early, the review ' +
-      'result for a pause on a basis change (not judgeable: close early only) and the reason. ' +
-      'Another admin decides it; nothing changes until then, and one request waits per market ' +
-      'at a time',
+      '(refused once it is no longer the current one), resume or close early (a pause for an ' +
+      'early result: close early only), the review result for a pause on a basis change (not ' +
+      'judgeable: close early only) and the reason. Another admin decides it; nothing changes ' +
+      'until then, and one request waits per market at a time',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `pauseId`, `path`, `reviewResult` or `reason` from the body; then, in
@@ -95,7 +95,7 @@ export class AdminMarketPausesController {
   // since), `pause` 'pending' (another request waits); APPROVAL_NOT_ALLOWED
   // `{path: ['request'], message: 'no_decider'}` when no admin but the requester could decide it;
   // then `reviewResult` 'required' (a basis_change pause's) or 'only for basis_change', and `path`
-  // 'early close only' (resume with not_judgeable).
+  // 'early close only' (resume with not_judgeable, or of an early_result pause — ADR-0223).
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -122,14 +122,16 @@ export class AdminMarketPausesController {
       'Approve a waiting next path (승인) by an admin other than its requester, with a reason: ' +
       'the market resumes trading (open) or closes early (closed; the scheduled close is kept ' +
       'and the judgement follows — or cancelled, with no result and no judgement, when no ' +
-      'person filled), the pause ends, and the status is published',
+      'person filled), the pause ends, and the status is published. A resume of a pause for ' +
+      'an early result is refused (close early only), however long it has waited',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `reason` from the body, then `requestId` 'unknown' (no next-path request
   // of this market). APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'], message}`:
   // `retracted` or `decided` for a request no longer waiting, then `requester`. Then, at the
-  // decision, `status` 'not paused' (closed at its close since), `closeAt` 'closed' and `pause`
-  // 'stale' (the request's pause is not the market's current one).
+  // decision, `status` 'not paused' (closed at its close since), `closeAt` 'closed', `pause`
+  // 'stale' (the request's pause is not the market's current one) and `path` 'early close only'
+  // (the resume of an early_result pause, asked before ADR-0223).
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',

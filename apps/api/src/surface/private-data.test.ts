@@ -19,9 +19,10 @@
  * one adopted into the open market every public call reads, with the operators' internal memo on
  * it, and rule supplements of that market A asked for (#80): one approved, with its 정산 영향 검토
  * and the approver's reason, one an admin rejected with a reason, and one waiting; and two pauses
- * of that market A made, each resumed at A's request by another admin (#114) — the first for an
- * early result with its publication instant, the second's early close reviewed 판정 불가 rejected
- * first — each with its note, review and reasons; and a market judged at A's registration (#152):
+ * of that market A made, each resumed at A's request by another admin (#114) — both for a basis
+ * change (an early result's pause is not resumed since ADR-0223), the second's early close
+ * reviewed 판정 불가 rejected first — each with its note, review and reasons; and a market judged
+ * at A's registration (#152):
  * one VOID registration of A's an admin rejected, then a judgement on a fallback source another
  * admin approved — its description, evidence links, collection instant, fallback reason, the
  * approved grounds and publication public in the detail since #24, the approval reasons and
@@ -539,7 +540,6 @@ const PUBLIC_PARAMS: Readonly<Record<string, (fixture: Fixture) => string>> = {
 const PERSON_LABELS: readonly string[] = ['nickname', 'public id', 'profile image'];
 /** #24 / ADR-0107: only the market detail publishes these approved, anonymous records. */
 const JUDGING_RECORD_LABELS: readonly string[] = [
-  'result published at',
   'judgement description',
   'judgement evidence link',
   'judgement fallback reason',
@@ -1672,11 +1672,12 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       settlementImpact: pendingSupplement.impact,
     });
     // Then it was paused twice and resumed (#114), A the pausing admin and the one who asked each
-    // time — A holds no admin role; the records are written as the routes write them: for an early
-    // result with when it was published, then for a basis change, whose early close A asked for
-    // reviewed 판정 불가 and the admin rejected before a resume reviewed 판정 가능. These legacy
-    // pause notes were entered as admin-only and remain private. Publication instant and completed
-    // review are public in #24; requests and decisions' reasons and all identities stay private.
+    // time — A holds no admin role; the records are written as the routes write them: both for a
+    // basis change — the first reviewed 판정 가능, the second's early close A asked for reviewed
+    // 판정 불가 and the admin rejected before a resume reviewed 판정 가능. Not an early result: its
+    // pause closes early alone since ADR-0223, and this market stays open for later tests. These
+    // legacy pause notes were entered as admin-only and remain private. The completed review is
+    // public in #24; requests and decisions' reasons and all identities stay private.
     const pauseText = {
       note: `leak-pause-note-${tag}`,
       secondNote: `leak-second-pause-note-${tag}`,
@@ -1686,19 +1687,13 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       rejection: `leak-pause-decision-rejection-${tag}`,
       secondResumeReason: `leak-second-resume-reason-${tag}`,
     };
-    // Hours before the pause, at an odd millisecond no other instant of an answer holds.
-    const resultPublishedAt = new Date(Date.now() - 3 * 60 * 60 * 1000 - 777);
     await resumeMarket(t.db, market.id, {
       requestedBy: a.id,
       approvedBy: admin.id,
+      reviewResult: 'judgeable',
       reason: pauseText.resumeReason,
       approvalReason: pauseText.resumeApproval,
-      pause: {
-        reason: 'early_result',
-        note: pauseText.note,
-        resultPublishedAt,
-        by: a.id,
-      },
+      pause: { reason: 'basis_change', note: pauseText.note, by: a.id },
     });
     await createMarketPause(t.db, {
       marketId: market.id,
@@ -2537,7 +2532,6 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         text('pending supplement impact', pendingSupplement.impact),
         text('pause note', pauseText.note),
         text('second pause note', pauseText.secondNote),
-        text('result published at', resultPublishedAt.toISOString()),
         text('resume request reason', pauseText.resumeReason),
         text('resume approval reason', pauseText.resumeApproval),
         text('rejected pause decision reason', pauseText.rejectedReason),

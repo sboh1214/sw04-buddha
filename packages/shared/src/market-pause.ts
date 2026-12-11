@@ -30,9 +30,11 @@ import { storableInstantSchema } from './market-rules.js';
  *   request (#171, approvals.ts); an admin other than the requester approves it (#173 item 2) — the
  *   admin who paused may ask or approve. One waits per market at a time. 판정 불가 leaves the early
  *   close alone: no reopening on rules that cannot judge the market, and VOID is the judgement's,
- *   after the close (#173 item 4, #152). 판정 가능, and a pause for either other reason, leaves the
- *   operator the choice (Q1); a schedule moved earlier, the result still unknown, is a
- *   `basis_change` pause reviewed 판정 가능 and closed early (Q2).
+ *   after the close (#173 item 4, #152). An `early_result` pause leaves the early close alone too:
+ *   every market's rules say 거래 중단 → 조기 마감 → 규칙대로 판정 (M15-D13), and the owner's
+ *   answer of 2026-12-12 to ADR-0221 결과 5 was to block its 재개 in code (ADR-0223). 판정 가능,
+ *   and a `ledger_failure` pause, leave the operator the choice (Q1); a schedule moved earlier,
+ *   the result still unknown, is a `basis_change` pause reviewed 판정 가능 and closed early (Q2).
  * - The close at `close_at` still comes while PAUSED, on schedule and never later (#173 items 1·3):
  *   the worker closes (or, with no fill a person's account is on, cancels — #20) the market and
  *   ends its pause (`closed_at_close`). A decision still waiting is moot then — its approval is
@@ -54,7 +56,8 @@ export const MARKET_PAUSE_DECISION_APPROVAL_KIND = 'market_pause_decision';
 /**
  * 일시 중단 사유 (ADR-0093 decision 1 #173 item 3: these three only), `market_pauses.reason`:
  * - `early_result`: 사건 선공개 — the result became known before the close (N03 §3, 조기 결과).
- *   The pause records when it was published (`resultPublishedAt`, decision 3);
+ *   The pause records when it was published (`resultPublishedAt`, decision 3), and its next path
+ *   is the early close alone (`pauseReasonClosesEarlyOnly`, ADR-0223);
  * - `ledger_failure`: 담보·원장 장애 (N03 §3); its orders keep their locks and are cancelled at
  *   the recovery, the approval of its next path (#178);
  * - `basis_change`: 실질 기준 변경 (N03 §4) — what the market asks changed in substance, or the
@@ -75,6 +78,16 @@ export function pauseReasonNeedsPublishedAt(reason: MarketPauseReason): boolean 
 /** Whether the next path of a pause for `reason` carries a review result: `basis_change` alone. */
 export function pauseReasonNeedsReview(reason: MarketPauseReason): boolean {
   return reason === 'basis_change';
+}
+
+/**
+ * Whether a pause for `reason` ends by an early close alone, whatever its review: `early_result`
+ * alone. Every market's rules show the same 조기 결과 공개 sentence — 거래 중단 → 조기 마감 → 규칙대로
+ * 판정 (M15-D13, ADR-0221 결정 7) — and the owner's answer of 2026-12-12 to ADR-0221 결과 5 was
+ * '코드에서 막기' (ADR-0223): its 재개 is refused at the request and at the approval alike.
+ */
+export function pauseReasonClosesEarlyOnly(reason: MarketPauseReason): boolean {
+  return reason === 'early_result';
 }
 
 /**
@@ -140,7 +153,8 @@ export const MARKET_PAUSE_PATH_END_KINDS = {
  *   market is waiting (`pending`, at the request — one at a time);
  * - `reviewResult`: a `basis_change` pause's request without one (`required`), another reason's
  *   with one (`basisChangeOnly`);
- * - `path`: 재개 asked with `not_judgeable` (`earlyCloseOnly`);
+ * - `path`: 재개 asked with `not_judgeable`, or of an `early_result` pause (`earlyCloseOnly`, at
+ *   the request and, for a request made before ADR-0223, at the approval);
  * - `resultPublishedAt`: an `early_result` pause without it (`required`), another reason's with
  *   one (`earlyResultOnly`) — both the body's own (`pauseMarketBodySchema`) — or an instant after
  *   the pause's (`afterPause`, the database clock's).
@@ -167,9 +181,12 @@ export type MarketPauseDecisionRefusal =
 
 /**
  * Why a next path is refused for a pause of `reason` — the review result first, then the path —
- * or null when it may be asked for (Q1, #173 item 4). The request refuses with it once the market
- * passed the status, close, pause (stale, pending) and decider checks; the screen disables 재개 by
- * it.
+ * or null when it may be asked for (Q1, #173 item 4). 재개 is refused, `path` 'early close only',
+ * after a review of 판정 불가 and for an `early_result` pause whatever it carries
+ * (`pauseReasonClosesEarlyOnly`, ADR-0223). The request refuses with it once the market passed
+ * the status, close, pause (stale, pending) and decider checks, and the approval again once it
+ * passed the status, close and stale ones — a request waiting from before ADR-0223 is refused
+ * there; the screen disables 재개 by it and turns off the approval of such a request.
  */
 export function pauseDecisionRefusal(
   reason: MarketPauseReason,
@@ -182,7 +199,10 @@ export function pauseDecisionRefusal(
   if (!pauseReasonNeedsReview(reason) && reviewResult !== null) {
     return { path: 'reviewResult', message: MARKET_PAUSE_REFUSALS.reviewResult.basisChangeOnly };
   }
-  if (reviewResult === 'not_judgeable' && decision.path === 'resume') {
+  if (
+    decision.path === 'resume' &&
+    (reviewResult === 'not_judgeable' || pauseReasonClosesEarlyOnly(reason))
+  ) {
     return { path: 'path', message: MARKET_PAUSE_REFUSALS.path.earlyCloseOnly };
   }
   return null;
