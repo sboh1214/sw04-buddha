@@ -106,6 +106,7 @@ export type UpdateMarketNewsBody = components['schemas']['UpdateMarketNewsBody']
  * 검수 대기 queue (`GET /admin/market-reviews`).
  */
 export type AdminMarketReview = components['schemas']['AdminMarketReview'];
+export type AdminMarketContentVersion = components['schemas']['AdminMarketContentVersion'];
 export type MarketReviewLogEntry = components['schemas']['MarketReviewLogEntry'];
 export type AdminMarketReviewItem = components['schemas']['AdminMarketReviewItem'];
 /**

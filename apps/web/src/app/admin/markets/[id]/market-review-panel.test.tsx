@@ -95,7 +95,19 @@ const base: AdminMarket = {
   leadCloseGapMinutes: 60,
   priceProtectionTicks: 5,
   liquidity: { current: null, openedVersion: null, history: [] },
-  review: { pending: null, createdBy: CREATOR, editors: [EDITOR], sameCondition: [], log: [] },
+  review: {
+    pending: null,
+    contentVersion: {
+      version: 3,
+      changedItems: ['title', 'closeAt'],
+      by: EDITOR,
+      at: '2026-10-02T00:00:00.000Z',
+    },
+    createdBy: CREATOR,
+    editors: [EDITOR],
+    sameCondition: [],
+    log: [],
+  },
 };
 
 /** The market in review: submitted by SUBMITTER, with one other market of the same conditions. */
@@ -118,6 +130,10 @@ const inReview: AdminMarket = {
         checklist: null,
         scheduledOpenBefore: null,
         scheduledOpenAfter: null,
+        version: 3,
+        sinceVersion: null,
+        changedItems: null,
+        editors: null,
       },
     ],
   },
@@ -193,6 +209,26 @@ describe('ReviewPanelBody', () => {
     const none = draw({ ...inReview, review: { ...inReview.review, sameCondition: [] } }, THIRD);
     expect(byTestId(none, 'market-review-same-condition-empty')?.text).toBe(
       copy.adminMarketReviewSameConditionEmpty,
+    );
+  });
+
+  it('says the 내용 버전 and what made it in one line, in every status (#399)', () => {
+    for (const market of [base, inReview, { ...inReview, status: 'open' as const }]) {
+      expect(byTestId(draw(market, THIRD), 'market-review-content-version')?.text).toBe(
+        `${copy.adminMarketReviewContentVersion} v3 · ` +
+          `${copy.adminMarketReviewContentVersionChanged} ${copy.openItemTitle} · ` +
+          copy.openItemCloseAt,
+      );
+    }
+    const first = {
+      ...base,
+      review: {
+        ...base.review,
+        contentVersion: { version: 1, changedItems: [], by: null, at: null },
+      },
+    };
+    expect(byTestId(draw(first, THIRD), 'market-review-content-version')?.text).toBe(
+      `${copy.adminMarketReviewContentVersion} v1 · ${copy.adminMarketReviewContentVersionFirst}`,
     );
   });
 
@@ -402,6 +438,10 @@ describe('ReviewPanelBody', () => {
       checklist: null,
       scheduledOpenBefore: '2026-11-10T00:00:00.000Z',
       scheduledOpenAfter: '2026-11-09T00:00:00.000Z',
+      version: null,
+      sinceVersion: null,
+      changedItems: null,
+      editors: null,
     };
     const rejected = {
       ...rescheduled,
@@ -440,6 +480,9 @@ describe('ReviewPanelBody', () => {
     expect(rows).toContain(`${copy.reviewLogRejectReason} ${REVIEW_CHECK_LABEL.leadClose}`);
     expect(rows).toContain(`${copy.reviewLogDescription} 마감이 늦습니다`);
     expect(byTestId(html, 'market-review-log-2')?.text).toContain(formatKst(SUBMITTED_AT));
+    expect(byTestId(html, 'market-review-log-2-rows')?.text).toContain(
+      `${copy.reviewLogSubmittedVersion} v3`,
+    );
     // A market never submitted.
     expect(byTestId(draw(base, THIRD), 'market-review-log-empty')?.text).toBe(
       copy.adminMarketReviewLogEmpty,

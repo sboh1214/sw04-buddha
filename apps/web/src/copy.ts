@@ -1185,6 +1185,14 @@ export const copy = {
   adminMarketReviewRoleEditor: '수정한 관리자',
   adminMarketReviewRoleRequester: '제출한 관리자',
   adminMarketReviewViewer: '(나)',
+  // 내용 버전 (#399, ADR-0220; N07 §4.3, M15-D10): 질문 내용(§4.1, 담당자 제외)이나 봇 설정·배정 예산이
+  // 바뀔 때마다 하나 오른다. 예정 개장 시각·카테고리·태그는 버전을 올리지 않는다. 검수 칸 위의 한 줄
+  // — '내용 버전 v3 · 바뀐 항목: 질문 · 거래 마감' — 이다. 승인은 화면이 본 버전이 지금의 버전일 때만 된다.
+  adminMarketReviewContentVersion: '내용 버전',
+  adminMarketReviewContentVersionFirst: '처음 버전',
+  adminMarketReviewContentVersionChanged: '바뀐 항목:',
+  // 내용 버전의 항목 가운데 규칙 버전에 없는 하나(#72의 유동성 설정 버전: 봇 설정과 배정 예산 A).
+  contentVersionItemLiquidity: '봇 설정·배정 예산',
   // 중복의 도움(#172 4항): YES 조건과 사건 기한이 똑같은, 검수 중부터 판정 확정 전까지의 다른 시장. 자동
   // 판정이 아니고 검수자가 판단한다.
   adminMarketReviewSameCondition: '같은 조건의 진행 중인 시장',
@@ -1263,6 +1271,14 @@ export const copy = {
   reviewLogChecklistTail: '개 항목 확인',
   reviewLogOpenBefore: '이전 예정 개장',
   reviewLogOpenAfter: '이후 예정 개장',
+  // 검수 제출·승인의 내용 버전(#399, ADR-0220): 제출한 버전, 승인한 버전과 그 앞 승인의 버전, 그 사이에
+  // 바뀐 항목과 그것을 고친 관리자. #399 전의 제출·승인은 버전 1이고 바뀐 항목을 적지 않았다.
+  reviewLogSubmittedVersion: '제출 버전',
+  reviewLogApprovedVersion: '승인 버전',
+  reviewLogSinceVersion: '이전 승인 버전',
+  reviewLogChangedItems: '바뀐 항목',
+  reviewLogEditors: '고친 관리자',
+  reviewLogNone: '없음',
   // 검수 대기 목록 (GET /admin/market-reviews): 검수 중인 시장, 오래 기다린 것부터. 관리자 메뉴 '질문
   // 검토'의 첫째다(#395, ADR-0216). 검수는 관리자 1인이 결정하고 만든·수정한·제출한 관리자도
   // 승인·반려한다(ADR-0219) — 승인·반려는 체크리스트가 있는 시장 상세에서 한다.
@@ -1293,6 +1309,12 @@ export const copy = {
   // 꺼지고 이 말이 보인다. 서버도 지난 요청의 결정을 거절한다(errApprovalRetracted·errApprovalDecided).
   adminMarketReviewRequestChanged:
     '이 창을 연 뒤 검수 제출이 바뀌었습니다. 창을 닫고 새 제출을 다시 확인해 주세요.',
+  // 승인은 화면이 읽은 내용 버전을 보내고, 서버는 지금의 버전이 아니면 거절한다(#399, ADR-0220: '최신 버전이
+  // 아님'). 창을 연 뒤 버전이 바뀌면 확인이 꺼지고 앞의 말이, 서버가 거절하면 뒤의 말이 보인다.
+  adminMarketReviewVersionChanged:
+    '이 창을 연 뒤 내용 버전이 바뀌었습니다. 창을 닫고 바뀐 내용을 다시 확인해 주세요.',
+  errMarketReviewVersionNotLatest:
+    '최신 버전이 아니어서 승인하지 못했습니다. 다른 관리자가 내용을 고쳤습니다. 바뀐 내용을 확인한 뒤 다시 승인해 주세요.',
   errMarketReviewRescheduleTime: '날짜와 시각을 입력해 주세요.',
   errMarketReviewRescheduleUnchanged: '지금의 예정 개장 시각과 같습니다.',
   // 규칙 보충 (#80, ADR-0101; ADR-0093 결정 2 #172 14·15항, 결정 3 '#80 보충의 형태'): 거래 중·거래 일시

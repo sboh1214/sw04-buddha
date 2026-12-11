@@ -15,6 +15,7 @@ import {
   REVIEW_CHECK_HINT,
   type ReviewParties,
   approveDraft,
+  contentVersionLine,
   isSeedScheduled,
   rejectDraft,
   rejectReasonOf,
@@ -59,6 +60,10 @@ const entry = (fields: Partial<MarketReviewLogEntry>): MarketReviewLogEntry => (
   checklist: null,
   scheduledOpenBefore: null,
   scheduledOpenAfter: null,
+  version: null,
+  sinceVersion: null,
+  changedItems: null,
+  editors: null,
   ...fields,
 });
 
@@ -194,6 +199,58 @@ describe('the 검수 기록 (#78)', () => {
     expect(
       rows({ type: 'open_rescheduled', scheduledOpenAfter: '2026-11-09T03:00:00.000Z' })[0],
     ).toEqual({ label: '이전 예정 개장', value: '—' });
+  });
+
+  it('says the 내용 버전 a submission and an approval were about, and an approval’s changes (#399)', () => {
+    expect(rows({ type: 'submitted', version: 2 })).toEqual([{ label: '제출 버전', value: 'v2' }]);
+    expect(
+      rows({
+        type: 'approved',
+        version: 4,
+        sinceVersion: 1,
+        changedItems: ['liquidity', 'closeAt'],
+        editors: [EDITOR, { id: 'gone', nickname: null }],
+        reason: '확인',
+      }),
+    ).toEqual([
+      { label: '승인 버전', value: 'v4' },
+      { label: '이전 승인 버전', value: 'v1' },
+      { label: '바뀐 항목', value: `${copy.openItemCloseAt} · 봇 설정·배정 예산` },
+      { label: '고친 관리자', value: `고친이 · ${copy.postAuthorFormer}` },
+      { label: '사유', value: '확인' },
+    ]);
+    // The first approval of version 1: nothing changed since the creation.
+    expect(
+      rows({ type: 'approved', version: 1, sinceVersion: null, changedItems: [], editors: [] }),
+    ).toEqual([
+      { label: '승인 버전', value: 'v1' },
+      { label: '바뀐 항목', value: '없음' },
+      { label: '고친 관리자', value: '없음' },
+    ]);
+    // An approval from before #399: version 1, its changes unrecorded — not said as none.
+    expect(rows({ type: 'approved', version: 1 })).toEqual([{ label: '승인 버전', value: 'v1' }]);
+    // A 반려, a 되돌리기 and a reschedule name no version.
+    expect(rows({ type: 'rejected', version: null, reason: 'x' })).toEqual([
+      { label: '설명', value: 'x' },
+    ]);
+  });
+
+  it('says the current 내용 버전 in one line (#399)', () => {
+    expect(
+      contentVersionLine({
+        version: 3,
+        changedItems: ['title', 'liquidity'],
+        by: EDITOR,
+        at: '2026-11-01T00:00:00.000Z',
+      }),
+    ).toBe(`내용 버전 v3 · 바뀐 항목: ${copy.openItemTitle} · 봇 설정·배정 예산`);
+    expect(contentVersionLine({ version: 1, changedItems: [], by: null, at: null })).toBe(
+      '내용 버전 v1 · 처음 버전',
+    );
+    // A version no record names (a test fixture's): the number alone.
+    expect(contentVersionLine({ version: 2, changedItems: [], by: null, at: null })).toBe(
+      '내용 버전 v2',
+    );
   });
 
   it('names who wrote it by nickname, a gone account as every byline names it', () => {
@@ -435,6 +492,13 @@ describe('reviewFailure', () => {
       message: copy.errMarketStatus,
       refresh: true,
     });
+    // #399: the content changed since the screen read it — read again, approve the new version.
+    expect(invalid('version', 'not the latest version')).toEqual({
+      kind: 'alert',
+      message: copy.errMarketReviewVersionNotLatest,
+      refresh: true,
+    });
+    expect(copy.errMarketReviewVersionNotLatest).toContain('최신 버전이 아니');
     expect(reviewFailure(refused(404, 'NOT_FOUND'))).toMatchObject({
       message: copy.adminMarketNotFound,
       refresh: true,

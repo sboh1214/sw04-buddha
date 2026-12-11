@@ -931,6 +931,7 @@ const market: AdminMarket = {
   liquidity: { current: null, openedVersion: null, history: [] },
   review: {
     pending: null,
+    contentVersion: { version: 1, changedItems: [], by: null, at: null },
     createdBy: { id: 'admin', nickname: '운영자' },
     editors: [],
     sameCondition: [],

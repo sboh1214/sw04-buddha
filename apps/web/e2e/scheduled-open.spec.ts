@@ -156,6 +156,7 @@ test.describe('예정 개장', () => {
       await dialog.getByTestId('market-review-approve-dialog-confirm').click();
       expect((await approved).postDataJSON()).toEqual({
         requestId: submitted.review.pending?.requestId,
+        version: submitted.review.contentVersion.version,
         checklist: REVIEW_CHECKLIST,
         reason,
         expectedAccountId: second.id,

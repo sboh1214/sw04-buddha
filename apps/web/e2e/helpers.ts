@@ -1618,9 +1618,9 @@ export async function submitForReview(
 /**
  * 승인 (#78) of a market in review, as the second seed admin `admin` was handed with (`test`'s
  * `reviewer`), who neither made nor submitted it: every checklist item and a reason, naming the
- * pending request (`requestId`, read when not given). The answer is OPEN when the scheduled open
- * had passed at the approval, which opens it at once (#21, ADR-0100), and 개장 예정 otherwise —
- * the worker opens it at that time.
+ * pending request (`requestId`, read when not given) and the 내용 버전 the detail shows (#399). The
+ * answer is OPEN when the scheduled open had passed at the approval, which opens it at once (#21,
+ * ADR-0100), and 개장 예정 otherwise — the worker opens it at that time.
  */
 export async function approveAsReviewer(
   admin: APIRequestContext,
@@ -1628,13 +1628,15 @@ export async function approveAsReviewer(
   requestId?: string,
 ): Promise<AdminMarket> {
   const reviewer = reviewerOf(admin);
-  const pending =
-    requestId ??
-    (await unwrap<AdminMarket>(await reviewer.get(`/api/v1/admin/markets/${marketId}`))).review
-      .pending?.requestId;
+  // The 내용 버전 the approval names (#399, ADR-0220): the one the detail shows now.
+  const { review } = await unwrap<AdminMarket>(
+    await reviewer.get(`/api/v1/admin/markets/${marketId}`),
+  );
+  const pending = requestId ?? review.pending?.requestId;
   if (pending === undefined) throw new Error(`market ${marketId} is not in review`);
   return marketWrite(reviewer, marketId, 'approve', {
     requestId: pending,
+    version: review.contentVersion.version,
     checklist: REVIEW_CHECKLIST,
     reason: HELPER_APPROVAL_REASON,
   });

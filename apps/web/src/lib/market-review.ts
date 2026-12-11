@@ -15,6 +15,7 @@ import {
 import { copy } from '@/copy';
 import { nicknameShown } from './account-closure';
 import {
+  type AdminMarketContentVersion,
   type AdminMarketReview,
   type MarketReviewLogEntry,
   isApiError,
@@ -24,7 +25,12 @@ import {
   validationMessage,
 } from './api';
 import { kstLocalToIso } from './datetime';
-import { type EventRow, openItemsRefused, reviewDetailRows } from './market-admin';
+import {
+  type EventRow,
+  contentVersionItemList,
+  openItemsRefused,
+  reviewDetailRows,
+} from './market-admin';
 
 /**
  * The pure half of the 개설 검수 screens (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·6): the
@@ -119,8 +125,61 @@ export function showsReviewParties(status: MarketStatus): boolean {
 }
 
 /**
+ * The review panel's one line of the 내용 버전 (#399, ADR-0220; the panel's redesign is P10's):
+ * '내용 버전 v3 · 바뀐 항목: 질문 · 거래 마감' — the items the version changed against the one before,
+ * '처음 버전' for version 1, nothing more for a version no record names.
+ */
+export function contentVersionLine(current: AdminMarketContentVersion): string {
+  const head = `${copy.adminMarketReviewContentVersion} v${String(current.version)}`;
+  if (current.changedItems.length > 0) {
+    const items = contentVersionItemList(current.changedItems);
+    return `${head} · ${copy.adminMarketReviewContentVersionChanged} ${items}`;
+  }
+  return current.version === 1 ? `${head} · ${copy.adminMarketReviewContentVersionFirst}` : head;
+}
+
+/**
+ * A 검수 기록 entry's 내용 버전 rows (#399, ADR-0220): a submission's '제출 버전 v2'; an approval's
+ * '승인 버전 v3', then — recorded since #399 — the version its market's previous approval approved
+ * ('이전 승인 버전', on a market approved before), the items changed since ('바뀐 항목', '없음' for
+ * none) and the admins who changed them ('고친 관리자'). An approval from before #399 says its
+ * version, 1, and nothing of its changes, which it did not record.
+ */
+function contentVersionRows(entry: MarketReviewLogEntry): EventRow[] {
+  if (entry.version === null) return [];
+  const version = `v${String(entry.version)}`;
+  if (entry.type === 'submitted')
+    return [{ label: copy.reviewLogSubmittedVersion, value: version }];
+  if (entry.type !== 'approved') return [];
+  const rows: EventRow[] = [{ label: copy.reviewLogApprovedVersion, value: version }];
+  if (entry.sinceVersion !== null) {
+    rows.push({ label: copy.reviewLogSinceVersion, value: `v${String(entry.sinceVersion)}` });
+  }
+  if (entry.changedItems !== null) {
+    rows.push({
+      label: copy.reviewLogChangedItems,
+      value:
+        entry.changedItems.length === 0
+          ? copy.reviewLogNone
+          : contentVersionItemList(entry.changedItems),
+    });
+  }
+  if (entry.editors !== null) {
+    rows.push({
+      label: copy.reviewLogEditors,
+      value:
+        entry.editors.length === 0
+          ? copy.reviewLogNone
+          : entry.editors.map((editor) => nicknameShown(editor.nickname)).join(' · '),
+    });
+  }
+  return rows;
+}
+
+/**
  * One 검수 기록 entry's rows (#78): its status change as the badges name the statuses ('검수 중 →
- * 초안'; none for a reschedule, which changes none), then what the record says
+ * 초안'; none for a reschedule, which changes none), the 내용 버전 a submission or an approval was
+ * about with an approval's changes (`contentVersionRows`, #399), then what the record says
  * (`reviewDetailRows`: a 반려's reason and 설명, an approval's checklist and reason, a reschedule's
  * times and reason, a 되돌리기's reason). `statusLabel` is the badges' MARKET_STATUS_LABEL and
  * `time` renders a reschedule's instants — the panel's `formatKst`, as every admin time.
@@ -141,6 +200,7 @@ export function reviewLogRows(
       : [];
   return [
     ...change,
+    ...contentVersionRows(entry),
     ...reviewDetailRows(
       {
         type: entry.type,
@@ -399,6 +459,9 @@ export function reviewFailure(error: unknown): ReviewFailure {
     switch (validationField(error)) {
       case 'status':
         return alert(copy.errMarketStatus, true);
+      // #399: the content changed after the screen read it — read it again.
+      case 'version':
+        return alert(copy.errMarketReviewVersionNotLatest, true);
       case 'closeAt':
         return alert(copy.errMarketReviewCloseAtPassed, true);
       case 'checklist':

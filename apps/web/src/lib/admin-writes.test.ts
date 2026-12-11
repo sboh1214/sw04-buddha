@@ -62,7 +62,7 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.POST('/api/v1/admin/markets/{id}/submit', {\n          params: { path: { id: market.id } },\n          body: { expectedAccountId },",
   ],
   '../app/admin/markets/[id]/market-review-dialogs.tsx': [
-    'body: { requestId, checklist, reason, expectedAccountId: by },',
+    'body: { requestId, version, checklist, reason, expectedAccountId: by },',
     'body: { requestId, rejectReason, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
     'body: { scheduledOpenAt, reason, expectedAccountId: by },',
