@@ -289,7 +289,7 @@ Postgres enum의 값은 저절로 검사된다. varchar 열이 고정 목록에�
 1. 템플릿을 `templates.ts`에 함수로 쓰고 `MAIL_TEMPLATES`에 이름으로 넣는다. 그 파일이 내보내는 함수는 모두 등록해야 하고, 등록하는 함수는 그 파일에 선언한 것이어야 한다. `templates.ts`는 형식만 가져온다(`import type`).
 2. 템플릿은 입력을 하나(객체)까지 받고, 그 키는 `templates.test.ts`의 `MAIL_INPUTS`에 있는 것뿐이다. 지금은 링크(`url`), 바꿀 이메일 주소(`newEmail`), 링크나 인증번호의 유효 시간(`expiresInMinutes`, 숫자), 개발용 SMS 발송기가 메일로 대신 보내는 본인확인 인증번호(`code`, 서버가 뽑은 숫자 여섯 자리, ADR-0070)다. 제목·본문처럼 부르는 쪽이 고르는 낱말은 입력으로 받지 않는다. 새 입력(닉네임 등)이 필요하면 `MAIL_INPUTS`에 형식(문자열·숫자)과, 그 값이 왜 메일의 낱말이 아닌지를 적어 더한다. 어느 템플릿도 받지 않는 줄은 실패한다.
 3. `templates.test.ts`의 `EXAMPLES`에 그 템플릿의 예시 입력을 넣는다. 선택 입력은 한 번 이상 준다. 템플릿마다 하나 이상을 요구해서 빠뜨리면 컴파일이 실패한다.
-4. 보내는 코드는 템플릿이 만든 것을 `Mailer.send`(`mail/mailer.ts`)에 그대로 넘기고 받는 주소(`to`)만 붙인다(`send(user.email, MAIL_TEMPLATES.verification({ url }))`). better-auth의 메일 훅(`sendVerificationEmail`·`sendResetPassword`·`sendChangeEmailConfirmation`)과 플러그인이 더하는 메일 훅, 개발용 SMS 발송기(`sms/dev-sms-sender.ts`, 인증번호를 Mailpit으로 보내는 `devVerificationCode`)도 같다. 제목·본문을 다른 파일에서 쓰거나 고치지 않고, `MailMessage`에 없는 키(`attachments`·`amp`·`headers` 등)를 싣지 않는다. 템플릿이 만든 값은 보내는 데만 쓴다. 배열·Map에 담거나 `Object(…)`·제네릭 함수·`Object.assign`에 넘기지 않는다.
+4. 보내는 코드는 템플릿이 만든 것을 `Mailer.send`(`mail/mailer.ts`)에 그대로 넘기고 받는 주소(`to`)만 붙인다(`send(user.email, MAIL_TEMPLATES.verification({ url }))`). better-auth의 메일 훅(`sendVerificationEmail`·`sendResetPassword`·`sendChangeEmailConfirmation`)과 플러그인이 더하는 메일 훅, 개발용 SMS 발송기(`sms/dev-sms-sender.ts`, 인증번호와 관리자 긴급 알림의 문구를 Mailpit으로 보내는 `devVerificationCode`·`devAdminAlertSms`)와 관리자 알림 발송기(`admin-alerts/admin-alert-dispatcher.ts`, 정기 알림의 `adminAlert` — 입력은 관리자 알림 목록의 주소 `url`, ADR-0218)도 같다. 제목·본문을 다른 파일에서 쓰거나 고치지 않고, `MailMessage`에 없는 키(`attachments`·`amp`·`headers` 등)를 싣지 않는다. 템플릿이 만든 값은 보내는 데만 쓴다. 배열·Map에 담거나 `Object(…)`·제네릭 함수·`Object.assign`에 넘기지 않는다.
 5. 전송(`MAIL_TRANSPORTS`)은 `send`가 받은 `MailMessage`에서 키를 같은 이름으로 하나씩 읽어 메일 패키지에 넘긴다(`subject: message.subject`). 펼쳐 넘기거나(`...message`) 복사본(`{ ...message, ...extra }`)에서 읽지 않고, 받은 값을 그 밖에 쓰지 않으며, 보내는 주소(`from`)와 메시지 옵션이 아닌 연결 설정(`host` 등) 밖의 것을 더하지 않는다. 제 문구를 쓰지 않고, 메일 패키지와 형식 밖의 것을 가져오지 않는다(다른 파일의 꼬리말도 제 문구다).
 
 검사: 등록한 템플릿마다 예시 입력으로 만든 제목·텍스트·HTML과, `templates.ts`의 모든 문자열·템플릿 조각(보간은 숫자 0으로 읽는다. 예시가 지나지 않는 분기도 본다)에서 제외 기능 문구를 찾는다. `templates.ts` 밖에서 템플릿을 부를 때 넘기는 값을 만드는 문자열(그 값이 읽는 `const`·대입과, 함수의 매개변수면 그 함수를 부르는 모든 곳의 인자를 거슬러 간다)과 전송 파일의 모든 문자열도 같은 문구로 찾는다.
@@ -298,7 +298,7 @@ Postgres enum의 값은 저절로 검사된다. varchar 열이 고정 목록에�
 
 ### SMS
 
-SMS는 모두 `apps/api/src/sms/templates.ts`에서 만들고 `SMS_TEMPLATES`에 등록한 템플릿으로 보낸다(ADR-0070). 지금은 본인확인 인증번호(`verificationCode`) 하나다. 메일과 같이 회원이 읽는 문구이므로 모든 화면 항목으로 찾는다(서비스 안내가 아니다).
+SMS는 모두 `apps/api/src/sms/templates.ts`에서 만들고 `SMS_TEMPLATES`에 등록한 템플릿으로 보낸다(ADR-0070). 지금은 본인확인 인증번호(`verificationCode`)와 관리자 긴급 알림(`adminAlert`, ADR-0218 — 알림의 내용이 없는 고정 문구) 둘이다. 메일과 같이 회원이 읽는 문구이므로 모든 화면 항목으로 찾는다(서비스 안내가 아니다).
 
 1. 템플릿을 `templates.ts`에 함수로 쓰고 `SMS_TEMPLATES`에 이름으로 넣는다. `templates.ts`는 형식만 가져온다(`import type`). 입력은 값(인증번호, 분)뿐이고 부르는 쪽이 고르는 낱말은 받지 않는다.
 2. `sms/templates.test.ts`의 `EXAMPLES`에 예시 입력을 넣는다(가장 긴 값 포함). 템플릿마다 하나 이상을 요구해서 빠뜨리면 컴파일이 실패한다.

@@ -45,6 +45,8 @@
 
 마이그레이션 0086(#82, ADR-0184)도 DB를 초기화하지 않는다. 시장 소식의 표 `market_news`와 그 CHECK·외래 키·인덱스를 더하고 기존 행을 채우거나 바꾸지 않는다. 권한은 기본 그대로다(`buddha_app`이 소식을 지운다). 시드는 소식을 넣지 않는다.
 
+마이그레이션 0087(#397, ADR-0218)도 DB를 초기화하지 않는다. 관리자 알림의 표 둘 `admin_alerts`(종류·사건 키·긴급도·값)와 `admin_alert_deliveries`(알림·관리자마다 경로·결과·시도 — 번호·주소는 없다)와 그 CHECK·외래 키·인덱스, 그리고 권한(`buddha_app`은 알림을 넣고 읽기만 하고, 전달 기록을 지우지 못한다)을 더한다. 기존 행을 채우거나 바꾸지 않고, 시드는 알림을 넣지 않는다. 재초기화는 다른 표처럼 둘을 비운다.
+
 ## 한 문장, 두 곳
 
 비우는 문장은 `packages/db/src/wipe.ts`의 `WIPE_PUBLIC_TABLES_SQL` 하나다. `public` 스키마의 테이블 목록을 실행할 때 `pg_tables`에서 읽어 `TRUNCATE … RESTART IDENTITY CASCADE`하므로, 뒤에 생기는 테이블도 빠지지 않는다. TRUNCATE는 테이블 소유자의 권한이라 `buddha_migrate`로 돈다(`buddha_app`은 할 수 없다).
