@@ -14,9 +14,10 @@ import { approvalStatusEnum } from './enums.js';
  * UPDATE of a decided row, any change of a request column and a decision naming an account that
  * does not hold the admin role as it decides (read under the shared admin-roles lock, which every
  * UPDATE takes before locking a row, as ApprovalService does), and the CHECKs below tie the
- * decision columns to the status and refuse a decision by the requester — whatever the writer, in
- * every environment. buddha_app cannot DELETE a row, so the table is the record of who requested,
- * who decided, when and why. Only the API's ApprovalService writes it.
+ * decision columns to the status and refuse a decision by the requester of any kind but the
+ * one-admin ones (ONE_ADMIN_APPROVAL_KINDS, ADR-0219: the market review) — whatever the writer,
+ * in every environment. buddha_app cannot DELETE a row, so the table is the record of who
+ * requested, who decided, when and why. Only the API's ApprovalService writes it.
  *
  * A request may instead be retracted by its requester before any decision, where its consumer
  * allows that (#139, migration 0042): `retracted`, with its instant (`retracted_at`) and no
@@ -31,11 +32,12 @@ import { approvalStatusEnum } from './enums.js';
  *
  * The market review (#78, ADR-0099) — `kind` `market_review` (target `market`, the market's id as
  * text; payload `{title}`): the submission's request, pending exactly while the market is in
- * REVIEW. The approval (→ SCHEDULED) approves it and a 반려 (→ DRAFT) rejects it, each by an admin
- * other than the creator, the market's editors and the submitter (ADR-0093 decision 2 #172 item 5;
- * the CHECK below holds the last); a 되돌리기 in REVIEW retracts it when its requester sends the
- * market back, and rejects it with the 되돌리기's reason when another admin does. The market's
- * `market_events` rows name the request (`approvalId`); nothing references it by a foreign key.
+ * REVIEW. The approval (→ SCHEDULED) approves it and a 반려 (→ DRAFT) rejects it, each by any one
+ * admin — the creator, the market's editors and the submitter too (ADR-0219, which ended ADR-0093
+ * decision 2 #172 item 5's exclusions; the CHECK below lets its requester decide it); a 되돌리기 in
+ * REVIEW retracts it when its requester sends the market back, and rejects it with the 되돌리기's
+ * reason when another admin does. The market's `market_events` rows name the request
+ * (`approvalId`); nothing references it by a foreign key.
  *
  * The rule supplement (#80, ADR-0101; ADR-0093 decision 2 #172 item 15) — `kind`
  * `market_supplement` (target `market`, the market's id as text; payload `{baseVersion, changes,
@@ -119,9 +121,16 @@ export const approvalRequests = pgTable(
       'approval_requests_decision_check',
       sql`(${t.status}::text IN ('pending', 'retracted')) = (${t.decidedAt} IS NULL) AND (${t.decidedAt} IS NULL) = (${t.decisionReason} IS NULL) AND (${t.decidedBy} IS NULL OR ${t.decidedAt} IS NOT NULL) AND (${t.decidedBy} IS NOT NULL OR ${t.status}::text <> 'approved') AND (${t.status}::text = 'retracted') = (${t.retractedAt} IS NOT NULL)`,
     ),
+    /**
+     * The two-person rule's own CHECK (migration 0021), narrowed by migration 0088 (ADR-0219) to
+     * the kinds that still need another admin: every kind but ONE_ADMIN_APPROVAL_KINDS (@buddha/
+     * shared, approvals.ts — the market review), which the schema test holds equal to the list
+     * here. A kind not named is two-person, a new one included. `kind` never changes after the
+     * INSERT (0021's trigger).
+     */
     check(
       'approval_requests_decider_not_requester_check',
-      sql`${t.decidedBy} IS DISTINCT FROM ${t.requestedBy}`,
+      sql`${t.kind} = 'market_review' OR ${t.decidedBy} IS DISTINCT FROM ${t.requestedBy}`,
     ),
     check(
       'approval_requests_reasons_check',

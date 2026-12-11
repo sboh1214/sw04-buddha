@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  ACCOUNT_RESTRICTION_APPROVAL_KINDS,
   ACCOUNT_RESTRICTION_REASONS,
   ACCOUNT_TYPES,
   APPROVAL_STATUSES,
@@ -12,8 +13,13 @@ import {
   NOTICE_PIN_LIMIT,
   NOTIFICATION_CATEGORIES,
   LEDGER_ENTRY_TYPES,
+  ONE_ADMIN_APPROVAL_KINDS,
   PUBLIC_ID_PATTERN,
+  MARKET_CANCEL_APPROVAL_KIND,
   MARKET_JUDGEMENT_APPROVAL_KIND,
+  MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
+  MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
+  MARKET_MAKER_CONTROL_KIND,
   MARKET_PAUSE_DECISION_APPROVAL_KIND,
   MARKET_RESULTS,
   MARKET_REVIEW_APPROVAL_KIND,
@@ -28,11 +34,16 @@ import {
   PRICE_TICK_TRIGGERS,
   PROPOSAL_REJECTION_REASONS,
   PROPOSAL_STATUSES,
+  RECONCILIATION_CORRECTION_APPROVAL_KIND,
+  RECONCILIATION_RECOVERY_APPROVAL_KIND,
+  RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   RELEASE_SETTING_STATUSES,
   REPORT_REASONS,
   REPORT_STATUSES,
   REPORT_TARGET_TYPES,
   RULE_VERSION_ITEMS,
+  SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
+  TREASURY_ISSUE_APPROVAL_KIND,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   closedAccountEmail,
   currentConsentVersion,
@@ -1884,7 +1895,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       ).toEqual([]);
 
       // By default the creator submits it, at the database clock, with the gap given and nothing
-      // edited; the decision by its requester is refused here too (#171).
+      // edited; its requester may decide it — the market review is one admin's (ADR-0219).
       const { user: other } = await createUser(t.db, { role: 'admin' });
       const at = new Date('2026-11-01T00:00:00.000Z');
       const own = await createMarketInReview(t.db, {
@@ -1898,7 +1909,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect((await eventsOf(own.market.id)).map((event) => event.payload)).toEqual([
         { approvalId: own.request.id, leadCloseGapMinutes: 30 },
       ]);
-      const decidedByRequester = t.db
+      const [decidedByRequester] = await t.db
         .update(approvalRequests)
         .set({
           status: 'approved',
@@ -1906,14 +1917,12 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           decisionReason: '결정 사유',
           decidedAt: new Date(at.getTime() + 1),
         })
-        .where(eq(approvalRequests.id, own.request.id));
-      expect(await refusal(decidedByRequester)).toEqual({
-        state: '23514',
-        constraint: 'approval_requests_decider_not_requester_check',
-      });
+        .where(eq(approvalRequests.id, own.request.id))
+        .returning();
+      expect(decidedByRequester).toMatchObject({ status: 'approved', decidedBy: other.id });
     });
 
-    it('createScheduledMarket leaves a market as the approval does, by another admin only', async () => {
+    it('createScheduledMarket leaves a market as the approval does, by any admin', async () => {
       const { user: creator } = await createUser(t.db, { role: 'admin' });
       const { user: editor } = await createUser(t.db, { role: 'admin' });
       const { user: submitter } = await createUser(t.db, { role: 'admin' });
@@ -1956,20 +1965,19 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         createdAt: request.decidedAt,
       });
 
-      // Neither the creator, an editor nor the submitter approves (#172 item 5): the factory
-      // throws, as the route refuses, before writing anything.
-      const count = async () => (await t.db.select({ id: markets.id }).from(markets)).length;
-      const written = await count();
-      for (const [approvedBy, exclusion] of [
-        [creator.id, 'creator'],
-        [editor.id, 'editor'],
-        [submitter.id, 'requester'],
-      ] as const) {
-        await expect(createScheduledMarket(t.db, { ...parties, approvedBy })).rejects.toThrow(
-          `the ${exclusion} never approves`,
-        );
+      // The creator, an editor and the submitter approve as any admin does (ADR-0219 — #172
+      // item 5's exclusions ended): one admin who made, edited and submitted it approves it too.
+      for (const approvedBy of [creator.id, editor.id, submitter.id]) {
+        const own = await createScheduledMarket(t.db, { ...parties, approvedBy });
+        expect(own.request).toMatchObject({ status: 'approved', decidedBy: approvedBy });
       }
-      expect(await count()).toBe(written);
+      const alone = await createScheduledMarket(t.db, {
+        createdBy: creator.id,
+        editedBy: [creator.id],
+        submittedBy: creator.id,
+        approvedBy: creator.id,
+      });
+      expect(alone.request).toMatchObject({ requestedBy: creator.id, decidedBy: creator.id });
       // By default a fresh admin approves, a millisecond after the submission.
       const plain = await createScheduledMarket(t.db);
       expect(plain.market.status).toBe('scheduled');
@@ -9731,11 +9739,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
   });
 
   describe('approval requests (migration 0021, #171)', () => {
-    async function request(requestedBy: string) {
+    async function request(requestedBy: string, kind = 'test_kind') {
       const [row] = await t.db
         .insert(approvalRequests)
         .values({
-          kind: 'test_kind',
+          kind,
           targetType: 'market',
           targetId: randomUUID(),
           payload: { note: '시험' },
@@ -9797,6 +9805,75 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           ...decision(requester.id),
         }),
       ).rejects.toSatisfy((e) => sqlState(e) === '23000');
+    });
+
+    /**
+     * Every kind the code writes today but the market review: two-person, the requester's decision
+     * refused by the CHECK whatever the writer (ADR-0219 kept them). An issue that makes one of
+     * them one admin's (M15-Q7's bot operations, #420·#422 …) moves it to ONE_ADMIN_APPROVAL_KINDS
+     * and the CHECK, and out of this list, with its ADR.
+     */
+    const TWO_ADMIN_KINDS = [
+      'test_kind',
+      ...Object.values(ACCOUNT_RESTRICTION_APPROVAL_KINDS),
+      MARKET_SUPPLEMENT_APPROVAL_KIND,
+      MARKET_PAUSE_DECISION_APPROVAL_KIND,
+      MARKET_JUDGEMENT_APPROVAL_KIND,
+      MARKET_CANCEL_APPROVAL_KIND,
+      MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
+      MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
+      TREASURY_ISSUE_APPROVAL_KIND,
+      MARKET_MAKER_CONTROL_KIND,
+      RECONCILIATION_RECOVERY_APPROVAL_KIND,
+      RECONCILIATION_CORRECTION_APPROVAL_KIND,
+      'fill_classification',
+      RELEASE_SETTING_CHANGE_APPROVAL_KIND,
+      SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
+    ];
+
+    it('lets the requester decide a market review alone, and no other kind (migration 0088, ADR-0219)', async () => {
+      const { user: requester } = await createUser(t.db, { role: 'admin' });
+      // The market review is one admin's: its submitter approves or rejects it.
+      expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([MARKET_REVIEW_APPROVAL_KIND]);
+      for (const status of ['approved', 'rejected'] as const) {
+        const row = await request(requester.id, MARKET_REVIEW_APPROVAL_KIND);
+        const [decided] = await t.db
+          .update(approvalRequests)
+          .set(decision(requester.id, status))
+          .where(eq(approvalRequests.id, row.id))
+          .returning();
+        expect(decided).toMatchObject({
+          status,
+          requestedBy: requester.id,
+          decidedBy: requester.id,
+        });
+      }
+      // Every other kind stays two-person, approve and reject alike.
+      expect(TWO_ADMIN_KINDS).not.toContain(MARKET_REVIEW_APPROVAL_KIND);
+      for (const kind of TWO_ADMIN_KINDS) {
+        const row = await request(requester.id, kind);
+        for (const status of ['approved', 'rejected'] as const) {
+          await expect(
+            t.db
+              .update(approvalRequests)
+              .set(decision(requester.id, status))
+              .where(eq(approvalRequests.id, row.id)),
+            kind,
+          ).rejects.toSatisfy(
+            (e) =>
+              sqlState(e) === '23514' &&
+              sqlConstraint(e) === 'approval_requests_decider_not_requester_check',
+          );
+        }
+      }
+      // The CHECK names exactly ONE_ADMIN_APPROVAL_KINDS, as the schema declares it.
+      const { rows } = await t.db.execute<{ def: string }>(sql`
+        SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conname = 'approval_requests_decider_not_requester_check'`);
+      expect(rows.map((row) => row.def)).toEqual([
+        `CHECK ((((kind)::text = '${ONE_ADMIN_APPROVAL_KINDS.join("'")}'::text) OR ` +
+          '(decided_by IS DISTINCT FROM requested_by)))',
+      ]);
     });
 
     it('inserts a request pending with no decision only, whoever writes it', async () => {

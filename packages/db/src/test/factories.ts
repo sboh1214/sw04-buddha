@@ -31,7 +31,6 @@ import {
   isBeforeScheduledJudgement,
   isFallbackSourcePriority,
   isHoldingDisputeStatus,
-  marketReviewExclusion,
   marketSupplementChangesSchema,
   orphanMediaRetryHours,
   normalizeTagName,
@@ -1872,8 +1871,8 @@ export interface CreateMarketInReviewInput extends ReviewedMarketFields {
   /**
    * Admins who edited the draft before it was submitted, in this order: one `market_update` record
    * each on the market, a millisecond apart and the last a millisecond before the submission — the
-   * editors the approval and the 반려 exclude (#78, ADR-0093 decision 2 #172 item 5). An admin may
-   * be named twice. The record's before and after are empty (the API writes snapshots there, which
+   * editors the review shows as a record (#78; ADR-0219: they may decide it too). An admin may be
+   * named twice. The record's before and after are empty (the API writes snapshots there, which
    * nothing reads back). Default none.
    */
   editedBy?: string[];
@@ -1996,9 +1995,9 @@ export async function createMarketInReview(
 
 export interface CreateScheduledMarketInput extends CreateMarketInReviewInput {
   /**
-   * The approving admin: the request's decider and the `approved` event's actor. Neither the
-   * creator, an editor nor the submitter (MARKET_REVIEW_EXCLUSIONS): the factory throws, as the
-   * route refuses. Default: a fresh admin.
+   * The approving admin: the request's decider and the `approved` event's actor — any admin, the
+   * creator, an editor or the submitter too (ADR-0219: the review is one admin's). Default: a
+   * fresh admin.
    */
   approvedBy?: string;
   /** The approval's instant. Default: a millisecond after the submission. */
@@ -2009,7 +2008,7 @@ export interface CreateScheduledMarketInput extends CreateMarketInReviewInput {
 
 /**
  * A market approved for opening (#78, ADR-0099) as `POST /admin/markets/:id/approve` leaves it:
- * `createMarketInReview`'s market, its request approved by another admin with a reason, and the
+ * `createMarketInReview`'s market, its request approved by an admin with a reason, and the
  * `approved` transition — the `market_events` row (payload `{approvalId, checklist, reason}`, every
  * MARKET_REVIEW_CHECKLIST item) and the market in `scheduled` — in one transaction. Writes no
  * `market_approve` record.
@@ -2027,14 +2026,6 @@ export async function createScheduledMarket(
   const { approvedBy, approvedAt, approvalReason, ...reviewInput } = input;
   const approver = approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const createdBy = reviewInput.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  const exclusion = marketReviewExclusion(approver, {
-    createdBy,
-    editorIds: reviewInput.editedBy ?? [],
-    requestedBy: reviewInput.submittedBy ?? createdBy,
-  });
-  if (exclusion !== null) {
-    throw new Error(`createScheduledMarket: the ${exclusion} never approves the review`);
-  }
   const { market: review, request } = await createMarketInReview(db, {
     ...reviewInput,
     createdBy,
