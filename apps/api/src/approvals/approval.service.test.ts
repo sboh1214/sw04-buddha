@@ -165,7 +165,7 @@ describe.skipIf(!hasTestInfra)('ApprovalService (integration)', () => {
   });
 
   it('keeps every other kind two-person: its requester is refused, approve and reject alike', async () => {
-    // 판정·금고 발행·봇 제어·출시 설정 변경 and the rest still need another admin (ADR-0219 결정 3);
+    // 판정·금고 발행·봇 제어·출시 설정 변경 and the rest still need another admin (ADR-0219 결정 1);
     // the bot's headcount is #420·#422's to change, with their own ADR.
     for (const kind of [
       ...Object.values(ACCOUNT_RESTRICTION_APPROVAL_KINDS),

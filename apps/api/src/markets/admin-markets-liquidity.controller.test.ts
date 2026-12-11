@@ -1,4 +1,4 @@
-/** #72: versions, review exclusion and opening through the real admin routes. */
+/** #72: versions, the review's editors (a record, ADR-0219) and opening through the real routes. */
 import { schema } from '@buddha/db';
 import {
   completeOnboarding,
@@ -213,19 +213,19 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     expect(await versions(market.id)).toEqual([]);
   });
 
-  it('counts a liquidity editor as an excluded reviewer and freezes the exact version at opening', async () => {
+  it('keeps a liquidity editor as a review editor who may approve, and freezes the exact version at opening', async () => {
     const market = await draft();
     expect((await save(market.id)).statusCode).toBe(200);
     const submitted = await submit(market.id);
     expect(submitted.statusCode).toBe(200);
-    const excluded = await approve(detail(submitted), editor);
-    expect(excluded.statusCode).toBe(409);
-    expect(error(excluded).code).toBe('APPROVAL_NOT_ALLOWED');
+    // The save is a `market_update`, so its admin is the review's editor: a record that refuses
+    // nothing, the review being one admin's (ADR-0219, #398).
+    expect(detail(submitted).review.editors.map((admin) => admin.id)).toEqual([editor.id]);
     expect(
       (await save(market.id, { baseVersion: 1, settings: { ...settings, b: 200 } })).statusCode,
     ).toBe(400);
     await prepareMarketMakerOpening(t.db, market.id);
-    const opened = await approve(detail(submitted));
+    const opened = await approve(detail(submitted), editor);
     expect(opened.statusCode).toBe(200);
     expect(detail(opened)).toMatchObject({
       status: 'open',

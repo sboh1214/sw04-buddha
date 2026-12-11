@@ -704,8 +704,8 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       ],
       // The panel is drawn for the admin `MarketReviewPanel` passes in (`useOperatorId`).
       '../app/admin/markets/[id]/market-review-panel.tsx': [
-        "disabled={operatorId === undefined || exclusion !== null}\n                    onClick={() => onOpen('approve')}",
-        "disabled={operatorId === undefined || exclusion !== null}\n                    onClick={() => onOpen('reject')}",
+        "disabled={operatorId === undefined}\n                    onClick={() => onOpen('approve')}",
+        "disabled={operatorId === undefined}\n                    onClick={() => onOpen('reject')}",
         "disabled={operatorId === undefined}\n                  onClick={() => onOpen('reschedule')}",
         "disabled={operatorId === undefined}\n                onClick={() => onOpen('revert')}",
         '<ReviewPanelBody market={market} readAt={readAt} operatorId={operatorId} onOpen={setDialog} />',
