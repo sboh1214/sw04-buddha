@@ -400,6 +400,12 @@ describe('what a review write that went through says (#21, ADR-0100)', () => {
     expect(copy.adminMarketReviewApproveBody).toContain('승인하는 즉시 열립니다');
     expect(copy.adminMarketReviewRescheduleAtHint).toContain('바로 열립니다');
   });
+
+  it('names the 담당 관리자 beside the scheduled open as what changes without a new review (#401)', () => {
+    expect(copy.adminMarketReviewScheduledNote).toContain(
+      '예정 개장 시각과 담당 관리자만 새 검수 없이 사유와 함께 바꿀 수 있습니다',
+    );
+  });
 });
 
 describe('scheduledCloseLapsed (#21, ADR-0100; #172 item 6)', () => {
