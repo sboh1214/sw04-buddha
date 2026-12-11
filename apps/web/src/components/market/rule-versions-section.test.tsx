@@ -1,4 +1,4 @@
-import { RULE_VERSION_ITEMS } from '@buddha/shared';
+import { ADDED_RULE_ITEMS, RULE_VERSION_ITEMS, type RuleVersionItem } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { type AdminRuleVersion, type MarketRuleContent, type MarketRuleVersion } from '@/lib/api';
@@ -125,15 +125,18 @@ describe('RuleVersionsSection', () => {
     const full = byTestId(html, `${ID}-version-1-full`);
     expect(full?.text).toContain(copy.ruleVersionsFullText);
     expect(html).toMatch(new RegExp(`<details[^>]*data-testid="${ID}-version-1-full"`));
-    // Every item but the switch condition, which shows only with a fallback (#172 item 9).
+    // Every item but the switch condition, which shows only with a fallback (#172 item 9), and
+    // #400's, which a version recorded before them does not hold (ADR-0221).
     expect(
       testIdsStartingWith(html, `${ID}-version-1-full-`).filter(
         (id) => !/-(viewer|judgement)-zone$/.test(id),
       ),
     ).toEqual(
-      RULE_VERSION_ITEMS.filter((item) => item !== 'fallbackCondition').map(
-        (item) => `${ID}-version-1-full-${item}`,
-      ),
+      RULE_VERSION_ITEMS.filter(
+        (item) =>
+          item !== 'fallbackCondition' &&
+          !(ADDED_RULE_ITEMS as readonly RuleVersionItem[]).includes(item),
+      ).map((item) => `${ID}-version-1-full-${item}`),
     );
     expect(byTestId(html, `${ID}-version-1-full-title`)?.text).toBe(V1.title);
     expect(byTestId(html, `${ID}-version-1-full-description`)?.text).toBe(V1.description);
@@ -152,6 +155,31 @@ describe('RuleVersionsSection', () => {
     expect(byTagName(html, 'a').map((link) => link.attributes.href)).toContain(
       'https://www.weather.go.kr',
     );
+  });
+
+  it('draws #400’s items of a version that has them, in the order of the items (ADR-0221)', () => {
+    const withAdded: MarketRuleVersion = {
+      ...v1,
+      content: {
+        ...V1,
+        yesExplanation: '첫눈이 온다',
+        noExplanation: '첫눈이 오지 않는다',
+        judgementAsOf: '기상청 발표 시점 기준',
+      },
+    };
+    const html = draw({ ruleVersion: 2, ruleVersions: [v2, withAdded] });
+    expect(byTestId(html, `${ID}-version-1-full-yesExplanation`)?.text).toBe('첫눈이 온다');
+    expect(byTestId(html, `${ID}-version-1-full-noExplanation`)?.text).toBe('첫눈이 오지 않는다');
+    expect(byTestId(html, `${ID}-version-1-full-judgementAsOf`)?.text).toBe(
+      '기상청 발표 시점 기준',
+    );
+    // A blank one is left out, as the rules area leaves out a blank 판정 기준 시점.
+    const blank = draw({
+      ruleVersion: 2,
+      ruleVersions: [v2, { ...withAdded, content: { ...withAdded.content, judgementAsOf: ' ' } }],
+    });
+    expect(byTestId(blank, `${ID}-version-1-full-judgementAsOf`)).toBeUndefined();
+    expect(byTestId(blank, `${ID}-version-1-full-yesExplanation`)?.text).toBe('첫눈이 온다');
   });
 
   it('draws the switch condition of a version that had a fallback', () => {

@@ -62,16 +62,19 @@ async function letToastsGo(page: Page): Promise<void> {
 /**
  * What the open-items check names for a draft made on the form with its question, category, tags
  * and close and no rule item (#23): every rule item but the fallbacks — none is fine, '없음' — and
- * their switch condition, asked for only with one; then the scheduled open and judgement (#22) —
- * the 판정 기준 시간대 is pre-filled, so it is not. In OPEN_ITEMS order, joined as the notice joins
- * them.
+ * their switch condition, asked for only with one (#400's too: the form is a new path, ADR-0221);
+ * then the scheduled open and judgement (#22) — the 판정 기준 시간대 is pre-filled, so it is not. In
+ * OPEN_ITEMS order, joined as the notice joins them.
  */
 const MISSING_ITEMS = [
   copy.openItemDescription,
+  copy.openItemYesExplanation,
+  copy.openItemNoExplanation,
   copy.openItemYesCondition,
   copy.openItemNoCondition,
   copy.openItemEventDeadline,
   copy.openItemPrimarySource,
+  copy.openItemJudgementAsOf,
   copy.openItemLongDelayDays,
   copy.openItemDelayHandling,
   copy.openItemScheduledOpenAt,

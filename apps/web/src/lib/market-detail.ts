@@ -65,8 +65,9 @@ export type SharedSection =
  * - `summary`: the header — category trail, status, countdown, 관심 등록, the question, YES·NO,
  *   거래량, 참여자 and the status notice. It is the mobile first screen's '요약' as well.
  * - `background`: 배경 (`Market.description`), only when the market has one.
- * - `rules`: 규칙 — every rule item but 배경 (#23: YES·NO 조건, 사건 기한, 1차·대체 출처 and 전환
- *   조건, 장기 지연 기한, 지연·취소·무효 처리), the fixed VOID payout line, then the market's times
+ * - `rules`: 규칙 — every rule item but 배경 and the YES·NO 쉬운 설명 (#23: YES·NO 조건, 사건 기한,
+ *   1차·대체 출처 and 전환 조건, 장기 지연 기한, 취소·연기·자료 미발표 처리; #400: 판정 기준 시점 when
+ *   there is one), the fixed 조기 결과 공개 and VOID payout lines, then the market's times
  *   (#22: 예정 개장 시각 before the open, 거래 마감·발표 예정·예정 판정 시각) and its 판정 기준 시간대.
  *   The times are rules too (ADR-0093 decision 2 #172 item 7), so they need no slot of their own.
  *   Under them, once the market has opened, the 규칙 버전 card (#80, ADR-0101): the current version
@@ -572,8 +573,9 @@ export function backgroundText(description: string | null): string | null {
 }
 
 /**
- * A rule text of 규칙 (#23: YES·NO 조건, 전환 조건, 지연·취소·무효 처리) as written, or `null` while
- * it is blank — a draft's, or a market's opened before #23 — which the section shows as '—'.
+ * A rule text of 규칙 (#23: YES·NO 조건, 전환 조건, 취소·연기·자료 미발표 처리; #400: 판정 기준 시점)
+ * as written, or `null` while it is blank — a draft's, or a market's opened before #23 — which the
+ * section shows as '—' (판정 기준 시점: no row, ADR-0221).
  */
 export function ruleText(text: string): string | null {
   return text.trim() === '' ? null : text;
@@ -656,7 +658,7 @@ export function showsScheduledOpen(status: MarketStatus): boolean {
 }
 
 /**
- * The fixed 무효 지급 line under 지연·취소·무효 처리 (#23 AC 6, #173 item 9): what one YES and one NO
+ * The fixed 무효 지급 line under 취소·연기·자료 미발표 처리 (#23 AC 6, #173 item 9): what one YES and one NO
  * contract each pay on VOID. One rule for every market, so no market enters it (ADR-0093 result 1);
  * the amounts are the approved contract values' (`CONTRACT_TERMS`, ADR-0107 결정 1 #177 1항), the
  * terms the market maker prices with, so the rule a reader is shown and the bot's prices cannot

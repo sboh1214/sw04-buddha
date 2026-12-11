@@ -228,7 +228,7 @@ function useJudgementRefocus(market: AdminMarket, action: JudgementAction | null
 /**
  * The panel as drawn for `operatorId` (undefined until `GET /me` answers), read at `readAt` (the
  * query's `dataUpdatedAt`, what 'before the scheduled judgement' is judged at):
- * - on a CLOSED market past its 장기 지연 기한, the warning to apply the rule's 지연·취소·무효 처리
+ * - on a CLOSED market past its 장기 지연 기한, the warning to apply the rule's 취소·연기·자료 미발표 처리
  *   through 판정 등록 (`JudgementLongDelay`, #142, owner answer 2026-11-03 (3)) — nothing is
  *   automatic;
  * - while the dispute window is undecided on a CLOSED market, why nothing can be registered or

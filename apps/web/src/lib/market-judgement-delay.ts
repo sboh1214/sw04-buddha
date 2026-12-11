@@ -186,7 +186,7 @@ export function judgementLongDelayDeadline(
 
 /**
  * Whether the long-delay warning stands at `now` (`isLongDelayDeadlineReached`): the panel tells
- * the admin to apply the rule's 지연·취소·무효 처리 through 판정 등록 — VOID too needs #152's
+ * the admin to apply the rule's 취소·연기·자료 미발표 처리 through 판정 등록 — VOID too needs #152's
  * registration and another admin's approval; nothing happens by itself. Records and a waiting
  * registration change nothing of it.
  */

@@ -667,12 +667,15 @@ const RULES_EDITED_VALUE: {
   readonly [K in RulesEditedItem]: z.ZodType<RulesEditedValues[K]>;
 } = {
   description: z.string().nullable(),
+  yesExplanation: z.string(),
+  noExplanation: z.string(),
   yesCondition: z.string(),
   noCondition: z.string(),
   eventDeadline: kstInstant.nullable(),
   primarySource: EVENT_SOURCE.nullable(),
   fallbackSources: z.array(EVENT_SOURCE),
   fallbackCondition: z.string(),
+  judgementAsOf: z.string(),
   longDelayDays: z.number().int().nullable(),
   delayHandling: z.string(),
   scheduledAnnouncementAt: kstInstant.nullable(),
@@ -1202,12 +1205,15 @@ function reviewPayloadRows(
 export const OPEN_ITEM_LABEL: Record<OpenItem, string> = {
   title: copy.openItemTitle,
   description: copy.openItemDescription,
+  yesExplanation: copy.openItemYesExplanation,
+  noExplanation: copy.openItemNoExplanation,
   yesCondition: copy.openItemYesCondition,
   noCondition: copy.openItemNoCondition,
   eventDeadline: copy.openItemEventDeadline,
   primarySource: copy.openItemPrimarySource,
   fallbackSources: copy.openItemFallbackSources,
   fallbackCondition: copy.openItemFallbackCondition,
+  judgementAsOf: copy.openItemJudgementAsOf,
   longDelayDays: copy.openItemLongDelayDays,
   delayHandling: copy.openItemDelayHandling,
   scheduledOpenAt: copy.openItemScheduledOpenAt,
@@ -1229,12 +1235,15 @@ export const OPEN_ITEM_LABEL: Record<OpenItem, string> = {
  */
 const RULES_EDITED_LABEL: Record<RulesEditedItem, string> = {
   description: OPEN_ITEM_LABEL.description,
+  yesExplanation: OPEN_ITEM_LABEL.yesExplanation,
+  noExplanation: OPEN_ITEM_LABEL.noExplanation,
   yesCondition: OPEN_ITEM_LABEL.yesCondition,
   noCondition: OPEN_ITEM_LABEL.noCondition,
   eventDeadline: OPEN_ITEM_LABEL.eventDeadline,
   primarySource: OPEN_ITEM_LABEL.primarySource,
   fallbackSources: OPEN_ITEM_LABEL.fallbackSources,
   fallbackCondition: OPEN_ITEM_LABEL.fallbackCondition,
+  judgementAsOf: OPEN_ITEM_LABEL.judgementAsOf,
   longDelayDays: OPEN_ITEM_LABEL.longDelayDays,
   delayHandling: OPEN_ITEM_LABEL.delayHandling,
   scheduledAnnouncementAt: copy.openItemScheduledAnnouncementAt,
@@ -1292,8 +1301,8 @@ function sourceText(source: MarketSource | null): string {
   return name || url || '—';
 }
 
-const textOrDash = (text: string | null): string =>
-  text === null || text.trim() === '' ? '—' : text;
+const textOrDash = (text: string | null | undefined): string =>
+  text === null || text === undefined || text.trim() === '' ? '—' : text;
 
 /**
  * Each item's value as text, for the `rules_edited` rows (#23, #22): a blank text '—', the event
@@ -1308,6 +1317,8 @@ const RULES_EDITED_TEXT: {
   ) => string;
 } = {
   description: textOrDash,
+  yesExplanation: textOrDash,
+  noExplanation: textOrDash,
   yesCondition: textOrDash,
   noCondition: textOrDash,
   eventDeadline: (iso, time) => (iso === null ? '—' : time(iso)),
@@ -1317,6 +1328,7 @@ const RULES_EDITED_TEXT: {
       ? copy.adminMarketFallbackNone
       : sources.map((source, index) => `${String(index + 1)}. ${sourceText(source)}`).join('\n'),
   fallbackCondition: textOrDash,
+  judgementAsOf: textOrDash,
   // As the rules area words it (`longDelayText`, lib/market-detail.ts, which imports this file).
   longDelayDays: (days) =>
     days === null ? '—' : `${copy.rulesLongDelayBefore} ${String(days)}${copy.rulesLongDelayTail}`,
@@ -1536,6 +1548,8 @@ export function transitionErrorMessage(error: unknown): string {
 export type MarketFormField =
   | 'title'
   | 'description'
+  | 'yesExplanation'
+  | 'noExplanation'
   | 'yesCondition'
   | 'noCondition'
   | 'eventDeadline'
@@ -1545,6 +1559,7 @@ export type MarketFormField =
   | `fallbackSources.${number}`
   | `fallbackSources.${number}.${'name' | 'url'}`
   | 'fallbackCondition'
+  | 'judgementAsOf'
   | 'longDelayDays'
   | 'delayHandling'
   | 'categoryId'
@@ -1564,8 +1579,11 @@ export type MarketFormField =
 const FIELD_MESSAGE: Readonly<Record<string, string>> = {
   title: copy.errMarketTitle,
   description: copy.errMarketText,
+  yesExplanation: copy.errMarketText,
+  noExplanation: copy.errMarketText,
   yesCondition: copy.errMarketText,
   noCondition: copy.errMarketText,
+  judgementAsOf: copy.errMarketText,
   longDelayDays: copy.errMarketLongDelayDays,
   delayHandling: copy.errMarketText,
   imageUrl: copy.errMarketImageUrl,
@@ -1637,12 +1655,15 @@ function isTimeField(field: unknown): field is TimeRuleField | 'judgementTimeZon
  */
 const RULE_ITEM_FIELD: { readonly [K in RuleItem]: MarketFormField } = {
   description: 'description',
+  yesExplanation: 'yesExplanation',
+  noExplanation: 'noExplanation',
   yesCondition: 'yesCondition',
   noCondition: 'noCondition',
   eventDeadline: 'eventDeadline',
   primarySource: 'primarySourceName',
   fallbackSources: 'fallbackSources',
   fallbackCondition: 'fallbackCondition',
+  judgementAsOf: 'judgementAsOf',
   longDelayDays: 'longDelayDays',
   delayHandling: 'delayHandling',
 };

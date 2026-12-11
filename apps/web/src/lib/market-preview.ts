@@ -110,11 +110,12 @@ export function toPreviewMarket(
 
 /**
  * What the detail's rules area (`RulesSection`) draws (#23, #22): the rule items but 배경, which is
- * its own section before it, the times and the judgement time zone, and the status, which says
- * whether it draws the 예정 개장 시각 row (only before the market opens).
+ * its own section before it, and the 쉬운 설명 (ADR-0221), the times and the judgement time zone, and
+ * the status, which says whether it draws the 예정 개장 시각 row (only before the market opens).
  */
 export type PreviewRules = Pick<
   Market,
+  | 'judgementAsOf'
   | 'yesCondition'
   | 'noCondition'
   | 'eventDeadline'
@@ -146,6 +147,7 @@ export function toPreviewRules(
   status: MarketStatus = 'draft',
 ): PreviewRules {
   return {
+    judgementAsOf: body.judgementAsOf ?? '',
     yesCondition: body.yesCondition ?? '',
     noCondition: body.noCondition ?? '',
     eventDeadline: body.eventDeadline ?? null,

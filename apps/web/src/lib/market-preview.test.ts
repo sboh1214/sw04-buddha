@@ -202,8 +202,12 @@ describe('toPreviewRules', () => {
       primarySource: { name: '기상청', url: 'https://www.weather.go.kr' },
       fallbackSources: [{ name: '연합뉴스', url: 'htt' }],
       fallbackCondition: '1차 출처에 없으면',
+      judgementAsOf: '기상청 발표 시점 기준',
       longDelayDays: 14,
       delayHandling: '무효로 판정한다.',
+      // Not the rules area's (ADR-0221): the preview leaves them out.
+      yesExplanation: '첫눈이 온다',
+      noExplanation: '첫눈이 오지 않는다',
     };
     expect(toPreviewRules(full)).toEqual({
       yesCondition: '기상청이 서울의 첫눈을 발표하면 YES',
@@ -213,6 +217,7 @@ describe('toPreviewRules', () => {
       // A half-typed address goes as typed: the area links only an http(s) one (`sourceView`).
       fallbackSources: [{ name: '연합뉴스', url: 'htt' }],
       fallbackCondition: '1차 출처에 없으면',
+      judgementAsOf: '기상청 발표 시점 기준',
       longDelayDays: 14,
       delayHandling: '무효로 판정한다.',
       scheduledOpenAt: '2026-11-01T00:00:00.000Z',
@@ -225,6 +230,7 @@ describe('toPreviewRules', () => {
       status: 'draft',
     });
     expect(toPreviewRules(full)).not.toHaveProperty('description');
+    expect(toPreviewRules(full)).not.toHaveProperty('yesExplanation');
   });
 
   it("carries the edited market's status, which says whether the 예정 개장 시각 row is drawn", () => {
@@ -240,6 +246,7 @@ describe('toPreviewRules', () => {
       primarySource: null,
       fallbackSources: [],
       fallbackCondition: '',
+      judgementAsOf: '',
       longDelayDays: null,
       delayHandling: '',
       scheduledOpenAt: null,

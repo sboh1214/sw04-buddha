@@ -54,6 +54,8 @@ const valid: MarketFormValues = {
   ...EMPTY_MARKET_FORM,
   title: '  10월 기준금리가 인하될까?  ',
   description: '배경',
+  yesExplanation: '기준금리가 내려간다',
+  noExplanation: '기준금리가 그대로이거나 오른다',
   yesCondition: '한국은행이 기준금리를 내리면 YES',
   noCondition: '사건 기한까지 내리지 않으면 NO',
   eventDeadline: '2026-10-31T23:59',
@@ -61,6 +63,7 @@ const valid: MarketFormValues = {
   primarySourceUrl: 'https://www.bok.or.kr',
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '한국은행 보도자료 게시 시점 기준',
   longDelayDays: '14',
   delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
   categoryId: '3',
@@ -80,9 +83,11 @@ const messages = (result: { error?: { issues: { message: string }[] } }) =>
 const pick = <K extends keyof MarketFormValues>(values: MarketFormValues, keys: readonly K[]) =>
   Object.fromEntries(keys.map((key) => [key, values[key]])) as Pick<MarketFormValues, K>;
 
-/** The form's rule-item fields (#23). */
+/** The form's rule-item fields (#23; #400's 쉬운 설명 and 판정 기준 시점, ADR-0221). */
 const RULE_FIELDS = [
   'description',
+  'yesExplanation',
+  'noExplanation',
   'yesCondition',
   'noCondition',
   'eventDeadline',
@@ -90,6 +95,7 @@ const RULE_FIELDS = [
   'primarySourceUrl',
   'fallbackSources',
   'fallbackCondition',
+  'judgementAsOf',
   'longDelayDays',
   'delayHandling',
 ] as const;
@@ -334,12 +340,15 @@ describe('toCreateMarketBody', () => {
     expect(toCreateMarketBody({ ...valid, description: '  ', imageUrl: '' })).toEqual({
       title: '10월 기준금리가 인하될까?',
       description: null,
+      yesExplanation: '기준금리가 내려간다',
+      noExplanation: '기준금리가 그대로이거나 오른다',
       yesCondition: '한국은행이 기준금리를 내리면 YES',
       noCondition: '사건 기한까지 내리지 않으면 NO',
       eventDeadline: '2026-10-31T14:59:00.000Z',
       primarySource: { name: '한국은행', url: 'https://www.bok.or.kr' },
       fallbackSources: [],
       fallbackCondition: '',
+      judgementAsOf: '한국은행 보도자료 게시 시점 기준',
       longDelayDays: 14,
       delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
       categoryId: 3,
@@ -387,12 +396,15 @@ describe('toCreateMarketBody', () => {
     });
     expect(body).toMatchObject({
       description: null,
+      yesExplanation: '',
+      noExplanation: '',
       yesCondition: '',
       noCondition: '',
       eventDeadline: null,
       primarySource: null,
       fallbackSources: [],
       fallbackCondition: '',
+      judgementAsOf: '',
       longDelayDays: null,
       delayHandling: '',
     });
@@ -1063,6 +1075,12 @@ describe('supplementFormSchema: the rule items (#23, #80)', () => {
     expect(issues(filled, { ...filled, yesCondition: '' })).toEqual([
       `yesCondition: ${copy.errMarketRulesOpen}`,
     ]);
+    // So with #400's items of a market opened before them (ADR-0221): blank, they block nothing.
+    const before400 = { ...tagged, yesExplanation: '', noExplanation: '', judgementAsOf: '' };
+    expect(issues(before400, { ...before400, yesCondition: '고친 YES 조건' })).toEqual([]);
+    expect(issues(tagged, { ...tagged, judgementAsOf: ' ' })).toEqual([
+      `judgementAsOf: ${copy.errMarketRulesOpen}`,
+    ]);
   });
 
   it('asks none of it of a draft, nor of the open market’s edit, which sends no rule item', () => {
@@ -1096,10 +1114,13 @@ describe('supplementFormSchema: the rule items (#23, #80)', () => {
     expect(missingRuleItems(formRuleItems(valid))).toEqual([]);
     expect(missingRuleItems(formRuleItems(EMPTY_MARKET_FORM))).toEqual([
       'description',
+      'yesExplanation',
+      'noExplanation',
       'yesCondition',
       'noCondition',
       'eventDeadline',
       'primarySource',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
     ]);
@@ -1509,6 +1530,8 @@ describe('marketToFormValues', () => {
     expect(marketToFormValues(market, categories)).toEqual({
       title: '기준금리 인하?',
       description: '',
+      yesExplanation: '',
+      noExplanation: '',
       yesCondition: '',
       noCondition: '',
       eventDeadline: '',
@@ -1516,6 +1539,7 @@ describe('marketToFormValues', () => {
       primarySourceUrl: '',
       fallbackSources: [],
       fallbackCondition: '',
+      judgementAsOf: '',
       longDelayDays: '',
       delayHandling: '',
       categoryId: '2',

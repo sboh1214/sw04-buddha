@@ -198,7 +198,7 @@ export function JudgementDelaysBody({
  * The long-delay warning at the top of the 판정 panel (owner answer 2026-11-03 (3)): a CLOSED market
  * past its 장기 지연 기한 — the scheduled judgement plus the rule's days (`judgementLongDelayWarned`,
  * on the clock from `readAt`, drawn again at the deadline since a CLOSED market is not polled) —
- * is told to apply the rule's 지연·취소·무효 처리 through 판정 등록 below: VOID too needs the
+ * is told to apply the rule's 취소·연기·자료 미발표 처리 through 판정 등록 below: VOID too needs the
  * registration and another admin's approval (#152), and nothing is automatic (#173 item 11). It
  * shows the deadline in KST and the rule's own text. Records change nothing of it; such markets
  * are listed in 운영 대기열's 판정 대기·지연 with '장기 지연 기한 도달' (#145, ADR-0163; 145-17).
