@@ -537,6 +537,13 @@ export type AdminGrantBody = components['schemas']['AdminGrantBody'];
  */
 export type AdminSmsStatus = components['schemas']['AdminSmsStatus'];
 /**
+ * `GET /admin/alerts` (#397, ADR-0218): one admin alert — type, event key, urgency, its flat
+ * parameters — with each admin's delivery: channel, result, the reason it was not sent and the
+ * attempts. No number, no address.
+ */
+export type AdminAlert = components['schemas']['AdminAlert'];
+export type AdminAlertDelivery = components['schemas']['AdminAlertDelivery'];
+/**
  * `GET /admin/observation-metrics` (#96, ADR-0169; #151, ADR-0170): the six weekly service-wide
  * metrics in one snapshot — 첫 체결 전환, 정산 후 재참여, 유효 토론, 신고 처리 시간, 관심 등록 후
  * 재방문 and 결과 조회, OBSERVATION_WEEKS_SHOWN KST weeks each, newest first — with the instant

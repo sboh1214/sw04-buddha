@@ -94,6 +94,8 @@ const FLAT_MENU = [
 const ADDED_SINCE_395 = [
   // 디자인 미리보기 (#396, ADR-0217): in 기타 관리, just before 관측 지표.
   '/admin/design',
+  // 관리자 알림 (#397, ADR-0218): in 기타 관리, right after SMS 발송 현황.
+  '/admin/alerts',
 ];
 
 describe('ADMIN_NAV', () => {
@@ -170,6 +172,16 @@ describe('ADMIN_NAV', () => {
       kind: 'link',
       href: '/admin/design',
       label: '디자인 미리보기',
+    });
+  });
+
+  it('puts 관리자 알림 in 기타 관리, right after SMS 발송 현황 (#397, ADR-0218)', () => {
+    const other = linksOf(areaOf('other'));
+    expect(other[other.indexOf('/admin/sms') + 1]).toBe('/admin/alerts');
+    expect(areaOf('other').items).toContainEqual({
+      kind: 'link',
+      href: '/admin/alerts',
+      label: '관리자 알림',
     });
   });
 

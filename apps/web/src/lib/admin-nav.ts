@@ -128,6 +128,8 @@ export const ADMIN_NAV: readonly AdminNavArea[] = [
       link('/admin/settings', copy.adminReleaseSettings),
       link('/admin/retention', copy.adminRetention),
       link('/admin/sms', copy.adminSms),
+      // #397 (ADR-0218): the admin alerts and their delivery records, beside the SMS send status.
+      link('/admin/alerts', copy.adminAlerts),
       link('/admin/regrants', copy.adminRegrants),
       // #396 (ADR-0217): the design preview, after D32's screens but before 관측 지표, which
       // ADR-0169 (96-7) keeps at the end of the menu.
