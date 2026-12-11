@@ -16,6 +16,7 @@ import {
   adminMarketSchema,
   adminRelatedMarketSchema,
   approveMarketReviewBodySchema,
+  changeMarketAssignedAdminBodySchema,
   changePriceProtectionBodySchema,
   createMarketBodySchema,
   expectedAccountBodySchema,
@@ -32,6 +33,7 @@ import {
   type AdminMarketListQuery,
   type AdminRelatedMarket,
   type ApproveMarketReviewBody,
+  type ChangeMarketAssignedAdminBody,
   type ChangePriceProtectionBody,
   type CreateMarketBody,
   type ExpectedAccountBody,
@@ -73,7 +75,8 @@ import { RelatedMarketsService } from './related-markets.service.js';
  * any one admin — the creator, an editor and the submitter too (ADR-0219) — revert (review or
  * scheduled → draft) by any admin with a reason, and a SCHEDULED market's scheduled open moved
  * with a reason (reschedule). An OPEN or PAUSED market's 가격 보호 폭
- * changes with a reason (price-protection, #119, ADR-0112). The queue of pending reviews is
+ * changes with a reason (price-protection, #119, ADR-0112), and a market's 담당 관리자 past its
+ * draft too (assigned-admin, #401, ADR-0222). The queue of pending reviews is
  * AdminMarketReviewsController's. No route opens a market directly (#21, ADR-0100): the worker
  * opens a SCHEDULED one at its scheduled open, and an approval or a reschedule that finds that
  * instant come opens it at once — the interim draft → open route is gone. After the open the
@@ -460,5 +463,28 @@ export class AdminMarketsController {
     const { expectedAccountId, ...change } = body;
     assertExpectedAccount(admin.id, expectedAccountId);
     return this.markets.changePriceProtection(admin.id, id, change);
+  }
+
+  @Post(':id/assigned-admin')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminChangeMarketAssignedAdmin',
+    summary:
+      'Name another assigned admin (담당 관리자) of a market past its draft, with a reason, by ' +
+      'one admin; recorded with the one before and after, it keeps the approval, the content ' +
+      'version and the rule version as they are',
+  })
+  @ApiData(adminMarketSchema)
+  // VALIDATION_ERROR names `assignedAdminId` or `reason` from the body, then `status` (a draft,
+  // whose form names it), then `assignedAdminId` 'unchanged' (the one shown) or 'not an admin'.
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminChangeMarketAssignedAdmin(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: changeMarketAssignedAdminBodySchema }) body: ChangeMarketAssignedAdminBody,
+  ): Promise<AdminMarket> {
+    const { expectedAccountId, ...change } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.markets.changeAssignedAdmin(admin.id, id, change);
   }
 }

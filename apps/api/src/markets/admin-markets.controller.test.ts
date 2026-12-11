@@ -109,6 +109,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
   /** Every rule item filled in (#23), as the form sends a complete one: no fallback ('없음'). */
   const ruleItems = () => ({
     description: '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다.',
+    backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
     yesExplanation: '기준금리가 3% 이하로 내려간다.',
     noExplanation: '기준금리가 3%보다 높게 남는다.',
     yesCondition: '사건 기한까지 한국은행이 기준금리를 3% 이하로 내리면 YES.',
@@ -141,8 +142,8 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     };
   };
 
-  // Every rule item and time, and tagged (#17, #23, #22); raw creation still needs an explicit
-  // liquidity version (#72). A time the overrides give wins.
+  // Every rule item and time, tagged and with its 담당 관리자 (#17, #23, #22, #401); raw creation
+  // still needs an explicit liquidity version (#72). A time the overrides give wins.
   const createBody = (overrides: Record<string, unknown> = {}) => {
     const body = {
       title: '기준금리 3% 이하로 인하?',
@@ -150,6 +151,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       categoryId: category.id,
       closeAt: future(),
       tags: ['금리', '한국은행'],
+      assignedAdminId: admin.id,
       ...overrides,
     };
     return { ...timesFor(body), ...body };
@@ -1048,6 +1050,8 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     const two = { name: '대체 출처 둘', url: 'https://example.com/two' };
     const res = await create({
       description: '  배경 문장  ',
+      // #401: each link trimmed, in the order sent.
+      backgroundLinks: [' https://kostat.go.kr/news ', 'http://example.com/a?b=c#d'],
       yesExplanation: '  쉬운 YES 설명 ',
       noExplanation: '쉬운 NO 설명\n',
       yesCondition: '\n YES 조건 ',
@@ -1065,6 +1069,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     const created = detail(res);
     expect(itemsOf(created)).toEqual({
       description: '배경 문장',
+      backgroundLinks: ['https://kostat.go.kr/news', 'http://example.com/a?b=c#d'],
       yesExplanation: '쉬운 YES 설명',
       noExplanation: '쉬운 NO 설명',
       yesCondition: 'YES 조건',
@@ -1429,6 +1434,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     const blank = detail(created);
     const blankItems = [
       'description',
+      'backgroundLinks',
       'yesExplanation',
       'noExplanation',
       'yesCondition',
@@ -1444,7 +1450,8 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       'scheduledJudgementAt',
       'judgementTimeZone',
     ];
-    expect(blank.missingOpenItems).toEqual([...blankItems, 'tags', 'liquidity']);
+    // #401: and no 담당 관리자, last (OPEN_ITEMS).
+    expect(blank.missingOpenItems).toEqual([...blankItems, 'tags', 'liquidity', 'assignedAdmin']);
     const leaf = await createCategory(t.db, {
       slug: 'rates',
       nameKo: '금리',
@@ -1452,7 +1459,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
     });
     const res = await submit(blank.id);
     expect(res.statusCode).toBe(422);
-    const named = [...blankItems, 'category', 'tags', 'liquidity'];
+    const named = [...blankItems, 'category', 'tags', 'liquidity', 'assignedAdmin'];
     expect(errorOf(res)).toEqual({
       code: 'OPEN_ITEMS_MISSING',
       message: `The market misses what it needs to open: ${named.join(', ')}`,
@@ -1461,6 +1468,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
         { path: ['category'], message: 'subcategories' },
         { path: ['tags'], message: 'required' },
         { path: ['liquidity'], message: 'required' },
+        { path: ['assignedAdmin'], message: 'required' },
       ],
     });
     // The detail reports the same, read without the submission's locks.
@@ -1469,6 +1477,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       'category',
       'tags',
       'liquidity',
+      'assignedAdmin',
     ]);
     // Nothing written: still a draft, no event, no record, no review request.
     expect((await marketRow(blank.id)).status).toBe('draft');
@@ -1488,6 +1497,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
       ...timesFor({ closeAt: blank.closeAt, ...items }),
       fallbackSources: [fallback],
       fallbackCondition: '',
+      assignedAdminId: admin.id,
     });
     expect(errorOf(await submit(blank.id)).details).toEqual([
       { path: ['fallbackSources'], message: 'required' },

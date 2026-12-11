@@ -8,6 +8,7 @@ import {
   encodeKeyset,
   marketSupplementRequestPayloadSchema,
   supplementItemsOf,
+  type AddedRuleItem,
   type AdminAccountActor,
   type AdminMarketSupplement,
   type AdminMarketSupplementItem,
@@ -68,15 +69,16 @@ const sourceOf = (source: MarketSource): MarketSource => ({ name: source.name, u
 
 /**
  * A version's full text as stored (jsonb), in RULE_VERSION_ITEMS order. A version recorded before
- * #400 has no key of its items (ADDED_RULE_ITEMS), and none is sent for it: the version holds
- * none, which is not the same as one recorded blank.
+ * #400 or #401 has no key of their items (ADDED_RULE_ITEMS), and none is sent for it: the version
+ * holds none, which is not the same as one recorded blank.
  */
 function orderedContent(content: MarketRuleContent): MarketRuleContent {
-  const added = (item: 'yesExplanation' | 'noExplanation' | 'judgementAsOf') =>
+  const added = (item: AddedRuleItem) =>
     content[item] === undefined ? {} : { [item]: content[item] };
   return {
     title: content.title,
     description: content.description,
+    ...added('backgroundLinks'),
     ...added('yesExplanation'),
     ...added('noExplanation'),
     yesCondition: content.yesCondition,

@@ -180,6 +180,7 @@ export function toMarketSummary(
 export function ruleItemsOf(row: MarketRow, sources: MarketSources): MarketRuleItems {
   return {
     description: row.description,
+    backgroundLinks: row.backgroundLinks,
     yesExplanation: row.yesExplanation,
     noExplanation: row.noExplanation,
     yesCondition: row.yesCondition,

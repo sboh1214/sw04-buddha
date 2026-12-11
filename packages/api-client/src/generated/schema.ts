@@ -691,6 +691,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/markets/{id}/assigned-admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Name another assigned admin (담당 관리자) of a market past its draft, with a reason, by one admin; recorded with the one before and after, it keeps the approval, the content version and the rule version as they are */
+        post: operations["adminChangeMarketAssignedAdmin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/markets/{id}/cancel-requests": {
         parameters: {
             query?: never;
@@ -5299,6 +5316,8 @@ export type components = {
             url: string;
         };
         AdminMarket: {
+            assignedAdmin: components["schemas"]["AdminMarketAssignedAdmin"] | null;
+            backgroundLinks?: string[];
             cancel: components["schemas"]["AdminMarketCancelState"];
             category: {
                 nameKo: string;
@@ -5382,6 +5401,12 @@ export type components = {
             volumeCoin: components["schemas"]["CoinAmount"];
             yesCondition: string;
             yesExplanation?: string;
+        };
+        AdminMarketAssignedAdmin: {
+            id: string;
+            nickname: string | null;
+            /** @enum {string} */
+            source: "assigned" | "approver";
         };
         AdminMarketCancelItem: {
             /** Format: date-time */
@@ -5961,7 +5986,7 @@ export type components = {
             after: unknown;
             before: unknown;
             /** @enum {string} */
-            field: "slug" | "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "categoryId" | "tags" | "imageUrl" | "scheduledOpenAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "closeAt" | "leadCloseGapMinutes" | "priceProtectionTicks" | "currentLiquidityVersion";
+            field: "slug" | "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "categoryId" | "tags" | "imageUrl" | "scheduledOpenAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "closeAt" | "leadCloseGapMinutes" | "priceProtectionTicks" | "currentLiquidityVersion" | "assignedAdminId";
         };
         AdminMarketWorkEntry: {
             actor: components["schemas"]["AdminAccountActor"] | null;
@@ -5984,7 +6009,7 @@ export type components = {
             /** @enum {string} */
             source: "market_event" | "admin_action" | "settlement_step";
             /** @enum {string} */
-            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "settlement_step";
+            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "settlement_step";
         };
         AdminMarketWorkRelatedMarket: {
             /** Format: uuid */
@@ -6818,6 +6843,11 @@ export type components = {
             slug: string;
             sortOrder: number;
         };
+        ChangeMarketAssignedAdminBody: {
+            assignedAdminId: string;
+            expectedAccountId: string;
+            reason: string;
+        };
         ChangePriceProtectionBody: {
             expectedAccountId: string;
             priceProtectionTicks: number;
@@ -6897,7 +6927,7 @@ export type components = {
             version: string;
         };
         /** @enum {string} */
-        ContentVersionItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "liquidity";
+        ContentVersionItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone" | "liquidity";
         CountedPageMeta: {
             nextCursor: string | null;
             total: number;
@@ -6949,6 +6979,8 @@ export type components = {
             memo?: string | null;
         };
         CreateMarketBody: {
+            assignedAdminId?: string | null;
+            backgroundLinks?: string[];
             categoryId: number;
             /** Format: date-time */
             closeAt: string;
@@ -7270,6 +7302,7 @@ export type components = {
             limit: number;
         };
         Market: {
+            backgroundLinks?: string[];
             category: {
                 nameKo: string;
                 slug: string;
@@ -7789,6 +7822,7 @@ export type components = {
             title: string;
         };
         MarketRuleContent: {
+            backgroundLinks?: string[];
             /** Format: date-time */
             closeAt: string;
             delayHandling: string;
@@ -7862,6 +7896,7 @@ export type components = {
             volumeCoin: components["schemas"]["CoinAmount"];
         };
         MarketSupplementChanges: {
+            backgroundLinks?: string[];
             /** Format: date-time */
             closeAt?: string;
             delayHandling?: string;
@@ -8279,7 +8314,7 @@ export type components = {
         /** @enum {string} */
         OnboardingStep: "consent" | "verification" | "nickname";
         /** @enum {string} */
-        OpenItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity";
+        OpenItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity" | "assignedAdmin";
         Order: {
             awaitingRecovery: boolean;
             budgetCoin: components["schemas"]["CoinAmount"] | null;
@@ -9446,7 +9481,7 @@ export type components = {
             reason: string;
         };
         /** @enum {string} */
-        RuleVersionItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone";
+        RuleVersionItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledAnnouncementAt" | "scheduledJudgementAt" | "judgementTimeZone";
         RunReconciliationBody: {
             expectedAccountId: string;
             target: {
@@ -9636,7 +9671,7 @@ export type components = {
             reason: string;
         };
         /** @enum {string} */
-        SupplementItem: "title" | "description" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "judgementTimeZone";
+        SupplementItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "judgementTimeZone";
         Theme: {
             /** Format: date */
             endDate: string;
@@ -9855,6 +9890,8 @@ export type components = {
             liked: boolean;
         };
         UpdateMarketBody: {
+            assignedAdminId?: string | null;
+            backgroundLinks?: string[];
             categoryId?: number;
             /** Format: date-time */
             closeAt?: string;
@@ -13584,6 +13621,87 @@ export interface operations {
             };
             /** @description OPEN_ITEMS_MISSING */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminChangeMarketAssignedAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeMarketAssignedAdminBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarket"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

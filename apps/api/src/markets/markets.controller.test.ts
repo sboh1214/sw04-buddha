@@ -1131,6 +1131,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       slug: '한글-시장-2026',
       title: '한글 시장',
       description: '배경',
+      backgroundLinks: ['https://example.com/background'],
       yesExplanation: 'YES 쉬운 설명',
       noExplanation: 'NO 쉬운 설명',
       yesCondition: 'YES 조건',
@@ -1167,6 +1168,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     const items = Object.fromEntries(RULE_ITEMS.map((item) => [item, detail[item]]));
     expect(items).toEqual({
       description: '배경',
+      backgroundLinks: ['https://example.com/background'],
       yesExplanation: 'YES 쉬운 설명',
       noExplanation: 'NO 쉬운 설명',
       yesCondition: 'YES 조건',
@@ -1194,6 +1196,11 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect(
       (await get(`/api/v1/markets/${before400.slug}`)).json<{ data: Market }>().data,
     ).toMatchObject({ yesExplanation: '', noExplanation: '', judgementAsOf: '' });
+    // #401 (ADR-0222): a market without 근거 링크 answers an empty list, never absent.
+    const unlinked = await market({ slug: 'no-links-market', backgroundLinks: [] });
+    expect(
+      (await get(`/api/v1/markets/${unlinked.slug}`)).json<{ data: Market }>().data.backgroundLinks,
+    ).toEqual([]);
     expect(detail).not.toHaveProperty('resolutionSource');
     // A card carries none of them (the detail does).
     const [card] = (await get(`/api/v1/markets?q=${encodeURIComponent('한글 시장')}`)).json<{

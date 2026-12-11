@@ -2,6 +2,7 @@ import { readMarketJudgingRecord } from './market-judging-record.js';
 import { readAdminMarketLiquidity } from './market-liquidity.js';
 import { marketCreationTimestamp } from '@buddha/db';
 import { assertMarketConflictAdmin } from './market-conflicts.js';
+import { assertAssignableAdmin, readAssignedAdmin } from './market-assigned-admin.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import {
@@ -24,6 +25,8 @@ import {
   type OpenSource,
 } from '@buddha/db';
 import {
+  ASSIGNED_ADMIN_CHANGE_WITH_REASON,
+  ASSIGNED_ADMIN_UNCHANGED,
   categoryUnselectableReason,
   changedContentItems,
   changedRuleVersionItems,
@@ -55,7 +58,9 @@ import {
   type AdminSettlementStep,
   type ApproveMarketReviewBody,
   type CategoryUnselectableReason,
+  type ChangeMarketAssignedAdminBody,
   type ChangePriceProtectionBody,
+  type MarketAssignedAdminChangePayload,
   type ContentVersionRecord,
   type CreateMarketBody,
   type CursorQuery,
@@ -254,6 +259,7 @@ export function generateSlug(title: string): string {
 /** The rule items a create sends none of start as these: blank, null or none (#23). */
 const BLANK_RULE_ITEMS: MarketRuleItems = {
   description: null,
+  backgroundLinks: [],
   yesExplanation: '',
   noExplanation: '',
   yesCondition: '',
@@ -347,9 +353,9 @@ function openItemsMissing(
  * caller), 1..5 tags and a 가격 보호 폭 (`priceProtectionTicks`, #119: the market's or the one the
  * submission copies). OPEN_ITEMS_MISSING naming every missing item (`openItemsMissing`). The
  * gate of the review submission and the approval (#78, ADR-0099); the open itself does not check it
- * again — the approval was the last gate (#21, ADR-0100; `openScheduledMarket`). #400's items are
- * asked of a draft the admin's form made, not of one `legacy_open_items` holds to the older list
- * (M15-D40, ADR-0221).
+ * again — the approval was the last gate (#21, ADR-0100; `openScheduledMarket`). #400's items and
+ * #401's 근거 링크 and 담당 관리자 are asked of a draft the admin's form made, not of one
+ * `legacy_open_items` holds to the older list (M15-D40, ADR-0221, ADR-0222).
  */
 function assertOpenItems(
   row: MarketRow,
@@ -370,6 +376,7 @@ function assertOpenItems(
     leadCloseGapMinutes: gapMinutes,
     priceProtectionTicks,
     liquidityVersion: row.currentLiquidityVersion,
+    assignedAdminId: row.assignedAdminId,
   };
   const missing = missingOpenItems(input);
   if (missing.length > 0) {
@@ -498,7 +505,7 @@ export function decisionInstant(request: ApprovalRequest): Date {
  * lead-close gap the market was last checked against, so an edit of any of them moves it, and its
  * 가격 보호 폭 (#119). A supplement's approval records the market before and after with it too (#80).
  * Its 내용 버전 too (#399) — a count of the items above, so never a 바뀐 항목 of the history
- * (MARKET_SNAPSHOT_IGNORED_FIELDS).
+ * (MARKET_SNAPSHOT_IGNORED_FIELDS) — and its 담당 관리자 (#401), stored or null.
  */
 export function snapshot(
   row: MarketRow,
@@ -526,6 +533,7 @@ export function snapshot(
     currentLiquidityVersion: row.currentLiquidityVersion,
     openedLiquidityVersion: row.openedLiquidityVersion,
     contentVersion: row.contentVersion,
+    assignedAdminId: row.assignedAdminId,
   };
 }
 
@@ -684,6 +692,9 @@ export class MarketAdminService {
     const category = await readCategorySelectability(tx, body.categoryId);
     const createdAt = await marketCreationTimestamp(tx);
     await assertMarketConflictAdmin(tx, adminId);
+    // The 담당 관리자 the form names (#401): an admin now, under the roles' lock just taken.
+    const assignedAdminId = body.assignedAdminId ?? null;
+    if (assignedAdminId !== null) await assertAssignableAdmin(tx, assignedAdminId);
     const now = await clockTimestamp(tx);
     assertFutureCloseAt(closeAt, now);
     assertSelectableCategory(category);
@@ -706,8 +717,9 @@ export class MarketAdminService {
           ...timeColumns(times),
           priceProtectionTicks,
           // A draft of the admin's form, a proposal's 채택 included: asked for every open item,
-          // N07 §4.1's additions too (#400, M15-D40, ADR-0221).
+          // N07 §4.1's additions too (#400, #401, M15-D40, ADR-0221, ADR-0222).
           legacyOpenItems: false,
+          assignedAdminId,
           createdBy: adminId,
           createdAt,
           updatedAt: createdAt,
@@ -883,6 +895,17 @@ export class MarketAdminService {
     } else if (current.status !== 'draft') {
       throw wrongStatus(current.status);
     }
+    // The 담당 관리자 (#401, M15-D14): a draft's form names it; past the draft it changes with a
+    // reason (`changeAssignedAdmin`). The stored value sent back is no change.
+    const assignedAdminChange =
+      body.assignedAdminId !== undefined && body.assignedAdminId !== current.assignedAdminId;
+    if (assignedAdminChange && afterOpen) {
+      throw fieldError(
+        'assignedAdminId',
+        `The assigned admin of a market ${current.status} changes with a reason`,
+        ASSIGNED_ADMIN_CHANGE_WITH_REASON,
+      );
+    }
     // Under the row lock every writer of a market's sources holds, so the set read is the set
     // replaced.
     const currentSources = await readMarketSources(tx, id);
@@ -934,6 +957,10 @@ export class MarketAdminService {
             selectability: await readCategorySelectability(tx, body.categoryId),
           }
         : null;
+    // A new 담당 관리자 is an admin now (#401), under the roles' lock, before the clock.
+    if (assignedAdminChange && body.assignedAdminId) {
+      await assertAssignableAdmin(tx, body.assignedAdminId);
+    }
     // After the row lock and the category's this transaction waited on: a transition (or
     // another PATCH, or a category write) may have committed meanwhile, and this edit's rows
     // must sort after it (clock.ts).
@@ -951,6 +978,7 @@ export class MarketAdminService {
       // The rule items the body sends, as `items` holds them; the sources are written below.
       const columns = ruleItemColumns(items);
       if (body.description !== undefined) set.description = columns.description;
+      if (body.backgroundLinks !== undefined) set.backgroundLinks = columns.backgroundLinks;
       if (body.yesExplanation !== undefined) set.yesExplanation = columns.yesExplanation;
       if (body.noExplanation !== undefined) set.noExplanation = columns.noExplanation;
       if (body.yesCondition !== undefined) set.yesCondition = columns.yesCondition;
@@ -979,6 +1007,8 @@ export class MarketAdminService {
         set.judgementTimeZone = timeSet.judgementTimeZone;
       }
       if (contentChanges.length > 0) set.contentVersion = current.contentVersion + 1;
+      // No 내용 버전 item (M15-D10): it moves no version.
+      if (assignedAdminChange) set.assignedAdminId = body.assignedAdminId ?? null;
     }
 
     let row: MarketRow | undefined;
@@ -1226,6 +1256,10 @@ export class MarketAdminService {
       // sent back from SCHEDULED, edited and approved again), else since version 1 — unrecorded
       // (null) where an edit from before #399 falls in between.
       const changes = await approvedContentChanges(tx, id, current.contentVersion);
+      // M15-D40 '담당자는 승인한 관리자로 채운다' (#401, ADR-0222): a market with no 담당 관리자 — a
+      // seed draft or one from before #401; a new-path draft without one was refused above — is
+      // given the approving admin, an admin as the approval just checked.
+      const namedAdmin = current.assignedAdminId === null ? adminId : null;
       const detail = {
         approvalId: request.id,
         checklist: MARKET_REVIEW_CHECKLIST.filter((item) => body.checklist.includes(item)),
@@ -1236,6 +1270,7 @@ export class MarketAdminService {
         sinceVersion: changes.sinceVersion,
         changedItems: changes.changedItems,
         editorIds: changes.editorIds,
+        ...(namedAdmin === null ? {} : { assignedAdminId: namedAdmin }),
       } satisfies MarketApprovedPayload;
       const scheduled = await this.transition(tx, current, {
         to: 'scheduled',
@@ -1243,6 +1278,7 @@ export class MarketAdminService {
         actorId: adminId,
         payload: detail,
         at: now,
+        ...(namedAdmin === null ? {} : { set: { assignedAdminId: namedAdmin } }),
       });
       await tx.insert(schema.adminActions).values({
         adminId,
@@ -1593,6 +1629,62 @@ export class MarketAdminService {
         targetType: 'market',
         targetId: id,
         payload: detail,
+        createdAt: now,
+      });
+      const tags = await marketTagNames(tx, id);
+      const sources = await readMarketSources(tx, id);
+      return await this.toAdminMarket(tx, changed, tags, sources);
+    });
+  }
+
+  /**
+   * 담당 관리자 변경 (#401, ADR-0222; M15-D14 '승인 뒤에는 사유와 함께 재승인 없이 바꾸고'): a market
+   * past its draft names another 담당 관리자, by one admin with a reason — in every status but the
+   * draft, whose form names it (`update`). The new one must hold the admin role now
+   * (`assertAssignableAdmin`); the one the screen shows again (`readAssignedAdmin`: the stored
+   * one, or a market's last approver when it stores none) is VALIDATION_ERROR on
+   * `assignedAdminId`, ASSIGNED_ADMIN_UNCHANGED. Writes the column and
+   * `market_assigned_admin_change` `{before, beforeSource, after, reason}` — no market event, no 내용
+   * 버전, no new review: the approval stands (M15-D10 leaves the 담당자 out of the versioned content,
+   * ADR-0220 I-11). Nothing is published: no member sees it.
+   */
+  async changeAssignedAdmin(
+    adminId: string,
+    id: string,
+    body: WithoutExpectedAccount<ChangeMarketAssignedAdminBody>,
+  ): Promise<AdminMarket> {
+    return this.db.transaction(async (tx) => {
+      await lockMarket(tx, id);
+      const current = await lockedMarketRow(tx, id);
+      if (current.status === 'draft') throw wrongStatus(current.status);
+      const shown = await readAssignedAdmin(tx, current);
+      if (shown?.id === body.assignedAdminId) {
+        throw fieldError(
+          'assignedAdminId',
+          'The assigned admin is unchanged',
+          ASSIGNED_ADMIN_UNCHANGED,
+        );
+      }
+      await assertAssignableAdmin(tx, body.assignedAdminId);
+      // After the market's lock and the roles' (clock.ts): it sorts after what committed meanwhile.
+      const now = await clockTimestamp(tx);
+      const [changed] = await tx
+        .update(schema.markets)
+        .set({ assignedAdminId: body.assignedAdminId, updatedAt: now })
+        .where(eq(schema.markets.id, id))
+        .returning();
+      if (!changed) throw new AppError('INTERNAL', { message: 'Market update failed' });
+      await tx.insert(schema.adminActions).values({
+        adminId,
+        type: 'market_assigned_admin_change',
+        targetType: 'market',
+        targetId: id,
+        payload: {
+          before: shown?.id ?? null,
+          beforeSource: shown?.source ?? null,
+          after: body.assignedAdminId,
+          reason: body.reason,
+        } satisfies MarketAssignedAdminChangePayload,
         createdAt: now,
       });
       const tags = await marketTagNames(tx, id);
@@ -2114,9 +2206,11 @@ export class MarketAdminService {
         leadCloseGapMinutes,
         priceProtectionTicks,
         liquidityVersion: row.currentLiquidityVersion,
+        assignedAdminId: row.assignedAdminId,
       }),
       leadCloseGapMinutes,
       priceProtectionTicks,
+      assignedAdmin: await readAssignedAdmin(executor, row),
       review: await readMarketReview(executor, row),
       supplement: await readMarketSupplement(executor, row.id, ruleVersions),
       pause: await readMarketPause(executor, row.id),

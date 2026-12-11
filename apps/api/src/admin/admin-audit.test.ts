@@ -113,6 +113,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   // #119: one admin changes an open or paused market's 가격 보호 폭, with the market's own event
   // (`price_protection_changed`).
   'POST /admin/markets/:id/price-protection': 'market_price_protection_change',
+  'POST /admin/markets/:id/assigned-admin': 'market_assigned_admin_change',
   // #80: a rule supplement is a request, then another admin's decision or its requester's
   // retraction; only the approval also writes the market's event.
   'POST /admin/markets/:id/supplements': 'market_supplement_request',
