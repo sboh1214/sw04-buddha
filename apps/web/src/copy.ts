@@ -2808,6 +2808,9 @@ export const copy = {
   adminAlertsStatusUnconfirmed: '확인 안 됨',
   adminAlertsReasonChannelOff: '발송 꺼짐',
   adminAlertsReasonNotAdmin: '관리자 아님',
+  // 필수 동의(개인정보 수집·이용 포함)가 지금 판에 서 있지 않은 관리자 — 온보딩을 마치지 않은 시드 관리자,
+  // 다시 동의를 묻는 새 판에 아직 동의하지 않은 관리자(ADR-0218 I-13).
+  adminAlertsReasonNoConsent: '필수 동의 없음',
   adminAlertsReasonNoContact: '확인된 연락처 없음',
   adminAlertsReasonSmsDailyLimit: '하루 SMS 한도',
   // `시도 2회`

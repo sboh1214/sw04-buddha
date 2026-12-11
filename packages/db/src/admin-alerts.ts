@@ -17,9 +17,11 @@ type Executor = Db | Tx;
  * transaction of the event they tell, and the API's dispatcher (apps/api `AdminAlertDispatcher`)
  * sends what it wrote. Nothing here sends or reads a phone number or an address.
  *
- * - One alert per (type, event key): a second call finds the first (`created: false`) and adds a
- *   delivery for each named admin the first did not have — never a second one for the same admin
- *   ('같은 사건 키로 두 번 넣어도 관리자마다 한 번만'). Its urgency, parameters and channel stay
+ * - One alert per (type, event key), for good — no time window: a later call, however long after,
+ *   finds the first (`created: false`) and adds a delivery for each named admin the first did not
+ *   have — never a second one for the same admin ('같은 사건 키로 두 번 넣어도 관리자마다 한
+ *   번만'). So the key names one occurrence, not a condition that can come back (a market stale
+ *   again is a new key; ADMIN_ALERT_EVENT_KEY_PATTERN). Its urgency, parameters and channel stay
  *   the first call's. Concurrent calls with one key wait on the unique index: one alert.
  * - Recipients (M15-D7): every account holding the admin role now (`profiles.role`, an open
  *   account) when none are named, else the named accounts that hold it — a named account that

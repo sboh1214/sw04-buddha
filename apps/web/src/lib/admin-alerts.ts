@@ -35,6 +35,7 @@ const STATUS_LABELS: Readonly<Record<AdminAlertDeliveryStatus, string>> = {
 const REASON_LABELS: Readonly<Record<AdminAlertNotSentReason, string>> = {
   channel_off: copy.adminAlertsReasonChannelOff,
   not_admin: copy.adminAlertsReasonNotAdmin,
+  no_consent: copy.adminAlertsReasonNoConsent,
   no_contact: copy.adminAlertsReasonNoContact,
   sms_daily_limit: copy.adminAlertsReasonSmsDailyLimit,
 };

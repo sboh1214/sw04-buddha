@@ -15396,7 +15396,7 @@
         },
         "admin_alert_deliveries_reason_check": {
           "name": "admin_alert_deliveries_reason_check",
-          "value": "(\"admin_alert_deliveries\".\"status\" = 'not_sent') = (\"admin_alert_deliveries\".\"reason\" IS NOT NULL) AND (\"admin_alert_deliveries\".\"reason\" IS NULL OR \"admin_alert_deliveries\".\"reason\" IN ('channel_off', 'not_admin', 'no_contact', 'sms_daily_limit'))"
+          "value": "(\"admin_alert_deliveries\".\"status\" = 'not_sent') = (\"admin_alert_deliveries\".\"reason\" IS NOT NULL) AND (\"admin_alert_deliveries\".\"reason\" IS NULL OR \"admin_alert_deliveries\".\"reason\" IN ('channel_off', 'not_admin', 'no_consent', 'no_contact', 'sms_daily_limit'))"
         },
         "admin_alert_deliveries_attempts_check": {
           "name": "admin_alert_deliveries_attempts_check",

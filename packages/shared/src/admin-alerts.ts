@@ -66,6 +66,10 @@ export const adminAlertDeliveryStatusSchema = z
  *   the owner answers the privacy question, ADMIN_ALERT_OUTBOUND_IN_PRODUCTION), or the channel's
  *   sender is not configured (알리고 without its keys).
  * - `not_admin`: the account no longer holds the admin role (or closed) when it came to sending.
+ * - `no_consent`: the account's consent step does not stand when it comes to sending — a required
+ *   item (the 개인정보 수집·이용 consent among them) not agreed at a version that still holds
+ *   (@buddha/db `hasStandingConsent`): a seed admin that never onboarded, or one a revision asks
+ *   to agree again (ADR-0218 결정 7, I-13). Its number and address are not read.
  * - `no_contact`: no verified phone number (SMS) or no verified email address (email).
  * - `sms_daily_limit`: the day's texts — 본인확인 codes and admin alerts — reached the service's
  *   daily limit (PHONE_VERIFICATION_LIMITS.serviceDailySends).
@@ -73,6 +77,7 @@ export const adminAlertDeliveryStatusSchema = z
 export const ADMIN_ALERT_NOT_SENT_REASONS = [
   'channel_off',
   'not_admin',
+  'no_consent',
   'no_contact',
   'sms_daily_limit',
 ] as const;
@@ -85,9 +90,13 @@ export const adminAlertNotSentReasonSchema = z
  * Whether a production deployment sends admin alerts by SMS and email (ADR-0218 결정 7). False
  * until the owner answers whether texting an admin's verified number through 알리고 and mailing
  * its address fit the purposes and the processing the privacy policy and the 개인정보 수집·이용
- * consent the admins gave state: until then every production delivery ends `not_sent` /
- * `channel_off` — decided before any number or address is read, so none is — and the alert is on
- * the admin list only (the question: ADR-0218 결과 5).
+ * consent state: until then every production delivery ends `not_sent` / `channel_off` — decided
+ * before any number or address is read, so none is — and the alert is on the admin list only
+ * (the question: ADR-0218 결과 5).
+ * On or off, a delivery is sent only to an admin whose consent step stands (`no_consent`
+ * otherwise): turning this on texts and mails no admin who never agreed, or who has not agreed
+ * again to a revision that asks it — so a new consent version the owner's answer brings must ask
+ * again (`requiresReconsent`) for the admins' earlier agreement to stop counting (결정 7).
  * Outside production (development, the e2e stack, tests) the configured senders send — the
  * development SMS sender and Mailpit there.
  */
@@ -119,7 +128,14 @@ export const ADMIN_ALERT_PARAMS_MAX = 20;
 /** An alert's type: a producer's name for what happened, as a notification's (snake_case). */
 export const ADMIN_ALERT_TYPE_PATTERN = NOTIFICATION_TYPE_PATTERN;
 
-/** The event's key, unique per type: the dedupe key (`market:<id>:stale`, a run's id). */
+/**
+ * The event's key, unique per type and for good: the dedupe key, with no time window — once a
+ * (type, key) is written, writing it again, however long after, adds no alert and no delivery
+ * for an admin it already has. So a key names one occurrence (`market:<id>:stale:<detected-at>`,
+ * a run's id), never a condition that can come back (`market:<id>:stale` would alert the first
+ * time only); a re-alert to the same admin (#444's 10분 재알림) is a new key for each round
+ * (ADR-0218 결정 1).
+ */
 export const ADMIN_ALERT_EVENT_KEY_PATTERN = NOTIFICATION_EVENT_KEY_PATTERN;
 
 /** Flat parameters a producer attaches (ids, counts): never a phone number or an address. */
@@ -129,9 +145,9 @@ export const adminAlertParamsSchema = notificationParamsSchema.refine(
 );
 
 /**
- * What a producer hands `enqueueAdminAlert`: the type and the event's key (one alert per pair —
- * a second call with the same pair adds only the recipients the first did not name), how urgent
- * it is, its parameters, and who gets it — every account holding the admin role when it is
+ * What a producer hands `enqueueAdminAlert`: the type and the event's key (one alert per pair, for
+ * good — a later call with the same pair adds only the recipients the first did not name), how
+ * urgent it is, its parameters, and who gets it — every account holding the admin role when it is
  * written (the default), or the accounts named (M15-D7's 당직), of which only those holding the
  * role then are kept. An empty list names nobody: the alert is written with no delivery and is on
  * the admin list only (ADR-0215 I-11's alerts while #423's key is 미정; an empty 당직 set).

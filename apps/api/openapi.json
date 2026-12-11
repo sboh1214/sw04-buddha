@@ -57885,6 +57885,7 @@
         "enum": [
           "channel_off",
           "not_admin",
+          "no_consent",
           "no_contact",
           "sms_daily_limit"
         ]

@@ -4995,7 +4995,7 @@ export type components = {
         /** @enum {string} */
         AdminAlertDeliveryStatus: "pending" | "sending" | "sent" | "not_sent" | "failed" | "unconfirmed";
         /** @enum {string} */
-        AdminAlertNotSentReason: "channel_off" | "not_admin" | "no_contact" | "sms_daily_limit";
+        AdminAlertNotSentReason: "channel_off" | "not_admin" | "no_consent" | "no_contact" | "sms_daily_limit";
         /** @enum {string} */
         AdminAlertUrgency: "urgent" | "regular";
         AdminAwaitingJudgementMarket: {

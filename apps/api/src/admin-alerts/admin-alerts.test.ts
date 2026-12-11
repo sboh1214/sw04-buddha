@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { closeDb, createDb, type Db, enqueueAdminAlert, schema } from '@buddha/db';
 import {
   completeOnboarding,
+  createConsents,
   createPhoneVerification,
   createUser,
   randomPhone,
@@ -35,7 +36,10 @@ import { AdminAlertDispatcher } from './admin-alert-dispatcher.js';
 const URL = '/api/v1/admin/alerts';
 const deliveries = schema.adminAlertDeliveries;
 
-/** An admin account with a verified number, and both contacts the dispatcher would read. */
+/**
+ * An admin account with a verified number and its consent step standing (the required items agreed
+ * at their current versions), and both contacts the dispatcher would read.
+ */
 interface Admin {
   id: string;
   email: string;
@@ -59,9 +63,24 @@ describe.skipIf(!hasTestInfra)(
       await t.reset();
     });
 
-    const createAdmin = async (options: { phone?: boolean } = {}): Promise<Admin> => {
+    /**
+     * `consent`: `none` for an account with no consent record (a seed admin that never onboarded:
+     * the role and a verified address, nothing else), `stale` for one whose agreement is to a
+     * version a later revision asked again (#137's) — the consent step stands for neither.
+     */
+    const createAdmin = async (
+      options: { phone?: boolean; consent?: 'current' | 'none' | 'stale' } = {},
+    ): Promise<Admin> => {
       const { user } = await createUser(t.db, { role: 'admin' });
       const phone = randomPhone();
+      if (options.consent === 'stale') {
+        await createConsents(t.db, {
+          userId: user.id,
+          versions: { terms: 'draft-2026-10-18', privacy: 'draft-2026-10-18' },
+        });
+      } else if (options.consent !== 'none') {
+        await createConsents(t.db, { userId: user.id });
+      }
       if (options.phone !== false) await createPhoneVerification(t.db, { userId: user.id, phone });
       return { id: user.id, email: user.email, phone };
     };
@@ -102,13 +121,14 @@ describe.skipIf(!hasTestInfra)(
       const sent = outbox();
       const first = await enqueueAdminAlert(t.db, {
         type: 'market_stale',
-        eventKey: 'market:1:stale',
+        // One occurrence: a market stale again later is a new key (ADR-0218 결정 1).
+        eventKey: 'market:1:stale:2026-12-11T09-00',
         urgency: 'regular',
         params: { marketCount: 2 },
       });
       const again = await enqueueAdminAlert(t.db, {
         type: 'market_stale',
-        eventKey: 'market:1:stale',
+        eventKey: 'market:1:stale:2026-12-11T09-00',
         urgency: 'regular',
       });
       expect(first.created).toBe(true);
@@ -218,7 +238,7 @@ describe.skipIf(!hasTestInfra)(
         });
         const regular = await enqueueAdminAlert(t.db, {
           type: 'market_stale',
-          eventKey: 'market:9:stale',
+          eventKey: 'market:9:stale:run-1',
           urgency: 'regular',
         });
         expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0, notSent: 4 });
@@ -236,7 +256,10 @@ describe.skipIf(!hasTestInfra)(
         });
         expect(response.statusCode).toBe(200);
         const listed = response.json<{ data: AdminAlert[] }>().data;
-        expect(listed.map((alert) => alert.eventKey).sort()).toEqual(['market:9:stale', 'run:1']);
+        expect(listed.map((alert) => alert.eventKey).sort()).toEqual([
+          'market:9:stale:run-1',
+          'run:1',
+        ]);
         for (const alert of listed) {
           expect(alert.deliveries.map((delivery) => delivery.reason)).toEqual([
             'channel_off',
@@ -454,6 +477,53 @@ describe.skipIf(!hasTestInfra)(
       ]);
     });
 
+    it('records no_consent and reads no contact for an admin whose consent step does not stand (ADR-0218 I-13)', async () => {
+      const consented = await createAdmin();
+      // A seed admin that never onboarded: the role and a verified address, no consent, no number.
+      const never = await createAdmin({ consent: 'none', phone: false });
+      // An admin whose agreement predates a revision that asked again: its number stays unread.
+      const stale = await createAdmin({ consent: 'stale' });
+      const sent = outbox();
+      const urgent = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:consent',
+        urgency: 'urgent',
+      });
+      const regular = await enqueueAdminAlert(t.db, {
+        type: 'market_stale',
+        eventKey: 'market:consent:stale:run-1',
+        urgency: 'regular',
+      });
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 2, notSent: 4 });
+      expect(sent.texts()).toEqual([{ to: consented.phone }]);
+      expect(sent.mails().map((mail) => mail.to)).toEqual([consented.email]);
+      for (const alertId of [urgent.alertId, regular.alertId]) {
+        const byAccount = new Map(
+          (await deliveriesOf(alertId)).map((row) => [row.recipientId, row]),
+        );
+        expect(byAccount.get(consented.id)).toMatchObject({ status: 'sent', reason: null });
+        // Decided before the contact: `never` has no number, yet it is no_consent, not no_contact.
+        for (const admin of [never, stale]) {
+          expect(byAccount.get(admin.id)).toMatchObject({
+            status: 'not_sent',
+            reason: 'no_consent',
+            attempts: 0,
+          });
+        }
+      }
+      // Agreeing (the consent step at the current versions) lets the next alert through.
+      await createConsents(t.db, { userId: stale.id });
+      const next = await enqueueAdminAlert(t.db, {
+        type: 'bot_stopped',
+        eventKey: 'run:consent-2',
+        urgency: 'urgent',
+        recipients: [stale.id],
+      });
+      expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1, notSent: 0 });
+      expect(sent.texts()).toEqual([{ to: consented.phone }, { to: stale.phone }]);
+      expect(await deliveriesOf(next.alertId)).toMatchObject([{ status: 'sent' }]);
+    });
+
     it('counts the 본인확인 codes and the admin texts of the day against the service’s SMS limit', async () => {
       const first = await createAdmin();
       const second = await createAdmin();
@@ -509,7 +579,7 @@ describe.skipIf(!hasTestInfra)(
       for (let index = 0; index < 3; index += 1) {
         const { alertId } = await enqueueAdminAlert(t.db, {
           type: 'market_stale',
-          eventKey: `market:${String(index)}:stale`,
+          eventKey: `market:${String(index)}:stale:run-1`,
           urgency: 'regular',
           params: { marketCount: index },
         });
@@ -530,8 +600,8 @@ describe.skipIf(!hasTestInfra)(
       const page = first.json<{ data: AdminAlert[]; meta: { nextCursor: string | null } }>();
       for (const alert of page.data) adminAlertSchema.parse(alert);
       expect(page.data.map((alert) => alert.eventKey)).toEqual([
-        'market:2:stale',
-        'market:1:stale',
+        'market:2:stale:run-1',
+        'market:1:stale:run-1',
       ]);
       expect(page.data[0]).toMatchObject({
         type: 'market_stale',
@@ -555,7 +625,7 @@ describe.skipIf(!hasTestInfra)(
         headers: { cookie: reader.cookie },
       });
       expect(second.json<{ data: AdminAlert[] }>().data.map((alert) => alert.eventKey)).toEqual([
-        'market:0:stale',
+        'market:0:stale:run-1',
       ]);
 
       expect(

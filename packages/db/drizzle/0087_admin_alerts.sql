@@ -28,7 +28,7 @@ CREATE TABLE "admin_alert_deliveries" (
 	CONSTRAINT "admin_alert_deliveries_alert_id_recipient_id_unique" UNIQUE("alert_id","recipient_id"),
 	CONSTRAINT "admin_alert_deliveries_channel_check" CHECK ("admin_alert_deliveries"."channel" IN ('sms', 'email')),
 	CONSTRAINT "admin_alert_deliveries_status_check" CHECK ("admin_alert_deliveries"."status" IN ('pending', 'sending', 'sent', 'not_sent', 'failed', 'unconfirmed')),
-	CONSTRAINT "admin_alert_deliveries_reason_check" CHECK (("admin_alert_deliveries"."status" = 'not_sent') = ("admin_alert_deliveries"."reason" IS NOT NULL) AND ("admin_alert_deliveries"."reason" IS NULL OR "admin_alert_deliveries"."reason" IN ('channel_off', 'not_admin', 'no_contact', 'sms_daily_limit'))),
+	CONSTRAINT "admin_alert_deliveries_reason_check" CHECK (("admin_alert_deliveries"."status" = 'not_sent') = ("admin_alert_deliveries"."reason" IS NOT NULL) AND ("admin_alert_deliveries"."reason" IS NULL OR "admin_alert_deliveries"."reason" IN ('channel_off', 'not_admin', 'no_consent', 'no_contact', 'sms_daily_limit'))),
 	CONSTRAINT "admin_alert_deliveries_attempts_check" CHECK ("admin_alert_deliveries"."attempts" >= 0)
 );
 --> statement-breakpoint

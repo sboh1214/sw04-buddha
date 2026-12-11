@@ -42,7 +42,7 @@ export const adminAlerts = pgTable(
     id: uuid().primaryKey().defaultRandom(),
     /** The producer's name for what happened (ADMIN_ALERT_TYPE_PATTERN). */
     type: varchar({ length: 48 }).notNull(),
-    /** The event's key, unique per type (ADMIN_ALERT_EVENT_KEY_PATTERN): the dedupe key. */
+    /** The event's key, unique per type for good (ADMIN_ALERT_EVENT_KEY_PATTERN): an occurrence. */
     eventKey: varchar({ length: 128 }).notNull(),
     /** ADMIN_ALERT_URGENCIES: what decides the channel of its deliveries (M15-Q5). */
     urgency: varchar({ length: 16 }).notNull(),
