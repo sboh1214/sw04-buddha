@@ -199,6 +199,7 @@ export function seedOpeningMissingItems(
   const { row } = facts;
   return missingOpenItems({
     title: row.title,
+    legacyOpenItems: row.legacyOpenItems,
     ...ruleItemsOf(row, facts.sources),
     ...timesOf(row),
     scheduledOpenAt: scheduledOpenAt.toISOString(),

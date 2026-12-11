@@ -26,6 +26,10 @@ const ruleTextSchema = z.string().trim().max(MARKET_TEXT_MAX);
 export const ruleItemFields = {
   /** 배경. */
   description: ruleTextSchema.nullish(),
+  /** YES 쉬운 설명 (#400, ADR-0221): what YES means in plain words. */
+  yesExplanation: ruleTextSchema.optional(),
+  /** NO 쉬운 설명 (#400, ADR-0221). */
+  noExplanation: ruleTextSchema.optional(),
   yesCondition: ruleTextSchema.optional(),
   noCondition: ruleTextSchema.optional(),
   /**
@@ -43,9 +47,11 @@ export const ruleItemFields = {
   fallbackSources: z.array(marketSourceSchema).max(MARKET_FALLBACK_SOURCES_MAX).optional(),
   /** 전환 조건: blank unless there is a fallback. */
   fallbackCondition: ruleTextSchema.optional(),
+  /** 판정 기준 시점 (#400, ADR-0221): which moment's fact or figure the judgement reads. */
+  judgementAsOf: ruleTextSchema.optional(),
   /** 장기 지연 기한 in days after the scheduled judgement. */
   longDelayDays: marketLongDelayDaysSchema.nullish(),
-  /** 지연·취소·무효 처리. */
+  /** 취소·연기·자료 미발표 처리 (M15-D13; ADR-0097's 지연·취소·무효 처리, widened). */
   delayHandling: ruleTextSchema.optional(),
 };
 

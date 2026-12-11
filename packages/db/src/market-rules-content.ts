@@ -29,10 +29,13 @@ type VersionColumns = Pick<
   MarketRow,
   | 'title'
   | 'description'
+  | 'yesExplanation'
+  | 'noExplanation'
   | 'yesCondition'
   | 'noCondition'
   | 'eventDeadline'
   | 'fallbackCondition'
+  | 'judgementAsOf'
   | 'longDelayDays'
   | 'delayHandling'
   | 'scheduledOpenAt'
@@ -73,18 +76,22 @@ export async function allowRuleSupplement(tx: StatementExecutor, marketId: strin
 /**
  * A market's full rule text (`marketRuleContentSchema` of @buddha/shared) from its version columns
  * and its sources, in RULE_VERSION_ITEMS order: the texts as stored (blank ones blank), the
- * instants as ISO, the zone by its name.
+ * instants as ISO, the zone by its name. Every item, #400's included (a version written before
+ * #400 lacks those: `market_rule_versions_content_check`).
  */
 export function ruleContentOf(row: VersionColumns, sources: RuleSources): MarketRuleContent {
   return {
     title: row.title,
     description: row.description,
+    yesExplanation: row.yesExplanation,
+    noExplanation: row.noExplanation,
     yesCondition: row.yesCondition,
     noCondition: row.noCondition,
     eventDeadline: row.eventDeadline?.toISOString() ?? null,
     primarySource: sources.primarySource,
     fallbackSources: sources.fallbackSources,
     fallbackCondition: row.fallbackCondition,
+    judgementAsOf: row.judgementAsOf,
     longDelayDays: row.longDelayDays,
     delayHandling: row.delayHandling,
     scheduledOpenAt: row.scheduledOpenAt?.toISOString() ?? null,

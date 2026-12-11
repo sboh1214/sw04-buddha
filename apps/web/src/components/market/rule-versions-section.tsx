@@ -1,5 +1,10 @@
 import { Badge, Box, Card, DataList, HStack, Heading, Stack, Text } from '@chakra-ui/react';
-import { RULE_VERSION_ITEMS, type RuleVersionItem } from '@buddha/shared';
+import {
+  ADDED_RULE_ITEMS,
+  type AddedRuleItem,
+  RULE_VERSION_ITEMS,
+  type RuleVersionItem,
+} from '@buddha/shared';
 import { DateTimeText, TimeZoneNameText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { type Market, type MarketRuleContent } from '@/lib/api';
@@ -179,10 +184,16 @@ function VersionEntry({ view, testId }: { view: RuleVersionView; testId: string 
 
 /**
  * Whether a version's full text has a row for `item`: every item, but the switch condition only
- * while there is a fallback to switch to — as the rules area draws it (#172 item 9).
+ * while there is a fallback to switch to — as the rules area draws it (#172 item 9) — and #400's
+ * items (ADDED_RULE_ITEMS) only when the version has one: a version recorded before them holds
+ * none, and a blank one is hidden as the rules area hides 판정 기준 시점 (ADR-0221).
  */
 function shownInFullText(item: RuleVersionItem, content: MarketRuleContent): boolean {
-  return item !== 'fallbackCondition' || content.fallbackSources.length > 0;
+  if (item === 'fallbackCondition') return content.fallbackSources.length > 0;
+  if ((ADDED_RULE_ITEMS as readonly RuleVersionItem[]).includes(item)) {
+    return ruleText(content[item as AddedRuleItem] ?? '') !== null;
+  }
+  return true;
 }
 
 /** The placeholder of an item not filled in, as the rules area's. */
@@ -209,6 +220,11 @@ function VersionItemValue({
     case 'fallbackCondition':
     case 'delayHandling':
       return ruleText(content[item]) ?? EMPTY;
+    case 'yesExplanation':
+    case 'noExplanation':
+    case 'judgementAsOf':
+      // Absent from a version recorded before #400: as blank.
+      return ruleText(content[item] ?? '') ?? EMPTY;
     case 'eventDeadline':
     case 'scheduledOpenAt':
     case 'closeAt':

@@ -18,11 +18,18 @@ import {
  * 규칙 (PLAN 11.4 RulesSection, PLAN 11.1's Kalshi principle): what counts as YES and as NO, by
  * when, where the answer comes from, what a delay, a cancelled event or VOID means, and when
  * trading closes and the market is judged — the market's rule items (#23, ADR-0097), one row each
- * in the admin form's order, then the fixed 무효 지급 line, then its times (#22, ADR-0098, in the
- * form's order too): 예정 개장 시각 while it has not opened (`showsScheduledOpen`), 거래 마감 시각,
- * 발표 예정 시각 ('없음' for an event with no scheduled release, #172 item 13), 예정 판정 시각 and
- * 판정 기준 시간대. The times are rules: #172 item 7 puts them in the rule version. 배경 is a rule
- * item too, but it is its own section before this one (ADR-0067; `LiveBackgroundSection`).
+ * in the admin form's order, then the fixed 조기 결과 공개 and 무효 지급 lines, then its times (#22,
+ * ADR-0098, in the form's order too): 예정 개장 시각 while it has not opened (`showsScheduledOpen`),
+ * 거래 마감 시각, 발표 예정 시각 ('없음' for an event with no scheduled release, #172 item 13), 예정
+ * 판정 시각 and 판정 기준 시간대. The times are rules: #172 item 7 puts them in the rule version.
+ * 배경 is a rule item too, but it is its own section before this one (ADR-0067;
+ * `LiveBackgroundSection`).
+ *
+ * #400 (ADR-0221; N07 §4.1, §8.3): 판정 기준 시점 has a row after the fallbacks only when the market
+ * has one — a market from before it, the 547 seed markets production opened among them, shows its
+ * rules as it did (acceptance 2) — and 조기 결과 공개 is one fixed sentence for every market
+ * (M15-D13), after 취소·연기·자료 미발표 처리. The YES·NO 쉬운 설명 are no row here: §8.3's full
+ * rules do not list them, and their summary line is #457's.
  *
  * Never collapsed, and there is no prop to collapse it — that is the whole principle (ADR-0093
  * decision 3 '#23 문장 길이와 표시'), and a `Collapsible` here would be one screen refactor away
@@ -50,13 +57,13 @@ import {
 const EMPTY = '—';
 
 /**
- * What 규칙 draws: every rule item but 배경 (`RULE_ITEMS`), the times and the 판정 기준 시간대
- * (`TIME_ITEMS`), and the status, which says whether the 예정 개장 시각 row is drawn. `Market`
- * satisfies it; so does the synthetic row the admin preview builds from the form.
+ * What 규칙 draws: every rule item but 배경 and the YES·NO 쉬운 설명 (`RULE_ITEMS`), the times and
+ * the 판정 기준 시간대 (`TIME_ITEMS`), and the status, which says whether the 예정 개장 시각 row is
+ * drawn. `Market` satisfies it; so does the synthetic row the admin preview builds from the form.
  */
 export type RulesSectionMarket = Pick<
   Market,
-  Exclude<RuleItem, 'description'> | TimeItem | 'status'
+  Exclude<RuleItem, 'description' | 'yesExplanation' | 'noExplanation'> | TimeItem | 'status'
 >;
 
 export interface RulesSectionProps {
@@ -72,6 +79,8 @@ export interface RulesSectionProps {
 
 export function RulesSection({ market, 'data-testid': testId }: RulesSectionProps) {
   const hasFallback = market.fallbackSources.length > 0;
+  // Absent on an older answer, blank on a market without one: no row either way (#400).
+  const judgementAsOf = ruleText(market.judgementAsOf ?? '');
   const zone = market.judgementTimeZone;
   return (
     <Card.Root data-testid={testId}>
@@ -115,11 +124,19 @@ export function RulesSection({ market, 'data-testid': testId }: RulesSectionProp
               {ruleText(market.fallbackCondition) ?? EMPTY}
             </RuleRow>
           )}
+          {judgementAsOf !== null && (
+            <RuleRow label={copy.rulesJudgementAsOf} testId={`${testId}-judgement-as-of`}>
+              {judgementAsOf}
+            </RuleRow>
+          )}
           <RuleRow label={copy.rulesLongDelay} testId={`${testId}-long-delay`}>
             <RuleLongDelay market={market} testId={`${testId}-long-delay`} />
           </RuleRow>
           <RuleRow label={copy.rulesDelayHandling} testId={`${testId}-delay-handling`}>
             {ruleText(market.delayHandling) ?? EMPTY}
+          </RuleRow>
+          <RuleRow label={copy.rulesEarlyResult} testId={`${testId}-early-result`}>
+            {copy.rulesEarlyResultText}
           </RuleRow>
           <RuleRow label={copy.rulesVoidPayout} testId={`${testId}-void-payout`}>
             {voidPayoutText()}

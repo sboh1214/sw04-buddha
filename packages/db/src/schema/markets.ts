@@ -46,6 +46,15 @@ export const markets = pgTable(
      * are both not filled in.
      */
     description: text(),
+    /**
+     * YES 쉬운 설명 and NO 쉬운 설명 (#400, ADR-0221; N07 §4.1 '선택지'): what each answer means in
+     * plain words. Migration 0090 added them blank on every market (a constant default: no row was
+     * rewritten and no trigger fired); a market without one hides it (M15-D31). Rule items as the
+     * others are, so a rule version and a 내용 버전 item; asked of a draft by the open-items check
+     * unless `legacy_open_items`.
+     */
+    yesExplanation: text().notNull().default(''),
+    noExplanation: text().notNull().default(''),
     /** YES 조건. */
     yesCondition: text().notNull().default(''),
     /** NO 조건: what makes it NO, and that no event by `event_deadline` is NO. */
@@ -61,15 +70,22 @@ export const markets = pgTable(
     /** 전환 조건: when the judgement moves to a 대체 출처. Blank while the market has none. */
     fallbackCondition: text().notNull().default(''),
     /**
+     * 판정 기준 시점 (#400, ADR-0221; N07 §4.1, ADR-0215 #384 §3): which moment's fact or figure
+     * the judgement reads, as a text ('한국은행 보도자료 게시 시점 기준'). Added blank on every
+     * market by migration 0090, as the 쉬운 설명 were; the full rules hide a blank one.
+     */
+    judgementAsOf: text().notNull().default(''),
+    /**
      * 장기 지연 기한 in whole days, 1..365 (MARKET_LONG_DELAY_DAYS_MIN/MAX): N × 24 hours after
      * `scheduled_judgement_at` (#172 item 10), the instant `longDelayDeadline` of @buddha/shared
      * computes (#22).
      */
     longDelayDays: smallint(),
     /**
-     * 지연·취소·무효 처리: what happens at the long-delay deadline, the VOID switch criteria and an
-     * event cancelled or postponed (N03 §4). VOID's 50/50 payout is one rule for every market
-     * (#173 item 9), stored nowhere per market.
+     * 취소·연기·자료 미발표 처리 (M15-D13 widened ADR-0097's 지연·취소·무효 처리, ADR-0221): an
+     * event cancelled or postponed, data never published, what happens at the long-delay deadline
+     * and the VOID switch criteria (N03 §4). VOID's 50/50 payout is one rule for every market
+     * (#173 item 9), stored nowhere per market; so is 조기 결과 공개 (M15-D13: one fixed sentence).
      */
     delayHandling: text().notNull().default(''),
     categoryId: integer()
@@ -225,6 +241,16 @@ export const markets = pgTable(
      * more, and only on a draft. Not rule_version, which counts the rules after the open (#80).
      */
     contentVersion: integer().notNull().default(1),
+    /**
+     * Held to the open items as they stood before N07 §4.1's additions (#400, ADR-0221; M15-D40
+     * '시드 데이터의 예외'): the open-items check leaves out a blank 쉬운 설명 or 판정 기준 시점
+     * (@buddha/shared ADDED_RULE_ITEMS). Migration 0090 added it true on every market there was —
+     * the 547 seed markets production opened (ADR-0214) among them — in one metadata-only step,
+     * then set the default to false: a draft the admin's form makes (a proposal's 채택 included)
+     * and, later, the generator's and the series' are asked for them. The seed scripts write
+     * true. No path changes it after the insert.
+     */
+    legacyOpenItems: boolean().notNull().default(false),
     /** Latest explicit configuration; draft edits append immutable versions (#72). */
     currentLiquidityVersion: integer(),
     /** The current version pinned by the open; never rewritten, no legacy backfill. */

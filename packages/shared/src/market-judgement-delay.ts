@@ -37,7 +37,7 @@ import { type MarketDisplayState, isJudgementDelayed, longDelayDeadline } from '
  *   keeps the last reason and the admin detail warns that the update is late.
  * - 장기 지연 (owner answer (3), `isLongDelayDeadlineReached`): a CLOSED market past its long-delay
  *   deadline (`longDelayDeadline`) gets a warning in its admin 판정 panel to apply the rule's
- *   지연·취소·무효 처리 through 판정 등록 (#152) — nothing is automatic; 운영 대기열's 판정
+ *   취소·연기·자료 미발표 처리 through 판정 등록 (#152) — nothing is automatic; 운영 대기열's 판정
  *   대기·지연 list marks it (#145, ADR-0163; CLOSED rows only, 145-17).
  *
  * Each record writes the market event `judgement_delay_recorded` (no status change, the market's
@@ -229,8 +229,8 @@ export function marketJudgementDelayOf(
 /**
  * Whether a CLOSED market's 장기 지연 기한 (`longDelayDeadline`: the scheduled judgement plus
  * `longDelayDays` × 24 hours, #172 item 10) has come at `nowMs` (owner answer 2026-11-03 (3)): its
- * admin 판정 panel then warns to apply the rule's 지연·취소·무효 처리 (`delayHandling`) through 판정
- * 등록 — VOID too needs #152's registration and another admin's approval. False on any other
+ * admin 판정 panel then warns to apply the rule's 취소·연기·자료 미발표 처리 (`delayHandling`) through
+ * 판정 등록 — VOID too needs #152's registration and another admin's approval. False on any other
  * status (a PROVISIONAL market has a result) and while either time is not filled in. Nothing
  * happens at the deadline (#173 item 11); records and a waiting registration change nothing.
  */

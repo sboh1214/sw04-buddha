@@ -23,11 +23,12 @@ import {
 
 /**
  * 규칙 항목 (#23, ADR-0097; ADR-0093 decision 2 #172 items 7–10 and decision 3's #23 rows; #173
- * item 9): an operator writes a market's rules on the market form one item at a time — 배경, the
- * YES and NO conditions, the 사건 기한 in KST, the 1차 출처's name and http(s) address, up to three
- * 대체 출처 in priority order (위로·아래로 move one, 추가 is off at three) with the condition for
- * switching to them, the 장기 지연 기한 in days and the 지연·취소·무효 처리 — under which the VOID
- * payout stands fixed. A draft saves with any of them blank or half a source, and its detail names
+ * item 9; #400, ADR-0221): an operator writes a market's rules on the market form one item at a
+ * time — 배경, the YES and NO 쉬운 설명, the YES and NO conditions, the 사건 기한 in KST, the 1차
+ * 출처's name and http(s) address, up to three 대체 출처 in priority order (위로·아래로 move one, 추가
+ * is off at three) with the condition for switching to them, the 판정 기준 시점, the 장기 지연 기한 in
+ * days and the 취소·연기·자료 미발표 처리 — under which the 조기 결과 공개 sentence and the VOID payout
+ * stand fixed. A draft saves with any of them blank or half a source, and its detail names
  * what 검수 제출 still needs — off until then, and refused by the API naming the same (#78); an
  * address that is not http(s) and a fallback row left empty are refused under their inputs, the
  * empty row's refusal going as it is typed into. Once every item is filled the notice goes and the
@@ -39,10 +40,11 @@ import {
  * fallback and a blank condition. The market's times (#22) are filled in with the rule items, as
  * the review needs them too (market-times.spec.ts takes them through the form).
  *
- * A visitor who is not signed in reads every item on the detail's 규칙, in the form's order and all
- * of it at once — nothing folds (decision 3 '#23 문장 길이와 표시') — with each source's name a link
- * to its address, the fallbacks numbered, and the one 무효 지급 line every market has; the server's
- * HTML holds the texts too. A market with no fallback reads 없음 there, and has no switch row.
+ * A visitor who is not signed in reads every item on the detail's 규칙 but the 쉬운 설명, in the form's
+ * order and all of it at once — nothing folds (decision 3 '#23 문장 길이와 표시') — with each
+ * source's name a link to its address, the fallbacks numbered, and the 조기 결과 공개 and 무효 지급
+ * lines every market has; the server's HTML holds the texts too. A market with no fallback reads
+ * 없음 there, and has no switch row. A seed market's blank #400 items are seed-opening.spec.ts's.
  *
  * The entry rules (lengths, schemes, the 500 and 5,000 limits, the empty source, the merged
  * 'no fallback source' check), the open market's refusal item by item, a supplement's
@@ -79,8 +81,9 @@ const VOID_PAYOUT =
   copy.rulesVoidPayoutTail;
 
 /**
- * 규칙's rows in order, as the form's (OPEN_ITEMS) — 배경 is its own section before it — and then
- * an open market's times (#22, ADR-0098): no 예정 개장 시각 once it is open.
+ * 규칙's rows in order, as the form's (OPEN_ITEMS) — 배경 is its own section before it, and the
+ * 쉬운 설명 are not rows (ADR-0221) — the fixed 조기 결과 공개 and 무효 지급 lines, and then an open
+ * market's times (#22, ADR-0098): no 예정 개장 시각 once it is open.
  */
 const RULE_ROWS = [
   copy.rulesYes,
@@ -89,8 +92,10 @@ const RULE_ROWS = [
   copy.rulesPrimarySource,
   copy.rulesFallbackSources,
   copy.rulesFallbackCondition,
+  copy.rulesJudgementAsOf,
   copy.rulesLongDelay,
   copy.rulesDelayHandling,
+  copy.rulesEarlyResult,
   copy.rulesVoidPayout,
   copy.rulesCloseAt,
   copy.rulesAnnouncementAt,
@@ -144,6 +149,8 @@ test.describe('규칙 항목', () => {
     // An ASCII address, as every e2e market has (helpers.ts `createDraftMarket`).
     const slug = `e2e-${own}`;
     const background = `배경 문단 ${own}`;
+    const yesExplanation = `공식 발표가 있습니다. ${own}`;
+    const noExplanation = `공식 발표가 없습니다. ${own}`;
     const yes = `공식 발표가 사건 기한까지 있으면 YES입니다. ${own}`;
     const no = `사건 기한까지 공식 발표가 없으면 NO입니다. ${own}`;
     const eventDeadlineAt = isoIn(3);
@@ -169,6 +176,7 @@ test.describe('규칙 항목', () => {
       url: `https://example.com/e2e/${own}/c`,
     };
     const condition = `1차 출처에 발표가 없으면 대체 출처를 순서대로 확인합니다. ${own}`;
+    const judgementAsOf = `1차 출처의 보도자료가 게시된 시점 기준입니다. ${own}`;
     const delayHandling =
       `장기 지연 기한까지 판정하지 못하면 무효로 판정합니다. ` +
       `사건이 취소되거나 연기되면 무효입니다. ${own}`;
@@ -189,7 +197,8 @@ test.describe('규칙 항목', () => {
       });
 
       // --- 시장 만들기: the rule items are one group after the question, in OPEN_ITEMS order, with
-      // no fallback ('없음') and so no switch condition yet, and the VOID line fixed under them.
+      // no fallback ('없음') and so no switch condition yet, and the 조기 결과 공개 sentence and the
+      // VOID line fixed under them (ADR-0221, ADR-0093).
       await adminPage.goto('/admin/markets');
       await expect(adminPage.getByTestId('market-create')).toBeEnabled();
       const group = adminPage.getByTestId('market-rule-items');
@@ -199,11 +208,14 @@ test.describe('규칙 항목', () => {
           .evaluateAll((inputs) => inputs.map((input) => input.getAttribute('data-testid'))),
       ).toEqual([
         'market-description',
+        'market-yes-explanation',
+        'market-no-explanation',
         'market-yes-condition',
         'market-no-condition',
         'market-event-deadline',
         'market-primary-source-name',
         'market-primary-source-url',
+        'market-judgement-as-of',
         'market-long-delay-days',
         'market-delay-handling',
       ]);
@@ -211,6 +223,9 @@ test.describe('규칙 항목', () => {
         copy.adminMarketFallbackNone,
       );
       await expect(adminPage.getByTestId('market-fallback-condition')).toHaveCount(0);
+      await expect(adminPage.getByTestId('market-early-result')).toHaveText(
+        `${copy.rulesEarlyResult} ${copy.rulesEarlyResultText}`,
+      );
       await expect(adminPage.getByTestId('market-void-payout')).toHaveText(
         `${copy.rulesVoidPayout} ${VOID_PAYOUT}`,
       );
@@ -239,12 +254,15 @@ test.describe('규칙 항목', () => {
       // Every rule item goes, the blank ones as blank (trimmed, null, none).
       expect((await created).postDataJSON()).toMatchObject({
         description: background,
+        yesExplanation: '',
+        noExplanation: '',
         yesCondition: yes,
         noCondition: '',
         eventDeadline: null,
         primarySource: null,
         fallbackSources: [],
         fallbackCondition: '',
+        judgementAsOf: '',
         longDelayDays: null,
         delayHandling: '',
       });
@@ -254,11 +272,14 @@ test.describe('규칙 항목', () => {
       await adminPage.reload();
 
       // --- the draft names what 검수 제출 still needs: it is off, and the API refuses it naming
-      // the same.
+      // the same. Made on the form, it needs the 쉬운 설명 and the 판정 기준 시점 too (#400, M15-D40).
       const missing = openItems(
+        copy.openItemYesExplanation,
+        copy.openItemNoExplanation,
         copy.openItemNoCondition,
         copy.openItemEventDeadline,
         copy.openItemPrimarySource,
+        copy.openItemJudgementAsOf,
         copy.openItemLongDelayDays,
         copy.openItemDelayHandling,
         ...MISSING_TIMES,
@@ -278,6 +299,8 @@ test.describe('규칙 항목', () => {
       // --- more of it, half a source included: the 1차 출처's name with no address, and two
       // fallbacks, the second a name alone. The switch condition shows once there is a fallback.
       await letToastsGo(adminPage);
+      await adminPage.getByTestId('market-yes-explanation').fill(yesExplanation);
+      await adminPage.getByTestId('market-no-explanation').fill(noExplanation);
       await adminPage.getByTestId('market-no-condition').fill(no);
       await adminPage.getByTestId('market-event-deadline').fill(eventDeadline);
       await adminPage.getByTestId('market-primary-source-name').fill(primary.name);
@@ -295,6 +318,7 @@ test.describe('규칙 항목', () => {
           copy.openItemPrimarySource,
           copy.openItemFallbackSources,
           copy.openItemFallbackCondition,
+          copy.openItemJudgementAsOf,
           copy.openItemLongDelayDays,
           copy.openItemDelayHandling,
           ...MISSING_TIMES,
@@ -335,6 +359,7 @@ test.describe('규칙 항목', () => {
       await expect(adminPage.getByTestId('market-fallback-2-error')).toHaveCount(0);
       await adminPage.getByTestId('market-fallback-2-url').fill(third.url);
       await adminPage.getByTestId('market-fallback-condition').fill(condition);
+      await adminPage.getByTestId('market-judgement-as-of').fill(judgementAsOf);
       await adminPage.getByTestId('market-long-delay-days').fill('30');
       await adminPage.getByTestId('market-delay-handling').fill(delayHandling);
       await fillTimeInputs(adminPage, times);
@@ -347,6 +372,7 @@ test.describe('규칙 항목', () => {
         primarySource: primary,
         fallbackSources: [second, first, third],
         fallbackCondition: condition,
+        judgementAsOf,
         longDelayDays: 30,
         delayHandling,
       });
@@ -384,11 +410,13 @@ test.describe('규칙 항목', () => {
       await expect(yesInput).toHaveValue(yes);
       for (const input of [
         'market-description',
+        'market-yes-explanation',
         'market-yes-condition',
         'market-primary-source-url',
         'market-fallback-0-name',
         'market-fallback-0-remove',
         'market-fallback-condition',
+        'market-judgement-as-of',
         'market-delay-handling',
       ]) {
         await expect(adminPage.getByTestId(input)).toBeDisabled();
@@ -433,6 +461,8 @@ test.describe('규칙 항목', () => {
     for (const value of await rules.locator('dd').all()) await expect(value).toBeVisible();
     await expect(rules.locator('button, details, summary, [aria-expanded]')).toHaveCount(0);
     await expect(rules).not.toContainText(background);
+    // The 쉬운 설명 are not rows of 규칙 (ADR-0221).
+    await expect(rules).not.toContainText(yesExplanation);
 
     await expect(page.getByTestId(`${id}-yes`)).toHaveText(yes);
     await expect(page.getByTestId(`${id}-no`)).toHaveText(no);
@@ -454,6 +484,7 @@ test.describe('규칙 항목', () => {
       );
     }
     await expect(page.getByTestId(`${id}-fallback-condition`)).toHaveText(condition);
+    await expect(page.getByTestId(`${id}-judgement-as-of`)).toHaveText(judgementAsOf);
     // The days, then the instant they come to from the scheduled judgement (#22, ADR-0098).
     await expect(page.getByTestId(`${id}-long-delay`)).toContainText(
       `${copy.rulesLongDelayBefore} 30${copy.rulesLongDelayTail}`,
@@ -462,6 +493,8 @@ test.describe('규칙 항목', () => {
       formatKst(daysAfter(times.scheduledJudgementAt, 30)),
     );
     await expect(page.getByTestId(`${id}-delay-handling`)).toHaveText(delayHandling);
+    // One fixed sentence on every market (M15-D13, ADR-0102), never a per-market input.
+    await expect(page.getByTestId(`${id}-early-result`)).toHaveText(copy.rulesEarlyResultText);
     const voidPayout = page.getByTestId(`${id}-void-payout`);
     await expect(voidPayout).toHaveText(VOID_PAYOUT);
     await expect(voidPayout).not.toContainText(/환불|원금/);
@@ -473,7 +506,15 @@ test.describe('규칙 항목', () => {
 
     // The server's HTML holds the rules before any script runs (AC 2): no cookie on `request`.
     const html = await (await request.get(`/markets/${slug}`)).text();
-    for (const text of [yes, no, condition, delayHandling, VOID_PAYOUT]) {
+    for (const text of [
+      yes,
+      no,
+      condition,
+      judgementAsOf,
+      delayHandling,
+      copy.rulesEarlyResultText,
+      VOID_PAYOUT,
+    ]) {
       expect(html).toContain(text);
     }
     expect(html).toContain(`href="${primary.url}"`);

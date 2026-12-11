@@ -28,9 +28,11 @@ export type TimeRelationItem = (typeof TIME_RELATION_ITEMS)[number];
  * - `title`: not blank. The API never stores a blank one; it is listed so the check is N03 §2's
  *   list (#23 AC 2).
  * - The rule items (`RULE_ITEMS`, #23, ADR-0097), each as `missingRuleItems` counts it: 배경, the
- *   YES and NO conditions, the event deadline, a complete primary source, complete fallbacks
- *   (none is fine), the switch condition while there is a fallback, the long-delay deadline and
- *   the delay handling.
+ *   YES and NO 쉬운 설명 (#400), the YES and NO conditions, the event deadline, a complete primary
+ *   source, complete fallbacks (none is fine), the switch condition while there is a fallback, 판정
+ *   기준 시점 (#400), the long-delay deadline and 취소·연기·자료 미발표 처리. The three #400 added
+ *   (ADDED_RULE_ITEMS) are asked of a draft made by the new paths only (M15-D40, ADR-0221):
+ *   `legacyOpenItems` — every market migration 0090 found and every seed draft — leaves them out.
  * - The required time items (`REQUIRED_TIME_ITEMS`, #22, ADR-0098), each missing while null: the
  *   scheduled open, the close — listed, never missing, as the title — the scheduled judgement and
  *   the judgement time zone. The announcement is optional ('없음', #172 item 13).
@@ -74,6 +76,12 @@ export const openItemSchema = z.enum(OPEN_ITEMS).meta({ id: 'OpenItem' });
 export type OpenItemsInput = MarketRuleItems &
   MarketTimes & {
     title: string;
+    /**
+     * `markets.legacy_open_items` (#400, ADR-0221; M15-D40): the market is held to the open items
+     * as they stood before N07 §4.1's additions, so a blank ADDED_RULE_ITEMS item is no missing
+     * one (`missingRuleItems`).
+     */
+    legacyOpenItems: boolean;
     /** Current explicit liquidity configuration, absent for legacy markets. */
     liquidityVersion: number | null;
     /** 거래 마감 시각, an ISO instant. */
@@ -99,7 +107,7 @@ export type OpenItemsInput = MarketRuleItems &
 export function missingOpenItems(input: OpenItemsInput): OpenItem[] {
   const missing: OpenItem[] = [];
   if (input.title.trim() === '') missing.push('title');
-  missing.push(...missingRuleItems(input));
+  missing.push(...missingRuleItems(input, input.legacyOpenItems));
   missing.push(...missingTimeItems(input));
   const violations = timeRuleViolations(input, input.leadCloseGapMinutes);
   for (const item of TIME_RELATION_ITEMS) {

@@ -942,6 +942,8 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           fallbackCondition: markets.fallbackCondition,
           longDelayDays: markets.longDelayDays,
           delayHandling: markets.delayHandling,
+          // The open items it is held to (#400, M15-D40): a seed draft's, as they stood.
+          legacyOpenItems: markets.legacyOpenItems,
           category: categories.slug,
           status: markets.status,
           lastPrice: markets.lastPrice,
@@ -1167,6 +1169,9 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         // gap.
         // The seed writes no 가격 보호 폭 (#119): a draft takes the default at its submission.
         expect(row.priceProtectionTicks, row.slug).toBeNull();
+        // Seed data: held to the open items as they stood before #400 (M15-D40, ADR-0221), so
+        // its blank 쉬운 설명 and 판정 기준 시점 are no missing item.
+        expect(row.legacyOpenItems, row.slug).toBe(true);
         const iso = (instant: Date | null) => instant?.toISOString() ?? null;
         expect(
           missingOpenItems({
@@ -1185,6 +1190,8 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
             scheduledAnnouncementAt: iso(row.scheduledAnnouncementAt),
             scheduledJudgementAt: iso(row.scheduledJudgementAt),
             judgementTimeZone: row.judgementTimeZone,
+            // A seed draft: the open items as they stood before #400 (M15-D40, ADR-0221).
+            legacyOpenItems: row.legacyOpenItems,
             // Filed under a leaf (checked above) with its tags (the tag tests below).
             categorySelectable: true,
             tagCount: linked.filter((link) => link.slug === row.slug).length,

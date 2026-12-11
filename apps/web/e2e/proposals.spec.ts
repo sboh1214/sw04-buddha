@@ -332,8 +332,9 @@ test.describe('시장 제안', () => {
       // A 채택's draft takes the question as its title, the 배경 설명 as its 배경, the YES 조건 as
       // its own and the 예상 출처 as its 1차 출처's name with no address (#23, ADR-0097), and the
       // proposal's date as its close (00:00 KST that day) and as nothing else — no 사건 기한, no
-      // other time and no 판정 기준 시간대 (#22, ADR-0098); the rest of the rule items, that
-      // address, the tags (#17) and the times are those steps, before the review (#78).
+      // other time and no 판정 기준 시간대 (#22, ADR-0098); the rest of the rule items (#400's
+      // too: a 채택 is an admin's draft, a new path — ADR-0221), that address, the tags (#17) and
+      // the times are those steps, before the review (#78).
       const adopted = await dataOf<AdminMarket>(
         await admin.get(`/api/v1/admin/markets/${marketId}`),
       );
@@ -342,9 +343,12 @@ test.describe('시장 제안', () => {
       expect(adopted.primarySource).toEqual({ name: '공식 보도자료와 통계 누리집', url: '' });
       expect(adopted.eventDeadline).toBeNull();
       expect(adopted.missingOpenItems).toEqual([
+        'yesExplanation',
+        'noExplanation',
         'noCondition',
         'eventDeadline',
         'primarySource',
+        'judgementAsOf',
         'longDelayDays',
         'delayHandling',
         'scheduledOpenAt',
@@ -364,9 +368,12 @@ test.describe('시장 제안', () => {
       const filled = await dataOf<AdminMarket>(
         await admin.patch(`/api/v1/admin/markets/${marketId}`, {
           data: {
+            yesExplanation: items.yesExplanation,
+            noExplanation: items.noExplanation,
             noCondition: items.noCondition,
             eventDeadline: items.eventDeadline,
             primarySource: { name: '공식 보도자료와 통계 누리집', url: items.primarySource?.url },
+            judgementAsOf: items.judgementAsOf,
             longDelayDays: items.longDelayDays,
             delayHandling: items.delayHandling,
             tags: [tag],

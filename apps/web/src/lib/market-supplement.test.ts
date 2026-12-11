@@ -272,7 +272,24 @@ describe('when the panel offers a supplement (#80, #172 items 14·15)', () => {
 
 describe('what a supplement changes', () => {
   it('reads the market’s own text as its current version’s', () => {
-    expect(marketRuleContent(market)).toEqual(V1);
+    // #400's items, absent from this market, read blank (ADR-0221).
+    expect(marketRuleContent(market)).toEqual({
+      ...V1,
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    });
+    const filled = {
+      ...market,
+      yesExplanation: '온다',
+      noExplanation: '안 온다',
+      judgementAsOf: '발표',
+    };
+    expect(marketRuleContent(filled)).toMatchObject({
+      yesExplanation: '온다',
+      noExplanation: '안 온다',
+      judgementAsOf: '발표',
+    });
   });
 
   it('says each item in its base version and after, in the admin’s KST', () => {

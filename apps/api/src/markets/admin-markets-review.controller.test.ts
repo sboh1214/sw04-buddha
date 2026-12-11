@@ -199,10 +199,13 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     return {
       title: `기준금리 3% 이하로 인하? ${String(drafts)}`,
       description: '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다.',
+      yesExplanation: '기준금리가 3% 이하로 내려간다.',
+      noExplanation: '기준금리가 3%보다 높게 남는다.',
       yesCondition: `사건 기한까지 한국은행이 기준금리를 3% 이하로 내리면 YES. (${String(drafts)})`,
       noCondition: '사건 기한까지 3% 이하로 내리지 않으면 NO.',
       eventDeadline: iso(closeMs + DAY_MS),
       primarySource: { name: '한국은행 보도자료', url: 'https://www.bok.or.kr' },
+      judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
       longDelayDays: 14,
       delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
       categoryId: category.id,
@@ -860,6 +863,11 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         { title: '바꾼 질문', noCondition: '바뀐 NO', scheduledOpenAt: iso(close - 4 * DAY_MS) },
         ['title', 'noCondition'],
       ],
+      // #400's items are 질문 items too (ADR-0221, M15-D10).
+      [
+        { judgementAsOf: '바뀐 판정 기준 시점', yesExplanation: '바뀐 YES 쉬운 설명' },
+        ['yesExplanation', 'judgementAsOf'],
+      ],
     ] as const) {
       const res = await patch(marketUrl(draft.id), second, body);
       expect(res.statusCode, JSON.stringify(body)).toBe(200);
@@ -879,11 +887,11 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     });
     expect(liquidity.statusCode).toBe(200);
     expect(detail(liquidity).review.contentVersion).toMatchObject({
-      version: 6,
+      version: 7,
       changedItems: ['liquidity'],
       by: await actorOf(creator),
     });
-    expect((await marketRow(draft.id)).contentVersion).toBe(6);
+    expect((await marketRow(draft.id)).contentVersion).toBe(7);
     // The records: a version where one was made, and only there.
     const created = (v: number, items: string[]) => ({ version: v, changedItems: items });
     expect(await versionRecordsFor(draft.id)).toEqual([
@@ -897,7 +905,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       ['market_update', second.id, created(3, ['closeAt'])],
       ['market_update', second.id, created(4, ['primarySource'])],
       ['market_update', second.id, created(5, ['title', 'noCondition'])],
-      ['market_update', creator.id, created(6, ['liquidity'])],
+      ['market_update', second.id, created(6, ['yesExplanation', 'judgementAsOf'])],
+      ['market_update', creator.id, created(7, ['liquidity'])],
     ]);
   });
 

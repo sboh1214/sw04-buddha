@@ -71,6 +71,8 @@ function openItemsOf(market: SeedMarket, leadCloseGapMinutes: number | null) {
     ...market,
     fallbackSources: [...market.fallbackSources],
     scheduledOpenAt: null,
+    // Seed data: the open items as they stood before #400 (M15-D40), as the seed writes it.
+    legacyOpenItems: true,
     categorySelectable: true,
     tagCount: market.tags.length,
     leadCloseGapMinutes,

@@ -25,17 +25,20 @@ const VOID_PAYOUT = voidPayoutText();
 /**
  * 규칙 항목 (#23, ADR-0097; ADR-0093 decision 2 #172 items 7–10): the market form's group after the
  * question, one input per rule item in OPEN_ITEMS order — 배경 (the market's `description`), the YES
- * and NO conditions, the event deadline (KST, whole minutes, as 마감), the primary source's name
- * and address, the fallbacks (`MarketSourcesField`), the switch condition, the long-delay deadline
- * in days and the delay handling. A draft saves with any of them blank; the draft's notice names
- * what 검수 제출 still needs. After the open they change by a supplement alone (#80, ADR-0101): the
- * edit form draws them off, and the 규칙 보충 form draws them again, where an item the market had
- * may not be emptied (`supplementFormSchema`, the API's RULES_REQUIRED).
+ * and NO 쉬운 설명 (#400, ADR-0221), the YES and NO conditions, the event deadline (KST, whole
+ * minutes, as 마감), the primary source's name and address, the fallbacks (`MarketSourcesField`),
+ * the switch condition, 판정 기준 시점 (#400), the long-delay deadline in days and 취소·연기·자료
+ * 미발표 처리 (M15-D13). A draft saves with any of them blank; the draft's notice names what 검수
+ * 제출 still needs (#400's three only on a draft the form made, M15-D40). After the open they change
+ * by a supplement alone (#80, ADR-0101): the edit form draws them off, and the 규칙 보충 form draws
+ * them again, where an item the market had may not be emptied (`supplementFormSchema`, the API's
+ * RULES_REQUIRED).
  *
  * The switch condition shows only while there is a fallback to switch to (#172 item 9) — and while
  * it still holds text another writer left with no fallback, so the refusal of that has an input to
- * be fixed in. Under 지연·취소·무효 처리 stands the VOID payout, read-only: one rule for every market,
- * never written per market (#173 item 9, ADR-0093 result 1).
+ * be fixed in. Under 취소·연기·자료 미발표 처리 stand 조기 결과 공개 and the VOID payout, read-only:
+ * each one rule for every market, never written per market (M15-D13; #173 item 9, ADR-0093 result
+ * 1).
  */
 export function MarketRuleFields({
   form,
@@ -61,6 +64,19 @@ export function MarketRuleFields({
           <Field.Label>{copy.adminMarketDescription}</Field.Label>
           <Textarea rows={3} data-testid="market-description" {...register('description')} />
           <Field.ErrorText>{errors.description?.message}</Field.ErrorText>
+        </Field.Root>
+
+        <Field.Root invalid={!!errors.yesExplanation}>
+          <Field.Label>{copy.adminMarketYesExplanation}</Field.Label>
+          <Textarea rows={2} data-testid="market-yes-explanation" {...register('yesExplanation')} />
+          <Field.HelperText>{copy.adminMarketExplanationHint}</Field.HelperText>
+          <Field.ErrorText>{errors.yesExplanation?.message}</Field.ErrorText>
+        </Field.Root>
+
+        <Field.Root invalid={!!errors.noExplanation}>
+          <Field.Label>{copy.adminMarketNoExplanation}</Field.Label>
+          <Textarea rows={2} data-testid="market-no-explanation" {...register('noExplanation')} />
+          <Field.ErrorText>{errors.noExplanation?.message}</Field.ErrorText>
         </Field.Root>
 
         <Field.Root invalid={!!errors.yesCondition}>
@@ -132,6 +148,13 @@ export function MarketRuleFields({
           </Field.Root>
         )}
 
+        <Field.Root invalid={!!errors.judgementAsOf}>
+          <Field.Label>{copy.adminMarketJudgementAsOf}</Field.Label>
+          <Textarea rows={2} data-testid="market-judgement-as-of" {...register('judgementAsOf')} />
+          <Field.HelperText>{copy.adminMarketJudgementAsOfHint}</Field.HelperText>
+          <Field.ErrorText>{errors.judgementAsOf?.message}</Field.ErrorText>
+        </Field.Root>
+
         <Field.Root invalid={!!errors.longDelayDays}>
           <Field.Label>{copy.adminMarketLongDelayDays}</Field.Label>
           <HStack gap="2">
@@ -157,6 +180,12 @@ export function MarketRuleFields({
           <Textarea rows={4} data-testid="market-delay-handling" {...register('delayHandling')} />
           <Field.HelperText>{copy.adminMarketDelayHandlingHint}</Field.HelperText>
           <Field.ErrorText>{errors.delayHandling?.message}</Field.ErrorText>
+          <Text fontSize="sm" color="fg.muted" data-testid="market-early-result">
+            <Text as="span" fontWeight="medium">
+              {copy.rulesEarlyResult}
+            </Text>{' '}
+            {copy.rulesEarlyResultText}
+          </Text>
           <Text fontSize="sm" color="fg.muted" data-testid="market-void-payout">
             <Text as="span" fontWeight="medium">
               {copy.rulesVoidPayout}

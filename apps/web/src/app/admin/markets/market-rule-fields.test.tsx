@@ -26,20 +26,24 @@ const draw = (values: Partial<MarketFormValues>, disabled = false) =>
 /** The inputs of the group, by test id, in the order they are drawn. */
 const INPUTS = [
   'market-description',
+  'market-yes-explanation',
+  'market-no-explanation',
   'market-yes-condition',
   'market-no-condition',
   'market-event-deadline',
   'market-primary-source-name',
   'market-primary-source-url',
   'market-fallback-condition',
+  'market-judgement-as-of',
   'market-long-delay-days',
   'market-delay-handling',
 ];
 
 /**
- * The market form's 규칙 항목 as drawn (#23, ADR-0097): one input per rule item in OPEN_ITEMS
- * order, the switch condition only with a fallback, and the fixed VOID line under the delay
- * handling. What the inputs hold on save is `marketFormSchema`'s (lib/market-form.test.ts).
+ * The market form's 규칙 항목 as drawn (#23, ADR-0097; #400, ADR-0221): one input per rule item in
+ * OPEN_ITEMS order, the switch condition only with a fallback, and the fixed 조기 결과 공개 and VOID
+ * lines under the 취소·연기·자료 미발표 처리. What the inputs hold on save is `marketFormSchema`'s
+ * (lib/market-form.test.ts).
  */
 describe('MarketRuleFields', () => {
   it('draws an input per rule item in the open-items order, labelled with the item names', () => {
@@ -60,12 +64,17 @@ describe('MarketRuleFields', () => {
     for (const label of [
       copy.adminMarketRuleItems,
       copy.adminMarketDescription,
+      copy.adminMarketYesExplanation,
+      copy.adminMarketNoExplanation,
+      copy.adminMarketExplanationHint,
       copy.adminMarketYesCondition,
       copy.adminMarketNoCondition,
       copy.adminMarketEventDeadline,
       copy.adminMarketPrimarySource,
       copy.adminMarketFallbackSources,
       copy.adminMarketFallbackCondition,
+      copy.adminMarketJudgementAsOf,
+      copy.adminMarketJudgementAsOfHint,
       copy.adminMarketLongDelayDays,
       copy.adminMarketDelayHandling,
     ]) {
@@ -99,6 +108,16 @@ describe('MarketRuleFields', () => {
     // A rule, never a refund (N03 §6); and nothing the operator types.
     expect(line?.text).not.toMatch(/환불|원금/);
     expect(html.indexOf('market-delay-handling')).toBeLessThan(html.indexOf('market-void-payout'));
+  });
+
+  it('states the one 조기 결과 공개 sentence before the VOID line, never an input (M15-D13)', () => {
+    const html = draw({});
+    const line = byTestId(html, 'market-early-result');
+    expect(line?.text).toBe(`${copy.rulesEarlyResult} ${copy.rulesEarlyResultText}`);
+    expect(html.indexOf('market-delay-handling')).toBeLessThan(html.indexOf('market-early-result'));
+    expect(html.indexOf('market-early-result')).toBeLessThan(html.indexOf('market-void-payout'));
+    // The widened item's name (ADR-0097's 지연·취소·무효 처리).
+    expect(copy.adminMarketDelayHandling).toBe('취소·연기·자료 미발표 처리');
   });
 
   it('says no delay alone is a NO, in both hints (N03 §4)', () => {

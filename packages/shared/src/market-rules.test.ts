@@ -6,6 +6,7 @@ import {
   MARKET_SOURCE_URL_MAX,
 } from './constants.js';
 import {
+  ADDED_RULE_ITEMS,
   type MarketRuleItems,
   RULE_ITEMS,
   STORABLE_INSTANT_MIN,
@@ -32,12 +33,15 @@ const second = { name: '연합뉴스', url: 'https://www.yna.co.kr' };
 /** Every item filled in, no fallback. */
 const complete: MarketRuleItems = {
   description: '한국은행 금융통화위원회가 11월 회의에서 기준금리를 내리는지 묻는다.',
+  yesExplanation: '11월 회의에서 기준금리가 내려간다.',
+  noExplanation: '11월 회의에서 기준금리가 그대로이거나 올라간다.',
   yesCondition: '11월 회의에서 기준금리를 0.25%p 이상 내리면 YES.',
   noCondition: '사건 기한까지 기준금리를 내리지 않으면 NO.',
   eventDeadline: '2026-11-30T15:00:00.000Z',
   primarySource: primary,
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
   longDelayDays: 14,
   delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
 };
@@ -45,29 +49,38 @@ const complete: MarketRuleItems = {
 /** Every item blank, as a market opened before #23 has them. */
 const blank: MarketRuleItems = {
   description: null,
+  yesExplanation: '',
+  noExplanation: '',
   yesCondition: '',
   noCondition: '',
   eventDeadline: null,
   primarySource: null,
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '',
   longDelayDays: null,
   delayHandling: '',
 };
 
 describe('RULE_ITEMS (#23)', () => {
-  it('lists the nine items in the form order, one key each everywhere', () => {
+  it('lists the twelve items in the form order, one key each everywhere', () => {
     expect(RULE_ITEMS).toEqual([
       'description',
+      'yesExplanation',
+      'noExplanation',
       'yesCondition',
       'noCondition',
       'eventDeadline',
       'primarySource',
       'fallbackSources',
       'fallbackCondition',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
     ]);
+    // #400's three (N07 §4.1), each a rule item.
+    expect(ADDED_RULE_ITEMS).toEqual(['yesExplanation', 'noExplanation', 'judgementAsOf']);
+    for (const item of ADDED_RULE_ITEMS) expect(RULE_ITEMS).toContain(item);
     // The DTO fragment carries the same keys in the same order, and the enum is closed.
     expect(Object.keys(marketRuleItemsSchema.shape)).toEqual([...RULE_ITEMS]);
     expect(ruleItemSchema.options).toEqual([...RULE_ITEMS]);
@@ -92,6 +105,12 @@ describe('RULE_ITEMS (#23)', () => {
     // Required, never defaulted: a mapper that forgot one fails instead of reading as blank.
     const { eventDeadline: _deadline, ...withoutDeadline } = complete;
     expect(marketRuleItemsSchema.safeParse(withoutDeadline).success).toBe(false);
+    // But #400's three: a rule version recorded before them has none, which reads as blank.
+    const { yesExplanation: _yes, noExplanation: _no, judgementAsOf: _asOf, ...older } = complete;
+    expect(marketRuleItemsSchema.parse(older)).toEqual(older);
+    expect(missingRuleItems(older)).toEqual([...ADDED_RULE_ITEMS]);
+    expect(changedRuleItems(older, { ...older, judgementAsOf: ' ' })).toEqual([]);
+    expect(changedRuleItems(older, complete)).toEqual([...ADDED_RULE_ITEMS]);
   });
 });
 
@@ -267,6 +286,9 @@ describe('missingRuleItems (#23)', () => {
     for (const description of [null, '', ' \n ']) {
       expect(missingRuleItems({ ...complete, description })).toEqual(['description']);
     }
+    expect(missingRuleItems({ ...complete, yesExplanation: ' ' })).toEqual(['yesExplanation']);
+    expect(missingRuleItems({ ...complete, noExplanation: '' })).toEqual(['noExplanation']);
+    expect(missingRuleItems({ ...complete, judgementAsOf: '\n' })).toEqual(['judgementAsOf']);
     expect(missingRuleItems({ ...complete, yesCondition: '  ' })).toEqual(['yesCondition']);
     expect(missingRuleItems({ ...complete, noCondition: '' })).toEqual(['noCondition']);
     expect(missingRuleItems({ ...complete, delayHandling: '\t' })).toEqual(['delayHandling']);
@@ -302,6 +324,27 @@ describe('missingRuleItems (#23)', () => {
     // No fallback: the condition is not asked for, blank or not ('no fallback source' is entry's).
     expect(missingRuleItems({ ...complete, fallbackCondition: '' })).toEqual([]);
     expect(missingRuleItems({ ...complete, fallbackCondition: condition })).toEqual([]);
+  });
+});
+
+describe('missingRuleItems of a market held to the older open items (#400, M15-D40)', () => {
+  it('leaves #400’s three out, and nothing else', () => {
+    expect(missingRuleItems(blank, true)).toEqual(
+      RULE_ITEMS.filter(
+        (item) =>
+          !(ADDED_RULE_ITEMS as readonly string[]).includes(item) &&
+          item !== 'fallbackSources' &&
+          item !== 'fallbackCondition',
+      ),
+    );
+    expect(
+      missingRuleItems(
+        { ...complete, yesExplanation: '', noExplanation: '', judgementAsOf: '' },
+        true,
+      ),
+    ).toEqual([]);
+    expect(missingRuleItems({ ...complete, delayHandling: '' }, true)).toEqual(['delayHandling']);
+    expect(missingRuleItems(complete, true)).toEqual([]);
   });
 });
 

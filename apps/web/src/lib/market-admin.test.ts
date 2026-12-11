@@ -465,7 +465,7 @@ describe('marketEventRows', () => {
     expect(rows).toEqual([
       {
         label: copy.eventRulesItems,
-        value: '배경 · 사건 기한 · 대체 출처 · 장기 지연 기한 · 지연·취소·무효 처리',
+        value: '배경 · 사건 기한 · 대체 출처 · 장기 지연 기한 · 취소·연기·자료 미발표 처리',
       },
       { label: '배경 이전', value: '—' },
       { label: '배경 이후', value: '배경' },
@@ -478,8 +478,27 @@ describe('marketEventRows', () => {
       },
       { label: '장기 지연 기한 이전', value: '—' },
       { label: '장기 지연 기한 이후', value: '예정 판정 시각에서 14일 뒤' },
-      { label: '지연·취소·무효 처리 이전', value: '무효' },
-      { label: '지연·취소·무효 처리 이후', value: '—' },
+      { label: '취소·연기·자료 미발표 처리 이전', value: '무효' },
+      { label: '취소·연기·자료 미발표 처리 이후', value: '—' },
+    ]);
+  });
+
+  it('words #400’s items as text, a blank one as not filled in (ADR-0221)', () => {
+    expect(
+      marketEventRows('rules_edited', {
+        // RULE_ITEMS order: the 쉬운 설명 after 배경, 판정 기준 시점 after the switch condition.
+        items: ['judgementAsOf', 'yesCondition', 'yesExplanation'],
+        before: { yesExplanation: '', yesCondition: 'YES', judgementAsOf: '' },
+        after: { yesExplanation: '오른다', yesCondition: 'YES!', judgementAsOf: '발표 시점 기준' },
+      }),
+    ).toEqual([
+      { label: copy.eventRulesItems, value: 'YES 쉬운 설명 · YES 조건 · 판정 기준 시점' },
+      { label: 'YES 쉬운 설명 이전', value: '—' },
+      { label: 'YES 쉬운 설명 이후', value: '오른다' },
+      { label: 'YES 조건 이전', value: 'YES' },
+      { label: 'YES 조건 이후', value: 'YES!' },
+      { label: '판정 기준 시점 이전', value: '—' },
+      { label: '판정 기준 시점 이후', value: '발표 시점 기준' },
     ]);
   });
 
@@ -1117,14 +1136,17 @@ describe('openItemsNotice', () => {
     expect(OPEN_ITEMS.map((item) => OPEN_ITEM_LABEL[item])).toEqual([
       '질문',
       '배경',
+      'YES 쉬운 설명',
+      'NO 쉬운 설명',
       'YES 조건',
       'NO 조건',
       '사건 기한',
       '1차 출처',
       '대체 출처',
       '전환 조건',
+      '판정 기준 시점',
       '장기 지연 기한',
-      '지연·취소·무효 처리',
+      '취소·연기·자료 미발표 처리',
       '예정 개장 시각',
       '거래 마감 시각',
       '예정 판정 시각',
@@ -1149,8 +1171,9 @@ describe('openItemsNotice', () => {
     // The review's submission (#78) takes the check; the interim open that took it too went with
     // #21 (ADR-0100), and the open checks nothing of it again.
     expect(draft([...OPEN_ITEMS])).toBe(
-      '검수 제출 전에 채우거나 고칠 항목: 질문 · 배경 · YES 조건 · NO 조건 · 사건 기한 · 1차 출처 · ' +
-        '대체 출처 · 전환 조건 · 장기 지연 기한 · 지연·취소·무효 처리 · 예정 개장 시각 · ' +
+      '검수 제출 전에 채우거나 고칠 항목: 질문 · 배경 · YES 쉬운 설명 · NO 쉬운 설명 · YES 조건 · ' +
+        'NO 조건 · 사건 기한 · 1차 출처 · 대체 출처 · 전환 조건 · 판정 기준 시점 · 장기 지연 기한 · ' +
+        '취소·연기·자료 미발표 처리 · 예정 개장 시각 · ' +
         '거래 마감 시각 · 예정 판정 시각 · 판정 기준 시간대 · 시각 순서 · 선행 마감 · 카테고리 · 태그 1~5개 · ' +
         '가격 보호 폭 · 봇 예산·유동성 설정 버전\n' +
         '가격 보호 폭: 표준값(출시 설정)이 미정이라 검수 제출할 수 없습니다\n' +

@@ -422,19 +422,28 @@ function Item({
 }
 
 /** A rule text as written, or '—' while it is blank. */
-const textOrDash = (text: string | null) => (text === null || text.trim() === '' ? '—' : text);
+const textOrDash = (text: string | null | undefined) =>
+  text === null || text === undefined || text.trim() === '' ? '—' : text;
 
 /**
- * The market's rule items (#23, ADR-0097), one row each in the form's order, '—' for one not filled
- * in — a draft's, or any of a market opened before #23. The admin reads them in KST like every
- * admin time; the sources as their name, linked to the address when it is http(s), and the address
- * itself, so a half-filled one shows what it has; the fallbacks numbered, or 없음.
+ * The market's rule items (#23, ADR-0097; #400's YES·NO 쉬운 설명 and 판정 기준 시점, ADR-0221), one
+ * row each in the form's order, '—' for one not filled in — a draft's, any of a market opened
+ * before #23, or #400's of a market made before it (the admin sees every item, blank ones too). The
+ * admin reads them in KST like every admin time; the sources as their name, linked to the address
+ * when it is http(s), and the address itself, so a half-filled one shows what it has; the fallbacks
+ * numbered, or 없음.
  */
 function RuleItemRows({ market }: { market: AdminMarket }) {
   return (
     <>
       <Item label={copy.adminMarketDescription} testId="market-detail-description">
         {textOrDash(market.description)}
+      </Item>
+      <Item label={copy.adminMarketYesExplanation} testId="market-detail-yes-explanation">
+        {textOrDash(market.yesExplanation)}
+      </Item>
+      <Item label={copy.adminMarketNoExplanation} testId="market-detail-no-explanation">
+        {textOrDash(market.noExplanation)}
       </Item>
       <Item label={copy.adminMarketYesCondition} testId="market-detail-yes-condition">
         {textOrDash(market.yesCondition)}
@@ -463,6 +472,9 @@ function RuleItemRows({ market }: { market: AdminMarket }) {
       </Item>
       <Item label={copy.adminMarketFallbackCondition} testId="market-detail-fallback-condition">
         {textOrDash(market.fallbackCondition)}
+      </Item>
+      <Item label={copy.adminMarketJudgementAsOf} testId="market-detail-judgement-as-of">
+        {textOrDash(market.judgementAsOf)}
       </Item>
       <Item label={copy.adminMarketLongDelayDays} testId="market-detail-long-delay-days">
         {longDelayRow(market)}

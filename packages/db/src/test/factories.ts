@@ -299,6 +299,9 @@ export interface CreateMarketInput {
    * given: untrimmed, and checked by the database alone.
    */
   description?: string | null;
+  /** YES·NO 쉬운 설명 (#400): filled in by default, as every rule item. */
+  yesExplanation?: string;
+  noExplanation?: string;
   yesCondition?: string;
   noCondition?: string;
   eventDeadline?: Date | null;
@@ -307,6 +310,8 @@ export interface CreateMarketInput {
   /** `market_sources` priorities 1..n, in this order. Default none. */
   fallbackSources?: MarketSource[];
   fallbackCondition?: string;
+  /** 판정 기준 시점 (#400): filled in by default. */
+  judgementAsOf?: string;
   longDelayDays?: number | null;
   delayHandling?: string;
   /**
@@ -314,6 +319,12 @@ export interface CreateMarketInput {
    * migration 0050 left it (which kept its 배경, if it had one). Default false.
    */
   blankRuleItems?: boolean;
+  /**
+   * `markets.legacy_open_items` (#400, ADR-0221): held to the open items as they stood before
+   * N07 §4.1's additions, as every market migration 0090 found and every seed draft is. Default
+   * false, as the admin's form makes a draft; `createSeedScheduledMarket` writes true.
+   */
+  legacyOpenItems?: boolean;
   /**
    * Default `open`. A `review` or `scheduled` market made here has no review request and no event:
    * `createMarketInReview` and `createScheduledMarket` make one as the review's routes leave it,
@@ -450,6 +461,8 @@ function ruleItemsOf(input: CreateMarketInput, t: string, closeAt: Date) {
   const fallbackSources = input.fallbackSources ?? [];
   return {
     description: pick<string | null>(input.description, `테스트 시장 ${t}의 배경.`, null),
+    yesExplanation: pick(input.yesExplanation, `테스트 사건 ${t}이 일어난다.`, ''),
+    noExplanation: pick(input.noExplanation, `테스트 사건 ${t}이 일어나지 않는다.`, ''),
     yesCondition: pick(input.yesCondition, `사건 기한까지 테스트 사건 ${t}이 일어나면 YES.`, ''),
     noCondition: pick(input.noCondition, '사건 기한까지 YES 조건이 충족되지 않으면 NO.', ''),
     eventDeadline: pick<Date | null>(
@@ -469,6 +482,7 @@ function ruleItemsOf(input: CreateMarketInput, t: string, closeAt: Date) {
       fallbackSources.length > 0 ? '1차 출처에 발표가 없으면 대체 출처를 순서대로 확인한다.' : '',
       '',
     ),
+    judgementAsOf: pick(input.judgementAsOf, `테스트 출처 ${t}의 발표 게시 시점 기준.`, ''),
     longDelayDays: pick<number | null>(input.longDelayDays, 14, null),
     delayHandling: pick(
       input.delayHandling,
@@ -530,12 +544,16 @@ export async function createMarket(db: Db, input: CreateMarketInput = {}) {
       slug: input.slug ?? `market-${t}`,
       title: input.title ?? `테스트 시장 ${t}`,
       description: items.description,
+      yesExplanation: items.yesExplanation,
+      noExplanation: items.noExplanation,
       yesCondition: items.yesCondition,
       noCondition: items.noCondition,
       eventDeadline: items.eventDeadline,
       fallbackCondition: items.fallbackCondition,
+      judgementAsOf: items.judgementAsOf,
       longDelayDays: items.longDelayDays,
       delayHandling: items.delayHandling,
+      legacyOpenItems: input.legacyOpenItems ?? false,
       categoryId,
       status,
       lastPrice,
@@ -2074,8 +2092,9 @@ export interface CreateSeedScheduledMarketInput extends Omit<
 /**
  * A seed 개장 예정 market (ADR-0210) as the seed leaves it: SCHEDULED with no scheduled open, no
  * 가격 보호 폭, no liquidity version, no review request and no admin record, its status event the
- * seed's (`shape`). Its close is a week ahead unless given — one already past is what the worker's
- * withdraw takes. `createdBy` is the seed admin, the actor of its events.
+ * seed's (`shape`), and #400's items blank under the seed's exemption (ADR-0221). Its close is a
+ * week ahead unless given — one already past is what the worker's withdraw takes. `createdBy` is
+ * the seed admin, the actor of its events.
  */
 export async function createSeedScheduledMarket(
   db: Db,
@@ -2085,6 +2104,12 @@ export async function createSeedScheduledMarket(
   const createdBy = fields.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const row = await createMarket(db, {
     priceProtectionTicks: null,
+    // Seed data (M15-D40, ADR-0221), as the seed scripts write it: exempt from #400's items, which
+    // the seed leaves blank.
+    legacyOpenItems: true,
+    yesExplanation: '',
+    noExplanation: '',
+    judgementAsOf: '',
     ...fields,
     createdBy,
     status: shape === 'created' ? 'scheduled' : 'draft',
@@ -2349,10 +2374,13 @@ export async function createRuleSupplement(
       .set({
         title: after.title,
         description: after.description,
+        yesExplanation: after.yesExplanation ?? '',
+        noExplanation: after.noExplanation ?? '',
         yesCondition: after.yesCondition,
         noCondition: after.noCondition,
         eventDeadline: instant(after.eventDeadline),
         fallbackCondition: after.fallbackCondition,
+        judgementAsOf: after.judgementAsOf ?? '',
         longDelayDays: after.longDelayDays,
         delayHandling: after.delayHandling,
         closeAt: new Date(after.closeAt),

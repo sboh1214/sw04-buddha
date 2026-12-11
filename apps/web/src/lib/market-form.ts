@@ -55,11 +55,14 @@ export interface MarketFormValues {
   title: string;
   /**
    * The rule items (#23, ADR-0097), in the form's order, which is OPEN_ITEMS': 배경 (the market's
-   * `description`), the YES and NO conditions, the event deadline, the primary source as its two
-   * inputs, the fallbacks, the switch condition, the long-delay deadline and the delay handling.
-   * A draft may be saved with any of them blank; the open-items check names what is.
+   * `description`), the YES and NO 쉬운 설명 (#400), the YES and NO conditions, the event deadline,
+   * the primary source as its two inputs, the fallbacks, the switch condition, 판정 기준 시점
+   * (#400), the long-delay deadline and 취소·연기·자료 미발표 처리. A draft may be saved with any of
+   * them blank; the open-items check names what is.
    */
   description: string;
+  yesExplanation: string;
+  noExplanation: string;
   yesCondition: string;
   noCondition: string;
   /** 사건 기한, `datetime-local` in KST (lib/datetime); '' for none. */
@@ -71,6 +74,7 @@ export interface MarketFormValues {
   fallbackSources: MarketSource[];
   /** 대체 출처로 넘어가는 조건: blank, and cleared, while there is no fallback. */
   fallbackCondition: string;
+  judgementAsOf: string;
   /** 장기 지연 기한 in whole days as the number input holds them; '' for none. */
   longDelayDays: string;
   delayHandling: string;
@@ -124,6 +128,8 @@ export type VersionFormValues = Omit<
 export const EMPTY_MARKET_FORM: MarketFormValues = {
   title: '',
   description: '',
+  yesExplanation: '',
+  noExplanation: '',
   yesCondition: '',
   noCondition: '',
   eventDeadline: '',
@@ -131,6 +137,7 @@ export const EMPTY_MARKET_FORM: MarketFormValues = {
   primarySourceUrl: '',
   fallbackSources: [],
   fallbackCondition: '',
+  judgementAsOf: '',
   longDelayDays: '',
   delayHandling: '',
   categoryId: '',
@@ -272,12 +279,15 @@ function primarySourceOf(values: VersionFormValues): MarketSource | null {
 export function formRuleItems(values: VersionFormValues): MarketRuleItems {
   return {
     description: orNull(values.description),
+    yesExplanation: values.yesExplanation.trim(),
+    noExplanation: values.noExplanation.trim(),
     yesCondition: values.yesCondition.trim(),
     noCondition: values.noCondition.trim(),
     eventDeadline: kstLocalToIso(values.eventDeadline),
     primarySource: primarySourceOf(values),
     fallbackSources: values.fallbackSources.map(trimSource),
     fallbackCondition: values.fallbackCondition.trim(),
+    judgementAsOf: values.judgementAsOf.trim(),
     longDelayDays: longDelayDaysOf(values.longDelayDays),
     delayHandling: values.delayHandling.trim(),
   };
@@ -539,6 +549,8 @@ function marketFormFields(options: {
   return z.object({
     title: z.string().trim().min(1, copy.errMarketTitle).max(MARKET_TITLE_MAX, copy.errMarketTitle),
     description: text,
+    yesExplanation: text,
+    noExplanation: text,
     yesCondition: text,
     noCondition: text,
     // Blank, or a KST time the API stores and reads back (`storableInstantSchema`, ADR-0097):
@@ -554,6 +566,7 @@ function marketFormFields(options: {
       )
       .max(MARKET_FALLBACK_SOURCES_MAX, copy.errMarketFallbackSourcesMax),
     fallbackCondition: text,
+    judgementAsOf: text,
     longDelayDays: z
       .string()
       .trim()
@@ -823,6 +836,8 @@ export function marketToFormValues(market: AdminMarket, categories: Category[]):
   return {
     title: market.title,
     description: market.description ?? '',
+    yesExplanation: market.yesExplanation ?? '',
+    noExplanation: market.noExplanation ?? '',
     yesCondition: market.yesCondition,
     noCondition: market.noCondition,
     eventDeadline: localOrBlank(market.eventDeadline),
@@ -833,6 +848,7 @@ export function marketToFormValues(market: AdminMarket, categories: Category[]):
       url: source.url,
     })),
     fallbackCondition: market.fallbackCondition,
+    judgementAsOf: market.judgementAsOf ?? '',
     longDelayDays: market.longDelayDays === null ? '' : String(market.longDelayDays),
     delayHandling: market.delayHandling,
     categoryId: category === undefined ? '' : String(category.id),

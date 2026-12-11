@@ -779,6 +779,8 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
           title: seed.title,
           description: seed.description,
           ...seedRuleColumns(seed),
+          // A seed draft is held to the open items as they stood before #400 (M15-D40, ADR-0221).
+          legacyOpenItems: true,
           categoryId,
           status: 'draft',
           openAt: null,

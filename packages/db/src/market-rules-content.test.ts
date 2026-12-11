@@ -90,6 +90,8 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
       expect(content).toEqual({
         title: market.title,
         description: market.description,
+        yesExplanation: market.yesExplanation,
+        noExplanation: market.noExplanation,
         yesCondition: market.yesCondition,
         noCondition: market.noCondition,
         eventDeadline: market.eventDeadline!.toISOString(),
@@ -99,6 +101,7 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
           { name: '셋째', url: 'https://example.org/3' },
         ],
         fallbackCondition: '',
+        judgementAsOf: market.judgementAsOf,
         longDelayDays: 14,
         delayHandling: market.delayHandling,
         scheduledOpenAt: market.scheduledOpenAt!.toISOString(),
@@ -118,12 +121,15 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
       expect(await readRuleContent(t.db, market.id)).toEqual({
         title: market.title,
         description: null,
+        yesExplanation: '',
+        noExplanation: '',
         yesCondition: '',
         noCondition: '',
         eventDeadline: null,
         primarySource: null,
         fallbackSources: [],
         fallbackCondition: '',
+        judgementAsOf: '',
         longDelayDays: null,
         delayHandling: '',
         scheduledOpenAt: null,
@@ -433,6 +439,23 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
         createdAt: at,
       });
       expect(after.statusEventId).toBe(market.statusEventId);
+    });
+
+    it('createRuleSupplement writes #400’s items as the route does (ADR-0221)', async () => {
+      const { market } = await createOpenedMarket(t.db);
+      const changes = {
+        yesExplanation: '보충한 YES 쉬운 설명',
+        noExplanation: '보충한 NO 쉬운 설명',
+        judgementAsOf: '보충한 판정 기준 시점',
+      };
+      const { market: after, version } = await createRuleSupplement(t.db, {
+        marketId: market.id,
+        changes,
+      });
+      expect(after).toMatchObject({ ...changes, ruleVersion: 2 });
+      expect(await rowOf(market.id)).toEqual(after);
+      expect(version.content).toMatchObject(changes);
+      expect(version.changedItems).toEqual(['yesExplanation', 'noExplanation', 'judgementAsOf']);
     });
 
     it('createRuleSupplement throws, writing nothing, where the route would refuse', async () => {

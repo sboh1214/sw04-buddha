@@ -592,10 +592,13 @@ export class MarketSupplementService {
     const set: MarketRowWrite = {};
     if (changes.title !== undefined) set.title = after.title;
     if (changes.description !== undefined) set.description = rules.description;
+    if (changes.yesExplanation !== undefined) set.yesExplanation = rules.yesExplanation;
+    if (changes.noExplanation !== undefined) set.noExplanation = rules.noExplanation;
     if (changes.yesCondition !== undefined) set.yesCondition = rules.yesCondition;
     if (changes.noCondition !== undefined) set.noCondition = rules.noCondition;
     if (changes.eventDeadline !== undefined) set.eventDeadline = rules.eventDeadline;
     if (changes.fallbackCondition !== undefined) set.fallbackCondition = rules.fallbackCondition;
+    if (changes.judgementAsOf !== undefined) set.judgementAsOf = rules.judgementAsOf;
     if (changes.longDelayDays !== undefined) set.longDelayDays = rules.longDelayDays;
     if (changes.delayHandling !== undefined) set.delayHandling = rules.delayHandling;
     if (changes.closeAt !== undefined) set.closeAt = times.closeAt;

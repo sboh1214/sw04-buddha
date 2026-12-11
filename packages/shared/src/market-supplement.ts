@@ -93,18 +93,24 @@ export const supplementItemSchema = z.enum(SUPPLEMENT_ITEMS).meta({ id: 'Supplem
 
 /**
  * 52-10: the supplement items whose change notifies (판정 항목·거래 마감 연장) — YES·NO 조건, 사건
- * 기한, 1차·대체 출처와 전환 조건, 지연·취소·무효 처리 with the 장기 지연 기한 (#172 item 10 keeps
- * them together; 54-7), 거래 마감 연장 (a supplement moves the close only later), 발표 예정 시각
- * and 기준 시간대 (#54, ADR-0159 `market_rules_supplemented`). market-supplement.test.ts keeps
- * this and SILENT_SUPPLEMENT_ITEMS a partition of SUPPLEMENT_ITEMS, so a new item is classified.
+ * 기한, 1차·대체 출처와 전환 조건, 취소·연기·자료 미발표 처리 with the 장기 지연 기한 (#172 item
+ * 10 keeps them together; 54-7), 거래 마감 연장 (a supplement moves the close only later), 발표
+ * 예정 시각 and 기준 시간대 (#54, ADR-0159 `market_rules_supplemented`). market-supplement.test.ts
+ * keeps this and SILENT_SUPPLEMENT_ITEMS a partition of SUPPLEMENT_ITEMS, so a new item is
+ * classified. #400's items notify too (ADR-0221, a reading): 판정 기준 시점 says what the
+ * judgement reads, and the YES·NO 쉬운 설명 say what each answer means — a change of either is no
+ * title or background.
  */
 export const NOTIFIED_SUPPLEMENT_ITEMS = [
+  'yesExplanation',
+  'noExplanation',
   'yesCondition',
   'noCondition',
   'eventDeadline',
   'primarySource',
   'fallbackSources',
   'fallbackCondition',
+  'judgementAsOf',
   'longDelayDays',
   'delayHandling',
   'closeAt',
@@ -160,7 +166,8 @@ const { scheduledOpenAt, scheduledAnnouncementAt, scheduledJudgementAt, judgemen
  * RULE_VERSION_ITEMS item, in that order, as the market carries it (`Market`) — the rule items as
  * `marketRuleItemsSchema` (the sources as `{name, url}`, priority order), the instants as ISO, the
  * zone by name. Blank items stay blank: a market may open with an item the open-items check would
- * name (the open checks nothing again, #21), and its v1 keeps it so.
+ * name (the open checks nothing again, #21), and its v1 keeps it so. A version recorded before
+ * #400 has no ADDED_RULE_ITEMS key (market-rules.ts), which reads as blank.
  */
 export const marketRuleContentSchema = z
   .object({

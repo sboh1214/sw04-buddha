@@ -6,6 +6,7 @@ import {
   TEST_MARKET_LIQUIDITY,
   accountIdOf,
   adminAccount,
+  detailCopyTestId,
   expect,
   freshTag,
   meOf,
@@ -269,11 +270,34 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
       await expect(card.getByTestId('seed-opening-approve-results')).toHaveCount(0);
 
-      // --- a visitor: both open.
+      // --- a visitor: both open. The seed left #400's items blank, which the seed's markets may
+      // be (M15-D40, ADR-0221): the detail opens with no 판정 기준 시점 row, the API sends them
+      // blank, and the fixed 조기 결과 공개 sentence is there as on every market.
       for (const market of [a, b]) {
-        expect(
-          (await dataOf<Market>(await request.get(`/api/v1/markets/${market.slug}`))).status,
-        ).toBe('open');
+        const opened = await dataOf<Market>(await request.get(`/api/v1/markets/${market.slug}`));
+        expect(opened).toMatchObject({
+          status: 'open',
+          yesExplanation: '',
+          noExplanation: '',
+          judgementAsOf: '',
+        });
+      }
+      const visitor = await browser.newContext();
+      try {
+        const reader = await visitor.newPage();
+        await reader.goto(`/markets/${a.slug}`);
+        await expect(reader.getByTestId('watch-button')).toBeVisible();
+        const rules = detailCopyTestId(reader, 'market-rules');
+        await expect(reader.getByTestId(`${rules}-yes`)).toBeVisible();
+        await expect(reader.getByTestId(`${rules}-judgement-as-of`)).toHaveCount(0);
+        await expect(
+          reader.getByTestId(rules).locator('dt', { hasText: copy.rulesJudgementAsOf }),
+        ).toHaveCount(0);
+        await expect(reader.getByTestId(`${rules}-early-result`)).toHaveText(
+          copy.rulesEarlyResultText,
+        );
+      } finally {
+        await visitor.close();
       }
 
       // --- admin 1, on a market's detail: 거래 중, its 검수 기록 naming admin 2's approval over

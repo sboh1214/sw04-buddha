@@ -1115,28 +1115,40 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     const primary = market!.sources.find((row) => row.priority === 0);
     return {
       description: market!.description,
+      yesExplanation: market!.yesExplanation,
+      noExplanation: market!.noExplanation,
       yesCondition: market!.yesCondition,
       noCondition: market!.noCondition,
       eventDeadline: market!.eventDeadline?.toISOString() ?? null,
       primarySource: primary ? source(primary) : null,
       fallbackSources: market!.sources.filter((row) => row.priority > 0).map(source),
       fallbackCondition: market!.fallbackCondition,
+      judgementAsOf: market!.judgementAsOf,
       longDelayDays: market!.longDelayDays,
       delayHandling: market!.delayHandling,
     };
   }
 
   describe('the rule items and market_sources (migration 0050, #23)', () => {
-    /** Every rule item a market made before #23 misses once 0050 ran: all but the fallbacks. */
+    /**
+     * Every rule item a market made before #23 misses once 0050 ran: all but the fallbacks — #400's
+     * among them unless the market is held to the open items as they stood (`legacy`, M15-D40).
+     */
     const ALL_MISSING = [
       'description',
+      'yesExplanation',
+      'noExplanation',
       'yesCondition',
       'noCondition',
       'eventDeadline',
       'primarySource',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
     ];
+    const LEGACY_MISSING = ALL_MISSING.filter(
+      (item) => !['yesExplanation', 'noExplanation', 'judgementAsOf'].includes(item),
+    );
 
     it('replaces rules and resolution_source with the items, blank until written (D4)', async () => {
       const { rows: columns } = await t.db.execute<{
@@ -1187,6 +1199,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(bare).not.toHaveProperty('rules');
       expect(bare).not.toHaveProperty('resolutionSource');
       expect(missingRuleItems(await ruleItemsOf(bare!.id))).toEqual(ALL_MISSING);
+      // Since 0090 (#400) such a row is held to the newer open items, as the admin's form writes
+      // one; every market 0090 found was held to the older (`legacy_open_items`, its own test).
+      expect(bare?.legacyOpenItems).toBe(false);
+      expect(missingRuleItems(await ruleItemsOf(bare!.id), true)).toEqual(LEGACY_MISSING);
 
       // 사건 기한 to the millisecond, like every time column (columns.ts).
       const deadline = new Date('2026-11-30T14:59:59.999Z');
@@ -1398,6 +1414,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         ...times,
         closeAt: times.closeAt!,
         title: row!.title,
+        legacyOpenItems: row!.legacyOpenItems,
         categorySelectable: true,
         tagCount: 1,
         leadCloseGapMinutes,
@@ -1886,6 +1903,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           ...(await ruleItemsOf(market.id)),
           ...times,
           title: market.title,
+          legacyOpenItems: market.legacyOpenItems,
           categorySelectable: true,
           tagCount: tagged.length,
           leadCloseGapMinutes: null,

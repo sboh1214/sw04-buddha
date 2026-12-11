@@ -663,10 +663,13 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     const blank = await opened({ blankRuleItems: true });
     const blankItems = [
       'description',
+      'yesExplanation',
+      'noExplanation',
       'yesCondition',
       'noCondition',
       'eventDeadline',
       'primarySource',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
     ];
@@ -699,6 +702,103 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     expect(errorOf(reblanked).details).toEqual([
       { path: ['yesCondition'], message: 'required while open' },
     ]);
+
+    // A market opened before #400 (ADR-0221, M15-D40 — the 547 seed markets): its 쉬운 설명 and
+    // 판정 기준 시점 blank, which the detail does not name and no supplement must fill; filled by
+    // one, the 판정 기준 시점 is the market's and may not be blanked again.
+    const before400 = await opened({
+      legacyOpenItems: true,
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    });
+    expect(
+      (await requestSupplement(before400.id, { yesCondition: '고친 YES 조건' })).statusCode,
+    ).toBe(200);
+    const kept = await approve(before400.id, await pendingId(before400.id));
+    expect(detail(kept)).toMatchObject({ missingOpenItems: [], judgementAsOf: '' });
+    expect(
+      (
+        await requestSupplement(before400.id, { judgementAsOf: '발표 게시 시점 기준.' }, asker, {
+          baseVersion: 2,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const asOf = await approve(before400.id, await pendingId(before400.id));
+    expect(detail(asOf)).toMatchObject({ judgementAsOf: '발표 게시 시점 기준.', ruleVersion: 3 });
+    expect((await versionsOf(before400.id)).at(-1)!.changedItems).toEqual(['judgementAsOf']);
+    const unset = await requestSupplement(before400.id, { judgementAsOf: ' ' }, asker, {
+      baseVersion: 3,
+    });
+    expect(unset.statusCode).toBe(422);
+    expect(errorOf(unset).details).toEqual([
+      { path: ['judgementAsOf'], message: 'required while open' },
+    ]);
+  });
+
+  it('reads and supplements a market whose v1 was recorded before 0090, without its three keys, as production’s 547 are (ADR-0221)', async () => {
+    const market = await opened({
+      legacyOpenItems: true,
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    });
+    // Its v1 as recorded before #400 (ADR-0214's seed markets): no key of the three items. The
+    // record guard is set aside for this fixture only, as migration-0090.test does.
+    await t.asOwner(
+      `ALTER TABLE market_rule_versions DISABLE TRIGGER USER;
+       UPDATE market_rule_versions
+         SET content = content - 'yesExplanation' - 'noExplanation' - 'judgementAsOf'
+         WHERE market_id = '${market.id}';
+       ALTER TABLE market_rule_versions ENABLE TRIGGER USER`,
+    );
+    const added = ['yesExplanation', 'noExplanation', 'judgementAsOf'] as const;
+    const expectKeyless = (content: object) => {
+      for (const item of added) expect(content).not.toHaveProperty(item);
+    };
+    expectKeyless((await versionsOf(market.id))[0]!.content);
+
+    // The public detail opens, its items blank and its v1 sent without them.
+    const before = await publicDetail(market.slug);
+    expect(before.statusCode).toBe(200);
+    const pub = data<Market>(before);
+    expect(pub).toMatchObject({ yesExplanation: '', noExplanation: '', judgementAsOf: '' });
+    expect(pub.ruleVersions.map((version) => version.version)).toEqual([1]);
+    expectKeyless(pub.ruleVersions[0]!.content);
+    // So does the admin detail, naming no missing item.
+    const admin = await get(marketUrl(market.id));
+    expect(admin.statusCode).toBe(200);
+    expect(detail(admin).missingOpenItems).toEqual([]);
+    expectKeyless(detail(admin).ruleVersions[0]!.content);
+
+    // A supplement of another item changes that item alone: a key v1 lacks is no change.
+    const asked = await requestSupplement(market.id, { yesCondition: '고친 YES 조건' });
+    expect(asked.statusCode).toBe(200);
+    expect(detail(asked).supplement.pending).toMatchObject({
+      items: ['yesCondition'],
+      changes: { yesCondition: '고친 YES 조건' },
+    });
+    const approved = await approve(market.id, await pendingId(market.id));
+    expect(approved.statusCode).toBe(200);
+    const [v1, v2] = await versionsOf(market.id);
+    expectKeyless(v1!.content);
+    expect(v2).toMatchObject({
+      version: 2,
+      changedItems: ['yesCondition'],
+      content: { yesExplanation: '', noExplanation: '', judgementAsOf: '' },
+    });
+    const after = data<Market>(await publicDetail(market.slug));
+    expect(after.ruleVersions.map(({ version, changedItems }) => [version, changedItems])).toEqual([
+      [2, ['yesCondition']],
+      [1, []],
+    ]);
+    expect(after.ruleVersions[0]!.content).toMatchObject({
+      yesCondition: '고친 YES 조건',
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    });
+    expectKeyless(after.ruleVersions[1]!.content);
   });
 
   it('checks the lead close again when the close or the announcement changes, at the market’s gap or else the setting’s, which the approval stores', async () => {

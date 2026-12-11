@@ -512,16 +512,21 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
     expect(market!.closeAt.toISOString()).toBe(
       proposalDraftCloseAt(submitted.deadline).toISOString(),
     );
-    // So the open-items check names what the operator still fills in, the address among them.
+    // So the open-items check names what the operator still fills in, the address among them —
+    // and, the 채택 being an admin's draft (a new path, M15-D40, ADR-0221 I-2), #400's items.
+    expect(market!.legacyOpenItems).toBe(false);
     const draft = await t.app.inject({
       method: 'GET',
       url: `/api/v1/admin/markets/${marketId}`,
       headers: { cookie: admin.cookie },
     });
     expect(draft.json<{ data: { missingOpenItems: string[] } }>().data.missingOpenItems).toEqual([
+      'yesExplanation',
+      'noExplanation',
       'noCondition',
       'eventDeadline',
       'primarySource',
+      'judgementAsOf',
       'longDelayDays',
       'delayHandling',
       'scheduledOpenAt',

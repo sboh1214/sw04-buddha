@@ -631,6 +631,13 @@
       "when": 1796985611176,
       "tag": "0089_content_version",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796998234593,
+      "tag": "0090_rule_fields",
+      "breakpoints": true
     }
   ]
 }

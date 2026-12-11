@@ -20,6 +20,7 @@ const FULL: RulesSectionMarket = {
     { name: '서울기상관측소 발표', url: 'http://example.com/seoul' },
   ],
   fallbackCondition: '1차 출처가 12월 7일까지 발표하지 않으면 대체 출처를 순서대로 확인합니다.',
+  judgementAsOf: '기상청 날씨누리에 관측 결과가 게시된 시점 기준입니다.',
   longDelayDays: 14,
   delayHandling: '장기 지연 기한까지 확인할 수 없으면 무효로 판정합니다.',
   status: 'open',
@@ -31,7 +32,10 @@ const FULL: RulesSectionMarket = {
   judgementTimeZone: 'Asia/Seoul',
 };
 
-/** A market opened before #23 and #22: every rule item blank, and no time but the close. */
+/**
+ * A market opened before #23 and #22: every rule item blank, and no time but the close. #400's
+ * items are absent, as a public `Market` may leave them (ADR-0221).
+ */
 const BLANK: RulesSectionMarket = {
   yesCondition: '',
   noCondition: '',
@@ -74,15 +78,16 @@ const NEW_YORK = 'America/New_York';
 const value = (html: string, row: string) => byTestId(html, `${ID}-${row}`)?.text;
 
 /**
- * 규칙 on the market detail (#23, ADR-0097): every rule item but 배경 — its own section — one row
- * each, the fixed 무효 지급 line and the times with the 판정 기준 시간대 (#22, ADR-0098), never
+ * 규칙 on the market detail (#23, ADR-0097): every rule item but 배경 — its own section — and the
+ * 쉬운 설명 one row each, 판정 기준 시점 only when the market has one (#400, ADR-0221), the fixed
+ * 조기 결과 공개 and 무효 지급 lines and the times with the 판정 기준 시간대 (#22, ADR-0098), never
  * collapsed (ADR-0093 decision 3 '#23 문장 길이와 표시'). Rendered as the server's HTML is, which is
  * what AC 2 reads out of view-source, and as a settled viewer reads it (`settledIn`) for the
  * judgement zone's second line. The e2e (market-rules.spec.ts, market-times.spec.ts) fills the
  * items through the admin form and reads the public detail.
  */
 describe('RulesSection', () => {
-  it('draws every rule item in the form order, then 무효 지급 and the times (#22)', () => {
+  it('draws every rule item in the form order, then 조기 결과 공개, 무효 지급 and the times (#22)', () => {
     const html = draw(FULL);
     expect(rows(html)).toEqual([
       `${ID}-yes`,
@@ -91,8 +96,10 @@ describe('RulesSection', () => {
       `${ID}-primary-source`,
       `${ID}-fallback-sources`,
       `${ID}-fallback-condition`,
+      `${ID}-judgement-as-of`,
       `${ID}-long-delay`,
       `${ID}-delay-handling`,
+      `${ID}-early-result`,
       `${ID}-void-payout`,
       `${ID}-close-at`,
       `${ID}-announcement-at`,
@@ -107,8 +114,10 @@ describe('RulesSection', () => {
       copy.rulesPrimarySource,
       copy.rulesFallbackSources,
       copy.rulesFallbackCondition,
+      copy.rulesJudgementAsOf,
       copy.rulesLongDelay,
       copy.rulesDelayHandling,
+      copy.rulesEarlyResult,
       copy.rulesVoidPayout,
       copy.rulesCloseAt,
       copy.rulesAnnouncementAt,
@@ -126,6 +135,7 @@ describe('RulesSection', () => {
     expect(value(html, 'yes')).toBe(FULL.yesCondition);
     expect(value(html, 'no')).toBe(FULL.noCondition);
     expect(value(html, 'fallback-condition')).toBe(FULL.fallbackCondition);
+    expect(value(html, 'judgement-as-of')).toBe(FULL.judgementAsOf);
     expect(value(html, 'delay-handling')).toBe(FULL.delayHandling);
     // Outside a time-zone provider, as on the server, every time is KST (ADR-0063).
     const kst = (iso: string | null) => formatInTimeZone(iso ?? '', SEOUL_TIME_ZONE);
@@ -290,6 +300,7 @@ describe('RulesSection', () => {
       `${ID}-fallback-sources`,
       `${ID}-long-delay`,
       `${ID}-delay-handling`,
+      `${ID}-early-result`,
       `${ID}-void-payout`,
       `${ID}-close-at`,
       `${ID}-announcement-at`,
@@ -308,6 +319,7 @@ describe('RulesSection', () => {
     }
     expect(value(html, 'fallback-sources')).toBe(copy.rulesFallbackNone);
     expect(value(html, 'void-payout')).toBe(value(draw(FULL), 'void-payout'));
+    expect(value(html, 'early-result')).toBe(copy.rulesEarlyResultText);
     expect(byTagName(html, 'a')).toEqual([]);
     // A whitespace-only text is blank too, and an empty switch condition beside a fallback.
     const spaced = draw({
@@ -317,6 +329,26 @@ describe('RulesSection', () => {
     });
     expect(value(spaced, 'yes')).toBe('—');
     expect(value(spaced, 'fallback-condition')).toBe('—');
+  });
+
+  it('has a 판정 기준 시점 row only when the market has one, and one 조기 결과 공개 sentence (#400)', () => {
+    // A market from before #400 (the seed's, production's 547 among them, ADR-0214): blank or
+    // absent, no row — its rules read as they did, with the fixed line added (M15-D40).
+    for (const judgementAsOf of [undefined, '', ' \n ']) {
+      const html = draw({ ...FULL, judgementAsOf });
+      expect(byTestId(html, `${ID}-judgement-as-of`), String(judgementAsOf)).toBeUndefined();
+      expect(byTagName(html, 'dt').map((label) => label.text)).not.toContain(
+        copy.rulesJudgementAsOf,
+      );
+      expect(value(html, 'early-result')).toBe(copy.rulesEarlyResultText);
+    }
+    // Filled: its row after the fallbacks' and before the long delay, the text as written.
+    const html = draw(FULL);
+    const drawn = rows(html);
+    expect(drawn.indexOf(`${ID}-judgement-as-of`)).toBe(drawn.indexOf(`${ID}-long-delay`) - 1);
+    // The same sentence on every market, whatever its items (M15-D13, ADR-0102).
+    expect(value(draw(BLANK), 'early-result')).toBe(value(html, 'early-result'));
+    expect(copy.rulesEarlyResultText).toContain('조기 마감');
   });
 
   it('draws a half-filled source as text, never as a link it cannot follow', () => {

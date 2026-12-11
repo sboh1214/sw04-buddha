@@ -1327,12 +1327,15 @@ export interface CreateOpenMarketOptions {
 export function ruleItemsFor(tag: string): MarketRuleItems {
   return {
     description: `자동화 테스트가 만든 시장의 배경입니다. 확인 코드 ${tag}.`,
+    yesExplanation: `확인 코드가 발표됩니다. 확인 코드 ${tag}.`,
+    noExplanation: `확인 코드가 발표되지 않습니다. 확인 코드 ${tag}.`,
     yesCondition: `사건 기한까지 확인 코드가 발표되면 YES입니다. 확인 코드 ${tag}.`,
     noCondition: `사건 기한까지 확인 코드가 발표되지 않으면 NO입니다. 확인 코드 ${tag}.`,
     eventDeadline: new Date(Date.now() + EVENT_DEADLINE_IN_MS).toISOString(),
     primarySource: { name: `테스트 1차 출처 ${tag}`, url: `https://example.com/e2e/${tag}` },
     fallbackSources: [],
     fallbackCondition: '',
+    judgementAsOf: `테스트 1차 출처의 발표 게시 시점 기준입니다. 확인 코드 ${tag}.`,
     longDelayDays: 14,
     delayHandling:
       '장기 지연 기한까지 판정하지 못하면 무효로 판정합니다. ' +
@@ -1350,10 +1353,12 @@ export function kstLocalOf(iso: string): string {
  * Types `items` into the admin market form's 규칙 항목 (#23, the create card's or the detail's):
  * each text, the event deadline in KST, the 1차 출처's name and address, the long-delay days. A
  * fallback is added with 대체 출처 추가 and filled row by row, so the form must have none yet; the
- * switch condition is typed once its input shows. A null or blank item is typed as blank.
+ * switch condition is typed once its input shows. A null, absent or blank item is typed as blank.
  */
 export async function fillRuleItemInputs(page: Page, items: MarketRuleItems): Promise<void> {
   await page.getByTestId('market-description').fill(items.description ?? '');
+  await page.getByTestId('market-yes-explanation').fill(items.yesExplanation ?? '');
+  await page.getByTestId('market-no-explanation').fill(items.noExplanation ?? '');
   await page.getByTestId('market-yes-condition').fill(items.yesCondition);
   await page.getByTestId('market-no-condition').fill(items.noCondition);
   await page
@@ -1369,6 +1374,7 @@ export async function fillRuleItemInputs(page: Page, items: MarketRuleItems): Pr
   if (items.fallbackSources.length > 0) {
     await page.getByTestId('market-fallback-condition').fill(items.fallbackCondition);
   }
+  await page.getByTestId('market-judgement-as-of').fill(items.judgementAsOf ?? '');
   await page
     .getByTestId('market-long-delay-days')
     .fill(items.longDelayDays === null ? '' : String(items.longDelayDays));

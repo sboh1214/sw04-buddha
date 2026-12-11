@@ -916,6 +916,12 @@ export const copy = {
   adminMarketRuleItemsHint:
     '비워 둔 항목이 있어도 초안으로 저장됩니다. 검수를 제출하려면 모두 채워야 합니다. 대체 출처는 없어도 됩니다.',
   adminMarketDescription: '배경',
+  // 선택지의 쉬운 설명 (#400, ADR-0221; N07 §4.1 '선택지 | YES/NO와 각각의 쉬운 설명'): 배경 다음, YES
+  // 조건 앞의 두 칸. 관리자 폼으로 만든 초안은 검수 제출 전에 채운다(M15-D40). 시드 초안과 0090 전의 시장은
+  // 비어도 된다.
+  adminMarketYesExplanation: 'YES 쉬운 설명',
+  adminMarketNoExplanation: 'NO 쉬운 설명',
+  adminMarketExplanationHint: 'YES와 NO가 각각 무슨 뜻인지 쉬운 말로 적어 주세요.',
   adminMarketYesCondition: 'YES 조건',
   adminMarketNoCondition: 'NO 조건',
   // 사건 기한까지 일어나지 않은 것만 NO다. 발표가 늦은 것은 판정 지연이지 NO가 아니다(#173 11항, N03 §4).
@@ -935,15 +941,21 @@ export const copy = {
   adminMarketFallbackRemove: '빼기',
   adminMarketFallbackNone: '없음',
   adminMarketFallbackCondition: '대체 출처로 넘어가는 조건',
+  // 판정 기준 시점 (#400, ADR-0221; N07 §4.1 '어느 시점의 사실·수치를 사용할지'). 예는 시안의 것이다.
+  adminMarketJudgementAsOf: '판정 기준 시점',
+  adminMarketJudgementAsOfHint:
+    '어느 시점의 사실·수치로 판정하는지 적어 주세요. 예: 한국은행 보도자료 게시 시점 기준.',
   // 장기 지연 기한은 예정 판정 시각부터 센 날수다(#172 10항). 예정 판정 시각이 있으면 상세가 그 시각에
   // 날수×24시간을 더한 기한도 보인다(#22, ADR-0098).
   adminMarketLongDelayDays: '장기 지연 기한',
   adminMarketLongDelayDaysSuffix: '일 (예정 판정 시각부터)',
   // '취소'는 사건의 취소·연기이지 시장 상태 '취소'가 아니다(#172 10항). 무효 지급은 시장마다 적지 않고 칸
-  // 아래에 rulesVoidPayout…의 한 줄(voidPayoutText)로 고정해 보인다(#173 9항, ADR-0093 결과 1).
-  adminMarketDelayHandling: '지연·취소·무효 처리',
+  // 아래에 rulesVoidPayout…의 한 줄(voidPayoutText)로 고정해 보인다(#173 9항, ADR-0093 결과 1). M15-D13이
+  // ADR-0097의 '지연·취소·무효 처리' 칸을 '취소·연기·자료 미발표 처리'로 넓혔다(#400, ADR-0221). 조기 결과
+  // 공개는 칸이 아니라 모든 시장에 같은 고정 문장이다(rulesEarlyResult…).
+  adminMarketDelayHandling: '취소·연기·자료 미발표 처리',
   adminMarketDelayHandlingHint:
-    '장기 지연 기한에 이르면 어떻게 하는지, 무효로 바꾸는 기준, 사건이 취소·연기되면 어떻게 하는지 적어 주세요. 늦어진 것만으로 NO로 판정하지 않습니다.',
+    '사건이 취소·연기되거나 자료가 발표되지 않으면 어떻게 하는지, 장기 지연 기한에 이르면 어떻게 하는지, 무효로 바꾸는 기준을 적어 주세요. 늦어진 것만으로 NO로 판정하지 않습니다.',
   // 시각 (#22, ADR-0098; ADR-0093 결정 2 #172 11~14항): 규칙 항목 다음의 묶음 하나에 예정 개장·거래 마감·
   // 발표 예정·예정 판정 시각과 판정 기준 시간대가 그 순서로 놓인다. 관리자 화면의 입력과 표시는 한국
   // 시간이고(결정 3 '#22 시간대'), 판정 기준 시간대는 Asia/Seoul을 미리 채워 운영자가 확인한다(저장이
@@ -1078,14 +1090,17 @@ export const copy = {
   // #172 4항). 발표 예정 시각은 개설 항목이 아니지만(없음일 수 있다) 규칙 수정 기록이 같은 이름으로 짚는다.
   openItemTitle: '질문',
   openItemDescription: '배경',
+  openItemYesExplanation: 'YES 쉬운 설명',
+  openItemNoExplanation: 'NO 쉬운 설명',
   openItemYesCondition: 'YES 조건',
   openItemNoCondition: 'NO 조건',
   openItemEventDeadline: '사건 기한',
   openItemPrimarySource: '1차 출처',
   openItemFallbackSources: '대체 출처',
   openItemFallbackCondition: '전환 조건',
+  openItemJudgementAsOf: '판정 기준 시점',
   openItemLongDelayDays: '장기 지연 기한',
-  openItemDelayHandling: '지연·취소·무효 처리',
+  openItemDelayHandling: '취소·연기·자료 미발표 처리',
   openItemScheduledOpenAt: '예정 개장 시각',
   openItemCloseAt: '거래 마감 시각',
   openItemScheduledAnnouncementAt: '발표 예정 시각',
@@ -1950,9 +1965,10 @@ export const copy = {
     '다음 검토 시각이 지났습니다. 공개 상세에는 갱신 대기로 보입니다. 새 지연 기록으로 사유와 다음 검토 시각을 알려 주세요. 시각이 지난 것만으로 결과가 생기지는 않습니다.',
   // 장기 지연 경고(오너 답 (3)): 장기 지연 기한(예정 판정 시각 + 장기 지연 기한의 날수)이 지난 거래 마감 시장의
   // 판정 칸 맨 위. 규칙의 처리를 판정 등록으로 적용한다(무효도 등록과 다른 관리자의 승인, #152). 목록은 운영
-  // 대기열의 판정 대기·지연(#145, ADR-0163 — 거래 마감 줄의 '장기 지연 기한 도달', 145-17).
+  // 대기열의 판정 대기·지연(#145, ADR-0163 — 거래 마감 줄의 '장기 지연 기한 도달', 145-17). 처리 칸의
+  // 이름은 M15-D13이 넓힌 것이다(#400, ADR-0221).
   adminMarketJudgementLongDelay:
-    '장기 지연 기한이 지났습니다. 규칙의 지연·취소·무효 처리를 적용하려면 판정을 등록하고 다른 관리자의 승인을 받습니다. 자동으로 처리되는 것은 없습니다.',
+    '장기 지연 기한이 지났습니다. 규칙의 취소·연기·자료 미발표 처리를 적용하려면 판정을 등록하고 다른 관리자의 승인을 받습니다. 자동으로 처리되는 것은 없습니다.',
   adminMarketJudgementLongDelayDeadline: '장기 지연 기한',
   // 기록 창. 사유는 지금의 기록의 것으로 채워 열고(바꾸지 않으면 같은 사유로 새 기록), 다음 검토 시각은 비워 연다.
   adminMarketJudgementDelayTitle: '판정 지연을 기록합니다',
@@ -3547,7 +3563,13 @@ export const copy = {
   // 규칙 섹션 (PLAN 11.1의 Kalshi 원칙: 상세에서 접지 않는다, ADR-0093 결정 3 '#23 문장 길이와 표시').
   // 이름은 기획의 '규칙'(N02 §4, N03 §8, 오너 결정 #14). 줄은 규칙 항목(#23, ADR-0097)의 순서이고 배경은
   // 앞의 따로 된 섹션(marketBackground)이다. 빈 항목은 '—', 대체 출처가 없으면 '없음'(#172 9항)이다.
+  // #400(ADR-0221)의 판정 기준 시점은 대체 출처 다음 줄이고, 비어 있으면 줄째 숨는다(0090 전의 시장, 인수
+  // 조건 2). YES·NO 쉬운 설명은 이 섹션에 없다(N07 §8.3의 전체 규칙 목록에 없고, 요약 줄은 #457의 것).
+  // '취소·연기·자료 미발표 처리'는 M15-D13이 넓힌 칸의 이름이다.
   rulesSectionTitle: '규칙',
+  // 선택지의 쉬운 설명 (#400): 규칙 섹션의 줄은 아니고, 규칙 버전의 바뀐 항목·전문이 이 이름으로 짚는다.
+  rulesYesExplanation: 'YES 쉬운 설명',
+  rulesNoExplanation: 'NO 쉬운 설명',
   rulesYes: 'YES 조건',
   rulesNo: 'NO 조건',
   rulesEventDeadline: '사건 기한',
@@ -3555,13 +3577,22 @@ export const copy = {
   rulesFallbackSources: '대체 출처',
   rulesFallbackNone: '없음',
   rulesFallbackCondition: '대체 출처로 넘어가는 조건',
+  rulesJudgementAsOf: '판정 기준 시점',
   rulesLongDelay: '장기 지연 기한',
   // '예정 판정 시각에서 14일 뒤': 앞과 뒤 사이에 longDelayDays(정수)가 들어간다. 예정 판정 시각이 있으면
   // 그 뒤에 ' · '와 기한의 시각(예정 판정 시각 + 날수×24시간, #22)이 붙는다. '{{…}}' 자리표시는 사업자
   // 정보의 것이라(legal/template.ts) 쓰지 않는다.
   rulesLongDelayBefore: '예정 판정 시각에서',
   rulesLongDelayTail: '일 뒤',
-  rulesDelayHandling: '지연·취소·무효 처리',
+  rulesDelayHandling: '취소·연기·자료 미발표 처리',
+  // 조기 결과 공개 (#400, ADR-0221; M15-D13): 모든 시장에 같은 고정 문장이고 시장마다 적지 않는다. 오너
+  // 결정의 차례(거래 중단 → 조기 마감 → 규칙대로 판정, ADR-0102의 일시 중단과 조기 마감)를 옮기고, 앞머리는
+  // 중단 사유의 안내(pauseReasonEarlyResultHint)의 '거래 마감 전에 결과가 공개', 끝 문장은 무효 지급 줄
+  // (rulesVoidPayoutTail)의 것이다. 새 뜻은 더하지 않는다. '취소·연기·자료 미발표 처리' 다음, 무효 지급 앞에
+  // 놓인다.
+  rulesEarlyResult: '조기 결과 공개',
+  rulesEarlyResultText:
+    '거래 마감 전에 결과가 공개되면 거래를 일시 중단하고 조기 마감한 뒤 이 규칙대로 판정합니다. 모든 시장에 같은 규칙입니다.',
   // 무효 지급은 모든 시장에 같은 한 줄이다(#173 9항, ADR-0093 결과 1): 'YES 계약은 계약마다 50 Coin, NO
   // 계약은 계약마다 50 Coin을 지급합니다.' 두 금액은 CONTRACT_TERMS의 voidPayoutYesCoin·
   // voidPayoutNoCoin을 formatCoin한 값이고, 조각 사이에 들어간다(금액은 늘 'Coin'으로 끝나 '을'이 맞다).
