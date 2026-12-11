@@ -24,22 +24,23 @@ import {
 } from './helpers';
 
 /**
- * 개설 검수 (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6, decision 3 '#78 수정 기록의 사유'
+ * 개설 검수 (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·6, decision 3 '#78 수정 기록의 사유'
  * and '#21 앞당긴 개장'): a complete draft is 검수 제출 on its admin detail, which locks its content
  * (검수 중 — the form and the API refuse an edit); the 검수 대기 list, first in the admin menu's 질문
- * 검토 (#395, ADR-0216), holds it until another admin decides. Its creator, any admin who edited its
- * content and its submitter decide nothing — their 승인·반려 are off under a note, and the API refuses
- * them (APPROVAL_NOT_ALLOWED: 'creator', 'editor', 'requester', in that precedence). Another admin
- * approves with every checklist item confirmed and a reason (개장 예정, public), or rejects with a
- * reason from the list and a 설명 the creator reads in the 검수 기록 (초안). Any admin, the creator
- * too, sends a market in review or 개장 예정 back to a draft with a reason (되돌리기) — from 개장
- * 예정 it leaves the public screens: a visitor's open detail says so, its address is a 404. 개장
- * 예정's one change is its scheduled open, with a reason and no new review, still before the close.
+ * 검토 (#395, ADR-0216), holds it until an admin decides. Any one admin decides it (ADR-0219, N07
+ * §4.3 '관리자 3인 중 1인 승인') — its creator, any admin who edited its content and its submitter
+ * too, whom the panel lists as a record (만든·수정한·제출한 관리자) with 승인·반려 on: one admin may make,
+ * submit and approve a market alone. An admin approves with every checklist item confirmed and a
+ * reason (개장 예정, public), or rejects with a reason from the list and a 설명 the creator reads in
+ * the 검수 기록 (초안). Any admin, the creator too, sends a market in review or 개장 예정 back to a
+ * draft with a reason (되돌리기) — from 개장 예정 it leaves the public screens: a visitor's open
+ * detail says so, its address is a 404. 개장 예정's one change is its scheduled open, with a reason
+ * and no new review, still before the close.
  * A draft the open-items check finds incomplete cannot be submitted. 검수 제출 is the one way out of
  * a draft: there is no 열기 beside it since #21 (ADR-0100).
  *
- * Admin 1 (`admin`) makes every market here, so admin 2 (`secondAdmin`) is the one who may decide
- * it, as on any database with the two seed admins. The markets are opened publicly by their ASCII
+ * Admin 1 (`admin`) makes every market here; admin 2 (`secondAdmin`) decides most of them, and
+ * admin 1 decides its own in the one-admin test. The markets are opened publicly by their ASCII
  * slugs (helpers.ts `createDraftMarket`), and a market that reaches 개장 예정 here has its scheduled
  * open an hour ahead, so it stays 개장 예정 while a test looks: the worker opens it only at that
  * time, and an approval past it opens it at once (#21, scheduled-open.spec.ts). Nothing here
@@ -254,7 +255,7 @@ function logTypes(page: Page): Promise<(string | null)[]> {
 }
 
 test.describe('개설 검수', () => {
-  test('관리자가 완전한 초안을 상세에서 검수 제출하면 검수 중이 되어 내용이 잠기고 검수 기록에 남으며, 만든 관리자에게는 승인·반려가 꺼져 API도 거절하고, 다른 관리자가 검수 대기에서 찾아 체크리스트를 모두 확인하고 사유와 함께 승인하면 개장 예정이 되어 공개 상세에 보이고 검수 대기에서 빠진다', async ({
+  test('관리자가 완전한 초안을 상세에서 검수 제출하면 검수 중이 되어 내용이 잠기고 검수 기록에 남으며, 만든·제출한 관리자에게도 승인·반려가 켜져 있고, 다른 관리자가 검수 대기에서 찾아 체크리스트를 모두 확인하고 사유와 함께 승인하면 개장 예정이 되어 공개 상세에 보이고 검수 대기에서 빠진다', async ({
     admin,
     secondAdmin,
     browser,
@@ -284,10 +285,11 @@ test.describe('개설 검수', () => {
       await expect(firstPage.getByTestId('market-review-log-empty')).toHaveText(
         copy.adminMarketReviewLogEmpty,
       );
-      // The creator also wrote the draft's liquidity settings (#72): both roles exclude them.
-      const excluded = firstPage.getByTestId('market-review-excluded');
-      await expect(excluded.getByRole('listitem')).toHaveCount(1);
-      const creatorRow = firstPage.getByTestId(`market-review-excluded-${first.id}`);
+      // The creator also wrote the draft's liquidity settings (#72): both roles, a record.
+      const parties = firstPage.getByTestId('market-review-parties');
+      await expect(parties.getByRole('listitem')).toHaveCount(1);
+      await expect(parties).toContainText(copy.adminMarketReviewPartiesHint);
+      const creatorRow = firstPage.getByTestId(`market-review-party-${first.id}`);
       await expect(creatorRow).toHaveAttribute('data-viewer', 'true');
       await expect(creatorRow).toHaveText(
         `${firstName} ${copy.adminMarketReviewViewer} · ${copy.adminMarketReviewRoleCreator} · ` +
@@ -344,32 +346,12 @@ test.describe('개설 검수', () => {
         ),
       ).toEqual([{ path: ['status'], message: 'market is review' }]);
 
-      // --- the creator decides nothing (#172 item 5): 승인 and 반려 are off under the note, only
-      // 되돌리기 is on, and the API refuses both decisions naming the creator — the first of the
-      // three exclusions, though admin 1 submitted it too.
-      const exclusion = firstPage.getByTestId('market-review-exclusion');
-      await expect(exclusion).toHaveAttribute('data-exclusion', 'creator');
-      await expect(exclusion).toHaveText(copy.adminMarketReviewExcludedCreator);
-      await expect(firstPage.getByTestId('market-review-approve')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-review-reject')).toBeDisabled();
+      // --- the creator, who submitted it too, may decide it (ADR-0219): 승인, 반려 and 되돌리기 are
+      // on, with no note. Admin 2 decides it here; the one-admin test below has admin 1 approve.
+      await expect(firstPage.getByTestId('market-review-exclusion')).toHaveCount(0);
+      await expect(firstPage.getByTestId('market-review-approve')).toBeEnabled();
+      await expect(firstPage.getByTestId('market-review-reject')).toBeEnabled();
       await expect(firstPage.getByTestId('market-review-revert')).toBeEnabled();
-      expect(
-        await refusalOf(
-          await reviewWrite(admin, market.id, 'approve', approval(reason)),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'creator' }]);
-      expect(
-        await refusalOf(
-          await reviewWrite(admin, market.id, 'reject', {
-            rejectReason: 'other',
-            reason: '스스로 반려합니다',
-          }),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'creator' }]);
 
       // --- admin 2: 검수 대기, first in the menu's 질문 검토 (#395, ADR-0216), lists it with who
       // submitted it and who made it.
@@ -397,21 +379,20 @@ test.describe('개설 검수', () => {
       await secondPage.getByTestId(`admin-market-review-link-${market.id}`).click();
       await expect(secondPage).toHaveURL(`/admin/markets/${market.id}`);
 
-      // --- its detail: no note for admin 2, and the markets with the same YES condition and event
-      // deadline — none, the condition holding the market's own tag.
+      // --- its detail: the markets with the same YES condition and event deadline — none, the
+      // condition holding the market's own tag — and admin 1 in the record, not the viewer.
       await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
         copy.marketStatusReview,
       );
-      await expect(secondPage.getByTestId('market-review-exclusion')).toHaveCount(0);
       await expect(secondPage.getByTestId('market-review-same-condition-empty')).toHaveText(
         copy.adminMarketReviewSameConditionEmpty,
       );
       await expect(
-        secondPage.getByTestId('market-review-excluded').getByRole('listitem'),
+        secondPage.getByTestId('market-review-parties').getByRole('listitem'),
       ).toHaveCount(1);
-      await expect(
-        secondPage.getByTestId(`market-review-excluded-${first.id}`),
-      ).not.toHaveAttribute('data-viewer');
+      await expect(secondPage.getByTestId(`market-review-party-${first.id}`)).not.toHaveAttribute(
+        'data-viewer',
+      );
 
       // --- 승인: every item a checkbox with its name, in the checklist's order; the confirm waits
       // for all of them and a reason (#172 item 4). It names the submission it was opened on.
@@ -462,7 +443,7 @@ test.describe('개설 검수', () => {
       await expect(secondPage.getByTestId('market-review-approve')).toHaveCount(0);
       await expect(secondPage.getByTestId('market-review-reschedule')).toBeEnabled();
       await expect(secondPage.getByTestId('market-review-revert')).toBeEnabled();
-      await expect(secondPage.getByTestId('market-review-excluded')).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-review-parties')).toHaveCount(0);
       await expectLogEntry(secondPage, 0, {
         type: 'approved',
         label: copy.eventApproved,
@@ -521,7 +502,7 @@ test.describe('개설 검수', () => {
         copy.marketStatusReview,
       );
       // Admin 1 created it, set its liquidity and submitted it: all three roles, not the viewer's.
-      await expect(secondPage.getByTestId(`market-review-excluded-${first.id}`)).toHaveText(
+      await expect(secondPage.getByTestId(`market-review-party-${first.id}`)).toHaveText(
         `${firstName} · ${copy.adminMarketReviewRoleCreator} · ` +
           `${copy.adminMarketReviewRoleEditor} · ${copy.adminMarketReviewRoleRequester}`,
       );
@@ -599,7 +580,9 @@ test.describe('개설 검수', () => {
       await secondPage.getByTestId('market-review-approve').click();
       const dialog = secondPage.getByTestId('market-review-approve-dialog');
       for (const item of REVIEW_CHECKLIST) {
-        await dialog.getByTestId(`market-review-check-${item}`).click();
+        const box = dialog.getByTestId(`market-review-check-${item}`);
+        await box.click();
+        await expect(box).toHaveAttribute('data-state', 'checked');
       }
       await dialog.getByTestId('market-review-approve-reason').fill(`확인했습니다 ${market.tag}`);
       const confirm = dialog.getByTestId('market-review-approve-dialog-confirm');
@@ -830,98 +813,113 @@ test.describe('개설 검수', () => {
     );
   });
 
-  test('초안의 내용을 수정한 적이 있는 관리자와 검수를 제출한 관리자는 승인·반려할 수 없고 API가 editor·requester로 거절하며, 수정한 관리자는 되돌린 뒤의 다음 검수에서도 결정하지 못한다', async ({
+  test('관리자 한 명이 만들고 수정하고 검수 제출한 시장을 스스로 체크리스트를 모두 확인하고 승인하면 개장 예정이 되고 검수 기록에 그 관리자의 제출과 승인이 남으며, 내용을 수정한 관리자와 제출한 관리자도 반려할 수 있다', async ({
     admin,
     secondAdmin,
     page,
   }) => {
     const [first, second] = await Promise.all([meOf(admin), meOf(secondAdmin)]);
-    const edited = await createDraftMarket(admin);
-    const submittedBySecond = await createDraftMarket(admin);
+    const firstName = first.profile.nickname;
+    const market = await createDraftMarket(admin, {
+      times: { scheduledOpenAt: minuteIso(Date.now() + HOUR_MS) },
+    });
+    const reason = `혼자 체크리스트를 모두 확인했습니다 ${market.tag}`;
     try {
-      // --- admin 2 edits admin 1's draft: an editor of it from now on (#172 item 5).
+      // --- admin 2 edits admin 1's draft (an editor from now on) and, once admin 1 submits it,
+      // rejects it: the editor decides as any admin does (ADR-0219).
       const afterEdit = await dataOf<AdminMarket>(
-        await secondAdmin.patch(`/api/v1/admin/markets/${edited.id}`, {
-          data: { title: `${edited.title} 다듬음`, expectedAccountId: second.id },
+        await secondAdmin.patch(`/api/v1/admin/markets/${market.id}`, {
+          data: { title: `${market.title} 다듬음`, expectedAccountId: second.id },
         }),
       );
       // Admin 1 already set liquidity; admin 2's content edit adds a second editor.
       expect(afterEdit.review.editors.map((editor) => editor.id)).toEqual([first.id, second.id]);
       expect(
-        (await dataOf<AdminMarket>(await reviewWrite(admin, edited.id, 'submit'))).status,
-      ).toBe('review');
-      for (const [write, body] of [
-        ['approve', approval('확인했습니다')],
-        ['reject', { rejectReason: 'other', reason: '다시 봅니다' }],
-      ] as const) {
-        expect(
-          await refusalOf(
-            await reviewWrite(secondAdmin, edited.id, write, body),
-            409,
-            'APPROVAL_NOT_ALLOWED',
-          ),
-        ).toEqual([{ path: ['request'], message: 'editor' }]);
-      }
-
-      // --- on admin 2's screen: the editor's note, the buttons off, '(나)' in the list.
-      await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
-      await page.goto(`/admin/markets/${edited.id}`);
-      const exclusion = page.getByTestId('market-review-exclusion');
-      await expect(exclusion).toHaveAttribute('data-exclusion', 'editor');
-      await expect(exclusion).toHaveText(copy.adminMarketReviewExcludedEditor);
-      await expect(page.getByTestId('market-review-approve')).toBeDisabled();
-      await expect(page.getByTestId('market-review-reject')).toBeDisabled();
-      await expect(page.getByTestId(`market-review-excluded-${second.id}`)).toHaveText(
-        `${second.profile.nickname} ${copy.adminMarketReviewViewer} · ` +
-          copy.adminMarketReviewRoleEditor,
-      );
-
-      // --- admin 1, the submitter, sends it back (its request is retracted) and submits it again:
-      // an edit counts in every review cycle.
-      const back = await dataOf<AdminMarket>(
-        await reviewWrite(admin, edited.id, 'revert', { reason: '제목을 다시 봅니다' }),
-      );
-      expect(back.status).toBe('draft');
-      expect(back.review.log[0]).toMatchObject({
-        type: 'reverted',
-        actor: { id: first.id },
-        fromStatus: 'review',
-        toStatus: 'draft',
-      });
-      expect(
-        (await dataOf<AdminMarket>(await reviewWrite(admin, edited.id, 'submit'))).status,
+        (await dataOf<AdminMarket>(await reviewWrite(admin, market.id, 'submit'))).status,
       ).toBe('review');
       expect(
-        await refusalOf(
-          await reviewWrite(secondAdmin, edited.id, 'approve', approval('확인했습니다')),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'editor' }]);
-
-      // --- admin 2 submits admin 1's draft, which it never edited: the submitter is refused as
-      // such, and admin 1 as the creator — the first exclusion that applies.
+        (
+          await dataOf<AdminMarket>(
+            await reviewWrite(secondAdmin, market.id, 'reject', {
+              rejectReason: 'other',
+              reason: '제목을 다시 봅니다',
+            }),
+          )
+        ).status,
+      ).toBe('draft');
+      // --- admin 2 submits it and rejects its own submission.
       expect(
-        (await dataOf<AdminMarket>(await reviewWrite(secondAdmin, submittedBySecond.id, 'submit')))
-          .review.pending?.requestedBy.id,
+        (await dataOf<AdminMarket>(await reviewWrite(secondAdmin, market.id, 'submit'))).review
+          .pending?.requestedBy.id,
       ).toBe(second.id);
       expect(
-        await refusalOf(
-          await reviewWrite(secondAdmin, submittedBySecond.id, 'approve', approval('확인했습니다')),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'requester' }]);
-      expect(
-        await refusalOf(
-          await reviewWrite(admin, submittedBySecond.id, 'approve', approval('확인했습니다')),
-          409,
-          'APPROVAL_NOT_ALLOWED',
-        ),
-      ).toEqual([{ path: ['request'], message: 'creator' }]);
+        (
+          await dataOf<AdminMarket>(
+            await reviewWrite(secondAdmin, market.id, 'reject', {
+              rejectReason: 'other',
+              reason: '내가 낸 검수를 반려합니다',
+            }),
+          )
+        ).status,
+      ).toBe('draft');
+
+      // --- admin 1 alone: makes its own edit, submits it on screen and approves it there.
+      const ownEdit = await dataOf<AdminMarket>(
+        await admin.patch(`/api/v1/admin/markets/${market.id}`, {
+          data: { title: `${market.title} 혼자 고침`, expectedAccountId: first.id },
+        }),
+      );
+      expect(ownEdit.status).toBe('draft');
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto(`/admin/markets/${market.id}`);
+      await page.getByTestId('market-review-submit').click();
+      await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusReview);
+      await expect(page.getByTestId(`market-review-party-${first.id}`)).toHaveText(
+        `${firstName} ${copy.adminMarketReviewViewer} · ${copy.adminMarketReviewRoleCreator} · ` +
+          `${copy.adminMarketReviewRoleEditor} · ${copy.adminMarketReviewRoleRequester}`,
+      );
+      await expect(page.getByTestId('market-review-exclusion')).toHaveCount(0);
+      const approve = page.getByTestId('market-review-approve');
+      await expect(approve).toBeEnabled();
+      const requested = await adminMarketOf(admin, market.id);
+      await approve.click();
+      const dialog = page.getByTestId('market-review-approve-dialog');
+      for (const item of REVIEW_CHECKLIST) {
+        const box = dialog.getByTestId(`market-review-check-${item}`);
+        await box.click();
+        await expect(box).toHaveAttribute('data-state', 'checked');
+      }
+      await dialog.getByTestId('market-review-approve-reason').fill(reason);
+      const approved = nextWrite(page, market.id, 'approve');
+      await dialog.getByTestId('market-review-approve-dialog-confirm').click();
+      expect((await approved).postDataJSON()).toEqual({
+        requestId: requested.review.pending?.requestId,
+        checklist: REVIEW_CHECKLIST,
+        reason,
+        expectedAccountId: first.id,
+      });
+      await expect(page.getByText(copy.adminMarketReviewApproved)).toBeVisible();
+      await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusScheduled);
+      await expectLogEntry(page, 0, {
+        type: 'approved',
+        label: copy.eventApproved,
+        actor: firstName,
+        rows: [
+          statusRow(copy.marketStatusReview, copy.marketStatusScheduled),
+          `${copy.reviewLogChecklist} ${String(REVIEW_CHECKLIST.length)}${copy.reviewLogChecklistTail}`,
+          `${copy.reviewLogReason} ${reason}`,
+        ],
+      });
+      expect((await logTypes(page)).slice(0, 2)).toEqual(['approved', 'submitted']);
+      await expect(page.getByTestId('market-review-log-1-actor')).toHaveText(firstName);
+      // The API keeps one admin as the submitter and the approver.
+      const decided = await adminMarketOf(admin, market.id);
+      expect(decided.status).toBe('scheduled');
+      expect(decided.review.log[0]).toMatchObject({ type: 'approved', actor: { id: first.id } });
+      expect(decided.review.log[1]).toMatchObject({ type: 'submitted', actor: { id: first.id } });
     } finally {
-      await leaveNoReview(admin, edited.id);
-      await leaveNoReview(secondAdmin, submittedBySecond.id);
+      await leaveNoReview(admin, market.id);
+      await leaveNoReview(secondAdmin, market.id);
     }
   });
 

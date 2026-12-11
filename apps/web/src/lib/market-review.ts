@@ -4,15 +4,12 @@ import {
   type ApprovalRefusal,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
-  MARKET_REVIEW_EXCLUSIONS,
   type MarketRejectReason,
   type MarketReviewChecklistItem,
-  type MarketReviewExclusion,
   type MarketStatus,
   TIME_RULE_MESSAGES,
   type TimeRuleInput,
   isCompleteReviewChecklist,
-  marketReviewExclusion,
   timeRuleViolations,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -30,8 +27,8 @@ import { kstLocalToIso } from './datetime';
 import { type EventRow, openItemsRefused, reviewDetailRows } from './market-admin';
 
 /**
- * The pure half of the 개설 검수 screens (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6): who
- * on screen may decide a review, the 승인할 수 없는 관리자 list, the 검수 기록's rows, what each
+ * The pure half of the 개설 검수 screens (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·6): the
+ * 만든·수정한·제출한 관리자 record (any one admin decides, ADR-0219), the 검수 기록's rows, what each
  * dialog may send, what a refusal says, what a write that went through says (#21, ADR-0100) and
  * whether a 개장 예정 market's close has passed before it opened. The admin detail's panel and dialogs
  * (app/admin/markets/[id]/market-review-*.tsx) draw them; the names of the checklist items and of
@@ -56,64 +53,46 @@ export const REVIEW_CHECK_HINT: Record<MarketReviewChecklistItem, string> = {
 };
 
 /**
- * Why the admin on screen may not approve or reject (#172 item 5), the notice above the disabled
- * buttons — and the review's APPROVAL_NOT_ALLOWED, which names the same reason.
+ * The places an admin holds in a market's review, in this order: made it, edited its content,
+ * submitted the pending request. A record (ADR-0219): none of them keeps the admin from deciding
+ * it, as #172 item 5 did before.
  */
-export const REVIEW_EXCLUSION_NOTE: Record<MarketReviewExclusion, string> = {
-  creator: copy.adminMarketReviewExcludedCreator,
-  editor: copy.adminMarketReviewExcludedEditor,
-  requester: copy.adminMarketReviewExcludedRequester,
-};
+const REVIEW_ROLES = ['creator', 'editor', 'requester'] as const;
+type ReviewRole = (typeof REVIEW_ROLES)[number];
 
-/** Each exclusion's place, as the 승인·반려할 수 없는 관리자 list names it. */
-const REVIEW_ROLE_LABEL: Record<MarketReviewExclusion, string> = {
+/** Each place, as the 만든·수정한·제출한 관리자 list names it. */
+const REVIEW_ROLE_LABEL: Record<ReviewRole, string> = {
   creator: copy.adminMarketReviewRoleCreator,
   editor: copy.adminMarketReviewRoleEditor,
   requester: copy.adminMarketReviewRoleRequester,
 };
 
-/** The parts of `AdminMarket.review` that say who decides nothing. */
+/** The parts of `AdminMarket.review` that say who made, edited and submitted it. */
 export type ReviewParties = Pick<AdminMarketReview, 'createdBy' | 'editors' | 'pending'>;
 
-/**
- * Why the admin on screen may not approve or reject (`marketReviewExclusion`, the server's own
- * precedence: creator → editor → requester), `null` when they may, `undefined` until `GET /me` has
- * said who is on screen (`useOperatorId`): the screen offers no decision until it knows.
- */
-export function reviewExclusion(
-  review: ReviewParties,
-  operatorId: string | undefined,
-): MarketReviewExclusion | null | undefined {
-  if (operatorId === undefined) return undefined;
-  return marketReviewExclusion(operatorId, {
-    createdBy: review.createdBy.id,
-    editorIds: review.editors.map((editor) => editor.id),
-    requestedBy: review.pending?.requestedBy.id ?? null,
-  });
-}
-
-/** One account of the 승인·반려할 수 없는 관리자 list. */
-export interface ExcludedAdmin {
+/** One account of the 만든·수정한·제출한 관리자 list. */
+export interface ReviewParty {
   id: string;
   /** The nickname, or '탈퇴한 사용자' for an account closed since (`nicknameShown`). */
   name: string;
-  /** Every place that excludes it, in MARKET_REVIEW_EXCLUSIONS order: '만든 관리자 · 수정한 관리자'. */
+  /** Every place it holds, in REVIEW_ROLES order: '만든 관리자 · 수정한 관리자'. */
   roles: string;
   /** The admin on screen: the row ends '(나)'. */
   viewer: boolean;
 }
 
 /**
- * Who may not approve or reject (#172 item 5): the creator, every admin who edited the content (the
- * first edit first) and the submitter while a request is pending — one row per account, the places
- * it holds joined, in the order an account first appears there.
+ * Who made, edited and submitted the market (#78; a record since ADR-0219): the creator, every
+ * admin who edited the content (the first edit first) and the submitter while a request is
+ * pending — one row per account, the places it holds joined, in the order an account first
+ * appears there.
  */
-export function excludedAdmins(
+export function reviewParties(
   review: ReviewParties,
   operatorId: string | undefined,
-): ExcludedAdmin[] {
-  const rows = new Map<string, { name: string; roles: Set<MarketReviewExclusion> }>();
-  const add = (actor: { id: string; nickname: string | null }, role: MarketReviewExclusion) => {
+): ReviewParty[] {
+  const rows = new Map<string, { name: string; roles: Set<ReviewRole> }>();
+  const add = (actor: { id: string; nickname: string | null }, role: ReviewRole) => {
     const row = rows.get(actor.id) ?? { name: nicknameShown(actor.nickname), roles: new Set() };
     row.roles.add(role);
     rows.set(actor.id, row);
@@ -124,7 +103,7 @@ export function excludedAdmins(
   return [...rows].map(([id, row]) => ({
     id,
     name: row.name,
-    roles: MARKET_REVIEW_EXCLUSIONS.filter((role) => row.roles.has(role))
+    roles: REVIEW_ROLES.filter((role) => row.roles.has(role))
       .map((role) => REVIEW_ROLE_LABEL[role])
       .join(' · '),
     viewer: id === operatorId,
@@ -132,11 +111,10 @@ export function excludedAdmins(
 }
 
 /**
- * Whether the 승인·반려할 수 없는 관리자 list says anything to act on: while the market is a draft (who
- * will not be able to decide it once submitted) or in review (who may not decide it now). Past the
- * decision the 검수 기록 says who decided.
+ * Whether the 만든·수정한·제출한 관리자 list is shown: while the market is a draft or in review. Past
+ * the decision the 검수 기록 says who decided.
  */
-export function showsExcludedAdmins(status: MarketStatus): boolean {
+export function showsReviewParties(status: MarketStatus): boolean {
   return status === 'draft' || status === 'review';
 }
 
@@ -351,11 +329,14 @@ export function reviewWriteSuccess(write: OpeningReviewWrite, status: MarketStat
 // ---- what a refusal says ---------------------------------------------------------------------
 
 /**
- * The two-person rule's refusals as the review says them: its exclusions in their own words.
- * `no_decider` is a supplement request's (#80), which no review meets.
+ * The approval refusals as the review says them, every approval screen's words. A review meets
+ * `decided` and `retracted` alone since ADR-0219 made it one admin's: `requester`, `creator` and
+ * `editor` are an API from before it; `no_decider` is a supplement request's (#80).
  */
 const REVIEW_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
-  ...REVIEW_EXCLUSION_NOTE,
+  requester: copy.errApprovalRequester,
+  creator: copy.errApprovalCreator,
+  editor: copy.errApprovalEditor,
   decided: copy.errApprovalDecided,
   retracted: copy.errApprovalRetracted,
   not_requester: copy.errApprovalNotRequester,
@@ -371,11 +352,10 @@ export type ReviewField = 'reason' | 'rejectReason' | 'scheduledOpenAt' | 'check
  *   the new scheduled open ('unchanged', or the order rule: TIME_RULE_MESSAGES.openBeforeClose).
  *   `refresh` on 'unchanged': the time on screen was another admin's before, so the detail — and
  *   the dialog's 현재 line — is read again;
- * - `alert`: in the dialog, which stays — APPROVAL_NOT_ALLOWED by its reason (the exclusions in the
- *   panel's words), OPEN_ITEMS_MISSING at the approval ('…초안으로 되돌려 고쳐 주세요: 카테고리'), a
- *   close already passed, a status another admin moved, the market gone, a session ended or a role
- *   revoked, a request that never reached the API. `refresh` when the screen behind is out of date:
- *   the caller reads the detail again;
+ * - `alert`: in the dialog, which stays — APPROVAL_NOT_ALLOWED by its reason, OPEN_ITEMS_MISSING at
+ *   the approval ('…초안으로 되돌려 고쳐 주세요: 카테고리'), a close already passed, a status another
+ *   admin moved, the market gone, a session ended or a role revoked, a request that never reached
+ *   the API. `refresh` when the screen behind is out of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the dialog closes — the
  *   page drops it once the session names the admin really signed in — and the session is asked
  *   again.

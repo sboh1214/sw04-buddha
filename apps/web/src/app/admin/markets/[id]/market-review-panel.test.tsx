@@ -136,9 +136,10 @@ const isOff = (html: string, testId: string) => {
 };
 
 /**
- * The 검수 panel as drawn (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6), per status and per
- * admin on screen. What each dialog may send is `lib/market-review.ts`'s (market-review.test.ts),
- * which the API refuses again; the e2e drives the dialogs.
+ * The 검수 panel as drawn (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·6; ADR-0219: any one
+ * admin decides), per status and per admin on screen. What each dialog may send is
+ * `lib/market-review.ts`'s (market-review.test.ts), which the API refuses again; the e2e drives the
+ * dialogs.
  */
 describe('ReviewPanelBody', () => {
   it('offers a review’s decision to a third admin, with who submitted it and when', () => {
@@ -149,7 +150,6 @@ describe('ReviewPanelBody', () => {
     expect(byTestId(html, 'market-review-pending')?.text).toContain(
       copy.adminMarketReviewPendingNote,
     );
-    expect(byTestId(html, 'market-review-exclusion')).toBeUndefined();
     expect(
       testIdsStartingWith(html, 'market-review-').filter((id) =>
         /^market-review-(approve|reject|revert|reschedule)$/.test(id),
@@ -161,26 +161,19 @@ describe('ReviewPanelBody', () => {
   });
 
   it.each([
-    [CREATOR.id, 'creator', copy.adminMarketReviewExcludedCreator],
-    [EDITOR.id, 'editor', copy.adminMarketReviewExcludedEditor],
-    [SUBMITTER.id, 'requester', copy.adminMarketReviewExcludedRequester],
-  ])(
-    'turns 승인 and 반려 off for %s with the note why, and leaves 되돌리기',
-    (viewer, why, note) => {
-      const html = draw(inReview, viewer);
-      const notice = byTestId(html, 'market-review-exclusion');
-      expect(notice?.attributes['data-exclusion']).toBe(why);
-      expect(notice?.text).toContain(note);
-      expect(isOff(html, 'market-review-approve')).toBe(true);
-      expect(isOff(html, 'market-review-reject')).toBe(true);
-      // Any admin, the creator too, may send it back (#172 item 6).
-      expect(isOff(html, 'market-review-revert')).toBe(false);
-    },
-  );
+    ['the creator', CREATOR.id],
+    ['an editor', EDITOR.id],
+    ['the submitter', SUBMITTER.id],
+  ])('offers 승인, 반려 and 되돌리기 to %s too, with no note (ADR-0219)', (_who, viewer) => {
+    const html = draw(inReview, viewer);
+    expect(testIdsStartingWith(html, 'market-review-exclusion')).toEqual([]);
+    for (const id of ['market-review-approve', 'market-review-reject', 'market-review-revert']) {
+      expect(isOff(html, id), id).toBe(false);
+    }
+  });
 
   it('offers nothing until the admin on screen is known', () => {
     const html = draw(inReview, undefined);
-    expect(byTestId(html, 'market-review-exclusion')).toBeUndefined();
     for (const id of ['market-review-approve', 'market-review-reject', 'market-review-revert']) {
       expect(isOff(html, id), id).toBe(true);
     }
@@ -203,24 +196,27 @@ describe('ReviewPanelBody', () => {
     );
   });
 
-  it('lists who may not decide while a draft or a review, the admin on screen marked', () => {
+  it('lists who made, edited and submitted it while a draft or a review, a record', () => {
     const html = draw(inReview, EDITOR.id);
-    expect(testIdsStartingWith(html, 'market-review-excluded-')).toEqual([
-      'market-review-excluded-creator',
-      'market-review-excluded-editor',
-      'market-review-excluded-submitter',
+    expect(testIdsStartingWith(html, 'market-review-party-')).toEqual([
+      'market-review-party-creator',
+      'market-review-party-editor',
+      'market-review-party-submitter',
     ]);
-    expect(byTestId(html, 'market-review-excluded-editor')?.text).toBe(
+    expect(byTestId(html, 'market-review-party-editor')?.text).toBe(
       `고친이 ${copy.adminMarketReviewViewer} · ${copy.adminMarketReviewRoleEditor}`,
     );
-    expect(byTestId(html, 'market-review-excluded-submitter')?.text).toBe(
+    expect(byTestId(html, 'market-review-party-submitter')?.text).toBe(
       `낸이 · ${copy.adminMarketReviewRoleRequester}`,
+    );
+    expect(byTestId(html, 'market-review-parties')?.text).toContain(
+      copy.adminMarketReviewPartiesHint,
     );
     // A draft: the creator and the editors, no submitter yet — and nothing to decide.
     const draft = draw(base, THIRD);
-    expect(testIdsStartingWith(draft, 'market-review-excluded-')).toEqual([
-      'market-review-excluded-creator',
-      'market-review-excluded-editor',
+    expect(testIdsStartingWith(draft, 'market-review-party-')).toEqual([
+      'market-review-party-creator',
+      'market-review-party-editor',
     ]);
     expect(byTestId(draft, 'market-review-actions')).toBeUndefined();
     expect(byTestId(draft, 'market-review-pending')).toBeUndefined();
@@ -281,11 +277,10 @@ describe('ReviewPanelBody', () => {
       const html = drawAt('2026-11-05T00:00:00.000Z');
       expect(byTestId(html, 'market-review-approve')).toBeUndefined();
       expect(byTestId(html, 'market-review-reject')).toBeUndefined();
-      expect(byTestId(html, 'market-review-exclusion')).toBeUndefined();
       // The creator may change the time and send it back (#172 item 6).
       expect(isOff(html, 'market-review-reschedule')).toBe(false);
       expect(isOff(html, 'market-review-revert')).toBe(false);
-      expect(byTestId(html, 'market-review-excluded')).toBeUndefined();
+      expect(byTestId(html, 'market-review-parties')).toBeUndefined();
       expect(byTestId(html, 'market-review-same-condition')).toBeUndefined();
     });
   });
@@ -344,7 +339,7 @@ describe('ReviewPanelBody', () => {
       expect(isOff(html, 'market-review-revert')).toBe(false);
       // Not until the admin on screen is known.
       expect(isOff(draw(seeded, undefined), 'market-review-revert')).toBe(true);
-      expect(byTestId(html, 'market-review-excluded')).toBeUndefined();
+      expect(byTestId(html, 'market-review-parties')).toBeUndefined();
       expect(byTestId(html, 'market-review-log-empty')?.text).toBe(copy.adminMarketReviewLogEmpty);
     });
 
@@ -390,7 +385,7 @@ describe('ReviewPanelBody', () => {
         THIRD,
       );
       expect(byTestId(html, 'market-review-actions'), status).toBeUndefined();
-      expect(byTestId(html, 'market-review-excluded'), status).toBeUndefined();
+      expect(byTestId(html, 'market-review-parties'), status).toBeUndefined();
       expect(byTestId(html, 'market-review-log'), status).toBeDefined();
     }
   });

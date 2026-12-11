@@ -1001,7 +1001,7 @@ export const copy = {
   adminMarketPriceProtectionChanged: '가격 보호 폭을 바꿨습니다.',
   marketLiquidityTitle: '운영 유동성 설정',
   marketLiquidityIntro:
-    '이 시장의 예산과 호가 설정입니다. 검수 제출부터 고정되며 다른 관리자가 함께 검토합니다.',
+    '이 시장의 예산과 호가 설정입니다. 검수 제출부터 고정되며 검수하는 관리자가 함께 검토합니다.',
   marketLiquidityEmpty: '아직 등록하지 않았습니다. 유동성 설정을 등록해야 검수 제출할 수 있습니다.',
   marketLiquidityMissing: '등록된 유동성 설정이 없습니다.',
   marketLiquidityEdit: '설정 등록·변경',
@@ -1141,14 +1141,16 @@ export const copy = {
   adminMarketEditPausedTitle: '거래 일시 중단 중인 시장을 수정합니다',
   adminMarketEditPausedBody:
     '거래가 일시 중단된 시장입니다. 카테고리·태그·이미지를 바꾸면 공개 화면에 바로 보입니다. 규칙은 바뀌지 않습니다. 계속할까요?',
-  // 개설 검수 (#78, ADR-0099; ADR-0093 결정 2 #172 4·5·6항, 결정 3 '#78 수정 기록의 사유'): 초안을 검수
-  // 제출하면 내용이 잠기고(검수 중·개장 예정인 시장은 고치지 않는다), 다른 관리자가 체크리스트를 모두
-  // 확인하고 승인하면 개장 예정, 반려하면 초안이다. 만든 관리자·내용을 수정한 적이 있는 관리자·제출한
-  // 관리자는 승인·반려하지 않는다(#172 5항). 되돌리기와 예정 개장 시각 변경은 어느 관리자나 사유와 함께
-  // 한다(6항). 검수 중·개장 예정의 라벨은 상태 배지(marketStatus…)의 것이다.
+  // 개설 검수 (#78, ADR-0099; ADR-0093 결정 2 #172 4·6항, 결정 3 '#78 수정 기록의 사유'): 초안을 검수
+  // 제출하면 내용이 잠기고(검수 중·개장 예정인 시장은 고치지 않는다), 관리자 한 명이 체크리스트를 모두
+  // 확인하고 승인하면 개장 예정, 반려하면 초안이다. 만든 관리자·내용을 수정한 관리자·제출한 관리자도
+  // 승인·반려한다(ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인' — #172 5항의 제외는 끝났다). 되돌리기와 예정
+  // 개장 시각 변경은 어느 관리자나 사유와 함께 한다(6항). 검수 중·개장 예정의 라벨은 상태 배지
+  // (marketStatus…)의 것이다.
   adminMarketReview: '검수',
   adminMarketReviewSubmit: '검수 제출',
-  adminMarketReviewSubmitted: '검수를 제출했습니다. 다른 관리자가 승인하거나 반려합니다.',
+  adminMarketReviewSubmitted:
+    '검수를 제출했습니다. 제출한 관리자를 포함해 관리자 누구나 승인하거나 반려할 수 있습니다.',
   adminMarketReviewPendingBy: '제출한 관리자',
   adminMarketReviewPendingAt: '제출 시각',
   adminMarketReviewPendingNote:
@@ -1174,17 +1176,11 @@ export const copy = {
   adminMarketReviewReject: '반려',
   adminMarketReviewRevert: '초안으로 되돌리기',
   adminMarketReviewReschedule: '예정 개장 시각 변경',
-  // 승인·반려할 수 없는 관리자의 안내(#172 5항, MARKET_REVIEW_EXCLUSIONS의 순서). 화면의 버튼은 꺼지고 서버도
-  // 같은 이유로 거절한다(APPROVAL_NOT_ALLOWED). 검수 화면의 그 거절도 이 문장이다.
-  adminMarketReviewExcludedCreator:
-    '이 시장을 만든 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-  adminMarketReviewExcludedEditor:
-    '이 시장의 내용을 수정한 적이 있는 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-  adminMarketReviewExcludedRequester:
-    '검수를 제출한 관리자는 승인·반려할 수 없습니다. 다른 관리자가 결정합니다.',
-  // 승인·반려할 수 없는 관리자의 목록: 계정마다 한 줄, 해당하는 자리를 ' · '로 잇는다. 화면을 보는 관리자는
-  // 뒤에 '(나)'가 붙는다.
-  adminMarketReviewExcluded: '승인·반려할 수 없는 관리자',
+  // 만든·수정한·제출한 관리자의 기록(ADR-0219: 승인·반려를 막지 않는다): 계정마다 한 줄, 해당하는 자리를
+  // ' · '로 잇는다. 화면을 보는 관리자는 뒤에 '(나)'가 붙는다.
+  adminMarketReviewParties: '만든·수정한·제출한 관리자',
+  adminMarketReviewPartiesHint:
+    '누가 이 시장을 만들고 고치고 제출했는지 남긴 기록입니다. 이 관리자들도 승인하거나 반려할 수 있습니다.',
   adminMarketReviewRoleCreator: '만든 관리자',
   adminMarketReviewRoleEditor: '수정한 관리자',
   adminMarketReviewRoleRequester: '제출한 관리자',
@@ -4679,8 +4675,8 @@ export const copy = {
   // 규칙 보충(#80)이 더한 거절: 요청한 운영자 말고 결정할 운영자가 없다(#139의 no_decider와 같은 규칙).
   errApprovalNoDecider:
     '이 요청을 결정할 운영자가 없습니다. 요청한 운영자가 아닌 운영자가 있어야 요청할 수 있습니다.',
-  // 시장 검수(#78)가 더한 거절: 대상을 만든 운영자, 대상을 수정한 적이 있는 운영자. 검수 화면은 제 문장
-  // (adminMarketReviewExcluded…)을 쓴다.
+  // 시장 검수(#78)가 더한 거절: 대상을 만든 운영자, 대상을 수정한 적이 있는 운영자. ADR-0219부터 검수가
+  // 관리자 1인의 것이라 어느 API도 보내지 않지만, 거절의 목록(APPROVAL_REFUSALS)에 남아 문장도 둔다.
   errApprovalCreator:
     '대상을 만든 운영자는 승인하거나 거절할 수 없습니다. 다른 운영자가 결정합니다.',
   errApprovalEditor:

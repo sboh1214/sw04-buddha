@@ -581,7 +581,8 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
           missingItems: [],
         }),
       ).toBe(copy.adminSeedOpeningOtherAdminBatch);
-      // The creator of a market never approves it (mixed creators in one batch).
+      // An approval refusal reads as the single review says it (`creator`: an API from before
+      // ADR-0219, which made the review one admin's).
       const creator = seedOpeningRefusalText({
         code: 'APPROVAL_NOT_ALLOWED',
         field: null,
