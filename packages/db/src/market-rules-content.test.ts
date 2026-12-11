@@ -441,6 +441,23 @@ describe.skipIf(!hasTestDb())('rule versions (#80, docker test profile)', () => 
       expect(after.statusEventId).toBe(market.statusEventId);
     });
 
+    it('createRuleSupplement writes #400’s items as the route does (ADR-0221)', async () => {
+      const { market } = await createOpenedMarket(t.db);
+      const changes = {
+        yesExplanation: '보충한 YES 쉬운 설명',
+        noExplanation: '보충한 NO 쉬운 설명',
+        judgementAsOf: '보충한 판정 기준 시점',
+      };
+      const { market: after, version } = await createRuleSupplement(t.db, {
+        marketId: market.id,
+        changes,
+      });
+      expect(after).toMatchObject({ ...changes, ruleVersion: 2 });
+      expect(await rowOf(market.id)).toEqual(after);
+      expect(version.content).toMatchObject(changes);
+      expect(version.changedItems).toEqual(['yesExplanation', 'noExplanation', 'judgementAsOf']);
+    });
+
     it('createRuleSupplement throws, writing nothing, where the route would refuse', async () => {
       const { market } = await createOpenedMarket(t.db);
       const { user: admin } = await createUser(t.db, { role: 'admin' });

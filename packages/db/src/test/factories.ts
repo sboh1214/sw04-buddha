@@ -2374,10 +2374,13 @@ export async function createRuleSupplement(
       .set({
         title: after.title,
         description: after.description,
+        yesExplanation: after.yesExplanation ?? '',
+        noExplanation: after.noExplanation ?? '',
         yesCondition: after.yesCondition,
         noCondition: after.noCondition,
         eventDeadline: instant(after.eventDeadline),
         fallbackCondition: after.fallbackCondition,
+        judgementAsOf: after.judgementAsOf ?? '',
         longDelayDays: after.longDelayDays,
         delayHandling: after.delayHandling,
         closeAt: new Date(after.closeAt),

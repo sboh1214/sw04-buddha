@@ -39,8 +39,9 @@ export interface SeedMarket {
   /** 장기 지연 기한 in days after the scheduled judgement: 14, or 30 for a source that is slow. */
   longDelayDays: number;
   /**
-   * 지연·취소·무효 처리: waiting for a late source with SEED_RULE_NO_DELAY_NO, what happens at the
-   * long-delay deadline, the VOID switch criteria, and an event cancelled or postponed (N03 §4).
+   * 취소·연기·자료 미발표 처리 (ADR-0221): waiting for a late source with SEED_RULE_NO_DELAY_NO,
+   * what happens at the long-delay deadline, the VOID switch criteria, and an event cancelled or
+   * postponed (N03 §4).
    * VOID's payout is not here: one rule for every market (#173 item 9).
    */
   delayHandling: string;
@@ -101,7 +102,7 @@ export function seedScheduledOpenAt(closeAt: Date, now: Date): Date {
 }
 
 /**
- * The clause every seed market's 지연·취소·무효 처리 carries: a source that publishes late keeps
+ * The clause every seed market's 취소·연기·자료 미발표 처리 carries: a source that publishes late keeps
  * the market waiting for its judgement, and lateness alone never makes it NO (N03 §4). A NO for an
  * event that did not happen by its deadline is a different thing and stays (N03 §2): the NO
  * condition says it against the 사건 기한 (#172 item 8).
