@@ -61,10 +61,11 @@ export interface AdminAlertDispatchSummary {
  * 2. It lists the due `pending` deliveries and takes them ONE AT A TIME, each in its own
  *    transaction (FOR UPDATE SKIP LOCKED, so two API containers during a deploy never take one
  *    twice): `not_sent` for an account no longer an admin, for outbound off or a sender with no
- *    configuration (`channel_off`: production until the owner's answer, ADR-0218 결정 7), for no
- *    verified number or address, or for the day's SMS limit — the 본인확인 codes and the admin
- *    texts of the last 24 hours, counted under the lock every code send takes, against
- *    PHONE_VERIFICATION_LIMITS.serviceDailySends. Otherwise `sending`, an attempt counted.
+ *    configuration (`channel_off`: production until the owner's answer, ADR-0218 결정 7) — both
+ *    decided before any contact is read — then for no verified number or address, or for the
+ *    day's SMS limit — the 본인확인 codes and the admin texts of the last 24 hours, counted under
+ *    the lock every code send takes, against PHONE_VERIFICATION_LIMITS.serviceDailySends.
+ *    Otherwise `sending`, an attempt counted.
  * 3. After that commits it sends that one and records the result: `sent`; a refusal (알리고's,
  *    the mail server's) waits ADMIN_ALERT_TIMING.retryDelaysSeconds and is `failed` after
  *    maxAttempts; an SMS whose answer was lost (or whose rejection does not say) is
@@ -74,8 +75,10 @@ export interface AdminAlertDispatchSummary {
  * crash, a database error recording a result — leaves every delivery not yet taken `pending`, and
  * shutdown takes no new one once it starts.
  *
- * The number and the address are read when a delivery is taken and handed to the sender; neither
- * is stored, logged or answered.
+ * The number or the address is read only for a delivery about to be sent — an admin's, with
+ * outbound on and its channel's sender configured — and only its channel's, then handed to the
+ * sender; neither is stored, logged or answered. With outbound off (production until the owner's
+ * answer, ADR-0218 결정 7) no contact is read at all.
  */
 @Injectable()
 export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -204,26 +207,21 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
    * Step 2, in one transaction for one delivery: still `pending` and due, and not held by another
    * dispatcher, it is decided — `not_sent` with its reason, or `sending` with an attempt counted
    * (returned with its contact, to be sent at once). Undefined when it was not there to take.
+   * `not_admin` and `channel_off` are decided from the locked row alone: the contact is read only
+   * after them (`contactOf`), so outbound off reads no number and no address.
    */
   private async take(id: string): Promise<Taken | 'not_sent' | undefined> {
     return this.db.transaction(async (tx) => {
       const [row] = await tx
         .select({
+          recipientId: deliveries.recipientId,
           channel: deliveries.channel,
           attempts: deliveries.attempts,
           role: schema.profiles.role,
           closedAt: schema.profiles.closedAt,
-          email: schema.user.email,
-          emailVerified: schema.user.emailVerified,
-          phone: schema.phoneVerifications.phone,
         })
         .from(deliveries)
-        .innerJoin(schema.user, eq(schema.user.id, deliveries.recipientId))
         .leftJoin(schema.profiles, eq(schema.profiles.userId, deliveries.recipientId))
-        .leftJoin(
-          schema.phoneVerifications,
-          eq(schema.phoneVerifications.userId, deliveries.recipientId),
-        )
         .where(
           and(
             eq(deliveries.id, id),
@@ -235,7 +233,6 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       if (row === undefined) return undefined;
 
       const channel = row.channel as AdminAlertChannel;
-      const contact = channel === 'sms' ? row.phone : row.emailVerified ? row.email : null;
       const refuse = async (reason: AdminAlertNotSentReason) => {
         await tx
           .update(deliveries)
@@ -245,6 +242,7 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       };
       if (row.role !== 'admin' || row.closedAt !== null) return refuse('not_admin');
       if (!this.outbound || !this.configured(channel)) return refuse('channel_off');
+      const contact = await this.contactOf(tx, row.recipientId, channel);
       if (contact === null || contact === '') return refuse('no_contact');
       if (channel === 'sms' && (await this.smsRoom(tx)) < 1) return refuse('sms_daily_limit');
 
@@ -258,6 +256,30 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
         .where(eq(deliveries.id, id));
       return { id, channel, attempts: row.attempts + 1, contact };
     });
+  }
+
+  /**
+   * The one contact a send needs (ADR-0218 I-5): the verified number for SMS
+   * (`phone_verifications`), the login address once confirmed (`email_verified`) for email —
+   * null when there is none. Called only for a delivery about to be sent (`take`).
+   */
+  private async contactOf(
+    tx: Tx,
+    recipientId: string,
+    channel: AdminAlertChannel,
+  ): Promise<string | null> {
+    if (channel === 'sms') {
+      const [row] = await tx
+        .select({ phone: schema.phoneVerifications.phone })
+        .from(schema.phoneVerifications)
+        .where(eq(schema.phoneVerifications.userId, recipientId));
+      return row?.phone ?? null;
+    }
+    const [row] = await tx
+      .select({ email: schema.user.email, emailVerified: schema.user.emailVerified })
+      .from(schema.user)
+      .where(eq(schema.user.id, recipientId));
+    return row?.emailVerified === true ? row.email : null;
   }
 
   /**

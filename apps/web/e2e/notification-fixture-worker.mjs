@@ -113,13 +113,16 @@ async function startWorker() {
     if (name === 'adminAlert') {
       // #397 (ADR-0218): an admin alert through the outbox's one write path, from a process of its
       // own as buddha_app — as a worker job writes one — so the API's dispatcher is what sends it.
-      // `recipients` is the named accounts, comma-separated, or empty for every admin.
-      const recipients = String(args.recipients ?? '');
+      // `recipients` is the named accounts as JSON, passed on as given — `[]` names nobody (the
+      // alert on the admin list only, ADR-0218 I-12) — or absent for every admin. The write
+      // path's schema refuses anything but a list of ids.
       const result = await enqueueAdminAlert(db, {
         type: String(args.type),
         eventKey: String(args.eventKey),
         urgency: String(args.urgency),
-        ...(recipients === '' ? {} : { recipients: recipients.split(',') }),
+        ...(args.recipients === undefined
+          ? {}
+          : { recipients: JSON.parse(String(args.recipients)) }),
       });
       return { ...result };
     }

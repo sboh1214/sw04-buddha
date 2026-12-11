@@ -80,8 +80,10 @@ export const adminAlerts = pgTable(
  *   `finished_at`: when it reached a result other than `pending`/`sending`.
  *
  * Written by `enqueueAdminAlert` (insert) and the API's dispatcher (its progress): buddha_app may
- * INSERT, SELECT and UPDATE, never DELETE (migration 0087). The recipient is RESTRICT, as every
- * other reference to an admin (accounts are never deleted).
+ * INSERT and SELECT, UPDATE only the progress columns (status, reason, attempts, next_attempt_at,
+ * claimed_at, finished_at) and never DELETE (migration 0087) — no app write moves a delivery to
+ * another alert, account or channel. The recipient is RESTRICT, as every other reference to an
+ * admin (accounts are never deleted).
  */
 export const adminAlertDeliveries = pgTable(
   'admin_alert_deliveries',
@@ -122,7 +124,14 @@ export const adminAlertDeliveries = pgTable(
     index('admin_alert_deliveries_due_idx')
       .on(t.nextAttemptAt, t.id)
       .where(sql`${t.status} = 'pending'`),
-    /** The stale `sending` ones, and the SMS attempts of the last 24 hours (the daily limit). */
+    /**
+     * The stale-send sweep of every pass: the `sending` ones only — the one a dispatcher has in
+     * its sender's hands — so the sweep never reads the finished history.
+     */
+    index('admin_alert_deliveries_sending_idx')
+      .on(t.claimedAt)
+      .where(sql`${t.status} = 'sending'`),
+    /** The SMS attempts of the last 24 hours (the daily limit). */
     index('admin_alert_deliveries_claimed_at_idx')
       .on(t.claimedAt)
       .where(sql`${t.claimedAt} IS NOT NULL`),

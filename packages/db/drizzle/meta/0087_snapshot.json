@@ -15312,6 +15312,22 @@
           "method": "btree",
           "with": {}
         },
+        "admin_alert_deliveries_sending_idx": {
+          "name": "admin_alert_deliveries_sending_idx",
+          "columns": [
+            {
+              "expression": "claimed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"admin_alert_deliveries\".\"status\" = 'sending'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "admin_alert_deliveries_claimed_at_idx": {
           "name": "admin_alert_deliveries_claimed_at_idx",
           "columns": [

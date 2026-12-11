@@ -9,7 +9,8 @@
 --   GET /admin/alerts. buddha_app may INSERT and SELECT only (tail).
 -- - admin_alert_deliveries: one row per (alert, admin) — channel, status, the reason of a
 --   `not_sent`, attempts and their instants; never the number or the address it went to. Written by
---   the enqueue (insert) and the API's dispatcher (UPDATE). buddha_app may not DELETE (tail).
+--   the enqueue (insert) and the API's dispatcher (UPDATE of the progress columns only). buddha_app
+--   may not DELETE, nor UPDATE the alert, account, channel or creation instant (tail).
 -- - No release setting, enum, retention kind or CHECK of another table: the timings are code
 --   constants (M15-D6, @buddha/shared ADMIN_ALERT_TIMING) and the lists are varchar CHECKs.
 CREATE TABLE "admin_alert_deliveries" (
@@ -48,9 +49,12 @@ CREATE TABLE "admin_alerts" (
 ALTER TABLE "admin_alert_deliveries" ADD CONSTRAINT "admin_alert_deliveries_alert_id_admin_alerts_id_fk" FOREIGN KEY ("alert_id") REFERENCES "public"."admin_alerts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "admin_alert_deliveries" ADD CONSTRAINT "admin_alert_deliveries_recipient_id_user_id_fk" FOREIGN KEY ("recipient_id") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "admin_alert_deliveries_due_idx" ON "admin_alert_deliveries" USING btree ("next_attempt_at","id") WHERE "admin_alert_deliveries"."status" = 'pending';--> statement-breakpoint
+CREATE INDEX "admin_alert_deliveries_sending_idx" ON "admin_alert_deliveries" USING btree ("claimed_at") WHERE "admin_alert_deliveries"."status" = 'sending';--> statement-breakpoint
 CREATE INDEX "admin_alert_deliveries_claimed_at_idx" ON "admin_alert_deliveries" USING btree ("claimed_at") WHERE "admin_alert_deliveries"."claimed_at" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "admin_alerts_created_at_id_idx" ON "admin_alerts" USING btree ("created_at" desc,"id" desc);--> statement-breakpoint
--- Hand-edited: an alert is never changed or removed by the app; a delivery's progress is updated,
--- never removed.
+-- Hand-edited: an alert is never changed or removed by the app; a delivery is never removed, and
+-- only its progress is updated (the dispatcher's columns) — never its alert, account or channel.
+-- The column grant is enough for the dispatcher's row lock (FOR UPDATE).
 REVOKE UPDATE, DELETE ON TABLE "admin_alerts" FROM buddha_app;--> statement-breakpoint
-REVOKE DELETE ON TABLE "admin_alert_deliveries" FROM buddha_app;
+REVOKE UPDATE, DELETE ON TABLE "admin_alert_deliveries" FROM buddha_app;--> statement-breakpoint
+GRANT UPDATE ("status", "reason", "attempts", "next_attempt_at", "claimed_at", "finished_at") ON TABLE "admin_alert_deliveries" TO buddha_app;

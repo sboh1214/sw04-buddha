@@ -31,7 +31,10 @@ export interface AdminAlertFixtureInput {
   type: string;
   eventKey: string;
   urgency: 'urgent' | 'regular';
-  /** The named accounts (`GET /me`'s ids); left out, every admin. */
+  /**
+   * The named accounts (`GET /me`'s ids); left out, every admin; empty, nobody — the alert on the
+   * admin list only (ADR-0218 I-12), as `enqueueAdminAlert` reads it.
+   */
   recipients?: readonly string[];
 }
 
@@ -152,10 +155,11 @@ export async function notificationFixture({ operationTimeoutMs = 60_000 } = {}) 
   return {
     notify: (input: NotifyInput) => call<string[]>('notify', { ...input }),
     priceAlert: (input: PriceAlertInput) => call<string>('priceAlert', { ...input }),
+    // `recipients` crosses as JSON, and only when given: left out and empty stay apart.
     adminAlert: ({ recipients, ...input }: AdminAlertFixtureInput) =>
       call<AdminAlertFixtureResult>('adminAlert', {
         ...input,
-        recipients: (recipients ?? []).join(','),
+        ...(recipients === undefined ? {} : { recipients: JSON.stringify(recipients) }),
       }),
     async close() {
       if (closing) return;

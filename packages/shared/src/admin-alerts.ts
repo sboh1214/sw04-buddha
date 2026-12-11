@@ -84,9 +84,10 @@ export const adminAlertNotSentReasonSchema = z
 /**
  * Whether a production deployment sends admin alerts by SMS and email (ADR-0218 결정 7). False
  * until the owner answers whether texting an admin's verified number through 알리고 and mailing
- * its address fit the purposes and the processing the privacy policy states: until then every
- * production delivery ends `not_sent` / `channel_off` and the alert is on the admin list only
- * (the question: ADR-0218 결과 5).
+ * its address fit the purposes and the processing the privacy policy and the 개인정보 수집·이용
+ * consent the admins gave state: until then every production delivery ends `not_sent` /
+ * `channel_off` — decided before any number or address is read, so none is — and the alert is on
+ * the admin list only (the question: ADR-0218 결과 5).
  * Outside production (development, the e2e stack, tests) the configured senders send — the
  * development SMS sender and Mailpit there.
  */

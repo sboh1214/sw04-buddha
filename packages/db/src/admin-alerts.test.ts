@@ -186,7 +186,7 @@ describe.skipIf(!hasTestDb())('관리자 알림 발송함 (#397, ADR-0218; integ
     expect(await t.db.select().from(adminAlertDeliveries)).toEqual([]);
   });
 
-  it('lets buddha_app neither change nor remove an alert, nor remove a delivery (migration 0087)', async () => {
+  it('lets buddha_app neither change nor remove an alert, nor remove or move a delivery (migration 0087)', async () => {
     await admin();
     const { alertId } = await enqueueAdminAlert(t.db, {
       type: 'bot_stopped',
@@ -202,6 +202,18 @@ describe.skipIf(!hasTestDb())('관리자 알림 발송함 (#397, ADR-0218; integ
     await expect(
       t.db.execute(sql`DELETE FROM admin_alert_deliveries WHERE alert_id = ${alertId}`),
     ).rejects.toSatisfy((e) => sqlStateOf(e) === '42501');
+    // Only the progress columns are the app's to update: never who, which alert, which channel.
+    const other = await admin();
+    for (const change of [
+      sql`recipient_id = ${other}`,
+      sql`alert_id = ${alertId}`,
+      sql`channel = 'email'`,
+      sql`created_at = now()`,
+    ]) {
+      await expect(
+        t.db.execute(sql`UPDATE admin_alert_deliveries SET ${change} WHERE alert_id = ${alertId}`),
+      ).rejects.toSatisfy((e) => sqlStateOf(e) === '42501');
+    }
     // The dispatcher's progress is an UPDATE, which it keeps; the CHECK holds a reason to not_sent.
     await expect(
       t.db.execute(
@@ -211,5 +223,17 @@ describe.skipIf(!hasTestDb())('관리자 알림 발송함 (#397, ADR-0218; integ
     await t.db.execute(
       sql`UPDATE admin_alert_deliveries SET status = 'not_sent', reason = 'no_contact' WHERE alert_id = ${alertId}`,
     );
+    await t.db.execute(
+      sql`UPDATE admin_alert_deliveries SET status = 'pending', reason = NULL, attempts = 1,
+        next_attempt_at = now(), claimed_at = now(), finished_at = NULL
+        WHERE alert_id = ${alertId}`,
+    );
+    // The column grant is enough for the dispatcher's row lock.
+    const locked = await t.db.transaction((tx) =>
+      tx.execute(
+        sql`SELECT id FROM admin_alert_deliveries WHERE alert_id = ${alertId} FOR UPDATE SKIP LOCKED`,
+      ),
+    );
+    expect(locked.rows).toHaveLength(1);
   });
 });

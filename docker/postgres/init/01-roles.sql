@@ -36,7 +36,8 @@
 --                   user_id and market_id only; market_visit_collection: SELECT only;
 --                   signup_allowlist: no UPDATE; market_watches: no UPDATE but of its
 --                   price_alert column; admin_alerts: INSERT/SELECT only;
---                   admin_alert_deliveries: no DELETE) are applied later by migrations with REVOKE
+--                   admin_alert_deliveries: no DELETE, no UPDATE but of its progress columns)
+--                   are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
@@ -154,7 +155,9 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- switch): it keeps SELECT, INSERT (a watch, ON CONFLICT DO NOTHING) and DELETE (an unwatch, the
 -- closure); no app write moves a watch's user_id, market_id or watched_at, and the column grant is
 -- enough for a row lock.
--- 0087 (#397: admin_alerts: UPDATE, DELETE; admin_alert_deliveries: DELETE): an admin alert is
--- never changed or removed; its deliveries' progress is updated by the API's dispatcher, never
--- removed (ADR-0218).
+-- 0087 (#397: admin_alerts: UPDATE, DELETE; admin_alert_deliveries: UPDATE, DELETE — then GRANT
+-- UPDATE (status, reason, attempts, next_attempt_at, claimed_at, finished_at), the API
+-- dispatcher's progress): an admin alert is never changed or removed; a delivery is never removed,
+-- no app write moves it to another alert, account or channel, and the column grant is enough for
+-- the dispatcher's row lock (ADR-0218).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

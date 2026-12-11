@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
-import { closeDb, createDb, enqueueAdminAlert, schema } from '@buddha/db';
+import { closeDb, createDb, type Db, enqueueAdminAlert, schema } from '@buddha/db';
 import {
   completeOnboarding,
   createPhoneVerification,
@@ -23,6 +23,7 @@ import {
   type AdminAlert,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { DB } from '../infra/db/db.provider.js';
@@ -247,6 +248,40 @@ describe.skipIf(!hasTestInfra)(
         t = await createTestApp();
         dispatcher = t.app.get(AdminAlertDispatcher);
       }
+    });
+
+    it('reads no number and no address while outbound alerts are off (ADR-0218 결정 7)', async () => {
+      await createAdmin();
+      /** Every statement a dispatcher on this database runs, with outbound on or off. */
+      const statementsOf = async (outbound: boolean, eventKey: string) => {
+        const statements: string[] = [];
+        const recording: Db = drizzle({
+          client: t.db.$client,
+          schema,
+          casing: 'snake_case',
+          logger: { logQuery: (text) => statements.push(text) },
+        });
+        await enqueueAdminAlert(t.db, { type: 'bot_stopped', eventKey, urgency: 'urgent' });
+        await enqueueAdminAlert(t.db, { type: 'market_stale', eventKey, urgency: 'regular' });
+        const quiet = new AdminAlertDispatcher(
+          recording,
+          t.sms,
+          t.mailer,
+          outbound,
+          t.app.get(ConfigService),
+        );
+        return { summary: await quiet.dispatchDue(), statements };
+      };
+      const readsContact = (text: string) =>
+        text.includes('"phone_verifications"') || text.includes('"email"');
+
+      const off = await statementsOf(false, 'run:quiet');
+      expect(off.summary).toMatchObject({ sent: 0, notSent: 2 });
+      expect(off.statements.filter(readsContact)).toEqual([]);
+      // The same pass with outbound on reads them: the check above can see a read.
+      const on = await statementsOf(true, 'run:loud');
+      expect(on.summary).toMatchObject({ sent: 2, notSent: 0 });
+      expect(on.statements.filter(readsContact)).toHaveLength(2);
     });
 
     it('retries a refused send after its wait, and records failed after the last attempt', async () => {
