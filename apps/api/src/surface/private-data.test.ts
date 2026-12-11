@@ -21,9 +21,10 @@
  * and the approver's reason, one an admin rejected with a reason, and one waiting; and two pauses
  * of that market A made, each resumed at A's request by another admin (#114) — both for a basis
  * change, the second's early close reviewed 판정 불가 rejected first — each with its note, review
- * and reasons, and another market A paused for an early result with its publication instant and
- * another admin closed early at A's request (an early result's pause is not resumed since
- * ADR-0223), with its note and reasons; and a market judged at A's registration (#152):
+ * and reasons, and another market in the theme below A paused for an early result with its
+ * publication instant and another admin closed early at A's request (an early result's pause is
+ * not resumed since ADR-0223), with its note and reasons; and a market judged at A's registration
+ * (#152):
  * one VOID registration of A's an admin rejected, then a judgement on a fallback source another
  * admin approved — its description, evidence links, collection instant, fallback reason, the
  * approved grounds and publication public in the detail since #24, the approval reasons and
@@ -47,7 +48,9 @@
  *   as showing a person (`showsPerson`: a post's or a comment's author, a profile's member,
  *   ADR-0069 decision 5) may hold A's nickname and public id, and must, so the allowance is not
  *   vacuous. Only the market detail may carry the explicit JUDGING_RECORD_LABELS allowlist
- *   (#24), never an operator identity, approval reason or dispute submission;
+ *   (#24), never an operator identity, approval reason or dispute submission. Every public route
+ *   about one market is called with the early-closed market too, whose detail alone may carry
+ *   its publication instant;
  * - every registered owner-only route is called as B, aimed at A wherever it takes an id or an
  *   account — in its path, its query (a page cursor made from A's row) or its body — and no
  *   answer may hold A's values; the same request as A shows them, so the check is not blind
@@ -67,8 +70,10 @@
  *   dismissal of A's pending 판정 이의, which republishes the market's unchanged status (#175), the
  *   approval of a 판정 정정 of that judgement A registered, which publishes the new version's
  *   result under a new key (#176), a 판정 지연 기록 of the delayed market, which republishes
- *   its unchanged status (#142), a member's resting order (`market:book`, #179) and another
- *   member's order that fills against it (`market:trade` and `market:tick`, #121).
+ *   its unchanged status (#142), the approval of a judgement of the early-closed market, which
+ *   publishes its provisional status (#152, ADR-0223: its pause's publication instant stays in its
+ *   detail), a member's resting order (`market:book`, #179) and another member's order that fills
+ *   against it (`market:trade` and `market:tick`, #121).
  *
  * The routes come from the registry, which registry.test.ts holds to the module graph; this file
  * only knows how to call them. A route whose parameters, query keys or body it does not know
@@ -284,9 +289,10 @@ interface Fixture {
    */
   heldMarket: MarketRow;
   /**
-   * CLOSED early at A's request (#114): A paused it for an early result, with the instant the
-   * result was published — public in its detail (#24) and in no other answer — and another admin
-   * approved the 조기 마감 (an early result's pause is not resumed, ADR-0223).
+   * CLOSED early at A's request (#114), in `theme` too: A paused it for an early result, with the
+   * instant the result was published — public in its detail (#24) and in no other answer, its
+   * card, the other routes about it and its room included — and another admin approved the 조기
+   * 마감 (an early result's pause is not resumed, ADR-0223).
    */
   earlyClosedMarket: MarketRow;
   /** The current records' public reason and next review time, by market. */
@@ -1730,9 +1736,11 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     });
     // Another market A paused for an early result, which closes early alone (ADR-0223, the
     // owner's answer of 2026-12-12 '코드에서 막기'): another admin approved the 조기 마감 A asked
-    // for. Its publication instant is public in its detail (#24) and nowhere else; the note,
-    // entered as admin-only, and the request's and approval's reasons stay private. Hours before
-    // the pause, at an odd millisecond no other instant of an answer holds.
+    // for. Its publication instant is public in its detail (#24) and nowhere else — the theme's
+    // cards hold it (below), every other public route about one market is called with it too, and
+    // the market room publishes its status; the note, entered as admin-only, and the request's and
+    // approval's reasons stay private. Hours before the pause, at an odd millisecond no other
+    // instant of an answer holds.
     const resultPublishedAt = new Date(Date.now() - 3 * 60 * 60 * 1000 - 777);
     const { market: earlyClosed } = await closeMarketEarly(
       t.db,
@@ -2374,7 +2382,9 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       .select()
       .from(schema.markets)
       .where(eq(schema.markets.id, heldJudged.id));
-    for (const linked of [market, judged, disputed, corrected, delayed, held!]) {
+    // The early-closed market too, so a card carrying its pause would carry its publication
+    // instant, which only its detail may (#24, ADR-0223).
+    for (const linked of [market, judged, disputed, corrected, delayed, held!, earlyClosed]) {
       await createThemeMarket(t.db, {
         themeId: theme.id,
         marketId: linked.id,
@@ -3050,6 +3060,54 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         });
       }
     }
+    // The early-closed market through every other public route about one market (its detail is
+    // read below): its pause's publication instant is its detail's alone (#24, ADR-0223), so a
+    // book, fills, ticks, quote, related markets, news, posts or themes carrying its pause would
+    // hold it — and nothing else of A's either.
+    const earlyClosedBodies = new Map<string, string>();
+    for (const key of Object.keys(PUBLIC_ROUTES)) {
+      if (
+        key === 'GET /markets/:idOrSlug' ||
+        PUBLIC_ROUTE_PARAMS[key] !== undefined ||
+        !/:(?:id|idOrSlug)(?:\/|$)/.test(key)
+      ) {
+        continue;
+      }
+      for (const [caller, cookie] of callers) {
+        const res = await call(routeOf(key), {
+          params: {
+            ...valuesOf(publicParamsOf(key), f),
+            id: f.earlyClosedMarket.id,
+            idOrSlug: f.earlyClosedMarket.slug,
+          },
+          body: PUBLIC_BODIES[key]?.(f),
+          cookie,
+        });
+        if (caller === 'anonymous') earlyClosedBodies.set(key, res.body);
+        answers.push({
+          route: key,
+          caller,
+          status: res.statusCode,
+          leaks: [...leaked(res.body), ...forbiddenFields(res.body)],
+        });
+      }
+    }
+    // Not vacuous: each was called, and the routes about its theme answered the theme.
+    expect([...earlyClosedBodies.keys()].sort()).toEqual(
+      [
+        'GET /markets/:id/book',
+        'GET /markets/:id/fills',
+        'GET /markets/:id/news',
+        'GET /markets/:id/posts',
+        'GET /markets/:id/related',
+        'GET /markets/:id/themes',
+        'GET /markets/:id/ticks',
+        'POST /markets/:id/quote',
+      ].sort(),
+    );
+    expect(
+      (parse(earlyClosedBodies.get('GET /markets/:id/themes')!) as { data: { id: string }[] }).data,
+    ).toEqual([expect.objectContaining({ id: f.theme.id })]);
     // #24 publishes approved versions and correction grounds, never either approval or its actors.
     const correctedDetail = routeOf('GET /markets/:idOrSlug');
     let correctedBody = '';
@@ -3263,6 +3321,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         f.correctedMarket.id,
         f.delayedMarket.id,
         f.heldMarket.id,
+        f.earlyClosedMarket.id,
       ].sort(),
     );
     // The disputed market's card carried its public deadline, its version and '이의 검토 중' (#175,
@@ -3322,8 +3381,13 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         },
       });
     }
-    // The early-closed market's detail carried its pause with the publication instant (#24), so
-    // the allowance for it is not vacuous — the note, entered as admin-only, not (null).
+    // The early-closed market's card is a closed market's, without its pause — the check above
+    // found its publication instant in no card — while its detail carried that pause with the
+    // instant (#24), so the allowance for it is not vacuous — the note, entered as admin-only,
+    // not (null).
+    const earlyClosedCard = themeCards.find((row) => row.id === f.earlyClosedMarket.id);
+    expect(earlyClosedCard).toMatchObject({ status: 'closed' });
+    expect(earlyClosedCard).not.toHaveProperty('judgingRecord');
     expect(parse(detailBodies.get(f.earlyClosedMarket.id)!)).toMatchObject({
       data: {
         id: f.earlyClosedMarket.id,
@@ -4055,6 +4119,12 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     // admin role of A's), for the approval that publishes its provisional result below.
     const closed = await createMarket(t.db, { createdBy: f.admin.id, status: 'closed' });
     const registration = await createJudgementRequest(t.db, { marketId: closed.id, by: f.a.id });
+    // And one of the early-closed market's, whose approval publishes its status while its pause
+    // holds the publication instant only its detail may (#24, ADR-0223).
+    const earlyClosedRegistration = await createJudgementRequest(t.db, {
+      marketId: f.earlyClosedMarket.id,
+      by: f.a.id,
+    });
     // An open market a member orders in through the intake, for its `market:book` (#179), and
     // another fills against, for its `market:trade` and `market:tick` (#121).
     const booked = await createMarket(t.db, { createdBy: f.admin.id });
@@ -4066,6 +4136,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         closed.id,
         f.disputedMarket.id,
         f.delayedMarket.id,
+        f.earlyClosedMarket.id,
         booked.id,
       ]) {
         const refusal = JSON.stringify(await subscribe(socket, marketId));
@@ -4153,6 +4224,19 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       },
     });
     expect(approved.statusCode, approved.body).toBe(200);
+    // The same for the early-closed market: its provisional status goes out, never its pause.
+    const earlyClosedApproved = await t.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/markets/${f.earlyClosedMarket.id}/judgements/${earlyClosedRegistration.id}/approve`,
+      headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: f.admin.cookie },
+      payload: {
+        reason: f.sentinels.find((s) => s.label === 'judgement approval reason')!.value,
+        noConflictConfirmed: true,
+        eventDeadlineConfirmed: true,
+        expectedAccountId: f.admin.id,
+      },
+    });
+    expect(earlyClosedApproved.statusCode, earlyClosedApproved.body).toBe(200);
     // And a 판정 이의's decision (#175): the admin dismisses A's pending dispute with a reason, and
     // the market's unchanged status is published again so open details refetch their labels and
     // public decision reason (#24). The event never carries that reason or the private submission.
@@ -4283,7 +4367,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     const started = Date.now();
     const count = (event: string) => received.filter((entry) => entry.event === event).length;
     while (
-      count('market:status') < 10 ||
+      count('market:status') < 12 ||
       count('market:book') < 4 ||
       count('market:trade') < 2 ||
       count('market:tick') < 2
@@ -4297,12 +4381,12 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     expect(received.map(({ watcher, event }) => `${watcher} ${event}`).sort()).toEqual([
       'B market:book',
       'B market:book',
-      ...Array.from({ length: 5 }, () => 'B market:status'),
+      ...Array.from({ length: 6 }, () => 'B market:status'),
       'B market:tick',
       'B market:trade',
       'anonymous market:book',
       'anonymous market:book',
-      ...Array.from({ length: 5 }, () => 'anonymous market:status'),
+      ...Array.from({ length: 6 }, () => 'anonymous market:status'),
       'anonymous market:tick',
       'anonymous market:trade',
     ]);
@@ -4368,6 +4452,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     ).toEqual(['NO', 'NO', 'YES', 'YES']);
     expect(statusesOf(f.disputedMarket.id)).toEqual(['provisional', 'provisional']);
     expect(statusesOf(f.delayedMarket.id)).toEqual(['closed', 'closed']);
+    expect(statusesOf(f.earlyClosedMarket.id)).toEqual(['provisional', 'provisional']);
     for (const { event, payload } of received) {
       const registered = REALTIME_EVENT_REGISTRY[event as keyof typeof REALTIME_EVENT_REGISTRY];
       expect({ event, channel: registered?.channel }).toEqual({ event, channel: 'market' });

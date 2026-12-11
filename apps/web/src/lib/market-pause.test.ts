@@ -158,6 +158,11 @@ describe('the names', () => {
     expect(PAUSE_REASON_HINT.early_result).toContain('재개하지 않고 조기 마감합니다');
     expect(copy.pauseEarlyResultEarlyCloseOnly).toContain(copy.rulesEarlyResult);
     expect(copy.pauseEarlyResultEarlyCloseOnly).toContain('조기 마감만');
+    // The recovery of a held, paused market keeps its pause's reason: the audit screen's and the
+    // pause panel's guides say an early result's is the early close alone too (ADR-0223).
+    for (const text of [copy.reconciliationPausePath, copy.reconciliationPauseGuide]) {
+      expect(text).toContain('재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)');
+    }
     expect(PAUSE_REVIEW_RESULT_HINT.not_judgeable).toContain('조기 마감만');
     expect(PAUSE_REVIEW_RESULT_HINT.not_judgeable).toContain('무효 규칙');
     // A market no person traded is cancelled at the early close instead, with no judgement (#20).
