@@ -21,9 +21,10 @@ import { storableInstantSchema } from './market-rules.js';
  * following #149", "Open as many as possible" and the answer "Bulk admin tool", 2026-12-08;
  * ADR-0227): the seed's markets opened through the ordinary review, many at once and still one
  * market at a time — the seed's drafts as it inserted them (ADR-0227, M15-D15: the seed inserts
- * drafts, `isSeedDraftMarket` — its status event the seed's insert, 내용 버전 1 and no scheduled
- * open an admin moved, so the content is still the seed's and the batch's scheduled open overwrites
- * no admin's) and the 개장 예정 markets a seed before ADR-0227 made where a database still
+ * drafts, `isSeedDraftMarket` — its status event the seed's insert, 내용 버전 1, no liquidity
+ * version or record of a content edit (one before migration 0089 moved no version) and no
+ * scheduled open an admin moved, so the content is still the seed's and the batch's scheduled open
+ * overwrites no admin's) and the 개장 예정 markets a seed before ADR-0227 made where a database still
  * holds them (ADR-0210, `isSeedScheduledMarket` — SCHEDULED by the seed, never reviewed, no
  * liquidity):
  *

@@ -80,19 +80,36 @@ const LISTS = [
 
 /**
  * N07 §4.1 '데이터 미발표와 조건 미충족을 구분한다' (ADR-0227 I-11): in a market asking whether
- * something happens by its deadline (its NO condition '… 않으면 NO'), a sentence of the 예외 칸 that
- * starts from the event's own report, announcement or notice not being posted and ends in 무효 —
- * no such report is what the NO condition calls NO. Each as `<slug>: <sentence>`. A check of the
- * wording the reviews found (ADR-0227 I-11), not of the meaning: the 자동 검증 does not read it.
+ * something happens by its deadline (its NO condition '… 않으면 NO' or '… 못하면 NO'), a sentence
+ * of the 예외 칸 that starts from the event itself not being there and ends in 무효 — no such
+ * event is what the NO condition calls NO. Three shapes the reviews found: its report,
+ * announcement or notice not posted ('… 소식이 게시되지 않아'), none made ('지정 발표가 없으면'),
+ * and its outcome not posted ('… 대표가 게시되지 않아') — a noun posted that is no data, record or
+ * list (DATA_NOUNS: '결과가', '현황이', '목록이' … stay 자료 미발표). Each as `<slug>: <sentence>`.
+ * A check of the wording (ADR-0227 I-11), not of the meaning: the 자동 검증 does not read it.
+ * '… 없으면 NO' is left out: it is a result's NO condition too ('명단에 없으면 NO'), whose results
+ * not posted are 자료 미발표.
  */
 function unannouncedVoid(list: readonly SeedMarket[]): string[] {
-  const byDeadline = /않(았)?으면 NO/;
-  const unannounced = /(보도|발표|소식|공지|공고)[^.]*게시되지 않(아|았)/;
+  const byDeadline = /(않(았)?으면|못하면) NO/;
+  const unannounced = [
+    /(보도|발표|소식|공지|공고|고시)[^.]*게시되지 않(아|았)/,
+    /(보도|발표|소식|공지|공고|고시)(가|이)? 없(으면|어)/,
+  ];
+  const DATA_NOUNS = /(결과|현황|목록|공시|내역|정보|국적|자료|기록|명단|집계|통계)$/;
+  const outcomeUnposted = (sentence: string) =>
+    [...sentence.matchAll(/([가-힣]+)(?:이|가) 게시되지 않/g)].some(
+      ([, noun]) => !DATA_NOUNS.test(noun!),
+    );
   return list.flatMap((market) =>
     byDeadline.test(market.noCondition)
       ? market.delayHandling
           .split(/(?<=다\.)\s/)
-          .filter((sentence) => sentence.includes('무효') && unannounced.test(sentence))
+          .filter(
+            (sentence) =>
+              sentence.includes('무효') &&
+              (unannounced.some((pattern) => pattern.test(sentence)) || outcomeUnposted(sentence)),
+          )
           .map((sentence) => `${market.slug}: ${sentence}`)
       : [],
   );
@@ -119,6 +136,20 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
       delayHandling:
         '1차 출처에 공연 소식이 게시되지 않아 확인할 수 없으면 대체 출처를 확인하며, 어디에서도 확인할 수 없으면 무효(VOID)로 판정합니다.',
     };
+    // None made: '못하면 NO' asks the same of the deadline.
+    const absent: SeedMarket = {
+      ...base,
+      noCondition: '한 곳이라도 사건 기한까지 지정되지 못하면 NO입니다.',
+      delayHandling:
+        '1차 출처에 지정 발표가 없으면 대체 출처를 순서대로 확인하며, 장기 지연 기한이 지나도 1차 출처와 대체 출처를 확인할 수 없으면 무효(VOID)로 판정합니다.',
+    };
+    // The outcome itself not posted.
+    const outcome: SeedMarket = {
+      ...base,
+      noCondition: '사건 기한까지 T1의 출전이 확정되지 않으면 NO로 판정합니다.',
+      delayHandling:
+        '장기 지연 기한이 지나도 어디에도 LCK 대표가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다.',
+    };
     // A result the deadline brings (its NO condition names no event left undone): its own
     // results not posted is 자료 미발표, VOID.
     const result: SeedMarket = {
@@ -127,8 +158,17 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
       delayHandling:
         '어디에도 수상작 발표가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다.',
     };
-    expect(unannouncedVoid([unannounced, result])).toEqual([
+    // A by-deadline market's data, records or lists not posted: 자료 미발표, VOID.
+    const data: SeedMarket = {
+      ...base,
+      noCondition: '사건 기한까지 상장되지 않으면 NO로 판정합니다.',
+      delayHandling:
+        '장기 지연 기한이 지나도 신규상장기업 현황이 게시되지 않는 등의 이유로 확인할 수 없거나, 1차 출처와 대체 출처가 열리지 않거나 게시물 목록이 공개되지 않아 사건 기한까지의 상장 여부를 확인할 수 없으면 무효(VOID)로 판정합니다.',
+    };
+    expect(unannouncedVoid([unannounced, absent, outcome, result, data])).toEqual([
       `${base.slug}: ${unannounced.delayHandling}`,
+      `${base.slug}: ${absent.delayHandling}`,
+      `${base.slug}: ${outcome.delayHandling}`,
     ]);
   });
 

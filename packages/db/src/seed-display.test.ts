@@ -25,6 +25,7 @@ import {
   isSeedDraftEvent,
   isSeedDraftMarket,
   isSeedScheduledMarket,
+  seedDraftContentEditedSql,
   seedDraftEventSql,
   seedDraftOpenMovedSql,
 } from './seed-scheduled.js';
@@ -479,6 +480,75 @@ describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test pr
         ).length === 1;
       expect(await openMoved(moved.id)).toBe(true);
       expect(await openMoved(filed.id)).toBe(false);
+    });
+
+    it('is no longer the tool’s once an edit before 내용 버전 changed its content or liquidity, though its version is 1 (migration 0089)', async () => {
+      // A database upgraded across 0089: an edit before it moved no version (ADR-0220).
+      const titled = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const ruled = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const funded = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const tagged = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      await recordUpdate(
+        titled.id,
+        { title: '시드 제목', slug: 'a' },
+        { title: '고친 제목', slug: 'a' },
+      );
+      await recordUpdate(
+        ruled.id,
+        { closeAt: '2027-01-01T00:00:00.000Z', primarySource: { name: '갑', url: 'https://a.kr' } },
+        { closeAt: '2027-01-01T00:00:00.000Z', primarySource: { name: '을', url: 'https://a.kr' } },
+      );
+      // The tags, the slug and the 담당 관리자 are no version item; a liquidity record, as the
+      // API writes one, has no `before` or `after`.
+      await recordUpdate(
+        tagged.id,
+        { title: '시드 제목', tags: ['가'], slug: 'b', assignedAdminId: null },
+        { title: '시드 제목', tags: ['가', '나'], slug: 'c', assignedAdminId: adminId },
+      );
+      await t.db.insert(adminActions).values({
+        adminId,
+        type: 'market_update',
+        targetType: 'market',
+        targetId: tagged.id,
+        payload: { liquidity: { beforeVersion: null, afterVersion: 1 } },
+      });
+      // The history and its pointer commit together (migration 0067's deferred check).
+      const at = await now();
+      await t.db.transaction(async (tx) => {
+        await tx.insert(marketLiquidityVersions).values({
+          marketId: funded.id,
+          version: 1,
+          budgetCoin: 10_000n,
+          maxLossCoin: 5_000n,
+          b: 100,
+          levels: 3,
+          quantity: 10,
+          safetyTicks: 1,
+          reason: '내용 버전 전의 유동성 설정',
+          createdBy: adminId,
+          createdAt: at,
+        });
+        await tx
+          .update(markets)
+          .set({ currentLiquidityVersion: 1 })
+          .where(eq(markets.id, funded.id));
+      });
+      const drafts = await Promise.all(
+        [titled, ruled, funded, tagged].map((market) => marketRow(market.id)),
+      );
+      expect(drafts.map((row) => row.contentVersion)).toEqual([1, 1, 1, 1]);
+      expect(await Promise.all(drafts.map((row) => isSeedDraftMarket(t.db, row)))).toEqual([
+        false,
+        false,
+        false,
+        true,
+      ]);
+      // The SQL form, in a WHERE as the bulk tool's list reads it.
+      const edited = await t.db
+        .select({ id: markets.id })
+        .from(markets)
+        .where(seedDraftContentEditedSql(markets.id));
+      expect(edited.map((row) => row.id).sort()).toEqual([titled.id, ruled.id].sort());
     });
   });
 

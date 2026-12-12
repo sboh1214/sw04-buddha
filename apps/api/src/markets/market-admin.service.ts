@@ -2469,9 +2469,10 @@ export class MarketAdminService {
    * all, writing nothing when it does not (`skipped`): `not_found`; a market in REVIEW is
    * `already_prepared` when its pending request is this batch's (a rerun of the chunk), else
    * `not_seed_scheduled`, as is anything neither a seed draft whose content is still the seed's
-   * (`isSeedDraftMarket`: its status event the seed's insert, 내용 버전 1 and no scheduled open an
-   * admin moved — M15-D40's existing items alone, the seed's exemption; a draft changed since goes
-   * through the single review, and the batch's scheduled open never overwrites an admin's) nor
+   * (`isSeedDraftMarket`: its status event the seed's insert, 내용 버전 1, no liquidity version or
+   * record of a content edit — one before migration 0089 moved no version — and no scheduled open
+   * an admin moved — M15-D40's existing items alone, the seed's exemption; a draft changed since
+   * goes through the single review, and the batch's scheduled open never overwrites an admin's) nor
    * the seed's 개장 예정 (`isSeedScheduledMarket`); then `touched` (an approval request of any kind
    * waits on it, `hasPendingMarketRequest`), `close_soon` (the close within
    * SEED_OPENING_MIN_CLOSE_LEAD_MS of the later of now and the scheduled open),

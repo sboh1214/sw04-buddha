@@ -140,6 +140,7 @@ export {
   isSeedDraftMarket,
   isSeedScheduledEvent,
   isSeedScheduledMarket,
+  seedDraftContentEditedSql,
   seedDraftEventSql,
   seedDraftOpenMovedSql,
   seedScheduledEventSql,

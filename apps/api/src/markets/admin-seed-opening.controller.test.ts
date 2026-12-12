@@ -750,6 +750,77 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect(before[1]!.row!.scheduledOpenAt).toEqual(new Date(chosenOpen));
   });
 
+  it('takes no seed draft an edit before 내용 버전 changed though its version is 1 — a record of a content change, a liquidity version — but one whose tags alone changed (ADR-0227 I-2, migration 0089)', async () => {
+    // What a database upgraded across migration 0089 holds: an edit before it moved no 내용 버전,
+    // and 0089 made every market's content as it stood version 1 (ADR-0220).
+    const ruled = await seedDraft();
+    const funded = await seedDraft();
+    const tagged = await seedDraft();
+    const recordChange = (
+      marketId: string,
+      before: Record<string, unknown>,
+      after: Record<string, unknown>,
+    ) =>
+      t.db.insert(schema.adminActions).values({
+        adminId: creator.id,
+        type: 'market_update',
+        targetType: 'market',
+        targetId: marketId,
+        payload: { before, after },
+      });
+    // A PATCH of the YES condition, and one of the tags alone (no 내용 버전 item).
+    await recordChange(
+      ruled.id,
+      { yesCondition: '고치기 전의 YES 조건', tags: ['시드'] },
+      { yesCondition: '고친 YES 조건', tags: ['시드'] },
+    );
+    await recordChange(
+      tagged.id,
+      { yesCondition: '그대로', tags: ['시드'] },
+      { yesCondition: '그대로', tags: ['시드', '고친 태그'] },
+    );
+    // A liquidity setting: version 1, the 내용 버전 left at 1 as no writer before #399 moved it.
+    // The history and its pointer commit together (migration 0067's deferred check).
+    await t.db.transaction(async (tx) => {
+      await tx.insert(schema.marketLiquidityVersions).values({
+        marketId: funded.id,
+        version: 1,
+        ...SETTINGS,
+        budgetCoin: 10_000n,
+        maxLossCoin: 5_000n,
+        reason: '내용 버전 전의 유동성 설정',
+        createdBy: creator.id,
+        createdAt: new Date(),
+      });
+      await tx
+        .update(schema.markets)
+        .set({ currentLiquidityVersion: 1 })
+        .where(eq(schema.markets.id, funded.id));
+    });
+    const before = await Promise.all([ruled.id, funded.id].map((id) => snapshot(id)));
+    expect(before.map((market) => market.row!.contentVersion)).toEqual([1, 1]);
+
+    const counted = data<AdminSeedOpening>(
+      await summary(creator, `?categoryId=${String(parent.id)}`),
+    ).counts;
+    expect(counted).toMatchObject({ eligible: 1, touched: 0, openItemsMissing: 0 });
+    const shown = await candidates(creator, `state=eligible&categoryId=${String(parent.id)}`);
+    expect(shown.json<Page<AdminSeedOpeningCandidate>>().data.map((row) => row.id)).toEqual([
+      tagged.id,
+    ]);
+
+    const res = await prepare(creator, randomUUID(), [ruled.id, funded.id, tagged.id]);
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(
+      data<SeedOpeningPrepareAnswer>(res).results.map((result) => [result.outcome, result.reason]),
+    ).toEqual([
+      ['skipped', 'not_seed_scheduled'],
+      ['skipped', 'not_seed_scheduled'],
+      ['prepared', null],
+    ]);
+    expect(await Promise.all([ruled.id, funded.id].map((id) => snapshot(id)))).toEqual(before);
+  });
+
   it('rolls a refused step of one market back whole, and goes on with the next', async () => {
     const refused = await seedMarket();
     const next = await seedMarket();

@@ -1,5 +1,6 @@
 import {
   schema,
+  seedDraftContentEditedSql,
   seedDraftEventSql,
   seedDraftOpenMovedSql,
   seedScheduledEventSql,
@@ -28,7 +29,21 @@ import {
   type OpenItemsInput,
   type SeedOpeningState,
 } from '@buddha/shared';
-import { and, asc, count, desc, eq, inArray, max, min, ne, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  max,
+  min,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { keysetPredicate } from '../common/keyset.js';
 import { type Page } from '../wallet/wallet.service.js';
@@ -37,8 +52,9 @@ import { type MarketSources } from './market-sources.js';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; ADR-0227) as the admin screen and the prepare read it: which seed
- * markets — the seed's drafts as it inserted them (ADR-0227, `seedDraftEventSql`, 내용 버전 1 and
- * no scheduled open an admin moved, `seedDraftOpenMovedSql`) and the 개장 예정 markets a seed
+ * markets — the seed's drafts as it inserted them (ADR-0227, `seedDraftEventSql`, 내용 버전 1, no
+ * liquidity version, no content edit an admin record shows, `seedDraftContentEditedSql`, and no
+ * scheduled open an admin moved, `seedDraftOpenMovedSql`) and the 개장 예정 markets a seed
  * before it made (ADR-0210, `seedScheduledEventSql`) — the prepare would take and why not the
  * others (`SeedOpeningState`), the batches the prepare left — told by `bulkBatchId` in their
  * `market_review` requests' immutable payload — and a batch's pending reviews for the approving
@@ -277,7 +293,8 @@ export interface SeedOpeningMarket extends AdminSeedOpeningCandidate {
 
 /**
  * Every seed market the tool takes under the category (`underCategory`), the earliest close first:
- * a seed draft whose content is still the seed's (its status event the seed's insert, 내용 버전 1
+ * a seed draft whose content is still the seed's (its status event the seed's insert, 내용 버전 1,
+ * no liquidity version or record of a content edit — one before migration 0089 moved no version —
  * and no scheduled open an admin moved — ADR-0227 I-2: a draft changed since goes through the
  * single review, `isSeedDraftMarket` under the prepare's lock), and a seed 개장 예정 market
  * of a seed before ADR-0227 (ADR-0210). Each with its state: `touched`, then the close within the
@@ -324,8 +341,10 @@ export async function readSeedOpeningMarkets(
           and(
             eq(markets.status, 'draft'),
             eq(markets.contentVersion, 1),
+            isNull(markets.currentLiquidityVersion),
             seedDraftEventSql(marketEvents),
             sql`NOT ${seedDraftOpenMovedSql(markets.id)}`,
+            sql`NOT ${seedDraftContentEditedSql(markets.id)}`,
           ),
           and(eq(markets.status, 'scheduled'), seedScheduledEventSql(marketEvents)),
         ),
