@@ -44,11 +44,11 @@ import { reviewFailure, reviewReasonDraft } from './market-review';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; the owner's request and answers of 2026-12-08, "Bulk admin tool";
- * the seed's drafts and one admin since ADR-0227): what the screen at `/admin/markets/seed-opening` decides without drawing — the category it is
- * narrowed to, the prepare form's draft, the chunked run both steps share (a 429 waits and goes on,
- * any other refusal of a whole request ends the run), the tallies of what came back, and the words
- * for each state, skip, refusal and wait. The server decides every market (SeedOpeningService):
- * nothing here judges one.
+ * the seed's drafts and one admin since ADR-0227): what the screen at `/admin/markets/seed-opening`
+ * decides without drawing — the category it is narrowed to, the prepare form's draft, the chunked
+ * run both steps share (a 429 waits and goes on, any other refusal of a whole request ends the
+ * run), the tallies of what came back, and the words for each state, skip, refusal and wait. The
+ * server decides every market (SeedOpeningService): nothing here judges one.
  */
 
 /** `?categoryId=`: a positive whole number, or no narrowing. */

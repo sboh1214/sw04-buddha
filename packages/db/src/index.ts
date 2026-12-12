@@ -141,6 +141,7 @@ export {
   isSeedScheduledEvent,
   isSeedScheduledMarket,
   seedDraftEventSql,
+  seedDraftOpenMovedSql,
   seedScheduledEventSql,
   withdrawSeedScheduledMarket,
   type SeedDraftEventFields,

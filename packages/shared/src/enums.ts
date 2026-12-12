@@ -463,9 +463,10 @@ export const MARKET_EVENT_TYPES = [
    * draft → scheduled: a seed before ADR-0227 made one of its own untouched drafts public as 개장
    * 예정 (ADR-0210) — the actor is the seed admin, as on its 'created'. Only a SEED_MARKETS draft
    * whose one event was the seed's 'created', with no review request, no admin record, no liquidity
-   * setting and its close more than a day ahead; its scheduled open was cleared, so it never opens as
-   * seeded. Payload `{source: 'seed', decision: 'ADR-0210'}`. History only since ADR-0227 (M15-D15):
-   * the seed promotes nothing and the lifecycle has no draft → scheduled edge, so no writer makes one.
+   * setting and its close more than a day ahead; its scheduled open was cleared, so it never opens
+   * as seeded. Payload `{source: 'seed', decision: 'ADR-0210'}`. History only since ADR-0227
+   * (M15-D15): the seed promotes nothing and the lifecycle has no draft → scheduled edge, so no
+   * writer makes one.
    */
   'seed_scheduled',
   /**

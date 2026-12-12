@@ -21,8 +21,9 @@ import { storableInstantSchema } from './market-rules.js';
  * following #149", "Open as many as possible" and the answer "Bulk admin tool", 2026-12-08;
  * ADR-0227): the seed's markets opened through the ordinary review, many at once and still one
  * market at a time — the seed's drafts as it inserted them (ADR-0227, M15-D15: the seed inserts
- * drafts, `isSeedDraftMarket` — its status event the seed's insert and 내용 버전 1, so the content
- * is still the seed's) and the 개장 예정 markets a seed before ADR-0227 made where a database still
+ * drafts, `isSeedDraftMarket` — its status event the seed's insert, 내용 버전 1 and no scheduled
+ * open an admin moved, so the content is still the seed's and the batch's scheduled open overwrites
+ * no admin's) and the 개장 예정 markets a seed before ADR-0227 made where a database still
  * holds them (ADR-0210, `isSeedScheduledMarket` — SCHEDULED by the seed, never reviewed, no
  * liquidity):
  *
@@ -43,9 +44,10 @@ import { storableInstantSchema } from './market-rules.js';
  *   사유, ADR-0224 I-7) — not the creator, the editors (the preparer is one) or the submitter.
  *
  * A seed draft goes through the existing open items alone (`legacyOpenItems`, M15-D40: the seed's
- * exemption from N07 §4.1's additions); one changed since the seed (a new 내용 버전) is no longer
- * the tool's and goes through the single review. The tool's own two-admin turn of ADR-0213
- * (`no_approver`, the preparer's disabled approve button) is gone (ADR-0227; ADR-0219 I-5).
+ * exemption from N07 §4.1's additions); one changed since the seed (a new 내용 버전, or a scheduled
+ * open an admin moved) is no longer the tool's and goes through the single review. The tool's own
+ * two-admin turn of ADR-0213 (`no_approver`, the preparer's disabled approve button) is gone
+ * (ADR-0227; ADR-0219 I-5).
  */
 
 /** The most markets one prepare or approve request takes (ADR-0213 I-1). */

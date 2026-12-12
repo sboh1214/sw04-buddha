@@ -2098,11 +2098,11 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
 
   /**
    * The market steps as the CLI runs them on every deploy, reset and CI run (ADR-0227; M15-D15,
-   * M15-Q6): `seedMarkets` and the display list (ADR-0210, ADR-0211) both insert drafts — none public,
-   * nothing promoted — and only into a database that holds no market past the seed's own drafts
-   * (`seedMarketsInsertable`). The clock lies between two reads of the test's own (`clockMs` before
-   * and after the child), so the display entries' one-day rule is held between those bounds rather
-   * than as an exact set from one instant, and never depends on the date.
+   * M15-Q6): `seedMarkets` and the display list (ADR-0210, ADR-0211) both insert drafts — none
+   * public, nothing promoted — and only into a database that holds no market past the seed's own
+   * drafts (`seedMarketsInsertable`). The clock lies between two reads of the test's own (`clockMs`
+   * before and after the child), so the display entries' one-day rule is held between those bounds
+   * rather than as an exact set from one instant, and never depends on the date.
    */
   describe('the seed markets as drafts (ADR-0227)', () => {
     const DAY_MS = 24 * 60 * 60 * 1_000;

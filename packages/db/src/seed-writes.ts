@@ -1,7 +1,7 @@
 // The writes the seed's market steps share: the CLI's own `seedMarkets` (seed.ts) and the display
-// list's drafts (seed-display.ts, ADR-0227), and the gate both read (`seedMarketsInsertable`). Apart
-// from seed.ts because that file is the CLI entry and runs at import, so a test could not import the
-// steps that use these.
+// list's drafts (seed-display.ts, ADR-0227), and the gate both read (`seedMarketsInsertable`).
+// Apart from seed.ts because that file is the CLI entry and runs at import, so a test could not
+// import the steps that use these.
 import { MARKET_TAGS_MIN, marketTagsSchema, tagKey } from '@buddha/shared';
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';

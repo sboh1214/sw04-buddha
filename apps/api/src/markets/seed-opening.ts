@@ -1,4 +1,10 @@
-import { schema, seedDraftEventSql, seedScheduledEventSql, type Db } from '@buddha/db';
+import {
+  schema,
+  seedDraftEventSql,
+  seedDraftOpenMovedSql,
+  seedScheduledEventSql,
+  type Db,
+} from '@buddha/db';
 import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_UNFINISHED_STATUSES,
@@ -31,12 +37,13 @@ import { type MarketSources } from './market-sources.js';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; ADR-0227) as the admin screen and the prepare read it: which seed
- * markets — the seed's drafts as it inserted them (ADR-0227, `seedDraftEventSql` and 내용 버전 1)
- * and the 개장 예정 markets a seed before it made (ADR-0210, `seedScheduledEventSql`) — the prepare
- * would take and why not the others (`SeedOpeningState`), the batches the prepare left — told by
- * `bulkBatchId` in their `market_review` requests' immutable payload — and a batch's pending
- * reviews for the approving admin. MarketAdminService's prepare asks the same questions of one
- * market under its lock (`hasPendingMarketRequest`, `seedOpeningMissingItems`,
+ * markets — the seed's drafts as it inserted them (ADR-0227, `seedDraftEventSql`, 내용 버전 1 and
+ * no scheduled open an admin moved, `seedDraftOpenMovedSql`) and the 개장 예정 markets a seed
+ * before it made (ADR-0210, `seedScheduledEventSql`) — the prepare would take and why not the
+ * others (`SeedOpeningState`), the batches the prepare left — told by `bulkBatchId` in their
+ * `market_review` requests' immutable payload — and a batch's pending reviews for the approving
+ * admin. MarketAdminService's prepare asks the same questions of one market under its lock
+ * (`isSeedDraftMarket`, `hasPendingMarketRequest`, `seedOpeningMissingItems`,
  * `seedOpeningValidation`), so what the screen counts is what the prepare refuses. No state is the
  * reader's: the tool is one admin's since ADR-0227 (ADR-0219, M15-D40), so who reads it, who
  * created and who edited a market change nothing.
@@ -244,7 +251,8 @@ export function seedOpeningValidation(
 
 /**
  * The first `SeedOpeningState` that holds (`SEED_OPENING_STATES` order). Never `no_approver`: the
- * tool's two-admin turn is gone (ADR-0227, ADR-0219 I-5), and the value stays in the contract alone.
+ * tool's two-admin turn is gone (ADR-0227, ADR-0219 I-5), and the value stays in the contract
+ * alone.
  */
 export function seedOpeningStateOf(input: {
   touched: boolean;
@@ -269,8 +277,9 @@ export interface SeedOpeningMarket extends AdminSeedOpeningCandidate {
 
 /**
  * Every seed market the tool takes under the category (`underCategory`), the earliest close first:
- * a seed draft whose content is still the seed's (its status event the seed's insert and 내용 버전
- * 1 — ADR-0227: a draft changed since goes through the single review), and a seed 개장 예정 market
+ * a seed draft whose content is still the seed's (its status event the seed's insert, 내용 버전 1
+ * and no scheduled open an admin moved — ADR-0227 I-2: a draft changed since goes through the
+ * single review, `isSeedDraftMarket` under the prepare's lock), and a seed 개장 예정 market
  * of a seed before ADR-0227 (ADR-0210). Each with its state: `touched`, then the close within the
  * margin of `now` (the scheduled open the screen will enter is unknown here, so now stands for it),
  * then the open items at that scheduled open (`gap`, `ticks`), then the 자동 검증's date error and
@@ -316,6 +325,7 @@ export async function readSeedOpeningMarkets(
             eq(markets.status, 'draft'),
             eq(markets.contentVersion, 1),
             seedDraftEventSql(marketEvents),
+            sql`NOT ${seedDraftOpenMovedSql(markets.id)}`,
           ),
           and(eq(markets.status, 'scheduled'), seedScheduledEventSql(marketEvents)),
         ),

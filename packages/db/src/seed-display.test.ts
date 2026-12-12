@@ -1,4 +1,4 @@
-import { asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScheduledMarket } from './market-open.js';
@@ -20,9 +20,17 @@ import {
 import { seedDisplayMarkets } from './seed-display.js';
 import { SEED_DISPLAY_MIN_LEAD_MS } from './seed-display-markets.js';
 import { SEED_MARKETS, type SeedMarket, seedScheduledOpenAt } from './seed-markets.js';
-import { SEED_DRAFT_PAYLOAD, isSeedDraftMarket, isSeedScheduledMarket } from './seed-scheduled.js';
+import {
+  SEED_DRAFT_PAYLOAD,
+  isSeedDraftEvent,
+  isSeedDraftMarket,
+  isSeedScheduledMarket,
+  seedDraftEventSql,
+  seedDraftOpenMovedSql,
+} from './seed-scheduled.js';
 import { seedMarketsInsertable } from './seed-writes.js';
 import {
+  createAdminDraftMarket,
   createMarket,
   createCategory,
   createSeedDraftMarket,
@@ -146,6 +154,21 @@ describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test pr
       ),
       orphan: shifted(MISSING_LEAF, 'display-test-orphan', new Date(clock.getTime() + 30 * DAY_MS)),
     };
+  }
+
+  /** The `market_update` record an admin PATCH of `id` leaves, `before` and `after` as given. */
+  async function recordUpdate(
+    id: string,
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ) {
+    await t.db.insert(adminActions).values({
+      adminId,
+      type: 'market_update',
+      targetType: 'market',
+      targetId: id,
+      payload: { before, after },
+    });
   }
 
   describe('the display insert', () => {
@@ -400,6 +423,65 @@ describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test pr
     });
   });
 
+  describe('a seed draft told apart (isSeedDraftEvent, isSeedDraftMarket, ADR-0227)', () => {
+    it('is the seed’s created into a draft alone: never the admin create’s, whose body has no source', async () => {
+      const fields = { type: 'created', fromStatus: null, toStatus: 'draft' as const };
+      expect(isSeedDraftEvent({ ...fields, payload: { ...SEED_DRAFT_PAYLOAD } })).toBe(true);
+      for (const payload of [
+        { title: '운영자 시장', slug: 'admin-made' },
+        { source: 'SEED' },
+        { source: 'job' },
+        null,
+      ]) {
+        expect(isSeedDraftEvent({ ...fields, payload }), JSON.stringify(payload)).toBe(false);
+      }
+      expect(
+        isSeedDraftEvent({ ...fields, toStatus: 'scheduled', payload: { ...SEED_DRAFT_PAYLOAD } }),
+      ).toBe(false);
+
+      const seed = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const own = await createAdminDraftMarket(t.db, { createdBy: adminId });
+      expect(await isSeedDraftMarket(t.db, seed)).toBe(true);
+      expect(await isSeedDraftMarket(t.db, own)).toBe(false);
+      // The SQL form over the status event selects the same market.
+      const found = await t.db
+        .select({ id: markets.id })
+        .from(markets)
+        .innerJoin(
+          marketEvents,
+          and(eq(marketEvents.id, markets.statusEventId), eq(marketEvents.marketId, markets.id)),
+        )
+        .where(seedDraftEventSql(marketEvents));
+      expect(found.map((row) => row.id)).toEqual([seed.id]);
+    });
+
+    it('is no longer the tool’s once an admin moved its scheduled open, though its 내용 버전 is 1', async () => {
+      const moved = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const filed = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const at = moved.scheduledOpenAt!.toISOString();
+      const later = new Date(moved.scheduledOpenAt!.getTime() + DAY_MS).toISOString();
+      // A PATCH of the scheduled open (no 내용 버전 item, ADR-0220) and one of the category alone.
+      await recordUpdate(moved.id, { scheduledOpenAt: at }, { scheduledOpenAt: later });
+      await recordUpdate(
+        filed.id,
+        { scheduledOpenAt: at, categoryId: 1 },
+        { scheduledOpenAt: at, categoryId: 2 },
+      );
+      expect(await isSeedDraftMarket(t.db, await marketRow(moved.id))).toBe(false);
+      expect(await isSeedDraftMarket(t.db, await marketRow(filed.id))).toBe(true);
+      // The SQL form, in a WHERE as the bulk tool's list reads it.
+      const openMoved = async (id: string) =>
+        (
+          await t.db
+            .select({ id: markets.id })
+            .from(markets)
+            .where(and(eq(markets.id, id), seedDraftOpenMovedSql(markets.id)))
+        ).length === 1;
+      expect(await openMoved(moved.id)).toBe(true);
+      expect(await openMoved(filed.id)).toBe(false);
+    });
+  });
+
   describe('the gate of the market steps (seedMarketsInsertable, ADR-0227)', () => {
     it('opens for an empty database and one holding the seed’s own drafts alone', async () => {
       expect(await seedMarketsInsertable(t.db)).toBe(true);
@@ -415,8 +497,10 @@ describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test pr
 
     it('shuts for any market past the seed’s drafts: the deployed site’s, an admin’s, a reviewed one', async () => {
       const cases: (() => Promise<unknown>)[] = [
-        // An admin's own draft (its `created` payload is its body: no `source`).
+        // An admin's own draft, with no status event (`createMarket`) and as the admin create
+        // writes it: a `created` to a draft like the seed's, its payload the body (no `source`).
         () => createMarket(t.db, { createdBy: adminId, status: 'draft' }),
+        () => createAdminDraftMarket(t.db, { createdBy: adminId }),
         // A seed 개장 예정 market of a seed before ADR-0227, either shape.
         () => createSeedScheduledMarket(t.db, { createdBy: adminId }),
         () => createSeedScheduledMarket(t.db, { createdBy: adminId, shape: 'promoted' }),

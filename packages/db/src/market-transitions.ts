@@ -43,10 +43,9 @@ export interface MarketTransition {
  * The one way either app changes `markets.status` (#174): refuses a pair the lifecycle does not
  * allow (`canTransitionMarket`; draft → scheduled among them since ADR-0227, so no writer moves a
  * draft past the review), and scheduled → review under any event but `approval_released` (#404,
- * ADR-0226), which takes no other edge — then writes the
- * `market_events` row
- * — who, when, from and to — and the market row with that event's id as `status_event_id`, in the
- * caller's transaction.
+ * ADR-0226), which takes no other edge — then writes the `market_events` row — who, when, from
+ * and to — and the market row with that event's id as `status_event_id`, in the caller's
+ * transaction.
  *
  * Call it under `lockMarket` with the status read `FOR UPDATE` after the lock: the UPDATE matches
  * `from` too, and a row that has moved on (which the lock rules out) fails loudly rather than

@@ -83,14 +83,14 @@ function isOpenItem(value: unknown): value is OpenItem {
  * 시드 시장 일괄 개장 (ADR-0213; ADR-0227): the screen's reads and the two bulk writes, over the
  * seed's drafts (ADR-0227) and the 개장 예정 markets a seed before it made (ADR-0210). The writes
  * take a chunk of at most SEED_OPENING_CHUNK_MAX markets (the body schema) one market after
- * another, each in its own transaction — the prepare through `MarketAdminService.prepareSeedMarket`,
- * the approval through the unchanged single approval (`MarketAdminService.approve`) — so a refusal
- * for one market is that market's result and the rest go on, and the answer lists every market in
- * the order sent. Nothing here bypasses a rule of the single routes: the review's approval, the
- * open-items check and the open's own gates all hold per market. One admin may prepare and approve
- * (ADR-0219, M15-D40; ADR-0227 dropped the tool's own two-admin turn, `no_approver`): every
- * market keeps its own request, decision and record, and the approval names the approving admin
- * the 담당 관리자 of a market that stores none.
+ * another, each in its own transaction — the prepare through
+ * `MarketAdminService.prepareSeedMarket`, the approval through the unchanged single approval
+ * (`MarketAdminService.approve`) — so a refusal for one market is that market's result and the rest
+ * go on, and the answer lists every market in the order sent. Nothing here bypasses a rule of the
+ * single routes: the review's approval, the open-items check and the open's own gates all hold per
+ * market. One admin may prepare and approve (ADR-0219, M15-D40; ADR-0227 dropped the tool's own
+ * two-admin turn, `no_approver`): every market keeps its own request, decision and record, and the
+ * approval names the approving admin the 담당 관리자 of a market that stores none.
  */
 @Injectable()
 export class SeedOpeningService {

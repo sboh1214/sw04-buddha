@@ -2215,19 +2215,49 @@ export async function createSeedDraftMarket(
   db: Db,
   input: CreateSeedDraftMarketInput = {},
 ): Promise<typeof markets.$inferSelect> {
+  return createDraftWithStatusEvent(
+    db,
+    {
+      priceProtectionTicks: null,
+      legacyOpenItems: true,
+      backgroundLinks: [],
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+      assignedAdminId: null,
+      ...input,
+    },
+    () => ({ ...SEED_DRAFT_PAYLOAD }),
+  );
+}
+
+/**
+ * An admin's own draft as the admin create writes it (MarketAdminService): a DRAFT whose one event
+ * — its status event — is a `created` from none to `draft`, as a seed draft's is, its payload the
+ * create's body (its title, slug and category here; never a `source`), actor `createdBy`. Its
+ * content is `createMarket`'s (every open item, a 담당 관리자 when `createdBy` is an admin) unless
+ * given. `createMarket` writes no event at all, so a test of what tells a seed draft apart from an
+ * admin's (`isSeedDraftEvent`: the payload alone, ADR-0227) needs this one.
+ */
+export async function createAdminDraftMarket(
+  db: Db,
+  input: CreateSeedDraftMarketInput = {},
+): Promise<typeof markets.$inferSelect> {
+  return createDraftWithStatusEvent(db, input, (row) => ({
+    title: row.title,
+    slug: row.slug,
+    categoryId: row.categoryId,
+  }));
+}
+
+/** A `createMarket` draft whose status event is a `created` with the payload `payloadOf` gives. */
+async function createDraftWithStatusEvent(
+  db: Db,
+  input: CreateSeedDraftMarketInput,
+  payloadOf: (row: typeof markets.$inferSelect) => Record<string, unknown>,
+): Promise<typeof markets.$inferSelect> {
   const createdBy = input.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
-  const row = await createMarket(db, {
-    priceProtectionTicks: null,
-    legacyOpenItems: true,
-    backgroundLinks: [],
-    yesExplanation: '',
-    noExplanation: '',
-    judgementAsOf: '',
-    assignedAdminId: null,
-    ...input,
-    createdBy,
-    status: 'draft',
-  });
+  const row = await createMarket(db, { ...input, createdBy, status: 'draft' });
   return db.transaction(async (tx) => {
     const [created] = await tx
       .insert(marketEvents)
@@ -2236,7 +2266,7 @@ export async function createSeedDraftMarket(
         type: 'created',
         actorId: createdBy,
         toStatus: 'draft',
-        payload: { ...SEED_DRAFT_PAYLOAD },
+        payload: payloadOf(row),
         createdAt: row.createdAt,
       })
       .returning({ id: marketEvents.id });

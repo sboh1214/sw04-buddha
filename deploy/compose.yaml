@@ -212,11 +212,12 @@ services:
   # One-shot: `docker compose run --rm migrate` (the profile keeps `up` from starting it). Runs the
   # committed drizzle migrations as buddha_migrate, then the idempotent seed as buddha_app
   # (categories, off-sale charge packages, the 운영 마켓메이커 account when it is missing (#115),
-  # the two bootstrap admins while no admin exists, draft markets, and — ADR-0210 — the seed's
-  # 개장 예정 markets: SEED_DISPLAY_MARKETS inserted as scheduled and the untouched seed drafts
-  # closing more than a day out made public as scheduled, none opened (no liquidity version, no
-  # scheduled open; docs/OPERATIONS.md '시드 개장 예정 시장') — safe on every deploy). The
-  # second admin is optional (`:-`): a host .env rendered before #171 has no such line.
+  # the two bootstrap admins while no admin exists, and the seed's markets — SEED_MARKETS and
+  # SEED_DISPLAY_MARKETS — as drafts nobody sees, only into a database whose markets are all seed
+  # drafts (`seedMarketsInsertable`, ADR-0227: a fresh database or a reset). On a database in use,
+  # the deployed site's, it inserts no market and changes none but a seed draft's blank items, and
+  # makes nothing 개장 예정 (docs/OPERATIONS.md '시드 초안') — safe on every deploy). The second
+  # admin is optional (`:-`): a host .env rendered before #171 has no such line.
   # reset-db.sh also runs it as `migrate node packages/db/dist/wipe-cli.js --yes` (docs/RESET.md).
   migrate:
     image: ${ECR_REGISTRY}/tf-buddha-api:${IMAGE_TAG}

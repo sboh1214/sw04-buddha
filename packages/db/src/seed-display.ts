@@ -1,6 +1,6 @@
-// The seed's display list step (ADR-0210, ADR-0211; drafts since ADR-0227), apart from the CLI entry
-// seed.ts, which runs at import: its main block calls it after `seedMarkets`, and the tests call it
-// on the test database.
+// The seed's display list step (ADR-0210, ADR-0211; drafts since ADR-0227), apart from the CLI
+// entry seed.ts, which runs at import: its main block calls it after `seedMarkets`, and the tests
+// call it on the test database.
 import { eq, inArray } from 'drizzle-orm';
 import type { Db } from './client.js';
 import type { MarketRowWrite } from './market-stats.js';
@@ -42,8 +42,8 @@ export interface SeedDisplayCounts {
   /** Its leaf is not in the operators' tree. */
   noCategory: number;
   /**
-   * Not inserted because the database holds markets past the seed's drafts (`seedMarketsInsertable`,
-   * ADR-0227): a deploy's seed adds no market to a database in use.
+   * Not inserted because the database holds markets past the seed's drafts
+   * (`seedMarketsInsertable`, ADR-0227): a deploy's seed adds no market to a database in use.
    */
   inUse: number;
 }
@@ -65,19 +65,19 @@ export interface SeedDisplayOptions {
  * draft: the market row with its rule items and times — the scheduled open the run's clock floored
  * to the minute (`seedScheduledOpenAt`), `legacy_open_items` true (M15-D40) and no 담당 관리자 — its
  * sources, its tags and one `created` event (actor the seed admin, from none to `draft`, payload
- * SEED_DRAFT_PAYLOAD) that its `status_event_id` names. A draft is public to nobody: no member list,
- * no detail, no bot. It opens only once an admin approves it — one at a time, or with the bulk tool
- * (ADR-0213, widened to the seed's drafts by ADR-0227). No approval request, admin record, job,
- * publish or notice is written.
+ * SEED_DRAFT_PAYLOAD) that its `status_event_id` names. A draft is public to nobody: no member
+ * list, no detail, no bot. It opens only once an admin approves it — one at a time, or with the
+ * bulk tool (ADR-0213, widened to the seed's drafts by ADR-0227). No approval request, admin
+ * record, job, publish or notice is written.
  *
  * Insert-only: one read of the slugs up front, so a re-run inserts nothing and costs that one
  * query; a market whose slug exists — whatever happened to it — is never touched, and the slug is
  * read again under the lock. Nothing at all is inserted unless `options.insert` (default true): the
  * CLI passes false for a database that holds markets past the seed's drafts (ADR-0227). Unlike
  * SEED_MARKETS (A-M3-31) a close within a day is skipped: no admin could approve it in time (the
- * bulk tool wants two days, ADR-0213 I-2). A leaf the operators kept out of the tree is skipped too,
- * as `seedMarkets` skips one. One summary line, no line per market (the deploy's seed output goes
- * through SSM, which caps a stream at 24,000 characters).
+ * bulk tool wants two days, ADR-0213 I-2). A leaf the operators kept out of the tree is skipped
+ * too, as `seedMarkets` skips one. One summary line, no line per market (the deploy's seed output
+ * goes through SSM, which caps a stream at 24,000 characters).
  */
 export async function seedDisplayMarkets(
   db: Db,
