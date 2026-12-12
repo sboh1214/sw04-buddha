@@ -57,6 +57,8 @@
 
 마이그레이션 0092(#402, ADR-0224)도 DB를 초기화하지 않는다. 자동 검증의 실행 기록 표 `market_validation_runs`(시장·내용 버전·때(초안의 새 버전·검수 제출·승인)·결과·검사 목록·경고 무시 사유·실행한 관리자·시각)와 그 CHECK·외래 키·색인을 더하고, `buddha_app`의 UPDATE·DELETE 권한을 거둔다(넣고 읽기만 한다). 기존 행을 채우거나 바꾸지 않는다 — 이미 승인된·개장 예정·열린 시장은 다시 검사하지 않고, 0092 전에 검수 제출한 시장은 실행 기록이 없어도 승인이 그때 검사한다. 시드는 실행 기록을 넣지 않는다(시드 개장 예정 시장은 검수를 거치지 않는다, ADR-0210 — 시드 초안도 검수 제출 전까지는 실행 기록이 없고, 상세가 그 자리에서 검사한다, ADR-0224 I-6). 재초기화는 다른 표처럼 비운다.
 
+마이그레이션 0093(#404, ADR-0226)도 DB를 초기화하지 않는다. 트리거 함수 셋 — `markets_keep_content_version`(내용 버전은 초안이나 검수 중에서 하나씩만 오른다), `market_liquidity_versions_check_insert`(새 유동성 버전은 초안이나 검수 중인 시장의 다음 버전만), `markets_keep_liquidity_versions`(지금 유동성 버전은 초안이나 검수 중에서 다음 기록된 버전으로만) — 을 `CREATE OR REPLACE FUNCTION`으로 다시 쓴다. 표·열·제약·트리거 정의·권한은 그대로이고 행을 읽거나 쓰지 않는다. 시드와 재초기화는 그대로다.
+
 ## 한 문장, 두 곳
 
 비우는 문장은 `packages/db/src/wipe.ts`의 `WIPE_PUBLIC_TABLES_SQL` 하나다. `public` 스키마의 테이블 목록을 실행할 때 `pg_tables`에서 읽어 `TRUNCATE … RESTART IDENTITY CASCADE`하므로, 뒤에 생기는 테이블도 빠지지 않는다. TRUNCATE는 테이블 소유자의 권한이라 `buddha_migrate`로 돈다(`buddha_app`은 할 수 없다).
