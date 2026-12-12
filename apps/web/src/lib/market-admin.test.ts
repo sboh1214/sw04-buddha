@@ -1477,7 +1477,8 @@ describe('transitionErrorMessage', () => {
       ),
     ).toEqual({ field: 'scheduledOpenAt', message: copy.errMarketSeedBatchReview });
     // #404 (M15-D10·D11): an approved market's scheduled open moves by the reschedule — the
-    // market was approved after the form read it; the form puts its input back (`restoreFixedOpen`).
+    // market was approved after the form read it; the form puts its input back
+    // (`restoreFixedOpen`).
     expect(
       marketFormError(
         apiError(400, 'VALIDATION_ERROR', 'x', [

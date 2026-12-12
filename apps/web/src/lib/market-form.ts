@@ -546,6 +546,23 @@ export function restoreFixedOpen(
 }
 
 /**
+ * The edit form of a market past its draft (#404; ADR-0222 결정 2·6): the 담당 관리자 is drawn on a
+ * draft alone (`showAssignedAdmin`) and changes after the submission by the 운영 설정's change with
+ * a reason, so a pick made in the draft and left unsaved when it was submitted goes back to
+ * `original`'s — the server's. Else the hidden input, kept by FOLLOW_SERVER_RESET, would go with
+ * every save (`toUpdateMarketBody`) and be refused (ASSIGNED_ADMIN_CHANGE_WITH_REASON) under a
+ * field no one sees. It is no longer dirty, so a later refetch moves it; its refusal goes too.
+ */
+export function restoreHiddenAssignee(
+  form: Pick<UseFormReturn<MarketFormValues>, 'getValues' | 'setValue' | 'clearErrors'>,
+  original: Pick<MarketFormValues, 'assignedAdminId'>,
+): void {
+  if (form.getValues('assignedAdminId') === original.assignedAdminId) return;
+  form.setValue('assignedAdminId', original.assignedAdminId, { shouldDirty: true });
+  form.clearErrors('assignedAdminId');
+}
+
+/**
  * The fields of the market form, each with its entry rule (`marketFormSchema`). `versionItemsOnly`
  * (the supplement's form, `supplementFormSchema`) checks the version items alone and takes the
  * category, the tags, the image and the slug as they are: it neither draws nor sends them.

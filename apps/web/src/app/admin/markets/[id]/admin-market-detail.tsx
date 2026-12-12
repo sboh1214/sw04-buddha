@@ -99,6 +99,7 @@ import {
   marketToFormValues,
   releasesApproval,
   restoreFixedOpen,
+  restoreHiddenAssignee,
   toUpdateMarketBody,
   withJudgementTimeZonePrefilled,
 } from '@/lib/market-form';
@@ -748,9 +749,9 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
     [original, tagsKept],
   );
   // The open market's confirmation goes with the form, which EditMarketCard draws again for each
-  // admin on screen (`key`): a confirmation A opened never names B (ADR-0092 answer 1). It keeps the
-  // status it opened on (#404): what it says and sends are that status's, so one opened in review
-  // never releases an approval given while it stood open — the server refuses it then.
+  // admin on screen (`key`): a confirmation A opened never names B (ADR-0092 answer 1). It keeps
+  // the status it opened on (#404): what it says and sends are that status's, so one opened in
+  // review never releases an approval given while it stood open — the server refuses it then.
   const [pending, setPending] = useState<{
     body: UpdateMarketFields;
     status: MarketStatus;
@@ -788,6 +789,11 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
   useEffect(() => {
     if (scheduled) restoreFixedOpen(form, original, isSubmitted);
   }, [scheduled, form, original, isSubmitted]);
+  // Submitted since the form opened (#404): the 담당 관리자 is drawn on a draft alone, so a pick left
+  // unsaved goes back to the server's — never sent from a hidden input (`restoreHiddenAssignee`).
+  useEffect(() => {
+    if (!draft) restoreHiddenAssignee(form, original);
+  }, [draft, form, original]);
 
   const update = useMutation({
     mutationFn: async (body: UpdateMarketBody) =>

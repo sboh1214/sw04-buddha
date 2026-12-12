@@ -509,7 +509,10 @@ export function scheduledOpenMoved(read: string | null, current: string | null):
  * 즉시 is ready as it is; 예약 needs an instant ahead of `now` (SCHEDULED_OPEN_NOT_AHEAD), before
  * the close (the order rule, openBeforeClose) and before the 사건 기한 and the announcement
  * (`knownResultDates`, OPEN_AFTER_KNOWN_RESULT; ADR-0226 I-11) — `atError` says which, under the
- * field. The server checks them again (ADR-0224).
+ * field. The server checks them again (ADR-0224). The time is compared to the minute, as the field
+ * shows it (`isoToKstLocal` drops seconds): a 예약 in the stored scheduled open's minute sends the
+ * stored instant itself, so a default left as it was neither moves an open at :30 seconds to :00
+ * nor reads it as not ahead in its last minute.
  */
 export function approveOpenDraft(
   timing: OpenTiming | null,
@@ -525,7 +528,11 @@ export function approveOpenDraft(
   if (timing !== 'scheduled') {
     return { ready: timing !== null, openTiming: timing, scheduledOpenAt: null, atError: null };
   }
-  const scheduledOpenAt = kstLocalToIso(local);
+  const stored = market.scheduledOpenAt;
+  const scheduledOpenAt =
+    stored !== null && local !== '' && local === isoToKstLocal(stored)
+      ? new Date(stored).toISOString()
+      : kstLocalToIso(local);
   let atError: string | null = null;
   if (local !== '' && scheduledOpenAt === null) atError = copy.errMarketReviewRescheduleTime;
   else if (scheduledOpenAt !== null && new Date(scheduledOpenAt).getTime() <= now) {

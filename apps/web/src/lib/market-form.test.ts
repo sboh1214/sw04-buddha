@@ -37,6 +37,7 @@ import {
   releasesApproval,
   restoreFixedClose,
   restoreFixedOpen,
+  restoreHiddenAssignee,
   toCreateMarketBody,
   sameTags,
   supplementCloseFixed,
@@ -1682,6 +1683,34 @@ describe('edit-form reset policies', () => {
     unsent.setError('scheduledOpenAt', { message: copy.errMarketScheduledOpenWithReason });
     restoreFixedOpen(unsent, original, false);
     expect(unsent.control._formState.errors.scheduledOpenAt).toBeUndefined();
+  });
+
+  it('puts back a 담당 관리자 picked in the draft and left unsaved once it is submitted (#404)', () => {
+    const original = marketToFormValues(market, categories);
+    const form = mounted(original);
+    form.setValue('assignedAdminId', 'admin-2', { shouldDirty: true });
+    form.setValue('title', '  새 제목  ', { shouldDirty: true });
+    // Submitted meanwhile: the refetch keeps the hidden pick (FOLLOW_SERVER_RESET), which every
+    // save would send and the server refuse (ASSIGNED_ADMIN_CHANGE_WITH_REASON) ...
+    const submitted = { ...original };
+    form.reset(submitted, FOLLOW_SERVER_RESET);
+    expect(form.getValues().assignedAdminId).toBe('admin-2');
+    form.setError('assignedAdminId', { message: 'refused' });
+    // ... so the form puts the server's back: nothing is sent for it, and it is no longer dirty.
+    restoreHiddenAssignee(form, submitted);
+    expect(form.getValues().assignedAdminId).toBe(submitted.assignedAdminId);
+    expect(form.getValues().title).toBe('  새 제목  ');
+    expect(toUpdateMarketBody(form.getValues(), submitted)).toEqual({ title: '새 제목' });
+    expect(form.control._formState.dirtyFields.assignedAdminId).toBeFalsy();
+    expect(form.control._formState.errors.assignedAdminId).toBeUndefined();
+    // Changed by the 운영 설정 since: the next refetch moves it.
+    const changed = { ...submitted, assignedAdminId: 'admin-3' };
+    form.reset(changed, FOLLOW_SERVER_RESET);
+    expect(form.getValues().assignedAdminId).toBe('admin-3');
+    // As it was: nothing to put back.
+    const untouched = mounted(original);
+    restoreHiddenAssignee(untouched, original);
+    expect(untouched.getValues()).toEqual(original);
   });
 });
 

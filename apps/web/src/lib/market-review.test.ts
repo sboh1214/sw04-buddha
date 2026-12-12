@@ -563,6 +563,31 @@ describe('what the review dialogs may send', () => {
       });
     });
 
+    it('sends the stored scheduled open itself for a 예약 left in its minute', () => {
+      // A stored open with seconds (API or seed paths): the field shows its minute, and the default
+      // left as it was neither moves it to :00 nor reads it as not ahead in its last minute.
+      const stored = { ...market, scheduledOpenAt: '2026-11-10T00:00:30.000Z' };
+      const local = initialOpenChoice(stored.scheduledOpenAt, now).local;
+      expect(local).toBe('2026-11-10T09:00');
+      expect(approveOpenDraft('scheduled', local, stored, now)).toEqual({
+        ready: true,
+        openTiming: 'scheduled',
+        scheduledOpenAt: '2026-11-10T00:00:30.000Z',
+        atError: null,
+      });
+      const lastMinute = Date.parse('2026-11-10T00:00:10.000Z');
+      expect(initialOpenChoice(stored.scheduledOpenAt, lastMinute).timing).toBe('scheduled');
+      expect(approveOpenDraft('scheduled', local, stored, lastMinute)).toMatchObject({
+        ready: true,
+        scheduledOpenAt: '2026-11-10T00:00:30.000Z',
+        atError: null,
+      });
+      // Another minute typed is sent as typed.
+      expect(approveOpenDraft('scheduled', '2026-11-10T09:01', stored, now)).toMatchObject({
+        scheduledOpenAt: '2026-11-10T00:01:00.000Z',
+      });
+    });
+
     it('says a 예약 time not ahead, not before the close, or unreadable under the field', () => {
       expect(approveOpenDraft('scheduled', '', market, now)).toMatchObject({
         ready: false,
