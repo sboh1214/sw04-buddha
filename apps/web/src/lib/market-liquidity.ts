@@ -68,8 +68,15 @@ export const LIQUIDITY_ERROR: Record<LiquidityField, string> = {
   safetyTicks: copy.errMarketLiquiditySafety,
 };
 
-export function canEditLiquidity(status: MarketStatus): boolean {
-  return status === 'draft';
+/**
+ * Whether the settings are saved in this status: a draft, and since #404 (M15-D10) a market in
+ * review (each save a new version, which the approval names) or SCHEDULED (the save releases the
+ * approval and sends the market back to review). A seed's SCHEDULED market (ADR-0210,
+ * `isSeedScheduled`) is refused by the server and is passed as `seedScheduled`.
+ */
+export function canEditLiquidity(status: MarketStatus, seedScheduled = false): boolean {
+  if (status === 'scheduled') return !seedScheduled;
+  return status === 'draft' || status === 'review';
 }
 
 /** Coin stays decimal text, including values beyond Number's exact integer range. */

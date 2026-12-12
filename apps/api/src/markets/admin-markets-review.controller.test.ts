@@ -5,8 +5,10 @@
  * `market_review` request and the lead-close gap it stores; the approval and the 반려 by any one
  * admin — the creator, an editor and the submitter too (ADR-0219) — the checklist complete, the
  * gate and the close checked again; the 되돌리기 from REVIEW (retracted by the submitter, rejected by
- * anyone else) and from SCHEDULED; the scheduled open moved with a reason; the 검수 대기 queue; the
- * content locked in REVIEW and SCHEDULED; `AdminMarket.review`; the admin on screen (ADR-0092); an
+ * anyone else) and from SCHEDULED; the scheduled open moved with a reason; the 검수 대기 queue; what
+ * an edit in REVIEW and SCHEDULED still refuses (the edit itself and the approval it releases are
+ * #404's, admin-markets-release.controller.test.ts); `AdminMarket.review`; the admin on screen
+ * (ADR-0092); an
  * approval and a 되돌리기 at once; and what is published. The open (#21, ADR-0100): an approval or a
  * reschedule that finds the scheduled open come opens the market at once, and the `market.open`
  * and `market.close` jobs the approval, the reschedule and the 되돌리기 register or cancel
@@ -375,7 +377,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
   }
 
   // --- submission -----------------------------------------------------------------------------
-  it('submits a complete draft: the request, the event, the record and the gap it checked; the content locks and nothing is public', async () => {
+  it('submits a complete draft: the request, the event, the record and the gap it checked; nothing is public', async () => {
     await setGap(30);
     const close = week();
     const draft = await createDraft(
@@ -469,6 +471,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
             editors: null,
             warnings: null,
             warningReason: null,
+            openTiming: null,
           },
         ],
         // #402: the 자동 검증 of the version, read at the answer — every check passed.
@@ -521,8 +524,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       expect(received).toEqual([]);
     });
 
-    // Locked (#172 item 6 (a)): no edit, no second submission.
-    expectWrongStatus(await patch(marketUrl(draft.id), creator, { title: '바꾼 질문' }), 'review');
+    // No second submission. An edit in REVIEW is the next 내용 버전 since #404 (ADR-0226), the
+    // request pending as it is (admin-markets-release.controller.test.ts).
     expectWrongStatus(await submit(draft.id, second), 'review');
     expect(await requestsFor(draft.id)).toHaveLength(1);
   });
@@ -1304,6 +1307,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         editors: null,
         warnings: null,
         warningReason: null,
+        openTiming: null,
       });
       // A draft is not public before or after: nothing is published.
       await sleep(100);
@@ -1644,6 +1648,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         editors: null,
         warnings: null,
         warningReason: null,
+        openTiming: null,
       });
       // No new 내용 버전 (#399, M15-D10: the scheduled open changes with a reason, not a review).
       expect(shown.review.contentVersion.version).toBe(market.review.contentVersion.version);
@@ -1947,31 +1952,34 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect((await eventsFor(due.id)).map((event) => event.type)).toEqual(['submitted', 'approved']);
   });
 
-  // --- the lock -------------------------------------------------------------------------------
-  it('keeps a market in review or scheduled locked: no edit', async () => {
-    const { market: review } = await createMarketInReview(t.db, {
-      createdBy: creator.id,
-      categoryId: category.id,
-    });
+  // --- what an edit before the open still refuses (#404; the lock of #172 item 6 (a) is gone) ---
+  it('keeps the scheduled open and the slug of an approved market from an edit', async () => {
     const { market: approved } = await createScheduledMarket(t.db, {
       createdBy: creator.id,
       categoryId: category.id,
       approvedBy: third.id,
+      scheduledOpenAt: new Date(week() - 2 * DAY_MS),
     });
-    for (const [market, status] of [
-      [review, 'review'],
-      [approved, 'scheduled'],
-    ] as const) {
-      expectWrongStatus(await patch(marketUrl(market.id), second, { title: '바꾼 질문' }), status);
-      expectWrongStatus(
-        await patch(marketUrl(market.id), second, { scheduledOpenAt: iso(week() - DAY_MS) }),
-        status,
-      );
-      expect((await marketRow(market.id)).title).toBe(market.title);
-      expect(await reviewActionsFor(market.id)).toEqual([]);
-    }
+    // M15-D10: the scheduled open moves with a reason (the reschedule), the approval kept.
+    const moved = await patch(marketUrl(approved.id), second, {
+      scheduledOpenAt: iso(week() - DAY_MS),
+    });
+    expect(moved.statusCode).toBe(400);
+    expect(errorOf(moved).details).toEqual([
+      { path: ['scheduledOpenAt'], message: 'change with a reason' },
+    ]);
+    const slug = await patch(marketUrl(approved.id), second, { slug: 'another-slug' });
+    expect(errorOf(slug).details).toEqual([{ path: ['slug'], message: 'immutable while open' }]);
+    expect(await marketRow(approved.id)).toMatchObject({
+      status: 'scheduled',
+      title: approved.title,
+      slug: approved.slug,
+      scheduledOpenAt: approved.scheduledOpenAt,
+      contentVersion: approved.contentVersion,
+    });
+    expect(await reviewActionsFor(approved.id)).toEqual([]);
     // Neither edit was made, so neither admin became an editor.
-    expect(detail(await get(marketUrl(review.id))).review.editors).toEqual([]);
+    expect(detail(await get(marketUrl(approved.id))).review.editors).toEqual([]);
   });
 
   // --- the queue ------------------------------------------------------------------------------

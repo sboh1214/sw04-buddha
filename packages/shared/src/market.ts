@@ -1215,9 +1215,10 @@ const marketFields = {
   /**
    * 담당 관리자 (#401, ADR-0222; M15-D14): an account that holds the admin role now, refused naming
    * the field otherwise (ASSIGNED_ADMIN_NOT_ADMIN). A draft's alone: a create without it makes a
-   * draft with none, an edit without it keeps it, null clears it. Past the draft it changes with a
-   * reason (`changeMarketAssignedAdminBodySchema`); an edit naming it is refused
-   * (ASSIGNED_ADMIN_CHANGE_WITH_REASON). Not a version item: it makes no 내용 버전 (M15-D10).
+   * draft with none, an edit without it keeps it, null clears it. Past the draft — REVIEW included
+   * (#404) — it changes with a reason (`changeMarketAssignedAdminBodySchema`); an edit naming
+   * another is refused (ASSIGNED_ADMIN_CHANGE_WITH_REASON). Not a version item: it makes no 내용
+   * 버전 (M15-D10).
    */
   assignedAdminId: adminAccountIdSchema.nullish(),
   /** Omitted: the server derives one from the title (`slugify` + a random tag). */
@@ -1238,9 +1239,12 @@ export type CreateMarketBody = z.infer<typeof createMarketBodySchema>;
  * `PATCH /admin/markets/:id`: which fields a status admits is the service's decision — a draft's
  * every field, an OPEN or PAUSED market's category, tags and image (its version items by a
  * supplement alone, `requestMarketSupplementBodySchema`, #80; PAUSED since #114, ADR-0102, #172
- * item 14); a market in REVIEW or SCHEDULED is locked (#78, #172 item 6: sent back to a draft to
- * edit, its scheduled open moved by `rescheduleMarketOpenBodySchema`). At least one field beside
- * the account.
+ * item 14). Since #404 (ADR-0226; M15-D10) a market in REVIEW takes a draft's every field but the
+ * 담당 관리자 (its pending review stays), and an approved SCHEDULED one takes its 내용 버전 items —
+ * the edit releases its approval first (SCHEDULED → REVIEW) — and its category, tags and image,
+ * which release nothing; its scheduled open moves by `rescheduleMarketOpenBodySchema`, with a
+ * reason (SCHEDULED_OPEN_CHANGE_WITH_REASON), and its slug stays. A seed 개장 예정 market takes
+ * none (ADR-0210). At least one field beside the account.
  */
 export const updateMarketBodySchema = z
   .object(marketFields)

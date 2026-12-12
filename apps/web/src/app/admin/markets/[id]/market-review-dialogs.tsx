@@ -9,6 +9,7 @@ import {
   Input,
   NativeSelect,
   Portal,
+  RadioGroup,
   Stack,
   Text,
   Textarea,
@@ -19,6 +20,8 @@ import {
   MARKET_REVIEW_CHECKLIST,
   type MarketRejectReason,
   type MarketReviewChecklistItem,
+  OPEN_TIMINGS,
+  type OpenTiming,
 } from '@buddha/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
@@ -34,6 +37,8 @@ import {
   REVIEW_CHECK_HINT,
   type ReviewField,
   approveDraft,
+  approveOpenDraft,
+  initialOpenChoice,
   rejectDraft,
   rescheduleDraft,
   revertDraft,
@@ -120,6 +125,9 @@ interface ApproveVariables {
   checklist: MarketReviewChecklistItem[];
   reason: string;
   warningReason: string | undefined;
+  /** #404 (M15-D11): 즉시, or 예약 with its instant. */
+  openTiming: OpenTiming;
+  scheduledOpenAt: string | null;
   by: string;
 }
 interface RejectVariables {
@@ -423,15 +431,114 @@ export function ApproveFields({
   );
 }
 
+const OPEN_TIMING_LABEL: Record<OpenTiming, string> = {
+  immediate: copy.adminMarketReviewOpenImmediate,
+  scheduled: copy.adminMarketReviewOpenScheduled,
+};
+const OPEN_TIMING_HINT: Record<OpenTiming, string> = {
+  immediate: copy.adminMarketReviewOpenImmediateHint,
+  scheduled: copy.adminMarketReviewOpenScheduledHint,
+};
+
 /**
- * 승인 (REVIEW → SCHEDULED, and on to OPEN at once when the scheduled open has passed — #21,
- * ADR-0100): the confirm waits for every item and a reason (`approveDraft`).
+ * 승인's 공개 방식 (#404, M15-D11): 즉시 공개 or 예약 공개, each with its line, and under 예약 the
+ * time as a KST `datetime-local` (`approveOpenDraft`'s sentence or the server's refusal under it).
+ * Only the single approval draws it; the seed's bulk approval sends none (ADR-0213).
+ */
+function OpenTimingFields({
+  timing,
+  onTiming,
+  local,
+  onLocal,
+  timingError,
+  atError,
+  disabled,
+}: {
+  timing: OpenTiming | null;
+  onTiming: (timing: OpenTiming) => void;
+  local: string;
+  onLocal: (value: string) => void;
+  timingError: string | null;
+  atError: string | null;
+  disabled: boolean;
+}) {
+  return (
+    <Stack gap="3" data-testid="market-review-open-timing">
+      <Field.Root invalid={timingError !== null} required>
+        <RadioGroup.Root
+          name="open-timing"
+          value={timing}
+          onValueChange={(details) => {
+            const picked = OPEN_TIMINGS.find((value) => value === details.value);
+            if (picked !== undefined) onTiming(picked);
+          }}
+          disabled={disabled}
+          colorPalette="brand"
+        >
+          <RadioGroup.Label fontWeight="medium" mb="1">
+            {copy.adminMarketReviewOpenTiming}
+          </RadioGroup.Label>
+          <Stack gap="3">
+            {OPEN_TIMINGS.map((value) => (
+              <RadioGroup.Item
+                key={value}
+                value={value}
+                alignItems="flex-start"
+                data-testid={`market-review-open-${value}`}
+              >
+                <RadioGroup.ItemHiddenInput />
+                <RadioGroup.ItemIndicator mt="0.5" />
+                <Stack gap="0">
+                  <RadioGroup.ItemText>{OPEN_TIMING_LABEL[value]}</RadioGroup.ItemText>
+                  <Text fontSize="sm" color="fg.muted">
+                    {OPEN_TIMING_HINT[value]}
+                  </Text>
+                </Stack>
+              </RadioGroup.Item>
+            ))}
+          </Stack>
+        </RadioGroup.Root>
+        <Field.ErrorText data-testid="market-review-open-timing-error">
+          {timingError}
+        </Field.ErrorText>
+      </Field.Root>
+      {timing === 'scheduled' && (
+        <Field.Root invalid={atError !== null} required>
+          <Field.Label>{copy.adminMarketReviewOpenAt}</Field.Label>
+          <Input
+            type="datetime-local"
+            value={local}
+            onChange={(event) => onLocal(event.target.value)}
+            disabled={disabled}
+            maxW="56"
+            data-testid="market-review-open-at"
+          />
+          <Field.ErrorText data-testid="market-review-open-at-error">{atError}</Field.ErrorText>
+        </Field.Root>
+      )}
+    </Stack>
+  );
+}
+
+/**
+ * 승인 (REVIEW → SCHEDULED): the confirm waits for every item and a reason (`approveDraft`) and a
+ * 공개 방식 (#404, M15-D11, `approveOpenDraft`): 즉시 — the worker opens the market at its next open
+ * scan — or 예약 at a time ahead, which opens on the market's own scheduled open while that is ahead
+ * (`initialOpenChoice`).
  */
 function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () => void }) {
   const operatorId = useOperatorId();
   const [checked, setChecked] = useState<MarketReviewChecklistItem[]>([]);
   const [reasonText, setReasonText] = useState('');
   const [warningText, setWarningText] = useState('');
+  // The clock the dialog opened at: the 예약 time's check while typing; the confirm checks again.
+  const [openedAt] = useState(() => Date.now());
+  const [initial] = useState(() => initialOpenChoice(market.scheduledOpenAt, openedAt));
+  const [timing, setTiming] = useState<OpenTiming | null>(initial.timing);
+  const [local, setLocal] = useState(initial.local);
+  const [sentLocal, setSentLocal] = useState<string | null>(null);
+  const [lateAt, setLateAt] = useState<string | null>(null);
+  const open = approveOpenDraft(timing, local, market, openedAt);
   // #402: the 자동 검증 of the version on screen — the detail as last read, so a warning the
   // server found after a refusal (`refresh`) asks for its reason here at once.
   const run = market.review.validation;
@@ -441,8 +548,17 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   const { mutation, errorOf, refusal } = useReviewWrite(
     market,
     onClose,
-    (approved) => reviewWriteSuccess('approve', approved.status),
-    async ({ requestId, version, checklist, reason, warningReason, by }: ApproveVariables) =>
+    (approved) => reviewWriteSuccess('approve', approved.status, timing ?? undefined),
+    async ({
+      requestId,
+      version,
+      checklist,
+      reason,
+      warningReason,
+      openTiming,
+      scheduledOpenAt,
+      by,
+    }: ApproveVariables) =>
       unwrap(
         await api.POST('/api/v1/admin/markets/{id}/approve', {
           params: { path: { id: market.id } },
@@ -452,12 +568,17 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
             checklist,
             reason,
             ...(warningReason === undefined ? {} : { warningReason }),
+            openTiming,
+            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),
             expectedAccountId: by,
           },
         }),
       ).data,
   );
   const stale = reviewed.changed || reviewed.versionChanged;
+  // The server's refusal of the 예약 time holds while the field holds what was sent.
+  const serverAtError = sentLocal === local ? errorOf('scheduledOpenAt') : null;
+  const atError = open.atError ?? (lateAt === local ? copy.errMarketReviewOpenNotAhead : null);
   return (
     <ReviewDialogShell
       testId="market-review-approve-dialog"
@@ -466,7 +587,12 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       confirmLabel={copy.adminMarketReviewApprove}
       pending={mutation.isPending}
       confirmDisabled={
-        !draft.ready || operatorId === undefined || stale || validationBlocksApproval(run)
+        !draft.ready ||
+        !open.ready ||
+        atError !== null ||
+        operatorId === undefined ||
+        stale ||
+        validationBlocksApproval(run)
       }
       refusal={
         refusal ??
@@ -479,13 +605,24 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       onClose={onClose}
       onConfirm={() => {
         const { requestId, version } = reviewed;
-        if (operatorId === undefined || requestId === null) return;
+        if (operatorId === undefined || requestId === null || open.openTiming === null) return;
+        // The 예약 time passed while the dialog stood open: said under the field, not sent.
+        if (
+          open.scheduledOpenAt !== null &&
+          new Date(open.scheduledOpenAt).getTime() <= Date.now()
+        ) {
+          setLateAt(local);
+          return;
+        }
+        setSentLocal(local);
         mutation.mutate({
           requestId,
           version,
           checklist: draft.checklist,
           reason: draft.reason,
           warningReason: draft.warningReason,
+          openTiming: open.openTiming,
+          scheduledOpenAt: open.scheduledOpenAt,
           by: operatorId,
         });
       }}
@@ -510,6 +647,15 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
               }
             : undefined
         }
+      />
+      <OpenTimingFields
+        timing={timing}
+        onTiming={setTiming}
+        local={local}
+        onLocal={setLocal}
+        timingError={errorOf('openTiming')}
+        atError={atError ?? serverAtError}
+        disabled={mutation.isPending}
       />
     </ReviewDialogShell>
   );

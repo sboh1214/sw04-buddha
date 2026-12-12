@@ -20,8 +20,11 @@ import { priceProtectionTicksSchema } from './orders.js';
  *
  * - 검수 제출 (DRAFT → REVIEW, `POST /admin/markets/:id/submit`, the body of the close,
  *   `expectedAccountBodySchema`): any admin, once the open-items check (`missingOpenItems`) passes
- *   and the close is still ahead. It opens a `market_review` approval request (#171, approvals.ts)
- *   and locks the content (#172 item 6 (a)): nothing of a market in REVIEW or SCHEDULED is edited.
+ *   and the close is still ahead. It opens a `market_review` approval request (#171, approvals.ts).
+ *   Since #404 (ADR-0226; M15-D10) the content is not locked by it: an edit in REVIEW makes the
+ *   next 내용 버전 and leaves the pending request as it is, and an edit of a version item — or a
+ *   new liquidity version — of an approved SCHEDULED market releases its approval (승인 해제,
+ *   SCHEDULED → REVIEW with a new request, `approval_released`).
  * - 승인 (REVIEW → SCHEDULED) and 반려 (REVIEW → DRAFT, #173 item 1: no end state of its own): any
  *   one admin, the open-items check passing again — the creator, anyone who edited the market's
  *   content and the submitter too (ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인', which ended #172
@@ -29,13 +32,17 @@ import { priceProtectionTicksSchema } from './orders.js';
  *   creator, the editors and the submitter are shown with the review (`AdminMarketReview`), and
  *   the 검수 기록 names who decided. An approval
  *   confirms every MARKET_REVIEW_CHECKLIST item with a reason; a 반려 names one of
- *   MARKET_REJECT_REASONS with a description. An approval at or past the scheduled open also opens
- *   the market in the same transaction (SCHEDULED → OPEN, #21, ADR-0100; #172 item 6); otherwise
- *   the worker opens it at that time.
+ *   MARKET_REJECT_REASONS with a description. Since #404 (M15-D11) the approval chooses when the
+ *   market opens (`openTiming`): '즉시' (the decision instant is its scheduled open, and the
+ *   worker's next open — the job registered at it or the per-minute scan — opens it) or '예약' (a
+ *   chosen instant ahead). An approval that chooses neither keeps the stored scheduled open, and
+ *   one at or past it opens the market in the same transaction (SCHEDULED → OPEN, #21, ADR-0100;
+ *   #172 item 6); otherwise the worker opens it at that time.
  * - 되돌리기 (REVIEW or SCHEDULED → DRAFT): any admin, with a reason, to edit the market and have it
  *   reviewed again (#172 item 6) — the only way on for a SCHEDULED market whose close has passed,
  *   which never opens (#21).
- * - 예정 개장 시각 변경 (SCHEDULED, no status change): any admin, with a reason, without a new review;
+ * - 예정 개장 시각 변경 (SCHEDULED, no status change): any admin, with a reason, without a new review
+ *   (M15-D10·D11: the approval stays);
  *   the order rule is checked again (#172 item 6, ADR-0093 decision 3 '#21 앞당긴 개장'). A time
  *   that has already come opens the market at once, in the same transaction (#21): to open early,
  *   move the scheduled open earlier — there is no other early open.
@@ -225,13 +232,47 @@ export interface ContentVersionRecord {
  */
 export const REVIEW_VERSION_NOT_LATEST = 'not the latest version';
 
+// ---- 승인 해제와 공개 방식 (#404, ADR-0226) ----------------------------------------------------
+/**
+ * When an approved market opens (#404, ADR-0226; M15-D11 '승인할 때 즉시 또는 예약 시각을 고름'):
+ * `immediate` 즉시 — the approval's decision instant is its scheduled open, and the worker's next
+ * open (the `market.open` job registered at that instant, or the per-minute scan) opens it;
+ * `scheduled` 예약 — the instant the approval names (`scheduledOpenAt`), ahead of the decision.
+ */
+export const OPEN_TIMINGS = ['immediate', 'scheduled'] as const;
+export type OpenTiming = (typeof OPEN_TIMINGS)[number];
+export const openTimingSchema = z.enum(OPEN_TIMINGS).meta({ id: 'OpenTiming' });
+
+/**
+ * The refusal on `openTiming` (VALIDATION_ERROR) of an approval that chooses no open timing for a
+ * market with no stored scheduled open: an approval without one keeps the stored instant (#404).
+ */
+export const OPEN_TIMING_REQUIRED = 'required without a scheduled open';
+/**
+ * The refusal on `scheduledOpenAt` (VALIDATION_ERROR) of a '예약' at or before the decision instant
+ * (#404): the open chosen must be ahead — '즉시' is the choice for now.
+ */
+export const SCHEDULED_OPEN_NOT_AHEAD = 'must be in the future';
+/**
+ * The refusal on `scheduledOpenAt` of an edit (`PATCH`) of an approved SCHEDULED market's
+ * scheduled open (#404; M15-D10 '예정 개장 시각과 담당자는 사유를 남기고 재승인 없이 바꿈'): it moves by
+ * the reschedule, with a reason, and the approval stays.
+ */
+export const SCHEDULED_OPEN_CHANGE_WITH_REASON = 'change with a reason';
+/**
+ * The reason of the `market_review` request an approval's release opens (#404): the request a
+ * submission opens says MARKET_REVIEW_REQUEST_REASON.
+ */
+export const MARKET_REVIEW_RELEASE_REASON = '승인 뒤 변경으로 다시 검수';
+
 // ---- bodies ---------------------------------------------------------------------------
 /**
  * `POST /admin/markets/:id/approve` (#78): every checklist item confirmed, each once, in any order
  * (`isCompleteReviewChecklist`, refused on `checklist` before anything is read), the approving
- * admin's reason (approvals.ts: required, trimmed) and the admin on screen (ADR-0092). The answer
- * is the market after it: SCHEDULED, or OPEN when its scheduled open had already come — the
- * approval opened it at once (#21, ADR-0100; ADR-0093 decision 2 #172 item 6).
+ * admin's reason (approvals.ts: required, trimmed), the open timing (#404) and the admin on screen
+ * (ADR-0092). The answer is the market after it: SCHEDULED, or — an approval that chose no open
+ * timing — OPEN when its stored scheduled open had already come: the approval opened it at once
+ * (#21, ADR-0100; ADR-0093 decision 2 #172 item 6).
  */
 export const approveMarketReviewBodySchema = z
   .object({
@@ -260,7 +301,32 @@ export const approveMarketReviewBodySchema = z
      * is none. No reason passes an error: the approval is refused (MARKET_VALIDATION_FAILED).
      */
     warningReason: approvalReasonSchema.optional(),
+    /**
+     * 공개 방식 (#404, ADR-0226; M15-D11): `immediate` 즉시 or `scheduled` 예약, the latter with its
+     * `scheduledOpenAt` — ahead of the decision instant (SCHEDULED_OPEN_NOT_AHEAD), before the
+     * close in whole minutes and not at or after the 사건 기한 or the announcement
+     * (OPEN_AFTER_KNOWN_RESULT), each on `scheduledOpenAt`. The approval stores the open it chose
+     * as the market's scheduled open and opens nothing itself: the worker does at that instant.
+     * Absent, the approval keeps the stored scheduled open as before #404 — the seed opening's bulk
+     * approval (ADR-0213) and API callers — and a market with none is refused on `openTiming`
+     * (OPEN_TIMING_REQUIRED).
+     */
+    openTiming: openTimingSchema.optional(),
+    /** 예약 시각: required with `scheduled`, refused with anything else. */
+    scheduledOpenAt: storableInstantSchema.optional(),
     expectedAccountId: expectedAccountIdSchema,
+  })
+  .superRefine((body, ctx) => {
+    if (body.openTiming === 'scheduled' && body.scheduledOpenAt === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['scheduledOpenAt'], message: 'required' });
+    }
+    if (body.openTiming !== 'scheduled' && body.scheduledOpenAt !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['scheduledOpenAt'],
+        message: 'only with a scheduled open timing',
+      });
+    }
   })
   .meta({ id: 'ApproveMarketReviewBody' });
 export type ApproveMarketReviewBody = z.infer<typeof approveMarketReviewBodySchema>;
@@ -330,6 +396,7 @@ export const MARKET_REVIEW_EVENT_TYPES = [
   'rejected',
   'reverted',
   'open_rescheduled',
+  'approval_released',
 ] as const satisfies readonly MarketEventType[];
 export type MarketReviewEventType = (typeof MARKET_REVIEW_EVENT_TYPES)[number];
 export const marketReviewEventTypeSchema = z
@@ -376,6 +443,12 @@ export interface MarketApprovedPayload {
   validationRunId: string;
   warnings: MarketValidationWarningCheck[];
   warningReason: string | null;
+  /**
+   * Since #404 (ADR-0226; M15-D11): the open timing the approval chose (absent when it chose none
+   * and kept the stored scheduled open) and the scheduled open it left the market with, ISO.
+   */
+  openTiming?: OpenTiming;
+  scheduledOpenAt?: string;
 }
 /** `rejected`'s payload (and `market_reject`'s). */
 export interface MarketRejectedPayload {
@@ -391,6 +464,23 @@ export interface MarketRevertedPayload {
    */
   approvalId: string | null;
   reason: string;
+}
+/**
+ * `approval_released`'s payload (#404, ADR-0226; N07 §4.3 '승인 후 변경되면 승인을 해제하고 다시
+ * 검토한다', M15-D10): an edit of an approved SCHEDULED market's version items, or a new liquidity
+ * version of it, sent it back to REVIEW — the request it opened (`approvalId`, as a submission's),
+ * the approved request it released and the version that one approved (`recordedContentVersion`),
+ * the version the edit made, which the new request is for, the items it changed (in
+ * CONTENT_VERSION_ITEMS order) and the lead-close gap the market keeps from its submission. The
+ * edit's own `market_update` record names the release too (`approvalReleased`).
+ */
+export interface MarketApprovalReleasedPayload {
+  approvalId: string;
+  releasedApprovalId: string;
+  releasedVersion: number;
+  version: number;
+  changedItems: ContentVersionItem[];
+  leadCloseGapMinutes: number | null;
 }
 /** `open_rescheduled`'s payload (and `market_reschedule`'s): ISO instants. */
 export interface MarketOpenRescheduledPayload {
@@ -410,6 +500,10 @@ export interface MarketOpenRescheduledPayload {
  * (`MarketApprovedPayload`): `author`, `sinceVersion`, `changedItems` and `editors` (each id as
  * the admin records name it) — all four null for an approval from before #399, which recorded
  * none, and the last two for one whose changes went partly unrecorded (an edit from before #399).
+ * Since #404 (ADR-0226) an approval's open timing (`openTiming`, null when it chose none) and the
+ * scheduled open it left (`scheduledOpenAfter`), and a release (`approval_released`): the version
+ * the edit made (`version`), the version the released approval approved (`sinceVersion`) and the
+ * items that released it (`changedItems`), its actor the admin whose edit it was.
  */
 export const marketReviewLogEntrySchema = z
   .object({
@@ -434,6 +528,7 @@ export const marketReviewLogEntrySchema = z
      */
     warnings: z.array(marketValidationCheckCodeSchema).nullable(),
     warningReason: z.string().nullable(),
+    openTiming: openTimingSchema.nullable(),
   })
   .meta({ id: 'MarketReviewLogEntry' });
 export type MarketReviewLogEntry = z.infer<typeof marketReviewLogEntrySchema>;

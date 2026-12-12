@@ -78,6 +78,14 @@ function versionName(version: number): string {
   return `${copy.contentVersionName}${String(version)}`;
 }
 
+/**
+ * The 검수 기록's row of an approval's 공개 방식 (#404, M15-D11): 예약 at `at` — the dialog opens on
+ * the market's own scheduled open while it is ahead.
+ */
+function scheduledOpenRow(at: string): string {
+  return `${copy.reviewLogOpenTiming} ${copy.adminMarketReviewOpenScheduled} · ${formatKst(at)}`;
+}
+
 /** The 검수 기록's rows of a submission's 내용 버전 (#399). */
 function submittedVersionRow(version: number): string {
   return `${copy.reviewLogSubmittedVersion} ${versionName(version)}`;
@@ -402,7 +410,6 @@ test.describe('개설 검수', () => {
     const market = await createDraftMarket(admin, {
       times: { scheduledOpenAt: minuteIso(Date.now() + HOUR_MS) },
     });
-    const path = `/api/v1/admin/markets/${market.id}`;
     const reason = `체크리스트를 모두 확인했습니다 ${market.tag}`;
 
     const firstContext = await browser.newContext();
@@ -455,22 +462,14 @@ test.describe('개설 검수', () => {
       await expect(firstPage.getByTestId('market-review-submit')).toHaveCount(0);
       await expect(firstPage.getByTestId('market-open')).toHaveCount(0);
 
-      // --- the content is locked from the submission (#172 item 6 (a)): the form says why and
-      // saves nothing; the API refuses an edit.
-      await expect(firstPage.getByTestId('market-edit-locked')).toHaveText(
-        copy.adminMarketEditLockedReview,
+      // --- in review the content stays editable since #404 (M15-D10): each save a new 내용 버전,
+      // which the approval names — the form says so (no edit here: the approval below names the
+      // submitted version).
+      await expect(firstPage.getByTestId('market-edit-locked')).toHaveCount(0);
+      await expect(firstPage.getByTestId('market-edit-review-note')).toHaveText(
+        copy.adminMarketEditReviewNote,
       );
-      await expect(firstPage.getByTestId('market-title')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-save')).toBeDisabled();
-      expect(
-        await refusalOf(
-          await admin.patch(path, {
-            data: { title: `${market.title} 고침`, expectedAccountId: first.id },
-          }),
-          400,
-          'VALIDATION_ERROR',
-        ),
-      ).toEqual([{ path: ['status'], message: 'market is review' }]);
+      await expect(firstPage.getByTestId('market-title')).toBeEnabled();
 
       // --- back on the 질문 검토 화면 by the detail's card: the request, who and when.
       await firstPage.getByTestId('market-review-screen-link').click();
@@ -574,6 +573,15 @@ test.describe('개설 검수', () => {
       await last.click();
       await expect(last).toHaveAttribute('data-state', 'checked');
       await expect(confirm).toBeEnabled();
+      // The 공개 방식 (#404, M15-D11) opens on 예약 at the market's own scheduled open, ahead.
+      await expect(dialog.getByTestId('market-review-open-scheduled')).toHaveAttribute(
+        'data-state',
+        'checked',
+      );
+      const scheduledOpenAt = present(market.times.scheduledOpenAt);
+      await expect(dialog.getByTestId('market-review-open-at')).toHaveValue(
+        kstLocalOf(scheduledOpenAt),
+      );
       const approved = nextWrite(secondPage, market.id, 'approve');
       await confirm.click();
       expect((await approved).postDataJSON()).toEqual({
@@ -581,6 +589,8 @@ test.describe('개설 검수', () => {
         version: requested.review.contentVersion.version,
         checklist: REVIEW_CHECKLIST,
         reason,
+        openTiming: 'scheduled',
+        scheduledOpenAt: new Date(scheduledOpenAt).toISOString(),
         expectedAccountId: second.id,
       });
       await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();
@@ -613,6 +623,7 @@ test.describe('개설 검수', () => {
             [firstName],
           ),
           `${copy.reviewLogChecklist} ${String(REVIEW_CHECKLIST.length)}${copy.reviewLogChecklistTail}`,
+          scheduledOpenRow(present(market.times.scheduledOpenAt)),
           `${copy.reviewLogReason} ${reason}`,
         ],
       });
@@ -1006,10 +1017,12 @@ test.describe('개설 검수', () => {
     await page.goto(`/admin/markets/${market.id}`);
     const status = page.getByTestId('market-detail-status');
     await expect(status).toHaveText(copy.marketStatusScheduled);
-    // Locked but for this one change (#172 item 6): the form says why; the API refuses an edit.
-    await expect(page.getByTestId('market-edit-locked')).toHaveText(
-      copy.adminMarketEditLockedReview,
+    // Its content edits release the approval (#404, M15-D10), which the form says; its scheduled
+    // open changes by this dialog alone, with a reason: the input is off, the API refuses an edit.
+    await expect(page.getByTestId('market-edit-review-note')).toHaveText(
+      copy.adminMarketEditScheduledNote,
     );
+    await expect(page.getByTestId('market-scheduled-open-at')).toBeDisabled();
     expect(
       await refusalOf(
         await admin.patch(path, {
@@ -1018,7 +1031,7 @@ test.describe('개설 검수', () => {
         400,
         'VALIDATION_ERROR',
       ),
-    ).toEqual([{ path: ['status'], message: 'market is scheduled' }]);
+    ).toEqual([{ path: ['scheduledOpenAt'], message: 'change with a reason' }]);
 
     // --- the dialog opens on the stored time, beside the close; the confirm waits for a change.
     // It is the 질문 검토 화면's (#403), as the 검수 칸 is.
@@ -1196,11 +1209,14 @@ test.describe('개설 검수', () => {
       await dialog.getByTestId('market-review-approve-reason').fill(reason);
       const approved = nextWrite(page, market.id, 'approve');
       await dialog.getByTestId('market-review-approve-dialog-confirm').click();
+      // The 공개 방식 (#404): 예약 at its own scheduled open, ahead.
       expect((await approved).postDataJSON()).toEqual({
         requestId: requested.review.pending?.requestId,
         version: requested.review.contentVersion.version,
         checklist: REVIEW_CHECKLIST,
         reason,
+        openTiming: 'scheduled',
+        scheduledOpenAt: new Date(present(requested.scheduledOpenAt)).toISOString(),
         expectedAccountId: first.id,
       });
       await expect(page.getByText(copy.adminMarketReviewApproved)).toBeVisible();
@@ -1221,6 +1237,7 @@ test.describe('개설 검수', () => {
             [firstName, second.profile.nickname],
           ),
           `${copy.reviewLogChecklist} ${String(REVIEW_CHECKLIST.length)}${copy.reviewLogChecklistTail}`,
+          scheduledOpenRow(present(requested.scheduledOpenAt)),
           `${copy.reviewLogReason} ${reason}`,
         ],
       });
@@ -1367,6 +1384,9 @@ test.describe('개설 검수', () => {
         checklist: REVIEW_CHECKLIST,
         reason,
         warningReason,
+        // #404 (ADR-0226): the dialog opens on 예약 at the stored scheduled open, an hour ahead.
+        openTiming: 'scheduled',
+        scheduledOpenAt: requested.scheduledOpenAt,
         expectedAccountId: second.id,
       });
       await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();

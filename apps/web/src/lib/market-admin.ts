@@ -8,6 +8,7 @@ import {
   CONTENT_VERSION_ITEMS,
   COIN_UNIT,
   type ContentVersionItem,
+  contentVersionItemSchema,
   type ExceptionCase,
   type JudgementDelayStatus,
   type KnownResultDate,
@@ -57,6 +58,8 @@ import {
   marketPauseReasonSchema,
   marketPauseReviewResultSchema,
   marketRejectReasonSchema,
+  openTimingSchema,
+  type OpenTiming,
   marketResultSchema,
   coinAmountSchema,
   parseCoinAmount,
@@ -174,6 +177,7 @@ export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
   rejected: copy.eventRejected,
   reverted: copy.eventReverted,
   open_rescheduled: copy.eventOpenRescheduled,
+  approval_released: copy.eventApprovalReleased,
   seed_scheduled: copy.eventSeedScheduled,
   seed_withdrawn: copy.eventSeedWithdrawn,
   opened: copy.eventOpened,
@@ -518,12 +522,17 @@ export function editsAfterOpen(status: MarketStatus): boolean {
 }
 
 /**
- * Which statuses the edit form saves in (design 3.4): a draft every field; a market OPEN or PAUSED
- * its category, tags and image (`editsAfterOpen`) — its version items change by a supplement alone,
- * so the edit form draws them off (`MarketFormFields`' `versionItemsLocked`).
+ * Which statuses the edit form saves in (design 3.4): a draft every field, and since #404 (M15-D10)
+ * a market in review (each save a new version) or SCHEDULED (a change of its content releases the
+ * approval; its scheduled open changes by the reschedule alone) — but for a seed's SCHEDULED
+ * market (ADR-0210), which the server refuses, so the caller checks `isSeedScheduled` too; a market
+ * OPEN or PAUSED its category, tags and image (`editsAfterOpen`) — its version items change by a
+ * supplement alone, so the edit form draws them off (`MarketFormFields`' `versionItemsLocked`).
  */
 export function isEditable(status: MarketStatus): boolean {
-  return status === 'draft' || editsAfterOpen(status);
+  return (
+    status === 'draft' || status === 'review' || status === 'scheduled' || editsAfterOpen(status)
+  );
 }
 
 /** One row of the admin's 정산 단계 panel, every cell already in words. */
@@ -1076,6 +1085,13 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
         { label: copy.reviewLogReason, value: parsed.data.reason },
       ];
     }
+    case 'approval_released': {
+      // #404 (M15-D10): the new version, the approved one it released and the items changed.
+      const parsed = APPROVAL_RELEASED_PAYLOAD.safeParse(payload);
+      if (!parsed.success) return undefined;
+      const { version, releasedVersion, changedItems } = parsed.data;
+      return approvalReleasedRows(version, releasedVersion, changedItems);
+    }
     case 'submitted':
     case 'approved':
     case 'rejected':
@@ -1136,6 +1152,8 @@ export const REJECT_REASON_LABEL: Record<MarketRejectReason, string> = {
  */
 export interface ReviewDetail {
   type: MarketReviewEventType;
+  /** An approval's 공개 방식 (#404, M15-D11); absent or null on one that chose none. */
+  openTiming?: OpenTiming | null;
   leadCloseGapMinutes?: number | null;
   rejectReason?: MarketRejectReason | null;
   checklist?: readonly string[] | null;
@@ -1181,8 +1199,18 @@ export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => st
       value: `${String(confirmed.length)}${copy.reviewLogChecklistTail}`,
     });
   }
+  const at = (iso: string | null | undefined) => (iso ? time(iso) || '—' : '—');
+  if (detail.type === 'approved' && detail.openTiming) {
+    // #404 (M15-D11): 즉시, or 예약 and its time (the approval's `scheduledOpenAt`).
+    rows.push({
+      label: copy.reviewLogOpenTiming,
+      value:
+        detail.openTiming === 'immediate'
+          ? copy.adminMarketReviewOpenImmediate
+          : `${copy.adminMarketReviewOpenScheduled} · ${at(detail.scheduledOpenAfter)}`,
+    });
+  }
   if (detail.type === 'open_rescheduled') {
-    const at = (iso: string | null | undefined) => (iso ? time(iso) || '—' : '—');
     rows.push(
       { label: copy.reviewLogOpenBefore, value: at(detail.scheduledOpenBefore) },
       { label: copy.reviewLogOpenAfter, value: at(detail.scheduledOpenAfter) },
@@ -1218,13 +1246,21 @@ const REVIEW_PAYLOADS: {
   readonly [T in MarketReviewEventType]: z.ZodType<Omit<ReviewDetail, 'type'>>;
 } = {
   submitted: z.object({ leadCloseGapMinutes: z.number().int().nullable() }),
-  approved: z.object({
-    checklist: z.array(z.string()),
-    reason: z.string(),
-    // #402: the warnings the approval passed and their reason; none before it.
-    warnings: z.array(z.string()).optional(),
-    warningReason: z.string().nullable().optional(),
-  }),
+  approved: z
+    .object({
+      checklist: z.array(z.string()),
+      reason: z.string(),
+      // #402: the warnings the approval passed and their reason; none before it.
+      warnings: z.array(z.string()).optional(),
+      warningReason: z.string().nullable().optional(),
+      // #404 (M15-D11): the 공개 방식 and the 예약 time; none on an approval that chose none.
+      openTiming: openTimingSchema.optional(),
+      scheduledOpenAt: kstInstant.optional(),
+    })
+    .transform(({ scheduledOpenAt, ...rest }) => ({
+      ...rest,
+      scheduledOpenAfter: scheduledOpenAt ?? null,
+    })),
   rejected: z.object({ rejectReason: marketRejectReasonSchema, reason: z.string() }),
   reverted: z.object({ reason: z.string() }),
   open_rescheduled: z
@@ -1234,7 +1270,38 @@ const REVIEW_PAYLOADS: {
       scheduledOpenAfter: after,
       reason,
     })),
+  // Its rows are `approvalReleasedRows`, from its own payload (`marketEventRows`).
+  approval_released: z.object({}),
 };
+
+/** The `approval_released` event's payload (#404, `MarketApprovalReleasedPayload`), as shown. */
+const APPROVAL_RELEASED_PAYLOAD = z.object({
+  version: z.number().int().positive(),
+  releasedVersion: z.number().int().positive(),
+  changedItems: z.array(contentVersionItemSchema),
+});
+
+/**
+ * A 승인 해제's rows (#404, M15-D10), in the 이벤트 로그 and the 검수 기록 alike: '새 버전 v3', '해제된
+ * 승인 버전 v2' and '바뀐 항목 …' ('없음' for none).
+ */
+export function approvalReleasedRows(
+  version: number,
+  releasedVersion: number,
+  changedItems: readonly ContentVersionItem[],
+): EventRow[] {
+  return [
+    { label: copy.reviewLogNewVersion, value: `${copy.contentVersionName}${String(version)}` },
+    {
+      label: copy.reviewLogReleasedVersion,
+      value: `${copy.contentVersionName}${String(releasedVersion)}`,
+    },
+    {
+      label: copy.reviewLogChangedItems,
+      value: changedItems.length === 0 ? copy.reviewLogNone : contentVersionItemList(changedItems),
+    },
+  ];
+}
 
 /** A review event's payload as rows (`reviewDetailRows`); `undefined` when not of its shape. */
 function reviewPayloadRows(

@@ -81,8 +81,9 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
   });
 
   it('names every missing item in OPEN_ITEMS order', () => {
-    // The close is listed and never missing (a market always has one). A blank draft's order
-    // cannot be judged; with a deadline after its judgement it fails too.
+    // The close is listed and never missing (a market always has one), nor is the scheduled open
+    // since #404 (M15-D11: the approval chooses it). A blank draft's order cannot be judged; with
+    // a deadline after its judgement it fails too.
     expect(
       missingOpenItems({
         ...blank,
@@ -91,11 +92,12 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
       }),
     ).toEqual(
       OPEN_ITEMS.filter(
-        (item) => !['closeAt', 'eventDeadline', 'scheduledJudgementAt'].includes(item),
+        (item) =>
+          !['scheduledOpenAt', 'closeAt', 'eventDeadline', 'scheduledJudgementAt'].includes(item),
       ),
     );
     expect(missingOpenItems(blank)).toEqual(
-      OPEN_ITEMS.filter((item) => item !== 'closeAt' && item !== 'timeOrder'),
+      OPEN_ITEMS.filter((item) => !['scheduledOpenAt', 'closeAt', 'timeOrder'].includes(item)),
     );
     expect(missingOpenItems({ ...ready, tagCount: 0 })).toEqual(['tags']);
     expect(missingOpenItems({ ...ready, tagCount: 6 })).toEqual(['tags']);
@@ -166,10 +168,15 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
   });
 
   it('names the time items, the order and the lead close after the rule items (#22)', () => {
+    // #404 (M15-D11): no scheduled open is no missing item — the approval chooses the open — on a
+    // new-path draft and a legacy one alike.
     expect(missingOpenItems({ ...ready, scheduledOpenAt: null, judgementTimeZone: null })).toEqual([
-      'scheduledOpenAt',
       'judgementTimeZone',
     ]);
+    expect(missingOpenItems({ ...ready, scheduledOpenAt: null })).toEqual([]);
+    expect(missingOpenItems({ ...ready, scheduledOpenAt: null, legacyOpenItems: true })).toEqual(
+      [],
+    );
     expect(missingOpenItems({ ...ready, scheduledJudgementAt: null, tagCount: 0 })).toEqual([
       'scheduledJudgementAt',
       'tags',
@@ -193,7 +200,7 @@ describe('missingOpenItems (#17, #23, #22, #119)', () => {
         scheduledJudgementAt: '2026-12-01T00:00:00.000Z',
         categorySelectable: false,
       }),
-    ).toEqual(['scheduledOpenAt', 'timeOrder', 'leadClose', 'category']);
+    ).toEqual(['timeOrder', 'leadClose', 'category']);
   });
 
   it('details a relation item by the rules broken: the order rules, or the undecided gap', () => {

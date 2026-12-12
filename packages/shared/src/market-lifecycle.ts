@@ -21,7 +21,8 @@ import type { MarketStatus } from './enums.js';
  */
 export const MARKET_LIFECYCLE_TRANSITIONS: Readonly<Record<MarketStatus, readonly MarketStatus[]>> =
   {
-    // #78: submitted for review once the open-items check passes (the content locks, #172 item 6).
+    // #78: submitted for review once the open-items check passes (no longer locking the content
+    // since #404, ADR-0226: an edit in REVIEW is the next 내용 버전, the request pending).
     // ADR-0210: straight to SCHEDULED by the seed alone (`promoteSeedDrafts`, @buddha/db, event
     // `seed_scheduled`), and only for its own untouched drafts — no other event, no review request,
     // no admin record — which have no liquidity setting, and whose scheduled open it clears: such a
@@ -44,8 +45,10 @@ export const MARKET_LIFECYCLE_TRANSITIONS: Readonly<Record<MarketStatus, readonl
     // (#173 item 1, #172 item 6). #78: sent back to a draft by any admin with a reason, to edit and
     // review again (#172 item 6). #20: ended without opening by one admin's request with a reason
     // and another admin's approval (`market_cancel`, #173 items 2·10) — the one operator path to
-    // CANCELLED.
-    scheduled: ['open', 'draft', 'cancelled'],
+    // CANCELLED. #404 (ADR-0226; M15-D10): back to REVIEW when an admin's edit of its 내용 버전
+    // items or its liquidity releases its approval (`approval_released`, a new review request,
+    // in the edit's transaction) — never a seed 개장 예정 market, which has no approval.
+    scheduled: ['open', 'draft', 'cancelled', 'review'],
     // #114: paused by one admin (#173 item 2). At `close_at` the worker closes it (#120), or (#20)
     // cancels it when no fill a person's account is on happened — never an operator directly.
     open: ['paused', 'closed', 'cancelled'],

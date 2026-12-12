@@ -103,7 +103,9 @@ describe.skipIf(!hasTestDb())('migration 0089: the 내용 버전 (integration)',
     }
   });
 
-  it('lets the version go one up on a draft and nothing else, whoever writes', async () => {
+  // Migration 0093 (#404) admits REVIEW beside the draft (migration-0093.test.ts), with its
+  // message.
+  it('lets the version go one up on a draft and never past REVIEW, whoever writes', async () => {
     const draft = await createMarket(t.db, { status: 'draft' });
     const { market: scheduled } = await createScheduledMarket(t.db);
     expect(draft.contentVersion).toBe(1);
@@ -118,7 +120,9 @@ describe.skipIf(!hasTestDb())('migration 0089: the 내용 버전 (integration)',
         );
       expect(error?.cause).toMatchObject({
         code: '23000',
-        message: expect.stringMatching(/the version goes one up, on a draft only/) as unknown,
+        message: expect.stringMatching(
+          /the version goes one up, on a draft or in review only/,
+        ) as unknown,
       });
     };
 
@@ -138,7 +142,7 @@ describe.skipIf(!hasTestDb())('migration 0089: the 내용 버전 (integration)',
     await refused(scheduled.id, 3);
     await expect(
       t.asOwner('UPDATE markets SET content_version = 3 WHERE id = $1', [scheduled.id]),
-    ).rejects.toThrow(/the version goes one up, on a draft only/);
+    ).rejects.toThrow(/the version goes one up, on a draft or in review only/);
     await expect(
       t.asOwner('UPDATE markets SET content_version = 3 WHERE id = $1', [draft.id]),
     ).resolves.toMatchObject({ rowCount: 1 });

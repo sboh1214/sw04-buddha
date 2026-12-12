@@ -471,7 +471,7 @@ test.describe('시장 시간', () => {
     expect(html).not.toContain('-judgement-zone"');
   });
 
-  test('시각 없이 만든 초안은 예정 개장·예정 판정 시각과 판정 기준 시간대를 채울 항목으로 이름 대고 검수 제출이 꺼지며, 미리 채운 서울은 저장으로 확인되고, 예정 개장 시각 전에 승인되면 개장 예정으로 기다리다 예정 개장 시각을 지난 시각으로 앞당기면 바로 열린다. 연 시장의 시각은 수정으로 바뀌지 않고, 마감은 다른 관리자가 승인한 보충으로 예정 판정 시각까지 늦추기만 하며 예정 판정 시각은 바뀌지 않는다', async ({
+  test('시각 없이 만든 초안은 예정 판정 시각과 판정 기준 시간대를 채울 항목으로 이름 대고(예정 개장 시각은 선택 항목) 검수 제출이 꺼지며, 미리 채운 서울은 저장으로 확인되고, 예정 개장 시각 전에 승인되면 개장 예정으로 기다리다 예정 개장 시각을 지난 시각으로 앞당기면 바로 열린다. 연 시장의 시각은 수정으로 바뀌지 않고, 마감은 다른 관리자가 승인한 보충으로 예정 판정 시각까지 늦추기만 하며 예정 판정 시각은 바뀌지 않는다', async ({
     admin,
     page,
   }) => {
@@ -497,12 +497,9 @@ test.describe('시장 시간', () => {
     const status = page.getByTestId('market-detail-status');
 
     // --- the draft names the missing times, in OPEN_ITEMS order; 검수 제출 is off, and the API
-    // refuses it naming them (#78).
-    const missing = [
-      copy.openItemScheduledOpenAt,
-      copy.openItemScheduledJudgementAt,
-      copy.openItemJudgementTimeZone,
-    ].join(' · ');
+    // refuses it naming them (#78). The scheduled open is none: a draft's choice since #404
+    // (ADR-0226; M15-D11), the approval's to pick.
+    const missing = [copy.openItemScheduledJudgementAt, copy.openItemJudgementTimeZone].join(' · ');
     const notice = page.getByTestId('market-open-items');
     await expect(notice).toHaveText(`${copy.adminMarketOpenItems}: ${missing}`);
     for (const row of [
@@ -518,7 +515,6 @@ test.describe('시장 시간', () => {
     const submit = page.getByTestId('market-review-submit');
     await expect(submit).toBeDisabled();
     expect(await submitRefusedItems(admin, market.id)).toEqual([
-      'scheduledOpenAt',
       'scheduledJudgementAt',
       'judgementTimeZone',
     ]);

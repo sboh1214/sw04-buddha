@@ -351,12 +351,12 @@ export const MARKET_EVENT_TYPES = [
   /** settling → settled: the worker finished every SETTLEMENT_STEPS step. */
   'finalized',
   /**
-   * No status change (`from_status`/`to_status` null): an edit of a draft (REVIEW and SCHEDULED are
-   * locked, #78, and after the open the rules change by a supplement alone, `rules_supplemented`,
-   * #80) that changed rule items (#23) or the announcement time or judgement time zone (#22,
-   * `RULES_EDITED_ITEMS`), payload `{items, before, after}` (`rulesEditedPayload`). Rows from
-   * before #80 may be an open market's edit, and rows from before #23 carry `{before, after}` as
-   * the old rules text.
+   * No status change (`from_status`/`to_status` null): an edit of a draft — or, since #404, of a
+   * market in REVIEW, an approved SCHEDULED one's after its `approval_released` (after the open
+   * the rules change by a supplement alone, `rules_supplemented`, #80) — that changed rule items
+   * (#23) or the announcement time or judgement time zone (#22, `RULES_EDITED_ITEMS`), payload
+   * `{items, before, after}` (`rulesEditedPayload`). Rows from before #80 may be an open market's
+   * edit, and rows from before #23 carry `{before, after}` as the old rules text.
    */
   'rules_edited',
   /**
@@ -467,6 +467,17 @@ export const MARKET_EVENT_TYPES = [
    * 'ADR-0210'}`. The one writer of the draft → scheduled edge (MARKET_LIFECYCLE_TRANSITIONS).
    */
   'seed_scheduled',
+  /**
+   * scheduled → review: 승인 해제 (#404, ADR-0226; N07 §4.3 '승인 후 변경되면 승인을 해제하고 다시
+   * 검토한다', M15-D10) — an admin's edit of an approved SCHEDULED market's 내용 버전 items, or a new
+   * liquidity version of it (the bot's settings and budget), released its approval in the edit's
+   * transaction, before the edit was written: the actor is that admin, and a new `market_review`
+   * request (reason MARKET_REVIEW_RELEASE_REASON, requested by that admin) is pending. Payload
+   * `{approvalId, releasedApprovalId, releasedVersion, version, changedItems,
+   * leadCloseGapMinutes}` (`MarketApprovalReleasedPayload`, market-review.ts). A seed 개장 예정
+   * market (ADR-0210) is never released: it has no approval, and its edits are refused.
+   */
+  'approval_released',
 ] as const;
 export type MarketEventType = (typeof MARKET_EVENT_TYPES)[number];
 export const marketEventTypeSchema = z.enum(MARKET_EVENT_TYPES);

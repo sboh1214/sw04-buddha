@@ -43176,7 +43176,8 @@
               "price_protection_changed",
               "cancelled",
               "seed_withdrawn",
-              "seed_scheduled"
+              "seed_scheduled",
+              "approval_released"
             ]
           },
           "actorId": {
@@ -43574,6 +43575,14 @@
           "warningReason": {
             "nullable": true,
             "type": "string"
+          },
+          "openTiming": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OpenTiming"
+              }
+            ]
           }
         },
         "required": [
@@ -43593,7 +43602,8 @@
           "changedItems",
           "editors",
           "warnings",
-          "warningReason"
+          "warningReason",
+          "openTiming"
         ],
         "additionalProperties": false
       },
@@ -43604,7 +43614,8 @@
           "approved",
           "rejected",
           "reverted",
-          "open_rescheduled"
+          "open_rescheduled",
+          "approval_released"
         ]
       },
       "MarketRejectReason": {
@@ -43645,6 +43656,13 @@
           "titleComparison",
           "exceptionCases",
           "backgroundSentences"
+        ]
+      },
+      "OpenTiming": {
+        "type": "string",
+        "enum": [
+          "immediate",
+          "scheduled"
         ]
       },
       "MarketValidationRun": {
@@ -45872,6 +45890,18 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 500
+          },
+          "openTiming": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OpenTiming"
+              }
+            ]
+          },
+          "scheduledOpenAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
           },
           "expectedAccountId": {
             "type": "string",
@@ -57526,6 +57556,7 @@
               "cancelled",
               "seed_withdrawn",
               "seed_scheduled",
+              "approval_released",
               "settlement_step"
             ]
           },

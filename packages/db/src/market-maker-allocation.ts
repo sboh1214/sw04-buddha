@@ -126,8 +126,11 @@ export async function allocateMarketMakerInitial(
     config.createdAt.getTime() > approval.decidedAt.getTime()
   )
     return unavailable('approval_missing');
-  // REVIEW/SCHEDULED config immutability (0067) binds the currently approved version even for
-  // older approval payloads containing only title. An explicit newer pin must agree as well.
+  // SCHEDULED config immutability (0067) binds the currently approved version even for older
+  // approval payloads containing only title. REVIEW takes new versions since 0093 (#404), but the
+  // approval names the market's latest 내용 버전, which every liquidity version moves, and a change
+  // after it releases the approval first (the status event is then no `approved` one, above). An
+  // explicit newer pin must agree as well.
   if (
     approval.payload?.['liquidityVersion'] !== undefined &&
     approval.payload['liquidityVersion'] !== config.version

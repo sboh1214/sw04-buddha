@@ -106,9 +106,10 @@ const RULE_ROWS = [
 
 /**
  * What the open-items check names of a draft made on the form with no time but the close (#22):
- * the scheduled open and judgement. The 판정 기준 시간대 is pre-filled (#172 item 11), so it is not.
+ * the scheduled judgement. The 판정 기준 시간대 is pre-filled (#172 item 11), and the scheduled open
+ * is a draft's choice since #404 (ADR-0226; M15-D11), so neither is.
  */
-const MISSING_TIMES = [copy.openItemScheduledOpenAt, copy.openItemScheduledJudgementAt];
+const MISSING_TIMES = [copy.openItemScheduledJudgementAt];
 
 /** The open-items notice joins item names so (lib/market-admin.ts `openItemList`). */
 const openItems = (...labels: string[]) => labels.join(' · ');

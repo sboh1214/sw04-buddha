@@ -13,6 +13,8 @@ import {
   type MarketValidationCheckCode,
   type MarketValidationRun,
   OPEN_AFTER_KNOWN_RESULT,
+  OPEN_TIMING_REQUIRED,
+  SCHEDULED_OPEN_NOT_AHEAD,
   OPEN_ITEMS,
   TIME_ORDER_RULES,
   validationSeverity,
@@ -34,7 +36,9 @@ import {
   REVIEW_CHECK_HINT,
   type ReviewParties,
   approveDraft,
+  approveOpenDraft,
   contentVersionLine,
+  initialOpenChoice,
   isSeedScheduled,
   marketReviewScreenPath,
   rejectDraft,
@@ -91,6 +95,7 @@ const entry = (fields: Partial<MarketReviewLogEntry>): MarketReviewLogEntry => (
   editors: null,
   warnings: null,
   warningReason: null,
+  openTiming: null,
   ...fields,
 });
 
@@ -313,6 +318,39 @@ describe('the 검수 기록 (#78)', () => {
     ]);
   });
 
+  it('says a 승인 해제’s versions and changes, and an approval’s 공개 방식 (#404)', () => {
+    expect(
+      rows({
+        type: 'approval_released',
+        fromStatus: 'scheduled',
+        toStatus: 'review',
+        version: 3,
+        sinceVersion: 2,
+        changedItems: ['yesCondition'],
+      }),
+    ).toEqual([
+      { label: '상태', value: '개장 예정 → 검수 중' },
+      { label: '새 버전', value: 'v3' },
+      { label: '해제된 승인 버전', value: 'v2' },
+      { label: '바뀐 항목', value: copy.openItemYesCondition },
+    ]);
+    expect(rows({ type: 'approved', version: 1, openTiming: 'immediate' })).toEqual([
+      { label: '승인 버전', value: 'v1' },
+      { label: '공개 방식', value: '즉시 공개' },
+    ]);
+    expect(
+      rows({
+        type: 'approved',
+        version: 1,
+        openTiming: 'scheduled',
+        scheduledOpenAfter: '2026-11-10T00:00:00.000Z',
+      }),
+    ).toEqual([
+      { label: '승인 버전', value: 'v1' },
+      { label: '공개 방식', value: `예약 공개 · ${formatKst('2026-11-10T00:00:00.000Z')}` },
+    ]);
+  });
+
   it('says the current 내용 버전 in one line (#399)', () => {
     expect(
       contentVersionLine({
@@ -458,6 +496,66 @@ describe('what the review dialogs may send', () => {
       );
     });
   });
+
+  describe('공개 방식 (#404, M15-D11)', () => {
+    const market = {
+      scheduledOpenAt: null,
+      closeAt: '2026-11-20T00:00:00.000Z',
+      scheduledAnnouncementAt: null,
+      scheduledJudgementAt: '2026-11-21T00:00:00.000Z',
+      judgementTimeZone: 'Asia/Seoul',
+      eventDeadline: '2026-11-19T00:00:00.000Z',
+      leadCloseGapMinutes: 60,
+    };
+    // 2026-11-05 09:00 KST.
+    const now = Date.parse('2026-11-05T00:00:00.000Z');
+
+    it('opens on 예약 at a scheduled open ahead, 즉시 past it, and on none without one', () => {
+      expect(initialOpenChoice('2026-11-10T00:00:00.000Z', now)).toEqual({
+        timing: 'scheduled',
+        local: '2026-11-10T09:00',
+      });
+      expect(initialOpenChoice('2026-11-01T00:00:00.000Z', now)).toEqual({
+        timing: 'immediate',
+        local: '',
+      });
+      expect(initialOpenChoice(null, now)).toEqual({ timing: null, local: '' });
+    });
+
+    it('is ready on 즉시, waits for a choice, and sends no time but 예약’s', () => {
+      expect(approveOpenDraft(null, '', market, now)).toMatchObject({ ready: false });
+      expect(approveOpenDraft('immediate', '2026-11-10T09:00', market, now)).toEqual({
+        ready: true,
+        openTiming: 'immediate',
+        scheduledOpenAt: null,
+        atError: null,
+      });
+      expect(approveOpenDraft('scheduled', '2026-11-10T09:00', market, now)).toEqual({
+        ready: true,
+        openTiming: 'scheduled',
+        scheduledOpenAt: '2026-11-10T00:00:00.000Z',
+        atError: null,
+      });
+    });
+
+    it('says a 예약 time not ahead, not before the close, or unreadable under the field', () => {
+      expect(approveOpenDraft('scheduled', '', market, now)).toMatchObject({
+        ready: false,
+        atError: null,
+      });
+      for (const [local, message] of [
+        ['2026-11-05T09:00', copy.errMarketReviewOpenNotAhead],
+        ['2026-11-01T09:00', copy.errMarketReviewOpenNotAhead],
+        ['2026-11-20T09:00', copy.errMarketTimeOpenBeforeClose],
+        ['not a time', copy.errMarketReviewRescheduleTime],
+      ] as const) {
+        expect(approveOpenDraft('scheduled', local, market, now), local).toMatchObject({
+          ready: false,
+          atError: message,
+        });
+      }
+    });
+  });
 });
 
 describe('what a review write that went through says (#21, ADR-0100)', () => {
@@ -466,6 +564,13 @@ describe('what a review write that went through says (#21, ADR-0100)', () => {
     expect(reviewWriteSuccess('approve', 'open')).toBe(copy.adminMarketReviewApprovedOpened);
     expect(reviewWriteSuccess('approve', 'scheduled')).toBe(copy.adminMarketReviewApproved);
     expect(copy.adminMarketReviewApprovedOpened).toBe('승인해 거래를 열었습니다.');
+    // #404 (M15-D11): 즉시 waits for the next open scan; 예약 for its time.
+    expect(reviewWriteSuccess('approve', 'scheduled', 'immediate')).toBe(
+      copy.adminMarketReviewApprovedImmediate,
+    );
+    expect(reviewWriteSuccess('approve', 'scheduled', 'scheduled')).toBe(
+      copy.adminMarketReviewApproved,
+    );
   });
 
   it('says the reschedule opened the market when the answer is OPEN, else that it moved', () => {
@@ -477,16 +582,19 @@ describe('what a review write that went through says (#21, ADR-0100)', () => {
     );
   });
 
-  it('says the market opens by itself at its scheduled open, and at once past it', () => {
+  it('says the market opens by itself at its scheduled open, or as the approval chose', () => {
     expect(copy.adminMarketReviewScheduledNote).toContain('예정 개장 시각에 자동으로 열립니다');
-    expect(copy.adminMarketReviewApproveBody).toContain('승인하는 즉시 열립니다');
+    // #404 (M15-D11): the approval chooses 즉시 or 예약.
+    expect(copy.adminMarketReviewApproveBody).toContain('고른 공개 방식대로 자동으로 열립니다');
     expect(copy.adminMarketReviewRescheduleAtHint).toContain('바로 열립니다');
   });
 
   it('names the 담당 관리자 beside the scheduled open as what changes without a new review (#401)', () => {
     expect(copy.adminMarketReviewScheduledNote).toContain(
-      '예정 개장 시각과 담당 관리자만 새 검수 없이 사유와 함께 바꿀 수 있습니다',
+      '예정 개장 시각과 담당 관리자는 새 검수 없이 사유와 함께 바꿉니다',
     );
+    // #404 (M15-D10): the content and the liquidity release the approval.
+    expect(copy.adminMarketReviewScheduledNote).toContain('승인이 해제되어 다시 검수합니다');
   });
 });
 
@@ -681,6 +789,19 @@ describe('reviewFailure', () => {
     });
     expect(invalid('scheduledOpenAt', 'Invalid input')).toMatchObject({
       message: copy.errMarketReviewRescheduleTime,
+    });
+    // #404 (M15-D11): the approval's 공개 방식 and its 예약 time.
+    expect(invalid('openTiming', OPEN_TIMING_REQUIRED)).toEqual({
+      kind: 'field',
+      field: 'openTiming',
+      message: copy.errMarketReviewOpenTiming,
+      refresh: true,
+    });
+    expect(invalid('scheduledOpenAt', SCHEDULED_OPEN_NOT_AHEAD)).toEqual({
+      kind: 'field',
+      field: 'scheduledOpenAt',
+      message: copy.errMarketReviewOpenNotAhead,
+      refresh: false,
     });
     expect(invalid('somethingElse')).toEqual({
       kind: 'alert',

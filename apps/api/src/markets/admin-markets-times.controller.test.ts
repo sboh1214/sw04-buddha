@@ -269,12 +269,8 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
       scheduledAnnouncementAt: null,
       scheduledJudgementAt: null,
       judgementTimeZone: null,
-      missingOpenItems: [
-        'scheduledOpenAt',
-        'scheduledJudgementAt',
-        'judgementTimeZone',
-        'liquidity',
-      ],
+      // The scheduled open is no missing item since #404 (M15-D11: the approval chooses it).
+      missingOpenItems: ['scheduledJudgementAt', 'judgementTimeZone', 'liquidity'],
     });
 
     // A close edit leaves the scheduled judgement as it was, and the reverse (#22 AC 2).
@@ -608,7 +604,8 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
     // sent again is no change.
     const legacy = await openMarket(c, { blankTimes: true, scheduledJudgementAt: null });
     const legacyUrl = marketUrl(legacy.id);
-    const blank = ['scheduledOpenAt', 'scheduledJudgementAt', 'judgementTimeZone', 'liquidity'];
+    // The scheduled open is no missing item since #404 (M15-D11).
+    const blank = ['scheduledJudgementAt', 'judgementTimeZone', 'liquidity'];
     expect(detail(await get(legacyUrl)).missingOpenItems).toEqual(blank);
     for (const item of ['scheduledOpenAt', 'scheduledJudgementAt', 'judgementTimeZone'] as const) {
       const value =

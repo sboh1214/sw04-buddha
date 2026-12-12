@@ -62,8 +62,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.POST('/api/v1/admin/markets/{id}/submit', {\n          params: { path: { id: market.id } },\n          body: { expectedAccountId },",
   ],
   '../app/admin/markets/[id]/market-review-dialogs.tsx': [
-    // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224)
-    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...(warningReason === undefined ? {} : { warningReason }),\n            expectedAccountId: by,\n          },',
+    // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224); its 공개 방식, and the 예약
+    // time with 예약 alone (#404, M15-D11)
+    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...(warningReason === undefined ? {} : { warningReason }),\n            openTiming,\n            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),\n            expectedAccountId: by,\n          },',
     'body: { requestId, rejectReason, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
     'body: { scheduledOpenAt, reason, expectedAccountId: by },',

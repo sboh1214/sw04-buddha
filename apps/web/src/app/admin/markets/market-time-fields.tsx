@@ -27,6 +27,11 @@ interface MarketTimeFieldsProps {
    */
   fixed?: boolean;
   /**
+   * An approved (SCHEDULED) market's edit form (#404, M15-D10): its scheduled open changes by the
+   * 검수 칸's reschedule alone, with a reason and no new review, so its input is locked here.
+   */
+  openFixed?: boolean;
+  /**
    * The 규칙 보충 form of a PAUSED market (#80, #172 item 14): the close is fixed while trading is
    * paused (SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED), so its input is locked with a hint that says so.
    */
@@ -65,6 +70,7 @@ export function MarketTimeFields({
   form,
   disabled,
   fixed = false,
+  openFixed = false,
   closeLocked = false,
   leadCloseGapMinutes,
 }: MarketTimeFieldsProps) {
@@ -88,7 +94,7 @@ export function MarketTimeFields({
       <Fieldset.Legend fontWeight="semibold">{copy.adminMarketTimes}</Fieldset.Legend>
       <Fieldset.HelperText>{copy.adminMarketTimesHint}</Fieldset.HelperText>
       <Fieldset.Content gap="3" mt="2">
-        <Field.Root invalid={!!errors.scheduledOpenAt} disabled={disabled || fixed}>
+        <Field.Root invalid={!!errors.scheduledOpenAt} disabled={disabled || fixed || openFixed}>
           <Field.Label>{copy.adminMarketScheduledOpenAt}</Field.Label>
           <Input
             {...TIME_INPUT}
@@ -96,7 +102,11 @@ export function MarketTimeFields({
             {...register('scheduledOpenAt', { deps: timeRuleDeps('scheduledOpenAt') })}
           />
           <Field.HelperText>
-            {fixed ? copy.adminMarketTimeFixedHint : copy.adminMarketScheduledOpenAtHint}
+            {fixed
+              ? copy.adminMarketTimeFixedHint
+              : openFixed
+                ? copy.adminMarketScheduledOpenFixedHint
+                : copy.adminMarketScheduledOpenAtHint}
           </Field.HelperText>
           <Field.ErrorText>{errors.scheduledOpenAt?.message}</Field.ErrorText>
         </Field.Root>

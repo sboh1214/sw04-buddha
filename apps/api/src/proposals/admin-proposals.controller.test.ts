@@ -530,7 +530,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       'judgementAsOf',
       'longDelayDays',
       'delayHandling',
-      'scheduledOpenAt',
+      // No scheduled open since #404 (M15-D11: the approval chooses it).
       'scheduledJudgementAt',
       'judgementTimeZone',
       'tags',

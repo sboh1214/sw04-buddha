@@ -194,10 +194,9 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page.reload();
     await page.getByTestId('market-review-submit').click();
     await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusReview);
-    await expect(page.getByTestId('market-liquidity-edit')).toHaveCount(0);
-    await expect(page.getByTestId('market-liquidity-locked')).toHaveText(
-      copy.marketLiquidityLocked,
-    );
+    // #404 (M15-D10): in review the settings stay editable, each save a new version.
+    await expect(page.getByTestId('market-liquidity-edit')).toBeEnabled();
+    await expect(page.getByTestId('market-liquidity-locked')).toHaveCount(0);
     // The review is one admin's (ADR-0219, superseding ADR-0122 decision 3): the admin who saved
     // the settings and submitted may approve too, on the 질문 검토 화면 (#403, ADR-0225), whose
     // 운영 설정 says the version and budget A saved. Another admin approves below all the same.
@@ -221,9 +220,16 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       await approval
         .getByTestId('market-review-approve-reason')
         .fill(`유동성과 규칙을 확인했습니다 ${market.tag}`);
+      // Its scheduled open has passed: the 공개 방식 opens on 즉시 (#404, M15-D11), which the
+      // worker's open job carries out at once — no longer the approval's own write.
+      await expect(approval.getByTestId('market-review-open-immediate')).toHaveAttribute(
+        'data-state',
+        'checked',
+      );
       await approval.getByTestId('market-review-approve-dialog-confirm').click();
       await expect(reviewPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusOpen,
+        { timeout: 30_000 },
       );
       expect(
         await reviewPage.evaluate(

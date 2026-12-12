@@ -1495,8 +1495,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         judgementTimeZone: null,
         leadCloseGapMinutes: null,
       });
+      // The scheduled open is no missing item since #404 (M15-D11).
       expect(missingTimeItems(await timesOf(bare!.id))).toEqual([
-        'scheduledOpenAt',
         'scheduledJudgementAt',
         'judgementTimeZone',
       ]);
@@ -1731,16 +1731,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         scheduledJudgementAt: null,
         judgementTimeZone: null,
       });
-      expect(await missingOf(blank.id)).toEqual([
-        'scheduledOpenAt',
-        'scheduledJudgementAt',
-        'judgementTimeZone',
-      ]);
+      // The scheduled open is no missing item since #404 (M15-D11).
+      expect(await missingOf(blank.id)).toEqual(['scheduledJudgementAt', 'judgementTimeZone']);
       const zoneOnly = await createMarket(t.db, { blankTimes: true, judgementTimeZone: 'ROK' });
-      expect(missingTimeItems(await timesOf(zoneOnly.id))).toEqual([
-        'scheduledOpenAt',
-        'scheduledJudgementAt',
-      ]);
+      expect(missingTimeItems(await timesOf(zoneOnly.id))).toEqual(['scheduledJudgementAt']);
     });
   });
 

@@ -74,17 +74,16 @@ describe('관리자 유동성 설정', () => {
     );
   });
 
-  it('only edits drafts, and never retargets an open form to a new version or status', () => {
-    expect(canEditLiquidity('draft')).toBe(true);
-    for (const status of [
-      'review',
-      'scheduled',
-      'open',
-      'paused',
-      'closed',
-      'settled',
-      'cancelled',
-    ] as const) {
+  it('edits before the open, and never retargets an open form to a new version or status', () => {
+    // #404 (M15-D10): in review a new version; on scheduled the save releases the approval — but
+    // not a seed's 개장 예정 market (ADR-0210), which the server refuses.
+    for (const status of ['draft', 'review', 'scheduled'] as const) {
+      expect(canEditLiquidity(status), status).toBe(true);
+      expect(liquidityVersionChanged(status, 1, 1), status).toBe(false);
+    }
+    expect(canEditLiquidity('scheduled', true)).toBe(false);
+    expect(canEditLiquidity('review', true)).toBe(true);
+    for (const status of ['open', 'paused', 'closed', 'settled', 'cancelled'] as const) {
       expect(canEditLiquidity(status)).toBe(false);
       expect(liquidityVersionChanged(status, 1, 1)).toBe(true);
     }

@@ -166,6 +166,7 @@ const inReview: AdminMarket = {
         editors: null,
         warnings: null,
         warningReason: null,
+        openTiming: null,
       },
     ],
   },
@@ -504,6 +505,7 @@ describe('ReviewPanelBody', () => {
       editors: null,
       warnings: null,
       warningReason: null,
+      openTiming: null,
     };
     const rejected = {
       ...rescheduled,

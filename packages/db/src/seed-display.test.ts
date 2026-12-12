@@ -377,7 +377,9 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
           () => null,
           (error: unknown) => error,
         );
-      expect(messages(direct)).toMatch('liquidity version requires the next draft version');
+      expect(messages(direct)).toMatch(
+        'liquidity version requires the next version of a draft or a market in review',
+      );
       expect(await rows(marketLiquidityVersions)).toBe(0);
     });
 
