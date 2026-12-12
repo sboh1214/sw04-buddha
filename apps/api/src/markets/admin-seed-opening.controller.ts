@@ -140,8 +140,9 @@ export class AdminSeedOpeningController {
     operationId: 'adminApproveSeedOpening',
     summary:
       "Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, " +
-      'each through the single approval (which opens a market whose scheduled open has come); ' +
-      'per-market results in the order sent',
+      'each through the single approval (which opens a market whose scheduled open has come) ' +
+      'with no warningReason, so a market the automatic validation warns on or finds an error ' +
+      'in is refused and stays in review; per-market results in the order sent',
   })
   @ApiData(seedOpeningApproveAnswerSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')

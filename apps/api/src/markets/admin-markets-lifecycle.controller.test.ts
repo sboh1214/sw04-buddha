@@ -122,7 +122,8 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
       // Every rule item (#23), every time (#22) and a tag, so the draft passes the open-items
       // check (#17): the scheduled open passed, the judgement a day after the deadline, raised to
       // the minute, and no announcement time.
-      description: '한국은행 금융통화위원회가 기준금리를 정한다.',
+      description:
+        '한국은행 금융통화위원회가 기준금리를 정한다. 다음 결정은 사건 기한 전에 나온다.',
       yesExplanation: '기준금리가 3% 이하로 내려간다.',
       noExplanation: '기준금리가 3%보다 높게 남는다.',
       yesCondition: '사건 기한까지 기준금리를 3% 이하로 내리면 YES.',
@@ -131,7 +132,7 @@ describe.skipIf(!hasTestInfra)('admin markets lifecycle (integration)', () => {
       primarySource: { name: '한국은행 보도자료', url: 'https://www.bok.or.kr' },
       judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
       longDelayDays: 14,
-      delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
+      delayHandling: '사건이 취소되거나 연기되어 장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
       categoryId: category.id,
       scheduledOpenAt: new Date(floorToMinute(Date.now()) - MINUTE_MS).toISOString(),
       closeAt: new Date(closeAt).toISOString(),

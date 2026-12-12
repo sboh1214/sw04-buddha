@@ -3,9 +3,10 @@ import {
   CONTENT_VERSION_ITEMS,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_APPROVAL_KIND,
-  MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_EVENT_TYPES,
+  MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_REVIEW_UNFINISHED_STATUSES,
+  MARKET_VALIDATION_WARNING_CHECKS,
   contentItemsInOrder,
   decodeKeyset,
   encodeKeyset,
@@ -18,10 +19,11 @@ import {
   type ContentVersionItem,
   type CursorQuery,
   type MarketRejectReason,
-  type MarketReviewChecklistItem,
   type MarketReviewEventType,
+  type MarketReviewRecordedChecklistItem,
   type MarketReviewLogEntry,
   type MarketReviewSameCondition,
+  type MarketValidationWarningCheck,
 } from '@buddha/shared';
 import { and, asc, desc, eq, gt, inArray, min, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -330,8 +332,11 @@ async function sameConditionMarkets(
     .orderBy(asc(markets.createdAt), asc(markets.id));
 }
 
-const isChecklistItem = (value: unknown): value is MarketReviewChecklistItem =>
-  (MARKET_REVIEW_CHECKLIST as readonly unknown[]).includes(value);
+// An approval from before #402 holds the eight items the checklist had then (ADR-0224).
+const isChecklistItem = (value: unknown): value is MarketReviewRecordedChecklistItem =>
+  (MARKET_REVIEW_RECORDED_CHECKLIST as readonly unknown[]).includes(value);
+const isWarningCheck = (value: unknown): value is MarketValidationWarningCheck =>
+  (MARKET_VALIDATION_WARNING_CHECKS as readonly unknown[]).includes(value);
 const isRejectReason = (value: unknown): value is MarketRejectReason =>
   (MARKET_REJECT_REASONS as readonly unknown[]).includes(value);
 
@@ -346,6 +351,8 @@ function versionOf(value: unknown): number | null {
  * submission's and an approval's 내용 버전 is 1 when its payload names none (before #399,
  * `recordedContentVersion`); an approval's author and changes are null then — unrecorded, not
  * none — and its changes are null too when it recorded them as such (`approvedContentChanges`).
+ * An approval's warnings and 경고 무시 사유 are null before #402, which recorded no run; its
+ * checklist is read against the eight items an approval named before #402 (ADR-0224).
  * `names` holds the author's and the editors' nicknames (`readMarketReview` reads them once for
  * the whole log).
  */
@@ -378,6 +385,8 @@ function toLogEntry(
     Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : null;
   const editorIds = versioned ? ids(payload.editorIds) : null;
   const authorId = versioned ? text('authorId') : null;
+  // An approval since #402 names its validation run and the warnings it passed (ADR-0224).
+  const validated = approved && 'validationRunId' in payload;
   return {
     type,
     // The actor's account is gone when no profile names it (`actor_id` has no foreign key).
@@ -403,6 +412,9 @@ function toLogEntry(
         ? contentItemsInOrder(payload.changedItems.filter(isContentVersionItem))
         : null,
     editors: editorIds === null ? null : editorIds.map((id) => actor(id, names.get(id) ?? null)),
+    warnings:
+      validated && Array.isArray(payload.warnings) ? payload.warnings.filter(isWarningCheck) : null,
+    warningReason: validated ? text('warningReason') : null,
   };
 }
 
@@ -431,12 +443,13 @@ async function nicknamesOf(
  * what it wrote: the pending request, the current 내용 버전 (#399), the creator, the editors, the
  * same-condition markets and the 검수 기록 — the market's MARKET_REVIEW_EVENT_TYPES events, newest
  * first by id (the market's commit order, as `events`), capped at REVIEW_LOG_LIMIT like the event
- * log.
+ * log. The 자동 검증 of the current version is the detail's (`toAdminMarket`, #402): it reads the
+ * open-items check's input, which the detail holds.
  */
 export async function readMarketReview(
   executor: Executor,
   row: MarketRow,
-): Promise<AdminMarketReview> {
+): Promise<Omit<AdminMarketReview, 'validation'>> {
   const [pending] = await pendingReviewRequests(executor, row.id);
   const [creator] = await executor
     .select({ nickname: profiles.nickname })

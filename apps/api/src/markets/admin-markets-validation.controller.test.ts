@@ -1,0 +1,385 @@
+/**
+ * 자동 검증 (#402, ADR-0224; M15-D9·D13·D40, N07 §4.2·§9) through the admin routes against the docker
+ * `test` profile: the run of the current version on the admin detail, the run the submission
+ * stores, and the approval that runs the checks again on the version it approves — an error
+ * refuses it whatever reason is sent (MARKET_VALIDATION_FAILED; a required item, the time order
+ * and the lead close as OPEN_ITEMS_MISSING before it), a warning without a 경고 무시 사유 refuses
+ * it on `warningReason`, and the run it went through with is stored with the warnings it passed
+ * and their reason. The checklist is the three items of meaning. A request pending from before
+ * #402 has no stored run: the approval checks it all the same. Skips when TEST_* are unset.
+ */
+import { schema } from '@buddha/db';
+import {
+  completeOnboarding,
+  createCategory,
+  createMarketInReview,
+  setReleaseSetting,
+  TEST_PRICE_PROTECTION_TICKS,
+} from '@buddha/db/test';
+import {
+  MARKET_REVIEW_CHECKLIST,
+  MARKET_REVIEW_RECORDED_CHECKLIST,
+  PRICE_PROTECTION_TICKS_SETTING,
+  WARNING_REASON_REQUIRED,
+  floorToMinute,
+  type AdminMarket,
+} from '@buddha/shared';
+import { asc, eq } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { AdminGuard } from '../auth/admin.guard.js';
+import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { hasTestInfra } from '../test/setup-env.js';
+
+const jsonHeaders = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+type ErrorBody = {
+  error: {
+    code: string;
+    message: string;
+    details?: { path: (string | number)[]; message: string }[];
+  };
+};
+type Res = { statusCode: number; json: <U>() => U };
+
+const iso = (ms: number) => new Date(ms).toISOString();
+/** A whole minute a week ahead: the close the tests' drafts start from. */
+const week = () => floorToMinute(Date.now()) + 7 * DAY_MS;
+
+describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () => {
+  let t: TestApp;
+  let creator: TestUser;
+  let reviewer: TestUser;
+  let category: { id: number; slug: string };
+  let drafts = 0;
+
+  beforeAll(async () => {
+    t = await createTestApp();
+  });
+  afterAll(async () => {
+    await t?.close(); // undefined when beforeAll timed out waiting for the file lock
+  });
+
+  /** An admin who finished the onboarding (ADR-0072), past the guard's role cache. */
+  async function makeAdmin(): Promise<TestUser> {
+    const user = await signUpTestUser(t);
+    await t.db
+      .update(schema.profiles)
+      .set({ role: 'admin' })
+      .where(eq(schema.profiles.userId, user.id));
+    await completeOnboarding(t.db, { userId: user.id });
+    await t.app.get(AdminGuard).invalidate(user.id);
+    return user;
+  }
+
+  beforeEach(async () => {
+    await t.reset();
+    creator = await makeAdmin();
+    reviewer = await makeAdmin();
+    category = await createCategory(t.db, { slug: 'economy', nameKo: '경제' });
+    await setReleaseSetting(t.db, {
+      adminId: creator.id,
+      key: PRICE_PROTECTION_TICKS_SETTING.key,
+      status: 'test',
+      value: TEST_PRICE_PROTECTION_TICKS,
+    });
+  });
+
+  const post = (url: string, who: TestUser, payload: Record<string, unknown> = {}) =>
+    t.app.inject({
+      method: 'POST',
+      url,
+      headers: { ...jsonHeaders, cookie: who.cookie },
+      payload: { expectedAccountId: who.id, ...payload },
+    });
+  const get = (url: string, who: TestUser = creator) =>
+    t.app.inject({ method: 'GET', url, headers: { cookie: who.cookie } });
+  const marketUrl = (id: string) => `/api/v1/admin/markets/${id}`;
+  const data = <T>(res: Res) => res.json<{ data: T }>().data;
+  const detail = (res: Res) => data<AdminMarket>(res);
+  const errorOf = (res: Res) => res.json<ErrorBody>().error;
+
+  async function marketRow(id: string) {
+    const [row] = await t.db.select().from(schema.markets).where(eq(schema.markets.id, id));
+    return row!;
+  }
+  async function requestsFor(marketId: string) {
+    return t.db
+      .select()
+      .from(schema.approvalRequests)
+      .where(eq(schema.approvalRequests.targetId, marketId))
+      .orderBy(asc(schema.approvalRequests.requestedAt));
+  }
+  async function runsFor(marketId: string) {
+    return t.db
+      .select()
+      .from(schema.marketValidationRuns)
+      .where(eq(schema.marketValidationRuns.marketId, marketId))
+      .orderBy(asc(schema.marketValidationRuns.ranAt));
+  }
+  async function approvalsRecorded(marketId: string) {
+    const rows = await t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.targetId, marketId));
+    return rows.filter((row) => row.type === 'market_approve');
+  }
+  const pendingId = async (marketId: string) =>
+    (await requestsFor(marketId)).find((row) => row.status === 'pending')!.id;
+  const approve = async (id: string, payload: Record<string, unknown> = {}) =>
+    post(`${marketUrl(id)}/approve`, reviewer, {
+      requestId: await pendingId(id),
+      version: (await marketRow(id)).contentVersion,
+      checklist: [...MARKET_REVIEW_CHECKLIST],
+      reason: '검수 통과',
+      ...payload,
+    });
+
+  /**
+   * A complete draft's body closing at `closeMs`, which passes every check: 2 sentences of 배경,
+   * the YES condition's comparison word in the title, and the 예외 칸's three cases.
+   */
+  const draftBody = (closeMs: number, overrides: Record<string, unknown> = {}) => {
+    drafts += 1;
+    return {
+      title: `기준금리 3% 이하로 인하? ${String(drafts)}`,
+      description:
+        '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다. 다음 결정은 사건 기한 전에 나온다.',
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
+      yesExplanation: '기준금리가 3% 이하로 내려간다.',
+      noExplanation: '기준금리가 3%보다 높게 남는다.',
+      yesCondition: `사건 기한까지 한국은행이 기준금리를 3% 이하로 내리면 YES. (${String(drafts)})`,
+      noCondition: '사건 기한까지 3% 이하로 내리지 않으면 NO.',
+      eventDeadline: iso(closeMs + DAY_MS),
+      primarySource: { name: '한국은행 보도자료', url: 'https://www.bok.or.kr' },
+      judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
+      longDelayDays: 14,
+      delayHandling:
+        '회의가 취소되거나 연기되어 장기 지연 기한까지 결정이 발표되지 않으면 무효로 판정한다.',
+      categoryId: category.id,
+      scheduledOpenAt: iso(closeMs - 2 * DAY_MS),
+      closeAt: iso(closeMs),
+      scheduledJudgementAt: iso(closeMs + 2 * DAY_MS),
+      judgementTimeZone: 'Asia/Seoul',
+      tags: ['검수'],
+      assignedAdminId: creator.id,
+      ...overrides,
+    };
+  };
+
+  /** A draft made through the route, with its liquidity, then submitted by the creator. */
+  async function submitted(overrides: Record<string, unknown> = {}): Promise<AdminMarket> {
+    const created = await post('/api/v1/admin/markets', creator, draftBody(week(), overrides));
+    expect(created.statusCode, created.body).toBe(201);
+    const id = detail(created).id;
+    const liquidity = await post(`${marketUrl(id)}/liquidity-settings`, creator, {
+      baseVersion: null,
+      reason: '검수 시험용 유동성 설정',
+      settings: {
+        budgetCoin: '10000',
+        maxLossCoin: '5000',
+        b: 100,
+        levels: 3,
+        quantity: 10,
+        safetyTicks: 1,
+      },
+    });
+    expect(liquidity.statusCode, liquidity.body).toBe(200);
+    // The draft's detail runs the checks of its current version too.
+    expect(detail(liquidity).review.validation?.version).toBe(2);
+    const res = await post(`${marketUrl(id)}/submit`, creator);
+    expect(res.statusCode, res.body).toBe(200);
+    return detail(res);
+  }
+
+  /** The market and its request as they were: nothing of a refused approval stays. */
+  async function expectUntouched(id: string) {
+    expect((await marketRow(id)).status).toBe('review');
+    expect((await requestsFor(id)).map((row) => [row.status, row.decidedBy])).toEqual([
+      ['pending', null],
+    ]);
+    expect((await runsFor(id)).map((run) => run.occasion)).toEqual(['submission']);
+    expect(await approvalsRecorded(id)).toEqual([]);
+  }
+
+  it('passes a clean version: the run on the detail, one stored per submission and approval', async () => {
+    const market = await submitted();
+    expect(market.review.validation).toMatchObject({ version: 2, result: 'passed' });
+    const res = await approve(market.id, { warningReason: '경고가 없으면 남지 않는다' });
+    expect(res.statusCode, res.body).toBe(200);
+    const runs = await runsFor(market.id);
+    expect(
+      runs.map((run) => [run.occasion, run.contentVersion, run.result, run.warningReason]),
+    ).toEqual([
+      ['submission', 2, 'passed', null],
+      ['approval', 2, 'passed', null],
+    ]);
+    // An approved market is not validated again.
+    expect(detail(res).review.validation).toBeNull();
+    expect(detail(res).review.log[0]).toMatchObject({ warnings: [], warningReason: null });
+  });
+
+  it("warns on a '넘을까' title with an '이상' YES condition: no approval without a reason (AC 2)", async () => {
+    const market = await submitted({
+      title: '기준금리가 3%를 넘을까?',
+      yesCondition: '사건 기한까지 기준금리가 3% 이상이면 YES.',
+    });
+    expect(market.review.validation?.result).toBe('warnings');
+    expect(market.review.validation?.checks.find((c) => c.check === 'titleComparison')).toEqual({
+      check: 'titleComparison',
+      severity: 'warning',
+      passed: false,
+      details: ['title:over', 'yesCondition:atLeast'],
+    });
+    // The submission stored the run it found.
+    expect((await runsFor(market.id)).map((run) => run.result)).toEqual(['warnings']);
+
+    const bare = await approve(market.id);
+    expect(bare.statusCode).toBe(400);
+    expect(errorOf(bare)).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: [{ path: ['warningReason'], message: WARNING_REASON_REQUIRED }],
+    });
+    await expectUntouched(market.id);
+
+    const res = await approve(market.id, { warningReason: ' 제목은 관행대로 넘을까로 둔다 ' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(detail(res).status).toBe('scheduled');
+    const [, run] = await runsFor(market.id);
+    expect(run).toMatchObject({
+      occasion: 'approval',
+      result: 'warnings',
+      warningReason: '제목은 관행대로 넘을까로 둔다',
+      ranBy: reviewer.id,
+    });
+    const [action] = await approvalsRecorded(market.id);
+    expect(action!.payload).toMatchObject({
+      validationRunId: run!.id,
+      warnings: ['titleComparison'],
+      warningReason: '제목은 관행대로 넘을까로 둔다',
+    });
+    expect(detail(res).review.log[0]).toMatchObject({
+      type: 'approved',
+      warnings: ['titleComparison'],
+      warningReason: '제목은 관행대로 넘을까로 둔다',
+    });
+  });
+
+  it('warns when the 예외 칸 has no postponement, and on a 배경 of one sentence (AC 3)', async () => {
+    const market = await submitted({
+      description: '한국은행이 기준금리를 정한다.',
+      delayHandling: '회의가 취소되면 무효다. 결정이 발표되지 않으면 무효로 판정한다.',
+    });
+    const failed = market.review.validation?.checks.filter((check) => !check.passed);
+    expect(failed).toEqual([
+      { check: 'exceptionCases', severity: 'warning', passed: false, details: ['postpone'] },
+      { check: 'backgroundSentences', severity: 'warning', passed: false, details: ['1'] },
+    ]);
+    const bare = await approve(market.id);
+    expect(errorOf(bare).details).toEqual([
+      { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+    ]);
+    await expectUntouched(market.id);
+    // One reason covers every warning of the version.
+    const res = await approve(market.id, { warningReason: '연기는 다음 회의로 본다' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(detail(res).review.log[0]).toMatchObject({
+      warnings: ['exceptionCases', 'backgroundSentences'],
+    });
+  });
+
+  it('refuses a version whose event deadline has passed, whatever reason is sent (AC 4)', async () => {
+    // No order holds the deadline to the close (owner answer A1): it may pass before the close.
+    const market = await submitted({ eventDeadline: iso(Date.now() - HOUR_MS) });
+    expect(market.review.validation).toMatchObject({ result: 'errors' });
+    expect(market.review.validation?.checks.find((c) => !c.passed)).toEqual({
+      check: 'knownResultByDate',
+      severity: 'error',
+      passed: false,
+      details: ['eventDeadline'],
+    });
+    // The submission is not refused for it: its stored run says so.
+    expect((await runsFor(market.id)).map((run) => run.result)).toEqual(['errors']);
+    for (const payload of [{}, { warningReason: '결과는 아직 발표되지 않았다' }]) {
+      const res = await approve(market.id, payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(422);
+      expect(errorOf(res)).toMatchObject({
+        code: 'MARKET_VALIDATION_FAILED',
+        details: [{ path: ['knownResultByDate'], message: 'eventDeadline' }],
+      });
+      await expectUntouched(market.id);
+    }
+  });
+
+  it('refuses a close that breaks the lead close as an error before the reason (AC 1)', async () => {
+    // A close after the scheduled judgement is no row the database stores (its CHECK); a close
+    // inside the lead gap of the announcement is: the order error the approval refuses.
+    const closeAt = new Date(week());
+    const { market } = await createMarketInReview(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      closeAt,
+      scheduledAnnouncementAt: new Date(closeAt.getTime() + 10 * MINUTE_MS),
+      leadCloseGapMinutes: 60,
+    });
+    const shown = detail(await get(marketUrl(market.id), reviewer));
+    expect(shown.review.validation).toMatchObject({ result: 'errors' });
+    expect(shown.review.validation?.checks.find((c) => !c.passed)).toMatchObject({
+      check: 'leadClose',
+      severity: 'error',
+    });
+    const res = await approve(market.id, { warningReason: '발표 직후에도 거래한다' });
+    expect(res.statusCode).toBe(422);
+    expect(errorOf(res)).toMatchObject({
+      code: 'OPEN_ITEMS_MISSING',
+      details: [{ path: ['leadClose'], message: 'leadClose' }],
+    });
+    expect((await marketRow(market.id)).status).toBe('review');
+    expect(await runsFor(market.id)).toEqual([]);
+  });
+
+  it('checks a request pending from before #402, which stored no run, all the same', async () => {
+    const { market } = await createMarketInReview(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      description: '배경이 한 문장이다.',
+    });
+    expect(await runsFor(market.id)).toEqual([]);
+    const bare = await approve(market.id);
+    expect(errorOf(bare).details).toEqual([
+      { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+    ]);
+    const res = await approve(market.id, { warningReason: '배경은 질문으로 충분하다' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await runsFor(market.id)).map((run) => [run.occasion, run.result])).toEqual([
+      ['approval', 'warnings'],
+    ]);
+  });
+
+  it('holds a market to the open items it is held to: M15-D40 (legacy)', async () => {
+    const { market } = await createMarketInReview(t.db, {
+      createdBy: creator.id,
+      categoryId: category.id,
+      legacyOpenItems: true,
+      yesExplanation: '',
+      noExplanation: '',
+      judgementAsOf: '',
+    });
+    const shown = detail(await get(marketUrl(market.id), reviewer));
+    expect(shown.review.validation?.result).toBe('passed');
+    expect((await approve(market.id)).statusCode).toBe(200);
+  });
+
+  it('asks the three items of meaning and refuses the eight of before (AC 5)', async () => {
+    const market = await submitted();
+    const old = await approve(market.id, { checklist: [...MARKET_REVIEW_RECORDED_CHECKLIST] });
+    expect(old.statusCode).toBe(400);
+    expect(errorOf(old).code).toBe('VALIDATION_ERROR');
+    expect(errorOf(old).details?.[0]?.path[0]).toBe('checklist');
+    await expectUntouched(market.id);
+    expect(MARKET_REVIEW_CHECKLIST).toEqual(['knownResult', 'ambiguity', 'independence']);
+    expect((await approve(market.id)).statusCode).toBe(200);
+  });
+});

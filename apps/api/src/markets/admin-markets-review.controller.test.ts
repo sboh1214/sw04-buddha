@@ -35,12 +35,14 @@ import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
+  MARKET_VALIDATION_CHECKS,
   REVIEW_CHECKLIST_INCOMPLETE,
   REVIEW_VERSION_NOT_LATEST,
   floorToMinute,
   marketChannel,
   marketCloseJobId,
   marketOpenJobId,
+  validationSeverity,
   type AdminMarket,
   type AdminMarketReviewItem,
   type Market,
@@ -202,7 +204,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     drafts += 1;
     return {
       title: `기준금리 3% 이하로 인하? ${String(drafts)}`,
-      description: '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다.',
+      description:
+        '한국은행 금융통화위원회는 해마다 여덟 번 기준금리를 정한다. 다음 결정은 사건 기한 전에 나온다.',
       backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       yesExplanation: '기준금리가 3% 이하로 내려간다.',
       noExplanation: '기준금리가 3%보다 높게 남는다.',
@@ -212,7 +215,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       primarySource: { name: '한국은행 보도자료', url: 'https://www.bok.or.kr' },
       judgementAsOf: '한국은행 보도자료 게시 시점 기준.',
       longDelayDays: 14,
-      delayHandling: '장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
+      delayHandling: '사건이 취소되거나 연기되어 장기 지연 기한까지 발표가 없으면 무효로 판정한다.',
       categoryId: category.id,
       scheduledOpenAt: iso(closeMs - 2 * DAY_MS),
       closeAt: iso(closeMs),
@@ -315,6 +318,14 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       .from(schema.approvalRequests)
       .where(eq(schema.approvalRequests.targetId, marketId))
       .orderBy(asc(schema.approvalRequests.requestedAt));
+  }
+  /** The market's stored validation runs (#402), oldest first. */
+  async function validationRunsFor(marketId: string) {
+    return t.db
+      .select()
+      .from(schema.marketValidationRuns)
+      .where(eq(schema.marketValidationRuns.marketId, marketId))
+      .orderBy(asc(schema.marketValidationRuns.ranAt));
   }
   const nicknameOf = async (user: TestUser) => {
     const [profile] = await t.db
@@ -456,11 +467,39 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
             sinceVersion: null,
             changedItems: null,
             editors: null,
+            warnings: null,
+            warningReason: null,
           },
         ],
+        // #402: the 자동 검증 of the version, read at the answer — every check passed.
+        validation: {
+          version: 2,
+          ranAt: expect.any(String) as unknown,
+          result: 'passed',
+          checks: MARKET_VALIDATION_CHECKS.map((check) => ({
+            check,
+            severity: validationSeverity(check),
+            passed: true,
+            details: [],
+          })),
+        },
       });
-      // The detail read on the pool says the same.
-      expect(detail(await get(marketUrl(draft.id))).review).toEqual(shown.review);
+      // The detail read on the pool says the same (its run read then).
+      expect(detail(await get(marketUrl(draft.id))).review).toEqual({
+        ...shown.review,
+        validation: { ...shown.review.validation, ranAt: expect.any(String) as unknown },
+      });
+      // The submission stored its run of the version submitted (#402), at its instant.
+      expect(await validationRunsFor(draft.id)).toEqual([
+        expect.objectContaining({
+          contentVersion: 2,
+          occasion: 'submission',
+          result: 'passed',
+          warningReason: null,
+          ranBy: creator.id,
+          ranAt: event.createdAt,
+        }),
+      ]);
 
       // A market in REVIEW is not public, and nothing told a viewer about it.
       expect((await publicDetail(draft.id)).statusCode).toBe(404);
@@ -576,7 +615,24 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         checklist: [...MARKET_REVIEW_CHECKLIST],
         reason: '검수 통과',
         rejectReason: null,
+        warnings: [],
+        warningReason: null,
       });
+      // #402: the approval's run of the version, stored after the submission's, and named by the
+      // event and the record; past REVIEW the detail runs none.
+      const runs = await validationRunsFor(review.id);
+      expect(runs.map((run) => [run.occasion, run.result, run.ranBy])).toEqual([
+        ['submission', 'passed', creator.id],
+        ['approval', 'passed', third.id],
+      ]);
+      expect(runs[1]!.ranAt).toEqual(event.createdAt);
+      expect(event.payload).toMatchObject({
+        validationRunId: runs[1]!.id,
+        warnings: [],
+        warningReason: null,
+      });
+      expect(action!.payload).toMatchObject({ validationRunId: runs[1]!.id });
+      expect(shown.review.validation).toBeNull();
 
       // SCHEDULED is public (#173 item 12): the status is published with the transition's key.
       await waitForMessages(received, 1, 'market:status of the approval');
@@ -1232,6 +1288,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         sinceVersion: null,
         changedItems: null,
         editors: null,
+        warnings: null,
+        warningReason: null,
       });
       // A draft is not public before or after: nothing is published.
       await sleep(100);
@@ -1570,6 +1628,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         sinceVersion: null,
         changedItems: null,
         editors: null,
+        warnings: null,
+        warningReason: null,
       });
       // No new 내용 버전 (#399, M15-D10: the scheduled open changes with a reason, not a review).
       expect(shown.review.contentVersion.version).toBe(market.review.contentVersion.version);
@@ -2024,6 +2084,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       editors: [await actorOf(creator), await actorOf(second)],
       sameCondition: listed,
       log: [],
+      validation: expect.objectContaining({ version: 5, result: 'passed' }) as unknown,
     });
     // From the open one: the other unfinished ones, never the draft (not yet in review).
     const openOne = listed.find((row) => row.status === 'open')!;

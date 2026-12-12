@@ -27,6 +27,7 @@ import {
 import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
+  WARNING_REASON_REQUIRED,
   PRICE_PROTECTION_TICKS_SETTING,
   SEED_OPENING_CHUNK_MAX,
   floorToMinute,
@@ -899,6 +900,69 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       },
     ]);
     expect((await requestsFor(market.id)).map((row) => row.status)).toEqual(['pending']);
+  });
+
+  it('leaves a market the 자동 검증 warns on, or finds an error in, in review for its own approval (#402)', async () => {
+    const batchId = randomUUID();
+    // A 예외 칸 that says nothing of postponement or missing data; an event deadline passed.
+    const warned = await seedMarket({ delayHandling: '경기가 취소되면 무효로 판정한다.' });
+    const known = await seedMarket({ eventDeadline: new Date(Date.now() - 60 * 60 * 1000) });
+    const clean = await seedMarket();
+    const items = await prepared(batchId, [warned.id, known.id, clean.id]);
+    // The prepare stored each submission's run, whatever it found.
+    const results = await t.db
+      .select({
+        marketId: schema.marketValidationRuns.marketId,
+        result: schema.marketValidationRuns.result,
+      })
+      .from(schema.marketValidationRuns);
+    expect(Object.fromEntries(results.map((row) => [row.marketId, row.result]))).toEqual({
+      [warned.id]: 'warnings',
+      [known.id]: 'errors',
+      [clean.id]: 'passed',
+    });
+
+    // The bulk approval sends no 경고 무시 사유 (ADR-0224 decision 6, I-7).
+    const res = await approve(third, batchId, items);
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    const answer = data<SeedOpeningApproveAnswer>(res).results;
+    expect(answer.map((result) => [result.marketId, result.outcome, result.error])).toEqual([
+      [
+        warned.id,
+        'refused',
+        {
+          code: 'VALIDATION_ERROR',
+          field: 'warningReason',
+          reason: WARNING_REASON_REQUIRED,
+          missingItems: [],
+        },
+      ],
+      [
+        known.id,
+        'refused',
+        {
+          code: 'MARKET_VALIDATION_FAILED',
+          field: 'knownResultByDate',
+          reason: 'eventDeadline',
+          missingItems: [],
+        },
+      ],
+      [clean.id, expect.stringMatching(/^(opened|scheduled)$/), null],
+    ]);
+    for (const id of [warned.id, known.id]) {
+      expect((await requestsFor(id)).map((row) => row.status)).toEqual(['pending']);
+    }
+    // The single approval takes the warned one with a reason.
+    const single = await post(`/api/v1/admin/markets/${warned.id}/approve`, third, {
+      requestId: items[0]!.requestId,
+      version: (
+        await t.db.select().from(schema.markets).where(eq(schema.markets.id, warned.id))
+      )[0]!.contentVersion,
+      checklist: [...MARKET_REVIEW_CHECKLIST],
+      reason: '하나씩 검수 통과',
+      warningReason: '연기된 경기는 취소와 같이 본다',
+    });
+    expect(single.statusCode, single.body).toBe(200);
   });
 
   it('answers a market an overlapping approve of the same chunk decided as already approved, never refused', async () => {

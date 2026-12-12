@@ -37,12 +37,16 @@ import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
+  WARNING_REASON_REQUIRED,
+  failedChecks,
   MARKET_TAGS_MIN,
   PRICE_PROTECTION_TICKS_SETTING,
   REVIEW_VERSION_NOT_LATEST,
   marketSlugSchema,
   missingOpenItems,
   rulesEditedPayload,
+  validateMarket,
+  validationResult,
   sameTimeItem,
   seedOpeningCloseLeadOk,
   serializeCoinAmount,
@@ -73,7 +77,12 @@ import {
   type MarketSubmittedPayload,
   type MarketSummary,
   type MarketTimeItems,
+  type MarketValidationCheck,
+  type MarketValidationOccasion,
+  type MarketValidationRun,
+  type MarketValidationWarningCheck,
   type OpenItem,
+  type OpenItemsInput,
   type RejectMarketReviewBody,
   type RescheduleMarketOpenBody,
   type SetMarketLiquidityBody,
@@ -364,24 +373,111 @@ function assertOpenItems(
   category: CategorySelectability,
   gapMinutes: number | null,
   priceProtectionTicks: number | null,
-): void {
-  const input = {
+): OpenItemsInput {
+  const input = openItemsInputOf(
+    row,
+    tags,
+    sources,
+    category.found && category.reason === null,
+    gapMinutes,
+    priceProtectionTicks,
+  );
+  const missing = missingOpenItems(input);
+  if (missing.length > 0) {
+    throw openItemsMissing(missing, category, timeRuleViolations(input, gapMinutes));
+  }
+  return input;
+}
+
+/**
+ * What the open-items check and the 자동 검증 (#402) read of `row` as it is stored: the title and
+ * every rule item, the times and the close, whether its category may hold a new market, its tag
+ * count, the gap and the 가격 보호 폭 it is held to, its liquidity version and 담당 관리자, and
+ * `legacy_open_items` (M15-D40).
+ */
+function openItemsInputOf(
+  row: MarketRow,
+  tags: readonly string[],
+  sources: MarketSources,
+  categorySelectable: boolean,
+  gapMinutes: number | null,
+  priceProtectionTicks: number | null,
+): OpenItemsInput {
+  return {
     title: row.title,
     legacyOpenItems: row.legacyOpenItems,
     ...ruleItemsOf(row, sources),
     ...timesOf(row),
     closeAt: row.closeAt.toISOString(),
-    categorySelectable: category.found && category.reason === null,
+    categorySelectable,
     tagCount: tags.length,
     leadCloseGapMinutes: gapMinutes,
     priceProtectionTicks,
     liquidityVersion: row.currentLiquidityVersion,
     assignedAdminId: row.assignedAdminId,
   };
-  const missing = missingOpenItems(input);
-  if (missing.length > 0) {
-    throw openItemsMissing(missing, category, timeRuleViolations(input, gapMinutes));
-  }
+}
+
+/**
+ * The 자동 검증 of the approved version found an error (#402, ADR-0224; M15-D9): one issue per failed
+ * error check in MARKET_VALIDATION_CHECKS order, its path the check and its message what the check
+ * named, joined by ', ' (`MarketValidationCheck.details`).
+ */
+function validationFailed(checks: readonly MarketValidationCheck[]): AppError {
+  const errors = failedChecks(checks, 'error');
+  return new AppError('MARKET_VALIDATION_FAILED', {
+    message: `The automatic validation found errors: ${errors.map((c) => c.check).join(', ')}`,
+    details: errors.map((check) => ({ path: [check.check], message: check.details.join(', ') })),
+  });
+}
+
+/**
+ * `AdminMarket.review.validation` (#402, ADR-0224): the run of the current 내용 버전 of a draft or a
+ * market in REVIEW at the read — what the approval runs again at its decision instant — on the
+ * server's clock; null in any other status (an approved market is not validated again). Not
+ * stored: a read writes nothing.
+ */
+function currentValidation(row: MarketRow, input: OpenItemsInput): MarketValidationRun | null {
+  if (row.status !== 'draft' && row.status !== 'review') return null;
+  const ranAt = new Date();
+  const checks = validateMarket(input, ranAt.getTime());
+  return {
+    version: row.contentVersion,
+    ranAt: ranAt.toISOString(),
+    result: validationResult(checks),
+    checks,
+  };
+}
+
+/**
+ * Stores a validation run of `row`'s current 내용 버전 (`market_validation_runs`, #402, ADR-0224):
+ * its checks, their result and, on an approval with warnings, the 경고 무시 사유. Answers its id.
+ */
+async function recordValidationRun(
+  tx: Tx,
+  row: MarketRow,
+  run: {
+    occasion: MarketValidationOccasion;
+    checks: MarketValidationCheck[];
+    warningReason: string | null;
+    by: string;
+    at: Date;
+  },
+): Promise<string> {
+  const [stored] = await tx
+    .insert(schema.marketValidationRuns)
+    .values({
+      marketId: row.id,
+      contentVersion: row.contentVersion,
+      occasion: run.occasion,
+      result: validationResult(run.checks),
+      checks: run.checks,
+      warningReason: run.warningReason,
+      ranBy: run.by,
+      ranAt: run.at,
+    })
+    .returning({ id: schema.marketValidationRuns.id });
+  return stored!.id;
 }
 
 /** Two tag lists are one when they name the same tags in the same order (`tagKey`). */
@@ -1140,7 +1236,14 @@ export class MarketAdminService {
     const category = await readCategorySelectability(tx, current.categoryId);
     const leadCloseGapMinutes = await this.leadCloseGap(tx, current);
     const priceProtectionTicks = await this.priceProtection(tx, current);
-    assertOpenItems(current, tags, sources, category, leadCloseGapMinutes, priceProtectionTicks);
+    const input = assertOpenItems(
+      current,
+      tags,
+      sources,
+      category,
+      leadCloseGapMinutes,
+      priceProtectionTicks,
+    );
     const request = await this.approvals.request(
       {
         kind: MARKET_REVIEW_APPROVAL_KIND,
@@ -1184,6 +1287,16 @@ export class MarketAdminService {
       payload: { approvalId: request.id, after: snapshot(row, tags, sources), ...markOf(mark) },
       createdAt: now,
     });
+    // #402 (ADR-0224): the run of the version submitted, at the gap and 가격 보호 폭 the submission
+    // stored — a record; an error refuses the approval, not the submission (the approval runs the
+    // checks again on the version it approves).
+    await recordValidationRun(tx, row, {
+      occasion: 'submission',
+      checks: validateMarket(input, now.getTime()),
+      warningReason: null,
+      by: adminId,
+      at: now,
+    });
     return { row, request, tags, sources };
   }
 
@@ -1196,13 +1309,19 @@ export class MarketAdminService {
    * Then the request the admin reviewed, which must still be the pending one
    * (`assertReviewedRequest`: a market sent back and submitted again is a new request), then the
    * open-items check again at the gap the submission stored — a category hidden since refuses it
-   * (OPEN_ITEMS_MISSING) — and a close still ahead (`closeAt`). The checklist was complete when the
+   * (OPEN_ITEMS_MISSING) — and a close still ahead (`closeAt`). Then the 자동 검증 of the version
+   * approved at the decision instant (#402, ADR-0224; M15-D9): an error refuses the approval
+   * whatever is sent (MARKET_VALIDATION_FAILED — the source addresses, a result the dates show
+   * known), a warning without a 경고 무시 사유 refuses it on `warningReason`
+   * (WARNING_REASON_REQUIRED), and the run is stored (`market_validation_runs`) with the reason of
+   * its warnings. The checklist — the three items of meaning since #402 — was complete when the
    * body parsed (VALIDATION_ERROR on `checklist` before anything is read); the `approved` event and
    * `market_approve` keep it in MARKET_REVIEW_CHECKLIST order, with the request and the reason the
    * request's decision keeps too, and the record of N07 §4.3 (MarketApprovedPayload): the approved
    * version, its author (the creator), the one the market's previous approval approved, the items
    * the versions between changed and the admins who made them (`approvedContentChanges`; null
-   * where an edit from before #399 left them unrecorded). Any one admin approves — the creator,
+   * where an edit from before #399 left them unrecorded), and the run with the warnings it passed
+   * and their reason (#402). Any one admin approves — the creator,
    * an editor and the submitter too (ADR-0219, N07 §4.3: the review is one admin's,
    * ONE_ADMIN_APPROVAL_KINDS; they stay a record in `AdminMarket.review` and the 검수 기록);
    * ApprovalService still refuses a non-admin (FORBIDDEN) and a request decided or retracted
@@ -1241,7 +1360,7 @@ export class MarketAdminService {
       const tags = await marketTagNames(tx, id);
       const sources = await readMarketSources(tx, id);
       const category = await readCategorySelectability(tx, current.categoryId);
-      assertOpenItems(
+      const input = assertOpenItems(
         current,
         tags,
         sources,
@@ -1252,6 +1371,28 @@ export class MarketAdminService {
       const decided = await this.approvals.approve(adminId, request.id, body.reason, tx);
       const now = decisionInstant(decided);
       assertFutureCloseAt(current.closeAt, now);
+      // #402 (ADR-0224; M15-D9): the 자동 검증 of the version approved, at the decision instant. An
+      // error refuses whatever reason is sent; a warning passes with a 경고 무시 사유 only.
+      const checks = validateMarket(input, now.getTime());
+      if (validationResult(checks) === 'errors') throw validationFailed(checks);
+      const warnings = failedChecks(checks, 'warning').map(
+        (check) => check.check as MarketValidationWarningCheck,
+      );
+      const warningReason = warnings.length === 0 ? null : (body.warningReason ?? null);
+      if (warnings.length > 0 && warningReason === null) {
+        throw fieldError(
+          'warningReason',
+          `The version has warnings: ${warnings.join(', ')}`,
+          WARNING_REASON_REQUIRED,
+        );
+      }
+      const validationRunId = await recordValidationRun(tx, current, {
+        occasion: 'approval',
+        checks,
+        warningReason,
+        by: adminId,
+        at: now,
+      });
       // What changed to the approved version since the market's last approval, if any (a market
       // sent back from SCHEDULED, edited and approved again), else since version 1 — unrecorded
       // (null) where an edit from before #399 falls in between.
@@ -1271,6 +1412,9 @@ export class MarketAdminService {
         changedItems: changes.changedItems,
         editorIds: changes.editorIds,
         ...(namedAdmin === null ? {} : { assignedAdminId: namedAdmin }),
+        validationRunId,
+        warnings,
+        warningReason,
       } satisfies MarketApprovedPayload;
       const scheduled = await this.transition(tx, current, {
         to: 'scheduled',
@@ -2171,6 +2315,14 @@ export class MarketAdminService {
 
     const leadCloseGapMinutes = await this.leadCloseGap(executor, row);
     const priceProtectionTicks = await this.priceProtection(executor, row);
+    const openItems = openItemsInputOf(
+      row,
+      tags,
+      sources,
+      unselectable === null,
+      leadCloseGapMinutes,
+      priceProtectionTicks,
+    );
     const ruleVersions = await readAdminRuleVersions(executor, row.id);
     const liquidity = await readAdminMarketLiquidity(executor, row);
     const judgementDelays = await readJudgementDelays(executor, row.id);
@@ -2195,23 +2347,14 @@ export class MarketAdminService {
       openInterest,
       settlementSteps: toSettlementSteps(stepRows),
       events: events.map(toMarketEvent),
-      missingOpenItems: missingOpenItems({
-        title: row.title,
-        legacyOpenItems: row.legacyOpenItems,
-        ...ruleItemsOf(row, sources),
-        ...timesOf(row),
-        closeAt: row.closeAt.toISOString(),
-        categorySelectable: unselectable === null,
-        tagCount: tags.length,
-        leadCloseGapMinutes,
-        priceProtectionTicks,
-        liquidityVersion: row.currentLiquidityVersion,
-        assignedAdminId: row.assignedAdminId,
-      }),
+      missingOpenItems: missingOpenItems(openItems),
       leadCloseGapMinutes,
       priceProtectionTicks,
       assignedAdmin: await readAssignedAdmin(executor, row),
-      review: await readMarketReview(executor, row),
+      review: {
+        ...(await readMarketReview(executor, row)),
+        validation: currentValidation(row, openItems),
+      },
       supplement: await readMarketSupplement(executor, row.id, ruleVersions),
       pause: await readMarketPause(executor, row.id),
       cancel: await readMarketCancel(executor, row.id),

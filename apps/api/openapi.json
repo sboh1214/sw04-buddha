@@ -10602,7 +10602,7 @@
             }
           },
           "422": {
-            "description": "OPEN_ITEMS_MISSING",
+            "description": "OPEN_ITEMS_MISSING | MARKET_VALIDATION_FAILED",
             "content": {
               "application/json": {
                 "schema": {
@@ -10627,7 +10627,7 @@
             "session": []
           }
         ],
-        "summary": "review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open",
+        "summary": "review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, a warning passes with a warningReason only. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open",
         "tags": [
           "admin"
         ]
@@ -17354,7 +17354,7 @@
             "session": []
           }
         ],
-        "summary": "Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, each through the single approval (which opens a market whose scheduled open has come); per-market results in the order sent",
+        "summary": "Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, each through the single approval (which opens a market whose scheduled open has come) with no warningReason, so a market the automatic validation warns on or finds an error in is refused and stays in review; per-market results in the order sent",
         "tags": [
           "admin"
         ]
@@ -34897,6 +34897,7 @@
           "ACCOUNT_CLOSED",
           "PROPOSAL_LIMITED",
           "OPEN_ITEMS_MISSING",
+          "MARKET_VALIDATION_FAILED",
           "DISPUTE_NOT_ALLOWED",
           "ORDER_INTAKE_CLOSED",
           "MARKET_MAKER_CONTROL_NOT_ALLOWED",
@@ -43300,6 +43301,14 @@
             "items": {
               "$ref": "#/components/schemas/MarketReviewLogEntry"
             }
+          },
+          "validation": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MarketValidationRun"
+              }
+            ]
           }
         },
         "required": [
@@ -43308,7 +43317,8 @@
           "createdBy",
           "editors",
           "sameCondition",
-          "log"
+          "log",
+          "validation"
         ],
         "additionalProperties": false
       },
@@ -43505,7 +43515,7 @@
             "nullable": true,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/MarketReviewChecklistItem"
+              "$ref": "#/components/schemas/MarketReviewRecordedChecklistItem"
             }
           },
           "scheduledOpenBefore": {
@@ -43553,6 +43563,17 @@
             "items": {
               "$ref": "#/components/schemas/AdminAccountActor"
             }
+          },
+          "warnings": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketValidationCheckCode"
+            }
+          },
+          "warningReason": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -43570,7 +43591,9 @@
           "author",
           "sinceVersion",
           "changedItems",
-          "editors"
+          "editors",
+          "warnings",
+          "warningReason"
         ],
         "additionalProperties": false
       },
@@ -43598,7 +43621,7 @@
           "other"
         ]
       },
-      "MarketReviewChecklistItem": {
+      "MarketReviewRecordedChecklistItem": {
         "type": "string",
         "enum": [
           "knownResult",
@@ -43610,6 +43633,86 @@
           "independence",
           "liquidity"
         ]
+      },
+      "MarketValidationCheckCode": {
+        "type": "string",
+        "enum": [
+          "requiredItems",
+          "timeOrder",
+          "leadClose",
+          "sourceUrl",
+          "knownResultByDate",
+          "titleComparison",
+          "exceptionCases",
+          "backgroundSentences"
+        ]
+      },
+      "MarketValidationRun": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "ranAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "warnings",
+              "errors"
+            ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketValidationCheck"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "ranAt",
+          "result",
+          "checks"
+        ],
+        "additionalProperties": false
+      },
+      "MarketValidationCheck": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/MarketValidationCheckCode"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "check",
+          "severity",
+          "passed",
+          "details"
+        ],
+        "additionalProperties": false
       },
       "AdminMarketSupplement": {
         "type": "object",
@@ -45765,6 +45868,11 @@
             "minLength": 1,
             "maxLength": 500
           },
+          "warningReason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
           "expectedAccountId": {
             "type": "string",
             "minLength": 1,
@@ -45777,6 +45885,14 @@
           "checklist",
           "reason",
           "expectedAccountId"
+        ]
+      },
+      "MarketReviewChecklistItem": {
+        "type": "string",
+        "enum": [
+          "knownResult",
+          "ambiguity",
+          "independence"
         ]
       },
       "RejectMarketReviewBody": {
