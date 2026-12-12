@@ -928,8 +928,9 @@ describe('excluded features in stored data (#113)', () => {
   });
 
   it('names the validation runs, their CHECKs, index and stored codes, each read above (#402)', () => {
-    // ADR-0224, migration 0092: the 자동 검증 기록 — a run of a market's 내용 버전 at its submission
-    // or approval, its checks (jsonb: the codes below), result and 경고 무시 사유.
+    // ADR-0224, migration 0092: the 자동 검증 기록 — a run of a market's 내용 버전 at the draft
+    // write that made it, its submission or its approval, its checks (jsonb: the codes below),
+    // result and 경고 무시 사유.
     expect(storageNames()).toEqual(
       expect.arrayContaining([
         { where: 'table', name: 'market_validation_runs' },

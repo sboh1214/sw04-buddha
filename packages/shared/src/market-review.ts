@@ -256,8 +256,8 @@ export const approveMarketReviewBodySchema = z
      * 경고 무시 사유 (#402, ADR-0224; M15-D9 '경고(사유를 남기면 진행)', N07 §9): required when the
      * server's run of the version at the approval finds a warning — else VALIDATION_ERROR on
      * `warningReason`, WARNING_REASON_REQUIRED — and recorded with the warnings it passed. One
-     * reason for every warning of the version. Not recorded when there is none. No reason passes
-     * an error: the approval is refused (MARKET_VALIDATION_FAILED).
+     * reason for every warning of the version (a reading, ADR-0224 I-8). Not recorded when there
+     * is none. No reason passes an error: the approval is refused (MARKET_VALIDATION_FAILED).
      */
     warningReason: approvalReasonSchema.optional(),
     expectedAccountId: expectedAccountIdSchema,

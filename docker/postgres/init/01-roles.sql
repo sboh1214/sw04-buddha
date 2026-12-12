@@ -161,6 +161,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- dispatcher's progress): an admin alert is never changed or removed; a delivery is never removed,
 -- no app write moves it to another alert, account or channel, and the column grant is enough for
 -- the dispatcher's row lock (ADR-0218).
--- 0092 (#402: market_validation_runs: UPDATE, DELETE): a 자동 검증 run, stored at a review
--- submission and an approval, is a record — never changed or removed (ADR-0224).
+-- 0092 (#402: market_validation_runs: UPDATE, DELETE): a 자동 검증 run, stored at a draft write
+-- that makes a new 내용 버전, at a review submission and at an approval, is a record — never
+-- changed or removed (ADR-0224).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.
