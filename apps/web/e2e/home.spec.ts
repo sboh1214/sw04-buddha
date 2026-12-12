@@ -66,7 +66,8 @@ function scheduledCardIds(page: Page): Promise<(string | null)[]> {
  * The 개장 예정 section's cards are the API's first page of the same query, in its order
  * (`GET /markets?status=scheduled&sort=closing`, the category's; ADR-0210). Checked against the
  * data, not an assumed first place: what closes before a market there depends on the database — one
- * seeded a day or more earlier still has seed 개장 예정 markets closing within hours.
+ * seeded before ADR-0227 (whose seed made 개장 예정 markets of its own) may still have seed 개장
+ * 예정 markets closing within hours; one seeded since has seed drafts only, which it never lists.
  */
 async function expectScheduledOrder(
   page: Page,
@@ -87,8 +88,9 @@ const SCHEDULED_LIST_PATH = '/api/v1/markets';
 /**
  * Whether a 개장 예정 market is on the first page of its category's section — the page the server
  * renders — reading the API's pages (`GET /markets?status=scheduled&sort=closing`) until it turns
- * up. A database seeded more than a day earlier may hold more than a page of the seed's 개장 예정
- * markets that close before it (ADR-0211's list closes many at 2026-12-31 23:59:59 KST).
+ * up. A database seeded before ADR-0227 may hold more than a page of the seed's 개장 예정 markets
+ * that close before it (ADR-0211's list closes many at 2026-12-31 23:59:59 KST); since ADR-0227 the
+ * seed inserts drafts only.
  */
 async function onFirstScheduledPage(
   request: APIRequestContext,
@@ -413,11 +415,12 @@ test.describe('탐색 홈', () => {
     request,
   }) => {
     // In home.spec's own category (helpers.ts `topLevelCategory`), where no other spec makes a
-    // 개장 예정 market: closing in three hours, it comes before every market the seed shows as 개장
-    // 예정 (ADR-0210, ADR-0211) on a freshly seeded database, but a database kept between runs may
-    // have seed ones closing sooner — more than a page of them, near 2026-12-31 — so the order is
-    // checked against the API (`expectScheduledOrder`, the first page) before 더 보기 brings the
-    // card (`showScheduledCard`), and the server's HTML has the card only when the API's first page
+    // 개장 예정 market: closing in three hours, it is first on a database seeded since ADR-0227
+    // (the seed inserts drafts only, which no member list shows), but a database seeded before it
+    // and kept between runs may have the seed's 개장 예정 markets (ADR-0210, ADR-0211) closing
+    // sooner — more than a page of them, near 2026-12-31 — so the order is checked against the
+    // API (`expectScheduledOrder`, the first page) before 더 보기 brings the card
+    // (`showScheduledCard`), and the server's HTML has the card only when the API's first page
     // does. Sent back to a draft at the end, so it never opens there.
     const market = await createScheduledMarket(admin, { topLevelCategory: 2 });
     const { leaf } = await marketCategoryOf(admin, 2);

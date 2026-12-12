@@ -880,7 +880,8 @@ async function seedMarkets(db: Db, adminId: string, insert: boolean): Promise<vo
       // function of the calendar (every cutoff is a fixed date, the last on 2027-03-31, so a
       // fresh seed run after it would insert nothing at all). Submitting it for review (#78) is refused until an admin
       // moves the close time (관리자 → 시장 상세 → 수정). The real fix is fresh copy (Q-M3-4),
-      // under a new slug.
+      // under a new slug — which, since ADR-0227, a database reaches only through a reset (#149):
+      // the seed inserts no seed market into one holding markets past its drafts.
       console.warn(
         `[db:seed] market ${seed.slug}: closeAt ${seed.closeAt} is already past — it cannot be submitted for review until its close time is moved forward (관리자 → 시장 상세 → 수정); refresh the seed copy`,
       );

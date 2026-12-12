@@ -111,8 +111,9 @@ export type MarketReviewLogEntry = components['schemas']['MarketReviewLogEntry']
 export type AdminMarketReviewItem = components['schemas']['AdminMarketReviewItem'];
 /**
  * 시드 시장 일괄 개장 (ADR-0213): the summary (`GET /admin/seed-opening` — the counts by state, what
- * the excluded ones miss, the creators and the batches), one batch, one seed 개장 예정 market by
- * state, one pending review of a batch, and each write's body and per-market result.
+ * the excluded ones miss, the creators and the batches), one batch, one seed market the tool takes
+ * by state (ADR-0227: an unedited seed draft, or a seed 개장 예정 market of a seed before it), one
+ * pending review of a batch, and each write's body and per-market result.
  */
 export type AdminSeedOpening = components['schemas']['AdminSeedOpening'];
 export type AdminSeedOpeningBatch = components['schemas']['AdminSeedOpeningBatch'];

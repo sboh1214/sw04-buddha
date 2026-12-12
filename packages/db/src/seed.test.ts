@@ -2166,9 +2166,11 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(output.stdout).not.toContain("holds markets past the seed's drafts —");
 
       // Every one a draft, so in no status a member sees (PUBLIC_MARKET_STATUSES: the public list
-      // and every public route), its one event the seed's insert, its content the seed's
-      // (내용 버전 1), held to the items as they stood before #400 (M15-D40) and naming no 담당
-      // 관리자 (its approval names the approving admin).
+      // and every public route filter on it; the API's AC2 case in
+      // admin-seed-opening.controller.test.ts reads the member list and the 개장 예정 section's
+      // query over the seed's own drafts and finds none), its one event the seed's insert, its
+      // content the seed's (내용 버전 1), held to the items as they stood before #400 (M15-D40)
+      // and naming no 담당 관리자 (its approval names the approving admin).
       for (const row of all) {
         expect(row, row.slug).toMatchObject({
           status: 'draft',
@@ -2213,11 +2215,20 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       runSeed();
       const before = (await statusRows()).length;
       expect(before).toBe(SEED_MARKET_COUNT);
+      const start = await clockMs();
       const lines = runSeedIo({ displayMarkets: true }).stdout.split(NEWLINE);
+      const end = await clockMs();
       const after = await statusRows();
-      expect(after.length).toBeGreaterThan(before);
+      const added = after.length - before;
+      // Not in use: every display entry is inserted or skipped for its close alone, none counted as
+      // not inserted. The entries closing more than a day after the run are inserted, held between
+      // the two clock reads as in AC1, so the case holds on any date (after the list's closes too).
+      expect(lines).toContain(displayLine(added, 0, DISPLAY_COUNT - added));
+      const dueBy = (at: number) =>
+        SEED_DISPLAY_MARKETS.filter((seed) => Date.parse(seed.closeAt) - at > DAY_MS).length;
+      expect(added).toBeGreaterThanOrEqual(dueBy(end));
+      expect(added).toBeLessThanOrEqual(dueBy(start));
       expect(after.every((row) => row.status === 'draft')).toBe(true);
-      expect(lines.some((line) => line.startsWith('[db:seed] display markets'))).toBe(true);
       expect(lines.join('\n')).not.toContain('not inserted —');
     }, 180_000);
 
@@ -2239,20 +2250,22 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         )[0]!.id;
       // … and display markets opened by their reviews (ADR-0214) and, as a database seeded before
       // ADR-0227 has them, still the seed's 개장 예정 (ADR-0210, both shapes). The display list's
-      // other slugs are missing, many of them closing more than a day ahead: an empty database
-      // would get them.
+      // other slugs are missing. The in-use gate comes before the one-day rule, so each counts as
+      // not inserted, none as closing within a day, on any date (the line below). The five made
+      // here keep their own close when it is later than three to seven days after the database
+      // clock and take that instead otherwise, so the case runs after the list's closes too.
       const now = await clockMs();
-      const ahead = SEED_DISPLAY_MARKETS.filter(
-        (seed) => Date.parse(seed.closeAt) - now > 3 * DAY_MS,
-      );
-      expect(ahead.length).toBeGreaterThan(5);
+      const ahead = SEED_DISPLAY_MARKETS.slice(0, 5).map((seed, index) => ({
+        ...seed,
+        closeAt: new Date(Math.max(Date.parse(seed.closeAt), now + (3 + index) * DAY_MS)),
+      }));
       for (const seed of ahead.slice(0, 3)) {
         await createOpenedMarket(t.db, {
           slug: seed.slug,
           title: seed.title,
           categoryId: await leafId(seed.category),
           createdBy: adminId,
-          closeAt: new Date(seed.closeAt),
+          closeAt: seed.closeAt,
         });
       }
       for (const [index, seed] of ahead.slice(3, 5).entries()) {
@@ -2261,7 +2274,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           title: seed.title,
           categoryId: await leafId(seed.category),
           createdBy: adminId,
-          closeAt: new Date(seed.closeAt),
+          closeAt: seed.closeAt,
           shape: index === 0 ? 'created' : 'promoted',
         });
       }

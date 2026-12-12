@@ -78,6 +78,26 @@ const LISTS = [
   ['SEED_DISPLAY_MARKETS', SEED_DISPLAY_MARKETS],
 ] as const;
 
+/**
+ * N07 §4.1 '데이터 미발표와 조건 미충족을 구분한다' (ADR-0227 I-11): in a market asking whether
+ * something happens by its deadline (its NO condition '… 않으면 NO'), a sentence of the 예외 칸 that
+ * starts from the event's own report, announcement or notice not being posted and ends in 무효 —
+ * no such report is what the NO condition calls NO. Each as `<slug>: <sentence>`. A check of the
+ * wording the reviews found (ADR-0227 I-11), not of the meaning: the 자동 검증 does not read it.
+ */
+function unannouncedVoid(list: readonly SeedMarket[]): string[] {
+  const byDeadline = /않(았)?으면 NO/;
+  const unannounced = /(보도|발표|소식|공지|공고)[^.]*게시되지 않(아|았)/;
+  return list.flatMap((market) =>
+    byDeadline.test(market.noCondition)
+      ? market.delayHandling
+          .split(/(?<=다\.)\s/)
+          .filter((sentence) => sentence.includes('무효') && unannounced.test(sentence))
+          .map((sentence) => `${market.slug}: ${sentence}`)
+      : [],
+  );
+}
+
 describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
   it.each(LISTS)('%s warns of nothing at any run clock', (_name, list) => {
     expect(list.length).toBeGreaterThan(0);
@@ -85,6 +105,31 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
     for (const now of RUN_CLOCKS) {
       expect(findings(list, now, 'warning'), now.toISOString()).toEqual([]);
     }
+  });
+
+  it.each(LISTS)('%s never reads an event left unannounced as VOID (I-11)', (_name, list) => {
+    expect(unannouncedVoid(list)).toEqual([]);
+  });
+
+  it('catches an event left unannounced read as VOID, and not a result left unposted', () => {
+    const base = SEED_MARKETS[0]!;
+    const unannounced: SeedMarket = {
+      ...base,
+      noCondition: '사건 기한까지 공연이 한 회도 열리지 않았으면 NO입니다.',
+      delayHandling:
+        '1차 출처에 공연 소식이 게시되지 않아 확인할 수 없으면 대체 출처를 확인하며, 어디에서도 확인할 수 없으면 무효(VOID)로 판정합니다.',
+    };
+    // A result the deadline brings (its NO condition names no event left undone): its own
+    // results not posted is 자료 미발표, VOID.
+    const result: SeedMarket = {
+      ...base,
+      noCondition: '발표된 수상작에 이 작품이 없으면 NO입니다.',
+      delayHandling:
+        '어디에도 수상작 발표가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다.',
+    };
+    expect(unannouncedVoid([unannounced, result])).toEqual([
+      `${base.slug}: ${unannounced.delayHandling}`,
+    ]);
   });
 
   it.each(LISTS)('%s errs in nothing before its closes', (_name, list) => {

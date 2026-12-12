@@ -1103,6 +1103,38 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       noCategory: 0,
       inUse: 0,
     });
+    // AC1 '회원 목록에 없다' through the member list itself, not only its status set: under the lists'
+    // own top level neither every public status nor the 개장 예정 section's query (the home's,
+    // ADR-0210) returns one of them, and none of them comes back by id or by its own route.
+    const memberList = async (query: string) => {
+      const res = await t.app.inject({ method: 'GET', url: `/api/v1/markets?${query}` });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<Page<{ id: string }>>().data;
+    };
+    const inRoot = `category=${root.slug}`;
+    expect(await memberList(`status=all&${inRoot}`)).toEqual([]);
+    expect(await memberList(`status=scheduled&sort=closing&${inRoot}`)).toEqual([]);
+    const seededIds = (
+      await t.db
+        .select({ id: schema.markets.id })
+        .from(schema.markets)
+        .where(
+          inArray(
+            schema.markets.slug,
+            lists.map((seed) => seed.slug),
+          ),
+        )
+    ).map((row) => row.id);
+    expect(seededIds).toHaveLength(lists.length);
+    expect(
+      await memberList(
+        seededIds
+          .slice(0, 50)
+          .map((id) => `ids=${id}`)
+          .join('&'),
+      ),
+    ).toEqual([]);
+    expect((await publicDetail(seededIds[0]!)).statusCode).toBe(404);
 
     // Every seed draft is the tool's and none is held back by what it is: each one eligible — no
     // close too soon, no open item missing, no date showing the result known and no 자동 검증
@@ -1224,8 +1256,11 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       );
     expect(approvals.map((row) => row.targetId).sort()).toEqual([...eligible].sort());
     expect(new Set(approvals.map((row) => row.adminId))).toEqual(new Set([creator.id]));
-    // Public as 개장 예정 by its review.
+    // Public as 개장 예정 by its review: the queries that returned none above now return them.
     expect((await publicDetail(eligible[0]!)).statusCode).toBe(200);
+    expect(
+      (await memberList(`status=scheduled&sort=closing&limit=100&${inRoot}`)).length,
+    ).toBeGreaterThan(0);
   }, 180_000);
 
   it('refuses a request outside the batch or no longer pending, and decides the rest, by its preparer too', async () => {
