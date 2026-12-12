@@ -22,6 +22,7 @@ import {
   PRICE_MIN,
   TICKS_MAX_POINTS,
 } from './constants.js';
+import { approvalReasonSchema } from './approvals.js';
 import { expectedAccountIdSchema, namesAFieldBesideAccount } from './expected-account.js';
 import { marketTitleSchema, ruleItemFields, timeItemFields } from './market-fields.js';
 import { adminMarketDisputesSchema } from './market-dispute.js';
@@ -1244,13 +1245,24 @@ export type CreateMarketBody = z.infer<typeof createMarketBodySchema>;
  * the edit releases its approval first (SCHEDULED → REVIEW) — and its category, tags and image,
  * which release nothing; its scheduled open moves by `rescheduleMarketOpenBodySchema`, with a
  * reason (SCHEDULED_OPEN_CHANGE_WITH_REASON), and its slug stays. A seed 개장 예정 market takes
- * none (ADR-0210). At least one field beside the account.
+ * none (ADR-0210). At least one field beside the account and the reason.
  */
 export const updateMarketBodySchema = z
   .object(marketFields)
   .partial()
-  .extend({ expectedAccountId: expectedAccountIdSchema })
-  .refine(namesAFieldBesideAccount, 'at least one field is required')
+  .extend({
+    /**
+     * Why (#404, ADR-0226 I-10; ADR-0093 decision 3): required of an edit that releases an
+     * approved SCHEDULED market's approval (RELEASE_REASON_REQUIRED) and kept with that release
+     * (`approval_released`); recorded in the edit's `market_update` whenever sent.
+     */
+    reason: approvalReasonSchema.optional(),
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .refine(
+    ({ reason: _reason, ...fields }) => namesAFieldBesideAccount(fields),
+    'at least one field is required',
+  )
   .meta({ id: 'UpdateMarketBody' });
 export type UpdateMarketBody = z.infer<typeof updateMarketBodySchema>;
 

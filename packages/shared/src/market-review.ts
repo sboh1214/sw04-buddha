@@ -264,6 +264,12 @@ export const SCHEDULED_OPEN_CHANGE_WITH_REASON = 'change with a reason';
  * submission opens says MARKET_REVIEW_REQUEST_REASON.
  */
 export const MARKET_REVIEW_RELEASE_REASON = '승인 뒤 변경으로 다시 검수';
+/**
+ * The refusal on `reason` (VALIDATION_ERROR) of an edit (`PATCH`) that would release an approved
+ * SCHEDULED market's approval without a reason (#404, ADR-0226 I-10; ADR-0093 decision 3 '검수 제출
+ * 뒤의 변경에는 사유가 필수'): it takes a 개장 예정 market off as a 되돌리기 does, which names one.
+ */
+export const RELEASE_REASON_REQUIRED = 'required to release the approval';
 
 // ---- bodies ---------------------------------------------------------------------------
 /**
@@ -469,10 +475,11 @@ export interface MarketRevertedPayload {
  * `approval_released`'s payload (#404, ADR-0226; N07 §4.3 '승인 후 변경되면 승인을 해제하고 다시
  * 검토한다', M15-D10): an edit of an approved SCHEDULED market's version items, or a new liquidity
  * version of it, sent it back to REVIEW — the request it opened (`approvalId`, as a submission's),
- * the approved request it released and the version that one approved (`recordedContentVersion`),
- * the version the edit made, which the new request is for, the items it changed (in
- * CONTENT_VERSION_ITEMS order) and the lead-close gap the market keeps from its submission. The
- * edit's own `market_update` record names the release too (`approvalReleased`).
+ * the approved request it released and the version that one approved (`releasedVersion`), the
+ * version the edit made, which the new request is for, the items it changed (in
+ * CONTENT_VERSION_ITEMS order), the edit's reason (the edit's own, RELEASE_REASON_REQUIRED, or the
+ * liquidity version's) and the lead-close gap the market keeps from its submission. The edit's own
+ * `market_update` record names the release too (`approvalReleased`).
  */
 export interface MarketApprovalReleasedPayload {
   approvalId: string;
@@ -480,6 +487,7 @@ export interface MarketApprovalReleasedPayload {
   releasedVersion: number;
   version: number;
   changedItems: ContentVersionItem[];
+  reason: string;
   leadCloseGapMinutes: number | null;
 }
 /** `open_rescheduled`'s payload (and `market_reschedule`'s): ISO instants. */

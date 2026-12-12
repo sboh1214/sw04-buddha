@@ -1,4 +1,5 @@
 import {
+  CONTENT_VERSION_ITEMS,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   MARKET_BACKGROUND_LINKS_MAX,
   MARKET_FALLBACK_SOURCES_MAX,
@@ -836,6 +837,17 @@ export function toUpdateMarketBody(
     body.assignedAdminId = values.assignedAdminId === '' ? null : values.assignedAdminId;
   }
   return body;
+}
+
+/**
+ * Whether an approved 개장 예정 market's edit releases its approval (#404, ADR-0226 결정 3·I-10), so
+ * its confirmation asks a reason: the body names a 내용 버전 item (CONTENT_VERSION_ITEMS), which
+ * `toUpdateMarketBody` does only when its value changed as the API compares it. The category, the
+ * tags and the image release nothing and ask none, as the API asks none.
+ */
+export function releasesApproval(body: UpdateMarketFields): boolean {
+  const items: readonly string[] = CONTENT_VERSION_ITEMS;
+  return Object.keys(body).some((key) => items.includes(key));
 }
 
 /**

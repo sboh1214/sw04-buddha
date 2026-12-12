@@ -44,7 +44,8 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     // registration and another admin's approval, below)
     // 수정, at once and after the open market's confirmation
     '.mutateAsync({ ...body, expectedAccountId: operatorId })',
-    'update.mutate({ ...pending, expectedAccountId: operatorId });',
+    // an approved market's with its reason when it releases the approval (#404, ADR-0226 I-10)
+    'update.mutate({\n              ...pending,\n              ...(releasing ? { reason: reason.reason } : {}),\n              expectedAccountId: operatorId,\n            });',
     // 관련 시장: the link's body, the unlink's query
     'body: { marketId: relatedId, expectedAccountId: by },',
     'query: { expectedAccountId: by },',
@@ -707,7 +708,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       // The panel is drawn for the admin `MarketReviewPanel` passes in (`useOperatorId`).
       '../app/admin/markets/[id]/market-review-panel.tsx': [
         // 승인 is off too while the version's 자동 검증 has an error (#402, ADR-0224)
-        "disabled={\n                      operatorId === undefined || validationBlocksApproval(review.validation)\n                    }\n                    onClick={() => onOpen('approve')}",
+        "disabled={\n                      operatorId === undefined ||\n                      validationBlocksApproval(review.validation, market)\n                    }\n                    onClick={() => onOpen('approve')}",
         "disabled={operatorId === undefined}\n                    onClick={() => onOpen('reject')}",
         "disabled={operatorId === undefined}\n                  onClick={() => onOpen('reschedule')}",
         "disabled={operatorId === undefined}\n                onClick={() => onOpen('revert')}",

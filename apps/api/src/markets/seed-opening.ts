@@ -129,6 +129,35 @@ export async function pendingBatchReview(
 }
 
 /**
+ * What a batch's prepare pinned on the market's pending `market_review` request (#404, ADR-0226
+ * I-9): the liquidity version its payload names (`submitIn`; the open's allocation checks it), or
+ * null for a request no batch opened — a submission one by one or a release. Read under the market
+ * lock, as the market's writers read it.
+ */
+export async function pendingBatchPin(
+  executor: Executor,
+  marketId: string,
+): Promise<{ liquidityVersion: number | null } | null> {
+  const [row] = await executor
+    .select({
+      batchId: sql<string | null>`${batchOf}`,
+      liquidityVersion: sql<number | null>`${pinnedLiquidityVersion}`,
+    })
+    .from(approvalRequests)
+    .where(
+      and(
+        eq(approvalRequests.kind, MARKET_REVIEW_APPROVAL_KIND),
+        eq(approvalRequests.targetType, 'market'),
+        eq(approvalRequests.targetId, marketId),
+        eq(approvalRequests.status, 'pending'),
+      ),
+    )
+    .limit(1);
+  if (row === undefined || row.batchId === null) return null;
+  return { liquidityVersion: row.liquidityVersion };
+}
+
+/**
  * Whether an approval request of any kind targets the market and waits (`touched`, ADR-0213 결정
  * 3): a `market_cancel` above all, which a prepare would otherwise leave to refuse later on a
  * market that left the SCHEDULED state it was asked on. News, links and conflict declarations are
@@ -682,9 +711,10 @@ const sameCondition = alias(markets, 'seed_opening_same_condition');
  * REVIEW, the oldest submission first over `(requested_at, id)` ascending, as the 검수 대기 queue
  * pages (`listMarketReviews`), each with the liquidity version its request pins — the payload's
  * `liquidityVersion`, the one the approval's allocation checks; in REVIEW the market's current one,
- * its content locked — with the six values and the reason it was recorded with, and its 중복 count
- * — the other unfinished markets with the same YES condition (trimmed) and event deadline, none
- * while either is blank (`sameConditionMarkets` in market-review.ts).
+ * as a market in REVIEW whose request a batch opened takes no new liquidity version (#404, ADR-0226
+ * I-9: `pendingBatchPin`) — with the six values and the reason it was recorded with, and its 중복
+ * count — the other unfinished markets with the same YES condition (trimmed) and event deadline,
+ * none while either is blank (`sameConditionMarkets` in market-review.ts).
  */
 export async function listSeedOpeningReviews(
   db: Db,

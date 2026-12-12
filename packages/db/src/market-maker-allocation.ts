@@ -127,10 +127,11 @@ export async function allocateMarketMakerInitial(
   )
     return unavailable('approval_missing');
   // SCHEDULED config immutability (0067) binds the currently approved version even for older
-  // approval payloads containing only title. REVIEW takes new versions since 0093 (#404), but the
-  // approval names the market's latest 내용 버전, which every liquidity version moves, and a change
-  // after it releases the approval first (the status event is then no `approved` one, above). An
-  // explicit newer pin must agree as well.
+  // approval payloads containing only title: a change after the approval releases it first (#404;
+  // the status event is then no `approved` one, above). REVIEW takes new versions since 0093, and
+  // an explicit pin — a seed batch's request (ADR-0213) — must agree: the API refuses a new version
+  // while such a request waits, and its approval when the pin is not the current one (ADR-0226
+  // I-9), so a market is never approved to fail here.
   if (
     approval.payload?.['liquidityVersion'] !== undefined &&
     approval.payload['liquidityVersion'] !== config.version

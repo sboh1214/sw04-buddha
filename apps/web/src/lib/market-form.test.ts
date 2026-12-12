@@ -33,6 +33,7 @@ import {
   formRuleContent,
   marketFormSchema,
   marketToFormValues,
+  releasesApproval,
   restoreFixedClose,
   toCreateMarketBody,
   sameTags,
@@ -459,6 +460,18 @@ describe('toCreateMarketBody', () => {
   it('sends the slug only when one was typed', () => {
     expect(toCreateMarketBody(valid)).not.toHaveProperty('slug');
     expect(toCreateMarketBody({ ...valid, slug: ' my-slug ' }).slug).toBe('my-slug');
+  });
+});
+
+describe('releasesApproval (#404, ADR-0226 결정 3·I-10)', () => {
+  it('is true for a body that names a 내용 버전 item, and asks no reason of the category, the tags and the image', () => {
+    expect(releasesApproval({ yesCondition: '새 기준' })).toBe(true);
+    expect(releasesApproval({ title: '새 질문', tags: ['금리'] })).toBe(true);
+    expect(releasesApproval({ closeAt: '2026-10-01T00:00:00.000Z' })).toBe(true);
+    expect(releasesApproval({ judgementTimeZone: 'Asia/Seoul' })).toBe(true);
+    expect(releasesApproval({ description: null })).toBe(true);
+    expect(releasesApproval({ categoryId: 4, tags: ['금리'], imageUrl: null })).toBe(false);
+    expect(releasesApproval({})).toBe(false);
   });
 });
 

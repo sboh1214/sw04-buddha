@@ -670,7 +670,7 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Edit a draft (any field) or an open or paused market (its category, tags and image only: slug refused naming the field, no tags refused naming tags, and its title, rule items and times — its rule version’s items — change by a supplement alone, each one changed refused naming it); tags and fallbackSources replace the whole ordered list; other statuses refuse naming status — review and scheduled are locked (send back to a draft to edit; reschedule moves a scheduled open) */
+        /** Edit a draft or a market in review (any field but, in review, the assigned admin: a content change makes the next content version and the pending review stays), an approved scheduled market (its content with a reason — the edit releases the approval first, scheduled → review with a new review request — and its category, tags and image, which release nothing; its scheduled open moves by reschedule and its slug stays), or an open or paused market (its category, tags and image only: slug refused naming the field, no tags refused naming tags, and its title, rule items and times — its rule version’s items — change by a supplement alone, each one changed refused naming it); tags and fallbackSources replace the whole ordered list; other statuses refuse naming status */
         patch: operations["adminUpdateMarket"];
         trace?: never;
     };
@@ -683,7 +683,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, a warning passes with a warningReason only. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open */
+        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, a warning passes with a warningReason only. openTiming chooses the open: immediate (the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ahead of the decision, before the close and before the event deadline and the announcement; the market becomes public as scheduled and the worker opens it. Without openTiming the stored scheduled open is kept (a market with none is refused), and one already passed opens the market at once (status open) */
         post: operations["adminApproveMarket"];
         delete?: never;
         options?: never;
@@ -1075,7 +1075,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Record a draft liquidity version with a reason; review and opening lock it */
+        /** Record the next liquidity version (the bot settings and budget) with a reason, before the open: a draft, a market in review (the next content version; its pending review stays) or an approved scheduled one, whose approval it releases first (scheduled → review with a new review request); the open locks it */
         post: operations["adminSetMarketLiquidity"];
         delete?: never;
         options?: never;
@@ -1367,7 +1367,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** draft → review (검수 제출): refused with OPEN_ITEMS_MISSING when the open-items check finds the title, a rule item, a time, the time order, the lead close, the category or the tags missing, then with a past closeAt; opens the review request any one admin decides, stores the lead-close gap it checked against and locks the content (no edit in review or scheduled) */
+        /** draft → review (검수 제출): refused with OPEN_ITEMS_MISSING when the open-items check finds the title, a rule item, a time, the time order, the lead close, the category or the tags missing, then with a past closeAt (the scheduled open is optional); opens the review request any one admin decides and stores the lead-close gap it checked against; the content stays editable in review, each change a new content version the approval must name */
         post: operations["adminSubmitMarket"];
         delete?: never;
         options?: never;
@@ -9941,6 +9941,7 @@ export type components = {
             noCondition?: string;
             noExplanation?: string;
             primarySource?: components["schemas"]["MarketSource"] | null;
+            reason?: string;
             /** Format: date-time */
             scheduledAnnouncementAt?: string | null;
             /** Format: date-time */

@@ -10,6 +10,7 @@ import {
   contentVersionName,
   validationCheckRows,
   validationLine,
+  validationOpenClearable,
 } from '@/lib/market-review';
 
 /**
@@ -18,8 +19,10 @@ import {
  * `market-review-validation`, which the approval's gate reads too), the version it checked and
  * when, then every check in MARKET_VALIDATION_CHECKS order: 통과, or its 오류 or 경고 and what it
  * found. The 승인 칸 below is off while the run holds an error, and asks a 경고 무시 사유 while it
- * warns. A market past REVIEW has no run (the read checks a draft and one in review alone): one
- * line says so.
+ * warns — but for a 결과 선공개(날짜) found against the stored scheduled open alone, which the
+ * approval's 공개 방식 can clear (#404, ADR-0226 I-11, `validationOpenClearable`): the line says
+ * so. A market past REVIEW has no run (the read checks a draft and one in review alone): one line
+ * says so.
  */
 export function MarketValidationCard({ market }: { market: AdminMarket }) {
   const run = market.review.validation;
@@ -41,7 +44,7 @@ export function MarketValidationCard({ market }: { market: AdminMarket }) {
               data-testid="market-review-validation"
               data-result={run.result}
             >
-              {validationLine(run)}
+              {validationLine(run, validationOpenClearable(run, market))}
             </Text>
             <Text fontSize="xs" color="fg.muted" data-testid="market-review-validation-run">
               {copy.adminMarketValidationRun} {contentVersionName(run.version)} ·{' '}

@@ -15,7 +15,9 @@ import {
   OPEN_ITEMS,
   type OpenItem,
   PUBLIC_MARKET_STATUSES,
+  RELEASE_REASON_REQUIRED,
   RULE_VERSION_ITEMS,
+  SEED_OPENING_BATCH_REVIEW,
   SETTLEMENT_STEPS,
   SETTLEMENT_STEP_STATUSES,
   SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED,
@@ -1065,12 +1067,14 @@ describe('marketEventRows', () => {
         releasedVersion: 2,
         version: 3,
         changedItems: ['liquidity'],
+        reason: '봇 예산 조정',
         leadCloseGapMinutes: null,
       }),
     ).toEqual([
       { label: '새 버전', value: 'v3' },
       { label: '해제된 승인 버전', value: 'v2' },
       { label: '바뀐 항목', value: '봇 설정·배정 예산' },
+      { label: '사유', value: '봇 예산 조정' },
     ]);
     expect(marketEventRows('approval_released', { version: 3 })).toBeUndefined();
     // Every review type has its name in the 이벤트 로그, the 검수 기록's name.
@@ -1433,6 +1437,27 @@ describe('transitionErrorMessage', () => {
       ),
     ).toBe(copy.errMarketInvalid);
     expect(Object.keys(copy)).not.toContain('errMarketScheduledOpenNotReached');
+    // #404 (ADR-0226 I-10): an edit of a market approved since the screen read it in review.
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['reason'], message: RELEASE_REASON_REQUIRED },
+        ]),
+      ),
+    ).toBe(copy.errMarketReleaseReason);
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [{ path: ['reason'], message: 'too long' }]),
+      ),
+    ).toBe(copy.errMarketInvalid);
+    // ADR-0226 I-9: a seed batch's market in review keeps its scheduled open, said under it.
+    expect(
+      marketFormError(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['scheduledOpenAt'], message: SEED_OPENING_BATCH_REVIEW },
+        ]),
+      ),
+    ).toEqual({ field: 'scheduledOpenAt', message: copy.errMarketSeedBatchReview });
   });
 
   it('names no 판정 field: the judgement’s refusals are its own since #152', () => {

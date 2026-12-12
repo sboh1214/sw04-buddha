@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
-import { MARKET_LIQUIDITY_DEFAULT_SETTINGS } from '@buddha/shared';
+import { MARKET_LIQUIDITY_DEFAULT_SETTINGS, SEED_OPENING_BATCH_REVIEW } from '@buddha/shared';
 import { ApiError, type ReleaseSetting } from './api';
 import {
   canEditLiquidity,
@@ -186,6 +186,12 @@ describe('관리자 유동성 설정', () => {
     expect(liquidityFailure(refusal(['status'], 'review'))).toEqual({
       kind: 'alert',
       message: copy.errMarketStatus,
+      refresh: true,
+    });
+    // #404 (ADR-0226 I-9): a seed batch's market in review keeps the version its request pins.
+    expect(liquidityFailure(refusal(['status'], SEED_OPENING_BATCH_REVIEW))).toEqual({
+      kind: 'alert',
+      message: copy.errMarketSeedBatchReview,
       refresh: true,
     });
     expect(

@@ -19,6 +19,7 @@ import {
   signIn,
   submitRefusedItems,
   test,
+  workerProbeDisabled,
 } from './helpers';
 
 async function dataOf<T>(response: APIResponse): Promise<T> {
@@ -137,6 +138,9 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     baseURL,
     request,
   }) => {
+    // #404 (M15-D11): the approval below opens on 즉시, which the worker's open job carries out —
+    // not the approval's own write — so the suite waits on a worker.
+    test.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
     const market = await createDraftMarket(admin, { liquidity: false });
     expect(await submitRefusedItems(admin, market.id)).toEqual(['liquidity']);
     await signIn(page, adminAccount.email, adminAccount.password);

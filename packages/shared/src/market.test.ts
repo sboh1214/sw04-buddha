@@ -1335,7 +1335,25 @@ describe('createMarketBodySchema', () => {
       'slug',
     ];
     expect(Object.keys(createMarketBodySchema.shape)).toEqual([...fields, 'expectedAccountId']);
-    expect(Object.keys(updateMarketBodySchema.shape)).toEqual([...fields, 'expectedAccountId']);
+    // An edit's reason, asked when it releases an approval (#404, ADR-0226 I-10).
+    expect(Object.keys(updateMarketBodySchema.shape)).toEqual([
+      ...fields,
+      'reason',
+      'expectedAccountId',
+    ]);
+  });
+
+  it('takes an edit with a reason beside a field, but never a reason alone (#404)', () => {
+    expect(
+      updateMarketBodySchema.parse({ title: '바뀐 제목', reason: '기준을 바로잡음', ...account }),
+    ).toEqual({ title: '바뀐 제목', reason: '기준을 바로잡음', ...account });
+    expect(updateMarketBodySchema.safeParse({ reason: '사유만', ...account }).success).toBe(false);
+    expect(
+      updateMarketBodySchema.safeParse({ title: '바뀐 제목', reason: '', ...account }).success,
+    ).toBe(false);
+    expect(
+      updateMarketBodySchema.safeParse({ title: 'x', reason: 'a'.repeat(501), ...account }).success,
+    ).toBe(false);
   });
 
   it('accepts the largest category id a serial column can hold', () => {

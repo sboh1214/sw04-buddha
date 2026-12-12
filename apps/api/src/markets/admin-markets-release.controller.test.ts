@@ -1,10 +1,10 @@
 /**
  * 승인 해제와 공개 방식 (#404, ADR-0226; N07 §4.3, M15-D10·D11) through the admin routes against the
  * docker `test` profile: an edit in REVIEW makes the next 내용 버전 with the pending request as it is;
- * an edit of an approved SCHEDULED market's 내용 버전 items, or a new liquidity version of it,
- * releases its approval — back to REVIEW with a new request, the `approval_released` record, its
- * jobs cancelled and no ledger row — while its category, tags and image, its scheduled open (moved
- * with a reason) and its 담당 관리자 keep it; nothing releases an OPEN market; a draft with no
+ * an edit of an approved SCHEDULED market's 내용 버전 items, with a reason, or a new liquidity version
+ * of it, releases its approval — back to REVIEW with a new request, the `approval_released` record,
+ * its jobs cancelled and no ledger row — while its category, tags and image, its scheduled open
+ * (moved with a reason) and its 담당 관리자 keep it; nothing releases an OPEN market; a draft with no
  * scheduled open is approved '즉시' (opened by the worker's next open) or '예약' (opened at the instant
  * chosen), each refused where its open would break a rule; a request from before #404 approves
  * as before. The worker's open is run as its job runs it (`openScheduledMarket`, source `job`).
@@ -35,6 +35,7 @@ import {
   OPEN_AFTER_KNOWN_RESULT,
   OPEN_TIMING_REQUIRED,
   PRICE_PROTECTION_TICKS_SETTING,
+  RELEASE_REASON_REQUIRED,
   REVIEW_VERSION_NOT_LATEST,
   SCHEDULED_OPEN_NOT_AHEAD,
   floorToMinute,
@@ -307,10 +308,21 @@ describe.skipIf(!hasTestInfra)(
       expect((await publicDetail(market.id)).statusCode).toBe(200);
       const version = market.review.contentVersion.version;
       const ledger = await ledgerRows();
+      const yesCondition = '사건 기한까지 한국은행이 기준금리를 2.75% 이하로 내리면 YES.';
+
+      // Taking the 개장 예정 market off names why, as a 되돌리기 does (ADR-0226 I-10).
+      const unexplained = await patch(marketUrl(market.id), second, { yesCondition });
+      expect(unexplained.statusCode).toBe(400);
+      expect(errorOf(unexplained).details).toEqual([
+        { path: ['reason'], message: RELEASE_REASON_REQUIRED },
+      ]);
+      expect((await marketRow(market.id)).status).toBe('scheduled');
+      expect(await requestsFor(market.id)).toHaveLength(1);
 
       await listening(market.id, async (received) => {
         const res = await patch(marketUrl(market.id), second, {
-          yesCondition: '사건 기한까지 한국은행이 기준금리를 2.75% 이하로 내리면 YES.',
+          yesCondition,
+          reason: '기준 금리를 2.75%로 고친다',
         });
         expect(res.statusCode).toBe(200);
         const shown = detail(res);
@@ -351,6 +363,7 @@ describe.skipIf(!hasTestInfra)(
           releasedVersion: version,
           version: version + 1,
           changedItems: ['yesCondition'],
+          reason: '기준 금리를 2.75%로 고친다',
           leadCloseGapMinutes: null,
         },
       });
@@ -365,6 +378,7 @@ describe.skipIf(!hasTestInfra)(
           after: { status: 'review', contentVersion: version + 1 },
           newContentVersion: { version: version + 1, changedItems: ['yesCondition'] },
           approvalReleased: { approvalId: released.id, releasedApprovalId: approvedRequest.id },
+          reason: '기준 금리를 2.75%로 고친다',
         },
       });
       expect(update.createdAt).toEqual(release.createdAt);
@@ -379,6 +393,7 @@ describe.skipIf(!hasTestInfra)(
         version: version + 1,
         sinceVersion: version,
         changedItems: ['yesCondition'],
+        reason: '기준 금리를 2.75%로 고친다',
         openTiming: null,
       });
       expect(await ledgerRows()).toBe(ledger);
@@ -424,6 +439,8 @@ describe.skipIf(!hasTestInfra)(
         releasedVersion: version,
         version: version + 1,
         changedItems: ['liquidity'],
+        // The liquidity version's own reason.
+        reason: '봇 예산 조정',
       });
       const update = (await actionsFor(market.id)).at(-1)!;
       expect(update.payload).toMatchObject({

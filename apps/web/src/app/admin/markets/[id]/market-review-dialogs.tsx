@@ -45,6 +45,7 @@ import {
   reviewFailure,
   reviewWriteSuccess,
   validationBlocksApproval,
+  validationOpenClearable,
   validationLine,
   validationWarns,
 } from '@/lib/market-review';
@@ -578,7 +579,11 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   const stale = reviewed.changed || reviewed.versionChanged;
   // The server's refusal of the 예약 time holds while the field holds what was sent.
   const serverAtError = sentLocal === local ? errorOf('scheduledOpenAt') : null;
-  const atError = open.atError ?? (lateAt === local ? copy.errMarketReviewOpenNotAhead : null);
+  // Said, and holding the confirm, under the 예약 time alone: 즉시 hides the field (Codex review).
+  const atError =
+    timing === 'scheduled'
+      ? (open.atError ?? (lateAt === local ? copy.errMarketReviewOpenNotAhead : null))
+      : null;
   return (
     <ReviewDialogShell
       testId="market-review-approve-dialog"
@@ -592,7 +597,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         atError !== null ||
         operatorId === undefined ||
         stale ||
-        validationBlocksApproval(run)
+        validationBlocksApproval(run, market)
       }
       refusal={
         refusal ??
@@ -640,7 +645,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         warning={
           warns
             ? {
-                line: validationLine(run) ?? '',
+                line: validationLine(run, validationOpenClearable(run, market)) ?? '',
                 value: warningText,
                 onChange: setWarningText,
                 error: errorOf('warningReason'),

@@ -289,7 +289,8 @@ export const MARKET_EVENT_TYPES = [
   'created',
   /**
    * draft → review: 검수 제출 (#78, ADR-0099; ADR-0093 decision 2 #172 item 6): the open-items
-   * check passed, the close was ahead, and the content locked. Payload `{approvalId,
+   * check passed and the close was ahead (the content stays editable in review since #404, each
+   * change a new 내용 버전, ADR-0226). Payload `{approvalId,
    * leadCloseGapMinutes, version}` (`MarketSubmittedPayload`, market-review.ts) — the
    * `market_review` approval request it opened, the lead-close gap the check used (null while the
    * release setting is undecided and no announcement needs it), which the approval checks with

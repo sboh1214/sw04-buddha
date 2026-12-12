@@ -107,6 +107,10 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
       await page.getByTestId('market-save').click();
       const confirm = page.getByTestId('market-edit-confirm');
       await expect(page.getByText(copy.adminMarketEditScheduledBody)).toBeVisible();
+      // Taking the 개장 예정 market off names why, as a 되돌리기 does (ADR-0226 I-10).
+      await expect(confirm).toBeDisabled();
+      const why = `YES 조건의 기준을 바로잡습니다 ${market.tag}`;
+      await page.getByTestId('market-edit-reason').fill(why);
       await confirm.click();
       await expect(page.getByText(copy.adminMarketSavedReleased)).toBeVisible();
       await expect(status).toHaveText(copy.marketStatusReview);
@@ -125,6 +129,7 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
         version: version + 1,
         sinceVersion: version,
         changedItems: ['yesCondition'],
+        reason: why,
       });
 
       // --- the 질문 검토 화면's 검수 기록: 승인 해제 first, its rows in words.
@@ -139,6 +144,7 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
       await expect(entry).toContainText(copy.eventApprovalReleased);
       await expect(entry).toContainText(`${copy.reviewLogReleasedVersion}`);
       await expect(entry).toContainText(copy.openItemYesCondition);
+      await expect(entry).toContainText(why);
       // Public no more: a 검수 중 market is no public market.
       expect((await page.request.get(`/api/v1/markets/${market.slug}`)).status()).toBe(404);
     } finally {

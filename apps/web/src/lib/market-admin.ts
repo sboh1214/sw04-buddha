@@ -34,12 +34,14 @@ import {
   OPEN_ITEMS,
   type OpenItem,
   type PaymentStatus,
+  RELEASE_REASON_REQUIRED,
   RULES_EDITED_ITEMS,
   RULE_VERSION_ITEMS,
   type RuleItem,
   type RuleVersionItem,
   type RulesEditedItem,
   type RulesEditedValues,
+  SEED_OPENING_BATCH_REVIEW,
   SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED,
   SUPPLEMENT_ONLY_WHILE_OPEN,
   type SettlementStep,
@@ -1086,11 +1088,15 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
       ];
     }
     case 'approval_released': {
-      // #404 (M15-D10): the new version, the approved one it released and the items changed.
+      // #404 (M15-D10): the new version, the approved one it released, the items changed and why
+      // (ADR-0226 I-10).
       const parsed = APPROVAL_RELEASED_PAYLOAD.safeParse(payload);
       if (!parsed.success) return undefined;
-      const { version, releasedVersion, changedItems } = parsed.data;
-      return approvalReleasedRows(version, releasedVersion, changedItems);
+      const { version, releasedVersion, changedItems, reason } = parsed.data;
+      return [
+        ...approvalReleasedRows(version, releasedVersion, changedItems),
+        ...(reason ? [{ label: copy.reviewLogReason, value: reason }] : []),
+      ];
     }
     case 'submitted':
     case 'approved':
@@ -1279,6 +1285,7 @@ const APPROVAL_RELEASED_PAYLOAD = z.object({
   version: z.number().int().positive(),
   releasedVersion: z.number().int().positive(),
   changedItems: z.array(contentVersionItemSchema),
+  reason: z.string().optional(),
 });
 
 /**
@@ -1752,6 +1759,11 @@ export function transitionErrorMessage(error: unknown): string {
     const field = validationField(error);
     if (field === 'status') return copy.errMarketStatus;
     if (field === 'closeAt') return copy.errMarketCloseAt;
+    // #404 (ADR-0226 I-10): an edit that would release an approval names a reason — the market
+    // was approved after this screen read it in review.
+    if (field === 'reason' && validationMessage(error) === RELEASE_REASON_REQUIRED) {
+      return copy.errMarketReleaseReason;
+    }
     return copy.errMarketInvalid;
   }
   return copy.errUnknown;
@@ -1855,6 +1867,8 @@ function timeRefusal(
   if (message === LEAD_CLOSE_GAP_UNDECIDED_MESSAGE) return copy.errMarketLeadCloseUndecided;
   if (message === 'cannot move earlier while open') return copy.errMarketCloseEarlier;
   if (message === SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED) return copy.errMarketSupplementClosePaused;
+  // #404 (ADR-0226 I-9): a seed batch's market in review keeps the scheduled open its prepare set.
+  if (message === SEED_OPENING_BATCH_REVIEW) return copy.errMarketSeedBatchReview;
   const rule = TIME_RULES.find((candidate) => {
     const messages: Partial<Record<string, string>> = TIME_RULE_MESSAGES[candidate];
     return message !== undefined && messages[field] === message;

@@ -144,6 +144,16 @@ export const SEED_OPENING_NOT_IN_BATCH = 'not_in_batch';
 export const SEED_OPENING_OTHER_ADMIN_BATCH = 'other admin';
 
 /**
+ * The refusal (VALIDATION_ERROR) of a write to a market in REVIEW whose pending request a batch's
+ * prepare opened (#404, ADR-0226 I-9): its request pins the liquidity version the prepare recorded
+ * (`liquidityVersion`, which the open's allocation checks) and the bulk approval keeps the
+ * scheduled open the prepare checked (`close_soon`), so a new liquidity version (on `status`) and
+ * another scheduled open (on `scheduledOpenAt`) are refused: the market is changed after 되돌리기,
+ * then prepared or submitted again. Its other items change as any market's in review does.
+ */
+export const SEED_OPENING_BATCH_REVIEW = 'seed batch review';
+
+/**
  * A write's refusal for one market, as the single-market route would have answered it: the code,
  * and its first detail — the field (`details[0].path[0]`) and the message (`details[0].message`,
  * the reason a screen picks its copy by: APPROVAL_NOT_ALLOWED's `creator`, `editor`, …). An

@@ -95,6 +95,7 @@ import {
   judgementTimeZoneUnconfirmed,
   marketFormSchema,
   marketToFormValues,
+  releasesApproval,
   toUpdateMarketBody,
   withJudgementTimeZonePrefilled,
 } from '@/lib/market-form';
@@ -106,7 +107,7 @@ import {
   relatedSearchSubmit,
 } from '@/lib/related-markets';
 import { LONG_DELAY_SEPARATOR, longDelayText } from '@/lib/market-detail';
-import { isSeedScheduled } from '@/lib/market-review';
+import { isSeedScheduled, reviewReasonDraft } from '@/lib/market-review';
 import { marketWorkPath } from '@/lib/market-work';
 import { timeZoneLabel } from '@/lib/time-zone';
 import { MarketFormFields } from '../market-form-fields';
@@ -120,6 +121,7 @@ import { MarketJudgementPanel } from './market-judgement-panel';
 import { MarketPausePanel } from './market-pause-panel';
 import { MarketOperationsSettings } from './market-operations-settings';
 import { PriceProtectionItem } from './market-price-protection';
+import { ReasonField } from './market-review-dialogs';
 import { MarketReviewScreenCard, SubmitReviewButton } from './market-review-panel';
 import { MarketSupplementPanel } from './market-supplement-panel';
 
@@ -745,6 +747,12 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
   // The open market's confirmation goes with the form, which EditMarketCard draws again for each
   // admin on screen (`key`): a confirmation A opened never names B (ADR-0092 answer 1).
   const [pending, setPending] = useState<UpdateMarketFields | null>(null);
+  // An approved market's save that releases its approval names why (#404, ADR-0226 I-10; ADR-0093
+  // decision 3): it takes the 개장 예정 market off, as a 되돌리기 would. The server requires it then
+  // alone — a change of its category, tags or image asks none (`releasesApproval`).
+  const [reasonText, setReasonText] = useState('');
+  const reason = reviewReasonDraft(reasonText);
+  const releasing = scheduled && pending !== null && releasesApproval(pending);
 
   // `values` follows the server: react-hook-form deep-compares it with what it last applied,
   // so a refetch that moved only trade stats or updatedAt changes nothing, and
@@ -780,6 +788,7 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
             : copy.adminMarketSaved,
       });
       setPending(null);
+      setReasonText('');
       // The answer is the saved row (the same shape GET returns): the form restarts from it
       // now, clean, with the trimmed values the API kept. Explicit options — a bare reset()
       // would inherit FOLLOW_SERVER_RESET and keep the just-saved fields as "dirty" input.
@@ -870,20 +879,37 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
         }
         confirmLabel={copy.save}
         loading={update.isPending}
-        confirmDisabled={operatorId === undefined}
+        confirmDisabled={operatorId === undefined || (releasing && reason.error !== null)}
         onConfirm={() => {
           if (pending && operatorId !== undefined) {
-            update.mutate({ ...pending, expectedAccountId: operatorId });
+            update.mutate({
+              ...pending,
+              ...(releasing ? { reason: reason.reason } : {}),
+              expectedAccountId: operatorId,
+            });
           }
         }}
       >
-        <Text>
-          {scheduled
-            ? copy.adminMarketEditScheduledBody
-            : market.status === 'paused'
-              ? copy.adminMarketEditPausedBody
-              : copy.adminMarketEditOpenBody}
-        </Text>
+        <Stack gap="4">
+          <Text>
+            {scheduled
+              ? copy.adminMarketEditScheduledBody
+              : market.status === 'paused'
+                ? copy.adminMarketEditPausedBody
+                : copy.adminMarketEditOpenBody}
+          </Text>
+          {releasing && (
+            <ReasonField
+              testId="market-edit-reason"
+              label={copy.adminMarketEditScheduledReason}
+              hint={copy.adminMarketEditScheduledReasonHint}
+              value={reasonText}
+              onChange={setReasonText}
+              error={null}
+              disabled={update.isPending}
+            />
+          )}
+        </Stack>
       </ConfirmDialog>
     </>
   );

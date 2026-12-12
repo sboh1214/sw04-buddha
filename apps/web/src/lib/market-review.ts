@@ -16,9 +16,11 @@ import {
   type OpenTiming,
   REVIEW_VERSION_NOT_LATEST,
   SCHEDULED_OPEN_NOT_AHEAD,
+  SEED_OPENING_BATCH_REVIEW,
   TIME_RULE_MESSAGES,
   type TimeRuleInput,
   isCompleteReviewChecklist,
+  knownResultDates,
   timeRuleViolations,
 } from '@buddha/shared';
 import type { Route } from 'next';
@@ -87,7 +89,10 @@ export const REVIEW_CHECK_HINT: Record<MarketReviewChecklistItem, string> = {
  * own '경고', so no warning reads as an error: '자동 검증: 오류(승인할 수 없음) — 판정 출처 URL 누락
  * / 경고 — 제목의 비교어와 YES 조건 불일치'. Null without a run (a market past REVIEW).
  */
-export function validationLine(run: MarketValidationRun | null): string | null {
+export function validationLine(
+  run: MarketValidationRun | null,
+  openClearable = false,
+): string | null {
   if (run === null) return null;
   const head = `${copy.adminMarketValidation}: `;
   if (run.result === 'passed') return `${head}${copy.adminMarketValidationPassed}`;
@@ -102,23 +107,64 @@ export function validationLine(run: MarketValidationRun | null): string | null {
   const warnings = failed('warning');
   if (run.result === 'warnings')
     return `${head}${copy.adminMarketValidationWarnings} — ${warnings}`;
-  const errors = `${head}${copy.adminMarketValidationErrors} — ${failed('error')}`;
+  // #404 (ADR-0226 I-11): errors the approval's 공개 방식 can clear say so, not '승인할 수 없음'.
+  const label = openClearable
+    ? copy.adminMarketValidationErrorsOpen
+    : copy.adminMarketValidationErrors;
+  const errors = `${head}${label} — ${failed('error')}`;
   return warnings === ''
     ? errors
     : `${errors} / ${copy.adminMarketValidationAlsoWarnings} — ${warnings}`;
 }
 
+/** The dates `knownResultByDate` reads, as a market holds them (`knownResultDates`). */
+export type KnownResultMarket = Pick<TimeRuleInput, 'eventDeadline' | 'scheduledAnnouncementAt'>;
+
 /**
- * Whether the approval is off for the 자동 검증 (M15-D9 '오류(승인 버튼 비활성)'): the run of the
- * version on screen found an error. The server runs the checks again and refuses it too.
+ * Whether every error of the run is `knownResultByDate` found against the stored scheduled open,
+ * neither date passed at the run's instant (#404, ADR-0226 I-11; M15-D11): the approval chooses
+ * the open — 즉시, or a 예약 before the dates — and the server reads the dates against the open
+ * it chooses, so its 공개 방식 can clear them. The approval dialog checks the open chosen
+ * (`approveOpenDraft`).
  */
-export function validationBlocksApproval(run: MarketValidationRun | null): boolean {
-  return run?.result === 'errors';
+export function validationOpenClearable(
+  run: MarketValidationRun | null,
+  market: KnownResultMarket,
+): boolean {
+  if (run === null || run.result !== 'errors') return false;
+  const errors = run.checks.filter((check) => check.severity === 'error' && !check.passed);
+  const dates = { ...datesOf(market), scheduledOpenAt: null };
+  return (
+    errors.every((check) => check.check === 'knownResultByDate') &&
+    knownResultDates(dates, Date.parse(run.ranAt)).length === 0
+  );
 }
 
-/** Whether the approval asks for a 경고 무시 사유: the run of the version on screen warns. */
+function datesOf(market: KnownResultMarket): KnownResultMarket {
+  return {
+    eventDeadline: market.eventDeadline,
+    scheduledAnnouncementAt: market.scheduledAnnouncementAt,
+  };
+}
+
+/**
+ * Whether the approval is off for the 자동 검증 (M15-D9 '오류(승인 버튼 비활성)'): the run of the
+ * version on screen found an error no 공개 방식 clears (`validationOpenClearable`). The server runs
+ * the checks again, at the open the approval chooses, and refuses it too.
+ */
+export function validationBlocksApproval(
+  run: MarketValidationRun | null,
+  market: KnownResultMarket,
+): boolean {
+  return run?.result === 'errors' && !validationOpenClearable(run, market);
+}
+
+/**
+ * Whether the approval asks for a 경고 무시 사유: the run of the version on screen warns — beside
+ * errors too, which only an approval whose 공개 방식 clears them reaches (#404).
+ */
 export function validationWarns(run: MarketValidationRun | null): boolean {
-  return run?.result === 'warnings';
+  return run?.checks.some((check) => check.severity === 'warning' && !check.passed) ?? false;
 }
 
 /** A failed check's mark on the 자동 검증 card (#403): M15-D9's 오류 or 경고. */
@@ -449,9 +495,10 @@ export function initialOpenChoice(
 
 /**
  * The 공개 방식 of a 승인 (#404, M15-D11), from the dialog's choice and its KST `datetime-local`:
- * 즉시 is ready as it is; 예약 needs an instant ahead of `now` (SCHEDULED_OPEN_NOT_AHEAD) and before
- * the close (the order rule, openBeforeClose) — `atError` says which, under the field. The server
- * checks both again, with the 사건 기한 and the announcement (ADR-0224).
+ * 즉시 is ready as it is; 예약 needs an instant ahead of `now` (SCHEDULED_OPEN_NOT_AHEAD), before
+ * the close (the order rule, openBeforeClose) and before the 사건 기한 and the announcement
+ * (`knownResultDates`, OPEN_AFTER_KNOWN_RESULT; ADR-0226 I-11) — `atError` says which, under the
+ * field. The server checks them again (ADR-0224).
  */
 export function approveOpenDraft(
   timing: OpenTiming | null,
@@ -479,6 +526,11 @@ export function approveOpenDraft(
     )
   ) {
     atError = copy.errMarketTimeOpenBeforeClose;
+  } else if (
+    scheduledOpenAt !== null &&
+    knownResultDates({ ...datesOf(market), scheduledOpenAt }, now).length > 0
+  ) {
+    atError = copy.errMarketReviewRescheduleKnownResult;
   }
   return {
     ready: scheduledOpenAt !== null && atError === null,
@@ -675,7 +727,15 @@ export function reviewFailure(error: unknown): ReviewFailure {
   if (isApiError(error, 'VALIDATION_ERROR')) {
     switch (validationField(error)) {
       case 'status':
-        return alert(copy.errMarketStatus, true);
+        // #404 (ADR-0226 I-9): a seed batch's market in review keeps the liquidity it pinned.
+        return validationMessage(error) === SEED_OPENING_BATCH_REVIEW
+          ? alert(copy.errMarketSeedBatchReview, true)
+          : alert(copy.errMarketStatus, true);
+      // #404 (ADR-0226 I-9): a seed batch's request whose pinned liquidity version fell behind.
+      case 'requestId':
+        return validationMessage(error) === SEED_OPENING_BATCH_REVIEW
+          ? alert(copy.errMarketSeedBatchStale, true)
+          : alert(copy.errMarketInvalid);
       // #399: the content changed after the screen read it — read it again. A `version` the body
       // lacks or malformed is no such refusal: this screen always sends the one it read.
       case 'version':
