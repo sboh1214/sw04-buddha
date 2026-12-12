@@ -640,6 +640,10 @@ const KST_CALLERS: Readonly<Record<string, { names: readonly string[]; reason: s
     reason:
       '운영 대기열 (#145, ADR-0163): when a 처리 멈춤 row’s automatic transition was due (145-4)',
   },
+  'lib/market-open-hold.ts': {
+    names: ['openHoldRows'],
+    reason: '공개 보류 (#406, ADR-0228): when the open last checked a due market it did not open',
+  },
   'lib/market-work.ts': {
     names: ['actionRows', 'instant', 'marketWorkValueText', 'newsValueText'],
     reason:

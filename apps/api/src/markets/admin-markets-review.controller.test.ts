@@ -2304,6 +2304,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       id: second.id,
       nickname: await nicknameOf(second),
       source: 'assigned',
+      isAdmin: true,
     });
     expect(named.missingOpenItems).toEqual(['backgroundLinks']);
     expect(await versionOf(bare.id)).toBe(version);
@@ -2484,6 +2485,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       id: third.id,
       nickname: await nicknameOf(third),
       source: 'approver',
+      isAdmin: true,
     });
     expect(read.missingOpenItems).not.toContain('assignedAdmin');
     expect((await marketRow(open.id)).assignedAdminId).toBeNull();

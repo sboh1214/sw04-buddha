@@ -2,6 +2,7 @@ import { statsRevisionSchema } from './market-stats.js';
 import { adminMarketLiquiditySchema } from './market-liquidity.js';
 import { adminAccountIdSchema } from './admin-accounts.js';
 import { adminMarketAssignedAdminSchema } from './market-assigned-admin.js';
+import { adminMarketOpenReadinessSchema } from './market-open-hold.js';
 import type { BotMatchSnapshot } from './market-maker/risk-matching.js';
 import * as z from 'zod';
 import { marketJudgingRecordSchema } from './market-judging-record.js';
@@ -235,6 +236,16 @@ const marketSummaryFields = {
  */
 export const marketSummarySchema = z.object(marketSummaryFields).meta({ id: 'MarketSummary' });
 export type MarketSummary = z.infer<typeof marketSummarySchema>;
+
+/**
+ * `GET /admin/markets` item: the summary and the market's '공개 준비' (#406, ADR-0228) — its '공개
+ * 보류' with the reasons, its '결과 선공개 의심' hold and its '공개 준비 경고', which the list shows
+ * as badges. Admin-only.
+ */
+export const adminMarketSummarySchema = marketSummarySchema
+  .extend({ openReadiness: adminMarketOpenReadinessSchema })
+  .meta({ id: 'AdminMarketSummary' });
+export type AdminMarketSummary = z.infer<typeof adminMarketSummarySchema>;
 
 /**
  * Public detail (PLAN 7.1): no author, exposure or settlement steps — those are
@@ -1054,6 +1065,12 @@ export const adminMarketSchema = marketSchema
      * for none. With `liquidity` it is the §4.1 운영 설정. Admin-only: no member sees it.
      */
     assignedAdmin: adminMarketAssignedAdminSchema.nullable(),
+    /**
+     * 공개 준비 (#406, ADR-0228; N07 §4.4, M15-D12·D14): the '공개 보류' of a due SCHEDULED market
+     * not open, with its reasons; the active '결과 선공개 의심' hold; the '공개 준비 경고'.
+     * Admin-only: members see 개장 예정.
+     */
+    openReadiness: adminMarketOpenReadinessSchema,
     createdBy: z.string(),
     updatedAt: z.iso.datetime(),
     /** Σ positions.qty per outcome where settled = false. */

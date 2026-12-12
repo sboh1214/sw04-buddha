@@ -102,6 +102,7 @@ const base: AdminMarket = {
   priceProtectionTicks: 5,
   liquidity: { current: null, openedVersion: null, history: [] },
   assignedAdmin: null,
+  openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
     contentVersion: {
@@ -645,6 +646,111 @@ describe('MarketReviewScreenCard (#403, ADR-0225)', () => {
     }
   });
 });
+
+describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () => {
+  const scheduled: AdminMarket = {
+    ...inReview,
+    status: 'scheduled',
+    review: { ...inReview.review, pending: null },
+  };
+  const NOW = new Date('2026-11-15T00:00:00.000Z').getTime();
+  const HOLD_SET_AT = '2026-11-14T00:00:00.000Z';
+  const withReadiness = (
+    market: AdminMarket,
+    readiness: Partial<AdminMarket['openReadiness']>,
+  ): AdminMarket => ({
+    ...market,
+    openReadiness: { ...market.openReadiness, ...readiness },
+  });
+
+  it('says 공개 보류 with each reason in place of the 개장 예정 note, on the panel and the detail card', () => {
+    const held = withReadiness(scheduled, {
+      hold: {
+        reasons: ['approved_version_mismatch', 'treasury_insufficient'],
+        checkedAt: '2026-11-15T00:00:00.000Z',
+        recheckVersion: 1,
+        requiredCoin: '10000',
+        availableCoin: '400',
+      },
+    });
+    for (const html of [
+      draw(held, THIRD, NOW),
+      renderWithQueries(<MarketReviewScreenCard market={held} readAt={NOW} />),
+    ]) {
+      expect(byTestId(html, 'market-open-hold-text')?.text).toBe(
+        `${copy.adminOpenHoldPrefix} ${copy.openHoldApprovedVersionMismatch} · ${copy.openHoldTreasuryInsufficient}`,
+      );
+      expect(byTestId(html, 'market-open-hold')?.text).toContain(copy.adminOpenHoldNote);
+      const rows = byTestId(html, 'market-open-hold-rows')?.text ?? '';
+      expect(rows).toContain(formatKst('2026-11-15T00:00:00.000Z'));
+      expect(rows).toContain('10,000');
+      expect(rows).toContain('400');
+      expect(byTestId(html, 'market-review-scheduled')).toBeUndefined();
+    }
+  });
+
+  it('keeps the 개장 예정 note while the market is not due, and the close warning past its close', () => {
+    expect(byTestId(draw(scheduled, THIRD, NOW), 'market-review-scheduled')).toBeDefined();
+    const closed = withReadiness(scheduled, {
+      hold: {
+        reasons: ['close_passed'],
+        checkedAt: null,
+        recheckVersion: null,
+        requiredCoin: null,
+        availableCoin: null,
+      },
+    });
+    const lapsed = draw(closed, THIRD, new Date('2026-11-21T00:00:00.000Z').getTime());
+    expect(byTestId(lapsed, 'market-review-close-passed')).toBeDefined();
+    expect(byTestId(lapsed, 'market-open-hold')).toBeUndefined();
+  });
+
+  it('offers 결과 선공개 의심 보류 in review and 개장 예정 while none stands', () => {
+    for (const market of [inReview, scheduled]) {
+      const html = draw(market, THIRD, NOW);
+      expect(isOff(html, 'market-known-result-hold-set'), market.status).toBe(false);
+      expect(byTestId(html, 'market-known-result-hold-release'), market.status).toBeUndefined();
+    }
+    expect(byTestId(draw(base, THIRD, NOW), 'market-known-result-hold-set')).toBeUndefined();
+    expect(isOff(draw(scheduled, undefined, NOW), 'market-known-result-hold-set')).toBe(true);
+  });
+
+  it('shows the active hold with who, when and why, and offers its release before the open', () => {
+    const knownResultHold = {
+      setBy: CREATOR,
+      setAt: HOLD_SET_AT,
+      reason: '발표가 이미 났다는 제보',
+      source: 'admin' as const,
+    };
+    for (const market of [base, inReview, scheduled]) {
+      const html = draw(withReadiness(market, { knownResultHold }), THIRD, NOW);
+      const notice = byTestId(html, 'market-known-result-hold')?.text ?? '';
+      expect(notice, market.status).toContain(copy.adminKnownResultHoldActive);
+      expect(notice).toContain('발표가 이미 났다는 제보');
+      expect(notice).toContain('만든이');
+      expect(notice).toContain(formatKst(HOLD_SET_AT));
+      expect(isOff(html, 'market-known-result-hold-release'), market.status).toBe(false);
+      expect(byTestId(html, 'market-known-result-hold-set'), market.status).toBeUndefined();
+    }
+  });
+
+  it('warns when the 담당 관리자 lost the admin role (M15-D14)', () => {
+    const html = renderWithQueries(
+      <MarketReviewScreenCard
+        market={withReadiness(scheduled, { warnings: ['assigned_admin_not_admin'] })}
+        readAt={NOW}
+      />,
+    );
+    const warning = byTestId(html, 'market-open-warning');
+    expect(warning?.text).toContain(copy.adminOpenWarning);
+    expect(warning?.text).toContain(copy.openWarningAssignedAdminNotAdmin);
+    expect(byTestId(drawCardless(scheduled), 'market-open-warning')).toBeUndefined();
+  });
+});
+
+/** The detail card with no 공개 준비 to show. */
+const drawCardless = (market: AdminMarket) =>
+  renderWithQueries(<MarketReviewScreenCard market={market} readAt={0} />);
 
 describe('SubmitReviewButton', () => {
   const me = { id: THIRD } as Me;

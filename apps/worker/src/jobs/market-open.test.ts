@@ -14,6 +14,7 @@ import {
   createMarket,
   createScheduledMarket,
   createSeedScheduledMarket,
+  createUser,
   prepareMarketMakerOpening,
   fundTestTreasury,
   hasTestDb,
@@ -356,6 +357,62 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
     } finally {
       await Promise.all(subscribers.map((s) => s.quit()));
     }
+  });
+
+  it('re-checks each due market before it opens (#406): held ones stay, the rest open in the same scan', async () => {
+    // AC5: approvals from before #399 (no 승인 버전), no attempt row — opened at their time.
+    const ready = [await scheduled(), await scheduled(new Date(Date.now() - 2 * MINUTE_MS))];
+    // A 사건 기한 passed, an admin's '결과 선공개 의심' hold, a lead close short of its gap: each
+    // held with its reason recorded, none stopping the others (each its own transaction).
+    const { rows } = await t.db.execute<{ now: Date }>(sql`SELECT clock_timestamp() AS now`);
+    const now = new Date(rows[0]!.now).getTime();
+    const { market: dated } = await createScheduledMarket(t.db, {
+      eventDeadline: new Date(now - MINUTE_MS),
+    });
+    await prepareMarketMakerOpening(t.db, dated.id);
+    const held = await scheduled();
+    const admin = (await createUser(t.db, { role: 'admin' })).user.id;
+    await t.db.insert(schema.marketEvents).values({
+      marketId: held.id,
+      type: 'known_result_hold_set',
+      actorId: admin,
+      payload: { reason: '결과 제보', source: 'admin' },
+    });
+    const closeAt = new Date(now + 7 * 24 * HOUR_MS);
+    const { market: short } = await createScheduledMarket(t.db, {
+      closeAt,
+      scheduledAnnouncementAt: new Date(closeAt.getTime() + MINUTE_MS),
+      leadCloseGapMinutes: 60,
+    });
+    await prepareMarketMakerOpening(t.db, short.id);
+    const before = await Promise.all([dated, held, short].map((m) => marketRow(m.id)));
+
+    await expect(openDueMarkets(t.db, publish)).resolves.toEqual({
+      opened: 2,
+      skipped: 3,
+      failed: 0,
+      failures: [],
+    });
+    for (const market of ready) expect((await marketRow(market.id)).status).toBe('open');
+    expect(await Promise.all([dated, held, short].map((m) => marketRow(m.id)))).toEqual(before);
+    const attempts = await t.db
+      .select()
+      .from(schema.marketMakerOpenAttempts)
+      .where(
+        inArray(
+          schema.marketMakerOpenAttempts.marketId,
+          [dated, held, short].map((m) => m.id),
+        ),
+      );
+    expect(
+      Object.fromEntries(attempts.map((a) => [a.marketId, [a.holdReasons, a.recheckVersion]])),
+    ).toEqual({
+      [dated.id]: [['known_result_by_date'], 1],
+      [held.id]: [['known_result_hold'], 1],
+      [short.id]: [['lead_close_short'], 1],
+    });
+    // Idempotent: the next scan holds them again, and opens nothing twice.
+    await expect(openDueMarkets(t.db, publish)).resolves.toMatchObject({ opened: 0, skipped: 3 });
   });
 
   it('never selects or opens a seed 개장 예정 market, the treasury funded and the stages set (ADR-0210)', async () => {

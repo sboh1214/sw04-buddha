@@ -73,13 +73,15 @@ async function lastApprover(executor: Executor, marketId: string): Promise<strin
 }
 
 /**
- * The 담당 관리자 of `row` as the screen shows it, `{id, nickname, source}`, or null:
+ * The 담당 관리자 of `row` as the screen shows it, `{id, nickname, source, isAdmin}`, or null:
  * - the stored one (`assigned`);
  * - none stored on a market past its review — one approved before #401, the 547 production
  *   opened by ADR-0214 among them — its last review's approver (`approver`), as M15-D40 says
  *   ('담당자는 승인한 관리자로 채운다') and no row was rewritten to say (ADR-0222 I-3). A draft
  *   or a market in REVIEW reads none: its approval, if one stood, was released.
- * The nickname is null for an account closed since.
+ * The nickname is null for an account closed since. `isAdmin` is whether it holds the admin role
+ * now, its account open — false is the '공개 준비 경고' of a market before its open (#406,
+ * ADR-0228; M15-D14), for either source (ADR-0222 I-3·I-6). A read: no lock on the roles.
  */
 export async function readAssignedAdmin(
   executor: Executor,
@@ -89,7 +91,7 @@ export async function readAssignedAdmin(
   const id = stored ?? (PAST_REVIEW.has(row.status) ? await lastApprover(executor, row.id) : null);
   if (id === null) return null;
   const [profile] = await executor
-    .select({ nickname: profiles.nickname })
+    .select({ nickname: profiles.nickname, role: profiles.role, closedAt: profiles.closedAt })
     .from(profiles)
     .where(eq(profiles.userId, id))
     .limit(1);
@@ -97,5 +99,6 @@ export async function readAssignedAdmin(
     id,
     nickname: profile?.nickname ?? null,
     source: stored === null ? 'approver' : 'assigned',
+    isAdmin: profile?.role === 'admin' && profile.closedAt === null,
   };
 }

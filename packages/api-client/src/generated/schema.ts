@@ -645,7 +645,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Every market, draft and in-review ones included, newest first; q narrows it to titles holding the term (a case-insensitive partial match), as the related-market picker searches */
+        /** Every market, draft and in-review ones included, newest first, each with its open readiness (the hold reasons of a due scheduled market not open, the result-known hold, the warnings); q narrows it to titles holding the term (a case-insensitive partial match), as the related-market picker searches */
         get: operations["adminListMarkets"];
         put?: never;
         /** Create a draft market (no price until its first fill) with up to 5 tags in order; a new tag name makes the tag, one differing only in case or spaces links the existing tag; rule items and times not sent start blank; times out of order are refused naming both ends */
@@ -1060,6 +1060,40 @@ export type paths = {
         put?: never;
         /** Retract a waiting judgement the acting admin registered (철회), in any status, before anyone decides it; a first judgement’s retraction changes nothing else, and a correction’s ends as its rejection does: the accepted disputes it answered go back to pending, and once the dispute deadline has passed with nothing holding the market the worker confirms the original result within seconds */
         post: operations["adminRetractMarketJudgement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{id}/known-result-hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hold a market in review or scheduled from opening on a suspicion that its result is known (결과 선공개 의심 보류), with a reason, by one admin; a scheduled market's due open leaves it scheduled while the hold is active (공개 보류), and members keep seeing it as scheduled */
+        post: operations["adminSetMarketKnownResultHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{id}/known-result-hold/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release the active result-known hold of a market before its open, with a reason, by any one admin; it releases that hold alone — a treasury or budget shortfall and the other pre-open checks are released by no reason, and a due scheduled market opens once all pass */
+        post: operations["adminReleaseMarketKnownResultHold"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5368,6 +5402,7 @@ export type components = {
                 no: number;
                 yes: number;
             };
+            openReadiness: components["schemas"]["AdminMarketOpenReadiness"];
             pause: components["schemas"]["AdminMarketPauseState"];
             priceProtectionTicks: number | null;
             primarySource: components["schemas"]["MarketSource"] | null;
@@ -5404,6 +5439,7 @@ export type components = {
         };
         AdminMarketAssignedAdmin: {
             id: string;
+            isAdmin: boolean;
             nickname: string | null;
             /** @enum {string} */
             source: "assigned" | "approver";
@@ -5557,6 +5593,14 @@ export type components = {
             history: components["schemas"]["AdminMarketJudgement"][];
             log: components["schemas"]["MarketJudgementLogEntry"][];
             pending: components["schemas"]["MarketJudgementPending"] | null;
+        };
+        AdminMarketKnownResultHold: {
+            reason: string;
+            /** Format: date-time */
+            setAt: string;
+            setBy: components["schemas"]["AdminAccountActor"] | null;
+            /** @enum {string} */
+            source: "admin";
         };
         AdminMarketLiquidity: {
             current: components["schemas"]["MarketLiquidityVersion"] | null;
@@ -5897,6 +5941,19 @@ export type components = {
             sourceUrl: string;
             title: string;
         };
+        AdminMarketOpenHold: {
+            availableCoin: components["schemas"]["CoinAmount"] | null;
+            /** Format: date-time */
+            checkedAt: string | null;
+            reasons: components["schemas"]["OpenHoldReason"][];
+            recheckVersion: number | null;
+            requiredCoin: components["schemas"]["CoinAmount"] | null;
+        };
+        AdminMarketOpenReadiness: {
+            hold: components["schemas"]["AdminMarketOpenHold"] | null;
+            knownResultHold: components["schemas"]["AdminMarketKnownResultHold"] | null;
+            warnings: components["schemas"]["OpenWarning"][];
+        };
         AdminMarketPause: {
             /** Format: date-time */
             endedAt: string | null;
@@ -5962,6 +6019,43 @@ export type components = {
             slug: string;
             title: string;
         };
+        AdminMarketSummary: {
+            category: {
+                nameKo: string;
+                slug: string;
+            };
+            /** Format: date-time */
+            closeAt: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            disputeDeadline: string | null;
+            disputeOpen: boolean;
+            disputeUnderReview: boolean;
+            /** Format: uuid */
+            id: string;
+            imageUrl: string | null;
+            judgementDelayed: boolean;
+            judgementVersion: number | null;
+            /** Format: date-time */
+            lastFillAt: string | null;
+            lastPrice: number | null;
+            /** Format: date-time */
+            openAt: string | null;
+            openReadiness: components["schemas"]["AdminMarketOpenReadiness"];
+            resolvedResult: components["schemas"]["MarketResult"] | null;
+            /** Format: date-time */
+            scheduledOpenAt: string | null;
+            slug: string;
+            statsRevision: string;
+            /** @enum {string} */
+            status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
+            statusEventId: string | null;
+            title: string;
+            tradeCount: number;
+            traderCount: number;
+            volumeCoin: components["schemas"]["CoinAmount"];
+        };
         AdminMarketSupplement: {
             log: components["schemas"]["MarketSupplementLogEntry"][];
             pending: components["schemas"]["MarketSupplementPending"] | null;
@@ -6010,7 +6104,7 @@ export type components = {
             /** @enum {string} */
             source: "market_event" | "admin_action" | "settlement_step";
             /** @enum {string} */
-            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "settlement_step";
+            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_known_result_hold_set" | "market_known_result_hold_release" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released" | "settlement_step";
         };
         AdminMarketWorkRelatedMarket: {
             /** Format: uuid */
@@ -7419,7 +7513,7 @@ export type components = {
             /** @enum {string|null} */
             toStatus: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | null;
             /** @enum {string} */
-            type: "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released";
+            type: "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released";
         };
         MarketJudgementCompensationLogEntry: {
             accountCount: number;
@@ -7792,7 +7886,7 @@ export type components = {
         /** @enum {string} */
         MarketReviewChecklistItem: "knownResult" | "ambiguity" | "independence";
         /** @enum {string} */
-        MarketReviewEventType: "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "approval_released";
+        MarketReviewEventType: "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released";
         MarketReviewLogEntry: {
             actor: components["schemas"]["AdminAccountActor"] | null;
             /** Format: date-time */
@@ -8345,9 +8439,13 @@ export type components = {
         /** @enum {string} */
         OnboardingStep: "consent" | "verification" | "nickname";
         /** @enum {string} */
+        OpenHoldReason: "close_passed" | "not_checked" | "ledger_hold" | "approved_version_mismatch" | "known_result_by_date" | "lead_close_short" | "known_result_hold" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "market_maker_approval_missing" | "missing_market_maker" | "market_maker_funds_inconsistent" | "treasury_missing" | "treasury_insufficient" | "treasury_inconsistent" | "execution_failed";
+        /** @enum {string} */
         OpenItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity" | "assignedAdmin";
         /** @enum {string} */
         OpenTiming: "immediate" | "scheduled";
+        /** @enum {string} */
+        OpenWarning: "assigned_admin_not_admin";
         Order: {
             awaitingRecovery: boolean;
             budgetCoin: components["schemas"]["CoinAmount"] | null;
@@ -9191,6 +9289,10 @@ export type components = {
             explanation: string;
             reason: components["schemas"]["ProposalRejectionReason"];
         };
+        ReleaseMarketKnownResultHoldBody: {
+            expectedAccountId: string;
+            reason: string;
+        };
         ReleaseSetting: {
             approval: components["schemas"]["ReleaseSettingApprovalRule"];
             description: string;
@@ -9592,6 +9694,10 @@ export type components = {
         SetInterestCategoriesBody: {
             categoryIds: number[];
             expectedAccountId: string;
+        };
+        SetMarketKnownResultHoldBody: {
+            expectedAccountId: string;
+            reason: string;
         };
         SetMarketLiquidityBody: {
             baseVersion: number | null;
@@ -13296,7 +13402,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["MarketSummary"][];
+                        data: components["schemas"]["AdminMarketSummary"][];
                         meta: components["schemas"]["PageMeta"];
                     };
                 };
@@ -15521,6 +15627,168 @@ export interface operations {
                 };
             };
             /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminSetMarketKnownResultHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMarketKnownResultHoldBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarket"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminReleaseMarketKnownResultHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseMarketKnownResultHoldBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarket"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;

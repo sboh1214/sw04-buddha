@@ -45,6 +45,7 @@ export * from './market-judgement-delay.js';
 export * from './market-judgement-incident.js';
 export * from './market-lifecycle.js';
 export * from './market-news.js';
+export * from './market-open-hold.js';
 export * from './market-open-items.js';
 export * from './market-pause.js';
 export * from './market-review.js';

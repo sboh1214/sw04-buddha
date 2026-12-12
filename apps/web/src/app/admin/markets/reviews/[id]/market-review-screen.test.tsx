@@ -95,7 +95,13 @@ const inReview: AdminMarket = {
   leadCloseGapMinutes: 60,
   priceProtectionTicks: 5,
   liquidity: { current: LIQUIDITY_V2, openedVersion: null, history: [LIQUIDITY_V2, LIQUIDITY_V1] },
-  assignedAdmin: { id: SUBMITTER.id, nickname: SUBMITTER.nickname, source: 'assigned' },
+  assignedAdmin: {
+    id: SUBMITTER.id,
+    nickname: SUBMITTER.nickname,
+    source: 'assigned',
+    isAdmin: true,
+  },
+  openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: { requestId: 'r1', requestedBy: SUBMITTER, requestedAt: SUBMITTED_AT },
     contentVersion: { version: 3, changedItems: ['title'], by: SUBMITTER, at: SUBMITTED_AT },

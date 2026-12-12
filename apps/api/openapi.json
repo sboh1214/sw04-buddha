@@ -9617,7 +9617,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/MarketSummary"
+                        "$ref": "#/components/schemas/AdminMarketSummary"
                       }
                     },
                     "meta": {
@@ -9689,7 +9689,7 @@
             "session": []
           }
         ],
-        "summary": "Every market, draft and in-review ones included, newest first; q narrows it to titles holding the term (a case-insensitive partial match), as the related-market picker searches",
+        "summary": "Every market, draft and in-review ones included, newest first, each with its open readiness (the hold reasons of a due scheduled market not open, the result-known hold, the warnings); q narrows it to titles holding the term (a case-insensitive partial match), as the related-market picker searches",
         "tags": [
           "admin"
         ]
@@ -11223,6 +11223,240 @@
           }
         ],
         "summary": "Name another assigned admin (담당 관리자) of a market past its draft, with a reason, by one admin; recorded with the one before and after, it keeps the approval, the content version and the rule version as they are",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/markets/{id}/known-result-hold": {
+      "post": {
+        "operationId": "adminSetMarketKnownResultHold",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMarketKnownResultHoldBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminMarket"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Hold a market in review or scheduled from opening on a suspicion that its result is known (결과 선공개 의심 보류), with a reason, by one admin; a scheduled market's due open leaves it scheduled while the hold is active (공개 보류), and members keep seeing it as scheduled",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/markets/{id}/known-result-hold/release": {
+      "post": {
+        "operationId": "adminReleaseMarketKnownResultHold",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseMarketKnownResultHoldBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminMarket"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Release the active result-known hold of a market before its open, with a reason, by any one admin; it releases that hold alone — a treasury or budget shortfall and the other pre-open checks are released by no reason, and a due scheduled market opens once all pass",
         "tags": [
           "admin"
         ]
@@ -42821,6 +43055,9 @@
               }
             ]
           },
+          "openReadiness": {
+            "$ref": "#/components/schemas/AdminMarketOpenReadiness"
+          },
           "createdBy": {
             "type": "string"
           },
@@ -42953,6 +43190,7 @@
           "lastPrice24hAgo",
           "liquidity",
           "assignedAdmin",
+          "openReadiness",
           "createdBy",
           "updatedAt",
           "openInterest",
@@ -43086,14 +43324,162 @@
               "assigned",
               "approver"
             ]
+          },
+          "isAdmin": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "nickname",
+          "source",
+          "isAdmin"
+        ],
+        "additionalProperties": false
+      },
+      "AdminMarketOpenReadiness": {
+        "type": "object",
+        "properties": {
+          "hold": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminMarketOpenHold"
+              }
+            ]
+          },
+          "knownResultHold": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminMarketKnownResultHold"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenWarning"
+            }
+          }
+        },
+        "required": [
+          "hold",
+          "knownResultHold",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "AdminMarketOpenHold": {
+        "type": "object",
+        "properties": {
+          "reasons": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenHoldReason"
+            }
+          },
+          "checkedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "recheckVersion": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 9007199254740991
+          },
+          "requiredCoin": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CoinAmount"
+              }
+            ]
+          },
+          "availableCoin": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CoinAmount"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reasons",
+          "checkedAt",
+          "recheckVersion",
+          "requiredCoin",
+          "availableCoin"
+        ],
+        "additionalProperties": false
+      },
+      "OpenHoldReason": {
+        "type": "string",
+        "enum": [
+          "close_passed",
+          "not_checked",
+          "ledger_hold",
+          "approved_version_mismatch",
+          "known_result_by_date",
+          "lead_close_short",
+          "known_result_hold",
+          "liquidity_missing",
+          "risk_settings_missing",
+          "risk_settings_invalid",
+          "market_maker_approval_missing",
+          "missing_market_maker",
+          "market_maker_funds_inconsistent",
+          "treasury_missing",
+          "treasury_insufficient",
+          "treasury_inconsistent",
+          "execution_failed"
+        ]
+      },
+      "AdminMarketKnownResultHold": {
+        "type": "object",
+        "properties": {
+          "setBy": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminAccountActor"
+              }
+            ]
+          },
+          "setAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "admin"
+            ]
+          }
+        },
+        "required": [
+          "setBy",
+          "setAt",
+          "reason",
           "source"
         ],
         "additionalProperties": false
+      },
+      "OpenWarning": {
+        "type": "string",
+        "enum": [
+          "assigned_admin_not_admin"
+        ]
       },
       "AdminSettlementStep": {
         "type": "object",
@@ -43180,7 +43566,9 @@
               "cancelled",
               "seed_withdrawn",
               "seed_scheduled",
-              "approval_released"
+              "approval_released",
+              "known_result_hold_set",
+              "known_result_hold_released"
             ]
           },
           "actorId": {
@@ -43618,7 +44006,9 @@
           "rejected",
           "reverted",
           "open_rescheduled",
-          "approval_released"
+          "approval_released",
+          "known_result_hold_set",
+          "known_result_hold_released"
         ]
       },
       "MarketRejectReason": {
@@ -45383,6 +45773,172 @@
         ],
         "additionalProperties": false
       },
+      "AdminMarketSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string"
+              },
+              "nameKo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "slug",
+              "nameKo"
+            ],
+            "additionalProperties": false
+          },
+          "imageUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "review",
+              "scheduled",
+              "open",
+              "paused",
+              "closed",
+              "provisional",
+              "resolved",
+              "settling",
+              "settled",
+              "cancelled"
+            ]
+          },
+          "judgementDelayed": {
+            "type": "boolean"
+          },
+          "disputeUnderReview": {
+            "type": "boolean"
+          },
+          "lastPrice": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99
+          },
+          "lastFillAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "volumeCoin": {
+            "$ref": "#/components/schemas/CoinAmount"
+          },
+          "tradeCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "traderCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "statsRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)$"
+          },
+          "closeAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "openAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "scheduledOpenAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "resolvedResult": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MarketResult"
+              }
+            ]
+          },
+          "judgementVersion": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "disputeDeadline": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "disputeOpen": {
+            "type": "boolean"
+          },
+          "statusEventId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "openReadiness": {
+            "$ref": "#/components/schemas/AdminMarketOpenReadiness"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "category",
+          "imageUrl",
+          "status",
+          "judgementDelayed",
+          "disputeUnderReview",
+          "lastPrice",
+          "lastFillAt",
+          "volumeCoin",
+          "tradeCount",
+          "traderCount",
+          "statsRevision",
+          "closeAt",
+          "openAt",
+          "scheduledOpenAt",
+          "resolvedResult",
+          "judgementVersion",
+          "disputeDeadline",
+          "disputeOpen",
+          "statusEventId",
+          "createdAt",
+          "openReadiness"
+        ],
+        "additionalProperties": false
+      },
       "AdminRelatedMarket": {
         "type": "object",
         "properties": {
@@ -46061,6 +46617,44 @@
         },
         "required": [
           "assignedAdminId",
+          "reason",
+          "expectedAccountId"
+        ]
+      },
+      "SetMarketKnownResultHoldBody": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "expectedAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "reason",
+          "expectedAccountId"
+        ]
+      },
+      "ReleaseMarketKnownResultHoldBody": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "expectedAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
           "reason",
           "expectedAccountId"
         ]
@@ -57538,6 +58132,8 @@
               "proposal_link",
               "market_price_protection_change",
               "market_assigned_admin_change",
+              "market_known_result_hold_set",
+              "market_known_result_hold_release",
               "market_cancel_request",
               "market_cancel_approve",
               "market_cancel_reject",
@@ -57574,6 +58170,8 @@
               "seed_withdrawn",
               "seed_scheduled",
               "approval_released",
+              "known_result_hold_set",
+              "known_result_hold_released",
               "settlement_step"
             ]
           },

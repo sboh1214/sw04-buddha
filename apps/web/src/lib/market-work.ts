@@ -89,6 +89,8 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_supplement_retract: copy.adminMarketWorkSupplementRetract,
   market_price_protection_change: copy.eventPriceProtectionChanged,
   market_assigned_admin_change: copy.adminMarketAssignedAdminChange,
+  market_known_result_hold_set: copy.eventKnownResultHoldSet,
+  market_known_result_hold_release: copy.eventKnownResultHoldReleased,
   market_pause: copy.eventPaused,
   market_pause_decision_request: copy.adminMarketWorkPauseDecisionRequest,
   market_pause_decision_approve: copy.adminMarketWorkPauseDecisionApprove,
@@ -371,6 +373,7 @@ const PAUSE_DECISION = z.object({ path: marketPausePathSchema });
 const ASSIGNED_ADMIN_CHANGE = z.object({
   beforeSource: z.enum(MARKET_ASSIGNED_ADMIN_SOURCES).nullable(),
 });
+const KNOWN_RESULT_HOLD_RELEASE = z.object({ setAt: instant });
 const JUDGEMENT_RESULT = z.object({ result: marketResultSchema });
 const CORRECTION = z.object({ correction: marketJudgementCorrectionSchema });
 const REOPENED = z.object({ reopenedDisputeIds: z.array(z.string()) });
@@ -554,6 +557,15 @@ function actionRows(type: MarketWorkActionType, details: unknown): EventRow[] | 
             },
           ]
         : [];
+    }
+    // #406 (M15-D12): the hold's reason is the reason column's; its release names when the hold
+    // it released was set.
+    case 'market_known_result_hold_set':
+      return [];
+    case 'market_known_result_hold_release': {
+      const parsed = KNOWN_RESULT_HOLD_RELEASE.safeParse(details);
+      if (!parsed.success) return undefined;
+      return [{ label: copy.adminKnownResultHoldAt, value: formatKst(parsed.data.setAt) }];
     }
     case 'market_pause': {
       const parsed = PAUSE.safeParse(details);

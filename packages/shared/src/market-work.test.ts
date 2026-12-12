@@ -208,6 +208,9 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_reschedule',
         // #401 (ADR-0222): 담당 관리자 변경, beside the 일정 변경.
         'market_assigned_admin_change',
+        // #406 (ADR-0228): the '결과 선공개 의심' hold and its release.
+        'market_known_result_hold_set',
+        'market_known_result_hold_release',
         'market_cancel_request',
         'market_cancel_approve',
         'market_cancel_reject',

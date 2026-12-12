@@ -1,5 +1,6 @@
 import { copy } from '@/copy';
 import type { AdminMarketMaker } from './api';
+import { OPEN_HOLD_REASON_LABEL } from './market-open-hold';
 
 export const MARKET_MAKER_BLOCKER_LABEL: Record<
   AdminMarketMaker['readiness']['blockers'][number],
@@ -54,6 +55,11 @@ export function marketMakerReason(
     treasury_missing: copy.marketMakerTreasuryMissing,
     market_maker_approval_missing: copy.marketMakerApprovalMissing,
     market_maker_funds_inconsistent: copy.marketMakerFundsInconsistent,
+    // #406 (ADR-0228): the open's re-check before it — the 공개 보류 reasons it added.
+    approved_version_mismatch: OPEN_HOLD_REASON_LABEL.approved_version_mismatch,
+    known_result_by_date: OPEN_HOLD_REASON_LABEL.known_result_by_date,
+    lead_close_short: OPEN_HOLD_REASON_LABEL.lead_close_short,
+    known_result_hold: OPEN_HOLD_REASON_LABEL.known_result_hold,
   };
   return Object.hasOwn(labels, reason) ? labels[reason]! : fallback;
 }

@@ -40,9 +40,9 @@ export type MarketWorkKind = (typeof MARKET_WORK_KINDS)[number];
  *   보상의 요청·승인·반려·철회 (#144, ADR-0166 — Coin paid out of the market's outcome, the same
  *   parity);
  * - 그 밖: 개설 검수 (제출·승인·반려·되돌림·일정 변경), 담당 관리자 변경 (#401, ADR-0222 — with the
- *   일정 변경, as M15-D10 puts the two), 취소, 관련 시장, 관련 소식 (#82, ADR-0184 — its
- *   등록·수정·삭제), 대사 실행, 비정상 체결 분류, 시장 제안 채택·연결, and the retired interim
- *   open and one-admin close.
+ *   일정 변경, as M15-D10 puts the two), '결과 선공개 의심' 보류와 해제 (#406, ADR-0228), 취소,
+ *   관련 시장, 관련 소식 (#82, ADR-0184 — its 등록·수정·삭제), 대사 실행, 비정상 체결 분류, 시장
+ *   제안 채택·연결, and the retired interim open and one-admin close.
  * Which of these are bound to a market by something other than their target (145-13: the other
  * end of a link, the market's reconciliation runs and hold recoveries, its fills'
  * classifications, a linked proposal) is the reader's (@buddha/db `market-work.ts`).
@@ -88,6 +88,8 @@ export const MARKET_WORK_ACTION_KIND = {
   market_revert: 'other',
   market_reschedule: 'other',
   market_assigned_admin_change: 'other',
+  market_known_result_hold_set: 'other',
+  market_known_result_hold_release: 'other',
   market_cancel_request: 'other',
   market_cancel_approve: 'other',
   market_cancel_reject: 'other',
@@ -224,6 +226,9 @@ export const MARKET_EVENT_WORK: Readonly<
   open_rescheduled: { kind: 'other', shown: 'system' },
   // #404 (ADR-0226): the edit's own `market_update` is the record of who released it.
   approval_released: { kind: 'other', shown: 'system' },
+  // #406 (ADR-0228): an admin's, the twin of its `market_known_result_hold_*` action.
+  known_result_hold_set: { kind: 'other', shown: 'system' },
+  known_result_hold_released: { kind: 'other', shown: 'system' },
   opened: { kind: 'other', shown: 'always' },
   closed: { kind: 'other', shown: 'system' },
   finalized: { kind: 'settlement', shown: 'system' },
@@ -364,6 +369,8 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_revert: 'recorded',
   market_reschedule: 'recorded',
   market_assigned_admin_change: 'recorded',
+  market_known_result_hold_set: 'recorded',
+  market_known_result_hold_release: 'recorded',
   market_cancel_request: 'recorded',
   market_cancel_approve: 'recorded',
   market_cancel_reject: 'recorded',

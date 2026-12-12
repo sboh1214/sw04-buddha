@@ -37,6 +37,12 @@ import {
   showsReviewParties,
   validationBlocksApproval,
 } from '@/lib/market-review';
+import {
+  OPEN_HOLD_REASON_LABEL,
+  OPEN_WARNING_LABEL,
+  openHoldRows,
+  openHoldText,
+} from '@/lib/market-open-hold';
 import { type ReviewDialogKind, ReviewDialog } from './market-review-dialogs';
 
 /**
@@ -116,6 +122,7 @@ export function MarketReviewScreenCard({
       <Card.Body>
         <Stack gap="3">
           <ReviewStatusNotices market={market} readAt={readAt} />
+          <OpenReadinessNotices market={market} />
           <Stack gap="2" align="flex-start">
             <Text fontSize="sm" color="fg.muted">
               {copy.adminMarketReviewScreenCardHint}
@@ -145,9 +152,10 @@ export function MarketReviewScreenCard({
  * A 개장 예정 market's notes, on the 검수 칸 and on the detail's 질문 검토 card alike: that it opens
  * by itself at its scheduled open (#21, ADR-0100) — or, read still 개장 예정 once its close had
  * passed (`scheduledCloseLapsed` at `readAt`), the warning that it will not open and goes back to a
- * draft to fix its times — and, for a seed's 개장 예정 market (ADR-0210, `isSeedScheduled`), the
- * seed note in place of both, with the way the seed's markets open (ADR-0213). Nothing in any other
- * status.
+ * draft to fix its times; or, its scheduled open come and the market not open, its '공개 보류' and
+ * the reasons (#406, ADR-0228; M15-D12, `OpenHoldNotice`) — and, for a seed's 개장 예정 market
+ * (ADR-0210, `isSeedScheduled`), the seed note in place of all, with the way the seed's markets
+ * open (ADR-0213). Nothing in any other status.
  */
 function ReviewStatusNotices({ market, readAt }: { market: AdminMarket; readAt: number }) {
   if (market.status !== 'scheduled') return null;
@@ -183,6 +191,7 @@ function ReviewStatusNotices({ market, readAt }: { market: AdminMarket; readAt: 
       </Alert.Root>
     );
   }
+  if (market.openReadiness.hold !== null) return <OpenHoldNotice market={market} />;
   return (
     <Alert.Root status="info" role="status" data-testid="market-review-scheduled">
       <Alert.Indicator />
@@ -190,6 +199,101 @@ function ReviewStatusNotices({ market, readAt }: { market: AdminMarket; readAt: 
         <Alert.Description>{copy.adminMarketReviewScheduledNote}</Alert.Description>
       </Alert.Content>
     </Alert.Root>
+  );
+}
+
+/**
+ * '공개 보류' (#406, ADR-0228; N07 §4.4 '준비가 안 된 시장은 ‘공개 보류’ 상태로 두고 사유를 표시한다',
+ * M15-D12): a 개장 예정 market whose scheduled open has come and which is not open — '공개 보류: …'
+ * with each reason, what it means (members see 개장 예정; the next scan opens it once the reasons
+ * pass; a shortfall is released by no reason), then when the open last checked it, by which rules,
+ * and for a treasury reason the Coin it needed and found (`openHoldRows`).
+ */
+function OpenHoldNotice({ market }: { market: AdminMarket }) {
+  const { hold } = market.openReadiness;
+  if (hold === null) return null;
+  return (
+    <Alert.Root status="warning" role="status" data-testid="market-open-hold">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title data-testid="market-open-hold-text">{openHoldText(hold)}</Alert.Title>
+        <Alert.Description>
+          <Stack gap="1">
+            <Stack as="ul" gap="0" listStyleType="none" data-testid="market-open-hold-reasons">
+              {hold.reasons.map((reason) => (
+                <Text as="li" key={reason} fontSize="sm" data-reason={reason}>
+                  {OPEN_HOLD_REASON_LABEL[reason]}
+                </Text>
+              ))}
+            </Stack>
+            <Text fontSize="sm">{copy.adminOpenHoldNote}</Text>
+            <Stack gap="0" fontSize="sm" color="fg.muted" data-testid="market-open-hold-rows">
+              {openHoldRows(hold).map((row) => (
+                <Text key={row.label}>
+                  <Text as="span" fontWeight="medium">
+                    {row.label}
+                  </Text>{' '}
+                  {row.value}
+                </Text>
+              ))}
+            </Stack>
+          </Stack>
+        </Alert.Description>
+      </Alert.Content>
+    </Alert.Root>
+  );
+}
+
+/**
+ * A market's '결과 선공개 의심' hold and '공개 준비 경고' before its open (#406; M15-D12·D14), on the
+ * 검수 칸 and on the detail's 질문 검토 card alike: the active hold — who set it, when and why, and
+ * that the market does not open while it stands — and the warning that its 담당 관리자 lost the
+ * admin role (it holds nothing: the open goes on, ADR-0228 I-5). Nothing when neither is there.
+ */
+function OpenReadinessNotices({ market }: { market: AdminMarket }) {
+  const { knownResultHold, warnings } = market.openReadiness;
+  return (
+    <>
+      {knownResultHold !== null && (
+        <Alert.Root status="warning" role="status" data-testid="market-known-result-hold">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{copy.adminKnownResultHoldActive}</Alert.Title>
+            <Alert.Description>
+              <Stack gap="0.5" fontSize="sm">
+                <Text data-testid="market-known-result-hold-reason" whiteSpace="pre-wrap">
+                  <Text as="span" fontWeight="medium">
+                    {copy.reviewLogReason}
+                  </Text>{' '}
+                  {knownResultHold.reason}
+                </Text>
+                <Text>
+                  <Text as="span" fontWeight="medium">
+                    {copy.adminKnownResultHoldBy}
+                  </Text>{' '}
+                  {reviewActorName(knownResultHold.setBy)} · {copy.adminKnownResultHoldAt}{' '}
+                  {formatKst(knownResultHold.setAt)}
+                </Text>
+                <Text>{copy.adminKnownResultHoldNote}</Text>
+              </Stack>
+            </Alert.Description>
+          </Alert.Content>
+        </Alert.Root>
+      )}
+      {warnings.length > 0 && (
+        <Alert.Root status="warning" role="status" data-testid="market-open-warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{copy.adminOpenWarning}</Alert.Title>
+            {warnings.map((warning) => (
+              <Alert.Description key={warning} data-warning={warning}>
+                {OPEN_WARNING_LABEL[warning]}
+              </Alert.Description>
+            ))}
+          </Alert.Content>
+        </Alert.Root>
+      )}
+    </>
   );
 }
 
@@ -233,6 +337,10 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
  *   in place of both — no liquidity and no scheduled open, so it never opens as it is, and the
  *   worker sends it back to a draft at its close — and 초안으로 되돌리기 alone: the server refuses
  *   its reschedule.
+ * - 검수 중 and 개장 예정: 결과 선공개 의심 보류 for any admin while none stands (#406, ADR-0228;
+ *   M15-D12), and — in any status before the open, a draft's too — 보류 해제 while one does; the
+ *   active hold and the 공개 준비 경고 (`OpenReadinessNotices`), and a due 개장 예정 market's 공개 보류
+ *   with its reasons (`ReviewStatusNotices`).
  * - 초안 and 검수 중: 만든·수정한·제출한 관리자 — the creator, every editor, the submitter, a record
  *   that refuses nothing — one row per account, '(나)' after the admin on screen.
  * - every status: the 검수 기록, newest first — who, when, which record, the status change and what
@@ -255,6 +363,11 @@ export function ReviewPanelBody({
   const { review, status } = market;
   const revertable = status === 'review' || status === 'scheduled';
   const seed = isSeedScheduled(market);
+  // #406 (M15-D12): set in review or 개장 예정 while none stands; released before the open.
+  const held = market.openReadiness.knownResultHold !== null;
+  const canSetHold = revertable && !seed && !held;
+  const canReleaseHold =
+    held && (status === 'draft' || status === 'review' || status === 'scheduled');
   return (
     <Card.Root data-testid="market-review" data-status={status}>
       <Card.Header>
@@ -289,6 +402,7 @@ export function ReviewPanelBody({
             </Alert.Root>
           )}
           <ReviewStatusNotices market={market} readAt={readAt} />
+          <OpenReadinessNotices market={market} />
           {revertable && (
             <HStack gap="2" flexWrap="wrap" data-testid="market-review-actions">
               {status === 'review' && (
@@ -334,6 +448,34 @@ export function ReviewPanelBody({
                 data-testid="market-review-revert"
               >
                 {copy.adminMarketReviewRevert}
+              </Button>
+              {canSetHold && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  colorPalette="orange"
+                  disabled={operatorId === undefined}
+                  onClick={() => onOpen('knownResultHold')}
+                  data-testid="market-known-result-hold-set"
+                >
+                  {copy.adminKnownResultHoldSet}
+                </Button>
+              )}
+            </HStack>
+          )}
+          {/* The release, wherever a hold stands before the open — a draft's too (a 되돌리기
+              keeps it, ADR-0228 I-4). */}
+          {canReleaseHold && (
+            <HStack gap="2" flexWrap="wrap">
+              <Button
+                size="sm"
+                variant="outline"
+                colorPalette="orange"
+                disabled={operatorId === undefined}
+                onClick={() => onOpen('knownResultHoldRelease')}
+                data-testid="market-known-result-hold-release"
+              >
+                {copy.adminKnownResultHoldRelease}
               </Button>
             </HStack>
           )}

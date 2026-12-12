@@ -1243,6 +1243,64 @@ export const copy = {
     '승인된 시장입니다. 예정 개장 시각에 자동으로 열립니다. 예정 개장 시각과 담당 관리자는 새 검수 없이 사유와 함께 바꿉니다. 내용이나 유동성 설정을 고치면 승인이 해제되어 다시 검수합니다.',
   adminMarketReviewCloseLapsed:
     '거래 마감 시각이 지나 이 시장은 열리지 않습니다. 초안으로 되돌려 시각을 고친 뒤 다시 검수 제출하세요.',
+  // 공개 직전 재확인과 공개 보류 (#406, ADR-0228; N07 §4.4 '준비가 안 된 시장은 ‘공개 보류’ 상태로 두고
+  // 사유를 표시한다', M15-D12): '공개 보류'는 새 상태가 아니라 개장 시각이 됐는데 열지 못한 개장 예정
+  // 시장의 표시다. 사유는 관리자에게만 보이고 회원에게는 '개장 예정' 그대로다. 사유는 개장 시도 기록(봇 칸의
+  // '마지막 개장 처리')이 남긴 것이고, 다음 개장 스캔(1분마다)이 다시 확인한다. 담보·예산 부족은 어떤
+  // 사유로도 풀리지 않고(M15-D9, §9), 부족이 풀리면 다음 스캔에 열린다. 관리자가 거는 보류는 '결과 선공개
+  // 의심' 하나이고 관리자 1인이 사유와 함께 걸고 1인이 사유와 함께 푼다(M15-D12).
+  adminOpenHoldPrefix: '공개 보류:',
+  adminOpenHoldNote:
+    '예정 개장 시각이 됐지만 공개 직전 재확인에서 열지 못했습니다. 회원에게는 개장 예정으로 보입니다. 사유가 풀리면 다음 개장 스캔(1분마다)에 자동으로 열립니다. 담보·예산 부족은 사유로 풀 수 없습니다.',
+  adminOpenHoldCheckedAt: '마지막 확인',
+  adminOpenHoldNotChecked: '아직 확인 전',
+  adminOpenHoldRecheckVersion: '재확인 규칙',
+  adminOpenHoldRecheckVersionName: 'v',
+  adminOpenHoldRecheckVersionLegacy: '재확인 도입 전 기록',
+  adminOpenHoldRequired: '필요 금액',
+  adminOpenHoldAvailable: '금고 잔액',
+  openHoldClosePassed: '거래 마감 시각 지남',
+  openHoldNotChecked: '확인 대기',
+  openHoldLedgerHold: '원장 보류',
+  openHoldApprovedVersionMismatch: '승인 버전 불일치',
+  openHoldKnownResultByDate: '결과 선공개(사건 기한·발표 시각 경과)',
+  openHoldLeadCloseShort: '선행 마감 부족',
+  openHoldKnownResultHold: '결과 선공개 의심',
+  openHoldLiquidityMissing: '유동성 설정 없음',
+  openHoldRiskSettingsMissing: '봇 위험 단계 설정 미정',
+  openHoldRiskSettingsInvalid: '봇 위험 단계 설정 오류',
+  openHoldMarketMakerApprovalMissing: '봇 배정 승인 확인 안 됨',
+  openHoldMissingMarketMaker: '운영 마켓메이커 계정 없음',
+  openHoldMarketMakerFundsInconsistent: '봇 자금 불일치',
+  openHoldTreasuryMissing: '금고 준비 안 됨',
+  openHoldTreasuryInsufficient: '담보·예산 부족',
+  openHoldTreasuryInconsistent: '금고 불일치',
+  openHoldExecutionFailed: '개장 처리 실패',
+  // '결과 선공개 의심' 보류(M15-D12): 검수 중·개장 예정에서 관리자 1인이 사유와 함께 걸고, 개장 전 어느
+  // 상태에서든 관리자 1인이(건 관리자도) 사유와 함께 푼다. 초안으로 되돌려도 남는다(ADR-0228 I-4).
+  adminKnownResultHoldActive: '결과 선공개 의심 보류 중',
+  adminKnownResultHoldBy: '건 관리자',
+  adminKnownResultHoldAt: '건 시각',
+  adminKnownResultHoldNote:
+    '이 보류가 있는 동안 시장은 열리지 않습니다. 관리자 한 명이 사유와 함께 풉니다. 초안으로 되돌려도 남습니다.',
+  adminKnownResultHoldSet: '결과 선공개 의심 보류',
+  adminKnownResultHoldSetTitle: '결과 선공개 의심으로 공개를 보류합니다',
+  adminKnownResultHoldSetBody:
+    '결과가 이미 알려졌을 수 있으면 사유와 함께 공개를 보류합니다. 보류가 풀릴 때까지 예정 개장 시각이 와도 열리지 않고, 회원에게는 개장 예정으로 보입니다.',
+  adminKnownResultHoldSetDone: '결과 선공개 의심 보류를 걸었습니다.',
+  adminKnownResultHoldRelease: '보류 해제',
+  adminKnownResultHoldReleaseTitle: '결과 선공개 의심 보류를 풉니다',
+  adminKnownResultHoldReleaseBody:
+    '이 보류만 풉니다. 담보·예산 부족 같은 다른 공개 보류 사유는 사유로 풀리지 않습니다. 남은 사유가 없으면 다음 개장 스캔에 열립니다.',
+  adminKnownResultHoldReleased: '결과 선공개 의심 보류를 풀었습니다.',
+  errKnownResultHoldActive: '이미 결과 선공개 의심 보류가 걸려 있습니다.',
+  errKnownResultHoldNotActive: '걸려 있는 결과 선공개 의심 보류가 없습니다.',
+  // 공개 준비 경고(M15-D14 '담당자가 관리자 권한을 잃으면 공개 준비 경고'): 개장 전 시장의 담당 관리자
+  // (저장된 담당자, 또는 0091 전에 승인된 시장의 승인한 관리자)가 관리자 권한을 잃었다. 경고일 뿐 개장을
+  // 막지 않는다(ADR-0228 I-5). '운영 설정'의 담당 관리자 변경으로 푼다.
+  adminOpenWarning: '공개 준비 경고',
+  openWarningAssignedAdminNotAdmin:
+    '담당 관리자가 관리자 권한을 잃었습니다. 운영 설정에서 담당 관리자를 바꿔 주세요.',
   // 시드 개장 예정 (ADR-0210): ADR-0227 전의 시드가 검수 없이 공개한 개장 예정 시장 — 시드의 개장 예정
   // 목록이 넣은 것과, 아무도 손대지 않아 시드가 개장 예정으로 올린 시드 초안. 검수 기록이 빈 개장 예정으로
   // 알아보고, 위의 개장 예정 안내와 거래 마감 경고 대신 이것을 보인다. 유동성 설정과 예정 개장 시각이 없어
@@ -2496,6 +2554,9 @@ export const copy = {
   eventOpenRescheduled: '예정 개장 시각 변경',
   // 승인 해제(#404, M15-D10): 개장 예정 → 검수 중, 행위자는 내용이나 유동성 설정을 고친 관리자.
   eventApprovalReleased: '승인 해제',
+  // 결과 선공개 의심 보류와 해제(#406, M15-D12): 상태는 그대로, 행위자는 건·푼 관리자.
+  eventKnownResultHoldSet: '결과 선공개 의심 보류',
+  eventKnownResultHoldReleased: '결과 선공개 의심 보류 해제',
   // 시드 개장 예정 (ADR-0210): 시드가 아무도 손대지 않은 자기 초안을 개장 예정으로 공개한 기록(초안 → 개장
   // 예정, 행위자는 시드 관리자)과, 거래 마감 시각에 워커가 시드 개장 예정 시장을 초안으로 내린 기록(개장
   // 예정 → 초안, 행위자 시스템, 알림 없음). 시드 목록이 넣은 시장은 '생성' 하나가 곧바로 개장 예정이다.

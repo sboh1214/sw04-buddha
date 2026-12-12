@@ -15,7 +15,8 @@ import { expectedAccountIdSchema } from './expected-account.js';
  *   approval, no 내용 버전 (M15-D10 leaves 담당자 out of both; ADR-0220 I-11).
  * - Only an account holding the admin role, not closed, is named (`ASSIGNED_ADMIN_NOT_ADMIN`) —
  *   the API refuses any other, and migration 0091's trigger does too. An admin who loses the role
- *   afterwards stays named: the 공개 준비 경고 for it is #406's (P13).
+ *   afterwards stays named, and a market before its open shows the 공개 준비 경고 for it (#406,
+ *   ADR-0228: `assignedAdmin.isAdmin`, `openReadiness.warnings`).
  * - M15-D40 '담당자는 승인한 관리자로 채운다': a `legacy_open_items` market approved with none is
  *   named the approving admin by the approval. One approved before #401 has none stored and reads
  *   its last approver (`source: 'approver'`) — no row was rewritten (ADR-0222 I-3).
@@ -26,15 +27,18 @@ export const MARKET_ASSIGNED_ADMIN_SOURCES = ['assigned', 'approver'] as const;
 export type MarketAssignedAdminSource = (typeof MARKET_ASSIGNED_ADMIN_SOURCES)[number];
 
 /**
- * `AdminMarket.assignedAdmin`: the account and its nickname (null for one closed since), and where
- * it comes from — `assigned`, the stored one; `approver`, none stored on a market past its review,
- * read as the admin who approved its last review (ADR-0222 I-3). Null: none.
+ * `AdminMarket.assignedAdmin`: the account and its nickname (null for one closed since), where it
+ * comes from — `assigned`, the stored one; `approver`, none stored on a market past its review,
+ * read as the admin who approved its last review (ADR-0222 I-3) — and whether it holds the admin
+ * role now, its account open (`isAdmin`: false is #406's '공개 준비 경고' before the open). Null:
+ * none.
  */
 export const adminMarketAssignedAdminSchema = z
   .object({
     id: z.string(),
     nickname: z.string().nullable(),
     source: z.enum(MARKET_ASSIGNED_ADMIN_SOURCES),
+    isAdmin: z.boolean(),
   })
   .meta({ id: 'AdminMarketAssignedAdmin' });
 export type AdminMarketAssignedAdmin = z.infer<typeof adminMarketAssignedAdminSchema>;

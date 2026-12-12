@@ -1,12 +1,19 @@
 import {
   DEFAULT_JUDGEMENT_TIME_ZONE,
   MARKET_STATUSES,
+  OPEN_RECHECK_VERSION,
   marketRuleContentSchema,
 } from '@buddha/shared';
 import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScheduledMarket, type OpenScheduledMarketInput } from './market-open.js';
-import { marketEvents, marketRuleVersions, markets } from './schema/index.js';
+import {
+  marketEvents,
+  marketMakerAllocations,
+  marketMakerOpenAttempts,
+  marketRuleVersions,
+  markets,
+} from './schema/index.js';
 import {
   createCategory,
   createMarket,
@@ -16,7 +23,7 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import * as txClock from './tx-helpers.js';
-import { prepareMarketMakerOpening } from './test/ledger.js';
+import { forceContentVersionForTest, prepareMarketMakerOpening } from './test/ledger.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -64,9 +71,9 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
    * As every caller opens: the market lock, the row FOR UPDATE after it, then `now` — the database
    * clock after the lock, unless a boundary case gives the instant itself.
    */
-  async function open(marketId: string, opener: Opener = WORKER, at?: Date) {
+  async function open(marketId: string, opener: Opener = WORKER, at?: Date, prepare = true) {
     const initial = await rowOf(marketId);
-    if (initial.status === 'scheduled' && initial.currentLiquidityVersion !== null)
+    if (prepare && initial.status === 'scheduled' && initial.currentLiquidityVersion !== null)
       await prepareMarketMakerOpening(t.db, marketId);
     // Boundary examples fix every application DB-clock read, including the new final asset wait;
     // ordinary cases below use real Postgres time and assert the actual open is no earlier.
@@ -318,10 +325,10 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
     });
   });
 
-  it('checks nothing else again: a hidden category, no tag, no rule, the lead close', async () => {
-    // The approval was the last gate: a hidden category keeps its markets (ADR-0093 #172 item 1),
-    // and the lead close is not judged again (ADR-0098 7-6) — here the close leads the announcement
-    // by one minute against the 60 its submission stored.
+  it('checks no open item again: a hidden category, no tag, no rule', async () => {
+    // The approval was the last gate for the content: a hidden category keeps its markets
+    // (ADR-0093 #172 item 1). The lead close is judged again since #406 (ADR-0228) — here the
+    // close leads the announcement by exactly the 60 minutes its submission stored, which holds.
     const hidden = await createCategory(t.db, { isActive: false });
     const closeAt = new Date(Date.now() + 7 * 24 * HOUR_MS);
     const { market } = await createScheduledMarket(t.db, {
@@ -329,7 +336,7 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       tags: [],
       blankRuleItems: true,
       closeAt,
-      scheduledAnnouncementAt: new Date(closeAt.getTime() + 60_000),
+      scheduledAnnouncementAt: new Date(closeAt.getTime() + 60 * 60_000),
       leadCloseGapMinutes: 60,
     });
     expect((await open(market.id)).result).toMatchObject({
@@ -349,9 +356,171 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       fallbackCondition: '',
       longDelayDays: null,
       delayHandling: '',
-      scheduledAnnouncementAt: new Date(closeAt.getTime() + 60_000).toISOString(),
+      scheduledAnnouncementAt: new Date(closeAt.getTime() + 60 * 60_000).toISOString(),
     });
     expect(marketRuleContentSchema.safeParse(v1?.content).success).toBe(true);
+  });
+
+  describe('공개 직전 재확인 (#406, ADR-0228)', () => {
+    const attemptOf = async (marketId: string) => {
+      const [row] = await t.db
+        .select()
+        .from(marketMakerOpenAttempts)
+        .where(eq(marketMakerOpenAttempts.marketId, marketId));
+      return row ?? null;
+    };
+    const allocationsOf = (marketId: string) =>
+      t.db
+        .select()
+        .from(marketMakerAllocations)
+        .where(eq(marketMakerAllocations.marketId, marketId));
+
+    /** The '결과 선공개 의심' hold's event, as the API writes it (its admin action aside). */
+    async function holdEvent(marketId: string, type: 'set' | 'released') {
+      const admin = await createUser(t.db, { role: 'admin' });
+      await t.db.insert(marketEvents).values({
+        marketId,
+        type: type === 'set' ? 'known_result_hold_set' : 'known_result_hold_released',
+        actorId: admin.user.id,
+        payload: { reason: '발표가 이미 났다는 제보', source: 'admin' },
+        createdAt: await clockTimestamp(t.db),
+      });
+    }
+
+    /** A held market: SCHEDULED as it was, no `opened` event, no allocation, no rule version. */
+    async function expectHeld(marketId: string, reasons: string[]) {
+      const before = await rowOf(marketId);
+      const events = await eventsOf(marketId);
+      const { result } = await open(marketId);
+      expect(result).toEqual({ opened: false, reason: reasons[0] });
+      expect(await rowOf(marketId)).toEqual(before);
+      expect(await eventsOf(marketId)).toEqual(events);
+      expect(await allocationsOf(marketId)).toEqual([]);
+      expect(await versionsOf(marketId)).toEqual([]);
+      expect(await attemptOf(marketId)).toMatchObject({
+        reason: reasons[0],
+        holdReasons: reasons,
+        recheckVersion: OPEN_RECHECK_VERSION,
+        succeededAt: null,
+      });
+    }
+
+    it('opens a market approved before #399 (no 승인 버전) as before, and records the check (AC5)', async () => {
+      // createScheduledMarket's approval names no version, as one written before #399; the market
+      // has no attempt row and none of #406's fields — it opens at its time as it did.
+      const { market } = await createScheduledMarket(t.db);
+      expect(await attemptOf(market.id)).toBeNull();
+      const { result } = await open(market.id);
+      expect(result).toMatchObject({ opened: true, row: { status: 'open' } });
+      expect(await attemptOf(market.id)).toMatchObject({
+        reason: null,
+        holdReasons: [],
+        recheckVersion: OPEN_RECHECK_VERSION,
+        succeededAt: expect.any(Date) as Date,
+      });
+    });
+
+    it('opens a market whose approval names the 내용 버전 it has', async () => {
+      const { market } = await createScheduledMarket(t.db, { approvedVersion: 'current' });
+      expect((await open(market.id)).result).toMatchObject({ opened: true });
+    });
+
+    it('holds a market whose 내용 버전 moved past its 승인 버전 (AC1)', async () => {
+      const { market } = await createScheduledMarket(t.db, { approvedVersion: 'current' });
+      await forceContentVersionForTest(market.id, market.contentVersion + 1);
+      await expectHeld(market.id, ['approved_version_mismatch']);
+      // An approval with no version passes whatever the market's version (#406 '버전 없는 기존
+      // 승인은 통과').
+      const { market: legacy } = await createScheduledMarket(t.db);
+      await forceContentVersionForTest(legacy.id, legacy.contentVersion + 1);
+      expect((await open(legacy.id)).result).toMatchObject({ opened: true });
+    });
+
+    it('holds a market whose 사건 기한 has passed (M15-D9·D12, ADR-0224 I-15)', async () => {
+      const now = await clockTimestamp(t.db);
+      const { market } = await createScheduledMarket(t.db, {
+        eventDeadline: new Date(now.getTime() - 60_000),
+      });
+      await expectHeld(market.id, ['known_result_by_date']);
+    });
+
+    it('holds a market whose close is short of the stored lead gap; none stored opens', async () => {
+      const closeAt = new Date(Date.now() + 7 * 24 * HOUR_MS);
+      const announcement = new Date(closeAt.getTime() + 59 * 60_000);
+      const { market: short } = await createScheduledMarket(t.db, {
+        closeAt,
+        scheduledAnnouncementAt: announcement,
+        leadCloseGapMinutes: 60,
+      });
+      await expectHeld(short.id, ['lead_close_short']);
+      // No gap stored with an announcement set — a market from before #22 stored gaps: not
+      // judged, it opens as before (#406 AC 5, ADR-0228 I-3).
+      const { market: legacy } = await createScheduledMarket(t.db, {
+        closeAt,
+        scheduledAnnouncementAt: announcement,
+        leadCloseGapMinutes: null,
+      });
+      expect((await open(legacy.id)).result).toMatchObject({ opened: true });
+      // No announcement: nothing to lead, as before.
+      const { market: none } = await createScheduledMarket(t.db, { leadCloseGapMinutes: null });
+      expect((await open(none.id)).result).toMatchObject({ opened: true });
+    });
+
+    it('holds while a 결과 선공개 의심 hold is active and opens once it is released (M15-D12)', async () => {
+      const { market } = await createScheduledMarket(t.db);
+      await holdEvent(market.id, 'set');
+      await expectHeld(market.id, ['known_result_hold']);
+      await holdEvent(market.id, 'released');
+      expect((await open(market.id)).result).toMatchObject({ opened: true });
+    });
+
+    it('records every reason it finds, in order, and asks no treasury while any stands', async () => {
+      const now = await clockTimestamp(t.db);
+      const closeAt = new Date(now.getTime() + 7 * 24 * HOUR_MS);
+      const { market } = await createScheduledMarket(t.db, {
+        eventDeadline: new Date(now.getTime() - 60_000),
+        closeAt,
+        scheduledAnnouncementAt: new Date(closeAt.getTime() + 60_000),
+        leadCloseGapMinutes: 60,
+      });
+      await holdEvent(market.id, 'set');
+      await expectHeld(market.id, [
+        'known_result_by_date',
+        'lead_close_short',
+        'known_result_hold',
+      ]);
+    });
+
+    it('holds a market the treasury cannot fund whatever is released, and opens it once funded (AC2)', async () => {
+      // Two markets of one budget and a treasury funded for one: the first opens and takes it.
+      const { market: first } = await createScheduledMarket(t.db);
+      const { market: second } = await createScheduledMarket(t.db);
+      await prepareMarketMakerOpening(t.db, first.id);
+      await prepareMarketMakerOpening(t.db, second.id);
+      expect((await open(first.id, WORKER, undefined, false)).result).toMatchObject({
+        opened: true,
+      });
+      const held = await open(second.id, WORKER, undefined, false);
+      expect(held.result).toEqual({ opened: false, reason: 'treasury_insufficient' });
+      expect(await attemptOf(second.id)).toMatchObject({
+        reason: 'treasury_insufficient',
+        holdReasons: ['treasury_insufficient'],
+        recheckVersion: OPEN_RECHECK_VERSION,
+        availableCoin: 0n,
+      });
+      // A hold set and released with a reason releases the hold alone (M15-D9, §9).
+      await holdEvent(second.id, 'set');
+      await holdEvent(second.id, 'released');
+      expect((await open(second.id, WORKER, undefined, false)).result).toEqual({
+        opened: false,
+        reason: 'treasury_insufficient',
+      });
+      // Made good, the next attempt opens it.
+      await prepareMarketMakerOpening(t.db, second.id);
+      expect((await open(second.id, WORKER, undefined, false)).result).toMatchObject({
+        opened: true,
+      });
+    });
   });
 
   describe('createOpenedMarket', () => {

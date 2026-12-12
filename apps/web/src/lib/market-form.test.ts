@@ -1056,6 +1056,7 @@ const market: AdminMarket = {
   // Never submitted (#78): no request, no editor, no record.
   liquidity: { current: null, openedVersion: null, history: [] },
   assignedAdmin: null,
+  openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
     contentVersion: { version: 1, changedItems: [], by: null, at: null },
@@ -1751,7 +1752,7 @@ describe('marketToFormValues', () => {
     const linked: AdminMarket = {
       ...market,
       backgroundLinks: ['https://www.bok.or.kr/news', 'https://example.com/b'],
-      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'assigned' },
+      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'assigned', isAdmin: true },
     };
     expect(
       pick(marketToFormValues(linked, categories), ['backgroundLinks', 'assignedAdminId']),
@@ -1762,7 +1763,7 @@ describe('marketToFormValues', () => {
     // An approver read for a market that stores none is no pick.
     const approver: AdminMarket = {
       ...market,
-      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'approver' },
+      assignedAdmin: { id: 'admin-1', nickname: '운영자', source: 'approver', isAdmin: true },
     };
     expect(marketToFormValues(approver, categories).assignedAdminId).toBe('');
   });
