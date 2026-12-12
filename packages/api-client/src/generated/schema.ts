@@ -1179,7 +1179,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Ask for a paused market’s next path (재개·조기 마감 요청): the pause the admin saw (refused once it is no longer the current one), resume or close early, the review result for a pause on a basis change (not judgeable: close early only) and the reason. Another admin decides it; nothing changes until then, and one request waits per market at a time */
+        /** Ask for a paused market’s next path (재개·조기 마감 요청): the pause the admin saw (refused once it is no longer the current one), resume or close early (a pause for an early result: close early only), the review result for a pause on a basis change (not judgeable: close early only) and the reason. Another admin decides it; nothing changes until then, and one request waits per market at a time */
         post: operations["adminRequestMarketPauseDecision"];
         delete?: never;
         options?: never;
@@ -1196,7 +1196,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve a waiting next path (승인) by an admin other than its requester, with a reason: the market resumes trading (open) or closes early (closed; the scheduled close is kept and the judgement follows — or cancelled, with no result and no judgement, when no person filled), the pause ends, and the status is published */
+        /** Approve a waiting next path (승인) by an admin other than its requester, with a reason: the market resumes trading (open) or closes early (closed; the scheduled close is kept and the judgement follows — or cancelled, with no result and no judgement, when no person filled), the pause ends, and the status is published. A resume of a pause for an early result is refused (close early only), however long it has waited */
         post: operations["adminApproveMarketPauseDecision"];
         delete?: never;
         options?: never;

@@ -87,7 +87,9 @@ const REFUSAL_MESSAGES: {
     basisChangeOnly: 'Only a basis_change pause’s next path carries a review result',
   },
   path: {
-    earlyCloseOnly: 'A market its rules cannot judge closes early: it is not resumed',
+    earlyCloseOnly:
+      'This pause closes early only: a pause for an early result, or a market its rules cannot ' +
+      'judge, is not resumed',
   },
   resultPublishedAt: {
     required: 'An early_result pause records when the result was published',
@@ -140,7 +142,8 @@ const END_SKIPS: Readonly<Record<EndPauseSkipReason, () => AppError>> = {
  *   worker closes a PAUSED market and ends its pause (`closed_at_close`).
  * - 재개 (PAUSED → OPEN) and 조기 마감 (PAUSED → CLOSED): one admin asks for the next path of the
  *   pause they saw, refused once it is not the lasting one ('stale') — a `basis_change` pause
- *   with its review result, `not_judgeable` the early close alone — which opens a
+ *   with its review result, `not_judgeable` the early close alone, and an `early_result` pause
+ *   the early close alone too (ADR-0223, refused again at the approval) — which opens a
  *   `market_pause_decision` approval request (#171, ApprovalService) on the market, payload
  *   `{pauseId, path, reviewResult}`, and changes nothing; an admin other than the
  *   requester approves it (`endMarketPause`: the `resumed` or `closed` event and the pause's end,
@@ -307,7 +310,8 @@ export class MarketPauseService {
    * APPROVAL_NOT_ALLOWED `no_decider` (no admin but the requester to decide it), then what the
    * pause's reason allows (`pauseDecisionRefusal`): `reviewResult` 'required' (a `basis_change`
    * pause's) or 'only for basis_change', then `path` 'early close only' (재개 with
-   * `not_judgeable`). Opens the `market_pause_decision` request — payload `{pauseId, path,
+   * `not_judgeable`, or of an `early_result` pause — ADR-0223: every market's rules say it closes
+   * early). Opens the `market_pause_decision` request — payload `{pauseId, path,
    * reviewResult}`, the reason as its reason — and writes `market_pause_decision_request`. No
    * market event and nothing published: nothing changed yet.
    */
@@ -414,7 +418,11 @@ export class MarketPauseService {
    * market), then APPROVAL_NOT_ALLOWED `retracted` or `decided` (no longer waiting) and
    * `requester`; then, at the decision, `status` 'not paused' (the worker closed it at its close —
    * a request waiting then is moot, ended by a 반려 or a 철회 alone), `closeAt` 'closed' (its close
-   * has come, by the clock too) and `pause` 'stale' (the request's pause is not the current one).
+   * has come, by the clock too), `pause` 'stale' (the request's pause is not the current one), then
+   * what the pause's reason allows, judged again (`pauseDecisionRefusal`): `path` 'early close
+   * only' for the 재개 of an `early_result` pause — a request made before ADR-0223, which only a
+   * 반려 or a 철회 ends now (as a stale one). The request's checks took every other refusal of it
+   * and a pause's reason never changes, so for any other request this passes.
    *
    * Then `endMarketPause` at the decision's instant, the approver its actor: for a 재개, and for
    * the 조기 마감 of a market held for a ledger failure (its approval is the recovery, ADR-0107 결정
@@ -458,6 +466,10 @@ export class MarketPauseService {
       if (current.closeAt.getTime() <= now.getTime()) throw refused('closeAt', 'closed');
       const pause = await currentMarketPause(tx, id);
       if (pause?.id !== payload.pauseId) throw refused('pause', 'stale');
+      // ADR-0223: the pause's reason judged again at the decision, so the 재개 of an `early_result`
+      // pause asked before that rule is refused here as a new one is at its request.
+      const refusal = pauseDecisionRefusal(pause.reason, payload);
+      if (refusal !== null) throw decisionRefused(refusal);
       const decided = await this.approvals.approve(adminId, request.id, body.reason, tx);
       const at = decisionInstant(decided);
       // At the decision's instant, after every lock: a close reached since `now` is refused as one

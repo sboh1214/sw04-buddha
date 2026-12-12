@@ -498,7 +498,8 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
     });
 
     it.each([
-      ['early_result', 'resume'],
+      ['early_result', 'early_close'],
+      ['ledger_failure', 'resume'],
       ['ledger_failure', 'early_close'],
     ] as const)('ends a %s pause by %s with no review result', async (reason, path) => {
       const { market: paused } = await createPausedMarket(t.db, { reason });
@@ -601,6 +602,15 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       await expect(end(other.id, given)).rejects.toThrow(
         "A ledger_failure pause's early_close is refused: only for basis_change",
       );
+      // An early result closes early alone (ADR-0223): the API refuses its 재개 at the request and
+      // again at the approval — a request made before ADR-0223 too — so one here is a bug.
+      const { market: early } = await createPausedMarket(t.db, { reason: 'early_result' });
+      const { ending: resume } = await approvedDecision(early.id, 'resume', null);
+      await expect(end(early.id, resume)).rejects.toThrow(
+        "A early_result pause's resume is refused: early close only",
+      );
+      expect(await rowOf(early.id)).toEqual(early);
+      expect((await currentMarketPause(t.db, early.id))?.endedAt).toBeNull();
       expect(await rowOf(paused.id)).toEqual(paused);
       expect((await currentMarketPause(t.db, paused.id))?.endedAt).toBeNull();
     });

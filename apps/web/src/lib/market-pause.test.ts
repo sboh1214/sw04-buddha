@@ -154,6 +154,15 @@ describe('the names', () => {
 
   it('says a schedule moved earlier belongs to 실질 기준 변경 (Q2), and 판정 불가 is early close only', () => {
     expect(PAUSE_REASON_HINT.basis_change).toContain('사건 일정이 앞당겨져');
+    // An early result's pause closes early alone (ADR-0223): said before it is picked too.
+    expect(PAUSE_REASON_HINT.early_result).toContain('재개하지 않고 조기 마감합니다');
+    expect(copy.pauseEarlyResultEarlyCloseOnly).toContain(copy.rulesEarlyResult);
+    expect(copy.pauseEarlyResultEarlyCloseOnly).toContain('조기 마감만');
+    // The recovery of a held, paused market keeps its pause's reason: the audit screen's and the
+    // pause panel's guides say an early result's is the early close alone too (ADR-0223).
+    for (const text of [copy.reconciliationPausePath, copy.reconciliationPauseGuide]) {
+      expect(text).toContain('재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)');
+    }
     expect(PAUSE_REVIEW_RESULT_HINT.not_judgeable).toContain('조기 마감만');
     expect(PAUSE_REVIEW_RESULT_HINT.not_judgeable).toContain('무효 규칙');
     // A market no person traded is cancelled at the early close instead, with no judgement (#20).
@@ -241,11 +250,41 @@ describe('what the panel offers', () => {
     expect(pauseDecisionUnapprovable({ ...waiting, status: 'closed' }, pending, BEFORE_CLOSE)).toBe(
       'closed',
     );
-    expect(pauseDecisionUnapprovable(waiting, { pauseId: OLD_PAUSE_ID }, BEFORE_CLOSE)).toBe(
-      'stale',
-    );
+    expect(
+      pauseDecisionUnapprovable(waiting, { ...pending, pauseId: OLD_PAUSE_ID }, BEFORE_CLOSE),
+    ).toBe('stale');
     expect(PAUSE_DECISION_UNAPPROVABLE_NOTE.closed).toBe(copy.adminMarketPausePendingClosed);
     expect(PAUSE_DECISION_UNAPPROVABLE_NOTE.stale).toBe(copy.adminMarketPausePendingStale);
+  });
+
+  it('turns off the approval of an early result’s 재개 asked before ADR-0223, its early close not', () => {
+    const early = { ...lasting, reason: 'early_result' as const, resultPublishedAt: PAUSED_AT };
+    const resume = { ...pending, path: 'resume' as const, reviewResult: null };
+    const onEarly = { ...waiting, pause: { ...waiting.pause, history: [early, resumed] } };
+    expect(pauseDecisionUnapprovable(onEarly, resume, BEFORE_CLOSE)).toBe('early_close_only');
+    expect(
+      pauseDecisionUnapprovable(onEarly, { ...resume, path: 'early_close' }, BEFORE_CLOSE),
+    ).toBeNull();
+    // The close and a stale pause are said first, as the approval refuses them first.
+    expect(pauseDecisionUnapprovable(onEarly, resume, AFTER_CLOSE)).toBe('closed');
+    expect(
+      pauseDecisionUnapprovable(onEarly, { ...resume, pauseId: OLD_PAUSE_ID }, BEFORE_CLOSE),
+    ).toBe('stale');
+    // A ledger failure's and a judgeable basis change's 재개 stay approvable.
+    for (const [reason, reviewResult] of [
+      ['ledger_failure', null],
+      ['basis_change', 'judgeable'],
+    ] as const) {
+      const other = { ...waiting, pause: { ...waiting.pause, history: [{ ...lasting, reason }] } };
+      expect(
+        pauseDecisionUnapprovable(other, { ...resume, reviewResult }, BEFORE_CLOSE),
+        reason,
+      ).toBeNull();
+    }
+    expect(PAUSE_DECISION_UNAPPROVABLE_NOTE.early_close_only).toBe(
+      copy.adminMarketPausePendingEarlyCloseOnly,
+    );
+    expect(copy.adminMarketPausePendingEarlyCloseOnly).toContain('반려하거나 철회해 끝내세요');
   });
 
   it('tells the requester apart once the admin on screen is known', () => {
@@ -473,7 +512,7 @@ describe('what each write may send', () => {
       ready: false,
       reviewResult: null,
       refusal: { path: 'reviewResult', message: MARKET_PAUSE_REFUSALS.reviewResult.required },
-      resumeOff: false,
+      resumeOff: null,
     });
     expect(pauseDecisionDraft('basis_change', 'resume', 'judgeable', '재개합니다')).toMatchObject({
       ready: true,
@@ -489,29 +528,56 @@ describe('what each write may send', () => {
     ).toMatchObject({
       ready: false,
       refusal: { path: 'path', message: MARKET_PAUSE_REFUSALS.path.earlyCloseOnly },
-      resumeOff: true,
+      resumeOff: 'not_judgeable',
     });
     expect(
       pauseDecisionDraft('basis_change', 'early_close', 'not_judgeable', '마감합니다'),
-    ).toMatchObject({ ready: true, resumeOff: true });
+    ).toMatchObject({ ready: true, resumeOff: 'not_judgeable' });
+    expect(pauseDecisionDraft('basis_change', '', 'judgeable', '')).toMatchObject({
+      resumeOff: null,
+    });
   });
 
-  it('lets the operator pick either path for the other two reasons, with no review result', () => {
-    for (const reason of ['early_result', 'ledger_failure'] as const) {
-      for (const path of MARKET_PAUSE_PATHS) {
-        // A review result left in the control is not sent.
-        expect(pauseDecisionDraft(reason, path, 'judgeable', '사유'), `${reason} ${path}`).toEqual({
-          ready: true,
-          path,
-          reviewResult: null,
-          reason: '사유',
-          refusal: null,
-          resumeOff: false,
-        });
-      }
+  it('lets the operator pick either path for a ledger failure, with no review result', () => {
+    for (const path of MARKET_PAUSE_PATHS) {
+      // A review result left in the control is not sent.
+      expect(pauseDecisionDraft('ledger_failure', path, 'judgeable', '사유'), path).toEqual({
+        ready: true,
+        path,
+        reviewResult: null,
+        reason: '사유',
+        refusal: null,
+        resumeOff: null,
+      });
     }
     expect(pauseDecisionDraft('ledger_failure', '', '', '사유').ready).toBe(false);
     expect(pauseDecisionDraft('ledger_failure', 'resume', '', ' ').ready).toBe(false);
+  });
+
+  it('leaves an early result the early close alone, 재개 off from the start (ADR-0223)', () => {
+    // Before a path is picked too: the dialog says why under the paths at once.
+    expect(pauseDecisionDraft('early_result', '', '', '')).toMatchObject({
+      ready: false,
+      path: null,
+      refusal: null,
+      resumeOff: 'early_result',
+    });
+    expect(pauseDecisionDraft('early_result', 'resume', 'judgeable', '재개합니다')).toEqual({
+      ready: false,
+      path: 'resume',
+      reviewResult: null,
+      reason: '재개합니다',
+      refusal: { path: 'path', message: MARKET_PAUSE_REFUSALS.path.earlyCloseOnly },
+      resumeOff: 'early_result',
+    });
+    expect(pauseDecisionDraft('early_result', 'early_close', 'judgeable', '마감합니다')).toEqual({
+      ready: true,
+      path: 'early_close',
+      reviewResult: null,
+      reason: '마감합니다',
+      refusal: null,
+      resumeOff: 'early_result',
+    });
   });
 
   it('waits for the minute typed when it is after now, so the dialog draws again as it comes', () => {
@@ -676,6 +742,15 @@ describe('pauseFailure', () => {
       kind: 'field',
       field: 'path',
       message: copy.errMarketPauseEarlyCloseOnly,
+    });
+    // The field's words cover both cases: 판정 불가, and an early result's pause (ADR-0223).
+    expect(copy.errMarketPauseEarlyCloseOnly).toContain('판정 불가');
+    expect(copy.errMarketPauseEarlyCloseOnly).toContain('사건 선공개');
+    // At the approval, an early result's 재개 asked before ADR-0223: no path field in that dialog.
+    expect(pauseFailure(refused('path', path.earlyCloseOnly), 'decision')).toEqual({
+      kind: 'alert',
+      message: copy.errMarketPauseDecisionEarlyCloseOnly,
+      refresh: true,
     });
     expect(pauseFailure(refused('path', 'Invalid option'), 'request')).toEqual({
       kind: 'field',

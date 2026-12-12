@@ -118,8 +118,9 @@ function usePauseRefocus(market: AdminMarket, action: PauseAction | null) {
  *   or why not;
  * - the waiting request, in any status: its path, review result and reason, who asked and when; 승인
  *   and 반려 for any other admin (승인 only while it can still be approved,
- *   `pauseDecisionUnapprovable`, with the note why not — the market closed at its close, or another
- *   pause), off for its requester with the note why, and 철회 for the requester alone;
+ *   `pauseDecisionUnapprovable`, with the note why not — the market closed at its close, another
+ *   pause, or the 재개 of an early result asked before ADR-0223), off for its requester with the
+ *   note why, and 철회 for the requester alone;
  * - the 일시 중단 기록, newest first: each pause with how it ended (재개, 조기 마감, 예정 마감 — or 진행
  *   중) and its requests.
  * No button is live until the admin on screen is known. `targets` are what focus comes back to.

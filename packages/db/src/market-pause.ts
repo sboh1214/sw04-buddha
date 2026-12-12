@@ -257,10 +257,12 @@ export type EndMarketPauseResult =
  * ADR-0093 decision 1 #173 items 2·4, owner answers Q1·Q2 of 2026-11-02), in the approval's
  * transaction. It ends a market that is PAUSED, whose close is after `now` and whose lasting pause
  * is the request's, checked in that order (EndPauseSkipReason); otherwise it writes nothing and
- * says why. A review result the pause's reason does not allow (`pauseDecisionRefusal` of
+ * says why. A path or review result the pause's reason does not allow (`pauseDecisionRefusal` of
  * @buddha/shared: required for `basis_change`, none for the others, `not_judgeable` only with
- * `early_close`) was refused at the request, so here it is a caller's bug and throws — as does an
- * approval by the requester.
+ * `early_close`, an `early_result` pause's `early_close` alone — ADR-0223) was refused at the
+ * request and is refused again at the approval before this is called (the API's re-check, which
+ * refuses a request made before ADR-0223 too), so here it is a caller's bug and throws — as does
+ * an approval by the requester.
  *
  * `transitionMarket`'s event, its actor the approver, at `now`:
  * - `resume`: `resumed`, paused → open, payload `{pauseId, approvalId, requestedBy, reviewResult}`

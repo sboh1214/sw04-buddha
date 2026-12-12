@@ -6,7 +6,6 @@ import { expectNoExcludedText } from './acceptance';
 import {
   accountIdOf,
   adminAccount,
-  approvePauseDecisionAsReviewer,
   createOpenMarket,
   documentSurvived,
   expect,
@@ -47,22 +46,23 @@ import {
  * them — and alone may retract it. The request waits in 일시 중단 결정 대기, under 검수 대기. A
  * 실질 기준 변경 pause is asked for with its review result: 판정 불가 leaves 조기 마감 alone, its
  * VOID being the judgement's after the close (#152, judgement.spec.ts — the market is judged 무효
- * alone). A request names the pause it was asked on, and one naming a pause since resumed is
- * refused (`stale`). The close still comes on schedule while PAUSED: the worker closes the market
- * and ends its pause as 예정 마감, and a request still waiting is then ended by a 반려 or a 철회
- * alone. An early close of a market with no fill of a person's account ends it 취소 instead — the
- * result type empty, no judgement (#20, ADR-0117): the tests that close one trade a pair between
- * the helper's members first (helpers.ts `tradeOnce`), and one shows the cancel. A paused market's
- * category and tags are edited as an open one's, its rule version items
- * by a supplement alone. There is no one-admin 마감 any more: its button is gone and its route
- * answers 404. A supplement rejected as 의미 변경 leaves the market open, and the admin detail
- * offers the pause it calls for, filled in.
+ * alone). An early result's pause leaves 조기 마감 alone too, as every market's rules say (M15-D13;
+ * the owner's answer of 2026-12-12 '코드에서 막기', ADR-0223). A request names the pause it was asked on,
+ * and one naming a pause since resumed is refused (`stale`). The close still comes on schedule
+ * while PAUSED: the worker closes the market and ends its pause as 예정 마감, and a request still
+ * waiting is then ended by a 반려 or a 철회 alone. An early close of a market with no fill of a
+ * person's account ends it 취소 instead — the result type empty, no judgement (#20, ADR-0117): the
+ * tests that close one trade a pair between the helper's members first (helpers.ts `tradeOnce`),
+ * and one shows the cancel. A paused market's category and tags are edited as an open one's, its
+ * rule version items by a supplement alone. There is no one-admin 마감 any more: its button is gone
+ * and its route answers 404. A supplement rejected as 의미 변경 leaves the market open, and the admin
+ * detail offers the pause it calls for, filled in.
  *
- * Admin 1 (`admin`) makes, pauses and asks for every next path here, so admin 2 — `secondAdmin`,
- * or the reviewer `admin` is paired with (helpers.ts `approvePauseDecisionAsReviewer`) — is the
- * one who decides it, as on any database with the two seed admins. The test that waits for the
- * worker's close skips when its probe is off (`WORKER_HEALTH_PORT=0`), as scheduled-open.spec.ts's
- * does.
+ * Admin 1 (`admin`) makes, pauses and asks for every next path here, so admin 2 (`secondAdmin`)
+ * is the one who decides it, as on any database with the two seed admins: a 재개 of a 담보·원장
+ * 장애 pause and the 조기 마감s are approved on its screens with a visitor watching. The test
+ * that waits for the worker's close skips when its probe is off (`WORKER_HEALTH_PORT=0`), as
+ * scheduled-open.spec.ts's does.
  *
  * Every refusal's details and order, the records (the `market_pauses` rows, the `paused`,
  * `resumed` and `closed` events, the admin actions), the database's guard of a pause, the close
@@ -214,7 +214,7 @@ function skipWithoutWorkerProbe(): void {
 }
 
 test.describe('거래 일시 중단', () => {
-  test('관리자 한 명이 화면에서 조기 결과를 사유로 공개 시각과 함께 거래를 일시 중단하면 방문자의 상세가 리프레시 없이 거래 일시 중단이 되고, 대기 주문이 있던 회원에게는 주문 영역이 없고 새 주문은 일시 중단으로 거절되며, 한 관리자가 재개를 요청하면 그 관리자는 승인하지 못하며, 다른 관리자가 일시 중단 결정 대기에서 찾아 승인하면 다시 거래 중이 된다 @ac189-6 @ac189-11', async ({
+  test('관리자 한 명이 화면에서 조기 결과를 사유로 공개 시각과 함께 거래를 일시 중단하면 방문자의 상세가 리프레시 없이 거래 일시 중단이 되고, 대기 주문이 있던 회원에게는 주문 영역이 없고 새 주문은 일시 중단으로 거절되며, 조기 결과로 멈춘 시장은 재개를 고를 수 없어 한 관리자가 조기 마감을 요청하면 그 관리자는 승인하지 못하며, 다른 관리자가 일시 중단 결정 대기에서 찾아 승인하면 방문자의 상세가 리프레시 없이 거래 마감이 된다 @ac189-6 @ac189-11', async ({
     admin,
     secondAdmin,
     browser,
@@ -225,11 +225,14 @@ test.describe('거래 일시 중단', () => {
     const firstName = first.profile.nickname;
     const secondName = second.profile.nickname;
     const market = await createOpenMarket(admin);
+    // One pair traded by the helper's members before the member's order rests (nothing of theirs
+    // is left to meet it): the approved early close ends the market 거래 마감, not 취소 (#20).
+    await tradeOnce(admin, market.id);
     const note = `발표 기관이 거래 마감 전에 결과를 공개했습니다 ${market.tag}`;
     // Published five minutes ago, to the minute: what the KST `datetime-local` holds.
     const publishedAt = minuteIso(Date.now() - 5 * MINUTE_MS);
-    const requestReason = `공개된 결과를 확인했고 거래를 이어 가도 됩니다 ${market.tag}`;
-    const approval = `재개 요청의 근거를 확인했습니다 ${market.tag}`;
+    const requestReason = `공개된 결과를 확인했고 규칙대로 조기 마감합니다 ${market.tag}`;
+    const approval = `조기 마감 요청의 근거를 확인했습니다 ${market.tag}`;
 
     // --- the visitor, signed out, in the market's room first: 거래 중.
     const joined = subscribed(page, market.id);
@@ -430,8 +433,19 @@ test.describe('거래 일시 중단', () => {
       });
       expect(refused.order).toMatchObject({ status: 'rejected', rejectReason: 'paused' });
 
-      // --- 재개·조기 마감 요청: the dialog names the pause's reason; an early result's next path
-      // takes no review result, and the operator picks it.
+      // --- 재개·조기 마감 요청: an early result's pause closes early alone — every market's rules
+      // say so (M15-D13; the owner's answer of 2026-12-12 '코드에서 막기', ADR-0223). A 재개 sent
+      // all the same is refused, and nothing waits after it.
+      expect(
+        await refusalOf(
+          await sendPauseDecisionRequest(admin, market.id, 'resume'),
+          400,
+          'VALIDATION_ERROR',
+        ),
+      ).toEqual([{ path: ['path'], message: 'early close only' }]);
+      expect((await adminMarketOf(admin, market.id)).pause.pending).toBeNull();
+      // The dialog names the pause's reason, asks no review result, and has 재개 off from the
+      // start with the one sentence why; 조기 마감 is the path left.
       await letToastsGo(firstPage);
       await firstPage.getByTestId('market-pause-request').click();
       const requestDialog = firstPage.getByTestId('market-pause-request-dialog');
@@ -442,8 +456,14 @@ test.describe('거래 일시 중단', () => {
       await expect(requestDialog.getByTestId('market-pause-request-review-judgeable')).toHaveCount(
         0,
       );
+      const resume = requestDialog.getByTestId('market-pause-request-path-resume');
+      await expect(resume).toHaveAttribute('data-disabled');
+      await expect(resume).toHaveAttribute('data-state', 'unchecked');
+      const earlyCloseOnly = requestDialog.getByTestId('market-pause-request-early-close-only');
+      await expect(earlyCloseOnly).toHaveText(copy.pauseEarlyResultEarlyCloseOnly);
+      await expect(earlyCloseOnly).toHaveAttribute('data-reason', 'early_result');
       await expect(requestConfirm).toBeDisabled();
-      await requestDialog.getByTestId('market-pause-request-path-resume').click();
+      await requestDialog.getByTestId('market-pause-request-path-early_close').click();
       await requestDialog.getByTestId('market-pause-request-reason').fill(requestReason);
       await expect(requestConfirm).toBeEnabled();
       const requested = nextWrite(firstPage, market.id, '/pause-decisions');
@@ -451,7 +471,7 @@ test.describe('거래 일시 중단', () => {
       // Naming the pause the dialog opened on (ADR-0102 9-2).
       expect((await requested).postDataJSON()).toEqual({
         pauseId,
-        path: 'resume',
+        path: 'early_close',
         reviewResult: null,
         reason: requestReason,
         expectedAccountId: first.id,
@@ -462,7 +482,7 @@ test.describe('거래 일시 중단', () => {
       // --- waiting: the path, the reason, who asked; its requester may not decide it (the note
       // says why) and alone may retract it, and one waits at a time.
       await expect(firstPage.getByTestId('market-pause-pending-path')).toHaveText(
-        copy.pausePathResume,
+        copy.pausePathEarlyClose,
       );
       await expect(firstPage.getByTestId('market-pause-pending-review')).toHaveCount(0);
       await expect(firstPage.getByTestId('market-pause-pending-reason')).toHaveText(requestReason);
@@ -470,6 +490,7 @@ test.describe('거래 일시 중단', () => {
       await expect(firstPage.getByTestId('market-pause-requester-note')).toHaveText(
         copy.adminMarketPauseExcludedRequester,
       );
+      await expect(firstPage.getByTestId('market-pause-pending-early_close_only')).toHaveCount(0);
       await expect(firstPage.getByTestId('market-pause-approve')).toBeDisabled();
       await expect(firstPage.getByTestId('market-pause-reject')).toBeDisabled();
       await expect(firstPage.getByTestId('market-pause-retract')).toBeEnabled();
@@ -518,7 +539,7 @@ test.describe('거래 일시 중단', () => {
       ).toHaveText(copy.pauseReasonEarlyResult);
       await expect(
         secondPage.getByTestId(`admin-market-pause-decision-path-${requestId}`),
-      ).toHaveText(copy.pausePathResume);
+      ).toHaveText(copy.pausePathEarlyClose);
       await expect(
         secondPage.getByTestId(`admin-market-pause-decision-review-${requestId}`),
       ).toHaveText('—');
@@ -528,7 +549,8 @@ test.describe('거래 일시 중단', () => {
       await secondPage.getByTestId(`admin-market-pause-decision-link-${requestId}`).click();
       await expect(secondPage).toHaveURL(`/admin/markets/${market.id}`);
 
-      // --- 승인 with a reason: the market trades again at once, and the pause ends as 재개.
+      // --- 승인 with a reason: the market closes at once — it traded, so 거래 마감 and not 취소
+      // (#20) — and the pause ends as 조기 마감.
       await expect(secondPage.getByTestId('market-pause-requester-note')).toHaveCount(0);
       await expect(secondPage.getByTestId('market-pause-retract')).toHaveCount(0);
       await expect(secondPage.getByTestId('market-pause-reject')).toBeEnabled();
@@ -536,9 +558,9 @@ test.describe('거래 일시 중단', () => {
       await secondPage.getByTestId('market-pause-approve').click();
       const approveDialog = secondPage.getByTestId('market-pause-approve-dialog');
       const approveConfirm = approveDialog.getByTestId('market-pause-approve-dialog-confirm');
-      await expect(approveDialog).toContainText(copy.adminMarketPauseApproveResumeBody);
+      await expect(approveDialog).toContainText(copy.adminMarketPauseApproveEarlyCloseBody);
       await expect(approveDialog.getByTestId('market-pause-approve-request')).toHaveText(
-        `${copy.adminMarketPauseRequestPath} ${copy.pausePathResume}`,
+        `${copy.adminMarketPauseRequestPath} ${copy.pausePathEarlyClose}`,
       );
       await expect(approveConfirm).toBeDisabled();
       await approveDialog.getByTestId('market-pause-approve-reason').fill(approval);
@@ -549,20 +571,24 @@ test.describe('거래 일시 중단', () => {
         reason: approval,
         expectedAccountId: second.id,
       });
-      await expect(secondPage.getByText(copy.adminMarketPauseResumed)).toBeVisible();
+      await expect(secondPage.getByText(copy.adminMarketPauseEarlyClosed)).toBeVisible();
       await expect(approveDialog).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-pause')).toHaveAttribute('data-status', 'open');
+      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+        copy.marketStatusClosed,
+      );
+      await expect(secondPage.getByTestId('market-pause')).toHaveAttribute('data-status', 'closed');
       await expect(secondPage.getByTestId('market-pause-pending')).toHaveCount(0);
       await expect(secondPage.getByTestId('market-pause-current')).toHaveCount(0);
-      await expect(secondPage.getByTestId('market-pause-start')).toBeEnabled();
-      // The 일시 중단 기록: the pause ended as 재개, who paused it and who approved its end, and
-      // its request approved.
+      await expect(secondPage.getByTestId('market-pause-request')).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-pause-start')).toHaveCount(0);
+      // The 일시 중단 기록: the pause ended as 조기 마감, who paused it and who approved its end,
+      // and its request approved.
       await expect(secondPage.getByTestId('market-pause-history-0')).toHaveAttribute(
         'data-end',
-        'resumed',
+        'early_closed',
       );
       await expect(secondPage.getByTestId('market-pause-history-0-end')).toHaveText(
-        copy.pauseEndResumed,
+        copy.pauseEndEarlyClosed,
       );
       const rows = secondPage.getByTestId('market-pause-history-0-rows');
       await expect(rows).toContainText(`${copy.adminMarketPausedBy} ${firstName}`);
@@ -579,28 +605,35 @@ test.describe('거래 일시 중단', () => {
       await memberContext.close();
     }
 
-    // --- the visitor's detail, never reloaded: 거래 중 again, with no notice — and the 호가창's
-    // contracts back in place of its reason line (#122, ADR-0138).
-    await expect(badge).toHaveText(copy.marketStatusOpen);
-    await expect(page.getByTestId('market-status-notice')).toHaveCount(0);
-    await expect(page.getByTestId('market-order-book-reason')).toHaveCount(0);
-    await expect(page.getByTestId('market-order-book-yes')).toHaveCount(1);
+    // --- the visitor's detail, never reloaded: 거래 마감 and its notice, and the 호가창's 마감 line
+    // (#122, ADR-0138).
+    await expect(badge).toHaveText(copy.marketStatusClosed);
+    await expect(page.getByTestId('market-status-notice')).toContainText(copy.marketClosedNotice);
+    await expect(page.getByTestId('market-order-book-reason')).toHaveText(
+      copy.marketBookReasonClosed,
+    );
     expect(await documentSurvived(page)).toBe(true);
 
-    // --- the records: `resumed` by admin 2 after `paused` by admin 1, both naming the pause; the
-    // pause ended as 재개 with no review result (an early result takes none); the close as it was.
-    const resumed = await adminMarketOf(admin, market.id);
-    const [pause] = resumed.pause.history;
+    // --- the records: `closed` by admin 2 after `paused` by admin 1, both naming the pause; the
+    // pause ended as 조기 마감 with no review result (an early result takes none); the close the
+    // scheduled one still — the actual instant is the event's `closedAt`.
+    const closed = await adminMarketOf(admin, market.id);
+    const [pause] = closed.pause.history;
     if (pause === undefined) throw new Error('no pause recorded');
-    expect(resumed.status).toBe('open');
-    expect(Date.parse(resumed.closeAt)).toBe(Date.parse(market.closeAt));
-    expect(resumed.events.slice(0, 2)).toMatchObject([
+    expect(closed.status).toBe('closed');
+    expect(Date.parse(closed.closeAt)).toBe(Date.parse(market.closeAt));
+    expect(closed.events.slice(0, 2)).toMatchObject([
       {
-        type: 'resumed',
+        type: 'closed',
         actorId: second.id,
         fromStatus: 'paused',
-        toStatus: 'open',
-        payload: { pauseId: pause.id, requestedBy: first.id, reviewResult: null },
+        toStatus: 'closed',
+        payload: {
+          source: 'early_close',
+          pauseId: pause.id,
+          requestedBy: first.id,
+          reviewResult: null,
+        },
       },
       { type: 'paused', actorId: first.id, payload: { pauseId: pause.id } },
     ]);
@@ -610,26 +643,26 @@ test.describe('거래 일시 중단', () => {
       resultPublishedAt: publishedAt,
       pausedBy: { id: first.id },
       reviewResult: null,
-      endKind: 'resumed',
+      endKind: 'early_closed',
       endedBy: { id: second.id },
     });
-    expect(resumed.pause.pending).toBeNull();
-    expect(resumed.pause.log.map((entry) => entry.status)).toEqual(['approved']);
-    // The public history survives resumption, but the now-stored internal request/approval
+    expect(closed.pause.pending).toBeNull();
+    expect(closed.pause.log.map((entry) => entry.status)).toEqual(['approved']);
+    // The public history survives the close, but the now-stored internal request/approval
     // reasons and the administrators remain private in both the API and server HTML.
-    const publicResumed = await publicMarketOf(request, market.id);
-    expect(publicResumed.judgingRecord.pauses).toEqual([
+    const publicClosed = await publicMarketOf(request, market.id);
+    expect(publicClosed.judgingRecord.pauses).toEqual([
       {
         reason: 'early_result',
         note,
         resultPublishedAt: publishedAt,
         pausedAt: pause.pausedAt,
         reviewResult: null,
-        endKind: 'resumed',
+        endKind: 'early_closed',
         endedAt: pause.endedAt,
       },
     ]);
-    const publicBody = JSON.stringify(publicResumed);
+    const publicBody = JSON.stringify(publicClosed);
     const html = await (await request.get(`/markets/${market.slug}`)).text();
     for (const shown of [note, publishedAt]) {
       expect(publicBody).toContain(shown);
@@ -641,7 +674,7 @@ test.describe('거래 일시 중단', () => {
     }
   });
 
-  test('두 번째 일시 중단은 실질 기준 변경이고 검토 결과가 판정 불가면 재개를 고를 수 없어 조기 마감만 요청하며, 다른 관리자가 승인하면 방문자의 상세가 리프레시 없이 마감되고 거래 마감 시각은 예정된 그대로다', async ({
+  test('담보·원장 장애로 멈춘 시장은 다른 관리자가 화면에서 재개를 승인하면 방문자의 상세가 리프레시 없이 다시 거래 중이 되고, 두 번째 일시 중단은 실질 기준 변경이고 검토 결과가 판정 불가면 재개를 고를 수 없어 조기 마감만 요청하며, 다른 관리자가 승인하면 방문자의 상세가 리프레시 없이 마감되고 거래 마감 시각은 예정된 그대로다', async ({
     admin,
     secondAdmin,
     browser,
@@ -656,26 +689,9 @@ test.describe('거래 일시 중단', () => {
     const note = `사건의 판정 기준이 실질적으로 바뀌었습니다 ${market.tag}`;
     const requestReason = `바뀐 기준으로는 기존 규칙으로 판정할 수 없습니다 ${market.tag}`;
     const approval = `판정 불가 검토를 확인했습니다 ${market.tag}`;
+    const resumeApproval = `원장 복구를 확인했고 거래를 이어 가도 됩니다 ${market.tag}`;
 
-    // --- a first pause, for 담보·원장 장애, resumed: a market pauses again after a resume. Its
-    // reason takes no review result, which the request refuses.
-    const firstPauseId = lastingPauseOf(await pauseMarket(admin, market.id, 'ledger_failure'));
-    try {
-      expect(
-        await refusalOf(
-          await sendPauseDecisionRequest(admin, market.id, 'resume', { reviewResult: 'judgeable' }),
-          400,
-          'VALIDATION_ERROR',
-        ),
-      ).toEqual([{ path: ['reviewResult'], message: 'only for basis_change' }]);
-      await requestPauseDecision(admin, market.id, 'resume');
-      expect((await approvePauseDecisionAsReviewer(admin, market.id)).status).toBe('open');
-    } finally {
-      // A failure before the approval leaves the request waiting; once approved, nothing waits.
-      await leaveNoPauseDecision(admin, market.id);
-    }
-
-    // --- the visitor, signed out, in the market's room first.
+    // --- the visitor, signed out, in the market's room first: 거래 중.
     const joined = subscribed(page, market.id);
     await page.goto(`/markets/${market.slug}`);
     await joined;
@@ -686,6 +702,85 @@ test.describe('거래 일시 중단', () => {
     const firstContext = await browser.newContext();
     const secondContext = await browser.newContext();
     try {
+      // --- a first pause, for 담보·원장 장애, resumed: a market pauses again after a resume, and
+      // this reason's 재개 is as it was (ADR-0223 leaves it alone). Its reason takes no review
+      // result, which the request refuses. The visitor's detail turns 거래 일시 중단 on its own.
+      const firstPauseId = lastingPauseOf(await pauseMarket(admin, market.id, 'ledger_failure'));
+      await expect(badge).toHaveText(copy.marketStatusPaused);
+      await expect(page.getByTestId('market-order-book-reason')).toHaveText(
+        copy.marketBookReasonPaused,
+      );
+      expect(
+        await refusalOf(
+          await sendPauseDecisionRequest(admin, market.id, 'resume', { reviewResult: 'judgeable' }),
+          400,
+          'VALIDATION_ERROR',
+        ),
+      ).toEqual([{ path: ['reviewResult'], message: 'only for basis_change' }]);
+      await requestPauseDecision(admin, market.id, 'resume');
+      const resumeRequestId = pendingOf(await adminMarketOf(admin, market.id));
+
+      // --- admin 2 approves its 재개 on the detail, with a reason: no note keeps 승인 off, the
+      // dialog says the market trades again, and it does at once — the pause ends as 재개.
+      const secondPage = await secondContext.newPage();
+      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+      await secondPage.goto(`/admin/markets/${market.id}`);
+      await expect(secondPage.getByTestId('market-pause-pending-path')).toHaveText(
+        copy.pausePathResume,
+      );
+      await expect(secondPage.getByTestId('market-pause-pending-early_close_only')).toHaveCount(0);
+      await letToastsGo(secondPage);
+      await secondPage.getByTestId('market-pause-approve').click();
+      const resumeDialog = secondPage.getByTestId('market-pause-approve-dialog');
+      const resumeConfirm = resumeDialog.getByTestId('market-pause-approve-dialog-confirm');
+      await expect(resumeDialog).toContainText(copy.adminMarketPauseApproveResumeBody);
+      await expect(resumeDialog.getByTestId('market-pause-approve-request')).toHaveText(
+        `${copy.adminMarketPauseRequestPath} ${copy.pausePathResume}`,
+      );
+      await expect(resumeConfirm).toBeDisabled();
+      await resumeDialog.getByTestId('market-pause-approve-reason').fill(resumeApproval);
+      await expect(resumeConfirm).toBeEnabled();
+      const resumed = nextWrite(
+        secondPage,
+        market.id,
+        `/pause-decisions/${resumeRequestId}/approve`,
+      );
+      await resumeConfirm.click();
+      expect((await resumed).postDataJSON()).toEqual({
+        reason: resumeApproval,
+        expectedAccountId: second.id,
+      });
+      await expect(secondPage.getByText(copy.adminMarketPauseResumed)).toBeVisible();
+      await expect(resumeDialog).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-pause')).toHaveAttribute('data-status', 'open');
+      await expect(secondPage.getByTestId('market-pause-pending')).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-pause-current')).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-pause-start')).toBeEnabled();
+      await expect(secondPage.getByTestId('market-pause-history-0')).toHaveAttribute(
+        'data-end',
+        'resumed',
+      );
+      await expect(secondPage.getByTestId('market-pause-history-0-end')).toHaveText(
+        copy.pauseEndResumed,
+      );
+      // The record: `resumed` by admin 2, naming the pause, with no review result (this reason
+      // takes none).
+      expect((await adminMarketOf(admin, market.id)).events[0]).toMatchObject({
+        type: 'resumed',
+        actorId: second.id,
+        fromStatus: 'paused',
+        toStatus: 'open',
+        payload: { pauseId: firstPauseId, requestedBy: first.id, reviewResult: null },
+      });
+
+      // --- the visitor's detail, never reloaded: 거래 중 again, with no notice — and the 호가창's
+      // contracts back in place of its reason line (#122, ADR-0138).
+      await expect(badge).toHaveText(copy.marketStatusOpen);
+      await expect(page.getByTestId('market-status-notice')).toHaveCount(0);
+      await expect(page.getByTestId('market-order-book-reason')).toHaveCount(0);
+      await expect(page.getByTestId('market-order-book-yes')).toHaveCount(1);
+      expect(await documentSurvived(page)).toBe(true);
+
       // --- admin 1 pauses it again, for 실질 기준 변경: no publication instant is asked.
       const firstPage = await firstContext.newPage();
       await signIn(firstPage, adminAccount.email, adminAccount.password);
@@ -800,10 +895,8 @@ test.describe('거래 일시 중단', () => {
       );
       const requestId = pendingOf(await adminMarketOf(admin, market.id));
 
-      // --- admin 2 approves it on the detail: the dialog says the market closes and is never
-      // reopened; the market closes at once.
-      const secondPage = await secondContext.newPage();
-      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+      // --- admin 2 approves it on the detail, read again: the dialog says the market closes and
+      // is never reopened; the market closes at once.
       await secondPage.goto(`/admin/markets/${market.id}`);
       await letToastsGo(secondPage);
       await secondPage.getByTestId('market-pause-approve').click();

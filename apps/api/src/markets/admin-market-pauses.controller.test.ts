@@ -745,6 +745,14 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         'reviewResult',
         'only for basis_change',
       );
+      // An early result closes early alone (ADR-0223), after the review result's refusal.
+      if (reason === 'early_result') {
+        expectRefused(
+          await requestDecision(other.id, { path: 'resume' }),
+          'path',
+          'early close only',
+        );
+      }
     }
     // The body's own shapes.
     for (const [payload, path] of [
@@ -846,7 +854,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
 
   // --- the approval -----------------------------------------------------------------------------
   it('resumes a paused market by another admin’s approval: OPEN again, the event, the pause ended, the record, the status published, the close job kept', async () => {
-    const { market, pause: current } = await paused({ reason: 'early_result' });
+    // A ledger failure's: an early result's 재개 is refused (ADR-0223, the tests below).
+    const { market, pause: current } = await paused({ reason: 'ledger_failure' });
     await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
     expect((await requestDecision(market.id, { path: 'resume' })).statusCode).toBe(200);
     const requestId = await pendingId(market.id);
@@ -1173,8 +1182,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     // Q2: an event's schedule moved earlier — a basis change reviewed 판정 가능, closed early.
     ['basis_change', 'early_close', 'judgeable', 'closed'],
     ['basis_change', 'early_close', 'not_judgeable', 'closed'],
-    // The other reasons carry no review, and either path is the operator's.
-    ['early_result', 'resume', null, 'open'],
+    // The other reasons carry no review: a ledger failure's either path is the operator's, an
+    // early result's the early close alone (ADR-0223 — its 재개 is refused, the tests below).
     ['early_result', 'early_close', null, 'closed'],
     ['ledger_failure', 'resume', null, 'open'],
     ['ledger_failure', 'early_close', null, 'closed'],
@@ -1237,6 +1246,109 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       });
     },
   );
+
+  // ADR-0223 — the owner's answer of 2026-12-12 to ADR-0221 결과 5, '코드에서 막기': every
+  // market's rules say an early result is 거래 중단 → 조기 마감 → 규칙대로 판정 (M15-D13), so an
+  // `early_result` pause is not resumed — refused at the request and again at the approval.
+  it('refuses the 재개 of an early_result pause at its request, writing nothing, and closes it early as before', async () => {
+    const { market, pause: current } = await paused({ reason: 'early_result' });
+    await traded(market.id);
+    const state = async () => ({
+      market: await marketRow(market.id),
+      pauses: await pausesOf(market.id),
+      requests: await requestsFor(market.id),
+      actions: await pauseActionsFor(market.id),
+      events: await eventsFor(market.id),
+    });
+    const before = await state();
+    await listening(market.id, async (received) => {
+      // Whoever asks, with no review result as with null: the same refusal as 판정 불가's 재개.
+      expectRefused(
+        await requestDecision(market.id, { path: 'resume' }),
+        'path',
+        'early close only',
+      );
+      expectRefused(
+        await requestDecision(market.id, { path: 'resume', reviewResult: null }, third),
+        'path',
+        'early close only',
+      );
+      expect(await state()).toEqual(before);
+      expect(before.requests).toEqual([]);
+      await sleep(100);
+      expect(received).toEqual([]);
+    });
+    // Its early close is asked and approved as before: CLOSED, the pause ended early.
+    expect((await requestDecision(market.id, { path: 'early_close' })).statusCode).toBe(200);
+    const res = await approve(market.id, await pendingId(market.id));
+    expect(res.statusCode).toBe(200);
+    expect(detail(res).status).toBe('closed');
+    expect(detail(res).pause.history[0]).toMatchObject({
+      id: current.id,
+      reason: 'early_result',
+      reviewResult: null,
+      endKind: 'early_closed',
+    });
+  });
+
+  it('refuses the approval of an early_result pause’s 재개 asked before the rule, writing nothing; a 반려 ends it and its early close follows', async () => {
+    // The route refuses such a request now; one left waiting from before ADR-0223 is written as
+    // the route wrote it then (the factory makes none of the route's checks).
+    const { market, pause: current } = await paused({ reason: 'early_result' });
+    await traded(market.id);
+    await t.app.get(MarketJobs).scheduleClose(market.id, market.closeAt, new Date());
+    const old = await createPauseDecision(t.db, {
+      marketId: market.id,
+      path: 'resume',
+      by: asker.id,
+    });
+    const state = async () => ({
+      market: await marketRow(market.id),
+      pauses: await pausesOf(market.id),
+      requests: await requestsFor(market.id),
+      actions: await pauseActionsFor(market.id),
+      events: await eventsFor(market.id),
+    });
+    const before = await state();
+    expect(before.requests).toMatchObject([
+      { id: old.id, status: 'pending', payload: { pauseId: current.id, path: 'resume' } },
+    ]);
+    await listening(market.id, async (received) => {
+      // Its requester is refused first, as any request's; then another admin by the rule.
+      expectNotAllowed(await approve(market.id, old.id, asker), 'requester');
+      expectRefused(await approve(market.id, old.id), 'path', 'early close only');
+      expectRefused(await approve(market.id, old.id, third), 'path', 'early close only');
+      // Nothing written: still waiting and undecided, the market and its pause as they were.
+      expect(await state()).toEqual(before);
+      await sleep(100);
+      expect(received).toEqual([]);
+    });
+    expect(await jobQueue.getJob(marketCloseJobId(market.id, market.closeAt))).toBeDefined();
+    // The admin detail and the queue still show it waiting, for its 반려 or 철회 — and one waits
+    // at a time, so the early close is asked once it ended.
+    expect(detail(await get(marketUrl(market.id))).pause.pending).toMatchObject({
+      requestId: old.id,
+      pauseId: current.id,
+      path: 'resume',
+    });
+    expect((await queue()).json<QueuePage>().data.map((item) => item.requestId)).toEqual([old.id]);
+    expectRefused(
+      await requestDecision(market.id, { path: 'early_close' }, third),
+      'pause',
+      'pending',
+    );
+    const rejected = await reject(market.id, old.id);
+    expect(rejected.statusCode).toBe(200);
+    expect(detail(rejected)).toMatchObject({ status: 'paused', pause: { pending: null } });
+    expect((await requestDecision(market.id, { path: 'early_close' }, third)).statusCode).toBe(200);
+    const closed = await approve(market.id, await pendingId(market.id));
+    expect(closed.statusCode).toBe(200);
+    expect(detail(closed).status).toBe('closed');
+    expect((await requestsFor(market.id)).map((row) => [row.id === old.id, row.status])).toEqual([
+      [true, 'rejected'],
+      [false, 'approved'],
+    ]);
+  });
 
   it('refuses an approval of a request that is no longer waiting, by its requester, or of an unknown one', async () => {
     const { market } = await paused();

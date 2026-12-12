@@ -1575,8 +1575,9 @@ export const copy = {
   pauseReasonEarlyResult: '사건 선공개(조기 결과)',
   pauseReasonLedgerFailure: '담보·원장 장애',
   pauseReasonBasisChange: '실질 기준 변경',
+  // 사건 선공개로 멈춘 시장은 재개하지 않고 조기 마감만 한다(오너 답 2026-12-12 '코드에서 막기', ADR-0223).
   pauseReasonEarlyResultHint:
-    '거래 마감 전에 결과가 공개되었습니다. 결과가 공개된 시각을 함께 적습니다. 공개 뒤의 체결도 그대로 두고 판정합니다.',
+    '거래 마감 전에 결과가 공개되었습니다. 결과가 공개된 시각을 함께 적습니다. 공개 뒤의 체결도 그대로 두고 판정합니다. 이 사유로 멈춘 시장은 재개하지 않고 조기 마감합니다.',
   pauseReasonLedgerFailureHint:
     '담보나 원장에 장애가 생겨 거래를 이어 갈 수 없습니다. 복구한 뒤 재개를 요청합니다.',
   pauseReasonBasisChangeHint:
@@ -1589,6 +1590,11 @@ export const copy = {
   pauseReviewJudgeableHint: '재개하거나 조기 마감할 수 있습니다.',
   pauseReviewNotJudgeableHint:
     '조기 마감만 요청할 수 있습니다. 마감한 뒤 판정에서 무효 규칙을 적용합니다(사용자가 낀 체결이 없던 시장은 판정 없이 취소됩니다).',
+  // 사건 선공개로 멈춘 시장의 요청 창: 재개를 끄고 까닭을 한 문장으로 말한다. 모든 시장의 규칙에 보이는
+  // '조기 결과 공개' 줄(rulesEarlyResult, M15-D13)이 거래 중단 → 조기 마감 → 규칙대로 판정이고, 오너가
+  // 2026-12-12에 재개를 코드에서 막기로 답했다(ADR-0221 결과 5, ADR-0223).
+  pauseEarlyResultEarlyCloseOnly:
+    "사건 선공개로 멈춘 시장은 규칙의 '조기 결과 공개'대로 재개하지 않고 조기 마감만 요청할 수 있습니다.",
   // 다음 경로(MARKET_PAUSE_PATHS)와 일시 중단이 끝난 방식(MARKET_PAUSE_END_KINDS). 예정 마감은 거래 마감
   // 시각에 워커가 마감한 것이다(검토·승인 없음).
   pausePathResume: '재개',
@@ -1629,6 +1635,9 @@ export const copy = {
     '거래 마감 시각이 지났거나 거래 일시 중단 중이 아니라 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
   adminMarketPausePendingStale:
     '요청한 뒤 일시 중단이 바뀌어 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
+  // ADR-0223 전에 만든, 사건 선공개로 멈춘 시장의 재개 요청: 서버가 승인을 거절하고 반려·철회로 끝낸다.
+  adminMarketPausePendingEarlyCloseOnly:
+    '사건 선공개로 멈춘 시장은 재개하지 않으므로 이 재개 요청은 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
   adminMarketPauseApprove: '승인',
   adminMarketPauseReject: '반려',
   adminMarketPauseRetract: '철회',
@@ -1691,7 +1700,10 @@ export const copy = {
   errMarketPauseRequestStale:
     '화면의 일시 중단이 지금의 일시 중단이 아닙니다(그 사이 재개되고 다시 일시 중단되었습니다). 화면을 새로 고친 뒤 다시 요청해 주세요.',
   errMarketPausePath: '다음 경로를 골라 주세요.',
-  errMarketPauseEarlyCloseOnly: '판정 불가면 조기 마감만 요청할 수 있습니다.',
+  errMarketPauseEarlyCloseOnly:
+    '판정 불가로 검토했거나 사건 선공개로 멈춘 시장은 조기 마감만 요청할 수 있습니다.',
+  errMarketPauseDecisionEarlyCloseOnly:
+    '사건 선공개로 멈춘 시장은 재개하지 않으므로 이 재개 요청은 승인할 수 없습니다. 반려하거나 철회해 끝내세요.',
   errMarketPauseReviewRequired:
     '실질 기준 변경으로 멈춘 시장은 검토 결과와 함께 요청합니다. 화면을 새로 고쳐 주세요.',
   errMarketPauseReviewOnly:
@@ -5909,10 +5921,11 @@ export const copy = {
   reconciliationReason: '운영 사유',
   reconciliationReasonHint: '관리자만 보는 기록입니다. 1~500자로 적어 주세요.',
   reconciliationNeedPass: '다시 대사해 통과한 뒤 복구를 요청할 수 있습니다.',
+  // 보류가 생겨도 일시 중단의 사유는 그대로라, 사건 선공개로 멈춘 시장의 복구는 조기 마감만이다(ADR-0223).
   reconciliationPausePath:
-    '거래 일시 중단 시장은 시장 상세에서 재개 또는 조기 마감을 요청합니다. 다른 관리자의 승인 때 대사와 복구를 함께 확인합니다.',
+    '거래 일시 중단 시장은 시장 상세에서 재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)을 요청합니다. 다른 관리자의 승인 때 대사와 복구를 함께 확인합니다.',
   reconciliationPauseGuide:
-    '담보·원장 불일치로 보류된 시장은 대사를 통과해야 재개 또는 조기 마감을 승인할 수 있습니다. 감사 화면에서 보류와 대사 결과를 확인하고 다시 대사할 수 있습니다.',
+    '담보·원장 불일치로 보류된 시장은 대사를 통과해야 재개 또는 조기 마감(사건 선공개로 멈춘 시장은 조기 마감만)을 승인할 수 있습니다. 감사 화면에서 보류와 대사 결과를 확인하고 다시 대사할 수 있습니다.',
   reconciliationOpenMarket: '시장 상세에서 복구',
   reconciliationOpenUser: '회원 관리 보기',
   reconciliationAccountHoldHint: '새 주문만 보류합니다. 기존 주문의 취소와 정산 지급은 계속됩니다.',
