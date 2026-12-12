@@ -59,7 +59,15 @@ const batch = (over: Partial<AdminSeedOpeningBatch> = {}): AdminSeedOpeningBatch
 const summary = (over: Partial<Summary> = {}): Summary => ({
   minCloseLeadHours: 48,
   chunkMax: 25,
-  counts: { eligible: 3, touched: 0, noApprover: 0, closeSoon: 1, openItemsMissing: 0 },
+  counts: {
+    eligible: 3,
+    touched: 0,
+    noApprover: 0,
+    closeSoon: 1,
+    openItemsMissing: 0,
+    knownResult: 0,
+    validationWarnings: 0,
+  },
   missingItems: [],
   creators: [{ actor: OTHER, count: 3 }],
   batches: [batch()],

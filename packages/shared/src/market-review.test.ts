@@ -15,6 +15,7 @@ import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_EVENT_TYPES,
+  MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_REVIEW_UNFINISHED_STATUSES,
   CONTENT_VERSION_ITEMS,
@@ -55,8 +56,24 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
     );
   });
 
-  it("lists the plan's three bans, then required items, times, lead close, independence", () => {
-    expect(MARKET_REVIEW_CHECKLIST).toEqual([
+  it('lists the three items of meaning the admin judges (#402, M15-D9)', () => {
+    expect(MARKET_REVIEW_CHECKLIST).toEqual(['knownResult', 'ambiguity', 'independence']);
+    // The server's checks took the mechanical ones (market-validation.ts); #72's are not here.
+    for (const gone of [
+      'duplicate',
+      'requiredItems',
+      'timeOrder',
+      'leadClose',
+      'liquidity',
+      'botBudget',
+      'configVersion',
+    ]) {
+      expect(MARKET_REVIEW_CHECKLIST as readonly string[]).not.toContain(gone);
+    }
+  });
+
+  it('reads the eight items an approval recorded before #402, the three among them', () => {
+    expect(MARKET_REVIEW_RECORDED_CHECKLIST).toEqual([
       'knownResult',
       'ambiguity',
       'duplicate',
@@ -66,14 +83,13 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
       'independence',
       'liquidity',
     ]);
-    // The bot budget and the config version are #72's.
-    for (const later of ['botBudget', 'configVersion']) {
-      expect(MARKET_REVIEW_CHECKLIST as readonly string[]).not.toContain(later);
+    for (const item of MARKET_REVIEW_CHECKLIST) {
+      expect(MARKET_REVIEW_RECORDED_CHECKLIST).toContain(item);
     }
   });
 
-  it('rejects for a checklist item or another reason', () => {
-    expect(MARKET_REJECT_REASONS).toEqual([...MARKET_REVIEW_CHECKLIST, 'other']);
+  it('rejects for one of the eight items or another reason, as before #402', () => {
+    expect(MARKET_REJECT_REASONS).toEqual([...MARKET_REVIEW_RECORDED_CHECKLIST, 'other']);
     expect(new Set(MARKET_REJECT_REASONS).size).toBe(MARKET_REJECT_REASONS.length);
   });
 
@@ -157,7 +173,7 @@ describe('approveMarketReviewBodySchema', () => {
       [],
       MARKET_REVIEW_CHECKLIST.slice(0, -1),
       [...MARKET_REVIEW_CHECKLIST.slice(1), 'knownResult', 'knownResult'],
-      [...MARKET_REVIEW_CHECKLIST, 'duplicate'],
+      [...MARKET_REVIEW_CHECKLIST, 'ambiguity'],
     ]) {
       expect(issues(approveMarketReviewBodySchema.safeParse({ ...body, checklist }))).toEqual([
         `checklist: ${REVIEW_CHECKLIST_INCOMPLETE}`,
@@ -218,6 +234,19 @@ describe('approveMarketReviewBodySchema', () => {
       expect(paths(rejectMarketReviewBodySchema.safeParse({ ...body, requestId }))).toContain(
         'requestId',
       );
+    }
+  });
+
+  it('takes a trimmed 경고 무시 사유 within the approval limit, or none (#402)', () => {
+    expect(approveMarketReviewBodySchema.parse(body).warningReason).toBeUndefined();
+    expect(
+      approveMarketReviewBodySchema.parse({ ...body, warningReason: ' 연기 처리는 공지로 갈음 ' })
+        .warningReason,
+    ).toBe('연기 처리는 공지로 갈음');
+    for (const warningReason of ['', '   ', 'x'.repeat(APPROVAL_REASON_MAX_LENGTH + 1), 3]) {
+      expect(paths(approveMarketReviewBodySchema.safeParse({ ...body, warningReason }))).toEqual([
+        'warningReason',
+      ]);
     }
   });
 
@@ -412,6 +441,8 @@ describe('the review read models', () => {
     sinceVersion: null,
     changedItems: null,
     editors: null,
+    warnings: null,
+    warningReason: null,
   };
   const rescheduled = {
     ...submitted,
@@ -439,8 +470,24 @@ describe('the review read models', () => {
       sinceVersion: 1,
       changedItems: ['closeAt', 'liquidity'],
       editors: [actor, closed],
+      warnings: ['exceptionCases'],
+      warningReason: '연기 시 처리는 판정 기준에 따름',
     };
     expect(marketReviewLogEntrySchema.parse(approved)).toEqual(approved);
+    // One that passed every check (#402): no warning, no reason.
+    const clean = { ...approved, warnings: [], warningReason: null };
+    expect(marketReviewLogEntrySchema.parse(clean)).toEqual(clean);
+    // Recorded before #402: the eight items of the checklist then, and no run.
+    const eight = {
+      ...approved,
+      checklist: [...MARKET_REVIEW_RECORDED_CHECKLIST],
+      warnings: null,
+      warningReason: null,
+    };
+    expect(marketReviewLogEntrySchema.parse(eight)).toEqual(eight);
+    expect(
+      marketReviewLogEntrySchema.safeParse({ ...approved, warnings: ['sourceUrlTypo'] }).success,
+    ).toBe(false);
     // Its changes partly unrecorded (an edit from before #399): the version and the author.
     const unrecorded = { ...approved, changedItems: null, editors: null };
     expect(marketReviewLogEntrySchema.parse(unrecorded)).toEqual(unrecorded);
@@ -484,6 +531,20 @@ describe('the review read models', () => {
       editors: [actor, closed],
       sameCondition: [{ id: marketId, slug: 'kospi-3000', title: '코스피 3000?', status: 'open' }],
       log: [submitted],
+      validation: {
+        version: 2,
+        ranAt: at,
+        result: 'warnings',
+        checks: [
+          { check: 'requiredItems', severity: 'error', passed: true, details: [] },
+          {
+            check: 'exceptionCases',
+            severity: 'warning',
+            passed: false,
+            details: ['postpone', 'unpublished'],
+          },
+        ],
+      },
     };
     expect(adminMarketReviewSchema.parse(review)).toEqual(review);
     const draft = {
@@ -494,8 +555,19 @@ describe('the review read models', () => {
       editors: [],
       sameCondition: [],
       log: [],
+      // Past REVIEW, or a read without a run: none.
+      validation: null,
     };
     expect(adminMarketReviewSchema.parse(draft)).toEqual(draft);
+    expect(adminMarketReviewSchema.safeParse({ ...draft, validation: undefined }).success).toBe(
+      false,
+    );
+    expect(
+      adminMarketReviewSchema.safeParse({
+        ...review,
+        validation: { ...review.validation, result: 'failed' },
+      }).success,
+    ).toBe(false);
     expect(adminMarketReviewSchema.safeParse({ ...draft, contentVersion: undefined }).success).toBe(
       false,
     );

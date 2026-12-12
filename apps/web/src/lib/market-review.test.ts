@@ -2,8 +2,13 @@ import {
   APPROVAL_REASON_MAX_LENGTH,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
+  MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_STATUSES,
+  MARKET_VALIDATION_CHECKS,
   type MarketReviewChecklistItem,
+  type MarketValidationRun,
+  OPEN_AFTER_KNOWN_RESULT,
+  validationSeverity,
   TIME_RULE_MESSAGES,
 } from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -29,6 +34,9 @@ import {
   reviewWriteSuccess,
   scheduledCloseLapsed,
   showsReviewParties,
+  validationBlocksApproval,
+  validationLine,
+  validationWarns,
 } from './market-review';
 
 const refused = (status: number, code: string, details?: unknown) =>
@@ -65,6 +73,8 @@ const entry = (fields: Partial<MarketReviewLogEntry>): MarketReviewLogEntry => (
   sinceVersion: null,
   changedItems: null,
   editors: null,
+  warnings: null,
+  warningReason: null,
   ...fields,
 });
 
@@ -72,10 +82,22 @@ const rows = (fields: Partial<MarketReviewLogEntry>) =>
   reviewLogRows(entry(fields), MARKET_STATUS_LABEL, formatKst);
 
 describe('the review checklist and its 반려 사유 (#78, #172 item 4)', () => {
-  it('names every checklist item with a line of what to confirm, in the checklist order', () => {
-    expect(Object.keys(REVIEW_CHECK_LABEL)).toEqual([...MARKET_REVIEW_CHECKLIST]);
+  it('names the three items of meaning with a line of what to confirm (#402, M15-D9)', () => {
     expect(Object.keys(REVIEW_CHECK_HINT)).toEqual([...MARKET_REVIEW_CHECKLIST]);
     expect(MARKET_REVIEW_CHECKLIST.map((item) => REVIEW_CHECK_LABEL[item])).toEqual([
+      '결과가 이미 알려진 질문',
+      '모호한 기준',
+      '독립 판정',
+    ]);
+    for (const item of MARKET_REVIEW_CHECKLIST) {
+      expect(REVIEW_CHECK_HINT[item], item).toMatch(/[가-힣]/);
+      expect(REVIEW_CHECK_HINT[item], item).not.toBe(REVIEW_CHECK_LABEL[item]);
+    }
+  });
+
+  it('keeps the eight names an approval recorded before #402, the 반려 사유 among them', () => {
+    expect(Object.keys(REVIEW_CHECK_LABEL)).toEqual([...MARKET_REVIEW_RECORDED_CHECKLIST]);
+    expect(MARKET_REVIEW_RECORDED_CHECKLIST.map((item) => REVIEW_CHECK_LABEL[item])).toEqual([
       '결과가 이미 알려진 질문',
       '모호한 기준',
       '동일 조건의 중복',
@@ -85,26 +107,19 @@ describe('the review checklist and its 반려 사유 (#78, #172 item 4)', () => 
       '독립 판정',
       '봇 예산·유동성 설정',
     ]);
-    for (const item of MARKET_REVIEW_CHECKLIST) {
-      expect(REVIEW_CHECK_HINT[item], item).toMatch(/[가-힣]/);
-      expect(REVIEW_CHECK_HINT[item], item).not.toBe(REVIEW_CHECK_LABEL[item]);
-    }
-    // 선행 마감's line (#172 item 13): the gap, '없음' for no release, the match and election rule.
-    expect(REVIEW_CHECK_HINT.leadClose).toBe(
-      "거래 마감이 발표 예정 시각보다 간격 이상 앞서는지, 발표 일정이 없으면 '없음'이 맞는지, 경기는 시작 전·선거는 투표 종료 전에 마감하는지",
-    );
     // The open-items check's own names for the two time relations.
     expect(REVIEW_CHECK_LABEL.timeOrder).toBe(copy.openItemTimeOrder);
     expect(REVIEW_CHECK_LABEL.leadClose).toBe(copy.openItemLeadClose);
   });
 
-  it('offers the checklist items and 기타 as the 반려 사유, nothing else', () => {
+  it('offers the eight items and 기타 as the 반려 사유, nothing else', () => {
     expect(Object.keys(REJECT_REASON_LABEL)).toEqual([...MARKET_REJECT_REASONS]);
     expect(REJECT_REASON_LABEL.other).toBe('기타');
-    for (const item of MARKET_REVIEW_CHECKLIST) {
+    for (const item of MARKET_REVIEW_RECORDED_CHECKLIST) {
       expect(REJECT_REASON_LABEL[item]).toBe(REVIEW_CHECK_LABEL[item]);
     }
     expect(rejectReasonOf('ambiguity')).toBe('ambiguity');
+    expect(rejectReasonOf('duplicate')).toBe('duplicate');
     expect(rejectReasonOf('other')).toBe('other');
     expect(rejectReasonOf('')).toBeNull();
     expect(rejectReasonOf('bot')).toBeNull();
@@ -157,11 +172,38 @@ describe('the 검수 기록 (#78)', () => {
         toStatus: 'scheduled',
         checklist: [...MARKET_REVIEW_CHECKLIST],
         reason: '기준이 분명합니다',
+        warnings: [],
+        warningReason: null,
       }),
     ).toEqual([
       { label: '상태', value: '검수 중 → 개장 예정' },
-      { label: '체크리스트', value: '8개 항목 확인' },
+      { label: '체크리스트', value: '3개 항목 확인' },
       { label: '사유', value: '기준이 분명합니다' },
+    ]);
+    // #402: the warnings an approval passed, by name, and their 경고 무시 사유.
+    expect(
+      rows({
+        type: 'approved',
+        checklist: [...MARKET_REVIEW_CHECKLIST],
+        reason: '기준이 분명합니다',
+        warnings: ['titleComparison', 'exceptionCases'],
+        warningReason: '연기는 다음 경기로 본다',
+      }),
+    ).toEqual([
+      { label: '체크리스트', value: '3개 항목 확인' },
+      { label: '사유', value: '기준이 분명합니다' },
+      {
+        label: '넘긴 경고',
+        value: `${copy.validationCheckTitleComparison} · ${copy.validationCheckExceptionCases}`,
+      },
+      { label: '경고 무시 사유', value: '연기는 다음 경기로 본다' },
+    ]);
+    // An approval from before #402: its eight items, no run.
+    expect(
+      rows({ type: 'approved', checklist: [...MARKET_REVIEW_RECORDED_CHECKLIST], reason: '확인' }),
+    ).toEqual([
+      { label: '체크리스트', value: '8개 항목 확인' },
+      { label: '사유', value: '확인' },
     ]);
     // A 반려: the reason from the list, then its 설명.
     expect(
@@ -306,7 +348,31 @@ describe('what the review dialogs may send', () => {
     expect(approveDraft(everything, '  ').ready).toBe(false);
     // Checked in any order, sent in the checklist's.
     const draft = approveDraft([...everything].reverse(), '  모두 확인 ');
-    expect(draft).toEqual({ ready: true, checklist: everything, reason: '모두 확인' });
+    expect(draft).toEqual({
+      ready: true,
+      checklist: everything,
+      reason: '모두 확인',
+      warningReason: undefined,
+    });
+  });
+
+  it('asks for a 경고 무시 사유 only while the version warns, and sends it only then (#402)', () => {
+    expect(approveDraft(everything, '확인', '', true).ready).toBe(false);
+    expect(approveDraft(everything, '확인', '   ', true).ready).toBe(false);
+    expect(
+      approveDraft(everything, '확인', '가'.repeat(APPROVAL_REASON_MAX_LENGTH + 1), true).ready,
+    ).toBe(false);
+    expect(approveDraft(everything, '확인', ' 제목은 관행대로 ', true)).toEqual({
+      ready: true,
+      checklist: everything,
+      reason: '확인',
+      warningReason: '제목은 관행대로',
+    });
+    // No warning: the field is not asked, and what was typed is not sent.
+    expect(approveDraft(everything, '확인', '남은 글', false)).toMatchObject({
+      ready: true,
+      warningReason: undefined,
+    });
   });
 
   it('rejects once a reason is picked from the list and a 설명 typed', () => {
@@ -537,6 +603,23 @@ describe('reviewFailure', () => {
       message: copy.adminMarketNotFound,
       refresh: true,
     });
+    // #402: the 자동 검증's errors at the approval, by name in the checks' order; the detail is
+    // read again so the panel's line says them too.
+    expect(
+      reviewFailure(
+        refused(422, 'MARKET_VALIDATION_FAILED', [
+          { path: ['knownResultByDate'], message: 'scheduledAnnouncementAt' },
+          { path: ['sourceUrl'], message: 'fallbackSources' },
+        ]),
+      ),
+    ).toEqual({
+      kind: 'alert',
+      message: `${copy.errMarketReviewValidation}: ${copy.validationCheckSourceUrl} · ${copy.validationCheckKnownResultByDate}`,
+      refresh: true,
+    });
+    expect(reviewFailure(refused(422, 'MARKET_VALIDATION_FAILED'))).toMatchObject({
+      message: `${copy.errMarketReviewValidation}.`,
+    });
   });
 
   it('puts a field’s refusal under that field', () => {
@@ -547,6 +630,13 @@ describe('reviewFailure', () => {
       refresh: false,
     });
     expect(invalid('rejectReason')).toMatchObject({ field: 'rejectReason' });
+    // #402: a warning the screen had not read — the detail is read again and the field appears.
+    expect(invalid('warningReason', 'required while the version has warnings')).toEqual({
+      kind: 'field',
+      field: 'warningReason',
+      message: copy.errMarketReviewWarningReason,
+      refresh: true,
+    });
     expect(invalid('checklist', 'every item must be confirmed')).toEqual({
       kind: 'field',
       field: 'checklist',
@@ -565,6 +655,13 @@ describe('reviewFailure', () => {
       field: 'scheduledOpenAt',
       message: copy.errMarketTimeOpenBeforeClose,
       refresh: false,
+    });
+    // #402: the 사건 기한 or the announcement at or before the open, or passed — read again.
+    expect(invalid('scheduledOpenAt', OPEN_AFTER_KNOWN_RESULT)).toEqual({
+      kind: 'field',
+      field: 'scheduledOpenAt',
+      message: copy.errMarketReviewRescheduleKnownResult,
+      refresh: true,
     });
     expect(invalid('scheduledOpenAt', 'Invalid input')).toMatchObject({
       message: copy.errMarketReviewRescheduleTime,
@@ -589,5 +686,58 @@ describe('reviewFailure', () => {
     expect(reviewFailure(new TypeError('fetch failed'))).toMatchObject({
       message: copy.errNetwork,
     });
+  });
+});
+
+describe('the 자동 검증 line (#402, ADR-0224)', () => {
+  const run = (failing: readonly string[]): MarketValidationRun => {
+    const checks = MARKET_VALIDATION_CHECKS.map((check) => ({
+      check,
+      severity: validationSeverity(check),
+      passed: !failing.includes(check),
+      details: failing.includes(check) ? ['x'] : [],
+    }));
+    const failed = checks.filter((check) => !check.passed);
+    return {
+      version: 2,
+      ranAt: '2026-11-01T00:00:00.000Z',
+      result: failed.some((check) => check.severity === 'error')
+        ? 'errors'
+        : failed.length > 0
+          ? 'warnings'
+          : 'passed',
+      checks,
+    };
+  };
+
+  it('says a pass, or the result and its failed checks; warnings never under the error label', () => {
+    expect(validationLine(null)).toBeNull();
+    expect(validationLine(run([]))).toBe('자동 검증: 통과');
+    expect(validationLine(run(['exceptionCases', 'titleComparison']))).toBe(
+      `자동 검증: 경고(사유를 남기면 승인할 수 있음) — ${copy.validationCheckTitleComparison} · ${copy.validationCheckExceptionCases}`,
+    );
+    expect(validationLine(run(['sourceUrl', 'timeOrder']))).toBe(
+      `자동 검증: 오류(승인할 수 없음) — ${copy.validationCheckTimeOrder} · ${copy.validationCheckSourceUrl}`,
+    );
+    // A run with both: the errors under '오류', then the warnings under their own '경고'.
+    expect(validationLine(run(['titleComparison', 'knownResultByDate', 'exceptionCases']))).toBe(
+      `자동 검증: 오류(승인할 수 없음) — ${copy.validationCheckKnownResultByDate} / 경고 — ${copy.validationCheckTitleComparison} · ${copy.validationCheckExceptionCases}`,
+    );
+  });
+
+  it('turns the approval off on an error, and asks a reason on a warning only', () => {
+    expect(validationBlocksApproval(run(['knownResultByDate']))).toBe(true);
+    expect(validationBlocksApproval(run(['titleComparison']))).toBe(false);
+    expect(validationBlocksApproval(run([]))).toBe(false);
+    expect(validationBlocksApproval(null)).toBe(false);
+    expect(validationWarns(run(['titleComparison']))).toBe(true);
+    expect(validationWarns(run(['knownResultByDate', 'titleComparison']))).toBe(false);
+    expect(validationWarns(run([]))).toBe(false);
+  });
+
+  it('names every check, each in Korean and none twice', () => {
+    const names = MARKET_VALIDATION_CHECKS.map((check) => validationLine(run([check])));
+    expect(new Set(names).size).toBe(MARKET_VALIDATION_CHECKS.length);
+    for (const name of names) expect(name).toMatch(/[가-힣]/);
   });
 });

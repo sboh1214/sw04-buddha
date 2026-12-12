@@ -62,7 +62,8 @@ export class AdminSeedOpeningController {
     summary:
       "The seed's scheduled markets by bulk-opening state for the reading admin as the " +
       'preparer (eligible, touched, no approver, closing within the margin, open items ' +
-      'missing), what the excluded ones miss, who created the eligible ones and the latest ' +
+      'missing, a date that shows the result known, validation warnings), what the excluded ' +
+      'ones miss, who created the eligible ones and the latest ' +
       'prepare batches; categoryId narrows it to a category and its sub-categories',
   })
   // No `@ApiQuery`: `seedOpeningQuerySchema` has no component id, so swagger expands it.
@@ -140,8 +141,9 @@ export class AdminSeedOpeningController {
     operationId: 'adminApproveSeedOpening',
     summary:
       "Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, " +
-      'each through the single approval (which opens a market whose scheduled open has come); ' +
-      'per-market results in the order sent',
+      'each through the single approval (which opens a market whose scheduled open has come) ' +
+      'with no warningReason, so a market the automatic validation warns on or finds an error ' +
+      'in is refused and stays in review; per-market results in the order sent',
   })
   @ApiData(seedOpeningApproveAnswerSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')

@@ -451,6 +451,8 @@ export const SEED_OPENING_STATE_LABEL: Readonly<Record<SeedOpeningState, string>
   no_approver: copy.adminSeedOpeningCountNoApprover,
   close_soon: copy.adminSeedOpeningCountCloseSoon,
   open_items_missing: copy.adminSeedOpeningCountOpenItems,
+  known_result: copy.adminSeedOpeningCountKnownResult,
+  validation_warnings: copy.adminSeedOpeningCountValidationWarnings,
 };
 
 /** The open items as one line of labels, in OPEN_ITEMS order. */
@@ -467,6 +469,8 @@ const SKIP_LABEL: Readonly<Record<SeedOpeningSkipReason, string>> = {
   no_approver: copy.adminSeedOpeningSkipNoApprover,
   close_soon: copy.adminSeedOpeningSkipCloseSoon,
   open_items_missing: copy.adminSeedOpeningSkipOpenItems,
+  known_result: copy.adminSeedOpeningSkipKnownResult,
+  validation_warnings: copy.adminSeedOpeningSkipValidationWarnings,
 };
 
 /** Why the prepare left a market as it was; the missing items after their sentence. */
@@ -483,7 +487,9 @@ export function seedOpeningSkipText(
 /**
  * Why one market's write was refused, in the single review's words (`reviewFailure`): a request
  * decided or retracted since, the open items — every one the refusal names (`missingItems`), as
- * the single review lists them — a close passed, a status another admin moved. The single review
+ * the single review lists them — the 자동 검증's error (#402: the first check it names), a close
+ * passed, a status another admin moved. A 자동 검증 warning, which the bulk approval takes no
+ * reason for, in its own words: approve that market on its own detail. The single review
  * is one admin's (ADR-0219), so it refuses no creator, editor or submitter; `creator`·`editor`·
  * `requester` keep their words for an API from before it. The one refusal of the bulk route's
  * own — a request this batch did not make (`not_in_batch`) — in its own words.
@@ -491,6 +497,11 @@ export function seedOpeningSkipText(
 export function seedOpeningRefusalText(error: SeedOpeningError): string {
   if (error.reason === SEED_OPENING_NOT_IN_BATCH) return copy.adminSeedOpeningNotInBatch;
   if (error.reason === SEED_OPENING_OTHER_ADMIN_BATCH) return copy.adminSeedOpeningOtherAdminBatch;
+  // #402 (ADR-0224): the bulk approval sends no 경고 무시 사유, so a market the 자동 검증 warns on is
+  // left in review for its own approval.
+  if (error.code === 'VALIDATION_ERROR' && error.field === 'warningReason') {
+    return copy.adminSeedOpeningValidationWarnings;
+  }
   const details =
     error.code === 'OPEN_ITEMS_MISSING' && error.missingItems.length > 0
       ? error.missingItems.map((item) => ({ path: [item], message: '' }))

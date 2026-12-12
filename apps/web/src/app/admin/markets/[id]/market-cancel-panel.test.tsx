@@ -68,6 +68,7 @@ const scheduled: AdminMarket = {
     editors: [],
     sameCondition: [],
     log: [],
+    validation: null,
   },
   ruleVersion: 1,
   judgingRecord: {

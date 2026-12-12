@@ -319,19 +319,27 @@ export class AdminMarketsController {
       'review → scheduled (승인) by any one admin — its creator, an editor or its submitter too ' +
       '— of the content version the screen read, which must be the current one, every ' +
       'checklist item confirmed, with a reason; the open-items check and the close are checked ' +
-      'again. The market becomes public as scheduled — and opens at once (status open) when its ' +
-      'scheduled open has passed; otherwise it opens at its scheduled open',
+      'again, then the automatic validation of that version: an error refuses it whatever is ' +
+      'sent, a warning passes with a warningReason only. The market becomes public as ' +
+      'scheduled — and opens at once (status open) when its scheduled open has passed; ' +
+      'otherwise it opens at its scheduled open',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names, from the body, `requestId`, `version`, `checklist` ('every item must
   // be confirmed'; an unknown item at `checklist.N`) or `reason` (blank, over 500), before
   // anything is read; then `version` 'not the latest version' (#399: the market's 내용 버전 is
   // another — whatever its status), `status` (not in review), `requestId` 'unknown' (no request
-  // of this market's review) and, after the checks below, `closeAt` ('must be in the future').
+  // of this market's review) and, after the checks below, `closeAt` ('must be in the future')
+  // and `warningReason` (WARNING_REASON_REQUIRED: the version has warnings, #402).
   // APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'], message}`: `retracted`/`decided`
   // when `requestId` names a request no longer pending (a market sent back and submitted again).
   // The creator, an editor and the submitter are not refused (ADR-0219: the review is one
   // admin's). OPEN_ITEMS_MISSING as on submit, at the gap the submission stored.
+  // MARKET_VALIDATION_FAILED (#402, ADR-0224): the 자동 검증 of the version found an error, one
+  // detail per failed check (`path` [check], `message` what it names) — no reason passes it. Past
+  // the checks above that is `knownResultByDate` 'eventDeadline' (passed, or at or before the
+  // scheduled open): a missing source address is OPEN_ITEMS_MISSING first, and a passed
+  // announcement is a passed close (`closeAt`), the lead close putting the close before it.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -340,6 +348,7 @@ export class AdminMarketsController {
     'VALIDATION_ERROR',
     'APPROVAL_NOT_ALLOWED',
     'OPEN_ITEMS_MISSING',
+    'MARKET_VALIDATION_FAILED',
   )
   adminApproveMarket(
     @CurrentUser() admin: SessionUser,
@@ -413,7 +422,9 @@ export class AdminMarketsController {
       'before the close in whole minutes, and an instant already passed opens the market at ' +
       'once (status open: there is no early open, move the scheduled open earlier instead); ' +
       'once the close has passed it is refused (closeAt) — send the market back to a draft ' +
-      '(revert) to fix its times; a seed-scheduled market (ADR-0210) is refused naming status ' +
+      '(revert) to fix its times, and so is an open the event deadline or the announcement ' +
+      'comes at or before, or one asked for after either passed (scheduledOpenAt, a result ' +
+      'known by date); a seed-scheduled market (ADR-0210) is refused naming status ' +
       '— revert it and review it',
   })
   @ApiData(adminMarketSchema)
@@ -421,7 +432,9 @@ export class AdminMarketsController {
   // body, then `status` (not scheduled, then 'seed scheduled' — ADR-0210), then `closeAt` 'must be
   // in the future' (the close has passed), then `scheduledOpenAt` 'unchanged' (the stored instant),
   // then the order: `scheduledOpenAt` 'must be before closeAt' and `closeAt` 'must be after
-  // scheduledOpenAt', as the PATCH names a broken rule (TIME_RULE_MESSAGES). A legacy market with
+  // scheduledOpenAt', as the PATCH names a broken rule (TIME_RULE_MESSAGES), then `scheduledOpenAt`
+  // OPEN_AFTER_KNOWN_RESULT (#402, ADR-0224: the event deadline or the announcement has passed, or
+  // comes at or before the open asked for — a result known by date). A legacy market with
   // no current liquidity version cannot open now: OPEN_ITEMS_MISSING names liquidity; revert and
   // review its settings.
   @ApiErrors(

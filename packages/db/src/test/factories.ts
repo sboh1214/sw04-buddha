@@ -468,7 +468,12 @@ function ruleItemsOf(input: CreateMarketInput, t: string, closeAt: Date) {
     given !== undefined ? given : blank ? empty : filled;
   const fallbackSources = input.fallbackSources ?? [];
   return {
-    description: pick<string | null>(input.description, `테스트 시장 ${t}의 배경.`, null),
+    // Two sentences and the three 예외 cases (#402): a default market passes every validation check.
+    description: pick<string | null>(
+      input.description,
+      `테스트 시장 ${t}의 배경. 확인된 사실만 적는다.`,
+      null,
+    ),
     backgroundLinks: pick<string[]>(
       input.backgroundLinks,
       [`https://example.com/background/${t}`],
@@ -499,7 +504,7 @@ function ruleItemsOf(input: CreateMarketInput, t: string, closeAt: Date) {
     longDelayDays: pick<number | null>(input.longDelayDays, 14, null),
     delayHandling: pick(
       input.delayHandling,
-      '장기 지연 기한까지 발표가 없으면 무효로 판정한다. 늦게 발표된 것만으로 NO로 판정하지 않는다.',
+      '사건이 취소되거나 연기되어 장기 지연 기한까지 발표가 없으면 무효로 판정한다. 늦게 발표된 것만으로 NO로 판정하지 않는다.',
       '',
     ),
   };

@@ -7,6 +7,10 @@ import {
   type MarketRejectReason,
   type MarketReviewChecklistItem,
   type MarketStatus,
+  MARKET_VALIDATION_CHECKS,
+  type MarketValidationRun,
+  type MarketValidationSeverity,
+  OPEN_AFTER_KNOWN_RESULT,
   REVIEW_VERSION_NOT_LATEST,
   TIME_RULE_MESSAGES,
   type TimeRuleInput,
@@ -18,6 +22,7 @@ import { nicknameShown } from './account-closure';
 import {
   type AdminMarketContentVersion,
   type AdminMarketReview,
+  type ApiError,
   type MarketReviewLogEntry,
   isApiError,
   isApiUnreachable,
@@ -28,6 +33,7 @@ import {
 import { kstLocalToIso } from './datetime';
 import {
   type EventRow,
+  VALIDATION_CHECK_LABEL,
   contentVersionItemList,
   openItemsRefused,
   reviewDetailRows,
@@ -44,20 +50,59 @@ import {
 
 /**
  * What to confirm for each checklist item, one line under its name in the approval dialog (#172
- * item 4): the three bans, the required items, the order of the times with the trading period and
- * the gaps (item 12: the reviewer's), the lead close with '없음' and the match and election
- * principle (item 13), and independent judgement (item 3).
+ * item 4): since #402 (ADR-0224, M15-D9) the three items of meaning — a result already known,
+ * an ambiguous criterion and independent judgement (item 3). The server's 자동 검증 checks the
+ * rest (`validationLine`).
  */
 export const REVIEW_CHECK_HINT: Record<MarketReviewChecklistItem, string> = {
   knownResult: copy.reviewCheckKnownResultHint,
   ambiguity: copy.reviewCheckAmbiguityHint,
-  duplicate: copy.reviewCheckDuplicateHint,
-  requiredItems: copy.reviewCheckRequiredItemsHint,
-  timeOrder: copy.reviewCheckTimeOrderHint,
-  leadClose: copy.reviewCheckLeadCloseHint,
   independence: copy.reviewCheckIndependenceHint,
-  liquidity: copy.reviewCheckLiquidityHint,
 };
+
+// ---- 자동 검증 (#402) -----------------------------------------------------------------------
+
+/**
+ * The review panel's one line of the 자동 검증 (#402, ADR-0224; M15-D9 — the panel's redesign is
+ * P10's): '자동 검증: 통과', or the result and its failed checks in MARKET_VALIDATION_CHECKS order —
+ * '자동 검증: 경고(사유를 남기면 승인할 수 있음) — 제목의 비교어와 YES 조건 불일치'. A run with an
+ * error names only the errors under '오류(승인할 수 없음)' and any warnings after them under their
+ * own '경고', so no warning reads as an error: '자동 검증: 오류(승인할 수 없음) — 판정 출처 URL 누락
+ * / 경고 — 제목의 비교어와 YES 조건 불일치'. Null without a run (a market past REVIEW).
+ */
+export function validationLine(run: MarketValidationRun | null): string | null {
+  if (run === null) return null;
+  const head = `${copy.adminMarketValidation}: `;
+  if (run.result === 'passed') return `${head}${copy.adminMarketValidationPassed}`;
+  const failed = (severity: MarketValidationSeverity) =>
+    MARKET_VALIDATION_CHECKS.filter((code) =>
+      run.checks.some(
+        (check) => check.check === code && check.severity === severity && !check.passed,
+      ),
+    )
+      .map((code) => VALIDATION_CHECK_LABEL[code])
+      .join(' · ');
+  const warnings = failed('warning');
+  if (run.result === 'warnings')
+    return `${head}${copy.adminMarketValidationWarnings} — ${warnings}`;
+  const errors = `${head}${copy.adminMarketValidationErrors} — ${failed('error')}`;
+  return warnings === ''
+    ? errors
+    : `${errors} / ${copy.adminMarketValidationAlsoWarnings} — ${warnings}`;
+}
+
+/**
+ * Whether the approval is off for the 자동 검증 (M15-D9 '오류(승인 버튼 비활성)'): the run of the
+ * version on screen found an error. The server runs the checks again and refuses it too.
+ */
+export function validationBlocksApproval(run: MarketValidationRun | null): boolean {
+  return run?.result === 'errors';
+}
+
+/** Whether the approval asks for a 경고 무시 사유: the run of the version on screen warns. */
+export function validationWarns(run: MarketValidationRun | null): boolean {
+  return run?.result === 'warnings';
+}
 
 /**
  * The places an admin holds in a market's review, in this order: made it, edited its content,
@@ -191,8 +236,9 @@ function contentVersionRows(entry: MarketReviewLogEntry): EventRow[] {
  * One 검수 기록 entry's rows (#78): its status change as the badges name the statuses ('검수 중 →
  * 초안'; none for a reschedule, which changes none), the 내용 버전 a submission or an approval was
  * about with an approval's changes (`contentVersionRows`, #399), then what the record says
- * (`reviewDetailRows`: a 반려's reason and 설명, an approval's checklist and reason, a reschedule's
- * times and reason, a 되돌리기's reason). `statusLabel` is the badges' MARKET_STATUS_LABEL and
+ * (`reviewDetailRows`: a 반려's reason and 설명, an approval's checklist and reason with the
+ * 자동 검증's warnings it passed and their reason (#402), a reschedule's times and reason, a
+ * 되돌리기's reason). `statusLabel` is the badges' MARKET_STATUS_LABEL and
  * `time` renders a reschedule's instants — the panel's `formatKst`, as every admin time.
  */
 export function reviewLogRows(
@@ -220,6 +266,8 @@ export function reviewLogRows(
         scheduledOpenBefore: entry.scheduledOpenBefore,
         scheduledOpenAfter: entry.scheduledOpenAfter,
         reason: entry.reason,
+        warnings: entry.warnings,
+        warningReason: entry.warningReason,
       },
       time,
     ),
@@ -291,15 +339,30 @@ export function reviewReasonDraft(text: string): { reason: string; error: string
 
 /**
  * 승인 (#172 item 4): ready only once every checklist item is confirmed (`isCompleteReviewChecklist`,
- * the server's own rule) and a reason is typed. The checklist goes in the checklist's order.
+ * the server's own rule), a reason is typed and — when the version on screen warns (`warns`,
+ * #402) — a 경고 무시 사유 too, sent only then. The checklist goes in the checklist's order.
  */
 export function approveDraft(
   checked: readonly MarketReviewChecklistItem[],
   reasonText: string,
-): { ready: boolean; checklist: MarketReviewChecklistItem[]; reason: string } {
+  warningText = '',
+  warns = false,
+): {
+  ready: boolean;
+  checklist: MarketReviewChecklistItem[];
+  reason: string;
+  warningReason: string | undefined;
+} {
   const checklist = MARKET_REVIEW_CHECKLIST.filter((item) => checked.includes(item));
   const { reason, error } = reviewReasonDraft(reasonText);
-  return { ready: isCompleteReviewChecklist(checklist) && error === null, checklist, reason };
+  const warning = reviewReasonDraft(warningText);
+  return {
+    ready:
+      isCompleteReviewChecklist(checklist) && error === null && (!warns || warning.error === null),
+    checklist,
+    reason,
+    warningReason: warns ? warning.reason : undefined,
+  };
 }
 
 /** A 반려 사유 as the select holds it ('' for none picked), or null. */
@@ -415,16 +478,19 @@ const REVIEW_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
 };
 
 /** The fields of the review dialogs a refusal can land under. */
-export type ReviewField = 'reason' | 'rejectReason' | 'scheduledOpenAt' | 'checklist';
+export type ReviewField =
+  'reason' | 'rejectReason' | 'scheduledOpenAt' | 'checklist' | 'warningReason';
 
 /**
  * Where a refused review write is said (#78):
  * - `field`: under the input it is about — the reason (or a 반려's 설명), the 반려 사유, the checklist,
- *   the new scheduled open ('unchanged', or the order rule: TIME_RULE_MESSAGES.openBeforeClose).
- *   `refresh` on 'unchanged': the time on screen was another admin's before, so the detail — and
- *   the dialog's 현재 line — is read again;
+ *   the new scheduled open ('unchanged', or the order rule: TIME_RULE_MESSAGES.openBeforeClose),
+ *   the 경고 무시 사유 (#402: a warning the screen had not read). `refresh` on 'unchanged' and on the
+ *   warning: what is on screen is behind the server, so the detail — and the dialog's 현재 line or
+ *   its 경고 무시 사유 field — is read again;
  * - `alert`: in the dialog, which stays — APPROVAL_NOT_ALLOWED by its reason, OPEN_ITEMS_MISSING at
- *   the approval ('…초안으로 되돌려 고쳐 주세요: 카테고리'), a close already passed, a status another
+ *   the approval ('…초안으로 되돌려 고쳐 주세요: 카테고리'), MARKET_VALIDATION_FAILED by its checks
+ *   (#402: '…초안으로 되돌려 고쳐 주세요: 판정 출처 URL 누락'), a close already passed, a status another
  *   admin moved, the market gone, a session ended or a role revoked, a request that never reached
  *   the API. `refresh` when the screen behind is out of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the dialog closes — the
@@ -465,6 +531,15 @@ export function reviewFailure(error: unknown): ReviewFailure {
       true,
     );
   }
+  if (isApiError(error, 'MARKET_VALIDATION_FAILED')) {
+    const checks = validationChecksRefused(error);
+    return alert(
+      checks === ''
+        ? `${copy.errMarketReviewValidation}.`
+        : `${copy.errMarketReviewValidation}: ${checks}`,
+      true,
+    );
+  }
   if (isApiError(error, 'NOT_FOUND')) return alert(copy.adminMarketNotFound, true);
   if (isApiError(error, 'VALIDATION_ERROR')) {
     switch (validationField(error)) {
@@ -484,10 +559,17 @@ export function reviewFailure(error: unknown): ReviewFailure {
         return field('reason', copy.errMarketReviewReason);
       case 'rejectReason':
         return field('rejectReason', copy.errMarketReviewRejectReason);
+      case 'warningReason':
+        return field('warningReason', copy.errMarketReviewWarningReason, true);
       case 'scheduledOpenAt': {
         const message = validationMessage(error);
         if (message === 'unchanged') {
           return field('scheduledOpenAt', copy.errMarketReviewRescheduleUnchanged, true);
+        }
+        // #402 (ADR-0224; M15-D9): the 사건 기한 or the announcement passed, or comes at or before
+        // the open asked for — a result known by date.
+        if (message === OPEN_AFTER_KNOWN_RESULT) {
+          return field('scheduledOpenAt', copy.errMarketReviewRescheduleKnownResult, true);
         }
         return field(
           'scheduledOpenAt',
@@ -501,4 +583,23 @@ export function reviewFailure(error: unknown): ReviewFailure {
     }
   }
   return alert(isApiUnreachable(error) ? copy.errNetwork : copy.errUnknown);
+}
+
+/**
+ * The checks a MARKET_VALIDATION_FAILED names (#402: one detail per failed error check, its path
+ * the check), by their names in MARKET_VALIDATION_CHECKS order, joined by ' · '; '' for none known.
+ */
+function validationChecksRefused(error: ApiError): string {
+  const named = Array.isArray(error.details)
+    ? (error.details as unknown[]).map((issue) => {
+        const path: unknown =
+          typeof issue === 'object' && issue !== null
+            ? (issue as { path?: unknown }).path
+            : undefined;
+        return Array.isArray(path) ? (path[0] as unknown) : undefined;
+      })
+    : [];
+  return MARKET_VALIDATION_CHECKS.filter((code) => named.includes(code))
+    .map((code) => VALIDATION_CHECK_LABEL[code])
+    .join(' · ');
 }

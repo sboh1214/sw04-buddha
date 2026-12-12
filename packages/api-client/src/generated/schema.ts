@@ -683,7 +683,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open */
+        /** review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, a warning passes with a warningReason only. The market becomes public as scheduled — and opens at once (status open) when its scheduled open has passed; otherwise it opens at its scheduled open */
         post: operations["adminApproveMarket"];
         delete?: never;
         options?: never;
@@ -1316,7 +1316,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Move a scheduled market’s scheduled open without a new review, with a reason; it stays before the close in whole minutes, and an instant already passed opens the market at once (status open: there is no early open, move the scheduled open earlier instead); once the close has passed it is refused (closeAt) — send the market back to a draft (revert) to fix its times; a seed-scheduled market (ADR-0210) is refused naming status — revert it and review it */
+        /** Move a scheduled market’s scheduled open without a new review, with a reason; it stays before the close in whole minutes, and an instant already passed opens the market at once (status open: there is no early open, move the scheduled open earlier instead); once the close has passed it is refused (closeAt) — send the market back to a draft (revert) to fix its times, and so is an open the event deadline or the announcement comes at or before, or one asked for after either passed (scheduledOpenAt, a result known by date); a seed-scheduled market (ADR-0210) is refused naming status — revert it and review it */
         post: operations["adminRescheduleMarketOpen"];
         delete?: never;
         options?: never;
@@ -2762,7 +2762,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
+        /** The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing, a date that shows the result known, validation warnings), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
         get: operations["adminGetSeedOpening"];
         put?: never;
         post?: never;
@@ -2781,7 +2781,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, each through the single approval (which opens a market whose scheduled open has come); per-market results in the order sent */
+        /** Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, each through the single approval (which opens a market whose scheduled open has come) with no warningReason, so a market the automatic validation warns on or finds an error in is refused and stays in review; per-market results in the order sent */
         post: operations["adminApproveSeedOpening"];
         delete?: never;
         options?: never;
@@ -5945,6 +5945,7 @@ export type components = {
             log: components["schemas"]["MarketReviewLogEntry"][];
             pending: components["schemas"]["MarketReviewPending"] | null;
             sameCondition: components["schemas"]["MarketReviewSameCondition"][];
+            validation: components["schemas"]["MarketValidationRun"] | null;
         };
         AdminMarketReviewItem: {
             categoryName: string;
@@ -6495,9 +6496,11 @@ export type components = {
             counts: {
                 closeSoon: number;
                 eligible: number;
+                knownResult: number;
                 noApprover: number;
                 openItemsMissing: number;
                 touched: number;
+                validationWarnings: number;
             };
             creators: {
                 actor: components["schemas"]["AdminAccountActor"];
@@ -6786,6 +6789,7 @@ export type components = {
             /** Format: uuid */
             requestId: string;
             version: number;
+            warningReason?: string;
         };
         ApproveMarketSupplementBody: {
             expectedAccountId: string;
@@ -7147,7 +7151,7 @@ export type components = {
             title: string;
         };
         /** @enum {string} */
-        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION_ERROR" | "MARKET_NOT_OPEN" | "INSUFFICIENT_BALANCE" | "PRICE_MOVED" | "DUPLICATE_REQUEST" | "RATE_LIMITED" | "TRANSACTION_BUSY" | "RULES_REQUIRED" | "VERIFICATION_REQUIRED" | "REFUND_NOT_ALLOWED" | "PAYMENT_GATEWAY_REFUSED" | "PAYMENT_GATEWAY_ERROR" | "ROLE_CHANGE_NOT_ALLOWED" | "APPROVAL_NOT_ALLOWED" | "FILL_CLASSIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_LIMITED" | "VERIFICATION_CODE_REJECTED" | "SMS_SEND_FAILED" | "SMS_SEND_UNCONFIRMED" | "ONBOARDING_REQUIRED" | "NICKNAME_NOT_ALLOWED" | "POST_NOT_EDITABLE" | "IMAGE_NOT_ALLOWED" | "COMMENT_NOT_ALLOWED" | "COMMENT_NOT_EDITABLE" | "LIKE_NOT_ALLOWED" | "NOTICE_PIN_LIMIT_REACHED" | "NOTICE_EDIT_CONFLICT" | "REPORT_NOT_ALLOWED" | "REPORT_LIMITED" | "MODERATION_NOT_ALLOWED" | "RESTRICTED" | "WRITE_LIMITED" | "CLOSURE_NOT_ALLOWED" | "ACCOUNT_CLOSED" | "PROPOSAL_LIMITED" | "OPEN_ITEMS_MISSING" | "DISPUTE_NOT_ALLOWED" | "ORDER_INTAKE_CLOSED" | "MARKET_MAKER_CONTROL_NOT_ALLOWED" | "REGRANT_NOT_ALLOWED" | "SIGNUP_ALLOWLIST_NOT_ALLOWED" | "PRICE_ALERT_NOT_ALLOWED" | "RELEASE_SETTING_NOT_ALLOWED" | "INTERNAL";
+        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION_ERROR" | "MARKET_NOT_OPEN" | "INSUFFICIENT_BALANCE" | "PRICE_MOVED" | "DUPLICATE_REQUEST" | "RATE_LIMITED" | "TRANSACTION_BUSY" | "RULES_REQUIRED" | "VERIFICATION_REQUIRED" | "REFUND_NOT_ALLOWED" | "PAYMENT_GATEWAY_REFUSED" | "PAYMENT_GATEWAY_ERROR" | "ROLE_CHANGE_NOT_ALLOWED" | "APPROVAL_NOT_ALLOWED" | "FILL_CLASSIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_NOT_ALLOWED" | "PHONE_VERIFICATION_LIMITED" | "VERIFICATION_CODE_REJECTED" | "SMS_SEND_FAILED" | "SMS_SEND_UNCONFIRMED" | "ONBOARDING_REQUIRED" | "NICKNAME_NOT_ALLOWED" | "POST_NOT_EDITABLE" | "IMAGE_NOT_ALLOWED" | "COMMENT_NOT_ALLOWED" | "COMMENT_NOT_EDITABLE" | "LIKE_NOT_ALLOWED" | "NOTICE_PIN_LIMIT_REACHED" | "NOTICE_EDIT_CONFLICT" | "REPORT_NOT_ALLOWED" | "REPORT_LIMITED" | "MODERATION_NOT_ALLOWED" | "RESTRICTED" | "WRITE_LIMITED" | "CLOSURE_NOT_ALLOWED" | "ACCOUNT_CLOSED" | "PROPOSAL_LIMITED" | "OPEN_ITEMS_MISSING" | "MARKET_VALIDATION_FAILED" | "DISPUTE_NOT_ALLOWED" | "ORDER_INTAKE_CLOSED" | "MARKET_MAKER_CONTROL_NOT_ALLOWED" | "REGRANT_NOT_ALLOWED" | "SIGNUP_ALLOWLIST_NOT_ALLOWED" | "PRICE_ALERT_NOT_ALLOWED" | "RELEASE_SETTING_NOT_ALLOWED" | "INTERNAL";
         ErrorEnvelope: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -7781,7 +7785,7 @@ export type components = {
         /** @enum {string} */
         MarketResult: "YES" | "NO" | "VOID";
         /** @enum {string} */
-        MarketReviewChecklistItem: "knownResult" | "ambiguity" | "duplicate" | "requiredItems" | "timeOrder" | "leadClose" | "independence" | "liquidity";
+        MarketReviewChecklistItem: "knownResult" | "ambiguity" | "independence";
         /** @enum {string} */
         MarketReviewEventType: "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled";
         MarketReviewLogEntry: {
@@ -7790,7 +7794,7 @@ export type components = {
             at: string;
             author: components["schemas"]["AdminAccountActor"] | null;
             changedItems: components["schemas"]["ContentVersionItem"][] | null;
-            checklist: components["schemas"]["MarketReviewChecklistItem"][] | null;
+            checklist: components["schemas"]["MarketReviewRecordedChecklistItem"][] | null;
             editors: components["schemas"]["AdminAccountActor"][] | null;
             /** @enum {string|null} */
             fromStatus: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | null;
@@ -7805,6 +7809,8 @@ export type components = {
             toStatus: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | null;
             type: components["schemas"]["MarketReviewEventType"];
             version: number | null;
+            warningReason: string | null;
+            warnings: components["schemas"]["MarketValidationCheckCode"][] | null;
         };
         MarketReviewPending: {
             /** Format: date-time */
@@ -7813,6 +7819,8 @@ export type components = {
             /** Format: uuid */
             requestId: string;
         };
+        /** @enum {string} */
+        MarketReviewRecordedChecklistItem: "knownResult" | "ambiguity" | "duplicate" | "requiredItems" | "timeOrder" | "leadClose" | "independence" | "liquidity";
         MarketReviewSameCondition: {
             /** Format: uuid */
             id: string;
@@ -7952,6 +7960,23 @@ export type components = {
         };
         /** @enum {string} */
         MarketSupplementRejectReason: "meaning_change" | "other";
+        MarketValidationCheck: {
+            check: components["schemas"]["MarketValidationCheckCode"];
+            details: string[];
+            passed: boolean;
+            /** @enum {string} */
+            severity: "error" | "warning";
+        };
+        /** @enum {string} */
+        MarketValidationCheckCode: "requiredItems" | "timeOrder" | "leadClose" | "sourceUrl" | "knownResultByDate" | "titleComparison" | "exceptionCases" | "backgroundSentences";
+        MarketValidationRun: {
+            checks: components["schemas"]["MarketValidationCheck"][];
+            /** Format: date-time */
+            ranAt: string;
+            /** @enum {string} */
+            result: "passed" | "warnings" | "errors";
+            version: number;
+        };
         Me: {
             balance: {
                 availableCoin: components["schemas"]["CoinAmount"];
@@ -9537,12 +9562,12 @@ export type components = {
             /** @enum {string} */
             outcome: "prepared" | "already_prepared" | "skipped" | "failed";
             /** @enum {string|null} */
-            reason: "not_found" | "not_seed_scheduled" | "touched" | "no_approver" | "close_soon" | "open_items_missing" | null;
+            reason: "not_found" | "not_seed_scheduled" | "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | null;
             /** Format: uuid */
             requestId: string | null;
         };
         /** @enum {string} */
-        SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "eligible";
+        SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | "eligible";
         Sellable: {
             contracts: components["schemas"]["SellableContract"][];
             /** Format: uuid */
@@ -13619,7 +13644,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description OPEN_ITEMS_MISSING */
+            /** @description OPEN_ITEMS_MISSING | MARKET_VALIDATION_FAILED */
             422: {
                 headers: {
                     [name: string]: unknown;

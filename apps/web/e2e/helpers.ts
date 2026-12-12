@@ -1344,9 +1344,10 @@ export function ruleItemsFor(tag: string): MarketRuleItems {
     fallbackCondition: '',
     judgementAsOf: `테스트 1차 출처의 발표 게시 시점 기준입니다. 확인 코드 ${tag}.`,
     longDelayDays: 14,
+    // The 예외 칸 names 취소, 연기 and 자료 미발표 (M15-D13): no 자동 검증 warning (#402).
     delayHandling:
       '장기 지연 기한까지 판정하지 못하면 무효로 판정합니다. ' +
-      '사건이 취소되거나 연기되어도 무효입니다. ' +
+      '사건이 취소되거나 연기되거나 결과가 발표되지 않아도 무효입니다. ' +
       `발표가 늦어진 것만으로 NO로 판정하지 않습니다. 확인 코드 ${tag}.`,
   };
 }
@@ -1555,17 +1556,12 @@ export async function createOpenMarket(
 /**
  * The checklist of an approval (#172 item 4), every item confirmed, in MARKET_REVIEW_CHECKLIST
  * order — restated, as this file takes only types from @buddha/shared; the record's type makes it
- * whole.
+ * whole. Since #402 (ADR-0224) the three items of meaning: the server checks the rest.
  */
 const CHECKLIST_ITEMS: Readonly<Record<MarketReviewChecklistItem, true>> = {
   knownResult: true,
   ambiguity: true,
-  duplicate: true,
-  requiredItems: true,
-  timeOrder: true,
-  leadClose: true,
   independence: true,
-  liquidity: true,
 };
 export const REVIEW_CHECKLIST = Object.keys(CHECKLIST_ITEMS) as MarketReviewChecklistItem[];
 
@@ -1600,6 +1596,8 @@ export async function setMarketLiquidity(
 
 /** The reason every helper approval gives (1..500 characters, #172 item 4). */
 const HELPER_APPROVAL_REASON = '자동화 테스트의 시장입니다. 체크리스트를 모두 확인했습니다.';
+/** The 경고 무시 사유 a helper approval gives a version the 자동 검증 warns on (#402). */
+const HELPER_WARNING_REASON = '자동화 테스트의 시장입니다. 경고를 확인했습니다.';
 
 /** The second seed admin `admin` was handed with (`test`'s `reviewer`). */
 function reviewerOf(admin: APIRequestContext): APIRequestContext {
@@ -1656,11 +1654,14 @@ export async function approveAsReviewer(
   );
   const pending = requestId ?? review.pending?.requestId;
   if (pending === undefined) throw new Error(`market ${marketId} is not in review`);
+  // A spec's own texts may draw a 자동 검증 warning (a one-line 배경): a reason passes it (#402).
+  const warns = review.validation?.result === 'warnings';
   return marketWrite(reviewer, marketId, 'approve', {
     requestId: pending,
     version: review.contentVersion.version,
     checklist: REVIEW_CHECKLIST,
     reason: HELPER_APPROVAL_REASON,
+    ...(warns ? { warningReason: HELPER_WARNING_REASON } : {}),
   });
 }
 

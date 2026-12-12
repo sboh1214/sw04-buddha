@@ -302,6 +302,7 @@ describe('read DTOs', () => {
         editors: [],
         sameCondition: [],
         log: [],
+        validation: null,
       },
       ruleVersions: [
         {
@@ -776,6 +777,7 @@ describe('read DTOs', () => {
         editors: [],
         sameCondition: [],
         log: [],
+        validation: null,
       },
       ruleVersions: [],
       supplement: { pending: null, log: [] },

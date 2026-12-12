@@ -25,6 +25,9 @@ import {
   MARKET_PAUSE_REVIEW_RESULTS,
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_SUPPLEMENT_APPROVAL_KIND,
+  MARKET_VALIDATION_CHECKS,
+  MARKET_VALIDATION_OCCASIONS,
+  MARKET_VALIDATION_RESULTS,
   MEDIA_KINDS,
   MODERATION_ACTION_TYPES,
   NOTIFICATION_CATEGORIES,
@@ -184,6 +187,10 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   'admin_alert_deliveries.channel': ADMIN_ALERT_CHANNELS,
   'admin_alert_deliveries.status': ADMIN_ALERT_DELIVERY_STATUSES,
   'admin_alert_deliveries.reason': ADMIN_ALERT_NOT_SENT_REASONS,
+  // #402 (ADR-0224): a stored validation run's occasion and result, each held by a CHECK; its
+  // checks' codes are jsonb, MARKET_VALIDATION_CHECKS (read below).
+  'market_validation_runs.occasion': MARKET_VALIDATION_OCCASIONS,
+  'market_validation_runs.result': MARKET_VALIDATION_RESULTS,
 };
 
 /**
@@ -918,6 +925,50 @@ describe('excluded features in stored data (#113)', () => {
     expect(Object.keys(VARCHAR_VALUES).filter((key) => key.startsWith('market_news'))).toEqual([]);
     // The adding admin makes it a personal table, holding no personal probability (below).
     expect(personalTables().map((table) => table.name)).toContain('market_news');
+  });
+
+  it('names the validation runs, their CHECKs, index and stored codes, each read above (#402)', () => {
+    // ADR-0224, migration 0092: the 자동 검증 기록 — a run of a market's 내용 버전 at the draft
+    // write that made it, its submission or its approval, its checks (jsonb: the codes below),
+    // result and 경고 무시 사유.
+    expect(storageNames()).toEqual(
+      expect.arrayContaining([
+        { where: 'table', name: 'market_validation_runs' },
+        ...[
+          'market_validation_runs_market_id_idx',
+          'market_validation_runs_content_version_check',
+          'market_validation_runs_occasion_check',
+          'market_validation_runs_result_check',
+          'market_validation_runs_checks_check',
+          'market_validation_runs_approval_result_check',
+          'market_validation_runs_warning_reason_check',
+          'market_validation_runs_marketId_markets_id_fk',
+          'market_validation_runs_ranBy_user_id_fk',
+        ].map((name) => ({ where: 'market_validation_runs constraint', name })),
+      ]),
+    );
+    expect(
+      TABLES.find((table) => table.name === 'market_validation_runs')?.columns.map(
+        (column) => column.name,
+      ),
+    ).toEqual([
+      'id',
+      'marketId',
+      'contentVersion',
+      'occasion',
+      'result',
+      'checks',
+      'warningReason',
+      'ranBy',
+      'ranAt',
+    ]);
+    // The check codes a run stores in its jsonb name no excluded feature either.
+    const hits = MARKET_VALIDATION_CHECKS.flatMap((code) =>
+      findExcludedIdentifier(code, 'storage').map((hit) => `${code}: ${hit.feature}`),
+    );
+    expect(hits).toEqual([]);
+    // The admin who ran it makes it a personal table, holding no personal probability (below).
+    expect(personalTables().map((table) => table.name)).toContain('market_validation_runs');
   });
 
   it('names the market cancel’s stored values, each read above (#20)', () => {

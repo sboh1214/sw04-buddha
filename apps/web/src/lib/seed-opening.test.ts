@@ -565,6 +565,20 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
     });
 
+    it('says the 자동 검증 skips: a date that shows the result known, and warnings (#402)', () => {
+      // ADR-0224 결정 6(a): what the bulk approval could not take is left public as it was.
+      expect(seedOpeningSkipText('known_result')).toBe(`${copy.adminSeedOpeningSkipKnownResult}.`);
+      expect(seedOpeningSkipText('known_result')).toContain('날짜로 확인되는 결과 선공개');
+      expect(seedOpeningSkipText('validation_warnings')).toBe(
+        `${copy.adminSeedOpeningSkipValidationWarnings}.`,
+      );
+      expect(seedOpeningSkipText('validation_warnings')).toContain('경고 무시 사유');
+      expect(SEED_OPENING_STATE_LABEL.known_result).toBe(copy.adminSeedOpeningCountKnownResult);
+      expect(SEED_OPENING_STATE_LABEL.validation_warnings).toBe(
+        copy.adminSeedOpeningCountValidationWarnings,
+      );
+    });
+
     it('says no_approver as this screen’s own two-admin turn, not a server refusal', () => {
       // The single review takes the preparer's, the creator's and the editors' approval (ADR-0219);
       // only this screen's turn wants another admin until P12 (#405, ADR-0219 I-5).
@@ -624,6 +638,24 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       expect(
         seedOpeningRefusalText({ code: 'NOT_FOUND', field: null, reason: null, missingItems: [] }),
       ).toBe(copy.adminMarketNotFound);
+      // #402: the 자동 검증's error, as the single approval names it; a warning the bulk approval
+      // takes no reason for, in its own words.
+      expect(
+        seedOpeningRefusalText({
+          code: 'MARKET_VALIDATION_FAILED',
+          field: 'knownResultByDate',
+          reason: 'eventDeadline',
+          missingItems: [],
+        }),
+      ).toBe(`${copy.errMarketReviewValidation}: ${copy.validationCheckKnownResultByDate}`);
+      expect(
+        seedOpeningRefusalText({
+          code: 'VALIDATION_ERROR',
+          field: 'warningReason',
+          reason: 'required while the version has warnings',
+          missingItems: [],
+        }),
+      ).toBe(copy.adminSeedOpeningValidationWarnings);
     });
 
     it('names every open item a refusal misses, as the single review does', () => {

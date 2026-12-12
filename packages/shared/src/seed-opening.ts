@@ -35,9 +35,10 @@ import { storableInstantSchema } from './market-rules.js';
  *   single-market approval, which opens a market whose scheduled open has come. Every market keeps
  *   its own request, decision and 검수 기록. That approval is one admin's since ADR-0219 and refuses
  *   only on the status, the request (decided, retracted, not the pending one), the checklist, the
- *   open items and a passed close — not the creator, the editors (the preparer is one) or the
- *   submitter. The tool's own two-admin turn stays until P12 (#405, ADR-0219 I-5): the screen
- *   disables the preparer's approve button, and the prepare's `no_approver` below.
+ *   open items, a passed close and the 자동 검증 (#402: an error, or a warning, as this route sends
+ *   no 경고 무시 사유) — not the creator, the editors (the preparer is one) or the submitter. The
+ *   tool's own two-admin turn stays until P12 (#405, ADR-0219 I-5): the screen disables the
+ *   preparer's approve button, and the prepare's `no_approver` below.
  *
  * Prepare is one way: a market sent back is a draft like any other, and the seed never makes it
  * 개장 예정 again (`promoteSeedDrafts` takes untouched drafts alone). So the prepare skips a market
@@ -67,6 +68,12 @@ export const SEED_OPENING_MIN_CLOSE_LEAD_MS = 48 * 60 * 60 * 1000;
  *   the scheduled open (`seedOpeningCloseLeadOk`);
  * - `open_items_missing`: the open-items check misses something other than the scheduled open and
  *   the liquidity the prepare enters (a release setting still 미정, a category hidden since);
+ * - `known_result`: the 자동 검증's 날짜로 확인되는 결과 선공개 (#402, ADR-0224 — its 사건 기한 or
+ *   발표 예정 시각 passed by now or at or before the scheduled open, `knownResultDates`), an error
+ *   no reason passes, so no approval could take the prepared market;
+ * - `validation_warnings`: the 자동 검증 warns on its content (`MARKET_VALIDATION_WARNING_CHECKS`),
+ *   and the bulk approval takes no 경고 무시 사유 (ADR-0224 I-7) — left as it is until the owner's
+ *   answer, rather than taken off the public 개장 예정 list for an approval this tool cannot make;
  * - `eligible`: none of these — the prepare takes it.
  */
 export const SEED_OPENING_STATES = [
@@ -74,6 +81,8 @@ export const SEED_OPENING_STATES = [
   'no_approver',
   'close_soon',
   'open_items_missing',
+  'known_result',
+  'validation_warnings',
   'eligible',
 ] as const;
 export type SeedOpeningState = (typeof SEED_OPENING_STATES)[number];
@@ -110,6 +119,8 @@ export const SEED_OPENING_SKIP_REASONS = [
   'no_approver',
   'close_soon',
   'open_items_missing',
+  'known_result',
+  'validation_warnings',
 ] as const;
 export type SeedOpeningSkipReason = (typeof SEED_OPENING_SKIP_REASONS)[number];
 
@@ -261,6 +272,8 @@ export const adminSeedOpeningSchema = z
         noApprover: z.number().int().nonnegative(),
         closeSoon: z.number().int().nonnegative(),
         openItemsMissing: z.number().int().nonnegative(),
+        knownResult: z.number().int().nonnegative(),
+        validationWarnings: z.number().int().nonnegative(),
       })
       .strict(),
     missingItems: z.array(
@@ -316,9 +329,10 @@ export type SeedOpeningPrepareAnswer = z.infer<typeof seedOpeningPrepareAnswerSc
 /**
  * One pending review of a batch, the oldest submission first: what the approving admin reads for
  * the checklist — the times, the liquidity version the request pins (its six values and the
- * reason it was recorded with, the checklist's '봇 예산·유동성 설정' item), who created and who
- * submitted it (neither may approve it), and how many other unfinished markets have its YES
- * condition and event deadline (the 중복 aid, as the single review shows them).
+ * reason it was recorded with: the checklist's '봇 예산·유동성 설정' item until #402, a reading aid
+ * since, ADR-0224), who created and who submitted it (neither may approve it), and how many other
+ * unfinished markets have its YES condition and event deadline (the 중복 aid, as the single review
+ * shows them).
  */
 export const adminSeedOpeningReviewSchema = z
   .object({
