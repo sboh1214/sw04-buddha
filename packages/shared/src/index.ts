@@ -48,6 +48,7 @@ export * from './market-news.js';
 export * from './market-open-items.js';
 export * from './market-pause.js';
 export * from './market-review.js';
+export * from './market-validation.js';
 export * from './market-rules.js';
 export * from './market-supplement.js';
 export * from './market-times.js';

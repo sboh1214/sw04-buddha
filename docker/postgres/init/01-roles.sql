@@ -14,7 +14,8 @@
 --                   reconciliation_recoveries, market_conflict_declarations, market_liquidity_versions, treasury_issuances,
 --                   market_maker_allocations, market_maker_runs, market_maker_recalls, market_maker_controls, fill_classifications,
 --                   fill_realizations, regrants,
---                   market_judgement_incidents, judgement_compensations): INSERT/SELECT only;
+--                   market_judgement_incidents, judgement_compensations,
+--                   market_validation_runs): INSERT/SELECT only;
 --                   reconciliation_corrections: no INSERT, UPDATE, DELETE (only its guarded function writes);
 --                   market_maker_supply_pending, market_maker_supply_states,
 --                   market_maker_supply_intervals: SELECT only, written by their observer triggers;
@@ -41,7 +42,7 @@
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -160,4 +161,6 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- dispatcher's progress): an admin alert is never changed or removed; a delivery is never removed,
 -- no app write moves it to another alert, account or channel, and the column grant is enough for
 -- the dispatcher's row lock (ADR-0218).
+-- 0092 (#402: market_validation_runs: UPDATE, DELETE): a 자동 검증 run, stored at a review
+-- submission and an approval, is a record — never changed or removed (ADR-0224).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

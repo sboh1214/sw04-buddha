@@ -7,6 +7,11 @@ import { type MarketEventType, type MarketStatus, marketStatusSchema } from './e
 import { expectedAccountIdSchema } from './expected-account.js';
 import { RULE_ITEMS, storableInstantSchema } from './market-rules.js';
 import { type MarketRuleContent, changedRuleVersionItems } from './market-supplement.js';
+import {
+  type MarketValidationWarningCheck,
+  marketValidationCheckCodeSchema,
+  marketValidationRunSchema,
+} from './market-validation.js';
 import { priceProtectionTicksSchema } from './orders.js';
 
 /**
@@ -57,17 +62,28 @@ export const MARKET_REVIEW_APPROVAL_KIND = 'market_review';
 export const MARKET_REVIEW_REQUEST_REASON = '시장 개설 검수';
 
 /**
- * 검수 체크리스트 (ADR-0093 decision 2 #172 item 4), in the screen's order: the plan's three bans —
- * a question whose result is already known (`knownResult`), an ambiguous criterion (`ambiguity`),
- * the same conditions as an unfinished market (`duplicate`, MARKET_REVIEW_UNFINISHED_STATUSES) —
- * then the required items (`requiredItems`), the order of the times, the minimum trading period and
- * the gaps between them (`timeOrder`, #172 item 12: the reviewer's), the lead close (`leadClose`,
- * #172 item 13: the gap before the announcement, '없음' only for an event with no scheduled release,
- * a match closing before it starts and an election before the polls close) and independent
- * judgement (`independence`, #172 item 3: no market's result is a judgement condition). An approval
- * confirms every one (`isCompleteReviewChecklist`). The liquidity configuration confirms the budget, loss limit and ladder together (#72).
+ * 검수 체크리스트 (ADR-0093 decision 2 #172 item 4), in the screen's order — since #402 (ADR-0224,
+ * M15-D9 '기존 8항목 체크리스트는 의미 판단 항목(결과 선공개·모호성·독립성)만 남김') the three items of
+ * meaning the admin judges: a question whose result is already known (`knownResult`), an ambiguous
+ * criterion (`ambiguity`) and independent judgement (`independence`, #172 item 3: no market's
+ * result is a judgement condition). The server's checks took the mechanical ones (자동 검증,
+ * market-validation.ts): the required items, the order of the times and the lead close are its
+ * errors. An approval confirms every one (`isCompleteReviewChecklist`).
  */
-export const MARKET_REVIEW_CHECKLIST = [
+export const MARKET_REVIEW_CHECKLIST = ['knownResult', 'ambiguity', 'independence'] as const;
+export type MarketReviewChecklistItem = (typeof MARKET_REVIEW_CHECKLIST)[number];
+export const marketReviewChecklistItemSchema = z
+  .enum(MARKET_REVIEW_CHECKLIST)
+  .meta({ id: 'MarketReviewChecklistItem' });
+
+/**
+ * Every item a recorded approval may name: the eight of the checklist before #402 (#78 and #72:
+ * the plan's three bans — 결과 선공개, 모호성, 중복 (`duplicate`, MARKET_REVIEW_UNFINISHED_STATUSES) —
+ * the required items, the order of the times, the lead close, independent judgement and the
+ * liquidity configuration), in that order. The 검수 기록 reads an approval's checklist by it, and
+ * the 반려 사유 are its items (MARKET_REJECT_REASONS).
+ */
+export const MARKET_REVIEW_RECORDED_CHECKLIST = [
   'knownResult',
   'ambiguity',
   'duplicate',
@@ -76,27 +92,28 @@ export const MARKET_REVIEW_CHECKLIST = [
   'leadClose',
   'independence',
   'liquidity',
-] as const;
-export type MarketReviewChecklistItem = (typeof MARKET_REVIEW_CHECKLIST)[number];
-export const marketReviewChecklistItemSchema = z
-  .enum(MARKET_REVIEW_CHECKLIST)
-  .meta({ id: 'MarketReviewChecklistItem' });
+] as const satisfies readonly string[];
+export type MarketReviewRecordedChecklistItem = (typeof MARKET_REVIEW_RECORDED_CHECKLIST)[number];
+export const marketReviewRecordedChecklistItemSchema = z
+  .enum(MARKET_REVIEW_RECORDED_CHECKLIST)
+  .meta({ id: 'MarketReviewRecordedChecklistItem' });
 
 /**
- * 반려 사유 (#172 item 4: one reason from a list and a description): the checklist item the market
- * fails, or `other`. The creator reads it, with the description, in the 검수 기록 (no notification).
+ * 반려 사유 (#172 item 4: one reason from a list and a description): the item the market fails —
+ * of the eight the checklist had before #402, which a 반려 still names (ADR-0224) — or `other`.
+ * The creator reads it, with the description, in the 검수 기록 (no notification).
  */
-export const MARKET_REJECT_REASONS = [...MARKET_REVIEW_CHECKLIST, 'other'] as const;
+export const MARKET_REJECT_REASONS = [...MARKET_REVIEW_RECORDED_CHECKLIST, 'other'] as const;
 export type MarketRejectReason = (typeof MARKET_REJECT_REASONS)[number];
 export const marketRejectReasonSchema = z
   .enum(MARKET_REJECT_REASONS)
   .meta({ id: 'MarketRejectReason' });
 
 /**
- * The statuses of an unfinished market, the window of the checklist's 중복 (#172 item 4: "검수
- * 중부터 판정 확정 전까지"): from REVIEW until the result is confirmed. The admin detail lists the
- * markets in them with the same YES condition and event deadline (`sameCondition`) as an aid; the
- * reviewer still decides.
+ * The statuses of an unfinished market, the 중복 window (#172 item 4: "검수 중부터 판정 확정
+ * 전까지"): from REVIEW until the result is confirmed. The admin detail lists the markets in them
+ * with the same YES condition and event deadline (`sameCondition`) as an aid; the reviewer still
+ * decides.
  */
 export const MARKET_REVIEW_UNFINISHED_STATUSES = [
   'review',
@@ -235,6 +252,14 @@ export const approveMarketReviewBodySchema = z
       .array(marketReviewChecklistItemSchema)
       .refine(isCompleteReviewChecklist, REVIEW_CHECKLIST_INCOMPLETE),
     reason: approvalReasonSchema,
+    /**
+     * 경고 무시 사유 (#402, ADR-0224; M15-D9 '경고(사유를 남기면 진행)', N07 §9): required when the
+     * server's run of the version at the approval finds a warning — else VALIDATION_ERROR on
+     * `warningReason`, WARNING_REASON_REQUIRED — and recorded with the warnings it passed. One
+     * reason for every warning of the version. Not recorded when there is none. No reason passes
+     * an error: the approval is refused (MARKET_VALIDATION_FAILED).
+     */
+    warningReason: approvalReasonSchema.optional(),
     expectedAccountId: expectedAccountIdSchema,
   })
   .meta({ id: 'ApproveMarketReviewBody' });
@@ -344,6 +369,13 @@ export interface MarketApprovedPayload {
   changedItems: ContentVersionItem[] | null;
   editorIds: string[] | null;
   assignedAdminId?: string;
+  /**
+   * Since #402 (ADR-0224): the run the approval made of the version (`market_validation_runs.id`),
+   * the warnings it passed (none on a run that passed) and their 경고 무시 사유 (null with none).
+   */
+  validationRunId: string;
+  warnings: MarketValidationWarningCheck[];
+  warningReason: string | null;
 }
 /** `rejected`'s payload (and `market_reject`'s). */
 export interface MarketRejectedPayload {
@@ -388,7 +420,7 @@ export const marketReviewLogEntrySchema = z
     toStatus: marketStatusSchema.nullable(),
     reason: z.string().nullable(),
     rejectReason: marketRejectReasonSchema.nullable(),
-    checklist: z.array(marketReviewChecklistItemSchema).nullable(),
+    checklist: z.array(marketReviewRecordedChecklistItemSchema).nullable(),
     scheduledOpenBefore: z.iso.datetime().nullable(),
     scheduledOpenAfter: z.iso.datetime().nullable(),
     version: contentVersionSchema.nullable(),
@@ -396,6 +428,12 @@ export const marketReviewLogEntrySchema = z
     sinceVersion: contentVersionSchema.nullable(),
     changedItems: z.array(contentVersionItemSchema).nullable(),
     editors: z.array(adminAccountActorSchema).nullable(),
+    /**
+     * An approval's warnings it passed and its 경고 무시 사유 (#402, ADR-0224): `[]` and null for one
+     * whose run passed; both null for an approval from before #402 and for any other entry.
+     */
+    warnings: z.array(marketValidationCheckCodeSchema).nullable(),
+    warningReason: z.string().nullable(),
   })
   .meta({ id: 'MarketReviewLogEntry' });
 export type MarketReviewLogEntry = z.infer<typeof marketReviewLogEntrySchema>;
@@ -463,6 +501,12 @@ export const adminMarketReviewSchema = z
     sameCondition: z.array(marketReviewSameConditionSchema),
     /** The 검수 기록, newest first. */
     log: z.array(marketReviewLogEntrySchema),
+    /**
+     * 자동 검증 (#402, ADR-0224): the run of the current 내용 버전 at this read, while the market is
+     * a draft or in review — what the approval runs again; null in any other status (an approved
+     * market is not validated again).
+     */
+    validation: marketValidationRunSchema.nullable(),
   })
   .meta({ id: 'AdminMarketReview' });
 export type AdminMarketReview = z.infer<typeof adminMarketReviewSchema>;
