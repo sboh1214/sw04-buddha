@@ -55,6 +55,8 @@
 
 마이그레이션 0091(#401, ADR-0222)도 DB를 초기화하지 않는다. `markets`에 배경 근거 링크 `background_links`(jsonb, 기본값 빈 배열, NOT NULL)와 그 CHECK(절대 http·https 주소 다섯 개까지), 담당 관리자 `assigned_admin_id`(text, NULL 허용)와 그 값이 지금 관리자인 계정인지 보는 트리거 `markets_assigned_admin_is_admin`을 더하고, 규칙 버전의 바뀐 항목 CHECK를 `backgroundLinks`를 더해 다시 만들며, 트리거 함수 `markets_keep_rule_version`이 근거 링크도 지키게 바꾼다. 상수 기본값과 NULL의 열 더하기라 행을 다시 쓰거나 UPDATE하지 않고 어떤 행 트리거도 돌지 않는다 — 모든 시장의 근거 링크가 비고 담당 관리자가 없으며, 내용 버전·규칙 버전과 0091 전의 규칙 버전 전문(그 키가 없다)은 그대로다. 이미 승인된 시장의 담당 관리자는 채우지 않는다 — 앱이 마지막 승인자를 읽어 보인다. 시드는 그대로다 — 재초기화 뒤의 시드 초안은 근거 링크와 담당 관리자 없이 검수 제출되고, 승인이 승인한 관리자를 담당 관리자로 적는다(M15-D40).
 
+마이그레이션 0092(#402, ADR-0224)도 DB를 초기화하지 않는다. 자동 검증의 실행 기록 표 `market_validation_runs`(시장·내용 버전·때(검수 제출·승인)·결과·검사 목록·경고 무시 사유·실행한 관리자·시각)와 그 CHECK·외래 키·색인을 더하고, `buddha_app`의 UPDATE·DELETE 권한을 거둔다(넣고 읽기만 한다). 기존 행을 채우거나 바꾸지 않는다 — 이미 승인된·개장 예정·열린 시장은 다시 검사하지 않고, 0092 전에 검수 제출한 시장은 실행 기록이 없어도 승인이 그때 검사한다. 시드는 실행 기록을 넣지 않는다(시드 개장 예정 시장은 검수를 거치지 않는다, ADR-0210). 재초기화는 다른 표처럼 비운다.
+
 ## 한 문장, 두 곳
 
 비우는 문장은 `packages/db/src/wipe.ts`의 `WIPE_PUBLIC_TABLES_SQL` 하나다. `public` 스키마의 테이블 목록을 실행할 때 `pg_tables`에서 읽어 `TRUNCATE … RESTART IDENTITY CASCADE`하므로, 뒤에 생기는 테이블도 빠지지 않는다. TRUNCATE는 테이블 소유자의 권한이라 `buddha_migrate`로 돈다(`buddha_app`은 할 수 없다).
