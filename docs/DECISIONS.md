@@ -30762,6 +30762,8 @@ ADR-0215 결정 9('이 판단이 다루지 않는 것')는 #397이 처리방침�
 
 리뷰 4차(결과 1의 '리뷰 4차')를 고친 뒤 — `CI=true pnpm exec turbo run lint typecheck test --filter=@buddha/db --filter=api --concurrency=1 --continue`(격리 시험 DB, 9개 작업 모두 성공): db 1696(건너뜀 2 — 새 시험 1개), api 2105(건너뜀 2). 새 시험 `cancelledVoidPostponedNo`는 시드 목록에서 I-11의 여덟을 그 차례로 찾고 `SEED_MARKETS`에서는 하나도 찾지 않는다. 그 낱말을 넓혀 두 목록을 훑은 것(NO 조건이 '… 않으면/못하면/없으면 NO'이고 장기 지연 기한을 말하지 않는 문장이 취소·폐지·중단 따위를 무효로 적은 시장 31개)에서 나머지 23개는 결과를 묻는 시장(시상식·후보 명단·영화제 목록·주간 순위·경기·평가 결과 — 기한 뒤로의 연기와 취소가 모두 무효)이어서 이 꼴이 아니다. 바뀐 파일의 prettier와 `git diff --check`, 더한 주석 줄이 모두 100칸 이하. 문서를 읽는 시험(이 ADR·GUARDS·OPERATIONS를 읽는 40개 파일 — db 11, api 12, web 12, shared 3, worker 2)을 문서를 고친 뒤 다시 돌려 통과. API 계약은 바뀌지 않았다(바뀐 것은 시험·주석·문서뿐).
 
+마무리(main을 합치고 리뷰 4차까지 고친 `29cec4ae`, 2026-12-13) — `CI=true pnpm exec turbo run lint typecheck test --force --concurrency=1 --continue`(shared·db·api-client·api·worker·web, 격리 시험 DB, 22개 작업 모두 성공, 캐시 0): shared 2304, db 1696(건너뜀 2), api 2105(건너뜀 2), worker 386, web 4463. 그 앞의 shared·db만의 실행에서 db의 `market-stats-index.test.ts`(#132 — 이 PR이 건드리지 않은 체결 인덱스의 실행 계획을 보는 시험)가 한 번 순차 스캔을 골라 실패했고, 그 파일만 세 번 돌린 것과 위의 전체 실행에서 통과했다. 바뀐 59개 파일의 prettier와 `git diff --check`, 더한 주석 줄이 모두 100칸 이하. `pnpm api:openapi`를 다시 돌려 세 생성 파일이 같다(314개 작업). `drizzle-kit check`. e2e(새로 복사한 e2e DB에 마이그레이션 94개와 시드 — 시장은 시드 초안 554개뿐, 프로덕션 빌드)는 일곱 spec(seed-opening 2·home 5·admin-nav 2·categories 1·search 19·related 4·scheduled-open 4)의 74개가 mobile-375·desktop-1280에서 재시도 없이 통과했다. 로컬 Codex(`codex review --base origin/main`)는 찾은 것이 없다.
+
 **3. 상태 줄.** 결정 9의 다섯 ADR의 상태 줄 끝에 이었다. 리뷰 1차가 이 ADR이 마친 남은 것을 ADR-0224(I-7과 결과 6의 '시드 초안의 일괄 승인과 경고')와 ADR-0226(결과 6의 '시드 초안의 일괄 승인 바꿈')의 상태 줄에 '— 했다'로 이었다.
 
 **4. 운영 영향.**
