@@ -23,8 +23,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     'body: { expectedAccountId: by, reason: draft.reason },',
     'body: { expectedAccountId: by },',
   ],
+  // #404 (ADR-0226 I-10): the body spans lines since it may carry `releaseApproval`.
   '../app/admin/markets/[id]/market-liquidity-panel.tsx': [
-    'body: { settings, baseVersion, reason, expectedAccountId: by },',
+    '...(releases ? { releaseApproval: true } : {}),\n              expectedAccountId: by,',
   ],
   '../app/admin/audit-failures/reconciliation-correction-dialogs.tsx': [
     'expectedAccountId: by,',

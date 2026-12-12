@@ -474,8 +474,9 @@ export const MARKET_EVENT_TYPES = [
    * liquidity version of it (the bot's settings and budget), released its approval in the edit's
    * transaction, before the edit was written: the actor is that admin, and a new `market_review`
    * request (reason MARKET_REVIEW_RELEASE_REASON, requested by that admin) is pending. Payload
-   * `{approvalId, releasedApprovalId, releasedVersion, version, changedItems,
-   * leadCloseGapMinutes}` (`MarketApprovalReleasedPayload`, market-review.ts). A seed 개장 예정
+   * `{approvalId, releasedApprovalId, releasedVersion, version, changedItems, reason,
+   * leadCloseGapMinutes}` (`MarketApprovalReleasedPayload`, market-review.ts; `reason` the edit's
+   * or the liquidity version's, ADR-0226 I-10). A seed 개장 예정
    * market (ADR-0210) is never released: it has no approval, and its edits are refused.
    */
   'approval_released',

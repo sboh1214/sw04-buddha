@@ -1075,7 +1075,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Record the next liquidity version (the bot settings and budget) with a reason, before the open: a draft, a market in review (the next content version; its pending review stays) or an approved scheduled one, whose approval it releases first (scheduled → review with a new review request); the open locks it */
+        /** Record the next liquidity version (the bot settings and budget) with a reason, before the open: a draft, a market in review (the next content version; its pending review stays) or an approved scheduled one, whose approval it releases first (scheduled → review with a new review request) when `releaseApproval` is true; the open locks it */
         post: operations["adminSetMarketLiquidity"];
         delete?: never;
         options?: never;
@@ -9595,6 +9595,7 @@ export type components = {
             baseVersion: number | null;
             expectedAccountId: string;
             reason: string;
+            releaseApproval?: boolean;
             settings: {
                 b: number;
                 budgetCoin: components["schemas"]["CoinAmount"];

@@ -494,6 +494,16 @@ export function initialOpenChoice(
 }
 
 /**
+ * Whether the market's stored scheduled open is not the one a 승인 dialog read (#404): in review
+ * it changes by an edit that makes no 내용 버전 (ADR-0220), so the version check misses it, and the
+ * dialog's 예약 would send the old instant over the new one — the dialog holds its confirm.
+ */
+export function scheduledOpenMoved(read: string | null, current: string | null): boolean {
+  if (read === null || current === null) return read !== current;
+  return new Date(read).getTime() !== new Date(current).getTime();
+}
+
+/**
  * The 공개 방식 of a 승인 (#404, M15-D11), from the dialog's choice and its KST `datetime-local`:
  * 즉시 is ready as it is; 예약 needs an instant ahead of `now` (SCHEDULED_OPEN_NOT_AHEAD), before
  * the close (the order rule, openBeforeClose) and before the 사건 기한 and the announcement

@@ -2255,9 +2255,11 @@ export class MarketAdminService {
    * lock as review and opening: a draft's, a market in REVIEW's (#404, ADR-0226; M15-D10: the
    * next 내용 버전, the pending review as it is) and an approved SCHEDULED market's, whose approval
    * it releases first (`releaseApproval`, M15-D10 '해제 대상은 … 봇 설정·배정 예산', the version's
-   * reason the release's). A market in REVIEW whose request a seed batch opened is refused on
-   * `status`, SEED_OPENING_BATCH_REVIEW: the request pins its liquidity version (ADR-0226 I-9). A
-   * seed 개장 예정 market is refused on `status`, 'seed scheduled' (ADR-0210); any later status on
+   * reason the release's) when the body says so (`releaseApproval`, else refused on it,
+   * RELEASE_REASON_REQUIRED — ADR-0226 I-10). A market in REVIEW whose request a seed batch
+   * opened is refused on `status`, SEED_OPENING_BATCH_REVIEW: the request pins its liquidity
+   * version (ADR-0226 I-9). A seed 개장 예정 market is refused on `status`, 'seed scheduled'
+   * (ADR-0210); any later status on
    * `status`, as before: after the open the bot's settings change by the approved control
    * (ADR-0128). After COMMIT a release publishes REVIEW and cancels the released approval's jobs,
    * as `update`'s.
@@ -2324,6 +2326,16 @@ export class MarketAdminService {
         'status',
         'A market a seed batch prepared takes no new liquidity version in review',
         SEED_OPENING_BATCH_REVIEW,
+      );
+    }
+    // #404 (ADR-0226 I-10): the body always carries a reason and an approval moves no liquidity
+    // version, so a release needs the screen's word that it releases one — a dialog read while the
+    // market was in REVIEW never sends it, as the PATCH's review form sends no reason.
+    if (current.status === 'scheduled' && body.releaseApproval !== true) {
+      throw fieldError(
+        'releaseApproval',
+        'A save on an approved market must confirm it releases the approval',
+        RELEASE_REASON_REQUIRED,
       );
     }
     if (current.currentLiquidityVersion !== body.baseVersion) {

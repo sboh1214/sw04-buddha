@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
-import { MARKET_LIQUIDITY_DEFAULT_SETTINGS, SEED_OPENING_BATCH_REVIEW } from '@buddha/shared';
+import {
+  MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  RELEASE_REASON_REQUIRED,
+  SEED_OPENING_BATCH_REVIEW,
+} from '@buddha/shared';
 import { ApiError, type ReleaseSetting } from './api';
 import {
   canEditLiquidity,
@@ -8,6 +12,7 @@ import {
   liquidityFailure,
   liquidityTexts,
   liquidityInitialForm,
+  liquidityReleasesApproval,
   liquidityVersionChanged,
 } from './market-liquidity';
 
@@ -79,18 +84,36 @@ describe('관리자 유동성 설정', () => {
     // not a seed's 개장 예정 market (ADR-0210), which the server refuses.
     for (const status of ['draft', 'review', 'scheduled'] as const) {
       expect(canEditLiquidity(status), status).toBe(true);
-      expect(liquidityVersionChanged(status, 1, 1), status).toBe(false);
+      expect(liquidityVersionChanged(status, status, 1, 1), status).toBe(false);
     }
     expect(canEditLiquidity('scheduled', true)).toBe(false);
     expect(canEditLiquidity('review', true)).toBe(true);
     for (const status of ['open', 'paused', 'closed', 'settled', 'cancelled'] as const) {
       expect(canEditLiquidity(status)).toBe(false);
-      expect(liquidityVersionChanged(status, 1, 1)).toBe(true);
+      expect(liquidityVersionChanged(status, status, 1, 1)).toBe(true);
     }
-    expect(liquidityVersionChanged('draft', null, null)).toBe(false);
-    expect(liquidityVersionChanged('draft', 1, null)).toBe(true);
-    expect(liquidityVersionChanged('draft', 2, 1)).toBe(true);
-    expect(liquidityVersionChanged('draft', 1, 1)).toBe(false);
+    expect(liquidityVersionChanged('draft', 'draft', null, null)).toBe(false);
+    expect(liquidityVersionChanged('draft', 'draft', 1, null)).toBe(true);
+    expect(liquidityVersionChanged('draft', 'draft', 2, 1)).toBe(true);
+    expect(liquidityVersionChanged('draft', 'draft', 1, 1)).toBe(false);
+  });
+
+  it('holds a dialog read in review when the market is approved meanwhile (ADR-0226 I-10)', () => {
+    // An approval moves no liquidity version, so the status the dialog opened on is what tells.
+    expect(liquidityVersionChanged('review', 'scheduled', 1, 1)).toBe(true);
+    expect(liquidityVersionChanged('draft', 'review', 1, 1)).toBe(true);
+    expect(liquidityVersionChanged('scheduled', 'review', 1, 1)).toBe(true);
+    // Only a dialog opened on a 개장 예정 market says its save releases the approval.
+    expect(liquidityReleasesApproval('scheduled')).toBe(true);
+    for (const status of ['draft', 'review'] as const) {
+      expect(liquidityReleasesApproval(status), status).toBe(false);
+    }
+    // The server's refusal of an unconfirmed release reads as a stale dialog.
+    expect(liquidityFailure(refusal(['releaseApproval'], RELEASE_REASON_REQUIRED))).toEqual({
+      kind: 'alert',
+      message: copy.marketLiquidityStale,
+      refresh: true,
+    });
   });
 
   it('requires explicit values and a reason without silently inventing launch settings', () => {

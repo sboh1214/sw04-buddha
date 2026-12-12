@@ -9543,7 +9543,7 @@
             "session": []
           }
         ],
-        "summary": "Record the next liquidity version (the bot settings and budget) with a reason, before the open: a draft, a market in review (the next content version; its pending review stays) or an approved scheduled one, whose approval it releases first (scheduled → review with a new review request); the open locks it",
+        "summary": "Record the next liquidity version (the bot settings and budget) with a reason, before the open: a draft, a market in review (the next content version; its pending review stays) or an approved scheduled one, whose approval it releases first (scheduled → review with a new review request) when `releaseApproval` is true; the open locks it",
         "tags": [
           "admin"
         ]
@@ -42536,6 +42536,9 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 500
+          },
+          "releaseApproval": {
+            "type": "boolean"
           },
           "expectedAccountId": {
             "type": "string",

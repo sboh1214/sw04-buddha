@@ -44,6 +44,7 @@ import {
   revertDraft,
   reviewFailure,
   reviewWriteSuccess,
+  scheduledOpenMoved,
   validationBlocksApproval,
   validationOpenClearable,
   validationLine,
@@ -535,6 +536,10 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   // The clock the dialog opened at: the 예약 time's check while typing; the confirm checks again.
   const [openedAt] = useState(() => Date.now());
   const [initial] = useState(() => initialOpenChoice(market.scheduledOpenAt, openedAt));
+  // The stored scheduled open the dialog read: an edit in review moves it without a new 내용 버전,
+  // and the 예약 default must not send the old instant over the new one (#404).
+  const [readOpenAt] = useState(() => market.scheduledOpenAt);
+  const openMoved = scheduledOpenMoved(readOpenAt, market.scheduledOpenAt);
   const [timing, setTiming] = useState<OpenTiming | null>(initial.timing);
   const [local, setLocal] = useState(initial.local);
   const [sentLocal, setSentLocal] = useState<string | null>(null);
@@ -576,7 +581,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         }),
       ).data,
   );
-  const stale = reviewed.changed || reviewed.versionChanged;
+  const stale = reviewed.changed || reviewed.versionChanged || openMoved;
   // The server's refusal of the 예약 time holds while the field holds what was sent.
   const serverAtError = sentLocal === local ? errorOf('scheduledOpenAt') : null;
   // Said, and holding the confirm, under the 예약 time alone: 즉시 hides the field (Codex review).
@@ -605,7 +610,9 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
           ? copy.adminMarketReviewRequestChanged
           : reviewed.versionChanged
             ? copy.adminMarketReviewVersionChanged
-            : null)
+            : openMoved
+              ? copy.adminMarketReviewOpenMoved
+              : null)
       }
       onClose={onClose}
       onConfirm={() => {

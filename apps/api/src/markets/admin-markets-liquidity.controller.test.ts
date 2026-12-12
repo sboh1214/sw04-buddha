@@ -7,7 +7,7 @@ import {
   prepareMarketMakerOpening,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
-import { MARKET_REVIEW_CHECKLIST, type AdminMarket } from '@buddha/shared';
+import { MARKET_REVIEW_CHECKLIST, RELEASE_REASON_REQUIRED, type AdminMarket } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -265,8 +265,28 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     const scheduled = detail(await approve(submitted));
     expect(scheduled.status).toBe('scheduled');
     expect(scheduled.liquidity.openedVersion).toBeNull();
+    // A dialog read while the market was in review never says it releases the approval: refused
+    // before anything is written (ADR-0226 I-10).
+    const unconfirmed = await save(market.id, {
+      baseVersion: 1,
+      settings: { ...settings, b: 150 },
+    });
+    expect(unconfirmed.statusCode).toBe(400);
+    expect(error(unconfirmed).details).toEqual([
+      { path: ['releaseApproval'], message: RELEASE_REASON_REQUIRED },
+    ]);
+    expect(detail(await get(market.id))).toMatchObject({
+      status: 'scheduled',
+      liquidity: { current: { version: 1 } },
+      review: { contentVersion: { version: scheduled.review.contentVersion.version } },
+    });
+    expect(await versions(market.id)).toHaveLength(1);
     // #404 (ADR-0226; M15-D10 '해제 대상은 … 봇 설정·배정 예산'): the approval is released first.
-    const released = await save(market.id, { baseVersion: 1, settings: { ...settings, b: 150 } });
+    const released = await save(market.id, {
+      baseVersion: 1,
+      settings: { ...settings, b: 150 },
+      releaseApproval: true,
+    });
     expect(released.statusCode).toBe(200);
     expect(detail(released)).toMatchObject({
       status: 'review',

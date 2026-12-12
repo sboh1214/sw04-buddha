@@ -74,6 +74,13 @@ export const setMarketLiquidityBodySchema = z
     settings: marketLiquiditySettingsInputSchema,
     baseVersion: z.number().int().min(1).max(2_147_483_647).nullable(),
     reason: approvalReasonSchema,
+    /**
+     * The screen said the save releases the approval (#404, ADR-0226 I-10): required, true, of a
+     * save on an approved SCHEDULED market — else refused on `releaseApproval`
+     * (RELEASE_REASON_REQUIRED) before anything is written — so a dialog read while the market
+     * was in REVIEW never releases an approval given meanwhile. Not read in another status.
+     */
+    releaseApproval: z.boolean().optional(),
     expectedAccountId: expectedAccountIdSchema,
   })
   .strict()

@@ -53,6 +53,7 @@ import {
   reviewReasonDraft,
   reviewWriteSuccess,
   scheduledCloseLapsed,
+  scheduledOpenMoved,
   showsReviewParties,
   validationBlocksApproval,
   validationCheckRows,
@@ -522,6 +523,27 @@ describe('what the review dialogs may send', () => {
         local: '',
       });
       expect(initialOpenChoice(null, now)).toEqual({ timing: null, local: '' });
+    });
+
+    it('holds the dialog when the stored scheduled open moved after it opened', () => {
+      // An edit in review moves it without a new 내용 버전 (ADR-0220), so the version check misses
+      // it; the dialog's 예약 default would send the old instant over the new one.
+      const at = '2026-11-10T00:00:00.000Z';
+      expect(scheduledOpenMoved(at, at)).toBe(false);
+      expect(scheduledOpenMoved(at, '2026-11-10T00:00:00Z')).toBe(false);
+      expect(scheduledOpenMoved(null, null)).toBe(false);
+      expect(scheduledOpenMoved(at, '2026-11-11T00:00:00.000Z')).toBe(true);
+      expect(scheduledOpenMoved(at, null)).toBe(true);
+      expect(scheduledOpenMoved(null, at)).toBe(true);
+      expect(copy.adminMarketReviewOpenMoved).toContain('예정 개장 시각이 바뀌었습니다');
+    });
+
+    it('names the approval as the plan does, and says what releases it', () => {
+      // #404's title and the prototype's button; M15-D10's release, in the dialog's body.
+      expect(copy.adminMarketReviewApprove).toBe('승인하고 공개 준비');
+      expect(copy.adminMarketReviewApproveBody).toContain(
+        '승인 뒤 질문 내용이나 봇 설정·배정 예산을 바꾸면 승인이 해제되어 다시 검수합니다',
+      );
     });
 
     it('is ready on 즉시, waits for a choice, and sends no time but 예약’s', () => {

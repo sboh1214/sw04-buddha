@@ -86,6 +86,14 @@ describe('explicit market liquidity settings (#72)', () => {
     const { baseVersion: _base, ...missing } = body;
     expect(setMarketLiquidityBodySchema.safeParse(missing).success).toBe(false);
     expect(setMarketLiquidityBodySchema.safeParse({ ...body, reason: ' ' }).success).toBe(false);
+    // #404 (ADR-0226 I-10): the release's confirmation is optional and a boolean.
+    expect(setMarketLiquidityBodySchema.parse(body)).not.toHaveProperty('releaseApproval');
+    expect(
+      setMarketLiquidityBodySchema.parse({ ...body, releaseApproval: true }).releaseApproval,
+    ).toBe(true);
+    expect(
+      setMarketLiquidityBodySchema.safeParse({ ...body, releaseApproval: 'yes' }).success,
+    ).toBe(false);
     expect(
       setMarketLiquidityBodySchema.safeParse({
         ...body,

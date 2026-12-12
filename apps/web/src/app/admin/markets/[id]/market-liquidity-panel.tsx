@@ -45,6 +45,7 @@ import {
   liquidityFailure,
   liquidityTexts,
   liquidityInitialForm,
+  liquidityReleasesApproval,
   liquidityVersionChanged,
 } from '@/lib/market-liquidity';
 import { isSeedScheduled } from '@/lib/market-review';
@@ -293,6 +294,10 @@ export function LiquidityDialog({
 }) {
   const operatorId = useOperatorId();
   const [base] = useState(() => market.liquidity.current);
+  // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
+  // approval (`releaseApproval`), and any later status is stale.
+  const [openedStatus] = useState(() => market.status);
+  const releases = liquidityReleasesApproval(openedStatus);
   const defaults = useQuery({
     queryKey: liquidityDefaultsKey(operatorId),
     enabled: base === null && operatorId !== undefined,
@@ -318,6 +323,7 @@ export function LiquidityDialog({
   const sessionChanged = useSessionChanged();
   const baseVersion = base?.version ?? null;
   const changed = liquidityVersionChanged(
+    openedStatus,
     market.status,
     market.liquidity.current?.version ?? null,
     baseVersion,
@@ -331,7 +337,13 @@ export function LiquidityDialog({
         unwrap(
           await api.POST('/api/v1/admin/markets/{id}/liquidity-settings', {
             params: { path: { id: market.id } },
-            body: { settings, baseVersion, reason, expectedAccountId: by },
+            body: {
+              settings,
+              baseVersion,
+              reason,
+              ...(releases ? { releaseApproval: true } : {}),
+              expectedAccountId: by,
+            },
           }),
         ).data,
       apply,
@@ -346,7 +358,7 @@ export function LiquidityDialog({
       testId="market-liquidity-dialog"
       title={copy.marketLiquidityDialogTitle}
       body={
-        market.status === 'scheduled'
+        releases
           ? `${copy.marketLiquidityDialogBody} ${copy.marketLiquidityScheduledNote}`
           : copy.marketLiquidityDialogBody
       }

@@ -108,13 +108,15 @@ export class AdminMarketsController {
       'Record the next liquidity version (the bot settings and budget) with a reason, before the ' +
       'open: a draft, a market in review (the next content version; its pending review stays) ' +
       'or an approved scheduled one, whose approval it releases first (scheduled → review with ' +
-      'a new review request); the open locks it',
+      'a new review request) when `releaseApproval` is true; the open locks it',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `status` for a seed-scheduled market ('seed scheduled': nothing
   // reviewed it — revert it first), for a market in review whose pending request a seed batch's
   // prepare opened ('seed batch review': that request pins the liquidity version), and for any
-  // status from the open on; `baseVersion` 'stale' when the version changed meanwhile.
+  // status from the open on; `releaseApproval` 'required to release the approval' for a save on
+  // an approved scheduled market without it (ADR-0226 I-10); `baseVersion` 'stale' when the
+  // version changed meanwhile.
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminSetMarketLiquidity(
     @CurrentUser() admin: SessionUser,

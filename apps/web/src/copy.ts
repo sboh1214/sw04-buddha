@@ -1252,7 +1252,9 @@ export const copy = {
   adminMarketReviewSeedScheduledNote:
     '시드가 검수 없이 공개한 개장 예정 시장입니다(ADR-0210: 시드의 개장 예정 목록, 또는 아무도 손대지 않은 시드 초안). 유동성 설정과 예정 개장 시각이 없어 이대로는 열리지 않고, 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다. 재초기화 전의 데모 기간에는 시드 시장 일괄 개장 화면에서 한 관리자가 준비하고 다른 관리자가 승인합니다(ADR-0213). 재초기화 뒤에는 초안으로 되돌리고 예정 개장 시각과 유동성을 넣어 검수 제출하며, 운영에서는 오너가 승인합니다(ADR-0210 결정 9).',
   adminMarketReviewSeedScheduledLink: '시드 시장 일괄 개장으로 가기',
-  adminMarketReviewApprove: '승인',
+  // 승인 단추와 승인 창의 확인(#404 제목, 추가 기획안 시안의 '승인하고 공개 준비'): 승인하면 개장 예정이 되고
+  // 고른 공개 방식대로 열린다(M15-D11). 공개 직전의 재확인은 P13(#406)이다.
+  adminMarketReviewApprove: '승인하고 공개 준비',
   adminMarketReviewReject: '반려',
   adminMarketReviewRevert: '초안으로 되돌리기',
   adminMarketReviewReschedule: '예정 개장 시각 변경',
@@ -1354,8 +1356,9 @@ export const copy = {
   adminMarketReviewApproveTitle: '검수를 승인합니다',
   // 승인하면 개장 예정이 되고, 고른 공개 방식대로 열린다(#404, M15-D11): 즉시는 다음 개장 확인에서, 예약은
   // 고른 시각에. 알림은 응답의 상태와 공개 방식을 따른다(reviewWriteSuccess).
+  // 둘째 문장은 시안의 '승인 후 … 바뀌면 승인이 해제돼요'를 M15-D10의 해제 대상으로 옮긴 것이다(ADR-0226).
   adminMarketReviewApproveBody:
-    '승인하면 시장이 개장 예정이 되어 공개 화면에 보이고, 고른 공개 방식대로 자동으로 열립니다. 확인한 체크리스트·사유·공개 방식이 검수 기록에 남습니다.',
+    '승인하면 시장이 개장 예정이 되어 공개 화면에 보이고, 고른 공개 방식대로 자동으로 열립니다. 승인 뒤 질문 내용이나 봇 설정·배정 예산을 바꾸면 승인이 해제되어 다시 검수합니다. 확인한 체크리스트·사유·공개 방식이 검수 기록에 남습니다.',
   adminMarketReviewApproved: '승인했습니다. 시장이 개장 예정이 되었습니다.',
   adminMarketReviewApprovedOpened: '승인해 거래를 열었습니다.',
   adminMarketReviewApprovedImmediate: '승인했습니다. 곧 자동으로 거래가 열립니다.',
@@ -1490,6 +1493,10 @@ export const copy = {
   // 아님'). 창을 연 뒤 버전이 바뀌면 확인이 꺼지고 앞의 말이, 서버가 거절하면 뒤의 말이 보인다.
   adminMarketReviewVersionChanged:
     '이 창을 연 뒤 내용 버전이 바뀌었습니다. 창을 닫고 바뀐 내용을 다시 확인해 주세요.',
+  // 검수 중의 예정 개장 시각 변경은 내용 버전을 올리지 않는다(ADR-0220). 승인 창을 연 뒤 그 시각이 바뀌면
+  // 확인이 꺼지고 이 말이 보인다 — 창의 '예약' 처음 값이 옛 시각인 채 승인되지 않게(#404).
+  adminMarketReviewOpenMoved:
+    '이 창을 연 뒤 예정 개장 시각이 바뀌었습니다. 창을 닫고 바뀐 시각을 확인한 뒤 다시 열어 주세요.',
   errMarketReviewVersionNotLatest:
     '최신 버전이 아니어서 승인하지 못했습니다. 이 화면을 연 뒤 내용이 바뀌었습니다. 바뀐 내용을 확인한 뒤 다시 승인해 주세요.',
   errMarketReviewRescheduleTime: '날짜와 시각을 입력해 주세요.',

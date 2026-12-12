@@ -45,7 +45,7 @@ import {
   type AdminMarket,
 } from '@buddha/shared';
 import { Queue } from 'bullmq';
-import { asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -255,11 +255,19 @@ describe.skipIf(!hasTestInfra)(
       quantity: 10,
       safetyTicks: 1,
     });
-    const setLiquidity = (id: string, who: TestUser, baseVersion: number | null, budget?: string) =>
+    /** A liquidity save; `releaseApproval` as a dialog opened on a 개장 예정 market sends it. */
+    const setLiquidity = (
+      id: string,
+      who: TestUser,
+      baseVersion: number | null,
+      budget?: string,
+      releaseApproval?: boolean,
+    ) =>
       post(`${marketUrl(id)}/liquidity-settings`, who, {
         baseVersion,
         reason: '봇 예산 조정',
         settings: liquidity(budget),
+        ...(releaseApproval === undefined ? {} : { releaseApproval }),
       });
 
     /** A draft made by the creator, its liquidity version 1, submitted for review. */
@@ -422,7 +430,21 @@ describe.skipIf(!hasTestInfra)(
       const market = await approved();
       const version = market.review.contentVersion.version;
       const ledger = await ledgerRows();
-      const res = await setLiquidity(market.id, second, 1, '20000');
+      // A save from a dialog read while the market was in review (no `releaseApproval`) releases
+      // nothing: refused before anything is written (ADR-0226 I-10).
+      const unconfirmed = await setLiquidity(market.id, second, 1, '20000');
+      expect(unconfirmed.statusCode).toBe(400);
+      expect(errorOf(unconfirmed).details).toEqual([
+        { path: ['releaseApproval'], message: RELEASE_REASON_REQUIRED },
+      ]);
+      expect(await marketRow(market.id)).toMatchObject({
+        status: 'scheduled',
+        currentLiquidityVersion: 1,
+        contentVersion: version,
+      });
+      expect((await requestsFor(market.id)).map((row) => row.status)).toEqual(['approved']);
+
+      const res = await setLiquidity(market.id, second, 1, '20000', true);
       expect(res.statusCode).toBe(200);
       expect(detail(res)).toMatchObject({
         status: 'review',
@@ -449,6 +471,58 @@ describe.skipIf(!hasTestInfra)(
       });
       expect(await ledgerRows()).toBe(ledger);
       expect(await jobIds()).toEqual([]);
+
+      // Approved again, '즉시': the worker opens it on the new budget, the allocation bound to
+      // the new approval (packages/db market-maker-allocation.ts; migration 0088's trigger).
+      const releasedApprovalId = (await requestsFor(market.id))[0]!.id;
+      const again = await approve(market.id, third, { openTiming: 'immediate' });
+      expect(again.statusCode).toBe(200);
+      expect(detail(again).status).toBe('scheduled');
+      const reapproval = (await requestsFor(market.id)).at(-1)!;
+      expect(reapproval).toMatchObject({ status: 'approved' });
+      expect(reapproval.id).not.toBe(releasedApprovalId);
+      const events = await eventsFor(market.id);
+      expect(events.map((event) => event.type)).toEqual([
+        'created',
+        'submitted',
+        'approved',
+        'approval_released',
+        'approved',
+      ]);
+      await prepareMarketMakerOpening(t.db, market.id);
+      expect(await workerOpen(market.id)).toBe('opened');
+      expect(await marketRow(market.id)).toMatchObject({
+        status: 'open',
+        currentLiquidityVersion: 2,
+        openedLiquidityVersion: 2,
+      });
+      const allocations = await t.db
+        .select()
+        .from(schema.ledgerEntries)
+        .where(
+          and(
+            eq(schema.ledgerEntries.marketId, market.id),
+            eq(schema.ledgerEntries.type, 'BOT_ALLOCATION'),
+          ),
+        );
+      expect(allocations).toEqual([
+        expect.objectContaining({
+          amountCoin: 20_000n,
+          refType: 'approval_request',
+          refId: reapproval.id,
+        }),
+      ]);
+      const [allocation] = await t.db
+        .select()
+        .from(schema.marketMakerAllocations)
+        .where(eq(schema.marketMakerAllocations.marketId, market.id));
+      expect(allocation).toMatchObject({
+        approvalId: reapproval.id,
+        approvedEventId: events.at(-1)!.id,
+        liquidityVersion: 2,
+        amountCoin: 20_000n,
+        ledgerEntryId: allocations[0]!.id,
+      });
 
       // Another approved market: its category, tags and image are no version items.
       const other = await approved();
@@ -614,22 +688,24 @@ describe.skipIf(!hasTestInfra)(
       expect((await requestsFor(review.id)).map((row) => row.status)).toEqual(['pending']);
       expect((await marketRow(review.id)).status).toBe('review');
 
-      const opensAt = new Date(Date.now() + 3_000);
+      // Far enough ahead that the approval and the first open attempt land before it under load;
+      // that attempt runs first, as `not_due` is the open's first check after the status.
+      const opensAt = new Date(Date.now() + 10_000);
       const res = await approve(review.id, third, {
         openTiming: 'scheduled',
         scheduledOpenAt: opensAt.toISOString(),
       });
       expect(res.statusCode).toBe(200);
+      expect(await workerOpen(review.id)).toBe('not_due');
       expect(detail(res)).toMatchObject({
         status: 'scheduled',
         scheduledOpenAt: opensAt.toISOString(),
       });
       expect(await jobIds()).toContain(marketOpenJobId(review.id, opensAt));
       await prepareMarketMakerOpening(t.db, review.id);
-      expect(await workerOpen(review.id)).toBe('not_due');
       await sleep(Math.max(0, opensAt.getTime() - Date.now()) + 200);
       expect(await workerOpen(review.id)).toBe('opened');
-    });
+    }, 60_000);
 
     it('approves a request from before #404 as before, with or without an open timing', async () => {
       // The factory's request names its title alone, as one submitted before #399 and #404.

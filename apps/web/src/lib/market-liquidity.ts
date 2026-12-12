@@ -151,12 +151,29 @@ export function liquidityDraft(
   };
 }
 
+/**
+ * Whether the market moved under an open dialog: its status is not the one the dialog opened on,
+ * it takes no settings now, or its version is not the one the dialog edits. Any status change is
+ * stale (#404, ADR-0226 I-10): a dialog read in review never releases an approval another admin
+ * gave meanwhile — the server refuses that save on `releaseApproval` too, which only a dialog
+ * opened on a 개장 예정 market sends (`liquidityReleasesApproval`).
+ */
 export function liquidityVersionChanged(
+  openedStatus: MarketStatus,
   status: MarketStatus,
   currentVersion: number | null,
   baseVersion: number | null,
 ): boolean {
-  return !canEditLiquidity(status) || currentVersion !== baseVersion;
+  return status !== openedStatus || !canEditLiquidity(status) || currentVersion !== baseVersion;
+}
+
+/**
+ * Whether a save from a dialog opened in `openedStatus` releases the approval — the body's
+ * `releaseApproval` (#404, ADR-0226 I-10): a dialog opened on an approved 개장 예정 market, which
+ * says so above its fields (`marketLiquidityScheduledNote`).
+ */
+export function liquidityReleasesApproval(openedStatus: MarketStatus): boolean {
+  return openedStatus === 'scheduled';
 }
 
 export type LiquidityFailure =
@@ -166,7 +183,8 @@ export type LiquidityFailure =
 export function liquidityFailure(error: unknown): LiquidityFailure {
   if (isApiError(error, 'VALIDATION_ERROR')) {
     const path = validationPath(error);
-    if (path?.[0] === 'baseVersion') {
+    // #404 (ADR-0226 I-10): the market was approved after the dialog read it in review.
+    if (path?.[0] === 'baseVersion' || path?.[0] === 'releaseApproval') {
       return { kind: 'alert', message: copy.marketLiquidityStale, refresh: true };
     }
     if (path?.[0] === 'settings') {
