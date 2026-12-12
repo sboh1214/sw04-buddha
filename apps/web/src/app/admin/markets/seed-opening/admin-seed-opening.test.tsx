@@ -203,18 +203,22 @@ const isOff = (html: string, testId: string) => {
 };
 
 /**
- * 시드 시장 일괄 개장 as drawn (ADR-0213): the rules, the counts by state with the excluded markets
- * listed by why, what to check before opening, 1단계 일괄 준비 and 2단계 일괄 승인 — off on this
- * screen for the batch's preparer alone (ADR-0219 I-5), a market the admin on screen created
- * marked as its own, a record the single approval does not refuse (ADR-0219).
+ * 시드 시장 일괄 개장 as drawn (ADR-0213, ADR-0227): the rules, the counts by state with the
+ * excluded markets listed by why (never `no_approver`), what to check before opening, 1단계 일괄
+ * 준비 and 2단계 일괄 승인 — the same for the batch's preparer as for any admin (ADR-0227: the
+ * tool is one admin's), a market the admin on screen created marked as its own, a record the
+ * single approval does not refuse (ADR-0219).
  */
 describe('AdminSeedOpening', () => {
   it('draws the rules, the counts by state and the excluded markets by why', () => {
     const html = drawn(OTHER.id);
     const screen = byTestId(html, 'admin-seed-opening')?.text ?? '';
     expect(screen).toContain(copy.adminSeedOpening);
-    expect(screen).toContain(copy.adminSeedOpeningRuleTwoAdmins);
+    expect(screen).toContain(copy.adminSeedOpeningRuleOneAdmin);
     expect(byTestId(html, 'seed-opening-count-eligible-value')?.text).toBe('3개');
+    // `no_approver` is counted by no server since ADR-0227 and drawn nowhere.
+    expect(byTestId(html, 'seed-opening-count-no_approver')).toBeUndefined();
+    expect(screen).not.toContain(copy.adminSeedOpeningCountNoApprover);
     expect(byTestId(html, 'seed-opening-count-close_soon-value')?.text).toBe('1개');
     expect(byTestId(html, 'seed-opening-count-touched-value')?.text).toBe('0개');
     // Only the states with markets are listed, each market linked to its detail.
@@ -322,21 +326,23 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, `seed-opening-review-${MARKET_A}`)?.text).toContain(
       copy.adminSeedOpeningOwnMarket,
     );
-    // Not the preparer: no notice, and the button waits only for the checklist and the reason.
-    expect(byTestId(html, 'seed-opening-approve-preparer')).toBeUndefined();
+    // The button waits only for the checklist and the reason.
     expect(byTestId(html, 'seed-opening-approve-submit')?.text).toBe('2개 일괄 승인');
   });
 
-  it('turns the approval off for the batch’s preparer, and says another admin approves', () => {
-    const html = drawn(PREPARER.id);
-    expect(byTestId(html, 'seed-opening-approve-preparer')?.text).toBe(
-      copy.adminSeedOpeningApproverIsPreparer,
+  it('draws the batch for its preparer as for any admin: the approval its own to make (ADR-0227)', () => {
+    const preparer = drawn(PREPARER.id);
+    const other = drawn(OTHER.id);
+    // No notice sends the preparer to another admin; the button is the same one, waiting for the
+    // checklist and the reason alone, and drawn alike for both.
+    expect(byTestId(preparer, 'seed-opening-approve-submit')?.text).toBe('2개 일괄 승인');
+    expect(isOff(preparer, 'seed-opening-approve-submit')).toBe(
+      isOff(other, 'seed-opening-approve-submit'),
     );
-    // This screen's own turn (ADR-0219 I-5), not a server refusal: the single review takes it.
-    expect(copy.adminSeedOpeningApproverIsPreparer).toMatch(/^이 화면에서는 /);
-    expect(isOff(html, 'seed-opening-approve-submit')).toBe(true);
-    // Each row marks the markets the preparer created alone, never every one it submitted: that
-    // is the notice's to say.
+    expect(byTestId(preparer, 'admin-seed-opening')?.text).not.toContain('다른 관리자가 승인');
+    const html = preparer;
+    // Each row marks the markets the preparer created alone, never every one it submitted: the
+    // batch's '준비한 관리자' says who submitted them.
     expect(byTestId(html, `seed-opening-review-${MARKET_A}`)?.attributes['data-own']).toBe(
       undefined,
     );

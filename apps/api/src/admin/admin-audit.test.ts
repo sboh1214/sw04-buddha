@@ -104,8 +104,9 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/markets/:id/revert': 'market_revert',
   'POST /admin/markets/:id/reschedule': 'market_reschedule',
   // ADR-0213: the seed markets' bulk opening writes the single routes' records, per market in its
-  // own transaction — the prepare a revert, two edits (the scheduled open and liquidity version 1)
-  // and the submission, each with `bulkBatchId` (as the `market_review` request's payload); the
+  // own transaction — the prepare a revert (a seed 개장 예정 market's alone, not a seed draft's,
+  // ADR-0227), two edits (the scheduled open and liquidity version 1) and the submission, each
+  // with `bulkBatchId` (as the `market_review` request's payload); the
   // approval the single approval's, which names the batch only through its review request
   // (`approvalId`).
   'POST /admin/seed-opening/prepare': ['market_revert', 'market_update', 'market_submit'],
@@ -311,8 +312,8 @@ describe('admin audit log completeness', () => {
     // history carries.
     expect([...new Set(used), ...retired].sort()).toEqual([...ADMIN_ACTION_TYPES].sort());
     // Every edit makes its admin one of the review's editors — the bulk prepare's too, which
-    // makes its preparer an editor (ADR-0213): a record shown with the review (ADR-0219) and
-    // read by the seed prepare's approver check (`no_approver`), not an exclusion. Keep their
+    // makes its preparer an editor (ADR-0213): a record shown with the review (ADR-0219), not an
+    // exclusion (the seed prepare's `no_approver` read them until ADR-0227). Keep their
     // shared type explicit, so another accidentally duplicated audit mapping still fails this
     // inventory.
     const routesOf = (audited: AdminActionType) =>

@@ -1,8 +1,9 @@
 // CLI entry: `pnpm db:seed` (tsx src/seed.ts). Idempotent: safe to re-run on every deploy, and
 // safe to run twice at once — every step that checks before it inserts holds the `buddha:seed`
 // advisory lock for its transaction, so a second seed waits and then finds the rows in place.
-// The steps a test calls itself — the 개장 예정 markets of ADR-0210 — are in seed-display.ts and
-// the writes they share with this file in seed-writes.ts: this file runs at import.
+// The step a test calls itself — the display list's drafts (ADR-0210, ADR-0211; drafts since
+// ADR-0227) — is in seed-display.ts and the writes it shares with this file in seed-writes.ts: this
+// file runs at import.
 //
 // Runs as the runtime role (DATABASE_URL = buddha_app): 01-roles.sql grants it DML on every
 // table created by migrations, which is all the seed needs.
@@ -24,7 +25,7 @@ import { ensureMarketMakerAccount } from './account-types.js';
 import { closeDb, createDb, type Db } from './client.js';
 import { loadRootEnv } from './env.js';
 import type { MarketRowWrite } from './market-stats.js';
-import { promoteSeedDrafts, seedDisplayMarkets } from './seed-display.js';
+import { seedDisplayMarkets } from './seed-display.js';
 import { SEED_MARKETS, seedScheduledOpenAt } from './seed-markets.js';
 import {
   assertSeedMarketLiteral,
@@ -33,6 +34,7 @@ import {
   insertSeedTags,
   lockSeed,
   seedLeafCategoryIds,
+  seedMarketsInsertable,
   seedRuleColumns,
   seedTimeColumns,
   type Tx,
@@ -586,6 +588,7 @@ function blankTimes(row: { [K in keyof typeof TIME_COLUMNS]: unknown }): boolean
  */
 type SeedMarketOutcome =
   | { kind: 'inserted'; status: MarketStatus; closeAt: Date }
+  | { kind: 'in-use' }
   | {
       kind: 'existed';
       status: MarketStatus;
@@ -600,12 +603,19 @@ type SeedMarketOutcome =
  * Inserts the seed markets as drafts, one transaction per market under the seed lock: the market
  * row with its rule items and its times, its sources, its tags and its 'created' event, as the
  * admin create path writes them (M3 design 3.4; #17; #23; #22), so a crash never leaves a market
- * without its history or with half its tags or sources. Drafts, because a market opens only once
- * another reviewer has checked its rules (N03 §2; #125) — the seed never opens one. No price and
- * no statistic: a market has none before its first fill (N02 §5; #121's 0063 needs that). Runs
- * after `seedAdmins`: the first admin is `created_by` and the actor of the event. The 개장 예정
- * steps after it (ADR-0210, seed-display.ts) make the drafts no admin has touched public as
- * SCHEDULED, with no scheduled open and no liquidity setting: they still never open by the seed.
+ * without its history or with half its tags or sources. Drafts, because a market is shown and
+ * opens only once an admin has reviewed and approved it (N03 §2; #125; N07 §1 '승인을 받지 않은
+ * 질문은 사용자에게 노출하거나 봇을 가동하지 않는다', M15-D15) — the seed never makes one public: since
+ * ADR-0227 nothing promotes its drafts to 개장 예정 (ADR-0210's promotion is gone), and the display
+ * list after it is inserted as drafts too (seed-display.ts). An admin approves them one at a time
+ * or with the bulk tool (ADR-0213, widened to seed drafts). No price and no statistic: a market has
+ * none before its first fill (N02 §5; #121's 0063 needs that). Runs after `seedAdmins`: the first
+ * admin is `created_by` and the actor of the event.
+ *
+ * A missing slug is inserted only when `insert` (`seedMarketsInsertable`, read once by the CLI,
+ * ADR-0227): a database that holds markets past the seed's drafts — the deployed site's — gets no
+ * new seed market from a deploy's seed, only from a reset (RESET.md); each such slug is counted and
+ * named once.
  *
  * One deliberate divergence from that path: `close_at` is an absolute instant (ADR-0027), and
  * `assertFutureCloseAt` refuses a past one on create while this writes it anyway, so a late-run
@@ -639,8 +649,8 @@ type SeedMarketOutcome =
  *
  * A market past the draft is left alone: after the open its tags change with a record and its
  * rule items and times by a supplement (#172 item 14, #80), and the seed writes none — nor on one
- * `promoteSeedDrafts` made 개장 예정 after this step (ADR-0210), whose cleared scheduled open is
- * never filled again (a draft again after a withdraw or a 되돌리기, its other times keep it from
+ * a seed before ADR-0227 promoted to 개장 예정 (ADR-0210), whose cleared scheduled open is never
+ * filled again (a draft again after a withdraw or a 되돌리기, its other times keep it from
  * `blankTimes`). The market row is taken FOR UPDATE before its status, its title, its close, its
  * tags, its rule items and its times are read again, the lock the admin PATCH takes, so an admin
  * who writes it meanwhile wins. No record is written: what is filled is what a fresh seed would
@@ -652,7 +662,7 @@ type SeedMarketOutcome =
  * that slug a top-level category of their own — is skipped with a warning: like the categories, a
  * deploy's seed never fails on the operators' tree, and a seed market is filed under a leaf only.
  */
-async function seedMarkets(db: Db, adminId: string): Promise<void> {
+async function seedMarkets(db: Db, adminId: string, insert: boolean): Promise<void> {
   const categoryIds = await seedLeafCategoryIds(db);
 
   // One read of the database clock for the staleness report below and for the scheduled open of
@@ -660,7 +670,15 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
   // spends this single round trip rather than one per market.
   const reportedAt = await dbNow(db);
 
-  const counts = { inserted: 0, existed: 0, tagged: 0, ruled: 0, timed: 0, 'no-category': 0 };
+  const counts = {
+    inserted: 0,
+    existed: 0,
+    tagged: 0,
+    ruled: 0,
+    timed: 0,
+    'no-category': 0,
+    'in-use': 0,
+  };
   for (const seed of SEED_MARKETS) {
     // Its instants are dates and its tags the names the API would take (#17), as written.
     assertSeedMarketLiteral(seed);
@@ -759,6 +777,8 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
         return { ...row, tagged, ruled, timed };
       }
 
+      // A database in use gets no new seed market (ADR-0227): only a fresh or reset one does.
+      if (!insert) return { kind: 'in-use' };
       // `seedCategories` ran first and skipped only what the operators' tree blocks.
       const categoryId = categoryIds.get(seed.category);
       if (categoryId === undefined) return { kind: 'no-category' };
@@ -814,6 +834,12 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
       return { kind: 'inserted', status: market.status, closeAt };
     });
     counts[outcome.kind]++;
+    if (outcome.kind === 'in-use') {
+      console.log(
+        `[db:seed] market ${seed.slug}: not inserted — the database holds markets past the seed's drafts (ADR-0227: new seed markets come with a fresh database or a reset)`,
+      );
+      continue;
+    }
     if (outcome.kind === 'no-category') {
       console.warn(
         `[db:seed] market ${seed.slug}: not seeded — its category "${seed.category}" is not in the tree (a sibling already has its name, or its parent is not there, or it is not a leaf); the tree is the operators' (관리자 → 카테고리)`,
@@ -893,7 +919,9 @@ async function seedMarkets(db: Db, adminId: string): Promise<void> {
       counts.ruled,
     )} the seed's rule items, ${String(counts.timed)} the seed's times), ${String(
       counts['no-category'],
-    )} skipped (category not in the tree)`,
+    )} skipped (category not in the tree), ${String(
+      counts['in-use'],
+    )} not inserted (the database holds markets past the seed's drafts)`,
   );
 }
 
@@ -961,14 +989,20 @@ try {
   if (firstAdmin) {
     const adminId = await seedAdmins(db, firstAdmin, secondAdmin);
     if (adminId) {
-      await seedMarkets(db, adminId);
-      // ADR-0210: the 개장 예정 markets — the display list inserted as SCHEDULED, then the seed's
-      // own untouched drafts made public the same way — after the drafts, so a draft this run
-      // inserted is one the promotion finds. Off only for seed.test.ts, which sets the switch on
-      // its child alone (`seedSpawnOptions`): every deploy, reset and CI run keeps them.
+      // ADR-0227 (M15-Q6 '재초기화 뒤부터'): read once, before either step inserts — a database in
+      // use (the deployed site's 547 markets, ADR-0214) gets no new seed market from a deploy.
+      const insert = await seedMarketsInsertable(db);
+      if (!insert) {
+        console.log(
+          "[db:seed] markets: the database holds markets past the seed's drafts — no seed market is inserted, and none is changed but a draft's blank items (ADR-0227)",
+        );
+      }
+      await seedMarkets(db, adminId, insert);
+      // The display list (ADR-0210, ADR-0211), as drafts since ADR-0227: nothing the seed inserts
+      // is public before an admin approves it (M15-D15). Off only for seed.test.ts, which sets the
+      // switch on its child alone (`seedSpawnOptions`): every deploy, reset and CI run keeps it.
       if (process.env.SEED_TEST_SKIP_DISPLAY_MARKETS !== '1') {
-        await seedDisplayMarkets(db, adminId);
-        await promoteSeedDrafts(db, adminId);
+        await seedDisplayMarkets(db, adminId, undefined, { insert });
       }
     } else {
       console.log('[db:seed] markets skipped (the SEED_ADMIN_EMAIL account is not an admin)');

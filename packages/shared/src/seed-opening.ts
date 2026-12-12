@@ -18,33 +18,34 @@ import { storableInstantSchema } from './market-rules.js';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; the owner's "Make feasible markets be opened", "Open them without
- * following #149", "Open as many as possible" and the answer "Bulk admin tool", 2026-12-08): the
- * seed's 개장 예정 markets (ADR-0210, `isSeedScheduledMarket` — SCHEDULED by the seed, never
- * reviewed, no scheduled open, no liquidity) opened through the ordinary review, many at once and
- * still one market at a time:
+ * following #149", "Open as many as possible" and the answer "Bulk admin tool", 2026-12-08;
+ * ADR-0227): the seed's markets opened through the ordinary review, many at once and still one
+ * market at a time — the seed's drafts as it inserted them (ADR-0227, M15-D15: the seed inserts
+ * drafts, `isSeedDraftMarket` — its status event the seed's insert and 내용 버전 1, so the content
+ * is still the seed's) and the 개장 예정 markets a seed before ADR-0227 made where a database still
+ * holds them (ADR-0210, `isSeedScheduledMarket` — SCHEDULED by the seed, never reviewed, no
+ * liquidity):
  *
  * - 일괄 준비 (`POST /admin/seed-opening/prepare`): one admin, one reason, one scheduled open and one
  *   liquidity setting for a chunk of at most SEED_OPENING_CHUNK_MAX markets. Each market, in ONE
- *   transaction of its own, goes back to a draft (되돌리기), takes the scheduled open (the PATCH's
- *   `market_update`), records liquidity version 1 (`market_update`) and is submitted for review
- *   (`market_submit`, its `market_review` request carrying the batch). All or nothing per market:
- *   a failure leaves it as the seed left it, never a hidden half-prepared draft. A market that is
- *   not one to take is skipped and left as it is (`SeedOpeningSkipReason`).
- * - 일괄 승인 (`POST /admin/seed-opening/batches/:batchId/approve`): another admin, the review
- *   checklist confirmed once for the chunk, one reason; each market through the unchanged
- *   single-market approval, which opens a market whose scheduled open has come. Every market keeps
- *   its own request, decision and 검수 기록. That approval is one admin's since ADR-0219 and refuses
- *   only on the status, the request (decided, retracted, not the pending one), the checklist, the
- *   open items, a passed close and the 자동 검증 (#402: an error, or a warning, as this route sends
- *   no 경고 무시 사유) — not the creator, the editors (the preparer is one) or the submitter. The
- *   tool's own two-admin turn stays until P12 (#405, ADR-0219 I-5): the screen disables the
- *   preparer's approve button, and the prepare's `no_approver` below.
+ *   transaction of its own, goes back to a draft (되돌리기, a 개장 예정 market's alone), takes the
+ *   scheduled open (the PATCH's `market_update`), records liquidity version 1 (`market_update`)
+ *   and is submitted for review (`market_submit`, its `market_review` request carrying the batch).
+ *   All or nothing per market: a failure leaves it as it was, never a hidden half-prepared draft.
+ *   A market that is not one to take is skipped and left as it is (`SeedOpeningSkipReason`).
+ * - 일괄 승인 (`POST /admin/seed-opening/batches/:batchId/approve`): any admin, the preparer too
+ *   (ADR-0219, M15-D40), the review checklist confirmed once for the chunk, one reason; each market
+ *   through the unchanged single-market approval, which names the approving admin the 담당 관리자
+ *   of a market storing none (#401, ADR-0222) and opens a market whose scheduled open has come.
+ *   Every market keeps its own request, decision and 검수 기록. That approval refuses only on the
+ *   status, the request (decided, retracted, not the pending one), the checklist, the open items,
+ *   a passed close and the 자동 검증 (#402: an error, or a warning, as this route sends no 경고 무시
+ *   사유, ADR-0224 I-7) — not the creator, the editors (the preparer is one) or the submitter.
  *
- * Prepare is one way: a market sent back is a draft like any other, and the seed never makes it
- * 개장 예정 again (`promoteSeedDrafts` takes untouched drafts alone). So the prepare skips a market
- * no other admin could approve on this screen (`no_approver`: none but the preparer, the creator
- * and the editors) rather than leave it for the preparer alone. The single-market review would
- * still take that preparer's approval (ADR-0219).
+ * A seed draft goes through the existing open items alone (`legacyOpenItems`, M15-D40: the seed's
+ * exemption from N07 §4.1's additions); one changed since the seed (a new 내용 버전) is no longer
+ * the tool's and goes through the single review. The tool's own two-admin turn of ADR-0213
+ * (`no_approver`, the preparer's disabled approve button) is gone (ADR-0227; ADR-0219 I-5).
  */
 
 /** The most markets one prepare or approve request takes (ADR-0213 I-1). */
@@ -59,11 +60,12 @@ export const SEED_OPENING_CHUNK_MAX = 25;
 export const SEED_OPENING_MIN_CLOSE_LEAD_MS = 48 * 60 * 60 * 1000;
 
 /**
- * Where a seed 개장 예정 market stands for the tool, the first that holds in this order:
+ * Where a seed market the tool takes (a seed draft, a seed 개장 예정 market) stands for it, the
+ * first that holds in this order:
  * - `touched`: an approval request of any kind targets it and waits (a `market_cancel`, say);
- * - `no_approver`: no other active, onboarded admin could approve it on this screen — none but the
- *   preparer, its creator and its editors. That is the tool's own two-admin turn, kept until P12
- *   (#405, ADR-0219 I-5); the single review would still take the preparer's approval;
+ * - `no_approver`: never computed since ADR-0227 — it was the tool's own two-admin turn (no other
+ *   active, onboarded admin but the preparer, the creator and the editors). The value stays in the
+ *   contract, as ADR-0219 I-2 kept its refusals: removing it would narrow the contract;
  * - `close_soon`: its close is less than SEED_OPENING_MIN_CLOSE_LEAD_MS after the later of now and
  *   the scheduled open (`seedOpeningCloseLeadOk`);
  * - `open_items_missing`: the open-items check misses something other than the scheduled open and
@@ -72,8 +74,9 @@ export const SEED_OPENING_MIN_CLOSE_LEAD_MS = 48 * 60 * 60 * 1000;
  *   발표 예정 시각 passed by now or at or before the scheduled open, `knownResultDates`), an error
  *   no reason passes, so no approval could take the prepared market;
  * - `validation_warnings`: the 자동 검증 warns on its content (`MARKET_VALIDATION_WARNING_CHECKS`),
- *   and the bulk approval takes no 경고 무시 사유 (ADR-0224 I-7) — left as it is until the owner's
- *   answer, rather than taken off the public 개장 예정 list for an approval this tool cannot make;
+ *   and the bulk approval takes no 경고 무시 사유 (ADR-0224 I-7) — left as it is for the single
+ *   review (or a seed whose texts pass, ADR-0227), rather than taken off the public 개장 예정
+ *   list or put in review for an approval this tool cannot make;
  * - `eligible`: none of these — the prepare takes it.
  */
 export const SEED_OPENING_STATES = [
@@ -108,9 +111,11 @@ export const SEED_OPENING_PREPARE_OUTCOMES = [
 export type SeedOpeningPrepareOutcome = (typeof SEED_OPENING_PREPARE_OUTCOMES)[number];
 
 /**
- * Why the prepare left a market as it was: `not_found`, `not_seed_scheduled` (no longer the
- * seed's 개장 예정 — sent back, cancelled, withdrawn or prepared by another batch), or the state
- * that keeps it out (`SEED_OPENING_STATES` but `eligible`).
+ * Why the prepare left a market as it was: `not_found`, `not_seed_scheduled` (neither a seed draft
+ * whose content is still the seed's nor the seed's 개장 예정 — changed since, submitted, sent back,
+ * cancelled, withdrawn or prepared by another batch; the name is ADR-0213's, kept for the
+ * contract), or the state that keeps it out (`SEED_OPENING_STATES` but `eligible`; `no_approver`
+ * never since ADR-0227).
  */
 export const SEED_OPENING_SKIP_REASONS = [
   'not_found',
@@ -182,8 +187,8 @@ export const seedOpeningQuerySchema = z.object({ categoryId: categoryIdQuerySche
 export type SeedOpeningQuery = z.infer<typeof seedOpeningQuerySchema>;
 
 /**
- * `GET /admin/seed-opening/candidates` (no `.meta`: query DTO): the seed 개장 예정 markets in one
- * state, the earliest close first, under the category as above.
+ * `GET /admin/seed-opening/candidates` (no `.meta`: query DTO): the seed markets the tool takes in
+ * one state, the earliest close first, under the category as above.
  */
 export const seedOpeningCandidatesQuerySchema = cursorQuerySchema.extend({
   state: seedOpeningStateSchema,
@@ -199,8 +204,8 @@ const uniqueIds = (ids: readonly string[]) => new Set(ids).size === ids.length;
  * with every chunk, so a rerun finds its own markets `already_prepared`), at most
  * SEED_OPENING_CHUNK_MAX distinct markets, the scheduled open every one takes (a past one opens the
  * market at its approval), the liquidity version 1 every one records (#72's input, as
- * `setMarketLiquidityBodySchema` takes it), the reason of the 되돌리기 and of the liquidity, and the
- * admin on screen (ADR-0092).
+ * `setMarketLiquidityBodySchema` takes it), the reason of the liquidity and of a 개장 예정 market's
+ * 되돌리기, and the admin on screen (ADR-0092).
  */
 export const prepareSeedOpeningBodySchema = z
   .object({
@@ -266,10 +271,10 @@ export const adminSeedOpeningBatchSchema = z
 export type AdminSeedOpeningBatch = z.infer<typeof adminSeedOpeningBatchSchema>;
 
 /**
- * `GET /admin/seed-opening`: the seed 개장 예정 markets by state for the admin reading it (the
- * preparer-to-be: `no_approver` counts the admins but them), what the `open_items_missing` ones
- * miss, who created the eligible ones (this screen's turn wants another admin to approve them,
- * ADR-0219 I-5), and the latest batches.
+ * `GET /admin/seed-opening`: the seed markets the tool takes by state (the same for every admin
+ * since ADR-0227; `noApprover` always 0), what the `open_items_missing` ones miss, who created the
+ * eligible ones (a record: the creator may prepare and approve them, ADR-0219), and the latest
+ * batches.
  */
 export const adminSeedOpeningSchema = z
   .object({
@@ -297,7 +302,7 @@ export const adminSeedOpeningSchema = z
   .meta({ id: 'AdminSeedOpening' });
 export type AdminSeedOpening = z.infer<typeof adminSeedOpeningSchema>;
 
-/** One row of `GET /admin/seed-opening/candidates`: a seed 개장 예정 market and its state. */
+/** One row of `GET /admin/seed-opening/candidates`: a seed market the tool takes and its state. */
 export const adminSeedOpeningCandidateSchema = z
   .object({
     id: z.uuid(),
@@ -340,7 +345,8 @@ export type SeedOpeningPrepareAnswer = z.infer<typeof seedOpeningPrepareAnswerSc
  * One pending review of a batch, the oldest submission first: what the approving admin reads for
  * the checklist — the times, the liquidity version the request pins (its six values and the
  * reason it was recorded with: the checklist's '봇 예산·유동성 설정' item until #402, a reading aid
- * since, ADR-0224), who created and who submitted it (neither may approve it), and how many other
+ * since, ADR-0224), who created and who submitted it (a record: either may approve it, ADR-0219),
+ * and how many other
  * unfinished markets have its YES condition and event deadline (the 중복 aid, as the single review
  * shows them).
  */

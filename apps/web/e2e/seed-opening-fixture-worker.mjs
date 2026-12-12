@@ -1,9 +1,11 @@
 /**
- * The seed-opening fixture's child process (ADR-0213; seed-opening-fixture.ts forks it). A seed
- * 개장 예정 market (ADR-0210) is one only the seed makes — inserted SCHEDULED with no review, or a
- * seed draft it moved there — and no route makes one, so this makes them as the seed leaves them
- * (`createSeedScheduledMarket`, @buddha/db/test, the API's and the worker's integration tests'
- * own), in the spec's category and as the spec's admin, as the API's role (buddha_app).
+ * The seed-opening fixture's child process (ADR-0213, ADR-0227; seed-opening-fixture.ts forks it).
+ * A seed 개장 예정 market (ADR-0210) is one only a seed before ADR-0227 made — inserted SCHEDULED
+ * with no review, or a seed draft it moved there — and a seed draft (ADR-0227) one only the seed
+ * makes — its status event the seed's insert — and no route makes either, so this makes them as
+ * the seed leaves them (`createSeedScheduledMarket`, `createSeedDraftMarket`, @buddha/db/test, the
+ * API's and the worker's integration tests' own), in the spec's category and as the spec's admin,
+ * as the API's role (buddha_app).
  *
  * The URLs are validated before the database graph is imported or a connection opened — the
  * correction fixture's boundary (`correctionFixtureUrls`: a local test profile or the repository's
@@ -27,10 +29,8 @@ async function startWorker() {
   // Validate before importing the DB graph or opening a connection, even for direct invocation.
   const urls = correctionFixtureUrls();
   if (!process.send) throw new Error('Seed-opening E2E fixture requires a parent IPC channel');
-  const [{ createDb, closeDb }, { createSeedScheduledMarket }] = await Promise.all([
-    import('@buddha/db'),
-    import('@buddha/db/test'),
-  ]);
+  const [{ createDb, closeDb }, { createSeedDraftMarket, createSeedScheduledMarket }] =
+    await Promise.all([import('@buddha/db'), import('@buddha/db/test')]);
   const db = createDb(urls.appUrl, {
     max: 2,
     applicationName: 'e2e-seed-opening',
@@ -56,7 +56,7 @@ async function startWorker() {
       await close();
       return null;
     }
-    if (name === 'seedScheduled') {
+    if (name === 'seedScheduled' || name === 'seedDraft') {
       const categoryId = Number(args.categoryId);
       const closeAt = Number(args.closeAt);
       if (!Number.isSafeInteger(categoryId) || categoryId < 1) {
@@ -65,9 +65,7 @@ async function startWorker() {
       if (!Number.isSafeInteger(closeAt) || closeAt <= Date.now()) {
         throw new Error('Seed-opening E2E fixture takes a close ahead');
       }
-      if (!SHAPES.has(args.shape)) throw new Error('Seed-opening E2E fixture takes a seed shape');
-      const market = await createSeedScheduledMarket(db, {
-        shape: args.shape,
+      const fields = {
         createdBy: String(args.createdBy),
         categoryId,
         closeAt: new Date(closeAt),
@@ -75,7 +73,13 @@ async function startWorker() {
         title: String(args.title),
         // The submission's open-items check wants a tag (#17); the seed's markets have theirs.
         tags: ['시드일괄개장'],
-      });
+      };
+      if (name === 'seedDraft') {
+        const market = await createSeedDraftMarket(db, fields);
+        return { id: market.id, slug: market.slug };
+      }
+      if (!SHAPES.has(args.shape)) throw new Error('Seed-opening E2E fixture takes a seed shape');
+      const market = await createSeedScheduledMarket(db, { ...fields, shape: args.shape });
       return { id: market.id, slug: market.slug };
     }
     throw new Error('Unknown seed-opening E2E fixture operation');

@@ -131,12 +131,12 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
     }
   });
 
-  it('takes draft → scheduled under the seed event alone (ADR-0210)', async () => {
-    // The lifecycle allows the edge for the seed's promotion; any other event (an API action that
-    // lost its own status check, say) is refused before anything is written.
-    expect(canTransitionMarket('draft', 'scheduled')).toBe(true);
+  it('refuses draft → scheduled under every event, the seed promotion of ADR-0210 too (ADR-0227)', async () => {
+    // The seed promotes nothing since ADR-0227 (M15-D15): no event moves a draft past the review,
+    // and nothing is written.
+    expect(canTransitionMarket('draft', 'scheduled')).toBe(false);
     const { user: admin } = await createUser(t.db, { role: 'admin' });
-    for (const type of ['approved', 'submitted', 'created'] as const) {
+    for (const type of ['approved', 'submitted', 'created', 'seed_scheduled'] as const) {
       const market = await createMarket(t.db, { status: 'draft' });
       await expect(
         t.db.transaction((tx) =>
@@ -154,21 +154,6 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
       const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
       expect(row!.status).toBe('draft');
     }
-    const market = await createMarket(t.db, { status: 'draft' });
-    await t.db.transaction((tx) =>
-      transitionMarket(tx, {
-        marketId: market.id,
-        from: 'draft',
-        to: 'scheduled',
-        type: 'seed_scheduled',
-        actorId: admin.id,
-        payload: { source: 'seed', decision: 'ADR-0210' },
-        at: new Date(),
-        set: { scheduledOpenAt: null, leadCloseGapMinutes: null },
-      }),
-    );
-    const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
-    expect(row!.status).toBe('scheduled');
   });
 
   it('takes scheduled → review under the release event alone, and that event nowhere else (#404)', async () => {

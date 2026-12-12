@@ -5,6 +5,7 @@ import {
   ORDER_ACCEPTING_SETTING,
   SEED_OPENING_NOT_IN_BATCH,
   SEED_OPENING_OTHER_ADMIN_BATCH,
+  SEED_OPENING_STATES,
   START_COIN_SETTING,
 } from '@buddha/shared';
 import {
@@ -20,6 +21,7 @@ import {
   SEED_OPENING_PREPARE_CONFIRMATION,
   SEED_OPENING_RATE_LIMIT_DEFAULT_WAIT_MS,
   SEED_OPENING_READINESS_KEYS,
+  SEED_OPENING_SHOWN_STATES,
   SEED_OPENING_STATE_LABEL,
   SEED_OPENING_TREASURY_RESERVE_COIN,
   approveEndToast,
@@ -30,7 +32,6 @@ import {
   fillText,
   liquidityOffDefaults,
   prepareEndToast,
-  preparedByOperator,
   rateLimitWaitMs,
   requiredTreasury,
   retryOnRateLimit,
@@ -538,13 +539,6 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       expect(seedOpeningTreasuryAvailable(undefined)).toBeNull();
     });
 
-    it('knows the batch’s preparer, the one admin its approval never takes', () => {
-      expect(preparedByOperator(batch({}), '7')).toBe(true);
-      expect(preparedByOperator(batch({}), '8')).toBe(false);
-      expect(preparedByOperator(batch({}), undefined)).toBe(false);
-      expect(preparedByOperator(undefined, '7')).toBe(false);
-    });
-
     it('shows the latest batch with a review waiting first, else the latest', () => {
       const done = batch({ batchId: 'a', pending: 0, approved: 3 });
       const waiting = batch({ batchId: 'b', pending: 2 });
@@ -579,13 +573,21 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
     });
 
-    it('says no_approver as this screen’s own two-admin turn, not a server refusal', () => {
-      // The single review takes the preparer's, the creator's and the editors' approval (ADR-0219);
-      // only this screen's turn wants another admin until P12 (#405, ADR-0219 I-5).
+    it('shows every state but no_approver, which no server counts since ADR-0227', () => {
+      expect(SEED_OPENING_SHOWN_STATES).toEqual(
+        SEED_OPENING_STATES.filter((state) => state !== 'no_approver'),
+      );
+      // Kept in the contract (as ADR-0219 I-2 kept its refusals), its words say the screen's old
+      // turn, never a server refusal: the single review takes the preparer's approval (ADR-0219).
       expect(seedOpeningSkipText('no_approver')).toMatch(
         /^이 화면에서 승인할, .+ 다른 관리자가 없습니다\.$/,
       );
       expect(SEED_OPENING_STATE_LABEL.no_approver).toMatch(/^이 화면에서 /);
+    });
+
+    it('says a skipped market is neither a seed draft as the seed left it nor the seed’s 개장 예정', () => {
+      expect(seedOpeningSkipText('not_seed_scheduled')).toContain('시드가 넣은 그대로의 초안');
+      expect(seedOpeningSkipText('not_seed_scheduled')).toContain('시드의 개장 예정');
     });
 
     it('says one market’s refusal in the single review’s words, the bulk route’s own apart', () => {

@@ -700,12 +700,13 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       '../app/admin/operations/operations-failures.tsx': [
         'disabled={operatorId === undefined}\n                    onClick={() => setRetrying({ id: row.id, title: row.title })}',
       ],
-      // 시드 시장 일괄 개장 (ADR-0213): 일괄 준비, and 일괄 승인 — off for the batch's preparer too
+      // 시드 시장 일괄 개장 (ADR-0213): 일괄 준비, and 일괄 승인 — on for the batch's preparer too,
+      // one admin preparing and approving (ADR-0227)
       '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
         "disabled={\n                operatorId === undefined || !draft.ready || !settled || eligible === 0 || running\n              }\n              onClick={() => {\n                setConfirmation('');\n                setConfirming(true);",
       ],
       '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
-        'disabled={\n                    operatorId === undefined ||\n                    preparer ||\n                    !draft.ready ||\n                    rows.length === 0 ||\n                    running\n                  }\n                  onClick={() => {\n                    if (batchId === null) return;\n                    setPicked(batchId);\n                    setConfirming(batchId);',
+        'disabled={\n                    operatorId === undefined || !draft.ready || rows.length === 0 || running\n                  }\n                  onClick={() => {\n                    if (batchId === null) return;\n                    setPicked(batchId);\n                    setConfirming(batchId);',
       ],
       // The panel is drawn for the admin `MarketReviewPanel` passes in (`useOperatorId`).
       '../app/admin/markets/[id]/market-review-panel.tsx': [

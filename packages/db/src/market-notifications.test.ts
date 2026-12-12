@@ -608,14 +608,11 @@ const STATUS_CHANGERS: Record<string, StatusChanger> = {
     class: 'excluded',
     reason: '지급 시작(settling) — 52-12, silent; its 지급 완료 is the shared core’s',
   },
-  // ADR-0210: the seed's 개장 예정 markets, never opened and never traded.
+  // ADR-0210: the seed's 개장 예정 markets, never opened and never traded. The seed changes no
+  // status since ADR-0227 (it inserts drafts, and its promotion of them is gone).
   'packages/db/src/seed-scheduled.ts': {
     class: 'excluded',
     reason: '시드 개장 예정 시장 내림 at its close, no notice (ADR-0210)',
-  },
-  'packages/db/src/seed-display.ts': {
-    class: 'excluded',
-    reason: '시드 초안의 개장 예정 공개 — before the open, no notice (52-20, ADR-0210)',
   },
 };
 
@@ -691,8 +688,7 @@ describe('who tells of a market’s state (#54, static)', () => {
       'apps/api/src/markets/market-admin.service.ts',
       'apps/worker/src/jobs/market-finalize.ts',
       'packages/db/src/market-open.ts',
-      // ADR-0210: the seed's 개장 예정 steps and the worker's withdraw at the close.
-      'packages/db/src/seed-display.ts',
+      // ADR-0210: the worker's withdraw of a seed 개장 예정 market at the close.
       'packages/db/src/seed-scheduled.ts',
     ]);
     for (const [file, changer] of Object.entries(STATUS_CHANGERS)) {

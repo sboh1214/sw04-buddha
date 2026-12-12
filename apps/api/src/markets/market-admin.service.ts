@@ -10,6 +10,7 @@ import {
   lockAdminRoles,
   MarketLiquidityError,
   MarketTransitionError,
+  isSeedDraftMarket,
   isSeedScheduledMarket,
   marketPriceAt,
   openScheduledMarket,
@@ -147,7 +148,6 @@ import {
   approvedContentChanges,
   approvedReviewRequestId,
   listMarketReviews,
-  marketEditors,
   pendingReviewRequests,
   readMarketReview,
   reviewRequestStatus,
@@ -155,10 +155,8 @@ import {
 } from './market-review.js';
 import {
   hasPendingMarketRequest,
-  hasSeedOpeningApprover,
   pendingBatchPin,
   pendingBatchReview,
-  seedOpeningApprovers,
   seedOpeningMissingItems,
   seedOpeningValidation,
   type SeedOpeningMarketFacts,
@@ -303,7 +301,7 @@ export interface SeedMarketPrepareInput {
   /** An ISO instant (`storableInstantSchema`); one already past opens the market at its approval. */
   scheduledOpenAt: string;
   settings: MarketLiquiditySettingsInput;
-  /** The 되돌리기's reason and the liquidity version's. */
+  /** The liquidity version's reason, and the 되돌리기's of a seed 개장 예정 market (ADR-0227). */
   reason: string;
 }
 
@@ -2459,32 +2457,34 @@ export class MarketAdminService {
   }
 
   /**
-   * 일괄 준비 of one seed 개장 예정 market (ADR-0213 결정 3·4), in ONE transaction: the 되돌리기
-   * (`revertIn`), the scheduled open (`updateIn`), liquidity version 1 (`setLiquidityIn`) and the
-   * review submission (`submitIn`) — the single routes' own writes, records and refusals, each
-   * record naming the batch — so the market is either submitted by this batch or exactly as the
-   * seed left it, never a hidden half-prepared draft. Any refusal of a step rolls all of them back
-   * and is thrown as that step's.
+   * 일괄 준비 of one seed market (ADR-0213 결정 3·4; ADR-0227), in ONE transaction: for a seed
+   * 개장 예정 market of a seed before ADR-0227 the 되돌리기 (`revertIn`) first, then — for it and
+   * for a seed draft alike — the scheduled open (`updateIn`), liquidity version 1
+   * (`setLiquidityIn`) and the review submission (`submitIn`): the single routes' own writes,
+   * records and refusals, each record naming the batch, so the market is either submitted by this
+   * batch or exactly as it was, never a hidden half-prepared draft. Any refusal of a step rolls all
+   * of them back and is thrown as that step's.
    *
    * First, under the market lock and the row FOR UPDATE, it decides whether to take the market at
    * all, writing nothing when it does not (`skipped`): `not_found`; a market in REVIEW is
    * `already_prepared` when its pending request is this batch's (a rerun of the chunk), else
-   * `not_seed_scheduled`, as is anything no longer the seed's 개장 예정 (`isSeedScheduledMarket`);
-   * then `touched` (an approval request of any kind waits on it, `hasPendingMarketRequest`),
-   * `no_approver` (no active, onboarded admin but this one, the creator and the editors: no other
-   * admin could approve it on the seed opening screen, and it never becomes 개장 예정 again — the
-   * tool's own two-admin turn, kept until P12 (#405, ADR-0219 I-5), though the single review
-   * would still take this preparer's approval, ADR-0219), `close_soon` (the close within
+   * `not_seed_scheduled`, as is anything neither a seed draft whose content is still the seed's
+   * (`isSeedDraftMarket`: its status event the seed's insert, 내용 버전 1 — M15-D40's existing
+   * items alone, the seed's exemption; a draft changed since goes through the single review) nor
+   * the seed's 개장 예정 (`isSeedScheduledMarket`); then `touched` (an approval request of any kind
+   * waits on it, `hasPendingMarketRequest`), `close_soon` (the close within
    * SEED_OPENING_MIN_CLOSE_LEAD_MS of the later of now and the scheduled open),
    * `open_items_missing` (the submission's check at that scheduled open, the liquidity counted
    * as entered), `known_result` (the 자동 검증's date error at now and that scheduled open, which
    * no reason passes) and `validation_warnings` (its warnings, which the bulk approval takes no
-   * reason for — #402, ADR-0224 결정 6(a)). The category is read FOR SHARE before the shared
-   * admin-roles lock the approver check and the liquidity take — the class's lock order — and the
-   * clock after both.
+   * reason for — #402, ADR-0224 결정 6(a), I-7). No `no_approver` since ADR-0227: the preparer may
+   * approve (ADR-0219, M15-D40). The category is read FOR SHARE before the shared admin-roles lock
+   * the liquidity step takes (`assertMarketConflictAdmin`) — the class's lock order, taken here
+   * first so the steps queue on nothing new — and the clock after both.
    *
-   * After COMMIT, `market:status` with REVIEW: the market left SCHEDULED, which is public, so a
-   * viewer's detail refetches and finds it gone and a list drops it. The seed registered no job.
+   * After COMMIT, `market:status` with REVIEW for a market that was 개장 예정, which is public: a
+   * viewer's detail refetches and finds it gone and a list drops it. A seed draft was never public:
+   * nothing is published, as for the single submission. The seed registered no job.
    */
   async prepareSeedMarket(
     adminId: string,
@@ -2511,17 +2511,16 @@ export class MarketAdminService {
             ? skip('not_seed_scheduled')
             : { result: { outcome: 'already_prepared', requestId }, row: null };
         }
-        if (!(await isSeedScheduledMarket(tx, current))) return skip('not_seed_scheduled');
+        // A seed draft as the seed inserted it (ADR-0227), or the seed's 개장 예정 (ADR-0210).
+        const draft = await isSeedDraftMarket(tx, current);
+        if (!draft && !(await isSeedScheduledMarket(tx, current))) {
+          return skip('not_seed_scheduled');
+        }
         if (await hasPendingMarketRequest(tx, marketId)) return skip('touched');
         const tags = await marketTagNames(tx, marketId);
         const sources = await readMarketSources(tx, marketId);
         const category = await readCategorySelectability(tx, current.categoryId);
         await lockAdminRoles(tx, 'shared');
-        const editors = await marketEditors(tx, marketId);
-        const excluded = [adminId, current.createdBy, ...editors.map((editor) => editor.id)];
-        if (!hasSeedOpeningApprover(await seedOpeningApprovers(tx), excluded)) {
-          return skip('no_approver');
-        }
         const gap = await this.leadCloseGapSetting(tx);
         const ticks = await this.priceProtectionSetting(tx);
         // After every lock this check queued on (clock.ts); each step reads its own after it.
@@ -2544,7 +2543,7 @@ export class MarketAdminService {
         if (validation.knownResult.length > 0) return skip('known_result');
         if (validation.warnings.length > 0) return skip('validation_warnings');
         const mark: SeedOpeningMark = { bulkBatchId: input.batchId };
-        await this.revertIn(tx, adminId, marketId, { reason: input.reason }, mark);
+        if (!draft) await this.revertIn(tx, adminId, marketId, { reason: input.reason }, mark);
         await this.updateIn(
           tx,
           adminId,
@@ -2562,7 +2561,8 @@ export class MarketAdminService {
         const submitted = await this.submitIn(tx, adminId, marketId, mark);
         return {
           result: { outcome: 'prepared', requestId: submitted.request.id },
-          row: submitted.row,
+          // Published when it left the public 개장 예정 alone.
+          row: draft ? null : submitted.row,
         };
       },
     );

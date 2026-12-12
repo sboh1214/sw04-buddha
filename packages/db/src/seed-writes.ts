@@ -1,13 +1,22 @@
-// The writes the seed's market steps share: the CLI's own `seedMarkets` (seed.ts) and the 개장 예정
-// steps of ADR-0210 (seed-display.ts). Apart from seed.ts because that file is the CLI entry and
-// runs at import, so a test could not import the steps that use these.
+// The writes the seed's market steps share: the CLI's own `seedMarkets` (seed.ts) and the display
+// list's drafts (seed-display.ts, ADR-0227), and the gate both read (`seedMarketsInsertable`). Apart
+// from seed.ts because that file is the CLI entry and runs at import, so a test could not import the
+// steps that use these.
 import { MARKET_TAGS_MIN, marketTagsSchema, tagKey } from '@buddha/shared';
-import { inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import type { MarketRowWrite } from './market-stats.js';
 import type { SeedMarket } from './seed-markets.js';
+import { seedDraftEventSql } from './seed-scheduled.js';
 import { clockTimestamp } from './tx-helpers.js';
-import { categories, marketSources, marketTags, tags } from './schema/index.js';
+import {
+  categories,
+  marketEvents,
+  marketSources,
+  marketTags,
+  markets,
+  tags,
+} from './schema/index.js';
 
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -35,6 +44,29 @@ export async function dbNow(tx: Pick<Db, 'execute'>): Promise<Date> {
   } catch (error) {
     throw new Error('[db:seed] clock_timestamp() returned no value', { cause: error });
   }
+}
+
+/**
+ * Whether the seed may insert its markets into this database (ADR-0227; M15-Q6 '재초기화 뒤부터'):
+ * every market in it, if any, is one of the seed's own drafts — a DRAFT whose status event is the
+ * seed's insert (`seedDraftEventSql`). So a fresh database and one a reset emptied (RESET.md) get
+ * the seed's markets, and a seed that stopped half way finishes on its next run; a database that
+ * holds any other market — a market submitted, approved, opened or closed, an admin's own draft, or
+ * a market a seed before ADR-0227 made 개장 예정 (the deployed site's 547, ADR-0214) — gets no new
+ * seed market from a deploy's seed, whatever slug it lacks. Read once by the CLI before the market
+ * steps; a market with no status event (one made before M5) counts as past the seed's drafts.
+ */
+export async function seedMarketsInsertable(db: Pick<Db, 'select'>): Promise<boolean> {
+  const [inUse] = await db
+    .select({ id: markets.id })
+    .from(markets)
+    .leftJoin(
+      marketEvents,
+      and(eq(marketEvents.id, markets.statusEventId), eq(marketEvents.marketId, markets.id)),
+    )
+    .where(sql`(${and(eq(markets.status, 'draft'), seedDraftEventSql(marketEvents))}) IS NOT TRUE`)
+    .limit(1);
+  return inUse === undefined;
 }
 
 /**
@@ -151,11 +183,10 @@ export async function insertSeedSources(tx: Tx, marketId: string, seed: SeedMark
 
 /**
  * A seed market's times (#22, ADR-0098) as `markets` columns, beside its absolute `close_at`: the
- * scheduled open — the one `seedMarkets` computes for this run (`seedScheduledOpenAt`), or null
- * for a seed 개장 예정 market (ADR-0210), which never opens as seeded — the announcement ('없음' is
- * null), the scheduled judgement and the judgement zone.
+ * scheduled open — the one both draft inserts compute for this run (`seedScheduledOpenAt`) — the
+ * announcement ('없음' is null), the scheduled judgement and the judgement zone.
  */
-export function seedTimeColumns(seed: SeedMarket, scheduledOpenAt: Date | null) {
+export function seedTimeColumns(seed: SeedMarket, scheduledOpenAt: Date) {
   return {
     scheduledOpenAt,
     scheduledAnnouncementAt:

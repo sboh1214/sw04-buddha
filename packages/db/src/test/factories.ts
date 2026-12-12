@@ -103,7 +103,7 @@ import {
 } from '../market-rules-content.js';
 import { transitionMarket } from '../market-transitions.js';
 import { lockMarketOrders } from '../order-cancel.js';
-import { SEED_SCHEDULED_PAYLOAD } from '../seed-scheduled.js';
+import { SEED_DRAFT_PAYLOAD, SEED_SCHEDULED_PAYLOAD } from '../seed-scheduled.js';
 import {
   account,
   adminActions,
@@ -2117,18 +2117,22 @@ export interface CreateSeedScheduledMarketInput extends Omit<
   /**
    * Which of the seed's two moves into SCHEDULED it went through (ADR-0210,
    * `isSeedScheduledEvent`): `created` — inserted SCHEDULED, one `created` event from none to
-   * `scheduled` (`seedDisplayMarkets`); `promoted` — a seed draft (its `created` to `draft`,
-   * payload `{source: 'seed'}`) moved by `seed_scheduled` (`promoteSeedDrafts`). Default `created`.
+   * `scheduled` (the display insert before ADR-0227); `promoted` — a seed draft (its `created` to
+   * `draft`, payload `{source: 'seed'}`) moved by `seed_scheduled` (the promotion before ADR-0227).
+   * Default `created`.
    */
   shape?: 'created' | 'promoted';
 }
 
 /**
- * A seed 개장 예정 market (ADR-0210) as the seed leaves it: SCHEDULED with no scheduled open, no
+ * A seed 개장 예정 market (ADR-0210) as a seed before ADR-0227 left it — the state of a database
+ * seeded before it, which the seed makes no more (M15-D15): SCHEDULED with no scheduled open, no
  * 가격 보호 폭, no liquidity version, no review request and no admin record, its status event the
  * seed's (`shape`), and #400's items blank under the seed's exemption (ADR-0221). Its close is a
  * week ahead unless given — one already past is what the worker's withdraw takes. `createdBy` is
- * the seed admin, the actor of its events.
+ * the seed admin, the actor of its events. The `promoted` shape writes the `seed_scheduled` event
+ * and the status as that seed did: the lifecycle has had no draft → scheduled edge since ADR-0227,
+ * so `transitionMarket` refuses it.
  */
 export async function createSeedScheduledMarket(
   db: Db,
@@ -2160,24 +2164,83 @@ export async function createSeedScheduledMarket(
         type: 'created',
         actorId: createdBy,
         toStatus: shape === 'created' ? 'scheduled' : 'draft',
-        payload: shape === 'created' ? { ...SEED_SCHEDULED_PAYLOAD } : { source: 'seed' },
+        payload: shape === 'created' ? { ...SEED_SCHEDULED_PAYLOAD } : { ...SEED_DRAFT_PAYLOAD },
         createdAt: row.createdAt,
       })
       .returning({ id: marketEvents.id });
     await tx.update(markets).set({ statusEventId: created!.id }).where(eq(markets.id, row.id));
     if (shape === 'promoted') {
       await lockMarket(tx, row.id);
-      await transitionMarket(tx, {
-        marketId: row.id,
-        from: 'draft',
-        to: 'scheduled',
-        type: 'seed_scheduled',
-        actorId: createdBy,
-        payload: { ...SEED_SCHEDULED_PAYLOAD },
-        at: await clockTimestamp(tx),
-        set: { scheduledOpenAt: null, leadCloseGapMinutes: null },
-      });
+      const at = await clockTimestamp(tx);
+      const [promoted] = await tx
+        .insert(marketEvents)
+        .values({
+          marketId: row.id,
+          type: 'seed_scheduled',
+          actorId: createdBy,
+          fromStatus: 'draft',
+          toStatus: 'scheduled',
+          payload: { ...SEED_SCHEDULED_PAYLOAD },
+          createdAt: at,
+        })
+        .returning({ id: marketEvents.id });
+      await tx
+        .update(markets)
+        .set({
+          status: 'scheduled',
+          statusEventId: promoted!.id,
+          scheduledOpenAt: null,
+          leadCloseGapMinutes: null,
+          updatedAt: at,
+        })
+        .where(and(eq(markets.id, row.id), eq(markets.status, 'draft')));
     }
+    const [market] = await tx.select().from(markets).where(eq(markets.id, row.id));
+    return market!;
+  });
+}
+
+export type CreateSeedDraftMarketInput = Omit<CreateMarketInput, 'status' | 'statusEventId'>;
+
+/**
+ * A seed draft (ADR-0227) as the seed leaves it (`seedMarkets` in seed.ts, `seedDisplayMarkets`):
+ * a DRAFT whose one event — its status event — is the seed's `created` from none to `draft`,
+ * payload SEED_DRAFT_PAYLOAD, actor the seed admin (`createdBy`); 내용 버전 1, no liquidity version,
+ * no 가격 보호 폭, no review request and no admin record; #400's items blank under the seed's
+ * exemption (ADR-0221) and no 담당 관리자 (#401: its approval names the approving admin, M15-D40).
+ * The scheduled open is `createMarket`'s default — passed, as the seed's run clock floored leaves
+ * it — unless given. Its close is a week ahead unless given.
+ */
+export async function createSeedDraftMarket(
+  db: Db,
+  input: CreateSeedDraftMarketInput = {},
+): Promise<typeof markets.$inferSelect> {
+  const createdBy = input.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
+  const row = await createMarket(db, {
+    priceProtectionTicks: null,
+    legacyOpenItems: true,
+    backgroundLinks: [],
+    yesExplanation: '',
+    noExplanation: '',
+    judgementAsOf: '',
+    assignedAdminId: null,
+    ...input,
+    createdBy,
+    status: 'draft',
+  });
+  return db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(marketEvents)
+      .values({
+        marketId: row.id,
+        type: 'created',
+        actorId: createdBy,
+        toStatus: 'draft',
+        payload: { ...SEED_DRAFT_PAYLOAD },
+        createdAt: row.createdAt,
+      })
+      .returning({ id: marketEvents.id });
+    await tx.update(markets).set({ statusEventId: created!.id }).where(eq(markets.id, row.id));
     const [market] = await tx.select().from(markets).where(eq(markets.id, row.id));
     return market!;
   });

@@ -98,7 +98,7 @@ export function AdminMarkets() {
       <CreateMarketCard key={operatorId ?? ''} />
 
       {/* 시드 시장 일괄 개장 (ADR-0213 I-7): not in the menu; the market list is where an admin looks
-          for the seed's 개장 예정 markets. */}
+          for the seed's markets — its drafts since ADR-0227, its 개장 예정 markets before. */}
       <ChakraLink asChild alignSelf="flex-start" fontSize="sm" fontWeight="medium">
         <NextLink href="/admin/markets/seed-opening" data-testid="admin-markets-seed-opening">
           {copy.adminSeedOpening}

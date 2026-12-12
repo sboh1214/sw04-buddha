@@ -1,4 +1,4 @@
-import { missingOnboardingStepsOf, schema, seedScheduledEventSql, type Db } from '@buddha/db';
+import { schema, seedDraftEventSql, seedScheduledEventSql, type Db } from '@buddha/db';
 import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_UNFINISHED_STATUSES,
@@ -12,7 +12,6 @@ import {
   serializeCoinAmount,
   validateMarket,
   type AdminAccountActor,
-  type AdminActionType,
   type AdminSeedOpeningBatch,
   type AdminSeedOpeningCandidate,
   type AdminSeedOpeningReview,
@@ -23,20 +22,7 @@ import {
   type OpenItemsInput,
   type SeedOpeningState,
 } from '@buddha/shared';
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  isNull,
-  max,
-  min,
-  ne,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, max, min, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { keysetPredicate } from '../common/keyset.js';
 import { type Page } from '../wallet/wallet.service.js';
@@ -44,13 +30,16 @@ import { ruleItemsOf, timesOf, type MarketRow } from './market.service.js';
 import { type MarketSources } from './market-sources.js';
 
 /**
- * 시드 시장 일괄 개장 (ADR-0213) as the admin screen and the prepare read it: which seed 개장 예정
- * markets (ADR-0210, `seedScheduledEventSql`) the prepare would take and why not the others
- * (`SeedOpeningState`), the batches the prepare left — told by `bulkBatchId` in their
- * `market_review` requests' immutable payload — and a batch's pending reviews for the approving
- * admin. MarketAdminService's prepare asks the same questions of one market under its lock
- * (`hasPendingMarketRequest`, `seedOpeningApprovers`, `seedOpeningMissingItems`,
- * `seedOpeningValidation`), so what the screen counts is what the prepare refuses.
+ * 시드 시장 일괄 개장 (ADR-0213; ADR-0227) as the admin screen and the prepare read it: which seed
+ * markets — the seed's drafts as it inserted them (ADR-0227, `seedDraftEventSql` and 내용 버전 1)
+ * and the 개장 예정 markets a seed before it made (ADR-0210, `seedScheduledEventSql`) — the prepare
+ * would take and why not the others (`SeedOpeningState`), the batches the prepare left — told by
+ * `bulkBatchId` in their `market_review` requests' immutable payload — and a batch's pending
+ * reviews for the approving admin. MarketAdminService's prepare asks the same questions of one
+ * market under its lock (`hasPendingMarketRequest`, `seedOpeningMissingItems`,
+ * `seedOpeningValidation`), so what the screen counts is what the prepare refuses. No state is the
+ * reader's: the tool is one admin's since ADR-0227 (ADR-0219, M15-D40), so who reads it, who
+ * created and who edited a market change nothing.
  *
  * The states are computed here in memory over the seed's markets — at most the ~550 the seed
  * inserts — from one read of each table they need, never one statement per market.
@@ -61,7 +50,6 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Executor = Db | Tx;
 
 const {
-  adminActions,
   approvalRequests,
   categories,
   marketEvents,
@@ -72,9 +60,6 @@ const {
   markets,
   profiles,
 } = schema;
-
-/** The records that make their admin an editor (`marketEditors` in market-review.ts). */
-const MARKET_EDIT_ACTIONS: AdminActionType[] = ['market_update', 'market_reschedule'];
 
 /** The batches the summary lists, the latest prepared first. */
 export const SEED_OPENING_BATCHES_LIMIT = 20;
@@ -181,35 +166,7 @@ export async function hasPendingMarketRequest(
   return row !== undefined;
 }
 
-/**
- * The admins who could approve a review now: the admin role, an account not closed (#140), and the
- * onboarding done (#58) — OnboardedGuard refuses the approval route to anyone else (ADR-0072). As
- * ApprovalService's `hasDecider` counts deciders, read through the caller's transaction under the
- * shared admin-roles lock it took first when the answer must hold until a write commits. A handful
- * of rows: the onboarding is read per admin.
- */
-export async function seedOpeningApprovers(executor: Executor): Promise<string[]> {
-  const admins = await executor
-    .select({ id: profiles.userId })
-    .from(profiles)
-    .where(and(eq(profiles.role, 'admin'), isNull(profiles.closedAt)))
-    .orderBy(asc(profiles.userId));
-  const onboarded: string[] = [];
-  for (const admin of admins) {
-    if ((await missingOnboardingStepsOf(executor, admin.id)).length === 0) onboarded.push(admin.id);
-  }
-  return onboarded;
-}
-
-/** Whether one of `approvers` is none of `excluded` (the preparer, the creator, the editors). */
-export function hasSeedOpeningApprover(
-  approvers: readonly string[],
-  excluded: readonly string[],
-): boolean {
-  return approvers.some((id) => !excluded.includes(id));
-}
-
-/** What `seedOpeningMissingItems` reads of a seed 개장 예정 market. */
+/** What `seedOpeningMissingItems` reads of a seed market the tool takes (a draft or 개장 예정). */
 export interface SeedOpeningMarketFacts {
   row: MarketRow;
   sources: MarketSources;
@@ -285,10 +242,12 @@ export function seedOpeningValidation(
   };
 }
 
-/** The first `SeedOpeningState` that holds (`SEED_OPENING_STATES` order). */
+/**
+ * The first `SeedOpeningState` that holds (`SEED_OPENING_STATES` order). Never `no_approver`: the
+ * tool's two-admin turn is gone (ADR-0227, ADR-0219 I-5), and the value stays in the contract alone.
+ */
 export function seedOpeningStateOf(input: {
   touched: boolean;
-  hasApprover: boolean;
   closeAt: Date;
   now: Date;
   scheduledOpenAt: Date | null;
@@ -296,7 +255,6 @@ export function seedOpeningStateOf(input: {
   validation: ReturnType<typeof seedOpeningValidation>;
 }): SeedOpeningState {
   if (input.touched) return 'touched';
-  if (!input.hasApprover) return 'no_approver';
   if (!seedOpeningCloseLeadOk(input.closeAt, input.now, input.scheduledOpenAt)) return 'close_soon';
   if (input.missingItems.length > 0) return 'open_items_missing';
   if (input.validation.knownResult.length > 0) return 'known_result';
@@ -304,27 +262,26 @@ export function seedOpeningStateOf(input: {
   return 'eligible';
 }
 
-/** A seed 개장 예정 market with its state, as the summary and the candidates read it. */
+/** A seed market the tool takes, with its state, as the summary and the candidates read it. */
 export interface SeedOpeningMarket extends AdminSeedOpeningCandidate {
   closeAtDate: Date;
 }
 
 /**
- * Every seed 개장 예정 market under the category (`underCategory`), the earliest close first, each
- * with its state for `viewerId` as the preparer: `touched`, then no approver but the viewer, the
- * creator and the editors (`approvers`, read by the caller), then the close within the margin of
- * `now` (the scheduled open the screen will enter is unknown here, so now stands for it), then the
- * open items at that scheduled open (`gap`, `ticks`), then the 자동 검증's date error and its
- * warnings there (`seedOpeningValidation`). A later scheduled open may still find a date at or
+ * Every seed market the tool takes under the category (`underCategory`), the earliest close first:
+ * a seed draft whose content is still the seed's (its status event the seed's insert and 내용 버전
+ * 1 — ADR-0227: a draft changed since goes through the single review), and a seed 개장 예정 market
+ * of a seed before ADR-0227 (ADR-0210). Each with its state: `touched`, then the close within the
+ * margin of `now` (the scheduled open the screen will enter is unknown here, so now stands for it),
+ * then the open items at that scheduled open (`gap`, `ticks`), then the 자동 검증's date error and
+ * its warnings there (`seedOpeningValidation`). A later scheduled open may still find a date at or
  * before it: the prepare checks again with the one it takes.
  */
 export async function readSeedOpeningMarkets(
   executor: Executor,
   input: {
-    viewerId: string;
     categoryId: number | undefined;
     now: Date;
-    approvers: readonly string[];
     gap: number | null;
     ticks: number | null;
   },
@@ -354,8 +311,14 @@ export async function readSeedOpeningMarkets(
     .leftJoin(profiles, eq(profiles.userId, markets.createdBy))
     .where(
       and(
-        eq(markets.status, 'scheduled'),
-        seedScheduledEventSql(marketEvents),
+        or(
+          and(
+            eq(markets.status, 'draft'),
+            eq(markets.contentVersion, 1),
+            seedDraftEventSql(marketEvents),
+          ),
+          and(eq(markets.status, 'scheduled'), seedScheduledEventSql(marketEvents)),
+        ),
         underCategory(input.categoryId),
       ),
     )
@@ -389,20 +352,6 @@ export async function readSeedOpeningMarkets(
     else held.fallbackSources.push(source);
     sources.set(row.marketId, held);
   }
-  const editors = new Map<string, string[]>();
-  for (const row of await executor
-    .selectDistinct({ marketId: adminActions.targetId, adminId: adminActions.adminId })
-    .from(adminActions)
-    .where(
-      and(
-        eq(adminActions.targetType, 'market'),
-        inArray(adminActions.targetId, ids),
-        inArray(adminActions.type, MARKET_EDIT_ACTIONS),
-      ),
-    )) {
-    if (row.marketId === null) continue;
-    editors.set(row.marketId, [...(editors.get(row.marketId) ?? []), row.adminId]);
-  }
   const touched = new Set(
     (
       await executor
@@ -434,11 +383,6 @@ export async function readSeedOpeningMarkets(
     const missingItems = seedOpeningMissingItems(facts, input.now, input.gap, input.ticks);
     const state = seedOpeningStateOf({
       touched: touched.has(market.id),
-      hasApprover: hasSeedOpeningApprover(input.approvers, [
-        input.viewerId,
-        market.createdBy,
-        ...(editors.get(market.id) ?? []),
-      ]),
       closeAt: market.closeAt,
       now: input.now,
       scheduledOpenAt: null,

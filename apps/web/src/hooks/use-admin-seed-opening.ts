@@ -31,8 +31,8 @@ export const seedOpeningReviewsKey = (batchId: string) =>
 const PAGES_MAX = 20;
 
 /**
- * `GET /admin/seed-opening`: the counts by state for the admin on screen as the preparer-to-be,
- * what the excluded ones miss, who created the eligible ones, and the latest batches. Another
+ * `GET /admin/seed-opening`: the counts by state (the same for every admin since ADR-0227), what
+ * the excluded ones miss, who created the eligible ones, and the latest batches. Another
  * category shows the last one's answer until its own comes (`keepPreviousData`, `isPlaceholderData`
  * meanwhile), so the two steps under it stay drawn — their runs live in them.
  */

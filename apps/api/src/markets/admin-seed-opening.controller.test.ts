@@ -1,17 +1,19 @@
 /**
- * 시드 시장 일괄 개장 (ADR-0213) through the admin routes against the docker `test` profile: the
- * seed's 개장 예정 markets (ADR-0210) by state for the reading admin as the preparer — 손댄 시장
- * (a request waiting on it), no approver, a close within the margin, open items missing, eligible —
+ * 시드 시장 일괄 개장 (ADR-0213; ADR-0227) through the admin routes against the docker `test`
+ * profile: the seed's drafts as it inserted them (ADR-0227) and the 개장 예정 markets of a seed
+ * before it (ADR-0210) by state, the same for every admin — 손댄 시장 (a request waiting on it), a
+ * close within the margin, open items missing, eligible; never `no_approver` since ADR-0227 —
  * narrowed to a category and its sub-categories; the prepare of a chunk, one transaction per
- * market, through the single routes' own writes (되돌리기, the scheduled open, liquidity version 1,
- * the submission) with the batch in every record and the request's immutable payload, a skipped
- * or refused market left exactly as the seed left it, a rerun of the chunk and a batch id another
- * admin used; and the approval of a batch's reviews through the unchanged single approval: due
- * and funded it opens, short of treasury or not due yet it stays SCHEDULED with why, a request
- * outside the batch or no longer pending refuses that market alone, its preparer may approve it
- * too (the single approval is one admin's, ADR-0219), and a rerun finds it approved; a 담당 관리자
- * named on a seed market stays through both, the approval naming the approver on one storing none
- * (#401, ADR-0222 I-4). Skips when TEST_* are unset.
+ * market, through the single routes' own writes (되돌리기 for a 개장 예정 market, the scheduled
+ * open, liquidity version 1, the submission) with the batch in every record and the request's
+ * immutable payload, a skipped or refused market left exactly as it was, a rerun of the chunk and
+ * a batch id another admin used; the approval of a batch's reviews through the unchanged single
+ * approval: due and funded it opens, short of treasury or not due yet it stays SCHEDULED with why,
+ * a request outside the batch or no longer pending refuses that market alone, its preparer may
+ * approve it too (the single approval is one admin's, ADR-0219), and a rerun finds it approved; a
+ * 담당 관리자 named on a seed market stays through both, the approval naming the approver on one
+ * storing none (#401, ADR-0222 I-4); and one admin alone preparing and approving the seed's drafts
+ * (#405 AC2, M15-D40). Skips when TEST_* are unset.
  */
 import {
   clockTimestamp,
@@ -24,7 +26,9 @@ import {
   completeOnboarding,
   createCategory,
   createMarketCancelRequest,
+  createMarket,
   createScheduledMarket,
+  createSeedDraftMarket,
   createSeedScheduledMarket,
   prepareMarketMakerOpening,
   setReleaseSetting,
@@ -212,6 +216,16 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       ...overrides,
     });
 
+  /** A seed draft (ADR-0227) by `creator` under the sub-category, with a tag. */
+  const seedDraft = (overrides: Parameters<typeof createSeedDraftMarket>[1] = {}) =>
+    createSeedDraftMarket(t.db, {
+      createdBy: creator.id,
+      categoryId: child.id,
+      closeAt: new Date(week()),
+      tags: ['시드'],
+      ...overrides,
+    });
+
   /** Makes `admin` an editor of the market: the record a draft edit leaves (`marketEditors`). */
   async function recordEdit(marketId: string, admin: TestUser) {
     await t.db.insert(schema.adminActions).values({
@@ -288,14 +302,25 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
   }
 
   // --- the reads ------------------------------------------------------------------------------
-  it('counts the seed markets by state for the reading admin, narrowed to a category and its sub-categories', async () => {
+  it('counts the seed markets by state, the same for every admin, narrowed to a category and its sub-categories', async () => {
     const eligible = await seedMarket();
     const promoted = await seedMarket({ shape: 'promoted' });
+    // A seed draft as the seed inserts it since ADR-0227, and one an admin changed since (a new
+    // 내용 버전): the first is the tool's, the second the single review's. An admin's own draft
+    // is never the tool's.
+    const draft = await seedDraft();
+    const changed = await seedDraft();
+    await t.db
+      .update(schema.markets)
+      .set({ contentVersion: 2 })
+      .where(eq(schema.markets.id, changed.id));
+    await createMarket(t.db, { createdBy: creator.id, categoryId: child.id, status: 'draft' });
     const touched = await seedMarket();
     await createMarketCancelRequest(t.db, { marketId: touched.id, by: creator.id });
-    // Excluded for `second`: the creator and `third`, its editor, are the only admins left.
-    const noApprover = await seedMarket();
-    await recordEdit(noApprover.id, third);
+    // ADR-0213 kept it from `second`, the creator and `third`, its editor, being the only admins
+    // left (`no_approver`); one admin's since ADR-0227, it is eligible for every reader.
+    const edited = await seedMarket();
+    await recordEdit(edited.id, third);
     const closeSoon = await seedMarket({
       closeAt: new Date(floorToMinute(Date.now()) + 47 * HOUR_MS),
     });
@@ -314,35 +339,38 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       minCloseLeadHours: 48,
       chunkMax: SEED_OPENING_CHUNK_MAX,
       counts: {
-        eligible: 2,
+        eligible: 4,
         touched: 1,
-        noApprover: 1,
+        noApprover: 0,
         closeSoon: 1,
         openItemsMissing: 1,
         knownResult: 1,
         validationWarnings: 1,
       },
       missingItems: [{ item: 'tags', count: 1 }],
-      creators: [{ actor: await actorOf(creator), count: 2 }],
+      creators: [{ actor: await actorOf(creator), count: 4 }],
       batches: [],
     });
     // No category: every seed market; the sub-category alone: the same as its parent here.
-    expect(data<AdminSeedOpening>(await summary(second)).counts.eligible).toBe(3);
-    expect(
-      data<AdminSeedOpening>(await summary(second, `?categoryId=${String(child.id)}`)).counts,
-    ).toEqual({
-      eligible: 2,
+    expect(data<AdminSeedOpening>(await summary(second)).counts.eligible).toBe(5);
+    const counts = data<AdminSeedOpening>(
+      await summary(second, `?categoryId=${String(child.id)}`),
+    ).counts;
+    expect(counts).toEqual({
+      eligible: 4,
       touched: 1,
-      noApprover: 1,
+      noApprover: 0,
       closeSoon: 1,
       openItemsMissing: 1,
       knownResult: 1,
       validationWarnings: 1,
     });
-    // The state is the reader's: for `third`, the editor, `second` approves.
-    expect(
-      data<AdminSeedOpening>(await summary(third, `?categoryId=${String(parent.id)}`)).counts,
-    ).toMatchObject({ eligible: 3, noApprover: 0 });
+    // No state is the reader's: the creator and the editor read the same counts.
+    for (const reader of [creator, third]) {
+      expect(
+        data<AdminSeedOpening>(await summary(reader, `?categoryId=${String(child.id)}`)).counts,
+      ).toEqual(counts);
+    }
 
     const state = async (name: string, query = `&categoryId=${String(parent.id)}`) => {
       const page = (await candidates(second, `state=${name}${query}`)).json<
@@ -351,10 +379,12 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       // Sorted: the markets here close in one minute, so their order is their ids'.
       return page.data.map((candidate) => candidate.id).sort();
     };
-    expect(await state('eligible')).toEqual([eligible.id, promoted.id].sort());
-    expect(await state('eligible', '')).toEqual([eligible.id, promoted.id, elsewhere.id].sort());
+    expect(await state('eligible')).toEqual([eligible.id, promoted.id, draft.id, edited.id].sort());
+    expect(await state('eligible', '')).toEqual(
+      [eligible.id, promoted.id, draft.id, edited.id, elsewhere.id].sort(),
+    );
     expect(await state('touched')).toEqual([touched.id]);
-    expect(await state('no_approver')).toEqual([noApprover.id]);
+    expect(await state('no_approver')).toEqual([]);
     expect(await state('close_soon')).toEqual([closeSoon.id]);
     expect(await state('known_result')).toEqual([known.id]);
     expect(await state('validation_warnings')).toEqual([warned.id]);
@@ -571,8 +601,12 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     });
     const touched = await seedMarket();
     await createMarketCancelRequest(t.db, { marketId: touched.id, by: creator.id });
-    const noApprover = await seedMarket();
-    await recordEdit(noApprover.id, third);
+    // A seed draft changed since the seed (a new 내용 버전): the single review's, not the tool's.
+    const changed = await seedDraft();
+    await t.db
+      .update(schema.markets)
+      .set({ contentVersion: 2 })
+      .where(eq(schema.markets.id, changed.id));
     const closeSoon = await seedMarket({
       closeAt: new Date(floorToMinute(Date.now()) + 48 * HOUR_MS + 30 * MINUTE_MS),
     });
@@ -587,7 +621,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     const ids = [
       reviewed.market.id,
       touched.id,
-      noApprover.id,
+      changed.id,
       closeSoon.id,
       missing.id,
       known.id,
@@ -610,7 +644,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       ['skipped', 'not_found', [], null],
       ['skipped', 'not_seed_scheduled', [], null],
       ['skipped', 'touched', [], null],
-      ['skipped', 'no_approver', [], null],
+      ['skipped', 'not_seed_scheduled', [], null],
       ['skipped', 'close_soon', [], null],
       ['skipped', 'open_items_missing', ['tags'], null],
       ['skipped', 'known_result', [], null],
@@ -836,6 +870,98 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect(await approval(named.id)).not.toHaveProperty('assignedAdminId');
   });
 
+  it('lets one admin alone prepare and approve seed drafts: each SCHEDULED by its own approved review, naming that admin 담당 관리자 (#405 AC2, ADR-0227)', async () => {
+    // The only admin left: the other two lose the role, so nobody else could approve.
+    for (const other of [second, third]) {
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'user' })
+        .where(eq(schema.profiles.userId, other.id));
+      await t.app.get(AdminGuard).invalidate(other.id);
+    }
+    const drafts = [await seedDraft(), await seedDraft(), await seedDraft()];
+    const ids = drafts.map((draft) => draft.id);
+    // A draft is no member's (N07 §1, M15-D15).
+    for (const id of ids) expect((await publicDetail(id)).statusCode).toBe(404);
+    expect(
+      data<AdminSeedOpening>(await summary(creator, `?categoryId=${String(parent.id)}`)).counts,
+    ).toMatchObject({ eligible: 3, noApprover: 0 });
+
+    const batchId = randomUUID();
+    const openAt = iso(floorToMinute(Date.now()) + HOUR_MS);
+    const res = await prepare(creator, batchId, ids, { scheduledOpenAt: openAt });
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(data<SeedOpeningPrepareAnswer>(res).results.map((result) => result.outcome)).toEqual([
+      'prepared',
+      'prepared',
+      'prepared',
+    ]);
+    for (const id of ids) {
+      const after = await snapshot(id);
+      expect(after.row).toMatchObject({
+        status: 'review',
+        scheduledOpenAt: new Date(openAt),
+        currentLiquidityVersion: 1,
+        contentVersion: 2,
+        assignedAdminId: null,
+      });
+      // No 되돌리기: a seed draft is a draft already.
+      expect(
+        after.events.map((event) => [event.type, event.actorId, event.fromStatus, event.toStatus]),
+      ).toEqual([
+        ['created', creator.id, null, 'draft'],
+        ['submitted', creator.id, 'draft', 'review'],
+      ]);
+      expect(after.actions.map((action) => action.type).sort()).toEqual([
+        'market_submit',
+        'market_update',
+        'market_update',
+      ]);
+      for (const action of after.actions) {
+        expect(action.payload).toMatchObject({ bulkBatchId: batchId });
+      }
+    }
+
+    // The same admin reads the batch's reviews and approves them.
+    const page = (await reviews(creator, batchId)).json<Page<AdminSeedOpeningReview>>();
+    const items = page.data.map((review) => ({
+      marketId: review.marketId,
+      requestId: review.requestId,
+    }));
+    expect(items.map((item) => item.marketId).sort()).toEqual([...ids].sort());
+    const approved = await approve(creator, batchId, items);
+    expect(approved.statusCode, JSON.stringify(approved.json())).toBe(200);
+    expect(
+      data<SeedOpeningApproveAnswer>(approved).results.map((result) => [
+        result.outcome,
+        result.waitReason,
+      ]),
+    ).toEqual(items.map(() => ['scheduled', 'not_due']));
+    for (const id of ids) {
+      const after = await snapshot(id);
+      expect(after.row).toMatchObject({ status: 'scheduled', assignedAdminId: creator.id });
+      // Its own review, requested and decided by the admin who made it (ADR-0219, M15-D40).
+      expect(
+        after.requests.map((row) => [row.kind, row.status, row.requestedBy, row.decidedBy]),
+      ).toEqual([[MARKET_REVIEW_APPROVAL_KIND, 'approved', creator.id, creator.id]]);
+      expect(after.events.at(-1)).toMatchObject({
+        type: 'approved',
+        actorId: creator.id,
+        fromStatus: 'review',
+        toStatus: 'scheduled',
+      });
+      expect(after.actions.filter((action) => action.type === 'market_approve')).toEqual([
+        expect.objectContaining({
+          adminId: creator.id,
+          payload: expect.objectContaining({ assignedAdminId: creator.id }) as unknown,
+        }),
+      ]);
+      // Public as 개장 예정 by its review, its open job at the scheduled open.
+      expect((await publicDetail(id)).statusCode).toBe(200);
+      expect(await jobQueue.getJob(marketOpenJobId(id, new Date(openAt)))).toBeDefined();
+    }
+  });
+
   it('refuses a request outside the batch or no longer pending, and decides the rest, by its preparer too', async () => {
     const batchId = randomUUID();
     const kept = await seedMarket();
@@ -880,7 +1006,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     await notDecided();
     // The batch's retracted request is stale, and the kept one is decided beside it — by the
     // preparer, its editor and submitter: the single approval is one admin's (ADR-0219), and the
-    // bulk approval adds no rule of its own (ADR-0213; the prepare's `no_approver` is P12's).
+    // bulk approval adds no rule of its own (ADR-0213; ADR-0227 dropped the prepare's `no_approver`).
     const res = await approve(second, batchId, [staleItem!, keptItem!]);
     expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
     expect(data<SeedOpeningApproveAnswer>(res).results).toEqual([

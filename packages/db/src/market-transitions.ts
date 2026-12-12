@@ -41,10 +41,9 @@ export interface MarketTransition {
 
 /**
  * The one way either app changes `markets.status` (#174): refuses a pair the lifecycle does not
- * allow (`canTransitionMarket`) — and draft → scheduled under any event but the seed's
- * `seed_scheduled` (ADR-0210: the edge is `promoteSeedDrafts`'s alone, so an API action that lost
- * its own status check cannot move a draft past the review), and scheduled → review under any
- * event but `approval_released` (#404, ADR-0226), which takes no other edge — then writes the
+ * allow (`canTransitionMarket`; draft → scheduled among them since ADR-0227, so no writer moves a
+ * draft past the review), and scheduled → review under any event but `approval_released` (#404,
+ * ADR-0226), which takes no other edge — then writes the
  * `market_events` row
  * — who, when, from and to — and the market row with that event's id as `status_event_id`, in the
  * caller's transaction.
@@ -60,9 +59,6 @@ export async function transitionMarket(
 ): Promise<number> {
   const { marketId, from, to, at } = transition;
   if (!canTransitionMarket(from, to)) throw new MarketTransitionError(from, to);
-  if (from === 'draft' && to === 'scheduled' && transition.type !== 'seed_scheduled') {
-    throw new MarketTransitionError(from, to);
-  }
   // #404 (ADR-0226): the release of an approval is this edge's one event, and takes no other.
   if ((from === 'scheduled' && to === 'review') !== (transition.type === 'approval_released')) {
     throw new MarketTransitionError(from, to);

@@ -17,10 +17,11 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
 
 /*
  * 시드 개장 예정 시장 (ADR-0210; the owner's "Seed them already approved", 2026-12-05, and "Upload
- * all", 2026-12-06): markets the seed made public as SCHEDULED with no review — the display list
- * it inserts so (`seedDisplayMarkets`) and its own untouched drafts it promotes
- * (`promoteSeedDrafts`, seed-display.ts). Neither has a liquidity setting or a scheduled open, so
- * neither can open as seeded: the database admits a liquidity version on a draft alone (migration
+ * all", 2026-12-06): markets a seed before ADR-0227 made public as SCHEDULED with no review — the
+ * display list it inserted so and its own untouched drafts it promoted (`seed_scheduled`). The seed
+ * makes none since ADR-0227 (M15-D15: it inserts drafts, `SEED_DRAFT_PAYLOAD` below), so these are
+ * a database's seeded before it alone — what follows keeps working for them. Neither has a
+ * liquidity setting or a scheduled open, so neither can open as seeded: the database admits a liquidity version on a draft alone (migration
  * 0073), the open never selects or opens a market with no scheduled open (`openScheduledMarket`),
  * and the initial allocation asks for an approved review as the status event (backstop,
  * `allocateMarketMakerInitial`).
@@ -33,6 +34,73 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
  * it with no approval to name (`approvalId` null); 예정 개장 시각 변경 refuses it, since it opens
  * only after a new review (the API's MarketAdminService); the two-admin cancel takes it unchanged.
  */
+
+/*
+ * 시드 초안 (ADR-0227; M15-D15): since ADR-0227 the seed inserts every one of its markets — SEED_MARKETS
+ * and the display list SEED_DISPLAY_MARKETS — as a draft and makes none 개장 예정; an admin approves
+ * them, one at a time or with the bulk tool (ADR-0213, widened to the seed's drafts). A seed draft is
+ * told by its status event alone, as a seed 개장 예정 market is: the seed's own `created` into a
+ * draft (`isSeedDraftEvent`). Its submission, a 반려, a 되돌리기 or a withdraw moves the status event
+ * on, so a market that left the draft once is no seed draft any more; an edit of its content moves
+ * its 내용 버전 on (#399, ADR-0220), which the bulk tool reads too (`isSeedDraftMarket`).
+ */
+
+/** The payload of the seed's `created` event of a draft (`seedMarkets`, `seedDisplayMarkets`). */
+export const SEED_DRAFT_PAYLOAD = { source: 'seed' } as const;
+
+/** What `isSeedDraftEvent` reads of a `market_events` row (as `isSeedScheduledEvent` reads it). */
+export type SeedDraftEventFields = SeedScheduledEventFields;
+
+/**
+ * Whether `event` is the seed's insert of a draft (ADR-0227): `created`, from none to `draft`,
+ * payload `source` 'seed' — the admin create's payload is its body, which has no `source`, and
+ * every other writer of a draft writes another type (`rejected`, `reverted`, `seed_withdrawn`,
+ * `approval_released` leaves REVIEW).
+ */
+export function isSeedDraftEvent(event: SeedDraftEventFields): boolean {
+  return (
+    event.type === 'created' &&
+    event.fromStatus === null &&
+    event.toStatus === 'draft' &&
+    event.payload?.['source'] === 'seed'
+  );
+}
+
+/** `isSeedDraftEvent` in SQL, over `events` (`market_events` or an alias of it). */
+export function seedDraftEventSql(events: typeof marketEvents = marketEvents): SQL {
+  return and(
+    eq(events.type, 'created'),
+    isNull(events.fromStatus),
+    eq(events.toStatus, 'draft'),
+    sql`${events.payload} ->> 'source' = 'seed'`,
+  )!;
+}
+
+/**
+ * Whether `market` is a seed draft the bulk tool takes (ADR-0227): a DRAFT whose status event is
+ * the seed's insert (`isSeedDraftEvent`) and whose 내용 버전 is still the first — the seed's own
+ * content, no admin edit of its question, rule items, times or liquidity since (#399, ADR-0220).
+ * One an admin edited is approved through the single review, where its content is read. Read under
+ * the market lock by the prepare, with the row it holds.
+ */
+export async function isSeedDraftMarket(
+  reader: Reader,
+  market: Pick<MarketRow, 'id' | 'status' | 'statusEventId' | 'contentVersion'>,
+): Promise<boolean> {
+  if (market.status !== 'draft' || market.statusEventId === null || market.contentVersion !== 1) {
+    return false;
+  }
+  const [event] = await reader
+    .select({
+      type: marketEvents.type,
+      fromStatus: marketEvents.fromStatus,
+      toStatus: marketEvents.toStatus,
+      payload: marketEvents.payload,
+    })
+    .from(marketEvents)
+    .where(and(eq(marketEvents.id, market.statusEventId), eq(marketEvents.marketId, market.id)));
+  return event !== undefined && isSeedDraftEvent(event);
+}
 
 /** The payload of both seed events into SCHEDULED: the seed's `created` and `seed_scheduled`. */
 export const SEED_SCHEDULED_PAYLOAD = { source: 'seed', decision: 'ADR-0210' } as const;
@@ -54,10 +122,10 @@ export interface SeedScheduledEventFields {
 
 /**
  * Whether `event` is the seed's own move into SCHEDULED (ADR-0210), in either of its two shapes:
- * - the `created` event of a row the seed inserted SCHEDULED (`seedDisplayMarkets`): from none to
+ * - the `created` event of a row a seed before ADR-0227 inserted SCHEDULED: from none to
  *   `scheduled`, payload `source` 'seed' — the admin create and the seed's drafts write `created`
  *   to `draft`, so no other writer leaves this one;
- * - the `seed_scheduled` event of a seed draft it promoted (`promoteSeedDrafts`): from `draft` to
+ * - the `seed_scheduled` event of a seed draft such a seed promoted: from `draft` to
  *   `scheduled`, payload `source` 'seed'.
  * Read on a market's status event, it tells a seed 개장 예정 market (`isSeedScheduledMarket`).
  */

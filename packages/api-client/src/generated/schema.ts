@@ -2762,7 +2762,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing, a date that shows the result known, validation warnings), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
+        /** The seed's unedited drafts and seed-scheduled markets by bulk-opening state (eligible, touched, closing within the margin, open items missing, a date that shows the result known, validation warnings; the no-approver state is not counted since ADR-0227), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
         get: operations["adminGetSeedOpening"];
         put?: never;
         post?: never;
@@ -2781,7 +2781,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, each through the single approval (which opens a market whose scheduled open has come) with no warningReason, so a market the automatic validation warns on or finds an error in is refused and stays in review; per-market results in the order sent */
+        /** Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, each through the single approval, by any admin, the preparer too (which names the approver the assigned admin of a market storing none and opens a market whose scheduled open has come) with no warningReason, so a market the automatic validation warns on or finds an error in is refused and stays in review; per-market results in the order sent */
         post: operations["adminApproveSeedOpening"];
         delete?: never;
         options?: never;
@@ -2813,7 +2813,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The seed's scheduled markets in one bulk-opening state, the earliest close first; categoryId narrows them to a category and its sub-categories */
+        /** The seed's unedited drafts and seed-scheduled markets in one bulk-opening state, the earliest close first; categoryId narrows them to a category and its sub-categories */
         get: operations["adminListSeedOpeningCandidates"];
         put?: never;
         post?: never;
@@ -2832,7 +2832,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Prepare up to 25 seed-scheduled markets of one batch, each in its own transaction: back to a draft, the scheduled open, liquidity version 1 and the review submission, or left as it was with why; per-market results in the order sent */
+        /** Prepare up to 25 seed markets of one batch (unedited seed drafts, seed-scheduled markets), each in its own transaction: back to a draft (a seed-scheduled one), the scheduled open, liquidity version 1 and the review submission, or left as it was with why; per-market results in the order sent */
         post: operations["adminPrepareSeedOpening"];
         delete?: never;
         options?: never;

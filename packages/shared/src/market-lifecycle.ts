@@ -23,14 +23,10 @@ export const MARKET_LIFECYCLE_TRANSITIONS: Readonly<Record<MarketStatus, readonl
   {
     // #78: submitted for review once the open-items check passes (no longer locking the content
     // since #404, ADR-0226: an edit in REVIEW is the next 내용 버전, the request pending).
-    // ADR-0210: straight to SCHEDULED by the seed alone (`promoteSeedDrafts`, @buddha/db, event
-    // `seed_scheduled`), and only for its own untouched drafts — no other event, no review request,
-    // no admin record — which have no liquidity setting, and whose scheduled open it clears: such a
-    // market is public as 개장 예정 and cannot open (no liquidity version, which the database admits
-    // on a draft alone; no scheduled open). No API action takes this edge: the submission goes to
-    // REVIEW, and SCHEDULED is reached otherwise only by an approval from REVIEW; the one writer
-    // (`transitionMarket`, @buddha/db) refuses it under any event but `seed_scheduled`.
-    draft: ['review', 'scheduled'],
+    // ADR-0227 (M15-D15) removed ADR-0210's straight draft → scheduled of the seed's promotion
+    // (`seed_scheduled`): a draft reaches SCHEDULED only by an approval from REVIEW, the seed's
+    // drafts included. The events a seed before it wrote stay as history (`isSeedScheduledEvent`).
+    draft: ['review'],
     // #78: approved or rejected (반려) by any one admin — the creator, the editors and the
     // submitter too (ADR-0219, which ended #172 item 5's exclusions) — or sent back (되돌리기) by
     // any admin with a reason (#172 item 6, #173 item 1). Approved at or after its scheduled
