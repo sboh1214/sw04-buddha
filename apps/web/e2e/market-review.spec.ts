@@ -376,6 +376,14 @@ test.describe('개설 검수', () => {
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
+
+      // --- an address that names no market: 찾을 수 없습니다, and the way back to 검수 대기.
+      await page.goto('/admin/markets/reviews/not-a-uuid');
+      await expect(page.getByTestId('market-review-screen-not-found')).toHaveText(
+        copy.adminMarketNotFound,
+      );
+      await page.getByTestId('market-review-screen-back').click();
+      await expect(page).toHaveURL(/\/admin\/markets\/reviews$/);
     } finally {
       await leaveNoReview(admin, market.id);
     }

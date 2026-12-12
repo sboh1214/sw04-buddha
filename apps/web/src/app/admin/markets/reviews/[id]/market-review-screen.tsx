@@ -61,7 +61,7 @@ export function MarketReviewScreen({ id }: { id: string }) {
     return (
       <Stack gap="4">
         <BackLink />
-        <Alert.Root status="error" role="alert">
+        <Alert.Root status="error" role="alert" data-testid="market-review-screen-error">
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Description>{copy.errUnknown}</Alert.Description>
@@ -209,16 +209,18 @@ function PreviewColumn({ market }: { market: AdminMarket }) {
         titleAs="h4"
         data-testid="market-review-preview-card"
       />
-      <BackgroundSection market={market} testId="market-review-preview-background" />
+      {/* `h4` as the card's title: under the preview's `h3`, so the panels on the right stay
+          the screen's and are never filed under 규칙 by a heading outline (A-M4-31). */}
+      <BackgroundSection market={market} testId="market-review-preview-background" headingAs="h4" />
       {/* Its own id: a test reaching `market-rules` means the public detail's. */}
-      <RulesSection market={market} data-testid="market-review-preview-rules" />
+      <RulesSection market={market} data-testid="market-review-preview-rules" headingAs="h4" />
     </Stack>
   );
 }
 
 /**
  * 근거 (N07 §9): the place for the evidence a question is drawn from — empty until something
- * collects it (ADR-0225 I-4). The 근거 링크 the admin wrote are 배경's, in the preview.
+ * collects it (ADR-0225 I-5). The 근거 링크 the admin wrote are 배경's, in the preview.
  */
 function EvidenceCard({ market }: { market: AdminMarket }) {
   const links = backgroundLinksShown(market.backgroundLinks);
@@ -242,7 +244,7 @@ function EvidenceCard({ market }: { market: AdminMarket }) {
 }
 
 /**
- * The 운영 설정 card's rows of this screen (ADR-0225 I-5): the 예정 개장 시각, the category and the
+ * The 운영 설정 card's rows of this screen (ADR-0225 I-6): the 예정 개장 시각, the category and the
  * tags as stored — none of them makes a new 내용 버전 (ADR-0220), and the detail's edit form and
  * 예정 개장 시각 변경 change them.
  */

@@ -3,14 +3,16 @@ import {
   type MarketValidationRun,
   validationSeverity,
 } from '@buddha/shared';
+import { type Query, type QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
-import { type AdminMarket } from '@/lib/api';
+import { type AdminMarket, ApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { VALIDATION_CHECK_LABEL } from '@/lib/market-admin';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { ReviewScreenBody } from './market-review-screen';
+import { MarketReviewScreen, ReviewScreenBody } from './market-review-screen';
 
 const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const SUBMITTER = { id: 'submitter', nickname: '낸이' };
@@ -216,6 +218,25 @@ describe('ReviewScreenBody', () => {
     expect(byTestId(html, 'market-rules')).toBeUndefined();
   });
 
+  it('ranks the preview’s cards under its heading, so the panels after it stay the screen’s', () => {
+    // Under the admin layout's h2: the screen's h3s, and the member's card, 배경 and 규칙 as h4s
+    // under the preview's h3 (the member's detail draws 배경 and 규칙 as h2s, rules-section.tsx).
+    const html = draw(inReview);
+    const outline = [...html.matchAll(/<(h[1-6])\b[^>]*>([\s\S]*?)<\/\1>/g)].map(
+      ([, tag = '', inner = '']) => `${tag} ${inner.replace(/<[^>]*>/g, '')}`,
+    );
+    expect(outline).toEqual([
+      `h3 ${inReview.title}`,
+      `h3 ${copy.adminMarketReviewPreview}`,
+      `h4 ${inReview.title}`,
+      `h4 ${copy.marketBackground}`,
+      `h4 ${copy.rulesSectionTitle}`,
+      `h3 ${copy.adminMarketReviewEvidence}`,
+      `h3 ${copy.adminMarketValidation}`,
+      `h3 ${copy.adminMarketOperationsTitle}`,
+    ]);
+  });
+
   it('draws no 배경 for a market with neither a description nor a link, as the member’s', () => {
     const html = draw({ ...inReview, description: null, backgroundLinks: [] });
     expect(byTestId(html, 'market-review-preview-background')).toBeUndefined();
@@ -307,5 +328,97 @@ describe('ReviewScreenBody', () => {
     const bare = draw({ ...inReview, scheduledOpenAt: null, tags: [] });
     expect(byTestId(bare, 'market-operations-scheduled-open-at')?.text).toContain('—');
     expect(byTestId(bare, 'market-operations-tags')?.text).toContain('—');
+  });
+});
+
+/** A first read of the market that failed with `error` after its retries, nothing held. */
+const failedFirstRead = (error: ApiError) => (queryClient: QueryClient) => {
+  queryClient.setQueryDefaults(adminMarketKey(ID), { retryOnMount: false });
+  queryClient
+    .getQueryCache()
+    .build(queryClient, { queryKey: adminMarketKey(ID) })
+    .setState({ status: 'error', error, fetchStatus: 'idle' });
+};
+
+/**
+ * The route's wrapper (`/admin/markets/reviews/[id]`, ADR-0225 결정 1): the detail's read
+ * (`useAdminMarket`) and what it draws before and around `ReviewScreenBody`.
+ */
+describe('MarketReviewScreen', () => {
+  const back = (html: string) => byTestId(html, 'market-review-screen-back')?.attributes.href;
+
+  it('says 찾을 수 없습니다 for a segment that names no market, and asks nothing for it', () => {
+    // Every query the paint built, as the cache held them before the render's `clear()`.
+    let built: Query[] = [];
+    const html = renderWithQueries(<MarketReviewScreen id="not-a-uuid" />, [], (queryClient) => {
+      const cache = queryClient.getQueryCache();
+      cache.subscribe((event) => {
+        if (event.type === 'added') built = cache.getAll();
+      });
+    });
+    expect(byTestId(html, 'market-review-screen-not-found')?.text).toBe(copy.adminMarketNotFound);
+    expect(byTestId(html, 'market-review-screen-not-found')?.attributes.role).toBe('alert');
+    expect(back(html)).toBe('/admin/markets/reviews');
+    expect(byTestId(html, 'market-review-screen')).toBeUndefined();
+    // The read is keyed by no id and never runs (`enabled: false`, use-admin-markets.test.ts):
+    // the API would answer 400, a "try again" for what is a wrong address.
+    expect(built.map((query) => query.queryKey)).toEqual([adminMarketKey('')]);
+    expect(built.every((query) => query.state.fetchStatus === 'idle')).toBe(true);
+  });
+
+  it('says 찾을 수 없습니다 for a market the API does not know', () => {
+    const html = renderWithQueries(
+      <MarketReviewScreen id={ID} />,
+      [],
+      failedFirstRead(new ApiError(404, { code: 'NOT_FOUND', message: 'Market not found' })),
+    );
+    expect(byTestId(html, 'market-review-screen-not-found')?.text).toBe(copy.adminMarketNotFound);
+    expect(byTestId(html, 'market-review-screen-error')).toBeUndefined();
+    expect(back(html)).toBe('/admin/markets/reviews');
+    expect(byTestId(html, 'market-review-screen')).toBeUndefined();
+  });
+
+  it('says a first read that failed, with the way back, instead of a skeleton that never ends', () => {
+    const html = renderWithQueries(
+      <MarketReviewScreen id={ID} />,
+      [],
+      failedFirstRead(new ApiError(500, { code: 'INTERNAL', message: 'boom' })),
+    );
+    expect(byTestId(html, 'market-review-screen-error')?.text).toBe(copy.errUnknown);
+    expect(byTestId(html, 'market-review-screen-error')?.attributes.role).toBe('alert');
+    expect(byTestId(html, 'market-review-screen-not-found')).toBeUndefined();
+    expect(back(html)).toBe('/admin/markets/reviews');
+    expect(byTestId(html, 'market-review-screen')).toBeUndefined();
+  });
+
+  it('draws the market the detail’s read holds, and keeps it with a notice when a read again fails', () => {
+    const held = renderWithQueries(<MarketReviewScreen id={ID} />, [
+      [adminMarketKey(ID), inReview],
+      [ME_QUERY_KEY, { id: THIRD }],
+    ]);
+    expect(byTestId(held, 'market-review-screen')?.attributes['data-status']).toBe('review');
+    expect(byTestId(held, 'market-review-screen-title')?.text).toBe(inReview.title);
+    expect(byTestId(held, 'market-review-screen-refresh-failed')).toBeUndefined();
+    const failed = renderWithQueries(
+      <MarketReviewScreen id={ID} />,
+      [
+        [adminMarketKey(ID), inReview],
+        [ME_QUERY_KEY, { id: THIRD }],
+      ],
+      (queryClient) => {
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: adminMarketKey(ID), exact: true })
+          ?.setState({
+            status: 'error',
+            error: new ApiError(500, { code: 'INTERNAL', message: '' }),
+          });
+      },
+    );
+    expect(byTestId(failed, 'market-review-screen-refresh-failed')?.text).toBe(
+      copy.adminMarketRefreshFailed,
+    );
+    expect(byTestId(failed, 'market-review-screen-title')?.text).toBe(inReview.title);
+    expect(byTestId(failed, 'market-review-screen-not-found')).toBeUndefined();
   });
 });

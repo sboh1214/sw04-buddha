@@ -141,11 +141,17 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await expect(page.getByTestId('admin-seed-opening')).toContainText(
         copy.adminSeedOpeningIntro,
       );
-      // The 검수 note is the 질문 검토 화면's (#403, ADR-0225).
-      await page.goto(`/admin/markets/reviews/${soon.id}`);
-      await expect(page.getByTestId('market-review-seed-scheduled')).toContainText(
-        copy.adminMarketReviewSeedScheduledNote,
-      );
+      // The 검수 note is on the detail's 질문 검토 card and on the 질문 검토 화면's 검수 칸 (#403,
+      // ADR-0225), which the card opens.
+      await page.goto(`/admin/markets/${soon.id}`);
+      await expect(
+        page.getByTestId('market-review-screen-card').getByTestId('market-review-seed-scheduled'),
+      ).toContainText(copy.adminMarketReviewSeedScheduledNote);
+      await page.getByTestId('market-review-screen-link').click();
+      await expect(page).toHaveURL(new RegExp(`/admin/markets/reviews/${soon.id}$`));
+      await expect(
+        page.getByTestId('market-review').getByTestId('market-review-seed-scheduled'),
+      ).toContainText(copy.adminMarketReviewSeedScheduledNote);
       await page.getByTestId('market-review-seed-opening-link').click();
       await expect(page).toHaveURL(/\/admin\/markets\/seed-opening$/);
 

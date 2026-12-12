@@ -252,8 +252,14 @@ export function AdminMarketDetail({ id }: { id: string }) {
       <MarketJudgementCompensationPanel key={`judgement-compensation-${data.id}`} market={data} />
       {/* 질문 검토 (#403, ADR-0225): the 검수 칸 (#78, ADR-0099) moved to the 질문 검토 화면, which this
           card opens. Prefixed: a sibling below (RelatedMarketsPanel) is keyed by the id too, and
-          two equal keys in one list leave the stale card in the page on every render. */}
-      <MarketReviewScreenCard key={`review-${data.id}`} market={data} />
+          two equal keys in one list leave the stale card in the page on every render. `readAt` is
+          when this row was read: a 개장 예정 market's close-passed warning, which stays on this
+          card, judges the row read after the close, not a stale one (#21, ADR-0100 7-13). */}
+      <MarketReviewScreenCard
+        key={`review-${data.id}`}
+        market={data}
+        readAt={market.dataUpdatedAt}
+      />
       {/* 시장 취소 (#20, ADR-0117): keyed and prefixed as the 질문 검토 card is — its dialogs name the
           market and the request they were opened on. Beside the review: a SCHEDULED market is what
           it offers to cancel. */}

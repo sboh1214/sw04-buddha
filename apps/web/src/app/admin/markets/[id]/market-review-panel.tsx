@@ -94,37 +94,100 @@ export function SubmitReviewButton({ market }: { market: AdminMarket }) {
 
 /**
  * 질문 검토 on the admin detail (#403, ADR-0225): the 검수 칸 moved to the 질문 검토 화면, and this
- * card, in its old place and in every status, says what is there and opens it. 검수 제출 and the
- * open-items notice stay on the detail, beside the edit form they answer.
+ * card, in its old place and in every status, says what is there and opens it. A 개장 예정
+ * market's notes stay on the detail too (`ReviewStatusNotices`; ADR-0100: the detail re-reads it at
+ * its close so the close-lapsed warning judges a fresh row, and `readAt` is that read). 검수 제출 and
+ * the open-items notice stay on the detail, beside the edit form they answer.
  */
-export function MarketReviewScreenCard({ market }: { market: AdminMarket }) {
+export function MarketReviewScreenCard({
+  market,
+  readAt,
+}: {
+  market: AdminMarket;
+  readAt: number;
+}) {
   return (
     <Card.Root data-testid="market-review-screen-card" data-status={market.status}>
       <Card.Header>
         <Text fontWeight="semibold">{copy.adminMarketReviewScreenCard}</Text>
       </Card.Header>
       <Card.Body>
-        <Stack gap="2" align="flex-start">
-          <Text fontSize="sm" color="fg.muted">
-            {copy.adminMarketReviewScreenCardHint}
-          </Text>
-          <ChakraLink
-            asChild
-            fontSize="sm"
-            fontWeight="medium"
-            colorPalette="brand"
-            color="colorPalette.fg"
-          >
-            <NextLink
-              href={marketReviewScreenPath(market.id)}
-              data-testid="market-review-screen-link"
+        <Stack gap="3">
+          <ReviewStatusNotices market={market} readAt={readAt} />
+          <Stack gap="2" align="flex-start">
+            <Text fontSize="sm" color="fg.muted">
+              {copy.adminMarketReviewScreenCardHint}
+            </Text>
+            <ChakraLink
+              asChild
+              fontSize="sm"
+              fontWeight="medium"
+              colorPalette="brand"
+              color="colorPalette.fg"
             >
-              {copy.adminMarketReviewScreenOpen}
-            </NextLink>
-          </ChakraLink>
+              <NextLink
+                href={marketReviewScreenPath(market.id)}
+                data-testid="market-review-screen-link"
+              >
+                {copy.adminMarketReviewScreenOpen}
+              </NextLink>
+            </ChakraLink>
+          </Stack>
         </Stack>
       </Card.Body>
     </Card.Root>
+  );
+}
+
+/**
+ * A 개장 예정 market's notes, on the 검수 칸 and on the detail's 질문 검토 card alike: that it opens
+ * by itself at its scheduled open (#21, ADR-0100) — or, read still 개장 예정 once its close had
+ * passed (`scheduledCloseLapsed` at `readAt`), the warning that it will not open and goes back to a
+ * draft to fix its times — and, for a seed's 개장 예정 market (ADR-0210, `isSeedScheduled`), the
+ * seed note in place of both, with the way the seed's markets open (ADR-0213). Nothing in any other
+ * status.
+ */
+function ReviewStatusNotices({ market, readAt }: { market: AdminMarket; readAt: number }) {
+  if (market.status !== 'scheduled') return null;
+  const seed = isSeedScheduled(market);
+  const closeLapsed = scheduledCloseLapsed(market, readAt);
+  if (seed) {
+    return (
+      <Alert.Root status="info" role="status" data-testid="market-review-seed-scheduled">
+        <Alert.Indicator />
+        <Alert.Content>
+          <Alert.Description>{copy.adminMarketReviewSeedScheduledNote}</Alert.Description>
+          {/* The way the seed's markets open (ADR-0213): prepared by one admin and approved by
+              another, in bulk. */}
+          <ChakraLink asChild fontSize="sm" fontWeight="medium">
+            <NextLink
+              href="/admin/markets/seed-opening"
+              data-testid="market-review-seed-opening-link"
+            >
+              {copy.adminMarketReviewSeedScheduledLink}
+            </NextLink>
+          </ChakraLink>
+        </Alert.Content>
+      </Alert.Root>
+    );
+  }
+  if (closeLapsed) {
+    return (
+      <Alert.Root status="warning" role="status" data-testid="market-review-close-passed">
+        <Alert.Indicator />
+        <Alert.Content>
+          <Alert.Description>{copy.adminMarketReviewCloseLapsed}</Alert.Description>
+        </Alert.Content>
+      </Alert.Root>
+    );
+  }
+  return (
+    <Alert.Root status="info" role="status" data-testid="market-review-scheduled">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Description>{copy.adminMarketReviewScheduledNote}</Alert.Description>
+      </Alert.Content>
+    </Alert.Root>
   );
 }
 
@@ -157,14 +220,15 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
  *   one admin's) — 승인 off while the 자동 검증 finds an error (M15-D9; a warning asks its 경고 무시
  *   사유 in the dialog); the markets with the same YES condition and event deadline (the 중복 aid,
  *   each to its admin detail).
- * - 개장 예정: that it opens by itself at its scheduled open (#21, ADR-0100) and the content is
- *   locked — or, read still 개장 예정 once its close had passed (`scheduledCloseLapsed` at `readAt`;
- *   the detail re-reads it at the close, `scheduledMarketPollDelay`), the warning that it will not
- *   open and goes back to a draft to fix its times; 예정 개장 시각 변경 and 초안으로 되돌리기 for
- *   anyone. A seed's 개장 예정 market (ADR-0210, `isSeedScheduled`: its 검수 기록 is empty) gets
- *   the seed note in place of both — no liquidity and no scheduled open, so it never opens as it
- *   is, and the worker sends it back to a draft at its close — and 초안으로 되돌리기 alone: the
- *   server refuses its reschedule.
+ * - 개장 예정 (`ReviewStatusNotices`, the detail's 질문 검토 card shows the same): that it opens by
+ *   itself at its scheduled open (#21, ADR-0100) and the content is locked — or, read still 개장
+ *   예정 once its close had passed (`scheduledCloseLapsed` at `readAt`; the screen and the detail
+ *   re-read it at the close, `scheduledMarketPollDelay`), the warning that it will not open and
+ *   goes back to a draft to fix its times; 예정 개장 시각 변경 and 초안으로 되돌리기 for anyone. A
+ *   seed's 개장 예정 market (ADR-0210, `isSeedScheduled`: its 검수 기록 is empty) gets the seed note
+ *   in place of both — no liquidity and no scheduled open, so it never opens as it is, and the
+ *   worker sends it back to a draft at its close — and 초안으로 되돌리기 alone: the server refuses
+ *   its reschedule.
  * - 초안 and 검수 중: 만든·수정한·제출한 관리자 — the creator, every editor, the submitter, a record
  *   that refuses nothing — one row per account, '(나)' after the admin on screen.
  * - every status: the 검수 기록, newest first — who, when, which record, the status change and what
@@ -187,7 +251,6 @@ export function ReviewPanelBody({
   const { review, status } = market;
   const revertable = status === 'review' || status === 'scheduled';
   const seed = isSeedScheduled(market);
-  const closeLapsed = scheduledCloseLapsed(market, readAt);
   return (
     <Card.Root data-testid="market-review" data-status={status}>
       <Card.Header>
@@ -217,40 +280,7 @@ export function ReviewPanelBody({
               </Alert.Content>
             </Alert.Root>
           )}
-          {status === 'scheduled' && !seed && !closeLapsed && (
-            <Alert.Root status="info" role="status" data-testid="market-review-scheduled">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>{copy.adminMarketReviewScheduledNote}</Alert.Description>
-              </Alert.Content>
-            </Alert.Root>
-          )}
-          {seed && (
-            <Alert.Root status="info" role="status" data-testid="market-review-seed-scheduled">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>{copy.adminMarketReviewSeedScheduledNote}</Alert.Description>
-                {/* The way the seed's markets open (ADR-0213): prepared by one admin and approved
-                    by another, in bulk. */}
-                <ChakraLink asChild fontSize="sm" fontWeight="medium">
-                  <NextLink
-                    href="/admin/markets/seed-opening"
-                    data-testid="market-review-seed-opening-link"
-                  >
-                    {copy.adminMarketReviewSeedScheduledLink}
-                  </NextLink>
-                </ChakraLink>
-              </Alert.Content>
-            </Alert.Root>
-          )}
-          {closeLapsed && !seed && (
-            <Alert.Root status="warning" role="status" data-testid="market-review-close-passed">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>{copy.adminMarketReviewCloseLapsed}</Alert.Description>
-              </Alert.Content>
-            </Alert.Root>
-          )}
+          <ReviewStatusNotices market={market} readAt={readAt} />
           {revertable && (
             <HStack gap="2" flexWrap="wrap" data-testid="market-review-actions">
               {status === 'review' && (

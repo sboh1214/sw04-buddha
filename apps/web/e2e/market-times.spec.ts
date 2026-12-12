@@ -561,6 +561,10 @@ test.describe('시장 시간', () => {
     expect((await approveAsReviewer(admin, market.id)).status).toBe('scheduled');
     await page.reload();
     await expect(status).toHaveText(copy.marketStatusScheduled);
+    // The detail keeps the note on its 질문 검토 card (#403, ADR-0225).
+    await expect(
+      page.getByTestId('market-review-screen-card').getByTestId('market-review-scheduled'),
+    ).toHaveText(copy.adminMarketReviewScheduledNote);
     await expect(detailRow(page, 'market-detail-open-at')).toHaveText('—');
 
     // --- there is no early open: the operator moves the scheduled open earlier, with a reason and

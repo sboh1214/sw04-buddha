@@ -39,9 +39,10 @@ import {
  * running a market opens before its close; only a worker down from its scheduled open to its close
  * leaves it 개장 예정 past the close. That wait is the worker's integration test
  * (apps/worker/src/jobs/market-open.test.ts: the job skips it, `close_passed`, and the scan never
- * picks it); the 질문 검토 화면 (#403, ADR-0225: the 검수 칸 is there since, the admin detail links
- * to it) reads its warning off the browser's clock (lib/market-review.ts `scheduledCloseLapsed`),
- * so here the browser's clock stands a minute past a close two hours away.
+ * picks it); the admin detail's 질문 검토 card and the 질문 검토 화면's 검수 칸 (#403, ADR-0225: the
+ * 검수 칸 is there since, and the card links to it) read their warning off the browser's clock
+ * (lib/market-review.ts `scheduledCloseLapsed`), so here the browser's clock stands a minute past a
+ * close two hours away.
  *
  * Admin 1 (`admin`) makes and submits every market; admin 2 approves it — on screen as
  * `secondAdmin`, or through the API as the reviewer `admin` is paired with (helpers.ts
@@ -278,7 +279,8 @@ test.describe('예정 개장', () => {
       await markDocument(page);
 
       // --- admin 1 on its 질문 검토 화면 (#403): 개장 예정 and the note that it opens by itself at
-      // its scheduled open; then its detail: no 연 시각 yet, and no 열기.
+      // its scheduled open; then its detail: the same note on its 질문 검토 card, no 연 시각 yet,
+      // and no 열기.
       await adminPage.goto(reviewScreen(market.id));
       await expect(adminPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusScheduled,
@@ -289,6 +291,9 @@ test.describe('예정 개장', () => {
       await adminPage.getByTestId('market-review-screen-detail-link').click();
       const status = adminPage.getByTestId('market-detail-status');
       await expect(status).toHaveText(copy.marketStatusScheduled);
+      await expect(
+        adminPage.getByTestId('market-review-screen-card').getByTestId('market-review-scheduled'),
+      ).toHaveText(copy.adminMarketReviewScheduledNote);
       await expect(detailRow(adminPage, 'market-detail-scheduled-open-at')).toHaveText(
         formatKst(scheduledOpenAt),
       );
@@ -334,13 +339,15 @@ test.describe('예정 개장', () => {
 
       // --- the admin detail, left open, read it again by itself (it re-reads a 개장 예정 market from
       // its scheduled open until it opens, `scheduledMarketPollDelay`): 거래 중, its 연 시각, and
-      // the event log's 열림 row with 시스템 as its actor; its 질문 검토 card follows the status.
+      // the event log's 열림 row with 시스템 as its actor; the note is gone with 개장 예정 from its
+      // 질문 검토 card, which follows the status.
       await expect(status).toHaveText(copy.marketStatusOpen, { timeout: ADMIN_POLL_WAIT_MS });
       expect(await documentSurvived(adminPage)).toBe(true);
       await expect(detailRow(adminPage, 'market-detail-open-at')).toHaveText(formatKst(openAt));
       const row = adminPage.getByTestId(`market-event-${openedEvent.id}`);
       await expect(row).toContainText(copy.eventOpened);
       await expect(row).toContainText(copy.eventSystem);
+      await expect(adminPage.getByTestId('market-review-scheduled')).toHaveCount(0);
       await expect(adminPage.getByTestId('market-review-screen-card')).toHaveAttribute(
         'data-status',
         'open',
@@ -389,7 +396,7 @@ test.describe('예정 개장', () => {
     }
   });
 
-  test('개장 예정인 채 거래 마감 시각이 지난 시장은 관리자의 질문 검토 화면이 열리지 않는다고 경고하고, 관리자가 초안으로 되돌린다', async ({
+  test('개장 예정인 채 거래 마감 시각이 지난 시장은 관리자 상세와 질문 검토 화면이 열리지 않는다고 경고하고, 관리자가 질문 검토 화면에서 초안으로 되돌린다', async ({
     admin,
     browser,
   }) => {
@@ -408,15 +415,33 @@ test.describe('예정 개장', () => {
     try {
       const adminPage = await adminContext.newPage();
       await signIn(adminPage, adminAccount.email, adminAccount.password);
-      // --- the browser's clock a minute past the close: the 질문 검토 화면 (#403) as it reads once
-      // the close has passed on a market the worker never opened.
+      // --- the browser's clock a minute past the close: the detail as it reads once the close
+      // has passed on a market the worker never opened — on its 질문 검토 card (#403) the
+      // warning, yellow as every 주의 안내, in place of the note that it opens by itself, and no
+      // 연 시각.
       await adminPage.clock.setFixedTime(new Date(Date.parse(closeAt) + MINUTE_MS));
-      await adminPage.goto(reviewScreen(market.id));
+      await adminPage.goto(`/admin/markets/${market.id}`);
+      await expect(adminPage.getByTestId('market-detail-status')).toHaveText(
+        copy.marketStatusScheduled,
+      );
+      const warning = adminPage.getByTestId('market-review-close-passed');
+      await expect(
+        adminPage
+          .getByTestId('market-review-screen-card')
+          .getByTestId('market-review-close-passed'),
+      ).toHaveText(copy.adminMarketReviewCloseLapsed);
+      await expectYellowWarning(warning);
+      await expect(adminPage.getByTestId('market-review-scheduled')).toHaveCount(0);
+      await expect(detailRow(adminPage, 'market-detail-open-at')).toHaveText('—');
+
+      // --- its 질문 검토 화면, from the card: the same warning on the 검수 칸.
+      await adminPage.getByTestId('market-review-screen-link').click();
+      await expect(adminPage).toHaveURL(reviewScreen(market.id));
       const status = adminPage.getByTestId('market-review-screen-status');
       await expect(status).toHaveText(copy.marketStatusScheduled);
-      // The warning, yellow as every 주의 안내, in place of the note that it opens by itself.
-      const warning = adminPage.getByTestId('market-review-close-passed');
-      await expect(warning).toHaveText(copy.adminMarketReviewCloseLapsed);
+      await expect(
+        adminPage.getByTestId('market-review').getByTestId('market-review-close-passed'),
+      ).toHaveText(copy.adminMarketReviewCloseLapsed);
       await expectYellowWarning(warning);
       await expect(adminPage.getByTestId('market-review-scheduled')).toHaveCount(0);
 

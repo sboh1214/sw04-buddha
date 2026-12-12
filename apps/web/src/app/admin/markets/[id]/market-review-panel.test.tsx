@@ -553,9 +553,13 @@ describe('ReviewPanelBody', () => {
 });
 
 describe('MarketReviewScreenCard (#403, ADR-0225)', () => {
+  /** The card for `market` as read at `readAt` (0 unless given: before any close). */
+  const drawCard = (market: AdminMarket, readAt = 0) =>
+    renderWithQueries(<MarketReviewScreenCard market={market} readAt={readAt} />);
+
   it('opens the 질문 검토 화면 from the detail, in every status', () => {
     for (const status of ['draft', 'review', 'scheduled', 'open', 'settled'] as const) {
-      const html = renderWithQueries(<MarketReviewScreenCard market={{ ...base, status }} />);
+      const html = drawCard({ ...base, status });
       expect(byTestId(html, 'market-review-screen-card')?.attributes['data-status'], status).toBe(
         status,
       );
@@ -567,6 +571,61 @@ describe('MarketReviewScreenCard (#403, ADR-0225)', () => {
       );
       // The 검수 칸 itself is the screen's: nothing of it here.
       expect(byTestId(html, 'market-review'), status).toBeUndefined();
+      expect(testIdsStartingWith(html, 'market-review-revert'), status).toEqual([]);
+    }
+  });
+
+  it('keeps a 개장 예정 market’s notes on the detail, as the 검수 칸 draws them (ADR-0100)', () => {
+    // Opens 2026-11-10, closes 2026-11-20 (base), approved: its note until the close.
+    const scheduled: AdminMarket = {
+      ...inReview,
+      status: 'scheduled',
+      review: { ...inReview.review, pending: null },
+    };
+    const before = drawCard(scheduled, new Date('2026-11-15T00:00:00.000Z').getTime());
+    expect(byTestId(before, 'market-review-scheduled')?.text).toContain(
+      copy.adminMarketReviewScheduledNote,
+    );
+    expect(byTestId(before, 'market-review-close-passed')).toBeUndefined();
+    // Read after its close: the yellow warning that it never opens, in place of the note.
+    const lapsed = drawCard(scheduled, new Date('2026-11-21T00:00:00.000Z').getTime());
+    const warning = byTestId(lapsed, 'market-review-close-passed');
+    expect(warning?.text).toContain(copy.adminMarketReviewCloseLapsed);
+    expect(warning?.attributes.role).toBe('status');
+    expect(byTestId(lapsed, 'market-review-scheduled')).toBeUndefined();
+    // The way to 초안으로 되돌리기 it names: the 질문 검토 화면.
+    expect(byTestId(lapsed, 'market-review-screen-link')?.attributes.href).toBe(
+      `/admin/markets/reviews/${ID}`,
+    );
+    // A seed's 개장 예정 market: the seed note and its bulk screen, past its close too.
+    const seeded: AdminMarket = {
+      ...base,
+      status: 'scheduled',
+      scheduledOpenAt: null,
+      review: { ...base.review, editors: [], log: [] },
+    };
+    for (const readAt of ['2026-11-05T00:00:00.000Z', '2026-11-21T00:00:00.000Z']) {
+      const html = drawCard(seeded, new Date(readAt).getTime());
+      expect(byTestId(html, 'market-review-seed-scheduled')?.text, readAt).toContain(
+        copy.adminMarketReviewSeedScheduledNote,
+      );
+      expect(byTestId(html, 'market-review-seed-opening-link')?.attributes.href, readAt).toBe(
+        '/admin/markets/seed-opening',
+      );
+      expect(byTestId(html, 'market-review-close-passed'), readAt).toBeUndefined();
+      expect(byTestId(html, 'market-review-scheduled'), readAt).toBeUndefined();
+    }
+    // No note in any other status, whenever read.
+    for (const status of ['draft', 'review', 'open', 'closed'] as const) {
+      const html = drawCard(
+        { ...scheduled, status },
+        new Date('2026-11-21T00:00:00.000Z').getTime(),
+      );
+      expect(testIdsStartingWith(html, 'market-review-s'), status).toEqual([
+        'market-review-screen-card',
+        'market-review-screen-link',
+      ]);
+      expect(byTestId(html, 'market-review-close-passed'), status).toBeUndefined();
     }
   });
 });
