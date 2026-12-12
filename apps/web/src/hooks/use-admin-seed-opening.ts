@@ -31,8 +31,8 @@ export const seedOpeningReviewsKey = (batchId: string) =>
 const PAGES_MAX = 20;
 
 /**
- * `GET /admin/seed-opening`: the counts by state for the admin on screen as the preparer-to-be,
- * what the excluded ones miss, who created the eligible ones, and the latest batches. Another
+ * `GET /admin/seed-opening`: the counts by state (the same for every admin since ADR-0227), what
+ * the excluded ones miss, who created the eligible ones, and the latest batches. Another
  * category shows the last one's answer until its own comes (`keepPreviousData`, `isPlaceholderData`
  * meanwhile), so the two steps under it stay drawn — their runs live in them.
  */
@@ -51,9 +51,10 @@ export function useSeedOpening(categoryId: number | undefined) {
 }
 
 /**
- * Every seed 개장 예정 market in `state` under the category, the earliest close first, read through
- * to the last page. The prepare reads the eligible ones this way when it starts, so it sends what
- * the server counts at that moment; the screen lists the excluded ones
+ * Every seed market the tool takes (ADR-0227: the seed's unedited drafts, and the 개장 예정 markets
+ * of a seed before it, ADR-0210) in `state` under the category, the earliest close first, read
+ * through to the last page. The prepare reads the eligible ones this way when it starts, so it
+ * sends what the server counts at that moment; the screen lists the excluded ones
  * (`useSeedOpeningCandidates`).
  */
 export async function readSeedOpeningCandidates(

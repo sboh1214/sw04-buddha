@@ -43,7 +43,6 @@ import {
   defaultBatchId,
   fillText,
   liquidityOffDefaults,
-  preparedByOperator,
   runChunks,
   seedOpeningRefusalText,
   seedOpeningRunFailure,
@@ -99,9 +98,9 @@ export function SeedOpeningApprove(props: ApproveProps) {
  * prepared it and its requests by status, its pending reviews as the checklist needs them, then
  * the checklist confirmed once and one reason for them all — for this batch alone: another batch
  * shown, or a run ended, starts them empty again, as the single approval's dialog does each time.
- * The admin who prepared the batch does not approve it here, so the button waits for another (the
- * tool's own two-admin turn, until P12 #405 — ADR-0219 I-5). The single approval each market goes
- * through is one admin's (ADR-0219) and refuses no creator or editor: a market the admin on screen
+ * Any admin approves it, the one who prepared it too (ADR-0227; the tool's two-admin turn of
+ * ADR-0213 is gone, ADR-0219 I-5): the single approval each market goes through is one admin's
+ * (ADR-0219, M15-D40) and refuses no creator, editor or submitter, and a market the admin on screen
  * created is only marked so in its row. Confirmed,
  * the pending reviews as loaded go SEED_OPENING_CHUNK_MAX at a time naming the admin on screen; a
  * 429 waits and goes on, any other refusal of a whole request ends the run, and 이어서 보내기 sends
@@ -161,7 +160,6 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
     onActiveChange(running);
     return () => onActiveChange(false);
   }, [running, onActiveChange]);
-  const preparer = preparedByOperator(batch, operatorId);
   const rows = reviews.data ?? [];
   const stopped = () => stop.current || gone.current;
 
@@ -261,14 +259,6 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
               }}
             />
             {batch !== undefined && <BatchFacts batch={batch} />}
-            {preparer && (
-              <Alert.Root status="info" role="status" data-testid="seed-opening-approve-preparer">
-                <Alert.Indicator />
-                <Alert.Content>
-                  <Alert.Description>{copy.adminSeedOpeningApproverIsPreparer}</Alert.Description>
-                </Alert.Content>
-              </Alert.Root>
-            )}
             <ReviewsTable
               rows={rows}
               operatorId={operatorId}
@@ -296,11 +286,7 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
                   alignSelf="start"
                   size="sm"
                   disabled={
-                    operatorId === undefined ||
-                    preparer ||
-                    !draft.ready ||
-                    rows.length === 0 ||
-                    running
+                    operatorId === undefined || !draft.ready || rows.length === 0 || running
                   }
                   onClick={() => {
                     if (batchId === null) return;
@@ -370,9 +356,7 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
           body={copy.adminSeedOpeningApproveConfirmBody}
           confirmLabel={copy.adminSeedOpeningApproveRun}
           pending={false}
-          confirmDisabled={
-            operatorId === undefined || preparer || !draft.ready || rows.length === 0
-          }
+          confirmDisabled={operatorId === undefined || !draft.ready || rows.length === 0}
           refusal={null}
           onClose={() => setConfirming(null)}
           onConfirm={() => {
@@ -553,8 +537,7 @@ function ReviewRows({
         <Table.Body>
           {rows.map((row) => {
             // The creator alone, a record that stops no approval (ADR-0219): every row of a batch
-            // names its preparer as `requestedBy`, and the card's notice says the preparer never
-            // approves it on this screen.
+            // names its preparer as `requestedBy`, who may approve it too (ADR-0227).
             const own = operatorId !== undefined && row.createdBy.id === operatorId;
             return (
               <Table.Row

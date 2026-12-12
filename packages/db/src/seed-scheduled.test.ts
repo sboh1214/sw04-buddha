@@ -105,10 +105,11 @@ describe('the seed status event (ADR-0210)', () => {
 
 /**
  * The writers of the events that tell a seed 개장 예정 market (ADR-0210): `created` into anything
- * but a draft, and `seed_scheduled`, come from the seed alone, and `seed_withdrawn` from the
- * withdraw alone — so `isSeedScheduledEvent` cannot match a row another writer left.
+ * but a draft, and `seed_scheduled`, came from a seed before ADR-0227 alone and come from no writer
+ * since (M15-D15: the seed inserts drafts), and `seed_withdrawn` from the withdraw alone — so
+ * `isSeedScheduledEvent` cannot match a row another writer left, nor a new one.
  */
-describe('the writers of the seed events (ADR-0210)', () => {
+describe('the writers of the seed events (ADR-0210, ADR-0227)', () => {
   const root = fileURLToPath(new URL('../../..', import.meta.url));
   function sources(dir: string): string[] {
     const out: string[] = [];
@@ -129,20 +130,23 @@ describe('the writers of the seed events (ADR-0210)', () => {
       .map((path) => relative(root, path).split('\\').join('/'))
       .sort();
 
-  it('writes created in the admin create and the seed, seed_scheduled in the promotion alone', () => {
+  it('writes created in the admin create and the seed, seed_scheduled nowhere (ADR-0227)', () => {
     expect(writing(/type: 'created'/)).toEqual([
       'apps/api/src/markets/market-admin.service.ts',
       'packages/db/src/seed-display.ts',
       'packages/db/src/seed.ts',
     ]);
-    expect(writing(/type: 'seed_scheduled'/)).toEqual(['packages/db/src/seed-display.ts']);
+    expect(writing(/type: 'seed_scheduled'/)).toEqual([]);
     expect(writing(/type: 'seed_withdrawn'/)).toEqual(['packages/db/src/seed-scheduled.ts']);
   });
 
-  it('inserts a market SCHEDULED in the seed display step alone', () => {
-    // The admin create and the seed's drafts write `created` to a draft; only the display insert
-    // writes it to SCHEDULED, with the seed payload.
-    expect(writing(/toStatus: 'scheduled'/)).toEqual(['packages/db/src/seed-display.ts']);
+  it('inserts no market SCHEDULED: the admin create and both seed steps write drafts (ADR-0227)', () => {
+    expect(writing(/toStatus: 'scheduled'/)).toEqual([]);
+    expect(writing(/toStatus: 'draft'/)).toEqual([
+      'apps/api/src/markets/market-admin.service.ts',
+      'packages/db/src/seed-display.ts',
+      'packages/db/src/seed.ts',
+    ]);
   });
 });
 
@@ -369,8 +373,9 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 market (ADR-0210, docker t
   describe('the allocation backstop', () => {
     it('allocates nothing to a market whose status event is the seed one, liquidity or not', async () => {
       // A draft with a liquidity version, moved into SCHEDULED by a seed-shaped event: what the
-      // promotion never does (it takes untouched drafts alone), held here to show that even then
-      // the initial allocation, and so the open, refuses it.
+      // promotion of a seed before ADR-0227 never did (it took untouched drafts alone), written
+      // here by hand (the lifecycle has no draft → scheduled edge since ADR-0227) to show that even
+      // then the initial allocation, and so the open, refuses it.
       const draft = await createMarket(t.db, {
         createdBy: adminId,
         status: 'draft',
@@ -404,15 +409,23 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 market (ADR-0210, docker t
             safetyTicks: 1,
           },
         });
-        await transitionMarket(tx, {
-          marketId: draft.id,
-          from: 'draft',
-          to: 'scheduled',
-          type: 'seed_scheduled',
-          actorId: adminId,
-          payload: { ...SEED_SCHEDULED_PAYLOAD },
-          at: await clockTimestamp(tx),
-        });
+        const at = await clockTimestamp(tx);
+        const [promoted] = await tx
+          .insert(marketEvents)
+          .values({
+            marketId: draft.id,
+            type: 'seed_scheduled',
+            actorId: adminId,
+            fromStatus: 'draft',
+            toStatus: 'scheduled',
+            payload: { ...SEED_SCHEDULED_PAYLOAD },
+            createdAt: at,
+          })
+          .returning({ id: marketEvents.id });
+        await tx
+          .update(markets)
+          .set({ status: 'scheduled', statusEventId: promoted!.id, updatedAt: at })
+          .where(eq(markets.id, draft.id));
       });
       const result = await t.db.transaction((tx) =>
         allocateMarketMakerInitial(tx, { marketId: draft.id, liquidityVersion: 1 }),

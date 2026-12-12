@@ -21,6 +21,10 @@
       "types": "./dist/test/index.d.ts",
       "default": "./dist/test/index.js"
     },
+    "./test/seed": {
+      "types": "./dist/test/seed.d.ts",
+      "default": "./dist/test/seed.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

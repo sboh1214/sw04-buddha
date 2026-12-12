@@ -48,13 +48,14 @@ import { E2E_CONSENT_VERSIONS } from './consent-versions';
  *
  * The market is created per run, never taken from `pnpm db:seed`. The seed's markets are drafts
  * waiting for review (#125) with absolute KST close times, so a spec pinned to them would pass
- * today and rot on a date nobody will connect to the failure. Since ADR-0210 the seed also makes
- * its untouched drafts that close more than a day after it runs public as 개장 예정 (no liquidity,
- * never opened, taken back to drafts at their close): they show in 검색, tag searches, pickers and
- * the home's 개장 예정 section on 전체 and their categories, so a spec must not count public SCHEDULED
- * markets, or the 개장 예정 cards of 전체 or a category, without isolating its own (a fresh tag, its own
- * category). The two things a spec still needs from the seed are the bootstrap admins (PLAN 10.5 —
- * two since #171, as the two-person rule needs
+ * today and rot on a date nobody will connect to the failure. Since ADR-0227 a fresh or reset seed
+ * inserts every seed market as a draft, which no member list shows. Only a database seeded before
+ * it (ADR-0210) may still hold seed 개장 예정 markets (no liquidity, never opened, taken back to
+ * drafts at their close): they show in 검색, tag searches, pickers and the home's 개장 예정 section
+ * on 전체 and their categories, so on a database kept between runs a spec must not count public
+ * SCHEDULED markets, or the 개장 예정 cards of 전체 or a category, without isolating its own (a fresh
+ * tag, its own category). The two things a spec still needs from the seed are the bootstrap admins
+ * (PLAN 10.5 — two since #171, as the two-person rule needs
  * distinct admins in every environment), which no route can make, and the category tree: an admin
  * route makes categories since #17, but the specs file their markets under the seed's own tree
  * (`createDraftMarket`) and leave it as it is for the other workers. Both are named in the error a
@@ -1735,10 +1736,10 @@ export async function openThroughReview(
  * hours after that — the market an operator's cancel takes (#20, ADR-0117) and a member may watch
  * (#89). cancel.spec.ts' and market-notifications.spec.ts'. `topLevelCategory` and `group` are
  * `createOpenMarket`'s: home.spec.ts files one under its own category to find it in the home's
- * 개장 예정 section (ADR-0210), on 마감 임박 — before every seed market's on a freshly seeded
- * database (the seed puts its own up as 개장 예정 only when their close is more than a day away,
- * and they stay until it), not always on one kept between runs, so that spec checks the order
- * against the API and presses the section's 더 보기 until the card shows.
+ * 개장 예정 section (ADR-0210), on 마감 임박 — first on a database seeded since ADR-0227 (the seed
+ * inserts drafts only, so the section holds only what specs made), not always on one seeded
+ * before it and kept between runs (its seed 개장 예정 markets stay until their close), so that
+ * spec checks the order against the API and presses the section's 더 보기 until the card shows.
  */
 export async function createScheduledMarket(
   admin: APIRequestContext,

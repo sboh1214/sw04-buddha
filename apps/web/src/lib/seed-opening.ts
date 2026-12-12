@@ -9,6 +9,7 @@ import {
   PRICE_PROTECTION_TICKS_SETTING,
   SEED_OPENING_NOT_IN_BATCH,
   SEED_OPENING_OTHER_ADMIN_BATCH,
+  SEED_OPENING_STATES,
   START_COIN_SETTING,
   type MarketLiquiditySettings,
   type OpenItem,
@@ -42,12 +43,12 @@ import { marketMakerReason } from './market-maker';
 import { reviewFailure, reviewReasonDraft } from './market-review';
 
 /**
- * 시드 시장 일괄 개장 (ADR-0213; the owner's request and answers of 2026-12-08, "Bulk admin tool"):
- * what the screen at `/admin/markets/seed-opening` decides without drawing — the category it is
- * narrowed to, the prepare form's draft, the chunked run both steps share (a 429 waits and goes on,
- * any other refusal of a whole request ends the run), the tallies of what came back, and the words
- * for each state, skip, refusal and wait. The server decides every market (SeedOpeningService):
- * nothing here judges one.
+ * 시드 시장 일괄 개장 (ADR-0213; the owner's request and answers of 2026-12-08, "Bulk admin tool";
+ * the seed's drafts and one admin since ADR-0227): what the screen at `/admin/markets/seed-opening`
+ * decides without drawing — the category it is narrowed to, the prepare form's draft, the chunked
+ * run both steps share (a 429 waits and goes on, any other refusal of a whole request ends the
+ * run), the tallies of what came back, and the words for each state, skip, refusal and wait. The
+ * server decides every market (SeedOpeningService): nothing here judges one.
  */
 
 /** `?categoryId=`: a positive whole number, or no narrowing. */
@@ -335,14 +336,6 @@ export function summarizeApprove(results: readonly SeedOpeningApproveResult[]): 
   };
 }
 
-/** Whether the admin on screen prepared `batch`: the one admin its approval never takes. */
-export function preparedByOperator(
-  batch: Pick<AdminSeedOpeningBatch, 'preparedBy'> | undefined,
-  operatorId: string | undefined,
-): boolean {
-  return batch !== undefined && operatorId !== undefined && batch.preparedBy.id === operatorId;
-}
-
 /**
  * The toast a prepare run that sent every chunk ends with: a success only when every market was
  * submitted (now or by an earlier send of the batch); with some left as they were or refused, how
@@ -444,7 +437,15 @@ export function defaultBatchId(batches: readonly AdminSeedOpeningBatch[]): strin
 
 // ---- words ------------------------------------------------------------------------------------
 
-/** Each state's line in the counts, as the prepare treats it. */
+/**
+ * The states the counts show, in SEED_OPENING_STATES order: every one but `no_approver`, which the
+ * server never counts since ADR-0227 (the tool is one admin's) and keeps in the contract alone.
+ */
+export const SEED_OPENING_SHOWN_STATES: readonly SeedOpeningState[] = SEED_OPENING_STATES.filter(
+  (state) => state !== 'no_approver',
+);
+
+/** Each state's line in the counts, as the prepare treats it (`no_approver`'s is never shown). */
 export const SEED_OPENING_STATE_LABEL: Readonly<Record<SeedOpeningState, string>> = {
   eligible: copy.adminSeedOpeningCountEligible,
   touched: copy.adminSeedOpeningCountTouched,

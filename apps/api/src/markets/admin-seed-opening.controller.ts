@@ -36,14 +36,16 @@ import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { SeedOpeningService } from './seed-opening.service.js';
 
 /**
- * 시드 시장 일괄 개장 (ADR-0213; the owner's request and answers of 2026-12-08): the seed's 개장 예정
- * markets (ADR-0210) prepared by one admin and approved by another, in chunks, through the single
- * review's own writes and rules (SeedOpeningService). Guards run in order: SessionGuard (401
+ * 시드 시장 일괄 개장 (ADR-0213; the owner's request and answers of 2026-12-08; ADR-0227): the seed's
+ * drafts (ADR-0227) and the 개장 예정 markets a seed before it made (ADR-0210) prepared and
+ * approved in chunks — by one admin, or two (ADR-0219, M15-D40) — through the single review's own
+ * writes and rules (SeedOpeningService). Guards run in order: SessionGuard (401
  * without a session, 403 for a foreign Origin on a mutation), AdminGuard (403 for a member),
  * OnboardedGuard (409 ONBOARDING_REQUIRED for an admin that has not finished the onboarding,
  * ADR-0072). Both writes name the admin on screen (`expectedAccountId`, ADR-0092), refused before
  * anything is read; their records are the single routes' (admin-audit.test): the prepare's
- * `market_revert`, `market_update` (two) and `market_submit` each carry `bulkBatchId`, as does its
+ * `market_revert` (a 개장 예정 market's alone), `market_update` (two) and `market_submit` each carry
+ * `bulkBatchId`, as does its
  * `market_review` request's immutable payload; the approval's `market_approve` is the unchanged
  * single approval's and names the batch only through its `approvalId` (that request). No route
  * here opens a market directly: an approval opens one whose scheduled open has come, as the single
@@ -60,38 +62,36 @@ export class AdminSeedOpeningController {
   @ApiOperation({
     operationId: 'adminGetSeedOpening',
     summary:
-      "The seed's scheduled markets by bulk-opening state for the reading admin as the " +
-      'preparer (eligible, touched, no approver, closing within the margin, open items ' +
-      'missing, a date that shows the result known, validation warnings), what the excluded ' +
-      'ones miss, who created the eligible ones and the latest ' +
-      'prepare batches; categoryId narrows it to a category and its sub-categories',
+      "The seed's unedited drafts and seed-scheduled markets by bulk-opening state (eligible, " +
+      'touched, closing within the margin, open items missing, a date that shows the result ' +
+      'known, validation warnings; the no-approver state is not counted since ADR-0227), what the ' +
+      'excluded ones miss, who created the eligible ones and the latest prepare batches; ' +
+      'categoryId narrows it to a category and its sub-categories',
   })
   // No `@ApiQuery`: `seedOpeningQuerySchema` has no component id, so swagger expands it.
   @ApiData(adminSeedOpeningSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
   adminGetSeedOpening(
-    @CurrentUser() admin: SessionUser,
     @Query({ schema: seedOpeningQuerySchema }) query: SeedOpeningQuery,
   ): Promise<AdminSeedOpening> {
-    return this.seedOpening.summary(admin.id, query);
+    return this.seedOpening.summary(query);
   }
 
   @Get('candidates')
   @ApiOperation({
     operationId: 'adminListSeedOpeningCandidates',
     summary:
-      "The seed's scheduled markets in one bulk-opening state, the earliest close first; " +
-      'categoryId narrows them to a category and its sub-categories',
+      "The seed's unedited drafts and seed-scheduled markets in one bulk-opening state, the " +
+      'earliest close first; categoryId narrows them to a category and its sub-categories',
   })
   // No `@ApiQuery`: `seedOpeningCandidatesQuerySchema` has no component id (an extension of the
   // cursor query), so swagger expands it into its parameters itself.
   @ApiPageOf(adminSeedOpeningCandidateSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
   async adminListSeedOpeningCandidates(
-    @CurrentUser() admin: SessionUser,
     @Query({ schema: seedOpeningCandidatesQuerySchema }) query: SeedOpeningCandidatesQuery,
   ): Promise<ApiPage<AdminSeedOpeningCandidate>> {
-    const { items, nextCursor } = await this.seedOpening.candidates(admin.id, query);
+    const { items, nextCursor } = await this.seedOpening.candidates(query);
     return new ApiPage(items, { nextCursor });
   }
 
@@ -100,9 +100,10 @@ export class AdminSeedOpeningController {
   @ApiOperation({
     operationId: 'adminPrepareSeedOpening',
     summary:
-      'Prepare up to 25 seed-scheduled markets of one batch, each in its own transaction: back ' +
-      'to a draft, the scheduled open, liquidity version 1 and the review submission, or left ' +
-      'as it was with why; per-market results in the order sent',
+      'Prepare up to 25 seed markets of one batch (unedited seed drafts, seed-scheduled ' +
+      'markets), each in its own transaction: back to a draft (a seed-scheduled one), the ' +
+      'scheduled open, liquidity version 1 and the review submission, or left as it was with ' +
+      'why; per-market results in the order sent',
   })
   @ApiData(seedOpeningPrepareAnswerSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
@@ -141,7 +142,9 @@ export class AdminSeedOpeningController {
     operationId: 'adminApproveSeedOpening',
     summary:
       "Approve up to 25 of a batch's pending reviews with one confirmed checklist and reason, " +
-      'each through the single approval (which opens a market whose scheduled open has come) ' +
+      'each through the single approval, by any admin, the preparer too (which names the ' +
+      'approver the assigned admin of a market storing none and opens a market whose ' +
+      'scheduled open has come) ' +
       'with no warningReason, so a market the automatic validation warns on or finds an error ' +
       'in is refused and stays in review; per-market results in the order sent',
   })

@@ -9,6 +9,7 @@ import {
   detailCopyTestId,
   expect,
   freshTag,
+  kstLocalOf,
   meOf,
   secondAdminAccount,
   sendBackToDraft,
@@ -18,17 +19,23 @@ import {
 import { seedOpeningFixture } from './seed-opening-fixture';
 
 /**
- * 시드 시장 일괄 개장 (ADR-0213; the owner's answer of 2026-12-08, "Bulk admin tool"): the seed's
- * 개장 예정 markets (ADR-0210) — public, reviewed by nobody, never opening as they are — opened by
- * two admins. Admin 1 (`admin`), who created them as the seed admin, reaches the screen from the
- * market list and from a seed market's 검수 note, narrows it to the spec's own category, reads the
- * counts (two eligible, one closing within 48 hours left out and listed), types the liquidity and
- * the reason, and confirms 일괄 준비 with its phrase: one request for both markets naming the
- * admin on screen, both 검수 중 — off the public screens — and this screen turns admin 1's approval
- * of the batch it prepared off (the tool's two-admin turn until P12 #405, ADR-0219 I-5; the
- * single review would take it). Admin 2 (`secondAdmin`) picks the batch, reads its two reviews,
+ * 시드 시장 일괄 개장 (ADR-0213; the owner's answer of 2026-12-08, "Bulk admin tool"; ADR-0227).
+ *
+ * The first test: the seed's 개장 예정 markets of a seed before ADR-0227 (ADR-0210) — public,
+ * reviewed by nobody, never opening as they are — opened by two admins, as two still may. Admin 1
+ * (`admin`), who created them as the seed admin, reaches the screen from the market list and from
+ * a seed market's 검수 note, narrows it to the spec's own category, reads the counts (two eligible,
+ * one closing within 48 hours left out and listed), types the liquidity and the reason, and
+ * confirms 일괄 준비 with its phrase: one request for both markets naming the admin on screen, both
+ * 검수 중 — off the public screens — and the batch is admin 1's to approve too (ADR-0227: no notice
+ * sends it to another admin). Admin 2 (`secondAdmin`) picks the batch, reads its two reviews,
  * confirms the checklist once with a reason and approves: the scheduled open (now, to the minute)
  * has passed, so both open in the approval, and the 검수 기록 of each names admin 2.
+ *
+ * The second (#405 AC2, M15-D15·D40): the seed's drafts as the seed inserts them since ADR-0227 —
+ * no member sees them — prepared and approved by admin 1 alone, the scheduled open a day ahead:
+ * each becomes 개장 예정 by its own approved review, with its own 검수 기록 naming admin 1, who
+ * becomes its 담당 관리자.
  *
  * Scoped so no other spec sees it: the markets are made in a top-level category of this run's
  * (with one sub-category), which the admin API adds last among the top-level ones — behind every
@@ -220,13 +227,12 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       expect((await request.get(`/api/v1/markets/${a.slug}`)).status()).toBe(404);
       expect((await request.get(`/api/v1/markets/${b.slug}`)).status()).toBe(404);
 
-      // On this screen the preparer does not approve its batch: the button is off under a note.
+      // The batch is the preparer's to approve too (ADR-0227): no notice sends it to another
+      // admin, and the button waits for the checklist and the reason alone. Admin 2 approves it.
       const approve = page.getByTestId('seed-opening-approve');
       await expect(approve.getByTestId('seed-opening-batch')).toHaveValue(sent.batchId);
-      await expect(approve.getByTestId('seed-opening-approve-preparer')).toHaveText(
-        copy.adminSeedOpeningApproverIsPreparer,
-      );
-      await expect(approve.getByTestId('seed-opening-approve-submit')).toBeDisabled();
+      await expect(approve.getByTestId('seed-opening-approve-submit')).toHaveText('2개 일괄 승인');
+      await expect(approve).not.toContainText('다른 관리자가 승인');
 
       // --- admin 2: the batch's two reviews, the checklist once, one reason.
       const secondPage = await approver.newPage();
@@ -240,7 +246,6 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
       await expect(card.getByTestId(`seed-opening-review-${b.id}`)).toBeVisible();
       await expect(card.getByTestId('seed-opening-review-own')).toHaveCount(0);
-      await expect(card.getByTestId('seed-opening-approve-preparer')).toHaveCount(0);
       const approveSubmit = card.getByTestId('seed-opening-approve-submit');
       await expect(approveSubmit).toHaveText('2개 일괄 승인');
       await expect(approveSubmit).toBeDisabled();
@@ -350,6 +355,155 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       for (const id of made) await sendBackToDraft(admin, id);
       await hideCategory(admin, top.id);
       await secondContext?.close().catch(() => undefined);
+      await fixture?.close().catch(() => undefined);
+    }
+  });
+  test('관리자 한 명이 시드 초안 여러 개를 일괄 준비하고 그대로 일괄 승인하면 모두 개장 예정이 되고 시장마다 승인 기록이 남는다 (ADR-0227)', async ({
+    admin,
+    page,
+    request,
+  }) => {
+    test.slow();
+    const tag = freshTag();
+    const first = await meOf(admin);
+    const top = await addCategory(admin, `e2e-seedd-${tag}`, `초안 ${tag}`, null);
+    const made: string[] = [];
+    let fixture: Awaited<ReturnType<typeof seedOpeningFixture>> | undefined;
+    try {
+      const seeding = await seedOpeningFixture();
+      fixture = seeding;
+      const leaf = await addCategory(admin, `e2e-seedd-${tag}-a`, `초안 세부 ${tag}`, top.id);
+      const draft = async (key: string) => {
+        const market = await seeding.seedDraft({
+          createdBy: first.id,
+          categoryId: leaf.id,
+          closeAt: Date.now() + 7 * DAY_MS,
+          slug: `e2e-${tag}-d${key}`,
+          title: `시드 초안 일괄 ${key.toUpperCase()} ${tag}`,
+        });
+        made.push(market.id);
+        return market;
+      };
+      const drafts = [await draft('a'), await draft('b'), await draft('c')];
+      const ids = drafts.map((market) => market.id).sort();
+      // A seed draft is no member's (N07 §1, M15-D15).
+      for (const market of drafts) {
+        expect((await request.get(`/api/v1/markets/${market.slug}`)).status()).toBe(404);
+      }
+
+      // --- admin 1 alone: the counts, the same for every admin, never `no_approver`.
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto(`/admin/markets/seed-opening?categoryId=${String(top.id)}`);
+      await expect(page.getByTestId('admin-seed-opening')).toContainText(
+        copy.adminSeedOpeningRuleOneAdmin,
+      );
+      await expect(page.getByTestId('seed-opening-count-eligible-value')).toHaveText('3개');
+      await expect(page.getByTestId('seed-opening-count-no_approver')).toHaveCount(0);
+
+      // --- 1단계: a scheduled open a day ahead, so the approval leaves them 개장 예정.
+      const prepare = page.getByTestId('seed-opening-prepare');
+      const openAt = new Date(Math.floor(Date.now() / 60_000) * 60_000 + DAY_MS).toISOString();
+      await prepare.getByTestId('seed-opening-open-at').fill(kstLocalOf(openAt));
+      for (const [field, value] of Object.entries(TEST_MARKET_LIQUIDITY)) {
+        await prepare.getByTestId(`market-liquidity-input-${field}`).fill(String(value));
+      }
+      await prepare
+        .getByTestId('seed-opening-prepare-reason')
+        .fill(`시드 초안을 일괄 개장합니다 ${tag}`);
+      const submit = prepare.getByTestId('seed-opening-prepare-submit');
+      await expect(submit).toHaveText('3개 일괄 준비');
+      await submit.click();
+      const dialog = page.getByTestId('seed-opening-prepare-dialog');
+      await dialog.getByTestId('seed-opening-prepare-confirmation').fill('일괄 준비');
+      const prepared = nextBulkWrite(page, '/admin/seed-opening/prepare');
+      await dialog.getByTestId('seed-opening-prepare-dialog-confirm').click();
+      const sent = (await prepared).postDataJSON() as {
+        batchId: string;
+        marketIds: string[];
+        scheduledOpenAt: string;
+        expectedAccountId: string;
+      };
+      expect([...sent.marketIds].sort()).toEqual(ids);
+      expect(sent.scheduledOpenAt).toBe(openAt);
+      expect(sent.expectedAccountId).toBe(first.id);
+      await expect(page.getByText('3개를 검수 제출했습니다.')).toBeVisible();
+      await expect(page.getByTestId('seed-opening-count-eligible-value')).toHaveText('0개');
+
+      // --- 2단계: the same admin approves the batch it prepared, of markets it created.
+      const card = page.getByTestId('seed-opening-approve');
+      await expect(card.getByTestId('seed-opening-batch')).toHaveValue(sent.batchId);
+      await expect(card.getByTestId('seed-opening-batch-counts')).toContainText('검수 대기 3');
+      // Its own markets, marked as a record that stops nothing (ADR-0219).
+      await expect(card.getByTestId('seed-opening-review-own')).toHaveCount(3);
+      const approveSubmit = card.getByTestId('seed-opening-approve-submit');
+      await expect(approveSubmit).toHaveText('3개 일괄 승인');
+      for (const item of REVIEW_CHECKLIST) {
+        const box = card.getByTestId(`market-review-check-${item}`);
+        await box.click();
+        await expect(box).toHaveAttribute('data-state', 'checked');
+      }
+      await card
+        .getByTestId('market-review-approve-reason')
+        .fill(`체크리스트를 모두 확인했습니다 ${tag}`);
+      await expect(approveSubmit).toBeEnabled();
+      await approveSubmit.click();
+      const approved = nextBulkWrite(page, `/admin/seed-opening/batches/${sent.batchId}/approve`);
+      await page
+        .getByTestId('seed-opening-approve-dialog')
+        .getByTestId('seed-opening-approve-dialog-confirm')
+        .click();
+      const approval = (await approved).postDataJSON() as {
+        items: { marketId: string; requestId: string }[];
+        expectedAccountId: string;
+      };
+      expect(approval.items.map((item) => item.marketId).sort()).toEqual(ids);
+      expect(approval.expectedAccountId).toBe(first.id);
+      await expect(card.getByTestId('seed-opening-approve-run')).toHaveAttribute(
+        'data-phase',
+        'done',
+      );
+      await expect(card.getByTestId('seed-opening-approve-opened')).toHaveText('0개가 열렸습니다.');
+      await expect(card.getByTestId('seed-opening-approve-waiting')).toContainText(
+        '3개는 개장 예정으로 기다립니다.',
+      );
+
+      // --- each 개장 예정, public as such, by its own approved review whose approver — admin 1 —
+      // is its 담당 관리자 (M15-D40); no 되돌리기 before the submission (a draft already).
+      for (const market of drafts) {
+        const shown = await dataOf<Market>(await request.get(`/api/v1/markets/${market.slug}`));
+        expect(shown.status).toBe('scheduled');
+        const held = await dataOf<AdminMarket>(
+          await admin.get(`/api/v1/admin/markets/${market.id}`),
+        );
+        expect(held.status).toBe('scheduled');
+        expect(held.assignedAdmin).toMatchObject({ id: first.id, source: 'assigned' });
+        expect(
+          held.review.log.map((entry) => [entry.type, entry.actor?.id ?? null, entry.toStatus]),
+        ).toEqual([
+          ['approved', first.id, 'scheduled'],
+          ['submitted', first.id, 'review'],
+        ]);
+      }
+      await page.goto(`/admin/markets/reviews/${drafts[0]!.id}`);
+      await expect(page.getByTestId('market-review-screen-status')).toHaveText(
+        copy.marketStatusScheduled,
+      );
+      await expect(page.getByTestId('market-review-log-0')).toHaveAttribute(
+        'data-type',
+        'approved',
+      );
+      await expect(page.getByTestId('market-review-log-0-actor')).toHaveText(
+        first.profile.nickname,
+      );
+      await expect(page.getByTestId('market-review-log-1')).toHaveAttribute(
+        'data-type',
+        'submitted',
+      );
+    } finally {
+      // 개장 예정 or in review back to a draft, then the category hidden: nothing of this run stays
+      // public on a kept database.
+      for (const id of made) await sendBackToDraft(admin, id);
+      await hideCategory(admin, top.id);
       await fixture?.close().catch(() => undefined);
     }
   });

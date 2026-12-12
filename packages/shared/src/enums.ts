@@ -282,9 +282,11 @@ export const marketResultSchema = z.enum(MARKET_RESULTS).meta({ id: 'MarketResul
 export const MARKET_EVENT_TYPES = [
   /**
    * → draft: the row is written (`to_status` only) — the admin create (payload the body) or the
-   * seed (payload `{source: 'seed'}`). Since ADR-0210 also → scheduled for a seed 개장 예정 market
-   * the seed inserts public (`SEED_DISPLAY_MARKETS`, @buddha/db), payload `{source: 'seed',
-   * decision: 'ADR-0210'}`: no other writer puts a new row in SCHEDULED (`isSeedScheduledEvent`).
+   * seed (payload `{source: 'seed'}`, SEED_DRAFT_PAYLOAD). A seed before ADR-0227 also wrote it →
+   * scheduled for a seed 개장 예정 market it inserted public (`SEED_DISPLAY_MARKETS`, @buddha/db),
+   * payload `{source: 'seed', decision: 'ADR-0210'}`, and no other writer did
+   * (`isSeedScheduledEvent`). History only since ADR-0227 (M15-D15): the seed inserts drafts only
+   * and no writer puts a new row in SCHEDULED.
    */
   'created',
   /**
@@ -460,12 +462,13 @@ export const MARKET_EVENT_TYPES = [
    */
   'seed_withdrawn',
   /**
-   * draft → scheduled: the seed made one of its own untouched drafts public as 개장 예정 (ADR-0210;
-   * `promoteSeedDrafts`, @buddha/db seed-display.ts) — the actor is the seed admin, as on its
-   * 'created'. Only a SEED_MARKETS draft whose one event is the seed's 'created', with no review
-   * request, no admin record, no liquidity setting and its close more than a day ahead; its
-   * scheduled open is cleared, so it never opens as seeded. Payload `{source: 'seed', decision:
-   * 'ADR-0210'}`. The one writer of the draft → scheduled edge (MARKET_LIFECYCLE_TRANSITIONS).
+   * draft → scheduled: a seed before ADR-0227 made one of its own untouched drafts public as 개장
+   * 예정 (ADR-0210) — the actor is the seed admin, as on its 'created'. Only a SEED_MARKETS draft
+   * whose one event was the seed's 'created', with no review request, no admin record, no liquidity
+   * setting and its close more than a day ahead; its scheduled open was cleared, so it never opens
+   * as seeded. Payload `{source: 'seed', decision: 'ADR-0210'}`. History only since ADR-0227
+   * (M15-D15): the seed promotes nothing and the lifecycle has no draft → scheduled edge, so no
+   * writer makes one.
    */
   'seed_scheduled',
   /**

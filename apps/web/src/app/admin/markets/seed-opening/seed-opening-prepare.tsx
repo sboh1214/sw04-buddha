@@ -170,7 +170,7 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
         ),
       stopped,
     });
-    // Markets left 개장 예정 for 검수 중 whether or not the card is still drawn.
+    // Markets left 개장 예정 or a draft for 검수 중 whether or not the card is still drawn.
     const refreshed = invalidateAfterSeedOpening(queryClient);
     if (gone.current) return;
     if (end.kind === 'failed' && sessionChanged(end.error)) {

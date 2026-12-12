@@ -14,7 +14,7 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
-import { SEED_OPENING_STATES, type SeedOpeningState } from '@buddha/shared';
+import { type SeedOpeningState } from '@buddha/shared';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -35,6 +35,7 @@ import {
 } from '@/lib/release-settings';
 import {
   SEED_OPENING_READINESS_KEYS,
+  SEED_OPENING_SHOWN_STATES,
   SEED_OPENING_STATE_LABEL,
   fillText,
   openItemLine,
@@ -57,15 +58,16 @@ const COUNT_OF: Readonly<Record<SeedOpeningState, keyof Summary['counts']>> = {
 };
 
 /**
- * 시드 시장 일괄 개장 (ADR-0213; the owner's answer of 2026-12-08, "Bulk admin tool"): the seed's
- * 개장 예정 markets (ADR-0210), which no review published and which never open as they are, opened
- * in two steps by two admins — 1단계 일괄 준비 (each market back to a draft, one scheduled open,
- * liquidity version 1, submitted for review, each in its own transaction) and 2단계 일괄 승인 (one
- * batch's reviews approved with the checklist confirmed once). Above them the rules, the category
- * the screen is narrowed to (`?categoryId=`, to open in parts), what to check before opening (the
- * release settings the open and the trading after it read, and the treasury), and the counts by
- * state as the server judges them for the admin on screen as the preparer-to-be, with the
- * excluded markets listed by why. Not in the menu: the market list and the seed note of a market's
+ * 시드 시장 일괄 개장 (ADR-0213; the owner's answer of 2026-12-08, "Bulk admin tool"; ADR-0227): the
+ * seed's drafts (ADR-0227, M15-D15: the seed inserts drafts) and the 개장 예정 markets a seed before
+ * it published without a review (ADR-0210), opened in two steps that one admin may take both of
+ * (ADR-0219, M15-D40) — 1단계 일괄 준비 (a 개장 예정 market back to a draft, then each one
+ * scheduled open, liquidity version 1, submitted for review, each in its own transaction) and
+ * 2단계 일괄 승인 (one batch's reviews approved with the checklist confirmed once). Above them the
+ * rules, the category the screen is narrowed to (`?categoryId=`, to open in parts), what to check
+ * before opening (the release settings the open and the trading after it read, and the treasury),
+ * and the counts by state as the server judges them, the same for every admin, with the excluded
+ * markets listed by why. Not in the menu: the market list and the seed note of a market's
  * 검수 link here (I-7). Access is checked in the admin layout; the API checks it on every call.
  *
  * The two steps hold their run (the markets sent, what came back, 이어서 보내기) in their own
@@ -89,7 +91,7 @@ export function AdminSeedOpening({ categoryId }: { categoryId: number | undefine
           {copy.adminSeedOpeningIntro}
         </Text>
         <Stack as="ul" gap="1" fontSize="sm" ps="5" listStyleType="disc">
-          <li>{copy.adminSeedOpeningRuleTwoAdmins}</li>
+          <li>{copy.adminSeedOpeningRuleOneAdmin}</li>
           <li>{copy.adminSeedOpeningRuleOneWay}</li>
           <li>{copy.adminSeedOpeningRuleChunks}</li>
         </Stack>
@@ -252,14 +254,14 @@ function Readiness() {
 }
 
 /**
- * The seed's 개장 예정 markets under the category by state, as the server judges them for the admin
- * on screen (the preparer-to-be): the ones the prepare takes, and the ones it leaves — each of
- * those listed by why — with the open items the excluded miss and who created the eligible ones
- * (the prepare wants an admin who neither prepares, created nor edited a market; any one admin
- * approves it, its creator too — ADR-0219).
+ * The seed's markets the tool takes under the category by state, as the server judges them: the
+ * ones the prepare takes, and the ones it leaves — each of those listed by why — with the open
+ * items the excluded miss and who created the eligible ones (a record: any one admin prepares and
+ * approves them, their creator too — ADR-0219, ADR-0227). `no_approver` is not shown
+ * (`SEED_OPENING_SHOWN_STATES`).
  */
 function Counts({ summary, categoryId }: { summary: Summary; categoryId: number | undefined }) {
-  const excluded = SEED_OPENING_STATES.filter(
+  const excluded = SEED_OPENING_SHOWN_STATES.filter(
     (state) => state !== 'eligible' && summary.counts[COUNT_OF[state]] > 0,
   );
   return (
@@ -269,7 +271,7 @@ function Counts({ summary, categoryId }: { summary: Summary; categoryId: number 
           {copy.adminSeedOpeningCounts}
         </Heading>
         <Stack gap="1" fontSize="sm">
-          {SEED_OPENING_STATES.map((state) => (
+          {SEED_OPENING_SHOWN_STATES.map((state) => (
             <HStack key={state} gap="2" data-testid={`seed-opening-count-${state}`}>
               <Text>{SEED_OPENING_STATE_LABEL[state]}</Text>
               <Text fontWeight="medium" data-testid={`seed-opening-count-${state}-value`}>

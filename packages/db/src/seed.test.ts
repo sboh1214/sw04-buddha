@@ -13,6 +13,7 @@ import {
   SEED_ADMIN_GRANT_REASON,
   SUBCATEGORY_SLUGS,
   floorToMinute,
+  isPublicMarketStatus,
   missingOpenItems,
   tagKey,
 } from '@buddha/shared';
@@ -28,6 +29,7 @@ import {
   ledgerAccounts,
   ledgerEntries,
   marketEvents,
+  marketLiquidityVersions,
   marketSources,
   marketTags,
   markets,
@@ -49,11 +51,12 @@ import {
   seedScheduledOpenAt,
 } from './seed-markets.js';
 import { SEED_DISPLAY_MARKETS } from './seed-display-markets.js';
-import { SEED_SCHEDULED_PAYLOAD } from './seed-scheduled.js';
+import { SEED_DRAFT_PAYLOAD } from './seed-scheduled.js';
 import {
-  createApprovalRequest,
   createMarket,
   createMarketPause,
+  createOpenedMarket,
+  createSeedScheduledMarket,
   createUser,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
@@ -82,10 +85,9 @@ interface SeedOptions {
   secondEnv?: { email: string; password: string };
   clockShiftMs?: number;
   /**
-   * Run the 개장 예정 steps of ADR-0210 too — the display insert and the promotion of the seed's
-   * untouched drafts — as every deploy, reset and CI run does. Default false: every other case
-   * here pins the drafts as `seedMarkets` leaves them, so the child gets
-   * SEED_TEST_SKIP_DISPLAY_MARKETS=1.
+   * Run the display list step too (ADR-0210, ADR-0211; drafts since ADR-0227), as every deploy,
+   * reset and CI run does. Default false: every other case here pins the drafts as `seedMarkets`
+   * leaves them, so the child gets SEED_TEST_SKIP_DISPLAY_MARKETS=1.
    */
   displayMarkets?: boolean;
 }
@@ -97,8 +99,8 @@ function seedSpawnOptions(options: SeedOptions = {}) {
   // On the child only: nothing reads it from the runner's environment, so turbo's strict env
   // mode has nothing to declare.
   if (options.clockShiftMs) env.SEED_TEST_CLOCK_SHIFT_MS = String(options.clockShiftMs);
-  // ADR-0210: the child alone, as the clock shift above; deleted, not emptied, when the steps
-  // run, so a value in the runner's own environment never leaks into that case.
+  // The display list: the child alone, as the clock shift above; deleted, not emptied, when the
+  // step runs, so a value in the runner's own environment never leaks into that case.
   if (options.displayMarkets) delete env.SEED_TEST_SKIP_DISPLAY_MARKETS;
   else env.SEED_TEST_SKIP_DISPLAY_MARKETS = '1';
   // Empty, not deleted: `loadRootEnv()` fills only variables that are absent, and the root
@@ -2095,24 +2097,20 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
   }, 60_000);
 
   /**
-   * The 개장 예정 steps (ADR-0210) as the CLI runs them after `seedMarkets`, with the shipped
-   * SEED_DISPLAY_MARKETS (ADR-0211) — each entry closing more than a day after the run's database
-   * clock inserted 개장 예정, the rest skipped, once — and the promotion of the seed's untouched
-   * drafts: every one closing more than a day after that clock, once. The clock lies between two
-   * reads of the test's own (`clockMs` before and after the child), so the cases hold both rules
-   * between those bounds rather than an exact set from one instant, and never depend on the date:
-   * the second moves a fixed set of seed rows a month ahead, so it promotes some whatever
-   * SEED_MARKETS' closes are.
+   * The market steps as the CLI runs them on every deploy, reset and CI run (ADR-0227; M15-D15,
+   * M15-Q6): `seedMarkets` and the display list (ADR-0210, ADR-0211) both insert drafts — none
+   * public, nothing promoted — and only into a database that holds no market past the seed's own
+   * drafts (`seedMarketsInsertable`). The clock lies between two reads of the test's own (`clockMs`
+   * before and after the child), so the display entries' one-day rule is held between those bounds
+   * rather than as an exact set from one instant, and never depends on the date.
    */
-  describe('the 개장 예정 steps (ADR-0210)', () => {
+  describe('the seed markets as drafts (ADR-0227)', () => {
     const DAY_MS = 24 * 60 * 60 * 1_000;
     const DISPLAY_COUNT = SEED_DISPLAY_MARKETS.length;
     const DISPLAY_SLUGS = new Set(SEED_DISPLAY_MARKETS.map((seed) => seed.slug));
     const SEED_SLUGS = new Set(SEED_MARKETS.map((seed) => seed.slug));
-    const displayLine = (inserted: number, existed: number) =>
-      `[db:seed] display markets (ADR-0210, 개장 예정): ${String(inserted)} inserted, ${String(existed)} already existed, ${String(DISPLAY_COUNT - inserted - existed)} skipped (close within a day), 0 skipped (category not in the tree)`;
-    const promotionLine = (promoted: number, left: number) =>
-      `[db:seed] seed drafts shown as 개장 예정 (ADR-0210): ${String(promoted)} promoted, ${String(left)} not promoted (touched by an admin, close within a day, or not a draft)`;
+    const displayLine = (inserted: number, existed: number, closeSoon: number, inUse = 0) =>
+      `[db:seed] display markets (ADR-0227, drafts): ${String(inserted)} inserted, ${String(existed)} already existed, ${String(closeSoon)} skipped (close within a day), 0 skipped (category not in the tree), ${String(inUse)} not inserted (the database holds markets past the seed's drafts)`;
     async function clockMs(): Promise<number> {
       const result = await t.db.execute<{ ms: string }>(
         sql`select (extract(epoch from clock_timestamp()) * 1000)::bigint::text as ms`,
@@ -2126,232 +2124,215 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
           slug: markets.slug,
           status: markets.status,
           closeAt: markets.closeAt,
-          scheduledOpenAt: markets.scheduledOpenAt,
-          leadCloseGapMinutes: markets.leadCloseGapMinutes,
           statusEventId: markets.statusEventId,
+          contentVersion: markets.contentVersion,
+          legacyOpenItems: markets.legacyOpenItems,
+          assignedAdminId: markets.assignedAdminId,
         })
-        .from(markets);
-    type StatusRow = Awaited<ReturnType<typeof statusRows>>[number];
-    /** The rows of SEED_MARKETS, and of the 개장 예정 list, in what a run left. */
-    const seedRowsOf = (rows: readonly StatusRow[]) =>
-      rows.filter((row) => SEED_SLUGS.has(row.slug));
-    const displayRowsOf = (rows: readonly StatusRow[]) =>
-      rows.filter((row) => DISPLAY_SLUGS.has(row.slug));
-    /**
-     * The display insert's rule against a run clock between `before` and `after` (it reads it
-     * once): each inserted entry is 개장 예정 as the seed made it and closes more than a day after
-     * `before`; each one left out closes no more than a day after `after`.
-     */
-    async function expectDisplayRule(
-      displayRows: readonly StatusRow[],
-      before: number,
-      after: number,
-      adminId: string,
-    ) {
-      const events = await t.db
-        .select()
-        .from(marketEvents)
-        .where(
-          inArray(
-            marketEvents.marketId,
-            displayRows.map((row) => row.id),
-          ),
-        );
+        .from(markets)
+        .orderBy(asc(markets.id));
+
+    it('inserts every seed market of an empty database as a draft no member sees, once (AC1)', async () => {
+      const before = await clockMs();
+      const output = runSeedIo({ displayMarkets: true });
+      const after = await clockMs();
+      const { id: adminId } = await adminState();
+      // The deploy's output goes through SSM, which caps a stream at 24,000 characters: one line
+      // for the display list, none per display market.
+      expect(output.stdout.length).toBeLessThan(24_000);
+      const lines = output.stdout.split(NEWLINE);
+      const all = await statusRows();
+      const rows = all.filter((row) => SEED_SLUGS.has(row.slug));
+      const displayRows = all.filter((row) => DISPLAY_SLUGS.has(row.slug));
+      expect(all).toHaveLength(rows.length + displayRows.length);
+      expect(rows).toHaveLength(SEED_MARKET_COUNT);
+      // The display entries closing more than a day after the run's clock, and those alone.
       const inserted = new Set(displayRows.map((row) => row.slug));
       for (const row of displayRows) {
-        expect(row.status, row.slug).toBe('scheduled');
-        expect(row.scheduledOpenAt, row.slug).toBeNull();
         expect(row.closeAt.getTime() - before, row.slug).toBeGreaterThan(DAY_MS);
+      }
+      for (const seed of SEED_DISPLAY_MARKETS) {
+        if (inserted.has(seed.slug)) continue;
+        expect(Date.parse(seed.closeAt) - after, seed.slug).toBeLessThanOrEqual(DAY_MS);
+      }
+      expect(lines).toContain(
+        displayLine(displayRows.length, 0, DISPLAY_COUNT - displayRows.length),
+      );
+      expect(lines.findIndex((line) => line.startsWith('[db:seed] markets:'))).toBeLessThan(
+        lines.findIndex((line) => line.startsWith('[db:seed] display markets')),
+      );
+      // Nothing promoted (ADR-0210's promotion is gone) and no line saying the database is in use.
+      expect(output.stdout).not.toContain('개장 예정');
+      expect(output.stdout).not.toContain("holds markets past the seed's drafts —");
+
+      // Every one a draft, so in no status a member sees (PUBLIC_MARKET_STATUSES: the public list
+      // and every public route filter on it; the API's AC2 case in
+      // admin-seed-opening.controller.test.ts reads the member list and the 개장 예정 section's
+      // query over the seed's own drafts and finds none), its one event the seed's insert, its
+      // content the seed's (내용 버전 1), held to the items as they stood before #400 (M15-D40)
+      // and naming no 담당 관리자 (its approval names the approving admin).
+      for (const row of all) {
+        expect(row, row.slug).toMatchObject({
+          status: 'draft',
+          contentVersion: 1,
+          legacyOpenItems: true,
+          assignedAdminId: null,
+        });
+        expect(isPublicMarketStatus(row.status), row.slug).toBe(false);
+      }
+      const events = await t.db.select().from(marketEvents);
+      expect(events).toHaveLength(all.length);
+      for (const row of all) {
         const own = events.filter((event) => event.marketId === row.id);
         expect(own, row.slug).toHaveLength(1);
         expect(own[0], row.slug).toMatchObject({
           id: row.statusEventId,
           type: 'created',
           fromStatus: null,
-          toStatus: 'scheduled',
+          toStatus: 'draft',
           actorId: adminId,
-          payload: { ...SEED_SCHEDULED_PAYLOAD },
+          payload: { ...SEED_DRAFT_PAYLOAD },
         });
       }
-      for (const seed of SEED_DISPLAY_MARKETS) {
-        if (inserted.has(seed.slug)) continue;
-        expect(Date.parse(seed.closeAt) - after, seed.slug).toBeLessThanOrEqual(DAY_MS);
-      }
-    }
-    /**
-     * The promotion's rule for untouched seed drafts, against a run clock between `before` and
-     * `after` (each re-check reads it again, later): a promoted one closes more than a day after
-     * `before`, and one left a draft closes no more than a day after `after`.
-     */
-    function expectRuleBetween(rows: readonly StatusRow[], before: number, after: number) {
-      for (const row of rows) {
-        if (row.status === 'scheduled') {
-          expect(row.closeAt.getTime() - before, row.slug).toBeGreaterThan(DAY_MS);
-        } else {
-          expect(row.status, row.slug).toBe('draft');
-          expect(row.closeAt.getTime() - after, row.slug).toBeLessThanOrEqual(DAY_MS);
-        }
-      }
-    }
-    /**
-     * What each promoted row is: no scheduled open, its status event the seed's promotion. Returns
-     * the count of every event the run left, the display entries' included.
-     */
-    async function expectPromotedRows(rows: readonly StatusRow[], adminId: string) {
-      const events = await t.db.select().from(marketEvents).orderBy(asc(marketEvents.id));
-      for (const row of rows) {
-        expect(row.scheduledOpenAt).toBeNull();
-        expect(row.leadCloseGapMinutes).toBeNull();
-        const own = events.filter((event) => event.marketId === row.id);
-        expect(own.map((event) => [event.type, event.fromStatus, event.toStatus])).toEqual([
-          ['created', null, 'draft'],
-          ['seed_scheduled', 'draft', 'scheduled'],
-        ]);
-        expect(own[1]).toMatchObject({
-          id: row.statusEventId,
-          actorId: adminId,
-          payload: { ...SEED_SCHEDULED_PAYLOAD },
-        });
-      }
-      return events.length;
-    }
-
-    it('promotes the untouched drafts the same run inserted, once', async () => {
-      const before = await clockMs();
-      const output = runSeedIo({ displayMarkets: true });
-      const after = await clockMs();
-      const { id: adminId } = await adminState();
-      // The deploy's output goes through SSM, which caps a stream at 24,000 characters: one line
-      // per step, none per market.
-      expect(output.stdout.length).toBeLessThan(24_000);
-      const lines = output.stdout.split(NEWLINE);
-      const all = await statusRows();
-      const rows = seedRowsOf(all);
-      const displayRows = displayRowsOf(all);
-      expect(all).toHaveLength(rows.length + displayRows.length);
-      const displayLineNow = displayLine(displayRows.length, 0);
-      expect(lines).toContain(displayLineNow);
-      await expectDisplayRule(displayRows, before, after, adminId);
-      // After the drafts: the promotion finds what `seedMarkets` inserted in this run.
-      expect(lines.findIndex((line) => line.startsWith('[db:seed] markets:'))).toBeLessThan(
-        lines.indexOf(displayLineNow),
-      );
-      expect(lines.indexOf(displayLineNow)).toBeLessThan(
-        lines.findIndex((line) => line.startsWith('[db:seed] seed drafts shown')),
-      );
-
-      expect(rows).toHaveLength(SEED_MARKET_COUNT);
-      expectRuleBetween(rows, before, after);
-      const promoted = rows.filter((row) => row.status === 'scheduled');
-      expect(lines).toContain(promotionLine(promoted.length, SEED_MARKET_COUNT - promoted.length));
-      const eventCount = await expectPromotedRows(promoted, adminId);
       // No review request, and no admin record beyond the seed's own grants.
       expect(await t.db.select().from(approvalRequests)).toEqual([]);
       expect(
         (await t.db.select({ type: adminActions.type }).from(adminActions)).map((row) => row.type),
       ).toEqual(['admin_grant', 'admin_grant']);
 
-      // A second run promotes nothing, inserts nothing and writes no event (the next case shows
-      // the same with promotions it makes whatever the date). An entry left out for its close is
-      // left out again: its close is no closer to being more than a day away.
+      // A second run inserts nothing, writes no event and changes no row; an entry left out for
+      // its close is left out again.
       const again = runSeedIo({ displayMarkets: true }).stdout.split(NEWLINE);
-      expect(again).toContain(displayLine(0, displayRows.length));
-      expect(again).toContain(promotionLine(0, SEED_MARKET_COUNT));
-      expect(await t.db.select().from(marketEvents)).toHaveLength(eventCount);
+      expect(again).toContain(
+        displayLine(0, displayRows.length, DISPLAY_COUNT - displayRows.length),
+      );
+      expect(await t.db.select().from(marketEvents)).toHaveLength(events.length);
+      expect(await statusRows()).toEqual(all);
     }, 180_000);
 
-    it('leaves a seed draft an admin touched or that closes within a day', async () => {
-      // The default run: the drafts as `seedMarkets` leaves them, and no line of these steps.
-      const plain = runSeed();
-      expect(plain).not.toContain('ADR-0210');
-      const { id: adminId } = await adminState();
-      // A fixed set of seed rows moved to close a month ahead — every time of each by one offset,
-      // so the order CHECKs hold; the scheduled open stays before — so the promotion takes the
-      // untouched ones whatever SEED_MARKETS' own closes are by the time this runs.
-      const fixed = SEED_MARKETS.slice(0, 7).map((seed) => seed.slug);
-      const target = sql`date_trunc('minute', statement_timestamp()) + interval '30 days 59 seconds'`;
-      await t.db.execute(sql`
-        update markets
-           set close_at = ${target},
-               event_deadline = event_deadline + (${target} - close_at),
-               scheduled_announcement_at = scheduled_announcement_at + (${target} - close_at),
-               scheduled_judgement_at = scheduled_judgement_at + (${target} - close_at)
-         where slug in (${sql.join(
-           fixed.map((slug) => sql`${slug}`),
-           sql`, `,
-         )})`);
-      const [editedSlug, recordedSlug, reviewedSlug, soonSlug, namedSlug, ...untouched] = fixed;
-      expect(untouched).toHaveLength(2);
-      const idOf = async (slug: string) =>
-        (await t.db.select({ id: markets.id }).from(markets).where(eq(markets.slug, slug)))[0]!.id;
-      // Edited: another event of its own.
-      await t.db.insert(marketEvents).values({
-        marketId: await idOf(editedSlug!),
-        type: 'rules_edited',
-        actorId: adminId,
-        payload: {},
-      });
-      // An admin record about it.
-      await t.db.insert(adminActions).values({
-        adminId,
-        type: 'market_update',
-        targetType: 'market',
-        targetId: await idOf(recordedSlug!),
-        payload: { before: {}, after: {} },
-      });
-      // A review request about it.
-      const reviewedId = await idOf(reviewedSlug!);
-      await createApprovalRequest(t.db, {
-        kind: 'market_review',
-        targetType: 'market',
-        targetId: reviewedId,
-        payload: { title: 'x' },
-        requestedBy: adminId,
-      });
-      // Named in another record's payload alone.
-      await t.db.insert(adminActions).values({
-        adminId,
-        type: 'theme_market_link',
-        targetType: 'theme',
-        targetId: '1',
-        payload: { themeId: 1, marketId: await idOf(namedSlug!) },
-      });
-      // Its close moved to within a day.
-      await t.db.execute(sql`
-        update markets
-           set scheduled_open_at = date_trunc('minute', clock_timestamp()),
-               close_at = clock_timestamp() + interval '12 hours'
-         where slug = ${soonSlug!}`);
-      const left = new Set([editedSlug, recordedSlug, reviewedSlug, soonSlug, namedSlug]);
-
-      const before = await clockMs();
+    it("finishes a seed that stopped half way: a database holding the seed's drafts alone takes the rest", async () => {
+      // The first run inserted SEED_MARKETS and stopped before the display list.
+      runSeed();
+      const before = (await statusRows()).length;
+      expect(before).toBe(SEED_MARKET_COUNT);
+      const start = await clockMs();
       const lines = runSeedIo({ displayMarkets: true }).stdout.split(NEWLINE);
-      const after = await clockMs();
+      const end = await clockMs();
+      const after = await statusRows();
+      const added = after.length - before;
+      // Not in use: every display entry is inserted or skipped for its close alone, none counted as
+      // not inserted. The entries closing more than a day after the run are inserted, held between
+      // the two clock reads as in AC1, so the case holds on any date (after the list's closes too).
+      expect(lines).toContain(displayLine(added, 0, DISPLAY_COUNT - added));
+      const dueBy = (at: number) =>
+        SEED_DISPLAY_MARKETS.filter((seed) => Date.parse(seed.closeAt) - at > DAY_MS).length;
+      expect(added).toBeGreaterThanOrEqual(dueBy(end));
+      expect(added).toBeLessThanOrEqual(dueBy(start));
+      expect(after.every((row) => row.status === 'draft')).toBe(true);
+      expect(lines.join('\n')).not.toContain('not inserted —');
+    }, 180_000);
 
-      const all = await statusRows();
-      const rows = seedRowsOf(all);
-      const displayRows = displayRowsOf(all);
-      await expectDisplayRule(displayRows, before, after, adminId);
-      const status = (slug: string) => rows.find((row) => row.slug === slug)?.status;
-      for (const slug of left) expect(status(slug!), slug).toBe('draft');
-      for (const slug of untouched) expect(status(slug), slug).toBe('scheduled');
-      // The rest are untouched seed drafts at their own closes.
-      expectRuleBetween(
-        rows.filter((row) => !fixed.includes(row.slug)),
-        before,
-        after,
+    /**
+     * AC3 (#405 위험): the deploy's seed on data like the deployed site's (ADR-0214: the seed's
+     * markets opened by their reviews, the stale SEED_MARKETS drafts left as drafts, M15-Q6 '재초기화
+     * 뒤부터'), with seed slugs it lacks that it would insert into an empty database — every market's
+     * status, texts, 내용 버전, liquidity and 시각, every record and the number of markets stay as
+     * they were, and no seed market is inserted.
+     */
+    it("changes nothing in a database in use like the deployed site's, and inserts no seed market (AC3)", async () => {
+      // The seed's own markets as the deployed site has them: SEED_MARKETS inserted as drafts
+      // (the stale ones stay so there) …
+      runSeed();
+      const { id: adminId } = await adminState();
+      const leafId = async (slug: string) =>
+        (
+          await t.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug))
+        )[0]!.id;
+      // … and display markets opened by their reviews (ADR-0214) and, as a database seeded before
+      // ADR-0227 has them, still the seed's 개장 예정 (ADR-0210, both shapes). The display list's
+      // other slugs are missing. The in-use gate comes before the one-day rule, so each counts as
+      // not inserted, none as closing within a day, on any date (the line below). The five made
+      // here keep their own close when it is later than three to seven days after the database
+      // clock and take that instead otherwise, so the case runs after the list's closes too.
+      const now = await clockMs();
+      const ahead = SEED_DISPLAY_MARKETS.slice(0, 5).map((seed, index) => ({
+        ...seed,
+        closeAt: new Date(Math.max(Date.parse(seed.closeAt), now + (3 + index) * DAY_MS)),
+      }));
+      for (const seed of ahead.slice(0, 3)) {
+        await createOpenedMarket(t.db, {
+          slug: seed.slug,
+          title: seed.title,
+          categoryId: await leafId(seed.category),
+          createdBy: adminId,
+          closeAt: seed.closeAt,
+        });
+      }
+      for (const [index, seed] of ahead.slice(3, 5).entries()) {
+        await createSeedScheduledMarket(t.db, {
+          slug: seed.slug,
+          title: seed.title,
+          categoryId: await leafId(seed.category),
+          createdBy: adminId,
+          closeAt: seed.closeAt,
+          shape: index === 0 ? 'created' : 'promoted',
+        });
+      }
+      const snapshot = async () => ({
+        markets: await t.db.select().from(markets).orderBy(asc(markets.id)),
+        events: await t.db.select().from(marketEvents).orderBy(asc(marketEvents.id)),
+        sources: await t.db
+          .select()
+          .from(marketSources)
+          .orderBy(asc(marketSources.marketId), asc(marketSources.priority)),
+        tags: await t.db
+          .select()
+          .from(marketTags)
+          .orderBy(asc(marketTags.marketId), asc(marketTags.position)),
+        liquidity: await t.db
+          .select()
+          .from(marketLiquidityVersions)
+          .orderBy(asc(marketLiquidityVersions.marketId), asc(marketLiquidityVersions.version)),
+        requests: await t.db.select().from(approvalRequests).orderBy(asc(approvalRequests.id)),
+        actions: await t.db.select().from(adminActions).orderBy(asc(adminActions.id)),
+        ledger: await t.db.select().from(ledgerEntries).orderBy(asc(ledgerEntries.id)),
+      });
+      const before = await snapshot();
+      expect(before.markets).toHaveLength(SEED_MARKET_COUNT + 5);
+      expect(before.markets.filter((row) => row.status === 'open')).toHaveLength(3);
+
+      const output = runSeedIo({ displayMarkets: true });
+
+      expect(await snapshot()).toEqual(before);
+      const lines = output.stdout.split(NEWLINE);
+      expect(lines).toContain(
+        "[db:seed] markets: the database holds markets past the seed's drafts — no seed market is inserted, and none is changed but a draft's blank items (ADR-0227)",
       );
-      const promoted = rows.filter((row) => row.status === 'scheduled');
-      expect(promoted.length).toBeGreaterThanOrEqual(untouched.length);
-      expect(lines).toContain(displayLine(displayRows.length, 0));
-      expect(lines).toContain(promotionLine(promoted.length, SEED_MARKET_COUNT - promoted.length));
-      const eventCount = await expectPromotedRows(promoted, adminId);
+      expect(lines).toContain(displayLine(0, 5, 0, DISPLAY_COUNT - 5));
+      expect(lines.find((line) => line.startsWith('[db:seed] markets: 0 inserted'))).toContain(
+        `0 inserted, ${String(SEED_MARKET_COUNT)} already existed`,
+      );
+    }, 180_000);
 
-      // Once: a re-run promotes nothing, inserts nothing and writes no event.
-      const again = runSeedIo({ displayMarkets: true }).stdout.split(NEWLINE);
-      expect(again).toContain(displayLine(0, displayRows.length));
-      expect(again).toContain(promotionLine(0, SEED_MARKET_COUNT));
-      expect(await t.db.select().from(marketEvents)).toHaveLength(eventCount);
+    it('inserts no SEED_MARKETS entry into a database in use, and names each', async () => {
+      // The seed admin already an admin, and its own draft: the database is in use before any seed
+      // market is in it.
+      const { user: admin } = await createUser(t.db, { role: 'admin', email: ADMIN_EMAIL });
+      await createMarket(t.db, { createdBy: admin.id, status: 'draft' });
+
+      const output = runSeedIo({ displayMarkets: true });
+
+      expect(await statusRows()).toHaveLength(1);
+      const lines = output.stdout.split(NEWLINE);
+      for (const seed of SEED_MARKETS) {
+        expect(lines, seed.slug).toContain(
+          `[db:seed] market ${seed.slug}: not inserted — the database holds markets past the seed's drafts (ADR-0227: new seed markets come with a fresh database or a reset)`,
+        );
+      }
+      expect(lines.find((line) => line.startsWith('[db:seed] markets: 0 inserted'))).toContain(
+        `${String(SEED_MARKET_COUNT)} not inserted (the database holds markets past the seed's drafts)`,
+      );
+      expect(lines).toContain(displayLine(0, 0, 0, DISPLAY_COUNT));
     }, 180_000);
   });
 });

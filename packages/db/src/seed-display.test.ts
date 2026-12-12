@@ -1,8 +1,7 @@
-import { asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScheduledMarket } from './market-open.js';
-import { setMarketLiquidity } from './market-liquidity.js';
 import { transitionMarket } from './market-transitions.js';
 import {
   adminActions,
@@ -18,32 +17,37 @@ import {
   profiles,
   tags,
 } from './schema/index.js';
-import { promoteSeedDrafts, seedDisplayMarkets } from './seed-display.js';
+import { seedDisplayMarkets } from './seed-display.js';
 import { SEED_DISPLAY_MIN_LEAD_MS } from './seed-display-markets.js';
-import { SEED_MARKETS, type SeedMarket } from './seed-markets.js';
+import { SEED_MARKETS, type SeedMarket, seedScheduledOpenAt } from './seed-markets.js';
 import {
-  SEED_SCHEDULED_PAYLOAD,
+  SEED_DRAFT_PAYLOAD,
+  isSeedDraftEvent,
+  isSeedDraftMarket,
   isSeedScheduledMarket,
-  withdrawSeedScheduledMarket,
+  seedDraftContentEditedSql,
+  seedDraftEventSql,
+  seedDraftOpenMovedSql,
 } from './seed-scheduled.js';
+import { seedMarketsInsertable } from './seed-writes.js';
 import {
-  createApprovalRequest,
-  createCategory,
+  createAdminDraftMarket,
   createMarket,
+  createCategory,
+  createSeedDraftMarket,
+  createSeedScheduledMarket,
   createUser,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { passMarketClose } from './test/orders.js';
-import { waitForLockWaiter } from './test/wait.js';
-import { clockTimestamp } from './tx-helpers.js';
+import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 /**
- * The seed's 개장 예정 steps (ADR-0210) in process, against the test database, on a synthetic list
- * of a few markets — seed.test.ts runs the CLI with the shipped SEED_DISPLAY_MARKETS: the
- * display insert (`seedDisplayMarkets`) — what the row and its record are, the skips, the re-run
- * that touches nothing — the database guards that keep such a row from opening, and the promotion
- * of untouched seed drafts (`promoteSeedDrafts`): which drafts it takes, which it leaves, and a
- * draft an admin edits while it waits.
+ * The seed's display list step (ADR-0210, ADR-0211; drafts since ADR-0227) in process, against the
+ * test database, on a synthetic list of a few markets — seed.test.ts runs the CLI with the shipped
+ * SEED_DISPLAY_MARKETS: the insert (`seedDisplayMarkets`) — a seed draft, what the row and its
+ * record are, the skips, the re-run that touches nothing, the database in use it inserts nothing
+ * into — that such a draft opens nowhere, and the gate the CLI reads before the market steps
+ * (`seedMarketsInsertable`): which databases get the seed's markets and which none.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -73,19 +77,16 @@ const MISSING_LEAF = SEED_MARKETS.find(
   (seed) => seed.category !== WITH_FALLBACK.category && seed.category !== WITHOUT_FALLBACK.category,
 )!;
 
-const summary = (inserted: number, existed: number, closeSoon: number, noCategory: number) =>
-  `[db:seed] display markets (ADR-0210, 개장 예정): ${String(inserted)} inserted, ${String(existed)} already existed, ${String(closeSoon)} skipped (close within a day), ${String(noCategory)} skipped (category not in the tree)`;
-const promotionSummary = (promoted: number, left: number) =>
-  `[db:seed] seed drafts shown as 개장 예정 (ADR-0210): ${String(promoted)} promoted, ${String(left)} not promoted (touched by an admin, close within a day, or not a draft)`;
+const summary = (
+  inserted: number,
+  existed: number,
+  closeSoon: number,
+  noCategory: number,
+  inUse = 0,
+) =>
+  `[db:seed] display markets (ADR-0227, drafts): ${String(inserted)} inserted, ${String(existed)} already existed, ${String(closeSoon)} skipped (close within a day), ${String(noCategory)} skipped (category not in the tree), ${String(inUse)} not inserted (the database holds markets past the seed's drafts)`;
 
-/** The message of `error` and of every cause under it (a driver error wraps the server's). */
-function messages(error: unknown): string {
-  const out: string[] = [];
-  for (let at: unknown = error; at instanceof Error; at = at.cause) out.push(at.message);
-  return out.join(' / ');
-}
-
-describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker test profile)', () => {
+describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test profile)', () => {
   let t: TestDb;
   let adminId: string;
   let lines: string[];
@@ -156,13 +157,30 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
     };
   }
 
+  /** The `market_update` record an admin PATCH of `id` leaves, `before` and `after` as given. */
+  async function recordUpdate(
+    id: string,
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ) {
+    await t.db.insert(adminActions).values({
+      adminId,
+      type: 'market_update',
+      targetType: 'market',
+      targetId: id,
+      payload: { before, after },
+    });
+  }
+
   describe('the display insert', () => {
-    it('inserts each new entry SCHEDULED as the seed, with no review, liquidity or open', async () => {
+    it('inserts each new entry as a seed draft, public to nobody, with no review or liquidity', async () => {
       const { a, b, soon, orphan } = await list();
 
+      const before = await now();
       const counts = await seedDisplayMarkets(t.db, adminId, [a, soon, b, orphan]);
+      const after = await now();
 
-      expect(counts).toEqual({ inserted: 2, existed: 0, closeSoon: 1, noCategory: 1 });
+      expect(counts).toEqual({ inserted: 2, existed: 0, closeSoon: 1, noCategory: 1, inUse: 0 });
       expect(lines).toEqual([summary(2, 0, 1, 1)]);
       expect(await bySlug(soon.slug)).toBeUndefined();
       expect(await bySlug(orphan.slug)).toBeUndefined();
@@ -178,9 +196,8 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
           longDelayDays: seed.longDelayDays,
           delayHandling: seed.delayHandling,
           categoryId: leaves.get(seed.category),
-          status: 'scheduled',
+          status: 'draft',
           openAt: null,
-          scheduledOpenAt: null,
           closeAt: new Date(seed.closeAt),
           scheduledAnnouncementAt:
             seed.scheduledAnnouncementAt === null ? null : new Date(seed.scheduledAnnouncementAt),
@@ -195,7 +212,18 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
           volumeCoin: 0n,
           tradeCount: 0,
           createdBy: adminId,
+          // The seed's content, its first 내용 버전 (#399), under the seed's exemption (M15-D40),
+          // and no 담당 관리자 (#401): its approval names the approving admin.
+          contentVersion: 1,
+          legacyOpenItems: true,
+          assignedAdminId: null,
         });
+        // The scheduled open as `seedMarkets` writes a draft's: the run's clock, to the minute.
+        const opens = [before, after].map((clock) =>
+          seedScheduledOpenAt(new Date(seed.closeAt), clock).getTime(),
+        );
+        expect(row.scheduledOpenAt!.getTime()).toBeGreaterThanOrEqual(opens[0]!);
+        expect(row.scheduledOpenAt!.getTime()).toBeLessThanOrEqual(opens[1]!);
         expect(row.updatedAt).toEqual(row.createdAt);
         const events = await eventsOf(row.id);
         expect(events).toHaveLength(1);
@@ -204,11 +232,12 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
           type: 'created',
           actorId: adminId,
           fromStatus: null,
-          toStatus: 'scheduled',
-          payload: { ...SEED_SCHEDULED_PAYLOAD },
+          toStatus: 'draft',
+          payload: { ...SEED_DRAFT_PAYLOAD },
           createdAt: row.createdAt,
         });
-        expect(await isSeedScheduledMarket(t.db, row)).toBe(true);
+        expect(await isSeedDraftMarket(t.db, row)).toBe(true);
+        expect(await isSeedScheduledMarket(t.db, row)).toBe(false);
         const sources = await t.db
           .select({
             priority: marketSources.priority,
@@ -234,6 +263,10 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
         expect(linked.map((tag) => tag.name)).toEqual([...seed.tags]);
       }
       expect(await sideRecords()).toEqual(NO_SIDE_RECORDS);
+      // Nothing of the run is in a status a member sees (N07 §1, M15-D15).
+      expect(
+        (await t.db.select({ status: markets.status }).from(markets)).map((r) => r.status),
+      ).toEqual(['draft', 'draft']);
     });
 
     it('touches nothing on a re-run, nor a market under one of its slugs made otherwise', async () => {
@@ -242,10 +275,7 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
       const taken = await createMarket(t.db, { createdBy: adminId, slug: b.slug, status: 'draft' });
       await seedDisplayMarkets(t.db, adminId, [a, b]);
       expect(lines).toEqual([summary(1, 1, 0, 0)]);
-      // a, withdrawn at its close since, stays a draft.
       const inserted = (await bySlug(a.slug))!;
-      await passMarketClose(t.db, inserted.id);
-      await t.db.transaction((tx) => withdrawSeedScheduledMarket(tx, inserted.id));
       const before = {
         markets: await t.db.select().from(markets).orderBy(markets.id),
         events: await t.db.select().from(marketEvents).orderBy(marketEvents.id),
@@ -258,6 +288,7 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
         existed: 2,
         closeSoon: 0,
         noCategory: 0,
+        inUse: 0,
       });
 
       expect(lines.at(-1)).toBe(summary(0, 2, 0, 0));
@@ -271,12 +302,37 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
       expect((await marketRow(inserted.id)).status).toBe('draft');
     });
 
+    it('inserts nothing into a database in use, every missing entry counted once (ADR-0227)', async () => {
+      const { a, b, soon, orphan } = await list();
+      await seedDisplayMarkets(t.db, adminId, [a]);
+      const before = {
+        markets: await t.db.select().from(markets).orderBy(markets.id),
+        events: await rows(marketEvents),
+        sources: await rows(marketSources),
+        tags: await rows(marketTags),
+      };
+
+      expect(
+        await seedDisplayMarkets(t.db, adminId, [a, b, soon, orphan], { insert: false }),
+      ).toEqual({ inserted: 0, existed: 1, closeSoon: 0, noCategory: 0, inUse: 3 });
+
+      expect(lines.at(-1)).toBe(summary(0, 1, 0, 0, 3));
+      expect({
+        markets: await t.db.select().from(markets).orderBy(markets.id),
+        events: await rows(marketEvents),
+        sources: await rows(marketSources),
+        tags: await rows(marketTags),
+      }).toEqual(before);
+      expect(await sideRecords()).toEqual(NO_SIDE_RECORDS);
+    });
+
     it('writes one summary line for an empty list, and nothing else', async () => {
       expect(await seedDisplayMarkets(t.db, adminId, [])).toEqual({
         inserted: 0,
         existed: 0,
         closeSoon: 0,
         noCategory: 0,
+        inUse: 0,
       });
       expect(lines).toEqual([summary(0, 0, 0, 0)]);
       expect(await rows(markets)).toBe(0);
@@ -298,6 +354,9 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
       // The runner two days ahead: a close a day and a minute after the database clock goes in.
       vi.setSystemTime(clock.getTime() + 2 * DAY_MS);
       expect(await seedDisplayMarkets(t.db, adminId, [edge])).toMatchObject({ inserted: 1 });
+      // Its scheduled open is the database clock's minute, not the runner's.
+      const row = (await bySlug(edge.slug))!;
+      expect(row.scheduledOpenAt!.getTime()).toBeLessThanOrEqual((await now()).getTime());
       // The runner two days behind: a close a minute short of a day after it stays out.
       vi.setSystemTime(clock.getTime() - 2 * DAY_MS);
       expect(await seedDisplayMarkets(t.db, adminId, [soon])).toMatchObject({
@@ -330,75 +389,12 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
     });
   });
 
-  describe('the guards that keep an inserted row from opening', () => {
-    async function inserted() {
+  describe('what keeps an inserted draft from members and the bot', () => {
+    it('is never opened at its scheduled open, nor moved past the review by any event', async () => {
       const { a } = await list();
       await seedDisplayMarkets(t.db, adminId, [a]);
-      return (await bySlug(a.slug))!;
-    }
-
-    it('refuses a liquidity version on it, by the application and by the database', async () => {
-      const row = await inserted();
-      const settings = {
-        budgetCoin: 10_000n,
-        maxLossCoin: 5_000n,
-        b: 100,
-        levels: 3,
-        quantity: 10,
-        safetyTicks: 1,
-      };
-      await expect(
-        t.db.transaction((tx) =>
-          setMarketLiquidity(tx, {
-            marketId: row.id,
-            actorId: adminId,
-            baseVersion: null,
-            reason: '시험',
-            settings,
-          }),
-        ),
-      ).rejects.toMatchObject({ code: 'non_draft' });
-      const direct = await t.db
-        .insert(marketLiquidityVersions)
-        .values({
-          marketId: row.id,
-          version: 1,
-          budgetCoin: 10_000n,
-          maxLossCoin: 5_000n,
-          b: 100,
-          levels: 3,
-          quantity: 10,
-          safetyTicks: 1,
-          reason: '시험',
-          createdBy: adminId,
-          createdAt: new Date(),
-        })
-        .then(
-          () => null,
-          (error: unknown) => error,
-        );
-      expect(messages(direct)).toMatch(
-        'liquidity version requires the next version of a draft or a market in review',
-      );
-      expect(await rows(marketLiquidityVersions)).toBe(0);
-    });
-
-    it('refuses to make it OPEN without a liquidity version', async () => {
-      const row = await inserted();
-      const direct = await t.db
-        .execute(
-          sql`UPDATE markets SET status = 'open', open_at = clock_timestamp() WHERE id = ${row.id}`,
-        )
-        .then(
-          () => null,
-          (error: unknown) => error,
-        );
-      expect(messages(direct)).toMatch('scheduled open requires its current liquidity version');
-      expect((await marketRow(row.id)).status).toBe('scheduled');
-    });
-
-    it('never opens it at a scheduled open, and records no open attempt', async () => {
-      const row = await inserted();
+      const row = (await bySlug(a.slug))!;
+      // The open takes SCHEDULED alone: a draft is not one, whatever its scheduled open.
       const result = await t.db.transaction(async (tx) =>
         openScheduledMarket(tx, {
           market: row,
@@ -407,284 +403,203 @@ describe.skipIf(!hasTestDb())('the seed 개장 예정 steps (ADR-0210, docker te
           source: 'job',
         }),
       );
-      expect(result).toEqual({ opened: false, reason: 'not_due' });
+      expect(result).toMatchObject({ opened: false });
+      // ADR-0210's promotion edge is gone (ADR-0227): even its own event is refused.
+      await expect(
+        t.db.transaction(async (tx) => {
+          await lockMarket(tx, row.id);
+          return transitionMarket(tx, {
+            marketId: row.id,
+            from: 'draft',
+            to: 'scheduled',
+            type: 'seed_scheduled',
+            actorId: adminId,
+            at: await clockTimestamp(tx),
+          });
+        }),
+      ).rejects.toThrow('Market cannot go from draft to scheduled');
       expect(await sideRecords()).toEqual(NO_SIDE_RECORDS);
-      expect((await marketRow(row.id)).status).toBe('scheduled');
+      expect(await marketRow(row.id)).toMatchObject({ status: 'draft', openAt: null });
+      expect(await eventsOf(row.id)).toHaveLength(1);
     });
   });
 
-  describe('the promotion of untouched seed drafts', () => {
-    /** A draft as `seedMarkets` leaves it: its `created` event to a draft, payload `{source}`. */
-    async function seedDraft(
-      slug: string,
-      closeAt: Date,
-      payload: Record<string, unknown> = { source: 'seed' },
-    ) {
-      const row = await createMarket(t.db, {
-        createdBy: adminId,
-        categoryId: leaves.get(WITH_FALLBACK.category),
-        slug,
-        status: 'draft',
-        closeAt,
-        priceProtectionTicks: null,
-        leadCloseGapMinutes: 30,
-      });
-      const [created] = await t.db
-        .insert(marketEvents)
-        .values({
-          marketId: row.id,
-          type: 'created',
-          actorId: adminId,
-          toStatus: 'draft',
-          payload,
-          createdAt: row.createdAt,
-        })
-        .returning({ id: marketEvents.id });
-      await t.db.update(markets).set({ statusEventId: created!.id }).where(eq(markets.id, row.id));
-      return marketRow(row.id);
-    }
-    const ahead = async (days: number) => new Date((await now()).getTime() + days * DAY_MS);
-    const seedsOf = (...slugs: string[]) =>
-      slugs.map((slug) => ({ ...WITH_FALLBACK, slug }) satisfies SeedMarket);
+  describe('a seed draft told apart (isSeedDraftEvent, isSeedDraftMarket, ADR-0227)', () => {
+    it('is the seed’s created into a draft alone: never the admin create’s, whose body has no source', async () => {
+      const fields = { type: 'created', fromStatus: null, toStatus: 'draft' as const };
+      expect(isSeedDraftEvent({ ...fields, payload: { ...SEED_DRAFT_PAYLOAD } })).toBe(true);
+      for (const payload of [
+        { title: '운영자 시장', slug: 'admin-made' },
+        { source: 'SEED' },
+        { source: 'job' },
+        null,
+      ]) {
+        expect(isSeedDraftEvent({ ...fields, payload }), JSON.stringify(payload)).toBe(false);
+      }
+      expect(
+        isSeedDraftEvent({ ...fields, toStatus: 'scheduled', payload: { ...SEED_DRAFT_PAYLOAD } }),
+      ).toBe(false);
 
-    it('promotes the untouched drafts and leaves every touched one, the stale ones and the rest', async () => {
-      const untouched = await seedDraft('seed-untouched', await ahead(30));
-      const second = await seedDraft('seed-untouched-2', await ahead(40));
-      const edited = await seedDraft('seed-edited', await ahead(30));
-      await t.db.insert(marketEvents).values({
-        marketId: edited.id,
-        type: 'rules_edited',
-        actorId: adminId,
-        payload: {},
-      });
-      const recorded = await seedDraft('seed-recorded', await ahead(30));
+      const seed = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const own = await createAdminDraftMarket(t.db, { createdBy: adminId });
+      expect(await isSeedDraftMarket(t.db, seed)).toBe(true);
+      expect(await isSeedDraftMarket(t.db, own)).toBe(false);
+      // The SQL form over the status event selects the same market.
+      const found = await t.db
+        .select({ id: markets.id })
+        .from(markets)
+        .innerJoin(
+          marketEvents,
+          and(eq(marketEvents.id, markets.statusEventId), eq(marketEvents.marketId, markets.id)),
+        )
+        .where(seedDraftEventSql(marketEvents));
+      expect(found.map((row) => row.id)).toEqual([seed.id]);
+    });
+
+    it('is no longer the tool’s once an admin moved its scheduled open, though its 내용 버전 is 1', async () => {
+      const moved = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const filed = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const at = moved.scheduledOpenAt!.toISOString();
+      const later = new Date(moved.scheduledOpenAt!.getTime() + DAY_MS).toISOString();
+      // A PATCH of the scheduled open (no 내용 버전 item, ADR-0220) and one of the category alone.
+      await recordUpdate(moved.id, { scheduledOpenAt: at }, { scheduledOpenAt: later });
+      await recordUpdate(
+        filed.id,
+        { scheduledOpenAt: at, categoryId: 1 },
+        { scheduledOpenAt: at, categoryId: 2 },
+      );
+      expect(await isSeedDraftMarket(t.db, await marketRow(moved.id))).toBe(false);
+      expect(await isSeedDraftMarket(t.db, await marketRow(filed.id))).toBe(true);
+      // The SQL form, in a WHERE as the bulk tool's list reads it.
+      const openMoved = async (id: string) =>
+        (
+          await t.db
+            .select({ id: markets.id })
+            .from(markets)
+            .where(and(eq(markets.id, id), seedDraftOpenMovedSql(markets.id)))
+        ).length === 1;
+      expect(await openMoved(moved.id)).toBe(true);
+      expect(await openMoved(filed.id)).toBe(false);
+    });
+
+    it('is no longer the tool’s once an edit before 내용 버전 changed its content or liquidity, though its version is 1 (migration 0089)', async () => {
+      // A database upgraded across 0089: an edit before it moved no version (ADR-0220).
+      const titled = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const ruled = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const funded = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      const tagged = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      await recordUpdate(
+        titled.id,
+        { title: '시드 제목', slug: 'a' },
+        { title: '고친 제목', slug: 'a' },
+      );
+      await recordUpdate(
+        ruled.id,
+        { closeAt: '2027-01-01T00:00:00.000Z', primarySource: { name: '갑', url: 'https://a.kr' } },
+        { closeAt: '2027-01-01T00:00:00.000Z', primarySource: { name: '을', url: 'https://a.kr' } },
+      );
+      // The tags, the slug and the 담당 관리자 are no version item; a liquidity record, as the
+      // API writes one, has no `before` or `after`.
+      await recordUpdate(
+        tagged.id,
+        { title: '시드 제목', tags: ['가'], slug: 'b', assignedAdminId: null },
+        { title: '시드 제목', tags: ['가', '나'], slug: 'c', assignedAdminId: adminId },
+      );
       await t.db.insert(adminActions).values({
         adminId,
         type: 'market_update',
         targetType: 'market',
-        targetId: recorded.id,
-        payload: { before: {}, after: {} },
+        targetId: tagged.id,
+        payload: { liquidity: { beforeVersion: null, afterVersion: 1 } },
       });
-      const named = await seedDraft('seed-named', await ahead(30));
-      // Named in a record's payload alone, as a theme's link names its market.
-      await t.db.insert(adminActions).values({
-        adminId,
-        type: 'theme_market_link',
-        targetType: 'theme',
-        targetId: '1',
-        payload: { themeId: 1, marketId: named.id },
-      });
-      const reviewed = await seedDraft('seed-reviewed', await ahead(30));
-      await createApprovalRequest(t.db, {
-        kind: 'market_review',
-        targetType: 'market',
-        targetId: reviewed.id,
-        payload: { title: reviewed.title },
-        requestedBy: adminId,
-        reason: '검수 요청',
-      });
-      const configured = await seedDraft('seed-configured', await ahead(30));
-      await t.db.transaction((tx) =>
-        setMarketLiquidity(tx, {
-          marketId: configured.id,
-          actorId: adminId,
-          baseVersion: null,
-          reason: '시험',
-          settings: {
-            budgetCoin: 10_000n,
-            maxLossCoin: 5_000n,
-            b: 100,
-            levels: 3,
-            quantity: 10,
-            safetyTicks: 1,
-          },
-        }),
-      );
-      const protectedDraft = await seedDraft('seed-protected', await ahead(30));
-      await t.db
-        .update(markets)
-        .set({ priceProtectionTicks: 5 })
-        .where(eq(markets.id, protectedDraft.id));
-      const adminMade = await seedDraft('seed-admin-made', await ahead(30), {
-        slug: 'seed-admin-made',
-        title: '운영자 시장',
-      });
-      const stale = await seedDraft('seed-stale', await ahead(0.5));
-      const open = await createMarket(t.db, {
-        createdBy: adminId,
-        slug: 'seed-open',
-        status: 'open',
-      });
-      // Not in the seeds' list: never asked about.
-      const other = await seedDraft('not-a-seed', await ahead(30));
-      const seeds = seedsOf(
-        'seed-untouched',
-        'seed-untouched-2',
-        'seed-edited',
-        'seed-recorded',
-        'seed-named',
-        'seed-reviewed',
-        'seed-configured',
-        'seed-protected',
-        'seed-admin-made',
-        'seed-stale',
-        'seed-open',
-        'seed-absent',
-      );
-      const sideBefore = await sideRecords();
-
-      expect(await promoteSeedDrafts(t.db, adminId, seeds)).toEqual({ promoted: 2, left: 9 });
-
-      expect(lines).toEqual([promotionSummary(2, 9)]);
-      for (const draft of [untouched, second]) {
-        const row = await marketRow(draft.id);
-        expect(row).toMatchObject({
-          status: 'scheduled',
-          scheduledOpenAt: null,
-          leadCloseGapMinutes: null,
-          openAt: null,
-          currentLiquidityVersion: null,
-          priceProtectionTicks: null,
-          closeAt: draft.closeAt,
+      // The history and its pointer commit together (migration 0067's deferred check).
+      const at = await now();
+      await t.db.transaction(async (tx) => {
+        await tx.insert(marketLiquidityVersions).values({
+          marketId: funded.id,
+          version: 1,
+          budgetCoin: 10_000n,
+          maxLossCoin: 5_000n,
+          b: 100,
+          levels: 3,
+          quantity: 10,
+          safetyTicks: 1,
+          reason: '내용 버전 전의 유동성 설정',
+          createdBy: adminId,
+          createdAt: at,
         });
-        const events = await eventsOf(draft.id);
-        expect(events.map((e) => [e.type, e.fromStatus, e.toStatus, e.actorId])).toEqual([
-          ['created', null, 'draft', adminId],
-          ['seed_scheduled', 'draft', 'scheduled', adminId],
-        ]);
-        expect(events[1]).toMatchObject({
-          id: row.statusEventId,
-          payload: { ...SEED_SCHEDULED_PAYLOAD },
-        });
-        expect(row.updatedAt).toEqual(events[1]!.createdAt);
-        expect(await isSeedScheduledMarket(t.db, row)).toBe(true);
-      }
-      for (const kept of [
-        edited,
-        recorded,
-        named,
-        reviewed,
-        configured,
-        protectedDraft,
-        adminMade,
-        stale,
-        other,
-      ])
-        expect((await marketRow(kept.id)).status).toBe('draft');
-      expect((await marketRow(open.id)).status).toBe('open');
-      // No admin record, approval, notice or version of its own.
-      expect(await sideRecords()).toEqual(sideBefore);
-
-      // A re-run promotes nothing and writes no event.
-      const eventsBefore = await rows(marketEvents);
-      expect(await promoteSeedDrafts(t.db, adminId, seeds)).toEqual({ promoted: 0, left: 11 });
-      expect(lines.at(-1)).toBe(promotionSummary(0, 11));
-      expect(await rows(marketEvents)).toBe(eventsBefore);
-    });
-
-    it('never promotes a draft again once it was sent back or withdrawn', async () => {
-      const draft = await seedDraft('seed-again', await ahead(30));
-      const seeds = seedsOf('seed-again');
-      expect((await promoteSeedDrafts(t.db, adminId, seeds)).promoted).toBe(1);
-      await t.db.transaction(async (tx) =>
-        transitionMarket(tx, {
-          marketId: draft.id,
-          from: 'scheduled',
-          to: 'draft',
-          type: 'reverted',
-          actorId: adminId,
-          payload: { approvalId: null, reason: '규칙을 고친다' },
-          at: await clockTimestamp(tx),
-        }),
+        await tx
+          .update(markets)
+          .set({ currentLiquidityVersion: 1 })
+          .where(eq(markets.id, funded.id));
+      });
+      const drafts = await Promise.all(
+        [titled, ruled, funded, tagged].map((market) => marketRow(market.id)),
       );
-      expect(await promoteSeedDrafts(t.db, adminId, seeds)).toEqual({ promoted: 0, left: 1 });
-      expect((await marketRow(draft.id)).status).toBe('draft');
+      expect(drafts.map((row) => row.contentVersion)).toEqual([1, 1, 1, 1]);
+      expect(await Promise.all(drafts.map((row) => isSeedDraftMarket(t.db, row)))).toEqual([
+        false,
+        false,
+        false,
+        true,
+      ]);
+      // The SQL form, in a WHERE as the bulk tool's list reads it.
+      const edited = await t.db
+        .select({ id: markets.id })
+        .from(markets)
+        .where(seedDraftContentEditedSql(markets.id));
+      expect(edited.map((row) => row.id).sort()).toEqual([titled.id, ruled.id].sort());
+    });
+  });
+
+  describe('the gate of the market steps (seedMarketsInsertable, ADR-0227)', () => {
+    it('opens for an empty database and one holding the seed’s own drafts alone', async () => {
+      expect(await seedMarketsInsertable(t.db)).toBe(true);
+      const { a } = await list();
+      await seedDisplayMarkets(t.db, adminId, [a]);
+      await createSeedDraftMarket(t.db, { createdBy: adminId });
+      // A seed draft an admin edited is still a draft nobody sees.
+      const edited = await createSeedDraftMarket(t.db, { createdBy: adminId });
+      await t.db.update(markets).set({ contentVersion: 2 }).where(eq(markets.id, edited.id));
+      expect(await isSeedDraftMarket(t.db, await marketRow(edited.id))).toBe(false);
+      expect(await seedMarketsInsertable(t.db)).toBe(true);
     });
 
-    it('judges the day by the database clock, not the runner’s (ADR-0027)', async () => {
-      const clock = await now();
-      const edge = await seedDraft('seed-edge', new Date(clock.getTime() + DAY_MS + 60_000));
-      const soon = await seedDraft('seed-soon', new Date(clock.getTime() + DAY_MS - 60_000));
-      vi.useFakeTimers({ toFake: ['Date'] });
-      // The runner two days ahead (both closes in its past) and then two days behind (both more
-      // than a day in its future): the database clock alone promotes the one and leaves the other.
-      vi.setSystemTime(clock.getTime() + 2 * DAY_MS);
-      expect(await promoteSeedDrafts(t.db, adminId, seedsOf('seed-edge'))).toEqual({
-        promoted: 1,
-        left: 0,
-      });
-      vi.setSystemTime(clock.getTime() - 2 * DAY_MS);
-      expect(await promoteSeedDrafts(t.db, adminId, seedsOf('seed-soon'))).toEqual({
-        promoted: 0,
-        left: 1,
-      });
-      expect((await marketRow(edge.id)).status).toBe('scheduled');
-      expect((await marketRow(soon.id)).status).toBe('draft');
-    });
-
-    it('writes one summary line for an empty list', async () => {
-      await seedDraft('seed-untouched', await ahead(30));
-      expect(await promoteSeedDrafts(t.db, adminId, [])).toEqual({ promoted: 0, left: 0 });
-      expect(lines).toEqual([promotionSummary(0, 0)]);
-      expect((await t.db.select().from(markets))[0]!.status).toBe('draft');
-    });
-
-    it('leaves a draft an admin edits while it waits on the market lock', async () => {
-      const draft = await seedDraft('seed-racing', await ahead(30));
-      const holder = await t.db.$client.connect();
-      try {
-        await holder.query('BEGIN');
-        await holder.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text))', [draft.id]);
-        const run = promoteSeedDrafts(t.db, adminId, seedsOf('seed-racing'));
-        await waitForLockWaiter(holder, 'the promotion', 1);
-        // The admin's edit commits while the promotion waits: its record names the market.
-        await holder.query(
-          `INSERT INTO admin_actions (admin_id, type, target_type, target_id, payload)
-             VALUES ($1, 'market_update', 'market', $2, '{"before":{},"after":{}}')`,
-          [adminId, draft.id],
-        );
-        await holder.query('COMMIT');
-        expect(await run).toEqual({ promoted: 0, left: 1 });
-      } finally {
-        holder.release();
+    it('shuts for any market past the seed’s drafts: the deployed site’s, an admin’s, a reviewed one', async () => {
+      const cases: (() => Promise<unknown>)[] = [
+        // An admin's own draft, with no status event (`createMarket`) and as the admin create
+        // writes it: a `created` to a draft like the seed's, its payload the body (no `source`).
+        () => createMarket(t.db, { createdBy: adminId, status: 'draft' }),
+        () => createAdminDraftMarket(t.db, { createdBy: adminId }),
+        // A seed 개장 예정 market of a seed before ADR-0227, either shape.
+        () => createSeedScheduledMarket(t.db, { createdBy: adminId }),
+        () => createSeedScheduledMarket(t.db, { createdBy: adminId, shape: 'promoted' }),
+        // Opened, as ADR-0214 opened the deployed site's 547 (no status event in the factory).
+        () => createMarket(t.db, { createdBy: adminId, status: 'open' }),
+        // A seed draft submitted for review since: its status event is no longer the seed's.
+        async () => {
+          const draft = await createSeedDraftMarket(t.db, { createdBy: adminId });
+          await t.db.transaction(async (tx) => {
+            await lockMarket(tx, draft.id);
+            await transitionMarket(tx, {
+              marketId: draft.id,
+              from: 'draft',
+              to: 'review',
+              type: 'submitted',
+              actorId: adminId,
+              at: await clockTimestamp(tx),
+            });
+          });
+        },
+      ];
+      for (const [index, make] of cases.entries()) {
+        await t.reset();
+        adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+        await createSeedDraftMarket(t.db, { createdBy: adminId });
+        expect(await seedMarketsInsertable(t.db), `case ${String(index)}`).toBe(true);
+        await make();
+        expect(await seedMarketsInsertable(t.db), `case ${String(index)}`).toBe(false);
       }
-      expect((await marketRow(draft.id)).status).toBe('draft');
-      expect((await eventsOf(draft.id)).map((e) => e.type)).toEqual(['created']);
-    });
-
-    it('leaves a draft an admin PATCHes while it waits on the row lock alone', async () => {
-      // The PATCH (`MarketAdminService.update`) takes the row FOR UPDATE and never the market
-      // lock: the promotion's own FOR UPDATE is what makes it wait for that edit.
-      const draft = await seedDraft('seed-patched', await ahead(30));
-      const holder = await t.db.$client.connect();
-      try {
-        await holder.query('BEGIN');
-        await holder.query('SELECT id FROM markets WHERE id = $1 FOR UPDATE', [draft.id]);
-        const run = promoteSeedDrafts(t.db, adminId, seedsOf('seed-patched'));
-        await waitForLockWaiter(holder, 'the promotion', 1);
-        await holder.query(`UPDATE markets SET title = '고친 제목' WHERE id = $1`, [draft.id]);
-        await holder.query(
-          `INSERT INTO admin_actions (admin_id, type, target_type, target_id, payload)
-             VALUES ($1, 'market_update', 'market', $2, '{"before":{},"after":{}}')`,
-          [adminId, draft.id],
-        );
-        await holder.query('COMMIT');
-        expect(await run).toEqual({ promoted: 0, left: 1 });
-      } finally {
-        holder.release();
-      }
-      expect(await marketRow(draft.id)).toMatchObject({ status: 'draft', title: '고친 제목' });
-      expect((await eventsOf(draft.id)).map((e) => e.type)).toEqual(['created']);
-    });
-
-    it('lets the API create be told from the seed by its payload alone', async () => {
-      // The admin create's `created` payload is its body plus the slug: never `source`.
-      const viaApi = await seedDraft('seed-via-api', await ahead(30), { slug: 'seed-via-api' });
-      expect(await promoteSeedDrafts(t.db, adminId, seedsOf('seed-via-api'))).toEqual({
-        promoted: 0,
-        left: 1,
-      });
-      expect((await marketRow(viaApi.id)).status).toBe('draft');
     });
   });
 });
