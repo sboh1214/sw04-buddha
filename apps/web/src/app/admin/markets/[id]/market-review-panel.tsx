@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   HStack,
+  Heading,
   Link as ChakraLink,
   Stack,
   Text,
@@ -254,7 +255,11 @@ export function ReviewPanelBody({
   return (
     <Card.Root data-testid="market-review" data-status={status}>
       <Card.Header>
-        <Text fontWeight="semibold">{copy.adminMarketReview}</Text>
+        {/* An h3 as the other panels of the 질문 검토 화면 are (ADR-0225 결정 3): a heading
+            outline reaches 승인·반려 as its own panel, not as part of 운영 설정 above it. */}
+        <Heading as="h3" size="md">
+          {copy.adminMarketReview}
+        </Heading>
       </Card.Header>
       <Card.Body>
         <Stack gap="5">

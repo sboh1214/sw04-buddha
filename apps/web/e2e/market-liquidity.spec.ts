@@ -1,5 +1,11 @@
 import type { APIRequestContext, APIResponse, Page } from '@playwright/test';
-import type { AdminMarket, Market, MarketLiquiditySettings, ReleaseSetting } from '@buddha/shared';
+import {
+  type AdminMarket,
+  type Market,
+  type MarketLiquiditySettings,
+  type ReleaseSetting,
+  formatCoin,
+} from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   REVIEW_CHECKLIST,
@@ -198,6 +204,9 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page.getByTestId('market-review-screen-link').click();
     await expect(page).toHaveURL(`/admin/markets/reviews/${market.id}`);
     await expect(page.getByTestId('market-operations-bot-version')).toContainText('v2');
+    await expect(page.getByTestId('market-operations-budget')).toContainText(
+      formatCoin(BigInt(secondSettings.budgetCoin)),
+    );
     await expect(page.getByTestId('market-review-approve')).toBeEnabled();
 
     const reviewer = await browser.newContext({ baseURL, viewport: page.viewportSize() });

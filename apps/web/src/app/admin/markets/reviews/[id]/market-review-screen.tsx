@@ -245,8 +245,9 @@ function EvidenceCard({ market }: { market: AdminMarket }) {
 
 /**
  * The 운영 설정 card's rows of this screen (ADR-0225 I-6): the 예정 개장 시각, the category and the
- * tags as stored — none of them makes a new 내용 버전 (ADR-0220), and the detail's edit form and
- * 예정 개장 시각 변경 change them.
+ * tags as stored — settings outside the 내용 버전 (ADR-0220) the reviewer checks before approving,
+ * changed by the detail's edit form and 예정 개장 시각 변경. The preview's card already shows the
+ * category and its rules the 예정 개장 시각; the rows repeat them beside the tags, read-only.
  */
 function ReviewSettingRows({ market }: { market: AdminMarket }) {
   return (

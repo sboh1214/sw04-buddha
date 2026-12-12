@@ -138,8 +138,10 @@ function previewHistory(base: MarketSummary | undefined): PreviewHistory {
 /**
  * A stored market's card as the 질문 검토 화면's 사용자 노출 미리보기 draws it (#403, ADR-0225): the
  * row as saved — its title, category, image and times — with the history `toPreviewMarket` gives
- * the form's, so a draft or a market in review reads as the card it is being made into (체결 없음,
- * '참여자 0', never the admin's 초안 or 검수 중) and a public one as the card visitors see now.
+ * the form's, so a draft or a market in review reads as the card once trading opens (체결 없음,
+ * '참여자 0', never the admin's 초안 or 검수 중) and a public one as the card visitors see now. Not
+ * the 개장 예정 card members see first after an approval, and the rules drawn beside it are the
+ * pre-open ones (with the 예정 개장 시각 row): a reading the owner may change (ADR-0225 I-4).
  */
 export function toReviewPreviewMarket(market: MarketSummary): MarketSummary {
   return { ...market, statusEventId: null, ...previewHistory(market) };

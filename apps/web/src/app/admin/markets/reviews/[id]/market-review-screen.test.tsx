@@ -1,6 +1,7 @@
 import {
   MARKET_VALIDATION_CHECKS,
   type MarketValidationRun,
+  formatCoin,
   validationSeverity,
 } from '@buddha/shared';
 import { type Query, type QueryClient } from '@tanstack/react-query';
@@ -18,6 +19,32 @@ const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const SUBMITTER = { id: 'submitter', nickname: '낸이' };
 const THIRD = 'third';
 const SUBMITTED_AT = '2026-11-01T01:00:00.000Z';
+
+/**
+ * The liquidity settings a market in review holds (a required open item, ADR-0122): version 2 is
+ * the current one, its budget A other than version 1's, so 운영 설정 shows the current version's.
+ */
+const LIQUIDITY_V1 = {
+  marketId: ID,
+  version: 1,
+  budgetCoin: '8000',
+  maxLossCoin: '5000',
+  b: 100,
+  levels: 3,
+  quantity: 10,
+  safetyTicks: 1,
+  reason: '첫 예산 근거',
+  createdAt: '2026-10-30T00:00:00.000Z',
+  createdBy: SUBMITTER,
+};
+const LIQUIDITY_V2 = {
+  ...LIQUIDITY_V1,
+  version: 2,
+  budgetCoin: '10000',
+  maxLossCoin: '4000',
+  reason: '예산을 늘리고 한도를 낮춥니다.',
+  createdAt: '2026-10-31T00:00:00.000Z',
+};
 
 /** A market in review, submitted by SUBMITTER, its 내용 버전 3 not yet checked (no run). */
 const inReview: AdminMarket = {
@@ -67,7 +94,7 @@ const inReview: AdminMarket = {
   missingOpenItems: [],
   leadCloseGapMinutes: 60,
   priceProtectionTicks: 5,
-  liquidity: { current: null, openedVersion: null, history: [] },
+  liquidity: { current: LIQUIDITY_V2, openedVersion: null, history: [LIQUIDITY_V2, LIQUIDITY_V1] },
   assignedAdmin: { id: SUBMITTER.id, nickname: SUBMITTER.nickname, source: 'assigned' },
   review: {
     pending: { requestId: 'r1', requestedBy: SUBMITTER, requestedAt: SUBMITTED_AT },
@@ -234,6 +261,7 @@ describe('ReviewScreenBody', () => {
       `h3 ${copy.adminMarketReviewEvidence}`,
       `h3 ${copy.adminMarketValidation}`,
       `h3 ${copy.adminMarketOperationsTitle}`,
+      `h3 ${copy.adminMarketReview}`,
     ]);
   });
 
@@ -318,16 +346,32 @@ describe('ReviewScreenBody', () => {
   it('shows 운영 설정 with the 예정 개장 시각, the category and the tags', () => {
     const html = draw(inReview);
     const value = (testId: string) => byTestId(html, testId)?.text;
-    expect(value('market-operations-bot-version')).toContain(copy.adminMarketOperationsNone);
+    // 담당자·배정 예산 (#403): the current liquidity version and its budget A, as stored (ADR-0222).
+    expect(value('market-operations-bot-version')).toContain(`${copy.contentVersionName}2`);
+    expect(value('market-operations-budget')).toContain(formatCoin(10_000n));
+    expect(value('market-operations-budget')).not.toContain(formatCoin(8_000n));
     expect(value('market-operations-assigned-admin-value')).toBe(SUBMITTER.nickname);
     expect(value('market-operations-scheduled-open-at')).toContain(
       formatKst(inReview.scheduledOpenAt ?? ''),
     );
     expect(value('market-operations-category')).toContain('날씨');
     expect(value('market-operations-tags')).toContain('날씨, 첫눈');
-    const bare = draw({ ...inReview, scheduledOpenAt: null, tags: [] });
+    // A draft may have no liquidity settings yet: both rows say so rather than guess a value.
+    const bare = draw({
+      ...inReview,
+      status: 'draft',
+      scheduledOpenAt: null,
+      tags: [],
+      liquidity: { current: null, openedVersion: null, history: [] },
+    });
     expect(byTestId(bare, 'market-operations-scheduled-open-at')?.text).toContain('—');
     expect(byTestId(bare, 'market-operations-tags')?.text).toContain('—');
+    expect(byTestId(bare, 'market-operations-bot-version')?.text).toContain(
+      copy.adminMarketOperationsNone,
+    );
+    expect(byTestId(bare, 'market-operations-budget')?.text).toContain(
+      copy.adminMarketOperationsNone,
+    );
   });
 });
 
