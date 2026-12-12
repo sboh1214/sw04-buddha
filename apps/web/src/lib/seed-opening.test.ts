@@ -624,6 +624,24 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       expect(
         seedOpeningRefusalText({ code: 'NOT_FOUND', field: null, reason: null, missingItems: [] }),
       ).toBe(copy.adminMarketNotFound);
+      // #402: the 자동 검증's error, as the single approval names it; a warning the bulk approval
+      // takes no reason for, in its own words.
+      expect(
+        seedOpeningRefusalText({
+          code: 'MARKET_VALIDATION_FAILED',
+          field: 'knownResultByDate',
+          reason: 'eventDeadline',
+          missingItems: [],
+        }),
+      ).toBe(`${copy.errMarketReviewValidation}: ${copy.validationCheckKnownResultByDate}`);
+      expect(
+        seedOpeningRefusalText({
+          code: 'VALIDATION_ERROR',
+          field: 'warningReason',
+          reason: 'required while the version has warnings',
+          missingItems: [],
+        }),
+      ).toBe(copy.adminSeedOpeningValidationWarnings);
     });
 
     it('names every open item a refusal misses, as the single review does', () => {

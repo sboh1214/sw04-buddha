@@ -146,6 +146,7 @@ const draft: AdminMarket = {
     editors: [],
     sameCondition: [],
     log: [],
+    validation: null,
   },
 };
 

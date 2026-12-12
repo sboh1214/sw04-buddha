@@ -483,7 +483,9 @@ export function seedOpeningSkipText(
 /**
  * Why one market's write was refused, in the single review's words (`reviewFailure`): a request
  * decided or retracted since, the open items — every one the refusal names (`missingItems`), as
- * the single review lists them — a close passed, a status another admin moved. The single review
+ * the single review lists them — the 자동 검증's error (#402: the first check it names), a close
+ * passed, a status another admin moved. A 자동 검증 warning, which the bulk approval takes no
+ * reason for, in its own words: approve that market on its own detail. The single review
  * is one admin's (ADR-0219), so it refuses no creator, editor or submitter; `creator`·`editor`·
  * `requester` keep their words for an API from before it. The one refusal of the bulk route's
  * own — a request this batch did not make (`not_in_batch`) — in its own words.
@@ -491,6 +493,11 @@ export function seedOpeningSkipText(
 export function seedOpeningRefusalText(error: SeedOpeningError): string {
   if (error.reason === SEED_OPENING_NOT_IN_BATCH) return copy.adminSeedOpeningNotInBatch;
   if (error.reason === SEED_OPENING_OTHER_ADMIN_BATCH) return copy.adminSeedOpeningOtherAdminBatch;
+  // #402 (ADR-0224): the bulk approval sends no 경고 무시 사유, so a market the 자동 검증 warns on is
+  // left in review for its own approval.
+  if (error.code === 'VALIDATION_ERROR' && error.field === 'warningReason') {
+    return copy.adminSeedOpeningValidationWarnings;
+  }
   const details =
     error.code === 'OPEN_ITEMS_MISSING' && error.missingItems.length > 0
       ? error.missingItems.map((item) => ({ path: [item], message: '' }))

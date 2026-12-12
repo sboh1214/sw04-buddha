@@ -1021,6 +1021,7 @@ const market: AdminMarket = {
     editors: [],
     sameCondition: [],
     log: [],
+    validation: null,
   },
 };
 

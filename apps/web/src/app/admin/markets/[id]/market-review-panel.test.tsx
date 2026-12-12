@@ -1,4 +1,10 @@
-import { MARKET_REJECT_REASONS, MARKET_REVIEW_CHECKLIST } from '@buddha/shared';
+import {
+  MARKET_REJECT_REASONS,
+  MARKET_REVIEW_CHECKLIST,
+  MARKET_VALIDATION_CHECKS,
+  type MarketValidationRun,
+  validationSeverity,
+} from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
@@ -108,7 +114,29 @@ const base: AdminMarket = {
     editors: [EDITOR],
     sameCondition: [],
     log: [],
+    validation: null,
   },
+};
+
+/** A run of version 3 whose `failing` checks failed (#402). */
+const runOf = (failing: readonly string[]): MarketValidationRun => {
+  const checks = MARKET_VALIDATION_CHECKS.map((check) => ({
+    check,
+    severity: validationSeverity(check),
+    passed: !failing.includes(check),
+    details: failing.includes(check) ? ['x'] : [],
+  }));
+  const failed = checks.filter((check) => !check.passed);
+  return {
+    version: 3,
+    ranAt: SUBMITTED_AT,
+    result: failed.some((check) => check.severity === 'error')
+      ? 'errors'
+      : failed.length > 0
+        ? 'warnings'
+        : 'passed',
+    checks,
+  };
 };
 
 /** The market in review: submitted by SUBMITTER, with one other market of the same conditions. */
@@ -136,6 +164,8 @@ const inReview: AdminMarket = {
         sinceVersion: null,
         changedItems: null,
         editors: null,
+        warnings: null,
+        warningReason: null,
       },
     ],
   },
@@ -233,6 +263,47 @@ describe('ReviewPanelBody', () => {
       `${copy.adminMarketReviewContentVersion} ${copy.contentVersionName}1 · ` +
         copy.adminMarketReviewContentVersionFirst,
     );
+  });
+
+  it('says the 자동 검증 of the version in one line, while a draft or a review (#402)', () => {
+    // Passed: the approval is on.
+    const passed = { ...inReview, review: { ...inReview.review, validation: runOf([]) } };
+    const html = draw(passed, THIRD);
+    expect(byTestId(html, 'market-review-validation')?.text).toBe('자동 검증: 통과');
+    expect(byTestId(html, 'market-review-validation')?.attributes['data-result']).toBe('passed');
+    expect(isOff(html, 'market-review-approve')).toBe(false);
+    // No run (past the review): no line.
+    expect(byTestId(draw(inReview, THIRD), 'market-review-validation')).toBeUndefined();
+  });
+
+  it('turns 승인 off while the 자동 검증 finds an error, 반려 and 되돌리기 still on (AC 1·4)', () => {
+    for (const failing of [['timeOrder'], ['knownResultByDate', 'titleComparison']]) {
+      const market = { ...inReview, review: { ...inReview.review, validation: runOf(failing) } };
+      const html = draw(market, THIRD);
+      expect(byTestId(html, 'market-review-validation')?.text, failing.join()).toContain(
+        copy.adminMarketValidationErrors,
+      );
+      expect(isOff(html, 'market-review-approve'), failing.join()).toBe(true);
+      expect(isOff(html, 'market-review-reject'), failing.join()).toBe(false);
+      expect(isOff(html, 'market-review-revert'), failing.join()).toBe(false);
+    }
+    // The order error a close after the scheduled judgement is, by name.
+    const late = { ...inReview, review: { ...inReview.review, validation: runOf(['timeOrder']) } };
+    expect(byTestId(draw(late, THIRD), 'market-review-validation')?.text).toBe(
+      `자동 검증: ${copy.adminMarketValidationErrors} — ${copy.validationCheckTimeOrder}`,
+    );
+  });
+
+  it('leaves 승인 on with a warning: the dialog asks for its reason (AC 2·3)', () => {
+    const market = {
+      ...inReview,
+      review: { ...inReview.review, validation: runOf(['titleComparison', 'exceptionCases']) },
+    };
+    const html = draw(market, THIRD);
+    expect(byTestId(html, 'market-review-validation')?.text).toBe(
+      `자동 검증: ${copy.adminMarketValidationWarnings} — ${copy.validationCheckTitleComparison} · ${copy.validationCheckExceptionCases}`,
+    );
+    expect(isOff(html, 'market-review-approve')).toBe(false);
   });
 
   it('lists who made, edited and submitted it while a draft or a review, a record', () => {
@@ -446,6 +517,8 @@ describe('ReviewPanelBody', () => {
       sinceVersion: null,
       changedItems: null,
       editors: null,
+      warnings: null,
+      warningReason: null,
     };
     const rejected = {
       ...rescheduled,
@@ -524,10 +597,10 @@ describe('SubmitReviewButton', () => {
 });
 
 describe('the review dialogs’ fields', () => {
-  it('draws every checklist item as a checkbox with its name and its line, then the reason', () => {
+  it('draws the three checklist items as checkboxes with their name and line, then the reason', () => {
     const html = renderWithQueries(
       <ApproveFields
-        checked={['knownResult', 'leadClose']}
+        checked={['knownResult', 'independence']}
         onToggle={() => {}}
         reason=""
         onReason={() => {}}
@@ -544,11 +617,43 @@ describe('the review dialogs’ fields', () => {
       expect(box?.text, item).toContain(REVIEW_CHECK_LABEL[item]);
       expect(box?.text, item).toContain(REVIEW_CHECK_HINT[item]);
       expect(box?.attributes['data-state'], item).toBe(
-        item === 'knownResult' || item === 'leadClose' ? 'checked' : 'unchecked',
+        item === 'knownResult' || item === 'independence' ? 'checked' : 'unchecked',
       );
     }
+    expect(MARKET_REVIEW_CHECKLIST).toEqual(['knownResult', 'ambiguity', 'independence']);
     expect(html).toContain(copy.adminMarketReviewChecklistHint);
     expect(byTestId(html, 'market-review-approve-reason')?.attributes.maxLength).toBe('500');
+    // No warning: no 경고 무시 사유 field.
+    expect(byTestId(html, 'market-review-warning-reason')).toBeUndefined();
+  });
+
+  it('asks for the 경고 무시 사유 under the warnings when the version warns (#402)', () => {
+    const html = renderWithQueries(
+      <ApproveFields
+        checked={[]}
+        onToggle={() => {}}
+        reason=""
+        onReason={() => {}}
+        reasonError={null}
+        checklistError={null}
+        disabled={false}
+        warning={{
+          line: '자동 검증: 경고 — 제목',
+          value: '관행',
+          onChange: () => {},
+          error: copy.errMarketReviewWarningReason,
+        }}
+      />,
+    );
+    expect(byTestId(html, 'market-review-approve-warnings')?.text).toContain(
+      '자동 검증: 경고 — 제목',
+    );
+    expect(byTestId(html, 'market-review-warning-reason')?.text).toBe('관행');
+    expect(byTestId(html, 'market-review-warning-reason')?.attributes.maxLength).toBe('500');
+    expect(html).toContain(copy.adminMarketReviewWarningReason);
+    expect(byTestId(html, 'market-review-warning-reason-error')?.text).toBe(
+      copy.errMarketReviewWarningReason,
+    );
   });
 
   it('says a refusal of the checklist and of the reason where they are', () => {

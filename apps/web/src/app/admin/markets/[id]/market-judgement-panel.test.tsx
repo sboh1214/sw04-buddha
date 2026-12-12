@@ -93,6 +93,7 @@ const closed: AdminMarket = {
     editors: [],
     sameCondition: [],
     log: [],
+    validation: null,
   },
   ruleVersion: 2,
   judgingRecord: {

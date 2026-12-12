@@ -39,11 +39,15 @@ import {
   revertDraft,
   reviewFailure,
   reviewWriteSuccess,
+  validationBlocksApproval,
+  validationLine,
+  validationWarns,
 } from '@/lib/market-review';
 
 /**
  * The 개설 검수's four dialogs (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6): 승인 (every
- * checklist item, each a checkbox with its line of what to confirm, and the reason), 반려 (a reason
+ * checklist item, each a checkbox with its line of what to confirm, the reason and — for a version
+ * the 자동 검증 warns on, #402 — the 경고 무시 사유), 반려 (a reason
  * from the list and the 설명 the creator reads), 초안으로 되돌리기 (the reason) and 예정 개장 시각 변경
  * (the new time in KST and the reason). Each confirm stays off until what it would send is whole —
  * the server's own rules (lib/market-review.ts) — and until the admin on screen is known
@@ -115,6 +119,7 @@ interface ApproveVariables {
   version: number;
   checklist: MarketReviewChecklistItem[];
   reason: string;
+  warningReason: string | undefined;
   by: string;
 }
 interface RejectVariables {
@@ -325,7 +330,9 @@ export function ReasonField({
 /**
  * 승인's fields: every checklist item in MARKET_REVIEW_CHECKLIST order, a checkbox whose label is the
  * item's name with its line of what to confirm under it (#172 item 4) — the test id on the label
- * element, so a click on it is the click that checks — then the reason.
+ * element, so a click on it is the click that checks — then the reason, then (`warning`, #402) the
+ * 자동 검증's warnings and the 경고 무시 사유 they ask for. The bulk approval passes none: a market
+ * with a warning is refused there and goes to its own review (ADR-0224).
  */
 export function ApproveFields({
   checked,
@@ -335,6 +342,7 @@ export function ApproveFields({
   reasonError,
   checklistError,
   disabled,
+  warning,
 }: {
   checked: readonly MarketReviewChecklistItem[];
   onToggle: (item: MarketReviewChecklistItem, on: boolean) => void;
@@ -343,6 +351,13 @@ export function ApproveFields({
   reasonError: string | null;
   checklistError: string | null;
   disabled: boolean;
+  warning?: {
+    /** The panel's line of the run: its warnings by name. */
+    line: string;
+    value: string;
+    onChange: (value: string) => void;
+    error: string | null;
+  };
 }) {
   return (
     <Stack gap="4">
@@ -385,6 +400,25 @@ export function ApproveFields({
         error={reasonError}
         disabled={disabled}
       />
+      {warning !== undefined && (
+        <Stack gap="2">
+          <Alert.Root status="warning" data-testid="market-review-approve-warnings">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{warning.line}</Alert.Description>
+            </Alert.Content>
+          </Alert.Root>
+          <ReasonField
+            testId="market-review-warning-reason"
+            label={copy.adminMarketReviewWarningReason}
+            hint={copy.adminMarketReviewWarningReasonHint}
+            value={warning.value}
+            onChange={warning.onChange}
+            error={warning.error}
+            disabled={disabled}
+          />
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -397,17 +431,29 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   const operatorId = useOperatorId();
   const [checked, setChecked] = useState<MarketReviewChecklistItem[]>([]);
   const [reasonText, setReasonText] = useState('');
-  const draft = approveDraft(checked, reasonText);
+  const [warningText, setWarningText] = useState('');
+  // #402: the 자동 검증 of the version on screen — the detail as last read, so a warning the
+  // server found after a refusal (`refresh`) asks for its reason here at once.
+  const run = market.review.validation;
+  const warns = validationWarns(run);
+  const draft = approveDraft(checked, reasonText, warningText, warns);
   const reviewed = useReviewedRequest(market);
   const { mutation, errorOf, refusal } = useReviewWrite(
     market,
     onClose,
     (approved) => reviewWriteSuccess('approve', approved.status),
-    async ({ requestId, version, checklist, reason, by }: ApproveVariables) =>
+    async ({ requestId, version, checklist, reason, warningReason, by }: ApproveVariables) =>
       unwrap(
         await api.POST('/api/v1/admin/markets/{id}/approve', {
           params: { path: { id: market.id } },
-          body: { requestId, version, checklist, reason, expectedAccountId: by },
+          body: {
+            requestId,
+            version,
+            checklist,
+            reason,
+            ...(warningReason === undefined ? {} : { warningReason }),
+            expectedAccountId: by,
+          },
         }),
       ).data,
   );
@@ -419,7 +465,9 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       body={copy.adminMarketReviewApproveBody}
       confirmLabel={copy.adminMarketReviewApprove}
       pending={mutation.isPending}
-      confirmDisabled={!draft.ready || operatorId === undefined || stale}
+      confirmDisabled={
+        !draft.ready || operatorId === undefined || stale || validationBlocksApproval(run)
+      }
       refusal={
         refusal ??
         (reviewed.changed
@@ -437,6 +485,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
           version,
           checklist: draft.checklist,
           reason: draft.reason,
+          warningReason: draft.warningReason,
           by: operatorId,
         });
       }}
@@ -451,6 +500,16 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         reasonError={errorOf('reason')}
         checklistError={errorOf('checklist')}
         disabled={mutation.isPending}
+        warning={
+          warns
+            ? {
+                line: validationLine(run) ?? '',
+                value: warningText,
+                onChange: setWarningText,
+                error: errorOf('warningReason'),
+              }
+            : undefined
+        }
       />
     </ReviewDialogShell>
   );

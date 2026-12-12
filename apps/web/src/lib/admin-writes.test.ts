@@ -62,7 +62,8 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.POST('/api/v1/admin/markets/{id}/submit', {\n          params: { path: { id: market.id } },\n          body: { expectedAccountId },",
   ],
   '../app/admin/markets/[id]/market-review-dialogs.tsx': [
-    'body: { requestId, version, checklist, reason, expectedAccountId: by },',
+    // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224)
+    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...(warningReason === undefined ? {} : { warningReason }),\n            expectedAccountId: by,\n          },',
     'body: { requestId, rejectReason, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
     'body: { scheduledOpenAt, reason, expectedAccountId: by },',
@@ -704,7 +705,8 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       ],
       // The panel is drawn for the admin `MarketReviewPanel` passes in (`useOperatorId`).
       '../app/admin/markets/[id]/market-review-panel.tsx': [
-        "disabled={operatorId === undefined}\n                    onClick={() => onOpen('approve')}",
+        // 승인 is off too while the version's 자동 검증 has an error (#402, ADR-0224)
+        "disabled={\n                      operatorId === undefined || validationBlocksApproval(review.validation)\n                    }\n                    onClick={() => onOpen('approve')}",
         "disabled={operatorId === undefined}\n                    onClick={() => onOpen('reject')}",
         "disabled={operatorId === undefined}\n                  onClick={() => onOpen('reschedule')}",
         "disabled={operatorId === undefined}\n                onClick={() => onOpen('revert')}",

@@ -3,8 +3,8 @@ import type {
   AdminMarket,
   AdminMarketReviewItem,
   Market,
-  MarketReviewChecklistItem,
   MarketReviewEventType,
+  MarketReviewRecordedChecklistItem,
 } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
@@ -95,10 +95,11 @@ function approvedVersionRows(
 }
 
 /**
- * The checklist's items (#172 item 4) as the approval dialog names them; the record's type makes it
- * whole. Their order is helpers.ts's `REVIEW_CHECKLIST`, MARKET_REVIEW_CHECKLIST's.
+ * The checklist's items (#172 item 4) as the approval dialog names them, and the eight a 반려 lists
+ * and a record before #402 holds (MARKET_REVIEW_RECORDED_CHECKLIST, in its order); the record's
+ * type makes it whole. The approval's order is helpers.ts's `REVIEW_CHECKLIST`.
  */
-const CHECK_LABEL: Readonly<Record<MarketReviewChecklistItem, string>> = {
+const CHECK_LABEL: Readonly<Record<MarketReviewRecordedChecklistItem, string>> = {
   knownResult: copy.reviewCheckKnownResult,
   ambiguity: copy.reviewCheckAmbiguity,
   duplicate: copy.reviewCheckDuplicate,
@@ -108,6 +109,8 @@ const CHECK_LABEL: Readonly<Record<MarketReviewChecklistItem, string>> = {
   independence: copy.reviewCheckIndependence,
   liquidity: copy.reviewCheckLiquidity,
 };
+/** The 반려 사유 list's items but 기타, in their order (#172 item 4; #402 keeps the eight). */
+const REJECT_ITEMS = Object.keys(CHECK_LABEL) as MarketReviewRecordedChecklistItem[];
 
 /** The ISO instant of the whole minute `ms` falls in: what a `datetime-local` input holds. */
 function minuteIso(ms: number): string {
@@ -560,9 +563,9 @@ test.describe('개설 검수', () => {
       const select = dialog.getByTestId('market-review-reject-reason');
       const confirm = dialog.getByTestId('market-review-reject-dialog-confirm');
       await expect(select).toHaveValue('');
-      // The list is the checklist's names and 기타 (#172 item 4).
+      // The list is the eight checklist names of before #402 and 기타 (#172 item 4).
       await expect(select.locator('option:not([value=""])')).toHaveText([
-        ...REVIEW_CHECKLIST.map((item) => CHECK_LABEL[item]),
+        ...REJECT_ITEMS.map((item) => CHECK_LABEL[item]),
         copy.reviewRejectOther,
       ]);
       await expect(confirm).toBeDisabled();
@@ -1127,5 +1130,108 @@ test.describe('개설 검수', () => {
     await expect(notice).toHaveCount(0);
     await expect(submit).toBeEnabled();
     expect((await adminMarketOf(admin, market.id)).missingOpenItems).toEqual([]);
+  });
+
+  test('자동 검증이 경고를 찾은 버전은 경고 무시 사유를 적어야 승인되고 검수 기록에 넘긴 경고와 사유가 남으며, 날짜로 결과가 확인되는 오류가 있는 버전은 승인 버튼이 꺼지고 API도 사유가 있어도 거절한다', async ({
+    admin,
+    secondAdmin,
+    browser,
+  }) => {
+    // #402 (ADR-0224; M15-D9, AC 2 and 4): the checks' details and every check are the API's
+    // integration tests (admin-markets-validation.controller.test.ts) and lib/market-review's.
+    const second = await meOf(secondAdmin);
+    const ahead = { scheduledOpenAt: minuteIso(Date.now() + HOUR_MS) };
+    // '넘을까' in the title, '이상' in the YES condition: a warning.
+    const warned = await createDraftMarket(admin, {
+      group: '3%를 넘을까',
+      ruleItems: { yesCondition: '사건 기한까지 확인 코드의 값이 3% 이상이면 YES입니다.' },
+      times: ahead,
+    });
+    // An event deadline already passed (no order holds it to the close, owner answer A1): an error.
+    const known = await createDraftMarket(admin, {
+      ruleItems: { eventDeadline: minuteIso(Date.now() - HOUR_MS) },
+      times: ahead,
+    });
+    for (const market of [warned, known]) {
+      const submitted = await reviewWrite(admin, market.id, 'submit');
+      expect(submitted.status(), await submitted.text()).toBe(200);
+    }
+    const reason = `검수했습니다 ${warned.tag}`;
+    const warningReason = `제목의 넘을까는 이상으로 읽습니다 ${warned.tag}`;
+    const warningLine =
+      `${copy.adminMarketValidation}: ${copy.adminMarketValidationWarnings} — ` +
+      copy.validationCheckTitleComparison;
+    const secondContext = await browser.newContext();
+    try {
+      const secondPage = await secondContext.newPage();
+      await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
+
+      // --- the error: the one line names it and 승인 is off; the API refuses it with a reason.
+      await secondPage.goto(`/admin/markets/${known.id}`);
+      const line = secondPage.getByTestId('market-review-validation');
+      await expect(line).toHaveAttribute('data-result', 'errors');
+      await expect(line).toHaveText(
+        `${copy.adminMarketValidation}: ${copy.adminMarketValidationErrors} — ` +
+          copy.validationCheckKnownResultByDate,
+      );
+      await expect(secondPage.getByTestId('market-review-approve')).toBeDisabled();
+      await expect(secondPage.getByTestId('market-review-reject')).toBeEnabled();
+      expect(
+        await refusalOf(
+          await reviewWrite(secondAdmin, known.id, 'approve', {
+            ...approval(reason),
+            warningReason,
+          }),
+          422,
+          'MARKET_VALIDATION_FAILED',
+        ),
+      ).toEqual([{ path: ['knownResultByDate'], message: 'eventDeadline' }]);
+      expect((await adminMarketOf(secondAdmin, known.id)).status).toBe('review');
+
+      // --- the warning: 승인 is on; its dialog names the warning and waits for a reason.
+      await secondPage.goto(`/admin/markets/${warned.id}`);
+      await expect(line).toHaveAttribute('data-result', 'warnings');
+      await expect(line).toHaveText(warningLine);
+      const requested = await adminMarketOf(secondAdmin, warned.id);
+      await secondPage.getByTestId('market-review-approve').click();
+      const dialog = secondPage.getByTestId('market-review-approve-dialog');
+      await expect(dialog.getByTestId('market-review-approve-warnings')).toHaveText(warningLine);
+      for (const item of REVIEW_CHECKLIST) {
+        const box = dialog.getByTestId(`market-review-check-${item}`);
+        await box.click();
+        await expect(box).toHaveAttribute('data-state', 'checked');
+      }
+      await dialog.getByTestId('market-review-approve-reason').fill(reason);
+      const confirm = dialog.getByTestId('market-review-approve-dialog-confirm');
+      await expect(confirm).toBeDisabled();
+      await dialog.getByTestId('market-review-warning-reason').fill(warningReason);
+      await expect(confirm).toBeEnabled();
+      const approved = nextWrite(secondPage, warned.id, 'approve');
+      await confirm.click();
+      expect((await approved).postDataJSON()).toEqual({
+        requestId: requested.review.pending?.requestId,
+        version: requested.review.contentVersion.version,
+        checklist: REVIEW_CHECKLIST,
+        reason,
+        warningReason,
+        expectedAccountId: second.id,
+      });
+      await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();
+      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+        copy.marketStatusScheduled,
+      );
+      // Past REVIEW the panel has no line: an approved version is not validated again.
+      await expect(line).toHaveCount(0);
+      const entry = secondPage.getByTestId('market-review-log-0');
+      await expect(entry).toHaveAttribute('data-type', 'approved');
+      await expect(entry).toContainText(
+        `${copy.reviewLogWarnings} ${copy.validationCheckTitleComparison}`,
+      );
+      await expect(entry).toContainText(`${copy.reviewLogWarningReason} ${warningReason}`);
+    } finally {
+      await secondContext.close();
+      await leaveNoReview(admin, known.id);
+      await leaveNoReview(admin, warned.id);
+    }
   });
 });

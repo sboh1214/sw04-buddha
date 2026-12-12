@@ -11,8 +11,9 @@ import {
   LEAD_CLOSE_GAP_UNDECIDED,
   LEAD_CLOSE_GAP_UNDECIDED_MESSAGE,
   MARKET_CANCEL_SOURCES,
-  MARKET_REVIEW_CHECKLIST,
+  MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_SUPPLEMENT_STATUSES,
+  MARKET_VALIDATION_WARNING_CHECKS,
   MINUS_SIGN,
   type MarketCancelSource,
   type MarketEventType,
@@ -20,10 +21,11 @@ import {
   type MarketPauseReviewResult,
   type MarketRejectReason,
   type MarketResult,
-  type MarketReviewChecklistItem,
   type MarketReviewEventType,
+  type MarketReviewRecordedChecklistItem,
   type MarketSource,
   type MarketStatus,
+  type MarketValidationCheckCode,
   OPEN_ITEMS,
   type OpenItem,
   type PaymentStatus,
@@ -1083,12 +1085,13 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
 }
 
 /**
- * 검수 체크리스트의 이름 (#78, ADR-0093 decision 2 #172 item 4), in MARKET_REVIEW_CHECKLIST order: the
- * plan's three bans, then 필수 항목, 시각 순서 and 선행 마감 (the open-items check's own names for the
- * last two, OPEN_ITEM_LABEL) and 독립 판정. The approval dialog draws each with its line of what to
- * confirm (lib/market-review.ts); the 반려 사유 list is these and 기타.
+ * 검수 체크리스트의 이름 (#78, ADR-0093 decision 2 #172 item 4), in MARKET_REVIEW_RECORDED_CHECKLIST
+ * order: the plan's three bans, then 필수 항목, 시각 순서 and 선행 마감 (the open-items check's own
+ * names for the last two, OPEN_ITEM_LABEL), 독립 판정 and the liquidity. The approval dialog draws
+ * the three of MARKET_REVIEW_CHECKLIST since #402 (ADR-0224), each with its line of what to confirm
+ * (lib/market-review.ts); the 반려 사유 list is the eight and 기타.
  */
-export const REVIEW_CHECK_LABEL: Record<MarketReviewChecklistItem, string> = {
+export const REVIEW_CHECK_LABEL: Record<MarketReviewRecordedChecklistItem, string> = {
   knownResult: copy.reviewCheckKnownResult,
   ambiguity: copy.reviewCheckAmbiguity,
   duplicate: copy.reviewCheckDuplicate,
@@ -1097,6 +1100,22 @@ export const REVIEW_CHECK_LABEL: Record<MarketReviewChecklistItem, string> = {
   leadClose: copy.reviewCheckLeadClose,
   independence: copy.reviewCheckIndependence,
   liquidity: copy.reviewCheckLiquidity,
+};
+
+/**
+ * 자동 검증의 검사 이름 (#402, ADR-0224; M15-D9), in MARKET_VALIDATION_CHECKS order: the five errors,
+ * then the three warnings — the review panel's one line, the approval's refusal and the 검수 기록's
+ * 넘긴 경고 name them so.
+ */
+export const VALIDATION_CHECK_LABEL: Record<MarketValidationCheckCode, string> = {
+  requiredItems: copy.validationCheckRequiredItems,
+  timeOrder: copy.validationCheckTimeOrder,
+  leadClose: copy.validationCheckLeadClose,
+  sourceUrl: copy.validationCheckSourceUrl,
+  knownResultByDate: copy.validationCheckKnownResultByDate,
+  titleComparison: copy.validationCheckTitleComparison,
+  exceptionCases: copy.validationCheckExceptionCases,
+  backgroundSentences: copy.validationCheckBackgroundSentences,
 };
 
 /** 반려 사유 (#172 item 4): the checklist item the market fails, or 기타 (MARKET_REJECT_REASONS). */
@@ -1119,6 +1138,9 @@ export interface ReviewDetail {
   scheduledOpenBefore?: string | null;
   scheduledOpenAfter?: string | null;
   reason?: string | null;
+  /** An approval's warnings passed and their 경고 무시 사유 (#402); absent or null before it. */
+  warnings?: readonly string[] | null;
+  warningReason?: string | null;
 }
 
 /**
@@ -1146,7 +1168,10 @@ export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => st
     });
   }
   if (detail.checklist) {
-    const confirmed = MARKET_REVIEW_CHECKLIST.filter((item) => detail.checklist?.includes(item));
+    // Three items since #402, eight in an approval from before it (ADR-0224).
+    const confirmed = MARKET_REVIEW_RECORDED_CHECKLIST.filter((item) =>
+      detail.checklist?.includes(item),
+    );
     rows.push({
       label: copy.reviewLogChecklist,
       value: `${String(confirmed.length)}${copy.reviewLogChecklistTail}`,
@@ -1165,6 +1190,18 @@ export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => st
       value: detail.reason,
     });
   }
+  const warnings = MARKET_VALIDATION_WARNING_CHECKS.filter((check) =>
+    detail.warnings?.includes(check),
+  );
+  if (warnings.length > 0) {
+    rows.push({
+      label: copy.reviewLogWarnings,
+      value: warnings.map((check) => VALIDATION_CHECK_LABEL[check]).join(' · '),
+    });
+  }
+  if (detail.warningReason) {
+    rows.push({ label: copy.reviewLogWarningReason, value: detail.warningReason });
+  }
   return rows;
 }
 
@@ -1177,7 +1214,13 @@ const REVIEW_PAYLOADS: {
   readonly [T in MarketReviewEventType]: z.ZodType<Omit<ReviewDetail, 'type'>>;
 } = {
   submitted: z.object({ leadCloseGapMinutes: z.number().int().nullable() }),
-  approved: z.object({ checklist: z.array(z.string()), reason: z.string() }),
+  approved: z.object({
+    checklist: z.array(z.string()),
+    reason: z.string(),
+    // #402: the warnings the approval passed and their reason; none before it.
+    warnings: z.array(z.string()).optional(),
+    warningReason: z.string().nullable().optional(),
+  }),
   rejected: z.object({ rejectReason: marketRejectReasonSchema, reason: z.string() }),
   reverted: z.object({ reason: z.string() }),
   open_rescheduled: z
