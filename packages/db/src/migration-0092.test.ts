@@ -169,7 +169,9 @@ describe.skipIf(!hasTestDb())('migration 0092: 자동 검증 기록 (integration
         ranBy: admin,
         ...values,
       });
-    // A submission is stored whatever it found; an approval passed or with its reason.
+    // A draft version and a submission are stored whatever they found; an approval passed or
+    // with its reason.
+    await run({ occasion: 'draft', result: 'errors', checks: checksOf(['requiredItems']) });
     await run({});
     await run({ result: 'errors', checks: checksOf(['knownResultByDate']) });
     await run({ result: 'warnings', checks: checksOf(['exceptionCases']) });
@@ -192,6 +194,7 @@ describe.skipIf(!hasTestDb())('migration 0092: 자동 검증 기록 (integration
       { occasion: 'approval', result: 'warnings', warningReason: '  ' },
       { occasion: 'approval', warningReason: '경고 없음' },
       { result: 'warnings', warningReason: '제출에는 사유가 없다' },
+      { occasion: 'draft', result: 'warnings', warningReason: '초안에는 사유가 없다' },
     ];
     for (const values of refused) {
       await expect(run(values), JSON.stringify(values)).rejects.toMatchObject({

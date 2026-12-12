@@ -606,8 +606,9 @@ function ReviewRows({
 
 /**
  * A review's liquidity version whole: its number, A and L, the four ladder values and the reason
- * it was recorded with (the checklist's '봇 예산·유동성 설정' asks for every one of them), then the
- * values off the release settings' 표준값, if any.
+ * it was recorded with (what the checklist's '봇 예산·유동성 설정' asked for until #402; a reading
+ * aid since its checklist is the three items of meaning, ADR-0224), then the values off the
+ * release settings' 표준값, if any.
  */
 function LiquidityCell({
   marketId,

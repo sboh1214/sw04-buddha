@@ -9,6 +9,8 @@ import {
   type MarketStatus,
   MARKET_VALIDATION_CHECKS,
   type MarketValidationRun,
+  type MarketValidationSeverity,
+  OPEN_AFTER_KNOWN_RESULT,
   REVIEW_VERSION_NOT_LATEST,
   TIME_RULE_MESSAGES,
   type TimeRuleInput,
@@ -62,20 +64,31 @@ export const REVIEW_CHECK_HINT: Record<MarketReviewChecklistItem, string> = {
 
 /**
  * The review panel's one line of the 자동 검증 (#402, ADR-0224; M15-D9 — the panel's redesign is
- * P10's): '자동 검증: 통과', or the result and the failed checks in MARKET_VALIDATION_CHECKS order,
- * errors first — '자동 검증: 오류(승인할 수 없음) — 판정 출처 URL 누락 · 제목의 비교어와 YES 조건
- * 불일치'. Null without a run (a market past REVIEW).
+ * P10's): '자동 검증: 통과', or the result and its failed checks in MARKET_VALIDATION_CHECKS order —
+ * '자동 검증: 경고(사유를 남기면 승인할 수 있음) — 제목의 비교어와 YES 조건 불일치'. A run with an
+ * error names only the errors under '오류(승인할 수 없음)' and any warnings after them under their
+ * own '경고', so no warning reads as an error: '자동 검증: 오류(승인할 수 없음) — 판정 출처 URL 누락
+ * / 경고 — 제목의 비교어와 YES 조건 불일치'. Null without a run (a market past REVIEW).
  */
 export function validationLine(run: MarketValidationRun | null): string | null {
   if (run === null) return null;
   const head = `${copy.adminMarketValidation}: `;
   if (run.result === 'passed') return `${head}${copy.adminMarketValidationPassed}`;
-  const label =
-    run.result === 'errors' ? copy.adminMarketValidationErrors : copy.adminMarketValidationWarnings;
-  const failed = MARKET_VALIDATION_CHECKS.filter((code) =>
-    run.checks.some((check) => check.check === code && !check.passed),
-  );
-  return `${head}${label} — ${failed.map((code) => VALIDATION_CHECK_LABEL[code]).join(' · ')}`;
+  const failed = (severity: MarketValidationSeverity) =>
+    MARKET_VALIDATION_CHECKS.filter((code) =>
+      run.checks.some(
+        (check) => check.check === code && check.severity === severity && !check.passed,
+      ),
+    )
+      .map((code) => VALIDATION_CHECK_LABEL[code])
+      .join(' · ');
+  const warnings = failed('warning');
+  if (run.result === 'warnings')
+    return `${head}${copy.adminMarketValidationWarnings} — ${warnings}`;
+  const errors = `${head}${copy.adminMarketValidationErrors} — ${failed('error')}`;
+  return warnings === ''
+    ? errors
+    : `${errors} / ${copy.adminMarketValidationAlsoWarnings} — ${warnings}`;
 }
 
 /**
@@ -553,6 +566,11 @@ export function reviewFailure(error: unknown): ReviewFailure {
         if (message === 'unchanged') {
           return field('scheduledOpenAt', copy.errMarketReviewRescheduleUnchanged, true);
         }
+        // #402 (ADR-0224; M15-D9): the 사건 기한 or the announcement passed, or comes at or before
+        // the open asked for — a result known by date.
+        if (message === OPEN_AFTER_KNOWN_RESULT) {
+          return field('scheduledOpenAt', copy.errMarketReviewRescheduleKnownResult, true);
+        }
         return field(
           'scheduledOpenAt',
           message === TIME_RULE_MESSAGES.openBeforeClose.scheduledOpenAt
@@ -568,8 +586,8 @@ export function reviewFailure(error: unknown): ReviewFailure {
 }
 
 /**
- * The checks a MARKET_VALIDATION_FAILED names (#402: one detail per failed error check, its path the
- * check), by their names in MARKET_VALIDATION_CHECKS order, joined by ' · '; '' for none known.
+ * The checks a MARKET_VALIDATION_FAILED names (#402: one detail per failed error check, its path
+ * the check), by their names in MARKET_VALIDATION_CHECKS order, joined by ' · '; '' for none known.
  */
 function validationChecksRefused(error: ApiError): string {
   const named = Array.isArray(error.details)

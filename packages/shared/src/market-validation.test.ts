@@ -3,9 +3,11 @@ import { type OpenItemsInput } from './market-open-items.js';
 import {
   MARKET_VALIDATION_CHECKS,
   MARKET_VALIDATION_ERROR_CHECKS,
+  MARKET_VALIDATION_OCCASIONS,
   MARKET_VALIDATION_WARNING_CHECKS,
   comparisonsIn,
   failedChecks,
+  knownResultDates,
   marketValidationRunSchema,
   missingExceptionCases,
   sentenceCount,
@@ -161,6 +163,42 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
     expect(validationResult(validateMarket(announced, NOW))).toBe('errors');
   });
 
+  it('refuses a date that comes at or before the scheduled open, though not yet passed', () => {
+    // Approved before its 사건 기한 but opening after it: the worker would open it with the result
+    // known by date (ADR-0100 opens without checking again), so it is an error at the check.
+    // No order holds the deadline to the close (owner answer A1): it may come before the open.
+    const early = { ...ready, eventDeadline: '2026-11-20T00:00:30.000Z' };
+    expect(failed({ ...early, scheduledOpenAt: '2026-11-25T00:00:00.000Z' })).toEqual({
+      knownResultByDate: ['eventDeadline'],
+    });
+    // The same minute as the open counts (minutes, as every order between market times).
+    expect(failed({ ...early, scheduledOpenAt: '2026-11-20T00:00:00.000Z' })).toEqual({
+      knownResultByDate: ['eventDeadline'],
+    });
+    expect(failed({ ...early, scheduledOpenAt: '2026-11-19T23:59:00.000Z' })).toEqual({});
+    // An open already passed opens at once: the check's instant is the later one.
+    expect(failed(early)).toEqual({});
+    // An announcement at or before the open breaks the time order first, and is named here too.
+    expect(
+      knownResultDates(
+        {
+          eventDeadline: null,
+          scheduledAnnouncementAt: '2026-12-01T00:00:00.000Z',
+          scheduledOpenAt: '2026-12-01T00:00:00.000Z',
+        },
+        NOW,
+      ),
+    ).toEqual(['scheduledAnnouncementAt']);
+    // No open: the check's instant alone; no dates: none.
+    expect(knownResultDates({ ...ready, scheduledOpenAt: null }, NOW)).toEqual([]);
+    expect(
+      knownResultDates(
+        { eventDeadline: null, scheduledAnnouncementAt: null, scheduledOpenAt: null },
+        NOW,
+      ),
+    ).toEqual([]);
+  });
+
   it("warns when the title's comparison word is not the YES condition's (AC 2)", () => {
     const over = { ...ready, title: '연말 코스피 종가가 3000을 넘을까?' };
     expect(failed(over)).toEqual({
@@ -210,6 +248,12 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
     expect(failedChecks(checks, 'warning').map((check) => check.check)).toEqual([
       'titleComparison',
     ]);
+  });
+});
+
+describe('a run', () => {
+  it('is stored at a draft version, the submission and the approval', () => {
+    expect(MARKET_VALIDATION_OCCASIONS).toEqual(['draft', 'submission', 'approval']);
   });
 });
 

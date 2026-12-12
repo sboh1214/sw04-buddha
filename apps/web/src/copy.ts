@@ -1275,7 +1275,10 @@ export const copy = {
   adminMarketReviewChecklist: '검수 체크리스트',
   adminMarketReviewChecklistHint: '모든 항목을 확인해야 승인할 수 있습니다.',
   reviewCheckKnownResult: '결과가 이미 알려진 질문',
-  reviewCheckKnownResultHint: '결과가 이미 정해졌거나 알려진 사건을 묻고 있지 않은지',
+  // #402 전 '시각 순서'·'선행 마감' 항목이 검수자에게 맡긴 판단(ADR-0098의 #172 12·13항)은 결과 선공개 항목이
+  // 묻는다 — 순서와 간격 자체는 자동 검증의 오류다(ADR-0224 I-14).
+  reviewCheckKnownResultHint:
+    "결과가 이미 정해졌거나 알려진 사건을 묻고 있지 않은지, 거래 중에 결과가 알려지지 않는지 — 발표 일정이 없으면 '없음'이 맞는지, 경기는 시작 전·선거는 투표 종료 전에 마감하는지, 거래 기간과 시각 사이의 간격이 알맞은지",
   reviewCheckAmbiguity: '모호한 기준',
   reviewCheckAmbiguityHint: 'YES·NO 조건과 출처만으로 누가 판정해도 같은 결과가 나오는지',
   reviewCheckDuplicate: '동일 조건의 중복',
@@ -1293,6 +1296,8 @@ export const copy = {
   adminMarketValidationPassed: '통과',
   adminMarketValidationWarnings: '경고(사유를 남기면 승인할 수 있음)',
   adminMarketValidationErrors: '오류(승인할 수 없음)',
+  // 오류가 있는 실행의 경고: 오류 뒤에 따로 붙어 경고가 오류로 읽히지 않는다('… / 경고 — …').
+  adminMarketValidationAlsoWarnings: '경고',
   validationCheckRequiredItems: '필수 항목 누락',
   validationCheckTimeOrder: '시각 순서 위반',
   validationCheckLeadClose: '선행 마감 위반',
@@ -1406,6 +1411,9 @@ export const copy = {
     '최신 버전이 아니어서 승인하지 못했습니다. 이 화면을 연 뒤 내용이 바뀌었습니다. 바뀐 내용을 확인한 뒤 다시 승인해 주세요.',
   errMarketReviewRescheduleTime: '날짜와 시각을 입력해 주세요.',
   errMarketReviewRescheduleUnchanged: '지금의 예정 개장 시각과 같습니다.',
+  // 예정 개장 시각 변경의 거절(#402, ADR-0224; M15-D9 '날짜로 확인되는 결과 선공개(사건 기한·발표 시각 경과)').
+  errMarketReviewRescheduleKnownResult:
+    '사건 기한이나 발표 예정 시각이 이미 지났거나 이 예정 개장 시각과 같거나 앞서, 날짜로 확인되는 결과 선공개라 열 수 없습니다. 더 이른 시각을 고르거나 초안으로 되돌려 고쳐 주세요.',
   // 규칙 보충 (#80, ADR-0101; ADR-0093 결정 2 #172 14·15항, 결정 3 '#80 보충의 형태'): 거래 중·거래 일시
   // 중단인 시장의 거래 마감 전에, 관리자가 바꿀 항목의 새 문구와 사유·정산 영향 검토를 적어 요청하고, 요청하지
   // 않은 다른 관리자가 승인하면 바꾼 항목을 고쳐 쓴 전문이 새 규칙 버전이 된다. 보충 문구와 사유는 공개 상세의

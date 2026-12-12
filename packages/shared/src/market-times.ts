@@ -121,8 +121,9 @@ export function ceilToMinute(ms: number): number {
  * The first three are the open-items check's `timeOrder` (TIME_ORDER_RULES) and the database holds
  * them too; the lead close depends on a setting, so only the open-items check (`leadClose`) and a
  * supplement that changes an open market's close or announcement (#80) check it. Nothing orders
- * the announcement against the judgement or the open, and there is no minimum trading period:
- * #78's reviewer looks (#172 item 12).
+ * the announcement against the judgement, and there is no minimum trading period: #78's reviewer
+ * looks (#172 item 12) — since #402 under the checklist's 결과 선공개 item (ADR-0224 I-14). The
+ * 자동 검증 refuses a 사건 기한 or announcement at or before the open (`knownResultDates`).
  */
 export const TIME_RULES = [
   'openBeforeClose',

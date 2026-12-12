@@ -7,7 +7,7 @@ import {
   missingOpenItems,
   timeRelationMessage,
 } from './market-open-items.js';
-import { timeRuleViolations } from './market-times.js';
+import { minuteOf, timeRuleViolations } from './market-times.js';
 
 /**
  * 자동 검증 (#402, ADR-0224; N07 §4.2 '기계적으로 확인 가능한 날짜·필수 필드 검사는 서버가 수행한다',
@@ -18,7 +18,8 @@ import { timeRuleViolations } from './market-times.js';
  *   없다'): 필수 항목 누락 (`requiredItems`, the open-items check but its two relation items, with
  *   `legacyOpenItems` as it holds them — M15-D40), 시각 순서 (`timeOrder`) and 선행 마감
  *   (`leadClose`) 위반, 판정 출처 URL 누락 (`sourceUrl`) and 날짜로 확인되는 결과 선공개
- *   (`knownResultByDate`: the 사건 기한 or the 발표 예정 시각 already passed).
+ *   (`knownResultByDate`: the 사건 기한 or the 발표 예정 시각 passed by the check or by the scheduled
+ *   open, `knownResultDates`).
  * - A warning (M15-D9 '경고(사유를 남기면 진행)') passes with the approving admin's reason: the
  *   title's comparison word against the YES condition's (`titleComparison`, N07 §4.1 '‘넘을까?’와
  *   ‘이상일까?’는 구분한다'), the 예외 칸 missing any of 취소·연기·자료 미발표 (`exceptionCases`,
@@ -68,11 +69,13 @@ export const MARKET_VALIDATION_RESULTS = ['passed', 'warnings', 'errors'] as con
 export type MarketValidationResult = (typeof MARKET_VALIDATION_RESULTS)[number];
 
 /**
- * When a run is stored (`market_validation_runs.occasion`, ADR-0224): at the review submission, of
- * the version submitted, and at the approval, of the version approved — the run the approval made,
- * stored only when it went through, with the 경고 무시 사유 of its warnings.
+ * When a run is stored (`market_validation_runs.occasion`, ADR-0224): at each draft write that
+ * makes a new 내용 버전 (the creation's version 1, an edit of a content item, a liquidity version —
+ * #402 '초안 버전마다 검증 실행을 기록'), at the review submission, of the version submitted, and at
+ * the approval, of the version approved — the run the approval made, stored only when it went
+ * through, with the 경고 무시 사유 of its warnings.
  */
-export const MARKET_VALIDATION_OCCASIONS = ['submission', 'approval'] as const;
+export const MARKET_VALIDATION_OCCASIONS = ['draft', 'submission', 'approval'] as const;
 export type MarketValidationOccasion = (typeof MARKET_VALIDATION_OCCASIONS)[number];
 
 // ---- the warnings' readings ---------------------------------------------------------------
@@ -129,12 +132,46 @@ export const BACKGROUND_SENTENCES_MIN = 2;
 export const BACKGROUND_SENTENCES_MAX = 4;
 
 /**
- * How many sentences `text` holds: the runs ended by `.`, `?` or `!` (a full-width one too) before a
- * space or the end, and a last run without one — so '3.5%' and an address's dots end none.
+ * How many sentences `text` holds: the runs ended by `.`, `?` or `!` (a full-width one too) before
+ * a space or the end, and a last run without one — so '3.5%' and an address's dots end none.
  */
 export function sentenceCount(text: string): number {
   return text.split(/[.!?。？！]+(?=\s|$)/u).filter((part) => part.trim() !== '').length;
 }
+
+// ---- the dates -----------------------------------------------------------------------------
+
+/** The dates `knownResultByDate` reads (M15-D9 '사건 기한·발표 시각 경과'), its `details`. */
+export const KNOWN_RESULT_DATES = ['eventDeadline', 'scheduledAnnouncementAt'] as const;
+export type KnownResultDate = (typeof KNOWN_RESULT_DATES)[number];
+
+/**
+ * The dates that show the result known before trading would begin (M15-D9 '날짜로 확인되는 결과
+ * 선공개(사건 기한·발표 시각 경과)'), in KNOWN_RESULT_DATES order: each that has passed by `nowMs` —
+ * the instant itself counts — or falls at or before the scheduled open's minute (the unit every
+ * order between market times compares, #172 item 12). A market opens at the later of the two (the
+ * approval opens one past its open at once, #21), so neither a date already passed nor one that
+ * passes between the check and the open lets it begin trading with its result known by date: the
+ * worker opens a SCHEDULED market without checking again (ADR-0100), and the reschedule of its open
+ * refuses an open these dates come at or before (ADR-0224).
+ */
+export function knownResultDates(
+  times: Pick<OpenItemsInput, KnownResultDate | 'scheduledOpenAt'>,
+  nowMs: number,
+): KnownResultDate[] {
+  const open = times.scheduledOpenAt === null ? null : minuteOf(times.scheduledOpenAt);
+  return KNOWN_RESULT_DATES.filter((field) => {
+    const iso = times[field];
+    if (iso === null) return false;
+    return Date.parse(iso) <= nowMs || (open !== null && minuteOf(iso) <= open);
+  });
+}
+
+/**
+ * The refusal of a reschedule whose open the 사건 기한 or the 발표 예정 시각 comes at or before, or
+ * that comes after either has passed (`knownResultDates`): VALIDATION_ERROR on `scheduledOpenAt`.
+ */
+export const OPEN_AFTER_KNOWN_RESULT = 'at or after a date that shows the result known';
 
 // ---- a run ---------------------------------------------------------------------------------
 
@@ -144,7 +181,8 @@ export function sentenceCount(text: string): number {
  * - `timeOrder`: the broken order rules (`closeByJudgement`…); `leadClose`: 'leadClose', or 'gap
  *   undecided' while the release setting is undecided (`timeRelationMessage`);
  * - `sourceUrl`: `primarySource` (none, or no address) and `fallbackSources` (one without);
- * - `knownResultByDate`: `eventDeadline` and `scheduledAnnouncementAt`, whichever has passed;
+ * - `knownResultByDate`: `eventDeadline` and `scheduledAnnouncementAt`, whichever has passed by the
+ *   check or by the scheduled open (`knownResultDates`);
  * - `titleComparison`: the title's comparison kinds as `title:<kind>`, then the YES condition's as
  *   `yesCondition:<kind>`;
  * - `exceptionCases`: the EXCEPTION_CASES the 예외 칸 names no word of;
@@ -163,8 +201,8 @@ export type MarketValidationCheck = z.infer<typeof marketValidationCheckSchema>;
 /**
  * A validation run of a market's 내용 버전 (`version`) at `ranAt`: every check of
  * MARKET_VALIDATION_CHECKS in order, and the result. `AdminMarket.review.validation` is the run of
- * the current version at the read; the submission and the approval store theirs
- * (`market_validation_runs`, ADR-0224).
+ * the current version at the read; a draft write making a new version, the submission and the
+ * approval store theirs (`market_validation_runs`, ADR-0224).
  */
 export const marketValidationRunSchema = z
   .object({
@@ -195,7 +233,6 @@ function findings(
   const violations = timeRuleViolations(input, input.leadCloseGapMinutes);
   const relation = (item: TimeRelationItem) =>
     missing.includes(item) ? timeRelationMessage(item, violations).split(', ') : [];
-  const passed = (iso: string | null) => iso !== null && Date.parse(iso) <= nowMs;
   const titleKinds = comparisonsIn(input.title);
   const yesKinds = comparisonsIn(input.yesCondition);
   const mismatch =
@@ -210,10 +247,7 @@ function findings(
     timeOrder: relation('timeOrder'),
     leadClose: relation('leadClose'),
     sourceUrl: sourcesWithoutUrl(input),
-    knownResultByDate: [
-      ...(passed(input.eventDeadline) ? ['eventDeadline'] : []),
-      ...(passed(input.scheduledAnnouncementAt) ? ['scheduledAnnouncementAt'] : []),
-    ],
+    knownResultByDate: knownResultDates(input, nowMs),
     titleComparison: mismatch
       ? [...titleKinds.map((k) => `title:${k}`), ...yesKinds.map((k) => `yesCondition:${k}`)]
       : [],

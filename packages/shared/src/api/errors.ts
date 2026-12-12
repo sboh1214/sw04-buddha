@@ -218,11 +218,14 @@ export const ERROR_CODES = [
   'OPEN_ITEMS_MISSING',
   /**
    * The approval of a market review is refused, 422 (#402, ADR-0224): the server ran the automatic
-   * validation of the version it approves and found an error, M15-D9 — a source without an
-   * address, or a result its dates show known, the event deadline or the announcement time
-   * passed. No warning reason passes it. A required item, the time order and the lead close are
-   * refused before, as OPEN_ITEMS_MISSING. Details carry one issue per failed error check, its
-   * path naming the check, its message what the check named, joined by a comma and a space.
+   * validation of the version it approves and found an error, M15-D9. No warning reason passes
+   * it. Past the checks before it, this is a result its dates show known: the event deadline has
+   * passed, or comes at or before the scheduled open. Those checks refuse the rest first: a
+   * required item, a source without an address, the time order and the lead close as
+   * OPEN_ITEMS_MISSING, and a passed announcement time as a passed close (VALIDATION_ERROR on
+   * closeAt, the lead close putting the close before it). Details carry one issue per failed error
+   * check, its path naming the check, its message what the check named, joined by a comma and a
+   * space.
    */
   'MARKET_VALIDATION_FAILED',
   /**

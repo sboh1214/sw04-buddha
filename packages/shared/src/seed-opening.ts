@@ -316,9 +316,10 @@ export type SeedOpeningPrepareAnswer = z.infer<typeof seedOpeningPrepareAnswerSc
 /**
  * One pending review of a batch, the oldest submission first: what the approving admin reads for
  * the checklist — the times, the liquidity version the request pins (its six values and the
- * reason it was recorded with, the checklist's '봇 예산·유동성 설정' item), who created and who
- * submitted it (neither may approve it), and how many other unfinished markets have its YES
- * condition and event deadline (the 중복 aid, as the single review shows them).
+ * reason it was recorded with: the checklist's '봇 예산·유동성 설정' item until #402, a reading aid
+ * since, ADR-0224), who created and who submitted it (neither may approve it), and how many other
+ * unfinished markets have its YES condition and event deadline (the 중복 aid, as the single review
+ * shows them).
  */
 export const adminSeedOpeningReviewSchema = z
   .object({

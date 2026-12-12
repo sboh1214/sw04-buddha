@@ -292,6 +292,15 @@ describe('ReviewPanelBody', () => {
     expect(byTestId(draw(late, THIRD), 'market-review-validation')?.text).toBe(
       `자동 검증: ${copy.adminMarketValidationErrors} — ${copy.validationCheckTimeOrder}`,
     );
+    // An error with a warning: the warning stays under its own label, never the error's.
+    const mixed = {
+      ...inReview,
+      review: { ...inReview.review, validation: runOf(['knownResultByDate', 'titleComparison']) },
+    };
+    expect(byTestId(draw(mixed, THIRD), 'market-review-validation')?.text).toBe(
+      `자동 검증: ${copy.adminMarketValidationErrors} — ${copy.validationCheckKnownResultByDate}` +
+        ` / ${copy.adminMarketValidationAlsoWarnings} — ${copy.validationCheckTitleComparison}`,
+    );
   });
 
   it('leaves 승인 on with a warning: the dialog asks for its reason (AC 2·3)', () => {

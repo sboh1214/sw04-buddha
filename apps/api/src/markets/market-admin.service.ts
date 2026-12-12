@@ -37,8 +37,10 @@ import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
+  OPEN_AFTER_KNOWN_RESULT,
   WARNING_REASON_REQUIRED,
   failedChecks,
+  knownResultDates,
   MARKET_TAGS_MIN,
   PRICE_PROTECTION_TICKS_SETTING,
   REVIEW_VERSION_NOT_LATEST,
@@ -433,13 +435,17 @@ function validationFailed(checks: readonly MarketValidationCheck[]): AppError {
 
 /**
  * `AdminMarket.review.validation` (#402, ADR-0224): the run of the current 내용 버전 of a draft or a
- * market in REVIEW at the read — what the approval runs again at its decision instant — on the
- * server's clock; null in any other status (an approved market is not validated again). Not
- * stored: a read writes nothing.
+ * market in REVIEW at `ranAt` — a read's own instant on the server's clock, or the instant of the
+ * draft write that answers it — what the approval runs again at its decision instant; null in any
+ * other status (an approved market is not validated again). A read stores nothing; a draft write
+ * that made a new version stores this run (`recordDraftRun`).
  */
-function currentValidation(row: MarketRow, input: OpenItemsInput): MarketValidationRun | null {
+function currentValidation(
+  row: MarketRow,
+  input: OpenItemsInput,
+  ranAt: Date,
+): MarketValidationRun | null {
   if (row.status !== 'draft' && row.status !== 'review') return null;
-  const ranAt = new Date();
   const checks = validateMarket(input, ranAt.getTime());
   return {
     version: row.contentVersion,
@@ -478,6 +484,32 @@ async function recordValidationRun(
     })
     .returning({ id: schema.marketValidationRuns.id });
   return stored!.id;
+}
+
+/**
+ * Stores the 자동 검증 run of the 내용 버전 a draft write just made (#402 '초안 버전마다 검증 실행을
+ * 기록', ADR-0224; occasion 'draft'): `market` is the detail the write answers, read at `at` — the
+ * write's database instant — so its `review.validation` is that version's run at it. A record: a
+ * draft is saved whatever its run finds, and the approval runs the checks again.
+ */
+async function recordDraftRun(
+  tx: Tx,
+  adminId: string,
+  market: AdminMarket,
+  at: Date,
+): Promise<void> {
+  const run = market.review.validation;
+  if (market.status !== 'draft' || run === null) return;
+  await tx.insert(schema.marketValidationRuns).values({
+    marketId: market.id,
+    contentVersion: run.version,
+    occasion: 'draft',
+    result: run.result,
+    checks: run.checks,
+    warningReason: null,
+    ranBy: adminId,
+    ranAt: at,
+  });
 }
 
 /** Two tag lists are one when they name the same tags in the same order (`tagKey`). */
@@ -881,8 +913,11 @@ export class MarketAdminService {
     });
     // Read the detail inside the transaction, as every other write path does: after the
     // commit it would be a fresh snapshot on the pool and could already show somebody
-    // else's write in the answer to "here is what you created".
-    return await this.toAdminMarket(tx, row, tags, sources);
+    // else's write in the answer to "here is what you created". Its 자동 검증 of version 1 at
+    // the creation's instant is stored (#402, ADR-0224).
+    const market = await this.toAdminMarket(tx, row, tags, sources, createdAt);
+    await recordDraftRun(tx, adminId, market, createdAt);
+    return market;
   }
 
   /**
@@ -951,10 +986,16 @@ export class MarketAdminService {
   ): Promise<AdminMarket> {
     const { market, moved } = await this.db.transaction(async (tx) => {
       const edited = await this.updateIn(tx, adminId, id, body);
-      return {
-        market: await this.toAdminMarket(tx, edited.row, edited.tags, edited.sources),
-        moved: edited.moved,
-      };
+      const market = await this.toAdminMarket(
+        tx,
+        edited.row,
+        edited.tags,
+        edited.sources,
+        edited.at,
+      );
+      // A draft's new 내용 버전 stores its 자동 검증 run (#402, ADR-0224).
+      if (edited.versioned) await recordDraftRun(tx, adminId, market, edited.at);
+      return { market, moved: edited.moved };
     });
     // Outside the transaction, exactly as the transitions publish: a subscriber answers
     // `market:status` with a REFETCH, and one issued before COMMIT would read the row this
@@ -976,7 +1017,16 @@ export class MarketAdminService {
     id: string,
     body: WithoutExpectedAccount<UpdateMarketBody>,
     mark?: SeedOpeningMark,
-  ): Promise<{ row: MarketRow; tags: string[]; sources: MarketSources; moved: boolean }> {
+  ): Promise<{
+    row: MarketRow;
+    tags: string[];
+    sources: MarketSources;
+    moved: boolean;
+    /** A draft's 내용 버전 item changed: the write made the next version (#399). */
+    versioned: boolean;
+    /** The write's instant (the database clock, after the last lock). */
+    at: Date;
+  }> {
     const current = await lockedMarketRow(tx, id);
     // OPEN or PAUSED (#114): the market's edits after the open, whichever of the two it is in.
     const afterOpen = current.status === 'open' || current.status === 'paused';
@@ -1186,6 +1236,8 @@ export class MarketAdminService {
       tags,
       sources,
       moved: afterOpen && JSON.stringify(beforeSnapshot) !== JSON.stringify(afterSnapshot),
+      versioned: contentChanges.length > 0,
+      at: now,
     };
   }
 
@@ -1311,8 +1363,10 @@ export class MarketAdminService {
    * open-items check again at the gap the submission stored — a category hidden since refuses it
    * (OPEN_ITEMS_MISSING) — and a close still ahead (`closeAt`). Then the 자동 검증 of the version
    * approved at the decision instant (#402, ADR-0224; M15-D9): an error refuses the approval
-   * whatever is sent (MARKET_VALIDATION_FAILED — the source addresses, a result the dates show
-   * known), a warning without a 경고 무시 사유 refuses it on `warningReason`
+   * whatever is sent (MARKET_VALIDATION_FAILED — past the checks above, a 사건 기한 passed or at or
+   * before the scheduled open: a missing source address is OPEN_ITEMS_MISSING first, and a passed
+   * announcement a passed close, as the lead close puts the close before it), a warning without a
+   * 경고 무시 사유 refuses it on `warningReason`
    * (WARNING_REASON_REQUIRED), and the run is stored (`market_validation_runs`) with the reason of
    * its warnings. The checklist — the three items of meaning since #402 — was complete when the
    * body parsed (VALIDATION_ERROR on `checklist` before anything is read); the `approved` event and
@@ -1621,9 +1675,13 @@ export class MarketAdminService {
    * to a draft to fix its times and be reviewed again. The stored instant again is VALIDATION_ERROR
    * on `scheduledOpenAt`, 'unchanged'; an instant at or after the close in whole minutes is the
    * order refusal the PATCH gives (`assertTimeOrder`: both ends, `scheduledOpenAt` first), the
-   * only rule the scheduled open is an end of. An `open_rescheduled` event (no status change, as
-   * `rules_edited`) and `market_reschedule`, each `{before, after, reason}`; its admin is shown as
-   * an editor in a later review cycle (`marketEditors`, a record since ADR-0219).
+   * only rule the scheduled open is an end of. Then the dates (#402, ADR-0224; M15-D9): an open
+   * the 사건 기한 or the announcement comes at or before in whole minutes, or one asked for after
+   * either has passed, is VALIDATION_ERROR on `scheduledOpenAt`, OPEN_AFTER_KNOWN_RESULT
+   * (`knownResultDates`) — a result known by date, which no reason opens. An `open_rescheduled`
+   * event (no status change, as `rules_edited`) and `market_reschedule`, each `{before, after,
+   * reason}`; its admin is shown as an editor in a later review cycle (`marketEditors`, a record
+   * since ADR-0219).
    *
    * An instant at or before now is allowed, and opens the market in the same transaction (#21,
    * ADR-0100): there is no early-open action — to open sooner an admin moves the scheduled open
@@ -1670,6 +1728,24 @@ export class MarketAdminService {
         { ...times, eventDeadline: current.eventDeadline?.toISOString() ?? null },
         new Set(['scheduledOpenAt']),
       );
+      // #402 (ADR-0224; M15-D9 '날짜로 확인되는 결과 선공개(사건 기한·발표 시각 경과)'): no open the
+      // 사건 기한 or the announcement comes at or before, nor one after either has passed — the
+      // approval checked the open it approved, and the worker opens without checking (ADR-0100).
+      const known = knownResultDates(
+        {
+          eventDeadline: current.eventDeadline?.toISOString() ?? null,
+          scheduledAnnouncementAt: times.scheduledAnnouncementAt,
+          scheduledOpenAt: times.scheduledOpenAt,
+        },
+        now.getTime(),
+      );
+      if (known.length > 0) {
+        throw fieldError(
+          'scheduledOpenAt',
+          `The dates show the result known by the open: ${known.join(', ')}`,
+          OPEN_AFTER_KNOWN_RESULT,
+        );
+      }
       const [moved] = await tx
         .update(schema.markets)
         .set({ scheduledOpenAt: new Date(body.scheduledOpenAt), updatedAt: now })
@@ -1844,13 +1920,17 @@ export class MarketAdminService {
     body: WithoutExpectedAccount<SetMarketLiquidityBody>,
   ): Promise<AdminMarket> {
     return this.db.transaction(async (tx) => {
-      await this.setLiquidityIn(tx, adminId, id, body);
-      return this.toAdminMarket(
+      const { at } = await this.setLiquidityIn(tx, adminId, id, body);
+      const market = await this.toAdminMarket(
         tx,
         await lockedMarketRow(tx, id),
         await marketTagNames(tx, id),
         await readMarketSources(tx, id),
+        at,
       );
+      // A liquidity version is a draft's next 내용 버전 (#399): its 자동 검증 run (#402, ADR-0224).
+      await recordDraftRun(tx, adminId, market, at);
+      return market;
     });
   }
 
@@ -1865,7 +1945,7 @@ export class MarketAdminService {
     id: string,
     body: WithoutExpectedAccount<SetMarketLiquidityBody>,
     mark?: SeedOpeningMark,
-  ): Promise<{ version: number }> {
+  ): Promise<{ version: number; at: Date }> {
     await lockMarket(tx, id);
     await assertMarketConflictAdmin(tx, adminId);
     const current = await lockedMarketRow(tx, id);
@@ -1920,7 +2000,7 @@ export class MarketAdminService {
       },
       createdAt: version.createdAt,
     });
-    return { version: version.version };
+    return { version: version.version, at: version.createdAt };
   }
 
   /**
@@ -2247,12 +2327,17 @@ export class MarketAdminService {
    * where a lock would last one statement and guard nothing — it reports, and the writes that act
    * on the answer (create, a category change, the submission, the approval) read it locked
    * themselves.
+   *
+   * `validatedAt` is the instant the 자동 검증 of a draft or a review runs at (`review.validation`,
+   * #402): a read's own, or the database instant of the draft write the detail answers, whose run
+   * is stored (`recordDraftRun`).
    */
   async toAdminMarket(
     executor: Executor,
     row: MarketRow,
     tags: string[],
     sources: MarketSources,
+    validatedAt: Date = new Date(),
   ): Promise<AdminMarket> {
     const parent = alias(schema.categories, 'parent');
     const child = alias(schema.categories, 'child');
@@ -2353,7 +2438,7 @@ export class MarketAdminService {
       assignedAdmin: await readAssignedAdmin(executor, row),
       review: {
         ...(await readMarketReview(executor, row)),
-        validation: currentValidation(row, openItems),
+        validation: currentValidation(row, openItems, validatedAt),
       },
       supplement: await readMarketSupplement(executor, row.id, ruleVersions),
       pause: await readMarketPause(executor, row.id),

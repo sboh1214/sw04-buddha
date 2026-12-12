@@ -7,6 +7,7 @@ import {
   MARKET_VALIDATION_CHECKS,
   type MarketReviewChecklistItem,
   type MarketValidationRun,
+  OPEN_AFTER_KNOWN_RESULT,
   validationSeverity,
   TIME_RULE_MESSAGES,
 } from '@buddha/shared';
@@ -655,6 +656,13 @@ describe('reviewFailure', () => {
       message: copy.errMarketTimeOpenBeforeClose,
       refresh: false,
     });
+    // #402: the 사건 기한 or the announcement at or before the open, or passed — read again.
+    expect(invalid('scheduledOpenAt', OPEN_AFTER_KNOWN_RESULT)).toEqual({
+      kind: 'field',
+      field: 'scheduledOpenAt',
+      message: copy.errMarketReviewRescheduleKnownResult,
+      refresh: true,
+    });
     expect(invalid('scheduledOpenAt', 'Invalid input')).toMatchObject({
       message: copy.errMarketReviewRescheduleTime,
     });
@@ -702,14 +710,18 @@ describe('the 자동 검증 line (#402, ADR-0224)', () => {
     };
   };
 
-  it('says a pass, or the result and the failed checks, errors first', () => {
+  it('says a pass, or the result and its failed checks; warnings never under the error label', () => {
     expect(validationLine(null)).toBeNull();
     expect(validationLine(run([]))).toBe('자동 검증: 통과');
-    expect(validationLine(run(['exceptionCases']))).toBe(
-      `자동 검증: 경고(사유를 남기면 승인할 수 있음) — ${copy.validationCheckExceptionCases}`,
+    expect(validationLine(run(['exceptionCases', 'titleComparison']))).toBe(
+      `자동 검증: 경고(사유를 남기면 승인할 수 있음) — ${copy.validationCheckTitleComparison} · ${copy.validationCheckExceptionCases}`,
     );
-    expect(validationLine(run(['titleComparison', 'timeOrder']))).toBe(
-      `자동 검증: 오류(승인할 수 없음) — ${copy.validationCheckTimeOrder} · ${copy.validationCheckTitleComparison}`,
+    expect(validationLine(run(['sourceUrl', 'timeOrder']))).toBe(
+      `자동 검증: 오류(승인할 수 없음) — ${copy.validationCheckTimeOrder} · ${copy.validationCheckSourceUrl}`,
+    );
+    // A run with both: the errors under '오류', then the warnings under their own '경고'.
+    expect(validationLine(run(['titleComparison', 'knownResultByDate', 'exceptionCases']))).toBe(
+      `자동 검증: 오류(승인할 수 없음) — ${copy.validationCheckKnownResultByDate} / 경고 — ${copy.validationCheckTitleComparison} · ${copy.validationCheckExceptionCases}`,
     );
   });
 

@@ -5857,7 +5857,7 @@
         },
         "market_validation_runs_occasion_check": {
           "name": "market_validation_runs_occasion_check",
-          "value": "\"market_validation_runs\".\"occasion\" IN ('submission', 'approval')"
+          "value": "\"market_validation_runs\".\"occasion\" IN ('draft', 'submission', 'approval')"
         },
         "market_validation_runs_result_check": {
           "name": "market_validation_runs_result_check",

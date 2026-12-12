@@ -6,9 +6,10 @@
 -- statement here touches markets' rows, so no trigger of markets fires (markets_keep_*, the
 -- market-maker supply triggers of 0072), and nothing writes ledger, treasury or admin_actions.
 --
--- - market_validation_runs: one row per validation run the review stores of a market's 내용 버전,
---   at its submission and at its approval (`occasion`), with every check (`checks`, a jsonb
---   array), the result and, on an approval with warnings only, the 경고 무시 사유 (the CHECKs).
+-- - market_validation_runs: one row per validation run stored of a market's 내용 버전: at each
+--   draft write that makes a new version, at its submission and at its approval (`occasion`),
+--   with every check (`checks`, a jsonb array), the result and, on an approval with warnings
+--   only, the 경고 무시 사유 (the CHECKs).
 --   An approval run never holds an error: an approval with one is refused and stores nothing.
 --   No run is written for any market here: a market already in REVIEW, SCHEDULED or OPEN has
 --   none, and the approval runs the checks on the version it approves whatever is stored
@@ -29,7 +30,7 @@ CREATE TABLE "market_validation_runs" (
 	"ran_by" text NOT NULL,
 	"ran_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "market_validation_runs_content_version_check" CHECK ("market_validation_runs"."content_version" >= 1),
-	CONSTRAINT "market_validation_runs_occasion_check" CHECK ("market_validation_runs"."occasion" IN ('submission', 'approval')),
+	CONSTRAINT "market_validation_runs_occasion_check" CHECK ("market_validation_runs"."occasion" IN ('draft', 'submission', 'approval')),
 	CONSTRAINT "market_validation_runs_result_check" CHECK ("market_validation_runs"."result" IN ('passed', 'warnings', 'errors')),
 	CONSTRAINT "market_validation_runs_checks_check" CHECK (jsonb_typeof("market_validation_runs"."checks") = 'array'),
 	CONSTRAINT "market_validation_runs_approval_result_check" CHECK ("market_validation_runs"."occasion" <> 'approval' OR "market_validation_runs"."result" <> 'errors'),

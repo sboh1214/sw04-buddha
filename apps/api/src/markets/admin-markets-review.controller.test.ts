@@ -489,8 +489,22 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         ...shown.review,
         validation: { ...shown.review.validation, ranAt: expect.any(String) as unknown },
       });
-      // The submission stored its run of the version submitted (#402), at its instant.
+      // Each draft version stored its run (#402: version 1 without liquidity, an error; version 2
+      // its liquidity version) and the submission its run of the version submitted, at its
+      // instant.
       expect(await validationRunsFor(draft.id)).toEqual([
+        expect.objectContaining({
+          contentVersion: 1,
+          occasion: 'draft',
+          result: 'errors',
+          ranBy: creator.id,
+        }),
+        expect.objectContaining({
+          contentVersion: 2,
+          occasion: 'draft',
+          result: 'passed',
+          ranBy: creator.id,
+        }),
         expect.objectContaining({
           contentVersion: 2,
           occasion: 'submission',
@@ -620,7 +634,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       });
       // #402: the approval's run of the version, stored after the submission's, and named by the
       // event and the record; past REVIEW the detail runs none.
-      const runs = await validationRunsFor(review.id);
+      const runs = (await validationRunsFor(review.id)).filter((run) => run.occasion !== 'draft');
       expect(runs.map((run) => [run.occasion, run.result, run.ranBy])).toEqual([
         ['submission', 'passed', creator.id],
         ['approval', 'passed', third.id],
