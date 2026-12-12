@@ -16,8 +16,10 @@ import {
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_EVENT_TYPES,
   MARKET_REVIEW_RECORDED_CHECKLIST,
+  MARKET_REVIEW_RELEASE_REASON,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_REVIEW_UNFINISHED_STATUSES,
+  OPEN_TIMINGS,
   CONTENT_VERSION_ITEMS,
   LEGACY_CONTENT_VERSION,
   REVIEW_CHECKLIST_INCOMPLETE,
@@ -54,6 +56,11 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
     expect(approvalReasonSchema.parse(MARKET_REVIEW_REQUEST_REASON)).toBe(
       MARKET_REVIEW_REQUEST_REASON,
     );
+    // #404: the request a release opens says why, in the approvals' own limit.
+    expect(approvalReasonSchema.parse(MARKET_REVIEW_RELEASE_REASON)).toBe(
+      MARKET_REVIEW_RELEASE_REASON,
+    );
+    expect(MARKET_REVIEW_RELEASE_REASON).not.toBe(MARKET_REVIEW_REQUEST_REASON);
   });
 
   it('lists the three items of meaning the admin judges (#402, M15-D9)', () => {
@@ -117,13 +124,15 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
     expect(APPROVAL_REFUSALS).toEqual(expect.arrayContaining(['creator', 'editor', 'requester']));
   });
 
-  it('records five market event types, each a market event type', () => {
+  it('records six market event types, each a market event type', () => {
+    // #404 (ADR-0226): the release of an approval by an edit joins the 검수 기록.
     expect(MARKET_REVIEW_EVENT_TYPES).toEqual([
       'submitted',
       'approved',
       'rejected',
       'reverted',
       'open_rescheduled',
+      'approval_released',
     ]);
     for (const type of MARKET_REVIEW_EVENT_TYPES) expect(MARKET_EVENT_TYPES).toContain(type);
   });
@@ -211,6 +220,55 @@ describe('approveMarketReviewBodySchema', () => {
     expect(
       paths(approveMarketReviewBodySchema.safeParse({ ...body, expectedAccountId: '' })),
     ).toEqual(['expectedAccountId']);
+  });
+
+  it('takes an open timing, 예약 with its instant alone (#404, M15-D11)', () => {
+    expect(OPEN_TIMINGS).toEqual(['immediate', 'scheduled']);
+    expect(approveMarketReviewBodySchema.parse({ ...body, openTiming: 'immediate' })).toEqual({
+      ...body,
+      reason: '기준과 출처가 분명함',
+      openTiming: 'immediate',
+    });
+    const reserved = { ...body, openTiming: 'scheduled', scheduledOpenAt: at };
+    expect(approveMarketReviewBodySchema.parse(reserved)).toEqual({
+      ...reserved,
+      reason: '기준과 출처가 분명함',
+    });
+    // 예약 without its instant, an instant with anything else, an unknown timing.
+    expect(
+      issues(approveMarketReviewBodySchema.safeParse({ ...body, openTiming: 'scheduled' })),
+    ).toEqual(['scheduledOpenAt: required']);
+    for (const openTiming of ['immediate', undefined]) {
+      expect(
+        issues(
+          approveMarketReviewBodySchema.safeParse({ ...body, openTiming, scheduledOpenAt: at }),
+        ),
+      ).toEqual(['scheduledOpenAt: only with a scheduled open timing']);
+    }
+    expect(
+      paths(approveMarketReviewBodySchema.safeParse({ ...body, openTiming: 'later' })),
+    ).toEqual(['openTiming']);
+    expect(
+      paths(
+        approveMarketReviewBodySchema.safeParse({
+          ...reserved,
+          scheduledOpenAt: 'tomorrow',
+        }),
+      ),
+    ).toEqual(['scheduledOpenAt']);
+  });
+
+  it('takes the stored scheduled open its screen read, none included (#404, ADR-0226 I-6)', () => {
+    for (const expectedScheduledOpenAt of [at, null]) {
+      expect(
+        approveMarketReviewBodySchema.parse({ ...body, expectedScheduledOpenAt })
+          .expectedScheduledOpenAt,
+      ).toBe(expectedScheduledOpenAt);
+    }
+    expect(approveMarketReviewBodySchema.parse(body)).not.toHaveProperty('expectedScheduledOpenAt');
+    expect(
+      paths(approveMarketReviewBodySchema.safeParse({ ...body, expectedScheduledOpenAt: 'now' })),
+    ).toEqual(['expectedScheduledOpenAt']);
   });
 
   it('names the request its admin reviewed (Codex review of #78)', () => {
@@ -443,6 +501,7 @@ describe('the review read models', () => {
     editors: null,
     warnings: null,
     warningReason: null,
+    openTiming: null,
   };
   const rescheduled = {
     ...submitted,
@@ -485,6 +544,16 @@ describe('the review read models', () => {
       warningReason: null,
     };
     expect(marketReviewLogEntrySchema.parse(eight)).toEqual(eight);
+    // #404 (M15-D11): the open timing the approval chose and the open it left.
+    const reserved = {
+      ...approved,
+      openTiming: 'scheduled',
+      scheduledOpenAfter: '2026-11-02T00:00:00.000Z',
+    };
+    expect(marketReviewLogEntrySchema.parse(reserved)).toEqual(reserved);
+    expect(marketReviewLogEntrySchema.safeParse({ ...approved, openTiming: 'later' }).success).toBe(
+      false,
+    );
     expect(
       marketReviewLogEntrySchema.safeParse({ ...approved, warnings: ['sourceUrlTypo'] }).success,
     ).toBe(false);
@@ -515,6 +584,17 @@ describe('the review read models', () => {
       version: null,
     };
     expect(marketReviewLogEntrySchema.parse(rejected)).toEqual(rejected);
+    // #404 (ADR-0226): a release — the version its edit made, the one released, the items.
+    const released = {
+      ...submitted,
+      type: 'approval_released',
+      fromStatus: 'scheduled',
+      toStatus: 'review',
+      version: 4,
+      sinceVersion: 3,
+      changedItems: ['yesCondition'],
+    };
+    expect(marketReviewLogEntrySchema.parse(released)).toEqual(released);
     // Only the review's types, and every field present.
     expect(marketReviewLogEntrySchema.safeParse({ ...submitted, type: 'opened' }).success).toBe(
       false,

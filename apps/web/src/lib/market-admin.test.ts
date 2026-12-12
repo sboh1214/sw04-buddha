@@ -15,7 +15,11 @@ import {
   OPEN_ITEMS,
   type OpenItem,
   PUBLIC_MARKET_STATUSES,
+  RELEASE_REASON_REQUIRED,
+  REVIEW_CHANGE_REASON_REQUIRED,
   RULE_VERSION_ITEMS,
+  SCHEDULED_OPEN_CHANGE_WITH_REASON,
+  SEED_OPENING_BATCH_REVIEW,
   SETTLEMENT_STEPS,
   SETTLEMENT_STEP_STATUSES,
   SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED,
@@ -263,10 +267,17 @@ describe('status predicates', () => {
     expect(settlementPollInterval(undefined)).toBe(false);
   });
 
-  it('allows edits while draft, open or paused (an opened market’s category, tags and image)', () => {
+  it('allows edits while draft, in review, scheduled, open or paused', () => {
     // #80 (ADR-0101) for an open market; a paused one alike since #114 (ADR-0102; ADR-0093
-    // decision 2 #172 item 14: 'after the open' takes the pause in) — its version items off.
-    expect(MARKET_STATUSES.filter(isEditable)).toEqual(['draft', 'open', 'paused']);
+    // decision 2 #172 item 14: 'after the open' takes the pause in) — its version items off. In
+    // review and scheduled since #404 (M15-D10): a new version, and on scheduled the release.
+    expect(MARKET_STATUSES.filter(isEditable)).toEqual([
+      'draft',
+      'review',
+      'scheduled',
+      'open',
+      'paused',
+    ]);
     expect(MARKET_STATUSES.filter(editsAfterOpen)).toEqual(['open', 'paused']);
   });
 
@@ -1037,12 +1048,50 @@ describe('marketEventRows', () => {
       { label: '이후 예정 개장', value: formatKst(closeAt) },
       { label: '사유', value: '늦춤' },
     ]);
+    // #404 (M15-D11, M15-D10): an approval's 공개 방식, and a 승인 해제's versions and changes.
+    expect(
+      marketEventRows('approved', {
+        approvalId,
+        checklist: ['knownResult', 'ambiguity', 'duplicate'],
+        reason: '확인',
+        openTiming: 'scheduled',
+        scheduledOpenAt: openAt,
+      }),
+    ).toEqual([
+      { label: '체크리스트', value: '3개 항목 확인' },
+      { label: '공개 방식', value: `예약 공개 · ${formatKst(openAt)}` },
+      { label: '사유', value: '확인' },
+    ]);
+    expect(
+      marketEventRows('approval_released', {
+        approvalId,
+        releasedApprovalId: approvalId,
+        releasedVersion: 2,
+        version: 3,
+        changedItems: ['liquidity'],
+        reason: '봇 예산 조정',
+        leadCloseGapMinutes: null,
+      }),
+    ).toEqual([
+      { label: '새 버전', value: 'v3' },
+      { label: '해제된 승인 버전', value: 'v2' },
+      { label: '바뀐 항목', value: '봇 설정·배정 예산' },
+      { label: '사유', value: '봇 예산 조정' },
+    ]);
+    expect(marketEventRows('approval_released', { version: 3 })).toBeUndefined();
     // Every review type has its name in the 이벤트 로그, the 검수 기록's name.
     expect(
-      (['submitted', 'approved', 'rejected', 'reverted', 'open_rescheduled'] as const).map(
-        (type) => MARKET_EVENT_LABEL[type],
-      ),
-    ).toEqual(['검수 제출', '승인', '반려', '초안으로 되돌림', '예정 개장 시각 변경']);
+      (
+        [
+          'submitted',
+          'approved',
+          'rejected',
+          'reverted',
+          'open_rescheduled',
+          'approval_released',
+        ] as const
+      ).map((type) => MARKET_EVENT_LABEL[type]),
+    ).toEqual(['검수 제출', '승인', '반려', '초안으로 되돌림', '예정 개장 시각 변경', '승인 해제']);
     // Not its shape: the JSON line.
     expect(marketEventRows('rejected', { approvalId, rejectReason: 'bot', reason: 'x' })).toBe(
       undefined,
@@ -1390,6 +1439,53 @@ describe('transitionErrorMessage', () => {
       ),
     ).toBe(copy.errMarketInvalid);
     expect(Object.keys(copy)).not.toContain('errMarketScheduledOpenNotReached');
+    // #404 (ADR-0226 I-10): an edit of a market approved since the screen read it in review.
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['reason'], message: RELEASE_REASON_REQUIRED },
+        ]),
+      ),
+    ).toBe(copy.errMarketReleaseReason);
+    // ... or one that names a reason but not the release: read in review, approved since.
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['releaseApproval'], message: RELEASE_REASON_REQUIRED },
+        ]),
+      ),
+    ).toBe(copy.errMarketReleaseReason);
+    // A change after the submission names a reason: read as a draft, submitted since.
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['reason'], message: REVIEW_CHANGE_REASON_REQUIRED },
+        ]),
+      ),
+    ).toBe(copy.errMarketReviewChangeReason);
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [{ path: ['reason'], message: 'too long' }]),
+      ),
+    ).toBe(copy.errMarketInvalid);
+    // ADR-0226 I-9: a seed batch's market in review keeps its scheduled open, said under it.
+    expect(
+      marketFormError(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['scheduledOpenAt'], message: SEED_OPENING_BATCH_REVIEW },
+        ]),
+      ),
+    ).toEqual({ field: 'scheduledOpenAt', message: copy.errMarketSeedBatchReview });
+    // #404 (M15-D10·D11): an approved market's scheduled open moves by the reschedule — the
+    // market was approved after the form read it; the form puts its input back
+    // (`restoreFixedOpen`).
+    expect(
+      marketFormError(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['scheduledOpenAt'], message: SCHEDULED_OPEN_CHANGE_WITH_REASON },
+        ]),
+      ),
+    ).toEqual({ field: 'scheduledOpenAt', message: copy.errMarketScheduledOpenWithReason });
   });
 
   it('names no 판정 field: the judgement’s refusals are its own since #152', () => {

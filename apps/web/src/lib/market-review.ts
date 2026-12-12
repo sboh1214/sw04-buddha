@@ -12,10 +12,16 @@ import {
   type MarketValidationRun,
   type MarketValidationSeverity,
   OPEN_AFTER_KNOWN_RESULT,
+  OPEN_TIMING_REQUIRED,
+  type OpenTiming,
   REVIEW_VERSION_NOT_LATEST,
+  SCHEDULED_OPEN_MOVED,
+  SCHEDULED_OPEN_NOT_AHEAD,
+  SEED_OPENING_BATCH_REVIEW,
   TIME_RULE_MESSAGES,
   type TimeRuleInput,
   isCompleteReviewChecklist,
+  knownResultDates,
   timeRuleViolations,
 } from '@buddha/shared';
 import type { Route } from 'next';
@@ -32,10 +38,11 @@ import {
   validationField,
   validationMessage,
 } from './api';
-import { kstLocalToIso } from './datetime';
+import { isoToKstLocal, kstLocalToIso } from './datetime';
 import {
   type EventRow,
   VALIDATION_CHECK_LABEL,
+  approvalReleasedRows,
   contentVersionItemList,
   openItemsRefused,
   reviewDetailRows,
@@ -83,7 +90,10 @@ export const REVIEW_CHECK_HINT: Record<MarketReviewChecklistItem, string> = {
  * own '경고', so no warning reads as an error: '자동 검증: 오류(승인할 수 없음) — 판정 출처 URL 누락
  * / 경고 — 제목의 비교어와 YES 조건 불일치'. Null without a run (a market past REVIEW).
  */
-export function validationLine(run: MarketValidationRun | null): string | null {
+export function validationLine(
+  run: MarketValidationRun | null,
+  openClearable = false,
+): string | null {
   if (run === null) return null;
   const head = `${copy.adminMarketValidation}: `;
   if (run.result === 'passed') return `${head}${copy.adminMarketValidationPassed}`;
@@ -98,23 +108,64 @@ export function validationLine(run: MarketValidationRun | null): string | null {
   const warnings = failed('warning');
   if (run.result === 'warnings')
     return `${head}${copy.adminMarketValidationWarnings} — ${warnings}`;
-  const errors = `${head}${copy.adminMarketValidationErrors} — ${failed('error')}`;
+  // #404 (ADR-0226 I-11): errors the approval's 공개 방식 can clear say so, not '승인할 수 없음'.
+  const label = openClearable
+    ? copy.adminMarketValidationErrorsOpen
+    : copy.adminMarketValidationErrors;
+  const errors = `${head}${label} — ${failed('error')}`;
   return warnings === ''
     ? errors
     : `${errors} / ${copy.adminMarketValidationAlsoWarnings} — ${warnings}`;
 }
 
+/** The dates `knownResultByDate` reads, as a market holds them (`knownResultDates`). */
+export type KnownResultMarket = Pick<TimeRuleInput, 'eventDeadline' | 'scheduledAnnouncementAt'>;
+
 /**
- * Whether the approval is off for the 자동 검증 (M15-D9 '오류(승인 버튼 비활성)'): the run of the
- * version on screen found an error. The server runs the checks again and refuses it too.
+ * Whether every error of the run is `knownResultByDate` found against the stored scheduled open,
+ * neither date passed at the run's instant (#404, ADR-0226 I-11; M15-D11): the approval chooses
+ * the open — 즉시, or a 예약 before the dates — and the server reads the dates against the open
+ * it chooses, so its 공개 방식 can clear them. The approval dialog checks the open chosen
+ * (`approveOpenDraft`).
  */
-export function validationBlocksApproval(run: MarketValidationRun | null): boolean {
-  return run?.result === 'errors';
+export function validationOpenClearable(
+  run: MarketValidationRun | null,
+  market: KnownResultMarket,
+): boolean {
+  if (run === null || run.result !== 'errors') return false;
+  const errors = run.checks.filter((check) => check.severity === 'error' && !check.passed);
+  const dates = { ...datesOf(market), scheduledOpenAt: null };
+  return (
+    errors.every((check) => check.check === 'knownResultByDate') &&
+    knownResultDates(dates, Date.parse(run.ranAt)).length === 0
+  );
 }
 
-/** Whether the approval asks for a 경고 무시 사유: the run of the version on screen warns. */
+function datesOf(market: KnownResultMarket): KnownResultMarket {
+  return {
+    eventDeadline: market.eventDeadline,
+    scheduledAnnouncementAt: market.scheduledAnnouncementAt,
+  };
+}
+
+/**
+ * Whether the approval is off for the 자동 검증 (M15-D9 '오류(승인 버튼 비활성)'): the run of the
+ * version on screen found an error no 공개 방식 clears (`validationOpenClearable`). The server runs
+ * the checks again, at the open the approval chooses, and refuses it too.
+ */
+export function validationBlocksApproval(
+  run: MarketValidationRun | null,
+  market: KnownResultMarket,
+): boolean {
+  return run?.result === 'errors' && !validationOpenClearable(run, market);
+}
+
+/**
+ * Whether the approval asks for a 경고 무시 사유: the run of the version on screen warns — beside
+ * errors too, which only an approval whose 공개 방식 clears them reaches (#404).
+ */
 export function validationWarns(run: MarketValidationRun | null): boolean {
-  return run?.result === 'warnings';
+  return run?.checks.some((check) => check.severity === 'warning' && !check.passed) ?? false;
 }
 
 /** A failed check's mark on the 자동 검증 card (#403): M15-D9's 오류 or 경고. */
@@ -254,6 +305,12 @@ export function contentVersionLine(current: AdminMarketContentVersion): string {
  */
 function contentVersionRows(entry: MarketReviewLogEntry): EventRow[] {
   if (entry.version === null) return [];
+  // #404 (M15-D10): a 승인 해제 names the new version, the released one and the items changed.
+  if (entry.type === 'approval_released') {
+    return entry.sinceVersion === null || entry.changedItems === null
+      ? []
+      : approvalReleasedRows(entry.version, entry.sinceVersion, entry.changedItems);
+  }
   const version = contentVersionName(entry.version);
   if (entry.type === 'submitted')
     return [{ label: copy.reviewLogSubmittedVersion, value: version }];
@@ -315,6 +372,7 @@ export function reviewLogRows(
     ...reviewDetailRows(
       {
         type: entry.type,
+        openTiming: entry.openTiming,
         rejectReason: entry.rejectReason,
         checklist: entry.checklist,
         scheduledOpenBefore: entry.scheduledOpenBefore,
@@ -419,6 +477,87 @@ export function approveDraft(
   };
 }
 
+/**
+ * The 공개 방식 a 승인 dialog opens on (#404, M15-D11): 예약 at the market's own scheduled open while
+ * that is ahead of `now`, 즉시 once it has passed (an approval past it opened at once before #404),
+ * and none for a market with no scheduled open — the admin picks one.
+ */
+export function initialOpenChoice(
+  scheduledOpenAt: string | null,
+  now: number,
+): { timing: OpenTiming | null; local: string } {
+  if (scheduledOpenAt === null) return { timing: null, local: '' };
+  const at = new Date(scheduledOpenAt).getTime();
+  if (Number.isNaN(at)) return { timing: null, local: '' };
+  return at > now
+    ? { timing: 'scheduled', local: isoToKstLocal(scheduledOpenAt) }
+    : { timing: 'immediate', local: '' };
+}
+
+/**
+ * Whether the market's stored scheduled open is not the one a 승인 dialog read (#404): in review
+ * it changes by an edit that makes no 내용 버전 (ADR-0220), so the version check misses it, and the
+ * dialog's 예약 would send the old instant over the new one — the dialog holds its confirm.
+ */
+export function scheduledOpenMoved(read: string | null, current: string | null): boolean {
+  if (read === null || current === null) return read !== current;
+  return new Date(read).getTime() !== new Date(current).getTime();
+}
+
+/**
+ * The 공개 방식 of a 승인 (#404, M15-D11), from the dialog's choice and its KST `datetime-local`:
+ * 즉시 is ready as it is; 예약 needs an instant ahead of `now` (SCHEDULED_OPEN_NOT_AHEAD), before
+ * the close (the order rule, openBeforeClose) and before the 사건 기한 and the announcement
+ * (`knownResultDates`, OPEN_AFTER_KNOWN_RESULT; ADR-0226 I-11) — `atError` says which, under the
+ * field. The server checks them again (ADR-0224). The time is compared to the minute, as the field
+ * shows it (`isoToKstLocal` drops seconds): a 예약 in the stored scheduled open's minute sends the
+ * stored instant itself, so a default left as it was neither moves an open at :30 seconds to :00
+ * nor reads it as not ahead in its last minute.
+ */
+export function approveOpenDraft(
+  timing: OpenTiming | null,
+  local: string,
+  market: RescheduleMarket,
+  now: number,
+): {
+  ready: boolean;
+  openTiming: OpenTiming | null;
+  scheduledOpenAt: string | null;
+  atError: string | null;
+} {
+  if (timing !== 'scheduled') {
+    return { ready: timing !== null, openTiming: timing, scheduledOpenAt: null, atError: null };
+  }
+  const stored = market.scheduledOpenAt;
+  const scheduledOpenAt =
+    stored !== null && local !== '' && local === isoToKstLocal(stored)
+      ? new Date(stored).toISOString()
+      : kstLocalToIso(local);
+  let atError: string | null = null;
+  if (local !== '' && scheduledOpenAt === null) atError = copy.errMarketReviewRescheduleTime;
+  else if (scheduledOpenAt !== null && new Date(scheduledOpenAt).getTime() <= now) {
+    atError = copy.errMarketReviewOpenNotAhead;
+  } else if (
+    scheduledOpenAt !== null &&
+    timeRuleViolations({ ...market, scheduledOpenAt }, market.leadCloseGapMinutes).some(
+      (violation) => violation.rule === 'openBeforeClose',
+    )
+  ) {
+    atError = copy.errMarketTimeOpenBeforeClose;
+  } else if (
+    scheduledOpenAt !== null &&
+    knownResultDates({ ...datesOf(market), scheduledOpenAt }, now).length > 0
+  ) {
+    atError = copy.errMarketReviewRescheduleKnownResult;
+  }
+  return {
+    ready: scheduledOpenAt !== null && atError === null,
+    openTiming: timing,
+    scheduledOpenAt,
+    atError,
+  };
+}
+
 /** A 반려 사유 as the select holds it ('' for none picked), or null. */
 export function rejectReasonOf(value: string): MarketRejectReason | null {
   return MARKET_REJECT_REASONS.find((reason) => reason === value) ?? null;
@@ -506,10 +645,18 @@ export type OpeningReviewWrite = 'approve' | 'reschedule';
  * decision 3 '#21 앞당긴 개장'): the toast says it opened. Otherwise the market is 개장 예정, which
  * the worker opens at its scheduled open, and the toast is the write's own.
  */
-export function reviewWriteSuccess(write: OpeningReviewWrite, status: MarketStatus): string {
+export function reviewWriteSuccess(
+  write: OpeningReviewWrite,
+  status: MarketStatus,
+  timing?: OpenTiming,
+): string {
   const opened = status === 'open';
   if (write === 'approve') {
-    return opened ? copy.adminMarketReviewApprovedOpened : copy.adminMarketReviewApproved;
+    if (opened) return copy.adminMarketReviewApprovedOpened;
+    // #404 (M15-D11): 즉시 opens at the next open scan, not in the approval's own write.
+    return timing === 'immediate'
+      ? copy.adminMarketReviewApprovedImmediate
+      : copy.adminMarketReviewApproved;
   }
   return opened ? copy.adminMarketReviewRescheduledOpened : copy.adminMarketReviewRescheduled;
 }
@@ -533,7 +680,7 @@ const REVIEW_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
 
 /** The fields of the review dialogs a refusal can land under. */
 export type ReviewField =
-  'reason' | 'rejectReason' | 'scheduledOpenAt' | 'checklist' | 'warningReason';
+  'reason' | 'rejectReason' | 'scheduledOpenAt' | 'checklist' | 'warningReason' | 'openTiming';
 
 /**
  * Where a refused review write is said (#78):
@@ -545,8 +692,9 @@ export type ReviewField =
  * - `alert`: in the dialog, which stays — APPROVAL_NOT_ALLOWED by its reason, OPEN_ITEMS_MISSING at
  *   the approval ('…초안으로 되돌려 고쳐 주세요: 카테고리'), MARKET_VALIDATION_FAILED by its checks
  *   (#402: '…초안으로 되돌려 고쳐 주세요: 판정 출처 URL 누락'), a close already passed, a status another
- *   admin moved, the market gone, a session ended or a role revoked, a request that never reached
- *   the API. `refresh` when the screen behind is out of date: the caller reads the detail again;
+ *   admin moved, a scheduled open another admin moved (#404), the market gone, a session ended or
+ *   a role revoked, a request that never reached the API. `refresh` when the screen behind is out
+ *   of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the dialog closes — the
  *   page drops it once the session names the admin really signed in — and the session is asked
  *   again.
@@ -598,12 +746,26 @@ export function reviewFailure(error: unknown): ReviewFailure {
   if (isApiError(error, 'VALIDATION_ERROR')) {
     switch (validationField(error)) {
       case 'status':
-        return alert(copy.errMarketStatus, true);
+        // #404 (ADR-0226 I-9): a seed batch's market in review keeps the liquidity it pinned.
+        return validationMessage(error) === SEED_OPENING_BATCH_REVIEW
+          ? alert(copy.errMarketSeedBatchReview, true)
+          : alert(copy.errMarketStatus, true);
+      // #404 (ADR-0226 I-9): a seed batch's request whose pinned liquidity version fell behind.
+      case 'requestId':
+        return validationMessage(error) === SEED_OPENING_BATCH_REVIEW
+          ? alert(copy.errMarketSeedBatchStale, true)
+          : alert(copy.errMarketInvalid);
       // #399: the content changed after the screen read it — read it again. A `version` the body
       // lacks or malformed is no such refusal: this screen always sends the one it read.
       case 'version':
         return validationMessage(error) === REVIEW_VERSION_NOT_LATEST
           ? alert(copy.errMarketReviewVersionNotLatest, true)
+          : alert(copy.errMarketInvalid, true);
+      // #404 (ADR-0226 I-6): the stored scheduled open moved after the dialog read it (an edit in
+      // review makes no new version) — read it again; the dialog then holds its confirm.
+      case 'expectedScheduledOpenAt':
+        return validationMessage(error) === SCHEDULED_OPEN_MOVED
+          ? alert(copy.adminMarketReviewOpenMoved, true)
           : alert(copy.errMarketInvalid, true);
       case 'closeAt':
         return alert(copy.errMarketReviewCloseAtPassed, true);
@@ -615,6 +777,11 @@ export function reviewFailure(error: unknown): ReviewFailure {
         return field('rejectReason', copy.errMarketReviewRejectReason);
       case 'warningReason':
         return field('warningReason', copy.errMarketReviewWarningReason, true);
+      // #404 (M15-D11): a market with no scheduled open is approved with a 공개 방식.
+      case 'openTiming':
+        return validationMessage(error) === OPEN_TIMING_REQUIRED
+          ? field('openTiming', copy.errMarketReviewOpenTiming, true)
+          : alert(copy.errMarketInvalid);
       case 'scheduledOpenAt': {
         const message = validationMessage(error);
         if (message === 'unchanged') {
@@ -624,6 +791,10 @@ export function reviewFailure(error: unknown): ReviewFailure {
         // the open asked for — a result known by date.
         if (message === OPEN_AFTER_KNOWN_RESULT) {
           return field('scheduledOpenAt', copy.errMarketReviewRescheduleKnownResult, true);
+        }
+        // #404 (M15-D11): a 예약 공개 at a time already passed.
+        if (message === SCHEDULED_OPEN_NOT_AHEAD) {
+          return field('scheduledOpenAt', copy.errMarketReviewOpenNotAhead);
         }
         return field(
           'scheduledOpenAt',

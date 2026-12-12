@@ -200,9 +200,10 @@ function copyProblems(list: readonly SeedMarket[]): string[] {
       fail(slug, `closes before ${EARLIEST_CLOSE}`);
     }
     // Seeded with no scheduled open and no liquidity setting (ADR-0210): what keeps it from
-    // opening, and so all the open-items check finds missing at the proposed gap.
+    // opening. The open-items check finds the liquidity alone missing at the proposed gap — the
+    // scheduled open is a draft's choice since #404 (ADR-0226; M15-D11), the approval's to pick.
     const missing = missingOpenItems(openItemsOf(market, PROPOSED_GAP_MINUTES));
-    if (JSON.stringify(missing) !== JSON.stringify(['scheduledOpenAt', 'liquidity'])) {
+    if (JSON.stringify(missing) !== JSON.stringify(['liquidity'])) {
       fail(slug, `open items missing: ${missing.join(', ')}`);
     }
   }

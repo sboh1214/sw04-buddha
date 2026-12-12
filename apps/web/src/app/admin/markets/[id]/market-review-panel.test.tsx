@@ -166,6 +166,7 @@ const inReview: AdminMarket = {
         editors: null,
         warnings: null,
         warningReason: null,
+        openTiming: null,
       },
     ],
   },
@@ -274,13 +275,29 @@ describe('ReviewPanelBody', () => {
   });
 
   it('turns 승인 off while the 자동 검증 finds an error, 반려 and 되돌리기 still on (AC 1·4)', () => {
+    // The 사건 기한 passed before the run (SUBMITTED_AT): no 공개 방식 clears it (ADR-0226 I-11).
+    const passed = { ...inReview, eventDeadline: '2026-10-31T00:00:00.000Z' };
     for (const failing of [['timeOrder'], ['knownResultByDate', 'titleComparison']]) {
-      const market = { ...inReview, review: { ...inReview.review, validation: runOf(failing) } };
+      const market = { ...passed, review: { ...passed.review, validation: runOf(failing) } };
       const html = draw(market, THIRD);
       expect(isOff(html, 'market-review-approve'), failing.join()).toBe(true);
       expect(isOff(html, 'market-review-reject'), failing.join()).toBe(false);
       expect(isOff(html, 'market-review-revert'), failing.join()).toBe(false);
     }
+  });
+
+  it('leaves 승인 on for a 결과 선공개 found against the stored scheduled open alone, its dates ahead: the dialog’s 공개 방식 clears it (#404, ADR-0226 I-11)', () => {
+    // The 사건 기한 (2026-11-19) is after the run: 즉시 or an earlier 예약 opens before it.
+    const market = {
+      ...inReview,
+      review: { ...inReview.review, validation: runOf(['knownResultByDate']) },
+    };
+    expect(isOff(draw(market, THIRD), 'market-review-approve')).toBe(false);
+    const beside = {
+      ...inReview,
+      review: { ...inReview.review, validation: runOf(['knownResultByDate', 'sourceUrl']) },
+    };
+    expect(isOff(draw(beside, THIRD), 'market-review-approve')).toBe(true);
   });
 
   it('leaves 승인 on with a warning: the dialog asks for its reason (AC 2·3)', () => {
@@ -504,6 +521,7 @@ describe('ReviewPanelBody', () => {
       editors: null,
       warnings: null,
       warningReason: null,
+      openTiming: null,
     };
     const rejected = {
       ...rescheduled,

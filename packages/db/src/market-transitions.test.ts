@@ -171,6 +171,50 @@ describe.skipIf(!hasTestDb())('transitionMarket (#174, docker test profile)', ()
     expect(row!.status).toBe('scheduled');
   });
 
+  it('takes scheduled → review under the release event alone, and that event nowhere else (#404)', async () => {
+    // ADR-0226: an edit released an approval. Any other event on the edge, or the release event on
+    // another edge, is refused before anything is written.
+    expect(canTransitionMarket('scheduled', 'review')).toBe(true);
+    const { user: admin } = await createUser(t.db, { role: 'admin' });
+    const refused = [
+      ['scheduled', 'review', 'reverted'],
+      ['scheduled', 'review', 'approved'],
+      ['scheduled', 'draft', 'approval_released'],
+      ['review', 'draft', 'approval_released'],
+    ] as const;
+    for (const [from, to, type] of refused) {
+      const market = await createMarket(t.db, { status: from });
+      await expect(
+        t.db.transaction((tx) =>
+          transitionMarket(tx, {
+            marketId: market.id,
+            from,
+            to,
+            type,
+            actorId: admin.id,
+            at: new Date(),
+          }),
+        ),
+      ).rejects.toThrow(new MarketTransitionError(from, to));
+      expect(await eventsOf(market.id)).toEqual([]);
+      const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
+      expect(row!.status).toBe(from);
+    }
+    const market = await createMarket(t.db, { status: 'scheduled' });
+    await t.db.transaction((tx) =>
+      transitionMarket(tx, {
+        marketId: market.id,
+        from: 'scheduled',
+        to: 'review',
+        type: 'approval_released',
+        actorId: admin.id,
+        at: new Date(),
+      }),
+    );
+    const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
+    expect(row!.status).toBe('review');
+  });
+
   it('fails loudly, and rolls the event back, when the row is no longer in `from`', async () => {
     const market = await createMarket(t.db, { status: 'closed' });
     await expect(

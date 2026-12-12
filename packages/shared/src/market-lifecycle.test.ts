@@ -41,6 +41,8 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
         'paused>cancelled',
         // ADR-0210: the seed's promotion of its own untouched drafts to 개장 예정.
         'draft>scheduled',
+        // #404 (ADR-0226): an approval released by an edit before the open.
+        'scheduled>review',
         // No interim edge: #21 removed the direct open from a draft, #152 the immediate judgement.
       ].sort(),
     );
@@ -57,6 +59,17 @@ describe('market lifecycle transitions (N03 §3, ADR-0093, #174)', () => {
     // Out of SCHEDULED to a draft: the 되돌리기 and the worker's seed withdraw share the edge.
     expect(canTransitionMarket('scheduled', 'draft')).toBe(true);
     expect(canTransitionMarket('draft', 'open')).toBe(false);
+  });
+
+  it('sends an approved SCHEDULED market back to REVIEW alone, never an open one (#404)', () => {
+    // M15-D10: the release of an approval by an edit before the open. After the open the rules
+    // change by the two-admin supplement (ADR-0101) and no edge leads back to REVIEW.
+    expect(MARKET_STATUSES.filter((from) => canTransitionMarket(from, 'review'))).toEqual([
+      'draft',
+      'scheduled',
+    ]);
+    expect(canTransitionMarket('open', 'review')).toBe(false);
+    expect(canTransitionMarket('paused', 'review')).toBe(false);
   });
 
   it('judges a closed market only through PROVISIONAL (#152, #173 item 1)', () => {

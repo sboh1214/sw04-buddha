@@ -330,8 +330,14 @@ describe('ReviewScreenBody', () => {
   });
 
   it('turns 승인 off on an error, and leaves it on for a warning, whose reason the dialog asks (AC 2)', () => {
-    const errors = draw(withRun(runOf({ knownResultByDate: ['eventDeadline'] })));
+    // The 사건 기한 passed before the run (SUBMITTED_AT): no 공개 방식 clears it (ADR-0226 I-11).
+    const passed = { ...inReview, eventDeadline: '2026-10-31T00:00:00.000Z' };
+    const errors = draw(withRun(runOf({ knownResultByDate: ['eventDeadline'] }), passed));
     expect(byTestId(errors, 'market-review-validation')?.attributes['data-result']).toBe('errors');
+    expect(byTestId(errors, 'market-review-validation')?.text).toBe(
+      `${copy.adminMarketValidation}: ${copy.adminMarketValidationErrors} — ` +
+        copy.validationCheckKnownResultByDate,
+    );
     expect(isOff(errors, 'market-review-approve')).toBe(true);
     expect(isOff(errors, 'market-review-reject')).toBe(false);
     expect(isOff(errors, 'market-review-revert')).toBe(false);
@@ -341,6 +347,24 @@ describe('ReviewScreenBody', () => {
     );
     expect(isOff(warnings, 'market-review-approve')).toBe(false);
     expect(isOff(draw(withRun(runOf({}))), 'market-review-approve')).toBe(false);
+  });
+
+  it('leaves 승인 on for a 결과 선공개 found against the stored scheduled open alone, its dates ahead, and says the 공개 방식 clears it (#404, ADR-0226 I-11)', () => {
+    // The 사건 기한 (2026-12-31) is after the run: 즉시 or an earlier 예약 opens before it.
+    const clearable = draw(withRun(runOf({ knownResultByDate: ['eventDeadline'] })));
+    expect(byTestId(clearable, 'market-review-validation')?.attributes['data-result']).toBe(
+      'errors',
+    );
+    expect(byTestId(clearable, 'market-review-validation')?.text).toBe(
+      `${copy.adminMarketValidation}: ${copy.adminMarketValidationErrorsOpen} — ` +
+        copy.validationCheckKnownResultByDate,
+    );
+    expect(isOff(clearable, 'market-review-approve')).toBe(false);
+    // Another error beside it: off, as before.
+    const beside = draw(
+      withRun(runOf({ knownResultByDate: ['eventDeadline'], sourceUrl: ['primarySource'] })),
+    );
+    expect(isOff(beside, 'market-review-approve')).toBe(true);
   });
 
   it('shows 운영 설정 with the 예정 개장 시각, the category and the tags', () => {

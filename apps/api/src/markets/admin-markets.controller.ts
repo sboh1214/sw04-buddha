@@ -104,9 +104,19 @@ export class AdminMarketsController {
   @HttpCode(200)
   @ApiOperation({
     operationId: 'adminSetMarketLiquidity',
-    summary: 'Record a draft liquidity version with a reason; review and opening lock it',
+    summary:
+      'Record the next liquidity version (the bot settings and budget) with a reason, before the ' +
+      'open: a draft, a market in review (the next content version; its pending review stays) ' +
+      'or an approved scheduled one, whose approval it releases first (scheduled → review with ' +
+      'a new review request) when `releaseApproval` is true; the open locks it',
   })
   @ApiData(adminMarketSchema)
+  // VALIDATION_ERROR names `status` for a seed-scheduled market ('seed scheduled': nothing
+  // reviewed it — revert it first), for a market in review whose pending request a seed batch's
+  // prepare opened ('seed batch review': that request pins the liquidity version), and for any
+  // status from the open on; `releaseApproval` 'required to release the approval' for a save on
+  // an approved scheduled market without it (ADR-0226 I-10); `baseVersion` 'stale' when the
+  // version changed meanwhile.
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminSetMarketLiquidity(
     @CurrentUser() admin: SessionUser,
@@ -247,12 +257,17 @@ export class AdminMarketsController {
   @ApiOperation({
     operationId: 'adminUpdateMarket',
     summary:
-      'Edit a draft (any field) or an open or paused market (its category, tags and image ' +
-      'only: slug refused naming the field, no tags refused naming tags, and its title, rule ' +
-      'items and times — its rule version’s items — change by a supplement alone, each one ' +
-      'changed refused naming it); tags and fallbackSources replace the whole ordered list; ' +
-      'other statuses refuse naming status — review and scheduled are locked (send back to a ' +
-      'draft to edit; reschedule moves a scheduled open)',
+      'Edit a draft or a market in review (any field but, in review, the assigned admin: a ' +
+      'content change makes the next content version and the pending review stays, and a ' +
+      'content or scheduled-open change needs a reason), an approved scheduled market (its ' +
+      'content with a reason and releaseApproval — the edit releases the approval first, ' +
+      'scheduled → review with a new review request — and its category, tags and image, ' +
+      'which release nothing; its scheduled open moves by reschedule and its slug stays), or an ' +
+      'open or paused market (its category, tags and image only: slug refused naming the ' +
+      'field, no tags refused naming tags, and its title, rule items and times — its rule ' +
+      'version’s items — change by a supplement alone, each one changed refused naming it); ' +
+      'tags and fallbackSources replace the whole ordered list; other statuses refuse naming ' +
+      'status',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `categoryId` as on create unless it is the market's current one (no
@@ -263,9 +278,17 @@ export class AdminMarketsController {
   // 'supplement only while open' — the stored value again (an instant however spelled, a text
   // however padded) is no change; `POST /admin/markets/{id}/supplements` changes them. A draft's
   // times (#22): `closeAt` 'must be in the future'; a result out of order names both ends of each
-  // broken rule, the ends the body sent first; the lead close is never refused on a draft. Order:
-  // status, slug, a version item after the open, tags, fallbackCondition, category, closeAt in
-  // the future, the order.
+  // broken rule, the ends the body sent first; the lead close is never refused on a draft. Before
+  // the open (#404, ADR-0226): `status` 'seed scheduled' for a seed-scheduled market; `slug`
+  // while scheduled; `assignedAdminId` 'change with a reason' past the draft; `scheduledOpenAt`
+  // 'change with a reason' for a scheduled market's other open, and 'seed batch review' for a
+  // market in review whose pending request a seed batch's prepare opened; `reason` 'required
+  // after the submission' for a change of a content item or of the scheduled open in review
+  // without one, and 'required to release the approval' for a scheduled market's content change
+  // without one; `releaseApproval` 'required to release the approval' for that change without
+  // releaseApproval true. Order: status, slug, the assigned admin, a version item after the open,
+  // tags, the scheduled open, the reason, releaseApproval, fallbackCondition, category, closeAt
+  // in the future, the order.
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminUpdateMarket(
     @CurrentUser() admin: SessionUser,
@@ -284,16 +307,17 @@ export class AdminMarketsController {
     summary:
       'draft → review (검수 제출): refused with OPEN_ITEMS_MISSING when the open-items check finds ' +
       'the title, a rule item, a time, the time order, the lead close, the category or the tags ' +
-      'missing, then with a past closeAt; opens the review request any one admin decides, ' +
-      'stores the lead-close gap it checked against and locks the content (no edit in review or ' +
-      'scheduled)',
+      'missing, then with a past closeAt (the scheduled open is optional); opens the review ' +
+      'request any one admin decides and stores the lead-close gap it checked against; the ' +
+      'content stays editable in review, each change a new content version the approval must ' +
+      'name',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names `status` (not a draft) or `closeAt` ('must be in the future');
   // OPEN_ITEMS_MISSING names every missing item, in OPEN_ITEMS order, and comes before the close:
   // `timeOrder`'s message the broken order rules, `leadClose`'s 'leadClose', or 'gap undecided'
-  // while `market.lead_close_gap` is. The scheduled open is not asked: a market approved after it
-  // opens at the approval (#21).
+  // while `market.lead_close_gap` is. The scheduled open is not asked (#404, M15-D11): the
+  // approval chooses 즉시 or 예약 for a market with none.
   @ApiErrors(
     'UNAUTHENTICATED',
     'FORBIDDEN',
@@ -320,9 +344,13 @@ export class AdminMarketsController {
       '— of the content version the screen read, which must be the current one, every ' +
       'checklist item confirmed, with a reason; the open-items check and the close are checked ' +
       'again, then the automatic validation of that version: an error refuses it whatever is ' +
-      'sent, a warning passes with a warningReason only. The market becomes public as ' +
-      'scheduled — and opens at once (status open) when its scheduled open has passed; ' +
-      'otherwise it opens at its scheduled open',
+      'sent, a warning passes with a warningReason only. openTiming chooses the open: immediate ' +
+      '(the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ' +
+      'ahead of the decision, before the close and before the event deadline and the ' +
+      'announcement; the market becomes public as scheduled and the worker opens it. Without ' +
+      'openTiming the stored scheduled open is kept (a market with none is refused), and one ' +
+      'already passed opens the market at once (status open). expectedScheduledOpenAt, sent, ' +
+      'must still be the stored scheduled open',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names, from the body, `requestId`, `version`, `checklist` ('every item must
@@ -330,7 +358,14 @@ export class AdminMarketsController {
   // anything is read; then `version` 'not the latest version' (#399: the market's 내용 버전 is
   // another — whatever its status), `status` (not in review), `requestId` 'unknown' (no request
   // of this market's review) and, after the checks below, `closeAt` ('must be in the future')
-  // and `warningReason` (WARNING_REASON_REQUIRED: the version has warnings, #402).
+  // and `warningReason` (WARNING_REASON_REQUIRED: the version has warnings, #402). #404 (ADR-0226):
+  // `scheduledOpenAt` 'required' with openTiming scheduled and 'only with a scheduled open timing'
+  // otherwise (from the body); `requestId` 'seed batch review' when a seed batch's request pins a
+  // liquidity version the market no longer has; `expectedScheduledOpenAt` 'moved since read'
+  // when it is sent and the stored scheduled open is another (an edit in review moved it);
+  // `openTiming` 'required without a scheduled open';
+  // after the decision `scheduledOpenAt` 'must be in the future', the order rule ('must be before
+  // closeAt') or 'at or after a date that shows the result known'.
   // APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'], message}`: `retracted`/`decided`
   // when `requestId` names a request no longer pending (a market sent back and submitted again).
   // The creator, an editor and the submitter are not refused (ADR-0219: the review is one

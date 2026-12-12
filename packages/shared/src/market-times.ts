@@ -39,9 +39,12 @@ export type TimeItem = (typeof TIME_ITEMS)[number];
 export const timeItemSchema = z.enum(TIME_ITEMS);
 
 /**
- * The time items the open-items check requires (N03 §2: 개장·거래 마감·예정 판정 시각, and the zone,
+ * The time items the open-items check lists (N03 §2: 개장·거래 마감·예정 판정 시각, and the zone,
  * #22 AC 4), in TIME_ITEMS order. The close is listed although a market always has one, as the
- * title is (ADR-0097 7-10); the announcement is optional ('없음', #172 item 13).
+ * title is (ADR-0097 7-10); the announcement is optional ('없음', #172 item 13). The scheduled open
+ * is listed and, since #404 (ADR-0226; M15-D11 '예정 개장 시각은 초안의 선택 항목'), never missing:
+ * the approval chooses the open ('즉시' or '예약') when the market has none (`missingTimeItems`).
+ * It stays in the list, so OPEN_ITEMS and the records that name it are as before.
  */
 export const REQUIRED_TIME_ITEMS = [
   'scheduledOpenAt',
@@ -288,12 +291,13 @@ export function timeRuleIssues(
 
 /**
  * The required time items `times` misses, in TIME_ITEMS order — the open-items check's share
- * (#22): a null scheduled open, judgement or zone. The close is never missing on a stored market.
+ * (#22): a null judgement or zone. The close is never missing on a stored market, and a null
+ * scheduled open is none since #404 (M15-D11: the draft's choice; the approval picks the open).
  */
 export function missingTimeItems(
   times: MarketTimes & { closeAt: string | null },
 ): RequiredTimeItem[] {
-  return REQUIRED_TIME_ITEMS.filter((item) => times[item] === null);
+  return REQUIRED_TIME_ITEMS.filter((item) => item !== 'scheduledOpenAt' && times[item] === null);
 }
 
 function sameInstant(a: string | null, b: string | null): boolean {

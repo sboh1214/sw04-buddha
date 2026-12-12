@@ -45,8 +45,10 @@ import {
   liquidityFailure,
   liquidityTexts,
   liquidityInitialForm,
+  liquidityReleasesApproval,
   liquidityVersionChanged,
 } from '@/lib/market-liquidity';
+import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
 type LiquidityMarket = Pick<AdminMarket, 'status' | 'liquidity'>;
@@ -57,7 +59,12 @@ export function MarketLiquidityPanel({ market }: { market: AdminMarket }) {
   const [editing, setEditing] = useHeldForOperator<true>();
   return (
     <>
-      <LiquidityPanelBody market={market} operatorId={operatorId} onEdit={() => setEditing(true)} />
+      <LiquidityPanelBody
+        market={market}
+        operatorId={operatorId}
+        onEdit={() => setEditing(true)}
+        seedScheduled={isSeedScheduled(market)}
+      />
       {editing !== null && <LiquidityDialog market={market} onClose={() => setEditing(null)} />}
     </>
   );
@@ -94,13 +101,16 @@ export function LiquidityPanelBody({
   market,
   operatorId,
   onEdit,
+  seedScheduled = false,
 }: {
   market: LiquidityMarket;
   operatorId: string | undefined;
   onEdit: () => void;
+  /** A seed's SCHEDULED market (ADR-0210), whose settings the server refuses to change. */
+  seedScheduled?: boolean;
 }) {
   const { current, openedVersion, history } = market.liquidity;
-  const editable = canEditLiquidity(market.status);
+  const editable = canEditLiquidity(market.status, seedScheduled);
   return (
     <Card.Root data-testid="market-liquidity">
       <Card.Body gap="4">
@@ -150,9 +160,15 @@ export function LiquidityPanelBody({
         )}
         {!editable && (
           <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-locked">
-            {market.status === 'review' || market.status === 'scheduled'
+            {market.status === 'scheduled'
               ? copy.marketLiquidityLocked
               : copy.marketLiquidityOpenedLocked}
+          </Text>
+        )}
+        {/* #404 (M15-D10): a save on an approved market releases the approval. */}
+        {editable && market.status === 'scheduled' && (
+          <Text fontSize="sm" color="fg.warning" data-testid="market-liquidity-scheduled-note">
+            {copy.marketLiquidityScheduledNote}
           </Text>
         )}
         {history.length > 0 && (
@@ -278,6 +294,10 @@ export function LiquidityDialog({
 }) {
   const operatorId = useOperatorId();
   const [base] = useState(() => market.liquidity.current);
+  // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
+  // approval (`releaseApproval`), and any later status is stale.
+  const [openedStatus] = useState(() => market.status);
+  const releases = liquidityReleasesApproval(openedStatus);
   const defaults = useQuery({
     queryKey: liquidityDefaultsKey(operatorId),
     enabled: base === null && operatorId !== undefined,
@@ -303,6 +323,7 @@ export function LiquidityDialog({
   const sessionChanged = useSessionChanged();
   const baseVersion = base?.version ?? null;
   const changed = liquidityVersionChanged(
+    openedStatus,
     market.status,
     market.liquidity.current?.version ?? null,
     baseVersion,
@@ -316,7 +337,13 @@ export function LiquidityDialog({
         unwrap(
           await api.POST('/api/v1/admin/markets/{id}/liquidity-settings', {
             params: { path: { id: market.id } },
-            body: { settings, baseVersion, reason, expectedAccountId: by },
+            body: {
+              settings,
+              baseVersion,
+              reason,
+              ...(releases ? { releaseApproval: true } : {}),
+              expectedAccountId: by,
+            },
           }),
         ).data,
       apply,
@@ -330,7 +357,11 @@ export function LiquidityDialog({
     <ReviewDialogShell
       testId="market-liquidity-dialog"
       title={copy.marketLiquidityDialogTitle}
-      body={copy.marketLiquidityDialogBody}
+      body={
+        releases
+          ? `${copy.marketLiquidityDialogBody} ${copy.marketLiquidityScheduledNote}`
+          : copy.marketLiquidityDialogBody
+      }
       confirmLabel={copy.save}
       pending={mutation.isPending}
       confirmDisabled={form === null || !draft.ready || changed || operatorId === undefined}

@@ -354,7 +354,7 @@ test.describe('시장 제안', () => {
         'judgementAsOf',
         'longDelayDays',
         'delayHandling',
-        'scheduledOpenAt',
+        // No scheduled open: a draft's choice since #404 (ADR-0226; M15-D11).
         'scheduledJudgementAt',
         'judgementTimeZone',
         'tags',
@@ -391,11 +391,7 @@ test.describe('시장 제안', () => {
         }),
       );
       expect(filled.tags).toEqual([tag]);
-      expect(filled.missingOpenItems).toEqual([
-        'scheduledOpenAt',
-        'scheduledJudgementAt',
-        'judgementTimeZone',
-      ]);
+      expect(filled.missingOpenItems).toEqual(['scheduledJudgementAt', 'judgementTimeZone']);
 
       // --- the times, on the draft's own screen: the zone shows Asia/Seoul pre-filled (#172 item
       // 11), and the operator fills only the scheduled open and judgement — the save sends the

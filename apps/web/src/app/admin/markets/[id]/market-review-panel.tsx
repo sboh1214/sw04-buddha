@@ -41,8 +41,9 @@ import { type ReviewDialogKind, ReviewDialog } from './market-review-dialogs';
 
 /**
  * 검수 제출 (DRAFT → REVIEW, #78, ADR-0099), the one way out of a draft since the interim 열기 went
- * (#21, ADR-0100): one press, which locks the content (#172 item 6 (a)) and opens the review
- * request any one admin decides — its submitter too (ADR-0219). Off while the open-items check
+ * (#21, ADR-0100): one press, which opens the review request any one admin decides — its submitter
+ * too (ADR-0219) — on the 내용 버전 submitted; the content stays editable in review, each change a
+ * new version the approval must name (#404, ADR-0226; M15-D10). Off while the open-items check
  * finds something missing — the notice under the buttons says what — and until the admin on screen
  * is known (ADR-0092). A refusal is a transition's toast (`transitionErrorMessage`:
  * OPEN_ITEMS_MISSING by its items, a close already passed, a status another admin moved), and the
@@ -216,13 +217,15 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
  * The panel as drawn for `operatorId` (undefined until `GET /me` answers):
  * - every status: the 내용 버전 an approval names (#399). The 자동 검증 of that version is the card
  *   above it on the 질문 검토 화면 (#402, #403; `MarketValidationCard`).
- * - 검수 중: who submitted it and when, that the content is locked; 승인, 반려 and 초안으로
+ * - 검수 중: who submitted it and when, that the content stays editable, each change a new 내용 버전
+ *   (#404, M15-D10); 승인, 반려 and 초안으로
  *   되돌리기 for any admin — the creator, an editor and the submitter too (ADR-0219: the review is
  *   one admin's) — 승인 off while the 자동 검증 finds an error (M15-D9; a warning asks its 경고 무시
  *   사유 in the dialog); the markets with the same YES condition and event deadline (the 중복 aid,
  *   each to its admin detail).
  * - 개장 예정 (`ReviewStatusNotices`, the detail's 질문 검토 card shows the same): that it opens by
- *   itself at its scheduled open (#21, ADR-0100) and the content is locked — or, read still 개장
+ *   itself at its scheduled open (#21, ADR-0100) and that a change of its content releases the
+ *   approval (#404, M15-D10) — or, read still 개장
  *   예정 once its close had passed (`scheduledCloseLapsed` at `readAt`; the screen and the detail
  *   re-read it at the close, `scheduledMarketPollDelay`), the warning that it will not open and
  *   goes back to a draft to fix its times; 예정 개장 시각 변경 and 초안으로 되돌리기 for anyone. A
@@ -293,7 +296,8 @@ export function ReviewPanelBody({
                   <Button
                     size="sm"
                     disabled={
-                      operatorId === undefined || validationBlocksApproval(review.validation)
+                      operatorId === undefined ||
+                      validationBlocksApproval(review.validation, market)
                     }
                     onClick={() => onOpen('approve')}
                     data-testid="market-review-approve"

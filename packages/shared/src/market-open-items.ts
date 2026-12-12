@@ -34,8 +34,10 @@ export type TimeRelationItem = (typeof TIME_RELATION_ITEMS)[number];
  *   (ADDED_RULE_ITEMS) are asked of a draft made by the new paths only (M15-D40, ADR-0221):
  *   `legacyOpenItems` — every market migration 0090 found and every seed draft — leaves them out.
  * - The required time items (`REQUIRED_TIME_ITEMS`, #22, ADR-0098), each missing while null: the
- *   scheduled open, the close — listed, never missing, as the title — the scheduled judgement and
- *   the judgement time zone. The announcement is optional ('없음', #172 item 13).
+ *   scheduled judgement and the judgement time zone. The close is listed, never missing, as the
+ *   title; so is the scheduled open since #404 (ADR-0226; M15-D11: a draft's choice, the approval
+ *   picks '즉시' or '예약' for a market with none). The announcement is optional ('없음', #172
+ *   item 13).
  * - `timeOrder` 시각 순서: the order rules hold (`TIME_ORDER_RULES`: scheduled open < close ≤
  *   scheduled judgement, 사건 기한 ≤ scheduled judgement, in whole minutes). The database holds them
  *   too, so a stored market never fails it; it is listed so #78 and the admin form share the check.

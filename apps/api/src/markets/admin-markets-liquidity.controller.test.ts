@@ -7,7 +7,7 @@ import {
   prepareMarketMakerOpening,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
-import { MARKET_REVIEW_CHECKLIST, type AdminMarket } from '@buddha/shared';
+import { MARKET_REVIEW_CHECKLIST, RELEASE_REASON_REQUIRED, type AdminMarket } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -222,20 +222,27 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     // The save is a `market_update`, so its admin is the review's editor: a record that refuses
     // nothing, the review being one admin's (ADR-0219, #398).
     expect(detail(submitted).review.editors.map((admin) => admin.id)).toEqual([editor.id]);
-    expect(
-      (await save(market.id, { baseVersion: 1, settings: { ...settings, b: 200 } })).statusCode,
-    ).toBe(400);
+    // #404 (ADR-0226; M15-D10): in REVIEW a new version is the next 내용 버전, the request as it
+    // was; the approval of the version submitted is then refused, the latest approved.
+    const reviewed = await save(market.id, { baseVersion: 1, settings: { ...settings, b: 200 } });
+    expect(reviewed.statusCode).toBe(200);
+    expect(detail(reviewed)).toMatchObject({
+      status: 'review',
+      liquidity: { current: { version: 2, b: 200 } },
+      review: { pending: detail(submitted).review.pending },
+    });
+    expect((await approve(detail(submitted), editor)).statusCode).toBe(400);
     await prepareMarketMakerOpening(t.db, market.id);
-    const opened = await approve(detail(submitted), editor);
+    const opened = await approve(detail(await get(market.id)), editor);
     expect(opened.statusCode).toBe(200);
     expect(detail(opened)).toMatchObject({
       status: 'open',
-      liquidity: { openedVersion: 1, current: { version: 1, b: 100 } },
+      liquidity: { openedVersion: 2, current: { version: 2, b: 200 } },
     });
     expect(
-      (await save(market.id, { baseVersion: 1, settings: { ...settings, b: 200 } })).statusCode,
+      (await save(market.id, { baseVersion: 2, settings: { ...settings, b: 250 } })).statusCode,
     ).toBe(400);
-    expect(await versions(market.id)).toHaveLength(1);
+    expect(await versions(market.id)).toHaveLength(2);
     const publicDetail = await t.app.inject({ method: 'GET', url: `/api/v1/markets/${market.id}` });
     expect(publicDetail.statusCode).toBe(200);
     const publicMarket = publicDetail.json<{ data: Record<string, unknown> }>().data;
@@ -249,7 +256,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       expect(publicMarket).not.toHaveProperty(field);
   });
 
-  it('keeps scheduled settings locked until an explicit revert followed by new review', async () => {
+  it('releases a scheduled market to review on a new setting version, and a revert still takes it back', async () => {
     const market = await draft({
       scheduledOpenAt: new Date(Math.floor(Date.now() / 60_000) * 60_000 + 86_400_000),
     });
@@ -258,9 +265,37 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     const scheduled = detail(await approve(submitted));
     expect(scheduled.status).toBe('scheduled');
     expect(scheduled.liquidity.openedVersion).toBeNull();
-    expect(
-      (await save(market.id, { baseVersion: 1, settings: { ...settings, b: 150 } })).statusCode,
-    ).toBe(400);
+    // A dialog read while the market was in review never says it releases the approval: refused
+    // before anything is written (ADR-0226 I-10).
+    const unconfirmed = await save(market.id, {
+      baseVersion: 1,
+      settings: { ...settings, b: 150 },
+    });
+    expect(unconfirmed.statusCode).toBe(400);
+    expect(error(unconfirmed).details).toEqual([
+      { path: ['releaseApproval'], message: RELEASE_REASON_REQUIRED },
+    ]);
+    expect(detail(await get(market.id))).toMatchObject({
+      status: 'scheduled',
+      liquidity: { current: { version: 1 } },
+      review: { contentVersion: { version: scheduled.review.contentVersion.version } },
+    });
+    expect(await versions(market.id)).toHaveLength(1);
+    // #404 (ADR-0226; M15-D10 '해제 대상은 … 봇 설정·배정 예산'): the approval is released first.
+    const released = await save(market.id, {
+      baseVersion: 1,
+      settings: { ...settings, b: 150 },
+      releaseApproval: true,
+    });
+    expect(released.statusCode).toBe(200);
+    expect(detail(released)).toMatchObject({
+      status: 'review',
+      liquidity: { current: { version: 2, b: 150 }, openedVersion: null },
+    });
+    expect(detail(released).review.log[0]).toMatchObject({
+      type: 'approval_released',
+      changedItems: ['liquidity'],
+    });
     expect(
       (
         await post(`${url(market.id)}/revert`, creator, {
@@ -268,11 +303,11 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
         })
       ).statusCode,
     ).toBe(200);
-    const changed = await save(market.id, { baseVersion: 1, settings: { ...settings, b: 150 } });
+    const changed = await save(market.id, { baseVersion: 2, settings: { ...settings, b: 175 } });
     expect(changed.statusCode).toBe(200);
     expect(detail(changed)).toMatchObject({
       status: 'draft',
-      liquidity: { current: { version: 2, b: 150 }, openedVersion: null },
+      liquidity: { current: { version: 3, b: 175 }, openedVersion: null },
     });
   });
 
@@ -301,17 +336,27 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       save(market.id, { baseVersion: 1, settings: { ...settings, b: 150 } }),
       submit(market.id),
     ]);
+    // #404: a draft's and a REVIEW market's settings both take a new version, so the edit lands
+    // whichever goes first; the submission names the 내용 버전 it submitted, the edit's or the one
+    // before, and the market moves on to the edit's.
     expect(submitted.statusCode).toBe(200);
-    expect([200, 400]).toContain(edited.statusCode);
-    if (edited.statusCode === 400) {
-      expect(error(edited).details?.[0]?.path).toEqual(['status']);
-    }
-    const version = edited.statusCode === 200 ? 2 : 1;
-    expect(detail(submitted)).toMatchObject({
+    expect(edited.statusCode).toBe(200);
+    const shown = detail(submitted);
+    const before = shown.liquidity.current!.version === 1;
+    expect(shown).toMatchObject({
       status: 'review',
-      liquidity: { current: { version, b: version === 2 ? 150 : 100 } },
+      liquidity: { current: { version: before ? 1 : 2, b: before ? 100 : 150 } },
     });
-    expect(detail(await get(market.id)).liquidity).toEqual(detail(submitted).liquidity);
-    expect(await versions(market.id)).toHaveLength(version);
+    const [request] = await t.db
+      .select()
+      .from(schema.approvalRequests)
+      .where(eq(schema.approvalRequests.targetId, market.id));
+    expect(request!.payload).toMatchObject({ version: shown.review.contentVersion.version });
+    const now = detail(await get(market.id));
+    expect(now).toMatchObject({ status: 'review', liquidity: { current: { version: 2, b: 150 } } });
+    expect(now.review.contentVersion.version).toBe(
+      shown.review.contentVersion.version + (before ? 1 : 0),
+    );
+    expect(await versions(market.id)).toHaveLength(2);
   });
 });

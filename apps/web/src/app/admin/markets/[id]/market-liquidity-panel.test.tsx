@@ -41,21 +41,38 @@ describe('유동성 설정 관리자 카드', () => {
     expect(byTestId(draw(empty, null), 'market-liquidity-edit')?.attributes.disabled).toBe('');
   });
 
-  it('shows every stored version and its reason while locking review and scheduled markets', () => {
+  it('shows every stored version and its reason, editable in review and scheduled (#404)', () => {
     const second = { ...version, version: 2, maxLossCoin: '4000', reason: '한도를 낮춥니다.' };
     for (const status of ['review', 'scheduled'] as const) {
       const html = draw({
         status,
         liquidity: { current: second, openedVersion: null, history: [second, version] },
       });
-      expect(byTestId(html, 'market-liquidity-edit')).toBeUndefined();
-      expect(byTestId(html, 'market-liquidity-locked')?.text).toBe(copy.marketLiquidityLocked);
+      expect(byTestId(html, 'market-liquidity-edit')).toBeDefined();
+      expect(byTestId(html, 'market-liquidity-locked')).toBeUndefined();
+      // On an approved market the save releases the approval (M15-D10), and the card says so.
+      expect(byTestId(html, 'market-liquidity-scheduled-note')?.text).toBe(
+        status === 'scheduled' ? copy.marketLiquidityScheduledNote : undefined,
+      );
       expect(byTestId(html, 'market-liquidity-current-version')?.text).toContain('2');
       expect(byTestId(html, 'market-liquidity-version-1')?.text).toContain(version.reason);
       expect(byTestId(html, 'market-liquidity-version-2')?.text).toContain(second.reason);
       expect(testIdsStartingWith(html, 'liquidity-history-1-')).toHaveLength(6);
       expect(testIdsStartingWith(html, 'liquidity-current-')).toHaveLength(6);
     }
+  });
+
+  it('locks a seed’s 개장 예정 market, which the server refuses (ADR-0210)', () => {
+    const html = renderWithQueries(
+      <LiquidityPanelBody
+        market={{ ...empty, status: 'scheduled' }}
+        operatorId="a1"
+        onEdit={() => {}}
+        seedScheduled
+      />,
+    );
+    expect(byTestId(html, 'market-liquidity-edit')).toBeUndefined();
+    expect(byTestId(html, 'market-liquidity-locked')?.text).toBe(copy.marketLiquidityLocked);
   });
 
   it('keeps the original opening version visible after opening and formats large Coin exactly', () => {

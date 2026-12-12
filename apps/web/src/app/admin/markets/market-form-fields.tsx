@@ -35,6 +35,8 @@ interface MarketFormFieldsProps {
    * their inputs say so (`MarketTimeFields`).
    */
   timesFixed?: boolean;
+  /** An approved market's edit form (#404): its scheduled open alone locks (`MarketTimeFields`). */
+  openFixed?: boolean;
   /**
    * The 선행 마감 gap the edited market is held to (`AdminMarket.leadCloseGapMinutes`), shown under
    * the announcement time; absent on 시장 만들기.
@@ -71,6 +73,7 @@ export function MarketFormFields({
   showSlug = false,
   showAssignedAdmin = true,
   timesFixed = false,
+  openFixed = false,
   leadCloseGapMinutes,
   base,
 }: MarketFormFieldsProps) {
@@ -114,6 +117,7 @@ export function MarketFormFields({
         form={form}
         disabled={versionItemsOff}
         fixed={timesFixed}
+        openFixed={openFixed}
         leadCloseGapMinutes={leadCloseGapMinutes}
       />
 

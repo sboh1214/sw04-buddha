@@ -216,8 +216,15 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
     expect((await marketOf(market.id)).currentLiquidityVersion).toBeNull();
   });
 
-  it('locks edits from REVIEW and permits a new version only after returning to DRAFT', async () => {
-    const { market } = await createMarketInReview(t.db);
+  it('takes a new version in REVIEW (#404) and none in SCHEDULED until it is back in REVIEW', async () => {
+    // #404 (ADR-0226; M15-D10): a market in review takes the next version as a draft does.
+    const { market: inReview } = await createMarketInReview(t.db);
+    const taken = await save(inReview.id, inReview.createdBy, 1, { ...SETTINGS, b: 50 });
+    expect(taken.version).toBe(2);
+    expect(await marketOf(inReview.id)).toMatchObject({ currentLiquidityVersion: 2 });
+    // An approved market's version comes after the release to REVIEW (the API's `releaseApproval`):
+    // neither this write nor a direct row moves it while SCHEDULED.
+    const { market } = await createScheduledMarket(t.db);
     await expect(
       save(market.id, market.createdBy, 1, { ...SETTINGS, b: 50 }),
     ).rejects.toMatchObject({ code: 'non_draft' });
@@ -234,7 +241,7 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
         }),
       ),
     ).rejects.toThrow();
-    await t.db.update(markets).set({ status: 'draft' }).where(eq(markets.id, market.id));
+    await t.db.update(markets).set({ status: 'review' }).where(eq(markets.id, market.id));
     expect((await save(market.id, market.createdBy, 1, { ...SETTINGS, b: 50 })).version).toBe(2);
   });
 

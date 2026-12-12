@@ -8,6 +8,7 @@ import {
   CONTENT_VERSION_ITEMS,
   COIN_UNIT,
   type ContentVersionItem,
+  contentVersionItemSchema,
   type ExceptionCase,
   type JudgementDelayStatus,
   type KnownResultDate,
@@ -33,12 +34,16 @@ import {
   OPEN_ITEMS,
   type OpenItem,
   type PaymentStatus,
+  RELEASE_REASON_REQUIRED,
+  REVIEW_CHANGE_REASON_REQUIRED,
   RULES_EDITED_ITEMS,
   RULE_VERSION_ITEMS,
   type RuleItem,
   type RuleVersionItem,
   type RulesEditedItem,
   type RulesEditedValues,
+  SCHEDULED_OPEN_CHANGE_WITH_REASON,
+  SEED_OPENING_BATCH_REVIEW,
   SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED,
   SUPPLEMENT_ONLY_WHILE_OPEN,
   type SettlementStep,
@@ -57,6 +62,8 @@ import {
   marketPauseReasonSchema,
   marketPauseReviewResultSchema,
   marketRejectReasonSchema,
+  openTimingSchema,
+  type OpenTiming,
   marketResultSchema,
   coinAmountSchema,
   parseCoinAmount,
@@ -174,6 +181,7 @@ export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
   rejected: copy.eventRejected,
   reverted: copy.eventReverted,
   open_rescheduled: copy.eventOpenRescheduled,
+  approval_released: copy.eventApprovalReleased,
   seed_scheduled: copy.eventSeedScheduled,
   seed_withdrawn: copy.eventSeedWithdrawn,
   opened: copy.eventOpened,
@@ -518,12 +526,17 @@ export function editsAfterOpen(status: MarketStatus): boolean {
 }
 
 /**
- * Which statuses the edit form saves in (design 3.4): a draft every field; a market OPEN or PAUSED
- * its category, tags and image (`editsAfterOpen`) — its version items change by a supplement alone,
- * so the edit form draws them off (`MarketFormFields`' `versionItemsLocked`).
+ * Which statuses the edit form saves in (design 3.4): a draft every field, and since #404 (M15-D10)
+ * a market in review (each save a new version) or SCHEDULED (a change of its content releases the
+ * approval; its scheduled open changes by the reschedule alone) — but for a seed's SCHEDULED
+ * market (ADR-0210), which the server refuses, so the caller checks `isSeedScheduled` too; a market
+ * OPEN or PAUSED its category, tags and image (`editsAfterOpen`) — its version items change by a
+ * supplement alone, so the edit form draws them off (`MarketFormFields`' `versionItemsLocked`).
  */
 export function isEditable(status: MarketStatus): boolean {
-  return status === 'draft' || editsAfterOpen(status);
+  return (
+    status === 'draft' || status === 'review' || status === 'scheduled' || editsAfterOpen(status)
+  );
 }
 
 /** One row of the admin's 정산 단계 panel, every cell already in words. */
@@ -1076,6 +1089,17 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
         { label: copy.reviewLogReason, value: parsed.data.reason },
       ];
     }
+    case 'approval_released': {
+      // #404 (M15-D10): the new version, the approved one it released, the items changed and why
+      // (ADR-0226 I-10).
+      const parsed = APPROVAL_RELEASED_PAYLOAD.safeParse(payload);
+      if (!parsed.success) return undefined;
+      const { version, releasedVersion, changedItems, reason } = parsed.data;
+      return [
+        ...approvalReleasedRows(version, releasedVersion, changedItems),
+        ...(reason ? [{ label: copy.reviewLogReason, value: reason }] : []),
+      ];
+    }
     case 'submitted':
     case 'approved':
     case 'rejected':
@@ -1136,6 +1160,8 @@ export const REJECT_REASON_LABEL: Record<MarketRejectReason, string> = {
  */
 export interface ReviewDetail {
   type: MarketReviewEventType;
+  /** An approval's 공개 방식 (#404, M15-D11); absent or null on one that chose none. */
+  openTiming?: OpenTiming | null;
   leadCloseGapMinutes?: number | null;
   rejectReason?: MarketRejectReason | null;
   checklist?: readonly string[] | null;
@@ -1181,8 +1207,18 @@ export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => st
       value: `${String(confirmed.length)}${copy.reviewLogChecklistTail}`,
     });
   }
+  const at = (iso: string | null | undefined) => (iso ? time(iso) || '—' : '—');
+  if (detail.type === 'approved' && detail.openTiming) {
+    // #404 (M15-D11): 즉시, or 예약 and its time (the approval's `scheduledOpenAt`).
+    rows.push({
+      label: copy.reviewLogOpenTiming,
+      value:
+        detail.openTiming === 'immediate'
+          ? copy.adminMarketReviewOpenImmediate
+          : `${copy.adminMarketReviewOpenScheduled} · ${at(detail.scheduledOpenAfter)}`,
+    });
+  }
   if (detail.type === 'open_rescheduled') {
-    const at = (iso: string | null | undefined) => (iso ? time(iso) || '—' : '—');
     rows.push(
       { label: copy.reviewLogOpenBefore, value: at(detail.scheduledOpenBefore) },
       { label: copy.reviewLogOpenAfter, value: at(detail.scheduledOpenAfter) },
@@ -1218,13 +1254,21 @@ const REVIEW_PAYLOADS: {
   readonly [T in MarketReviewEventType]: z.ZodType<Omit<ReviewDetail, 'type'>>;
 } = {
   submitted: z.object({ leadCloseGapMinutes: z.number().int().nullable() }),
-  approved: z.object({
-    checklist: z.array(z.string()),
-    reason: z.string(),
-    // #402: the warnings the approval passed and their reason; none before it.
-    warnings: z.array(z.string()).optional(),
-    warningReason: z.string().nullable().optional(),
-  }),
+  approved: z
+    .object({
+      checklist: z.array(z.string()),
+      reason: z.string(),
+      // #402: the warnings the approval passed and their reason; none before it.
+      warnings: z.array(z.string()).optional(),
+      warningReason: z.string().nullable().optional(),
+      // #404 (M15-D11): the 공개 방식 and the 예약 time; none on an approval that chose none.
+      openTiming: openTimingSchema.optional(),
+      scheduledOpenAt: kstInstant.optional(),
+    })
+    .transform(({ scheduledOpenAt, ...rest }) => ({
+      ...rest,
+      scheduledOpenAfter: scheduledOpenAt ?? null,
+    })),
   rejected: z.object({ rejectReason: marketRejectReasonSchema, reason: z.string() }),
   reverted: z.object({ reason: z.string() }),
   open_rescheduled: z
@@ -1234,7 +1278,39 @@ const REVIEW_PAYLOADS: {
       scheduledOpenAfter: after,
       reason,
     })),
+  // Its rows are `approvalReleasedRows`, from its own payload (`marketEventRows`).
+  approval_released: z.object({}),
 };
+
+/** The `approval_released` event's payload (#404, `MarketApprovalReleasedPayload`), as shown. */
+const APPROVAL_RELEASED_PAYLOAD = z.object({
+  version: z.number().int().positive(),
+  releasedVersion: z.number().int().positive(),
+  changedItems: z.array(contentVersionItemSchema),
+  reason: z.string().optional(),
+});
+
+/**
+ * A 승인 해제's rows (#404, M15-D10), in the 이벤트 로그 and the 검수 기록 alike: '새 버전 v3', '해제된
+ * 승인 버전 v2' and '바뀐 항목 …' ('없음' for none).
+ */
+export function approvalReleasedRows(
+  version: number,
+  releasedVersion: number,
+  changedItems: readonly ContentVersionItem[],
+): EventRow[] {
+  return [
+    { label: copy.reviewLogNewVersion, value: `${copy.contentVersionName}${String(version)}` },
+    {
+      label: copy.reviewLogReleasedVersion,
+      value: `${copy.contentVersionName}${String(releasedVersion)}`,
+    },
+    {
+      label: copy.reviewLogChangedItems,
+      value: changedItems.length === 0 ? copy.reviewLogNone : contentVersionItemList(changedItems),
+    },
+  ];
+}
 
 /** A review event's payload as rows (`reviewDetailRows`); `undefined` when not of its shape. */
 function reviewPayloadRows(
@@ -1685,6 +1761,18 @@ export function transitionErrorMessage(error: unknown): string {
     const field = validationField(error);
     if (field === 'status') return copy.errMarketStatus;
     if (field === 'closeAt') return copy.errMarketCloseAt;
+    // #404 (ADR-0226 I-10): an edit that would release an approval names a reason and says it
+    // knows — the market was approved after this screen read it as a draft or in review — and
+    // one after the submission names a reason — submitted after this screen read it as a draft.
+    if (
+      (field === 'reason' || field === 'releaseApproval') &&
+      validationMessage(error) === RELEASE_REASON_REQUIRED
+    ) {
+      return copy.errMarketReleaseReason;
+    }
+    if (field === 'reason' && validationMessage(error) === REVIEW_CHANGE_REASON_REQUIRED) {
+      return copy.errMarketReviewChangeReason;
+    }
     return copy.errMarketInvalid;
   }
   return copy.errUnknown;
@@ -1776,9 +1864,10 @@ const TIME_FIELD_MESSAGE: { readonly [F in TimeRuleField | 'judgementTimeZone']:
  * What a refusal naming a time field (#22, ADR-0098) or 사건 기한 says, by its detail message: a
  * broken time rule by the rule its message is (TIME_RULE_MESSAGES — an order rule one sentence on
  * both its ends, the lead close with `gapMinutes`), a supplement's earlier close ('cannot move
- * earlier while open'), close while PAUSED (SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED, #80) or lead close
- * it could not check ('lead-close gap undecided'); anything else is the field's own
- * (TIME_FIELD_MESSAGE).
+ * earlier while open'), close while PAUSED (SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED, #80), lead close
+ * it could not check ('lead-close gap undecided'), a seed batch's scheduled open in review
+ * (SEED_OPENING_BATCH_REVIEW) or an approved market's (SCHEDULED_OPEN_CHANGE_WITH_REASON, #404);
+ * anything else is the field's own (TIME_FIELD_MESSAGE).
  */
 function timeRefusal(
   field: TimeRuleField | 'judgementTimeZone',
@@ -1788,6 +1877,11 @@ function timeRefusal(
   if (message === LEAD_CLOSE_GAP_UNDECIDED_MESSAGE) return copy.errMarketLeadCloseUndecided;
   if (message === 'cannot move earlier while open') return copy.errMarketCloseEarlier;
   if (message === SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED) return copy.errMarketSupplementClosePaused;
+  // #404 (ADR-0226 I-9): a seed batch's market in review keeps the scheduled open its prepare set.
+  if (message === SEED_OPENING_BATCH_REVIEW) return copy.errMarketSeedBatchReview;
+  // #404 (M15-D10·D11): an approved market's scheduled open moves by the reschedule, with a reason
+  // — the market was approved after this screen read it.
+  if (message === SCHEDULED_OPEN_CHANGE_WITH_REASON) return copy.errMarketScheduledOpenWithReason;
   const rule = TIME_RULES.find((candidate) => {
     const messages: Partial<Record<string, string>> = TIME_RULE_MESSAGES[candidate];
     return message !== undefined && messages[field] === message;

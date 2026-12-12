@@ -22,6 +22,7 @@ import {
 import {
   type MarketEventType,
   type MarketSource,
+  type MarketStatus,
   formatCoin,
   isPublicMarketStatus,
   longDelayDeadline,
@@ -30,7 +31,7 @@ import {
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import NextLink from 'next/link';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
@@ -91,10 +92,14 @@ import {
   AFTER_SAVE_RESET,
   FOLLOW_SERVER_RESET,
   type MarketFormValues,
+  asksEditReason,
   isHttpUrl,
   judgementTimeZoneUnconfirmed,
   marketFormSchema,
   marketToFormValues,
+  releasesApproval,
+  restoreFixedOpen,
+  restoreHiddenAssignee,
   toUpdateMarketBody,
   withJudgementTimeZonePrefilled,
 } from '@/lib/market-form';
@@ -106,6 +111,7 @@ import {
   relatedSearchSubmit,
 } from '@/lib/related-markets';
 import { LONG_DELAY_SEPARATOR, longDelayText } from '@/lib/market-detail';
+import { isSeedScheduled, reviewReasonDraft } from '@/lib/market-review';
 import { marketWorkPath } from '@/lib/market-work';
 import { timeZoneLabel } from '@/lib/time-zone';
 import { MarketFormFields } from '../market-form-fields';
@@ -119,6 +125,7 @@ import { MarketJudgementPanel } from './market-judgement-panel';
 import { MarketPausePanel } from './market-pause-panel';
 import { MarketOperationsSettings } from './market-operations-settings';
 import { PriceProtectionItem } from './market-price-protection';
+import { ReasonField } from './market-review-dialogs';
 import { MarketReviewScreenCard, SubmitReviewButton } from './market-review-panel';
 import { MarketSupplementPanel } from './market-supplement-panel';
 
@@ -634,18 +641,22 @@ function TransitionButtons({ market }: { market: AdminMarket }) {
  * item 14) the category, the tags and the image, its version items — the question, the rule items
  * and the times — drawn but off with the note that they change by a supplement alone (#80,
  * ADR-0101: the 규칙 보충 panel above), or, on one opened before #80 with no rule version (ADR-0101
- * 9-2), that they stay as they are to the close — it takes no supplement; nothing otherwise — 검수
- * 중 and 개장 예정 say why: the content locks at the submission and is changed by sending it back to
- * a draft (#78, #172 item 6 (a)). Saving such a market first shows PLAN 12's "경고 후 허용" dialog,
- * in the words of its status. The body is the diff against the loaded values, so an untouched
- * field — a past close time on a draft included — is never sent.
+ * 9-2), that they stay as they are to the close — it takes no supplement. Since #404 (M15-D10) a
+ * market in review takes every field as a draft does, each save a new 내용 버전 the approval names,
+ * and an approved (SCHEDULED) one too but its scheduled open (the 검수 칸's reschedule, with a
+ * reason): a change of its content releases the approval and sends it back to review, which its
+ * note and its save's "경고 후 허용" dialog say; a seed's SCHEDULED market (ADR-0210) is locked, the
+ * server refusing it. Saving an opened market first shows PLAN 12's dialog too, in the words of its
+ * status. The body is the diff against the loaded values, so an untouched field — a past close
+ * time on a draft included — is never sent.
  */
 function EditMarketCard({ market }: { market: AdminMarket }) {
   const categories = useCategories();
   // The form is drawn for the admin on screen (ADR-0092 answer 1, `OperatorFieldset`): `['me']`
   // turning from A to B in place drops what A typed, and the open market's confirmation with it.
   const operatorId = useOperatorId();
-  const editable = isEditable(market.status);
+  const seed = isSeedScheduled(market);
+  const editable = isEditable(market.status) && !seed;
 
   return (
     <Card.Root>
@@ -654,9 +665,19 @@ function EditMarketCard({ market }: { market: AdminMarket }) {
           <Text fontWeight="semibold">{copy.adminMarketEdit}</Text>
           {!editable && (
             <Text fontSize="sm" color="fg.muted" data-testid="market-edit-locked">
-              {market.status === 'review' || market.status === 'scheduled'
-                ? copy.adminMarketEditLockedReview
-                : copy.adminMarketEditLocked}
+              {seed ? copy.adminMarketEditLockedSeed : copy.adminMarketEditLocked}
+            </Text>
+          )}
+          {editable && (market.status === 'review' || market.status === 'scheduled') && (
+            <Text
+              fontSize="sm"
+              color={market.status === 'scheduled' ? 'fg.warning' : 'fg.muted'}
+              data-testid="market-edit-review-note"
+              data-status={market.status}
+            >
+              {market.status === 'scheduled'
+                ? copy.adminMarketEditScheduledNote
+                : copy.adminMarketEditReviewNote}
             </Text>
           )}
           {editsAfterOpen(market.status) && (
@@ -705,8 +726,11 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
   // past the open keeps its '—': nothing could confirm the zone there, its zone being a version
   // item a supplement alone changes (#80).
   const original = useMemo(() => marketToFormValues(market, categories), [market, categories]);
-  const editable = isEditable(market.status);
+  const editable = isEditable(market.status) && !isSeedScheduled(market);
   const draft = market.status === 'draft';
+  // #404 (M15-D10): an approved market's save is confirmed first — a change of its content
+  // releases the approval — and it may not be edited down to no tags, as the API holds.
+  const scheduled = market.status === 'scheduled';
   const start = useMemo(
     () => (draft ? withJudgementTimeZonePrefilled(original) : original),
     [original, draft],
@@ -719,10 +743,30 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
   // (`marketFormSchema`).
   const openMarket = editsAfterOpen(market.status);
   const gap = market.leadCloseGapMinutes;
-  const schema = useMemo(() => marketFormSchema({ original, openMarket }), [original, openMarket]);
+  const tagsKept = openMarket || scheduled;
+  const schema = useMemo(
+    () => marketFormSchema({ original, openMarket: tagsKept }),
+    [original, tagsKept],
+  );
   // The open market's confirmation goes with the form, which EditMarketCard draws again for each
-  // admin on screen (`key`): a confirmation A opened never names B (ADR-0092 answer 1).
-  const [pending, setPending] = useState<UpdateMarketFields | null>(null);
+  // admin on screen (`key`): a confirmation A opened never names B (ADR-0092 answer 1). It keeps
+  // the status it opened on (#404): what it says and sends are that status's, so one opened in
+  // review never releases an approval given while it stood open — the server refuses it then.
+  const [pending, setPending] = useState<{
+    body: UpdateMarketFields;
+    status: MarketStatus;
+  } | null>(null);
+  const pendingScheduled = pending?.status === 'scheduled';
+  // A save after the submission names why (#404, ADR-0226 I-10; ADR-0093 decision 3 '#78'), as
+  // the server requires (`asksEditReason`): in review one that makes the next 내용 버전 or moves
+  // the scheduled open (M15-D10), on an approved market one that releases its approval — it takes
+  // the 개장 예정 market off, as a 되돌리기 would, and says it knows (`releaseApproval`, so a form
+  // read in review never releases an approval given since). The category, tags, image or slug
+  // alone ask none.
+  const [reasonText, setReasonText] = useState('');
+  const reason = reviewReasonDraft(reasonText);
+  const asksReason = pending !== null && asksEditReason(pending.status, pending.body);
+  const releasing = pending !== null && pendingScheduled && releasesApproval(pending.body);
 
   // `values` follows the server: react-hook-form deep-compares it with what it last applied,
   // so a refetch that moved only trade stats or updatedAt changes nothing, and
@@ -738,8 +782,18 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
     handleSubmit,
     reset,
     setError,
-    formState: { isSubmitting, isDirty },
+    formState: { isSubmitting, isDirty, isSubmitted },
   } = form;
+  // Approved since the form opened (#404): its scheduled open moves by the 검수 칸 alone, so one
+  // typed while it was in review goes back to the server's — nothing behind the locked input.
+  useEffect(() => {
+    if (scheduled) restoreFixedOpen(form, original, isSubmitted);
+  }, [scheduled, form, original, isSubmitted]);
+  // Submitted since the form opened (#404): the 담당 관리자 is drawn on a draft alone, so a pick left
+  // unsaved goes back to the server's — never sent from a hidden input (`restoreHiddenAssignee`).
+  useEffect(() => {
+    if (!draft) restoreHiddenAssignee(form, original);
+  }, [draft, form, original]);
 
   const update = useMutation({
     mutationFn: async (body: UpdateMarketBody) =>
@@ -750,8 +804,15 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
         }),
       ).data,
     onSuccess: async (saved) => {
-      toaster.create({ type: 'success', title: copy.adminMarketSaved });
+      toaster.create({
+        type: 'success',
+        title:
+          scheduled && saved.status === 'review'
+            ? copy.adminMarketSavedReleased
+            : copy.adminMarketSaved,
+      });
       setPending(null);
+      setReasonText('');
       // The answer is the saved row (the same shape GET returns): the form restarts from it
       // now, clean, with the trimmed values the API kept. Explicit options — a bare reset()
       // would inherit FOLLOW_SERVER_RESET and keep the just-saved fields as "dirty" input.
@@ -785,8 +846,8 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
       toaster.create({ type: 'info', title: copy.adminMarketNoChanges });
       return;
     }
-    if (openMarket) {
-      setPending(body);
+    if (openMarket || scheduled || asksEditReason(market.status, body)) {
+      setPending({ body, status: market.status });
       return;
     }
     if (operatorId === undefined) return;
@@ -805,6 +866,7 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
               versionItemsLocked={openMarket}
               showAssignedAdmin={draft}
               timesFixed={openMarket}
+              openFixed={scheduled}
               leadCloseGapMinutes={gap}
               // The row itself, so the 미리보기 of a market that has opened shows the price and volume
               // it TRADES at rather than an untraded card (market-preview.ts).
@@ -833,24 +895,54 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
         open={pending !== null}
         onClose={() => setPending(null)}
         title={
-          market.status === 'paused'
-            ? copy.adminMarketEditPausedTitle
-            : copy.adminMarketEditOpenTitle
+          pendingScheduled
+            ? copy.adminMarketEditScheduledTitle
+            : pending?.status === 'review'
+              ? copy.adminMarketEditReviewTitle
+              : pending?.status === 'paused'
+                ? copy.adminMarketEditPausedTitle
+                : copy.adminMarketEditOpenTitle
         }
         confirmLabel={copy.save}
         loading={update.isPending}
-        confirmDisabled={operatorId === undefined}
+        confirmDisabled={operatorId === undefined || (asksReason && reason.error !== null)}
         onConfirm={() => {
           if (pending && operatorId !== undefined) {
-            update.mutate({ ...pending, expectedAccountId: operatorId });
+            update.mutate({
+              ...pending.body,
+              ...(asksReason ? { reason: reason.reason } : {}),
+              ...(releasing ? { releaseApproval: true } : {}),
+              expectedAccountId: operatorId,
+            });
           }
         }}
       >
-        <Text>
-          {market.status === 'paused'
-            ? copy.adminMarketEditPausedBody
-            : copy.adminMarketEditOpenBody}
-        </Text>
+        <Stack gap="4">
+          <Text>
+            {pendingScheduled
+              ? copy.adminMarketEditScheduledBody
+              : pending?.status === 'review'
+                ? copy.adminMarketEditReviewBody
+                : pending?.status === 'paused'
+                  ? copy.adminMarketEditPausedBody
+                  : copy.adminMarketEditOpenBody}
+          </Text>
+          {asksReason && (
+            <ReasonField
+              testId="market-edit-reason"
+              label={copy.adminMarketEditScheduledReason}
+              hint={
+                pendingScheduled
+                  ? copy.adminMarketEditScheduledReasonHint
+                  : copy.adminMarketEditReviewReasonHint
+              }
+              value={reasonText}
+              onChange={setReasonText}
+              error={null}
+              disabled={update.isPending}
+            />
+          )}
+        </Stack>
       </ConfirmDialog>
     </>
   );

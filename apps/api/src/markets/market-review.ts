@@ -7,6 +7,7 @@ import {
   MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_REVIEW_UNFINISHED_STATUSES,
   MARKET_VALIDATION_WARNING_CHECKS,
+  OPEN_TIMINGS,
   contentItemsInOrder,
   decodeKeyset,
   encodeKeyset,
@@ -24,6 +25,7 @@ import {
   type MarketReviewLogEntry,
   type MarketReviewSameCondition,
   type MarketValidationWarningCheck,
+  type OpenTiming,
 } from '@buddha/shared';
 import { and, asc, desc, eq, gt, inArray, min, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -339,6 +341,8 @@ const isWarningCheck = (value: unknown): value is MarketValidationWarningCheck =
   (MARKET_VALIDATION_WARNING_CHECKS as readonly unknown[]).includes(value);
 const isRejectReason = (value: unknown): value is MarketRejectReason =>
   (MARKET_REJECT_REASONS as readonly unknown[]).includes(value);
+const isOpenTiming = (value: unknown): value is OpenTiming =>
+  (OPEN_TIMINGS as readonly unknown[]).includes(value);
 
 /** A version a payload names, or null. */
 function versionOf(value: unknown): number | null {
@@ -352,7 +356,11 @@ function versionOf(value: unknown): number | null {
  * `recordedContentVersion`); an approval's author and changes are null then — unrecorded, not
  * none — and its changes are null too when it recorded them as such (`approvedContentChanges`).
  * An approval's warnings and 경고 무시 사유 are null before #402, which recorded no run; its
- * checklist is read against the eight items an approval named before #402 (ADR-0224).
+ * checklist is read against the eight items an approval named before #402 (ADR-0224). An
+ * approval's open timing and the scheduled open it left are null before #404 and in one that chose
+ * none (ADR-0226); a release (`approval_released`, #404) names the version its edit made
+ * (`version`), the version the released approval approved (`sinceVersion`) and the items that
+ * released it (`changedItems`).
  * `names` holds the author's and the editors' nicknames (`readMarketReview` reads them once for
  * the whole log).
  */
@@ -378,6 +386,9 @@ function toLogEntry(
   };
   const rescheduled = type === 'open_rescheduled';
   const approved = type === 'approved';
+  const released = type === 'approval_released';
+  // An approval since #404 that chose its open timing names it and the open it left.
+  const openTiming = approved && isOpenTiming(payload.openTiming) ? payload.openTiming : null;
   // An approval since #399 names its version, its author and the one before; one before #399,
   // none of them. Its changes are an array where recorded, null where not (ADR-0220 I-7).
   const versioned = approved && 'version' in payload;
@@ -403,18 +414,32 @@ function toLogEntry(
         ? payload.checklist.filter(isChecklistItem)
         : null,
     scheduledOpenBefore: rescheduled ? text('before') : null,
-    scheduledOpenAfter: rescheduled ? text('after') : null,
-    version: type === 'submitted' || approved ? recordedContentVersion(payload) : null,
+    scheduledOpenAfter: rescheduled
+      ? text('after')
+      : openTiming === null
+        ? null
+        : text('scheduledOpenAt'),
+    version:
+      type === 'submitted' || approved
+        ? recordedContentVersion(payload)
+        : released
+          ? versionOf(payload.version)
+          : null,
     author: authorId === null ? null : actor(authorId, names.get(authorId) ?? null),
-    sinceVersion: versioned ? versionOf(payload.sinceVersion) : null,
+    sinceVersion: versioned
+      ? versionOf(payload.sinceVersion)
+      : released
+        ? versionOf(payload.releasedVersion)
+        : null,
     changedItems:
-      versioned && Array.isArray(payload.changedItems)
+      (versioned || released) && Array.isArray(payload.changedItems)
         ? contentItemsInOrder(payload.changedItems.filter(isContentVersionItem))
         : null,
     editors: editorIds === null ? null : editorIds.map((id) => actor(id, names.get(id) ?? null)),
     warnings:
       validated && Array.isArray(payload.warnings) ? payload.warnings.filter(isWarningCheck) : null,
     warningReason: validated ? text('warningReason') : null,
+    openTiming,
   };
 }
 

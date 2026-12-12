@@ -222,6 +222,8 @@ export const MARKET_EVENT_WORK: Readonly<
   rejected: { kind: 'other', shown: 'system' },
   reverted: { kind: 'other', shown: 'system' },
   open_rescheduled: { kind: 'other', shown: 'system' },
+  // #404 (ADR-0226): the edit's own `market_update` is the record of who released it.
+  approval_released: { kind: 'other', shown: 'system' },
   opened: { kind: 'other', shown: 'always' },
   closed: { kind: 'other', shown: 'system' },
   finalized: { kind: 'settlement', shown: 'system' },

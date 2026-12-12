@@ -22,6 +22,7 @@ import {
   PRICE_MIN,
   TICKS_MAX_POINTS,
 } from './constants.js';
+import { approvalReasonSchema } from './approvals.js';
 import { expectedAccountIdSchema, namesAFieldBesideAccount } from './expected-account.js';
 import { marketTitleSchema, ruleItemFields, timeItemFields } from './market-fields.js';
 import { adminMarketDisputesSchema } from './market-dispute.js';
@@ -1215,9 +1216,10 @@ const marketFields = {
   /**
    * 담당 관리자 (#401, ADR-0222; M15-D14): an account that holds the admin role now, refused naming
    * the field otherwise (ASSIGNED_ADMIN_NOT_ADMIN). A draft's alone: a create without it makes a
-   * draft with none, an edit without it keeps it, null clears it. Past the draft it changes with a
-   * reason (`changeMarketAssignedAdminBodySchema`); an edit naming it is refused
-   * (ASSIGNED_ADMIN_CHANGE_WITH_REASON). Not a version item: it makes no 내용 버전 (M15-D10).
+   * draft with none, an edit without it keeps it, null clears it. Past the draft — REVIEW included
+   * (#404) — it changes with a reason (`changeMarketAssignedAdminBodySchema`); an edit naming
+   * another is refused (ASSIGNED_ADMIN_CHANGE_WITH_REASON). Not a version item: it makes no 내용
+   * 버전 (M15-D10).
    */
   assignedAdminId: adminAccountIdSchema.nullish(),
   /** Omitted: the server derives one from the title (`slugify` + a random tag). */
@@ -1238,15 +1240,41 @@ export type CreateMarketBody = z.infer<typeof createMarketBodySchema>;
  * `PATCH /admin/markets/:id`: which fields a status admits is the service's decision — a draft's
  * every field, an OPEN or PAUSED market's category, tags and image (its version items by a
  * supplement alone, `requestMarketSupplementBodySchema`, #80; PAUSED since #114, ADR-0102, #172
- * item 14); a market in REVIEW or SCHEDULED is locked (#78, #172 item 6: sent back to a draft to
- * edit, its scheduled open moved by `rescheduleMarketOpenBodySchema`). At least one field beside
- * the account.
+ * item 14). Since #404 (ADR-0226; M15-D10) a market in REVIEW takes a draft's every field but the
+ * 담당 관리자 (its pending review stays) — a change of a 내용 버전 item or of the scheduled open with
+ * a reason (REVIEW_CHANGE_REASON_REQUIRED) — and an approved SCHEDULED one takes its 내용 버전
+ * items — the edit releases its approval first (SCHEDULED → REVIEW), with a reason and
+ * `releaseApproval` — and its category, tags and image, which release nothing; its scheduled open
+ * moves by `rescheduleMarketOpenBodySchema`, with a reason (SCHEDULED_OPEN_CHANGE_WITH_REASON),
+ * and its slug stays. A seed 개장 예정 market takes none (ADR-0210). At least one field beside the
+ * account, the reason and `releaseApproval`.
  */
 export const updateMarketBodySchema = z
   .object(marketFields)
   .partial()
-  .extend({ expectedAccountId: expectedAccountIdSchema })
-  .refine(namesAFieldBesideAccount, 'at least one field is required')
+  .extend({
+    /**
+     * Why (#404, ADR-0226 I-10; ADR-0093 decision 3 '#78 검수 제출 뒤의 변경에는 사유가 필수'):
+     * required of an edit in REVIEW that makes the next 내용 버전 or moves the scheduled open
+     * (REVIEW_CHANGE_REASON_REQUIRED) and of one that releases an approved SCHEDULED market's
+     * approval (RELEASE_REASON_REQUIRED), each on `reason`; kept with that release
+     * (`approval_released`) and recorded in the edit's `market_update` whenever sent.
+     */
+    reason: approvalReasonSchema.optional(),
+    /**
+     * The screen said the save releases the approval (#404, ADR-0226 I-10), as the liquidity
+     * setting's: required, true, of an edit that releases an approved SCHEDULED market's
+     * approval — else refused on `releaseApproval` (RELEASE_REASON_REQUIRED) before anything is
+     * written — so a form read while the market was in REVIEW, whose save names a reason too,
+     * never releases an approval given meanwhile. Not read in another status.
+     */
+    releaseApproval: z.boolean().optional(),
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .refine(
+    ({ reason: _reason, releaseApproval: _release, ...fields }) => namesAFieldBesideAccount(fields),
+    'at least one field is required',
+  )
   .meta({ id: 'UpdateMarketBody' });
 export type UpdateMarketBody = z.infer<typeof updateMarketBodySchema>;
 

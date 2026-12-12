@@ -24,6 +24,7 @@ import {
   FOLLOW_SERVER_RESET,
   type MarketFormValues,
   addTags,
+  asksEditReason,
   backgroundLinksOf,
   backgroundLinksText,
   formRuleItems,
@@ -33,7 +34,10 @@ import {
   formRuleContent,
   marketFormSchema,
   marketToFormValues,
+  releasesApproval,
   restoreFixedClose,
+  restoreFixedOpen,
+  restoreHiddenAssignee,
   toCreateMarketBody,
   sameTags,
   supplementCloseFixed,
@@ -459,6 +463,44 @@ describe('toCreateMarketBody', () => {
   it('sends the slug only when one was typed', () => {
     expect(toCreateMarketBody(valid)).not.toHaveProperty('slug');
     expect(toCreateMarketBody({ ...valid, slug: ' my-slug ' }).slug).toBe('my-slug');
+  });
+});
+
+describe('releasesApproval (#404, ADR-0226 결정 3·I-10)', () => {
+  it('is true for a body that names a 내용 버전 item, and asks no reason of the category, the tags and the image', () => {
+    expect(releasesApproval({ yesCondition: '새 기준' })).toBe(true);
+    expect(releasesApproval({ title: '새 질문', tags: ['금리'] })).toBe(true);
+    expect(releasesApproval({ closeAt: '2026-10-01T00:00:00.000Z' })).toBe(true);
+    expect(releasesApproval({ judgementTimeZone: 'Asia/Seoul' })).toBe(true);
+    expect(releasesApproval({ description: null })).toBe(true);
+    expect(releasesApproval({ categoryId: 4, tags: ['금리'], imageUrl: null })).toBe(false);
+    expect(releasesApproval({})).toBe(false);
+  });
+});
+
+describe('asksEditReason (#404, ADR-0226 I-10; ADR-0093 결정 3 #78)', () => {
+  it('asks in review for a 내용 버전 item or the scheduled open, and on 개장 예정 for a release', () => {
+    for (const body of [
+      { yesCondition: '새 기준' },
+      { closeAt: '2026-10-01T00:00:00.000Z' },
+      // M15-D10 '예정 개장 시각과 담당자는 사유를 남기고': cleared too.
+      { scheduledOpenAt: '2026-10-01T00:00:00.000Z' },
+      { scheduledOpenAt: null },
+    ]) {
+      expect(asksEditReason('review', body), JSON.stringify(body)).toBe(true);
+    }
+    expect(asksEditReason('scheduled', { yesCondition: '새 기준' })).toBe(true);
+    // The category, the tags, the image and the slug alone ask none.
+    const plain = { categoryId: 4, tags: ['금리'], imageUrl: null, slug: 'rate-cut' };
+    for (const status of ['draft', 'review', 'scheduled', 'open', 'paused'] as const) {
+      expect(asksEditReason(status, plain), status).toBe(false);
+    }
+    // A draft's edit, and an open market's (its version items by a supplement alone), ask none.
+    for (const status of ['draft', 'open', 'paused'] as const) {
+      expect(asksEditReason(status, { yesCondition: '새 기준', scheduledOpenAt: null })).toBe(
+        false,
+      );
+    }
   });
 });
 
@@ -1596,6 +1638,79 @@ describe('edit-form reset policies', () => {
     bare.reset(saved);
     expect(bare.getValues().title).toBe('  새 제목  ');
     expect(bare.control._getDirty()).toBe(true);
+  });
+
+  it('puts back a scheduled open typed in review once the market is approved (#404)', () => {
+    const original = marketToFormValues(market, categories);
+    const form = mounted(original);
+    form.setValue('scheduledOpenAt', '2026-09-30T09:00', { shouldDirty: true });
+    form.setValue('title', '  새 제목  ', { shouldDirty: true });
+    // Approved meanwhile: the refetch keeps the typed open (FOLLOW_SERVER_RESET) ...
+    const approved = { ...original };
+    form.reset(approved, FOLLOW_SERVER_RESET);
+    expect(form.getValues().scheduledOpenAt).toBe('2026-09-30T09:00');
+    // ... and the form, its open locked now, puts the server's back: nothing is sent for it, and
+    // it is no longer dirty, so the next refetch moves it (a reschedule's new instant).
+    restoreFixedOpen(form, approved, false);
+    expect(form.getValues().scheduledOpenAt).toBe(approved.scheduledOpenAt);
+    expect(form.getValues().title).toBe('  새 제목  ');
+    expect(toUpdateMarketBody(form.getValues(), approved)).toEqual({ title: '새 제목' });
+    expect(form.control._formState.dirtyFields.scheduledOpenAt).toBeFalsy();
+    const rescheduled = { ...approved, scheduledOpenAt: '2026-10-02T09:00' };
+    form.reset(rescheduled, FOLLOW_SERVER_RESET);
+    expect(form.getValues().scheduledOpenAt).toBe('2026-10-02T09:00');
+    // As it was: nothing to put back.
+    const untouched = mounted(original);
+    restoreFixedOpen(untouched, original, false);
+    expect(untouched.getValues()).toEqual(original);
+  });
+
+  it('once sent, takes away what the scheduled open was refused for (#404)', async () => {
+    const original = marketToFormValues(market, categories);
+    const form = mounted(original);
+    form.setValue('scheduledOpenAt', '2026-09-30T09:00', { shouldDirty: true });
+    await form.handleSubmit(() => undefined)();
+    // The server's refusal, under the input (`marketFormError`).
+    form.setError('scheduledOpenAt', { message: copy.errMarketScheduledOpenWithReason });
+    restoreFixedOpen(form, original, true);
+    expect(form.getValues().scheduledOpenAt).toBe(original.scheduledOpenAt);
+    await vi.waitFor(() => {
+      expect(form.control._formState.errors.scheduledOpenAt).toBeUndefined();
+    });
+    // Before a send, the message goes at once.
+    const unsent = mounted(original);
+    unsent.setValue('scheduledOpenAt', '2026-09-30T09:00', { shouldDirty: true });
+    unsent.setError('scheduledOpenAt', { message: copy.errMarketScheduledOpenWithReason });
+    restoreFixedOpen(unsent, original, false);
+    expect(unsent.control._formState.errors.scheduledOpenAt).toBeUndefined();
+  });
+
+  it('puts back a 담당 관리자 picked in the draft and left unsaved once it is submitted (#404)', () => {
+    const original = marketToFormValues(market, categories);
+    const form = mounted(original);
+    form.setValue('assignedAdminId', 'admin-2', { shouldDirty: true });
+    form.setValue('title', '  새 제목  ', { shouldDirty: true });
+    // Submitted meanwhile: the refetch keeps the hidden pick (FOLLOW_SERVER_RESET), which every
+    // save would send and the server refuse (ASSIGNED_ADMIN_CHANGE_WITH_REASON) ...
+    const submitted = { ...original };
+    form.reset(submitted, FOLLOW_SERVER_RESET);
+    expect(form.getValues().assignedAdminId).toBe('admin-2');
+    form.setError('assignedAdminId', { message: 'refused' });
+    // ... so the form puts the server's back: nothing is sent for it, and it is no longer dirty.
+    restoreHiddenAssignee(form, submitted);
+    expect(form.getValues().assignedAdminId).toBe(submitted.assignedAdminId);
+    expect(form.getValues().title).toBe('  새 제목  ');
+    expect(toUpdateMarketBody(form.getValues(), submitted)).toEqual({ title: '새 제목' });
+    expect(form.control._formState.dirtyFields.assignedAdminId).toBeFalsy();
+    expect(form.control._formState.errors.assignedAdminId).toBeUndefined();
+    // Changed by the 운영 설정 since: the next refetch moves it.
+    const changed = { ...submitted, assignedAdminId: 'admin-3' };
+    form.reset(changed, FOLLOW_SERVER_RESET);
+    expect(form.getValues().assignedAdminId).toBe('admin-3');
+    // As it was: nothing to put back.
+    const untouched = mounted(original);
+    restoreHiddenAssignee(untouched, original);
+    expect(untouched.getValues()).toEqual(original);
   });
 });
 

@@ -14,6 +14,7 @@ import {
 interface DrawOptions {
   disabled?: boolean;
   fixed?: boolean;
+  openFixed?: boolean;
   closeLocked?: boolean;
   leadCloseGapMinutes?: number | null;
 }
@@ -26,6 +27,7 @@ function Fields({ values, options }: { values: MarketFormValues; options: DrawOp
       form={form}
       disabled={options.disabled ?? false}
       fixed={options.fixed}
+      openFixed={options.openFixed}
       closeLocked={options.closeLocked}
       leadCloseGapMinutes={options.leadCloseGapMinutes}
     />
@@ -91,7 +93,8 @@ describe('MarketTimeFields', () => {
     expect(copy.adminMarketScheduledAnnouncementAtHint).toContain('없음');
     expect(copy.adminMarketCloseAtHint).toContain('경기는 시작 전');
     expect(copy.adminMarketCloseAtHint).toContain('선거는 투표 종료 전');
-    expect(copy.adminMarketScheduledOpenAtHint).toContain('앞당기세요');
+    // #404 (M15-D11): a draft may leave it blank; the approval chooses 즉시 or 예약.
+    expect(copy.adminMarketScheduledOpenAtHint).toContain('비워 둘 수 있습니다');
     for (const hint of [
       copy.adminMarketTimesHint,
       copy.adminMarketScheduledOpenAtHint,
@@ -127,6 +130,16 @@ describe('MarketTimeFields', () => {
       expect(byTestId(draft, id)?.attributes, id).not.toHaveProperty('disabled');
     }
     expect(draft).not.toContain(copy.adminMarketTimeFixedHint);
+  });
+
+  it('locks the scheduled open alone on an approved market’s edit (#404, M15-D10)', () => {
+    const scheduled = draw({ openFixed: true });
+    expect(byTestId(scheduled, 'market-scheduled-open-at')?.attributes).toHaveProperty('disabled');
+    for (const id of INPUTS.filter((input) => input !== 'market-scheduled-open-at')) {
+      expect(byTestId(scheduled, id)?.attributes, id).not.toHaveProperty('disabled');
+    }
+    expect(scheduled).toContain(copy.adminMarketScheduledOpenFixedHint);
+    expect(scheduled).not.toContain(copy.adminMarketScheduledOpenAtHint);
   });
 
   it('locks the close with its own hint on a PAUSED market’s supplement (#80, #172 item 14)', () => {

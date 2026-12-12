@@ -341,7 +341,7 @@ describe('timeRuleIssues (ADR-0098)', () => {
 });
 
 describe('missingTimeItems', () => {
-  it('names the required items left null, the announcement never', () => {
+  it('names the required items left null, the announcement and the scheduled open never', () => {
     expect(missingTimeItems(times)).toEqual([]);
     expect(missingTimeItems({ ...times, scheduledAnnouncementAt: null })).toEqual([]);
     expect(
@@ -352,7 +352,7 @@ describe('missingTimeItems', () => {
         scheduledJudgementAt: null,
         judgementTimeZone: null,
       }),
-    ).toEqual(['scheduledOpenAt', 'scheduledJudgementAt', 'judgementTimeZone']);
+    ).toEqual(['scheduledJudgementAt', 'judgementTimeZone']);
     expect(missingTimeItems({ ...times, closeAt: null, judgementTimeZone: null })).toEqual([
       'closeAt',
       'judgementTimeZone',

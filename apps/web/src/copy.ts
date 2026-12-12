@@ -990,10 +990,15 @@ export const copy = {
   adminMarketTimesHint:
     '시각은 한국 시간으로 입력합니다. 예정 개장 시각은 거래 마감 시각보다 앞서고, 거래 마감 시각과 사건 기한은 예정 판정 시각과 같거나 앞서야 합니다.',
   adminMarketScheduledOpenAt: '예정 개장 시각 (KST)',
-  // 시장은 승인된 뒤 이 시각에 자동으로 열리고, 이 시각이 지난 뒤 승인되면 승인하는 즉시 열린다(#21,
-  // ADR-0100; ADR-0093 결정 2 #172 6항). 일찍 여는 버튼은 없다(결정 3 '#21 앞당긴 개장').
+  // 예정 개장 시각은 초안의 선택 항목이다(#404, M15-D11): 승인하는 관리자가 '즉시' 또는 '예약 시각'을
+  // 고르고, 여기 넣은 시각은 예약의 처음 값이 된다. 승인된 뒤 일찍 여는 버튼은 없고 예정 개장 시각을
+  // 앞당긴다(ADR-0093 결정 3 '#21 앞당긴 개장'). 승인할 때의 '즉시 공개'는 그 행과 함께 있다(ADR-0226 결정 9).
   adminMarketScheduledOpenAtHint:
-    '승인된 시장은 이 시각에 자동으로 열립니다(이미 지났으면 승인하는 즉시). 일찍 열려면 앞당기세요.',
+    '비워 둘 수 있습니다. 승인하는 관리자가 즉시 공개나 예약 시각을 고르고, 여기 넣은 시각은 예약의 처음 값이 됩니다.',
+  // 개장 예정 시장의 수정 칸(#404, M15-D10): 예정 개장 시각은 검수 칸의 '예정 개장 시각 변경'으로 사유와
+  // 함께 바꾸고 승인은 그대로다.
+  adminMarketScheduledOpenFixedHint:
+    '승인된 시장의 예정 개장 시각은 검수 칸의 예정 개장 시각 변경에서 사유와 함께 바꿉니다.',
   adminMarketCloseAt: '거래 마감 시각 (KST)',
   adminMarketCloseAtHint:
     '경기는 시작 전, 선거는 투표 종료 전에 마감합니다. 개장 뒤에는 보충으로 늦추기만 할 수 있고 예정 판정 시각을 넘지 않습니다.',
@@ -1093,8 +1098,12 @@ export const copy = {
   marketLiquidityOpenedVersion: '개장 때의 설정 버전',
   marketLiquidityHistory: '설정 변경 기록',
   marketLiquidityReason: '설정 사유',
+  // 시드 개장 예정 시장(ADR-0210)은 서버가 거절한다. 검수 중·개장 예정은 #404(M15-D10)부터 바꿀 수 있다.
   marketLiquidityLocked:
-    '검수 중·개장 예정에는 설정을 바꿀 수 없습니다. 고치려면 먼저 초안으로 되돌려 다시 검수해 주세요.',
+    '시드가 공개한 개장 예정 시장은 설정을 바꿀 수 없습니다. 초안으로 되돌려 고쳐 주세요.',
+  // 개장 예정 시장의 유동성 설정 저장(#404, M15-D10): 봇 설정·배정 예산이 바뀌면 승인이 해제된다.
+  marketLiquidityScheduledNote:
+    '승인된 시장입니다. 설정을 저장하면 승인이 해제되어 검수 중으로 돌아가고, 다시 승인받아야 열립니다.',
   marketLiquidityOpenedLocked: '이 상태에서는 유동성 설정을 바꿀 수 없습니다.',
   marketLiquidityStale:
     '설정 버전이나 시장 상태가 바뀌었습니다. 창을 닫고 최신 내용을 확인한 뒤 다시 열어 주세요.',
@@ -1188,6 +1197,8 @@ export const copy = {
   adminMarketSlug: '슬러그 (비우면 자동 생성)',
   adminMarketEdit: '수정',
   adminMarketSaved: '시장을 저장했습니다.',
+  // 개장 예정 시장의 내용을 고쳐 승인이 해제된 저장(#404, M15-D10).
+  adminMarketSavedReleased: '시장을 저장했습니다. 승인이 해제되어 검수 중으로 돌아갔습니다.',
   adminMarketNoChanges: '바뀐 내용이 없습니다.',
   adminMarketEditLocked: '이 상태에서는 수정할 수 없습니다.',
   // 거래 중인 시장의 수정 칸 (#80, ADR-0101; ADR-0093 결정 2 #172 14항): 규칙 버전에 드는 항목(질문·규칙
@@ -1208,8 +1219,8 @@ export const copy = {
   adminMarketEditPausedBody:
     '거래가 일시 중단된 시장입니다. 카테고리·태그·이미지를 바꾸면 공개 화면에 바로 보입니다. 규칙은 바뀌지 않습니다. 계속할까요?',
   // 개설 검수 (#78, ADR-0099; ADR-0093 결정 2 #172 4·6항, 결정 3 '#78 수정 기록의 사유'): 초안을 검수
-  // 제출하면 내용이 잠기고(검수 중·개장 예정인 시장은 고치지 않는다), 관리자 한 명이 체크리스트를 모두
-  // 확인하고 승인하면 개장 예정, 반려하면 초안이다. 만든 관리자·내용을 수정한 관리자·제출한 관리자도
+  // 제출하면 검수 중이 되고(검수 중에도 고칠 수 있고 고칠 때마다 새 내용 버전 — #404, ADR-0226), 관리자
+  // 한 명이 체크리스트를 모두 확인하고 승인하면 개장 예정, 반려하면 초안이다. 만든 관리자·내용을 수정한 관리자·제출한 관리자도
   // 승인·반려한다(ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인' — #172 5항의 제외는 끝났다). 되돌리기와 예정
   // 개장 시각 변경은 어느 관리자나 사유와 함께 한다(6항). 검수 중·개장 예정의 라벨은 상태 배지
   // (marketStatus…)의 것이다.
@@ -1219,14 +1230,17 @@ export const copy = {
     '검수를 제출했습니다. 제출한 관리자를 포함해 관리자 누구나 승인하거나 반려할 수 있습니다.',
   adminMarketReviewPendingBy: '제출한 관리자',
   adminMarketReviewPendingAt: '제출 시각',
+  // 검수 중에도 고칠 수 있고 고칠 때마다 새 내용 버전이 된다(#404, M15-D10). 승인은 최신 버전을 지목한다.
   adminMarketReviewPendingNote:
-    '검수 중에는 내용을 고칠 수 없습니다. 고치려면 초안으로 되돌린 뒤 다시 검수 제출하세요.',
+    '검수 중에도 내용을 고칠 수 있습니다. 고칠 때마다 새 내용 버전이 되고, 승인은 최신 버전으로 합니다.',
   // 개장 예정 (#21, ADR-0100; ADR-0093 결정 1 #173 1항): 예정 개장 시각에 워커가 연다. 그 전에 거래 마감
   // 시각이 지나면 열지 않고 개장 예정에 머문다. 관리자가 초안으로 되돌려 시각을 고친다(#172 6항). 이 경고는
   // 브라우저의 시계로 고른다(서버는 그 시장을 열지 않고, 되돌리기만 받는다). 담당 관리자도 새 검수 없이
   // 사유와 함께 바뀐다('운영 설정' 카드 — #401, ADR-0222).
+  // #404(M15-D10): 내용(질문·규칙 항목·시각)과 봇 설정·배정 예산을 고치면 승인이 해제되어 검수 중으로
+  // 돌아간다. 카테고리·태그·이미지는 승인을 그대로 둔다.
   adminMarketReviewScheduledNote:
-    '승인된 시장입니다. 예정 개장 시각에 자동으로 열립니다. 내용은 고칠 수 없고, 예정 개장 시각과 담당 관리자만 새 검수 없이 사유와 함께 바꿀 수 있습니다.',
+    '승인된 시장입니다. 예정 개장 시각에 자동으로 열립니다. 예정 개장 시각과 담당 관리자는 새 검수 없이 사유와 함께 바꿉니다. 내용이나 유동성 설정을 고치면 승인이 해제되어 다시 검수합니다.',
   adminMarketReviewCloseLapsed:
     '거래 마감 시각이 지나 이 시장은 열리지 않습니다. 초안으로 되돌려 시각을 고친 뒤 다시 검수 제출하세요.',
   // 시드 개장 예정 (ADR-0210): 시드가 검수 없이 공개한 개장 예정 시장 — 시드의 개장 예정 목록이 넣은 것과,
@@ -1239,7 +1253,9 @@ export const copy = {
   adminMarketReviewSeedScheduledNote:
     '시드가 검수 없이 공개한 개장 예정 시장입니다(ADR-0210: 시드의 개장 예정 목록, 또는 아무도 손대지 않은 시드 초안). 유동성 설정과 예정 개장 시각이 없어 이대로는 열리지 않고, 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다. 재초기화 전의 데모 기간에는 시드 시장 일괄 개장 화면에서 한 관리자가 준비하고 다른 관리자가 승인합니다(ADR-0213). 재초기화 뒤에는 초안으로 되돌리고 예정 개장 시각과 유동성을 넣어 검수 제출하며, 운영에서는 오너가 승인합니다(ADR-0210 결정 9).',
   adminMarketReviewSeedScheduledLink: '시드 시장 일괄 개장으로 가기',
-  adminMarketReviewApprove: '승인',
+  // 승인 단추와 승인 창의 확인(#404 제목, 추가 기획안 시안의 '승인하고 공개 준비'): 승인하면 개장 예정이 되고
+  // 고른 공개 방식대로 열린다(M15-D11). 공개 직전의 재확인은 P13(#406)이다.
+  adminMarketReviewApprove: '승인하고 공개 준비',
   adminMarketReviewReject: '반려',
   adminMarketReviewRevert: '초안으로 되돌리기',
   adminMarketReviewReschedule: '예정 개장 시각 변경',
@@ -1297,6 +1313,10 @@ export const copy = {
   adminMarketValidationPassed: '통과',
   adminMarketValidationWarnings: '경고(사유를 남기면 승인할 수 있음)',
   adminMarketValidationErrors: '오류(승인할 수 없음)',
+  // 지금 저장된 예정 개장 시각에 견준 '결과 선공개(날짜)' 오류뿐이고 날짜는 아직 지나지 않은 실행(#404,
+  // ADR-0226 I-11; M15-D11): 승인할 때 즉시 공개나 더 이른 예약 시각을 고르면 승인할 수 있다.
+  adminMarketValidationErrorsOpen:
+    '오류(지금의 예정 개장 시각 기준 — 승인할 때 즉시 공개나 더 이른 예약 시각을 고르면 승인할 수 있음)',
   // 오류가 있는 실행의 경고: 오류 뒤에 따로 붙어 경고가 오류로 읽히지 않는다('… / 경고 — …').
   adminMarketValidationAlsoWarnings: '경고',
   validationCheckRequiredItems: '필수 항목 누락',
@@ -1335,12 +1355,23 @@ export const copy = {
   adminMarketReviewReason: '사유',
   adminMarketReviewReasonHint: '검수 기록에 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
   adminMarketReviewApproveTitle: '검수를 승인합니다',
-  // 승인하면 개장 예정이 되고 예정 개장 시각에 열린다. 그 시각이 이미 지났으면 승인하는 즉시 연다(#21,
-  // ADR-0100; ADR-0093 결정 2 #172 6항). 알림은 응답의 상태를 따른다(reviewWriteSuccess).
+  // 승인하면 개장 예정이 되고, 고른 공개 방식대로 열린다(#404, M15-D11): 즉시는 다음 개장 확인에서, 예약은
+  // 고른 시각에. 알림은 응답의 상태와 공개 방식을 따른다(reviewWriteSuccess).
+  // 둘째 문장은 시안의 '승인 후 … 바뀌면 승인이 해제돼요'를 M15-D10의 해제 대상으로 옮긴 것이다(ADR-0226).
   adminMarketReviewApproveBody:
-    '승인하면 시장이 개장 예정이 되어 공개 화면에 보이고, 예정 개장 시각에 자동으로 열립니다. 예정 개장 시각이 이미 지났으면 승인하는 즉시 열립니다. 확인한 체크리스트와 사유가 검수 기록에 남습니다.',
+    '승인하면 시장이 개장 예정이 되어 공개 화면에 보이고, 고른 공개 방식대로 자동으로 열립니다. 승인 뒤 질문 내용이나 봇 설정·배정 예산을 바꾸면 승인이 해제되어 다시 검수합니다. 확인한 체크리스트·사유·공개 방식이 검수 기록에 남습니다.',
   adminMarketReviewApproved: '승인했습니다. 시장이 개장 예정이 되었습니다.',
   adminMarketReviewApprovedOpened: '승인해 거래를 열었습니다.',
+  adminMarketReviewApprovedImmediate: '승인했습니다. 곧 자동으로 거래가 열립니다.',
+  // 공개 방식(#404, M15-D11): 즉시(다음 개장 확인에서 연다) 또는 예약(고른 시각에 연다). 예약 시각은 지금보다
+  // 뒤이고, 거래 마감 시각보다 앞서며, 사건 기한·발표 예정 시각보다 앞서야 한다(ADR-0224).
+  adminMarketReviewOpenTiming: '공개 방식',
+  adminMarketReviewOpenImmediate: '즉시 공개',
+  adminMarketReviewOpenImmediateHint: '승인한 뒤 다음 개장 확인(1분 안)에서 거래가 열립니다.',
+  adminMarketReviewOpenScheduled: '예약 공개',
+  adminMarketReviewOpenScheduledHint:
+    '고른 시각에 거래가 열립니다. 지금보다 뒤, 거래 마감 시각보다 앞, 사건 기한·발표 예정 시각보다 앞이어야 합니다.',
+  adminMarketReviewOpenAt: '예약 시각 (KST)',
   adminMarketReviewRejectTitle: '검수를 반려합니다',
   adminMarketReviewRejectBody:
     '반려하면 시장이 초안으로 돌아갑니다. 고른 사유와 설명이 검수 기록에 남고, 만든 관리자가 이 화면에서 읽습니다.',
@@ -1383,6 +1414,11 @@ export const copy = {
   reviewLogSubmittedVersion: '제출 버전',
   reviewLogApprovedVersion: '승인 버전',
   reviewLogSinceVersion: '이전 승인 버전',
+  // 승인 해제(#404, M15-D10): 개장 예정에서 내용이나 유동성 설정을 고쳐 승인이 풀린 기록 — 새 버전, 해제된
+  // 승인의 버전, 바뀐 항목. 승인의 공개 방식(즉시·예약)도 이 기록에 보인다.
+  reviewLogReleasedVersion: '해제된 승인 버전',
+  reviewLogNewVersion: '새 버전',
+  reviewLogOpenTiming: '공개 방식',
   reviewLogAuthor: '작성자',
   reviewLogChangedItems: '바뀐 항목',
   reviewLogEditors: '고친 관리자',
@@ -1422,9 +1458,32 @@ export const copy = {
   adminMarketReviewsColCreatedBy: '만든 관리자',
   adminMarketReviewsColScheduledOpenAt: '예정 개장',
   adminMarketReviewsColCloseAt: '거래 마감',
-  // 검수 중·개장 예정인 시장의 수정 칸 안내(#172 6항 (a)): 내용은 제출에서 잠긴다.
-  adminMarketEditLockedReview:
-    '검수 중·개장 예정인 시장은 고칠 수 없습니다. 고치려면 초안으로 되돌리세요.',
+  // 검수 중·개장 예정인 시장의 수정 칸 안내(#404, M15-D10): 검수 중에는 고칠 때마다 새 버전이 되고,
+  // 내용이나 예정 개장 시각을 바꾸면 사유를 남긴다(ADR-0226 I-10; ADR-0093 결정 3 '#78 검수 제출 뒤의
+  // 변경에는 사유가 필수'). 개장 예정에서 내용을 고치면 승인이 해제되어 검수 중으로 돌아간다. 시드 개장
+  // 예정은 서버가 거절한다.
+  adminMarketEditReviewNote:
+    '고칠 때마다 새 내용 버전이 되고, 승인은 최신 버전으로 합니다. 내용이나 예정 개장 시각을 바꾸면 저장할 때 사유를 남깁니다.',
+  adminMarketEditScheduledNote:
+    '내용을 고치면 승인이 해제되어 검수 중으로 돌아갑니다. 카테고리·태그·이미지만 바꾸면 승인은 그대로입니다.',
+  adminMarketEditLockedSeed:
+    '시드가 공개한 개장 예정 시장은 고칠 수 없습니다. 초안으로 되돌려 고쳐 주세요.',
+  adminMarketEditScheduledTitle: '승인된 시장을 수정합니다',
+  adminMarketEditScheduledBody:
+    '질문·배경·규칙 항목·시각을 바꾸면 승인이 해제되어 검수 중으로 돌아가고, 공개 화면에서 내려가며, 다시 승인받아야 열립니다. 카테고리·태그·이미지만 바꾸면 승인은 그대로입니다. 계속할까요?',
+  // 승인된 시장의 수정 사유(#404, ADR-0226 I-10; ADR-0093 결정 3 '검수 제출 뒤의 변경에는 사유가 필수'):
+  // 승인을 해제하는 수정은 되돌리기처럼 사유를 남긴다. 해제 기록과 수정 기록에 함께 남는다.
+  adminMarketEditScheduledReason: '수정 사유',
+  adminMarketEditScheduledReasonHint:
+    '검수 기록과 수정 기록에 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
+  // 검수 중인 시장의 수정 확인(#404, ADR-0226 I-10; ADR-0093 결정 3 '#78 검수 제출 뒤의 변경에는 사유가
+  // 필수', M15-D10 '예정 개장 시각과 담당자는 사유를 남기고'): 내용이나 예정 개장 시각을 바꾸는 저장은
+  // 사유를 남긴다. 내용이 바뀌면 새 내용 버전이 되고 기다리는 검수 요청은 그대로다.
+  adminMarketEditReviewTitle: '검수 중인 시장을 수정합니다',
+  adminMarketEditReviewBody:
+    '검수를 제출한 뒤의 변경이라 사유를 남깁니다. 내용을 바꾸면 새 내용 버전이 되고, 승인은 그 버전으로 합니다. 계속할까요?',
+  adminMarketEditReviewReasonHint:
+    '수정 기록에 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
   // 검수의 거절. 승인할 때 개설 항목 검사를 다시 통과하지 못하면(그 사이 숨긴 카테고리 등) 뒤에 ': '와
   // 항목의 이름(openItem…)이 붙는다. 승인·예정 개장 시각 변경 전에 거래 마감 시각이 지났으면 초안으로
   // 되돌려 고친다(#172 6항).
@@ -1446,9 +1505,35 @@ export const copy = {
   // 아님'). 창을 연 뒤 버전이 바뀌면 확인이 꺼지고 앞의 말이, 서버가 거절하면 뒤의 말이 보인다.
   adminMarketReviewVersionChanged:
     '이 창을 연 뒤 내용 버전이 바뀌었습니다. 창을 닫고 바뀐 내용을 다시 확인해 주세요.',
+  // 검수 중의 예정 개장 시각 변경은 내용 버전을 올리지 않는다(ADR-0220). 승인 창을 연 뒤 그 시각이 바뀌면
+  // 확인이 꺼지고 이 말이 보인다 — 창의 '예약' 처음 값이 옛 시각인 채 승인되지 않게(#404).
+  adminMarketReviewOpenMoved:
+    '이 창을 연 뒤 예정 개장 시각이 바뀌었습니다. 창을 닫고 바뀐 시각을 확인한 뒤 다시 열어 주세요.',
   errMarketReviewVersionNotLatest:
     '최신 버전이 아니어서 승인하지 못했습니다. 이 화면을 연 뒤 내용이 바뀌었습니다. 바뀐 내용을 확인한 뒤 다시 승인해 주세요.',
   errMarketReviewRescheduleTime: '날짜와 시각을 입력해 주세요.',
+  // 공개 방식의 거절(#404, M15-D11): 예정 개장 시각이 없는 시장은 공개 방식을 골라야 하고, 예약 시각은
+  // 지금보다 뒤여야 한다.
+  errMarketReviewOpenTiming: '공개 방식을 골라 주세요.',
+  errMarketReviewOpenNotAhead: '예약 시각은 지금보다 뒤여야 합니다.',
+  // 시드 시장 일괄 개장(ADR-0213)으로 준비된 검수 중 시장(#404, ADR-0226 I-9): 준비할 때 정한 봇 설정
+  // 버전과 예정 개장 시각은 일괄 승인과 개장이 그대로 쓰므로 바꾸지 않는다. 바꾸려면 초안으로 되돌린다.
+  errMarketSeedBatchReview:
+    '시드 시장 일괄 개장으로 준비된 검수 중 시장은 봇 설정·배정 예산과 예정 개장 시각을 바꿀 수 없습니다. 초안으로 되돌린 뒤 고쳐 다시 검수 제출해 주세요.',
+  errMarketSeedBatchStale:
+    '일괄 준비 때 정한 봇 설정 버전과 지금 버전이 달라 승인하지 못했습니다. 초안으로 되돌린 뒤 다시 검수 제출해 주세요.',
+  // 검수 중 시장을 고치는 사이 다른 관리자가 승인한 경우(#404, ADR-0226 I-10): 승인을 해제하는 수정은
+  // 사유가 있어야 하므로 화면을 새로 읽고 사유와 함께 다시 저장한다.
+  errMarketReleaseReason:
+    '이 화면을 연 뒤 시장이 승인되었습니다. 화면을 새로 고친 뒤 사유와 함께 저장해 주세요.',
+  // 초안을 고치는 사이 다른 관리자가 검수 제출한 경우(#404, ADR-0226 I-10): 검수 제출 뒤의 변경은 사유가
+  // 있어야 하므로 화면을 새로 읽고 사유와 함께 다시 저장한다.
+  errMarketReviewChangeReason:
+    '이 화면을 연 뒤 시장이 검수 제출되었습니다. 화면을 새로 고친 뒤 사유와 함께 저장해 주세요.',
+  // 승인된 시장의 예정 개장 시각을 수정 칸으로 보낸 경우(#404, M15-D10·D11): 그 시각은 검수 칸의 '예정
+  // 개장 시각 변경'으로 사유와 함께 바꾸고 승인은 그대로다. 화면을 연 뒤 승인된 시장에서 보인다.
+  errMarketScheduledOpenWithReason:
+    '이 시장은 승인되었습니다. 예정 개장 시각은 검수 칸의 예정 개장 시각 변경에서 사유와 함께 바꿉니다.',
   errMarketReviewRescheduleUnchanged: '지금의 예정 개장 시각과 같습니다.',
   // 예정 개장 시각 변경의 거절(#402, ADR-0224; M15-D9 '날짜로 확인되는 결과 선공개(사건 기한·발표 시각 경과)').
   errMarketReviewRescheduleKnownResult:
@@ -2409,6 +2494,8 @@ export const copy = {
   eventRejected: '반려',
   eventReverted: '초안으로 되돌림',
   eventOpenRescheduled: '예정 개장 시각 변경',
+  // 승인 해제(#404, M15-D10): 개장 예정 → 검수 중, 행위자는 내용이나 유동성 설정을 고친 관리자.
+  eventApprovalReleased: '승인 해제',
   // 시드 개장 예정 (ADR-0210): 시드가 아무도 손대지 않은 자기 초안을 개장 예정으로 공개한 기록(초안 → 개장
   // 예정, 행위자는 시드 관리자)과, 거래 마감 시각에 워커가 시드 개장 예정 시장을 초안으로 내린 기록(개장
   // 예정 → 초안, 행위자 시스템, 알림 없음). 시드 목록이 넣은 시장은 '생성' 하나가 곧바로 개장 예정이다.
@@ -2697,7 +2784,7 @@ export const copy = {
     '태그는 한글·영문·숫자와 띄어쓰기, 기호 - _ . & + · 로 씁니다. 첫 글자는 한글·영문·숫자이고, 띄어쓰기나 - _ · 로 끝날 수 없습니다.',
   errMarketTagDuplicate: '이미 넣은 태그입니다. 대소문자만 다른 이름도 같은 태그입니다.',
   errMarketTagsMax: '태그는 5개까지 넣을 수 있습니다.',
-  errMarketTagsOpen: '열린 시장의 태그는 모두 뺄 수 없습니다.',
+  errMarketTagsOpen: '개장 예정이거나 열린 시장의 태그는 모두 뺄 수 없습니다.',
   errMarketTagPending: '넣지 않은 태그가 있습니다. Enter나 넣기로 넣거나 지워 주세요.',
   errMarketImageUrl: 'http 또는 https로 시작하는 500자 이하의 URL을 입력해 주세요.',
   errMarketCloseAt: '거래 마감 시각은 현재보다 뒤여야 합니다.',

@@ -61,7 +61,10 @@ export async function readMarketLiquidityHistory(
 /**
  * Market → roles; no asset locks or Coin transfers. Caller owns the transaction and audit. A new
  * liquidity version — the bot's settings and its budget — is a new 내용 버전 too (#399, ADR-0220:
- * `content_version` one up in the same UPDATE), which the caller's record names.
+ * `content_version` one up in the same UPDATE), which the caller's record names. A draft or a
+ * market in REVIEW takes one (#404, ADR-0226; M15-D10 — migration 0093 admits REVIEW beside the
+ * draft): an approved SCHEDULED market is first released to REVIEW by the caller, in the same
+ * transaction, and any other status is `non_draft`.
  */
 export async function setMarketLiquidity(
   tx: Writer,
@@ -91,7 +94,10 @@ export async function setMarketLiquidity(
     .from(profiles)
     .where(eq(profiles.userId, input.actorId));
   if (actor?.role !== 'admin') throw new MarketLiquidityError('forbidden');
-  if (market.status !== 'draft' || market.openedLiquidityVersion !== null)
+  if (
+    (market.status !== 'draft' && market.status !== 'review') ||
+    market.openedLiquidityVersion !== null
+  )
     throw new MarketLiquidityError('non_draft');
   if (market.currentLiquidityVersion !== input.baseVersion) throw new MarketLiquidityError('stale');
   const current = await readMarketMakerConfig(tx, input.marketId);

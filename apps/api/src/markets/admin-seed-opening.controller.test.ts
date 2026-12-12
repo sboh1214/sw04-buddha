@@ -13,7 +13,13 @@
  * named on a seed market stays through both, the approval naming the approver on one storing none
  * (#401, ADR-0222 I-4). Skips when TEST_* are unset.
  */
-import { schema } from '@buddha/db';
+import {
+  clockTimestamp,
+  lockMarket,
+  openScheduledMarket,
+  schema,
+  setMarketLiquidity,
+} from '@buddha/db';
 import {
   completeOnboarding,
   createCategory,
@@ -27,6 +33,7 @@ import {
 import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
+  SEED_OPENING_BATCH_REVIEW,
   WARNING_REASON_REQUIRED,
   PRICE_PROTECTION_TICKS_SETTING,
   SEED_OPENING_CHUNK_MAX,
@@ -927,6 +934,118 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     ]);
   });
 
+  it('keeps the liquidity version and the scheduled open a prepare pinned while its market is in review, and opens it on the single approval (#404, ADR-0226 I-9)', async () => {
+    const batchId = randomUUID();
+    const market = await seedMarket();
+    const [item] = await prepared(batchId, [market.id]);
+    const url = `/api/v1/admin/markets/${market.id}`;
+    const patch = (payload: Record<string, unknown>) =>
+      t.app.inject({
+        method: 'PATCH',
+        url,
+        headers: { ...jsonHeaders, cookie: third.cookie },
+        payload: { expectedAccountId: third.id, ...payload },
+      });
+    const row = async () =>
+      (await t.db.select().from(schema.markets).where(eq(schema.markets.id, market.id)))[0]!;
+    const prepared1 = await row();
+    expect(prepared1).toMatchObject({ status: 'review', currentLiquidityVersion: 1 });
+
+    // The request pins liquidity version 1 (the open's allocation checks it): no other is taken.
+    const budget = await post(`${url}/liquidity-settings`, third, {
+      baseVersion: 1,
+      reason: '예산을 늘린다',
+      settings: { ...SETTINGS, budgetCoin: '20000' },
+    });
+    expect(budget.statusCode, budget.body).toBe(400);
+    expect(errorOf(budget).details).toEqual([
+      { path: ['status'], message: SEED_OPENING_BATCH_REVIEW },
+    ]);
+    // The bulk approval opens it at the scheduled open the prepare checked: it stays.
+    for (const scheduledOpenAt of [iso(floorToMinute(Date.now()) + 2 * HOUR_MS), null]) {
+      const moved = await patch({ scheduledOpenAt });
+      expect(moved.statusCode, moved.body).toBe(400);
+      expect(errorOf(moved).details).toEqual([
+        { path: ['scheduledOpenAt'], message: SEED_OPENING_BATCH_REVIEW },
+      ]);
+    }
+    expect(await row()).toEqual(prepared1);
+
+    // Any other item changes as in any market in review: the next 내용 버전, the request as it is.
+    const edited = await patch({ noCondition: '고친 NO 조건', reason: 'NO 조건을 바로잡는다' });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect(await row()).toMatchObject({
+      status: 'review',
+      contentVersion: prepared1.contentVersion + 1,
+      currentLiquidityVersion: 1,
+      scheduledOpenAt: prepared1.scheduledOpenAt,
+    });
+    expect((await requestsFor(market.id)).map((request) => request.id)).toContain(item!.requestId);
+
+    // A version the API never takes, written past it (the database admits REVIEW since 0093):
+    // the single approval refuses the request whose pin fell behind, before anything is decided.
+    const stray = await t.db.transaction((tx) =>
+      setMarketLiquidity(tx, {
+        marketId: market.id,
+        actorId: third.id,
+        settings: { ...SETTINGS, budgetCoin: 20000n, maxLossCoin: 5000n },
+        baseVersion: 1,
+        reason: '시험: API를 거치지 않은 버전',
+      }),
+    );
+    const single = (version: number) =>
+      post(`${url}/approve`, third, {
+        requestId: item!.requestId,
+        version,
+        checklist: [...MARKET_REVIEW_CHECKLIST],
+        reason: '하나씩 검수 통과',
+        openTiming: 'immediate',
+      });
+    const refused = await single((await row()).contentVersion);
+    expect(refused.statusCode, refused.body).toBe(400);
+    expect(errorOf(refused).details).toEqual([
+      { path: ['requestId'], message: SEED_OPENING_BATCH_REVIEW },
+    ]);
+    expect((await row()).status).toBe('review');
+    expect(
+      (await requestsFor(market.id)).find((request) => request.id === item!.requestId)?.status,
+    ).toBe('pending');
+
+    // Sent back and submitted one by one, its request pins nothing: the approval checks the
+    // version current then, and the worker's open allocates it.
+    expect(stray.version).toBe(2);
+    expect((await post(`${url}/revert`, second, { reason: '다시 본다' })).statusCode).toBe(200);
+    const resubmitted = await post(`${url}/submit`, second);
+    expect(resubmitted.statusCode, resubmitted.body).toBe(200);
+    const pending = (await requestsFor(market.id)).find((request) => request.status === 'pending')!;
+    expect(pending.payload).not.toHaveProperty('liquidityVersion');
+    const ok = await post(`${url}/approve`, third, {
+      requestId: pending.id,
+      version: (await row()).contentVersion,
+      checklist: [...MARKET_REVIEW_CHECKLIST],
+      reason: '하나씩 검수 통과',
+      openTiming: 'immediate',
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    await prepareMarketMakerOpening(t.db, market.id);
+    const opened = await t.db.transaction(async (tx) => {
+      await lockMarket(tx, market.id);
+      const [current] = await tx
+        .select()
+        .from(schema.markets)
+        .where(eq(schema.markets.id, market.id))
+        .for('update');
+      return openScheduledMarket(tx, {
+        market: current!,
+        now: await clockTimestamp(tx),
+        actorId: null,
+        source: 'job',
+      });
+    });
+    expect(opened.opened).toBe(true);
+    expect(await row()).toMatchObject({ status: 'open', openedLiquidityVersion: 2 });
+  });
+
   it('names every open item a market misses since its prepare, as the single approval does', async () => {
     const batchId = randomUUID();
     const market = await seedMarket();
@@ -977,8 +1096,9 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     });
     // Since then the event deadline passed, and — as for a batch prepared before #402, whose
     // prepare checked nothing of this — the 예외 칸 says nothing of postponement or missing data:
-    // set by hand, as no admin write can do to a market in review. A stored run is a record, never
-    // a gate (ADR-0224 결정 2): the approval checks the version it approves again.
+    // set by hand, at the version the request names (an admin's edit in review would make the next
+    // one since #404, which the bulk approval refuses on `version`). A stored run is a record,
+    // never a gate (ADR-0224 결정 2): the approval checks the version it approves again.
     await t.db
       .update(schema.markets)
       .set({ delayHandling: '경기가 취소되면 무효로 판정한다.' })

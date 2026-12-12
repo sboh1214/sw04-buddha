@@ -1,4 +1,5 @@
 import {
+  CONTENT_VERSION_ITEMS,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   MARKET_BACKGROUND_LINKS_MAX,
   MARKET_FALLBACK_SOURCES_MAX,
@@ -12,6 +13,7 @@ import {
   MARKET_TITLE_MAX,
   type MarketRuleItems,
   type MarketSource,
+  type MarketStatus,
   PAUSED_SUPPLEMENT_ITEMS,
   type RuleItem,
   TAG_NAME_MAX,
@@ -525,6 +527,42 @@ export function restoreFixedClose(
 }
 
 /**
+ * The edit form of an approved 개장 예정 market (#404, M15-D10·D11), whose scheduled open moves by
+ * the 검수 칸's 예정 개장 시각 변경 alone (`MarketTimeFields`' `openFixed`): a scheduled open edited
+ * while the market was still in review goes back to `original`'s — the server's — so nothing is
+ * sent behind the locked input (`toUpdateMarketBody` finds no change there, and the field is no
+ * longer dirty, so a later refetch moves it). Once the form has been sent (`sent`) what it was
+ * refused for is checked again, with the time rule on it (`timeRuleDeps`); before, it is cleared.
+ */
+export function restoreFixedOpen(
+  form: Pick<UseFormReturn<MarketFormValues>, 'getValues' | 'setValue' | 'trigger' | 'clearErrors'>,
+  original: Pick<MarketFormValues, 'scheduledOpenAt'>,
+  sent: boolean,
+): void {
+  if (form.getValues('scheduledOpenAt') === original.scheduledOpenAt) return;
+  form.setValue('scheduledOpenAt', original.scheduledOpenAt, { shouldDirty: true });
+  if (sent) void form.trigger(['scheduledOpenAt', ...timeRuleDeps('scheduledOpenAt')]);
+  else form.clearErrors('scheduledOpenAt');
+}
+
+/**
+ * The edit form of a market past its draft (#404; ADR-0222 결정 2·6): the 담당 관리자 is drawn on a
+ * draft alone (`showAssignedAdmin`) and changes after the submission by the 운영 설정's change with
+ * a reason, so a pick made in the draft and left unsaved when it was submitted goes back to
+ * `original`'s — the server's. Else the hidden input, kept by FOLLOW_SERVER_RESET, would go with
+ * every save (`toUpdateMarketBody`) and be refused (ASSIGNED_ADMIN_CHANGE_WITH_REASON) under a
+ * field no one sees. It is no longer dirty, so a later refetch moves it; its refusal goes too.
+ */
+export function restoreHiddenAssignee(
+  form: Pick<UseFormReturn<MarketFormValues>, 'getValues' | 'setValue' | 'clearErrors'>,
+  original: Pick<MarketFormValues, 'assignedAdminId'>,
+): void {
+  if (form.getValues('assignedAdminId') === original.assignedAdminId) return;
+  form.setValue('assignedAdminId', original.assignedAdminId, { shouldDirty: true });
+  form.clearErrors('assignedAdminId');
+}
+
+/**
  * The fields of the market form, each with its entry rule (`marketFormSchema`). `versionItemsOnly`
  * (the supplement's form, `supplementFormSchema`) checks the version items alone and takes the
  * category, the tags, the image and the slug as they are: it neither draws nor sends them.
@@ -836,6 +874,29 @@ export function toUpdateMarketBody(
     body.assignedAdminId = values.assignedAdminId === '' ? null : values.assignedAdminId;
   }
   return body;
+}
+
+/**
+ * Whether an approved 개장 예정 market's edit releases its approval (#404, ADR-0226 결정 3·I-10), so
+ * its confirmation asks a reason: the body names a 내용 버전 item (CONTENT_VERSION_ITEMS), which
+ * `toUpdateMarketBody` does only when its value changed as the API compares it. The category, the
+ * tags and the image release nothing and ask none, as the API asks none.
+ */
+export function releasesApproval(body: UpdateMarketFields): boolean {
+  const items: readonly string[] = CONTENT_VERSION_ITEMS;
+  return Object.keys(body).some((key) => items.includes(key));
+}
+
+/**
+ * Whether an edit asks a reason (#404, ADR-0226 I-10; ADR-0093 decision 3 '#78 검수 제출 뒤의 변경에는
+ * 사유가 필수'), as the API asks it: in REVIEW one that makes the next 내용 버전 or moves the
+ * scheduled open (M15-D10 '예정 개장 시각과 담당자는 사유를 남기고'), on an approved 개장 예정 market
+ * one that releases its approval (`releasesApproval`). A draft's, an open market's and a change of
+ * the category, the tags, the image or the slug alone ask none.
+ */
+export function asksEditReason(status: MarketStatus, body: UpdateMarketFields): boolean {
+  if (status === 'scheduled') return releasesApproval(body);
+  return status === 'review' && (releasesApproval(body) || 'scheduledOpenAt' in body);
 }
 
 /**

@@ -36,8 +36,16 @@ import {
   LEAD_CLOSE_GAP_SETTING,
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_CHECKLIST,
+  MARKET_REVIEW_RELEASE_REASON,
   MARKET_REVIEW_REQUEST_REASON,
   OPEN_AFTER_KNOWN_RESULT,
+  OPEN_TIMING_REQUIRED,
+  RELEASE_REASON_REQUIRED,
+  REVIEW_CHANGE_REASON_REQUIRED,
+  SEED_OPENING_BATCH_REVIEW,
+  SCHEDULED_OPEN_CHANGE_WITH_REASON,
+  SCHEDULED_OPEN_MOVED,
+  SCHEDULED_OPEN_NOT_AHEAD,
   WARNING_REASON_REQUIRED,
   failedChecks,
   knownResultDates,
@@ -67,9 +75,11 @@ import {
   type ChangeMarketAssignedAdminBody,
   type ChangePriceProtectionBody,
   type MarketAssignedAdminChangePayload,
+  type ContentVersionItem,
   type ContentVersionRecord,
   type CreateMarketBody,
   type CursorQuery,
+  type MarketApprovalReleasedPayload,
   type MarketApprovedPayload,
   type MarketLiquiditySettingsInput,
   type MarketRejectedPayload,
@@ -146,6 +156,7 @@ import {
 import {
   hasPendingMarketRequest,
   hasSeedOpeningApprover,
+  pendingBatchPin,
   pendingBatchReview,
   seedOpeningApprovers,
   seedOpeningMissingItems,
@@ -195,6 +206,96 @@ interface SeedOpeningMark {
 function markOf(mark: SeedOpeningMark | undefined): { bulkBatchId?: string } {
   return mark ? { bulkBatchId: mark.bulkBatchId } : {};
 }
+
+/**
+ * An approval an edit released (#404, ADR-0226; `releaseApproval`): the instant the edit's writes
+ * take, the request it opened and the one it released, and the instants the released approval's
+ * jobs were registered under, which the caller cancels after COMMIT.
+ */
+interface ReleasedApproval {
+  at: Date;
+  approvalId: string;
+  releasedApprovalId: string;
+  registered: { scheduledOpenAt: Date | null; closeAt: Date };
+}
+
+/** What the edit's `market_update` record adds of the approval it released: nothing for none. */
+function releaseOf(released: ReleasedApproval | null): {
+  approvalReleased?: { approvalId: string; releasedApprovalId: string };
+} {
+  return released
+    ? {
+        approvalReleased: {
+          approvalId: released.approvalId,
+          releasedApprovalId: released.releasedApprovalId,
+        },
+      }
+    : {};
+}
+
+/**
+ * The refusal of a write a seed 개장 예정 market (ADR-0210) takes only as a draft — the reschedule
+ * (#21) and, since #404, an edit or a liquidity version: nothing reviewed it, so it has no approval
+ * to release. It opens after 되돌리기, its settings as a draft and a new review.
+ */
+function seedScheduledRefused(): AppError {
+  return fieldError(
+    'status',
+    'A seed-scheduled market opens only after a revert and a new review',
+    'seed scheduled',
+  );
+}
+
+/**
+ * The scheduled open an approval leaves (#404, ADR-0226; M15-D11): the decision instant `now` for
+ * 즉시, the body's instant for 예약 — refused on `scheduledOpenAt` unless it is after `now`
+ * (SCHEDULED_OPEN_NOT_AHEAD), before the close in whole minutes (`assertTimeOrder`) and before
+ * the 사건 기한 and the announcement, neither passed (OPEN_AFTER_KNOWN_RESULT, as the reschedule
+ * checks them, ADR-0224) — and the stored one with no open timing. Called after the decision, at
+ * its instant: a refusal rolls the decision back with the rest.
+ */
+function approvedOpen(
+  body: Pick<ApproveMarketReviewBody, 'openTiming' | 'scheduledOpenAt'>,
+  current: MarketRow,
+  now: Date,
+): Date | null {
+  if (body.openTiming === undefined) return current.scheduledOpenAt;
+  if (body.openTiming === 'immediate') return now;
+  const chosen = new Date(body.scheduledOpenAt ?? Number.NaN);
+  if (!(chosen.getTime() > now.getTime())) {
+    throw fieldError(
+      'scheduledOpenAt',
+      'The scheduled open must be after the approval',
+      SCHEDULED_OPEN_NOT_AHEAD,
+    );
+  }
+  const times: MarketTimeItems = {
+    ...timesOf(current),
+    closeAt: current.closeAt.toISOString(),
+    scheduledOpenAt: chosen.toISOString(),
+  };
+  const eventDeadline = current.eventDeadline?.toISOString() ?? null;
+  assertTimeOrder({ ...times, eventDeadline }, new Set(['scheduledOpenAt']));
+  const known = knownResultDates(
+    {
+      eventDeadline,
+      scheduledAnnouncementAt: times.scheduledAnnouncementAt,
+      scheduledOpenAt: times.scheduledOpenAt,
+    },
+    now.getTime(),
+  );
+  if (known.length > 0) {
+    throw fieldError(
+      'scheduledOpenAt',
+      `The dates show the result known by the open: ${known.join(', ')}`,
+      OPEN_AFTER_KNOWN_RESULT,
+    );
+  }
+  return chosen;
+}
+
+/** The statuses whose edit may move the status (#404): they take the market lock first. */
+const PRE_OPEN_STATUSES: ReadonlySet<MarketStatus> = new Set(['draft', 'review', 'scheduled']);
 
 /** What the seed opening's prepare enters into every market of its chunk (ADR-0213 결정 3). */
 export interface SeedMarketPrepareInput {
@@ -492,7 +593,10 @@ async function recordValidationRun(
  * Stores the 자동 검증 run of the 내용 버전 a draft write just made (#402 '초안 버전마다 검증 실행을
  * 기록', ADR-0224; occasion 'draft'): `market` is the detail the write answers, read at `at` — the
  * write's database instant — so its `review.validation` is that version's run at it. A record: a
- * draft is saved whatever its run finds, and the approval runs the checks again.
+ * draft is saved whatever its run finds, and the approval runs the checks again. Since #404
+ * (ADR-0226) an edit of a market in REVIEW — one an edit released from SCHEDULED too — makes a
+ * version the same way, and its run is stored as a draft's ('draft': the version an edit wrote,
+ * whatever the status; the occasion's CHECK is unchanged).
  */
 async function recordDraftRun(
   tx: Tx,
@@ -501,7 +605,7 @@ async function recordDraftRun(
   at: Date,
 ): Promise<void> {
   const run = market.review.validation;
-  if (market.status !== 'draft' || run === null) return;
+  if ((market.status !== 'draft' && market.status !== 'review') || run === null) return;
   await tx.insert(schema.marketValidationRuns).values({
     marketId: market.id,
     contentVersion: run.version,
@@ -927,11 +1031,36 @@ export class MarketAdminService {
    * tags and image, and refuses `slug` naming the field; any other status refuses everything naming
    * `status`. PAUSED is after the open as OPEN is (#114, ADR-0102; ADR-0093 decision 2 #172 item
    * 14: '개장 뒤', 일시 중단 중 included), so what follows of an open market holds for a paused one
-   * too. REVIEW and SCHEDULED are refused because the content locks at the review submission
-   * (#78, ADR-0099; ADR-0093 decision 2 #172 item 6 (a)): what was reviewed is what opens, so a
-   * change sends the market back to a draft (`revert`) to be reviewed again, and a SCHEDULED
-   * market's scheduled open, the one exception, moves by its own write with a reason
-   * (`reschedule`). The later statuses are past trading.
+   * too. The later statuses are past trading.
+   *
+   * Before the open (#404, ADR-0226; N07 §4.3, M15-D10 '검토 중·개장 예정에서도 수정할 수 있고 수정마다
+   * 새 버전이 되며 기존 승인은 자동 해제(다시 검토)'), ending ADR-0099's lock of the content at the
+   * submission:
+   * - REVIEW accepts a draft's every field but the 담당 관리자: a change of a 내용 버전 item makes the
+   *   next version (the approval names the latest, REVIEW_VERSION_NOT_LATEST) and the pending
+   *   request stays as it is. Its 자동 검증 run is stored as a draft's (`recordDraftRun`). A market
+   *   whose pending request a seed batch's prepare opened (ADR-0213) keeps the scheduled open that
+   *   prepare checked: another is refused on `scheduledOpenAt`, SEED_OPENING_BATCH_REVIEW (ADR-0226
+   *   I-9). A change of a version item or of the scheduled open needs a `reason`
+   *   (REVIEW_CHANGE_REASON_REQUIRED, ADR-0226 I-10: ADR-0093 decision 3 '#78 검수 제출 뒤의 변경에는
+   *   사유가 필수', M15-D10 '예정 개장 시각과 담당자는 사유를 남기고'), kept in `market_update`.
+   * - An approved SCHEDULED market accepts its 내용 버전 items — CONTENT_VERSION_ITEMS but the
+   *   liquidity, which is `setLiquidity`'s — and its category, tags and image. A change of a
+   *   version item needs a `reason` (RELEASE_REASON_REQUIRED, ADR-0226 I-10: ADR-0093 decision 3)
+   *   and the body's `releaseApproval` true (else refused on it, RELEASE_REASON_REQUIRED: a form
+   *   read in REVIEW sends a reason too), and first releases the approval (the method
+   *   `releaseApproval`: SCHEDULED → REVIEW, a new review request, `approval_released` with the
+   *   reason), then is written as REVIEW's, at the request's instant; the category, the tags and
+   *   the image release nothing (no version items) and ask no reason, and keep one tag at least
+   *   ('required while open': it is public as 개장 예정). Its scheduled open moves by
+   *   `reschedule`, with a reason and the approval kept (M15-D10·D11): another instant is refused
+   *   on `scheduledOpenAt`, SCHEDULED_OPEN_CHANGE_WITH_REASON; its slug
+   *   stays, as an open market's (a public address). A seed 개장 예정 market (ADR-0210) is refused
+   *   on `status`, 'seed scheduled': nothing reviewed it, so it is edited as a draft after 되돌리기.
+   * - The 담당 관리자 changes past the draft with a reason (`changeAssignedAdmin`, M15-D10·D14):
+   *   another one named here is refused on `assignedAdminId`, ASSIGNED_ADMIN_CHANGE_WITH_REASON.
+   * After the open nothing goes back to review: the rules change by the two-admin supplement
+   * (ADR-0101) and the market ends by the pause's and the cancel's paths, as before.
    *
    * After the open the version items — the title, the rule items and the times (RULE_VERSION_ITEMS,
    * #80, ADR-0101; ADR-0093 decision 2 #172 item 14) — change by an approved supplement alone
@@ -948,10 +1077,15 @@ export class MarketAdminService {
    * The times of a draft (#22, ADR-0098): a write whose result breaks the order is refused naming
    * both ends (`assertTimeOrder`); its lead close is never refused: the open-items check names it.
    *
-   * Refusals come in this order: status, slug after the open, a version item changed after the
-   * open, tags, a switch condition with no fallback source (`assertFallbackCondition`), category,
-   * a close time not in the future, the order, and last a taken slug (the unique index, at the
-   * UPDATE).
+   * Refusals come in this order: status (a seed 개장 예정 market's 'seed scheduled' first), slug
+   * after the open or while SCHEDULED, the 담당 관리자 past the draft, a version item changed after
+   * the open, tags, a SCHEDULED market's scheduled open, a seed batch's in REVIEW, a REVIEW
+   * change without a reason, a release without a reason or `releaseApproval`, a switch
+   * condition with no fallback source (`assertFallbackCondition`),
+   * category, a close time not in the future, the order, and last a taken slug (the unique index,
+   * at the UPDATE). Each is thrown before the release's writes but the last three, which the
+   * transaction rolls back with them. A `reason` sent with any other edit is recorded with it
+   * (`market_update`).
    *
    * A change of any rule item (`changedRuleItems`: 배경 included, the title not) or of the
    * announcement time or the judgement time zone (#22: 판정 항목 of #172 item 7) is also a
@@ -974,8 +1108,11 @@ export class MarketAdminService {
    * `market_update` record's before and after (`snapshot`), its admin, its time and both values: an
    * open or paused market's category and tags change directly, with that record (#172 item 14).
    *
-   * An edit that MOVES an open or paused market publishes `market:status` after COMMIT (both are
-   * public, with viewers). No live event can
+   * An edit that MOVES an open, paused or SCHEDULED market publishes `market:status` after COMMIT
+   * (each is public, with viewers; a released one's with REVIEW, which a viewer's detail refetches
+   * and finds gone, as after a 되돌리기). A release also cancels the released approval's jobs after
+   * COMMIT — `market.open` at the scheduled open and `market.close` at the close — as a 되돌리기
+   * does; either finds a market in REVIEW under the market lock and skips it. No live event can
    * carry a descriptive field: `market:tick` and `market:status` carry absolute numbers, and a
    * client takes `category`, the tags and the image from a REST answer alone (`joinMarket`,
    * market-live.ts), so without it a viewer would keep the old ones until something else made it
@@ -986,7 +1123,7 @@ export class MarketAdminService {
     id: string,
     body: WithoutExpectedAccount<UpdateMarketBody>,
   ): Promise<AdminMarket> {
-    const { market, moved } = await this.db.transaction(async (tx) => {
+    const { market, moved, released } = await this.db.transaction(async (tx) => {
       const edited = await this.updateIn(tx, adminId, id, body);
       const market = await this.toAdminMarket(
         tx,
@@ -995,23 +1132,29 @@ export class MarketAdminService {
         edited.sources,
         edited.at,
       );
-      // A draft's new 내용 버전 stores its 자동 검증 run (#402, ADR-0224).
+      // A new 내용 버전 of a draft or a market in REVIEW stores its 자동 검증 run (#402, ADR-0224).
       if (edited.versioned) await recordDraftRun(tx, adminId, market, edited.at);
-      return { market, moved: edited.moved };
+      return { market, moved: edited.moved, released: edited.released };
     });
     // Outside the transaction, exactly as the transitions publish: a subscriber answers
     // `market:status` with a REFETCH, and one issued before COMMIT would read the row this
-    // transaction has not written yet. No job moves: a draft has none, and an open market's
-    // close moves by a supplement alone (MarketSupplementService).
-    if (moved) await this.publishStatus(market);
+    // transaction has not written yet. No other job moves: a draft and a market in REVIEW have
+    // none, a SCHEDULED market's times move by a release or `reschedule`, and an open market's
+    // close by a supplement alone (MarketSupplementService).
+    await Promise.all([
+      moved ? this.publishStatus(market) : undefined,
+      released?.scheduledOpenAt ? this.jobs.cancelOpen(id, released.scheduledOpenAt) : undefined,
+      released ? this.jobs.cancelClose(id, released.closeAt) : undefined,
+    ]);
     return market;
   }
 
   /**
    * `update`'s work inside the caller's transaction, answering the row as written, its tags and
-   * sources, and whether it MOVED an open or paused market (the publish gate, `update`). The seed
-   * opening's prepare (ADR-0213) sets a reverted seed market's scheduled open through it, in the
-   * prepare's one transaction, `mark` naming its batch in the `market_update` record.
+   * sources, whether it MOVED an open, paused or SCHEDULED market (the publish gate, `update`) and
+   * the jobs of the approval it released (#404). The seed opening's prepare (ADR-0213) sets a
+   * reverted seed market's scheduled open through it, in the prepare's one transaction, `mark`
+   * naming its batch in the `market_update` record.
    */
   private async updateIn(
     tx: Tx,
@@ -1024,15 +1167,30 @@ export class MarketAdminService {
     tags: string[];
     sources: MarketSources;
     moved: boolean;
-    /** A draft's 내용 버전 item changed: the write made the next version (#399). */
+    /** A 내용 버전 item changed: the write made the next version (#399, #404). */
     versioned: boolean;
+    /** The approval the write released (#404), whose jobs the caller cancels; null for none. */
+    released: ReleasedApproval['registered'] | null;
     /** The write's instant (the database clock, after the last lock). */
     at: Date;
   }> {
+    // #404 (ADR-0226): an edit before the open may release an approval — a transition — so it takes
+    // the market lock before the row, as every writer of a status does; an edit after the open
+    // moves no status and keeps to the row lock, never waiting on the market's trading. No status
+    // leads back from the open, so a market read open here is past it under the lock too.
+    const [peek] = await tx
+      .select({ status: schema.markets.status })
+      .from(schema.markets)
+      .where(eq(schema.markets.id, id))
+      .limit(1);
+    if (peek && PRE_OPEN_STATUSES.has(peek.status)) await lockMarket(tx, id);
     const current = await lockedMarketRow(tx, id);
     // OPEN or PAUSED (#114): the market's edits after the open, whichever of the two it is in.
     const afterOpen = current.status === 'open' || current.status === 'paused';
-    if (afterOpen) {
+    // An approved SCHEDULED market (#404): public as 개장 예정, its approval released by a change.
+    const scheduled = current.status === 'scheduled';
+    if (scheduled && (await isSeedScheduledMarket(tx, current))) throw seedScheduledRefused();
+    if (afterOpen || scheduled) {
       if (body.slug !== undefined) {
         throw fieldError(
           'slug',
@@ -1040,14 +1198,15 @@ export class MarketAdminService {
           'immutable while open',
         );
       }
-    } else if (current.status !== 'draft') {
+    } else if (current.status !== 'draft' && current.status !== 'review') {
       throw wrongStatus(current.status);
     }
-    // The 담당 관리자 (#401, M15-D14): a draft's form names it; past the draft it changes with a
-    // reason (`changeAssignedAdmin`). The stored value sent back is no change.
+    // The 담당 관리자 (#401, M15-D14): a draft's form names it; past the draft — REVIEW included
+    // (#404) — it changes with a reason (`changeAssignedAdmin`). The stored value sent back is no
+    // change.
     const assignedAdminChange =
       body.assignedAdminId !== undefined && body.assignedAdminId !== current.assignedAdminId;
-    if (assignedAdminChange && afterOpen) {
+    if (assignedAdminChange && current.status !== 'draft') {
       throw fieldError(
         'assignedAdminId',
         `The assigned admin of a market ${current.status} changes with a reason`,
@@ -1065,28 +1224,90 @@ export class MarketAdminService {
     const storedContent = ruleContentOf(current, currentSources);
     if (afterOpen) {
       // #80: the rule version's items stay as the open recorded them or a supplement since made
-      // them, and a live market keeps the tags its review required.
+      // them.
       const changed = changedRuleVersionItems(storedContent, withContent(storedContent, body));
       if (changed.length > 0) {
         throw supplementOnlyWhileOpen(changed, current.ruleVersion, current.status);
       }
-      if (body.tags !== undefined && body.tags.length < MARKET_TAGS_MIN) {
-        throw fieldError(
-          'tags',
-          `Tags cannot be removed while the market is ${current.status}`,
-          'required while open',
-        );
-      }
+    }
+    // A public market keeps the tags its review required: open, paused or 개장 예정 (#404).
+    if ((afterOpen || scheduled) && body.tags !== undefined && body.tags.length < MARKET_TAGS_MIN) {
+      throw fieldError(
+        'tags',
+        `Tags cannot be removed while the market is ${current.status}`,
+        'required while open',
+      );
     }
     // An open or paused market's version items are its stored ones (refused above otherwise),
-    // so what follows writes them for a draft alone — and a draft's change of a 내용 버전 item
-    // makes the next version in the same UPDATE (#399, ADR-0220; the scheduled open, the
-    // category, the tags, the image and the slug make none).
+    // so what follows writes them before the open alone — and a change of a 내용 버전 item makes
+    // the next version in the same UPDATE (#399, ADR-0220; the scheduled open, the category, the
+    // tags, the image and the slug make none), on a draft, in REVIEW, or in SCHEDULED after the
+    // release below (#404).
     const contentChanges = afterOpen
       ? []
       : changedContentItems(storedContent, withContent(storedContent, body));
     const items = afterOpen ? before : withRuleItems(before, body);
     const times = afterOpen ? storedTimes : withTimes(storedTimes, body);
+    // #404 (M15-D10·D11): an approved market's scheduled open moves with a reason (`reschedule`),
+    // the approval kept; the stored instant sent back is no change.
+    if (
+      scheduled &&
+      !sameTimeItem('scheduledOpenAt', times.scheduledOpenAt, storedTimes.scheduledOpenAt)
+    ) {
+      throw fieldError(
+        'scheduledOpenAt',
+        'The scheduled open of an approved market changes with a reason',
+        SCHEDULED_OPEN_CHANGE_WITH_REASON,
+      );
+    }
+    // #404 (ADR-0226 I-9): a market in REVIEW whose pending request a seed batch's prepare opened
+    // keeps the scheduled open that prepare checked (`close_soon`): the bulk approval opens it
+    // there. It moves after 되돌리기, as before #404.
+    if (
+      current.status === 'review' &&
+      !sameTimeItem('scheduledOpenAt', times.scheduledOpenAt, storedTimes.scheduledOpenAt) &&
+      (await pendingBatchPin(tx, id)) !== null
+    ) {
+      throw fieldError(
+        'scheduledOpenAt',
+        'A market a seed batch prepared keeps its scheduled open in review',
+        SEED_OPENING_BATCH_REVIEW,
+      );
+    }
+    // #404 (ADR-0226 I-10; ADR-0093 decision 3 '검수 제출 뒤의 변경에는 사유가 필수', M15-D10 '예정
+    // 개장 시각과 담당자는 사유를 남기고'): a change after the submission names why — in REVIEW a new
+    // 내용 버전 or another scheduled open, ...
+    if (
+      current.status === 'review' &&
+      (contentChanges.length > 0 ||
+        !sameTimeItem('scheduledOpenAt', times.scheduledOpenAt, storedTimes.scheduledOpenAt)) &&
+      body.reason === undefined
+    ) {
+      throw fieldError(
+        'reason',
+        'An edit after the submission needs a reason',
+        REVIEW_CHANGE_REASON_REQUIRED,
+      );
+    }
+    // ... and an edit that releases an approval, which takes the 개장 예정 market off as a 되돌리기
+    // does. It says it knows of the release too: a form read in REVIEW names a reason as well, and
+    // must not release an approval given since (as the liquidity setting's, `setLiquidity`).
+    if (scheduled && contentChanges.length > 0) {
+      if (body.reason === undefined) {
+        throw fieldError(
+          'reason',
+          'An edit that releases the approval needs a reason',
+          RELEASE_REASON_REQUIRED,
+        );
+      }
+      if (body.releaseApproval !== true) {
+        throw fieldError(
+          'releaseApproval',
+          'An edit that releases the approval says so',
+          RELEASE_REASON_REQUIRED,
+        );
+      }
+    }
     if (
       !afterOpen &&
       (body.fallbackSources !== undefined || body.fallbackCondition !== undefined)
@@ -1109,10 +1330,21 @@ export class MarketAdminService {
     if (assignedAdminChange && body.assignedAdminId) {
       await assertAssignableAdmin(tx, body.assignedAdminId);
     }
+    // #404 (ADR-0226; M15-D10): a change of an approved SCHEDULED market's 내용 버전 items releases
+    // its approval first — SCHEDULED → REVIEW with a new review request — and the edit is then
+    // written on the market in REVIEW, at the request's instant.
+    const released =
+      scheduled && contentChanges.length > 0
+        ? await this.releaseApproval(tx, adminId, current, {
+            title: body.title ?? current.title,
+            changedItems: contentChanges,
+            reason: body.reason ?? '',
+          })
+        : null;
     // After the row lock and the category's this transaction waited on: a transition (or
     // another PATCH, or a category write) may have committed meanwhile, and this edit's rows
-    // must sort after it (clock.ts).
-    const now = await clockTimestamp(tx);
+    // must sort after it (clock.ts). A release read it already, after the same locks.
+    const now = released?.at ?? (await clockTimestamp(tx));
     // Never a statistic (`MarketRowWrite`, #121): an edit does not move them.
     const set: MarketRowWrite = { updatedAt: now };
     if (body.imageUrl !== undefined) set.imageUrl = body.imageUrl ?? null;
@@ -1223,22 +1455,30 @@ export class MarketAdminService {
               } satisfies ContentVersionRecord,
             }
           : {}),
+        // #404: the approval this edit released, the `approval_released` event's twin, and the
+        // edit's reason, which a release requires (I-10) and any other edit may name.
+        ...releaseOf(released),
+        ...(body.reason === undefined ? {} : { reason: body.reason }),
         ...markOf(mark),
       },
       createdAt: now,
     });
     // Gated twice, so a no-op PATCH costs no viewer a request. Of the statuses an edit reaches,
-    // OPEN and PAUSED have viewers — a draft is on no public route — and only a row that
-    // actually MOVED leaves one holding something stale. The gate is the AUDIT projection
-    // rather than "the body was non-empty": `snapshot` carries every column a PATCH can reach
-    // and not `updatedAt`, so resaving identical text differs nowhere, and the gate stays exact
-    // when the next editable column is added.
+    // OPEN, PAUSED and SCHEDULED have viewers — a draft and a market in REVIEW are on no public
+    // route — and only a row that actually MOVED leaves one holding something stale (a released
+    // one moved its status). The gate is the AUDIT projection rather than "the body was
+    // non-empty": `snapshot` carries every column a PATCH can reach and not `updatedAt`, so
+    // resaving identical text differs nowhere, and the gate stays exact when the next editable
+    // column is added.
     return {
       row,
       tags,
       sources,
-      moved: afterOpen && JSON.stringify(beforeSnapshot) !== JSON.stringify(afterSnapshot),
+      moved:
+        (afterOpen || scheduled) &&
+        JSON.stringify(beforeSnapshot) !== JSON.stringify(afterSnapshot),
       versioned: contentChanges.length > 0,
+      released: released?.registered ?? null,
       at: now,
     };
   }
@@ -1247,19 +1487,20 @@ export class MarketAdminService {
    * 검수 제출 (#78, ADR-0099; ADR-0093 decision 2 #172 item 6): draft → review, by any admin. Any
    * other status is refused naming `status`. The gate is the open-items check at the gap in force
    * (`assertOpenItems`, `leadCloseGap`; #17, #23: the title and every rule item, never without them
-   * — PLAN 0.2; #22: the scheduled open and judgement, the judgement time zone, the times in order
-   * and the lead close; a category a new market may be filed under; 1..5 tags; #119: a 가격 보호 폭,
-   * the market's or the release setting's, `priceProtection`), OPEN_ITEMS_MISSING naming every
-   * missing item; then a close still ahead (`closeAt`, 'must be in the future'): what
-   * the market lacks comes first. The scheduled open is not asked: a market approved after it opens
-   * at the approval (#21, ADR-0100). Opens the `market_review` request (#171; payload `{title,
-   * version}`, the 내용 버전 submitted, #399), moves the market with a `submitted` event naming the
-   * request, the version and the gap the check used — which
+   * — PLAN 0.2; #22: the scheduled judgement, the judgement time zone, the times in order and the
+   * lead close; a category a new market may be filed under; 1..5 tags; #119: a 가격 보호 폭, the
+   * market's or the release setting's, `priceProtection`), OPEN_ITEMS_MISSING naming every missing
+   * item; then a close still ahead (`closeAt`, 'must be in the future'): what the market lacks
+   * comes first. The scheduled open is not asked: since #404 (ADR-0226; M15-D11) a draft may have
+   * none, and the approval chooses '즉시' or '예약'. Opens the `market_review` request (#171;
+   * payload `{title, version}`, the 내용 버전 submitted, #399), moves the market with a `submitted`
+   * event naming the request, the version and the gap the check used — which
    * the market keeps (`lead_close_gap_minutes`), so the approval checks with the same one and the
    * open keeps it — stores the width it checked (`price_protection_ticks`, fixed from here on but
    * for the after-open change, `changePriceProtection`; migration 0062) and writes `market_submit`
-   * with the market as submitted. From here the content is locked (`update`). A market in REVIEW is
-   * not public: nothing is published.
+   * with the market as submitted. The content is not locked by it since #404 (ADR-0226; M15-D10):
+   * an edit in REVIEW makes the next 내용 버전, the request pending as it is, and the approval names
+   * the latest (`update`, `setLiquidity`). A market in REVIEW is not public: nothing is published.
    */
   async submit(adminId: string, id: string): Promise<AdminMarket> {
     return this.db.transaction(async (tx) => {
@@ -1274,7 +1515,9 @@ export class MarketAdminService {
    * through it as its last step, `mark` naming its batch in the `market_submit` record and in the
    * request's payload `{title, version, bulkBatchId, liquidityVersion}` — immutable (migration
    * 0021), so the batch's approval can tell its requests (`not_in_batch`), and the version pinned
-   * for the allocation, which checks an explicit pin (`allocateMarketMakerInitial`).
+   * for the allocation, which checks an explicit pin (`allocateMarketMakerInitial`). While it
+   * waits, the market takes no other liquidity version nor scheduled open (#404, ADR-0226 I-9,
+   * `pendingBatchPin`).
    */
   private async submitIn(
     tx: Tx,
@@ -1361,14 +1604,19 @@ export class MarketAdminService {
    * behind another's edit is told the content changed. Then anything but REVIEW is refused naming
    * `status` — so of an approval and another write at once, the second finds what the first left.
    * Then the request the admin reviewed, which must still be the pending one
-   * (`assertReviewedRequest`: a market sent back and submitted again is a new request), then the
-   * open-items check again at the gap the submission stored — a category hidden since refuses it
-   * (OPEN_ITEMS_MISSING) — and a close still ahead (`closeAt`). Then the 자동 검증 of the version
-   * approved at the decision instant (#402, ADR-0224; M15-D9): an error refuses the approval
-   * whatever is sent (MARKET_VALIDATION_FAILED — past the checks above, a 사건 기한 passed or at or
-   * before the scheduled open: a missing source address is OPEN_ITEMS_MISSING first, and a passed
-   * announcement a passed close, as the lead close puts the close before it), a warning without a
-   * 경고 무시 사유 refuses it on `warningReason`
+   * (`assertReviewedRequest`: a market sent back and submitted again is a new request) — and, a
+   * seed batch's (ADR-0213), still pinning the market's liquidity version (#404, ADR-0226 I-9:
+   * refused on `requestId`, SEED_OPENING_BATCH_REVIEW, else the open's allocation would refuse the
+   * market for good) — then, sent, the stored scheduled open the screen read
+   * (`expectedScheduledOpenAt`, #404, ADR-0226 I-6: an edit in REVIEW moves it without a new 내용
+   * 버전; another is refused on it, SCHEDULED_OPEN_MOVED, so a 예약 default read before never puts
+   * the old instant back) — then the open-items check again at the gap the submission stored — a
+   * category hidden since refuses it (OPEN_ITEMS_MISSING) — and a close still ahead (`closeAt`).
+   * Then the 자동 검증 of the version approved at the decision instant (#402, ADR-0224; M15-D9): an
+   * error refuses the approval whatever is sent (MARKET_VALIDATION_FAILED — past the checks above,
+   * a 사건 기한 passed or at or before the scheduled open: a missing source address is
+   * OPEN_ITEMS_MISSING first, and a passed announcement a passed close, as the lead close puts the
+   * close before it), a warning without a 경고 무시 사유 refuses it on `warningReason`
    * (WARNING_REASON_REQUIRED), and the run is stored (`market_validation_runs`) with the reason of
    * its warnings. The checklist — the three items of meaning since #402 — was complete when the
    * body parsed (VALIDATION_ERROR on `checklist` before anything is read); the `approved` event and
@@ -1383,15 +1631,32 @@ export class MarketAdminService {
    * ApprovalService still refuses a non-admin (FORBIDDEN) and a request decided or retracted
    * already.
    *
-   * Approved at or after its scheduled open, the market opens in the same transaction at the
-   * decision instant (#21, ADR-0100; ADR-0093 decision 2 #172 item 6 '승인하는 즉시 연다'):
-   * `openScheduledMarket` — the `opened` event after the `approved` one, its actor the approving
-   * admin and its source `approval`, `open_at` that instant. The answer is then the OPEN market;
-   * the `market_approve` record and the `opened` event say who opened it, so it has no record of
-   * its own. After COMMIT, `market:status` once, with the status the approval left and its last
-   * key — SCHEDULED is public too (#173 item 12) — and the jobs: `market.close` at the close
-   * (locked from here on; registered before the open it is harmless, since the worker closes only
-   * an open market) and, when the scheduled open is still ahead, `market.open` at it.
+   * 공개 방식 (#404, ADR-0226; M15-D11 '승인할 때 즉시 또는 예약 시각을 고름'): the body's
+   * `openTiming` chooses the market's scheduled open, written with the transition and recorded in
+   * the `approved` event and `market_approve` (`openTiming`, `scheduledOpenAt`):
+   * - `immediate` 즉시: the decision instant. The approval opens nothing itself: the `market.open`
+   *   job registered at that instant runs at once after COMMIT, and the worker's per-minute scan
+   *   opens it if the job is lost (ADR-0100) — the plan's '다음 개장 스캔'. Its order and dates are
+   *   the 자동 검증's (a close in the decision's minute is a `timeOrder` error, a date passed a
+   *   `knownResultByDate` one).
+   * - `scheduled` 예약: the body's `scheduledOpenAt`, refused on `scheduledOpenAt` at or before the
+   *   decision instant (SCHEDULED_OPEN_NOT_AHEAD: 즉시 is the choice for now), at or after the
+   *   close in whole minutes (`assertTimeOrder`, as the reschedule) and at or after the 사건 기한 or
+   *   the announcement (OPEN_AFTER_KNOWN_RESULT, `knownResultDates`, as the reschedule); the
+   *   worker opens it then.
+   * - Absent (the seed opening's bulk approval, ADR-0213, and an API caller from before #404): the
+   *   stored scheduled open, as before — a market with none is refused on `openTiming`,
+   *   OPEN_TIMING_REQUIRED, before anything is decided. Approved at or after it, the market opens
+   *   in the same transaction at the decision instant (#21, ADR-0100; ADR-0093 decision 2 #172
+   *   item 6 '승인하는 즉시 연다'): `openScheduledMarket` — the `opened` event after the `approved`
+   *   one, its actor the approving admin and its source `approval`, `open_at` that instant. The
+   *   answer is then the OPEN market; the `market_approve` record and the `opened` event say who
+   *   opened it, so it has no record of its own.
+   * The 자동 검증 reads the scheduled open the approval leaves. After COMMIT, `market:status` once,
+   * with the status the approval left and its last key — SCHEDULED is public too (#173 item 12) —
+   * and the jobs: `market.close` at the close (locked from here on; registered before the open it
+   * is harmless, since the worker closes only an open market) and, unless the approval opened it,
+   * `market.open` at the scheduled open (at once for one already come).
    */
   async approve(
     adminId: string,
@@ -1413,6 +1678,46 @@ export class MarketAdminService {
       if (current.status !== 'review') throw wrongStatus(current.status);
       const request = await pendingReview(tx, id);
       await assertReviewedRequest(tx, id, request, body.requestId);
+      // #404 (ADR-0226 I-9): a seed batch's request pins the liquidity version its prepare
+      // recorded, which the open's allocation checks. `setLiquidity` leaves no other behind it in
+      // REVIEW; one found anyway is refused before anything is decided, never approved to stay
+      // 개장 예정 and unopened.
+      const pin = await pendingBatchPin(tx, id);
+      if (
+        pin !== null &&
+        pin.liquidityVersion !== null &&
+        pin.liquidityVersion !== current.currentLiquidityVersion
+      ) {
+        throw fieldError(
+          'requestId',
+          'The request pins a liquidity version the market no longer has',
+          SEED_OPENING_BATCH_REVIEW,
+        );
+      }
+      // #404 (ADR-0226 I-6): the stored scheduled open the screen read, under the market lock — an
+      // edit in REVIEW moves it without a new 내용 버전, which `version` would have caught.
+      if (
+        body.expectedScheduledOpenAt !== undefined &&
+        !sameTimeItem(
+          'scheduledOpenAt',
+          body.expectedScheduledOpenAt,
+          current.scheduledOpenAt?.toISOString() ?? null,
+        )
+      ) {
+        throw fieldError(
+          'expectedScheduledOpenAt',
+          'The scheduled open moved since the screen read it',
+          SCHEDULED_OPEN_MOVED,
+        );
+      }
+      // #404 (M15-D11): with no scheduled open stored, the approval chooses one.
+      if (body.openTiming === undefined && current.scheduledOpenAt === null) {
+        throw fieldError(
+          'openTiming',
+          'A market with no scheduled open is approved with an open timing',
+          OPEN_TIMING_REQUIRED,
+        );
+      }
       const tags = await marketTagNames(tx, id);
       const sources = await readMarketSources(tx, id);
       const category = await readCategorySelectability(tx, current.categoryId);
@@ -1427,9 +1732,16 @@ export class MarketAdminService {
       const decided = await this.approvals.approve(adminId, request.id, body.reason, tx);
       const now = decisionInstant(decided);
       assertFutureCloseAt(current.closeAt, now);
-      // #402 (ADR-0224; M15-D9): the 자동 검증 of the version approved, at the decision instant. An
-      // error refuses whatever reason is sent; a warning passes with a 경고 무시 사유 only.
-      const checks = validateMarket(input, now.getTime());
+      // #404 (ADR-0226; M15-D11): the scheduled open the approval leaves — the decision instant
+      // (즉시), the one chosen (예약), or the stored one.
+      const scheduledOpenAt = approvedOpen(body, current, now);
+      // #402 (ADR-0224; M15-D9): the 자동 검증 of the version approved, at the decision instant and
+      // the scheduled open the approval leaves. An error refuses whatever reason is sent; a
+      // warning passes with a 경고 무시 사유 only.
+      const checks = validateMarket(
+        { ...input, scheduledOpenAt: scheduledOpenAt?.toISOString() ?? null },
+        now.getTime(),
+      );
       if (validationResult(checks) === 'errors') throw validationFailed(checks);
       const warnings = failedChecks(checks, 'warning').map(
         (check) => check.check as MarketValidationWarningCheck,
@@ -1471,6 +1783,9 @@ export class MarketAdminService {
         validationRunId,
         warnings,
         warningReason,
+        ...(body.openTiming === undefined || scheduledOpenAt === null
+          ? {}
+          : { openTiming: body.openTiming, scheduledOpenAt: scheduledOpenAt.toISOString() }),
       } satisfies MarketApprovedPayload;
       const scheduled = await this.transition(tx, current, {
         to: 'scheduled',
@@ -1478,7 +1793,10 @@ export class MarketAdminService {
         actorId: adminId,
         payload: detail,
         at: now,
-        ...(namedAdmin === null ? {} : { set: { assignedAdminId: namedAdmin } }),
+        set: {
+          ...(namedAdmin === null ? {} : { assignedAdminId: namedAdmin }),
+          ...(body.openTiming === undefined ? {} : { scheduledOpenAt }),
+        },
       });
       await tx.insert(schema.adminActions).values({
         adminId,
@@ -1488,7 +1806,13 @@ export class MarketAdminService {
         payload: detail,
         createdAt: now,
       });
-      const opening = await this.openIfDue(tx, scheduled, now, adminId, 'approval');
+      // An approval that chose its open timing (#404) opens nothing itself: the worker does, at
+      // the instant it chose (at once after COMMIT for 즉시). One that kept the stored instant
+      // opens the market now when that has come (#21, ADR-0100).
+      const opening =
+        body.openTiming === undefined
+          ? await this.openIfDue(tx, scheduled, now, adminId, 'approval')
+          : null;
       return {
         market: await this.toAdminMarket(tx, opening ?? scheduled, tags, sources),
         now,
@@ -1669,6 +1993,74 @@ export class MarketAdminService {
   }
 
   /**
+   * 승인 해제 (#404, ADR-0226; N07 §4.3 '승인 후 변경되면 승인을 해제하고 다시 검토한다', M15-D10): an
+   * approved SCHEDULED market an edit is about to change — its 내용 버전 items (`updateIn`) or its
+   * liquidity (`setLiquidityIn`) — goes back to REVIEW before the edit is written, in the edit's
+   * transaction, under the market lock and the row lock the caller holds: a new `market_review`
+   * request requested by the editing admin (reason MARKET_REVIEW_RELEASE_REASON, payload `{title,
+   * version}` naming the version the edit makes, as a submission's names the one it submits), then
+   * SCHEDULED → REVIEW with an `approval_released` event (MarketApprovalReleasedPayload, with the
+   * edit's reason — ADR-0226 I-10) at the request's instant, which the edit's writes take as
+   * theirs. The new request pins no liquidity version, as a submission one by one does: the next
+   * approval checks the version current then (#399). The released request stays approved
+   * — the record of what was approved — and the lead-close gap and the 가격 보호 폭 the submission
+   * stored stay, which the next approval checks with. No ledger row and no treasury change: the
+   * bot's allocation is made at the open alone (`allocateMarketMakerInitial`), so a SCHEDULED
+   * market holds none, as a 되돌리기 finds it. The caller refuses a seed 개장 예정 market first (it
+   * has no approval); any other SCHEDULED market with no approved review is a broken record,
+   * refused as INTERNAL, as the 되돌리기 refuses it. After COMMIT the caller publishes REVIEW and
+   * cancels the jobs registered under `registered`, as the 되돌리기 does.
+   */
+  private async releaseApproval(
+    tx: Tx,
+    adminId: string,
+    current: MarketRow,
+    edit: { title: string; changedItems: ContentVersionItem[]; reason: string },
+  ): Promise<ReleasedApproval> {
+    const releasedApprovalId = await approvedReviewRequestId(tx, current.id);
+    if (releasedApprovalId === null) {
+      throw new AppError('INTERNAL', { message: `Scheduled market ${current.id} has no approval` });
+    }
+    // Nothing edits a SCHEDULED market in place, so its version is the one its approval approved,
+    // and the edit makes the next.
+    const version = current.contentVersion + 1;
+    const request = await this.approvals.request(
+      {
+        kind: MARKET_REVIEW_APPROVAL_KIND,
+        targetType: 'market',
+        targetId: current.id,
+        payload: { title: edit.title, version },
+        requestedBy: adminId,
+        reason: MARKET_REVIEW_RELEASE_REASON,
+      },
+      tx,
+    );
+    const at = request.requestedAt;
+    await this.transition(tx, current, {
+      to: 'review',
+      type: 'approval_released',
+      actorId: adminId,
+      payload: {
+        approvalId: request.id,
+        releasedApprovalId,
+        releasedVersion: current.contentVersion,
+        version,
+        changedItems: edit.changedItems,
+        reason: edit.reason,
+        leadCloseGapMinutes: current.leadCloseGapMinutes,
+      } satisfies MarketApprovalReleasedPayload,
+      at,
+    });
+    return {
+      at,
+      approvalId: request.id,
+      releasedApprovalId,
+      // The instants the approval (or a reschedule) registered the jobs under.
+      registered: { scheduledOpenAt: current.scheduledOpenAt, closeAt: current.closeAt },
+    };
+  }
+
+  /**
    * 예정 개장 시각 변경 (#78; #172 item 6, ADR-0093 decision 3 '#78 수정 기록의 사유' and '#21 앞당긴
    * 개장'): a SCHEDULED market's scheduled open moved without a new review, by any admin, with a
    * reason — the one change the review's lock lets through (ADR-0099 takes it from ADR-0098 결과 5's
@@ -1708,13 +2100,7 @@ export class MarketAdminService {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
       if (current.status !== 'scheduled') throw wrongStatus(current.status);
-      if (await isSeedScheduledMarket(tx, current)) {
-        throw fieldError(
-          'status',
-          'A seed-scheduled market opens only after a revert and a new review',
-          'seed scheduled',
-        );
-      }
+      if (await isSeedScheduledMarket(tx, current)) throw seedScheduledRefused();
       // After the market lock (clock.ts): the change sorts after whatever committed meanwhile.
       const now = await clockTimestamp(tx);
       assertFutureCloseAt(current.closeAt, now);
@@ -1915,14 +2301,27 @@ export class MarketAdminService {
     });
   }
 
-  /** Version a draft's liquidity settings under the same lock as review and opening. */
+  /**
+   * Version a market's liquidity settings — the bot's settings and its budget — under the same
+   * lock as review and opening: a draft's, a market in REVIEW's (#404, ADR-0226; M15-D10: the
+   * next 내용 버전, the pending review as it is) and an approved SCHEDULED market's, whose approval
+   * it releases first (`releaseApproval`, M15-D10 '해제 대상은 … 봇 설정·배정 예산', the version's
+   * reason the release's) when the body says so (`releaseApproval`, else refused on it,
+   * RELEASE_REASON_REQUIRED — ADR-0226 I-10). A market in REVIEW whose request a seed batch
+   * opened is refused on `status`, SEED_OPENING_BATCH_REVIEW: the request pins its liquidity
+   * version (ADR-0226 I-9). A seed 개장 예정 market is refused on `status`, 'seed scheduled'
+   * (ADR-0210); any later status on
+   * `status`, as before: after the open the bot's settings change by the approved control
+   * (ADR-0128). After COMMIT a release publishes REVIEW and cancels the released approval's jobs,
+   * as `update`'s.
+   */
   async setLiquidity(
     adminId: string,
     id: string,
     body: WithoutExpectedAccount<SetMarketLiquidityBody>,
   ): Promise<AdminMarket> {
-    return this.db.transaction(async (tx) => {
-      const { at } = await this.setLiquidityIn(tx, adminId, id, body);
+    const { market, released } = await this.db.transaction(async (tx) => {
+      const { at, released } = await this.setLiquidityIn(tx, adminId, id, body);
       const market = await this.toAdminMarket(
         tx,
         await lockedMarketRow(tx, id),
@@ -1930,16 +2329,25 @@ export class MarketAdminService {
         await readMarketSources(tx, id),
         at,
       );
-      // A liquidity version is a draft's next 내용 버전 (#399): its 자동 검증 run (#402, ADR-0224).
+      // A liquidity version is the next 내용 버전 (#399): its 자동 검증 run (#402, ADR-0224).
       await recordDraftRun(tx, adminId, market, at);
-      return market;
+      return { market, released };
     });
+    if (released) {
+      await Promise.all([
+        this.publishStatus(market),
+        released.scheduledOpenAt ? this.jobs.cancelOpen(id, released.scheduledOpenAt) : undefined,
+        this.jobs.cancelClose(id, released.closeAt),
+      ]);
+    }
+    return market;
   }
 
   /**
-   * `setLiquidity`'s work inside the caller's transaction, answering the version it recorded. The
-   * seed opening's prepare (ADR-0213) records version 1 of a reverted seed market through it,
-   * `mark` naming its batch in the `market_update` record.
+   * `setLiquidity`'s work inside the caller's transaction, answering the version it recorded and
+   * the jobs of the approval it released (#404). The seed opening's prepare (ADR-0213) records
+   * version 1 of a reverted seed market through it, `mark` naming its batch in the `market_update`
+   * record.
    */
   private async setLiquidityIn(
     tx: Tx,
@@ -1947,14 +2355,53 @@ export class MarketAdminService {
     id: string,
     body: WithoutExpectedAccount<SetMarketLiquidityBody>,
     mark?: SeedOpeningMark,
-  ): Promise<{ version: number; at: Date }> {
+  ): Promise<{
+    version: number;
+    at: Date;
+    released: ReleasedApproval['registered'] | null;
+  }> {
     await lockMarket(tx, id);
     await assertMarketConflictAdmin(tx, adminId);
     const current = await lockedMarketRow(tx, id);
-    if (current.status !== 'draft') throw wrongStatus(current.status);
+    if (current.status === 'scheduled') {
+      if (await isSeedScheduledMarket(tx, current)) throw seedScheduledRefused();
+    } else if (current.status !== 'draft' && current.status !== 'review') {
+      throw wrongStatus(current.status);
+    }
+    // #404 (ADR-0226 I-9): a seed batch's request pins the liquidity version its prepare recorded,
+    // which the open's allocation checks (`allocateMarketMakerInitial`, migration 0088), and the
+    // request is immutable (0021): a new version in REVIEW would leave the market approved and
+    // never opened. It changes after 되돌리기, and the market is prepared or submitted again.
+    if (current.status === 'review' && (await pendingBatchPin(tx, id)) !== null) {
+      throw fieldError(
+        'status',
+        'A market a seed batch prepared takes no new liquidity version in review',
+        SEED_OPENING_BATCH_REVIEW,
+      );
+    }
+    // #404 (ADR-0226 I-10): the body always carries a reason and an approval moves no liquidity
+    // version, so a release needs the screen's word that it releases one — a dialog read while the
+    // market was in REVIEW never sends it, as the PATCH's review form sends no reason.
+    if (current.status === 'scheduled' && body.releaseApproval !== true) {
+      throw fieldError(
+        'releaseApproval',
+        'A save on an approved market must confirm it releases the approval',
+        RELEASE_REASON_REQUIRED,
+      );
+    }
     if (current.currentLiquidityVersion !== body.baseVersion) {
       throw fieldError('baseVersion', 'The liquidity version has changed', 'stale');
     }
+    // #404 (M15-D10): an approved market's new liquidity version releases its approval first; the
+    // version is then recorded on the market in REVIEW, which the database admits (migration 0093).
+    const released =
+      current.status === 'scheduled'
+        ? await this.releaseApproval(tx, adminId, current, {
+            title: current.title,
+            changedItems: ['liquidity'],
+            reason: body.reason,
+          })
+        : null;
     const before = await readMarketMakerConfig(tx, id);
     const version = await setMarketLiquidity(tx, {
       marketId: id,
@@ -1998,11 +2445,17 @@ export class MarketAdminService {
           version: current.contentVersion + 1,
           changedItems: ['liquidity'],
         } satisfies ContentVersionRecord,
+        // #404: the approval this version released, the `approval_released` event's twin.
+        ...releaseOf(released),
         ...markOf(mark),
       },
       createdAt: version.createdAt,
     });
-    return { version: version.version, at: version.createdAt };
+    return {
+      version: version.version,
+      at: version.createdAt,
+      released: released?.registered ?? null,
+    };
   }
 
   /**

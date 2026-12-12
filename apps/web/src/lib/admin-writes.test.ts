@@ -23,8 +23,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     'body: { expectedAccountId: by, reason: draft.reason },',
     'body: { expectedAccountId: by },',
   ],
+  // #404 (ADR-0226 I-10): the body spans lines since it may carry `releaseApproval`.
   '../app/admin/markets/[id]/market-liquidity-panel.tsx': [
-    'body: { settings, baseVersion, reason, expectedAccountId: by },',
+    '...(releases ? { releaseApproval: true } : {}),\n              expectedAccountId: by,',
   ],
   '../app/admin/audit-failures/reconciliation-correction-dialogs.tsx': [
     'expectedAccountId: by,',
@@ -44,7 +45,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     // registration and another admin's approval, below)
     // 수정, at once and after the open market's confirmation
     '.mutateAsync({ ...body, expectedAccountId: operatorId })',
-    'update.mutate({ ...pending, expectedAccountId: operatorId });',
+    // with its reason after the submission, and an approved market's saying it releases the
+    // approval (#404, ADR-0226 I-10)
+    'update.mutate({\n              ...pending.body,\n              ...(asksReason ? { reason: reason.reason } : {}),\n              ...(releasing ? { releaseApproval: true } : {}),\n              expectedAccountId: operatorId,\n            });',
     // 관련 시장: the link's body, the unlink's query
     'body: { marketId: relatedId, expectedAccountId: by },',
     'query: { expectedAccountId: by },',
@@ -62,8 +65,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.POST('/api/v1/admin/markets/{id}/submit', {\n          params: { path: { id: market.id } },\n          body: { expectedAccountId },",
   ],
   '../app/admin/markets/[id]/market-review-dialogs.tsx': [
-    // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224)
-    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...(warningReason === undefined ? {} : { warningReason }),\n            expectedAccountId: by,\n          },',
+    // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224); its 공개 방식, the 예약
+    // time with 예약 alone (#404, M15-D11) and the stored scheduled open it read (ADR-0226 I-6)
+    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...(warningReason === undefined ? {} : { warningReason }),\n            openTiming,\n            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),\n            expectedScheduledOpenAt,\n            expectedAccountId: by,\n          },',
     'body: { requestId, rejectReason, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
     'body: { scheduledOpenAt, reason, expectedAccountId: by },',
@@ -706,7 +710,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       // The panel is drawn for the admin `MarketReviewPanel` passes in (`useOperatorId`).
       '../app/admin/markets/[id]/market-review-panel.tsx': [
         // 승인 is off too while the version's 자동 검증 has an error (#402, ADR-0224)
-        "disabled={\n                      operatorId === undefined || validationBlocksApproval(review.validation)\n                    }\n                    onClick={() => onOpen('approve')}",
+        "disabled={\n                      operatorId === undefined ||\n                      validationBlocksApproval(review.validation, market)\n                    }\n                    onClick={() => onOpen('approve')}",
         "disabled={operatorId === undefined}\n                    onClick={() => onOpen('reject')}",
         "disabled={operatorId === undefined}\n                  onClick={() => onOpen('reschedule')}",
         "disabled={operatorId === undefined}\n                onClick={() => onOpen('revert')}",
