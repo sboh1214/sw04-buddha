@@ -1,10 +1,11 @@
 import type { APIRequestContext, APIResponse, Locator, Page, Request } from '@playwright/test';
-import type {
-  AdminMarket,
-  AdminMarketReviewItem,
-  Market,
-  MarketReviewEventType,
-  MarketReviewRecordedChecklistItem,
+import {
+  type AdminMarket,
+  type AdminMarketReviewItem,
+  MARKET_VALIDATION_CHECKS,
+  type Market,
+  type MarketReviewEventType,
+  type MarketReviewRecordedChecklistItem,
 } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
@@ -27,12 +28,14 @@ import {
  * 개설 검수 (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·6, decision 3 '#78 수정 기록의 사유'
  * and '#21 앞당긴 개장'): a complete draft is 검수 제출 on its admin detail, which locks its content
  * (검수 중 — the form and the API refuse an edit); the 검수 대기 list, first in the admin menu's 질문
- * 검토 (#395, ADR-0216), holds it until an admin decides. Any one admin decides it (ADR-0219, N07
- * §4.3 '관리자 3인 중 1인 승인') — its creator, any admin who edited its content and its submitter
- * too, whom the panel lists as a record (만든·수정한·제출한 관리자) with 승인·반려 on: one admin may make,
- * submit and approve a market alone. An admin approves with every checklist item confirmed and a
- * reason (개장 예정, public), or rejects with a reason from the list and a 설명 the creator reads in
- * the 검수 기록 (초안). Any admin, the creator too, sends a market in review or 개장 예정 back to a
+ * 검토 (#395, ADR-0216), holds it until an admin decides on its 질문 검토 화면 (#403, ADR-0225: the
+ * 검수 칸 moved there from the detail, which links to it; the 사용자 노출 미리보기 on the left, the
+ * 자동 검증, 운영 설정 and 승인 칸 on the right, one below the other at 375). Any one admin decides it
+ * (ADR-0219, N07 §4.3 '관리자 3인 중 1인 승인') — its creator, any admin who edited its content and its
+ * submitter too, whom the panel lists as a record (만든·수정한·제출한 관리자) with 승인·반려 on: one admin may
+ * make, submit and approve a market alone. An admin approves with every checklist item confirmed
+ * and a reason (개장 예정, public), or rejects with a reason from the list and a 설명 the creator reads
+ * in the 검수 기록 (초안). Any admin, the creator too, sends a market in review or 개장 예정 back to a
  * draft with a reason (되돌리기) — from 개장 예정 it leaves the public screens: a visitor's open
  * detail says so, its address is a 404. 개장 예정's one change is its scheduled open, with a reason
  * and no new review, still before the close.
@@ -49,9 +52,9 @@ import {
  *
  * Every refusal's details, the records (market events, admin actions, approval requests), the lock
  * order and an approval racing a 되돌리기 are the API's integration tests
- * (admin-markets-review.controller.test.ts); the panel per status and viewer, the dialogs' gating
- * and what a refusal says are unit-tested (market-review-panel.test.tsx,
- * lib/market-review.test.ts).
+ * (admin-markets-review.controller.test.ts); the panel per status and viewer, the dialogs' gating,
+ * the screen's columns and what a refusal says are unit-tested (market-review-panel.test.tsx,
+ * market-review-screen.test.tsx, lib/market-review.test.ts).
  * The 검수 대기 list is oldest first, so a database every earlier run has added to may hold a
  * spec's market past its first page: the list is paged through until it shows (`showInQueue`).
  */
@@ -64,6 +67,11 @@ const HOUR_MS = 60 * MINUTE_MS;
  * and 2 with its liquidity version, both admin 1's.
  */
 const DRAFT_VERSION = 2;
+
+/** A market's 질문 검토 화면 (#403, ADR-0225): its 검수 칸 and 검수 기록. */
+function reviewScreen(id: string): string {
+  return `/admin/markets/reviews/${id}`;
+}
 
 /** A 내용 버전's name as the screen says it ('v3', lib/market-review.ts `contentVersionName`). */
 function versionName(version: number): string {
@@ -294,6 +302,85 @@ function logTypes(page: Page): Promise<(string | null)[]> {
 }
 
 test.describe('개설 검수', () => {
+  test('검수 대기에서 연 질문 검토 화면은 넓은 화면에서 왼쪽에 회원용 미리보기, 오른쪽에 근거·자동 검증·운영 설정·승인 칸을 두고, 좁은 화면에서는 미리보기 다음에 그 칸들이 차례로 온다', async ({
+    admin,
+    page,
+  }) => {
+    // #403 (ADR-0225; N07 §9), AC 1: the member's card, 배경 and 규칙 of the stored row on the left,
+    // the 자동 검증 of the version on the right. One column below `lg`, the preview first (I-2).
+    const market = await marketInReview(admin);
+    try {
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto('/admin/markets/reviews');
+      const row = page.getByTestId(`admin-market-review-${market.id}`);
+      await showInQueue(page, row);
+      await page.getByTestId(`admin-market-review-link-${market.id}`).click();
+      await expect(page).toHaveURL(reviewScreen(market.id));
+      await expect(page.getByTestId('market-review-screen-title')).toHaveText(market.title);
+      await expect(page.getByTestId('market-review-screen-status')).toHaveText(
+        copy.marketStatusReview,
+      );
+
+      // --- left: 사용자 노출 미리보기 — the version it shows, the card (no link: the market has no
+      // page yet), 배경 with its 근거 링크 and 규칙.
+      const preview = page.getByTestId('market-review-preview');
+      await expect(preview.getByTestId('market-review-preview-version')).toHaveText(
+        versionName(DRAFT_VERSION),
+      );
+      const card = preview.getByTestId('market-review-preview-card');
+      await expect(card).toContainText(market.title);
+      await expect(card.getByRole('link')).toHaveCount(0);
+      await expect(card.getByTestId('market-card-no-fills')).toBeVisible();
+      await expect(preview.getByTestId('market-review-preview-background-text')).toHaveText(
+        present(market.ruleItems.description),
+      );
+      await expect(
+        preview.getByTestId('market-review-preview-background-links').locator('li'),
+      ).toHaveText(market.ruleItems.backgroundLinks ?? []);
+      const rules = preview.getByTestId('market-review-preview-rules');
+      await expect(rules).toContainText(market.yesCondition);
+      await expect(rules).toContainText(market.ruleItems.noCondition);
+
+      // --- right: 근거 (nothing collected), the 자동 검증 of the version — every check passed —,
+      // 운영 설정 with the scheduled open, and the 승인 칸 with 승인 on.
+      const side = page.getByTestId('market-review-side');
+      await expect(side.getByTestId('market-review-evidence-empty')).toHaveText(
+        copy.adminMarketReviewEvidenceEmpty,
+      );
+      const line = side.getByTestId('market-review-validation');
+      await expect(line).toHaveAttribute('data-result', 'passed');
+      await expect(line).toHaveText(
+        `${copy.adminMarketValidation}: ${copy.adminMarketValidationPassed}`,
+      );
+      await expect(
+        side.getByTestId('market-review-validation-checks').getByRole('listitem'),
+      ).toHaveCount(MARKET_VALIDATION_CHECKS.length);
+      await expect(
+        side.getByTestId('market-operations-scheduled-open-at').locator('dd'),
+      ).toHaveText(formatKst(present(market.times.scheduledOpenAt)));
+      await expect(side.getByTestId('market-review')).toHaveAttribute('data-status', 'review');
+      await expect(side.getByTestId('market-review-approve')).toBeEnabled();
+
+      // --- the columns: side by side from `lg` (1280), one under the other at 375 — the preview
+      // first — with nothing wider than the screen.
+      const left = await preview.boundingBox();
+      const right = await side.boundingBox();
+      if (left === null || right === null) throw new Error('a column is not drawn');
+      if ((page.viewportSize()?.width ?? 0) >= 1024) {
+        expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+        expect(Math.abs(right.y - left.y)).toBeLessThan(2);
+      } else {
+        expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
+        expect(Math.abs(right.x - left.x)).toBeLessThan(2);
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    } finally {
+      await leaveNoReview(admin, market.id);
+    }
+  });
+
   test('관리자가 완전한 초안을 상세에서 검수 제출하면 검수 중이 되어 내용이 잠기고 검수 기록에 남으며, 만든·제출한 관리자에게도 승인·반려가 켜져 있고, 다른 관리자가 검수 대기에서 찾아 체크리스트를 모두 확인하고 사유와 함께 승인하면 개장 예정이 되어 공개 상세에 보이고 검수 대기에서 빠진다', async ({
     admin,
     secondAdmin,
@@ -313,13 +400,14 @@ test.describe('개설 검수', () => {
     const firstContext = await browser.newContext();
     const secondContext = await browser.newContext();
     try {
-      // --- admin 1, the creator: the draft's 검수, before anything is submitted.
+      // --- admin 1, the creator: the draft's 검수 on its 질문 검토 화면, before anything is
+      // submitted.
       const firstPage = await firstContext.newPage();
       await signIn(firstPage, adminAccount.email, adminAccount.password);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      const status = firstPage.getByTestId('market-detail-status');
+      await firstPage.goto(reviewScreen(market.id));
+      const screenStatus = firstPage.getByTestId('market-review-screen-status');
       const panel = firstPage.getByTestId('market-review');
-      await expect(status).toHaveText(copy.marketStatusDraft);
+      await expect(screenStatus).toHaveText(copy.marketStatusDraft);
       await expect(panel).toHaveAttribute('data-status', 'draft');
       await expect(firstPage.getByTestId('market-review-log-empty')).toHaveText(
         copy.adminMarketReviewLogEmpty,
@@ -335,7 +423,17 @@ test.describe('개설 검수', () => {
           copy.adminMarketReviewRoleEditor,
       );
       await expect(firstPage.getByTestId('market-review-actions')).toHaveCount(0);
-      // Nothing is missing: 검수 제출 is on, the one way out of a draft — no 열기 (#21).
+      // --- its admin detail, where the draft is edited and submitted: the 질문 검토 card in the
+      // 검수 칸's old place (#403). Nothing is missing: 검수 제출 is on, the one way out of a
+      // draft — no 열기 (#21).
+      await firstPage.getByTestId('market-review-screen-detail-link').click();
+      await expect(firstPage).toHaveURL(`/admin/markets/${market.id}`);
+      const status = firstPage.getByTestId('market-detail-status');
+      await expect(status).toHaveText(copy.marketStatusDraft);
+      await expect(firstPage.getByTestId('market-review')).toHaveCount(0);
+      await expect(firstPage.getByTestId('market-review-screen-link')).toHaveText(
+        copy.adminMarketReviewScreenOpen,
+      );
       await expect(firstPage.getByTestId('market-open-items')).toHaveCount(0);
       await expect(firstPage.getByTestId('market-review-submit')).toBeEnabled();
       await expect(firstPage.getByTestId('market-open')).toHaveCount(0);
@@ -346,9 +444,31 @@ test.describe('개설 검수', () => {
       expect((await submitted).postDataJSON()).toEqual({ expectedAccountId: first.id });
       await expect(firstPage.getByText(copy.adminMarketReviewSubmitted)).toBeVisible();
       await expect(status).toHaveText(copy.marketStatusReview);
-      await expect(panel).toHaveAttribute('data-status', 'review');
       await expect(firstPage.getByTestId('market-review-submit')).toHaveCount(0);
       await expect(firstPage.getByTestId('market-open')).toHaveCount(0);
+
+      // --- the content is locked from the submission (#172 item 6 (a)): the form says why and
+      // saves nothing; the API refuses an edit.
+      await expect(firstPage.getByTestId('market-edit-locked')).toHaveText(
+        copy.adminMarketEditLockedReview,
+      );
+      await expect(firstPage.getByTestId('market-title')).toBeDisabled();
+      await expect(firstPage.getByTestId('market-save')).toBeDisabled();
+      expect(
+        await refusalOf(
+          await admin.patch(path, {
+            data: { title: `${market.title} 고침`, expectedAccountId: first.id },
+          }),
+          400,
+          'VALIDATION_ERROR',
+        ),
+      ).toEqual([{ path: ['status'], message: 'market is review' }]);
+
+      // --- back on the 질문 검토 화면 by the detail's card: the request, who and when.
+      await firstPage.getByTestId('market-review-screen-link').click();
+      await expect(firstPage).toHaveURL(reviewScreen(market.id));
+      await expect(screenStatus).toHaveText(copy.marketStatusReview);
+      await expect(panel).toHaveAttribute('data-status', 'review');
       await expect(firstPage.getByTestId('market-review-pending-by')).toHaveText(firstName);
       // And when (#78's acceptance criteria: the submitter and the time stay), as the API kept it.
       const pending = (await adminMarketOf(admin, market.id)).review.pending;
@@ -370,23 +490,6 @@ test.describe('개설 검수', () => {
         `${firstName} ${copy.adminMarketReviewViewer} · ${copy.adminMarketReviewRoleCreator} · ` +
           `${copy.adminMarketReviewRoleEditor} · ${copy.adminMarketReviewRoleRequester}`,
       );
-
-      // --- the content is locked from the submission (#172 item 6 (a)): the form says why and
-      // saves nothing; the API refuses an edit.
-      await expect(firstPage.getByTestId('market-edit-locked')).toHaveText(
-        copy.adminMarketEditLockedReview,
-      );
-      await expect(firstPage.getByTestId('market-title')).toBeDisabled();
-      await expect(firstPage.getByTestId('market-save')).toBeDisabled();
-      expect(
-        await refusalOf(
-          await admin.patch(path, {
-            data: { title: `${market.title} 고침`, expectedAccountId: first.id },
-          }),
-          400,
-          'VALIDATION_ERROR',
-        ),
-      ).toEqual([{ path: ['status'], message: 'market is review' }]);
 
       // --- the creator, who submitted it too, may decide it (ADR-0219): 승인, 반려 and 되돌리기 are
       // on, with no note. Admin 2 decides it here; the one-admin test below has admin 1 approve.
@@ -419,11 +522,11 @@ test.describe('개설 검수', () => {
         secondPage.getByTestId(`admin-market-review-created-by-${market.id}`),
       ).toHaveText(firstName);
       await secondPage.getByTestId(`admin-market-review-link-${market.id}`).click();
-      await expect(secondPage).toHaveURL(`/admin/markets/${market.id}`);
+      await expect(secondPage).toHaveURL(reviewScreen(market.id));
 
-      // --- its detail: the markets with the same YES condition and event deadline — none, the
-      // condition holding the market's own tag — and admin 1 in the record, not the viewer.
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      // --- its 질문 검토 화면: the markets with the same YES condition and event deadline — none,
+      // the condition holding the market's own tag — and admin 1 in the record, not the viewer.
+      await expect(secondPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusReview,
       );
       await expect(secondPage.getByTestId('market-review-same-condition-empty')).toHaveText(
@@ -477,7 +580,7 @@ test.describe('개설 검수', () => {
 
       // --- 개장 예정: still locked, its one change and 되돌리기 offered; the 검수 기록 says who
       // approved it, the checklist and the reason.
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(secondPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusScheduled,
       );
       await expect(secondPage.getByTestId('market-review-scheduled')).toHaveText(
@@ -548,8 +651,8 @@ test.describe('개설 검수', () => {
       const requested = await adminMarketOf(admin, market.id);
       const secondPage = await secondContext.newPage();
       await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto(`/admin/markets/${market.id}`);
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await secondPage.goto(reviewScreen(market.id));
+      await expect(secondPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusReview,
       );
       // Admin 1 created it, set its liquidity and submitted it: all three roles, not the viewer's.
@@ -582,7 +685,7 @@ test.describe('개설 검수', () => {
         expectedAccountId: second.id,
       });
       await expect(secondPage.getByText(copy.adminMarketReviewRejected)).toBeVisible();
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(secondPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusDraft,
       );
     } finally {
@@ -593,8 +696,10 @@ test.describe('개설 검수', () => {
     // --- admin 1, the creator: the 검수 기록 says who rejected it, why and the 설명 — no
     // notification (#172 item 4) — and the draft can be fixed and submitted again.
     await signIn(page, adminAccount.email, adminAccount.password);
-    await page.goto(`/admin/markets/${market.id}`);
-    await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusDraft);
+    await page.goto(reviewScreen(market.id));
+    await expect(page.getByTestId('market-review-screen-status')).toHaveText(
+      copy.marketStatusDraft,
+    );
     await expectLogEntry(page, 0, {
       type: 'rejected',
       label: copy.eventRejected,
@@ -614,6 +719,8 @@ test.describe('개설 검수', () => {
         submittedVersionRow(DRAFT_VERSION),
       ],
     });
+    await page.getByTestId('market-review-screen-detail-link').click();
+    await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusDraft);
     await expect(page.getByTestId('market-edit-locked')).toHaveCount(0);
     await expect(page.getByTestId('market-title')).toBeEnabled();
     await expect(page.getByTestId('market-review-submit')).toBeEnabled();
@@ -630,7 +737,7 @@ test.describe('개설 검수', () => {
     try {
       const secondPage = await secondContext.newPage();
       await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto(`/admin/markets/${market.id}`);
+      await secondPage.goto(reviewScreen(market.id));
       await secondPage.getByTestId('market-review-approve').click();
       const dialog = secondPage.getByTestId('market-review-approve-dialog');
       for (const item of REVIEW_CHECKLIST) {
@@ -677,7 +784,7 @@ test.describe('개설 검수', () => {
     try {
       const secondPage = await secondContext.newPage();
       await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
-      await secondPage.goto(`/admin/markets/${market.id}`);
+      await secondPage.goto(reviewScreen(market.id));
       const versionLine = secondPage.getByTestId('market-review-content-version');
       await expect(versionLine).toContainText(
         `${copy.adminMarketReviewContentVersion} ${versionName(shown)}`,
@@ -748,7 +855,7 @@ test.describe('개설 검수', () => {
       await confirm.click();
       expect((await approved).postDataJSON()).toMatchObject({ version: shown + 1 });
       await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(secondPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusScheduled,
       );
       const [entry] = (await adminMarketOf(secondAdmin, market.id)).review.log;
@@ -813,8 +920,8 @@ test.describe('개설 검수', () => {
       // --- admin 1, who made it: 되돌리기 is anyone's (#172 item 6), with a reason.
       const firstPage = await firstContext.newPage();
       await signIn(firstPage, adminAccount.email, adminAccount.password);
-      await firstPage.goto(`/admin/markets/${market.id}`);
-      const status = firstPage.getByTestId('market-detail-status');
+      await firstPage.goto(reviewScreen(market.id));
+      const status = firstPage.getByTestId('market-review-screen-status');
       await expect(status).toHaveText(copy.marketStatusScheduled);
       await firstPage.getByTestId('market-review-revert').click();
       const dialog = firstPage.getByTestId('market-review-revert-dialog');
@@ -838,7 +945,11 @@ test.describe('개설 검수', () => {
         ],
       });
       expect(await logTypes(firstPage)).toEqual(['reverted', 'approved', 'submitted']);
-      // A draft again: editable, and 검수 제출 is back.
+      // A draft again: editable on its detail, and 검수 제출 is back.
+      await firstPage.getByTestId('market-review-screen-detail-link').click();
+      await expect(firstPage.getByTestId('market-detail-status')).toHaveText(
+        copy.marketStatusDraft,
+      );
       await expect(firstPage.getByTestId('market-title')).toBeEnabled();
       await expect(firstPage.getByTestId('market-review-submit')).toBeEnabled();
     } finally {
@@ -902,6 +1013,11 @@ test.describe('개설 검수', () => {
     ).toEqual([{ path: ['status'], message: 'market is scheduled' }]);
 
     // --- the dialog opens on the stored time, beside the close; the confirm waits for a change.
+    // It is the 질문 검토 화면's (#403), as the 검수 칸 is.
+    await page.getByTestId('market-review-screen-link').click();
+    await expect(page).toHaveURL(reviewScreen(market.id));
+    const screenStatus = page.getByTestId('market-review-screen-status');
+    await expect(screenStatus).toHaveText(copy.marketStatusScheduled);
     await page.getByTestId('market-review-reschedule').click();
     const dialog = page.getByTestId('market-review-reschedule-dialog');
     await expect(dialog.getByTestId('market-review-reschedule-current')).toHaveText(
@@ -964,8 +1080,11 @@ test.describe('개설 검수', () => {
     });
     await expect(page.getByText(copy.adminMarketReviewRescheduled)).toBeVisible();
     await expect(dialog).toHaveCount(0);
-    await expect(status).toHaveText(copy.marketStatusScheduled);
-    await expect(detailRow(page, 'market-detail-scheduled-open-at')).toHaveText(formatKst(after));
+    await expect(screenStatus).toHaveText(copy.marketStatusScheduled);
+    // The screen's 운영 설정 row (#403) says the new time, as the detail's row does.
+    await expect(detailRow(page, 'market-operations-scheduled-open-at')).toHaveText(
+      formatKst(after),
+    );
     // No status change: the entry's rows are the two times and the reason.
     await expectLogEntry(page, 0, {
       type: 'open_rescheduled',
@@ -983,6 +1102,9 @@ test.describe('개설 검수', () => {
     await expect(page.getByTestId('market-review-content-version')).toContainText(
       `${copy.adminMarketReviewContentVersion} ${versionName(contentVersion.version)}`,
     );
+    await page.getByTestId('market-review-screen-detail-link').click();
+    await expect(status).toHaveText(copy.marketStatusScheduled);
+    await expect(detailRow(page, 'market-detail-scheduled-open-at')).toHaveText(formatKst(after));
   });
 
   test('관리자 한 명이 만들고 수정하고 검수 제출한 시장을 스스로 체크리스트를 모두 확인하고 승인하면 개장 예정이 되고 검수 기록에 그 관리자의 제출과 승인이 남으며, 내용을 수정한 관리자와 제출한 관리자도 반려할 수 있다', async ({
@@ -1046,6 +1168,8 @@ test.describe('개설 검수', () => {
       await page.goto(`/admin/markets/${market.id}`);
       await page.getByTestId('market-review-submit').click();
       await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusReview);
+      await page.getByTestId('market-review-screen-link').click();
+      await expect(page).toHaveURL(reviewScreen(market.id));
       await expect(page.getByTestId(`market-review-party-${first.id}`)).toHaveText(
         `${firstName} ${copy.adminMarketReviewViewer} · ${copy.adminMarketReviewRoleCreator} · ` +
           `${copy.adminMarketReviewRoleEditor} · ${copy.adminMarketReviewRoleRequester}`,
@@ -1072,7 +1196,9 @@ test.describe('개설 검수', () => {
         expectedAccountId: first.id,
       });
       await expect(page.getByText(copy.adminMarketReviewApproved)).toBeVisible();
-      await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusScheduled);
+      await expect(page.getByTestId('market-review-screen-status')).toHaveText(
+        copy.marketStatusScheduled,
+      );
       await expectLogEntry(page, 0, {
         type: 'approved',
         label: copy.eventApproved,
@@ -1120,7 +1246,8 @@ test.describe('개설 검수', () => {
     await expect(notice).toHaveText(`${copy.adminMarketOpenItems}: ${copy.openItemTags}`);
     const submit = page.getByTestId('market-review-submit');
     await expect(submit).toBeDisabled();
-    await expect(page.getByTestId('market-review-log-empty')).toBeVisible();
+    // The 검수 칸 is the 질문 검토 화면's (#403): the detail links to it.
+    await expect(page.getByTestId('market-review-screen-link')).toBeVisible();
 
     // --- a tag, saved: nothing missing, and 검수 제출 is on.
     await page.getByTestId('market-tags-input').fill(market.tag);
@@ -1166,14 +1293,23 @@ test.describe('개설 검수', () => {
       const secondPage = await secondContext.newPage();
       await signIn(secondPage, secondAdminAccount.email, secondAdminAccount.password);
 
-      // --- the error: the one line names it and 승인 is off; the API refuses it with a reason.
-      await secondPage.goto(`/admin/markets/${known.id}`);
+      // --- the error: the 자동 검증 card's line names it, its row marks it 오류 and says the date
+      // (#403), and 승인 is off; the API refuses it with a reason.
+      await secondPage.goto(reviewScreen(known.id));
       const line = secondPage.getByTestId('market-review-validation');
       await expect(line).toHaveAttribute('data-result', 'errors');
       await expect(line).toHaveText(
         `${copy.adminMarketValidation}: ${copy.adminMarketValidationErrors} — ` +
           copy.validationCheckKnownResultByDate,
       );
+      const knownRow = secondPage.getByTestId('market-review-validation-check-knownResultByDate');
+      await expect(knownRow).toHaveAttribute('data-passed', 'false');
+      await expect(
+        secondPage.getByTestId('market-review-validation-check-knownResultByDate-mark'),
+      ).toHaveText(copy.validationSeverityError);
+      await expect(
+        secondPage.getByTestId('market-review-validation-check-knownResultByDate-details'),
+      ).toHaveText(copy.openItemEventDeadline);
       await expect(secondPage.getByTestId('market-review-approve')).toBeDisabled();
       await expect(secondPage.getByTestId('market-review-reject')).toBeEnabled();
       expect(
@@ -1189,9 +1325,18 @@ test.describe('개설 검수', () => {
       expect((await adminMarketOf(secondAdmin, known.id)).status).toBe('review');
 
       // --- the warning: 승인 is on; its dialog names the warning and waits for a reason.
-      await secondPage.goto(`/admin/markets/${warned.id}`);
+      await secondPage.goto(reviewScreen(warned.id));
       await expect(line).toHaveAttribute('data-result', 'warnings');
       await expect(line).toHaveText(warningLine);
+      await expect(
+        secondPage.getByTestId('market-review-validation-check-titleComparison-mark'),
+      ).toHaveText(copy.validationSeverityWarning);
+      await expect(
+        secondPage.getByTestId('market-review-validation-check-titleComparison-details'),
+      ).toHaveText(
+        `${copy.openItemTitle}: ${copy.validationComparisonOver} / ` +
+          `${copy.openItemYesCondition}: ${copy.validationComparisonAtLeast}`,
+      );
       const requested = await adminMarketOf(secondAdmin, warned.id);
       await secondPage.getByTestId('market-review-approve').click();
       const dialog = secondPage.getByTestId('market-review-approve-dialog');
@@ -1217,11 +1362,14 @@ test.describe('개설 검수', () => {
         expectedAccountId: second.id,
       });
       await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();
-      await expect(secondPage.getByTestId('market-detail-status')).toHaveText(
+      await expect(secondPage.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusScheduled,
       );
-      // Past REVIEW the panel has no line: an approved version is not validated again.
+      // Past REVIEW the card has no run: an approved version is not validated again.
       await expect(line).toHaveCount(0);
+      await expect(secondPage.getByTestId('market-review-validation-none')).toHaveText(
+        copy.adminMarketValidationNone,
+      );
       const entry = secondPage.getByTestId('market-review-log-0');
       await expect(entry).toHaveAttribute('data-type', 'approved');
       await expect(entry).toContainText(

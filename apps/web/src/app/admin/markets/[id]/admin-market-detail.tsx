@@ -119,7 +119,7 @@ import { MarketJudgementPanel } from './market-judgement-panel';
 import { MarketPausePanel } from './market-pause-panel';
 import { MarketOperationsSettings } from './market-operations-settings';
 import { PriceProtectionItem } from './market-price-protection';
-import { MarketReviewPanel, SubmitReviewButton } from './market-review-panel';
+import { MarketReviewScreenCard, SubmitReviewButton } from './market-review-panel';
 import { MarketSupplementPanel } from './market-supplement-panel';
 
 export function AdminMarketDetail({ id }: { id: string }) {
@@ -229,7 +229,7 @@ export function AdminMarketDetail({ id }: { id: string }) {
       <MarketMakerPanel key={`maker-${data.id}`} marketId={data.id} />
       <MarketMakerControlsPanel key={`maker-controls-${data.id}`} market={data} />
       <MarketMakerMetricsPanel key={`maker-metrics-${data.id}`} marketId={data.id} />
-      {/* 판정 (#152, ADR-0103): keyed and prefixed as the review panel is — its form and dialogs name
+      {/* 판정 (#152, ADR-0103): keyed and prefixed as the 질문 검토 card is — its form and dialogs name
           the market and the registration they were opened on. First of the panels: from the close
           on, the judgement is what the market waits for. `readAt` judges 'before the scheduled
           judgement' on the row as read, and a correction's dialogs its dispute deadline; the
@@ -250,23 +250,21 @@ export function AdminMarketDetail({ id }: { id: string }) {
       <MarketJudgementIncidentPanel key={`judgement-incident-${data.id}`} market={data} />
       {/* 판정 오류 보상 (#144 part 2, ADR-0166): once the incident above is confirmed. */}
       <MarketJudgementCompensationPanel key={`judgement-compensation-${data.id}`} market={data} />
-      {/* 검수 (#78, ADR-0099): keyed by the market, so a dialog held on one market's detail never
-          names the next one a same-condition link opens on this route. Prefixed: a sibling below
-          (RelatedMarketsPanel) is keyed by the id too, and two equal keys in one list leave the
-          stale card in the page on every render. `readAt` is when this row was read: the
-          close-passed warning judges the row read after the close, not a stale one (#21). */}
-      <MarketReviewPanel key={`review-${data.id}`} market={data} readAt={market.dataUpdatedAt} />
-      {/* 시장 취소 (#20, ADR-0117): keyed and prefixed as the review panel is — its dialogs name the
+      {/* 질문 검토 (#403, ADR-0225): the 검수 칸 (#78, ADR-0099) moved to the 질문 검토 화면, which this
+          card opens. Prefixed: a sibling below (RelatedMarketsPanel) is keyed by the id too, and
+          two equal keys in one list leave the stale card in the page on every render. */}
+      <MarketReviewScreenCard key={`review-${data.id}`} market={data} />
+      {/* 시장 취소 (#20, ADR-0117): keyed and prefixed as the 질문 검토 card is — its dialogs name the
           market and the request they were opened on. Beside the review: a SCHEDULED market is what
           it offers to cancel. */}
       <MarketCancelPanel key={`cancel-${data.id}`} market={data} />
-      {/* 거래 일시 중단 (#114, ADR-0102): keyed and prefixed as the review panel is — its dialogs
+      {/* 거래 일시 중단 (#114, ADR-0102): keyed and prefixed as the 질문 검토 card is — its dialogs
           name the market and the request they were opened on. `readAt` judges the close: a pause
           and a next path are refused once it has come, and the detail re-reads an OPEN or PAUSED
           market at its close (`tradingMarketPollDelay`), so a request waiting turns moot on
           screen. */}
       <MarketPausePanel key={`pause-${data.id}`} market={data} readAt={market.dataUpdatedAt} />
-      {/* 규칙 보충 (#80, ADR-0101): keyed and prefixed as the review panel is, for the same reasons —
+      {/* 규칙 보충 (#80, ADR-0101): keyed and prefixed as the 질문 검토 card is, for the same reasons —
           its form and dialogs name the market they were opened on. */}
       <MarketSupplementPanel
         key={`supplement-${data.id}`}

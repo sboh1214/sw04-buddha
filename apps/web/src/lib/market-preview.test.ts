@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Category, type CreateMarketFields, type MarketSummary } from './api';
-import { toPreviewMarket, toPreviewRules } from './market-preview';
+import { toPreviewMarket, toPreviewRules, toReviewPreviewMarket } from './market-preview';
 
 const categories: Category[] = [
   { id: 1, slug: 'weather', nameKo: '날씨', sortOrder: 1, parentId: null },
@@ -185,6 +185,42 @@ describe('toPreviewMarket', () => {
     });
     expect(preview.status).toBe('settled');
     expect(preview.resolvedResult).toBe('YES');
+  });
+});
+
+describe('toReviewPreviewMarket (#403, ADR-0225)', () => {
+  it('draws a draft or a market in review as the card it is being made into', () => {
+    for (const status of ['draft', 'review'] as const) {
+      const stored: MarketSummary = { ...traded, status, scheduledOpenAt: null };
+      const card = toReviewPreviewMarket(stored);
+      // The row as stored: its id, slug, title, category, image and times.
+      expect(card.id, status).toBe(traded.id);
+      expect(card.slug, status).toBe(traded.slug);
+      expect(card.title, status).toBe(traded.title);
+      expect(card.category, status).toEqual(traded.category);
+      expect(card.closeAt, status).toBe(traded.closeAt);
+      // The history of a market never public: 체결 없음, '참여자 0', never 초안 or 검수 중.
+      expect(card.status, status).toBe('open');
+      expect(card.lastPrice, status).toBeNull();
+      expect(card.traderCount, status).toBe(0);
+      expect(card.openAt, status).toBeNull();
+      // The preview subscribes to nothing.
+      expect(card.statusEventId, status).toBeNull();
+    }
+  });
+
+  it('draws a public market as visitors see it now', () => {
+    const scheduled: MarketSummary = {
+      ...traded,
+      status: 'scheduled',
+      lastPrice: null,
+      lastFillAt: null,
+      traderCount: 0,
+    };
+    const card = toReviewPreviewMarket(scheduled);
+    expect(card.status).toBe('scheduled');
+    expect(card.scheduledOpenAt).toBe(traded.scheduledOpenAt);
+    expect(toReviewPreviewMarket(traded)).toEqual({ ...traded, statusEventId: null });
   });
 });
 

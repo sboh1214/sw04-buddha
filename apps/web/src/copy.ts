@@ -1289,9 +1289,10 @@ export const copy = {
   reviewCheckIndependenceHint: '다른 시장의 결과를 판정 조건으로 삼지 않는지',
   reviewCheckLiquidity: '봇 예산·유동성 설정',
   reviewRejectOther: '기타',
-  // 자동 검증 (#402, ADR-0224; M15-D9·D13, N07 §4.2·§9): 서버가 초안의 내용 버전을 검사한 결과. 검수 칸에는
-  // 한 줄 — '자동 검증: 오류(승인할 수 없음) — 판정 출처 URL 누락' — 만 보인다(칸의 재구성은 P10). 오류가
-  // 있으면 승인 버튼이 꺼지고 서버도 승인을 거절한다. 경고는 사유를 남기면 승인할 수 있다.
+  // 자동 검증 (#402, ADR-0224; M15-D9·D13, N07 §4.2·§9): 서버가 초안의 내용 버전을 검사한 결과. 질문 검토
+  // 화면의 '자동 검증' 카드(#403, ADR-0225)가 위에 한 줄 — '자동 검증: 오류(승인할 수 없음) — 판정 출처
+  // URL 누락' — 을, 아래에 검사마다 한 줄(통과·오류·경고와 찾은 것)을 보인다. 오류가 있으면 승인 버튼이
+  // 꺼지고 서버도 승인을 거절한다. 경고는 사유를 남기면 승인할 수 있다.
   adminMarketValidation: '자동 검증',
   adminMarketValidationPassed: '통과',
   adminMarketValidationWarnings: '경고(사유를 남기면 승인할 수 있음)',
@@ -1306,6 +1307,26 @@ export const copy = {
   validationCheckTitleComparison: '제목의 비교어와 YES 조건 불일치',
   validationCheckExceptionCases: '예외 칸의 취소·연기·자료 미발표 누락',
   validationCheckBackgroundSentences: '배경 작성 기준(2~4문장)',
+  // 자동 검증 카드의 검사 한 줄(#403): 통과(adminMarketValidationPassed), 또는 검사의 구분 — M15-D9의
+  // 오류·경고 — 과 찾은 것. 찾은 것은 개설 항목·시각 규칙의 이름을 쓰고, 아래는 그 밖의 것의 이름이다.
+  validationSeverityError: '오류',
+  validationSeverityWarning: '경고',
+  // 제목의 비교어 검사가 질문과 YES 조건에서 찾은 비교어('질문: 이상 / YES 조건: 초과').
+  validationComparisonOver: '초과',
+  validationComparisonAtLeast: '이상',
+  validationComparisonUnder: '미만',
+  validationComparisonAtMost: '이하',
+  // 예외 칸이 적지 않은 경우(M15-D13의 세 경우).
+  validationExceptionCancel: '취소',
+  validationExceptionPostpone: '연기',
+  validationExceptionUnpublished: '자료 미발표',
+  // 배경의 문장 수('문장 수 5').
+  validationSentenceCount: '문장 수',
+  // 검사한 내용 버전과 시각('검사한 버전 v3 · 2026. 12. 12. 오후 3:00'). 초안과 검수 중인 시장은 화면을
+  // 읽을 때 지금의 버전을 다시 검사한다(ADR-0224).
+  adminMarketValidationRun: '검사한 버전',
+  // 개장 예정부터는 검사하지 않는다(ADR-0224: 읽을 때의 검사는 초안과 검수 중인 시장만).
+  adminMarketValidationNone: '자동 검증은 초안과 검수 중인 시장만 합니다.',
   // 승인 창의 경고 무시 사유: 경고가 있는 버전만 묻고, 경고와 함께 검수 기록에 남는다.
   adminMarketReviewWarningReason: '경고 무시 사유',
   adminMarketReviewWarningReasonHint:
@@ -1371,10 +1392,28 @@ export const copy = {
   reviewLogNone: '없음',
   // 검수 대기 목록 (GET /admin/market-reviews): 검수 중인 시장, 오래 기다린 것부터. 관리자 메뉴 '질문
   // 검토'의 첫째다(#395, ADR-0216). 검수는 관리자 1인이 결정하고 만든·수정한·제출한 관리자도
-  // 승인·반려한다(ADR-0219) — 승인·반려는 체크리스트가 있는 시장 상세에서 한다.
+  // 승인·반려한다(ADR-0219) — 승인·반려는 질문마다의 질문 검토 화면에서 한다(#403, ADR-0225).
   adminMarketReviews: '검수 대기',
   adminMarketReviewsIntro:
-    '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 만든·수정한·제출한 관리자를 포함해 관리자 누구나 시장 상세에서 승인하거나 반려합니다.',
+    '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 질문을 누르면 질문 검토 화면이 열리고, 만든·수정한·제출한 관리자를 포함해 관리자 누구나 그 화면에서 승인하거나 반려합니다.',
+  // 질문 검토 화면 (#403, ADR-0225; N07 §9 '왼쪽에 사용자 노출 미리보기, 오른쪽에 근거·검증 오류·설정·
+  // 승인 버튼'): 질문 검토 영역의 한 시장 화면. 넓은 화면은 두 칸이고, 좁은 화면은 미리보기 다음에 오른쪽
+  // 칸들이 차례로 온다. 검수 칸 — 승인·반려·되돌리기·예정 개장 시각 변경과 검수 기록 — 은 시장 상세에서 이
+  // 화면으로 옮겼다. 미리보기는 회원 화면의 카드·배경·규칙 구성요소를 그대로 쓴다.
+  adminMarketReviewScreenBack: '검수 대기로',
+  adminMarketReviewScreenDetail: '시장 상세 보기',
+  adminMarketReviewPreview: '사용자 노출 미리보기',
+  adminMarketReviewPreviewHint:
+    '회원 화면의 카드·배경·규칙을 그대로 보입니다. 개장 전 시장의 카드는 체결 없음으로 보입니다.',
+  // 근거 칸: 질문의 근거 자료가 들어올 자리다. 관리자가 배경에 적은 근거 링크는 미리보기의 배경에 있다.
+  adminMarketReviewEvidence: '근거',
+  adminMarketReviewEvidenceEmpty: '이 질문에 모은 근거 자료가 없습니다.',
+  adminMarketReviewEvidenceHint: '배경에 적은 근거 링크는 미리보기의 배경에 보입니다.',
+  // 시장 상세의 '질문 검토' 칸: 검수 칸이 옮겨 간 질문 검토 화면으로 가는 링크.
+  adminMarketReviewScreenCard: '질문 검토',
+  adminMarketReviewScreenCardHint:
+    '사용자 노출 미리보기, 자동 검증, 운영 설정과 승인·반려·되돌리기, 검수 기록은 질문 검토 화면에 있습니다.',
+  adminMarketReviewScreenOpen: '질문 검토 화면 열기',
   adminMarketReviewsEmpty: '검수를 기다리는 시장이 없습니다.',
   adminMarketReviewsColTitle: '질문',
   adminMarketReviewsColCategory: '카테고리',
@@ -6459,9 +6498,9 @@ export const copy = {
   adminSeedOpeningApproveResults: '열리지 않은 시장',
   adminSeedOpeningNotInBatch: '이 묶음의 검수가 아닙니다.',
   // 일괄 승인은 경고 무시 사유를 받지 않는다(#402, ADR-0224): 자동 검증이 경고한 시장은 검수 중으로 남아
-  // 시장 상세에서 하나씩 승인한다. 오류는 시장 하나의 승인처럼 거절한다.
+  // 그 시장의 질문 검토 화면에서 하나씩 승인한다(#403, ADR-0225). 오류는 시장 하나의 승인처럼 거절한다.
   adminSeedOpeningValidationWarnings:
-    '자동 검증 경고가 있어 일괄 승인하지 않았습니다. 시장 상세에서 경고 무시 사유를 적어 승인해 주세요.',
+    '자동 검증 경고가 있어 일괄 승인하지 않았습니다. 시장의 질문 검토 화면에서 경고 무시 사유를 적어 승인해 주세요.',
   adminSeedOpeningWaitNotDue: '예정 개장 시각 전',
   adminSeedOpeningWaitPending: '개장 작업을 기다리는 중',
 } as const;

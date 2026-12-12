@@ -1,13 +1,20 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
+  COMPARISON_KINDS,
+  EXCEPTION_CASES,
+  KNOWN_RESULT_DATES,
+  LEAD_CLOSE_GAP_UNDECIDED,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_STATUSES,
   MARKET_VALIDATION_CHECKS,
   type MarketReviewChecklistItem,
+  type MarketValidationCheckCode,
   type MarketValidationRun,
   OPEN_AFTER_KNOWN_RESULT,
+  OPEN_ITEMS,
+  TIME_ORDER_RULES,
   validationSeverity,
   TIME_RULE_MESSAGES,
 } from '@buddha/shared';
@@ -15,13 +22,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ApiError, type MarketReviewLogEntry } from './api';
 import { formatKst } from './datetime';
-import { MARKET_STATUS_LABEL, REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from './market-admin';
+import {
+  MARKET_STATUS_LABEL,
+  OPEN_ITEM_LABEL,
+  REJECT_REASON_LABEL,
+  REVIEW_CHECK_LABEL,
+  VALIDATION_CHECK_LABEL,
+  validationDetailsText,
+} from './market-admin';
 import {
   REVIEW_CHECK_HINT,
   type ReviewParties,
   approveDraft,
   contentVersionLine,
   isSeedScheduled,
+  marketReviewScreenPath,
   rejectDraft,
   rejectReasonOf,
   rescheduleDraft,
@@ -35,6 +50,7 @@ import {
   scheduledCloseLapsed,
   showsReviewParties,
   validationBlocksApproval,
+  validationCheckRows,
   validationLine,
   validationWarns,
 } from './market-review';
@@ -739,5 +755,130 @@ describe('the 자동 검증 line (#402, ADR-0224)', () => {
     const names = MARKET_VALIDATION_CHECKS.map((check) => validationLine(run([check])));
     expect(new Set(names).size).toBe(MARKET_VALIDATION_CHECKS.length);
     for (const name of names) expect(name).toMatch(/[가-힣]/);
+  });
+});
+
+describe('the 자동 검증 card’s rows (#403, ADR-0225)', () => {
+  /** A failed check of `code` naming `details`. */
+  const failed = (code: MarketValidationCheckCode, details: string[]) => ({
+    check: code,
+    severity: validationSeverity(code),
+    passed: false,
+    details,
+  });
+  const text = (code: MarketValidationCheckCode, details: string[], gap: number | null = 60) =>
+    validationDetailsText(failed(code, details), gap);
+
+  it('lists every check in order, the errors then the warnings, with its mark and its name', () => {
+    const run: MarketValidationRun = {
+      version: 3,
+      ranAt: '2026-11-01T00:00:00.000Z',
+      result: 'errors',
+      // Out of order on purpose: the card keeps MARKET_VALIDATION_CHECKS's.
+      checks: [...MARKET_VALIDATION_CHECKS]
+        .reverse()
+        .map((code) =>
+          code === 'sourceUrl'
+            ? failed(code, ['primarySource'])
+            : code === 'exceptionCases'
+              ? failed(code, ['postpone'])
+              : { check: code, severity: validationSeverity(code), passed: true, details: [] },
+        ),
+    };
+    const rows = validationCheckRows(run, 60);
+    expect(rows.map((row) => row.check)).toEqual([...MARKET_VALIDATION_CHECKS]);
+    expect(rows.map((row) => row.label)).toEqual(
+      MARKET_VALIDATION_CHECKS.map((code) => VALIDATION_CHECK_LABEL[code]),
+    );
+    expect(rows.map((row) => row.severity)).toEqual([
+      'error',
+      'error',
+      'error',
+      'error',
+      'error',
+      'warning',
+      'warning',
+      'warning',
+    ]);
+    expect(rows.filter((row) => !row.passed).map((row) => [row.check, row.details])).toEqual([
+      ['sourceUrl', copy.openItemPrimarySource],
+      ['exceptionCases', copy.validationExceptionPostpone],
+    ]);
+    expect(rows.filter((row) => row.passed).every((row) => row.details === '')).toBe(true);
+  });
+
+  it('leaves out a check the run does not hold', () => {
+    const run: MarketValidationRun = {
+      version: 1,
+      ranAt: '2026-11-01T00:00:00.000Z',
+      result: 'passed',
+      checks: [{ check: 'timeOrder', severity: 'error', passed: true, details: [] }],
+    };
+    expect(validationCheckRows(run, null).map((row) => row.check)).toEqual(['timeOrder']);
+  });
+
+  it('says what each failed check found in the open-items notice’s words', () => {
+    expect(text('requiredItems', ['yesCondition', 'tags'])).toBe(
+      `${copy.openItemYesCondition} · ${copy.openItemTags}`,
+    );
+    expect(text('timeOrder', ['openBeforeClose', 'closeByJudgement'])).toBe(
+      `${copy.openItemRuleOpenBeforeClose} / ${copy.openItemRuleCloseByJudgement}`,
+    );
+    expect(text('leadClose', ['leadClose'], 90)).toBe(
+      `${copy.openItemRuleLeadCloseBefore} 90${copy.openItemRuleLeadCloseTail}`,
+    );
+    expect(text('leadClose', [LEAD_CLOSE_GAP_UNDECIDED], 90)).toBe(
+      copy.openItemRuleLeadCloseUndecided,
+    );
+    // No gap to name: the undecided line, as the notice says it.
+    expect(text('leadClose', ['leadClose'], null)).toBe(copy.openItemRuleLeadCloseUndecided);
+    expect(text('sourceUrl', ['primarySource', 'fallbackSources'])).toBe(
+      `${copy.openItemPrimarySource} · ${copy.openItemFallbackSources}`,
+    );
+    expect(text('knownResultByDate', ['eventDeadline', 'scheduledAnnouncementAt'])).toBe(
+      `${copy.openItemEventDeadline} · ${copy.openItemScheduledAnnouncementAt}`,
+    );
+    expect(
+      text('titleComparison', ['title:atLeast', 'yesCondition:over', 'yesCondition:atMost']),
+    ).toBe(
+      `${copy.openItemTitle}: ${copy.validationComparisonAtLeast} / ${copy.openItemYesCondition}: ` +
+        `${copy.validationComparisonOver}·${copy.validationComparisonAtMost}`,
+    );
+    expect(text('exceptionCases', ['cancel', 'unpublished'])).toBe(
+      `${copy.validationExceptionCancel} · ${copy.validationExceptionUnpublished}`,
+    );
+    expect(text('backgroundSentences', ['5'])).toBe(`${copy.validationSentenceCount} 5`);
+  });
+
+  it('names every detail the checks can hold, and leaves out one it does not know', () => {
+    for (const item of OPEN_ITEMS) {
+      expect(text('requiredItems', [item]), item).toBe(OPEN_ITEM_LABEL[item]);
+    }
+    for (const rule of TIME_ORDER_RULES) expect(text('timeOrder', [rule]), rule).not.toBe('');
+    for (const date of KNOWN_RESULT_DATES) {
+      expect(text('knownResultByDate', [date]), date).not.toBe('');
+    }
+    for (const kind of COMPARISON_KINDS) {
+      expect(text('titleComparison', [`title:${kind}`]), kind).toMatch(/[가-힣]/);
+    }
+    for (const exception of EXCEPTION_CASES) {
+      expect(text('exceptionCases', [exception]), exception).toMatch(/[가-힣]/);
+    }
+    // Unknown entries, an inherited key among them, are left out rather than shown raw.
+    expect(text('requiredItems', ['constructor', 'nothing', 'tags'])).toBe(copy.openItemTags);
+    expect(text('titleComparison', ['title:most', 'subtitle:over'])).toBe('');
+    expect(text('backgroundSentences', ['many'])).toBe('');
+    expect(text('leadClose', [])).toBe('');
+    // A passed check says nothing, whatever it holds.
+    expect(
+      validationDetailsText(
+        { check: 'requiredItems', severity: 'error', passed: true, details: ['tags'] },
+        60,
+      ),
+    ).toBe('');
+  });
+
+  it('opens the 질문 검토 화면 in the 질문 검토 area (ADR-0216 결정 3)', () => {
+    expect(marketReviewScreenPath('m1')).toBe('/admin/markets/reviews/m1');
   });
 });

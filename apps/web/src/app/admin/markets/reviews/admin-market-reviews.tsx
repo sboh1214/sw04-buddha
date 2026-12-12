@@ -16,16 +16,17 @@ import { copy } from '@/copy';
 import { useAdminMarketReviews } from '@/hooks/use-admin-markets';
 import { nicknameShown } from '@/lib/account-closure';
 import { formatKst } from '@/lib/datetime';
+import { marketReviewScreenPath } from '@/lib/market-review';
 
 /**
  * 검수 대기 (#78, ADR-0099): every market in REVIEW with its pending request, the one waiting
- * longest first, 20 per page with 더 보기 — the 승인·반려 of the queue is on each market's detail,
- * where the checklist is, and any one admin decides it, its creator, editors and submitter too
- * (ADR-0219; they are a record there). One row per market: the question (to its admin
- * detail), the category, who submitted it and when, who made it, the scheduled open and the close,
- * every time in KST as on every admin screen. In a ScrollArea so the seven columns scroll sideways
- * inside the page at 375px rather than widening it. A refresh that failed after rows exist keeps
- * them under a notice with 다시 시도; a 더 보기 that failed keeps them and says so above its button
+ * longest first, 20 per page with 더 보기 — the 승인·반려 of the queue is on each market's 질문 검토
+ * 화면 (#403, ADR-0225), where the checklist is, and any one admin decides it, its creator, editors
+ * and submitter too (ADR-0219; they are a record there). One row per market: the question (to its
+ * 질문 검토 화면), the category, who submitted it and when, who made it, the scheduled open and the
+ * close, every time in KST as on every admin screen. In a ScrollArea so the seven columns scroll
+ * sideways inside the page at 375px rather than widening it. A refresh that failed after rows exist
+ * keeps them under a notice with 다시 시도; a 더 보기 that failed keeps them and says so above its button
  * (`LoadMoreFailed`, owner decision 2026-10-20 7); only a first read that failed shows the error.
  */
 export function AdminMarketReviews() {
@@ -96,7 +97,7 @@ export function AdminMarketReviews() {
                     <Table.Cell minW="48" wordBreak="break-word">
                       <ChakraLink asChild fontWeight="semibold">
                         <NextLink
-                          href={`/admin/markets/${row.marketId}`}
+                          href={marketReviewScreenPath(row.marketId)}
                           data-testid={`admin-market-review-link-${row.marketId}`}
                         >
                           {row.title}

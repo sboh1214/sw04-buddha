@@ -141,7 +141,8 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await expect(page.getByTestId('admin-seed-opening')).toContainText(
         copy.adminSeedOpeningIntro,
       );
-      await page.goto(`/admin/markets/${soon.id}`);
+      // The 검수 note is the 질문 검토 화면's (#403, ADR-0225).
+      await page.goto(`/admin/markets/reviews/${soon.id}`);
       await expect(page.getByTestId('market-review-seed-scheduled')).toContainText(
         copy.adminMarketReviewSeedScheduledNote,
       );
@@ -310,10 +311,13 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
         await visitor.close();
       }
 
-      // --- admin 1, on a market's detail: 거래 중, its 검수 기록 naming admin 2's approval over
-      // admin 1's submission and the seed's 개장 예정 sent back to a draft by the prepare.
-      await page.goto(`/admin/markets/${a.id}`);
-      await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusOpen);
+      // --- admin 1, on a market's 질문 검토 화면 (#403): 거래 중, its 검수 기록 naming admin 2's
+      // approval over admin 1's submission and the seed's 개장 예정 sent back to a draft by the
+      // prepare.
+      await page.goto(`/admin/markets/reviews/${a.id}`);
+      await expect(page.getByTestId('market-review-screen-status')).toHaveText(
+        copy.marketStatusOpen,
+      );
       await expect(page.getByTestId('market-review-log-0')).toHaveAttribute(
         'data-type',
         'approved',

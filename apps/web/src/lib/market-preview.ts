@@ -49,42 +49,7 @@ export function toPreviewMarket(
   // path below. The field is a select, so there is no half-typed id to worry about.
   const category = categories.find((c) => c.id === body.categoryId);
   const imageUrl = body.imageUrl ?? null;
-  const history =
-    base !== undefined && isPublicMarketStatus(base.status)
-      ? {
-          lastPrice: base.lastPrice,
-          lastFillAt: base.lastFillAt,
-          status: base.status,
-          judgementDelayed: base.judgementDelayed,
-          disputeUnderReview: base.disputeUnderReview,
-          volumeCoin: base.volumeCoin,
-          tradeCount: base.tradeCount,
-          traderCount: base.traderCount,
-          statsRevision: base.statsRevision,
-          openAt: base.openAt,
-          createdAt: base.createdAt,
-          resolvedResult: base.resolvedResult,
-          judgementVersion: base.judgementVersion,
-          disputeDeadline: base.disputeDeadline,
-          disputeOpen: base.disputeOpen,
-        }
-      : {
-          lastPrice: null,
-          lastFillAt: null,
-          status: 'open' as const,
-          judgementDelayed: false,
-          disputeUnderReview: false,
-          volumeCoin: '0',
-          tradeCount: 0,
-          traderCount: 0,
-          statsRevision: '0',
-          openAt: null,
-          createdAt: '',
-          resolvedResult: null,
-          judgementVersion: null,
-          disputeDeadline: null,
-          disputeOpen: false,
-        };
+  const history = previewHistory(base);
   return {
     id: PREVIEW_ID,
     slug: body.slug ?? PREVIEW_SLUG,
@@ -106,6 +71,78 @@ export function toPreviewMarket(
     scheduledOpenAt: body.scheduledOpenAt ?? null,
     ...history,
   };
+}
+
+/** The part of a card's row the form cannot express (`toPreviewMarket`): its history. */
+type PreviewHistory = Pick<
+  MarketSummary,
+  | 'lastPrice'
+  | 'lastFillAt'
+  | 'status'
+  | 'judgementDelayed'
+  | 'disputeUnderReview'
+  | 'volumeCoin'
+  | 'tradeCount'
+  | 'traderCount'
+  | 'statsRevision'
+  | 'openAt'
+  | 'createdAt'
+  | 'resolvedResult'
+  | 'judgementVersion'
+  | 'disputeDeadline'
+  | 'disputeOpen'
+>;
+
+/**
+ * The history a preview card draws: `base`'s own while visitors can see it, else the placeholders
+ * true of a market that has never been public (`toPreviewMarket` says why each is what it is).
+ */
+function previewHistory(base: MarketSummary | undefined): PreviewHistory {
+  return base !== undefined && isPublicMarketStatus(base.status)
+    ? {
+        lastPrice: base.lastPrice,
+        lastFillAt: base.lastFillAt,
+        status: base.status,
+        judgementDelayed: base.judgementDelayed,
+        disputeUnderReview: base.disputeUnderReview,
+        volumeCoin: base.volumeCoin,
+        tradeCount: base.tradeCount,
+        traderCount: base.traderCount,
+        statsRevision: base.statsRevision,
+        openAt: base.openAt,
+        createdAt: base.createdAt,
+        resolvedResult: base.resolvedResult,
+        judgementVersion: base.judgementVersion,
+        disputeDeadline: base.disputeDeadline,
+        disputeOpen: base.disputeOpen,
+      }
+    : {
+        lastPrice: null,
+        lastFillAt: null,
+        status: 'open' as const,
+        judgementDelayed: false,
+        disputeUnderReview: false,
+        volumeCoin: '0',
+        tradeCount: 0,
+        traderCount: 0,
+        statsRevision: '0',
+        openAt: null,
+        createdAt: '',
+        resolvedResult: null,
+        judgementVersion: null,
+        disputeDeadline: null,
+        disputeOpen: false,
+      };
+}
+
+/**
+ * A stored market's card as the 질문 검토 화면's 사용자 노출 미리보기 draws it (#403, ADR-0225): the
+ * row as saved — its title, category, image and times — with the history `toPreviewMarket` gives
+ * the form's, so a draft or a market in review reads as the card it is being made into (체결 없음,
+ * '참여자 0', never the admin's 초안 or 검수 중) and a public one as the card visitors see now.
+ */
+export function toReviewPreviewMarket(market: MarketSummary): MarketSummary {
+  return { ...market, statusEventId: null, ...previewHistory(market) };
 }
 
 /**

@@ -28,13 +28,13 @@ import {
 import {
   contentVersionLine,
   isSeedScheduled,
+  marketReviewScreenPath,
   reviewActorName,
   reviewLogRows,
   reviewParties,
   scheduledCloseLapsed,
   showsReviewParties,
   validationBlocksApproval,
-  validationLine,
 } from '@/lib/market-review';
 import { type ReviewDialogKind, ReviewDialog } from './market-review-dialogs';
 
@@ -93,10 +93,47 @@ export function SubmitReviewButton({ market }: { market: AdminMarket }) {
 }
 
 /**
+ * 질문 검토 on the admin detail (#403, ADR-0225): the 검수 칸 moved to the 질문 검토 화면, and this
+ * card, in its old place and in every status, says what is there and opens it. 검수 제출 and the
+ * open-items notice stay on the detail, beside the edit form they answer.
+ */
+export function MarketReviewScreenCard({ market }: { market: AdminMarket }) {
+  return (
+    <Card.Root data-testid="market-review-screen-card" data-status={market.status}>
+      <Card.Header>
+        <Text fontWeight="semibold">{copy.adminMarketReviewScreenCard}</Text>
+      </Card.Header>
+      <Card.Body>
+        <Stack gap="2" align="flex-start">
+          <Text fontSize="sm" color="fg.muted">
+            {copy.adminMarketReviewScreenCardHint}
+          </Text>
+          <ChakraLink
+            asChild
+            fontSize="sm"
+            fontWeight="medium"
+            colorPalette="brand"
+            color="colorPalette.fg"
+          >
+            <NextLink
+              href={marketReviewScreenPath(market.id)}
+              data-testid="market-review-screen-link"
+            >
+              {copy.adminMarketReviewScreenOpen}
+            </NextLink>
+          </ChakraLink>
+        </Stack>
+      </Card.Body>
+    </Card.Root>
+  );
+}
+
+/**
  * 검수 (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6), in every status: what the review asks
  * of the admin on screen (`ReviewPanelBody`) and the dialog it opened, held for that admin
  * (`useHeldForOperator`, ADR-0092 answer 1) — once `['me']` turns from A to B in place, the dialog
- * closes with what A checked and typed.
+ * closes with what A checked and typed. The 질문 검토 화면's 승인 칸 (#403, ADR-0225), last of its
+ * right-hand column; the admin detail links there in its place.
  */
 export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; readAt: number }) {
   const operatorId = useOperatorId();
@@ -113,12 +150,13 @@ export function MarketReviewPanel({ market, readAt }: { market: AdminMarket; rea
 
 /**
  * The panel as drawn for `operatorId` (undefined until `GET /me` answers):
- * - 초안 and 검수 중: the 자동 검증 of the current version in one line (#402, ADR-0224; the panel's
- *   redesign is P10's) — its result and the checks that failed.
+ * - every status: the 내용 버전 an approval names (#399). The 자동 검증 of that version is the card
+ *   above it on the 질문 검토 화면 (#402, #403; `MarketValidationCard`).
  * - 검수 중: who submitted it and when, that the content is locked; 승인, 반려 and 초안으로
  *   되돌리기 for any admin — the creator, an editor and the submitter too (ADR-0219: the review is
- *   one admin's) — 승인 off while the 자동 검증 finds an error (M15-D9); the markets with the same
- *   YES condition and event deadline (the 중복 aid, each to its admin detail).
+ *   one admin's) — 승인 off while the 자동 검증 finds an error (M15-D9; a warning asks its 경고 무시
+ *   사유 in the dialog); the markets with the same YES condition and event deadline (the 중복 aid,
+ *   each to its admin detail).
  * - 개장 예정: that it opens by itself at its scheduled open (#21, ADR-0100) and the content is
  *   locked — or, read still 개장 예정 once its close had passed (`scheduledCloseLapsed` at `readAt`;
  *   the detail re-reads it at the close, `scheduledMarketPollDelay`), the warning that it will not
@@ -150,7 +188,6 @@ export function ReviewPanelBody({
   const revertable = status === 'review' || status === 'scheduled';
   const seed = isSeedScheduled(market);
   const closeLapsed = scheduledCloseLapsed(market, readAt);
-  const validation = validationLine(review.validation);
   return (
     <Card.Root data-testid="market-review" data-status={status}>
       <Card.Header>
@@ -158,20 +195,10 @@ export function ReviewPanelBody({
       </Card.Header>
       <Card.Body>
         <Stack gap="5">
-          {/* The 내용 버전 an approval names, and what made it (#399; one line until P10). */}
+          {/* The 내용 버전 an approval names, and what made it (#399). */}
           <Text fontSize="sm" data-testid="market-review-content-version">
             {contentVersionLine(review.contentVersion)}
           </Text>
-          {/* 자동 검증 of that version (#402; one line until P10): the approval is off on an error. */}
-          {validation !== null && (
-            <Text
-              fontSize="sm"
-              data-testid="market-review-validation"
-              data-result={review.validation?.result}
-            >
-              {validation}
-            </Text>
-          )}
           {status === 'review' && review.pending !== null && (
             <Alert.Root status="info" role="status" data-testid="market-review-pending">
               <Alert.Indicator />
