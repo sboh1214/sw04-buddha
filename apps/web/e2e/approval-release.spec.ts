@@ -147,6 +147,37 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
       await expect(entry).toContainText(why);
       // Public no more: a 검수 중 market is no public market.
       expect((await page.request.get(`/api/v1/markets/${market.slug}`)).status()).toBe(404);
+
+      // --- in review again, an edit names why too (ADR-0226 I-10; ADR-0093 결정 3 #78): the next
+      // version, the request as it is, no release.
+      await page.goto(`/admin/markets/${market.id}`);
+      await expect(status).toHaveText(copy.marketStatusReview);
+      await expect(page.getByTestId('market-edit-review-note')).toHaveText(
+        copy.adminMarketEditReviewNote,
+      );
+      await page.getByTestId('market-no-condition').fill(`${market.ruleItems.noCondition} (고침)`);
+      await page.getByTestId('market-save').click();
+      await expect(page.getByText(copy.adminMarketEditReviewBody)).toBeVisible();
+      await expect(confirm).toBeDisabled();
+      const reviewWhy = `NO 조건을 맞춥니다 ${market.tag}`;
+      await page.getByTestId('market-edit-reason').fill(reviewWhy);
+      const edit = page.waitForRequest(
+        (request) =>
+          request.method() === 'PATCH' &&
+          new URL(request.url()).pathname === `/api/v1/admin/markets/${market.id}`,
+      );
+      await confirm.click();
+      expect((await edit).postDataJSON()).toEqual({
+        noCondition: `${market.ruleItems.noCondition} (고침)`,
+        reason: reviewWhy,
+        expectedAccountId: await accountIdOf(admin),
+      });
+      await expect(page.getByText(copy.adminMarketSaved, { exact: true })).toBeVisible();
+      await expect(status).toHaveText(copy.marketStatusReview);
+      const edited = await adminMarketOf(admin, market.id);
+      expect(edited.review.contentVersion.version).toBe(version + 2);
+      expect(edited.review.pending?.requestId).toBe(released.review.pending?.requestId);
+      expect(edited.review.log[0]?.type).toBe('approval_released');
     } finally {
       await sendBackToDraft(admin, market.id);
     }

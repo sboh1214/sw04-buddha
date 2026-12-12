@@ -14,6 +14,7 @@ import {
   type MarketValidationRun,
   OPEN_AFTER_KNOWN_RESULT,
   OPEN_TIMING_REQUIRED,
+  SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
   SEED_OPENING_BATCH_REVIEW,
   OPEN_ITEMS,
@@ -771,6 +772,18 @@ describe('reviewFailure', () => {
     expect(copy.errMarketReviewVersionNotLatest).not.toContain('다른 관리자');
     // A `version` the body lacked (a body this screen never sends): read again, no 'not latest'.
     expect(invalid('version', 'Invalid input: expected number, received undefined')).toEqual({
+      kind: 'alert',
+      message: copy.errMarketInvalid,
+      refresh: true,
+    });
+    // #404 (ADR-0226 I-6): the stored scheduled open moved since the dialog read it — read again,
+    // and the dialog holds its confirm saying the same.
+    expect(invalid('expectedScheduledOpenAt', SCHEDULED_OPEN_MOVED)).toEqual({
+      kind: 'alert',
+      message: copy.adminMarketReviewOpenMoved,
+      refresh: true,
+    });
+    expect(invalid('expectedScheduledOpenAt', 'Invalid ISO datetime')).toEqual({
       kind: 'alert',
       message: copy.errMarketInvalid,
       refresh: true,

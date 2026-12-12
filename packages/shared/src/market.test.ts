@@ -1335,10 +1335,11 @@ describe('createMarketBodySchema', () => {
       'slug',
     ];
     expect(Object.keys(createMarketBodySchema.shape)).toEqual([...fields, 'expectedAccountId']);
-    // An edit's reason, asked when it releases an approval (#404, ADR-0226 I-10).
+    // An edit's reason, asked after the submission, and the release it knows of (#404, I-10).
     expect(Object.keys(updateMarketBodySchema.shape)).toEqual([
       ...fields,
       'reason',
+      'releaseApproval',
       'expectedAccountId',
     ]);
   });
@@ -1348,6 +1349,17 @@ describe('createMarketBodySchema', () => {
       updateMarketBodySchema.parse({ title: '바뀐 제목', reason: '기준을 바로잡음', ...account }),
     ).toEqual({ title: '바뀐 제목', reason: '기준을 바로잡음', ...account });
     expect(updateMarketBodySchema.safeParse({ reason: '사유만', ...account }).success).toBe(false);
+    // The release it knows of rides with a field too, never alone, and is a boolean.
+    expect(
+      updateMarketBodySchema.parse({ title: '바뀐 제목', releaseApproval: true, ...account }),
+    ).toEqual({ title: '바뀐 제목', releaseApproval: true, ...account });
+    expect(
+      updateMarketBodySchema.safeParse({ reason: '사유만', releaseApproval: true, ...account })
+        .success,
+    ).toBe(false);
+    expect(
+      updateMarketBodySchema.safeParse({ title: 'x', releaseApproval: 'yes', ...account }).success,
+    ).toBe(false);
     expect(
       updateMarketBodySchema.safeParse({ title: '바뀐 제목', reason: '', ...account }).success,
     ).toBe(false);

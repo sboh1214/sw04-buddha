@@ -16,7 +16,9 @@ import {
   type OpenItem,
   PUBLIC_MARKET_STATUSES,
   RELEASE_REASON_REQUIRED,
+  REVIEW_CHANGE_REASON_REQUIRED,
   RULE_VERSION_ITEMS,
+  SCHEDULED_OPEN_CHANGE_WITH_REASON,
   SEED_OPENING_BATCH_REVIEW,
   SETTLEMENT_STEPS,
   SETTLEMENT_STEP_STATUSES,
@@ -1445,6 +1447,22 @@ describe('transitionErrorMessage', () => {
         ]),
       ),
     ).toBe(copy.errMarketReleaseReason);
+    // ... or one that names a reason but not the release: read in review, approved since.
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['releaseApproval'], message: RELEASE_REASON_REQUIRED },
+        ]),
+      ),
+    ).toBe(copy.errMarketReleaseReason);
+    // A change after the submission names a reason: read as a draft, submitted since.
+    expect(
+      transitionErrorMessage(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['reason'], message: REVIEW_CHANGE_REASON_REQUIRED },
+        ]),
+      ),
+    ).toBe(copy.errMarketReviewChangeReason);
     expect(
       transitionErrorMessage(
         apiError(400, 'VALIDATION_ERROR', 'x', [{ path: ['reason'], message: 'too long' }]),
@@ -1458,6 +1476,15 @@ describe('transitionErrorMessage', () => {
         ]),
       ),
     ).toEqual({ field: 'scheduledOpenAt', message: copy.errMarketSeedBatchReview });
+    // #404 (M15-D10·D11): an approved market's scheduled open moves by the reschedule — the
+    // market was approved after the form read it; the form puts its input back (`restoreFixedOpen`).
+    expect(
+      marketFormError(
+        apiError(400, 'VALIDATION_ERROR', 'x', [
+          { path: ['scheduledOpenAt'], message: SCHEDULED_OPEN_CHANGE_WITH_REASON },
+        ]),
+      ),
+    ).toEqual({ field: 'scheduledOpenAt', message: copy.errMarketScheduledOpenWithReason });
   });
 
   it('names no 판정 field: the judgement’s refusals are its own since #152', () => {

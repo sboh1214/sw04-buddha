@@ -15,6 +15,7 @@ import {
   OPEN_TIMING_REQUIRED,
   type OpenTiming,
   REVIEW_VERSION_NOT_LATEST,
+  SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
   SEED_OPENING_BATCH_REVIEW,
   TIME_RULE_MESSAGES,
@@ -684,8 +685,9 @@ export type ReviewField =
  * - `alert`: in the dialog, which stays — APPROVAL_NOT_ALLOWED by its reason, OPEN_ITEMS_MISSING at
  *   the approval ('…초안으로 되돌려 고쳐 주세요: 카테고리'), MARKET_VALIDATION_FAILED by its checks
  *   (#402: '…초안으로 되돌려 고쳐 주세요: 판정 출처 URL 누락'), a close already passed, a status another
- *   admin moved, the market gone, a session ended or a role revoked, a request that never reached
- *   the API. `refresh` when the screen behind is out of date: the caller reads the detail again;
+ *   admin moved, a scheduled open another admin moved (#404), the market gone, a session ended or
+ *   a role revoked, a request that never reached the API. `refresh` when the screen behind is out
+ *   of date: the caller reads the detail again;
  * - `toast`: the cookie of another account (ADR-0092): nothing was done, the dialog closes — the
  *   page drops it once the session names the admin really signed in — and the session is asked
  *   again.
@@ -751,6 +753,12 @@ export function reviewFailure(error: unknown): ReviewFailure {
       case 'version':
         return validationMessage(error) === REVIEW_VERSION_NOT_LATEST
           ? alert(copy.errMarketReviewVersionNotLatest, true)
+          : alert(copy.errMarketInvalid, true);
+      // #404 (ADR-0226 I-6): the stored scheduled open moved after the dialog read it (an edit in
+      // review makes no new version) — read it again; the dialog then holds its confirm.
+      case 'expectedScheduledOpenAt':
+        return validationMessage(error) === SCHEDULED_OPEN_MOVED
+          ? alert(copy.adminMarketReviewOpenMoved, true)
           : alert(copy.errMarketInvalid, true);
       case 'closeAt':
         return alert(copy.errMarketReviewCloseAtPassed, true);

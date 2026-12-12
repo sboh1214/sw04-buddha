@@ -41,8 +41,10 @@ import {
   OPEN_AFTER_KNOWN_RESULT,
   OPEN_TIMING_REQUIRED,
   RELEASE_REASON_REQUIRED,
+  REVIEW_CHANGE_REASON_REQUIRED,
   SEED_OPENING_BATCH_REVIEW,
   SCHEDULED_OPEN_CHANGE_WITH_REASON,
+  SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
   WARNING_REASON_REQUIRED,
   failedChecks,
@@ -1039,16 +1041,20 @@ export class MarketAdminService {
    *   request stays as it is. Its 자동 검증 run is stored as a draft's (`recordDraftRun`). A market
    *   whose pending request a seed batch's prepare opened (ADR-0213) keeps the scheduled open that
    *   prepare checked: another is refused on `scheduledOpenAt`, SEED_OPENING_BATCH_REVIEW (ADR-0226
-   *   I-9).
+   *   I-9). A change of a version item or of the scheduled open needs a `reason`
+   *   (REVIEW_CHANGE_REASON_REQUIRED, ADR-0226 I-10: ADR-0093 decision 3 '#78 검수 제출 뒤의 변경에는
+   *   사유가 필수', M15-D10 '예정 개장 시각과 담당자는 사유를 남기고'), kept in `market_update`.
    * - An approved SCHEDULED market accepts its 내용 버전 items — CONTENT_VERSION_ITEMS but the
    *   liquidity, which is `setLiquidity`'s — and its category, tags and image. A change of a
    *   version item needs a `reason` (RELEASE_REASON_REQUIRED, ADR-0226 I-10: ADR-0093 decision 3)
-   *   and first releases the approval (`releaseApproval`: SCHEDULED → REVIEW, a new review
-   *   request, `approval_released` with the reason), then is written as REVIEW's, at the request's
-   *   instant; the category, the tags and the image release nothing (no version items) and ask no
-   *   reason, and keep one tag at least ('required while open': it is public as 개장 예정). Its
-   *   scheduled open moves by `reschedule`, with a reason and the approval kept (M15-D10·D11):
-   *   another instant is refused on `scheduledOpenAt`, SCHEDULED_OPEN_CHANGE_WITH_REASON; its slug
+   *   and the body's `releaseApproval` true (else refused on it, RELEASE_REASON_REQUIRED: a form
+   *   read in REVIEW sends a reason too), and first releases the approval (the method
+   *   `releaseApproval`: SCHEDULED → REVIEW, a new review request, `approval_released` with the
+   *   reason), then is written as REVIEW's, at the request's instant; the category, the tags and
+   *   the image release nothing (no version items) and ask no reason, and keep one tag at least
+   *   ('required while open': it is public as 개장 예정). Its scheduled open moves by
+   *   `reschedule`, with a reason and the approval kept (M15-D10·D11): another instant is refused
+   *   on `scheduledOpenAt`, SCHEDULED_OPEN_CHANGE_WITH_REASON; its slug
    *   stays, as an open market's (a public address). A seed 개장 예정 market (ADR-0210) is refused
    *   on `status`, 'seed scheduled': nothing reviewed it, so it is edited as a draft after 되돌리기.
    * - The 담당 관리자 changes past the draft with a reason (`changeAssignedAdmin`, M15-D10·D14):
@@ -1073,8 +1079,9 @@ export class MarketAdminService {
    *
    * Refusals come in this order: status (a seed 개장 예정 market's 'seed scheduled' first), slug
    * after the open or while SCHEDULED, the 담당 관리자 past the draft, a version item changed after
-   * the open, tags, a SCHEDULED market's scheduled open, a seed batch's in REVIEW, a release
-   * without a reason, a switch condition with no fallback source (`assertFallbackCondition`),
+   * the open, tags, a SCHEDULED market's scheduled open, a seed batch's in REVIEW, a REVIEW
+   * change without a reason, a release without a reason or `releaseApproval`, a switch
+   * condition with no fallback source (`assertFallbackCondition`),
    * category, a close time not in the future, the order, and last a taken slug (the unique index,
    * at the UPDATE). Each is thrown before the release's writes but the last three, which the
    * transaction rolls back with them. A `reason` sent with any other edit is recorded with it
@@ -1267,14 +1274,39 @@ export class MarketAdminService {
         SEED_OPENING_BATCH_REVIEW,
       );
     }
-    // #404 (ADR-0226 I-10; ADR-0093 decision 3 '검수 제출 뒤의 변경에는 사유가 필수'): an edit that
-    // releases an approval takes the 개장 예정 market off, as a 되돌리기 does, so it names why.
-    if (scheduled && contentChanges.length > 0 && body.reason === undefined) {
+    // #404 (ADR-0226 I-10; ADR-0093 decision 3 '검수 제출 뒤의 변경에는 사유가 필수', M15-D10 '예정
+    // 개장 시각과 담당자는 사유를 남기고'): a change after the submission names why — in REVIEW a new
+    // 내용 버전 or another scheduled open, ...
+    if (
+      current.status === 'review' &&
+      (contentChanges.length > 0 ||
+        !sameTimeItem('scheduledOpenAt', times.scheduledOpenAt, storedTimes.scheduledOpenAt)) &&
+      body.reason === undefined
+    ) {
       throw fieldError(
         'reason',
-        'An edit that releases the approval needs a reason',
-        RELEASE_REASON_REQUIRED,
+        'An edit after the submission needs a reason',
+        REVIEW_CHANGE_REASON_REQUIRED,
       );
+    }
+    // ... and an edit that releases an approval, which takes the 개장 예정 market off as a 되돌리기
+    // does. It says it knows of the release too: a form read in REVIEW names a reason as well, and
+    // must not release an approval given since (as the liquidity setting's, `setLiquidity`).
+    if (scheduled && contentChanges.length > 0) {
+      if (body.reason === undefined) {
+        throw fieldError(
+          'reason',
+          'An edit that releases the approval needs a reason',
+          RELEASE_REASON_REQUIRED,
+        );
+      }
+      if (body.releaseApproval !== true) {
+        throw fieldError(
+          'releaseApproval',
+          'An edit that releases the approval says so',
+          RELEASE_REASON_REQUIRED,
+        );
+      }
     }
     if (
       !afterOpen &&
@@ -1575,7 +1607,10 @@ export class MarketAdminService {
    * (`assertReviewedRequest`: a market sent back and submitted again is a new request) — and, a
    * seed batch's (ADR-0213), still pinning the market's liquidity version (#404, ADR-0226 I-9:
    * refused on `requestId`, SEED_OPENING_BATCH_REVIEW, else the open's allocation would refuse the
-   * market for good) — then the open-items check again at the gap the submission stored — a
+   * market for good) — then, sent, the stored scheduled open the screen read
+   * (`expectedScheduledOpenAt`, #404, ADR-0226 I-6: an edit in REVIEW moves it without a new 내용
+   * 버전; another is refused on it, SCHEDULED_OPEN_MOVED, so a 예약 default read before never puts
+   * the old instant back) — then the open-items check again at the gap the submission stored — a
    * category hidden since refuses it (OPEN_ITEMS_MISSING) — and a close still ahead (`closeAt`).
    * Then the 자동 검증 of the version approved at the decision instant (#402, ADR-0224; M15-D9): an
    * error refuses the approval whatever is sent (MARKET_VALIDATION_FAILED — past the checks above,
@@ -1657,6 +1692,22 @@ export class MarketAdminService {
           'requestId',
           'The request pins a liquidity version the market no longer has',
           SEED_OPENING_BATCH_REVIEW,
+        );
+      }
+      // #404 (ADR-0226 I-6): the stored scheduled open the screen read, under the market lock — an
+      // edit in REVIEW moves it without a new 내용 버전, which `version` would have caught.
+      if (
+        body.expectedScheduledOpenAt !== undefined &&
+        !sameTimeItem(
+          'scheduledOpenAt',
+          body.expectedScheduledOpenAt,
+          current.scheduledOpenAt?.toISOString() ?? null,
+        )
+      ) {
+        throw fieldError(
+          'expectedScheduledOpenAt',
+          'The scheduled open moved since the screen read it',
+          SCHEDULED_OPEN_MOVED,
         );
       }
       // #404 (M15-D11): with no scheduled open stored, the approval chooses one.

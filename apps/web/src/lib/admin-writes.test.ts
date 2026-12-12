@@ -45,8 +45,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     // registration and another admin's approval, below)
     // 수정, at once and after the open market's confirmation
     '.mutateAsync({ ...body, expectedAccountId: operatorId })',
-    // an approved market's with its reason when it releases the approval (#404, ADR-0226 I-10)
-    'update.mutate({\n              ...pending,\n              ...(releasing ? { reason: reason.reason } : {}),\n              expectedAccountId: operatorId,\n            });',
+    // with its reason after the submission, and an approved market's saying it releases the
+    // approval (#404, ADR-0226 I-10)
+    'update.mutate({\n              ...pending.body,\n              ...(asksReason ? { reason: reason.reason } : {}),\n              ...(releasing ? { releaseApproval: true } : {}),\n              expectedAccountId: operatorId,\n            });',
     // 관련 시장: the link's body, the unlink's query
     'body: { marketId: relatedId, expectedAccountId: by },',
     'query: { expectedAccountId: by },',
@@ -64,9 +65,9 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.POST('/api/v1/admin/markets/{id}/submit', {\n          params: { path: { id: market.id } },\n          body: { expectedAccountId },",
   ],
   '../app/admin/markets/[id]/market-review-dialogs.tsx': [
-    // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224); its 공개 방식, and the 예약
-    // time with 예약 alone (#404, M15-D11)
-    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...(warningReason === undefined ? {} : { warningReason }),\n            openTiming,\n            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),\n            expectedAccountId: by,\n          },',
+    // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224); its 공개 방식, the 예약
+    // time with 예약 alone (#404, M15-D11) and the stored scheduled open it read (ADR-0226 I-6)
+    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...(warningReason === undefined ? {} : { warningReason }),\n            openTiming,\n            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),\n            expectedScheduledOpenAt,\n            expectedAccountId: by,\n          },',
     'body: { requestId, rejectReason, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
     'body: { scheduledOpenAt, reason, expectedAccountId: by },',

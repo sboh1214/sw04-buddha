@@ -591,6 +591,8 @@ test.describe('개설 검수', () => {
         reason,
         openTiming: 'scheduled',
         scheduledOpenAt: new Date(scheduledOpenAt).toISOString(),
+        // The stored scheduled open the dialog read, which the server compares (ADR-0226 I-6).
+        expectedScheduledOpenAt: new Date(scheduledOpenAt).toISOString(),
         expectedAccountId: second.id,
       });
       await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();
@@ -1217,6 +1219,7 @@ test.describe('개설 검수', () => {
         reason,
         openTiming: 'scheduled',
         scheduledOpenAt: new Date(present(requested.scheduledOpenAt)).toISOString(),
+        expectedScheduledOpenAt: requested.scheduledOpenAt,
         expectedAccountId: first.id,
       });
       await expect(page.getByText(copy.adminMarketReviewApproved)).toBeVisible();
@@ -1387,6 +1390,7 @@ test.describe('개설 검수', () => {
         // #404 (ADR-0226): the dialog opens on 예약 at the stored scheduled open, an hour ahead.
         openTiming: 'scheduled',
         scheduledOpenAt: requested.scheduledOpenAt,
+        expectedScheduledOpenAt: requested.scheduledOpenAt,
         expectedAccountId: second.id,
       });
       await expect(secondPage.getByText(copy.adminMarketReviewApproved)).toBeVisible();

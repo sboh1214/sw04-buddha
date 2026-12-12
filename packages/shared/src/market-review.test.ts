@@ -258,6 +258,19 @@ describe('approveMarketReviewBodySchema', () => {
     ).toEqual(['scheduledOpenAt']);
   });
 
+  it('takes the stored scheduled open its screen read, none included (#404, ADR-0226 I-6)', () => {
+    for (const expectedScheduledOpenAt of [at, null]) {
+      expect(
+        approveMarketReviewBodySchema.parse({ ...body, expectedScheduledOpenAt })
+          .expectedScheduledOpenAt,
+      ).toBe(expectedScheduledOpenAt);
+    }
+    expect(approveMarketReviewBodySchema.parse(body)).not.toHaveProperty('expectedScheduledOpenAt');
+    expect(
+      paths(approveMarketReviewBodySchema.safeParse({ ...body, expectedScheduledOpenAt: 'now' })),
+    ).toEqual(['expectedScheduledOpenAt']);
+  });
+
   it('names the request its admin reviewed (Codex review of #78)', () => {
     // Any casing reads as the stored, lower-case id.
     expect(

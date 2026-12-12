@@ -258,9 +258,10 @@ export class AdminMarketsController {
     operationId: 'adminUpdateMarket',
     summary:
       'Edit a draft or a market in review (any field but, in review, the assigned admin: a ' +
-      'content change makes the next content version and the pending review stays), an ' +
-      'approved scheduled market (its content with a reason — the edit releases the approval ' +
-      'first, scheduled → review with a new review request — and its category, tags and image, ' +
+      'content change makes the next content version and the pending review stays, and a ' +
+      'content or scheduled-open change needs a reason), an approved scheduled market (its ' +
+      'content with a reason and releaseApproval — the edit releases the approval first, ' +
+      'scheduled → review with a new review request — and its category, tags and image, ' +
       'which release nothing; its scheduled open moves by reschedule and its slug stays), or an ' +
       'open or paused market (its category, tags and image only: slug refused naming the ' +
       'field, no tags refused naming tags, and its title, rule items and times — its rule ' +
@@ -281,10 +282,13 @@ export class AdminMarketsController {
   // the open (#404, ADR-0226): `status` 'seed scheduled' for a seed-scheduled market; `slug`
   // while scheduled; `assignedAdminId` 'change with a reason' past the draft; `scheduledOpenAt`
   // 'change with a reason' for a scheduled market's other open, and 'seed batch review' for a
-  // market in review whose pending request a seed batch's prepare opened; `reason` 'required to
-  // release the approval' for a scheduled market's content change without one. Order: status,
-  // slug, the assigned admin, a version item after the open, tags, the scheduled open, the
-  // reason, fallbackCondition, category, closeAt in the future, the order.
+  // market in review whose pending request a seed batch's prepare opened; `reason` 'required
+  // after the submission' for a change of a content item or of the scheduled open in review
+  // without one, and 'required to release the approval' for a scheduled market's content change
+  // without one; `releaseApproval` 'required to release the approval' for that change without
+  // releaseApproval true. Order: status, slug, the assigned admin, a version item after the open,
+  // tags, the scheduled open, the reason, releaseApproval, fallbackCondition, category, closeAt
+  // in the future, the order.
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminUpdateMarket(
     @CurrentUser() admin: SessionUser,
@@ -345,7 +349,8 @@ export class AdminMarketsController {
       'ahead of the decision, before the close and before the event deadline and the ' +
       'announcement; the market becomes public as scheduled and the worker opens it. Without ' +
       'openTiming the stored scheduled open is kept (a market with none is refused), and one ' +
-      'already passed opens the market at once (status open)',
+      'already passed opens the market at once (status open). expectedScheduledOpenAt, sent, ' +
+      'must still be the stored scheduled open',
   })
   @ApiData(adminMarketSchema)
   // VALIDATION_ERROR names, from the body, `requestId`, `version`, `checklist` ('every item must
@@ -356,7 +361,9 @@ export class AdminMarketsController {
   // and `warningReason` (WARNING_REASON_REQUIRED: the version has warnings, #402). #404 (ADR-0226):
   // `scheduledOpenAt` 'required' with openTiming scheduled and 'only with a scheduled open timing'
   // otherwise (from the body); `requestId` 'seed batch review' when a seed batch's request pins a
-  // liquidity version the market no longer has; `openTiming` 'required without a scheduled open';
+  // liquidity version the market no longer has; `expectedScheduledOpenAt` 'moved since read'
+  // when it is sent and the stored scheduled open is another (an edit in review moved it);
+  // `openTiming` 'required without a scheduled open';
   // after the decision `scheduledOpenAt` 'must be in the future', the order rule ('must be before
   // closeAt') or 'at or after a date that shows the result known'.
   // APPROVAL_NOT_ALLOWED's `details[0]` is `{path: ['request'], message}`: `retracted`/`decided`

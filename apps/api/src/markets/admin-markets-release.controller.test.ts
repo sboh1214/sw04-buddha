@@ -36,7 +36,9 @@ import {
   OPEN_TIMING_REQUIRED,
   PRICE_PROTECTION_TICKS_SETTING,
   RELEASE_REASON_REQUIRED,
+  REVIEW_CHANGE_REASON_REQUIRED,
   REVIEW_VERSION_NOT_LATEST,
+  SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
   floorToMinute,
   marketChannel,
@@ -326,11 +328,24 @@ describe.skipIf(!hasTestInfra)(
       ]);
       expect((await marketRow(market.id)).status).toBe('scheduled');
       expect(await requestsFor(market.id)).toHaveLength(1);
+      // And it says it knows of the release: a reason alone is a form read in review, whose save
+      // names one too (I-10) — refused before anything is written.
+      const unaware = await patch(marketUrl(market.id), second, {
+        yesCondition,
+        reason: '기준 금리를 2.75%로 고친다',
+      });
+      expect(unaware.statusCode).toBe(400);
+      expect(errorOf(unaware).details).toEqual([
+        { path: ['releaseApproval'], message: RELEASE_REASON_REQUIRED },
+      ]);
+      expect((await marketRow(market.id)).status).toBe('scheduled');
+      expect(await requestsFor(market.id)).toHaveLength(1);
 
       await listening(market.id, async (received) => {
         const res = await patch(marketUrl(market.id), second, {
           yesCondition,
           reason: '기준 금리를 2.75%로 고친다',
+          releaseApproval: true,
         });
         expect(res.statusCode).toBe(200);
         const shown = detail(res);
@@ -589,14 +604,32 @@ describe.skipIf(!hasTestInfra)(
     });
 
     // --- an edit in REVIEW -----------------------------------------------------------------------
-    it('makes the next version of a market in review, its request pending as it is', async () => {
+    it('makes the next version of a market in review with a reason, its request pending as it is', async () => {
       const review = await submitted();
       const [request] = await requestsFor(review.id);
       const version = review.review.contentVersion.version;
+      // A change after the submission names why (ADR-0226 I-10; ADR-0093 decision 3 '#78'): a
+      // version item, or the scheduled open alone (M15-D10) — refused before anything is written.
+      for (const change of [{ title: '기준금리 2.75% 이하로 인하?' }, { scheduledOpenAt: null }]) {
+        const unexplained = await patch(marketUrl(review.id), second, change);
+        expect(unexplained.statusCode).toBe(400);
+        expect(errorOf(unexplained).details).toEqual([
+          { path: ['reason'], message: REVIEW_CHANGE_REASON_REQUIRED },
+        ]);
+      }
+      expect(await marketRow(review.id)).toMatchObject({
+        contentVersion: version,
+        scheduledOpenAt: new Date(review.scheduledOpenAt!),
+      });
+      // The slug, the category, the tags and the image are neither: no reason asked.
+      const slugged = await patch(marketUrl(review.id), second, { slug: 'bok-rate-cut' });
+      expect(slugged.statusCode).toBe(200);
+      expect(detail(slugged).review.contentVersion.version).toBe(version);
+      const why = '질문의 기준 금리를 바로잡는다';
       const res = await patch(marketUrl(review.id), second, {
         title: '기준금리 2.75% 이하로 인하?',
         scheduledOpenAt: null,
-        slug: 'bok-rate-cut',
+        reason: why,
       });
       expect(res.statusCode).toBe(200);
       expect(detail(res)).toMatchObject({
@@ -604,6 +637,15 @@ describe.skipIf(!hasTestInfra)(
         slug: 'bok-rate-cut',
         scheduledOpenAt: null,
         review: { pending: { requestId: request!.id }, contentVersion: { version: version + 1 } },
+      });
+      // The reason stays with the edit's record.
+      expect((await actionsFor(review.id)).at(-1)).toMatchObject({
+        adminId: second.id,
+        type: 'market_update',
+        payload: {
+          newContentVersion: { version: version + 1, changedItems: ['title'] },
+          reason: why,
+        },
       });
       expect(await requestsFor(review.id)).toEqual([request]);
       expect((await eventsFor(review.id)).map((event) => event.type)).not.toContain(
@@ -624,6 +666,59 @@ describe.skipIf(!hasTestInfra)(
       ]);
       const ok = await approve(review.id, third, { openTiming: 'immediate' });
       expect(ok.statusCode).toBe(200);
+    });
+
+    it('refuses an approval whose screen read another scheduled open (ADR-0226 I-6)', async () => {
+      const review = await submitted();
+      const read = review.scheduledOpenAt!;
+      // Another admin moves the scheduled open, with a reason: no new 내용 버전.
+      const later = iso(week() - DAY_MS);
+      const moved = await patch(marketUrl(review.id), second, {
+        scheduledOpenAt: later,
+        reason: '발표 일정이 미뤄졌다',
+      });
+      expect(moved.statusCode).toBe(200);
+      expect(detail(moved).review.contentVersion.version).toBe(
+        review.review.contentVersion.version,
+      );
+      // The screen that read the earlier one is told, before anything is decided.
+      const stale = await approve(review.id, third, {
+        openTiming: 'scheduled',
+        scheduledOpenAt: read,
+        expectedScheduledOpenAt: read,
+      });
+      expect(stale.statusCode).toBe(400);
+      expect(errorOf(stale).details).toEqual([
+        { path: ['expectedScheduledOpenAt'], message: SCHEDULED_OPEN_MOVED },
+      ]);
+      expect(await marketRow(review.id)).toMatchObject({
+        status: 'review',
+        scheduledOpenAt: new Date(later),
+      });
+      expect((await requestsFor(review.id)).map((row) => row.status)).toEqual(['pending']);
+      // The one it reads now — however spelt — is approved; none is compared when none is sent.
+      const fresh = await approve(review.id, third, {
+        openTiming: 'scheduled',
+        scheduledOpenAt: later,
+        expectedScheduledOpenAt: later.replace('.000Z', 'Z'),
+      });
+      expect(fresh.statusCode).toBe(200);
+      expect(detail(fresh)).toMatchObject({ status: 'scheduled', scheduledOpenAt: later });
+      // None stored: null is what the screen read.
+      const none = await submitted({ scheduledOpenAt: null });
+      expect(
+        errorOf(
+          await approve(none.id, third, {
+            openTiming: 'immediate',
+            expectedScheduledOpenAt: read,
+          }),
+        ).details,
+      ).toEqual([{ path: ['expectedScheduledOpenAt'], message: SCHEDULED_OPEN_MOVED }]);
+      const immediate = await approve(none.id, third, {
+        openTiming: 'immediate',
+        expectedScheduledOpenAt: null,
+      });
+      expect(immediate.statusCode).toBe(200);
     });
 
     // --- acceptance 4: '즉시' and '예약' -------------------------------------------------------------

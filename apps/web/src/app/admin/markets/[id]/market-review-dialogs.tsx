@@ -130,6 +130,8 @@ interface ApproveVariables {
   /** #404 (M15-D11): 즉시, or 예약 with its instant. */
   openTiming: OpenTiming;
   scheduledOpenAt: string | null;
+  /** #404 (ADR-0226 I-6): the stored scheduled open the dialog read, which the server compares. */
+  expectedScheduledOpenAt: string | null;
   by: string;
 }
 interface RejectVariables {
@@ -537,7 +539,8 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   const [openedAt] = useState(() => Date.now());
   const [initial] = useState(() => initialOpenChoice(market.scheduledOpenAt, openedAt));
   // The stored scheduled open the dialog read: an edit in review moves it without a new 내용 버전,
-  // and the 예약 default must not send the old instant over the new one (#404).
+  // and the 예약 default must not send the old instant over the new one (#404). The server compares
+  // it too (`expectedScheduledOpenAt`), since this screen learns of another admin's edit late.
   const [readOpenAt] = useState(() => market.scheduledOpenAt);
   const openMoved = scheduledOpenMoved(readOpenAt, market.scheduledOpenAt);
   const [timing, setTiming] = useState<OpenTiming | null>(initial.timing);
@@ -563,6 +566,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       warningReason,
       openTiming,
       scheduledOpenAt,
+      expectedScheduledOpenAt,
       by,
     }: ApproveVariables) =>
       unwrap(
@@ -576,6 +580,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
             ...(warningReason === undefined ? {} : { warningReason }),
             openTiming,
             ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),
+            expectedScheduledOpenAt,
             expectedAccountId: by,
           },
         }),
@@ -635,6 +640,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
           warningReason: draft.warningReason,
           openTiming: open.openTiming,
           scheduledOpenAt: open.scheduledOpenAt,
+          expectedScheduledOpenAt: readOpenAt,
           by: operatorId,
         });
       }}

@@ -972,7 +972,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect(await row()).toEqual(prepared1);
 
     // Any other item changes as in any market in review: the next 내용 버전, the request as it is.
-    const edited = await patch({ noCondition: '고친 NO 조건' });
+    const edited = await patch({ noCondition: '고친 NO 조건', reason: 'NO 조건을 바로잡는다' });
     expect(edited.statusCode, edited.body).toBe(200);
     expect(await row()).toMatchObject({
       status: 'review',

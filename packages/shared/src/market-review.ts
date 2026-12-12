@@ -268,8 +268,23 @@ export const MARKET_REVIEW_RELEASE_REASON = '승인 뒤 변경으로 다시 검�
  * The refusal on `reason` (VALIDATION_ERROR) of an edit (`PATCH`) that would release an approved
  * SCHEDULED market's approval without a reason (#404, ADR-0226 I-10; ADR-0093 decision 3 '검수 제출
  * 뒤의 변경에는 사유가 필수'): it takes a 개장 예정 market off as a 되돌리기 does, which names one.
+ * Also on `releaseApproval` of such an edit or of a liquidity save that does not say it knows it
+ * releases one: a screen read in REVIEW must not release an approval given since.
  */
 export const RELEASE_REASON_REQUIRED = 'required to release the approval';
+/**
+ * The refusal on `reason` (VALIDATION_ERROR) of an edit (`PATCH`) of a market in REVIEW that makes
+ * the next 내용 버전 or moves its scheduled open without a reason (#404, ADR-0226 I-10; ADR-0093
+ * decision 3 '#78 검수 제출 뒤의 변경에는 사유가 필수', M15-D10 '예정 개장 시각과 담당자는 사유를
+ * 남기고'): a change after the submission names why, as every other one does.
+ */
+export const REVIEW_CHANGE_REASON_REQUIRED = 'required after the submission';
+/**
+ * The refusal on `expectedScheduledOpenAt` (VALIDATION_ERROR) of an approval whose screen read
+ * another stored scheduled open (#404, ADR-0226 I-6): an edit in REVIEW moves it without a new 내용
+ * 버전, so `version` does not tell, and the approval's 예약 default would put the old one back.
+ */
+export const SCHEDULED_OPEN_MOVED = 'moved since read';
 
 // ---- bodies ---------------------------------------------------------------------------
 /**
@@ -320,6 +335,15 @@ export const approveMarketReviewBodySchema = z
     openTiming: openTimingSchema.optional(),
     /** 예약 시각: required with `scheduled`, refused with anything else. */
     scheduledOpenAt: storableInstantSchema.optional(),
+    /**
+     * The stored scheduled open the deciding admin's screen read (`AdminMarket.scheduledOpenAt`,
+     * null for none; #404, ADR-0226 I-6): an edit in REVIEW moves it without a new 내용 버전, so
+     * the server approves only while it is still the stored one, by its moment — otherwise
+     * VALIDATION_ERROR on `expectedScheduledOpenAt`, SCHEDULED_OPEN_MOVED, before anything is
+     * decided. Absent — the seed opening's bulk approval (ADR-0213) and API callers — nothing is
+     * compared.
+     */
+    expectedScheduledOpenAt: storableInstantSchema.nullable().optional(),
     expectedAccountId: expectedAccountIdSchema,
   })
   .superRefine((body, ctx) => {

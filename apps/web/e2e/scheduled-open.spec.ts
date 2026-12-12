@@ -181,6 +181,8 @@ test.describe('예정 개장', () => {
         checklist: REVIEW_CHECKLIST,
         reason,
         openTiming: 'immediate',
+        // The stored scheduled open the dialog read (#404, ADR-0226 I-6): past, not moved since.
+        expectedScheduledOpenAt: new Date(scheduledOpenAt).toISOString(),
         expectedAccountId: second.id,
       });
       // The answer is the 개장 예정 market, its toast that it opens soon; the worker's open job

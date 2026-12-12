@@ -1241,26 +1241,38 @@ export type CreateMarketBody = z.infer<typeof createMarketBodySchema>;
  * every field, an OPEN or PAUSED market's category, tags and image (its version items by a
  * supplement alone, `requestMarketSupplementBodySchema`, #80; PAUSED since #114, ADR-0102, #172
  * item 14). Since #404 (ADR-0226; M15-D10) a market in REVIEW takes a draft's every field but the
- * 담당 관리자 (its pending review stays), and an approved SCHEDULED one takes its 내용 버전 items —
- * the edit releases its approval first (SCHEDULED → REVIEW) — and its category, tags and image,
- * which release nothing; its scheduled open moves by `rescheduleMarketOpenBodySchema`, with a
- * reason (SCHEDULED_OPEN_CHANGE_WITH_REASON), and its slug stays. A seed 개장 예정 market takes
- * none (ADR-0210). At least one field beside the account and the reason.
+ * 담당 관리자 (its pending review stays) — a change of a 내용 버전 item or of the scheduled open with
+ * a reason (REVIEW_CHANGE_REASON_REQUIRED) — and an approved SCHEDULED one takes its 내용 버전
+ * items — the edit releases its approval first (SCHEDULED → REVIEW), with a reason and
+ * `releaseApproval` — and its category, tags and image, which release nothing; its scheduled open
+ * moves by `rescheduleMarketOpenBodySchema`, with a reason (SCHEDULED_OPEN_CHANGE_WITH_REASON),
+ * and its slug stays. A seed 개장 예정 market takes none (ADR-0210). At least one field beside the
+ * account, the reason and `releaseApproval`.
  */
 export const updateMarketBodySchema = z
   .object(marketFields)
   .partial()
   .extend({
     /**
-     * Why (#404, ADR-0226 I-10; ADR-0093 decision 3): required of an edit that releases an
-     * approved SCHEDULED market's approval (RELEASE_REASON_REQUIRED) and kept with that release
-     * (`approval_released`); recorded in the edit's `market_update` whenever sent.
+     * Why (#404, ADR-0226 I-10; ADR-0093 decision 3 '#78 검수 제출 뒤의 변경에는 사유가 필수'):
+     * required of an edit in REVIEW that makes the next 내용 버전 or moves the scheduled open
+     * (REVIEW_CHANGE_REASON_REQUIRED) and of one that releases an approved SCHEDULED market's
+     * approval (RELEASE_REASON_REQUIRED), each on `reason`; kept with that release
+     * (`approval_released`) and recorded in the edit's `market_update` whenever sent.
      */
     reason: approvalReasonSchema.optional(),
+    /**
+     * The screen said the save releases the approval (#404, ADR-0226 I-10), as the liquidity
+     * setting's: required, true, of an edit that releases an approved SCHEDULED market's
+     * approval — else refused on `releaseApproval` (RELEASE_REASON_REQUIRED) before anything is
+     * written — so a form read while the market was in REVIEW, whose save names a reason too,
+     * never releases an approval given meanwhile. Not read in another status.
+     */
+    releaseApproval: z.boolean().optional(),
     expectedAccountId: expectedAccountIdSchema,
   })
   .refine(
-    ({ reason: _reason, ...fields }) => namesAFieldBesideAccount(fields),
+    ({ reason: _reason, releaseApproval: _release, ...fields }) => namesAFieldBesideAccount(fields),
     'at least one field is required',
   )
   .meta({ id: 'UpdateMarketBody' });

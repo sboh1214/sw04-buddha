@@ -35,12 +35,14 @@ import {
   type OpenItem,
   type PaymentStatus,
   RELEASE_REASON_REQUIRED,
+  REVIEW_CHANGE_REASON_REQUIRED,
   RULES_EDITED_ITEMS,
   RULE_VERSION_ITEMS,
   type RuleItem,
   type RuleVersionItem,
   type RulesEditedItem,
   type RulesEditedValues,
+  SCHEDULED_OPEN_CHANGE_WITH_REASON,
   SEED_OPENING_BATCH_REVIEW,
   SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED,
   SUPPLEMENT_ONLY_WHILE_OPEN,
@@ -1759,10 +1761,17 @@ export function transitionErrorMessage(error: unknown): string {
     const field = validationField(error);
     if (field === 'status') return copy.errMarketStatus;
     if (field === 'closeAt') return copy.errMarketCloseAt;
-    // #404 (ADR-0226 I-10): an edit that would release an approval names a reason — the market
-    // was approved after this screen read it in review.
-    if (field === 'reason' && validationMessage(error) === RELEASE_REASON_REQUIRED) {
+    // #404 (ADR-0226 I-10): an edit that would release an approval names a reason and says it
+    // knows — the market was approved after this screen read it as a draft or in review — and
+    // one after the submission names a reason — submitted after this screen read it as a draft.
+    if (
+      (field === 'reason' || field === 'releaseApproval') &&
+      validationMessage(error) === RELEASE_REASON_REQUIRED
+    ) {
       return copy.errMarketReleaseReason;
+    }
+    if (field === 'reason' && validationMessage(error) === REVIEW_CHANGE_REASON_REQUIRED) {
+      return copy.errMarketReviewChangeReason;
     }
     return copy.errMarketInvalid;
   }
@@ -1855,9 +1864,10 @@ const TIME_FIELD_MESSAGE: { readonly [F in TimeRuleField | 'judgementTimeZone']:
  * What a refusal naming a time field (#22, ADR-0098) or 사건 기한 says, by its detail message: a
  * broken time rule by the rule its message is (TIME_RULE_MESSAGES — an order rule one sentence on
  * both its ends, the lead close with `gapMinutes`), a supplement's earlier close ('cannot move
- * earlier while open'), close while PAUSED (SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED, #80) or lead close
- * it could not check ('lead-close gap undecided'); anything else is the field's own
- * (TIME_FIELD_MESSAGE).
+ * earlier while open'), close while PAUSED (SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED, #80), lead close
+ * it could not check ('lead-close gap undecided'), a seed batch's scheduled open in review
+ * (SEED_OPENING_BATCH_REVIEW) or an approved market's (SCHEDULED_OPEN_CHANGE_WITH_REASON, #404);
+ * anything else is the field's own (TIME_FIELD_MESSAGE).
  */
 function timeRefusal(
   field: TimeRuleField | 'judgementTimeZone',
@@ -1869,6 +1879,9 @@ function timeRefusal(
   if (message === SUPPLEMENT_CLOSE_FIXED_WHILE_PAUSED) return copy.errMarketSupplementClosePaused;
   // #404 (ADR-0226 I-9): a seed batch's market in review keeps the scheduled open its prepare set.
   if (message === SEED_OPENING_BATCH_REVIEW) return copy.errMarketSeedBatchReview;
+  // #404 (M15-D10·D11): an approved market's scheduled open moves by the reschedule, with a reason
+  // — the market was approved after this screen read it.
+  if (message === SCHEDULED_OPEN_CHANGE_WITH_REASON) return copy.errMarketScheduledOpenWithReason;
   const rule = TIME_RULES.find((candidate) => {
     const messages: Partial<Record<string, string>> = TIME_RULE_MESSAGES[candidate];
     return message !== undefined && messages[field] === message;
