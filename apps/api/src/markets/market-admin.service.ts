@@ -149,6 +149,8 @@ import {
   pendingBatchReview,
   seedOpeningApprovers,
   seedOpeningMissingItems,
+  seedOpeningValidation,
+  type SeedOpeningMarketFacts,
 } from './seed-opening.js';
 import {
   readMarketSources,
@@ -2020,10 +2022,13 @@ export class MarketAdminService {
    * admin could approve it on the seed opening screen, and it never becomes 개장 예정 again — the
    * tool's own two-admin turn, kept until P12 (#405, ADR-0219 I-5), though the single review
    * would still take this preparer's approval, ADR-0219), `close_soon` (the close within
-   * SEED_OPENING_MIN_CLOSE_LEAD_MS of the later of now and the scheduled open) and
+   * SEED_OPENING_MIN_CLOSE_LEAD_MS of the later of now and the scheduled open),
    * `open_items_missing` (the submission's check at that scheduled open, the liquidity counted
-   * as entered). The category is read FOR SHARE before the shared admin-roles lock the approver
-   * check and the liquidity take — the class's lock order — and the clock after both.
+   * as entered), `known_result` (the 자동 검증's date error at now and that scheduled open, which
+   * no reason passes) and `validation_warnings` (its warnings, which the bulk approval takes no
+   * reason for — #402, ADR-0224 결정 6(a)). The category is read FOR SHARE before the shared
+   * admin-roles lock the approver check and the liquidity take — the class's lock order — and the
+   * clock after both.
    *
    * After COMMIT, `market:status` with REVIEW: the market left SCHEDULED, which is public, so a
    * viewer's detail refetches and finds it gone and a list drops it. The seed registered no job.
@@ -2072,18 +2077,19 @@ export class MarketAdminService {
         if (!seedOpeningCloseLeadOk(current.closeAt, now, scheduledOpenAt)) {
           return skip('close_soon');
         }
-        const missing = seedOpeningMissingItems(
-          {
-            row: current,
-            sources,
-            tagCount: tags.length,
-            categorySelectable: category.found && category.reason === null,
-          },
-          scheduledOpenAt,
-          gap,
-          ticks,
-        );
+        const facts: SeedOpeningMarketFacts = {
+          row: current,
+          sources,
+          tagCount: tags.length,
+          categorySelectable: category.found && category.reason === null,
+        };
+        const missing = seedOpeningMissingItems(facts, scheduledOpenAt, gap, ticks);
         if (missing.length > 0) return skip('open_items_missing', missing);
+        // What the bulk approval would refuse it for (#402, ADR-0224 결정 6(a)): a public market
+        // is never taken off for an approval this tool cannot make.
+        const validation = seedOpeningValidation(facts, scheduledOpenAt, now, gap, ticks);
+        if (validation.knownResult.length > 0) return skip('known_result');
+        if (validation.warnings.length > 0) return skip('validation_warnings');
         const mark: SeedOpeningMark = { bulkBatchId: input.batchId };
         await this.revertIn(tx, adminId, marketId, { reason: input.reason }, mark);
         await this.updateIn(

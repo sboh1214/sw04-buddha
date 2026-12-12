@@ -2762,7 +2762,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
+        /** The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing, a date that shows the result known, validation warnings), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories */
         get: operations["adminGetSeedOpening"];
         put?: never;
         post?: never;
@@ -6496,9 +6496,11 @@ export type components = {
             counts: {
                 closeSoon: number;
                 eligible: number;
+                knownResult: number;
                 noApprover: number;
                 openItemsMissing: number;
                 touched: number;
+                validationWarnings: number;
             };
             creators: {
                 actor: components["schemas"]["AdminAccountActor"];
@@ -9560,12 +9562,12 @@ export type components = {
             /** @enum {string} */
             outcome: "prepared" | "already_prepared" | "skipped" | "failed";
             /** @enum {string|null} */
-            reason: "not_found" | "not_seed_scheduled" | "touched" | "no_approver" | "close_soon" | "open_items_missing" | null;
+            reason: "not_found" | "not_seed_scheduled" | "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | null;
             /** Format: uuid */
             requestId: string | null;
         };
         /** @enum {string} */
-        SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "eligible";
+        SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | "eligible";
         Sellable: {
             contracts: components["schemas"]["SellableContract"][];
             /** Format: uuid */

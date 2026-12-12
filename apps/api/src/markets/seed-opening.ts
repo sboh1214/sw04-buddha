@@ -5,16 +5,22 @@ import {
   categoryUnselectableReason,
   decodeKeyset,
   encodeKeyset,
+  failedChecks,
+  knownResultDates,
   missingOpenItems,
   seedOpeningCloseLeadOk,
   serializeCoinAmount,
+  validateMarket,
   type AdminAccountActor,
   type AdminActionType,
   type AdminSeedOpeningBatch,
   type AdminSeedOpeningCandidate,
   type AdminSeedOpeningReview,
   type CursorQuery,
+  type KnownResultDate,
+  type MarketValidationCheckCode,
   type OpenItem,
+  type OpenItemsInput,
   type SeedOpeningState,
 } from '@buddha/shared';
 import {
@@ -43,8 +49,8 @@ import { type MarketSources } from './market-sources.js';
  * (`SeedOpeningState`), the batches the prepare left — told by `bulkBatchId` in their
  * `market_review` requests' immutable payload — and a batch's pending reviews for the approving
  * admin. MarketAdminService's prepare asks the same questions of one market under its lock
- * (`hasPendingMarketRequest`, `seedOpeningApprovers`, `seedOpeningMissingItems`), so what the
- * screen counts is what the prepare refuses.
+ * (`hasPendingMarketRequest`, `seedOpeningApprovers`, `seedOpeningMissingItems`,
+ * `seedOpeningValidation`), so what the screen counts is what the prepare refuses.
  *
  * The states are computed here in memory over the seed's markets — at most the ~550 the seed
  * inserts — from one read of each table they need, never one statement per market.
@@ -183,21 +189,20 @@ export interface SeedOpeningMarketFacts {
 }
 
 /**
- * The open-items check the review submission will make of the prepared market (`assertOpenItems`
- * in MarketAdminService): the row as stored with `scheduledOpenAt` for its scheduled open and a
+ * The prepared market's content as the review submission will check it (`assertOpenItems` in
+ * MarketAdminService): the row as stored with `scheduledOpenAt` for its scheduled open and a
  * liquidity version standing for the one the prepare records, at the lead-close gap and the 가격
  * 보호 폭 the submission would store — the market's own, else the release setting's (`gap`,
- * `ticks`). So what is left is what the prepare cannot enter: a release setting still 미정, a
- * category hidden since, a rule item the seed left blank.
+ * `ticks`).
  */
-export function seedOpeningMissingItems(
+function seedOpeningOpenItemsInput(
   facts: SeedOpeningMarketFacts,
   scheduledOpenAt: Date,
   gap: number | null,
   ticks: number | null,
-): OpenItem[] {
+): OpenItemsInput {
   const { row } = facts;
-  return missingOpenItems({
+  return {
     title: row.title,
     legacyOpenItems: row.legacyOpenItems,
     ...ruleItemsOf(row, facts.sources),
@@ -211,7 +216,44 @@ export function seedOpeningMissingItems(
     liquidityVersion: 1,
     // A seed draft names none (#401): its approval names the approving admin (M15-D40).
     assignedAdminId: row.assignedAdminId,
-  });
+  };
+}
+
+/**
+ * The open-items check the review submission will make of the prepared market
+ * (`seedOpeningOpenItemsInput`). So what is left is what the prepare cannot enter: a release
+ * setting still 미정, a category hidden since, a rule item the seed left blank.
+ */
+export function seedOpeningMissingItems(
+  facts: SeedOpeningMarketFacts,
+  scheduledOpenAt: Date,
+  gap: number | null,
+  ticks: number | null,
+): OpenItem[] {
+  return missingOpenItems(seedOpeningOpenItemsInput(facts, scheduledOpenAt, gap, ticks));
+}
+
+/**
+ * What the 자동 검증 (#402, ADR-0224) of the prepared market would hold against its bulk approval,
+ * checked at `now` with `scheduledOpenAt` for its scheduled open: `knownResult`, the dates that
+ * show its result known (`knownResultDates` — an error no reason passes, ADR-0224 I-3·I-15), and
+ * `warnings`, the warning checks that fail (the bulk approval sends no 경고 무시 사유, I-7). Its
+ * other errors are open items, which `seedOpeningMissingItems` names first (I-5).
+ */
+export function seedOpeningValidation(
+  facts: SeedOpeningMarketFacts,
+  scheduledOpenAt: Date,
+  now: Date,
+  gap: number | null,
+  ticks: number | null,
+): { knownResult: KnownResultDate[]; warnings: MarketValidationCheckCode[] } {
+  const input = seedOpeningOpenItemsInput(facts, scheduledOpenAt, gap, ticks);
+  return {
+    knownResult: knownResultDates(input, now.getTime()),
+    warnings: failedChecks(validateMarket(input, now.getTime()), 'warning').map(
+      (check) => check.check,
+    ),
+  };
 }
 
 /** The first `SeedOpeningState` that holds (`SEED_OPENING_STATES` order). */
@@ -222,11 +264,14 @@ export function seedOpeningStateOf(input: {
   now: Date;
   scheduledOpenAt: Date | null;
   missingItems: readonly OpenItem[];
+  validation: ReturnType<typeof seedOpeningValidation>;
 }): SeedOpeningState {
   if (input.touched) return 'touched';
   if (!input.hasApprover) return 'no_approver';
   if (!seedOpeningCloseLeadOk(input.closeAt, input.now, input.scheduledOpenAt)) return 'close_soon';
   if (input.missingItems.length > 0) return 'open_items_missing';
+  if (input.validation.knownResult.length > 0) return 'known_result';
+  if (input.validation.warnings.length > 0) return 'validation_warnings';
   return 'eligible';
 }
 
@@ -240,7 +285,9 @@ export interface SeedOpeningMarket extends AdminSeedOpeningCandidate {
  * with its state for `viewerId` as the preparer: `touched`, then no approver but the viewer, the
  * creator and the editors (`approvers`, read by the caller), then the close within the margin of
  * `now` (the scheduled open the screen will enter is unknown here, so now stands for it), then the
- * open items at that scheduled open (`gap`, `ticks`).
+ * open items at that scheduled open (`gap`, `ticks`), then the 자동 검증's date error and its
+ * warnings there (`seedOpeningValidation`). A later scheduled open may still find a date at or
+ * before it: the prepare checks again with the one it takes.
  */
 export async function readSeedOpeningMarkets(
   executor: Executor,
@@ -344,22 +391,18 @@ export async function readSeedOpeningMarkets(
 
   return rows.map((row) => {
     const market = row.market;
-    const missingItems = seedOpeningMissingItems(
-      {
-        row: market,
-        sources: sources.get(market.id) ?? { primarySource: null, fallbackSources: [] },
-        tagCount: tagCounts.get(market.id) ?? 0,
-        categorySelectable:
-          categoryUnselectableReason({
-            isActive: row.categoryActive,
-            parentActive: row.parentActive,
-            activeChildCount: row.activeChildCount,
-          }) === null,
-      },
-      input.now,
-      input.gap,
-      input.ticks,
-    );
+    const facts: SeedOpeningMarketFacts = {
+      row: market,
+      sources: sources.get(market.id) ?? { primarySource: null, fallbackSources: [] },
+      tagCount: tagCounts.get(market.id) ?? 0,
+      categorySelectable:
+        categoryUnselectableReason({
+          isActive: row.categoryActive,
+          parentActive: row.parentActive,
+          activeChildCount: row.activeChildCount,
+        }) === null,
+    };
+    const missingItems = seedOpeningMissingItems(facts, input.now, input.gap, input.ticks);
     const state = seedOpeningStateOf({
       touched: touched.has(market.id),
       hasApprover: hasSeedOpeningApprover(input.approvers, [
@@ -371,6 +414,7 @@ export async function readSeedOpeningMarkets(
       now: input.now,
       scheduledOpenAt: null,
       missingItems,
+      validation: seedOpeningValidation(facts, input.now, input.now, input.gap, input.ticks),
     });
     return {
       id: market.id,

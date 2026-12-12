@@ -62,7 +62,8 @@ export class AdminSeedOpeningController {
     summary:
       "The seed's scheduled markets by bulk-opening state for the reading admin as the " +
       'preparer (eligible, touched, no approver, closing within the margin, open items ' +
-      'missing), what the excluded ones miss, who created the eligible ones and the latest ' +
+      'missing, a date that shows the result known, validation warnings), what the excluded ' +
+      'ones miss, who created the eligible ones and the latest ' +
       'prepare batches; categoryId narrows it to a category and its sub-categories',
   })
   // No `@ApiQuery`: `seedOpeningQuerySchema` has no component id, so swagger expands it.

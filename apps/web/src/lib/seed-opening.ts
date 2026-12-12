@@ -451,6 +451,8 @@ export const SEED_OPENING_STATE_LABEL: Readonly<Record<SeedOpeningState, string>
   no_approver: copy.adminSeedOpeningCountNoApprover,
   close_soon: copy.adminSeedOpeningCountCloseSoon,
   open_items_missing: copy.adminSeedOpeningCountOpenItems,
+  known_result: copy.adminSeedOpeningCountKnownResult,
+  validation_warnings: copy.adminSeedOpeningCountValidationWarnings,
 };
 
 /** The open items as one line of labels, in OPEN_ITEMS order. */
@@ -467,6 +469,8 @@ const SKIP_LABEL: Readonly<Record<SeedOpeningSkipReason, string>> = {
   no_approver: copy.adminSeedOpeningSkipNoApprover,
   close_soon: copy.adminSeedOpeningSkipCloseSoon,
   open_items_missing: copy.adminSeedOpeningSkipOpenItems,
+  known_result: copy.adminSeedOpeningSkipKnownResult,
+  validation_warnings: copy.adminSeedOpeningSkipValidationWarnings,
 };
 
 /** Why the prepare left a market as it was; the missing items after their sentence. */

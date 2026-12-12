@@ -133,6 +133,8 @@ export class SeedOpeningService {
           noApprover: 0,
           closeSoon: 0,
           openItemsMissing: 0,
+          knownResult: 0,
+          validationWarnings: 0,
         };
         const missing = new Map<OpenItem, number>();
         const creators = new Map<
@@ -163,6 +165,12 @@ export class SeedOpeningService {
               counts.openItemsMissing += 1;
               for (const item of market.missingItems)
                 missing.set(item, (missing.get(item) ?? 0) + 1);
+              break;
+            case 'known_result':
+              counts.knownResult += 1;
+              break;
+            case 'validation_warnings':
+              counts.validationWarnings += 1;
               break;
           }
         }

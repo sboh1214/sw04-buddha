@@ -16891,7 +16891,7 @@
             "session": []
           }
         ],
-        "summary": "The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories",
+        "summary": "The seed's scheduled markets by bulk-opening state for the reading admin as the preparer (eligible, touched, no approver, closing within the margin, open items missing, a date that shows the result known, validation warnings), what the excluded ones miss, who created the eligible ones and the latest prepare batches; categoryId narrows it to a category and its sub-categories",
         "tags": [
           "admin"
         ]
@@ -47687,6 +47687,16 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
+              },
+              "knownResult": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "validationWarnings": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
               }
             },
             "required": [
@@ -47694,7 +47704,9 @@
               "touched",
               "noApprover",
               "closeSoon",
-              "openItemsMissing"
+              "openItemsMissing",
+              "knownResult",
+              "validationWarnings"
             ],
             "additionalProperties": false
           },
@@ -47849,6 +47861,8 @@
           "no_approver",
           "close_soon",
           "open_items_missing",
+          "known_result",
+          "validation_warnings",
           "eligible"
         ]
       },
@@ -48053,7 +48067,9 @@
               "touched",
               "no_approver",
               "close_soon",
-              "open_items_missing"
+              "open_items_missing",
+              "known_result",
+              "validation_warnings"
             ]
           },
           "missingItems": {

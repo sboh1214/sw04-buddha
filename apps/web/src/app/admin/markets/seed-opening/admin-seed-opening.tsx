@@ -52,6 +52,8 @@ const COUNT_OF: Readonly<Record<SeedOpeningState, keyof Summary['counts']>> = {
   no_approver: 'noApprover',
   close_soon: 'closeSoon',
   open_items_missing: 'openItemsMissing',
+  known_result: 'knownResult',
+  validation_warnings: 'validationWarnings',
 };
 
 /**

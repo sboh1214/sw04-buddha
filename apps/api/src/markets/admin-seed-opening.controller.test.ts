@@ -293,6 +293,10 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       closeAt: new Date(floorToMinute(Date.now()) + 47 * HOUR_MS),
     });
     const missing = await seedMarket({ tags: [] });
+    // The 자동 검증 (#402): an event deadline passed (an error), a 예외 칸 that says nothing of
+    // postponement or missing data (a warning) — what the bulk approval could not take.
+    const known = await seedMarket({ eventDeadline: new Date(Date.now() - HOUR_MS) });
+    const warned = await seedMarket({ delayHandling: '경기가 취소되면 무효로 판정한다.' });
     const elsewhere = await seedMarket({ categoryId: other.id });
     // A SCHEDULED market of the review, not the seed's: never a candidate.
     await createScheduledMarket(t.db, { createdBy: creator.id, categoryId: child.id });
@@ -302,7 +306,15 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect(data<AdminSeedOpening>(res)).toEqual({
       minCloseLeadHours: 48,
       chunkMax: SEED_OPENING_CHUNK_MAX,
-      counts: { eligible: 2, touched: 1, noApprover: 1, closeSoon: 1, openItemsMissing: 1 },
+      counts: {
+        eligible: 2,
+        touched: 1,
+        noApprover: 1,
+        closeSoon: 1,
+        openItemsMissing: 1,
+        knownResult: 1,
+        validationWarnings: 1,
+      },
       missingItems: [{ item: 'tags', count: 1 }],
       creators: [{ actor: await actorOf(creator), count: 2 }],
       batches: [],
@@ -311,7 +323,15 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect(data<AdminSeedOpening>(await summary(second)).counts.eligible).toBe(3);
     expect(
       data<AdminSeedOpening>(await summary(second, `?categoryId=${String(child.id)}`)).counts,
-    ).toEqual({ eligible: 2, touched: 1, noApprover: 1, closeSoon: 1, openItemsMissing: 1 });
+    ).toEqual({
+      eligible: 2,
+      touched: 1,
+      noApprover: 1,
+      closeSoon: 1,
+      openItemsMissing: 1,
+      knownResult: 1,
+      validationWarnings: 1,
+    });
     // The state is the reader's: for `third`, the editor, `second` approves.
     expect(
       data<AdminSeedOpening>(await summary(third, `?categoryId=${String(parent.id)}`)).counts,
@@ -329,6 +349,8 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect(await state('touched')).toEqual([touched.id]);
     expect(await state('no_approver')).toEqual([noApprover.id]);
     expect(await state('close_soon')).toEqual([closeSoon.id]);
+    expect(await state('known_result')).toEqual([known.id]);
+    expect(await state('validation_warnings')).toEqual([warned.id]);
     const [shown] = (await candidates(second, 'state=open_items_missing')).json<
       Page<AdminSeedOpeningCandidate>
     >().data;
@@ -548,7 +570,23 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       closeAt: new Date(floorToMinute(Date.now()) + 48 * HOUR_MS + 30 * MINUTE_MS),
     });
     const missing = await seedMarket({ tags: [] });
-    const ids = [reviewed.market.id, touched.id, noApprover.id, closeSoon.id, missing.id];
+    // The 자동 검증 (#402, ADR-0224 결정 6(a)): an event deadline passed, one half an hour ahead —
+    // before the scheduled open an hour ahead — and a 예외 칸 that misses two of its three cases.
+    const known = await seedMarket({ eventDeadline: new Date(Date.now() - HOUR_MS) });
+    const beforeOpen = await seedMarket({
+      eventDeadline: new Date(floorToMinute(Date.now()) + 30 * MINUTE_MS),
+    });
+    const warned = await seedMarket({ delayHandling: '경기가 취소되면 무효로 판정한다.' });
+    const ids = [
+      reviewed.market.id,
+      touched.id,
+      noApprover.id,
+      closeSoon.id,
+      missing.id,
+      known.id,
+      beforeOpen.id,
+      warned.id,
+    ];
     const before = await Promise.all(ids.map((id) => snapshot(id)));
 
     // The scheduled open an hour ahead: a close 48½ hours from now is within the margin of it.
@@ -568,15 +606,32 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       ['skipped', 'no_approver', [], null],
       ['skipped', 'close_soon', [], null],
       ['skipped', 'open_items_missing', ['tags'], null],
+      ['skipped', 'known_result', [], null],
+      ['skipped', 'known_result', [], null],
+      ['skipped', 'validation_warnings', [], null],
     ]);
     expect(await Promise.all(ids.map((id) => snapshot(id)))).toEqual(before);
     expect(await jobIds()).toEqual([]);
+    // Nothing submitted, so no 자동 검증 run stored either.
+    expect(await t.db.select().from(schema.marketValidationRuns)).toEqual([]);
+    // Still public 개장 예정 (ADR-0210). The screen counts the half-hour one, as the 48½-hour
+    // close, as one to take: now stands there for the scheduled open it does not know yet.
+    expect((await publicDetail(known.id)).statusCode).toBe(200);
+    const shown = await candidates(second, `state=eligible&categoryId=${String(parent.id)}`);
+    expect(shown.json<Page<AdminSeedOpeningCandidate>>().data.map((row) => row.id)).toEqual([
+      closeSoon.id,
+      beforeOpen.id,
+    ]);
 
-    // Opening at once instead, the same close is more than 48 hours away: no longer too soon.
-    const now = await prepare(second, randomUUID(), [closeSoon.id], {
+    // Opening at once instead, the same close is more than 48 hours away: no longer too soon; and
+    // the deadline half an hour ahead comes after the open.
+    const now = await prepare(second, randomUUID(), [closeSoon.id, beforeOpen.id], {
       scheduledOpenAt: iso(floorToMinute(Date.now())),
     });
-    expect(data<SeedOpeningPrepareAnswer>(now).results[0]!.outcome).toBe('prepared');
+    expect(data<SeedOpeningPrepareAnswer>(now).results.map((result) => result.outcome)).toEqual([
+      'prepared',
+      'prepared',
+    ]);
   });
 
   it('rolls a refused step of one market back whole, and goes on with the next', async () => {
@@ -902,14 +957,13 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect((await requestsFor(market.id)).map((row) => row.status)).toEqual(['pending']);
   });
 
-  it('leaves a market the 자동 검증 warns on, or finds an error in, in review for its own approval (#402)', async () => {
+  it('checks each market again at the bulk approval and leaves one it warns on, or finds an error in, in review for its own approval (#402)', async () => {
     const batchId = randomUUID();
-    // A 예외 칸 that says nothing of postponement or missing data; an event deadline passed.
-    const warned = await seedMarket({ delayHandling: '경기가 취소되면 무효로 판정한다.' });
-    const known = await seedMarket({ eventDeadline: new Date(Date.now() - 60 * 60 * 1000) });
+    const warned = await seedMarket();
+    const known = await seedMarket();
     const clean = await seedMarket();
     const items = await prepared(batchId, [warned.id, known.id, clean.id]);
-    // The prepare stored each submission's run, whatever it found.
+    // The prepare stored each submission's run: it takes no market the 자동 검증 faults.
     const results = await t.db
       .select({
         marketId: schema.marketValidationRuns.marketId,
@@ -917,10 +971,22 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       })
       .from(schema.marketValidationRuns);
     expect(Object.fromEntries(results.map((row) => [row.marketId, row.result]))).toEqual({
-      [warned.id]: 'warnings',
-      [known.id]: 'errors',
+      [warned.id]: 'passed',
+      [known.id]: 'passed',
       [clean.id]: 'passed',
     });
+    // Since then the event deadline passed, and — as for a batch prepared before #402, whose
+    // prepare checked nothing of this — the 예외 칸 says nothing of postponement or missing data:
+    // set by hand, as no admin write can do to a market in review. A stored run is a record, never
+    // a gate (ADR-0224 결정 2): the approval checks the version it approves again.
+    await t.db
+      .update(schema.markets)
+      .set({ delayHandling: '경기가 취소되면 무효로 판정한다.' })
+      .where(eq(schema.markets.id, warned.id));
+    await t.db
+      .update(schema.markets)
+      .set({ eventDeadline: new Date(Date.now() - HOUR_MS) })
+      .where(eq(schema.markets.id, known.id));
 
     // The bulk approval sends no 경고 무시 사유 (ADR-0224 decision 6, I-7).
     const res = await approve(third, batchId, items);

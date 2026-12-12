@@ -149,11 +149,15 @@ export type KnownResultDate = (typeof KNOWN_RESULT_DATES)[number];
  * The dates that show the result known before trading would begin (M15-D9 '날짜로 확인되는 결과
  * 선공개(사건 기한·발표 시각 경과)'), in KNOWN_RESULT_DATES order: each that has passed by `nowMs` —
  * the instant itself counts — or falls at or before the scheduled open's minute (the unit every
- * order between market times compares, #172 item 12). A market opens at the later of the two (the
- * approval opens one past its open at once, #21), so neither a date already passed nor one that
- * passes between the check and the open lets it begin trading with its result known by date: the
- * worker opens a SCHEDULED market without checking again (ADR-0100), and the reschedule of its open
- * refuses an open these dates come at or before (ADR-0224).
+ * order between market times compares, #172 item 12). A market is due to open at the later of the
+ * two (the approval opens one past its open at once, #21), so neither a date already passed nor
+ * one that passes before that open lets the approval send it to trading with its result known by
+ * date, and the reschedule of its open refuses an open these dates come at or before (ADR-0224).
+ * An open that has to wait past it (a ledger hold, the liquidity, the risk settings, the treasury,
+ * the market maker's approval: `openScheduledMarket`'s skips; a worker running late) is not
+ * checked again — the worker opens a SCHEDULED market without these dates (ADR-0100) until P13's
+ * re-check before the open (#406, N07 §4.4 '공개 직전에 … 결과 선공개 여부를 다시 확인한다',
+ * ADR-0224 I-15).
  */
 export function knownResultDates(
   times: Pick<OpenItemsInput, KnownResultDate | 'scheduledOpenAt'>,

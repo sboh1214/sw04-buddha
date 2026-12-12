@@ -6332,6 +6332,10 @@ export const copy = {
   adminSeedOpeningCountNoApprover: '이 화면에서 승인할 다른 관리자가 없어 제외',
   adminSeedOpeningCountCloseSoon: '거래 마감이 48시간 안이라 제외',
   adminSeedOpeningCountOpenItems: '개설 항목이 모자라 제외',
+  // 자동 검증(#402, ADR-0224 결정 6(a)): 일괄 승인이 받지 못할 시장은 준비하지 않고 공개된 개장 예정으로 둔다 —
+  // 날짜로 확인되는 결과 선공개(M15-D9, 어떤 사유로도 못 넘김)와 경고(일괄 승인은 경고 무시 사유를 받지 않음, I-7).
+  adminSeedOpeningCountKnownResult: '날짜로 확인되는 결과 선공개라 제외',
+  adminSeedOpeningCountValidationWarnings: '자동 검증 경고가 있어 제외',
   adminSeedOpeningCountValue: '{n}개',
   adminSeedOpeningExcludedHint:
     '제외한 시장은 공개된 개장 예정으로 남고, 거래 마감 시각이 지나면 자동으로 초안으로 내려갑니다.',
@@ -6400,6 +6404,10 @@ export const copy = {
     '이 화면에서 승인할, 준비하지도 만들지도 고치지도 않은 다른 관리자가 없습니다',
   adminSeedOpeningSkipCloseSoon: '거래 마감이 48시간 안입니다',
   adminSeedOpeningSkipOpenItems: '개설 항목이 모자랍니다',
+  adminSeedOpeningSkipKnownResult:
+    '사건 기한이나 발표 예정 시각이 이미 지났거나 예정 개장 시각과 같거나 앞서, 날짜로 확인되는 결과 선공개입니다',
+  adminSeedOpeningSkipValidationWarnings:
+    '자동 검증 경고가 있습니다. 일괄 승인은 경고 무시 사유를 받지 않습니다',
   adminSeedOpeningOtherAdminBatch:
     '다른 관리자가 준비한 묶음입니다. 화면을 새로 고친 뒤 다시 준비해 주세요.',
   // 2단계 일괄 승인: 한 묶음(일괄 준비 한 번)의 검수 대기를 체크리스트 한 번, 사유 하나로 승인한다. 이 화면은
