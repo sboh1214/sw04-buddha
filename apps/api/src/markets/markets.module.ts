@@ -86,9 +86,10 @@ import { SeedOpeningService } from './seed-opening.service.js';
  * ADR-0184; MarketNewsService) is no approval kind either: one admin adds, edits and deletes a
  * market's news items (AdminMarketNewsController) while it is scheduled, open or paused and before
  * its close, and the detail lists them in public (`GET /markets/:id/news`). 시드 시장 일괄 개장
- * (ADR-0213; SeedOpeningService) is no approval kind of its own: one admin prepares a chunk of the
- * seed's 개장 예정 markets into `market_review` requests and another approves them, each through
- * the single review's writes (AdminSeedOpeningController).
+ * (ADR-0213, ADR-0227; SeedOpeningService) is no approval kind of its own: one admin prepares a
+ * chunk of the seed's unedited drafts (ADR-0227) and of the 개장 예정 markets of a seed before it
+ * into `market_review` requests and approves them — the same admin or another — each through the
+ * single review's writes (AdminSeedOpeningController).
  */
 @Module({
   imports: [

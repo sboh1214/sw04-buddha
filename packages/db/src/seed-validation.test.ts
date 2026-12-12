@@ -115,6 +115,36 @@ function unannouncedVoid(list: readonly SeedMarket[]): string[] {
   );
 }
 
+/**
+ * The by-deadline markets (NO '… 않으면 NO' or '… 못하면 NO') whose 예외 칸 has a postponement past
+ * the deadline settle NO ('… 않은 것으로 봅니다', '판정 기준은 같') and a sentence that does not
+ * speak of the 장기 지연 기한 settle the event's own premise cancelled — the 대회, 사업 or 계획
+ * itself (취소, 폐지, 중단 …) — as 무효 (ADR-0227 I-11). 결과 5 asks the owner whether that stays
+ * VOID or is NO, as the NO condition reads: the answer is applied to every slug this lists. A
+ * check of the wording, not of the meaning; results' markets (postponed or cancelled: both VOID)
+ * and data whose publication is cancelled (자료 미발표, a 장기 지연 기한 sentence) are left out.
+ */
+function cancelledVoidPostponedNo(list: readonly SeedMarket[]): string[] {
+  const byDeadline = /(않(았)?으면|못하면) NO/;
+  const postponedNo = /(않은 것으로 봅니다|판정 기준은 같)/;
+  const cancelled = /(취소|폐지|중단|무산|철회|출전하지 않게|컨소시엄이 바뀌)/;
+  return list
+    .filter(
+      (market) =>
+        byDeadline.test(market.noCondition) &&
+        postponedNo.test(market.delayHandling) &&
+        market.delayHandling
+          .split(/(?<=다\.)\s/)
+          .some(
+            (sentence) =>
+              sentence.includes('무효') &&
+              !sentence.includes('장기 지연 기한') &&
+              cancelled.test(sentence),
+          ),
+    )
+    .map((market) => market.slug);
+}
+
 describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
   it.each(LISTS)('%s warns of nothing at any run clock', (_name, list) => {
     expect(list.length).toBeGreaterThan(0);
@@ -126,6 +156,22 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
 
   it.each(LISTS)('%s never reads an event left unannounced as VOID (I-11)', (_name, list) => {
     expect(unannouncedVoid(list)).toEqual([]);
+  });
+
+  it('pins the markets whose premise cancelled is VOID and postponement NO (I-11, 결과 5)', () => {
+    // The owner's question in ADR-0227 결과 5 names these eight: an answer changes them all, and a
+    // market that joins or leaves the shape changes the question too.
+    expect(cancelledVoidPostponedNo(SEED_MARKETS)).toEqual([]);
+    expect(cancelledVoidPostponedNo(SEED_DISPLAY_MARKETS)).toEqual([
+      't1-lck-road-to-msi-qualify-2027',
+      'vct-pacific-kickoff-two-korean-teams-masters-seoul-2027',
+      'msit-vera-rubin-gpu-service-by-jun-2027',
+      'national-ai-computing-center-early-service-by-jun-2027',
+      'frontier-ai-kdb-program-executor-by-jun-2027',
+      'global-ai-hub-site-announced-by-apr-2027',
+      'naver-cloud-security-ai-700b-by-jul-2027',
+      'kbo-national-team-manager-by-feb-28-2027',
+    ]);
   });
 
   it('catches an event left unannounced read as VOID, and not a result left unposted', () => {
