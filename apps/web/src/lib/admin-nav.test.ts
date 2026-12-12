@@ -45,6 +45,7 @@ const REACHED_FROM: Readonly<Record<string, string>> = {
   '/admin/fills/[id]': '/admin/fill-classifications',
   '/admin/markets/[id]': '/admin/markets',
   '/admin/markets/[id]/work-history': '/admin/markets/[id]',
+  '/admin/markets/reviews/[id]': '/admin/markets/reviews',
   '/admin/markets/seed-opening': '/admin/markets',
   '/admin/moderation/account-restriction-requests': '/admin/reports',
   '/admin/moderation/actions': '/admin/reports',

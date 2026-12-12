@@ -1,0 +1,106 @@
+'use client';
+
+import { Badge, Card, HStack, Heading, Stack, Text } from '@chakra-ui/react';
+import { copy } from '@/copy';
+import { type AdminMarket } from '@/lib/api';
+import { formatKst } from '@/lib/datetime';
+import {
+  VALIDATION_SEVERITY_LABEL,
+  type ValidationCheckRow,
+  contentVersionName,
+  validationCheckRows,
+  validationLine,
+} from '@/lib/market-review';
+
+/**
+ * 자동 검증 (#402, ADR-0224; M15-D9) as the 질문 검토 화면's card (#403, ADR-0225; N07 §9 '검증
+ * 오류'): the run of the version on screen — its one line ('자동 검증: 오류(승인할 수 없음) — …',
+ * `market-review-validation`, which the approval's gate reads too), the version it checked and
+ * when, then every check in MARKET_VALIDATION_CHECKS order: 통과, or its 오류 or 경고 and what it
+ * found. The 승인 칸 below is off while the run holds an error, and asks a 경고 무시 사유 while it
+ * warns. A market past REVIEW has no run (the read checks a draft and one in review alone): one
+ * line says so.
+ */
+export function MarketValidationCard({ market }: { market: AdminMarket }) {
+  const run = market.review.validation;
+  return (
+    <Card.Root data-testid="market-review-validation-card" data-result={run?.result ?? 'none'}>
+      <Card.Body gap="3">
+        <Heading as="h3" size="md">
+          {copy.adminMarketValidation}
+        </Heading>
+        {run === null ? (
+          <Text fontSize="sm" color="fg.muted" data-testid="market-review-validation-none">
+            {copy.adminMarketValidationNone}
+          </Text>
+        ) : (
+          <>
+            <Text
+              fontSize="sm"
+              fontWeight="medium"
+              data-testid="market-review-validation"
+              data-result={run.result}
+            >
+              {validationLine(run)}
+            </Text>
+            <Text fontSize="xs" color="fg.muted" data-testid="market-review-validation-run">
+              {copy.adminMarketValidationRun} {contentVersionName(run.version)} ·{' '}
+              {formatKst(run.ranAt)}
+            </Text>
+            <Stack
+              as="ul"
+              gap="2"
+              listStyleType="none"
+              data-testid="market-review-validation-checks"
+            >
+              {validationCheckRows(run, market.leadCloseGapMinutes).map((row) => (
+                <CheckRow key={row.check} row={row} />
+              ))}
+            </Stack>
+          </>
+        )}
+      </Card.Body>
+    </Card.Root>
+  );
+}
+
+/**
+ * One check: its mark — 통과, or M15-D9's 오류 or 경고, never colour alone (PLAN 11.2) — its name and,
+ * when it failed, what it found.
+ */
+function CheckRow({ row }: { row: ValidationCheckRow }) {
+  const testId = `market-review-validation-check-${row.check}`;
+  return (
+    <HStack
+      as="li"
+      gap="2"
+      align="flex-start"
+      data-testid={testId}
+      data-severity={row.severity}
+      data-passed={row.passed ? 'true' : 'false'}
+    >
+      <Badge
+        size="sm"
+        variant="subtle"
+        flexShrink={0}
+        colorPalette={row.passed ? 'green' : row.severity === 'error' ? 'red' : 'orange'}
+        data-testid={`${testId}-mark`}
+      >
+        {row.passed ? copy.adminMarketValidationPassed : VALIDATION_SEVERITY_LABEL[row.severity]}
+      </Badge>
+      <Stack gap="0" minW="0">
+        <Text fontSize="sm">{row.label}</Text>
+        {row.details !== '' && (
+          <Text
+            fontSize="xs"
+            color="fg.muted"
+            wordBreak="break-word"
+            data-testid={`${testId}-details`}
+          >
+            {row.details}
+          </Text>
+        )}
+      </Stack>
+    </HStack>
+  );
+}

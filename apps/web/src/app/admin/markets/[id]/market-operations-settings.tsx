@@ -13,7 +13,7 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { useAdmins } from '@/hooks/use-admin-accounts';
@@ -38,9 +38,17 @@ import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
  * 설정 panel below holds the rest and their history) and the 담당 관리자. A market that stores none
  * past its review shows its approver, marked 승인한 관리자 (M15-D40, ADR-0222 I-3). Past the draft,
  * 담당 관리자 변경 opens a dialog held for the admin who opened it (`useHeldForOperator`). Keyed by
- * the market where it is drawn, so a dialog never names the next market.
+ * the market where it is drawn, so a dialog never names the next market. The 질문 검토 화면 (#403,
+ * ADR-0225) draws the same card with rows of its own after the three (`children`).
  */
-export function MarketOperationsSettings({ market }: { market: AdminMarket }) {
+export function MarketOperationsSettings({
+  market,
+  children,
+}: {
+  market: AdminMarket;
+  /** More `DataList.Item` rows, after the three. */
+  children?: ReactNode;
+}) {
   const operatorId = useOperatorId();
   const [open, setOpen] = useHeldForOperator<true>();
   const changeable = canChangeAssignedAdmin(market.status);
@@ -86,6 +94,7 @@ export function MarketOperationsSettings({ market }: { market: AdminMarket }) {
               </HStack>
             </DataList.ItemValue>
           </DataList.Item>
+          {children}
         </DataList.Root>
         {open !== null && changeable && (
           <AssignedAdminDialog market={market} onClose={() => setOpen(null)} />

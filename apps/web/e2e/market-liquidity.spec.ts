@@ -1,5 +1,11 @@
 import type { APIRequestContext, APIResponse, Page } from '@playwright/test';
-import type { AdminMarket, Market, MarketLiquiditySettings, ReleaseSetting } from '@buddha/shared';
+import {
+  type AdminMarket,
+  type Market,
+  type MarketLiquiditySettings,
+  type ReleaseSetting,
+  formatCoin,
+} from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   REVIEW_CHECKLIST,
@@ -193,14 +199,21 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       copy.marketLiquidityLocked,
     );
     // The review is one admin's (ADR-0219, superseding ADR-0122 decision 3): the admin who saved
-    // the settings and submitted may approve too. Another admin approves below all the same.
+    // the settings and submitted may approve too, on the 질문 검토 화면 (#403, ADR-0225), whose
+    // 운영 설정 says the version and budget A saved. Another admin approves below all the same.
+    await page.getByTestId('market-review-screen-link').click();
+    await expect(page).toHaveURL(`/admin/markets/reviews/${market.id}`);
+    await expect(page.getByTestId('market-operations-bot-version')).toContainText('v2');
+    await expect(page.getByTestId('market-operations-budget')).toContainText(
+      formatCoin(BigInt(secondSettings.budgetCoin)),
+    );
     await expect(page.getByTestId('market-review-approve')).toBeEnabled();
 
     const reviewer = await browser.newContext({ baseURL, viewport: page.viewportSize() });
     try {
       const reviewPage = await reviewer.newPage();
       await signIn(reviewPage, secondAdminAccount.email, secondAdminAccount.password);
-      await reviewPage.goto(`/admin/markets/${market.id}`);
+      await reviewPage.goto(`/admin/markets/reviews/${market.id}`);
       await reviewPage.getByTestId('market-review-approve').click();
       const approval = reviewPage.getByTestId('market-review-approve-dialog');
       for (const item of REVIEW_CHECKLIST)
@@ -209,6 +222,15 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
         .getByTestId('market-review-approve-reason')
         .fill(`유동성과 규칙을 확인했습니다 ${market.tag}`);
       await approval.getByTestId('market-review-approve-dialog-confirm').click();
+      await expect(reviewPage.getByTestId('market-review-screen-status')).toHaveText(
+        copy.marketStatusOpen,
+      );
+      expect(
+        await reviewPage.evaluate(
+          () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        ),
+      ).toBe(true);
+      await reviewPage.getByTestId('market-review-screen-detail-link').click();
       await expect(reviewPage.getByTestId('market-detail-status')).toHaveText(
         copy.marketStatusOpen,
       );

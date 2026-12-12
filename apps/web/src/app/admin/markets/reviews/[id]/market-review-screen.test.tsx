@@ -1,0 +1,468 @@
+import {
+  MARKET_VALIDATION_CHECKS,
+  type MarketValidationRun,
+  formatCoin,
+  validationSeverity,
+} from '@buddha/shared';
+import { type Query, type QueryClient } from '@tanstack/react-query';
+import { describe, expect, it } from 'vitest';
+import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
+import { ME_QUERY_KEY } from '@/hooks/use-me';
+import { type AdminMarket, ApiError } from '@/lib/api';
+import { formatKst } from '@/lib/datetime';
+import { VALIDATION_CHECK_LABEL } from '@/lib/market-admin';
+import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
+import { MarketReviewScreen, ReviewScreenBody } from './market-review-screen';
+
+const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
+const SUBMITTER = { id: 'submitter', nickname: '낸이' };
+const THIRD = 'third';
+const SUBMITTED_AT = '2026-11-01T01:00:00.000Z';
+
+/**
+ * The liquidity settings a market in review holds (a required open item, ADR-0122): version 2 is
+ * the current one, its budget A other than version 1's, so 운영 설정 shows the current version's.
+ */
+const LIQUIDITY_V1 = {
+  marketId: ID,
+  version: 1,
+  budgetCoin: '8000',
+  maxLossCoin: '5000',
+  b: 100,
+  levels: 3,
+  quantity: 10,
+  safetyTicks: 1,
+  reason: '첫 예산 근거',
+  createdAt: '2026-10-30T00:00:00.000Z',
+  createdBy: SUBMITTER,
+};
+const LIQUIDITY_V2 = {
+  ...LIQUIDITY_V1,
+  version: 2,
+  budgetCoin: '10000',
+  maxLossCoin: '4000',
+  reason: '예산을 늘리고 한도를 낮춥니다.',
+  createdAt: '2026-10-31T00:00:00.000Z',
+};
+
+/** A market in review, submitted by SUBMITTER, its 내용 버전 3 not yet checked (no run). */
+const inReview: AdminMarket = {
+  id: ID,
+  slug: 'first-snow',
+  title: '서울에 12월 첫눈이 올까?',
+  description: '기상청은 서울의 첫눈을 관측소에서 발표합니다. 작년에는 11월에 왔습니다.',
+  backgroundLinks: ['https://www.weather.go.kr/w/index.do'],
+  yesCondition: '기상청이 12월 31일까지 서울의 첫눈을 발표하면 YES',
+  noCondition: '발표가 없으면 NO',
+  judgementAsOf: '기상청 발표 시각 기준',
+  eventDeadline: '2026-12-31T14:59:00.000Z',
+  primarySource: { name: '기상청', url: 'https://www.weather.go.kr' },
+  fallbackSources: [],
+  fallbackCondition: '',
+  longDelayDays: 14,
+  delayHandling: '취소·연기·미발표면 무효',
+  scheduledOpenAt: '2026-11-20T00:00:00.000Z',
+  closeAt: '2026-12-31T14:00:00.000Z',
+  scheduledAnnouncementAt: null,
+  scheduledJudgementAt: '2027-01-01T01:00:00.000Z',
+  judgementTimeZone: 'Asia/Seoul',
+  category: { slug: 'weather', nameKo: '날씨' },
+  imageUrl: null,
+  status: 'review',
+  judgementDelayed: false,
+  disputeUnderReview: false,
+  lastPrice: null,
+  lastFillAt: null,
+  lastPrice24hAgo: null,
+  volumeCoin: '0',
+  tradeCount: 0,
+  traderCount: 0,
+  statsRevision: '0',
+  openAt: null,
+  resolvedResult: null,
+  resolvedAt: null,
+  settledAt: null,
+  createdAt: '2026-10-01T00:00:00.000Z',
+  updatedAt: '2026-11-01T00:00:00.000Z',
+  createdBy: 'creator',
+  openInterest: { yes: 0, no: 0 },
+  settlementSteps: [],
+  statusEventId: '1',
+  events: [],
+  tags: ['날씨', '첫눈'],
+  missingOpenItems: [],
+  leadCloseGapMinutes: 60,
+  priceProtectionTicks: 5,
+  liquidity: { current: LIQUIDITY_V2, openedVersion: null, history: [LIQUIDITY_V2, LIQUIDITY_V1] },
+  assignedAdmin: { id: SUBMITTER.id, nickname: SUBMITTER.nickname, source: 'assigned' },
+  review: {
+    pending: { requestId: 'r1', requestedBy: SUBMITTER, requestedAt: SUBMITTED_AT },
+    contentVersion: { version: 3, changedItems: ['title'], by: SUBMITTER, at: SUBMITTED_AT },
+    createdBy: SUBMITTER,
+    editors: [],
+    sameCondition: [],
+    log: [],
+    validation: null,
+  },
+  ruleVersion: null,
+  judgingRecord: {
+    versions: [],
+    pauses: [],
+    delays: [],
+    disputes: { total: 0, byVersion: [], decisions: [] },
+    cancellation: null,
+    payoutDelayed: false,
+    correction: null,
+  },
+  ruleVersions: [],
+  supplement: { pending: null, log: [] },
+  pause: { history: [], pending: null, log: [] },
+  cancel: { pending: null, log: [] },
+  judgementVersion: null,
+  disputeDeadline: null,
+  disputeOpen: false,
+  disputes: { holding: 0, items: [] },
+  judgementDelay: null,
+  judgementDelays: [],
+  judgement: { current: null, history: [], pending: null, log: [], disputeWindowUndecided: false },
+  judgementIncident: {
+    registrable: false,
+    confirmable: false,
+    pending: null,
+    confirmed: null,
+    log: [],
+    compensation: null,
+  },
+};
+
+/** A run of version 3 whose `failing` checks failed, each naming `details` (#402). */
+const runOf = (failing: Partial<Record<string, string[]>>): MarketValidationRun => {
+  const checks = MARKET_VALIDATION_CHECKS.map((check) => ({
+    check,
+    severity: validationSeverity(check),
+    passed: failing[check] === undefined,
+    details: failing[check] ?? [],
+  }));
+  const failed = checks.filter((check) => !check.passed);
+  return {
+    version: 3,
+    ranAt: SUBMITTED_AT,
+    result: failed.some((check) => check.severity === 'error')
+      ? 'errors'
+      : failed.length > 0
+        ? 'warnings'
+        : 'passed',
+    checks,
+  };
+};
+
+const withRun = (run: MarketValidationRun | null, market: AdminMarket = inReview): AdminMarket => ({
+  ...market,
+  review: { ...market.review, validation: run },
+});
+
+/** The screen for `market` as the admin THIRD sees it, read before any close. */
+const draw = (market: AdminMarket, refreshFailed = false) =>
+  renderWithQueries(<ReviewScreenBody market={market} readAt={0} refreshFailed={refreshFailed} />, [
+    [ME_QUERY_KEY, { id: THIRD }],
+  ]);
+
+const isOff = (html: string, testId: string) => {
+  const element = byTestId(html, testId);
+  expect(element, testId).toBeDefined();
+  return Object.hasOwn(element?.attributes ?? {}, 'disabled');
+};
+
+/** Where each of `testIds` is first drawn, in document order. */
+const order = (html: string, testIds: readonly string[]) => {
+  const drawn = testIdsStartingWith(html, '');
+  return testIds.map((testId) => drawn.indexOf(testId));
+};
+
+/**
+ * 질문 검토 화면 (#403, ADR-0225; N07 §9). The panel's own states per status and admin are
+ * market-review-panel.test.tsx's, the rows' words lib/market-review.test.ts's; the e2e drives the
+ * screen at both widths (market-review.spec.ts).
+ */
+describe('ReviewScreenBody', () => {
+  it('draws the 사용자 노출 미리보기 first, then 근거, 자동 검증, 운영 설정 and 승인 (AC 1)', () => {
+    const html = draw(withRun(runOf({})));
+    expect(byTestId(html, 'market-review-screen')?.attributes['data-status']).toBe('review');
+    // One column below `lg` stacks them in this order: what the member sees, then the decision.
+    const places = order(html, [
+      'market-review-preview',
+      'market-review-side',
+      'market-review-evidence',
+      'market-review-validation-card',
+      'market-operations',
+      'market-review',
+    ]);
+    expect(places.every((place) => place >= 0)).toBe(true);
+    expect([...places].sort((a, b) => a - b)).toEqual(places);
+  });
+
+  it('heads the screen with the question, its status and the ways out', () => {
+    const html = draw(inReview);
+    expect(byTestId(html, 'market-review-screen-title')?.text).toBe(inReview.title);
+    expect(byTestId(html, 'market-review-screen-status')?.text).toBe('검수 중');
+    expect(byTestId(html, 'market-review-screen-detail-link')?.attributes.href).toBe(
+      `/admin/markets/${ID}`,
+    );
+    expect(byTestId(html, 'market-review-screen-back')?.attributes.href).toBe(
+      '/admin/markets/reviews',
+    );
+    expect(byTestId(html, 'market-review-screen-refresh-failed')).toBeUndefined();
+    expect(byTestId(draw(inReview, true), 'market-review-screen-refresh-failed')?.text).toBe(
+      copy.adminMarketRefreshFailed,
+    );
+  });
+
+  it('previews the member’s card, 배경 and 규칙 with the version it shows', () => {
+    const html = draw(inReview);
+    expect(byTestId(html, 'market-review-preview-version')?.text).toBe('v3');
+    const card = byTestId(html, 'market-review-preview-card');
+    expect(card?.text).toContain(inReview.title);
+    expect(card?.text).toContain('날씨');
+    // Never the admin's 검수 중 on the member's card: the card it is being made into, unfilled.
+    expect(card?.text).not.toContain('검수 중');
+    expect(byTestId(html, 'market-card-no-fills')).toBeDefined();
+    // No link out of the preview: a market in review has no page.
+    expect(byTagName(html, 'a').map((a) => a.attributes.href)).not.toContain(
+      `/markets/${inReview.slug}`,
+    );
+    expect(byTestId(html, 'market-review-preview-background-text')?.text).toBe(
+      inReview.description,
+    );
+    expect(byTestId(html, 'market-review-preview-background-links')?.text).toBe(
+      'https://www.weather.go.kr/w/index.do',
+    );
+    const rules = byTestId(html, 'market-review-preview-rules');
+    expect(rules?.text).toContain(inReview.yesCondition);
+    expect(rules?.text).toContain(inReview.noCondition);
+    expect(rules?.text).toContain(inReview.delayHandling);
+    // The public detail's ids stay the public detail's.
+    expect(byTestId(html, 'market-rules')).toBeUndefined();
+  });
+
+  it('ranks the preview’s cards under its heading, so the panels after it stay the screen’s', () => {
+    // Under the admin layout's h2: the screen's h3s, and the member's card, 배경 and 규칙 as h4s
+    // under the preview's h3 (the member's detail draws 배경 and 규칙 as h2s, rules-section.tsx).
+    const html = draw(inReview);
+    const outline = [...html.matchAll(/<(h[1-6])\b[^>]*>([\s\S]*?)<\/\1>/g)].map(
+      ([, tag = '', inner = '']) => `${tag} ${inner.replace(/<[^>]*>/g, '')}`,
+    );
+    expect(outline).toEqual([
+      `h3 ${inReview.title}`,
+      `h3 ${copy.adminMarketReviewPreview}`,
+      `h4 ${inReview.title}`,
+      `h4 ${copy.marketBackground}`,
+      `h4 ${copy.rulesSectionTitle}`,
+      `h3 ${copy.adminMarketReviewEvidence}`,
+      `h3 ${copy.adminMarketValidation}`,
+      `h3 ${copy.adminMarketOperationsTitle}`,
+      `h3 ${copy.adminMarketReview}`,
+    ]);
+  });
+
+  it('draws no 배경 for a market with neither a description nor a link, as the member’s', () => {
+    const html = draw({ ...inReview, description: null, backgroundLinks: [] });
+    expect(byTestId(html, 'market-review-preview-background')).toBeUndefined();
+    expect(byTestId(html, 'market-review-evidence-hint')).toBeUndefined();
+  });
+
+  it('keeps 근거 a place with nothing collected, pointing at 배경’s links when there are some', () => {
+    const html = draw(inReview);
+    expect(byTestId(html, 'market-review-evidence-empty')?.text).toBe(
+      copy.adminMarketReviewEvidenceEmpty,
+    );
+    expect(byTestId(html, 'market-review-evidence-hint')?.text).toBe(
+      copy.adminMarketReviewEvidenceHint,
+    );
+  });
+
+  it('says every check of the 자동 검증 with its mark and what it found', () => {
+    const run = runOf({
+      sourceUrl: ['primarySource'],
+      titleComparison: ['title:atLeast', 'yesCondition:over'],
+    });
+    const html = draw(withRun(run));
+    expect(byTestId(html, 'market-review-validation-card')?.attributes['data-result']).toBe(
+      'errors',
+    );
+    expect(byTestId(html, 'market-review-validation')?.text).toBe(
+      `${copy.adminMarketValidation}: ${copy.adminMarketValidationErrors} — ${copy.validationCheckSourceUrl}` +
+        ` / ${copy.adminMarketValidationAlsoWarnings} — ${copy.validationCheckTitleComparison}`,
+    );
+    expect(byTestId(html, 'market-review-validation-run')?.text).toBe(
+      `${copy.adminMarketValidationRun} v3 · ${formatKst(SUBMITTED_AT)}`,
+    );
+    const rows = testIdsStartingWith(html, 'market-review-validation-check-').filter((testId) =>
+      /^market-review-validation-check-[A-Za-z]+$/.test(testId),
+    );
+    expect(rows).toEqual(
+      MARKET_VALIDATION_CHECKS.map((code) => `market-review-validation-check-${code}`),
+    );
+    const mark = (code: string) =>
+      byTestId(html, `market-review-validation-check-${code}-mark`)?.text;
+    expect(mark('sourceUrl')).toBe(copy.validationSeverityError);
+    expect(mark('titleComparison')).toBe(copy.validationSeverityWarning);
+    expect(mark('timeOrder')).toBe(copy.adminMarketValidationPassed);
+    expect(byTestId(html, 'market-review-validation-check-sourceUrl')?.text).toContain(
+      VALIDATION_CHECK_LABEL.sourceUrl,
+    );
+    expect(byTestId(html, 'market-review-validation-check-sourceUrl-details')?.text).toBe(
+      copy.openItemPrimarySource,
+    );
+    expect(byTestId(html, 'market-review-validation-check-titleComparison-details')?.text).toBe(
+      `${copy.openItemTitle}: ${copy.validationComparisonAtLeast} / ${copy.openItemYesCondition}: ${copy.validationComparisonOver}`,
+    );
+    expect(byTestId(html, 'market-review-validation-check-timeOrder-details')).toBeUndefined();
+  });
+
+  it('says a market past the review has no run', () => {
+    const html = draw({ ...inReview, status: 'scheduled' });
+    expect(byTestId(html, 'market-review-validation-card')?.attributes['data-result']).toBe('none');
+    expect(byTestId(html, 'market-review-validation-none')?.text).toBe(
+      copy.adminMarketValidationNone,
+    );
+    expect(byTestId(html, 'market-review-validation')).toBeUndefined();
+  });
+
+  it('turns 승인 off on an error, and leaves it on for a warning, whose reason the dialog asks (AC 2)', () => {
+    const errors = draw(withRun(runOf({ knownResultByDate: ['eventDeadline'] })));
+    expect(byTestId(errors, 'market-review-validation')?.attributes['data-result']).toBe('errors');
+    expect(isOff(errors, 'market-review-approve')).toBe(true);
+    expect(isOff(errors, 'market-review-reject')).toBe(false);
+    expect(isOff(errors, 'market-review-revert')).toBe(false);
+    const warnings = draw(withRun(runOf({ exceptionCases: ['postpone'] })));
+    expect(byTestId(warnings, 'market-review-validation')?.attributes['data-result']).toBe(
+      'warnings',
+    );
+    expect(isOff(warnings, 'market-review-approve')).toBe(false);
+    expect(isOff(draw(withRun(runOf({}))), 'market-review-approve')).toBe(false);
+  });
+
+  it('shows 운영 설정 with the 예정 개장 시각, the category and the tags', () => {
+    const html = draw(inReview);
+    const value = (testId: string) => byTestId(html, testId)?.text;
+    // 담당자·배정 예산 (#403): the current liquidity version and its budget A, as stored (ADR-0222).
+    expect(value('market-operations-bot-version')).toContain(`${copy.contentVersionName}2`);
+    expect(value('market-operations-budget')).toContain(formatCoin(10_000n));
+    expect(value('market-operations-budget')).not.toContain(formatCoin(8_000n));
+    expect(value('market-operations-assigned-admin-value')).toBe(SUBMITTER.nickname);
+    expect(value('market-operations-scheduled-open-at')).toContain(
+      formatKst(inReview.scheduledOpenAt ?? ''),
+    );
+    expect(value('market-operations-category')).toContain('날씨');
+    expect(value('market-operations-tags')).toContain('날씨, 첫눈');
+    // A draft may have no liquidity settings yet: both rows say so rather than guess a value.
+    const bare = draw({
+      ...inReview,
+      status: 'draft',
+      scheduledOpenAt: null,
+      tags: [],
+      liquidity: { current: null, openedVersion: null, history: [] },
+    });
+    expect(byTestId(bare, 'market-operations-scheduled-open-at')?.text).toContain('—');
+    expect(byTestId(bare, 'market-operations-tags')?.text).toContain('—');
+    expect(byTestId(bare, 'market-operations-bot-version')?.text).toContain(
+      copy.adminMarketOperationsNone,
+    );
+    expect(byTestId(bare, 'market-operations-budget')?.text).toContain(
+      copy.adminMarketOperationsNone,
+    );
+  });
+});
+
+/** A first read of the market that failed with `error` after its retries, nothing held. */
+const failedFirstRead = (error: ApiError) => (queryClient: QueryClient) => {
+  queryClient.setQueryDefaults(adminMarketKey(ID), { retryOnMount: false });
+  queryClient
+    .getQueryCache()
+    .build(queryClient, { queryKey: adminMarketKey(ID) })
+    .setState({ status: 'error', error, fetchStatus: 'idle' });
+};
+
+/**
+ * The route's wrapper (`/admin/markets/reviews/[id]`, ADR-0225 결정 1): the detail's read
+ * (`useAdminMarket`) and what it draws before and around `ReviewScreenBody`.
+ */
+describe('MarketReviewScreen', () => {
+  const back = (html: string) => byTestId(html, 'market-review-screen-back')?.attributes.href;
+
+  it('says 찾을 수 없습니다 for a segment that names no market, and asks nothing for it', () => {
+    // Every query the paint built, as the cache held them before the render's `clear()`.
+    let built: Query[] = [];
+    const html = renderWithQueries(<MarketReviewScreen id="not-a-uuid" />, [], (queryClient) => {
+      const cache = queryClient.getQueryCache();
+      cache.subscribe((event) => {
+        if (event.type === 'added') built = cache.getAll();
+      });
+    });
+    expect(byTestId(html, 'market-review-screen-not-found')?.text).toBe(copy.adminMarketNotFound);
+    expect(byTestId(html, 'market-review-screen-not-found')?.attributes.role).toBe('alert');
+    expect(back(html)).toBe('/admin/markets/reviews');
+    expect(byTestId(html, 'market-review-screen')).toBeUndefined();
+    // The read is keyed by no id and never runs (`enabled: false`, use-admin-markets.test.ts):
+    // the API would answer 400, a "try again" for what is a wrong address.
+    expect(built.map((query) => query.queryKey)).toEqual([adminMarketKey('')]);
+    expect(built.every((query) => query.state.fetchStatus === 'idle')).toBe(true);
+  });
+
+  it('says 찾을 수 없습니다 for a market the API does not know', () => {
+    const html = renderWithQueries(
+      <MarketReviewScreen id={ID} />,
+      [],
+      failedFirstRead(new ApiError(404, { code: 'NOT_FOUND', message: 'Market not found' })),
+    );
+    expect(byTestId(html, 'market-review-screen-not-found')?.text).toBe(copy.adminMarketNotFound);
+    expect(byTestId(html, 'market-review-screen-error')).toBeUndefined();
+    expect(back(html)).toBe('/admin/markets/reviews');
+    expect(byTestId(html, 'market-review-screen')).toBeUndefined();
+  });
+
+  it('says a first read that failed, with the way back, instead of a skeleton that never ends', () => {
+    const html = renderWithQueries(
+      <MarketReviewScreen id={ID} />,
+      [],
+      failedFirstRead(new ApiError(500, { code: 'INTERNAL', message: 'boom' })),
+    );
+    expect(byTestId(html, 'market-review-screen-error')?.text).toBe(copy.errUnknown);
+    expect(byTestId(html, 'market-review-screen-error')?.attributes.role).toBe('alert');
+    expect(byTestId(html, 'market-review-screen-not-found')).toBeUndefined();
+    expect(back(html)).toBe('/admin/markets/reviews');
+    expect(byTestId(html, 'market-review-screen')).toBeUndefined();
+  });
+
+  it('draws the market the detail’s read holds, and keeps it with a notice when a read again fails', () => {
+    const held = renderWithQueries(<MarketReviewScreen id={ID} />, [
+      [adminMarketKey(ID), inReview],
+      [ME_QUERY_KEY, { id: THIRD }],
+    ]);
+    expect(byTestId(held, 'market-review-screen')?.attributes['data-status']).toBe('review');
+    expect(byTestId(held, 'market-review-screen-title')?.text).toBe(inReview.title);
+    expect(byTestId(held, 'market-review-screen-refresh-failed')).toBeUndefined();
+    const failed = renderWithQueries(
+      <MarketReviewScreen id={ID} />,
+      [
+        [adminMarketKey(ID), inReview],
+        [ME_QUERY_KEY, { id: THIRD }],
+      ],
+      (queryClient) => {
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: adminMarketKey(ID), exact: true })
+          ?.setState({
+            status: 'error',
+            error: new ApiError(500, { code: 'INTERNAL', message: '' }),
+          });
+      },
+    );
+    expect(byTestId(failed, 'market-review-screen-refresh-failed')?.text).toBe(
+      copy.adminMarketRefreshFailed,
+    );
+    expect(byTestId(failed, 'market-review-screen-title')?.text).toBe(inReview.title);
+    expect(byTestId(failed, 'market-review-screen-not-found')).toBeUndefined();
+  });
+});

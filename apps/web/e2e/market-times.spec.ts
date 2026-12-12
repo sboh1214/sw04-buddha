@@ -561,14 +561,22 @@ test.describe('시장 시간', () => {
     expect((await approveAsReviewer(admin, market.id)).status).toBe('scheduled');
     await page.reload();
     await expect(status).toHaveText(copy.marketStatusScheduled);
-    await expect(page.getByTestId('market-review-scheduled')).toHaveText(
-      copy.adminMarketReviewScheduledNote,
-    );
+    // The detail keeps the note on its 질문 검토 card (#403, ADR-0225).
+    await expect(
+      page.getByTestId('market-review-screen-card').getByTestId('market-review-scheduled'),
+    ).toHaveText(copy.adminMarketReviewScheduledNote);
     await expect(detailRow(page, 'market-detail-open-at')).toHaveText('—');
 
     // --- there is no early open: the operator moves the scheduled open earlier, with a reason and
     // no new review (ADR-0093 decision 3 '#21 앞당긴 개장'), and a time already come opens the
-    // market at once, in the same write (#21) — the admin who moved it its opener.
+    // market at once, in the same write (#21) — the admin who moved it its opener. On the 질문 검토
+    // 화면, which holds the 검수 칸 (#403, ADR-0225).
+    await page.getByTestId('market-review-screen-link').click();
+    const screenStatus = page.getByTestId('market-review-screen-status');
+    await expect(screenStatus).toHaveText(copy.marketStatusScheduled);
+    await expect(page.getByTestId('market-review-scheduled')).toHaveText(
+      copy.adminMarketReviewScheduledNote,
+    );
     const passedAt = minuteIso(Date.now() - MINUTE_MS);
     const reason = `발표 일정이 당겨져 지금 엽니다 ${market.tag}`;
     await page.getByTestId('market-review-reschedule').click();
@@ -586,6 +594,8 @@ test.describe('시장 시간', () => {
     });
     await expect(page.getByText(copy.adminMarketReviewRescheduledOpened)).toBeVisible();
     await expect(dialog).toHaveCount(0);
+    await expect(screenStatus).toHaveText(copy.marketStatusOpen);
+    await page.getByTestId('market-review-screen-detail-link').click();
     await expect(status).toHaveText(copy.marketStatusOpen);
     const opened = await dataOf<AdminMarket>(await admin.get(path));
     expect(opened.events.slice(0, 2).map((event) => event.type)).toEqual([

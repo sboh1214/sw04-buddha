@@ -75,9 +75,20 @@ export interface RulesSectionProps {
    * detail renders one copy per width, each under that copy's id (`copyTestId`).
    */
   'data-testid': string;
+  /**
+   * The card's heading level, one below the heading it sits under: `h2` on the member's detail,
+   * beside its `h1` question; `h4` in the admin's 질문 검토 화면 preview, under that screen's `h3`
+   * (ADR-0225) — an `h2` there would outrank the screen and file the panels after it under 규칙
+   * for anyone moving by headings (A-M4-31, as `MarketCard`'s `titleAs`).
+   */
+  headingAs?: 'h2' | 'h3' | 'h4';
 }
 
-export function RulesSection({ market, 'data-testid': testId }: RulesSectionProps) {
+export function RulesSection({
+  market,
+  'data-testid': testId,
+  headingAs = 'h2',
+}: RulesSectionProps) {
   const hasFallback = market.fallbackSources.length > 0;
   // Absent on an older answer, blank on a market without one: no row either way (#400).
   const judgementAsOf = ruleText(market.judgementAsOf ?? '');
@@ -85,7 +96,7 @@ export function RulesSection({ market, 'data-testid': testId }: RulesSectionProp
   return (
     <Card.Root data-testid={testId}>
       <Card.Header>
-        <Heading as="h2" size="md">
+        <Heading as={headingAs} size="md">
           {copy.rulesSectionTitle}
         </Heading>
       </Card.Header>

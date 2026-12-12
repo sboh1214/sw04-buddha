@@ -8,6 +8,7 @@ import {
   type MarketReviewChecklistItem,
   type MarketStatus,
   MARKET_VALIDATION_CHECKS,
+  type MarketValidationCheckCode,
   type MarketValidationRun,
   type MarketValidationSeverity,
   OPEN_AFTER_KNOWN_RESULT,
@@ -17,6 +18,7 @@ import {
   isCompleteReviewChecklist,
   timeRuleViolations,
 } from '@buddha/shared';
+import type { Route } from 'next';
 import { copy } from '@/copy';
 import { nicknameShown } from './account-closure';
 import {
@@ -37,16 +39,26 @@ import {
   contentVersionItemList,
   openItemsRefused,
   reviewDetailRows,
+  validationDetailsText,
 } from './market-admin';
 
 /**
  * The pure half of the 개설 검수 screens (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·6): the
  * 만든·수정한·제출한 관리자 record (any one admin decides, ADR-0219), the 검수 기록's rows, what each
  * dialog may send, what a refusal says, what a write that went through says (#21, ADR-0100) and
- * whether a 개장 예정 market's close has passed before it opened. The admin detail's panel and dialogs
- * (app/admin/markets/[id]/market-review-*.tsx) draw them; the names of the checklist items and of
+ * whether a 개장 예정 market's close has passed before it opened. The 질문 검토 화면's panel and
+ * dialogs (app/admin/markets/[id]/market-review-*.tsx, drawn by app/admin/markets/reviews/[id]/
+ * since #403) draw them; the names of the checklist items and of
  * the 반려 사유 are lib/market-admin.ts's, which the 이벤트 로그 reads too.
  */
+
+/**
+ * A market's 질문 검토 화면 (#403, ADR-0225): the 검수 대기 list's rows and the admin detail's 질문 검토
+ * card open it. A screen of the 질문 검토 area (ADR-0216 결정 3: the list that opens it is there).
+ */
+export function marketReviewScreenPath(id: string): Route {
+  return `/admin/markets/reviews/${id}` as Route;
+}
 
 /**
  * What to confirm for each checklist item, one line under its name in the approval dialog (#172
@@ -63,8 +75,9 @@ export const REVIEW_CHECK_HINT: Record<MarketReviewChecklistItem, string> = {
 // ---- 자동 검증 (#402) -----------------------------------------------------------------------
 
 /**
- * The review panel's one line of the 자동 검증 (#402, ADR-0224; M15-D9 — the panel's redesign is
- * P10's): '자동 검증: 통과', or the result and its failed checks in MARKET_VALIDATION_CHECKS order —
+ * The 자동 검증's one line (#402, ADR-0224; M15-D9), at the head of the 질문 검토 화면's 자동 검증 card
+ * (#403, ADR-0225): '자동 검증: 통과', or the result and its failed checks in MARKET_VALIDATION_CHECKS
+ * order —
  * '자동 검증: 경고(사유를 남기면 승인할 수 있음) — 제목의 비교어와 YES 조건 불일치'. A run with an
  * error names only the errors under '오류(승인할 수 없음)' and any warnings after them under their
  * own '경고', so no warning reads as an error: '자동 검증: 오류(승인할 수 없음) — 판정 출처 URL 누락
@@ -102,6 +115,47 @@ export function validationBlocksApproval(run: MarketValidationRun | null): boole
 /** Whether the approval asks for a 경고 무시 사유: the run of the version on screen warns. */
 export function validationWarns(run: MarketValidationRun | null): boolean {
   return run?.result === 'warnings';
+}
+
+/** A failed check's mark on the 자동 검증 card (#403): M15-D9's 오류 or 경고. */
+export const VALIDATION_SEVERITY_LABEL: Readonly<Record<MarketValidationSeverity, string>> = {
+  error: copy.validationSeverityError,
+  warning: copy.validationSeverityWarning,
+};
+
+/** One check of the 자동 검증 card (#403): its name, its severity, whether it passed, and why not. */
+export interface ValidationCheckRow {
+  check: MarketValidationCheckCode;
+  label: string;
+  severity: MarketValidationSeverity;
+  passed: boolean;
+  /** What it names when it failed (`validationDetailsText`), '' when it passed. */
+  details: string;
+}
+
+/**
+ * The 질문 검토 화면's 자동 검증 card (#403, ADR-0225; N07 §9 '검증 오류'): every check of `run` in
+ * MARKET_VALIDATION_CHECKS order — the five errors, then the three warnings (M15-D9) — each with
+ * its severity and what it found; a check the run does not hold is left out. `gapMinutes` is the
+ * 선행 마감 gap the check used (`AdminMarket.leadCloseGapMinutes`).
+ */
+export function validationCheckRows(
+  run: MarketValidationRun,
+  gapMinutes: number | null,
+): ValidationCheckRow[] {
+  return MARKET_VALIDATION_CHECKS.flatMap((code) => {
+    const check = run.checks.find((each) => each.check === code);
+    if (check === undefined) return [];
+    return [
+      {
+        check: code,
+        label: VALIDATION_CHECK_LABEL[code],
+        severity: check.severity,
+        passed: check.passed,
+        details: validationDetailsText(check, gapMinutes),
+      },
+    ];
+  });
 }
 
 /**
@@ -176,7 +230,7 @@ export function contentVersionName(version: number): string {
 }
 
 /**
- * The review panel's one line of the 내용 버전 (#399, ADR-0220; the panel's redesign is P10's):
+ * The 승인 칸's one line of the 내용 버전 (#399, ADR-0220; on the 질문 검토 화면 since #403):
  * '내용 버전 v3 · 바뀐 항목: 질문 · 거래 마감' — the items the version changed against the one before,
  * '처음 버전' for version 1, nothing more for a version no record names.
  */

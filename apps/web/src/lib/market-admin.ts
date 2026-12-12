@@ -4,10 +4,13 @@ import {
   BACKGROUND_LINK_DUPLICATE,
   type AdminSettlementStep,
   type AuditFailureKind,
+  type ComparisonKind,
   CONTENT_VERSION_ITEMS,
   COIN_UNIT,
   type ContentVersionItem,
+  type ExceptionCase,
   type JudgementDelayStatus,
+  type KnownResultDate,
   LEAD_CLOSE_GAP_UNDECIDED,
   LEAD_CLOSE_GAP_UNDECIDED_MESSAGE,
   MARKET_CANCEL_SOURCES,
@@ -25,6 +28,7 @@ import {
   type MarketReviewRecordedChecklistItem,
   type MarketSource,
   type MarketStatus,
+  type MarketValidationCheck,
   type MarketValidationCheckCode,
   OPEN_ITEMS,
   type OpenItem,
@@ -1104,8 +1108,8 @@ export const REVIEW_CHECK_LABEL: Record<MarketReviewRecordedChecklistItem, strin
 
 /**
  * 자동 검증의 검사 이름 (#402, ADR-0224; M15-D9), in MARKET_VALIDATION_CHECKS order: the five errors,
- * then the three warnings — the review panel's one line, the approval's refusal and the 검수 기록's
- * 넘긴 경고 name them so.
+ * then the three warnings — the 자동 검증 card's line and rows (#403), the approval's refusal and the
+ * 검수 기록's 넘긴 경고 name them so.
  */
 export const VALIDATION_CHECK_LABEL: Record<MarketValidationCheckCode, string> = {
   requiredItems: copy.validationCheckRequiredItems,
@@ -1322,7 +1326,7 @@ export function ruleVersionItemList(items: readonly RuleVersionItem[]): string {
 /**
  * The names of the 내용 버전 items (CONTENT_VERSION_ITEMS, #399, ADR-0220): the rule-version items'
  * but the scheduled open's, which makes no version, and the liquidity version's own ('봇 설정·배정
- * 예산'). The review panel's line and the 검수 기록 say them.
+ * 예산'). The 승인 칸's line and the 검수 기록 say them.
  */
 export const CONTENT_VERSION_ITEM_LABEL: Record<ContentVersionItem, string> = {
   title: RULE_VERSION_ITEM_LABEL.title,
@@ -1484,7 +1488,12 @@ const RELATION_OF: { readonly [R in TimeRule]: TimeRelationItem } = {
 /** One broken time rule as the notice's line says it, after its relation item's name. */
 function timeRuleLine(violation: TimeRuleViolation, gapMinutes: number | null): string {
   if (violation.rule !== 'leadClose') return TIME_ORDER_LINE[violation.rule];
-  return violation.reason === LEAD_CLOSE_GAP_UNDECIDED || gapMinutes === null
+  return leadCloseLine(violation.reason === LEAD_CLOSE_GAP_UNDECIDED, gapMinutes);
+}
+
+/** A broken lead close's line: the gap it falls short of, or that the gap is undecided. */
+function leadCloseLine(undecided: boolean, gapMinutes: number | null): string {
+  return undecided || gapMinutes === null
     ? copy.openItemRuleLeadCloseUndecided
     : `${copy.openItemRuleLeadCloseBefore} ${String(gapMinutes)}${copy.openItemRuleLeadCloseTail}`;
 }
@@ -1527,6 +1536,98 @@ export function openItemsNotice(
   }
   const head = `${copy.adminMarketOpenItems}: ${openItemList(market.missingOpenItems)}`;
   return [head, ...lines].join('\n');
+}
+
+/** A comparison kind's word (`comparisonsIn`, #402): what 제목의 비교어 검사 found on a side. */
+const COMPARISON_LABEL: Readonly<Record<ComparisonKind, string>> = {
+  over: copy.validationComparisonOver,
+  atLeast: copy.validationComparisonAtLeast,
+  under: copy.validationComparisonUnder,
+  atMost: copy.validationComparisonAtMost,
+};
+
+/** The two sides 제목의 비교어 검사 reads, by the prefix of its details (`title:over`). */
+const COMPARISON_SIDE_LABEL: Readonly<Record<'title' | 'yesCondition', string>> = {
+  title: copy.openItemTitle,
+  yesCondition: copy.openItemYesCondition,
+};
+
+/** A case the 예외 칸 names no word of (`missingExceptionCases`, M15-D13). */
+const EXCEPTION_CASE_LABEL: Readonly<Record<ExceptionCase, string>> = {
+  cancel: copy.validationExceptionCancel,
+  postpone: copy.validationExceptionPostpone,
+  unpublished: copy.validationExceptionUnpublished,
+};
+
+/** A date that shows the result known (`knownResultDates`), by its item's name. */
+const KNOWN_RESULT_DATE_LABEL: Readonly<Record<KnownResultDate, string>> = {
+  eventDeadline: copy.openItemEventDeadline,
+  scheduledAnnouncementAt: copy.openItemScheduledAnnouncementAt,
+};
+
+/** The sources without an address (`sourceUrl`'s details), by their items' names. */
+const SOURCE_URL_LABEL: Readonly<Record<'primarySource' | 'fallbackSources', string>> = {
+  primarySource: copy.openItemPrimarySource,
+  fallbackSources: copy.openItemFallbackSources,
+};
+
+/** `details`' entries `labels` names, in their order; any other is left out. */
+function labelled(details: readonly string[], labels: Readonly<Record<string, string>>): string[] {
+  return details.flatMap((detail) => {
+    const label = Object.hasOwn(labels, detail) ? labels[detail] : undefined;
+    return label === undefined ? [] : [label];
+  });
+}
+
+/**
+ * What a failed check of the 자동 검증 names (its `details`, #402, ADR-0224), as the 질문 검토 화면's
+ * 자동 검증 card says it after the check's name (#403, ADR-0225) — the open-items notice's words
+ * where it has them: 필수 항목 누락 the items ('YES 조건 · 1차 출처'), 시각 순서 위반 each broken
+ * rule's line, 선행 마감 위반 the gap's line (with `gapMinutes`, the API's), 판정 출처 URL 누락 the
+ * sources without an address, 날짜로 확인되는 결과 선공개 the dates, 제목의 비교어 검사 each side's
+ * words ('질문: 이상 / YES 조건: 초과'), the 예외 칸 the cases it misses and 배경 its sentence count.
+ * '' for a passed check; a detail this screen does not know is left out.
+ */
+export function validationDetailsText(
+  check: MarketValidationCheck,
+  gapMinutes: number | null,
+): string {
+  if (check.passed) return '';
+  const { details } = check;
+  switch (check.check) {
+    case 'requiredItems':
+      return labelled(details, OPEN_ITEM_LABEL).join(' · ');
+    case 'timeOrder':
+      return labelled(details, TIME_ORDER_LINE).join(' / ');
+    case 'leadClose':
+      return details.length === 0
+        ? ''
+        : leadCloseLine(details.includes(LEAD_CLOSE_GAP_UNDECIDED), gapMinutes);
+    case 'sourceUrl':
+      return labelled(details, SOURCE_URL_LABEL).join(' · ');
+    case 'knownResultByDate':
+      return labelled(details, KNOWN_RESULT_DATE_LABEL).join(' · ');
+    case 'titleComparison':
+      return (['title', 'yesCondition'] as const)
+        .flatMap((side) => {
+          const kinds = labelled(
+            details.flatMap((detail) =>
+              detail.startsWith(`${side}:`) ? [detail.slice(side.length + 1)] : [],
+            ),
+            COMPARISON_LABEL,
+          );
+          return kinds.length === 0 ? [] : [`${COMPARISON_SIDE_LABEL[side]}: ${kinds.join('·')}`];
+        })
+        .join(' / ');
+    case 'exceptionCases':
+      return labelled(details, EXCEPTION_CASE_LABEL).join(' · ');
+    case 'backgroundSentences':
+      return (
+        details.flatMap((count) =>
+          /^\d+$/.test(count) ? [`${copy.validationSentenceCount} ${count}`] : [],
+        )[0] ?? ''
+      );
+  }
 }
 
 /**

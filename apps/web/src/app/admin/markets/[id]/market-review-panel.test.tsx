@@ -14,7 +14,7 @@ import { MARKET_EVENT_LABEL, REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/l
 import { REVIEW_CHECK_HINT } from '@/lib/market-review';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { ApproveFields, RejectFields, RescheduleFields } from './market-review-dialogs';
-import { ReviewPanelBody, SubmitReviewButton } from './market-review-panel';
+import { MarketReviewScreenCard, ReviewPanelBody, SubmitReviewButton } from './market-review-panel';
 
 const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const OTHER = 'a1b2c3d4-0000-4000-8000-000000000001';
@@ -265,42 +265,22 @@ describe('ReviewPanelBody', () => {
     );
   });
 
-  it('says the 자동 검증 of the version in one line, while a draft or a review (#402)', () => {
+  it('leaves the 자동 검증 to its card on the 질문 검토 화면: no line of it here (#403)', () => {
     // Passed: the approval is on.
     const passed = { ...inReview, review: { ...inReview.review, validation: runOf([]) } };
     const html = draw(passed, THIRD);
-    expect(byTestId(html, 'market-review-validation')?.text).toBe('자동 검증: 통과');
-    expect(byTestId(html, 'market-review-validation')?.attributes['data-result']).toBe('passed');
+    expect(byTestId(html, 'market-review-validation')).toBeUndefined();
     expect(isOff(html, 'market-review-approve')).toBe(false);
-    // No run (past the review): no line.
-    expect(byTestId(draw(inReview, THIRD), 'market-review-validation')).toBeUndefined();
   });
 
   it('turns 승인 off while the 자동 검증 finds an error, 반려 and 되돌리기 still on (AC 1·4)', () => {
     for (const failing of [['timeOrder'], ['knownResultByDate', 'titleComparison']]) {
       const market = { ...inReview, review: { ...inReview.review, validation: runOf(failing) } };
       const html = draw(market, THIRD);
-      expect(byTestId(html, 'market-review-validation')?.text, failing.join()).toContain(
-        copy.adminMarketValidationErrors,
-      );
       expect(isOff(html, 'market-review-approve'), failing.join()).toBe(true);
       expect(isOff(html, 'market-review-reject'), failing.join()).toBe(false);
       expect(isOff(html, 'market-review-revert'), failing.join()).toBe(false);
     }
-    // The order error a close after the scheduled judgement is, by name.
-    const late = { ...inReview, review: { ...inReview.review, validation: runOf(['timeOrder']) } };
-    expect(byTestId(draw(late, THIRD), 'market-review-validation')?.text).toBe(
-      `자동 검증: ${copy.adminMarketValidationErrors} — ${copy.validationCheckTimeOrder}`,
-    );
-    // An error with a warning: the warning stays under its own label, never the error's.
-    const mixed = {
-      ...inReview,
-      review: { ...inReview.review, validation: runOf(['knownResultByDate', 'titleComparison']) },
-    };
-    expect(byTestId(draw(mixed, THIRD), 'market-review-validation')?.text).toBe(
-      `자동 검증: ${copy.adminMarketValidationErrors} — ${copy.validationCheckKnownResultByDate}` +
-        ` / ${copy.adminMarketValidationAlsoWarnings} — ${copy.validationCheckTitleComparison}`,
-    );
   });
 
   it('leaves 승인 on with a warning: the dialog asks for its reason (AC 2·3)', () => {
@@ -308,11 +288,7 @@ describe('ReviewPanelBody', () => {
       ...inReview,
       review: { ...inReview.review, validation: runOf(['titleComparison', 'exceptionCases']) },
     };
-    const html = draw(market, THIRD);
-    expect(byTestId(html, 'market-review-validation')?.text).toBe(
-      `자동 검증: ${copy.adminMarketValidationWarnings} — ${copy.validationCheckTitleComparison} · ${copy.validationCheckExceptionCases}`,
-    );
-    expect(isOff(html, 'market-review-approve')).toBe(false);
+    expect(isOff(draw(market, THIRD), 'market-review-approve')).toBe(false);
   });
 
   it('lists who made, edited and submitted it while a draft or a review, a record', () => {
@@ -573,6 +549,84 @@ describe('ReviewPanelBody', () => {
     expect(byTestId(draw(base, THIRD), 'market-review-log-empty')?.text).toBe(
       copy.adminMarketReviewLogEmpty,
     );
+  });
+});
+
+describe('MarketReviewScreenCard (#403, ADR-0225)', () => {
+  /** The card for `market` as read at `readAt` (0 unless given: before any close). */
+  const drawCard = (market: AdminMarket, readAt = 0) =>
+    renderWithQueries(<MarketReviewScreenCard market={market} readAt={readAt} />);
+
+  it('opens the 질문 검토 화면 from the detail, in every status', () => {
+    for (const status of ['draft', 'review', 'scheduled', 'open', 'settled'] as const) {
+      const html = drawCard({ ...base, status });
+      expect(byTestId(html, 'market-review-screen-card')?.attributes['data-status'], status).toBe(
+        status,
+      );
+      expect(byTestId(html, 'market-review-screen-link')?.attributes.href, status).toBe(
+        `/admin/markets/reviews/${ID}`,
+      );
+      expect(byTestId(html, 'market-review-screen-link')?.text, status).toBe(
+        copy.adminMarketReviewScreenOpen,
+      );
+      // The 검수 칸 itself is the screen's: nothing of it here.
+      expect(byTestId(html, 'market-review'), status).toBeUndefined();
+      expect(testIdsStartingWith(html, 'market-review-revert'), status).toEqual([]);
+    }
+  });
+
+  it('keeps a 개장 예정 market’s notes on the detail, as the 검수 칸 draws them (ADR-0100)', () => {
+    // Opens 2026-11-10, closes 2026-11-20 (base), approved: its note until the close.
+    const scheduled: AdminMarket = {
+      ...inReview,
+      status: 'scheduled',
+      review: { ...inReview.review, pending: null },
+    };
+    const before = drawCard(scheduled, new Date('2026-11-15T00:00:00.000Z').getTime());
+    expect(byTestId(before, 'market-review-scheduled')?.text).toContain(
+      copy.adminMarketReviewScheduledNote,
+    );
+    expect(byTestId(before, 'market-review-close-passed')).toBeUndefined();
+    // Read after its close: the yellow warning that it never opens, in place of the note.
+    const lapsed = drawCard(scheduled, new Date('2026-11-21T00:00:00.000Z').getTime());
+    const warning = byTestId(lapsed, 'market-review-close-passed');
+    expect(warning?.text).toContain(copy.adminMarketReviewCloseLapsed);
+    expect(warning?.attributes.role).toBe('status');
+    expect(byTestId(lapsed, 'market-review-scheduled')).toBeUndefined();
+    // The way to 초안으로 되돌리기 it names: the 질문 검토 화면.
+    expect(byTestId(lapsed, 'market-review-screen-link')?.attributes.href).toBe(
+      `/admin/markets/reviews/${ID}`,
+    );
+    // A seed's 개장 예정 market: the seed note and its bulk screen, past its close too.
+    const seeded: AdminMarket = {
+      ...base,
+      status: 'scheduled',
+      scheduledOpenAt: null,
+      review: { ...base.review, editors: [], log: [] },
+    };
+    for (const readAt of ['2026-11-05T00:00:00.000Z', '2026-11-21T00:00:00.000Z']) {
+      const html = drawCard(seeded, new Date(readAt).getTime());
+      expect(byTestId(html, 'market-review-seed-scheduled')?.text, readAt).toContain(
+        copy.adminMarketReviewSeedScheduledNote,
+      );
+      expect(byTestId(html, 'market-review-seed-opening-link')?.attributes.href, readAt).toBe(
+        '/admin/markets/seed-opening',
+      );
+      expect(byTestId(html, 'market-review-close-passed'), readAt).toBeUndefined();
+      expect(byTestId(html, 'market-review-scheduled'), readAt).toBeUndefined();
+    }
+    // No note in any other status, whenever read.
+    for (const status of ['draft', 'review', 'open', 'closed'] as const) {
+      const html = drawCard(
+        { ...scheduled, status },
+        new Date('2026-11-21T00:00:00.000Z').getTime(),
+      );
+      expect(testIdsStartingWith(html, 'market-review-s'), status).toEqual([
+        'market-review-screen-card',
+        'market-review-screen-link',
+      ]);
+      expect(byTestId(html, 'market-review-close-passed'), status).toBeUndefined();
+    }
   });
 });
 

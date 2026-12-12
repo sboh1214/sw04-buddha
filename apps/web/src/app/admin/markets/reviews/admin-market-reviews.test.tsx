@@ -75,8 +75,9 @@ describe('AdminMarketReviews', () => {
     expect(first?.text).toContain(formatKst('2026-11-01T01:00:00.000Z'));
     expect(first?.text).toContain(formatKst('2026-11-10T00:00:00.000Z'));
     expect(first?.text).toContain(formatKst('2026-11-20T00:00:00.000Z'));
+    // Each question opens its 질문 검토 화면 (#403, ADR-0225), where it is decided.
     expect(byTestId(html, `admin-market-review-link-${FIRST}`)?.attributes.href).toBe(
-      `/admin/markets/${FIRST}`,
+      `/admin/markets/reviews/${FIRST}`,
     );
     expect(byTestId(html, `admin-market-review-requested-by-${FIRST}`)?.text).toBe('낸이');
     expect(byTestId(html, `admin-market-review-created-by-${FIRST}`)?.text).toBe('만든이');

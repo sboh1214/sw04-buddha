@@ -38,14 +38,33 @@ export function LiveBackgroundSection({
   width: DetailWidth;
 }) {
   const market = useMarket(fallback.id).data ?? fallback;
-  const testId = copyTestId('market-background', width);
+  return <BackgroundSection market={market} testId={copyTestId('market-background', width)} />;
+}
+
+/**
+ * 배경 as drawn from a market already in hand: the detail's live copy above, and the admin's 질문
+ * 검토 화면 (#403, ADR-0225), whose 사용자 노출 미리보기 draws the stored row before it is public — the
+ * member's own markup, never a copy of it. `testId` names the card; its text and its list take it
+ * with `-text` and `-links`. Nothing when the market has neither a description nor a link.
+ * `headingAs` is the card's heading level, `h2` on the member's detail and `h4` under the 질문 검토
+ * 화면's `h3` preview heading, as `RulesSection`'s.
+ */
+export function BackgroundSection({
+  market,
+  testId,
+  headingAs = 'h2',
+}: {
+  market: Pick<Market, 'description' | 'backgroundLinks'>;
+  testId: string;
+  headingAs?: 'h2' | 'h3' | 'h4';
+}) {
   const description = backgroundText(market.description);
   const links = backgroundLinksShown(market.backgroundLinks);
   if (description === null && links.length === 0) return null;
   return (
     <Card.Root data-testid={testId}>
       <Card.Header>
-        <Heading as="h2" size="md">
+        <Heading as={headingAs} size="md">
           {copy.marketBackground}
         </Heading>
       </Card.Header>
