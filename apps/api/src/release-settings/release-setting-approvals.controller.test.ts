@@ -4,12 +4,14 @@
  * one admin's at once (`applied`) and a `release_setting_change` request another admin approves —
  * writing it in the same transaction — rejects, or its requester retracts (`requested`); one waits
  * per key, it is refused with no other admin to decide it, and its approval is refused once the
- * item changed (`stale`) or its requester is no longer an admin. The rules key by key are
- * @buddha/shared's (release-setting-approvals.test.ts). Skips when TEST_* are unset.
+ * item changed (`stale`) or its requester is no longer an admin. A 봇 운영 value (M15-Q7,
+ * ADR-0235) is one admin's at once in any direction, 승인됨 two admins'. The rules key by key
+ * are @buddha/shared's (release-setting-approvals.test.ts). Skips when TEST_* are unset.
  */
 import { schema } from '@buddha/db';
 import { completeOnboarding, setReleaseSetting } from '@buddha/db/test';
 import {
+  MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   type ReleaseSetting,
   type ReleaseSettingChange,
@@ -33,6 +35,8 @@ const ACCEPTING = 'order.accepting';
 const REDUCE_AT = 'market_maker.reduce_at_bp';
 const HALT_AT = 'market_maker.halt_at_bp';
 const RATIO = 'market_maker.reduce_ratio_bp';
+const SUPPLY_INCREASE = MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase.key;
+const SUPPLY_DECREASE = MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease.key;
 
 type ErrorBody = {
   error: {
@@ -238,6 +242,144 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       );
       expect(await requestRows()).toEqual([]);
       expect(await rowOf(REDUCE_AT)).toMatchObject({ value: 9500 });
+    });
+  });
+
+  describe('봇 운영 values (M15-Q7, ADR-0235 결정 5)', () => {
+    it('lets the last admin enter, raise, lower and clear one at once, recording the basis', async () => {
+      // Production's one admin: a 봇 운영 value's change needs no decider.
+      await revoke(b);
+      await revoke(c);
+      const steps = [
+        { status: 'test', value: 20, reason: '넣기' },
+        { status: 'test', value: 30, reason: '올리기' },
+        { status: 'proposal', value: 10, reason: '낮추기' },
+        { status: 'undecided', reason: '미정으로' },
+      ] as const;
+      for (const key of [SUPPLY_INCREASE, SUPPLY_DECREASE]) {
+        for (const step of steps) {
+          const res = await patch(key, step);
+          expect(res.statusCode, res.body).toBe(200);
+          expect(data<ReleaseSettingChangeResult>(res)).toMatchObject({
+            outcome: 'applied',
+            setting: {
+              key,
+              status: step.status,
+              value: 'value' in step ? step.value : null,
+              pendingRequest: null,
+            },
+            request: null,
+          });
+        }
+      }
+      expect(await requestRows()).toEqual([]);
+      const records = await actions('release_setting_change');
+      expect(records.map((row) => [row.targetId, row.adminId, row.payload])).toEqual(
+        [SUPPLY_INCREASE, SUPPLY_DECREASE].flatMap((key) =>
+          steps.map((step): unknown[] => [
+            key,
+            a.id,
+            expect.objectContaining({
+              key,
+              reason: step.reason,
+              path: 'one_admin',
+              basis: 'bot_operation',
+            }),
+          ]),
+        ),
+      );
+      // The change log reads the basis back (331-4).
+      const log = (await get(`${BASE}/changes?key=${SUPPLY_DECREASE}`)).json<
+        Page<ReleaseSettingChange>
+      >();
+      expect(log.data.map((change) => change.reason).sort()).toEqual(
+        steps.map((step) => step.reason).sort(),
+      );
+      for (const change of log.data) {
+        expect(change).toMatchObject({
+          path: 'one_admin',
+          basis: 'bot_operation',
+          actor: { id: a.id },
+          requestedBy: null,
+          approvalId: null,
+        });
+      }
+    });
+
+    it('makes a move to 승인됨 two admins’, refused with no other admin to decide it', async () => {
+      // As docs/RESET.md '#149 첫 개장 전' 5 enters them: one admin's request, another's approval.
+      const req = await request(SUPPLY_INCREASE, {
+        status: 'approved',
+        value: 20,
+        reason: 'ADR-0215·ADR-0235',
+      });
+      expect(req).toMatchObject({ basis: 'approved_target', stale: false });
+      expect(await rowOf(SUPPLY_INCREASE)).toBeUndefined();
+      const approved = await decide(req.id, 'approve', b);
+      expect(approved.statusCode, approved.body).toBe(200);
+      expect(await rowOf(SUPPLY_INCREASE)).toMatchObject({
+        status: 'approved',
+        value: 20,
+        updatedBy: b.id,
+      });
+      const log = (await get(`${BASE}/changes?key=${SUPPLY_INCREASE}`)).json<
+        Page<ReleaseSettingChange>
+      >();
+      expect(log.data).toMatchObject([
+        {
+          path: 'two_admin',
+          basis: 'approved_target',
+          actor: { id: b.id },
+          requestedBy: { id: a.id },
+          approvalId: req.id,
+        },
+      ]);
+      // Once 승인됨, one admin's change still applies at once — and is no longer 승인됨 (331-6).
+      const lowered = await patch(SUPPLY_INCREASE, { status: 'test', value: 10, reason: '낮춤' });
+      expect(data<ReleaseSettingChangeResult>(lowered)).toMatchObject({
+        outcome: 'applied',
+        setting: { status: 'test', value: 10 },
+      });
+      expect((await actions('release_setting_change')).at(-1)?.payload).toMatchObject({
+        path: 'one_admin',
+        basis: 'bot_operation',
+      });
+
+      // A waiting request turns stale when one admin changes the value under it.
+      const pending = await request(SUPPLY_DECREASE, {
+        status: 'approved',
+        value: 100,
+        reason: 'ADR-0215·ADR-0235',
+      });
+      const entered = await patch(
+        SUPPLY_DECREASE,
+        { status: 'test', value: 50, reason: '시험값' },
+        b,
+      );
+      expect(data<ReleaseSettingChangeResult>(entered).outcome).toBe('applied');
+      expect((await itemOf(SUPPLY_DECREASE)).pendingRequest).toMatchObject({
+        id: pending.id,
+        stale: true,
+      });
+      expectNotAllowed(
+        await decide(pending.id, 'approve', c),
+        'RELEASE_SETTING_NOT_ALLOWED',
+        'stale',
+      );
+      expect(await rowOf(SUPPLY_DECREASE)).toMatchObject({ status: 'test', value: 50 });
+      expect((await decide(pending.id, 'reject', c)).statusCode).toBe(200);
+
+      // The last admin alone: 승인됨 is refused, and nothing is written.
+      await revoke(b);
+      await revoke(c);
+      const before = await actions();
+      expectNotAllowed(
+        await patch(SUPPLY_DECREASE, { status: 'approved', value: 50, reason: '혼자' }),
+        'APPROVAL_NOT_ALLOWED',
+        'no_decider',
+      );
+      expect(await actions()).toEqual(before);
+      expect(await rowOf(SUPPLY_DECREASE)).toMatchObject({ status: 'test', value: 50 });
     });
   });
 
