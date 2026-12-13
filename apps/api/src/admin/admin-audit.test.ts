@@ -207,6 +207,16 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
     'category_auto_generation_disallow',
   ],
   'PUT /admin/categories/:id/scope-description': 'category_scope_update',
+  // #434 (ADR-0233): 허용 출처 and 관심 키워드 — added, changed, and turned on or off by the value.
+  'POST /admin/sources': 'allowed_source_create',
+  'PUT /admin/sources/:id': 'allowed_source_update',
+  'PUT /admin/sources/:id/enabled': ['allowed_source_enable', 'allowed_source_disable'],
+  'POST /admin/interest-keywords': 'interest_keyword_create',
+  'PUT /admin/interest-keywords/:id/category': 'interest_keyword_update',
+  'PUT /admin/interest-keywords/:id/enabled': [
+    'interest_keyword_enable',
+    'interest_keyword_disable',
+  ],
   'POST /admin/payments/:id/refund': 'payment_refund',
   // #331 (ADR-0175): one admin's change is written at once; a two-admin one is a request, then
   // another admin's approval — which writes the change, by the approver, in the same transaction

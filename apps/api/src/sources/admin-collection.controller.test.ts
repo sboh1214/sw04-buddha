@@ -1,0 +1,337 @@
+/**
+ * 허용 출처와 관심 키워드 (#434, ADR-0233; N07 §1·§9, M15-Q3·D36) for admins against the docker
+ * `test` profile: `/admin/sources` and `/admin/interest-keywords` — add, edit, turn off and on
+ * again, never delete. The issue's four acceptance checks: every add and every turn-off leaves a
+ * record (the admin, the time, the values before and after; AC1); a turned-off source or keyword
+ * leaves the collection lists `readCollectionSources` / `readCollectionKeywords` answer (AC2); the
+ * suggested list is in turned off (AC3, the seed's — seed-sources.test.ts — read here as the
+ * screen reads it); every source carries its expected update interval (AC4). One admin and no
+ * reason (ADR-0229 I-2); a write that changes nothing records nothing.
+ * Skips when TEST_* are unset.
+ */
+import { readCollectionKeywords, readCollectionSources, schema } from '@buddha/db';
+import { completeOnboarding, createCategory } from '@buddha/db/test';
+import {
+  ALLOWED_SOURCE_REFUSALS,
+  type AdminAllowedSource,
+  type AdminInterestKeyword,
+} from '@buddha/shared';
+import { asc, eq, like, or } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { AdminGuard } from '../auth/admin.guard.js';
+import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { hasTestInfra } from '../test/setup-env.js';
+
+const ORIGIN = 'http://localhost:3000';
+
+type ErrorBody = {
+  error: { code: string; details?: { path: (string | number)[]; message: string }[] };
+};
+
+describe.skipIf(!hasTestInfra)(
+  'allowed sources and interest keywords for admins (integration)',
+  () => {
+    let t: TestApp;
+    let admin: TestUser;
+    let member: TestUser;
+
+    beforeAll(async () => {
+      t = await createTestApp();
+    });
+    afterAll(async () => {
+      await t?.close(); // undefined when beforeAll timed out waiting for the file lock
+    });
+    beforeEach(async () => {
+      await t.reset();
+      admin = await signUpTestUser(t);
+      member = await signUpTestUser(t);
+      await t.db
+        .update(schema.profiles)
+        .set({ role: 'admin' })
+        .where(eq(schema.profiles.userId, admin.id));
+      await t.app.get(AdminGuard).invalidate(admin.id);
+      await completeOnboarding(t.db, { userId: admin.id });
+    });
+
+    /** A request as the screen sends it: a write names the admin on screen (ADR-0092). */
+    const send = (
+      method: 'GET' | 'POST' | 'PUT',
+      url: string,
+      payload?: object,
+      as: TestUser = admin,
+      shown: string = as.id,
+    ) =>
+      t.app.inject({
+        method,
+        url: `/api/v1${url}`,
+        headers: {
+          origin: ORIGIN,
+          cookie: as.cookie,
+          ...(payload ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(payload ? { payload: { ...payload, expectedAccountId: shown } } : {}),
+      });
+    const data = <T>(res: { json: <U>() => U }) => res.json<{ data: T }>().data;
+    const errorOf = (res: { json: <U>() => U }) => res.json<ErrorBody>().error;
+
+    const SOURCE = {
+      name: '한국은행',
+      kind: 'official',
+      domain: 'https://www.BOK.or.kr/portal/main.do',
+      method: 'rss',
+      feedUrl: 'https://www.bok.or.kr/portal/bbs/rss.do',
+      categoryId: null,
+      nightCollection: true,
+      expectedIntervalMinutes: 3 * 24 * 60,
+    };
+
+    async function records() {
+      return t.db
+        .select()
+        .from(schema.adminActions)
+        .where(
+          or(
+            like(schema.adminActions.type, 'allowed_source_%'),
+            like(schema.adminActions.type, 'interest_keyword_%'),
+          ),
+        )
+        .orderBy(asc(schema.adminActions.createdAt));
+    }
+
+    it('adds a source turned on, as its host, with its interval, and records it (AC1, AC4)', async () => {
+      const res = await send('POST', '/admin/sources', SOURCE);
+      expect(res.statusCode, res.body).toBe(201);
+      const source = data<AdminAllowedSource>(res);
+      expect(source).toMatchObject({
+        name: '한국은행',
+        kind: 'official',
+        domain: 'bok.or.kr',
+        method: 'rss',
+        feedUrl: SOURCE.feedUrl,
+        category: null,
+        nightCollection: true,
+        expectedIntervalMinutes: 4320,
+        enabled: true,
+        suggested: false,
+        collection: 'collected',
+        updatedBy: { id: admin.id },
+      });
+      const [record] = await records();
+      expect(record).toMatchObject({
+        adminId: admin.id,
+        type: 'allowed_source_create',
+        targetType: 'allowed_source',
+        targetId: String(source.id),
+        payload: {
+          after: {
+            name: '한국은행',
+            kind: 'official',
+            domain: 'bok.or.kr',
+            method: 'rss',
+            feedUrl: SOURCE.feedUrl,
+            categoryId: null,
+            nightCollection: true,
+            expectedIntervalMinutes: 4320,
+            enabled: true,
+          },
+        },
+      });
+      expect(record!.createdAt.toISOString()).toBe(source.updatedAt);
+      expect(data<AdminAllowedSource[]>(await send('GET', '/admin/sources'))).toEqual([source]);
+      expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual(['bok.or.kr']);
+
+      // One per host: www., case and path are the same host.
+      const again = await send('POST', '/admin/sources', { ...SOURCE, domain: 'bok.or.kr' });
+      expect(again.statusCode).toBe(400);
+      expect(errorOf(again)).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        details: [ALLOWED_SOURCE_REFUSALS.domainTaken].map(({ field, message }) => ({
+          path: [field],
+          message,
+        })),
+      });
+      expect(await records()).toHaveLength(1);
+    });
+
+    it('records an edit with the fields it changed, and nothing for the same values', async () => {
+      const economy = await createCategory(t.db, { nameKo: '경제', autoGenerationAllowed: true });
+      const source = data<AdminAllowedSource>(await send('POST', '/admin/sources', SOURCE));
+      const { domain: _domain, ...fields } = SOURCE;
+      const res = await send('PUT', `/admin/sources/${String(source.id)}`, {
+        ...fields,
+        categoryId: economy.id,
+        expectedIntervalMinutes: 24 * 60,
+        feedUrl: '  ',
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(data<AdminAllowedSource>(res)).toMatchObject({
+        domain: 'bok.or.kr',
+        category: { id: economy.id, nameKo: '경제' },
+        expectedIntervalMinutes: 1440,
+        feedUrl: null,
+        // On, but with no address there is nothing to read (ADR-0233 I-8).
+        collection: 'no_feed_url',
+      });
+      expect((await records()).at(-1)).toMatchObject({
+        type: 'allowed_source_update',
+        payload: {
+          before: { feedUrl: SOURCE.feedUrl, categoryId: null, expectedIntervalMinutes: 4320 },
+          after: { feedUrl: null, categoryId: economy.id, expectedIntervalMinutes: 1440 },
+        },
+      });
+      expect(await readCollectionSources(t.db)).toEqual([]);
+
+      // The same values again: no record. An unknown category: NOT_FOUND naming it.
+      const same = await send('PUT', `/admin/sources/${String(source.id)}`, {
+        ...fields,
+        categoryId: economy.id,
+        expectedIntervalMinutes: 24 * 60,
+        feedUrl: null,
+      });
+      expect(same.statusCode).toBe(200);
+      const unknown = await send('PUT', `/admin/sources/${String(source.id)}`, {
+        ...fields,
+        categoryId: 2_000_000_000,
+      });
+      expect(unknown.statusCode).toBe(404);
+      expect(errorOf(unknown).details).toEqual([{ path: ['categoryId'], message: 'not found' }]);
+      expect((await send('PUT', '/admin/sources/2000000000', fields)).statusCode).toBe(404);
+      expect(await records()).toHaveLength(2);
+    });
+
+    it('turns a source off and on again, each recorded, the collection list following (AC1, AC2)', async () => {
+      const source = data<AdminAllowedSource>(await send('POST', '/admin/sources', SOURCE));
+      const url = `/admin/sources/${String(source.id)}/enabled`;
+      const off = await send('PUT', url, { enabled: false });
+      expect(data<AdminAllowedSource>(off)).toMatchObject({
+        enabled: false,
+        collection: 'disabled',
+      });
+      expect(await readCollectionSources(t.db)).toEqual([]);
+      // Off again: nothing recorded.
+      expect((await send('PUT', url, { enabled: false })).statusCode).toBe(200);
+      const on = await send('PUT', url, { enabled: true });
+      expect(data<AdminAllowedSource>(on)).toMatchObject({
+        enabled: true,
+        collection: 'collected',
+      });
+      expect((await readCollectionSources(t.db)).map((row) => row.id)).toEqual([source.id]);
+      expect((await records()).map((row) => [row.type, row.payload])).toEqual([
+        ['allowed_source_create', expect.anything()],
+        ['allowed_source_disable', { before: { enabled: true }, after: { enabled: false } }],
+        ['allowed_source_enable', { before: { enabled: false }, after: { enabled: true } }],
+      ]);
+    });
+
+    it('lists the suggested sources turned off with no admin, until one is turned on (AC3)', async () => {
+      await t.db.insert(schema.allowedSources).values({
+        name: '연합뉴스',
+        kind: 'wire',
+        domain: 'yna.co.kr',
+        method: 'rss',
+        expectedIntervalMinutes: 60,
+        suggested: true,
+      });
+      const [row] = data<AdminAllowedSource[]>(await send('GET', '/admin/sources'));
+      expect(row).toMatchObject({
+        enabled: false,
+        suggested: true,
+        feedUrl: null,
+        expectedIntervalMinutes: 60,
+        collection: 'disabled',
+        updatedBy: null,
+      });
+    });
+
+    it('adds keywords, one per text case ignored, and records their category and switch', async () => {
+      const politics = await createCategory(t.db, { nameKo: '정치' });
+      const res = await send('POST', '/admin/interest-keywords', {
+        keyword: ' 국정  감사 ',
+        categoryId: politics.id,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      const keyword = data<AdminInterestKeyword>(res);
+      // Filed under a category the generator skips (자동 생성 허용 off): not collected (I-7).
+      expect(keyword).toMatchObject({
+        keyword: '국정 감사',
+        category: { id: politics.id, nameKo: '정치' },
+        enabled: true,
+        collection: 'category_unused',
+        updatedBy: { id: admin.id },
+      });
+      expect(await readCollectionKeywords(t.db)).toEqual([]);
+
+      const dup = await send('POST', '/admin/interest-keywords', {
+        keyword: '국정 감사',
+        categoryId: null,
+      });
+      expect(errorOf(dup)).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        details: [{ path: ['keyword'], message: ALLOWED_SOURCE_REFUSALS.keywordTaken.message }],
+      });
+      const ai = data<AdminInterestKeyword>(
+        await send('POST', '/admin/interest-keywords', { keyword: 'AI', categoryId: null }),
+      );
+      expect(
+        (await send('POST', '/admin/interest-keywords', { keyword: 'ai', categoryId: null }))
+          .statusCode,
+      ).toBe(400);
+
+      const id = String(keyword.id);
+      const moved = await send('PUT', `/admin/interest-keywords/${id}/category`, {
+        categoryId: null,
+      });
+      expect(data<AdminInterestKeyword>(moved)).toMatchObject({
+        category: null,
+        collection: 'collected',
+      });
+      await send('PUT', `/admin/interest-keywords/${id}/category`, { categoryId: null });
+      await send('PUT', `/admin/interest-keywords/${String(ai.id)}/enabled`, { enabled: false });
+      expect((await readCollectionKeywords(t.db)).map((row) => row.keyword)).toEqual(['국정 감사']);
+
+      expect((await records()).map((row) => [row.type, row.targetId, row.payload])).toEqual([
+        [
+          'interest_keyword_create',
+          id,
+          { after: { keyword: '국정 감사', categoryId: politics.id, enabled: true } },
+        ],
+        [
+          'interest_keyword_create',
+          String(ai.id),
+          { after: { keyword: 'AI', categoryId: null, enabled: true } },
+        ],
+        [
+          'interest_keyword_update',
+          id,
+          { before: { categoryId: politics.id }, after: { categoryId: null } },
+        ],
+        [
+          'interest_keyword_disable',
+          String(ai.id),
+          { before: { enabled: true }, after: { enabled: false } },
+        ],
+      ]);
+      expect(
+        data<AdminInterestKeyword[]>(await send('GET', '/admin/interest-keywords')).map(
+          (row) => row.id,
+        ),
+      ).toEqual([keyword.id, ai.id]);
+    });
+
+    it('keeps members out and refuses a write for another account than the one on screen', async () => {
+      expect((await send('GET', '/admin/sources', undefined, member)).statusCode).toBe(403);
+      expect((await send('GET', '/admin/interest-keywords', undefined, member)).statusCode).toBe(
+        403,
+      );
+      const foreign = await send('POST', '/admin/sources', SOURCE, admin, member.id);
+      expect(foreign.statusCode).toBe(403);
+      expect(errorOf(foreign).details?.map((detail) => detail.path)).toEqual([
+        ['expectedAccountId'],
+      ]);
+      expect((await send('PUT', '/admin/sources/x/enabled', { enabled: true })).statusCode).toBe(
+        400,
+      );
+      expect(await records()).toEqual([]);
+    });
+  },
+);

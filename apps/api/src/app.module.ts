@@ -40,6 +40,7 @@ import { ReleaseSettingsModule } from './release-settings/release-settings.modul
 import { RetentionModule } from './retention/retention.module.js';
 import { SearchHistoryModule } from './search-history/search-history.module.js';
 import { SignupAllowlistModule } from './signup-allowlist/signup-allowlist.module.js';
+import { SourcesModule } from './sources/sources.module.js';
 import { StartGrantModule } from './start-grant/start-grant.module.js';
 import { ThemesModule } from './themes/themes.module.js';
 import { TradesModule } from './trades/trades.module.js';
@@ -127,6 +128,7 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // 카테고리 관리 (#17): the operators' /admin/categories. After the modules above, so the
     // document keeps their routes where they were.
     CategoriesModule,
+    SourcesModule,
     // 제한적 재지급 (#74, ADR-0155): the member's /me/regrant and the admins' /admin/regrants. After
     // the modules above, so the document keeps their routes where they were.
     RegrantModule,
