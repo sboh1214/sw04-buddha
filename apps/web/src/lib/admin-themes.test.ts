@@ -112,9 +112,26 @@ describe('themeFormSchema (#81, owner decision 2026-10-19)', () => {
     expect(issues({ ...values, endDate: '2101-01-01' })).toEqual([
       ['endDate', copy.errThemeDateRange],
     ]);
-    // Not a date at all: the field asks for one.
+    // Not a date the API takes at all: the field says the range too.
     expect(issues({ ...values, endDate: '+10000-01-01' })).toEqual([
+      ['endDate', copy.errThemeDateRange],
+    ]);
+  });
+
+  it('reads only an empty input as no date, refusing a five-digit year rather than dropping it (#409)', () => {
+    // A date input holds a year past 9999 as five digits: never a period left out — it says the
+    // range, and the empty half beside it still asks for itself.
+    expect(issues({ ...values, startDate: '10000-01-01', endDate: '10000-01-02' })).toEqual([
+      ['startDate', copy.errThemeDateRange],
+      ['endDate', copy.errThemeDateRange],
+    ]);
+    expect(issues({ ...values, startDate: '10000-01-01', endDate: '' })).toEqual([
+      ['startDate', copy.errThemeDateRange],
       ['endDate', copy.errThemeEndDateRequired],
+    ]);
+    expect(issues({ ...values, startDate: '', endDate: '10000-01-01' })).toEqual([
+      ['endDate', copy.errThemeDateRange],
+      ['startDate', copy.errThemeStartDate],
     ]);
   });
 

@@ -23,7 +23,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { keysetPredicate } from '../common/keyset.js';
 import { AppError } from '../common/errors/app-error.js';
 import { PG_UNIQUE_VIOLATION, isPgError } from '../common/errors/pg-error.js';
-import { clockTimestamp } from '../infra/db/clock.js';
+import { clockTimestamp, strictlyAfter } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { isPublicMarket, marketWithCategory, toMarketSummary } from '../markets/market.service.js';
 import { type Page } from '../wallet/wallet.service.js';
@@ -284,22 +284,22 @@ export class ThemeAdminService {
    * refusals as `link`, naming the path's `marketId`; a market not in changes nothing. When this
    * theme was the market's representative (#409) the row goes and the representative with it:
    * recorded beside the unlink as `theme_market_representative`, before this theme, after none —
-   * no other theme becomes it (ADR-0230 I-4).
+   * no other theme becomes it (ADR-0230 decision 4, I-4).
    */
   async unlink(adminId: string, themeId: string, marketId: string): Promise<AdminThemeMarket[]> {
     const { themeMarkets } = schema;
     return this.db.transaction(async (tx) => {
       await this.requireTheme(tx, themeId);
       await this.requireMarket(tx, marketId);
-      const now = await clockTimestamp(tx);
-      // A representative set while this waited on the row is in the version it deletes, which
-      // RETURNING reads.
-      const deleted = await tx
+      // The DELETE may wait on the row while a representative is set on it: the version it then
+      // deletes is that one, which RETURNING reads. The clock is read after it (clock.ts) and
+      // after the representative it clears, so both records follow that setting's record.
+      const [row] = await tx
         .delete(themeMarkets)
         .where(and(eq(themeMarkets.themeId, themeId), eq(themeMarkets.marketId, marketId)))
         .returning({ representativeAt: themeMarkets.representativeAt });
-      const [row] = deleted;
       if (row) {
+        const now = strictlyAfter(await clockTimestamp(tx), row.representativeAt);
         await this.audit(tx, adminId, 'theme_market_unlink', themeId, { themeId, marketId }, now);
         if (row.representativeAt !== null) {
           await this.audit(
@@ -336,18 +336,15 @@ export class ThemeAdminService {
     return this.db.transaction(async (tx) => {
       await this.requireTheme(tx, themeId);
       await this.requireMarket(tx, marketId);
-      const links = await tx
-        .select({ themeId: themeMarkets.themeId, representativeAt: themeMarkets.representativeAt })
-        .from(themeMarkets)
-        .where(eq(themeMarkets.marketId, marketId))
-        .orderBy(asc(themeMarkets.themeId))
-        .for('update');
+      const links = await this.lockMarketLinks(tx, marketId);
       if (!links.some((link) => link.themeId === themeId)) {
         throw refusal(THEME_REFUSALS.notInTheme, 'The market is not in this theme');
       }
-      const before = links.find((link) => link.representativeAt !== null)?.themeId ?? null;
+      const set = links.find((link) => link.representativeAt !== null);
+      const before = set?.themeId ?? null;
       if (before !== themeId) {
-        const now = await clockTimestamp(tx);
+        // After the locks (clock.ts) and after the setting it replaces, whose record it follows.
+        const now = strictlyAfter(await clockTimestamp(tx), set?.representativeAt);
         // The one set before goes first: one row per market may be set (the unique index).
         if (before !== null) {
           await tx
@@ -592,6 +589,23 @@ export class ThemeAdminService {
       }
       return this.adminTheme(tx, themeId, now);
     });
+  }
+
+  /**
+   * Every link of the market, locked for the rest of the transaction in theme order, so two
+   * writes of its representative theme are one after the other (#409).
+   */
+  private async lockMarketLinks(
+    tx: Tx,
+    marketId: string,
+  ): Promise<{ themeId: string; representativeAt: Date | null }[]> {
+    const { themeMarkets } = schema;
+    return tx
+      .select({ themeId: themeMarkets.themeId, representativeAt: themeMarkets.representativeAt })
+      .from(themeMarkets)
+      .where(eq(themeMarkets.marketId, marketId))
+      .orderBy(asc(themeMarkets.themeId))
+      .for('update');
   }
 
   /** The theme row, locked for the rest of the transaction, or NOT_FOUND. */

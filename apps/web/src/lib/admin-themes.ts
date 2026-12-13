@@ -62,26 +62,29 @@ export const EMPTY_THEME_FORM: ThemeFormValues = {
   endDate: '',
 };
 
-/** A `YYYY-MM-DD` the date input gives, or '' when it holds none. */
+/** A `YYYY-MM-DD` the date input gives; '' when it holds none. */
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** A date the input holds at all: anything else reads as no date. */
-const isDate = (value: string) => DATE.test(value);
+/**
+ * No date: the input is empty. Only that is a period left out (#409) — any other value, a year of
+ * five digits that a date input can hold too, is a date the form refuses.
+ */
+const isEmpty = (value: string) => value === '';
 /**
  * A date the API takes (owner decision 2026-10-19, second round): from `THEME_DATE_MIN` to
  * `THEME_DATE_MAX`, which the inputs' `min` and `max` also offer a browser — but a typed year can
  * still fall outside them, so the form says the range.
  */
-const inThemeRange = (value: string) => value >= THEME_DATE_MIN && value <= THEME_DATE_MAX;
-const isThemeDate = (value: string) => isDate(value) && inThemeRange(value);
+const isThemeDate = (value: string) =>
+  DATE.test(value) && value >= THEME_DATE_MIN && value <= THEME_DATE_MAX;
 
 /**
  * The form's rules, the API's restated in the admin's words: the slug in a market slug's alphabet
  * (`themeSlugSchema`, the API's own), the name and the introduction within their bounds, both
- * dates or neither (#409) — one alone asks for the other, one outside the range says the range —
- * and an end on or after the start. The API checks everything again; a refusal it alone can give
- * (a taken slug, a fixed one, a start after an end another admin just moved) lands on the field
- * through `themeFormError`.
+ * dates or neither (#409) — one alone asks for the other, any value but an empty one that is no
+ * date in the range says the range — and an end on or after the start. The API checks everything
+ * again; a refusal it alone can give (a taken slug, a fixed one, a start after an end another
+ * admin just moved) lands on the field through `themeFormError`.
  */
 export const themeFormSchema = z
   .object({
@@ -93,17 +96,17 @@ export const themeFormSchema = z
     intro: z.string().trim().min(1, copy.errThemeIntro).max(THEME_INTRO_MAX, copy.errThemeIntro),
     startDate: z
       .string()
-      .refine((value) => !isDate(value) || inThemeRange(value), copy.errThemeDateRange),
+      .refine((value) => isEmpty(value) || isThemeDate(value), copy.errThemeDateRange),
     endDate: z
       .string()
-      .refine((value) => !isDate(value) || inThemeRange(value), copy.errThemeDateRange),
+      .refine((value) => isEmpty(value) || isThemeDate(value), copy.errThemeDateRange),
   })
   // Both dates or neither (#409, ADR-0230 I-2): the empty half asks for itself.
-  .refine((values) => isDate(values.startDate) || !isDate(values.endDate), {
+  .refine((values) => !isEmpty(values.startDate) || isEmpty(values.endDate), {
     message: copy.errThemeStartDate,
     path: ['startDate'],
   })
-  .refine((values) => isDate(values.endDate) || !isDate(values.startDate), {
+  .refine((values) => !isEmpty(values.endDate) || isEmpty(values.startDate), {
     message: copy.errThemeEndDateRequired,
     path: ['endDate'],
   })
@@ -115,8 +118,11 @@ export const themeFormSchema = z
     { message: copy.errThemeEndDate, path: ['endDate'] },
   );
 
-/** A date input's value as the API takes it: the date, or null for none (#409). */
-const dateOrNull = (value: string): string | null => (isDate(value) ? value : null);
+/**
+ * A date input's value as the API takes it: the date, or null for an empty input — no period
+ * (#409). Anything else the schema has refused already; were it sent, the API would refuse it.
+ */
+const dateOrNull = (value: string): string | null => (isEmpty(value) ? null : value);
 
 /**
  * `POST /admin/themes`: every field, trimmed, the dates null when the theme has no period (#409)

@@ -3092,7 +3092,7 @@ export type paths = {
         get?: never;
         put?: never;
         post?: never;
-        /** Take a market out of the theme; a market not in changes nothing. Answers the theme's markets as they stand */
+        /** Take a market out of the theme; a market not in changes nothing. When this theme is the market's representative theme, that is cleared too and recorded (before this theme, after none); no other theme becomes it. Answers the theme's markets as they stand */
         delete: operations["adminUnlinkThemeMarket"];
         options?: never;
         head?: never;

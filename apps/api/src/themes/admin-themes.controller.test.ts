@@ -35,6 +35,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { waitForLockWaiter } from '../test/wait.js';
 import { ThemeAdminService } from './theme-admin.service.js';
 import { dateOfEpochDay, epochDayOf } from './theme-rows.js';
 
@@ -1237,6 +1238,74 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     expect(earlier!.before).toBeNull();
     expect(later!.before).toBe(earlier!.after);
     expect(later!.after).toBe(set[0]!.themeId);
+  });
+
+  it('records the clearing of a representative after its setting when the unlink waited on it (#409)', async () => {
+    const one = await create();
+    const two = await create();
+    const linked = await market();
+    for (const theme of [one, two]) {
+      await createThemeMarket(t.db, {
+        themeId: theme.id,
+        marketId: linked.id,
+        createdBy: admin.id,
+      });
+    }
+    // The setting holds the market's links until released, before it reads its clock.
+    const service = t.app.get<
+      ThemeAdminService,
+      { lockMarketLinks: (...args: unknown[]) => Promise<unknown> }
+    >(ThemeAdminService);
+    const original = service.lockMarketLinks.bind(service);
+    let locked!: () => void;
+    const holding = new Promise<void>((resolve) => (locked = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const spy = vi.spyOn(service, 'lockMarketLinks').mockImplementationOnce(async (...args) => {
+      const rows = await original(...args);
+      locked();
+      await released;
+      return rows;
+    });
+    const poll = await t.db.$client.connect();
+    try {
+      const setting = send('PUT', `/admin/themes/${one.id}/markets/${linked.id}/representative`);
+      await holding;
+      // Another admin takes the market out of that theme: the unlink waits on the link's row.
+      const unlinking = send(
+        'DELETE',
+        `/admin/themes/${one.id}/markets/${linked.id}`,
+        undefined,
+        other.cookie,
+      );
+      await waitForLockWaiter(poll, 'the unlink, on the link the setting holds');
+      release();
+      const [set, unlinked] = await Promise.all([setting, unlinking]);
+      expect(set.statusCode, set.body).toBe(200);
+      expect(unlinked.statusCode, unlinked.body).toBe(200);
+    } finally {
+      release();
+      spy.mockRestore();
+      poll.release();
+    }
+    // In time order the records chain: set (none → one), then cleared by the unlink (one →
+    // none), strictly after — the state they end on is the stored one, none set.
+    const records = await actions();
+    const representative = records.filter((row) => row.type === 'theme_market_representative');
+    expect(representative.map((row) => row.payload)).toEqual([
+      { marketId: linked.id, before: null, after: one.id },
+      { marketId: linked.id, before: one.id, after: null },
+    ]);
+    const [setAt, clearedAt] = representative.map((row) => row.createdAt.getTime());
+    expect(clearedAt).toBeGreaterThan(setAt!);
+    const unlinkRecord = records.find((row) => row.type === 'theme_market_unlink');
+    expect(unlinkRecord?.createdAt.getTime()).toBe(clearedAt);
+    expect(
+      await t.db
+        .select()
+        .from(schema.themeMarkets)
+        .where(eq(schema.themeMarkets.marketId, linked.id)),
+    ).toMatchObject([{ themeId: two.id, representativeAt: null }]);
   });
 
   it('sets the recommended order, any theme, recorded before and after with no target, refusing an order read before another write (#409)', async () => {

@@ -258,8 +258,9 @@ export class AdminThemesController {
   @ApiOperation({
     operationId: 'adminUnlinkThemeMarket',
     summary:
-      "Take a market out of the theme; a market not in changes nothing. Answers the theme's " +
-      'markets as they stand',
+      'Take a market out of the theme; a market not in changes nothing. When this theme is the ' +
+      "market's representative theme, that is cleared too and recorded (before this theme, " +
+      "after none); no other theme becomes it. Answers the theme's markets as they stand",
   })
   @ApiData(adminThemeMarketSchema.array())
   // NOT_FOUND names the path's `marketId` for an unknown market, as the link names the body's.

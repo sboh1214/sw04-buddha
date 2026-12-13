@@ -459,8 +459,8 @@ function ThemeMarketsPanel({ themeId }: { themeId: string }) {
   });
 
   // 대표 주제 (#409, ADR-0230): this theme, for a market in two themes or more. Recorded with the
-  // admin, the time and the theme before; no reason (ADR-0230 I-3), no confirmation — another
-  // press moves it back, and that is recorded too.
+  // admin, the time and the theme before; no reason and no confirmation (ADR-0230 I-3) — a wrong
+  // one is moved by this press on the right theme's page, recorded too; none set is not restored.
   const represent = useMutation({
     mutationFn: async ({ marketId, by }: { marketId: string; by: string }) =>
       unwrap(
