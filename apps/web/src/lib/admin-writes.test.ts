@@ -182,6 +182,17 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.PUT('/api/v1/admin/categories/{id}/auto-generation', {\n          params: { path: { id: String(id) } },\n          body: { allowed, expectedAccountId: by },",
     'body: { scopeDescription, expectedAccountId: by },',
   ],
+  // 허용 출처 and 관심 키워드 (#434, ADR-0233): add, edit, turn on and off; a keyword's category.
+  '../app/admin/sources/admin-sources.tsx': [
+    'body: { enabled, expectedAccountId: by },',
+    'body: { ...toCreateSourceFields(values), expectedAccountId: by },',
+    'body: { ...fields, expectedAccountId: by },',
+  ],
+  '../app/admin/interest-keywords/admin-interest-keywords.tsx': [
+    'body: { categoryId, expectedAccountId: by },',
+    'body: { enabled, expectedAccountId: by },',
+    'expectedAccountId: by,',
+  ],
   '../app/admin/proposals/[id]/admin-proposal-detail.tsx': [
     'body: { expectedAccountId },',
     'body: toAdoptProposalBody(values, by),',
@@ -467,6 +478,11 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       'const [removing, setRemoving] = useHeldForOperator<AdminThemeMarket>();',
       'const [editing, setEditing] = useHeldForOperator<string>();',
       'const [hiding, setHiding] = useHeldForOperator<AdminThemeNotice>();',
+    ],
+    // 고치기 (with the fields typed) and 켜기's confirmation (#434)
+    '../app/admin/sources/admin-sources.tsx': [
+      'const [editing, setEditing] = useHeldForOperator<number>();',
+      'const [enabling, setEnabling] = useHeldForOperator<AdminAllowedSource>();',
     ],
     // 이름 바꾸기 (with the name typed), 숨기기's confirmation and 하위 카테고리 추가 (#17); 범위 설명
     // 바꾸기 (with the text typed) and 자동 생성 켜기's confirmation (#407)

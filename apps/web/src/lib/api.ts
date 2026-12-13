@@ -250,6 +250,11 @@ export type Category = components['schemas']['Category'];
  */
 export type AdminCategory = components['schemas']['AdminCategory'];
 export type CreateCategoryBody = components['schemas']['CreateCategoryBody'];
+// 허용 출처와 관심 키워드 (#434, ADR-0233).
+export type AdminAllowedSource = components['schemas']['AdminAllowedSource'];
+export type CreateAllowedSourceBody = components['schemas']['CreateAllowedSourceBody'];
+export type UpdateAllowedSourceBody = components['schemas']['UpdateAllowedSourceBody'];
+export type AdminInterestKeyword = components['schemas']['AdminInterestKeyword'];
 export type RenameCategoryBody = components['schemas']['RenameCategoryBody'];
 export type SetCategoryScopeDescriptionBody =
   components['schemas']['SetCategoryScopeDescriptionBody'];
