@@ -1,19 +1,24 @@
 import { type APIResponse } from '@playwright/test';
 import type { AdminMarket, AdminMarketSummary, Category } from '@buddha/shared';
 import { copy } from '../src/copy';
-import { createOpenMarket, expect, freshTag, test } from './helpers';
+import { CATEGORY_TRAIL_SEPARATOR } from '../src/lib/category-label';
+import { createOpenMarket, E2E_TREE, e2eTreePosition, expect, freshTag, test } from './helpers';
 
 /**
  * 시드 카테고리 (#408, ADR-0231; N07 §2.1, M15-D1·Q6): the e2e database is a fresh one the seed
  * made, so its tree is the seed's — 정치·정책, 경제·기업, 사회·교육, 과학·IT, 문화·엔터 in that order,
  * none with a sub-category, and no 스포츠 or 날씨 category (AC1): the public list and the header's
  * row say so, at both widths. The seed's weather markets are drafts under 사회·교육 with the tag
- * 날씨 first (AC2: one read through the admin list; seed.test.ts holds every one). A market under
- * 사회·교육 shows that name as its detail's 경로 표시, which opens the category (AC4), and a link to
- * a slug the seed no longer makes — the legacy tree's 날씨, 스포츠, 엔터테인먼트 and a sub-category of
- * its — opens the home with no error, its list empty (AC4: the deployed site keeps its tree, so
- * its links open as before; this is the fresh database's side). AC3 — the deploy's seed changes
- * nothing on the deployed site's data — is the seed's integration tests' (seed.test.ts).
+ * 날씨 first (AC2: one found through the admin list and read in its admin detail, which carries
+ * the tags; seed.test.ts holds every one). A market under 사회·교육 shows that name as its
+ * detail's 경로 표시, which opens the category (AC4), and a link to a slug the seed no longer
+ * makes — the legacy tree's 날씨, 스포츠, 엔터테인먼트 and a sub-category of its — opens the home
+ * with no error, its list empty (AC4, the fresh database's side). The deployed site keeps its
+ * tree until its reset, every market under a sub-category: a market under the run's own
+ * sub-category (E2E_TREE) stands for it — its 경로 표시 is '상위 › 하위' and opens the
+ * sub-category, and the parent's list holds it too (AC4, the deployed site's side). AC3 — the
+ * deploy's seed changes nothing on the deployed site's data — is the seed's integration tests'
+ * (seed.test.ts).
  *
  * Other specs add top-level categories of their own (they go last, and are hidden at their end)
  * and the global setup adds E2E_TREE last too, so the checks read the first five of the tree.
@@ -133,5 +138,34 @@ test.describe('시드 카테고리 (#408)', () => {
     // A slug the seed kept (경제 → 경제·기업) opens its category by the same address.
     await page.goto('/?category=economy');
     await expect(page.getByRole('heading', { level: 2, name: '경제·기업' })).toBeVisible();
+  });
+
+  test("하위 카테고리에 둔 시장의 경로 표시는 '상위 › 하위'이고 하위를 열며, 상위 카테고리의 목록에도 있다", async ({
+    admin,
+    page,
+  }) => {
+    // --- AC4 on the deployed site's shape (its legacy tree files every market under a
+    // sub-category until its reset, M15-Q6), through the run's own tree.
+    const market = await createOpenMarket(admin, {
+      topLevelCategory: await e2eTreePosition(admin),
+    });
+    expect(market.categorySlug).toBe(E2E_TREE.top.slug);
+    await page.goto(`/markets/${market.slug}`);
+    const trail = page.getByTestId('market-detail-category');
+    await expect(trail).toHaveText(
+      `${E2E_TREE.top.nameKo}${CATEGORY_TRAIL_SEPARATOR}${E2E_TREE.sub.nameKo}`,
+    );
+    await expect(trail).toHaveAttribute('href', `/?category=${E2E_TREE.sub.slug}`);
+    await trail.click();
+    await expect(page).toHaveURL(`/?category=${E2E_TREE.sub.slug}`);
+    // The sub-category's list and its parent's both hold it (newest first: other runs on a kept
+    // database left theirs there too).
+    for (const slug of [E2E_TREE.sub.slug, E2E_TREE.top.slug]) {
+      await page.goto(`/?category=${slug}&sort=newest`);
+      await expect(
+        page.getByTestId('market-list').getByTestId(`market-card-${market.id}`),
+        slug,
+      ).toBeVisible();
+    }
   });
 });

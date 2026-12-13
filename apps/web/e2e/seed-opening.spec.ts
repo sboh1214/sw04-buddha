@@ -40,11 +40,11 @@ import { seedOpeningFixture } from './seed-opening-fixture';
  * Scoped so no other spec sees it: the markets are made in a top-level category of this run's
  * (with one sub-category), which the admin API adds last among the top-level ones — behind every
  * position other specs read (helpers.ts `marketCategoryOf`; home.spec.ts compares the 개장 예정
- * sections of position 2 and its leaf, and only the heading on `/`) — and the screen counts and
- * prepares under it alone (`?categoryId=`). The general project runs one test at a time
- * (`workers: 1`, README), so no spec reads the public 개장 예정 lists while these markets are in
- * them. Hidden at the end — the leftover close-soon market sent back to a draft first — so later
- * runs on a kept database do not see it.
+ * sections of E2E_TREE and its sub-category, made before it, and only the heading on `/`) — and
+ * the screen counts and prepares under it alone (`?categoryId=`). The general project runs one
+ * test at a time (`workers: 1`, README), so no spec reads the public 개장 예정 lists while these
+ * markets are in them. Hidden at the end — the leftover close-soon market sent back to a draft
+ * first — so later runs on a kept database do not see it.
  *
  * The markets come from the seed-opening fixture (seed-opening-fixture.ts): no route makes a
  * market the seed published with no review. Every refusal, the per-market transactions, the

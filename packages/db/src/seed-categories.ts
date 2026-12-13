@@ -23,7 +23,9 @@ export interface SeedCategory {
  * 엔터테인먼트) — and 사회·교육 is new (`society`), so a `?category=` link to one of the four opens
  * the category that took it over. Initial data only: the seed inserts it into a database with no
  * category (`seedCategories` in seed.ts), and from then on the operators keep the tree on
- * `/admin/categories` (#17). Its slugs are CATEGORY_SLUGS in their order (seed-categories.test.ts).
+ * `/admin/categories` (#17). Its slugs are CATEGORY_SLUGS in their order, and its names and
+ * 범위 설명 the plan's (seed-categories.test.ts, with no database; seed.test.ts reads the tree the
+ * seed inserts).
  */
 export const SEED_CATEGORIES = [
   {

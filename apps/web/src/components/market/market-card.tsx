@@ -252,11 +252,11 @@ export function MarketCard({
   );
   /**
    * The tile at the head of the card shows the glyph of the market's TOP-LEVEL category, which
-   * the leaf inherits (`cardIconSlug`): a seeded category from the seeded tree, so the server's
-   * HTML already has the right glyph, and a leaf an admin added under a seeded parent from the
-   * public category list once it has come (#61, ADR-0136) — one shared query on every screen, the
-   * header's row too. Until then, and for a slug the list does not hold (the preview's `''` before
-   * a category is chosen, a hidden category), the slug answers itself: the neutral glyph.
+   * the leaf inherits (`cardIconSlug`): from the public category list once it has come (#61,
+   * ADR-0136; ADR-0231 결정 6) — one shared query on every screen, the header's row too — and
+   * before it from the seeded trees, so the server's HTML already has a seeded category's glyph.
+   * A slug neither holds (the preview's `''` before a category is chosen, a hidden category an
+   * admin added) answers itself: the neutral glyph.
    */
   const { data: categories } = useCategories();
   const iconSlug = cardIconSlug(market.category.slug, categories);

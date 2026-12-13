@@ -6,6 +6,8 @@ import {
   createOpenMarket,
   createScheduledMarket,
   dataOf,
+  E2E_TREE,
+  e2eTreePosition,
   expect,
   freshEmail,
   freshTag,
@@ -414,16 +416,18 @@ test.describe('탐색 홈', () => {
     admin,
     request,
   }) => {
-    // In home.spec's own category (helpers.ts `topLevelCategory`), where no other spec makes a
-    // 개장 예정 market: closing in three hours, it is first on a database seeded since ADR-0227
-    // (the seed inserts drafts only, which no member list shows), but a database seeded before it
-    // and kept between runs may have the seed's 개장 예정 markets (ADR-0210, ADR-0211) closing
-    // sooner — more than a page of them, near 2026-12-31 — so the order is checked against the
-    // API (`expectScheduledOrder`, the first page) before 더 보기 brings the card
-    // (`showScheduledCard`), and the server's HTML has the card only when the API's first page
+    // Under the sub-category of the run's own tree (E2E_TREE — the seed's five have none since
+    // ADR-0231, and the deployed site files every market under one until its reset), where no
+    // other spec makes a 개장 예정 market and the seed files none: closing in three hours, it is
+    // first there. The order is still checked against the API (`expectScheduledOrder`, the first
+    // page) before 더 보기 brings the card (`showScheduledCard`), as for a category a database
+    // seeded before ADR-0227 and kept between runs fills with the seed's 개장 예정 markets
+    // (ADR-0210, ADR-0211), and the server's HTML has the card only when the API's first page
     // does. Sent back to a draft at the end, so it never opens there.
-    const market = await createScheduledMarket(admin, { topLevelCategory: 2 });
-    const { leaf } = await marketCategoryOf(admin, 2);
+    const tree = await e2eTreePosition(admin);
+    const market = await createScheduledMarket(admin, { topLevelCategory: tree });
+    const { leaf } = await marketCategoryOf(admin, tree);
+    expect([market.categorySlug, leaf.slug]).toEqual([E2E_TREE.top.slug, E2E_TREE.sub.slug]);
     const elsewhere = (await marketCategoryOf(admin, 1)).top;
     expect(elsewhere.slug).not.toBe(market.categorySlug);
     const list = page.getByTestId('market-list');

@@ -124,4 +124,28 @@ describe('cardIconSlug', () => {
     expect(cardIconSlug('retired', LIVE)).toBe('retired');
     expect(cardIconSlug('', LIVE)).toBe('');
   });
+
+  it("asks the live tree first: a legacy leaf's slug made again under one of the five (ADR-0231)", () => {
+    // After the reset the tree is the five (ADR-0231), and an operator may make `movies` under
+    // 문화·엔터 or `games` under 과학·IT: the card draws the parent it stands under.
+    const RESET: Category[] = [
+      category(1, 'politics', null),
+      category(2, 'tech', null),
+      category(3, 'culture', null),
+      category(21, 'games', 2, 10),
+      category(31, 'movies', 3, 10),
+      category(32, 'temperature', 3, 20),
+    ];
+    expect(cardIconSlug('movies', RESET)).toBe('culture');
+    expect(cardIconSlug('games', RESET)).toBe('tech');
+    expect(cardIconSlug('temperature', RESET)).toBe('culture');
+    // Before the list has come, the seeded trees answer: the legacy parent, as on the deployed
+    // site, whose tree is the legacy one until its reset (M15-Q6).
+    expect(cardIconSlug('movies', undefined)).toBe('entertainment');
+    // A legacy leaf the live list does not hold (hidden): the seeded trees again.
+    expect(cardIconSlug('music', RESET)).toBe('entertainment');
+    // The deployed site's tree agrees with the seeded one.
+    const LEGACY: Category[] = [category(4, 'entertainment', null), category(41, 'games', 4, 40)];
+    expect(cardIconSlug('games', LEGACY)).toBe('entertainment');
+  });
 });

@@ -83,8 +83,9 @@ import { CategoryChanges } from './category-changes';
  * Under the tree, the 변경 기록 of every category write, newest first (#145, ADR-0164; 145-10).
  *
  * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6), in the 주제·시리즈 area: each
- * row shows whether the automatic generator may use the category (자동 생성 허용 / 꺼짐 — every
- * category starts off; 제외(스포츠) with no 켜기 for sports, M15-D1) and its 범위 설명 (or 없음).
+ * row shows whether the automatic generator may use the category (자동 생성 허용 / 꺼짐 — a new
+ * category starts off, the seed's five on a fresh or reset database start on, ADR-0231;
+ * 제외(스포츠) with no 켜기 for sports, M15-D1) and its 범위 설명 (or 없음).
  * 자동 생성 켜기 asks a confirmation, 자동 생성 끄기 does not (as 숨기기 and 다시 보이기); 범위 설명
  * 바꾸기 opens a form in place, as 이름 바꾸기. One admin, no reason; each change is a 변경 기록 row
  * like the others. Nothing generates markets yet.

@@ -72,8 +72,9 @@ export function locateCategory(
  * inside the server's HTML, where no `['categories']` query has resolved yet. Since #17 admins add
  * categories (/admin/categories), and the glyphs stay keyed to the seeds' slugs: a category added
  * there, or a leaf added under a seeded parent, answers `undefined` here (#17 implementation
- * choice 16). `locateCategory` is the live answer for the screens that hold the query, and
- * `cardIconSlug` below puts the two together for the card (#61, ADR-0136).
+ * choice 16), and a legacy leaf's slug answers its legacy parent wherever it now stands.
+ * `locateCategory` is the live answer for the screens that hold the query, and `cardIconSlug`
+ * below puts the two together for the card, the live one first (#61, ADR-0136).
  */
 export function parentCategorySlug(slug: string): CategorySlug | LegacyCategorySlug | undefined {
   for (const top of CATEGORY_SLUGS) if (top === slug) return top;
@@ -86,17 +87,23 @@ export function parentCategorySlug(slug: string): CategorySlug | LegacyCategoryS
 
 /**
  * The slug whose glyph a market card draws (#61, ADR-0136; ADR-0135 결과 4): the top-level
- * category's, which a leaf inherits. The seeded tree answers first (`parentCategorySlug`), so a
- * seeded category is right from the server's HTML on. A category an admin added is looked up in
- * the public list once the card holds it (`categories`, `GET /categories`): a leaf added under a
- * seeded parent then draws its parent's glyph, and a new top-level one answers itself, which
- * draws the neutral glyph. Before the list has come, and for a slug it does not hold — a hidden
- * category, or a leaf of a hidden parent, which the public list leaves out — the slug answers
- * itself: the neutral glyph again.
+ * category's, which a leaf inherits. Once the card holds the public list (`categories`, `GET
+ * /categories`) the live tree answers first: a leaf under any parent draws its parent's glyph —
+ * an admin's leaf under a seeded parent, and a legacy leaf's slug made again under another parent
+ * after the reset (`movies` under 문화·엔터 draws 문화·엔터's, not 엔터테인먼트's — ADR-0231 결정 6)
+ * — and a new top-level one answers itself, which draws the neutral glyph. Before the list has
+ * come (the server's HTML), and for a slug it does not hold — a hidden category, or a leaf of a
+ * hidden parent, which the public list leaves out — the seeded trees answer
+ * (`parentCategorySlug`), so a seeded category is right from the server's HTML on; anything else
+ * answers itself, the neutral glyph again. Neither the server's HTML nor the hydrating render
+ * holds the list (the home hands its categories down as a prop, not through the cache —
+ * app/page.tsx), so the two agree; a glyph the live tree answers otherwise moves once, when the
+ * list comes.
  */
 export function cardIconSlug(slug: string, categories: readonly Category[] | undefined): string {
-  const seeded = parentCategorySlug(slug);
-  if (seeded !== undefined) return seeded;
-  if (categories === undefined) return slug;
-  return locateCategory(groupCategories(categories), slug)?.parent.category.slug ?? slug;
+  if (categories !== undefined) {
+    const live = locateCategory(groupCategories(categories), slug);
+    if (live !== undefined) return live.parent.category.slug;
+  }
+  return parentCategorySlug(slug) ?? slug;
 }
