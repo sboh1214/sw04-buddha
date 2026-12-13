@@ -655,10 +655,12 @@ export const MARKET_MAKER_REDUCE_RATIO_BP_SETTING = defineReleaseSetting({
  * The keys whose 미정 or wrong combination holds the opening and stops bot quotes (ADR-0124 결정 4,
  * docs/SETTINGS.md '마켓메이커 위험 단계 설정'): exactly these three, which
  * `readMarketMakerStageSettings` (@buddha/db) reads for the open, the bot cycle and the 재개. No
- * other key joins them (#410, ADR-0232; ADR-0215 결정 7 'ADR-0124 결정 4와 다르다'): a market maker or
- * realtime key that M15 registers keeps today's behaviour while 미정 (M15-D6) and never holds an
- * opening or stops a bot — release-settings.test.ts sorts every registered key of the market
- * maker and realtime namespaces into this list or the 'keeps today's behaviour' one.
+ * other key joins them (#410, ADR-0232 결정 6; ADR-0215 결정 7 'ADR-0124 결정 4와 다르다'): a key
+ * that M15 registers keeps today's behaviour while 미정 (M15-D6) and never holds an opening or
+ * stops a bot. release-settings.test.ts freezes the registry as #410 found it: every key
+ * registered after #410, whatever its name, must be listed in its M15_KEEPS_TODAY and never added
+ * here; of the keys before it, those of the market maker and realtime namespaces are sorted into
+ * these three or the 'keeps today's behaviour' list.
  */
 export const MARKET_MAKER_STAGE_SETTINGS = [
   MARKET_MAKER_REDUCE_AT_BP_SETTING,

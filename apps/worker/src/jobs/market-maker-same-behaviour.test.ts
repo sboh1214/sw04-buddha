@@ -20,7 +20,7 @@ import {
   setReleaseSetting,
   type TestDb,
 } from '@buddha/db/test';
-import { botRisk, CONTRACT_TERMS, type Outcome } from '@buddha/shared';
+import { botRisk, CONTRACT_TERMS, type Outcome, type ReleaseSettingStatus } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { z } from 'zod';
@@ -44,17 +44,25 @@ import { refreshMarketMaker } from './market-maker.js';
  * 결정 7 '적용 범위').
  *
  * How a later PR extends it: one that registers a per-market or per-quote market maker or realtime
- * key (#411 on) adds the key and a representative value to M15_KEY_VALUES, so the third variant
- * sets it, and keeps all three equal to the golden; its rule's own behaviour on a marked market
- * with the key set is tested beside them. A global limit (#413–#415) applies to every bot
+ * key (#411 on) adds the key, a representative value and the status at which its rule takes
+ * effect to M15_KEY_VALUES, so the third variant sets it in the state where the rule would apply
+ * to a marked market — a key that applies only once 승인됨 (the three bot-order time keys,
+ * ADR-0215 결정 7 and I-6) is set 승인됨, else 'unmarked equals the golden' would not test the
+ * 표시's gate — and keeps all three equal to the golden; its rule's own behaviour on a marked
+ * market with the key set is tested beside them. A global limit (#413–#415) applies to every bot
  * allocation, marked or not (ADR-0215 I-13 4), and is not listed here.
  */
 
 /**
- * Per-market and per-quote M15 keys with a value the third variant sets: none is registered yet
- * (#410). Each PR that registers one adds it here.
+ * Per-market and per-quote M15 keys the third variant sets, each with a representative value and
+ * the status at which its rule takes effect (승인됨 unless the rule applies at any status): none is
+ * registered yet (#410). Each PR that registers one adds it here.
  */
-const M15_KEY_VALUES: readonly { key: string; value: unknown }[] = [];
+const M15_KEY_VALUES: readonly {
+  key: string;
+  value: unknown;
+  status?: Exclude<ReleaseSettingStatus, 'undecided'>;
+}[] = [];
 
 /** The market and settings of each variant; every one must replay the golden trace. */
 const VARIANTS = [
@@ -221,8 +229,8 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
 
   async function trace(scenario: (run: Run) => Promise<void>, variant: Variant): Promise<Trace> {
     if (variant.setKeys) {
-      for (const { key, value } of M15_KEY_VALUES)
-        await setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
+      for (const { key, value, status = 'approved' } of M15_KEY_VALUES)
+        await setReleaseSetting(t.db, { adminId, key, value, status });
     }
     const members: string[] = [];
     for (let i = 0; i < 2; i++)

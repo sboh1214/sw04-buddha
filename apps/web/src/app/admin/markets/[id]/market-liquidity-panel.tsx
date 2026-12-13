@@ -505,18 +505,21 @@ export function LiquidityFields({
 
 /**
  * The 'M15 운영 규칙' 표시 of the version being made (#410, ADR-0232): a checkbox, unchecked unless
- * the admin checks it (ADR-0215 I-13 2) — the single dialog's and the seed bulk prepare's.
+ * the admin checks it (ADR-0215 I-13 2) — the single dialog's and the seed bulk prepare's, which
+ * gives its own hint (a prepared market takes no new version, ADR-0232 I-1).
  */
 export function LiquidityM15RulesField({
   checked,
   onChange,
   disabled,
   testId = 'market-liquidity-m15-rules',
+  hint = copy.marketLiquidityM15RulesHint,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled: boolean;
   testId?: string;
+  hint?: string;
 }) {
   return (
     <Field.Root>
@@ -531,7 +534,7 @@ export function LiquidityM15RulesField({
         <Checkbox.Control />
         <Checkbox.Label>{copy.marketLiquidityM15RulesChoice}</Checkbox.Label>
       </Checkbox.Root>
-      <Field.HelperText>{copy.marketLiquidityM15RulesHint}</Field.HelperText>
+      <Field.HelperText data-testid={`${testId}-hint`}>{hint}</Field.HelperText>
     </Field.Root>
   );
 }

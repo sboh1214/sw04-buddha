@@ -322,6 +322,7 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
               onChange={setM15Rules}
               disabled={form === null || running}
               testId="seed-opening-prepare-m15-rules"
+              hint={copy.adminSeedOpeningM15RulesHint}
             />
             <ReasonField
               testId="seed-opening-prepare-reason"

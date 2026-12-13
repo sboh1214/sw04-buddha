@@ -312,6 +312,11 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, 'seed-opening-prepare-m15-rules')?.attributes['data-state']).toBe(
       'unchecked',
     );
+    // Its own hint: once prepared, a batch market takes no new liquidity version (ADR-0232 I-1).
+    expect(byTestId(html, 'seed-opening-prepare-m15-rules-hint')?.text).toBe(
+      copy.adminSeedOpeningM15RulesHint,
+    );
+    expect(html).not.toContain(copy.marketLiquidityM15RulesHint);
   });
 
   it('waits for `GET /me` before anything can be pressed', () => {
