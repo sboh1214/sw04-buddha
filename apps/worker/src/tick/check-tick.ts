@@ -127,6 +127,13 @@ export interface CheckTickStatus {
   readonly skippedTicks: number;
   /** Failed set reads, lease errors (Redis), failed and timed-out checks, since the start. */
   readonly failures: number;
+  /**
+   * The checks whose call is still running past CHECK_TICK_CHECK_TIMEOUT_MS: each is skipped at
+   * every tick until that call settles, so a check stuck here does not run (ADR-0234 결정 6).
+   */
+  readonly busy: readonly string[];
+  /** The calls left out because their check was busy, since the start. */
+  readonly busySkips: number;
   /** The scheduled second of the last tick (ISO), and how long it took. */
   readonly lastTickAt: string | null;
   readonly lastDurationMs: number | null;
@@ -220,7 +227,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
   const busy = new Set<string>();
   /** The calls still running after their timeout, each settling once and never rejecting. */
   const late = new Set<Promise<void>>();
-  const totals = { ticks: 0, overruns: 0, skippedTicks: 0, failures: 0 };
+  const totals = { ticks: 0, overruns: 0, skippedTicks: 0, failures: 0, busySkips: 0 };
   let last: { at: number; ms: number } | null = null;
   // The minute's window for the summary line.
   const freshWindow = () => ({
@@ -228,6 +235,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     overruns: 0,
     skippedTicks: 0,
     failures: 0,
+    busySkips: 0,
     maxMs: 0,
     maxLateMs: 0,
   });
@@ -367,6 +375,8 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
         const renewed = await holdLease();
         if (renewed === 'failed') leaseFailed = true;
         if (renewed !== 'held') break;
+        // A stop that came while the renewal waited on Redis calls no further check either.
+        if (stopping()) break;
       }
       const checkStarted = clock.now();
       const outcome = await callCheck(check, {
@@ -395,20 +405,29 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
       (result.kind === 'load_failed' ? 1 : 0) +
       (result.leaseFailed ? 1 : 0) +
       result.checks.filter((c) => c.outcome === 'failed' || c.outcome === 'timed_out').length;
+    const busySkips = result.checks.filter((c) => c.outcome === 'busy').length;
     const overrun = elapsedOf(result) > interval ? 1 : 0;
     totals.ticks += 1;
     totals.overruns += overrun;
     totals.failures += failures;
+    totals.busySkips += busySkips;
     window.ticks += 1;
     window.overruns += overrun;
     window.failures += failures;
+    window.busySkips += busySkips;
     window.maxMs = Math.max(window.maxMs, result.durationMs);
     window.maxLateMs = Math.max(window.maxLateMs, result.lateMs);
     last = { at: result.scheduledAt, ms: result.durationMs };
     options.onTick?.(result);
     if (window.ticks >= SUMMARY_EVERY_TICKS) {
-      const quiet = window.overruns === 0 && window.skippedTicks === 0 && window.failures === 0;
-      // Debug when all went well: it would be a line a minute for nothing.
+      const quiet =
+        window.overruns === 0 &&
+        window.skippedTicks === 0 &&
+        window.failures === 0 &&
+        window.busySkips === 0 &&
+        busy.size === 0;
+      // Debug when all went well: it would be a line a minute for nothing. A check still busy past
+      // its timeout keeps every minute at warn: its one timeout line is not all an operator sees.
       logger[quiet ? 'debug' : 'warn'](
         { ...window, leader, checks: names, busy: [...busy] },
         'check tick summary',
@@ -490,6 +509,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
       checks: names,
       leader,
       ...totals,
+      busy: [...busy],
       lastTickAt: last === null ? null : new Date(last.at).toISOString(),
       lastDurationMs: last?.ms ?? null,
     }),

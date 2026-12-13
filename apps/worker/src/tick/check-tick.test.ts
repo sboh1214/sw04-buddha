@@ -345,12 +345,61 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
       ['busy', 'ok'],
       ['busy', 'ok'],
     ]);
-    expect(tick.status()).toMatchObject({ failures: 1, skippedTicks: 4, overruns: 1 });
+    expect(tick.status()).toMatchObject({
+      failures: 1,
+      skippedTicks: 4,
+      overruns: 1,
+      busy: ['stuck'],
+      busySkips: 4,
+    });
     expect(calls).toBe(1);
     release();
     await clock.advance(1_000);
     expect(reports.at(-1)!.checks.map((c) => c.outcome)).toEqual(['ok', 'ok']);
     expect(calls).toBe(2);
+    expect(tick.status()).toMatchObject({ busy: [], busySkips: 4 });
+    await tick.stop();
+  });
+
+  it('keeps a check stuck past its timeout in sight: every minute it stays busy is a warn', async () => {
+    let release!: () => void;
+    let calls = 0;
+    const { clock, tick, lines } = harness([
+      {
+        name: 'stuck',
+        run: () => {
+          calls += 1;
+          if (calls > 1) return Promise.resolve();
+          return new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        },
+      },
+      recording('after', []),
+    ]);
+    tick.start();
+    // Ticks at 11 s (the timeout, ending at 16 s), then 16 s to 140 s: two minutes' summaries.
+    await clock.advance(130_000);
+    const summaries = lines.filter((l) => l.msg === 'check tick summary');
+    expect(summaries).toHaveLength(2);
+    // The second minute has no failure, overrun or skip — only the stuck check, never called.
+    expect(summaries[1]!.obj).toMatchObject({
+      failures: 0,
+      overruns: 0,
+      skippedTicks: 0,
+      busySkips: 60,
+      busy: ['stuck'],
+    });
+    expect(summaries.map((l) => l.level)).toEqual(['warn', 'warn']);
+    expect(tick.status()).toMatchObject({ failures: 1, busy: ['stuck'], busySkips: 125 });
+    // Once it settles, a clean minute is quiet again (the third still had six busy ticks).
+    release();
+    await clock.advance(120_000);
+    expect(tick.status().busy).toEqual([]);
+    expect(calls).toBeGreaterThan(1);
+    const next = lines.filter((l) => l.msg === 'check tick summary');
+    expect(next.map((l) => l.level)).toEqual(['warn', 'warn', 'warn', 'debug']);
+    expect(next[2]!.obj).toMatchObject({ failures: 0, busySkips: 6 });
     await tick.stop();
   });
 
@@ -544,6 +593,45 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
   });
 
   describe('start and stop with the worker', () => {
+    it('a stop while the renewal before a check waits on Redis calls no further check', async () => {
+      const calls: string[] = [];
+      let renew!: (held: boolean) => void;
+      const lease = {
+        acquire: vi
+          .fn<() => Promise<boolean>>()
+          .mockResolvedValueOnce(true)
+          .mockReturnValueOnce(new Promise<boolean>((resolve) => (renew = resolve))),
+        release: vi.fn(() => Promise.resolve()),
+      };
+      const { clock, tick, reports } = harness(
+        [
+          {
+            name: 'slow',
+            run: async () => {
+              calls.push('slow');
+              await clockRef.sleep(1_200);
+            },
+          },
+          { name: 'after', run: () => Promise.resolve(void calls.push('after')) },
+        ],
+        { lease },
+      );
+      const clockRef = clock;
+      tick.start();
+      // The tick of 11 s: 'slow' ends at 12.2 s and the renewal before 'after' is pending.
+      await clock.advance(750 + 1_200);
+      expect(lease.acquire).toHaveBeenCalledTimes(2);
+      const stopped = tick.stop();
+      await settle();
+      renew(true);
+      await stopped;
+      expect(calls).toEqual(['slow']);
+      expect(reports.map((r) => r.checks.map((c) => c.name))).toEqual([['slow']]);
+      // The renewal it got is given up with the stop.
+      expect(lease.release).toHaveBeenCalledTimes(1);
+      expect(clock.pending()).toBe(0);
+    });
+
     it('stop waits for the tick in flight, then schedules nothing and gives the lease up', async () => {
       let finished = false;
       const { clock, tick, reports, lease } = harness([
@@ -674,6 +762,8 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
       overruns: 0,
       skippedTicks: 0,
       failures: 0,
+      busy: [],
+      busySkips: 0,
       lastTickAt: null,
       lastDurationMs: null,
     });

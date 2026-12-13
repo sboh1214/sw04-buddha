@@ -77,6 +77,8 @@ describe('health server', () => {
       overruns: 0,
       skippedTicks: 0,
       failures: 0,
+      busy: [] as string[],
+      busySkips: 0,
       lastTickAt: '2026-12-14T00:00:03.000Z',
       lastDurationMs: 0,
     };
