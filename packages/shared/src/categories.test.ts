@@ -6,13 +6,15 @@ import {
   adminCategorySchema,
   categoryNameSchema,
   categoryScopeDescriptionSchema,
+  SPORTS_CATEGORY_SLUG,
   createCategoryBodySchema,
+  isSportsCategory,
   newCategorySlugSchema,
   reorderCategoriesBodySchema,
   setCategoryAutoGenerationBodySchema,
   setCategoryScopeDescriptionBodySchema,
 } from './categories.js';
-import { ALL_CATEGORY_SLUGS } from './enums.js';
+import { ALL_CATEGORY_SLUGS, CATEGORY_SLUGS, SUBCATEGORY_SLUGS } from './enums.js';
 
 describe('admin category bodies (#17)', () => {
   it('takes the seed’s slug shape, and an operator’s new slug too (D10)', () => {
@@ -128,5 +130,21 @@ describe('자동 생성 허용 and 범위 설명 (#407, ADR-0229)', () => {
     expect(
       adminCategorySchema.parse({ ...row, autoGenerationAllowed: false, scopeDescription: null }),
     ).toMatchObject({ autoGenerationAllowed: false, scopeDescription: null });
+  });
+
+  it('knows sports by slug: the seed’s sports category and every sub-category under it (M15-D1)', () => {
+    expect(CATEGORY_SLUGS).toContain(SPORTS_CATEGORY_SLUG);
+    expect(isSportsCategory(SPORTS_CATEGORY_SLUG, null)).toBe(true);
+    for (const leaf of SUBCATEGORY_SLUGS.sports) {
+      expect(isSportsCategory(leaf, SPORTS_CATEGORY_SLUG), leaf).toBe(true);
+    }
+    // Every other seed category, on either level, is not.
+    for (const top of CATEGORY_SLUGS.filter((slug) => slug !== SPORTS_CATEGORY_SLUG)) {
+      expect(isSportsCategory(top, null), top).toBe(false);
+      expect(isSportsCategory(top, undefined), top).toBe(false);
+      for (const leaf of SUBCATEGORY_SLUGS[top]) {
+        expect(isSportsCategory(leaf, top), leaf).toBe(false);
+      }
+    }
   });
 });

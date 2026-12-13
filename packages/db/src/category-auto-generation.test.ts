@@ -1,3 +1,4 @@
+import { SPORTS_CATEGORY_SLUG } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readAutoGenerationCategories } from './category-auto-generation.js';
@@ -7,8 +8,8 @@ import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 
 /**
  * 자동 생성 허용 카테고리 (#407, ADR-0229): what the generator is to read — a category with its flag
- * on that a new market may be filed under (shown, its parent shown, no shown sub-category), in the
- * public order, with its 범위 설명. A new category starts off.
+ * on that a new market may be filed under (shown, its parent shown, no shown sub-category) and is
+ * not sports, in the public order, with its 범위 설명. A new category starts off.
  */
 describe.skipIf(!hasTestDb())('readAutoGenerationCategories (#407; integration)', () => {
   let t: TestDb;
@@ -42,7 +43,7 @@ describe.skipIf(!hasTestDb())('readAutoGenerationCategories (#407; integration)'
     // Off: not listed.
     await createCategory(t.db, { nameKo: '사회·교육', sortOrder: 30 });
     // Hidden itself, though on.
-    await createCategory(t.db, { ...on, nameKo: '스포츠', sortOrder: 40, isActive: false });
+    await createCategory(t.db, { ...on, nameKo: '생활', sortOrder: 40, isActive: false });
     // On, with a shown sub-category: markets go to the sub-category, so the parent is not one.
     const culture = await createCategory(t.db, { ...on, nameKo: '문화·엔터', sortOrder: 50 });
     const movies = await createCategory(t.db, { ...on, nameKo: '영화', parentId: culture.id });
@@ -76,5 +77,25 @@ describe.skipIf(!hasTestDb())('readAutoGenerationCategories (#407; integration)'
       '문화·엔터',
       '과학·IT',
     ]);
+  });
+
+  it('never lists sports — the slug sports and every sub-category under it — whatever the flag (M15-D1)', async () => {
+    const on = { autoGenerationAllowed: true } as const;
+    // On by hand (the admin route refuses it): still left out, renamed or not.
+    const sports = await createCategory(t.db, {
+      ...on,
+      slug: SPORTS_CATEGORY_SLUG,
+      nameKo: '운동',
+      sortOrder: 10,
+    });
+    await createCategory(t.db, { ...on, slug: 'baseball', nameKo: '야구', parentId: sports.id });
+    const politics = await createCategory(t.db, { ...on, nameKo: '정치·정책', sortOrder: 20 });
+    expect((await readAutoGenerationCategories(t.db)).map((row) => row.id)).toEqual([politics.id]);
+    // With its sub-categories hidden, the sports parent would be pickable: still left out.
+    await t.db
+      .update(categories)
+      .set({ isActive: false })
+      .where(eq(categories.parentId, sports.id));
+    expect((await readAutoGenerationCategories(t.db)).map((row) => row.id)).toEqual([politics.id]);
   });
 });

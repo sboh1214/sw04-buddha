@@ -3,6 +3,7 @@ import { readCategoryChanges, schema, type Db } from '@buddha/db';
 import {
   CATEGORY_GROUP_MAX,
   CATEGORY_REFUSALS,
+  isSportsCategory,
   type AdminActionType,
   type AdminCategory,
   type AdminCategoryChangePage,
@@ -77,7 +78,8 @@ function refusal(
  * writes the 범위 설명 (N07 §2.1 주요 대상) — written and recorded the same way, by one admin with no
  * reason (ADR-0229 I-2), on any category, hidden ones too: whether the generator may use one is the
  * flag and the selectability together (`readAutoGenerationCategories`), so hiding never has to
- * touch the flag. A new category starts off with none.
+ * touch the flag. Sports is never turned on (M15-D1, `isSportsCategory`). A new category starts
+ * off with none.
  *
  * Each write runs in one transaction. It locks what it changes (`WRITE_LOCK`) — a sub-category's
  * parent first, then the sub-category, the order readCategorySelectability takes them in; a new
@@ -102,9 +104,10 @@ export class CategoryAdminService {
   }
 
   /**
-   * `GET /admin/categories/changes` (카테고리 변경 기록, 145-10, ADR-0164): the five `category_*`
-   * records newest first, each with its admin, time and values before and after, the categories
-   * by their current names — one REPEATABLE READ, READ ONLY transaction (category-changes.ts).
+   * `GET /admin/categories/changes` (카테고리 변경 기록, 145-10, ADR-0164): every `category_*`
+   * record (CATEGORY_CHANGE_TYPES, eight since #407) newest first, each with its admin, time and
+   * values before and after, the categories by their current names — one REPEATABLE READ, READ
+   * ONLY transaction (category-changes.ts).
    */
   changes(query: AdminCategoryChangesQuery): Promise<AdminCategoryChangePage> {
     return readCategoryChanges(this.db, query);
@@ -334,7 +337,9 @@ export class CategoryAdminService {
    * `PUT /admin/categories/:id/auto-generation` (#407, ADR-0229): 자동 생성 허용 on or off — any
    * category, hidden ones too (the generator also asks whether a market may be filed there,
    * `readAutoGenerationCategories`). Recorded as `category_auto_generation_allow` or `_disallow`
-   * with the flag before and after; the value it has already changes and records nothing.
+   * with the flag before and after; the value it has already changes and records nothing. Sports
+   * (`isSportsCategory` — the slug `sports` or under it, M15-D1) is not turned on: VALIDATION_ERROR
+   * naming `allowed` (`autoGenerationSports`), nothing written. Off is always taken.
    */
   async setAutoGeneration(
     adminId: string,
@@ -343,6 +348,12 @@ export class CategoryAdminService {
   ): Promise<AdminCategory> {
     return this.db.transaction(async (tx) => {
       const current = await this.lockForWrite(tx, categoryId);
+      if (allowed && isSportsCategory(current.slug, await this.parentSlug(tx, current))) {
+        throw refusal(
+          CATEGORY_REFUSALS.autoGenerationSports,
+          'Sports is left out of automatic generation',
+        );
+      }
       const now = await clockTimestamp(tx);
       if (current.autoGenerationAllowed !== allowed) {
         await tx
@@ -413,6 +424,16 @@ export class CategoryAdminService {
     if (!placed) throw new AppError('NOT_FOUND', { message: 'Category not found' });
     if (placed.parentId !== null) await this.lockRow(tx, placed.parentId);
     return this.lockRow(tx, categoryId);
+  }
+
+  /** The slug of a category's parent (locked by lockForWrite; a slug never changes), or null. */
+  private async parentSlug(tx: Tx, category: CategoryRow): Promise<string | null> {
+    if (category.parentId === null) return null;
+    const [parent] = await tx
+      .select({ slug: schema.categories.slug })
+      .from(schema.categories)
+      .where(eq(schema.categories.id, category.parentId));
+    return parent?.slug ?? null;
   }
 
   /** One category row, locked; NOT_FOUND (naming `path` when the body sent the id) when unknown. */

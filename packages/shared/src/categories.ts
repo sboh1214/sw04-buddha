@@ -23,7 +23,8 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * edits the other on `/admin/categories`, each change recorded like the others (actor, time, value
  * before and after; no reason, no second admin). Members never see either. Nothing generates
  * markets yet: the generator (#432 onward) reads the categories it may use through
- * `readAutoGenerationCategories` in @buddha/db — on, and pickable for a new market.
+ * `readAutoGenerationCategories` in @buddha/db — on, pickable for a new market, and not sports
+ * (`isSportsCategory`, whose flag stays off).
  */
 
 /** Chosen at creation and fixed: `?category=<slug>` links keep working after a rename. */
@@ -68,6 +69,24 @@ export const categoryScopeDescriptionSchema = z
   .pipe(z.string().max(CATEGORY_SCOPE_DESCRIPTION_MAX))
   .transform((text) => (text === '' ? null : text));
 
+/**
+ * 스포츠, left out of automatic generation (M15-D1 '생성기는 스포츠를 다루지 않음'; N07 §2.1 '스포츠는
+ * 이번 초기 자동 상장 범위에서 제외한다'; ADR-0229 I-4): the seed's sports category (ADR-0209) and
+ * every sub-category under it, known by slug — fixed at creation, so a rename keeps it out.
+ */
+export const SPORTS_CATEGORY_SLUG = 'sports';
+
+/**
+ * Whether a category is sports (`SPORTS_CATEGORY_SLUG` itself, or under it), by its slug and its
+ * parent's (none for a top-level one). 자동 생성 허용 is not turned on for one
+ * (`CATEGORY_REFUSALS.autoGenerationSports`) and readAutoGenerationCategories leaves one out
+ * whatever its flag. A sports category an operator makes under another slug is not caught here:
+ * the generator's server check (#441) still refuses a sports question.
+ */
+export function isSportsCategory(slug: string, parentSlug: string | null | undefined): boolean {
+  return slug === SPORTS_CATEGORY_SLUG || parentSlug === SPORTS_CATEGORY_SLUG;
+}
+
 const categoryIdSchema = z.number().int().positive().max(INT4_MAX);
 
 /**
@@ -84,6 +103,8 @@ export const CATEGORY_REFUSALS = {
   orderMismatch: { field: 'ids', message: 'must list every category of the group once' },
   /** The group already holds CATEGORY_GROUP_MAX categories, hidden ones included. */
   groupFull: { field: 'parentId', message: 'the group is full' },
+  /** 자동 생성 허용 stays off for sports (`isSportsCategory`, M15-D1; #407). */
+  autoGenerationSports: { field: 'allowed', message: 'sports is left out of automatic generation' },
 } as const;
 
 /** One row of `GET /admin/categories`: hidden ones too, with how many markets it holds. */

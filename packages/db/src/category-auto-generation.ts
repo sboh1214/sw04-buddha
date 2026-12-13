@@ -1,4 +1,5 @@
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { SPORTS_CATEGORY_SLUG } from '@buddha/shared';
+import { and, asc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db } from './client.js';
 import { categories } from './schema/index.js';
@@ -22,14 +23,19 @@ type Reader = Pick<Db, 'select'>;
  * turned 자동 생성 허용 on AND a new market may be filed under it — shown, under a shown parent or
  * none, and with no shown sub-category (`categoryUnselectableReason` null, as the market writes and
  * readCategorySelectability ask) — so hiding a category, its parent, or giving it a sub-category
- * takes it out without touching its flag.
+ * takes it out without touching its flag. Sports (`isSportsCategory`: the slug `sports` or under
+ * it, M15-D1) is never one, whatever its flag says.
  *
  * Nothing calls this yet: there is no generator before #432 (P39). The generator and its server
- * check (#441, P48 — which also refuses sports, M15-D1) are to read the categories through this and
- * nothing else, and to treat an empty list as nothing to generate. Every category there before
- * migration 0095 starts off (#407 AC1), so before the pre-launch reset (M15-Q6) the list is empty
- * unless an admin turned one on. A plain read: a generator that files a market checks its category
- * again inside its own write (readCategorySelectability), as every market write does.
+ * check (#441, P48 — which also refuses a sports question filed elsewhere, M15-D1) are to read the
+ * categories through this and nothing else, and to treat an empty list as nothing to generate.
+ * Every category there before migration 0095 starts off (#407 AC1), but the screen does not stop
+ * an admin turning one on before the pre-launch reset (M15-Q6): the flag alone does not keep the
+ * demo's categories unused. The generator also asks its own switch, 'Claude 생성 켜기' (#432 —
+ * off while 미정, an input of the launch check #149), and the operators leave the demo's
+ * categories off (docs/OPERATIONS.md; ADR-0229 I-10). A plain read: a generator that files a
+ * market checks its category again inside its own write (readCategorySelectability), as every
+ * market write does.
  */
 export async function readAutoGenerationCategories(db: Reader): Promise<AutoGenerationCategory[]> {
   const parent = alias(categories, 'parent');
@@ -51,6 +57,9 @@ export async function readAutoGenerationCategories(db: Reader): Promise<AutoGene
         eq(categories.isActive, true),
         or(isNull(categories.parentId), eq(parent.isActive, true)),
         sql`not ${hasShownChild}`,
+        // Sports, as isSportsCategory says: the slug itself, or under it.
+        ne(categories.slug, SPORTS_CATEGORY_SLUG),
+        or(isNull(categories.parentId), ne(parent.slug, SPORTS_CATEGORY_SLUG)),
       ),
     )
     .orderBy(

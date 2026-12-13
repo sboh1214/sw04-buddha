@@ -212,8 +212,9 @@ export class AdminCategoriesController {
     summary:
       '자동 생성 허용 (#407): let the automatic generator file questions under this category ' +
       '(allowed true) or not. Every category starts off. Any category, hidden ones too — the ' +
-      'generator also skips one no new market may be filed under. The value it has already ' +
-      'changes and records nothing',
+      'generator also skips one no new market may be filed under — but sports (the slug ' +
+      'sports or under it, M15-D1): turning it on is VALIDATION_ERROR naming allowed. The ' +
+      'value it has already changes and records nothing',
   })
   @ApiData(adminCategorySchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')

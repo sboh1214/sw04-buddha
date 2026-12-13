@@ -34,12 +34,14 @@ import {
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import {
+  type AutoGenerationState,
   type CategoryFormValues,
   type CategoryRenameValues,
   type CategoryScopeValues,
   EMPTY_CATEGORY_FORM,
   type MoveDirection,
   adminCategoryState,
+  autoGenerationState,
   categoryFormError,
   categoryFormSchema,
   categoryRenameFormSchema,
@@ -82,9 +84,10 @@ import { CategoryChanges } from './category-changes';
  *
  * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6), in the 주제·시리즈 area: each
  * row shows whether the automatic generator may use the category (자동 생성 허용 / 꺼짐 — every
- * category starts off) and its 범위 설명 (or 없음). 자동 생성 켜기 asks a confirmation, 자동 생성 끄기
- * does not (as 숨기기 and 다시 보이기); 범위 설명 바꾸기 opens a form in place, as 이름 바꾸기. One
- * admin, no reason; each change is a 변경 기록 row like the others. Nothing generates markets yet.
+ * category starts off; 제외(스포츠) with no 켜기 for sports, M15-D1) and its 범위 설명 (or 없음).
+ * 자동 생성 켜기 asks a confirmation, 자동 생성 끄기 does not (as 숨기기 and 다시 보이기); 범위 설명
+ * 바꾸기 opens a form in place, as 이름 바꾸기. One admin, no reason; each change is a 변경 기록 row
+ * like the others. Nothing generates markets yet.
  */
 export function AdminCategories() {
   const categories = useAdminCategories();
@@ -395,9 +398,16 @@ function CategoryTree({ rows }: { rows: AdminCategory[] }) {
   );
 }
 
+/** The 자동 생성 badge's words for each AutoGenerationState (#407). */
+const AUTO_GENERATION_TAG: Readonly<Record<AutoGenerationState, string>> = {
+  on: copy.adminCategoryAutoGenerationOnTag,
+  off: copy.adminCategoryAutoGenerationOffTag,
+  sports: copy.adminCategoryAutoGenerationSportsTag,
+};
+
 /**
  * One category: its name with 숨김 (its own flag off) or 상위 숨김 (a sub-category out with its
- * hidden parent) and 자동 생성 허용 or 꺼짐 (#407), its slug and market count, its 범위 설명, and its
+ * hidden parent) and 자동 생성 허용, 꺼짐 or 제외(스포츠) (#407), its slug and market count, its 범위 설명, and its
  * buttons — or, while 이름 바꾸기 or 범위 설명 바꾸기 is open, that form in their place. The buttons
  * are a group named by the category, so a screen reader says which 위로 it is.
  */
@@ -448,6 +458,7 @@ function CategoryRow({
 }) {
   const operatorId = useOperatorId();
   const state = adminCategoryState(category, parent);
+  const generation = autoGenerationState(category, parent);
   const slug = category.slug;
   return (
     <Stack gap="2" minW="0" data-testid={`admin-category-row-${slug}`}>
@@ -473,13 +484,11 @@ function CategoryRow({
           )}
           <Badge
             variant="subtle"
-            colorPalette={category.autoGenerationAllowed ? 'brand' : 'gray'}
-            data-state={category.autoGenerationAllowed ? 'on' : 'off'}
+            colorPalette={generation === 'on' ? 'brand' : 'gray'}
+            data-state={generation}
             data-testid={`admin-category-auto-generation-${slug}`}
           >
-            {category.autoGenerationAllowed
-              ? copy.adminCategoryAutoGenerationOnTag
-              : copy.adminCategoryAutoGenerationOffTag}
+            {AUTO_GENERATION_TAG[generation]}
           </Badge>
         </HStack>
         <Text fontSize="xs" color="fg.muted" fontFamily="mono" wordBreak="break-all">
@@ -549,7 +558,7 @@ function CategoryRow({
               {copy.adminCategoryShow}
             </Button>
           )}
-          {category.autoGenerationAllowed ? (
+          {generation === 'on' && (
             <Button
               size="xs"
               variant="outline"
@@ -560,7 +569,9 @@ function CategoryRow({
             >
               {copy.adminCategoryAutoGenerationDisallow}
             </Button>
-          ) : (
+          )}
+          {/* Sports is never turned on (M15-D1): no 켜기 on its rows. */}
+          {generation === 'off' && (
             <Button
               size="xs"
               variant="outline"
@@ -755,7 +766,10 @@ function ScopeDescriptionForm({
               size="sm"
               rows={2}
               autoComplete="off"
-              maxLength={CATEGORY_SCOPE_DESCRIPTION_MAX}
+              // Twice the rule: the browser counts the text as typed, before line breaks and
+              // repeated spaces fold into one, and would cut a paste short without a word. The
+              // rule is the form's (categoryScopeFormSchema), on the folded text.
+              maxLength={CATEGORY_SCOPE_DESCRIPTION_MAX * 2}
               data-testid={testId('text')}
               {...register('scopeDescription')}
             />

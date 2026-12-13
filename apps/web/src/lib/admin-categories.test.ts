@@ -4,6 +4,7 @@ import {
   CATEGORY_NAME_MAX,
   CATEGORY_REFUSALS,
   CATEGORY_SCOPE_DESCRIPTION_MAX,
+  SPORTS_CATEGORY_SLUG,
 } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
@@ -11,6 +12,7 @@ import {
   CATEGORY_CHANGE_LABEL,
   EMPTY_CATEGORY_FORM,
   adminCategoryState,
+  autoGenerationState,
   categoryChangeValues,
   categoryFormError,
   categoryFormSchema,
@@ -292,6 +294,15 @@ describe('a refused write', () => {
       [refused('ids', 'ids must not repeat'), copy.adminCategoryErrOrder],
       [refused(slugTaken.field, slugTaken.message), copy.adminCategoryErrSlugTaken],
       [refused(nameTaken.field, nameTaken.message), copy.adminCategoryErrNameTaken],
+      [
+        refused(
+          CATEGORY_REFUSALS.autoGenerationSports.field,
+          CATEGORY_REFUSALS.autoGenerationSports.message,
+        ),
+        copy.adminCategoryErrAutoGenerationSports,
+      ],
+      // A malformed flag is not the sports refusal.
+      [refused(CATEGORY_REFUSALS.autoGenerationSports.field, 'Invalid input'), copy.errUnknown],
       [refused('parentId', 'not found', 'NOT_FOUND', 404), copy.adminCategoryNotFound],
       [
         new ApiError(404, { code: 'NOT_FOUND', message: 'Category not found' }),
@@ -477,9 +488,26 @@ describe('the 범위 설명', () => {
     ).toBe(undefined);
   });
 
+  it('reads sports — the slug sports or under it — as left out, unless it is on anyway (M15-D1)', () => {
+    const sports = row(1, null, 10, { slug: SPORTS_CATEGORY_SLUG });
+    const baseball = row(2, 1, 10, { slug: 'baseball' });
+    const politics = row(3, null, 20, { slug: 'politics' });
+    expect(autoGenerationState(sports)).toBe('sports');
+    expect(autoGenerationState(baseball, sports)).toBe('sports');
+    // The same slug under another parent is not under sports.
+    expect(autoGenerationState(baseball, politics)).toBe('off');
+    expect(autoGenerationState(politics)).toBe('off');
+    expect(autoGenerationState({ ...politics, autoGenerationAllowed: true })).toBe('on');
+    // On anyway (not through the screen): it reads on, so 끄기 can turn it off.
+    expect(autoGenerationState({ ...baseball, autoGenerationAllowed: true }, sports)).toBe('on');
+  });
+
   it('says what the switch does in the plan’s words, with sports out of the first scope', () => {
     expect(copy.adminCategoriesHintAutoGeneration).toContain('처음에는 모두 꺼져');
-    expect(copy.adminCategoriesHintAutoGeneration).toContain('스포츠');
+    expect(copy.adminCategoriesHintAutoGeneration).toContain(
+      `스포츠(주소 ${SPORTS_CATEGORY_SLUG}와 그 하위 카테고리)`,
+    );
+    expect(copy.adminCategoryAutoGenerationSportsTag).toBe('자동 생성 제외(스포츠)');
     expect(copy.adminCategoryAutoGenerationAllowBody).toContain('초안으로만');
     expect(copy.adminCategoryAutoGenerationOnTag).toBe('자동 생성 허용');
     expect(copy.adminCategoryAutoGenerationOffTag).toBe('자동 생성 꺼짐');

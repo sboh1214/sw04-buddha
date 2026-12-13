@@ -2832,10 +2832,12 @@ export const copy = {
   // 그 카테고리를 쓸지(처음에는 모두 꺼짐 — 0095 전에 있던 카테고리와 새로 만든 카테고리 모두)와 그 카테고리가
   // 다루는 주요 대상. 관리자 한 명이 사유 없이 켜고 끄고 고치며, 바꿀 때마다 담당자·시각·전후 값이 변경 기록에
   // 남는다(다른 카테고리 쓰기와 같다). 회원 화면에는 없다. 아직 생성기가 없어 켜도 바로 바뀌는 것은 없다.
+  // 스포츠(주소 sports와 그 하위, M15-D1)는 켤 수 없다 — 줄에 '자동 생성 제외(스포츠)'가 보이고 켜기 단추가 없다.
   adminCategoriesHintAutoGeneration:
-    '자동 생성 허용은 카테고리마다 켜고 끕니다. 처음에는 모두 꺼져 있고, 숨긴 카테고리·숨긴 상위 아래의 카테고리·보이는 하위 카테고리가 있는 상위 카테고리는 켜 두어도 자동 생성이 쓰지 않습니다. 스포츠는 이번 초기 자동 생성 범위에서 뺍니다.',
+    '자동 생성 허용은 카테고리마다 켜고 끕니다. 처음에는 모두 꺼져 있고, 숨긴 카테고리·숨긴 상위 아래의 카테고리·보이는 하위 카테고리가 있는 상위 카테고리는 켜 두어도 자동 생성이 쓰지 않습니다. 스포츠(주소 sports와 그 하위 카테고리)는 이번 초기 자동 생성 범위에서 빠져 켤 수 없습니다.',
   adminCategoryAutoGenerationOnTag: '자동 생성 허용',
   adminCategoryAutoGenerationOffTag: '자동 생성 꺼짐',
+  adminCategoryAutoGenerationSportsTag: '자동 생성 제외(스포츠)',
   adminCategoryAutoGenerationAllow: '자동 생성 켜기',
   adminCategoryAutoGenerationDisallow: '자동 생성 끄기',
   adminCategoryAutoGenerationAllowTitle: '이 카테고리의 자동 생성을 허용합니다',
@@ -2850,6 +2852,8 @@ export const copy = {
     '이 카테고리가 다루는 주요 대상을 쉼표로 나눠 적습니다. 예: 선거, 정책 발표, 법안 처리, 공공기관 결정. 한 줄로 200자까지 저장되고, 비우면 범위 설명이 없어집니다.',
   adminCategoryScopeSaved: '범위 설명을 바꿨습니다.',
   adminCategoryErrScope: '범위 설명은 200자까지 입력해 주세요.',
+  adminCategoryErrAutoGenerationSports:
+    '스포츠 카테고리는 이번 초기 자동 생성 범위에서 빠져 자동 생성을 켤 수 없습니다.',
   adminMarketFills: '최근 체결',
   adminNoFills: '아직 체결이 없습니다.',
   buy: '매수',

@@ -30890,7 +30890,7 @@ ADR-0215 결정 9('이 판단이 다루지 않는 것')는 #397이 처리방침�
 
 **6. 남은 것.** 공개·시장 운영 화면(P36 #429), 여러 시장의 예산 계산(P20 #413), Claude의 재확인(보류를 걸 수만 있다).
 
-## ADR-0229 — 카테고리 자동 생성 허용과 범위 설명: 카테고리마다 '자동 생성 허용'(처음에는 모두 꺼짐 — 0095 전에 있던 카테고리도 새로 만든 카테고리도)과 '범위 설명'(그 카테고리의 주요 대상, 한 줄 200자, 비우면 없음)을 두고, 관리자 한 명이 카테고리 화면(`/admin/categories`, 메뉴 주제·시리즈)에서 사유 없이 켜고 끄고 고치며 바꿀 때마다 담당자·시각·전후 값을 남겨 트리 아래 '변경 기록'에 보이고, 생성기가 쓸 읽기(`readAutoGenerationCategories` — 켜져 있고 새 시장을 둘 수 있는 카테고리)를 두되 아직 아무도 부르지 않는다 — 마이그레이션 0095(상수 기본값의 열과 널 가능한 열), 출시 설정 없음, API 계약 있음 (#407, M15-D1·D6·Q6, N07 §2.1)
+## ADR-0229 — 카테고리 자동 생성 허용과 범위 설명: 카테고리마다 '자동 생성 허용'(처음에는 모두 꺼짐 — 0095 전에 있던 카테고리도 새로 만든 카테고리도)과 '범위 설명'(그 카테고리의 주요 대상, 한 줄 200자, 비우면 없음)을 두고, 관리자 한 명이 카테고리 화면(`/admin/categories`, 메뉴 주제·시리즈)에서 사유 없이 켜고 끄고 고치며(스포츠 — 주소 `sports`와 그 하위 — 는 켜지 않는다) 바꿀 때마다 담당자·시각·전후 값을 남겨 트리 아래 '변경 기록'에 보이고, 생성기가 쓸 읽기(`readAutoGenerationCategories` — 켜져 있고 새 시장을 둘 수 있으며 스포츠가 아닌 카테고리)를 두되 아직 아무도 부르지 않는다 — 마이그레이션 0095(상수 기본값의 열과 널 가능한 열), 출시 설정 없음, API 계약 있음 (#407, M15-D1·D6·Q6, N07 §2.1)
 
 - 날짜: 2026-12-13
 - 상태: 채택 — M15(#384) 오너 답에 따른 구현(머지 권한 M15-Q1). 다섯 대분류와 '생성기는 스포츠를 다루지 않음'은 M15-D1, 운영 판단으로 바꾸는 값은 출시 설정이고 미정이면 그 새 기능만 꺼지는 것은 M15-D6, 운영 데모의 카테고리에는 재초기화 뒤부터인 것은 M15-Q6이다(모두 ADR-0215 결정 1·2). 이 ADR이 읽은 것(결정 9)은 오너 결정이 아니다.
@@ -30899,7 +30899,7 @@ ADR-0215 결정 9('이 판단이 다루지 않는 것')는 #397이 처리방침�
 
 **마이그레이션과 출시 설정.** 마이그레이션 0095(`0095_category_auto_generation`) — `categories`에 열 둘, `auto_generation_allowed boolean NOT NULL DEFAULT false`(자동 생성 허용)와 `scope_description varchar(200)`(범위 설명, NULL 허용)을 더한다. 상수 기본값의 열 추가는 카탈로그만 바꾸어 행을 다시 쓰지 않는다 — 0095 전의 행(운영의 카테고리 트리, 547개 데모 시장의 카테고리)은 모두 꺼짐·범위 설명 없음으로 읽히고 이름·주소·순서·숨김·시장 연결은 그대로다(#407 인수 조건 1). UPDATE·백필·CHECK·트리거·색인·권한의 바뀜이 없다(`buddha_app`이 표에 가진 권한이 새 열에도 닿는다). 새 출시 설정은 없다(I-1).
 
-**API 계약.** 바뀐다(`apps/api/openapi.json`, `packages/api-client`, docs/API.md를 다시 만들었다 — 작업 316개 → 318개, 스키마 522개 → 527개). 새 작업 둘 — `PUT /admin/categories/{id}/auto-generation`(`adminSetCategoryAutoGeneration`, 본문 `SetCategoryAutoGenerationBody` — `allowed`(boolean)와 `expectedAccountId`)과 `PUT /admin/categories/{id}/scope-description`(`adminSetCategoryScopeDescription`, 본문 `SetCategoryScopeDescriptionBody` — `scopeDescription`(문자열 또는 null)과 `expectedAccountId`). 둘 다 바뀐 카테고리 `AdminCategory`를 답하고 거절은 다른 카테고리 쓰기와 같다(401·403·409 `ONBOARDING_REQUIRED`·404 `NOT_FOUND`·400 `VALIDATION_ERROR`). 관리자 카테고리(`AdminCategory`)에 `autoGenerationAllowed`(boolean)와 `scopeDescription`(문자열 또는 null)이 더해지고, 변경 기록의 항목(`AdminCategoryChange`)에 세 꼴 — `AdminCategoryAutoGenerationAllowed`·`AdminCategoryAutoGenerationDisallowed`(전후 `{before, after}`의 boolean)와 `AdminCategoryScopeUpdated`(전후 문자열 또는 null) — 이 더해진다. 회원의 공개 카테고리 목록(`GET /categories`의 `Category`)은 그대로다.
+**API 계약.** 바뀐다(`apps/api/openapi.json`, `packages/api-client`, docs/API.md를 다시 만들었다 — 작업 316개 → 318개, 스키마 522개 → 527개). 새 작업 둘 — `PUT /admin/categories/{id}/auto-generation`(`adminSetCategoryAutoGeneration`, 본문 `SetCategoryAutoGenerationBody` — `allowed`(boolean)와 `expectedAccountId`)과 `PUT /admin/categories/{id}/scope-description`(`adminSetCategoryScopeDescription`, 본문 `SetCategoryScopeDescriptionBody` — `scopeDescription`(문자열 또는 null)과 `expectedAccountId`). 둘 다 바뀐 카테고리 `AdminCategory`를 답하고 거절은 다른 카테고리 쓰기와 같다(401·403·409 `ONBOARDING_REQUIRED`·404 `NOT_FOUND`·400 `VALIDATION_ERROR`) — 켜기에는 스포츠의 거절(`allowed`를 가리키는 400 `VALIDATION_ERROR`, `CATEGORY_REFUSALS.autoGenerationSports`)이 더해진다. 관리자 카테고리(`AdminCategory`)에 `autoGenerationAllowed`(boolean)와 `scopeDescription`(문자열 또는 null)이 더해지고, 변경 기록의 항목(`AdminCategoryChange`)에 세 꼴 — `AdminCategoryAutoGenerationAllowed`·`AdminCategoryAutoGenerationDisallowed`(전후 `{before, after}`의 boolean)와 `AdminCategoryScopeUpdated`(전후 문자열 또는 null) — 이 더해진다. 회원의 공개 카테고리 목록(`GET /categories`의 `Category`)은 그대로다.
 
 ### 맥락
 
@@ -30914,41 +30914,42 @@ ADR-0215 결정 9('이 판단이 다루지 않는 것')는 #397이 처리방침�
 
 **1. 저장.** 자동 생성 허용은 카테고리 행의 boolean이고 처음 값은 꺼짐이다(0095 전의 행은 기본값으로, 새 행은 추가 본문에 칸이 없어 기본값으로). 범위 설명은 카테고리 행의 글 한 칸이다 — 한 줄(줄바꿈·연속 공백은 공백 하나로, 앞뒤 공백은 지운다, NFC), 200자까지(`CATEGORY_SCOPE_DESCRIPTION_MAX`, DB `varchar(200)`), 비우면 NULL(없음). 마이그레이션은 N07 §2.1의 글을 행에 넣지 않는다(I-5).
 
-**2. 쓰기 — 다른 카테고리 쓰기와 같다.** `PUT …/auto-generation`은 `allowed`의 값으로 켜거나 끄고, `PUT …/scope-description`은 범위 설명 전체를 바꾼다(null이나 빈 글은 지우기). 둘 다 화면의 관리자를 확인하고(`expectedAccountId`, ADR-0092) 한 트랜잭션에서 상위 → 그 행을 `FOR NO KEY UPDATE`로 잠근 뒤 DB 시각으로, **바뀐 것이 있을 때만** 관리자 작업 기록을 남긴다 — 켜기 `category_auto_generation_allow`, 끄기 `category_auto_generation_disallow`(payload `{before: {autoGenerationAllowed}, after: {autoGenerationAllowed}}`), 범위 설명 `category_scope_update`(payload `{before: {scopeDescription}, after: {scopeDescription}}`). 이미 켜진 것의 켜기, 접은 뒤 같은 범위 설명은 기록 없이 그 행을 답한다. 사유와 두 번째 관리자는 받지 않는다(I-2). 숨긴 카테고리도 켜고 끄고 고칠 수 있다(I-3). 추가의 기록(`category_create`)의 `after`에 두 값(꺼짐, 없음)이 더해진다.
+**2. 쓰기 — 다른 카테고리 쓰기와 같다.** `PUT …/auto-generation`은 `allowed`의 값으로 켜거나 끄고, `PUT …/scope-description`은 범위 설명 전체를 바꾼다(null이나 빈 글은 지우기). 둘 다 화면의 관리자를 확인하고(`expectedAccountId`, ADR-0092) 한 트랜잭션에서 상위 → 그 행을 `FOR NO KEY UPDATE`로 잠근 뒤 DB 시각으로, **바뀐 것이 있을 때만** 관리자 작업 기록을 남긴다 — 켜기 `category_auto_generation_allow`, 끄기 `category_auto_generation_disallow`(payload `{before: {autoGenerationAllowed}, after: {autoGenerationAllowed}}`), 범위 설명 `category_scope_update`(payload `{before: {scopeDescription}, after: {scopeDescription}}`). 이미 켜진 것의 켜기, 접은 뒤 같은 범위 설명은 기록 없이 그 행을 답한다. 스포츠(주소 `sports`와 그 하위 카테고리 — `isSportsCategory`)의 켜기는 `allowed`를 가리키는 `VALIDATION_ERROR`(`autoGenerationSports`)로 거절하고 아무것도 쓰지 않는다. 끄기는 언제나 된다(I-4). 사유와 두 번째 관리자는 받지 않는다(I-2). 숨긴 카테고리도 켜고 끄고 고칠 수 있다(I-3). 추가의 기록(`category_create`)의 `after`에 두 값(꺼짐, 없음)이 더해진다.
 
-**3. 화면 — 카테고리(`/admin/categories`, 주제·시리즈).** 트리 위 안내에 셋째 줄('자동 생성 허용은 카테고리마다 켜고 끕니다. 처음에는 모두 꺼져 있고, … 스포츠는 이번 초기 자동 생성 범위에서 뺍니다.')을 더했다. 줄마다 '자동 생성 허용'·'자동 생성 꺼짐' 배지와 '범위 설명: …'(없으면 '없음')이 보이고(인수 조건 3), 단추 '자동 생성 켜기'(확인 창 — 초안으로만 생기고 질문 검토에서 승인해야 공개된다는 것, 언제든 끌 수 있고 기록이 남는다는 것)·'자동 생성 끄기'(확인 없이)와 '범위 설명 바꾸기'(줄 안의 양식, 안내에 N07 §2.1의 정치·정책 예, 200자 넘으면 그 칸에서 거절)가 있다. 이름 바꾸기와 범위 설명 양식은 한 번에 하나만 열린다. 쓰기는 다른 카테고리 쓰기처럼 화면의 관리자를 알기 전에는 꺼지고(`OperatorFieldset`·`useHeldForOperator`), 답으로 트리와 변경 기록을 다시 읽는다. 회원 화면은 바뀌지 않는다.
+**3. 화면 — 카테고리(`/admin/categories`, 주제·시리즈).** 트리 위 안내에 셋째 줄('자동 생성 허용은 카테고리마다 켜고 끕니다. 처음에는 모두 꺼져 있고, … 스포츠(주소 sports와 그 하위 카테고리)는 이번 초기 자동 생성 범위에서 빠져 켤 수 없습니다.')을 더했다. 줄마다 '자동 생성 허용'·'자동 생성 꺼짐'·'자동 생성 제외(스포츠)' 배지와 '범위 설명: …'(없으면 '없음')이 보이고(인수 조건 3), 단추 '자동 생성 켜기'(확인 창 — 초안으로만 생기고 질문 검토에서 승인해야 공개된다는 것, 언제든 끌 수 있고 기록이 남는다는 것)·'자동 생성 끄기'(확인 없이)와 '범위 설명 바꾸기'(줄 안의 양식, 안내에 N07 §2.1의 정치·정책 예, 접은 뒤 200자 넘으면 그 칸에서 거절 — 칸은 접기 전의 글을 400자까지 받아 줄바꿈·겹친 공백이 있는 붙여넣기를 말없이 자르지 않는다)가 있다. 스포츠의 줄에는 켜기 단추가 없다(I-4). 이름 바꾸기와 범위 설명 양식은 한 번에 하나만 열린다. 쓰기는 다른 카테고리 쓰기처럼 화면의 관리자를 알기 전에는 꺼지고(`OperatorFieldset`·`useHeldForOperator`), 답으로 트리와 변경 기록을 다시 읽는다. 회원 화면은 바뀌지 않는다.
 
 **4. 변경 기록.** 트리 아래 '변경 기록'(ADR-0164 결정 6·8)이 세 유형을 더해 여덟 유형(`CATEGORY_CHANGE_TYPES`)을 최신순으로 읽는다. '작업' 칸은 단추의 이름 — '자동 생성 켜기'·'자동 생성 끄기'·'범위 설명 바꾸기' — 이고(145-18), '전후 값'은 '꺼짐 → 허용'·'허용 → 꺼짐'과 '없음 → …'·'… → 없음'·'… → …'이다. 안내 줄은 '카테고리의 추가·이름·순서·숨김과 자동 생성 허용·범위 설명을 최신순으로 보입니다.'이다(인수 조건 2). 시장별 작업 이력에는 나오지 않는다 — 카테고리 기록처럼 시장에 묶이지 않는다(`MARKET_WORK_EXCLUDED_ACTIONS`의 145-10).
 
-**5. 생성기가 쓸 읽기.** `readAutoGenerationCategories`(`packages/db/src/category-auto-generation.ts`)가 자동 생성이 켜져 있고 새 시장을 둘 수 있는(보이고, 상위가 보이고, 보이는 하위가 없는) 카테고리를 공개 목록의 차례로 `{id, slug, nameKo, scopeDescription}`로 읽는다. 지금은 아무도 부르지 않는다. 생성기(#432부터)와 Claude 분류 입력·서버의 다시 검사(#441)는 이 읽기로 고를 카테고리를 정하고, 시장을 쓸 때는 다른 시장 쓰기처럼 그 트랜잭션에서 카테고리를 다시 본다(`readCategorySelectability`). 스포츠의 거부는 #441의 서버 검사다(I-4).
+**5. 생성기가 쓸 읽기.** `readAutoGenerationCategories`(`packages/db/src/category-auto-generation.ts`)가 자동 생성이 켜져 있고 새 시장을 둘 수 있으며(보이고, 상위가 보이고, 보이는 하위가 없는) 스포츠가 아닌(플래그와 상관없이 — I-4) 카테고리를 공개 목록의 차례로 `{id, slug, nameKo, scopeDescription}`로 읽는다. 지금은 아무도 부르지 않는다. 생성기(#432부터)와 Claude 분류 입력·서버의 다시 검사(#441)는 이 읽기로 고를 카테고리를 정하고, 시장을 쓸 때는 다른 시장 쓰기처럼 그 트랜잭션에서 카테고리를 다시 본다(`readCategorySelectability`). 다른 주소로 만든 스포츠 카테고리와 다른 카테고리에 넣은 스포츠 질문의 거부는 #441의 서버 검사다(I-4). 생성기는 이 읽기와 함께 'Claude 생성 켜기'(#432)를 묻는다 — 플래그만으로 재초기화 전의 카테고리를 막지 않는다(I-10).
 
 **6. 회원과 공개.** 공개 카테고리 목록(`GET /categories`)과 회원 화면(홈·탐색·시장 입력의 카테고리 선택·관심 카테고리)은 바뀌지 않는다 — 두 값은 관리자 목록에만 있다.
 
-**7. 시드와 재초기화.** 시드는 바뀌지 않는다 — 시드의 카테고리(지금의 7개와 세부 30개)는 꺼짐·범위 설명 없음으로 들어간다. 운영의 카테고리는 재초기화 전까지 꺼진 채이고(M15-Q6) 생성기도 없다. 재초기화 뒤의 트리와 그 다섯 카테고리의 켜짐·범위 설명은 P15(#408)의 새 시드가 정한다 — 그 전에 재초기화하면 모든 카테고리가 꺼짐으로 다시 들어간다.
+**7. 시드와 재초기화.** 시드는 바뀌지 않는다 — 시드의 카테고리(지금의 7개와 세부 30개)는 꺼짐·범위 설명 없음으로 들어간다. 운영의 카테고리는 재초기화 전까지 꺼진 채로 둔다(M15-Q6) — 화면이 막지는 않고, 운영 지침(docs/OPERATIONS.md)과 생성기의 켜기('Claude 생성 켜기', 미정이면 생성 없음)가 지킨다(I-10). 생성기도 아직 없다. 재초기화 뒤의 트리와 그 다섯 카테고리의 켜짐·범위 설명은 P15(#408)의 새 시드가 정한다 — 그 전에 재초기화하면 모든 카테고리가 꺼짐으로 다시 들어간다.
 
 **8. 시험.**
 
-- db: `migration-0095.test.ts`(새 — 0095 전의 표(두 열을 롤백할 트랜잭션에서 지운 것)에 두 문장을 돌려 카테고리 행이 다시 쓰이지 않고(xmin·다른 열 그대로) 꺼짐·없음으로 읽히며, 시장·관리자 작업 기록·시장 사건·원장·금고 발행·봇 배정의 행 수와 트리거·제약·색인이 그대로이고, 새 행이 꺼짐으로 들어가며, `buddha_app`이 두 열을 쓰고 201자는 거절됨), `category-auto-generation.test.ts`(새 — 꺼져 있으면 없음, 켜진 고를 수 있는 카테고리만 공개 차례로, 하위를 숨기면 상위가 들어옴, 끄면 빠짐), `category-changes.test.ts`(세 유형의 전후 값).
-- shared: 범위 설명의 접기·200자·빈 글의 null, 두 본문, 관리자 기록 유형, 변경 기록 세 꼴.
-- API: `admin-categories.controller.test.ts`(켜기·끄기와 그 기록, 같은 값의 무기록, 동시 켜기의 한 기록, 숨긴 카테고리, 거절·404, 공개 목록의 키 그대로; 범위 설명 쓰기·접기·무기록·201자·비우기·404; 두 라우트의 권한·화면의 관리자·기록 뒤 실패의 되돌림), `category-changes.controller.test.ts`(세 유형을 최신순으로), `admin-audit.test.ts`(두 라우트의 기록 유형).
-- web: 범위 설명의 양식·보이기·거절 읽기, 변경 기록의 이름과 전후 값, 관리자 쓰기 목록(`admin-writes.test.ts` — 화면의 관리자를 기다리는 단추 17개, 붙잡는 창 다섯, `OperatorFieldset` 셋).
-- e2e: `categories.spec.ts`의 새 시험 — 시드의 카테고리가 모두 꺼짐·없음이고 새 카테고리도 꺼짐(인수 조건 1), 이 실행의 카테고리를 확인 창으로 켜고 끄며 변경 기록에 담당자·'꺼짐 → 허용'·'허용 → 꺼짐'(인수 조건 2), 범위 설명을 써서 줄에 보이고 '없음 → …'(인수 조건 3), 공개 목록의 키 그대로, mobile-375·desktop-1280.
+- db: `migration-0095.test.ts`(새 — 0095 전의 표(두 열을 롤백할 트랜잭션에서 지운 것)에 두 문장을 돌려 카테고리 행이 다시 쓰이지 않고(xmin·다른 열 그대로) 꺼짐·없음으로 읽히며, 시장·관리자 작업 기록·시장 사건·원장·금고 발행·봇 배정의 행 수와 트리거·제약·색인이 그대로이고, 새 행이 꺼짐으로 들어가며, `buddha_app`이 두 열을 쓰고 201자는 거절됨), `category-auto-generation.test.ts`(새 — 꺼져 있으면 없음, 켜진 고를 수 있는 카테고리만 공개 차례로, 하위를 숨기면 상위가 들어옴, 끄면 빠짐, 스포츠와 그 하위는 켜져 있어도·이름을 바꿔도 빠짐), `category-changes.test.ts`(세 유형의 전후 값).
+- shared: 범위 설명의 접기·200자·빈 글의 null, 두 본문, 관리자 기록 유형, 변경 기록 세 꼴, 스포츠(시드의 `sports`와 그 하위만).
+- API: `admin-categories.controller.test.ts`(켜기·끄기와 그 기록, 같은 값의 무기록, 동시 켜기의 한 기록, 숨긴 카테고리, 거절·404, 공개 목록의 키 그대로; 스포츠와 그 하위의 켜기 거절·무기록, 이름을 바꿔도 스포츠, SQL로 켜진 스포츠의 끄기, 다른 주소의 '스포츠' 이름은 거절하지 않음; 범위 설명 쓰기·접기·무기록·201자·비우기·404; 두 라우트의 권한·화면의 관리자·기록 뒤 실패의 되돌림), `category-changes.controller.test.ts`(세 유형을 최신순으로), `admin-audit.test.ts`(두 라우트의 기록 유형).
+- web: 범위 설명의 양식·보이기·거절 읽기, 줄의 자동 생성 상태(허용·꺼짐·스포츠)와 스포츠 거절의 문구, 변경 기록의 이름과 전후 값, 관리자 쓰기 목록(`admin-writes.test.ts` — 화면의 관리자를 기다리는 단추 17개, 붙잡는 창 다섯, `OperatorFieldset` 셋).
+- e2e: `categories.spec.ts`의 새 시험 — 시드의 카테고리가 모두 꺼짐·없음이고 새 카테고리도 꺼짐(인수 조건 1), 시드의 스포츠 줄은 '자동 생성 제외(스포츠)'이고 켜기 단추가 없으며 API가 켜기를 거절, 이 실행의 카테고리를 확인 창으로 켜고 끄며 변경 기록에 담당자·'꺼짐 → 허용'·'허용 → 꺼짐'(인수 조건 2), 범위 설명을 써서 줄에 보이고 '없음 → …'(인수 조건 3), 공개 목록의 키 그대로, mobile-375·desktop-1280.
 
 **9. 읽기(오너 결정 아님).** 오너가 바꿀 수 있다.
 
 - **I-1 출시 설정이 아니라 카테고리의 값이다.** #407은 카테고리마다의 플래그와 마이그레이션을 말한다. 카테고리마다 켜고 끄는 값은 카테고리의 자료이고 바꿀 때마다 기록이 남는다 — 출시 설정 표(`release_settings`)의 키가 되면 카테고리 수만큼의 키가 생긴다. M15-D6의 '생성 켜기/끄기'는 생성기 전체의 스위치이고 ADR-0215 결정 7 표의 'Claude 생성 켜기'(#432)다. 그 키가 미정이면 생성이 없으므로, 카테고리마다의 플래그는 그 위의 두 번째 문이다. 플래그의 '미정'은 꺼짐이다(M15-D6의 '미정이면 그 새 기능만 꺼진다'와 같은 쪽).
 - **I-2 관리자 한 명, 사유 없음.** 가장 가까운 기존 꼴인 카테고리 쓰기(ADR-0093 결정 2 #172 1항 — 담당자·시각·전후 값, 사유·승인 없음)를 따랐다. 켜도 생성기가 만드는 것은 초안이고 공개는 질문 검토의 승인이다(N07 §1). 켜기의 확인 창이 그 뜻을 말한다(I-6).
 - **I-3 플래그와 보임은 따로다.** 숨긴 카테고리도 켜고 끌 수 있고 숨겨도 플래그는 그대로다. 생성기가 쓰는 것은 둘을 함께 본 읽기(결정 5)라 숨긴 카테고리·숨긴 상위 아래의 카테고리·보이는 하위가 있는 상위는 켜져 있어도 쓰이지 않고, 다시 보이면 그 값대로 돌아온다. 화면의 안내가 이것을 말한다.
-- **I-4 스포츠를 이 PR이 막지 않는다.** M15-D1의 '생성기는 스포츠를 다루지 않음'은 생성기와 그 서버 검사(#441 — '자동 생성 허용 카테고리만 전달하고 서버가 다시 검사(스포츠 거부, M15-D1)')의 몫으로 읽었다. 카테고리에는 스포츠라는 표시가 없고(주소·이름은 운영자가 정한다) 지금 생성기가 없어, 켜도 바뀌는 것이 없다. 운영의 스포츠 카테고리도 꺼진 채 시작하고 P15의 새 트리에는 없다. 화면의 안내가 '스포츠는 이번 초기 자동 생성 범위에서 뺍니다'라고 말한다.
+- **I-4 스포츠는 주소로 알고 켜지 않는다.** M15-D1의 '생성기는 스포츠를 다루지 않음'과 #407의 기획 근거인 N07 §2.1 '스포츠는 이번 초기 자동 상장 범위에서 제외한다'를 이 PR에서도 지킨다. 카테고리에는 스포츠라는 표시가 따로 없어 시드의 스포츠(주소 `sports`, ADR-0209)와 그 하위 카테고리를 스포츠로 읽었다(`isSportsCategory` — 주소는 만들 때 정해지고 바뀌지 않아 이름을 바꿔도 스포츠다). 그 카테고리는 자동 생성 허용을 켤 수 없고(API의 거절, 화면은 '자동 생성 제외(스포츠)'와 켜기 단추 없음), 생성기가 쓸 읽기는 플래그와 상관없이 뺀다. 끄기는 언제나 된다 — SQL로 켜진 것도 화면에서 끌 수 있게. 운영자가 다른 주소로 만든 스포츠 카테고리와 다른 카테고리에 들어간 스포츠 질문은 여기서 알 수 없다 — 그 거부는 #441의 서버 검사('자동 생성 허용 카테고리만 전달하고 서버가 다시 검사(스포츠 거부, M15-D1)')다. 운영의 스포츠 카테고리(시드의 `sports`와 그 하위 `baseball`·`football`·`basketball`·`volleyball`)는 재초기화 전까지 남고, P15(#408)의 새 트리에는 스포츠가 없다.
 - **I-5 범위 설명은 운영자가 쓴다.** 마이그레이션도 이 PR의 시드도 N07 §2.1의 '주요 대상'을 행에 넣지 않는다 — 운영의 카테고리는 §2.1의 다섯이 아니고(M15-Q6), 새 트리의 글은 P15(#408)가 넣는다. 양식의 안내가 정치·정책의 예를 보일 뿐 칸을 채우지 않는다. 한 줄 200자는 §2.1의 가장 긴 줄(20자 남짓)의 열 배이고 Claude 입력(#441)에 그대로 실을 길이로 골랐다. 빈 글은 없음(NULL)이라 '없음'과 빈 칸이 둘로 나뉘지 않는다.
 - **I-6 켜기만 확인한다.** 켜기는 생성기가 그 카테고리를 쓰게 하는 쪽이라 확인 창을 거치고, 끄기는 덜 하게 하는 쪽이라 바로 한다(숨기기와 다시 보이기의 꼴과 같다 — 숨기기만 확인).
 - **I-7 새 카테고리는 꺼진 채, 범위 설명 없이.** 추가 양식과 본문에 두 칸을 더하지 않았다 — 만든 뒤 줄에서 켜고 쓴다. 그래서 켜짐은 언제나 따로 된 한 줄의 기록이다. 추가의 기록에는 두 값이 더해진다.
 - **I-8 마이그레이션에 CHECK를 두지 않는다.** 길이는 `varchar(200)`이 지키고, 줄바꿈·앞뒤 공백·빈 글은 API가 접는다. 행을 훑는 CHECK를 더하지 않아 0095는 카탈로그만 바꾼다.
-- **I-9 기록 유형은 셋이다.** 켜기와 끄기를 두 유형으로 둔 것은 숨기기·다시 보이기(ADR-0096)의 꼴이다 — 원본 SQL과 화면의 거르기가 유형 이름만으로 켠 것을 찾는다. 범위 설명은 이름 바꾸기처럼 한 유형이다.
+- **I-9 기록 유형은 셋이다.** 켜기와 끄기를 두 유형으로 둔 것은 숨기기·다시 보이기(ADR-0096)의 꼴이다 — 원본 SQL(docs/OPERATIONS.md)과 변경 기록 줄의 `data-type`이 유형 이름만으로 켠 것을 찾는다(변경 기록 화면에 유형 거르기는 없다). 범위 설명은 이름 바꾸기처럼 한 유형이다.
+- **I-10 재초기화 전의 카테고리는 운영 지침과 생성기의 켜기가 지킨다.** #407의 목표 '재초기화 전에는 생성기가 쓰지 않는다'와 M15-Q6('새 … 카테고리는 재초기화 뒤부터')은 이 PR에서 (1) 0095 전의 모든 행이 꺼진 채 시작하는 것, (2) docs/OPERATIONS.md의 운영 지침('재초기화 전에는 운영의 카테고리를 꺼진 채 둔다'), (3) 생성기 전체의 켜기 'Claude 생성 켜기'(#432 — 미정이면 생성 없음, #149의 입력)로 지킨다. 이 PR은 재초기화 전의 카테고리를 켜는 것을 막지 않는다 — 재초기화를 코드가 알 표시가 없고, 켜도 지금은 생성기가 없다. 그래서 생성기(#432)와 분류 입력(#441)은 플래그만 믿지 않고 'Claude 생성 켜기'를 함께 묻는다. 화면의 문구에는 재초기화 전의 지침을 넣지 않았다 — 재초기화 뒤에 틀린 말이 되기 때문이다.
 
 **10. 일부 대체.**
 
-- ADR-0096: 결정 3의 관리자 기록 유형 다섯(`category_create`·`rename`·`reorder`·`hide`·`show`)과 결정 4의 '관리자 라우트 여섯' — 기록 유형에 `category_auto_generation_allow`·`category_auto_generation_disallow`·`category_scope_update`가 더해져 여덟이고, 쓰기 라우트에 `PUT /admin/categories/:id/auto-generation`·`PUT /admin/categories/:id/scope-description`이 더해져 여덟이다(변경 기록의 GET은 ADR-0164). 관리자 목록의 행에 자동 생성 허용과 범위 설명이 더해진다. 쓰기의 꼴(잠금·DB 시각·바뀐 것이 있을 때만 기록·사유와 승인 없음)과 공개 목록은 그대로다.
+- ADR-0096: 결정 3의 관리자 기록 유형 다섯(`category_create`·`rename`·`reorder`·`hide`·`show`)과 결정 4의 '관리자 라우트 여섯' — 기록 유형에 `category_auto_generation_allow`·`category_auto_generation_disallow`·`category_scope_update`가 더해져 여덟이고, 관리자 라우트 여섯(목록 GET과 쓰기 다섯)에 `PUT /admin/categories/:id/auto-generation`·`PUT /admin/categories/:id/scope-description`이 더해져 여덟이다(목록 GET과 쓰기 일곱, 변경 기록의 GET은 ADR-0164). 관리자 목록의 행에 자동 생성 허용과 범위 설명이 더해진다. 쓰기의 꼴(잠금·DB 시각·바뀐 것이 있을 때만 기록·사유와 승인 없음)과 공개 목록, 스포츠도 더할 수 있는 것(D10)은 그대로다 — 스포츠는 자동 생성만 켜지 않는다(I-4).
 - ADR-0164: 결정 6·8의 다섯 유형 — 카테고리 변경 기록은 여덟 유형(`CATEGORY_CHANGE_TYPES`)을 읽고 `AdminCategoryChange`에 세 꼴(`AdminCategoryAutoGenerationAllowed`·`Disallowed`·`AdminCategoryScopeUpdated`)이 더해지며, 화면의 '작업' 칸에 '자동 생성 켜기'·'자동 생성 끄기'·'범위 설명 바꾸기', 전후 값에 '꺼짐 → 허용'·'허용 → 꺼짐'·'없음 → …'이 더해진다. 안내 줄이 바뀐다. 최신순·지금 이름·더 보기는 그대로다.
 
 ### 확인하지 않은 것
@@ -30960,20 +30961,22 @@ ADR-0215 결정 9('이 판단이 다루지 않는 것')는 #397이 처리방침�
 
 **1. 바뀐 것.**
 
-- DB: `drizzle/0095_category_auto_generation.sql`·`meta/0095_snapshot.json`·`_journal.json`, 스키마 `categories`의 `autoGenerationAllowed`·`scopeDescription`, `category-auto-generation.ts`(새 — `readAutoGenerationCategories`), `category-changes.ts`(세 유형의 전후 값), 시험 도우미 `createCategory`의 두 값, 시험(결정 8).
-- shared: `categories.ts`(`CATEGORY_SCOPE_DESCRIPTION_MAX`, `categoryScopeDescriptionSchema`, `AdminCategory`의 두 값, 두 본문), `enums.ts`(기록 유형 셋), `market-work.ts`(작업 이력에서 빼는 까닭, `CATEGORY_CHANGE_TYPES` 여덟, 변경 기록 세 꼴), 시험.
-- API: `category-admin.service.ts`(`setAutoGeneration`·`setScopeDescription`, 추가 기록의 두 값, 목록의 두 열), `admin-categories.controller.ts`(라우트 둘), 시험.
-- 웹(관리자만): `admin-categories.tsx`(안내 줄, 배지·범위 설명 줄, 켜기 확인 창, 끄기, 범위 설명 양식), `lib/admin-categories.ts`(양식·보이기·거절 읽기, 변경 기록의 이름과 전후 값), `lib/api.ts`, 문구(`copy.ts`), 시험.
+- DB: `drizzle/0095_category_auto_generation.sql`·`meta/0095_snapshot.json`·`_journal.json`, 스키마 `categories`의 `autoGenerationAllowed`·`scopeDescription`, `category-auto-generation.ts`(새 — `readAutoGenerationCategories`, 스포츠를 뺀다), `category-changes.ts`(세 유형의 전후 값), 시험 도우미 `createCategory`의 두 값, 시험(결정 8).
+- shared: `categories.ts`(`CATEGORY_SCOPE_DESCRIPTION_MAX`, `categoryScopeDescriptionSchema`, `SPORTS_CATEGORY_SLUG`·`isSportsCategory`, `CATEGORY_REFUSALS.autoGenerationSports`, `AdminCategory`의 두 값, 두 본문), `enums.ts`(기록 유형 셋), `market-work.ts`(작업 이력에서 빼는 까닭, `CATEGORY_CHANGE_TYPES` 여덟, 변경 기록 세 꼴), 시험.
+- API: `category-admin.service.ts`(`setAutoGeneration`(스포츠의 켜기 거절)·`setScopeDescription`, 추가 기록의 두 값, 목록의 두 열), `admin-categories.controller.ts`(라우트 둘), 시험.
+- 웹(관리자만): `admin-categories.tsx`(안내 줄, 배지·범위 설명 줄, 켜기 확인 창, 끄기, 스포츠 줄의 켜기 없음, 범위 설명 양식), `lib/admin-categories.ts`(양식·보이기·거절 읽기, 줄의 자동 생성 상태 `autoGenerationState`, 변경 기록의 이름과 전후 값), `lib/api.ts`, 문구(`copy.ts`), 시험.
 - e2e: `categories.spec.ts`의 새 시험.
 - 계약: `apps/api/openapi.json`, `packages/api-client/src/generated/schema.ts`, docs/API.md.
 - 문서: 이 ADR, ADR-0096·ADR-0164의 상태 줄(결과 3), docs/OPERATIONS.md(새 절 '카테고리 자동 생성 허용과 범위 설명', 카테고리 변경 기록과 그 원본 SQL), docs/RESET.md(0095), README.md(`/admin/categories`의 줄).
 
 **2. 확인.** `CI=true pnpm exec turbo run lint typecheck test --force --continue`(shared·db·api-client·api·worker·web, 격리 시험 DB `buddha_t407`과 redis db 8, 22개 작업 모두 성공, 캐시 0): shared 2320, db 1713(건너뜀 2), api 2119(건너뜀 2), worker 387, web 4488. `pnpm format:check`, `git diff --check`, 더한 주석 줄이 모두 100칸 이하. `pnpm api:openapi`를 다시 돌려 세 생성 파일이 같다(318개 작업, 527개 스키마). `drizzle-kit check`. e2e(새로 복사한 e2e DB에 마이그레이션 96개(0000\~0095)와 시드 — 시장은 시드 초안 554개뿐, 프로덕션 빌드)는 `categories.spec.ts` 2개(새 시험 포함)와 `admin-nav.spec.ts` 2개가 mobile-375·desktop-1280에서 재시도 없이 통과했다(8개).
 
+리뷰 1차(네 리뷰어와 로컬 Codex의 발견 — 스포츠를 막지 않던 것(I-4), 범위 설명 칸이 접기 전 글을 200자에서 자르던 것(결정 3), 재초기화 전의 읽기(I-10), 결정 10의 라우트 수와 I-9의 '화면의 거르기', 다섯 유형이라던 주석)를 고친 뒤 — `CI=true pnpm exec turbo run lint typecheck test --force --continue`(같은 여섯 패키지, `buddha_t407`과 redis db 8, 22개 작업 모두 성공, 캐시 0): shared 2321, db 1714(건너뜀 2), api 2120(건너뜀 2), worker 387, web 4489. 그 뒤 웹의 거절 문구를 `allowed`의 스포츠 거절 말에만 맞게 좁혀 web의 lint·typecheck·test를 다시 돌려 통과(4489), 문서를 읽는 시험(api `interests-step-docs`·`proposals-docs`, db `phone-change`·`appeal-lookup`)도 통과. `pnpm api:openapi`로 세 생성 파일을 다시 만들었다(켜기 라우트의 설명 글만, 318개 작업, 527개 스키마). prettier·`git diff --check`·더한 주석 줄 100칸 이하. e2e(e2e DB를 새로 복사해 마이그레이션 96개와 시드 — 시장은 시드 초안 554개, 프로덕션 빌드)는 같은 8개가 재시도 없이 통과했고, 시드의 스포츠 다섯 줄(`sports`와 하위 넷)이 '자동 생성 제외(스포츠)'로 켜기 단추가 없으며 API가 켜기를 거절했다(끝난 뒤 다섯 모두 꺼짐).
+
 **3. 상태 줄.** 결정 10의 두 ADR의 상태 줄 끝에 이었다.
 
 **4. 운영 영향.** 배포 뒤 관리자 카테고리 화면의 줄마다 '자동 생성 꺼짐'과 '범위 설명: 없음'이 보이고, 켜고 끄고 쓴 것은 변경 기록에 남는다. 생성기가 없어 켜도 바뀌는 것이 없다. 회원 화면·공개 목록·시장(운영의 547개)·원장·금고는 바뀌지 않는다. 0095는 열 둘만 더한다. 롤백은 이 PR 전의 태그로 — 두 열은 남아도 옛 코드가 쓰지 않으며(기본값과 NULL이 있어 옛 코드의 카테고리 추가도 된다), 그동안 남은 세 유형의 기록은 옛 변경 기록 화면이 읽지 않는다(옛 코드는 다섯 유형만 고른다).
 
-**5. 오너가 할 일.** 머지에 따로 답할 것은 없다(M15-Q1). 읽기(결정 9) 가운데 바꿀 것이 있으면 알려 준다 — 특히 I-1(출시 설정이 아니라 카테고리의 값), I-2(관리자 한 명, 사유 없음), I-4(스포츠 거부는 #441의 서버 검사), I-5(범위 설명은 운영자가 쓰고 마이그레이션이 채우지 않음).
+**5. 오너가 할 일.** 머지에 따로 답할 것은 없다(M15-Q1). 읽기(결정 9) 가운데 바꿀 것이 있으면 알려 준다 — 특히 I-1(출시 설정이 아니라 카테고리의 값), I-2(관리자 한 명, 사유 없음), I-4(스포츠는 시드의 주소 `sports`와 그 하위로 알고 켜지 않음 — 다른 주소의 스포츠는 #441의 서버 검사), I-5(범위 설명은 운영자가 쓰고 마이그레이션이 채우지 않음), I-10(재초기화 전의 카테고리는 화면이 막지 않고 운영 지침과 'Claude 생성 켜기'가 지킴).
 
-**6. 남은 것.** 새 시드 트리와 다섯 카테고리의 켜짐·범위 설명(P15 #408), 생성기와 'Claude 생성 켜기'(P39 #432), Claude 분류 입력과 서버의 다시 검사·스포츠 거부(P48 #441) — 셋 다 `readAutoGenerationCategories`를 쓴다.
+**6. 남은 것.** 새 시드 트리와 다섯 카테고리의 켜짐·범위 설명(P15 #408), 생성기와 'Claude 생성 켜기'(P39 #432), Claude 분류 입력과 서버의 다시 검사·스포츠 거부(P48 #441) — 셋 다 `readAutoGenerationCategories`를 쓰고, 생성기와 분류 입력은 'Claude 생성 켜기'도 함께 묻는다(I-10). 다른 주소로 만든 스포츠 카테고리나 다른 카테고리에 들어간 스포츠 질문은 #441이 거른다(I-4).

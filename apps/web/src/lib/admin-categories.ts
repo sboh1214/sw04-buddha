@@ -3,6 +3,7 @@ import {
   type CategoryChangeType,
   categoryNameSchema,
   categoryScopeDescriptionSchema,
+  isSportsCategory,
   newCategorySlugSchema,
 } from '@buddha/shared';
 import * as z from 'zod';
@@ -140,6 +141,22 @@ export function adminCategoryState(
   if (!category.isActive) return 'hidden';
   if (parent !== undefined && !parent.isActive) return 'hiddenByParent';
   return 'shown';
+}
+
+/**
+ * 자동 생성 허용 as a row shows it (#407): `on`; `off`; or `sports` — the seed's sports category or
+ * one under it, which automatic generation leaves out (M15-D1, `isSportsCategory`), so the row
+ * offers no 자동 생성 켜기 (the API would refuse it). A sports category on anyway — not through this
+ * screen — reads `on`, so 자동 생성 끄기 can turn it off.
+ */
+export type AutoGenerationState = 'on' | 'off' | 'sports';
+
+export function autoGenerationState(
+  category: Pick<AdminCategory, 'slug' | 'autoGenerationAllowed'>,
+  parent?: Pick<AdminCategory, 'slug'>,
+): AutoGenerationState {
+  if (category.autoGenerationAllowed) return 'on';
+  return isSportsCategory(category.slug, parent?.slug) ? 'sports' : 'off';
 }
 
 /** The line under a row's name: its slug and how many markets are filed under it, '시장 3개'. */
@@ -305,8 +322,9 @@ export function categoryFormError(
  * session again, ADR-0092); a parent that is a sub-category or hidden (`parentNotTopLevel`,
  * `parentInactive` — another admin may have just hidden it); a group already holding
  * CATEGORY_GROUP_MAX categories (`groupFull`); a reorder whose group changed
- * meanwhile (`orderMismatch`: a sibling added by another admin); a category or parent that is not
- * there (NOT_FOUND); anything else. The caller reads the list again after each of these.
+ * meanwhile (`orderMismatch`: a sibling added by another admin); 자동 생성 켜기 on sports
+ * (`autoGenerationSports`, #407); a category or parent that is not there (NOT_FOUND); anything
+ * else. The caller reads the list again after each of these.
  */
 export function categoryWriteErrorMessage(error: unknown): string {
   if (isForAnotherAccount(error)) return copy.sessionChanged;
@@ -320,6 +338,12 @@ export function categoryWriteErrorMessage(error: unknown): string {
         : copy.adminCategoryErrParentNotTopLevel;
     }
     if (field === CATEGORY_REFUSALS.orderMismatch.field) return copy.adminCategoryErrOrder;
+    if (
+      field === CATEGORY_REFUSALS.autoGenerationSports.field &&
+      reason === CATEGORY_REFUSALS.autoGenerationSports.message
+    ) {
+      return copy.adminCategoryErrAutoGenerationSports;
+    }
     const onForm = categoryFormError(error);
     if (onForm !== undefined) return onForm.message;
   }

@@ -3,9 +3,10 @@
  * 보인다"; ADR-0096 결과 5) through `GET /admin/categories/changes` against the docker `test`
  * profile: the five writes of `/admin/categories` (추가, 이름 바꾸기, 순서 바꾸기, 숨기기, 다시
  * 보이기) made through their routes by two admins appear newest first, each with its admin, its
- * time and the values before and after, the categories by their current names; a write that
- * changed nothing writes no record and shows none; the pages add up; a member is refused (403) and
- * a visitor too (401). Skips when TEST_* are unset.
+ * time and the values before and after, the categories by their current names; so do 자동 생성
+ * 켜기·끄기 and 범위 설명 바꾸기 (#407, ADR-0229); a write that changed nothing writes no record and
+ * shows none; the pages add up; a member is refused (403) and a visitor too (401). Skips when
+ * TEST_* are unset.
  */
 import { schema } from '@buddha/db';
 import { completeOnboarding } from '@buddha/db/test';

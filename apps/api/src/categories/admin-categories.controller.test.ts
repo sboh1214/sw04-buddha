@@ -10,8 +10,8 @@
  * a reorder naming every sibling, hiding a parent hiding its sub-categories without touching their
  * own state, and a write that changes nothing recording nothing. The public `GET /categories`
  * answers every write. And #407 (ADR-0229): 자동 생성 허용 off for every category until one admin
- * turns it on, and the 범위 설명 written and cleared, each change recorded the same way — neither
- * shown to members.
+ * turns it on — never for sports (M15-D1) — and the 범위 설명 written and cleared, each change
+ * recorded the same way, neither shown to members.
  * Skips when TEST_* are unset.
  */
 import { clockTimestamp, schema } from '@buddha/db';
@@ -689,15 +689,15 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
       nameKo: '선거',
       parentId: politics.id,
     });
-    const sports = await createCategory(t.db, {
-      slug: 'sports',
-      nameKo: '스포츠',
+    const weather = await createCategory(t.db, {
+      slug: 'weather',
+      nameKo: '날씨',
       sortOrder: 20,
       isActive: false,
     });
     expect((await list()).map((row) => [row.slug, row.autoGenerationAllowed])).toEqual([
       ['politics', false],
-      ['sports', false],
+      ['weather', false],
       ['election', false],
     ]);
 
@@ -745,7 +745,7 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
 
     // A hidden category takes the flag too: whether the generator uses it is the flag and the
     // selectability together (readAutoGenerationCategories), so hiding never touches it.
-    const hidden = await send('PUT', `/admin/categories/${String(sports.id)}/auto-generation`, {
+    const hidden = await send('PUT', `/admin/categories/${String(weather.id)}/auto-generation`, {
       allowed: true,
     });
     expect(hidden.statusCode, hidden.body).toBe(200);
@@ -777,7 +777,7 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
     expect((await categoryRows()).map((row) => [row.slug, row.autoGenerationAllowed])).toEqual([
       ['politics', false],
       ['election', true],
-      ['sports', true],
+      ['weather', true],
     ]);
     // Members never see it: the public list answers what it did.
     expect(Object.keys((await publicList())[0]!).sort()).toEqual([
@@ -787,6 +787,54 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
       'slug',
       'sortOrder',
     ]);
+  });
+
+  it('never turns 자동 생성 허용 on for sports — the slug sports or a sub-category under it — and records nothing (#407, M15-D1)', async () => {
+    const sports = await createCategory(t.db, { slug: 'sports', nameKo: '스포츠', sortOrder: 10 });
+    const baseball = await createCategory(t.db, {
+      slug: 'baseball',
+      nameKo: '야구',
+      parentId: sports.id,
+    });
+    // Renamed, it is still sports: the slug is fixed at creation.
+    expect(
+      (await send('PATCH', `/admin/categories/${String(sports.id)}`, { nameKo: '운동' }))
+        .statusCode,
+    ).toBe(200);
+    const recorded = await types();
+    for (const category of [sports, baseball]) {
+      const url = `/admin/categories/${String(category.id)}/auto-generation`;
+      expectRefusal(
+        await send('PUT', url, { allowed: true }),
+        CATEGORY_REFUSALS.autoGenerationSports,
+      );
+      expect(await types()).toEqual(recorded);
+      // Off is taken (it is off already: no change, no record).
+      expect((await send('PUT', url, { allowed: false })).statusCode).toBe(200);
+    }
+    // A sports category somehow on (not through this route) can still be turned off, recorded.
+    await t.db
+      .update(schema.categories)
+      .set({ autoGenerationAllowed: true })
+      .where(eq(schema.categories.id, baseball.id));
+    const off = await send('PUT', `/admin/categories/${String(baseball.id)}/auto-generation`, {
+      allowed: false,
+    });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(await types()).toEqual([...recorded, 'category_auto_generation_disallow']);
+    expect((await categoryRows()).map((row) => [row.slug, row.autoGenerationAllowed])).toEqual([
+      ['sports', false],
+      ['baseball', false],
+    ]);
+    // A category named 스포츠 under another slug is not caught here (#441's check is).
+    const named = await createCategory(t.db, { slug: 'athletics', nameKo: '스포츠 2' });
+    expect(
+      (
+        await send('PUT', `/admin/categories/${String(named.id)}/auto-generation`, {
+          allowed: true,
+        })
+      ).statusCode,
+    ).toBe(200);
   });
 
   it('writes, keeps and clears the 범위 설명 as one line of at most 200 characters, each change recorded once (#407)', async () => {
