@@ -33,11 +33,35 @@ import { randomUUID } from 'node:crypto';
 import { asc, eq, like } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
+import type * as Clock from '../infra/db/clock.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { waitForLockWaiter } from '../test/wait.js';
 import { ThemeAdminService } from './theme-admin.service.js';
 import { dateOfEpochDay, epochDayOf } from './theme-rows.js';
+
+/**
+ * The database clock as the services read it (`clockTimestamp`), moved by `clock.shiftMs` — a
+ * negative shift is a clock that stepped back — and, for the next read alone, held after it by
+ * `clock.hold`: a write that has read its clock and not yet written (#409).
+ */
+const clock = vi.hoisted(() => ({
+  shiftMs: 0,
+  hold: null as (() => Promise<void>) | null,
+}));
+vi.mock('../infra/db/clock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof Clock>();
+  return {
+    ...actual,
+    clockTimestamp: async (tx: Clock.StatementExecutor) => {
+      const read = new Date((await actual.clockTimestamp(tx)).getTime() + clock.shiftMs);
+      const hold = clock.hold;
+      clock.hold = null;
+      await hold?.();
+      return read;
+    },
+  };
+});
 
 const ORIGIN = 'http://localhost:3000';
 const jsonHeaders = { origin: ORIGIN, 'content-type': 'application/json' };
@@ -60,6 +84,8 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     await t?.close(); // undefined when beforeAll timed out waiting for the file lock
   });
   beforeEach(async () => {
+    clock.shiftMs = 0;
+    clock.hold = null;
     await t.reset();
     admin = await signUpTestUser(t);
     other = await signUpTestUser(t);
@@ -1308,6 +1334,104 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
         .from(schema.themeMarkets)
         .where(eq(schema.themeMarkets.marketId, linked.id)),
     ).toMatchObject([{ themeId: two.id, representativeAt: null }]);
+  });
+
+  it('keeps a market’s link records in the order of the changes should the clock step back (#409)', async () => {
+    const one = await create();
+    const two = await create();
+    const linked = await market();
+    for (const theme of [one, two]) {
+      await createThemeMarket(t.db, {
+        themeId: theme.id,
+        marketId: linked.id,
+        createdBy: admin.id,
+      });
+    }
+    const representative = (themeId: string) =>
+      send('PUT', `/admin/themes/${themeId}/markets/${linked.id}/representative`);
+    const unlink = (themeId: string) =>
+      send('DELETE', `/admin/themes/${themeId}/markets/${linked.id}`);
+    expect((await representative(one.id)).statusCode).toBe(200);
+    // Taking the market out of the set theme clears it: the row with its time is gone.
+    expect((await unlink(one.id)).statusCode).toBe(200);
+    const record = async (type: string) => (await actions()).filter((row) => row.type === type);
+    const [cleared] = (await record('theme_market_representative')).slice(-1);
+    expect(cleared?.payload).toEqual({ marketId: linked.id, before: one.id, after: null });
+    const clearedAt = cleared!.createdAt.getTime();
+    // From here on the clock reads a minute earlier: each record goes 1 ms after the one it
+    // follows rather than before it — the setting after that clearing, the unlink after the
+    // setting it clears, the link back after that unlink.
+    clock.shiftMs = -60_000;
+    expect((await representative(two.id)).statusCode).toBe(200);
+    const [set] = (await record('theme_market_representative')).slice(-1);
+    expect(set).toMatchObject({ payload: { marketId: linked.id, before: null, after: two.id } });
+    expect(set!.createdAt.getTime()).toBe(clearedAt + 1);
+    expect((await unlink(two.id)).statusCode).toBe(200);
+    const [unlinked] = (await record('theme_market_unlink')).slice(-1);
+    expect(unlinked).toMatchObject({ targetId: two.id });
+    expect(unlinked!.createdAt.getTime()).toBe(clearedAt + 2);
+    const linkedBack = await send('POST', `/admin/themes/${two.id}/markets`, {
+      marketId: linked.id,
+    });
+    expect(linkedBack.statusCode).toBe(200);
+    const [relinked] = (await record('theme_market_link')).slice(-1);
+    expect(relinked).toMatchObject({ targetId: two.id });
+    expect(relinked!.createdAt.getTime()).toBe(clearedAt + 3);
+    expect(
+      await t.db
+        .select()
+        .from(schema.themeMarkets)
+        .where(eq(schema.themeMarkets.marketId, linked.id)),
+    ).toMatchObject([{ themeId: two.id, representativeAt: null }]);
+  });
+
+  it('keeps the link and unlink records of a market in a theme in the order of the changes when the two race (#409)', async () => {
+    const theme = await create();
+    const linked = await market();
+    const url = `/admin/themes/${theme.id}/markets`;
+    expect((await send('POST', url, { marketId: linked.id })).statusCode).toBe(200);
+    // One admin's link of the market already in it reads its clock and is held there; another
+    // admin's unlink comes then. The link holds the market's links, so the unlink waits on it.
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    clock.hold = async () => {
+      read();
+      await released;
+    };
+    const poll = await t.db.$client.connect();
+    try {
+      const linking = send('POST', url, { marketId: linked.id });
+      await reading;
+      const unlinking = send('DELETE', `${url}/${linked.id}`, undefined, other.cookie);
+      // Before #409's fix the link read its clock before any lock: the unlink went through at
+      // once, and the held link then put the market back in with a record before the unlink's.
+      await waitForLockWaiter(poll, 'the unlink, on the link the held link locked');
+      release();
+      const answers = await Promise.all([linking, unlinking]);
+      expect(answers.map((res) => res.statusCode)).toEqual([200, 200]);
+    } finally {
+      release();
+      clock.hold = null;
+      poll.release();
+    }
+    // Replayed in time order, the records give the rows as they stand, and no two share a time.
+    const records = (await actions()).filter(
+      (row) => row.type === 'theme_market_link' || row.type === 'theme_market_unlink',
+    );
+    const times = records.map((row) => row.createdAt.getTime());
+    expect(new Set(times).size).toBe(times.length);
+    const replayed = records.reduce((isIn, row) => {
+      expect(row.type).toBe(isIn ? 'theme_market_unlink' : 'theme_market_link');
+      return row.type === 'theme_market_link';
+    }, false);
+    const rows = await t.db
+      .select()
+      .from(schema.themeMarkets)
+      .where(eq(schema.themeMarkets.marketId, linked.id));
+    expect(rows.length > 0).toBe(replayed);
+    expect(records.map((row) => row.type)).toEqual(['theme_market_link', 'theme_market_unlink']);
   });
 
   it('sets the recommended order, any theme, recorded before and after with no target, refusing an order read before another write (#409)', async () => {

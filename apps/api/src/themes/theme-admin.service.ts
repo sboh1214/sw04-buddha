@@ -18,7 +18,7 @@ import {
   type UpdateThemeNoticeBody,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, asc, count, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, max, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { keysetPredicate } from '../common/keyset.js';
 import { AppError } from '../common/errors/app-error.js';
@@ -266,7 +266,13 @@ export class ThemeAdminService {
     return this.db.transaction(async (tx) => {
       await this.requireTheme(tx, themeId);
       await this.requireMarket(tx, marketId);
-      const now = await clockTimestamp(tx);
+      // The market's links first (#409): an unlink of this one in flight holds its row, so the
+      // link waits for it, then reads the clock (clock.ts) and goes strictly after that unlink's
+      // record — the link and unlink records of a market and theme in time order are the changes
+      // in their order (ADR-0230 decision 4).
+      await this.lockMarketLinks(tx, marketId);
+      const unlinkedAt = await this.latestRecordAt(tx, 'theme_market_unlink', marketId, themeId);
+      const now = strictlyAfter(await clockTimestamp(tx), unlinkedAt);
       const inserted = await tx
         .insert(schema.themeMarkets)
         .values({ themeId, marketId, createdBy: adminId, createdAt: now })
@@ -292,14 +298,20 @@ export class ThemeAdminService {
       await this.requireTheme(tx, themeId);
       await this.requireMarket(tx, marketId);
       // The DELETE may wait on the row while a representative is set on it: the version it then
-      // deletes is that one, which RETURNING reads. The clock is read after it (clock.ts) and
-      // after the representative it clears, so both records follow that setting's record.
+      // deletes is that one, which RETURNING reads. The clock is read after it (clock.ts), and
+      // the records go strictly after the link they take out and the setting they clear.
       const [row] = await tx
         .delete(themeMarkets)
         .where(and(eq(themeMarkets.themeId, themeId), eq(themeMarkets.marketId, marketId)))
-        .returning({ representativeAt: themeMarkets.representativeAt });
+        .returning({
+          createdAt: themeMarkets.createdAt,
+          representativeAt: themeMarkets.representativeAt,
+        });
       if (row) {
-        const now = strictlyAfter(await clockTimestamp(tx), row.representativeAt);
+        const now = strictlyAfter(
+          await clockTimestamp(tx),
+          latestOf(row.createdAt, row.representativeAt),
+        );
         await this.audit(tx, adminId, 'theme_market_unlink', themeId, { themeId, marketId }, now);
         if (row.representativeAt !== null) {
           await this.audit(
@@ -338,14 +350,22 @@ export class ThemeAdminService {
       await this.requireTheme(tx, themeId);
       await this.requireMarket(tx, marketId);
       const links = await this.lockMarketLinks(tx, marketId);
-      if (!links.some((link) => link.themeId === themeId)) {
+      const link = links.find((row) => row.themeId === themeId);
+      if (!link) {
         throw refusal(THEME_REFUSALS.notInTheme, 'The market is not in this theme');
       }
-      const set = links.find((link) => link.representativeAt !== null);
+      const set = links.find((row) => row.representativeAt !== null);
       const before = set?.themeId ?? null;
       if (before !== themeId) {
-        // After the locks (clock.ts) and after the setting it replaces, whose record it follows.
-        const now = strictlyAfter(await clockTimestamp(tx), set?.representativeAt);
+        // After the locks (clock.ts), and strictly after the link it marks and the market's latest
+        // representative record — the setting it replaces, or the clearing of an unlink that took
+        // the one set before out, whose row is gone — so the market's representative records in
+        // time order are the changes in their order (ADR-0230 decision 3).
+        const recordedAt = await this.latestRecordAt(tx, 'theme_market_representative', marketId);
+        const now = strictlyAfter(
+          await clockTimestamp(tx),
+          latestOf(link.createdAt, set?.representativeAt, recordedAt),
+        );
         // The one set before goes first: one row per market may be set (the unique index).
         if (before !== null) {
           await tx
@@ -594,19 +614,50 @@ export class ThemeAdminService {
 
   /**
    * Every link of the market, locked for the rest of the transaction in theme order, so two
-   * writes of its representative theme are one after the other (#409).
+   * writes of its representative theme are one after the other, and a link waits for an unlink of
+   * the same theme and market in flight (#409).
    */
   private async lockMarketLinks(
     tx: Tx,
     marketId: string,
-  ): Promise<{ themeId: string; representativeAt: Date | null }[]> {
+  ): Promise<{ themeId: string; createdAt: Date; representativeAt: Date | null }[]> {
     const { themeMarkets } = schema;
     return tx
-      .select({ themeId: themeMarkets.themeId, representativeAt: themeMarkets.representativeAt })
+      .select({
+        themeId: themeMarkets.themeId,
+        createdAt: themeMarkets.createdAt,
+        representativeAt: themeMarkets.representativeAt,
+      })
       .from(themeMarkets)
       .where(eq(themeMarkets.marketId, marketId))
       .orderBy(asc(themeMarkets.themeId))
       .for('update');
+  }
+
+  /**
+   * When the market's latest record of `type` was written — of the theme `themeId` alone when it
+   * is given — or null (#409). Read after the locks, so the record of a write that held them is
+   * in it: the next record goes strictly after it (`strictlyAfter`), in the same millisecond too,
+   * or should the clock step back.
+   */
+  private async latestRecordAt(
+    tx: Tx,
+    type: 'theme_market_representative' | 'theme_market_unlink',
+    marketId: string,
+    themeId?: string,
+  ): Promise<Date | null> {
+    const { adminActions } = schema;
+    const [row] = await tx
+      .select({ at: max(adminActions.createdAt) })
+      .from(adminActions)
+      .where(
+        and(
+          eq(adminActions.type, type),
+          sql`${adminActions.payload} ->> 'marketId' = ${marketId}`,
+          themeId === undefined ? undefined : eq(adminActions.targetId, themeId),
+        ),
+      );
+    return row?.at ?? null;
   }
 
   /** The theme row, locked for the rest of the transaction, or NOT_FOUND. */
@@ -843,6 +894,12 @@ function auditFields(
   keys: readonly (typeof THEME_FIELDS)[number][] = THEME_FIELDS,
 ): Record<string, string | null> {
   return Object.fromEntries(keys.map((key) => [key, fields[key]]));
+}
+
+/** The latest of the instants that are there, or null when none is (#409). */
+function latestOf(...instants: (Date | null | undefined)[]): Date | null {
+  const times = instants.filter((at): at is Date => at != null).map((at) => at.getTime());
+  return times.length === 0 ? null : new Date(Math.max(...times));
 }
 
 /** Whether two orders of ids are the same, first to last. */
