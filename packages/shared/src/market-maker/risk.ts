@@ -180,11 +180,13 @@ export function worstLoss(pnl: ByResult<bigint>): bigint {
   }, 0n);
 }
 
-const add = (a: ByResult<bigint>, b: ByResult<bigint>): ByResult<bigint> =>
+/** The two PnLs by result added up. */
+export const addResultPnl = (a: ByResult<bigint>, b: ByResult<bigint>): ByResult<bigint> =>
   byResult((result) => a[result] + b[result]);
+const add = addResultPnl;
 
 /** Only the results an order loses on: min(0, Δ) for each. */
-const adverse = (delta: ByResult<bigint>): ByResult<bigint> =>
+export const adverseResultPnl = (delta: ByResult<bigint>): ByResult<bigint> =>
   byResult((result) => (delta[result] < 0n ? delta[result] : 0n));
 
 /** Holdings PnL plus, for each result, every resting order that loses on it (결정 1의 9). */
@@ -194,7 +196,7 @@ export function reservedPnl(
   terms: ContractTerms,
 ): ByResult<bigint> {
   return orders.reduce(
-    (pnl, order) => add(pnl, adverse(orderPnlDelta(order, terms))),
+    (pnl, order) => add(pnl, adverseResultPnl(orderPnlDelta(order, terms))),
     resultPnl(book, terms),
   );
 }
@@ -244,7 +246,7 @@ export function botRisk(
  * result it lowers must end at −L or above. A result it does not lower may stay where it is,
  * above L or not.
  */
-function withinLimit(
+export function withinLossLimit(
   reserved: ByResult<bigint>,
   delta: ByResult<bigint>,
   maxLoss: bigint,
@@ -287,7 +289,7 @@ export function checkBotOrder(
     const held = order.outcome === 'YES' ? book.yesQty : book.noQty;
     if (order.qty > held - lockedQty(order.outcome)) return 'insufficient_contracts';
   }
-  return withinLimit(reserved, delta, limits.maxLoss) ? 'ok' : 'loss_limit';
+  return withinLossLimit(reserved, delta, limits.maxLoss) ? 'ok' : 'loss_limit';
 }
 
 /**
@@ -359,23 +361,28 @@ export interface PlannedQuotes {
   readonly noBids: readonly QuoteLevel[];
 }
 
-const DIRECTION_OUTCOME: Readonly<Record<QuoteDirection, Outcome>> = {
+/** The outcome a direction's bids buy. */
+export const DIRECTION_OUTCOME: Readonly<Record<QuoteDirection, Outcome>> = {
   yesBids: 'YES',
   noBids: 'NO',
 };
 
 /**
  * The direction an order adds supply to: buying YES and selling NO push the YES price down
- * (`yesBids`), buying NO and selling YES push it up (`noBids`).
+ * (`yesBids`), buying NO and selling YES push it up (`noBids`). The YES and NO sides of M15-D19
+ * (#411, `supply-caps.ts`) are these two.
  */
-function directionOf(order: BotOrder): QuoteDirection {
+export function quoteDirectionOf(order: Pick<BotOrder, 'outcome' | 'side'>): QuoteDirection {
   return (order.outcome === 'YES') === (order.side === 'buy') ? 'yesBids' : 'noBids';
 }
 
-const unitsOf = (levels: readonly QuoteLevel[]): number[] =>
+/** A direction's levels as one price per contract, best first. */
+export const quoteUnits = (levels: readonly QuoteLevel[]): number[] =>
   levels.flatMap((level) => Array.from({ length: level.qty }, () => level.priceCoin));
+const unitsOf = quoteUnits;
 
-function levelsOf(prices: readonly number[]): QuoteLevel[] {
+/** One price per contract, best first, grouped back into levels. */
+export function quoteLevelsOf(prices: readonly number[]): QuoteLevel[] {
   const levels: { priceCoin: number; qty: number }[] = [];
   for (const priceCoin of prices) {
     const last = levels.at(-1);
@@ -386,7 +393,7 @@ function levelsOf(prices: readonly number[]): QuoteLevel[] {
 }
 
 /** One contract on a direction's fill path: the bid it stands at and what filling it does. */
-interface PathUnit {
+export interface PathUnit {
   readonly bidCoin: number;
   readonly delta: ByResult<bigint>;
 }
@@ -395,13 +402,13 @@ interface PathUnit {
  * Pending cancels as contracts on their direction's path, in the order they would fill: higher
  * bids first, input (time) order on a tie. A sell stands where a bid of P − price would.
  */
-function pendingPath(
+export function pendingCancelPath(
   direction: QuoteDirection,
   pendingCancelOrders: readonly BotOrder[],
   terms: ContractTerms,
 ): PathUnit[] {
   return pendingCancelOrders
-    .filter((order) => directionOf(order) === direction)
+    .filter((order) => quoteDirectionOf(order) === direction)
     .flatMap((order) => {
       const unit: PathUnit = {
         bidCoin: order.side === 'buy' ? order.priceCoin : terms.payoutCoin - order.priceCoin,
@@ -481,7 +488,7 @@ export function planBotQuotes(
   const planned: Record<QuoteDirection, number[]> = { yesBids: [], noBids: [] };
   for (const direction of order) {
     const curve = unitsOf(ladder[direction]);
-    const waiting = pendingPath(direction, pendingCancelOrders, terms);
+    const waiting = pendingCancelPath(direction, pendingCancelOrders, terms);
     let pnl = risk.pnl;
     let raised = 0;
     let next = 0; // the next pending contract on the path
@@ -502,12 +509,12 @@ export function planBotQuotes(
       const raises = worstLoss(after) > worstLoss(pnl);
       // The pending contracts still behind may raise the risk when they fill: count them so.
       if (raises && raised + (waiting.length - next) >= raiseBudget) break;
-      if (!withinLimit(reserved, delta, limits.maxLoss)) break;
+      if (!withinLossLimit(reserved, delta, limits.maxLoss)) break;
       if (BigInt(priceCoin) > freeCoin) break;
       planned[direction].push(priceCoin);
       if (raises) raised += 1;
       pnl = after;
-      reserved = add(reserved, adverse(delta));
+      reserved = add(reserved, adverseResultPnl(delta));
       freeCoin -= BigInt(priceCoin);
     }
   }
@@ -515,8 +522,8 @@ export function planBotQuotes(
     stage: risk.stage,
     overLimit,
     first: order[0]!,
-    yesBids: levelsOf(planned.yesBids),
-    noBids: levelsOf(planned.noBids),
+    yesBids: quoteLevelsOf(planned.yesBids),
+    noBids: quoteLevelsOf(planned.noBids),
   };
 }
 

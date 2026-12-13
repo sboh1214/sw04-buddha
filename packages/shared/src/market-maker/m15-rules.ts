@@ -7,6 +7,7 @@ import {
   type PlannedQuotes,
   type RiskLimits,
 } from './risk.js';
+import { cappedLadderSettings, planCappedBotQuotes, type SupplyCaps } from './supply-caps.js';
 
 /**
  * 'M15 운영 규칙' 표시 (#410, ADR-0232; ADR-0215 결정 7 '적용 범위', I-13): a marker on the market's
@@ -41,6 +42,12 @@ export interface MarketMakerPlanInput {
   readonly terms: ContractTerms;
   /** `runsM15Rules` of the market's current liquidity version. */
   readonly m15Rules: boolean;
+  /**
+   * The version's supply caps (#411, ADR-0235; `supplyCapsOf`), or null for none — every version
+   * before migration 0099, an unmarked one, and a marked one made while either cap's standard
+   * value was 미정 (M15-D6). Read only with `m15Rules`.
+   */
+  readonly supplyCaps?: SupplyCaps | null;
 }
 
 export interface MarketMakerPlan {
@@ -53,15 +60,35 @@ export interface MarketMakerPlan {
 /**
  * The bot's order plan of one cycle, the one place the market maker cycle (@buddha/db
  * `runMarketMakerCycle`) makes it: the ladder for d = held NO − held YES, trimmed by the risk.
- * No M15 rule is built yet (#410 adds the marker and this seam), so both markers plan as before.
- * An M15 rule that changes the plan (#411 on) branches here on `m15Rules` and reads its release
- * setting, and its 미정 keeps today's plan (M15-D6); the same-behaviour tests
- * (`same-behaviour.test.ts`, the worker's `market-maker-same-behaviour.test.ts`) hold a market
- * without the marker, and one with it while every M15 key is 미정, to the plan before #410.
+ * An M15 rule that changes the plan (#411 on) branches here on `m15Rules` and reads its value,
+ * and its 미정 keeps today's plan (M15-D6); the same-behaviour tests (`same-behaviour.test.ts`, the
+ * worker's `market-maker-same-behaviour.test.ts`) hold a market without the marker, and one with
+ * it while every M15 key is 미정, to the plan before #410.
+ *
+ * - The supply caps (#411, ADR-0235): a marked market whose version carries them plans with
+ *   `planCappedBotQuotes` along a ladder without the 호가 단계 limit (M15-D19). The caps come from
+ *   their standard values when the version was made, so a version made while either was 미정 has
+ *   none and plans as today, as does every unmarked one whatever it holds.
  */
 export function planMarketMakerQuotes(input: MarketMakerPlanInput): MarketMakerPlan {
-  const { settings, book, liveOrders, limits, terms } = input;
-  const ladder = quoteLadder(book.noQty - book.yesQty, settings, terms);
+  const { settings, book, liveOrders, limits, terms, m15Rules, supplyCaps } = input;
+  const d = book.noQty - book.yesQty;
+  if (m15Rules && supplyCaps) {
+    const ladder = quoteLadder(d, cappedLadderSettings(settings, supplyCaps), terms);
+    return {
+      ladder,
+      plan: planCappedBotQuotes(
+        ladder,
+        book,
+        liveOrders,
+        settings.quantity,
+        supplyCaps,
+        limits,
+        terms,
+      ),
+    };
+  }
+  const ladder = quoteLadder(d, settings, terms);
   return {
     ladder,
     plan: planBotQuotes(ladder, book, liveOrders, settings.quantity, limits, terms),
