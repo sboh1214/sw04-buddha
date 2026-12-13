@@ -86,24 +86,35 @@ export function parentCategorySlug(slug: string): CategorySlug | LegacyCategoryS
 }
 
 /**
+ * The legacy tree's top-level slugs that the seed's five lack (엔터테인먼트, 날씨, 스포츠): a public
+ * list holding one of them is the deployed site's legacy tree (M15-Q6), not the five's (ADR-0231).
+ */
+const LEGACY_ONLY_TOP_LEVEL_SLUGS: readonly string[] = LEGACY_CATEGORY_SLUGS.filter(
+  (slug) => !(CATEGORY_SLUGS as readonly string[]).includes(slug),
+);
+
+/**
  * The slug whose glyph a market card draws (#61, ADR-0136; ADR-0135 결과 4): the top-level
  * category's, which a leaf inherits. Once the card holds the public list (`categories`, `GET
  * /categories`) the live tree answers first: a leaf under any parent draws its parent's glyph —
  * an admin's leaf under a seeded parent, and a legacy leaf's slug made again under another parent
  * after the reset (`movies` under 문화·엔터 draws 문화·엔터's, not 엔터테인먼트's — ADR-0231 결정 6)
  * — and a new top-level one answers itself, which draws the neutral glyph. Before the list has
- * come (the server's HTML), and for a slug it does not hold — a hidden category, or a leaf of a
- * hidden parent, which the public list leaves out — the seeded trees answer
- * (`parentCategorySlug`), so a seeded category is right from the server's HTML on; anything else
- * answers itself, the neutral glyph again. Neither the server's HTML nor the hydrating render
- * holds the list (the home hands its categories down as a prop, not through the cache —
- * app/page.tsx), so the two agree; a glyph the live tree answers otherwise moves once, when the
- * list comes.
+ * come (the server's HTML) the seeded trees answer (`parentCategorySlug`), so a seeded category
+ * is right from the server's HTML on. For a slug the list does not hold — a hidden category, or
+ * a leaf of a hidden parent, which the public list leaves out — they answer only while the list
+ * is the legacy tree, where a legacy leaf stands under its legacy parent (parents are fixed at
+ * creation); under the five's tree such a slug is an operator's hidden category and answers
+ * itself, like any other hidden one an admin added: the neutral glyph (ADR-0231 I-18). Neither
+ * the server's HTML nor the hydrating render holds the list (the home hands its categories down
+ * as a prop, not through the cache — app/page.tsx), so the two agree; a glyph the live tree
+ * answers otherwise moves once, when the list comes.
  */
 export function cardIconSlug(slug: string, categories: readonly Category[] | undefined): string {
-  if (categories !== undefined) {
-    const live = locateCategory(groupCategories(categories), slug);
-    if (live !== undefined) return live.parent.category.slug;
-  }
-  return parentCategorySlug(slug) ?? slug;
+  if (categories === undefined) return parentCategorySlug(slug) ?? slug;
+  const tree = groupCategories(categories);
+  const live = locateCategory(tree, slug);
+  if (live !== undefined) return live.parent.category.slug;
+  const legacyTree = tree.some((node) => LEGACY_ONLY_TOP_LEVEL_SLUGS.includes(node.category.slug));
+  return (legacyTree ? parentCategorySlug(slug) : undefined) ?? slug;
 }

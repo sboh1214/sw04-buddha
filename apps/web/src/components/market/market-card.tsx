@@ -256,7 +256,8 @@ export function MarketCard({
    * ADR-0136; ADR-0231 결정 6) — one shared query on every screen, the header's row too — and
    * before it from the seeded trees, so the server's HTML already has a seeded category's glyph.
    * A slug neither holds (the preview's `''` before a category is chosen, a hidden category an
-   * admin added) answers itself: the neutral glyph.
+   * admin added — under the five's tree a hidden legacy slug too, ADR-0231 I-18) answers
+   * itself: the neutral glyph.
    */
   const { data: categories } = useCategories();
   const iconSlug = cardIconSlug(market.category.slug, categories);
