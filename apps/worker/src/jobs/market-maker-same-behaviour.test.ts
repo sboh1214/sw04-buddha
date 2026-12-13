@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   lockMarket,
   readLiveBook,
@@ -63,8 +65,19 @@ const VARIANTS = [
 type Variant = (typeof VARIANTS)[number];
 
 const GOLDEN_URL = new URL('./market-maker-same-behaviour.golden.json', import.meta.url);
-/** Set to a file path to record the traces there instead of comparing (never the golden file). */
+/**
+ * Set to a file path to record the traces there instead of comparing — never the golden file,
+ * which this refuses. Turbo's strict env drops it, so record with vitest directly:
+ * `MM_SAME_BEHAVIOUR_RECORD=/abs/out.json MM_SAME_BEHAVIOUR_BASE=<sha> pnpm --filter worker exec
+ * vitest run src/jobs/market-maker-same-behaviour.test.ts` with the TEST_* variables set.
+ */
 const RECORD = process.env.MM_SAME_BEHAVIOUR_RECORD;
+if (
+  RECORD &&
+  (resolve(RECORD) === fileURLToPath(GOLDEN_URL) ||
+    (existsSync(RECORD) && realpathSync(RECORD) === realpathSync(GOLDEN_URL)))
+)
+  throw new Error('MM_SAME_BEHAVIOUR_RECORD never writes the golden file (ADR-0232 결정 7)');
 
 const inputCoin = z
   .string()

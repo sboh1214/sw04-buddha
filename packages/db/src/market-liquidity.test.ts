@@ -119,13 +119,13 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
 
   it("records the 'M15 운영 규칙' 표시 an admin chooses with a new version, unmarked by default (#410)", async () => {
     const { market, actorId } = await draft();
-    const mark = (baseVersion: number | null, m15Rules?: boolean) =>
+    const mark = (baseVersion: number | null, m15Rules?: boolean, settings = SETTINGS) =>
       t.db.transaction((tx) =>
         setMarketLiquidity(tx, {
           marketId: market.id,
           actorId,
           baseVersion,
-          settings: SETTINGS,
+          settings,
           reason: 'M15 운영 규칙 선택',
           ...(m15Rules === undefined ? {} : { m15Rules }),
         }),
@@ -138,11 +138,18 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
     expect(marked).toMatchObject({ version: 2, m15Rules: true, createdBy: actorId });
     await expect(mark(2, true)).rejects.toMatchObject({ code: 'unchanged' });
     expect(await readMarketMakerConfig(t.db, market.id)).toEqual(marked);
+    // A caller that leaves it out keeps the current version's marker, never drops it (I-2): the
+    // same six values are unchanged, other values a new version that is still marked.
+    await expect(mark(2)).rejects.toMatchObject({ code: 'unchanged' });
+    expect(await mark(2, undefined, { ...SETTINGS, b: 150 })).toMatchObject({
+      version: 3,
+      m15Rules: true,
+    });
     // Taken off again only by another new version of the draft; the old rows never change.
-    expect(await mark(2, false)).toMatchObject({ version: 3, m15Rules: false });
+    expect(await mark(3, false)).toMatchObject({ version: 4, m15Rules: false });
     expect(
       (await readMarketLiquidityHistory(t.db, market.id)).map((version) => version.m15Rules),
-    ).toEqual([false, true, false]);
+    ).toEqual([false, true, true, false]);
     const owner = new Client({ connectionString: testDbUrls()!.migrateUrl });
     await owner.connect();
     try {

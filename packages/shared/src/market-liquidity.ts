@@ -86,8 +86,10 @@ export const setMarketLiquidityBodySchema = z
      */
     releaseApproval: z.boolean().optional(),
     /**
-     * The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice on screen, false
-     * when absent (today's rules). A version that changes only this is a new version too.
+     * The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice on screen, which
+     * always sends it. Absent, the current version's (unmarked for a first version — today's
+     * rules), so a client that does not know it neither adds nor drops it (I-2). A version that
+     * changes only this is a new version too.
      */
     m15Rules: z.boolean().optional(),
     expectedAccountId: expectedAccountIdSchema,

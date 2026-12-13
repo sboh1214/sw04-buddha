@@ -194,7 +194,19 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     expect(error(await save(market.id, { baseVersion: 2, m15Rules: 'yes' }))).toMatchObject({
       code: 'VALIDATION_ERROR',
     });
-    expect((await versions(market.id)).map((row) => row.m15Rules).sort()).toEqual([false, true]);
+    // A client that leaves it out (a script, a stale screen) keeps the current version's marker
+    // (ADR-0232 I-2): the same settings are unchanged, new ones a version that is still marked.
+    expect(error(await save(market.id, { baseVersion: 2 }))).toMatchObject({
+      details: [{ path: ['settings'], message: 'unchanged' }],
+    });
+    const kept = await save(market.id, { baseVersion: 2, settings: { ...settings, b: 150 } });
+    expect(kept.statusCode).toBe(200);
+    expect(detail(kept).liquidity.current).toMatchObject({ version: 3, m15Rules: true });
+    expect((await versions(market.id)).map((row) => row.m15Rules).sort()).toEqual([
+      false,
+      true,
+      true,
+    ]);
     const audit = await t.db
       .select()
       .from(schema.adminActions)
@@ -203,6 +215,14 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       expect.arrayContaining([
         expect.objectContaining({
           liquidity: { beforeVersion: 1, afterVersion: 2, settings, m15Rules: true },
+        }),
+        expect.objectContaining({
+          liquidity: {
+            beforeVersion: 2,
+            afterVersion: 3,
+            settings: { ...settings, b: 150 },
+            m15Rules: true,
+          },
         }),
       ]),
     );
@@ -214,7 +234,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     expect(opened.statusCode).toBe(200);
     expect(detail(opened)).toMatchObject({
       status: 'open',
-      liquidity: { openedVersion: 2, current: { version: 2, m15Rules: true } },
+      liquidity: { openedVersion: 3, current: { version: 3, m15Rules: true } },
     });
   });
 

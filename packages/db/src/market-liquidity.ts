@@ -74,8 +74,10 @@ export async function setMarketLiquidity(
     actorId: string;
     settings: MarketLiquiditySettingsInput;
     /**
-     * The version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice, default false (today's
-     * rules). A version that changes only this is a new version too.
+     * The version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice. Absent, a later version
+     * keeps the current one's and a first version is unmarked (today's rules) — so a caller that
+     * does not know the field neither adds nor drops it (ADR-0232 I-2). A version that changes only
+     * this is a new version too.
      */
     m15Rules?: boolean;
     baseVersion: number | null;
@@ -106,8 +108,8 @@ export async function setMarketLiquidity(
   )
     throw new MarketLiquidityError('non_draft');
   if (market.currentLiquidityVersion !== input.baseVersion) throw new MarketLiquidityError('stale');
-  const m15Rules = input.m15Rules ?? false;
   const current = await readMarketMakerConfig(tx, input.marketId);
+  const m15Rules = input.m15Rules ?? current?.m15Rules ?? false;
   if (
     current &&
     current.m15Rules === m15Rules &&

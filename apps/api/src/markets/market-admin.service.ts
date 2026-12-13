@@ -2545,16 +2545,15 @@ export class MarketAdminService {
           })
         : null;
     const before = await readMarketMakerConfig(tx, id);
-    // #410 (ADR-0232): the 'M15 운영 규칙' 표시 is the admin's choice with this version; absent is
-    // unmarked (today's rules).
-    const m15Rules = body.m15Rules ?? false;
+    // #410 (ADR-0232): the 'M15 운영 규칙' 표시 is the admin's choice with this version; absent, it
+    // is the current version's, and unmarked (today's rules) for a first version (I-2).
     const version = await setMarketLiquidity(tx, {
       marketId: id,
       actorId: adminId,
       baseVersion: body.baseVersion,
       reason: body.reason,
       settings: body.settings,
-      m15Rules,
+      ...(body.m15Rules === undefined ? {} : { m15Rules: body.m15Rules }),
     }).catch((error: unknown) => {
       if (!(error instanceof MarketLiquidityError)) throw error;
       switch (error.code) {
@@ -2584,7 +2583,7 @@ export class MarketAdminService {
             budgetCoin: serializeCoinAmount(body.settings.budgetCoin),
             maxLossCoin: serializeCoinAmount(body.settings.maxLossCoin),
           },
-          m15Rules,
+          m15Rules: version.m15Rules,
         },
         reason: body.reason,
         // `setMarketLiquidity` made the next 내용 버전 in its UPDATE, under this lock (#399).
