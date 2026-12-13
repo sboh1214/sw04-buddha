@@ -71,7 +71,8 @@ export const categoryScopeDescriptionSchema = z
 
 /**
  * 스포츠, left out of automatic generation (M15-D1 '생성기는 스포츠를 다루지 않음'; N07 §2.1 '스포츠는
- * 이번 초기 자동 상장 범위에서 제외한다'; ADR-0229 I-4): the seed's sports category (ADR-0209) and
+ * 이번 초기 자동 상장 범위에서 제외한다'; ADR-0229 I-4): the legacy seed tree's sports category
+ * (ADR-0209; the deployed site's until its reset — the seed's tree since ADR-0231 has none) and
  * every sub-category under it, known by slug — fixed at creation, so a rename keeps it out.
  */
 export const SPORTS_CATEGORY_SLUG = 'sports';

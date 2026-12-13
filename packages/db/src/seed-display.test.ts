@@ -67,12 +67,16 @@ function shifted(seed: SeedMarket, slug: string, closeAt: Date): SeedMarket {
   };
 }
 
-/** Two SEED_MARKETS entries of different leaves, one with 대체 출처, one with none. */
+/** Two SEED_MARKETS entries of different categories, one with 대체 출처, one with none. */
 const WITH_FALLBACK = SEED_MARKETS.find((seed) => seed.fallbackSources.length > 0)!;
 const WITHOUT_FALLBACK = SEED_MARKETS.find(
   (seed) => seed.fallbackSources.length === 0 && seed.category !== WITH_FALLBACK.category,
 )!;
-/** A leaf slug no test below makes: an entry filed under it is skipped. */
+/**
+ * A third category, which `beforeEach` makes with a sub-category under it: an entry filed under
+ * it is skipped, as one under a category not in the tree at all is (`seedMarketCategoryIds`,
+ * ADR-0231).
+ */
 const MISSING_LEAF = SEED_MARKETS.find(
   (seed) => seed.category !== WITH_FALLBACK.category && seed.category !== WITHOUT_FALLBACK.category,
 )!;
@@ -90,7 +94,7 @@ describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test pr
   let t: TestDb;
   let adminId: string;
   let lines: string[];
-  /** The leaf of each test entry by slug, made by `beforeEach`. */
+  /** The category of each test entry by slug — top-level, none under it — made by `beforeEach`. */
   let leaves: Map<string, number>;
 
   beforeAll(async () => {
@@ -104,9 +108,11 @@ describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test pr
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     leaves = new Map();
     for (const slug of new Set([WITH_FALLBACK.category, WITHOUT_FALLBACK.category])) {
-      const parent = await createCategory(t.db);
-      leaves.set(slug, (await createCategory(t.db, { slug, parentId: parent.id })).id);
+      leaves.set(slug, (await createCategory(t.db, { slug })).id);
     }
+    // The orphan's category is there, but with a sub-category: no market of the seed goes on it.
+    const taken = await createCategory(t.db, { slug: MISSING_LEAF.category });
+    await createCategory(t.db, { parentId: taken.id });
     lines = [];
     vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
       lines.push(args.map(String).join(' '));
@@ -142,7 +148,7 @@ describe.skipIf(!hasTestDb())('the seed list as drafts (ADR-0227, docker test pr
     notifications: 0,
     openAttempts: 0,
   };
-  /** The test list: two to insert, one closing within a day, one whose leaf is not in the tree. */
+  /** The test list: two to insert, one closing within a day, one whose category has a child. */
   async function list() {
     const clock = await now();
     return {

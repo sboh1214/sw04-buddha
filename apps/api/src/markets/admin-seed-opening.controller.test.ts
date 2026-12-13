@@ -1134,17 +1134,17 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
         .where(eq(schema.profiles.userId, other.id));
       await t.app.get(AdminGuard).invalidate(other.id);
     }
-    // Every leaf the two lists name, under one top level (the seed files a market under a
-    // category with a parent, by its slug), then both lists through the seed's own draft insert
-    // (`seedDisplayMarkets`, the rows `seedMarkets` writes too): the rows, sources and tags a new
-    // database or a reset gets, with the rewritten texts (ADR-0227 결정 7). Their closes are
-    // absolute and pass with the calendar (Q-M3-4), so every instant of every entry moves by one
-    // offset that puts the earliest close three days out: each entry is the tool's, whatever day
-    // this runs, its times in the seed's own order.
-    const root = await createCategory(t.db, { slug: 'seed-lists-root', nameKo: '시드 목록 전체' });
+    // Every category the two lists name, top-level with no sub-category (the seed files a market
+    // under such a category, by its slug — ADR-0231's five), then both lists through the seed's
+    // own draft insert (`seedDisplayMarkets`, the rows `seedMarkets` writes too): the rows, sources
+    // and tags a new database or a reset gets, with the rewritten texts (ADR-0227 결정 7). Their
+    // closes are absolute and pass with the calendar (Q-M3-4), so every instant of every entry
+    // moves by one offset that puts the earliest close three days out: each entry is the tool's,
+    // whatever day this runs, its times in the seed's own order.
     const seeds = [...SEED_MARKETS, ...SEED_DISPLAY_MARKETS];
+    const homes: { id: number; slug: string }[] = [];
     for (const slug of new Set(seeds.map((seed) => seed.category))) {
-      await createCategory(t.db, { slug, nameKo: `시드 ${slug}`, parentId: root.id });
+      homes.push(await createCategory(t.db, { slug, nameKo: `시드 ${slug}` }));
     }
     const earliest = Math.min(...seeds.map((seed) => Date.parse(seed.closeAt)));
     const delta = (await clockTimestamp(t.db)).getTime() + 3 * DAY_MS - earliest;
@@ -1175,16 +1175,17 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       inUse: 0,
     });
     // AC1 '회원 목록에 없다' through the member list itself, not only its status set: under the lists'
-    // own top level neither every public status nor the 개장 예정 section's query (the home's,
+    // own categories neither every public status nor the 개장 예정 section's query (the home's,
     // ADR-0210) returns one of them, and none of them comes back by id or by its own route.
     const memberList = async (query: string) => {
       const res = await t.app.inject({ method: 'GET', url: `/api/v1/markets?${query}` });
       expect(res.statusCode, res.body).toBe(200);
       return res.json<Page<{ id: string }>>().data;
     };
-    const inRoot = `category=${root.slug}`;
-    expect(await memberList(`status=all&${inRoot}`)).toEqual([]);
-    expect(await memberList(`status=scheduled&sort=closing&${inRoot}`)).toEqual([]);
+    for (const home of homes) {
+      expect(await memberList(`status=all&category=${home.slug}`)).toEqual([]);
+      expect(await memberList(`status=scheduled&sort=closing&category=${home.slug}`)).toEqual([]);
+    }
     const seededIds = (
       await t.db
         .select({ id: schema.markets.id })
@@ -1210,9 +1211,21 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     // Every seed draft is the tool's and none is held back by what it is: each one eligible — no
     // close too soon, no open item missing, no date showing the result known and no 자동 검증
     // warning (the bulk approval takes no 경고 무시 사유, ADR-0224 I-7).
-    const counts = data<AdminSeedOpening>(
-      await summary(creator, `?categoryId=${String(root.id)}`),
-    ).counts;
+    const counts: AdminSeedOpening['counts'] = {
+      eligible: 0,
+      touched: 0,
+      noApprover: 0,
+      closeSoon: 0,
+      openItemsMissing: 0,
+      knownResult: 0,
+      validationWarnings: 0,
+    };
+    for (const home of homes) {
+      const own = data<AdminSeedOpening>(
+        await summary(creator, `?categoryId=${String(home.id)}`),
+      ).counts;
+      for (const key of Object.keys(counts) as (keyof typeof counts)[]) counts[key] += own[key];
+    }
     expect(counts).toEqual({
       eligible: lists.length,
       touched: 0,
@@ -1224,14 +1237,16 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     });
     const eligible: string[] = [];
     let cursor: string | null = null;
-    do {
-      const query: string = `state=eligible&limit=100&categoryId=${String(root.id)}`;
-      const page: Page<AdminSeedOpeningCandidate> = (
-        await candidates(creator, cursor === null ? query : `${query}&cursor=${cursor}`)
-      ).json<Page<AdminSeedOpeningCandidate>>();
-      eligible.push(...page.data.map((row) => row.id));
-      cursor = page.meta.nextCursor;
-    } while (cursor !== null);
+    for (const home of homes) {
+      do {
+        const query: string = `state=eligible&limit=100&categoryId=${String(home.id)}`;
+        const page: Page<AdminSeedOpeningCandidate> = (
+          await candidates(creator, cursor === null ? query : `${query}&cursor=${cursor}`)
+        ).json<Page<AdminSeedOpeningCandidate>>();
+        eligible.push(...page.data.map((row) => row.id));
+        cursor = page.meta.nextCursor;
+      } while (cursor !== null);
+    }
     expect(eligible).toHaveLength(counts.eligible);
 
     // Every one of them prepared and approved by that admin, a chunk at a time under one batch, as
@@ -1330,7 +1345,8 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     // Public as 개장 예정 by its review: the queries that returned none above now return them.
     expect((await publicDetail(eligible[0]!)).statusCode).toBe(200);
     expect(
-      (await memberList(`status=scheduled&sort=closing&limit=100&${inRoot}`)).length,
+      (await memberList(`status=scheduled&sort=closing&limit=100&category=${homes[0]!.slug}`))
+        .length,
     ).toBeGreaterThan(0);
   }, 180_000);
 

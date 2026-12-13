@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
+  CATEGORY_SLUGS,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   MARKET_SLUG_PATTERN,
   MARKET_TAGS_MAX,
   MARKET_TAGS_MIN,
-  SUBCATEGORY_SLUGS,
   createMarketBodySchema,
   findExcludedText,
   marketTagsSchema,
@@ -83,7 +83,8 @@ function openItemsOf(market: SeedMarket, leadCloseGapMinutes: number | null) {
   };
 }
 
-const LEAVES = new Set<string>(Object.values(SUBCATEGORY_SLUGS).flat());
+/** The seed's five categories (ADR-0231): every entry is filed under one, none a sub-category. */
+const FIVE = new Set<string>(CATEGORY_SLUGS);
 
 /** Whether `url` is an https address. */
 function isHttps(url: string): boolean {
@@ -111,7 +112,14 @@ function copyProblems(list: readonly SeedMarket[]): string[] {
     const { slug } = market;
     if (!MARKET_SLUG_PATTERN.test(slug)) fail(slug, 'slug pattern');
     if (SEED_SLUGS.has(slug)) fail(slug, 'slug of a SEED_MARKETS entry');
-    if (!LEAVES.has(market.category)) fail(slug, `category ${market.category} is no leaf`);
+    if (!FIVE.has(market.category))
+      fail(slug, `category ${market.category} is not one of the five`);
+    // 날씨 is a tag under 사회·교육 (M15-D1, ADR-0231): its markets, first of their tags, alone.
+    if ((market.category === 'society') !== market.tags.includes('날씨')) {
+      fail(slug, '날씨 tag and 사회·교육 apart');
+    } else if (market.category === 'society' && market.tags[0] !== '날씨') {
+      fail(slug, '날씨 not its first tag');
+    }
     // 지연·취소·무효 처리 (#23, N03 §4·§6).
     if (!market.delayHandling.includes(SEED_RULE_NO_DELAY_NO)) fail(slug, 'no delay clause');
     if (!market.delayHandling.includes('무효(VOID)')) fail(slug, 'no VOID criteria');
@@ -232,8 +240,19 @@ describe('seed 개장 예정 list copy (ADR-0210)', () => {
     expect(broken({ slug: SEED_MARKETS[0]!.slug })).toContain(
       `${SEED_MARKETS[0]!.slug}: slug of a SEED_MARKETS entry`,
     );
-    expect(broken({ category: 'weather' })).toContain(
-      `${SAMPLE.slug}: category weather is no leaf`,
+    expect(broken({ category: 'weather' as SeedMarket['category'] })).toContain(
+      `${SAMPLE.slug}: category weather is not one of the five`,
+    );
+    // The sample is a 날씨 market under 사회·교육: elsewhere, or without the tag first, it breaks.
+    expect(SAMPLE.category).toBe('society');
+    expect(broken({ category: 'economy' })).toContain(
+      `${SAMPLE.slug}: 날씨 tag and 사회·교육 apart`,
+    );
+    expect(broken({ tags: SAMPLE.tags.slice(1) })).toContain(
+      `${SAMPLE.slug}: 날씨 tag and 사회·교육 apart`,
+    );
+    expect(broken({ tags: [...SAMPLE.tags.slice(1), '날씨'] })).toContain(
+      `${SAMPLE.slug}: 날씨 not its first tag`,
     );
     expect(broken({ delayHandling: '무효(VOID)로 판정합니다.' })).toContain(
       `${SAMPLE.slug}: no delay clause`,
@@ -261,6 +280,19 @@ describe('seed 개장 예정 list copy (ADR-0210)', () => {
     );
   });
 
+  it("has 435 entries in the seed's five categories: ADR-0211's 499 less its 64 스포츠 ones (ADR-0231)", () => {
+    const count = (category: string) =>
+      SEED_DISPLAY_MARKETS.filter((market) => market.category === category).length;
+    expect(Object.fromEntries(CATEGORY_SLUGS.map((slug) => [slug, count(slug)]))).toEqual({
+      politics: 44,
+      economy: 124,
+      society: 56,
+      tech: 83,
+      culture: 128,
+    });
+    expect(SEED_DISPLAY_MARKETS).toHaveLength(435);
+  });
+
   it('gives no display market a slug of SEED_MARKETS, nor one twice', () => {
     const slugs = SEED_DISPLAY_MARKETS.map((market) => market.slug);
     expect(new Set(slugs).size).toBe(slugs.length);
@@ -277,7 +309,7 @@ describe('seed 개장 예정 list copy (ADR-0210)', () => {
 });
 
 describe('seed 개장 예정 timing (ADR-0210)', () => {
-  it('keeps 11 per leaf visible until 2026-12-31 23:59:59 KST (owner answer 2026-12-05)', () => {
+  it('keeps 11 per category visible until 2026-12-31 23:59:59 KST (owner answer 2026-12-05)', () => {
     expect(SEED_DISPLAY_VISIBLE_UNTIL).toBe('2026-12-31T14:59:59Z');
     expect(new Date(Date.parse(SEED_DISPLAY_VISIBLE_UNTIL) + KST_OFFSET_MS).toISOString()).toBe(
       '2026-12-31T23:59:59.000Z',
@@ -285,18 +317,17 @@ describe('seed 개장 예정 timing (ADR-0210)', () => {
     // The earliest close a list entry may have is before it, so it can be checked against both.
     expect(Date.parse(EARLIEST_CLOSE)).toBeLessThan(Date.parse(SEED_DISPLAY_VISIBLE_UNTIL));
     // A seed 개장 예정 market is public until its close (the worker then withdraws it): each of the
-    // 30 sub-categories keeps at least 11 that close at that instant or later — one closing at
-    // 23:59:59 itself is public through the whole of 2026-12-31.
+    // legacy tree's 30 sub-categories kept at least 11 that close at that instant or later
+    // (ADR-0211) — one closing at 23:59:59 itself is public through the whole of 2026-12-31 — and
+    // so does each of the five that took their markets over (ADR-0231).
     const visible = new Map<string, number>();
     for (const market of SEED_DISPLAY_MARKETS) {
       if (Date.parse(market.closeAt) >= Date.parse(SEED_DISPLAY_VISIBLE_UNTIL)) {
         visible.set(market.category, (visible.get(market.category) ?? 0) + 1);
       }
     }
-    const leaves = Object.values(SUBCATEGORY_SLUGS).flat();
-    expect(leaves).toHaveLength(30);
-    for (const leaf of leaves) {
-      expect(visible.get(leaf) ?? 0, leaf).toBeGreaterThanOrEqual(11);
+    for (const category of CATEGORY_SLUGS) {
+      expect(visible.get(category) ?? 0, category).toBeGreaterThanOrEqual(11);
     }
   });
 

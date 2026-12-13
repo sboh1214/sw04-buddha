@@ -1,4 +1,10 @@
-import { CATEGORY_SLUGS, SUBCATEGORY_SLUGS, type CategorySlug } from '@buddha/shared';
+import {
+  CATEGORY_SLUGS,
+  type CategorySlug,
+  LEGACY_CATEGORY_SLUGS,
+  LEGACY_SUBCATEGORY_SLUGS,
+  type LegacyCategorySlug,
+} from '@buddha/shared';
 import { type Category } from './api';
 
 /**
@@ -58,19 +64,22 @@ export function locateCategory(
 }
 
 /**
- * The top-level slug a slug belongs to, from the SEEDED tree in `@buddha/shared` rather than
- * from a query: a top-level slug is its own answer, a seeded leaf answers its parent, anything
- * else `undefined`. Static on purpose — a card needs the parent to pick its glyph
- * (`CategoryIcon`) inside the server's HTML, where no `['categories']` query has resolved yet.
- * Since #17 admins add categories (/admin/categories), and the glyphs stay keyed to the seed's
- * slugs: a category added there, or a leaf added under a seeded parent, answers `undefined` here
- * (#17 implementation choice 16). `locateCategory` is the live answer for the screens that hold
- * the query, and `cardIconSlug` below puts the two together for the card (#61, ADR-0136).
+ * The top-level slug a slug belongs to, from the SEEDED trees in `@buddha/shared` rather than
+ * from a query: the seed's five (CATEGORY_SLUGS, ADR-0231), which have no leaf, and the legacy
+ * seven with their leaves (LEGACY_CATEGORY_SLUGS, the deployed site's tree until its reset,
+ * M15-Q6). A top-level slug is its own answer, a legacy leaf answers its parent, anything else
+ * `undefined`. Static on purpose — a card needs the parent to pick its glyph (`CategoryIcon`)
+ * inside the server's HTML, where no `['categories']` query has resolved yet. Since #17 admins add
+ * categories (/admin/categories), and the glyphs stay keyed to the seeds' slugs: a category added
+ * there, or a leaf added under a seeded parent, answers `undefined` here (#17 implementation
+ * choice 16). `locateCategory` is the live answer for the screens that hold the query, and
+ * `cardIconSlug` below puts the two together for the card (#61, ADR-0136).
  */
-export function parentCategorySlug(slug: string): CategorySlug | undefined {
-  for (const parent of CATEGORY_SLUGS) {
+export function parentCategorySlug(slug: string): CategorySlug | LegacyCategorySlug | undefined {
+  for (const top of CATEGORY_SLUGS) if (top === slug) return top;
+  for (const parent of LEGACY_CATEGORY_SLUGS) {
     if (parent === slug) return parent;
-    if ((SUBCATEGORY_SLUGS[parent] as readonly string[]).includes(slug)) return parent;
+    if ((LEGACY_SUBCATEGORY_SLUGS[parent] as readonly string[]).includes(slug)) return parent;
   }
   return undefined;
 }

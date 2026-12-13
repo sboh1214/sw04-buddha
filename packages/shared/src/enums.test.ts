@@ -28,9 +28,21 @@ describe('enums', () => {
     expect(enums.reportReasonSchema.safeParse('wrong_forecast').success).toBe(false);
   });
 
-  it('seeds seven top-level categories, politics and sports among them (ADR-0209; the operators add any others — D10)', () => {
-    expect(enums.CATEGORY_SLUGS).toHaveLength(7);
-    expect(enums.CATEGORY_SLUGS).toEqual(expect.arrayContaining(['politics', 'sports']));
+  it('seeds the five categories of N07 §2.1 in its order, with no sports and no weather (M15-D1, ADR-0231; the operators add any others — D10)', () => {
+    expect(enums.CATEGORY_SLUGS).toEqual(['politics', 'economy', 'society', 'tech', 'culture']);
+    expect(enums.CATEGORY_SLUGS).not.toContain('sports');
+    expect(enums.CATEGORY_SLUGS).not.toContain('weather');
+    // The tree the deployed site keeps until its reset (M15-Q6): the seed's before ADR-0231.
+    expect(enums.LEGACY_CATEGORY_SLUGS).toHaveLength(7);
+    expect(enums.LEGACY_CATEGORY_SLUGS).toEqual(expect.arrayContaining(['politics', 'sports']));
+    // Four of the five keep a legacy top-level slug, so a `?category=` link to one still opens.
+    const legacy: readonly string[] = enums.LEGACY_CATEGORY_SLUGS;
+    expect(enums.CATEGORY_SLUGS.filter((slug) => legacy.includes(slug))).toEqual([
+      'politics',
+      'economy',
+      'tech',
+      'culture',
+    ]);
     expect(enums.ADMIN_ACTION_TYPES).toEqual(
       expect.arrayContaining([
         'category_create',
@@ -46,16 +58,23 @@ describe('enums', () => {
     );
   });
 
-  it('keeps the category tree two levels deep with slugs unique across both', () => {
+  it('keeps the legacy category tree two levels deep with slugs unique across both and the new seed tree', () => {
     // `?category=<slug>` names one row without saying its level, so a leaf may not reuse a
-    // top-level slug, and every top-level slug has at least one leaf to file a market under.
-    expect(Object.keys(enums.SUBCATEGORY_SLUGS).sort()).toEqual([...enums.CATEGORY_SLUGS].sort());
-    for (const parent of enums.CATEGORY_SLUGS) {
-      expect(enums.SUBCATEGORY_SLUGS[parent].length).toBeGreaterThan(0);
+    // top-level slug, and every legacy top-level slug has at least one leaf.
+    expect(Object.keys(enums.LEGACY_SUBCATEGORY_SLUGS).sort()).toEqual(
+      [...enums.LEGACY_CATEGORY_SLUGS].sort(),
+    );
+    for (const parent of enums.LEGACY_CATEGORY_SLUGS) {
+      expect(enums.LEGACY_SUBCATEGORY_SLUGS[parent].length).toBeGreaterThan(0);
     }
-    expect(new Set(enums.ALL_CATEGORY_SLUGS).size).toBe(enums.ALL_CATEGORY_SLUGS.length);
+    const leaves: readonly string[] = Object.values(enums.LEGACY_SUBCATEGORY_SLUGS).flat();
+    const all = [...enums.LEGACY_CATEGORY_SLUGS, ...leaves];
+    expect(new Set(all).size).toBe(all.length);
+    // The new tree's one new slug is no legacy leaf: a database never holds it twice.
+    expect(new Set(enums.CATEGORY_SLUGS).size).toBe(enums.CATEGORY_SLUGS.length);
+    for (const slug of enums.CATEGORY_SLUGS) expect(leaves, slug).not.toContain(slug);
     // `categories.slug` is varchar(32) and the seed writes these verbatim.
-    for (const slug of enums.ALL_CATEGORY_SLUGS) {
+    for (const slug of [...all, ...enums.CATEGORY_SLUGS]) {
       expect(slug).toMatch(/^[a-z][a-z0-9-]{1,31}$/);
     }
   });
@@ -557,7 +576,8 @@ describe('enums', () => {
       'ledger_balance_mismatch',
     );
     expect(enums.ledgerRefTypeSchema.parse('fill')).toBe('fill');
-    expect(enums.categorySlugSchema.parse('weather')).toBe('weather');
+    expect(enums.categorySlugSchema.parse('society')).toBe('society');
+    expect(enums.categorySlugSchema.safeParse('weather').success).toBe(false);
   });
 
   it('names the six order states and the reasons of ADR-0107 #177 7·8항 in its order (#119)', () => {

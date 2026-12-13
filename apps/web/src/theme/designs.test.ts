@@ -551,5 +551,10 @@ describe('the palettes beside brand', () => {
   it('give no category tile brand’s tint, which another category’s would match', () => {
     expect(Object.values(CATEGORY_PALETTE)).not.toContain('brand');
     expect(CATEGORY_PALETTE.economy).toBe('green');
+    // The seed's five (ADR-0231) are told apart by their tints.
+    const five = (['politics', 'economy', 'society', 'tech', 'culture'] as const).map(
+      (slug) => CATEGORY_PALETTE[slug],
+    );
+    expect(new Set(five).size).toBe(five.length);
   });
 });

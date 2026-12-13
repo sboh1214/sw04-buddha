@@ -1447,14 +1447,33 @@ export const proposalRejectionReasonSchema = z
   .meta({ id: 'ProposalRejectionReason' });
 
 /**
- * Seed categories (PLAN 1.3, 6.2): the TOP-LEVEL slugs the seed starts the tree with — PLAN 1.3's
- * five, then politics and sports (ADR-0209), which D10 allows and the seeded Korean markets file
- * under. Since #17 the operators keep the tree (`/admin/categories`) and may add any category:
- * these lists are the seed's data, not the set of categories there are, and the seed never changes
- * a category that exists (`seedCategories`) — a slug added here is inserted at its seed place in
- * a tree that lacks it, on the next deploy's seed.
+ * The seed's category tree (N07 §2.1, M15-D1; ADR-0231): the plan's five top-level categories in
+ * its order — 정치·정책, 경제·기업, 사회·교육, 과학·IT, 문화·엔터 — and no sub-category. Weather is
+ * the tag 날씨 under 사회·교육, and sports is left out. The seed inserts this tree into a database
+ * that has no category at all, a fresh one or a reset (RESET.md), and never into one that has a
+ * tree: the deployed site keeps its own (LEGACY_CATEGORY_SLUGS) until its reset (M15-Q6). Four
+ * slugs are the legacy tree's, so a `?category=` link naming one opens the category that took it
+ * over. Since #17 the operators keep the tree (`/admin/categories`) and may add any category,
+ * sub-categories under these too: this list is the seed's data, not the set of categories there
+ * are.
  */
-export const CATEGORY_SLUGS = [
+export const CATEGORY_SLUGS = ['politics', 'economy', 'society', 'tech', 'culture'] as const;
+export type CategorySlug = (typeof CATEGORY_SLUGS)[number];
+export const categorySlugSchema = z.enum(CATEGORY_SLUGS);
+
+/**
+ * The tree the seed made before ADR-0231 (PLAN 1.3's five, then 정치 and 스포츠 — ADR-0209; ADR-0096)
+ * and the deployed site's until its reset (M15-Q6): seven top-level categories, each with its
+ * sub-categories in display order (Kalshi's "Economics → Housing / Jobs" shape). Nothing seeds it
+ * any more. Kept because databases made before ADR-0231 hold it: the market cards still draw its
+ * glyphs (`category-icon.tsx` in the web app), `isSportsCategory` knows its 스포츠 subtree, and
+ * tests build it to stand for the deployed site's data.
+ *
+ * Two levels and no more: `categories.parent_id` points at a top-level row. The slugs are unique
+ * ACROSS the whole tree, not just within a parent, because `?category=<slug>` names one row
+ * without saying which level it is on.
+ */
+export const LEGACY_CATEGORY_SLUGS = [
   'economy',
   'culture',
   'entertainment',
@@ -1463,19 +1482,8 @@ export const CATEGORY_SLUGS = [
   'politics',
   'sports',
 ] as const;
-export type CategorySlug = (typeof CATEGORY_SLUGS)[number];
-export const categorySlugSchema = z.enum(CATEGORY_SLUGS);
-
-/**
- * The second level (Kalshi's "Economics → Housing / Jobs / Inflation" shape): each top-level
- * category's sub-categories, in display order. A market is filed under ONE of these leaves — a
- * card's header names the leaf, and `GET /markets?category=economy` lists every leaf under it.
- *
- * Two levels and no more: `categories.parent_id` points at a top-level row, and nothing here or
- * in the seed makes a leaf a parent. The slugs are unique ACROSS the whole tree, not just within
- * a parent, because `?category=<slug>` names one row without saying which level it is on.
- */
-export const SUBCATEGORY_SLUGS = {
+export type LegacyCategorySlug = (typeof LEGACY_CATEGORY_SLUGS)[number];
+export const LEGACY_SUBCATEGORY_SLUGS = {
   economy: ['housing', 'jobs', 'fx', 'rates', 'prices', 'stocks', 'exports'],
   culture: ['books', 'exhibitions', 'performances', 'food'],
   entertainment: ['movies', 'music', 'tv', 'games'],
@@ -1483,11 +1491,4 @@ export const SUBCATEGORY_SLUGS = {
   weather: ['temperature', 'rain', 'typhoons', 'air-quality'],
   politics: ['assembly', 'government', 'diplomacy'],
   sports: ['baseball', 'football', 'basketball', 'volleyball'],
-} as const satisfies Record<CategorySlug, readonly string[]>;
-export type SubcategorySlug = (typeof SUBCATEGORY_SLUGS)[CategorySlug][number];
-/** Every slug on either level: what a seeded market's `category` may name. */
-export const ALL_CATEGORY_SLUGS = [
-  ...CATEGORY_SLUGS,
-  ...Object.values(SUBCATEGORY_SLUGS).flat(),
-] as const;
-export type AnyCategorySlug = (typeof ALL_CATEGORY_SLUGS)[number];
+} as const satisfies Record<LegacyCategorySlug, readonly string[]>;

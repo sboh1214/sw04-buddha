@@ -74,6 +74,17 @@ describe('parentCategorySlug', () => {
     expect(parentCategorySlug('air-quality')).toBe('weather');
   });
 
+  it("knows the seed's five (ADR-0231) and the legacy seven the deployed site keeps (M15-Q6)", () => {
+    for (const slug of ['politics', 'economy', 'society', 'tech', 'culture']) {
+      expect(parentCategorySlug(slug), slug).toBe(slug);
+    }
+    for (const slug of ['entertainment', 'weather', 'sports']) {
+      expect(parentCategorySlug(slug), slug).toBe(slug);
+    }
+    expect(parentCategorySlug('games')).toBe('entertainment');
+    expect(parentCategorySlug('baseball')).toBe('sports');
+  });
+
   it('answers undefined for a slug the seeded tree does not know', () => {
     expect(parentCategorySlug('retired')).toBeUndefined();
     expect(parentCategorySlug('')).toBeUndefined();

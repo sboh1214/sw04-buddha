@@ -15,7 +15,7 @@ import {
   insertSeedSources,
   insertSeedTags,
   lockSeed,
-  seedLeafCategoryIds,
+  seedMarketCategoryIds,
   seedRuleColumns,
   seedTimeColumns,
 } from './seed-writes.js';
@@ -39,7 +39,7 @@ export interface SeedDisplayCounts {
   existed: number;
   /** Its close is not more than SEED_DISPLAY_MIN_LEAD_MS after the run's clock. */
   closeSoon: number;
-  /** Its leaf is not in the operators' tree. */
+  /** Its category is not in the tree as a top-level one with no sub-category (ADR-0231). */
   noCategory: number;
   /**
    * Not inserted because the database holds markets past the seed's drafts
@@ -60,8 +60,9 @@ export interface SeedDisplayOptions {
 /**
  * Inserts the seed's display list (ADR-0210, the markets of ADR-0211) as drafts (ADR-0227; M15-D15
  * '시드의 미검수 공개 없앰'): each `list` entry whose slug is new, whose close is more than a day after
- * the run's database clock (`seedDisplayInsertable`) and whose leaf is in the tree is inserted in
- * one transaction under the seed lock, exactly as `seedMarkets` (seed.ts) inserts a SEED_MARKETS
+ * the run's database clock (`seedDisplayInsertable`) and whose category is in the tree as a
+ * top-level one with no sub-category (`seedMarketCategoryIds`, ADR-0231) is inserted in one
+ * transaction under the seed lock, exactly as `seedMarkets` (seed.ts) inserts a SEED_MARKETS
  * draft: the market row with its rule items and times — the scheduled open the run's clock floored
  * to the minute (`seedScheduledOpenAt`), `legacy_open_items` true (M15-D40) and no 담당 관리자 — its
  * sources, its tags and one `created` event (actor the seed admin, from none to `draft`, payload
@@ -75,8 +76,8 @@ export interface SeedDisplayOptions {
  * read again under the lock. Nothing at all is inserted unless `options.insert` (default true): the
  * CLI passes false for a database that holds markets past the seed's drafts (ADR-0227). Unlike
  * SEED_MARKETS (A-M3-31) a close within a day is skipped: no admin could approve it in time (the
- * bulk tool wants two days, ADR-0213 I-2). A leaf the operators kept out of the tree is skipped
- * too, as `seedMarkets` skips one. One summary line, no line per market (the deploy's seed output
+ * bulk tool wants two days, ADR-0213 I-2). A category not in the tree so is skipped too, as
+ * `seedMarkets` skips one. One summary line, no line per market (the deploy's seed output
  * goes through SSM, which caps a stream at 24,000 characters).
  */
 export async function seedDisplayMarkets(
@@ -106,7 +107,7 @@ export async function seedDisplayMarkets(
   if (missing.length > 0 && options.insert === false) {
     counts.inUse = missing.length;
   } else if (missing.length > 0) {
-    const categoryIds = await seedLeafCategoryIds(db);
+    const categoryIds = await seedMarketCategoryIds(db);
     // One read of the database clock for the whole run (ADR-0027), as `seedMarkets` reads it.
     const now = await dbNow(db);
     for (const seed of missing) {

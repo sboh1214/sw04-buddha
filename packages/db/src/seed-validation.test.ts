@@ -159,8 +159,9 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
   });
 
   it('pins the markets whose premise cancelled is VOID and postponement NO (I-11, 결과 5)', () => {
-    // The owner's question in ADR-0227 결과 5 names these eight: an answer changes them all, and a
-    // market that joins or leaves the shape changes the question too.
+    // The owner's question in ADR-0227 결과 5 named eight: an answer changes them all, and a
+    // market that joins or leaves the shape changes the question too. Seven since ADR-0231, which
+    // left the eighth — KBO's national team manager — out with every 스포츠 market (M15-D1).
     expect(cancelledVoidPostponedNo(SEED_MARKETS)).toEqual([]);
     expect(cancelledVoidPostponedNo(SEED_DISPLAY_MARKETS)).toEqual([
       't1-lck-road-to-msi-qualify-2027',
@@ -170,7 +171,6 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
       'frontier-ai-kdb-program-executor-by-jun-2027',
       'global-ai-hub-site-announced-by-apr-2027',
       'naver-cloud-security-ai-700b-by-jul-2027',
-      'kbo-national-team-manager-by-feb-28-2027',
     ]);
   });
 
