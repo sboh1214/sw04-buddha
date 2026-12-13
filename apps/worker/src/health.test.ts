@@ -66,6 +66,47 @@ describe('health server', () => {
     expect(await ok.json()).toEqual(body('ok'));
   });
 
+  it('shows the check tick when given, read per request, without moving the code (#416)', async () => {
+    const port = await freePort();
+    const status = {
+      intervalMs: 1_000,
+      running: true,
+      checks: [] as string[],
+      leader: null,
+      ticks: 3,
+      overruns: 0,
+      skippedTicks: 0,
+      failures: 0,
+      busy: [] as string[],
+      busySkips: 0,
+      lastTickAt: '2026-12-14T00:00:03.000Z',
+      lastDurationMs: 0,
+    };
+    let ready = false;
+    let built = false;
+    server = await startHealthServer({
+      port,
+      host: '127.0.0.1',
+      isReady: () => ready,
+      queues: ['markets', 'audit'],
+      // main.ts builds the tick after the server: until then the field is left out.
+      checkTick: () => (built ? status : null),
+      logger,
+    });
+    const url = `http://127.0.0.1:${String(port)}/health`;
+    expect(await (await fetch(url)).json()).toEqual(body('starting'));
+    built = true;
+    const starting = await fetch(url);
+    expect(starting.status).toBe(503);
+    expect(await starting.json()).toEqual({ ...body('starting'), checkTick: status });
+    ready = true;
+    status.ticks = 4;
+    status.failures = 2;
+    const ok = await fetch(url);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ...body('ok'), checkTick: { ...status, ticks: 4 } });
+  });
+
   it('answers 404 for anything but GET /health', async () => {
     const port = await freePort();
     server = await startHealthServer({ port, host: '127.0.0.1', isReady: () => true, logger });

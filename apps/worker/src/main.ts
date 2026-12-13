@@ -9,7 +9,10 @@ import { startHealthServer, type HealthServer } from './health.js';
 import { createProcessor } from './jobs/index.js';
 import { LEDGER_AUDIT_QUERY_TIMEOUT_MS } from './jobs/ledger-audit.js';
 import { logger } from './logger.js';
-import { createEnqueueMarketMakerRecall } from './market-maker-recall-jobs.js';
+import {
+  createEnqueueMarketMakerRecall,
+  withMarketMakerRecall,
+} from './market-maker-recall-jobs.js';
 import { createEnqueueFinalize } from './market-jobs.js';
 import { createEnqueueMarketMaker } from './market-maker-jobs.js';
 import {
@@ -20,6 +23,14 @@ import {
   QUEUE_NAMES,
 } from './queues.js';
 import { createPublisher, createPublisherRedis } from './realtime.js';
+import {
+  CHECK_TICK_LEASE_TTL_MS,
+  CHECK_TICK_QUERY_TIMEOUT_MS,
+  createCheckTick,
+  type CheckTick,
+} from './tick/check-tick.js';
+import { createCheckTickChecks } from './tick/checks.js';
+import { createLeaseRedis, createRedisLeaderLease } from './tick/leader-lease.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -37,6 +48,10 @@ interface Handles {
   auditDb: Db;
   queues: Queue[];
   workers: Worker[];
+  checkTick: CheckTick;
+  tickDb: Db;
+  /** null when no check is registered: the tick then takes no lease. */
+  tickRedis: Redis | null;
 }
 
 async function main(): Promise<void> {
@@ -47,11 +62,14 @@ async function main(): Promise<void> {
   // might read as "not this port". Bound before anything else is opened: an EADDRINUSE then
   // fails startup with nothing to tear down.
   let ready = false;
+  let checkTick: CheckTick | null = null;
   const health = await startHealthServer({
     port: env.WORKER_HEALTH_PORT,
     host: env.WORKER_HOST,
     isReady: () => ready,
     queues: QUEUE_NAMES,
+    // Absent from the body until the tick below is built.
+    checkTick: () => checkTick?.status() ?? null,
     logger,
   });
 
@@ -97,15 +115,41 @@ async function main(): Promise<void> {
   }
   const queueByName = createQueues(redis);
   const queues = Object.values(queueByName);
+  const publish = createPublisher(publishRedis, logger);
+  const enqueueMarketMaker = createEnqueueMarketMaker(queueByName.maker, logger);
+  const enqueueMarketMakerRecall = createEnqueueMarketMakerRecall(queueByName.markets, logger);
   const processor = createProcessor({
     db,
     auditDb,
-    publish: createPublisher(publishRedis, logger),
+    publish,
     // #152: a confirmation's `market.finalize`, on the queue the workers below consume.
     enqueueFinalize: createEnqueueFinalize(queueByName.markets, logger),
-    enqueueMarketMaker: createEnqueueMarketMaker(queueByName.maker, logger),
-    enqueueMarketMakerRecall: createEnqueueMarketMakerRecall(queueByName.markets, logger),
+    enqueueMarketMaker,
+    enqueueMarketMakerRecall,
     storage,
+    logger,
+  });
+
+  // #416 (ADR-0234): the 1-second 상태·만료 점검 tick and the checks registered on it. Its own
+  // small pool, so the minute's burst of scans never delays a tick and a tick never takes a job's
+  // connection; node-postgres connects on first use, so with no check registered it opens none.
+  // Likewise its lease connection exists only when a check does (leader-lease.ts).
+  const checks = createCheckTickChecks({
+    publish: withMarketMakerRecall(publish, enqueueMarketMakerRecall),
+    enqueueMarketMaker,
+  });
+  const tickDb = createDb(env.DATABASE_URL, {
+    max: 2,
+    applicationName: 'buddha-worker-tick',
+    queryTimeoutMs: CHECK_TICK_QUERY_TIMEOUT_MS,
+  });
+  const tickRedis = checks.length > 0 ? createLeaseRedis(env.REDIS_URL, logger) : null;
+  checkTick = createCheckTick({
+    checks,
+    db: tickDb,
+    ...(tickRedis
+      ? { lease: createRedisLeaderLease(tickRedis, { ttlMs: CHECK_TICK_LEASE_TTL_MS }) }
+      : {}),
     logger,
   });
 
@@ -171,8 +215,21 @@ async function main(): Promise<void> {
     'worker ready',
   );
   ready = true;
+  // After the database answered: a tick before it would only log a failed read.
+  checkTick.start();
 
-  installShutdownHandlers({ health, redis, publishRedis, db, auditDb, queues, workers });
+  installShutdownHandlers({
+    health,
+    redis,
+    publishRedis,
+    db,
+    auditDb,
+    queues,
+    workers,
+    checkTick,
+    tickDb,
+    tickRedis,
+  });
 }
 
 function installShutdownHandlers(handles: Handles): void {
@@ -198,8 +255,18 @@ function installShutdownHandlers(handles: Handles): void {
       // 0. Stop answering /health: a poller must not take a worker that is draining for one
       //    that will pick up the next job.
       ['health', () => handles.health?.close() ?? Promise.resolve()],
-      // 1. Stop taking new jobs, wait for in-flight ones, close blocking duplicates.
-      ['workers', () => Promise.all(handles.workers.map((worker) => worker.close()))],
+      // 1. Stop taking new jobs, wait for in-flight ones, close blocking duplicates. Alongside, no
+      //    new tick and no further check: the checks still running finish and the lease is given
+      //    up (#416, ADR-0234 결정 8) — side by side, so a slow check never takes the jobs' share
+      //    of the watchdog. `stop` never rejects.
+      [
+        'workers',
+        () =>
+          Promise.all([
+            handles.checkTick.stop(),
+            ...handles.workers.map((worker) => worker.close()),
+          ]),
+      ],
       // 2. Release queue-side resources (the shared connection stays open).
       ['queues', () => Promise.all(handles.queues.map((queue) => queue.close()))],
       // 3. Close the connections we own. The publisher's `quit()` runs under its own
@@ -207,8 +274,10 @@ function installShutdownHandlers(handles: Handles): void {
       //    here either; the shared one has no such bound and is what the watchdog is for.
       ['redis', () => handles.redis.quit()],
       ['publishRedis', () => handles.publishRedis.quit()],
+      ['tickRedis', () => handles.tickRedis?.quit() ?? Promise.resolve()],
       ['db', () => closeDb(handles.db)],
       ['auditDb', () => closeDb(handles.auditDb)],
+      ['tickDb', () => closeDb(handles.tickDb)],
     ];
     let failed = false;
     for (const [name, run] of steps) {
