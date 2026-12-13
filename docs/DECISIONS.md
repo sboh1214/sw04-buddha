@@ -30876,9 +30876,11 @@ ADR-0215 결정 9('이 판단이 다루지 않는 것')는 #397이 처리방침�
 - 워커: 시험 `market-open.test.ts`(한 스캔에서 준비된 시장은 열고 날짜·보류·선행 마감에 걸린 시장은 남기며 다시 돌려도 같다).
 - 웹(관리자만): 목록의 배지, 상세의 '질문 검토' 카드와 질문 검토 화면의 '공개 보류'·'결과 선공개 의심 보류 중'·'공개 준비 경고'와 보류 걸기·풀기 창, 봇 칸의 사유 이름, 검수 기록·작업 이력의 두 줄, 문구(`copy.ts`), 시험(`market-open-hold.test.ts` 새, 검수 칸 시험).
 - e2e: `open-hold.spec.ts`(새 — 금고 부족의 공개 보류와 회원의 개장 예정, 보류 걸고 풀기, 보류 뒤 워커의 개장, 승인 버전 불일치와 유동성 설정 없음의 공개 보류, 기한 전 보류의 목록 배지, 버전 없는 승인의 개장, 담당 관리자의 권한 상실 경고, 375·1280), 공개 보류 fixture(`open-hold-fixture.ts`, native child `open-hold-fixture-worker.mjs` — 시드 개장 fixture와 같은 URL 검증·IPC·지운 오류; 화면으로 만들 수 없는 승인 버전 불일치·#72 전·#399 전 승인의 시장).
-- 문서: 이 ADR, 다섯 ADR의 상태 줄, docs/OPERATIONS.md(새 절 '공개 직전 재확인과 공개 보류', 금고·봇 절과 자동 검증의 '늦어진 개장', 담당 관리자), docs/SETTINGS.md(선행 마감 간격의 개장), docs/RESET.md(0094), docs/GUARDS.md, README.md.
+- 문서: 이 ADR, 여섯 ADR의 상태 줄(결과 3), docs/OPERATIONS.md(새 절 '공개 직전 재확인과 공개 보류', 금고·봇 절과 자동 검증의 '늦어진 개장', 담당 관리자), docs/SETTINGS.md(선행 마감 간격의 개장), docs/RESET.md(0094), docs/GUARDS.md, README.md.
 
 **2. 확인.** turbo lint·typecheck·test(shared 2316, db 1704과 건너뜀 2, api 2113과 건너뜀 2, worker 387, web 4472 — 모두 통과), `pnpm format:check`, `pnpm api:openapi` 안정, `drizzle-kit check`, e2e `open-hold`·`scheduled-open`·`approval-release`·`market-review`·`market-liquidity` 48개(375·1280, 0094까지 마이그레이션한 격리 DB) 통과. 처음 읽은 I-3(저장한 간격이 없으면 보류)은 기존 시험(옛 시장을 여는 보충 시험)이 인수 조건 5와 어긋남을 보여 바꿨다.
+
+마무리(리뷰 2차까지 고친 `80f28800`, 2026-12-13) — `CI=true pnpm exec turbo run lint typecheck test --force --continue`(shared·db·api-client·api·worker·web, 격리 시험 DB `buddha_t406`과 redis db 7, 22개 작업 모두 성공, 캐시 0): shared 2317, db 1708(건너뜀 2), api 2116(건너뜀 2), worker 387, web 4484. `pnpm format:check`, 바뀐 81개 파일의 `prettier --check`와 `git diff --check`, 더한 주석 줄이 모두 100칸 이하. `pnpm api:openapi`를 다시 돌려 세 생성 파일이 같다(316개 작업, 522개 스키마). `drizzle-kit check`. e2e(새로 복사한 e2e DB에 마이그레이션 95개와 시드 — 시장은 시드 초안 554개뿐, 프로덕션 빌드)는 다섯 spec(open-hold 10·scheduled-open 8·approval-release 8·market-review 20·market-liquidity 6)의 52개와, 실행마다 새 DB의 전용 구성 `test:e2e:market-maker` 10개·`test:e2e:treasury` 2개가 mobile-375·desktop-1280에서 재시도 없이 통과했다. 로컬 Codex(`codex review --base a9a45ee4`, 읽기 전용)는 찾은 것이 없다.
 
 **3. 상태 줄.** 결정 10의 여섯 ADR의 상태 줄 끝에 이었다.
 
