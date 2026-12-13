@@ -40,6 +40,7 @@ import {
 import {
   OPEN_HOLD_REASON_LABEL,
   OPEN_WARNING_LABEL,
+  openHoldNote,
   openHoldRows,
   openHoldText,
 } from '@/lib/market-open-hold';
@@ -205,11 +206,12 @@ function ReviewStatusNotices({ market, readAt }: { market: AdminMarket; readAt: 
 /**
  * '공개 보류' (#406, ADR-0228; N07 §4.4 '준비가 안 된 시장은 ‘공개 보류’ 상태로 두고 사유를 표시한다',
  * M15-D12): a 개장 예정 market whose scheduled open has come and which is not open — '공개 보류: …'
- * with each reason, what it means (members see 개장 예정; the next scan opens it once the reasons
- * pass; a shortfall is released by no reason — or, for 확인 대기, that the worker has not reached
- * it, I-12), then when the open last checked it, by which rules, and for a treasury reason the
- * Coin it needed and found (`openHoldRows`). A due market nothing holds, within the grace, has no
- * hold (the server's `openHoldOf`) and keeps the 개장 예정 note.
+ * with each reason, what it means by what holds it (`openHoldNote`: a reason no scan mends sends
+ * the market back to a draft; else the next scan opens it once the reasons pass, a shortfall
+ * released by no reason; for 확인 대기, that the worker has not reached it, I-12), then when the
+ * open last checked it, by which rules, and for a treasury reason the Coin it needed and found
+ * (`openHoldRows`). A due market nothing holds, within the grace, has no hold (the server's
+ * `openHoldOf`) and keeps the 개장 예정 note.
  */
 function OpenHoldNotice({ market }: { market: AdminMarket }) {
   const { hold } = market.openReadiness;
@@ -229,9 +231,7 @@ function OpenHoldNotice({ market }: { market: AdminMarket }) {
               ))}
             </Stack>
             <Text fontSize="sm" data-testid="market-open-hold-note">
-              {hold.reasons.includes('not_checked')
-                ? copy.adminOpenHoldNotCheckedNote
-                : copy.adminOpenHoldNote}
+              {openHoldNote(hold)}
             </Text>
             <Stack gap="0" fontSize="sm" color="fg.muted" data-testid="market-open-hold-rows">
               {openHoldRows(hold).map((row) => (

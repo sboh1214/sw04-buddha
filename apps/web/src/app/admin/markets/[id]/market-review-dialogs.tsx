@@ -33,6 +33,7 @@ import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, api, unwrap } from '@/lib/api';
 import { formatKst, isoToKstLocal } from '@/lib/datetime';
 import { REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/lib/market-admin';
+import { knownResultHoldReleaseStale } from '@/lib/market-open-hold';
 import {
   REVIEW_CHECK_HINT,
   type ReviewField,
@@ -850,7 +851,10 @@ function RevertDialog({ market, onClose }: { market: AdminMarket; onClose: () =>
  * reason. The release names the hold the dialog showed when it opened (`holdId`, its reason shown
  * above the field), held as the approval holds its request: a detail read again meanwhile does
  * not move it. A hold set or released by another admin meanwhile — or released and set again —
- * is refused above the buttons and the detail read again (`reviewFailure`).
+ * is refused above the buttons and the detail read again (`reviewFailure`). Once the release's
+ * hold is not the active one — refused as changed since read, or the detail read again shows
+ * another hold or none — its confirm stays off and the dialog says to close it and open it again
+ * on the hold now active (`knownResultHoldReleaseStale`, #406 review).
  */
 function KnownResultHoldDialog({
   market,
@@ -884,6 +888,13 @@ function KnownResultHoldDialog({
       ).data,
   );
   const testId = release ? 'market-known-result-hold-release' : 'market-known-result-hold-set';
+  const stale =
+    release &&
+    knownResultHoldReleaseStale(
+      shownHold?.id ?? null,
+      market.openReadiness.knownResultHold?.id ?? null,
+      refusal === copy.errKnownResultHoldChanged,
+    );
   return (
     <ReviewDialogShell
       testId={`${testId}-dialog`}
@@ -891,8 +902,10 @@ function KnownResultHoldDialog({
       body={release ? copy.adminKnownResultHoldReleaseBody : copy.adminKnownResultHoldSetBody}
       confirmLabel={release ? copy.adminKnownResultHoldRelease : copy.adminKnownResultHoldSet}
       pending={mutation.isPending}
-      confirmDisabled={!draft.ready || operatorId === undefined || (release && shownHold === null)}
-      refusal={refusal}
+      confirmDisabled={
+        !draft.ready || operatorId === undefined || (release && shownHold === null) || stale
+      }
+      refusal={refusal ?? (stale ? copy.adminKnownResultHoldMoved : null)}
       onClose={onClose}
       onConfirm={() => {
         if (operatorId !== undefined) mutation.mutate({ reason: draft.reason, by: operatorId });

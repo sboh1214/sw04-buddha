@@ -393,7 +393,7 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       const before = await rowOf(marketId);
       const events = await eventsOf(marketId);
       const { result } = await open(marketId);
-      expect(result).toEqual({ opened: false, reason: reasons[0] });
+      expect(result).toEqual({ opened: false, reason: reasons[0], holdReasons: reasons });
       expect(await rowOf(marketId)).toEqual(before);
       expect(await eventsOf(marketId)).toEqual(events);
       expect(await allocationsOf(marketId)).toEqual([]);
@@ -517,7 +517,11 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
         opened: true,
       });
       const held = await open(second.id, WORKER, undefined, false);
-      expect(held.result).toEqual({ opened: false, reason: 'treasury_insufficient' });
+      expect(held.result).toEqual({
+        opened: false,
+        reason: 'treasury_insufficient',
+        holdReasons: ['treasury_insufficient'],
+      });
       expect(await attemptOf(second.id)).toMatchObject({
         reason: 'treasury_insufficient',
         holdReasons: ['treasury_insufficient'],
@@ -530,6 +534,7 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       expect((await open(second.id, WORKER, undefined, false)).result).toEqual({
         opened: false,
         reason: 'treasury_insufficient',
+        holdReasons: ['treasury_insufficient'],
       });
       // Made good, the next attempt opens it.
       await prepareMarketMakerOpening(t.db, second.id);

@@ -2832,7 +2832,10 @@ export class MarketAdminService {
    * Its last asset wait may also cross the close. All leave the approval intact and the market
    * SCHEDULED; a row no longer SCHEDULED under this same lock is a broken invariant.
    * A legacy market missing liquidity instead returns the actionable open-item refusal so an
-   * administrator can return it to a draft and review explicit settings.
+   * administrator can return it to a draft and review explicit settings — whenever the attempt
+   * found `liquidity_missing`, among whatever other reasons hold it and in whichever order they
+   * come (#406, ADR-0228 결정 1: a '결과 선공개 의심' hold sorts before it and does not let the
+   * write through).
    */
   private async openIfDue(
     tx: Tx,
@@ -2849,7 +2852,7 @@ export class MarketAdminService {
       registry: this.registry,
     });
     if (result.opened) return result.row;
-    if (result.reason === 'liquidity_missing') {
+    if (result.holdReasons?.includes('liquidity_missing') === true) {
       throw new AppError('OPEN_ITEMS_MISSING', {
         message: 'The market misses what it needs to open: liquidity',
         details: [{ path: ['liquidity'], message: 'required' }],

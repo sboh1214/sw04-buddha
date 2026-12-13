@@ -262,6 +262,36 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     });
   });
 
+  it('refuses a reschedule to an instant come of a market with no liquidity setting, a 결과 선공개 의심 hold or not (#406 review)', async () => {
+    const legacy = await createMarket(t.db, { status: 'scheduled', assignedAdminId: first.id });
+    const minute = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
+    const reschedule = (minutesAgo: number) =>
+      post(`${marketUrl(legacy.id)}/reschedule`, first, {
+        scheduledOpenAt: new Date(minute - minutesAgo * MINUTE_MS).toISOString(),
+        reason: '개장 시각을 앞당긴다',
+      });
+    const expectRefused = (res: Res) => {
+      expect(res.statusCode).toBe(422);
+      expect(errorOf(res)).toMatchObject({
+        code: 'OPEN_ITEMS_MISSING',
+        details: [{ path: ['liquidity'], message: 'required' }],
+      });
+    };
+    expectRefused(await reschedule(2));
+    // The hold sorts before `liquidity_missing` among the attempt's reasons: refused alike.
+    const set = await post(`${marketUrl(legacy.id)}/known-result-hold`, first, {
+      reason: '발표가 이미 났다는 제보',
+    });
+    expect(set.statusCode).toBe(200);
+    expectRefused(await reschedule(3));
+    const after = await detail(legacy.id);
+    expect(after.scheduledOpenAt).toBe(legacy.scheduledOpenAt!.toISOString());
+    expect(after.openReadiness.hold?.reasons).toEqual(['known_result_hold', 'liquidity_missing']);
+    expect((await actionsFor(legacy.id)).map((row) => row.type)).toEqual([
+      'market_known_result_hold_set',
+    ]);
+  });
+
   it('AC4: warns when the 담당 관리자 — stored or the approver — lost the admin role, and opens anyway', async () => {
     const stored = await makeAdmin();
     const approver = await makeAdmin();

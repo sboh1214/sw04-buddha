@@ -307,7 +307,10 @@ test.describe('공개 보류 — 화면으로 만들 수 없는 시장 (#406)', 
           copy.marketStatusScheduled,
         );
         await expect(page.getByTestId('market-open-hold-text')).toHaveText(text);
-        await expect(page.getByTestId('market-open-hold-note')).toHaveText(copy.adminOpenHoldNote);
+        // Neither passes while the market stays 개장 예정: back to a draft (#406 review).
+        await expect(page.getByTestId('market-open-hold-note')).toHaveText(
+          copy.adminOpenHoldRevertNote,
+        );
         await expect(page.getByTestId('market-review-scheduled')).toHaveCount(0);
       }
       await expectVisitorSeesScheduled(browser, market);

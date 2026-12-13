@@ -666,7 +666,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
   it('says 공개 보류 with each reason in place of the 개장 예정 note, on the panel and the detail card', () => {
     const held = withReadiness(scheduled, {
       hold: {
-        reasons: ['approved_version_mismatch', 'treasury_insufficient'],
+        reasons: ['ledger_hold', 'treasury_insufficient'],
         checkedAt: '2026-11-15T00:00:00.000Z',
         recheckVersion: 1,
         requiredCoin: '10000',
@@ -678,15 +678,69 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
       renderWithQueries(<MarketReviewScreenCard market={held} readAt={NOW} />),
     ]) {
       expect(byTestId(html, 'market-open-hold-text')?.text).toBe(
-        `${copy.adminOpenHoldPrefix} ${copy.openHoldApprovedVersionMismatch} · ${copy.openHoldTreasuryInsufficient}`,
+        `${copy.adminOpenHoldPrefix} ${copy.openHoldLedgerHold} · ${copy.openHoldTreasuryInsufficient}`,
       );
-      expect(byTestId(html, 'market-open-hold')?.text).toContain(copy.adminOpenHoldNote);
+      expect(byTestId(html, 'market-open-hold-note')?.text).toBe(copy.adminOpenHoldNote);
       const rows = byTestId(html, 'market-open-hold-rows')?.text ?? '';
       expect(rows).toContain(formatKst('2026-11-15T00:00:00.000Z'));
       expect(rows).toContain('10,000');
       expect(rows).toContain('400');
       expect(byTestId(html, 'market-review-scheduled')).toBeUndefined();
     }
+  });
+
+  it('sends a market no scan opens back to a draft, whatever else holds it (#406 review)', () => {
+    for (const reasons of [
+      ['approved_version_mismatch', 'treasury_insufficient'],
+      ['known_result_by_date'],
+      ['lead_close_short'],
+      ['market_maker_approval_missing'],
+    ] as const) {
+      const held = withReadiness(scheduled, {
+        hold: {
+          reasons: [...reasons],
+          checkedAt: '2026-11-15T00:00:00.000Z',
+          recheckVersion: 1,
+          requiredCoin: null,
+          availableCoin: null,
+        },
+      });
+      const html = draw(held, THIRD, NOW);
+      expect(byTestId(html, 'market-open-hold-note')?.text, reasons[0]).toBe(
+        copy.adminOpenHoldRevertNote,
+      );
+      expect(byTestId(html, 'market-open-hold')?.text).not.toContain(copy.adminOpenHoldNote);
+    }
+  });
+
+  it('claims no re-check on a hold read live before any attempt: a 결과 선공개 의심, no liquidity (#406 review)', () => {
+    // Set after the market came due: the open has not tried it since; it opens once released.
+    const suspected = withReadiness(scheduled, {
+      hold: {
+        reasons: ['known_result_hold'],
+        checkedAt: null,
+        recheckVersion: null,
+        requiredCoin: null,
+        availableCoin: null,
+      },
+    });
+    const html = draw(suspected, THIRD, NOW);
+    expect(byTestId(html, 'market-open-hold-note')?.text).toBe(copy.adminOpenHoldUncheckedNote);
+    expect(byTestId(html, 'market-open-hold')?.text).not.toContain(copy.adminOpenHoldNote);
+    expect(byTestId(html, 'market-open-hold-rows')?.text).toContain(copy.adminOpenHoldNotChecked);
+    // No liquidity setting: the scan never tries it, and a 되돌리기 is the way (ADR-0228 I-6).
+    const unconfigured = withReadiness(scheduled, {
+      hold: {
+        reasons: ['known_result_hold', 'liquidity_missing'],
+        checkedAt: null,
+        recheckVersion: null,
+        requiredCoin: null,
+        availableCoin: null,
+      },
+    });
+    expect(byTestId(draw(unconfigured, THIRD, NOW), 'market-open-hold-note')?.text).toBe(
+      copy.adminOpenHoldRevertNote,
+    );
   });
 
   it('says 확인 대기 with its own note — the worker has not reached it — and not the recheck one (I-12)', () => {

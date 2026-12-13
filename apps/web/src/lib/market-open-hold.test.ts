@@ -4,8 +4,11 @@ import { copy } from '@/copy';
 import { formatKst } from './datetime';
 import { marketMakerReason } from './market-maker';
 import {
+  OPEN_HOLD_REASONS_NEEDING_REVERT,
   OPEN_HOLD_REASON_LABEL,
   OPEN_WARNING_LABEL,
+  knownResultHoldReleaseStale,
+  openHoldNote,
   openHoldRows,
   openHoldText,
 } from './market-open-hold';
@@ -84,5 +87,88 @@ describe('공개 보류 labels (#406, ADR-0228)', () => {
     ] as const) {
       expect(marketMakerReason(reason)).toBe(OPEN_HOLD_REASON_LABEL[reason]);
     }
+  });
+});
+
+describe('공개 보류 note (#406 review)', () => {
+  const at = '2026-12-13T03:00:00.000Z';
+
+  it('says the worker has not reached a market 확인 대기 holds', () => {
+    expect(openHoldNote({ reasons: ['not_checked'], checkedAt: null })).toBe(
+      copy.adminOpenHoldNotCheckedNote,
+    );
+  });
+
+  it('sends a market back to a draft for a reason no scan mends, whatever else holds it', () => {
+    for (const reason of OPEN_HOLD_REASONS_NEEDING_REVERT) {
+      for (const checkedAt of [at, null]) {
+        expect(openHoldNote({ reasons: [reason], checkedAt }), reason).toBe(
+          copy.adminOpenHoldRevertNote,
+        );
+        expect(openHoldNote({ reasons: ['known_result_hold', reason], checkedAt })).toBe(
+          copy.adminOpenHoldRevertNote,
+        );
+      }
+    }
+  });
+
+  it('says the next scan opens it once the reasons pass, and a re-check only when one ran', () => {
+    const passing = OPEN_HOLD_REASONS.filter(
+      (reason) => reason !== 'not_checked' && !OPEN_HOLD_REASONS_NEEDING_REVERT.has(reason),
+    );
+    expect(passing).toEqual([
+      'ledger_hold',
+      'known_result_hold',
+      'risk_settings_missing',
+      'risk_settings_invalid',
+      'missing_market_maker',
+      'market_maker_funds_inconsistent',
+      'treasury_missing',
+      'treasury_insufficient',
+      'treasury_inconsistent',
+      'execution_failed',
+    ]);
+    for (const reason of passing) {
+      expect(openHoldNote({ reasons: [reason], checkedAt: at }), reason).toBe(
+        copy.adminOpenHoldNote,
+      );
+    }
+    // A 결과 선공개 의심 hold set after the market came due, read live: no attempt since.
+    expect(openHoldNote({ reasons: ['known_result_hold'], checkedAt: null })).toBe(
+      copy.adminOpenHoldUncheckedNote,
+    );
+  });
+
+  it('keeps each note free of the excluded terms', () => {
+    for (const note of [
+      copy.adminOpenHoldNote,
+      copy.adminOpenHoldUncheckedNote,
+      copy.adminOpenHoldRevertNote,
+      copy.adminOpenHoldNotCheckedNote,
+      copy.adminKnownResultHoldMoved,
+      copy.errKnownResultHoldChanged,
+    ]) {
+      expect(findExcludedText(note), note).toEqual([]);
+    }
+  });
+});
+
+describe('결과 선공개 의심 release dialog (#406 review)', () => {
+  it('stands while the hold it showed is the active one and nothing refused it', () => {
+    expect(knownResultHoldReleaseStale('42', '42', false)).toBe(false);
+  });
+
+  it('holds its confirm once refused as changed since read, before the detail is read again', () => {
+    expect(knownResultHoldReleaseStale('42', '42', true)).toBe(true);
+  });
+
+  it('holds its confirm once the detail shows another hold or none', () => {
+    expect(knownResultHoldReleaseStale('42', '43', true)).toBe(true);
+    expect(knownResultHoldReleaseStale('42', '43', false)).toBe(true);
+    expect(knownResultHoldReleaseStale('42', null, false)).toBe(true);
+  });
+
+  it('is not what holds a dialog opened on no hold (its confirm is off for that already)', () => {
+    expect(knownResultHoldReleaseStale(null, '43', false)).toBe(false);
   });
 });

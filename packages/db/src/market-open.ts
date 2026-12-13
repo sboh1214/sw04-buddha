@@ -100,7 +100,17 @@ export type OpenScheduledMarketResult =
       /** The rule version the open recorded: 1, the market's `rule_version` (#80). */
       ruleVersion: number;
     }
-  | { opened: false; reason: OpenSkipReason };
+  | {
+      opened: false;
+      /** Why: the one reason a check before the attempt found, or the attempt's first. */
+      reason: OpenSkipReason;
+      /**
+       * Every reason the attempt recorded (`hold_reasons`, `reason` its first), when the market was
+       * due and an attempt was recorded; absent for `not_scheduled`, `not_due` and `close_passed`.
+       * A caller that refuses on one reason reads it here, whatever order puts it in (ADR-0228).
+       */
+      holdReasons?: readonly [OpenSkipReason, ...OpenSkipReason[]];
+    };
 
 /**
  * SCHEDULED → OPEN (#21, ADR-0100; ADR-0093 decision 1 #173 item 1, decision 2 #172 item 6), the
@@ -187,7 +197,7 @@ export async function openScheduledMarket(
       availableCoin,
       liquidityVersion: liquidity?.version ?? null,
     });
-    return { opened: false, reason: reasons[0] };
+    return { opened: false, reason: reasons[0], holdReasons: reasons };
   };
   const held = await recheckBeforeOpen(tx, market, now);
   if (!liquidity) held.push('liquidity_missing');
