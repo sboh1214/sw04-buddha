@@ -220,8 +220,8 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
     await createOpenedMarket(t.db, { liquiditySettings: settings });
     const reports: CheckTickReport[] = [];
     // The count as each tick reports, its own skipped seconds included (counted with it): they show
-    // in the gap to the next tick, so the count at a report is the gaps up to the next one; the last
-    // tick's own show in no gap.
+    // in the gap to the next tick, so the count at a report is the gaps up to the next one; the
+    // last tick's own show in no gap.
     const skippedAt: number[] = [];
     const tick = createCheckTick({
       checks: [{ name: 'noop', run: () => Promise.resolve() }],

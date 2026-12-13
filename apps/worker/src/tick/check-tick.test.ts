@@ -4,6 +4,7 @@ import { describe, expect, it, vi, type Mock } from 'vitest';
 import {
   CHECK_TICK_CHECK_TIMEOUT_MS,
   CHECK_TICK_INTERVAL_MS,
+  CHECK_TICK_LEASE_TTL_MS,
   createCheckTick,
   systemCheckTickClock,
   type CheckTickCheck,
@@ -619,6 +620,83 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
       expect(reports[0]!.checks.map((c) => c.name)).toEqual(['slow']);
       expect(tick.status().leader).toBe(false);
       await tick.stop();
+    });
+
+    it('renews it through a set read longer than the lease: two workers never take turns', async () => {
+      // One Redis for two processes: the lease of leader-lease.ts, its lifetime on the fake clock.
+      const clock = new FakeClock(10_250);
+      let holder: string | null = null;
+      let expiresAt = 0;
+      const leaseOf = (name: string): LeaderLease => ({
+        acquire: () => {
+          if (holder !== null && holder !== name && clock.now() < expiresAt)
+            return Promise.resolve(false);
+          holder = name;
+          expiresAt = clock.now() + CHECK_TICK_LEASE_TTL_MS;
+          return Promise.resolve(true);
+        },
+        release: () => {
+          if (holder === name) holder = null;
+          return Promise.resolve();
+        },
+      });
+      const calls: string[] = [];
+      const worker = (name: string) =>
+        createCheckTick({
+          checks: [{ name: 'check', run: () => Promise.resolve(void calls.push(name)) }],
+          db: untouchableDb,
+          logger: pino({ level: 'silent' }),
+          clock,
+          lease: leaseOf(name),
+          // Four slow statements: a read of 12 seconds, longer than the lease.
+          loadMarketSet: async () => {
+            await clock.sleep(12_000);
+            return set(clock.now());
+          },
+        });
+      const first = worker('first');
+      const second = worker('second');
+      first.start();
+      second.start();
+      await clock.advance(750 + 60_000);
+      // Without the renewal under the read, the lease lapses at 21 s, the second worker takes it
+      // and reads in turn, and neither ever calls its check.
+      expect(calls).toEqual(['first', 'first', 'first', 'first', 'first']);
+      expect(second.status().leader).toBe(false);
+      const stopped = Promise.all([first.stop(), second.stop()]);
+      await clock.advance(12_000);
+      await stopped;
+      expect(holder).toBeNull();
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('calls no check after a set read under which the lease was lost', async () => {
+      const calls: string[] = [];
+      const lease = {
+        acquire: vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true),
+        release: vi.fn(() => Promise.resolve()),
+      };
+      lease.acquire.mockResolvedValue(false);
+      const { clock, tick, reports } = harness(
+        [{ name: 'check', run: () => Promise.resolve(void calls.push('check')) }],
+        {
+          lease,
+          loadMarketSet: async () => {
+            await clockRef.sleep(2_000);
+            return set(clockRef.now());
+          },
+        },
+      );
+      const clockRef = clock;
+      tick.start();
+      // The tick of 11 s holds it; the renewal at 12 s under the read finds another holder.
+      await clock.advance(750 + 2_000);
+      expect(lease.acquire.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(calls).toEqual([]);
+      expect(reports[0]).toMatchObject({ kind: 'follower', loadMs: 2_000, checks: [] });
+      expect(tick.status().leader).toBe(false);
+      await tick.stop();
+      expect(lease.release).not.toHaveBeenCalled();
     });
   });
 

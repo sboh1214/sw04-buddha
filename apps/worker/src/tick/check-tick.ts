@@ -28,11 +28,11 @@ export const CHECK_TICK_CHECK_TIMEOUT_MS = 5_000;
 export const CHECK_TICK_QUERY_TIMEOUT_MS = 5_000;
 
 /**
- * The lease's lifetime (leader-lease.ts). The holder renews it at each tick, again before a check
- * when a second has passed since, and once a second while its stop waits for the checks still
- * running, so it lapses only when the holder is gone: a crashed worker's successor takes over
- * within this time. Longer than one check's timeout plus a renewal, so a holder that is merely
- * slow keeps it.
+ * The lease's lifetime (leader-lease.ts). The holder renews it at each tick, once a second while
+ * the tick reads the set, again before a check when a second has passed since, and once a second
+ * while its stop waits for the checks still running, so it lapses only when the holder is gone: a
+ * crashed worker's successor takes over within this time. Longer than one check's timeout plus a
+ * renewal, so a holder that is merely slow keeps it.
  */
 export const CHECK_TICK_LEASE_TTL_MS = 10_000;
 
@@ -275,10 +275,11 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
   };
 
   /**
-   * While `stop` waits for the calls still running, renews the lease once a second as the ticks
-   * did, so it cannot lapse under them and let a successor overlap them (ADR-0234 결정 5) — only
-   * while this process holds it: a lease already lost (a Redis flap) is not taken back. The end it
-   * returns settles the renewal in flight, so the release after it is the last word in Redis.
+   * While a tick reads the set, or `stop` waits for the calls still running, renews the lease once
+   * a second, so it cannot lapse under them and let another process take it or overlap them
+   * (ADR-0234 결정 5) — only while this process holds it: a lease already lost (a Redis flap) is
+   * not taken back. The end it returns settles the renewal in flight, so a release after it is the
+   * last word in Redis.
    */
   const keepLease = (): (() => Promise<void>) => {
     if (!lease || leader !== true) return () => Promise.resolve();
@@ -396,13 +397,21 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     if (stopping()) return report('stopped');
     let set: TickMarketSet;
     const loadStarted = clock.now();
+    // The read is up to four statements of up to 5 s each (and a wait for a connection), longer
+    // than the lease: it is renewed once a second meanwhile, or two workers would take turns at
+    // reading, each losing the lease under its read before calling a check (ADR-0234 결정 5).
+    const endKeeping = keepLease();
     try {
       set = await load(db, { botOrders: wantsBotOrders });
     } catch (err) {
       logFailure('load', { err, message: messageOf(err) }, 'check tick market set read failed');
       return report('load_failed', { loadMs: clock.now() - loadStarted });
+    } finally {
+      await endKeeping();
     }
     const loadMs = clock.now() - loadStarted;
+    // It lapsed under the read and another process took it: that one calls the checks.
+    if (leader !== true) return report('follower', { loadMs });
     const outcomes: { name: string; outcome: CheckOutcome; ms: number }[] = [];
     for (const check of checks) {
       // After a stop the tick calls no further check: the shutdown waits only for the one running.
@@ -441,7 +450,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
   /** From the tick's second on the grid to its end: the overrun and the skipping both use it. */
   const elapsedOf = (result: CheckTickReport) => result.lateMs + result.durationMs;
 
-  /** The seconds on the grid a tick passed, ending `elapsed` after its own: none unless it overran. */
+  /** The seconds on the grid a tick passed, ending `elapsed` after its own: none if no overrun. */
   const missedBy = (elapsed: number) =>
     elapsed > interval ? Math.ceil((elapsed - interval) / interval) : 0;
 
