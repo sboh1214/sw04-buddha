@@ -38,6 +38,16 @@ export const marketLiquidityVersions = pgTable(
      * backfill.
      */
     m15Rules: boolean().notNull().default(false),
+    /**
+     * 공급 상한 (#411, ADR-0235; M15-D19·D20): risk-increasing and risk-decreasing contracts per
+     * side (`planCappedBotQuotes` of @buddha/shared), both or neither, only on a marked version.
+     * `setMarketLiquidity` writes the two standard values (`MARKET_MAKER_SUPPLY_CAP_SETTINGS`) as
+     * they stand when an admin saves a marked version, and none while either is 미정 (M15-D6); a
+     * control version carries the current one's (migration 0099). Null on every version before
+     * 0099, with no backfill: those markets plan as today.
+     */
+    supplyIncreaseCap: integer(),
+    supplyDecreaseCap: integer(),
     reason: text().notNull(),
     createdBy: text()
       .notNull()
@@ -58,6 +68,10 @@ export const marketLiquidityVersions = pgTable(
     check(
       'market_liquidity_versions_ladder_check',
       sql`${t.levels} BETWEEN 1 AND 9007199254740991 AND ${t.quantity} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.safetyTicks} BETWEEN 0 AND 9007199254740991`,
+    ),
+    check(
+      'market_liquidity_versions_supply_caps_check',
+      sql`(${t.supplyIncreaseCap} IS NULL AND ${t.supplyDecreaseCap} IS NULL) OR (${t.m15Rules} AND ${t.supplyIncreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.supplyDecreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))})`,
     ),
     check(
       'market_liquidity_versions_reason_check',

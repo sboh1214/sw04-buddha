@@ -694,6 +694,13 @@
       "when": 1797174170058,
       "tag": "0098_allowed_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797197201623,
+      "tag": "0099_supply_caps",
+      "breakpoints": true
     }
   ]
 }
