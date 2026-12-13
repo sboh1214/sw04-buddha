@@ -730,6 +730,46 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
       expect(lines.filter((l) => l.msg === 'check tick lease unavailable')).toHaveLength(1);
       await tick.stop();
     });
+
+    it('reports a failed set read only after the renewal in flight settles, error included', async () => {
+      let acquired = 0;
+      const lease = {
+        acquire: vi.fn(async () => {
+          // The renewal at 14 s answers at 15.2 s, with an error.
+          if (++acquired === 4) {
+            await clockRef.sleep(1_200);
+            throw new Error('timeout');
+          }
+          return true;
+        }),
+        release: vi.fn(() => Promise.resolve()),
+      };
+      let reads = 0;
+      const { clock, tick, reports } = harness([{ name: 'check', run: () => Promise.resolve() }], {
+        lease,
+        // The first read fails at 14.9 s, while that renewal is in flight.
+        loadMarketSet: async () => {
+          if (++reads === 1) {
+            await clockRef.sleep(3_900);
+            throw new Error('read failed');
+          }
+          return set(clockRef.now());
+        },
+      });
+      const clockRef = clock;
+      tick.start();
+      await clock.advance(750 + 5_000);
+      expect(reports[0]).toMatchObject({
+        kind: 'load_failed',
+        leaseFailed: true,
+        lateMs: 0,
+        durationMs: 4_200,
+      });
+      // Ended at 15.2 s: the seconds 12 to 15 are skipped, none run late.
+      expect(reports.map((r) => r.scheduledAt)).toEqual([11_000, 16_000]);
+      expect(tick.status()).toMatchObject({ overruns: 1, skippedTicks: 4, failures: 2 });
+      await tick.stop();
+    });
   });
 
   describe('start and stop with the worker', () => {

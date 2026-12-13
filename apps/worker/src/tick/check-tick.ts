@@ -396,7 +396,6 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     }
     if (held === 'elsewhere') return report('follower');
     if (stopping()) return report('stopped');
-    let set: TickMarketSet;
     const loadStarted = clock.now();
     // The read is up to four statements of up to 5 s each (and a wait for a connection), longer
     // than the lease: it is renewed once a second meanwhile, or two workers would take turns at
@@ -405,15 +404,26 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     const endKeeping = keepLease(() => {
       leaseFailed = true;
     });
-    try {
-      set = await load(db, { botOrders: wantsBotOrders });
-    } catch (err) {
-      logFailure('load', { err, message: messageOf(err) }, 'check tick market set read failed');
-      return report('load_failed', { loadMs: clock.now() - loadStarted });
-    } finally {
-      await endKeeping();
-    }
+    // A synchronous throw becomes a rejection like any other.
+    const read = await Promise.resolve()
+      .then(() => load(db, { botOrders: wantsBotOrders }))
+      .then(
+        (value) => ({ set: value }),
+        (err: unknown) => ({ err }),
+      );
+    // The renewal in flight settles before the report, failed read or not: the tick's time (and so
+    // the seconds it skips) and its failures include it.
+    await endKeeping();
     const loadMs = clock.now() - loadStarted;
+    if (!('set' in read)) {
+      logFailure(
+        'load',
+        { err: read.err, message: messageOf(read.err) },
+        'check tick market set read failed',
+      );
+      return report('load_failed', { loadMs });
+    }
+    const set: TickMarketSet = read.set;
     // It lapsed under the read and another process took it: that one calls the checks.
     if (leader !== true) return report('follower', { loadMs });
     const outcomes: { name: string; outcome: CheckOutcome; ms: number }[] = [];
