@@ -2202,9 +2202,14 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     });
     // 테마 (#81): a published theme holding A's market and a resolved one, with a notice, so
     // every theme route answers items rather than an empty page or a 404 — the theme page, its
-    // market cards, its results, and the link on A's market's detail. Not the watched market: a
-    // closed one would be listed, and its id is A's sentinel.
-    const theme = await createTheme(t.db, { createdBy: admin.id, publishedAt: new Date() });
+    // market cards, its results, the link on A's market's detail and, first in the recommended
+    // order (#409), the featured themes. Not the watched market: a closed one would be listed,
+    // and its id is A's sentinel.
+    const theme = await createTheme(t.db, {
+      createdBy: admin.id,
+      publishedAt: new Date(),
+      featuredPosition: 1,
+    });
     // 판정 (#152): the resolved market was judged as the routes leave it — A, holding no admin role
     // (the records are written as the routes write them), registered a VOID the admin rejected,
     // then a YES on the rules' fallback source the admin approved, which the worker confirmed at
@@ -3295,13 +3300,15 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     ]);
     const related = parse(bodies.get('GET /markets/:id/related')!) as { data: { id: string }[] };
     expect(related.data.map((row) => row.id)).toEqual([f.relatedMarket.id]);
-    // The theme routes (#81) answered the theme, its two markets, its one result and the link
-    // on A's market — so their items' field names were checked — and none names the admin who
-    // made the theme, put the markets in or wrote the notice.
+    // The theme routes (#81) answered the theme, its two markets, its one result, the link on
+    // A's market and the recommended order (#409) — so their items' field names were checked —
+    // and none names the admin who made the theme, put the markets in, wrote the notice or set
+    // the order.
     const ids = (key: string, field = 'id') =>
       (parse(bodies.get(key)!) as { data: Record<string, string>[] }).data.map((row) => row[field]);
     expect(ids('GET /themes')).toEqual([f.theme.id]);
     expect(ids('GET /markets/:id/themes')).toEqual([f.theme.id]);
+    expect(ids('GET /featured-themes')).toEqual([f.theme.id]);
     // 관련 소식 (#82, ADR-0184): the admin's one item, exactly its id and four fields — no operator,
     // entry time or edit time — and (below) not the admin's account id.
     expect(ids('GET /markets/:id/news')).toEqual([f.news.id]);
@@ -3412,6 +3419,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       ...Object.keys(PUBLIC_ROUTE_PARAMS),
       'GET /themes',
       'GET /markets/:id/themes',
+      'GET /featured-themes',
       'GET /markets/:id/news',
     ]) {
       expect(bodies.get(key), key).not.toContain(f.admin.id);

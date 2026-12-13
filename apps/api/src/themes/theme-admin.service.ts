@@ -318,13 +318,14 @@ export class ThemeAdminService {
 
   /**
    * `PUT /admin/themes/:id/markets/:marketId/representative` (#409, ADR-0230; M15-D3 '대표 주제'):
-   * makes this theme the market's representative one — one admin, no reason (M15-Q7, as every
-   * theme write) — and answers the theme's markets. The market must be in the theme: an unknown
-   * market is NOT_FOUND naming `marketId`, one not in it VALIDATION_ERROR naming it
-   * (`THEME_REFUSALS.notInTheme`). Any market in the theme may have it, in one theme alone too —
-   * the screen offers it for a market in several (ADR-0230 I-3). The market's links are locked
-   * first, in one order, so two admins setting it are one after the other; the one set before is
-   * cleared and the change recorded, before and after; this theme again changes nothing.
+   * makes this theme the market's representative one — one admin, no reason (as every theme
+   * write, ADR-0069 decision 4; ADR-0230 I-3) — and answers the theme's markets. The market must
+   * be in the theme: an unknown market is NOT_FOUND naming `marketId`, one not in it
+   * VALIDATION_ERROR naming it (`THEME_REFUSALS.notInTheme`). Any market in the theme may have
+   * it, in one theme alone too — the screen offers it for a market in several (ADR-0230 I-4).
+   * The market's links are locked first, in one order, so two admins setting it are one after the
+   * other; the one set before is cleared and the change recorded, before and after; this theme
+   * again changes nothing.
    */
   async setRepresentative(
     adminId: string,
@@ -371,7 +372,9 @@ export class ThemeAdminService {
     });
   }
 
-  /** `GET /admin/themes/featured` (#409): the recommended order, first to last, every theme in it. */
+  /**
+   * `GET /admin/themes/featured` (#409): the recommended order, first to last, every theme in it.
+   */
   async listFeatured(): Promise<AdminFeaturedTheme[]> {
     return this.featuredRows(this.db, await clockTimestamp(this.db));
   }
@@ -380,10 +383,11 @@ export class ThemeAdminService {
    * `PUT /admin/themes/featured` (#409, ADR-0230; M15-D3 '홈 추천 주제 순서는 관리자가 정함'): the
    * whole recommended order, first to last — any theme, published or not (the public answer
    * leaves out the ones it does not show) — numbered from 1, the themes left out of it out of
-   * the order. One admin, no reason (M15-Q7); recorded before and after (`theme_featured_order`,
-   * no target), the same order again writing nothing. The order the screen read must be the
-   * stored one (`expectedThemeIds`), else VALIDATION_ERROR naming it; a theme that is not there
-   * is NOT_FOUND naming `themeIds`. A place is no edit of the theme: its `updated_at` stays.
+   * the order. One admin, no reason (ADR-0069 decision 4; ADR-0230 I-3); recorded before and
+   * after (`theme_featured_order`, no target), the same order again writing nothing. The order
+   * the screen read must be the stored one (`expectedThemeIds`), else VALIDATION_ERROR naming it;
+   * a theme that is not there is NOT_FOUND naming `themeIds`. A place is no edit of the theme:
+   * its `updated_at` stays.
    */
   async updateFeatured(
     adminId: string,

@@ -191,7 +191,10 @@ const themeSummaryFields = {
   startDate: z.iso.date().nullable(),
   /** The period's last Korean date, in it: 종료 from 00:00 KST of the day after. */
   endDate: z.iso.date().nullable(),
-  /** At the Korean date of the database clock of the read (`themeStatusAt`); 진행 중 with no period. */
+  /**
+   * At the Korean date of the database clock of the read (`themeStatusAt`); 진행 중 with no
+   * period.
+   */
   status: themeStatusSchema,
 };
 
@@ -538,8 +541,8 @@ const featuredThemeIdsSchema = z
  * any theme, published or not; the public answer shows the published ones with a public market
  * (ADR-0230 I-5). `expectedThemeIds` is the order the screen read: when the stored one is no
  * longer it, the write is refused naming it (`THEME_REFUSALS.featuredOrderChanged`), so one
- * admin never undoes another's change unseen. One admin, no reason (M15-Q7), recorded before
- * and after (`theme_featured_order`).
+ * admin never undoes another's change unseen. One admin, no reason (ADR-0069 decision 4,
+ * ADR-0230 I-3), recorded before and after (`theme_featured_order`).
  */
 export const updateFeaturedThemesBodySchema = z
   .object({

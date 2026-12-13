@@ -118,6 +118,9 @@ export function applyAdminTheme(queryClient: QueryClient, fresh: AdminTheme) {
     queryClient.invalidateQueries({ queryKey: ADMIN_THEMES_KEY }),
     // A publish or an unpublish changes whether the order's public read shows it (#409).
     queryClient.invalidateQueries({ queryKey: ADMIN_FEATURED_THEMES_KEY }),
+    // Every theme's markets (#409): a row names its market's representative theme by name, in
+    // this theme's list and in the lists of the market's other themes, so a rename moves them.
+    queryClient.invalidateQueries({ queryKey: ADMIN_THEME_MARKETS_KEY }),
     invalidatePublicThemes(queryClient, false),
   ]);
 }

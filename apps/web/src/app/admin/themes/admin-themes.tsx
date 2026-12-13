@@ -40,7 +40,11 @@ import {
   toCreateThemeBody,
 } from '@/lib/admin-themes';
 import { type AdminThemeSummary, type CreateThemeBody, api, unwrap } from '@/lib/api';
-import { FeaturedThemesCard, useFeaturedOrderWrite } from './featured-themes-card';
+import {
+  FeaturedThemesCard,
+  useFeaturedOrderWrite,
+  useFeaturedOrderWriting,
+} from './featured-themes-card';
 import { ThemeFormFields } from './theme-form-fields';
 
 /**
@@ -146,13 +150,17 @@ export function AdminThemes() {
 /**
  * 추천에 넣기 (#409, ADR-0230): the theme last in the recommended order, as one write of the whole
  * order read on screen. Any theme may go in, published or not (I-5); the order's card says whether
- * the public read shows it. Off until the order is read, and at `FEATURED_THEMES_MAX`.
+ * the public read shows it. Off until the order is read, at `FEATURED_THEMES_MAX`, while any write
+ * of the order is in flight (this row's, another row's or the card's — `useFeaturedOrderWriting`),
+ * and for a theme the order already holds while the list still reads it as out.
  */
 function FeatureButton({ theme }: { theme: AdminThemeSummary }) {
   const featured = useAdminFeaturedThemes();
   const operatorId = useOperatorId();
   const write = useFeaturedOrderWrite();
+  const writing = useFeaturedOrderWriting();
   const ids = (featured.data ?? []).map((row) => row.id);
+  const inOrder = ids.includes(theme.id);
   return (
     <Button
       size="xs"
@@ -161,11 +169,13 @@ function FeatureButton({ theme }: { theme: AdminThemeSummary }) {
       disabled={
         featured.data === undefined ||
         featured.isFetching ||
+        writing ||
+        inOrder ||
         operatorId === undefined ||
         ids.length >= FEATURED_THEMES_MAX
       }
       onClick={() => {
-        if (operatorId === undefined) return;
+        if (operatorId === undefined || inOrder) return;
         write.mutate({
           themeIds: [...ids, theme.id],
           expectedThemeIds: ids,

@@ -11,7 +11,7 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import NextLink from 'next/link';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
@@ -32,14 +32,22 @@ import {
 import { type UpdateFeaturedThemesBody, api, unwrap } from '@/lib/api';
 
 /**
+ * Every write of the recommended order, the card's and each list row's 추천에 넣기: one key, so
+ * each button waits while any of them is in flight (`useFeaturedOrderWriting`).
+ */
+const FEATURED_ORDER_WRITE_KEY = ['admin', 'featured-themes', 'write'] as const;
+
+/**
  * `PUT /admin/themes/featured` (#409, ADR-0230): the whole order, with the order the screen read
  * it as (`expectedThemeIds`) and the admin on screen (ADR-0092). An order another admin changed in
- * between is refused and read again, not merged; a theme gone is the toast's.
+ * between is refused and read again, not merged; a theme gone is the toast's. A success stays
+ * pending until the order and the list are read again (`applyAdminFeaturedThemes`).
  */
 export function useFeaturedOrderWrite() {
   const queryClient = useQueryClient();
   const sessionChanged = useSessionChanged();
   return useMutation({
+    mutationKey: FEATURED_ORDER_WRITE_KEY,
     mutationFn: async (body: UpdateFeaturedThemesBody) =>
       unwrap(await api.PUT('/api/v1/admin/themes/featured', { body })).data,
     onSuccess: async (fresh) => {
@@ -56,20 +64,31 @@ export function useFeaturedOrderWrite() {
 }
 
 /**
+ * Whether a write of the recommended order is in flight anywhere on the page. The next press waits
+ * for it: sent with the order read before it, it would be refused as another admin's change
+ * (`featuredOrderChanged`) although this admin made it.
+ */
+export function useFeaturedOrderWriting() {
+  return useIsMutating({ mutationKey: FEATURED_ORDER_WRITE_KEY }) > 0;
+}
+
+/**
  * 추천 주제 순서 (#409, ADR-0230; M15-D3 '홈 추천 주제 순서는 관리자가 정함'): the themes in the order,
  * first to last, each with whether the public read (`GET /featured-themes`) shows it — published
  * with a public market — and why not (I-5); moved a place up or down, or taken out, each press
  * one write of the whole order, recorded with the admin and the order before and after, no reason
- * (M15-Q7). Themes go in from the list below (`추천에 넣기`). No member screen reads the order yet:
- * the home's 추천 주제 is #445's.
+ * (ADR-0069 decision 4, ADR-0230 I-3). Themes go in from the list below (`추천에 넣기`). Every
+ * button waits while any write of the order is in flight (`useFeaturedOrderWriting`). No member
+ * screen reads the order yet: the home's 추천 주제 is #445's.
  */
 export function FeaturedThemesCard() {
   const featured = useAdminFeaturedThemes();
   const operatorId = useOperatorId();
   const write = useFeaturedOrderWrite();
+  const writing = useFeaturedOrderWriting();
   const rows = featured.data ?? [];
   const ids = rows.map((row) => row.id);
-  const busy = write.isPending || featured.isFetching || operatorId === undefined;
+  const busy = writing || featured.isFetching || operatorId === undefined;
   const save = (themeIds: string[]) => {
     if (operatorId === undefined) return;
     write.mutate({ themeIds, expectedThemeIds: ids, expectedAccountId: operatorId });

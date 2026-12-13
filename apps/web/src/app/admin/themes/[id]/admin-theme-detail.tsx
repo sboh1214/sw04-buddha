@@ -409,7 +409,7 @@ function EditThemeCard({ theme }: { theme: AdminTheme }) {
  * first read's `copy.errUnknown` — owner decision 2026-10-20 7, ADR-0075 5-14, as 관련 시장's
  * picker on the market detail). A market in two themes or more says how many, its representative
  * theme (대표 주제, #409 — who set it and when, or none) and offers 이 주제를 대표로 unless this
- * theme is it (ADR-0230 I-3, I-4).
+ * theme is it (ADR-0230 I-4).
  */
 function ThemeMarketsPanel({ themeId }: { themeId: string }) {
   const queryClient = useQueryClient();
@@ -459,8 +459,8 @@ function ThemeMarketsPanel({ themeId }: { themeId: string }) {
   });
 
   // 대표 주제 (#409, ADR-0230): this theme, for a market in two themes or more. Recorded with the
-  // admin, the time and the theme before; no reason (M15-Q7), no confirmation — another press
-  // moves it back, and that is recorded too.
+  // admin, the time and the theme before; no reason (ADR-0230 I-3), no confirmation — another
+  // press moves it back, and that is recorded too.
   const represent = useMutation({
     mutationFn: async ({ marketId, by }: { marketId: string; by: string }) =>
       unwrap(

@@ -46,7 +46,9 @@ async function dataOf<T>(response: APIResponse): Promise<T> {
   return (JSON.parse(body) as { data: T }).data;
 }
 
-/** Lets the admin page's toasts go before its next press (themes.spec.ts's, for the same reason). */
+/**
+ * Lets the admin page's toasts go before its next press (themes.spec.ts's, for the same reason).
+ */
 async function letToastsGo(page: Page): Promise<void> {
   await page.mouse.move(0, 0);
   await expect(page.locator('[data-scope="toast"][data-part="root"]')).toHaveCount(0);

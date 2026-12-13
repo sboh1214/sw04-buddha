@@ -2748,8 +2748,9 @@ export const copy = {
   adminThemeMarketLink: '넣기',
   adminThemeMarketLinked: '주제에 시장을 넣었습니다.',
   adminThemeMarketAlreadyLinked: '들어 있음',
-  // 대표 주제 (#409, ADR-0230; M15-D3): 여러 주제에 든 시장마다 관리자 한 명이 사유 없이 정하고(M15-Q7),
-  // 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 회원 화면의 카드·경로 표시는 #445가 붙인다.
+  // 대표 주제 (#409, ADR-0230; M15-D3): 여러 주제에 든 시장마다 관리자 한 명이 사유 없이 정하고
+  // (ADR-0069 결정 4, ADR-0230 I-3), 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 회원 화면의
+  // 카드·경로 표시는 #445가 붙인다.
   adminThemeMarketThemeCountPrefix: '주제',
   adminThemeMarketThemeCountSuffix: '개에 들어 있음',
   adminThemeMarketRepresentative: '대표 주제',

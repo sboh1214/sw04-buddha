@@ -354,7 +354,7 @@ export function formatThemeMarketThemeCount(row: Pick<AdminThemeMarket, 'themeCo
 
 /**
  * Whether the market's row offers 이 주제를 대표로: for a market in two themes or more whose
- * representative is not this theme (ADR-0230 I-3 lets the API take one in one theme too; the
+ * representative is not this theme (ADR-0230 I-4 lets the API take one in one theme too; the
  * screen does not offer what changes nothing a member can tell apart).
  */
 export function canSetRepresentative(

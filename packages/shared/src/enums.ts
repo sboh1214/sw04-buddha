@@ -880,7 +880,7 @@ export const ADMIN_ACTION_TYPES = [
    * 대표 주제 (#409, ADR-0230): a market's representative theme changed — target `theme` / the
    * theme set (or, when it is cleared, the theme that was), payload `{marketId, before, after}`,
    * each a theme id or null. Written when an admin sets one (`PUT
-   * /admin/themes/:id/markets/:marketId/representative`, one admin, no reason — M15-Q7) and
+   * /admin/themes/:id/markets/:marketId/representative`, one admin, no reason — ADR-0230 I-3) and
    * when taking the market out of its representative theme clears it, beside that
    * `theme_market_unlink`.
    */

@@ -1182,7 +1182,7 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     expect(unknown.statusCode).toBe(404);
     expect(errorOf(unknown).details?.map((detail) => detail.path)).toEqual([['marketId']]);
     expect((await send('PUT', url(randomUUID(), linked.id))).statusCode).toBe(404);
-    // A market in one theme may have it set too (ADR-0230 I-3).
+    // A market in one theme may have it set too (ADR-0230 I-4).
     expect((await send('PUT', url(first.id, alone.id))).statusCode).toBe(200);
     expect((await actions()).length).toBe(records.length + 1);
 
