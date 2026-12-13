@@ -698,6 +698,38 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
       await tick.stop();
       expect(lease.release).not.toHaveBeenCalled();
     });
+
+    it('counts a Redis error renewing it under the set read, even when the next renewal holds', async () => {
+      const calls: string[] = [];
+      const lease = {
+        acquire: vi
+          .fn<() => Promise<boolean>>()
+          .mockResolvedValueOnce(true)
+          .mockRejectedValueOnce(new Error('timeout'))
+          .mockResolvedValue(true),
+        release: vi.fn(() => Promise.resolve()),
+      };
+      const { clock, tick, reports, lines } = harness(
+        [{ name: 'check', run: () => Promise.resolve(void calls.push('check')) }],
+        {
+          lease,
+          loadMarketSet: async () => {
+            await clockRef.sleep(2_200);
+            return set(clockRef.now());
+          },
+        },
+      );
+      const clockRef = clock;
+      tick.start();
+      // The renewal at 12 s fails, the one at 13 s holds, and the read ends at 13.2 s.
+      await clock.advance(750 + 2_200);
+      expect(lease.acquire).toHaveBeenCalledTimes(3);
+      expect(calls).toEqual(['check']);
+      expect(reports[0]).toMatchObject({ kind: 'ran', leaseFailed: true });
+      expect(tick.status().failures).toBe(1);
+      expect(lines.filter((l) => l.msg === 'check tick lease unavailable')).toHaveLength(1);
+      await tick.stop();
+    });
   });
 
   describe('start and stop with the worker', () => {

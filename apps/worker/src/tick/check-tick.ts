@@ -279,9 +279,9 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
    * a second, so it cannot lapse under them and let another process take it or overlap them
    * (ADR-0234 결정 5) — only while this process holds it: a lease already lost (a Redis flap) is
    * not taken back. The end it returns settles the renewal in flight, so a release after it is the
-   * last word in Redis.
+   * last word in Redis. `onFailure` hears of a Redis error, so a tick counts it as its own.
    */
-  const keepLease = (): (() => Promise<void>) => {
+  const keepLease = (onFailure?: () => void): (() => Promise<void>) => {
     if (!lease || leader !== true) return () => Promise.resolve();
     let ended = false;
     let handle: unknown = null;
@@ -293,6 +293,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
         else leader = false;
       } catch (err) {
         // Redis away: tried again in a second; if it stays away, the lease lapses on its own.
+        onFailure?.();
         logFailure('lease', { err, message: messageOf(err) }, 'check tick lease unavailable');
       }
     };
@@ -400,7 +401,10 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     // The read is up to four statements of up to 5 s each (and a wait for a connection), longer
     // than the lease: it is renewed once a second meanwhile, or two workers would take turns at
     // reading, each losing the lease under its read before calling a check (ADR-0234 결정 5).
-    const endKeeping = keepLease();
+    // A Redis error meanwhile is a failure of this tick, as one before a check is.
+    const endKeeping = keepLease(() => {
+      leaseFailed = true;
+    });
     try {
       set = await load(db, { botOrders: wantsBotOrders });
     } catch (err) {

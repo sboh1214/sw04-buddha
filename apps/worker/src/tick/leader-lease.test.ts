@@ -25,7 +25,7 @@ describe('the check tick lease (#416, ADR-0234 결정 5)', () => {
       expect(() => createRedisLeaderLease(redis, { ttlMs })).toThrow(RangeError);
   });
 
-  it('builds its own bounded connection: every reply bounded, none resent', () => {
+  it('builds its own bounded connection: every reply bounded, none resent or queued', () => {
     const redis = createLeaseRedis('redis://127.0.0.1:1/0', logger);
     try {
       expect(redis.options).toMatchObject({
@@ -33,8 +33,20 @@ describe('the check tick lease (#416, ADR-0234 결정 5)', () => {
         commandTimeout: LEASE_COMMAND_TIMEOUT_MS,
         connectionName: 'buddha-worker-tick',
         autoResendUnfulfilledCommands: false,
+        enableOfflineQueue: false,
       });
       expect(redis.options.socketTimeout).toBeGreaterThan(LEASE_COMMAND_TIMEOUT_MS);
+    } finally {
+      redis.disconnect();
+    }
+  });
+
+  it('fails a lease call at once while the connection is down, keeping nothing to send later', async () => {
+    const redis = createLeaseRedis('redis://127.0.0.1:1/0', logger);
+    try {
+      const lease = createRedisLeaderLease(redis, { ttlMs: 10_000 });
+      await expect(lease.acquire()).rejects.toThrow(/enableOfflineQueue/);
+      await expect(lease.release()).rejects.toThrow(/enableOfflineQueue/);
     } finally {
       redis.disconnect();
     }

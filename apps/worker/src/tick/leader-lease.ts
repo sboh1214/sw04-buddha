@@ -60,9 +60,11 @@ export function createRedisLeaderLease(
 /**
  * The tick's own Redis connection — not the shared BullMQ one, for the reason
  * `createPublisherRedis` (realtime.ts) gives: that one never fails a command, so a lease call on it
- * could park the tick for as long as Redis is away. Here every command, sent or waiting for the
- * connection, answers or fails within LEASE_COMMAND_TIMEOUT_MS, so an unreachable Redis costs a
- * tick, and the tick goes on without the lease — doing nothing (ADR-0234 결정 5).
+ * could park the tick for as long as Redis is away. Here a command answers or fails within
+ * LEASE_COMMAND_TIMEOUT_MS, and one made while the connection is down fails at once, so an
+ * unreachable Redis costs a tick, and the tick goes on without the lease — doing nothing
+ * (ADR-0234 결정 5). Nothing is kept to send after a reconnect: a renewal that already failed would
+ * then take the lease, for a process that may have stopped in between and never gives it back.
  */
 export const LEASE_COMMAND_TIMEOUT_MS = 500;
 
@@ -74,6 +76,9 @@ export function createLeaseRedis(url: string, logger: Logger): Redis {
     // Strictly greater than the command bound (see realtime.ts).
     socketTimeout: LEASE_COMMAND_TIMEOUT_MS * 4,
     autoResendUnfulfilledCommands: false,
+    // Not queued while disconnected either: ioredis sends its offline queue on reconnect, after the
+    // caller's command has already timed out.
+    enableOfflineQueue: false,
     retryStrategy: (times) => Math.min(times * 200, 2_000),
     connectionName: 'buddha-worker-tick',
   });
