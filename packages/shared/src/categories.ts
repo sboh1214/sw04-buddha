@@ -121,9 +121,10 @@ export const adminCategorySchema = z
     /** Markets filed under this category itself, in any status (not its sub-categories'). */
     marketCount: z.number().int(),
     /**
-     * 자동 생성 허용 (#407): whether the automatic generator may file questions here. Off unless an
-     * admin turned it on; the generator also skips a category no new market may be filed under
-     * (hidden, under a hidden parent, or with a shown sub-category).
+     * 자동 생성 허용 (#407): whether the automatic generator may file questions here. A new
+     * category starts off, and so does one there before migration 0095; the seed's five on a fresh
+     * or reset database start on (ADR-0231). The generator also skips a category no new market may
+     * be filed under (hidden, under a hidden parent, or with a shown sub-category).
      */
     autoGenerationAllowed: z.boolean(),
     /** 범위 설명 (#407): what the category covers (N07 §2.1 주요 대상), or null when none is written. */
