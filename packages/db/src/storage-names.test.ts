@@ -5,13 +5,15 @@ import {
   ADMIN_ALERT_DELIVERY_STATUSES,
   ADMIN_ALERT_NOT_SENT_REASONS,
   ADMIN_ALERT_URGENCIES,
-  ALL_CATEGORY_SLUGS,
   AUDIT_FAILURE_KINDS,
+  CATEGORY_SLUGS,
   CONSENT_ITEMS,
   IMAGE_CONTENT_TYPES,
   LEDGER_ACCOUNT_KINDS,
   LEDGER_ENTRY_TYPES,
   LEDGER_REF_TYPES,
+  LEGACY_CATEGORY_SLUGS,
+  LEGACY_SUBCATEGORY_SLUGS,
   LINK_FLAG_REASONS,
   MARKET_CANCEL_APPROVAL_KIND,
   MARKET_DISPUTE_STATUSES,
@@ -114,9 +116,15 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   'reconciliation_holds.scope': ['market', 'account'],
   'admin_actions.type': ADMIN_ACTION_TYPES,
   'audit_failures.kind': AUDIT_FAILURE_KINDS,
-  // The slugs the seed starts the tree with. An operator's own (#17, `/admin/categories`) are
-  // typed on the admin screen, like a tag's name: no fixed list holds them.
-  'categories.slug': ALL_CATEGORY_SLUGS,
+  // The slugs the seed starts the tree with (ADR-0231), and the legacy tree's, which databases
+  // made before it hold (the deployed site's until its reset, M15-Q6). An operator's own (#17,
+  // `/admin/categories`) are typed on the admin screen, like a tag's name: no fixed list holds
+  // them.
+  'categories.slug': [
+    ...CATEGORY_SLUGS,
+    ...LEGACY_CATEGORY_SLUGS,
+    ...Object.values(LEGACY_SUBCATEGORY_SLUGS).flat(),
+  ],
   'release_settings.key': [...RELEASE_SETTINGS.keys()],
   'market_watch_events.action': WATCH_EVENT_ACTIONS,
   'phone_verification_codes.send_outcome': PHONE_VERIFICATION_SEND_OUTCOMES,

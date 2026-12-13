@@ -3,7 +3,8 @@
 // Apart from seed.ts because that file is the CLI entry and runs at import, so a test could not
 // import the steps that use these.
 import { MARKET_TAGS_MIN, marketTagsSchema, tagKey } from '@buddha/shared';
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notExists, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Db } from './client.js';
 import type { MarketRowWrite } from './market-stats.js';
 import type { SeedMarket } from './seed-markets.js';
@@ -70,15 +71,29 @@ export async function seedMarketsInsertable(db: Pick<Db, 'select'>): Promise<boo
 }
 
 /**
- * The tree's leaves by slug: where a seed market is filed. `seedCategories` (seed.ts) ran first
- * and skipped only what the operators' tree blocks; a slug the operators made a top-level
- * category of their own is no leaf and is not here.
+ * Where a seed market is filed, by slug (ADR-0231): a top-level category with no sub-category
+ * under it, hidden or not — the shape of every category of the seed's tree (SEED_CATEGORIES). The
+ * seed inserts its markets into a database whose markets are its own drafts alone
+ * (`seedMarketsInsertable`), which is a fresh or reset one whose tree the seed made, or one whose
+ * seed stopped half way. A slug that names any other row — a top-level category with
+ * sub-categories (the deployed site's legacy tree has 경제·문화·테크·정치 so, M15-Q6), or a
+ * sub-category an operator gave the slug — is not here, and the market is skipped and reported
+ * (`no-category`): a seed market never sits on a category that takes no new market (#17), nor on
+ * an operator's leaf it was not written for.
  */
-export async function seedLeafCategoryIds(db: Db): Promise<Map<string, number>> {
+export async function seedMarketCategoryIds(db: Db): Promise<Map<string, number>> {
+  const children = alias(categories, 'children');
   const rows = await db
     .select({ id: categories.id, slug: categories.slug })
     .from(categories)
-    .where(isNotNull(categories.parentId));
+    .where(
+      and(
+        isNull(categories.parentId),
+        notExists(
+          db.select({ id: children.id }).from(children).where(eq(children.parentId, categories.id)),
+        ),
+      ),
+    );
   return new Map(rows.map((row) => [row.slug, row.id]));
 }
 

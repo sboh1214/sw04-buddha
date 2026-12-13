@@ -95,7 +95,7 @@ async function topAndSub(context: APIRequestContext): Promise<{ top: Category; s
     const sub = categories.find((row) => row.parentId === top.id);
     if (sub !== undefined) return { top, sub };
   }
-  throw new Error('no top-level category with a sub-category: run `pnpm db:seed`');
+  throw new Error('no top-level category with a sub-category: the global setup makes one');
 }
 
 /**

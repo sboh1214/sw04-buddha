@@ -4,14 +4,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  ALL_CATEGORY_SLUGS,
   AUTH_USER_NAME,
   AUTO_NICKNAME_PATTERN,
   CATEGORY_SLUGS,
+  LEGACY_CATEGORY_SLUGS,
   MARKET_MAKER_ACCOUNT_EMAIL,
   NO_EMAIL_DOMAIN,
   SEED_ADMIN_GRANT_REASON,
-  SUBCATEGORY_SLUGS,
   floorToMinute,
   isPublicMarketStatus,
   missingOpenItems,
@@ -52,7 +51,9 @@ import {
 } from './seed-markets.js';
 import { SEED_DISPLAY_MARKETS } from './seed-display-markets.js';
 import { SEED_DRAFT_PAYLOAD } from './seed-scheduled.js';
+import { lockSeed } from './seed-writes.js';
 import {
+  createCategory,
   createMarket,
   createMarketPause,
   createOpenedMarket,
@@ -60,6 +61,7 @@ import {
   createUser,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
+import { insertLegacyCategoryTree } from './test/legacy-categories.js';
 import { balanceOf, ledgerOf, mintTestPairs } from './test/ledger.js';
 import { openOrderIntake, placeTestOrder } from './test/orders.js';
 
@@ -155,107 +157,83 @@ ${result.stderr}`);
 
 /**
  * M3 design 2 / PLAN 13 M3: 12 markets, 2-3 per top-level category — plus the two the second
- * level added (주택, 일자리), so 14, all drafts since #125 — then ADR-0209's Korean markets, each
- * listed after the 14 under its leaf. Keyed by the LEAF each market is filed under; the parent is
- * checked separately below, through the row's `parent_id`.
+ * level added (주택, 일자리), so 14, all drafts since #125 — then ADR-0209's Korean markets. Keyed
+ * by the category each is filed under since ADR-0231 (N07 §2.1's five, which have no
+ * sub-category), each list in the legacy sub-categories' order of the comments (the legacy tree,
+ * LEGACY_SUBCATEGORY_SLUGS, the deployed site's until its reset). ADR-0209's six 스포츠 markets
+ * are gone (M15-D1); 날씨's nine are under 사회·교육 with the tag 날씨 (WEATHER_MARKETS).
  */
 const EXPECTED_MARKETS: Record<string, string[]> = {
-  rates: ['bok-october-rate-cut-2026', 'bok-january-rate-hike-2027'],
-  prices: ['cpi-september-2026-above-2pct', 'cpi-december-above-2-7pct-2026'],
-  fx: ['krw-usd-yearend-2026-above-1400'],
-  housing: ['seoul-apartment-price-november-2026-up', 'molit-weekly-apartment-stats-change-2027'],
-  jobs: ['unemployment-october-2026-below-3pct', 'jobs-january-gain-150k-2027'],
-  rain: [
+  economy: [
+    // rates, prices, fx, housing, jobs, stocks, exports
+    'bok-october-rate-cut-2026',
+    'bok-january-rate-hike-2027',
+    'cpi-september-2026-above-2pct',
+    'cpi-december-above-2-7pct-2026',
+    'krw-usd-yearend-2026-above-1400',
+    'seoul-apartment-price-november-2026-up',
+    'molit-weekly-apartment-stats-change-2027',
+    'unemployment-october-2026-below-3pct',
+    'jobs-january-gain-150k-2027',
+    'kospi-yearend-above-5500-2026',
+    'exports-january-above-120b-usd-2027',
+  ],
+  society: [
+    // rain, temperature, typhoons, air-quality: 날씨 (M15-D1)
     'seoul-first-snow-before-nov-20-2026',
     'seoul-october-2026-rain-above-50mm',
     'seoul-white-christmas-2026',
-  ],
-  temperature: [
     'seoul-november-2026-below-minus-5',
     'seoul-december-below-minus-10-2026',
     'han-river-freeze-by-jan-20-2027',
     'korea-winter-mean-temp-above-2c-2027',
+    'typhoon-33-by-end-of-2026',
+    'seoul-fine-dust-emergency-by-jan-2027',
   ],
-  devices: [
+  tech: [
+    // devices, semiconductors, ai, and 엔터테인먼트's games (N07 §2.1 '게임·기기 출시')
     'korea-telco-6g-trial-2026',
     'samsung-trifold-korea-launch-2026',
     'msit-5g-average-download-1000mbps-2026',
     'galaxy-s27-unpacked-by-january-2027',
+    'semiconductor-exports-december-720-2026',
+    'sk-hynix-q4-operating-margin-83pct-2026',
+    'sovereign-ai-upstage-final-two-2027',
+    'ai-basic-act-grace-period-extension-2027',
+    'ncsoft-astraea-oratio-korea-launch-2027',
   ],
-  movies: [
+  culture: [
+    // movies, music, tv; exhibitions, books, food, performances
     'november-2026-korean-film-3m-in-2-weeks',
     'oscar-99-jeon-doyeon-actress-nomination-2027',
     'korea-box-office-admissions-120m-2026',
-  ],
-  music: ['melon-last-week-2026-domestic-no1', 'golden-disc-41-digital-daesang-ive-2027'],
-  exhibitions: ['national-museum-2026-visitors-above-4m'],
-  books: ['korea-new-books-2026-more-than-2025', 'booker-intl-korean-longlist-2027'],
-  stocks: ['kospi-yearend-above-5500-2026'],
-  exports: ['exports-january-above-120b-usd-2027'],
-  assembly: ['dosi-jeongbi-act-plenary-2026', 'retirement-age-65-bill-plenary-feb-2027'],
-  government: [
-    'gallup-president-approval-40pct-jan-2027',
-    'public-institution-relocation-plan-2026',
-  ],
-  diplomacy: ['korea-china-fta-services-initialing-mar-2027', 'rok-us-scm-held-by-jan-2027'],
-  basketball: [
-    'korea-men-basketball-world-cup-qualify-2027',
-    'kbl-seoul-samsung-sole-first-jan-31-2027',
-  ],
-  volleyball: ['vleague-women-gs-caltex-first-after-round-3-2027'],
-  football: ['acl-elite-jeonbuk-round-of-16-2027', 'acl-two-fc-seoul-quarter-final-2027'],
-  baseball: ['kbo-2027-fa-all-22-signed-by-jan-31-2027'],
-  tv: ['mbc-drama-awards-daesang-iu-2026', 'kbs-drama-awards-daesang-namgoong-min-2026'],
-  games: ['ncsoft-astraea-oratio-korea-launch-2027'],
-  semiconductors: [
-    'semiconductor-exports-december-720-2026',
-    'sk-hynix-q4-operating-margin-83pct-2026',
-  ],
-  ai: ['sovereign-ai-upstage-final-two-2027', 'ai-basic-act-grace-period-extension-2027'],
-  typhoons: ['typhoon-33-by-end-of-2026'],
-  'air-quality': ['seoul-fine-dust-emergency-by-jan-2027'],
-  food: [
+    'melon-last-week-2026-domestic-no1',
+    'golden-disc-41-digital-daesang-ive-2027',
+    'mbc-drama-awards-daesang-iu-2026',
+    'kbs-drama-awards-daesang-namgoong-min-2026',
+    'national-museum-2026-visitors-above-4m',
+    'korea-new-books-2026-more-than-2025',
+    'booker-intl-korean-longlist-2027',
     'k-food-exports-11bn-usd-2026',
     'rice-per-capita-below-53kg-2026',
     'michelin-seoul-busan-50-stars-2027',
+    'kopis-ticket-bookings-up-2026',
   ],
-  performances: ['kopis-ticket-bookings-up-2026'],
+  politics: [
+    // assembly, government, diplomacy
+    'dosi-jeongbi-act-plenary-2026',
+    'retirement-age-65-bill-plenary-feb-2027',
+    'gallup-president-approval-40pct-jan-2027',
+    'public-institution-relocation-plan-2026',
+    'korea-china-fta-services-initialing-mar-2027',
+    'rok-us-scm-held-by-jan-2027',
+  ],
 };
 
-/** Which top-level category each leaf above hangs under (shared `SUBCATEGORY_SLUGS`). */
-const EXPECTED_PARENT: Record<string, string> = {
-  rates: 'economy',
-  prices: 'economy',
-  fx: 'economy',
-  housing: 'economy',
-  jobs: 'economy',
-  rain: 'weather',
-  temperature: 'weather',
-  devices: 'tech',
-  movies: 'entertainment',
-  music: 'entertainment',
-  exhibitions: 'culture',
-  books: 'culture',
-  stocks: 'economy',
-  exports: 'economy',
-  assembly: 'politics',
-  government: 'politics',
-  diplomacy: 'politics',
-  basketball: 'sports',
-  volleyball: 'sports',
-  football: 'sports',
-  baseball: 'sports',
-  tv: 'entertainment',
-  games: 'entertainment',
-  semiconductors: 'tech',
-  ai: 'tech',
-  typhoons: 'weather',
-  'air-quality': 'weather',
-  food: 'culture',
-  performances: 'culture',
-};
+/** The seed markets under 사회·교육: the legacy 날씨 subtree's, each tagged 날씨 (ADR-0231). */
+const WEATHER_MARKETS = new Set(EXPECTED_MARKETS.society);
 
-const SEED_MARKET_COUNT = 55;
+const SEED_MARKET_COUNT = 49;
 
 /**
  * Absolute close instants (UTC): each sits at or before its rule's own cutoff, so trading
@@ -289,12 +267,6 @@ const EXPECTED_CLOSE_AT: Record<string, string> = {
   'public-institution-relocation-plan-2026': '2026-12-31T14:59:59.000Z',
   'korea-china-fta-services-initialing-mar-2027': '2027-03-31T14:59:59.000Z',
   'rok-us-scm-held-by-jan-2027': '2027-01-31T14:59:59.000Z',
-  'korea-men-basketball-world-cup-qualify-2027': '2027-02-25T14:59:59.000Z',
-  'kbl-seoul-samsung-sole-first-jan-31-2027': '2026-12-30T14:59:59.000Z',
-  'vleague-women-gs-caltex-first-after-round-3-2027': '2026-12-21T14:59:59.000Z',
-  'acl-elite-jeonbuk-round-of-16-2027': '2027-02-08T14:59:59.000Z',
-  'acl-two-fc-seoul-quarter-final-2027': '2027-02-08T14:59:59.000Z',
-  'kbo-2027-fa-all-22-signed-by-jan-31-2027': '2027-01-10T14:59:59.000Z',
   'oscar-99-jeon-doyeon-actress-nomination-2027': '2027-01-20T13:59:59.000Z',
   'korea-box-office-admissions-120m-2026': '2026-12-21T14:59:59.000Z',
   'mbc-drama-awards-daesang-iu-2026': '2026-12-22T14:59:59.000Z',
@@ -776,149 +748,195 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     expect(await t.db.select().from(chargePackages)).toHaveLength(0);
   });
 
-  describe('categories (#17, ADR-0093 decision 2 #172 item 1)', () => {
+  describe('categories (#17, ADR-0093 decision 2 #172 item 1; ADR-0231)', () => {
     /** Every category row, by slug, as the operators' screens read it. */
     async function tree() {
       return t.db.select().from(categories).orderBy(asc(categories.slug));
     }
 
-    it('starts a fresh database with the top-level categories and their leaves, by tens', async () => {
+    /** The admin records of a category write; the seed writes none. */
+    async function categoryRecords() {
+      return t.db.select().from(adminActions).where(eq(adminActions.targetType, 'category'));
+    }
+
+    it("starts an empty database with N07 §2.1's five in its order, 자동 생성 허용 on and the plan's 범위 설명, and no sports or weather (#408)", async () => {
       const output = runSeed({ admin: false });
-      expect(output).toContain(
-        `categories: ${String(ALL_CATEGORY_SLUGS.length)} inserted, 0 already there`,
-      );
-      const rows = await tree();
-      const bySlug = new Map(rows.map((row) => [row.slug, row]));
-      expect(rows).toHaveLength(ALL_CATEGORY_SLUGS.length);
-      CATEGORY_SLUGS.forEach((slug, index) => {
-        expect(bySlug.get(slug), slug).toMatchObject({
-          parentId: null,
+      expect(output).toContain('categories: 5 inserted into an empty tree');
+      const rows = await t.db.select().from(categories).orderBy(asc(categories.sortOrder));
+      expect(
+        rows.map(({ slug, nameKo, sortOrder, parentId, isActive, ...rest }) => ({
+          slug,
+          nameKo,
+          sortOrder,
+          parentId,
+          isActive,
+          autoGenerationAllowed: rest.autoGenerationAllowed,
+          scopeDescription: rest.scopeDescription,
+        })),
+      ).toEqual(
+        [
+          ['politics', '정치·정책', '선거, 정책 발표, 법안 처리, 공공기관 결정'],
+          ['economy', '경제·기업', '경제지표, 기업 실적, 제품·사업 발표, 기업 인사'],
+          ['society', '사회·교육', '수능, 입시, 교통, 주요 사회 일정'],
+          ['tech', '과학·IT', 'AI, 기술 발표, 게임·기기 출시'],
+          ['culture', '문화·엔터', '영화, 음악, 방송, 시상식'],
+        ].map(([slug, nameKo, scopeDescription], index) => ({
+          slug,
+          nameKo,
           sortOrder: (index + 1) * 10,
+          parentId: null,
           isActive: true,
-        });
-        SUBCATEGORY_SLUGS[slug].forEach((leaf, leafIndex) => {
-          expect(bySlug.get(leaf), leaf).toMatchObject({
-            parentId: bySlug.get(slug)!.id,
-            sortOrder: (leafIndex + 1) * 10,
-            isActive: true,
-          });
-        });
-      });
+          autoGenerationAllowed: true,
+          scopeDescription,
+        })),
+      );
+      expect(rows.map((row) => row.slug)).toEqual([...CATEGORY_SLUGS]);
+      // No sub-category, no sports and no weather category, by slug or by name.
+      for (const row of rows) {
+        expect(['sports', 'weather'], row.slug).not.toContain(row.slug);
+        expect(row.nameKo).not.toMatch(/스포츠|날씨/);
+      }
+      // The two ADR-0229 values are the rows' first values, not an admin's change.
+      expect(await categoryRecords()).toEqual([]);
     });
 
-    it('leaves a category an admin renamed, reordered or hid as the admin left it', async () => {
+    it('leaves a category an admin renamed, reordered, hid, switched or described as the admin left it', async () => {
       // Every deploy runs the seed (deploy/deploy.sh): before #17 it rewrote the name, the order
       // and the parent of every seed slug, which would undo the operators' work on each deploy.
       runSeed({ admin: false });
       const set = (slug: string, values: Partial<typeof categories.$inferInsert>) =>
         t.db.update(categories).set(values).where(eq(categories.slug, slug));
       await set('economy', { nameKo: '경제·금융' });
-      await set('fx', { sortOrder: 40 });
-      await set('rates', { sortOrder: 30 });
-      await set('weather', { sortOrder: 5 });
-      await set('typhoons', { isActive: false });
+      await set('politics', { sortOrder: 70 });
       await set('culture', { isActive: false });
+      await set('tech', { autoGenerationAllowed: false });
+      await set('society', { scopeDescription: null });
       const before = await tree();
 
       const output = runSeed({ admin: false });
-      expect(output).toContain(
-        `categories: 0 inserted, ${String(ALL_CATEGORY_SLUGS.length)} already there`,
-      );
+      expect(output).toContain('categories: the database has its tree already');
       expect(await tree()).toEqual(before);
     });
 
-    it('puts a missing seed category back, and skips one whose name a sibling took', async () => {
-      // A seed slug can be missing from an existing tree only when the seed's list grows; deleted
-      // here by hand to stand in for that. The operators' tree wins a name: their 'broadcast' is
-      // already 방송 under 엔터테인먼트, so the seed's 'tv' is not made and the deploy goes on.
-      runSeed({ admin: false });
-      await t.db.delete(categories).where(inArray(categories.slug, ['food', 'tv']));
-      const [entertainment] = await t.db
-        .select({ id: categories.id })
-        .from(categories)
-        .where(eq(categories.slug, 'entertainment'));
-      const [broadcast] = await t.db
+    it('adds no category to a tree that has one — not a seed category it is missing, not a sub-category (ADR-0231)', async () => {
+      // Before ADR-0231 the seed put a missing seed slug back on every deploy. Now any tree is the
+      // operators': one category of theirs is enough for the seed to add none.
+      const [lifestyle] = await t.db
         .insert(categories)
-        .values({ slug: 'broadcast', nameKo: '방송', sortOrder: 50, parentId: entertainment!.id })
+        .values({ slug: 'lifestyle', nameKo: '생활', sortOrder: 10, parentId: null })
         .returning();
 
-      const { stdout, stderr } = runSeedIo({ admin: false });
-      // Of the two deleted, 'food' is put back and 'tv' is skipped: every other seed slug was there.
+      const { stdout, stderr } = runSeedIo();
+      expect(stdout).toContain('categories: the database has its tree already');
+      expect(await tree()).toEqual([lifestyle]);
+      // And every seed market is skipped and reported: none of the five is there.
       expect(stdout).toContain(
-        `categories: 1 inserted, ${String(ALL_CATEGORY_SLUGS.length - 2)} already there`,
+        `markets: 0 inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(SEED_MARKET_COUNT)} skipped (category not in the tree)`,
       );
-      expect(stderr.split(NEWLINE).filter((line) => line.includes('category tv:'))).toHaveLength(1);
-      const rows = await tree();
-      const [culture] = rows.filter((row) => row.slug === 'culture');
-      expect(rows.find((row) => row.slug === 'food')).toMatchObject({
-        nameKo: '음식',
-        parentId: culture!.id,
-        sortOrder: 40,
-      });
-      expect(rows.find((row) => row.slug === 'tv')).toBeUndefined();
-      expect(rows.find((row) => row.slug === 'broadcast')).toEqual(broadcast);
+      expect(
+        stderr.split(NEWLINE).filter((line) => line.includes('not seeded — its category')),
+      ).toHaveLength(SEED_MARKET_COUNT);
+      expect(await t.db.select().from(markets)).toEqual([]);
     });
 
-    it("nests nothing under an operator's leaf with a seed parent's slug, and files no market under their top-level (ADR-0209)", async () => {
-      // The operators may make any slug at any level (D10). Before ADR-0209 seeded 스포츠 and 증시
-      // they could have made 'sports' a leaf (here under 문화) and 'stocks' a top-level category.
-      // The seed puts no leaf under their 'sports' (a third level) and files the KOSPI market
-      // under no top-level row: both are reported and skipped, and their rows stay as they are.
-      const [culture] = await t.db
-        .insert(categories)
-        .values({ slug: 'culture', nameKo: '문화', sortOrder: 20, parentId: null })
-        .returning();
-      const [sports] = await t.db
-        .insert(categories)
-        .values({ slug: 'sports', nameKo: 'e스포츠', sortOrder: 90, parentId: culture!.id })
-        .returning();
-      const [stocks] = await t.db
-        .insert(categories)
-        .values({ slug: 'stocks', nameKo: '주식', sortOrder: 90, parentId: null })
-        .returning();
+    it("keeps the deployed site's legacy tree exactly as it is: no new top-level category, no row changed (#408 인수 조건 3, M15-Q6)", async () => {
+      // The deployed site's tree (ADR-0096, ADR-0209) as its operators may have left it: a
+      // rename, a reorder, a hidden one, 자동 생성 허용 on and a 범위 설명 (ADR-0229).
+      const legacy = await insertLegacyCategoryTree(t.db);
+      const set = (slug: string, values: Partial<typeof categories.$inferInsert>) =>
+        t.db.update(categories).set(values).where(eq(categories.slug, slug));
+      await set('economy', { autoGenerationAllowed: true, scopeDescription: '경제지표' });
+      await set('politics', { nameKo: '정치·정책', sortOrder: 5 });
+      await set('typhoons', { isActive: false });
+      await set('sports', { scopeDescription: '야구, 축구' });
+      const before = await tree();
+      expect(before).toHaveLength(legacy.size);
 
-      const sportsLeaves = SUBCATEGORY_SLUGS.sports;
-      const outOfTree: readonly string[] = [...sportsLeaves, 'stocks'];
-      const skippedMarkets = SEED_MARKETS.filter((seed) => outOfTree.includes(seed.category)).map(
-        (seed) => seed.slug,
+      // A fresh deploy's seed, the display list included: the markets are the seed's to insert
+      // (none is there), but no top-level category of the tree is one without sub-categories.
+      const { stdout } = runSeedIo({ displayMarkets: true });
+      expect(stdout).toContain('categories: the database has its tree already');
+      expect(await tree()).toEqual(before);
+      expect(
+        before
+          .filter((row) => row.parentId === null)
+          .map((row) => row.slug)
+          .sort(),
+      ).toEqual([...LEGACY_CATEGORY_SLUGS].sort());
+      expect(stdout).toContain(
+        `markets: 0 inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(SEED_MARKET_COUNT)} skipped (category not in the tree)`,
       );
-      expect(skippedMarkets).toContain('kospi-yearend-above-5500-2026');
+      expect(await t.db.select().from(markets)).toEqual([]);
+    });
+
+    it('files a seed market under a top-level category with no sub-category only (ADR-0231)', async () => {
+      // The operators may make any slug at any level (D10): here 'politics' as the seed has it,
+      // 'economy' with a sub-category of its own, and 'tech' a sub-category under 경제. Only the
+      // 정치·정책 markets are filed; the others are reported and skipped, and every row stays.
+      const politics = await createCategory(t.db, { slug: 'politics', nameKo: '정치' });
+      const economy = await createCategory(t.db, { slug: 'economy', nameKo: '경제' });
+      const housing = await createCategory(t.db, {
+        slug: 'housing',
+        nameKo: '주택',
+        parentId: economy.id,
+      });
+      const tech = await createCategory(t.db, {
+        slug: 'tech',
+        nameKo: '테크',
+        parentId: economy.id,
+      });
+      const before = await tree();
+
+      const filed = SEED_MARKETS.filter((seed) => seed.category === 'politics');
+      const skipped = SEED_MARKETS.filter((seed) => seed.category !== 'politics');
       const { stdout, stderr } = runSeedIo();
-      const missing = sportsLeaves.length;
       expect(stdout).toContain(
-        `categories: ${String(ALL_CATEGORY_SLUGS.length - 3 - missing)} inserted, 3 already there`,
-      );
-      expect(stdout).toContain(
-        `markets: ${String(SEED_MARKET_COUNT - skippedMarkets.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(skippedMarkets.length)} skipped (category not in the tree)`,
+        `markets: ${String(filed.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(skipped.length)} skipped (category not in the tree)`,
       );
       const errors = stderr.split(NEWLINE);
-      for (const leaf of sportsLeaves) {
+      for (const seed of skipped) {
         expect(
-          errors.filter((line) => line.includes(`category ${leaf}:`)),
-          leaf,
+          errors.filter((line) => line.includes(`market ${seed.slug}:`)),
+          seed.slug,
         ).toHaveLength(1);
       }
-      for (const slug of skippedMarkets) {
-        expect(
-          errors.filter((line) => line.includes(`market ${slug}:`)),
-          slug,
-        ).toHaveLength(1);
-      }
-      const rows = await tree();
-      expect(rows.filter((row) => row.parentId === sports!.id)).toEqual([]);
-      for (const leaf of sportsLeaves)
-        expect(rows.find((row) => row.slug === leaf)).toBeUndefined();
-      expect(rows.find((row) => row.slug === 'sports')).toEqual(sports);
-      expect(rows.find((row) => row.slug === 'stocks')).toEqual(stocks);
-      const seeded = await t.db.select({ slug: markets.slug }).from(markets);
-      expect(seeded).toHaveLength(SEED_MARKET_COUNT - skippedMarkets.length);
-      for (const slug of skippedMarkets) {
-        expect(
-          seeded.find((row) => row.slug === slug),
-          slug,
-        ).toBeUndefined();
-      }
+      expect(await tree()).toEqual(before);
+      const rows = await t.db
+        .select({ slug: markets.slug, categoryId: markets.categoryId })
+        .from(markets);
+      expect(new Set(rows.map((row) => row.slug))).toEqual(new Set(filed.map((seed) => seed.slug)));
+      expect(rows.every((row) => row.categoryId === politics.id)).toBe(true);
+      expect(before.map((row) => row.id).sort()).toEqual(
+        [politics.id, economy.id, housing.id, tech.id].sort(),
+      );
     });
+
+    it('inserts the tree once when two seeds race on an empty database', async () => {
+      // Held here, the seed lock parks both children at the categories step's check: released,
+      // one inserts the five and the other finds a tree and adds none.
+      let runs: Promise<{ stdout: string }>[] = [];
+      await t.db.transaction(async (tx) => {
+        await lockSeed(tx);
+        runs = [startSeed(), startSeed()];
+        for (let attempt = 0; attempt < 450; attempt++) {
+          await tx.execute(sql`select pg_stat_clear_snapshot()`);
+          const { rows } = await tx.execute<{ waiting: number }>(sql`
+            select count(*)::int as waiting
+            from pg_stat_activity
+            where application_name = 'buddha-seed' and wait_event_type = 'Lock'
+          `);
+          if (rows[0]?.waiting === 2) return;
+          await sleep(100);
+        }
+        throw new Error('the two seeds never reached the lock');
+      });
+      const outputs = (await Promise.all(runs)).map((run) => run.stdout);
+      expect(outputs.filter((out) => out.includes('categories: 5 inserted'))).toHaveLength(1);
+      expect(
+        outputs.filter((out) => out.includes('categories: the database has its tree already')),
+      ).toHaveLength(1);
+      expect(await tree()).toHaveLength(CATEGORY_SLUGS.length);
+    }, 60_000);
   });
 
   describe('markets (M3 design 2, PLAN 13 M3)', () => {
@@ -1136,20 +1154,15 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       for (const [category, slugs] of Object.entries(EXPECTED_MARKETS)) {
         expect(bySlug[category]?.map((row) => row.slug).sort()).toEqual([...slugs].sort());
       }
-      // Every market sits on a LEAF whose parent is the top-level category M3 filed it under:
-      // the second level reorganised the tree without moving a market across parents.
-      const parentOf = new Map<string, string | null>();
+      // Every market sits on one of the seed's five top-level categories (ADR-0231), none with a
+      // sub-category; the 날씨 ones carry that tag, and no other does.
       const categoryRows = await t.db.select().from(categories);
-      const byId = new Map(categoryRows.map((row) => [row.id, row]));
-      for (const row of categoryRows) {
-        parentOf.set(
-          row.slug,
-          row.parentId === null ? null : (byId.get(row.parentId)?.slug ?? null),
-        );
-      }
-      for (const [leaf, parent] of Object.entries(EXPECTED_PARENT)) {
-        expect(parentOf.get(leaf), leaf).toBe(parent);
-      }
+      expect(categoryRows.every((row) => row.parentId === null)).toBe(true);
+      expect(new Set(rows.map((row) => row.category))).toEqual(new Set(CATEGORY_SLUGS));
+      const weatherTagged = linked.filter((link) => link.name === '날씨');
+      expect(new Set(weatherTagged.map((link) => link.slug))).toEqual(WEATHER_MARKETS);
+      // First of its tags, as the seed lists it.
+      expect(weatherTagged.every((link) => link.position === 1)).toBe(true);
       for (const row of rows) {
         expect(row).toMatchObject({
           status: 'draft',
@@ -1994,36 +2007,35 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       }, 60_000);
     });
 
-    it('skips a seed market whose category the operators kept out of the tree, with a warning', async () => {
-      // The seed never fails on the operators' tree: their economy sub-category 'interest' is
-      // already 금리, so the seed's 'rates' is not made, and the markets filed under it are not
-      // either. Deleted by hand before any market exists, to stand in for a seed slug added later.
+    it('skips a seed market whose category the operators gave a sub-category, with a warning', async () => {
+      // The seed never fails on the operators' tree: once they file 경제·기업's markets under a
+      // sub-category of their own ('rates', 금리), the seed's 경제·기업 markets have no place —
+      // a market sits on no category that has sub-categories (#17) — and are not inserted.
       runSeed({ admin: false });
-      await t.db.delete(categories).where(eq(categories.slug, 'rates'));
       const [economy] = await t.db
         .select({ id: categories.id })
         .from(categories)
         .where(eq(categories.slug, 'economy'));
       await t.db
         .insert(categories)
-        .values({ slug: 'interest', nameKo: '금리', sortOrder: 50, parentId: economy!.id });
+        .values({ slug: 'rates', nameKo: '금리', sortOrder: 10, parentId: economy!.id });
 
-      const inRates = SEED_MARKETS.filter((seed) => seed.category === 'rates').map(
+      const inEconomy = SEED_MARKETS.filter((seed) => seed.category === 'economy').map(
         (seed) => seed.slug,
       );
-      expect(inRates).toContain('bok-october-rate-cut-2026');
+      expect(inEconomy).toContain('bok-october-rate-cut-2026');
       const { stdout, stderr } = runSeedIo();
       expect(stdout).toContain(
-        `markets: ${String(SEED_MARKET_COUNT - inRates.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(inRates.length)} skipped (category not in the tree)`,
+        `markets: ${String(SEED_MARKET_COUNT - inEconomy.length)} inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(inEconomy.length)} skipped (category not in the tree)`,
       );
-      for (const slug of inRates) {
+      for (const slug of inEconomy) {
         const skipped = stderr.split(NEWLINE).filter((line) => line.includes(`market ${slug}:`));
         expect(skipped, slug).toHaveLength(1);
-        expect(skipped[0], slug).toContain('category "rates" is not in the tree');
+        expect(skipped[0], slug).toContain('category "economy" is not in the tree');
       }
       const { rows } = await marketState();
-      expect(rows).toHaveLength(SEED_MARKET_COUNT - inRates.length);
-      for (const slug of inRates) {
+      expect(rows).toHaveLength(SEED_MARKET_COUNT - inEconomy.length);
+      for (const slug of inEconomy) {
         expect(rows.find((row) => row.slug === slug)).toBeUndefined();
       }
     });
@@ -2036,12 +2048,12 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(output).toContain('[db:seed] market maker account: created');
       expect((await marketMakerState()).held).toEqual([]);
       expect(await t.db.select().from(markets)).toHaveLength(0);
-      // The tree needs no admin: every top-level row and every leaf under them.
+      // The tree needs no admin: the five, every one top-level (ADR-0231).
       const categoryRows = await t.db.select().from(categories);
       expect(categoryRows.filter((row) => row.parentId === null)).toHaveLength(
         CATEGORY_SLUGS.length,
       );
-      expect(categoryRows).toHaveLength(ALL_CATEGORY_SLUGS.length);
+      expect(categoryRows).toHaveLength(CATEGORY_SLUGS.length);
     });
   });
 
@@ -2244,7 +2256,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       // (the stale ones stay so there) …
       runSeed();
       const { id: adminId } = await adminState();
-      const leafId = async (slug: string) =>
+      const categoryIdOf = async (slug: string) =>
         (
           await t.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug))
         )[0]!.id;
@@ -2263,7 +2275,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         await createOpenedMarket(t.db, {
           slug: seed.slug,
           title: seed.title,
-          categoryId: await leafId(seed.category),
+          categoryId: await categoryIdOf(seed.category),
           createdBy: adminId,
           closeAt: seed.closeAt,
         });
@@ -2272,7 +2284,7 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         await createSeedScheduledMarket(t.db, {
           slug: seed.slug,
           title: seed.title,
-          categoryId: await leafId(seed.category),
+          categoryId: await categoryIdOf(seed.category),
           createdBy: adminId,
           closeAt: seed.closeAt,
           shape: index === 0 ? 'created' : 'promoted',
@@ -2311,6 +2323,104 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
       expect(lines).toContain(displayLine(0, 5, 0, DISPLAY_COUNT - 5));
       expect(lines.find((line) => line.startsWith('[db:seed] markets: 0 inserted'))).toContain(
         `0 inserted, ${String(SEED_MARKET_COUNT)} already existed`,
+      );
+    }, 180_000);
+
+    /**
+     * #408 인수 조건 3 (M15-Q6 '재초기화 뒤부터', ADR-0231): the deploy's seed on data like the
+     * deployed site's — the legacy tree of seven and their sub-categories as its operators may have
+     * left it, the seed's markets filed under those sub-categories and opened (sports ones among
+     * them, which the seed lists no more), a stale seed draft, and their tags — changes no
+     * category row (the count, names, slugs, order, 공개, 자동 생성 허용, 범위 설명), no tag and no
+     * market's category, and inserts no category: not 사회·교육, nor any other top-level one.
+     */
+    it("keeps the deployed site's categories, tags and every market's category, and adds no top-level category (#408 AC3)", async () => {
+      await insertLegacyCategoryTree(t.db);
+      const set = (slug: string, values: Partial<typeof categories.$inferInsert>) =>
+        t.db.update(categories).set(values).where(eq(categories.slug, slug));
+      await set('politics', { autoGenerationAllowed: true, scopeDescription: '선거, 정책 발표' });
+      await set('entertainment', { nameKo: '엔터', sortOrder: 15 });
+      await set('typhoons', { isActive: false });
+      const { user: admin } = await createUser(t.db, { role: 'admin', email: ADMIN_EMAIL });
+      const legacyId = async (slug: string) =>
+        (
+          await t.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug))
+        )[0]!.id;
+      // Where the deployed site files each seed category's markets (one legacy sub-category each).
+      const LEGACY_LEAF: Record<string, string> = {
+        politics: 'assembly',
+        economy: 'rates',
+        society: 'temperature',
+        tech: 'ai',
+        culture: 'movies',
+      };
+      const now = await clockMs();
+      const firstOf = CATEGORY_SLUGS.map((category) =>
+        SEED_DISPLAY_MARKETS.find((seed) => seed.category === category)!,
+      );
+      for (const [index, seed] of firstOf.entries()) {
+        await createOpenedMarket(t.db, {
+          slug: seed.slug,
+          title: seed.title,
+          categoryId: await legacyId(LEGACY_LEAF[seed.category]!),
+          createdBy: admin.id,
+          closeAt: new Date(Math.max(Date.parse(seed.closeAt), now + (3 + index) * DAY_MS)),
+          tags: [...seed.tags],
+        });
+      }
+      // Two of ADR-0209's sports markets, opened under their sub-categories, and a stale draft.
+      for (const [index, [slug, leaf]] of [
+        ['kbo-2027-fa-all-22-signed-by-jan-31-2027', 'baseball'],
+        ['acl-elite-jeonbuk-round-of-16-2027', 'football'],
+      ].entries()) {
+        await createOpenedMarket(t.db, {
+          slug,
+          categoryId: await legacyId(leaf!),
+          createdBy: admin.id,
+          closeAt: new Date(now + (10 + index) * DAY_MS),
+          tags: ['스포츠'],
+        });
+      }
+      const stale = SEED_MARKETS.find((seed) => seed.category === 'society')!;
+      await createMarket(t.db, {
+        slug: stale.slug,
+        title: stale.title,
+        status: 'draft',
+        categoryId: await legacyId('rain'),
+        createdBy: admin.id,
+        tags: stale.tags.filter((name) => name !== '날씨'),
+      });
+
+      const snapshot = async () => ({
+        categories: await t.db.select().from(categories).orderBy(asc(categories.id)),
+        tags: await t.db.select().from(tags).orderBy(asc(tags.id)),
+        marketTags: await t.db
+          .select()
+          .from(marketTags)
+          .orderBy(asc(marketTags.marketId), asc(marketTags.position)),
+        markets: await t.db.select().from(markets).orderBy(asc(markets.id)),
+        events: await t.db.select().from(marketEvents).orderBy(asc(marketEvents.id)),
+        actions: await t.db.select().from(adminActions).orderBy(asc(adminActions.id)),
+      });
+      const before = await snapshot();
+      expect(before.categories).toHaveLength(37);
+      expect(before.markets).toHaveLength(8);
+
+      const lines = runSeedIo({ displayMarkets: true }).stdout.split(NEWLINE);
+
+      const after = await snapshot();
+      expect(after).toEqual(before);
+      // Spelled out: no new top-level category, 사회·교육 or other, and the seven as they were.
+      expect(
+        after.categories.filter((row) => row.parentId === null).map((row) => row.slug),
+      ).toEqual([...LEGACY_CATEGORY_SLUGS]);
+      expect(after.categories.find((row) => row.slug === 'society')).toBeUndefined();
+      expect(after.markets.map((row) => [row.slug, row.categoryId])).toEqual(
+        before.markets.map((row) => [row.slug, row.categoryId]),
+      );
+      expect(lines.join('\n')).toContain('[db:seed] categories: the database has its tree already');
+      expect(lines).toContain(
+        "[db:seed] markets: the database holds markets past the seed's drafts — no seed market is inserted, and none is changed but a draft's blank items (ADR-0227)",
       );
     }, 180_000);
 

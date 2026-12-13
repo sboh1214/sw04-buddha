@@ -1,5 +1,5 @@
 import { type APIRequestContext, type APIResponse, type Page } from '@playwright/test';
-import { isSportsCategory, type AdminCategory, type Category } from '@buddha/shared';
+import { type AdminCategory, type Category } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   accountIdOf,
@@ -24,8 +24,9 @@ import {
  *
  * Other specs run at the same time on the same database and read the seed's categories — by
  * position among the top-level ones (helpers.ts `topLevelCategory`), the first with a
- * sub-category, a leaf by slug — so this spec never hides, renames or reorders a seed category or
- * the top-level group: it changes only what it made, and its top-level category goes last
+ * sub-category (the global setup's E2E_TREE: the seed's five have none since ADR-0231) — so this
+ * spec never hides, renames or reorders a seed category, E2E_TREE or the top-level group: it
+ * changes only what it made, and its top-level category goes last
  * (a new category goes last among its siblings), behind every position the others read. Its
  * names and slugs carry a fresh tag, so the checks are presence and absence of its own rows, never
  * the whole list. The top-level category is hidden at the end — through the API if the test
@@ -33,6 +34,15 @@ import {
  * (#145, ADR-0164; 145-10) shows the rename first, with the operator and the names before and
  * after.
  */
+
+/** The seed's five (N07 §2.1, #408, ADR-0231) in its order, each with its 범위 설명. */
+const SEED_FIVE = new Map([
+  ['politics', '선거, 정책 발표, 법안 처리, 공공기관 결정'],
+  ['economy', '경제지표, 기업 실적, 제품·사업 발표, 기업 인사'],
+  ['society', '수능, 입시, 교통, 주요 사회 일정'],
+  ['tech', 'AI, 기술 발표, 게임·기기 출시'],
+  ['culture', '영화, 음악, 방송, 시상식'],
+]);
 
 /** `{ data }` out of the success envelope, the body in the message on a failure. */
 async function dataOf<T>(response: APIResponse): Promise<T> {
@@ -271,15 +281,17 @@ test.describe('카테고리 관리 (#17)', () => {
   });
 
   /**
-   * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6): every category the seed
-   * made — as every one production had before migration 0095 — is off with no 범위 설명 (AC1), and
-   * so is a new one; sports is left out, with no 켜기 (M15-D1). On this run's own top-level category
-   * the admin turns 자동 생성 on after a confirmation and off again, and writes a 범위 설명: the row shows
-   * each (AC3), and each change is a 변경 기록 row with the admin and the values before and after
-   * (AC2). Members' lists carry neither. Only this run's category is changed, and it is hidden at
-   * the end.
+   * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6): the seed's five (#408,
+   * ADR-0231) start on, each with the plan's 주요 대상 as its 범위 설명, and a new category starts off
+   * with none (AC1). Sports is left out, with no 켜기 (M15-D1): the seed has no sports category any
+   * more, so this run makes the slug `sports` a sub-category of its own top-level one — never in
+   * the header's row, and hidden at once — unless an earlier run left it under its own.
+   * On this run's own top-level category the admin turns 자동 생성
+   * on after a confirmation and off again, and writes a 범위 설명: the row shows each (AC3), and each
+   * change is a 변경 기록 row with the admin and the values before and after (AC2). Members' lists
+   * carry neither. Only this run's categories are changed, and they are hidden at the end.
    */
-  test('카테고리마다 자동 생성 허용은 꺼진 채로 시작하고, 관리자가 켜고 끄고 범위 설명을 쓰면 화면과 변경 기록에 남는다', async ({
+  test('시드 카테고리는 자동 생성 허용이 켜진 채로, 새 카테고리는 꺼진 채로 시작하고, 관리자가 켜고 끄고 범위 설명을 쓰면 화면과 변경 기록에 남는다', async ({
     admin,
     page,
     request,
@@ -289,13 +301,22 @@ test.describe('카테고리 관리 (#17)', () => {
     const scope = '선거, 정책 발표, 법안 처리, 공공기관 결정';
 
     try {
-      // --- AC1: every category the seed made starts off, with no 범위 설명.
-      const seeded = (await adminCategories(admin)).filter((row) => !row.slug.startsWith('e2e-'));
-      expect(seeded.length).toBeGreaterThan(0);
+      // --- AC1: the seed's five are on, each with N07 §2.1's 주요 대상 (#408, ADR-0231).
+      const seeded = (await adminCategories(admin)).filter((row) => SEED_FIVE.has(row.slug));
       expect(
-        seeded.filter((row) => row.autoGenerationAllowed || row.scopeDescription !== null),
-      ).toEqual([]);
-      // A new one too.
+        seeded.map(({ slug, autoGenerationAllowed, scopeDescription }) => ({
+          slug,
+          autoGenerationAllowed,
+          scopeDescription,
+        })),
+      ).toEqual(
+        [...SEED_FIVE].map(([slug, scopeDescription]) => ({
+          slug,
+          autoGenerationAllowed: true,
+          scopeDescription,
+        })),
+      );
+      // A new one starts off, with none.
       const made = await dataOf<AdminCategory>(
         await admin.post('/api/v1/admin/categories', {
           data: {
@@ -307,38 +328,47 @@ test.describe('카테고리 관리 (#17)', () => {
         }),
       );
       expect(made).toMatchObject({ autoGenerationAllowed: false, scopeDescription: null });
+      // Sports: a sub-category of this run's (or left under an earlier run's), so it is never in
+      // the header's row, and hidden at once, so no member list shows it but for that moment.
+      let sports = (await adminCategories(admin)).find((row) => row.slug === 'sports');
+      if (sports === undefined) {
+        sports = await dataOf<AdminCategory>(
+          await admin.post('/api/v1/admin/categories', {
+            data: {
+              slug: 'sports',
+              nameKo: `스포츠 ${tag}`,
+              parentId: made.id,
+              expectedAccountId: await accountIdOf(admin),
+            },
+          }),
+        );
+      }
+      await hideIfShown(admin, 'sports');
 
       await signIn(page, adminAccount.email, adminAccount.password);
       await page.goto('/admin/categories');
       await expect(page.getByTestId('admin-categories-hint-auto-generation')).toHaveText(
         copy.adminCategoriesHintAutoGeneration,
       );
-      // A seed row on screen reads off too.
-      const first = seeded.find((row) => row.parentId === null)!;
-      await expect(page.getByTestId(`admin-category-auto-generation-${first.slug}`)).toHaveText(
-        copy.adminCategoryAutoGenerationOffTag,
+      // A seed row on screen reads on, with its 범위 설명.
+      const [firstSlug, firstScope] = [...SEED_FIVE][0]!;
+      await expect(page.getByTestId(`admin-category-auto-generation-${firstSlug}`)).toHaveText(
+        copy.adminCategoryAutoGenerationOnTag,
       );
-      // Sports is left out (M15-D1, ADR-0229 I-4): each seed category that is sports — the seed's
-      // tree has them until P15 (#408) replaces it — reads 제외(스포츠) with no 켜기, and the API
-      // refuses to turn one on.
-      const parentSlug = (row: AdminCategory) =>
-        seeded.find((other) => other.id === row.parentId)?.slug;
-      const sports = seeded.filter((row) => isSportsCategory(row.slug, parentSlug(row)));
-      for (const row of sports) {
-        await expect(page.getByTestId(`admin-category-auto-generation-${row.slug}`)).toHaveText(
-          copy.adminCategoryAutoGenerationSportsTag,
-        );
-        await expect(page.getByTestId(`admin-category-auto-generation-on-${row.slug}`)).toHaveCount(
-          0,
-        );
-      }
-      for (const row of sports.slice(0, 1)) {
-        const refusedSports = await admin.put(
-          `/api/v1/admin/categories/${String(row.id)}/auto-generation`,
-          { data: { allowed: true, expectedAccountId: await accountIdOf(admin) } },
-        );
-        expect(refusedSports.status()).toBe(400);
-      }
+      await expect(page.getByTestId(`admin-category-range-${firstSlug}`)).toHaveText(
+        `${copy.adminCategoryScope}: ${firstScope}`,
+      );
+      // Sports is left out (M15-D1, ADR-0229 I-4): its row reads 제외(스포츠) with no 켜기, and the
+      // API refuses to turn it on.
+      await expect(page.getByTestId('admin-category-auto-generation-sports')).toHaveText(
+        copy.adminCategoryAutoGenerationSportsTag,
+      );
+      await expect(page.getByTestId('admin-category-auto-generation-on-sports')).toHaveCount(0);
+      const refusedSports = await admin.put(
+        `/api/v1/admin/categories/${String(sports.id)}/auto-generation`,
+        { data: { allowed: true, expectedAccountId: await accountIdOf(admin) } },
+      );
+      expect(refusedSports.status()).toBe(400);
       const badge = page.getByTestId(`admin-category-auto-generation-${top.slug}`);
       const range = page.getByTestId(`admin-category-range-${top.slug}`);
       await expect(badge).toHaveText(copy.adminCategoryAutoGenerationOffTag);

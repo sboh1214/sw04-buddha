@@ -1270,8 +1270,12 @@ export interface CreateOpenMarketOptions {
    * ADR-0066) opens `/?category=<slug>&sort=newest`: the market it just opened is on that first
    * page only while fewer than a page of others are opened in the category meanwhile, which the
    * default category cannot promise while other workers run. Such a spec takes a category no
-   * other spec uses: 2 is home.spec's (its 관심 시장 test, and its 개장 예정 section's, whose
-   * market is never opened, ADR-0210), 3 is market.spec's AC 1.
+   * other spec uses: 2 is home.spec's (its 관심 시장 test), 3 is market.spec's AC 1. The one other
+   * market in 2 is seed-categories.spec's (#408 — the seed's weather markets are under 사회·교육,
+   * the seed's third, so its 경로 표시 check needs that category): one market a run and width,
+   * opened before or after home.spec's two, which the 신규 list's first page holds either way.
+   * The run's own tree (`E2E_TREE`, at `e2eTreePosition`) has no market but its specs' —
+   * home.spec's 개장 예정 market and seed-categories.spec's, under its sub-category.
    */
   topLevelCategory?: number;
   /**
@@ -1735,11 +1739,10 @@ export async function openThroughReview(
  * A 개장 예정 market (#21, ADR-0100): approved an hour before its scheduled open, its close two
  * hours after that — the market an operator's cancel takes (#20, ADR-0117) and a member may watch
  * (#89). cancel.spec.ts' and market-notifications.spec.ts'. `topLevelCategory` and `group` are
- * `createOpenMarket`'s: home.spec.ts files one under its own category to find it in the home's
- * 개장 예정 section (ADR-0210), on 마감 임박 — first on a database seeded since ADR-0227 (the seed
- * inserts drafts only, so the section holds only what specs made), not always on one seeded
- * before it and kept between runs (its seed 개장 예정 markets stay until their close), so that
- * spec checks the order against the API and presses the section's 더 보기 until the card shows.
+ * `createOpenMarket`'s: home.spec.ts files one under E2E_TREE's sub-category to find it in the
+ * home's 개장 예정 section (ADR-0210), on 마감 임박 — first there, as no other spec makes one there
+ * and the seed files none; that spec still checks the order against the API and presses the
+ * section's 더 보기 until the card shows.
  */
 export async function createScheduledMarket(
   admin: APIRequestContext,
@@ -3215,6 +3218,65 @@ export async function marketCategoryOf(
     throw new Error('no active category: run `pnpm db:seed` (the specs file under its tree)');
   }
   return { top, leaf: categories.find((row) => row.parentId === top.id) ?? top };
+}
+
+/** The e2e run's own top-level category with a sub-category (`ensureCategoryTree`). */
+export const E2E_TREE = {
+  top: { slug: 'e2e-tree', nameKo: 'E2E 분류' },
+  sub: { slug: 'e2e-tree-sub', nameKo: 'E2E 하위' },
+} as const;
+
+/**
+ * Makes the e2e run's own top-level category with one sub-category (E2E_TREE), through the admin
+ * API as an operator would (#17), unless an earlier run made them; shown again if hidden. The
+ * seed's tree has no sub-category since ADR-0231 (#408: N07 §2.1's five alone), so the specs that
+ * pick a category at either level — an interest (#57-7), a proposal's wish (ADR-0041) — find this
+ * one (`globalSetup`), and so do the two that file a market under a sub-category, the deployed
+ * site's shape until its reset (M15-Q6): home.spec's 개장 예정 section and seed-categories.spec's
+ * 경로 표시 '상위 › 하위' (`e2eTreePosition`). It goes after the seed's five, behind every
+ * position `topLevelCategory` reads otherwise, and no other market is filed under it.
+ */
+export async function ensureCategoryTree(admin: APIRequestContext): Promise<void> {
+  type Row = Category & { isActive: boolean };
+  const list = async () => unwrap<Row[]>(await admin.get('/api/v1/admin/categories'));
+  const ensure = async (
+    { slug, nameKo }: { slug: string; nameKo: string },
+    parentId: number | null,
+  ): Promise<Row> => {
+    let row = (await list()).find((category) => category.slug === slug);
+    if (row === undefined) {
+      row = await unwrap<Row>(
+        await admin.post('/api/v1/admin/categories', {
+          data: { slug, nameKo, parentId, expectedAccountId: await accountIdOf(admin) },
+        }),
+      );
+    }
+    if (!row.isActive) {
+      await unwrap(
+        await admin.post(`/api/v1/admin/categories/${String(row.id)}/show`, {
+          data: { expectedAccountId: await accountIdOf(admin) },
+        }),
+      );
+    }
+    return row;
+  };
+  const top = await ensure(E2E_TREE.top, null);
+  await ensure(E2E_TREE.sub, top.id);
+}
+
+/**
+ * E2E_TREE's place among the public list's top-level categories, for `topLevelCategory`: a market
+ * made there goes under its sub-category (`marketCategoryOf`). The global setup makes it after the
+ * seed's five and no spec moves it; the top-level categories other specs make go after it, so the
+ * place holds while they run. The caller still checks the market's `categorySlug`.
+ */
+export async function e2eTreePosition(admin: APIRequestContext): Promise<number> {
+  const categories = await unwrap<Category[]>(await admin.get('/api/v1/categories'));
+  const position = categories
+    .filter((row) => row.parentId === null)
+    .findIndex((row) => row.slug === E2E_TREE.top.slug);
+  if (position < 0) throw new Error('no E2E_TREE: the global setup makes it (ensureCategoryTree)');
+  return position;
 }
 
 /**

@@ -9,22 +9,19 @@
 // table created by migrations, which is all the seed needs.
 import { randomUUID } from 'node:crypto';
 import {
-  ALL_CATEGORY_SLUGS,
   AUTH_USER_NAME,
   NO_EMAIL_DOMAIN,
   type MarketStatus,
   SEED_ADMIN_GRANT_REASON,
-  type CategorySlug,
-  SUBCATEGORY_SLUGS,
-  type SubcategorySlug,
   isNoEmailAddress,
 } from '@buddha/shared';
 import { hashPassword } from 'better-auth/crypto';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { ensureMarketMakerAccount } from './account-types.js';
 import { closeDb, createDb, type Db } from './client.js';
 import { loadRootEnv } from './env.js';
 import type { MarketRowWrite } from './market-stats.js';
+import { SEED_CATEGORIES } from './seed-categories.js';
 import { seedDisplayMarkets } from './seed-display.js';
 import { SEED_MARKETS, seedScheduledOpenAt } from './seed-markets.js';
 import {
@@ -33,7 +30,7 @@ import {
   insertSeedSources,
   insertSeedTags,
   lockSeed,
-  seedLeafCategoryIds,
+  seedMarketCategoryIds,
   seedMarketsInsertable,
   seedRuleColumns,
   seedTimeColumns,
@@ -58,134 +55,48 @@ import {
   user,
 } from './schema/index.js';
 
-/**
- * The tree a fresh database starts with: PLAN 1.3's top-level categories, then 정치 and 스포츠
- * (ADR-0209; D10, ADR-0047 O-16), spaced by ten. Initial data only — from the first seed on, the
- * operators keep the tree on `/admin/categories` (#17): they add, rename, reorder and hide, and the
- * seed never changes a row that exists (`seedCategories`); a row added here later is inserted at
- * its place on the next deploy.
- */
-const CATEGORIES: readonly { slug: CategorySlug; nameKo: string; sortOrder: number }[] = [
-  { slug: 'economy', nameKo: '경제', sortOrder: 10 },
-  { slug: 'culture', nameKo: '문화', sortOrder: 20 },
-  { slug: 'entertainment', nameKo: '엔터테인먼트', sortOrder: 30 },
-  { slug: 'tech', nameKo: '테크', sortOrder: 40 },
-  { slug: 'weather', nameKo: '날씨', sortOrder: 50 },
-  { slug: 'politics', nameKo: '정치', sortOrder: 60 },
-  { slug: 'sports', nameKo: '스포츠', sortOrder: 70 },
-];
-
-/**
- * The second level, one Korean name per slug in `SUBCATEGORY_SLUGS` (shared enums.ts, which is
- * also where the two-level rule is written down). `satisfies` over every leaf slug: a slug added
- * to the shared list without a name here fails to compile rather than seeding a nameless row.
- * The starting order within a parent is the order of the shared tuple, spaced by ten like the
- * parents.
- */
-const SUBCATEGORY_NAMES = {
-  housing: '주택',
-  jobs: '일자리',
-  fx: '환율',
-  rates: '금리',
-  prices: '물가',
-  stocks: '증시',
-  exports: '수출',
-  books: '출판',
-  exhibitions: '전시',
-  performances: '공연',
-  food: '음식',
-  movies: '영화',
-  music: '음악',
-  tv: '방송',
-  games: '게임',
-  ai: 'AI',
-  devices: '기기·통신',
-  semiconductors: '반도체',
-  space: '우주',
-  temperature: '기온',
-  rain: '강수',
-  typhoons: '태풍',
-  'air-quality': '대기질',
-  assembly: '국회',
-  government: '정부',
-  diplomacy: '외교',
-  baseball: '야구',
-  football: '축구',
-  basketball: '농구',
-  volleyball: '배구',
-} as const satisfies Record<SubcategorySlug, string>;
-
 /** better-auth looks a credential account up by (providerId 'credential', accountId = user id). */
 const CREDENTIAL_PROVIDER = 'credential';
 
 /**
- * Inserts the seed tree's missing rows and leaves every other row alone (#17, ADR-0096): a
- * category an admin renamed, reordered or hid keeps its name, place and `is_active` through every
- * deploy's seed. `ON CONFLICT DO NOTHING` with no target, so a row is skipped on either key — its
- * slug exists (the usual case: every seed after the first), or a sibling already has its name
- * (`categories_parent_name_ko_unique`, a seed slug added later that an admin got to first). A
- * fresh database gets the whole tree; a seed slug missing from an existing one is inserted at its
- * seed place, which the admins can move. A deploy's seed never fails on the operators' tree: a
- * skipped row is reported, and its sub-categories with it when it is a parent, and a seed market
- * filed under it is skipped too (`seedMarkets`). A seed parent is only ever a top-level row: the
- * operators may make any slug at any level (D10), so a seed parent's slug they made a leaf — a
- * `sports` under 엔터테인먼트, say, before ADR-0209 seeded one — gets no seed leaves under it (that
- * would be a third level); its leaves are reported as missing instead.
+ * The seed's category tree (SEED_CATEGORIES, ADR-0231) goes in whole into a database with no
+ * category at all — a fresh one, or one a reset emptied (RESET.md) — and nothing of it goes into
+ * a database that has any category: that tree is the operators' (#17, ADR-0096), the deployed
+ * site's seven top-level categories and their sub-categories among them (M15-Q6 '재초기화 뒤부터'),
+ * and the seed neither changes a row of it nor adds a row to it — not a missing seed slug, not a
+ * new top-level category. Under the seed lock, so two seeds at once insert it once; one INSERT,
+ * so a seed that stops leaves the whole tree or none of it. `ON CONFLICT DO NOTHING` with no
+ * target as a backstop: a row an admin made in the same instant on an empty database (no route
+ * waits on the seed lock) is skipped on either key, not failed on, and the line below counts it.
+ * The rows carry their 자동 생성 허용 and 범위 설명 (ADR-0229's two columns) as the plan gives them;
+ * no admin record is written — they are the rows' first values, not an admin's change.
  */
 async function seedCategories(db: Db): Promise<void> {
-  // Parents first, then the leaves under them. Only an inserted row comes back from RETURNING,
-  // so a leaf's `parent_id` is read back by slug — the slug never changes once made (#17) — from
-  // the top-level rows alone.
-  const parents = await db
-    .insert(categories)
-    .values(CATEGORIES.map((category) => ({ ...category, parentId: null })))
-    .onConflictDoNothing()
-    .returning({ id: categories.id });
-  const parentSlugs = CATEGORIES.map((category) => category.slug);
-  const parentRows = await db
-    .select({ id: categories.id, slug: categories.slug })
-    .from(categories)
-    .where(and(inArray(categories.slug, parentSlugs), isNull(categories.parentId)));
-  const parentIds = new Map(parentRows.map((row) => [row.slug, row.id]));
-
-  const leaves = CATEGORIES.flatMap((parent) => {
-    const parentId = parentIds.get(parent.slug);
-    if (parentId === undefined) return [];
-    return SUBCATEGORY_SLUGS[parent.slug].map((slug, index) => ({
-      slug,
-      nameKo: SUBCATEGORY_NAMES[slug],
-      sortOrder: (index + 1) * 10,
-      parentId,
-    }));
+  const outcome = await db.transaction(async (tx) => {
+    await lockSeed(tx);
+    const [existing] = await tx.select({ id: categories.id }).from(categories).limit(1);
+    if (existing) return { inserted: undefined };
+    const rows = await tx
+      .insert(categories)
+      .values(SEED_CATEGORIES.map((category) => ({ ...category, parentId: null })))
+      .onConflictDoNothing()
+      .returning({ id: categories.id });
+    return { inserted: rows.length };
   });
-  const insertedLeaves =
-    leaves.length === 0
-      ? []
-      : await db
-          .insert(categories)
-          .values(leaves)
-          .onConflictDoNothing()
-          .returning({ id: categories.id });
-
-  const present = new Set(
-    (
-      await db
-        .select({ slug: categories.slug })
-        .from(categories)
-        .where(inArray(categories.slug, [...ALL_CATEGORY_SLUGS]))
-    ).map((row) => row.slug),
-  );
-  const missing = ALL_CATEGORY_SLUGS.filter((slug) => !present.has(slug));
-  for (const slug of missing) {
+  if (outcome.inserted === undefined) {
+    console.log(
+      "[db:seed] categories: the database has its tree already — none inserted, none changed; the tree is the operators' (관리자 → 카테고리, ADR-0231)",
+    );
+    return;
+  }
+  const skipped = SEED_CATEGORIES.length - outcome.inserted;
+  if (skipped > 0) {
     console.warn(
-      `[db:seed] category ${slug}: not seeded — a sibling already has its name, or its parent is not there; the tree is the operators' (관리자 → 카테고리)`,
+      `[db:seed] categories: ${String(skipped)} not seeded — a category made meanwhile already has its slug or name; the tree is the operators' (관리자 → 카테고리)`,
     );
   }
-  const inserted = parents.length + insertedLeaves.length;
   console.log(
-    `[db:seed] categories: ${String(inserted)} inserted, ${String(
-      ALL_CATEGORY_SLUGS.length - inserted - missing.length,
-    )} already there and left as the operators keep them`,
+    `[db:seed] categories: ${String(outcome.inserted)} inserted into an empty tree (ADR-0231: the five of N07 §2.1, 자동 생성 허용 on)`,
   );
 }
 
@@ -657,13 +568,14 @@ type SeedMarketOutcome =
  * have inserted with the market. The rule and time fills move `updated_at`, on the database
  * clock.
  *
- * A seed market whose category is not a leaf of the tree — `seedCategories` skipped its slug
- * because an operator's sibling took the name or its parent was not there, or the operators made
- * that slug a top-level category of their own — is skipped with a warning: like the categories, a
- * deploy's seed never fails on the operators' tree, and a seed market is filed under a leaf only.
+ * A seed market is filed under the top-level category its slug names, one with no sub-category
+ * (`seedMarketCategoryIds`, ADR-0231). One whose category is not there so — the database has an
+ * older tree the seed did not replace (`seedCategories`), or an operator made the slug a
+ * sub-category or gave it sub-categories — is skipped with a warning: like the categories, a
+ * deploy's seed never fails on the operators' tree.
  */
 async function seedMarkets(db: Db, adminId: string, insert: boolean): Promise<void> {
-  const categoryIds = await seedLeafCategoryIds(db);
+  const categoryIds = await seedMarketCategoryIds(db);
 
   // One read of the database clock for the staleness report below and for the scheduled open of
   // every market this run writes (`seedScheduledOpenAt`, #22); a re-run that inserts nothing
@@ -779,7 +691,7 @@ async function seedMarkets(db: Db, adminId: string, insert: boolean): Promise<vo
 
       // A database in use gets no new seed market (ADR-0227): only a fresh or reset one does.
       if (!insert) return { kind: 'in-use' };
-      // `seedCategories` ran first and skipped only what the operators' tree blocks.
+      // `seedCategories` ran first: the seed's tree in an empty database, the operators' otherwise.
       const categoryId = categoryIds.get(seed.category);
       if (categoryId === undefined) return { kind: 'no-category' };
 
@@ -842,7 +754,7 @@ async function seedMarkets(db: Db, adminId: string, insert: boolean): Promise<vo
     }
     if (outcome.kind === 'no-category') {
       console.warn(
-        `[db:seed] market ${seed.slug}: not seeded — its category "${seed.category}" is not in the tree (a sibling already has its name, or its parent is not there, or it is not a leaf); the tree is the operators' (관리자 → 카테고리)`,
+        `[db:seed] market ${seed.slug}: not seeded — its category "${seed.category}" is not in the tree as a top-level category with no sub-category; the tree is the operators' (관리자 → 카테고리)`,
       );
       continue;
     }

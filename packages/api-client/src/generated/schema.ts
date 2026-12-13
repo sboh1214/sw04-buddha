@@ -149,7 +149,7 @@ export type paths = {
             cookie?: never;
         };
         get?: never;
-        /** 자동 생성 허용 (#407): let the automatic generator file questions under this category (allowed true) or not. Every category starts off. Any category, hidden ones too — the generator also skips one no new market may be filed under — but sports (the slug sports or under it, M15-D1): turning it on is VALIDATION_ERROR naming allowed. The value it has already changes and records nothing */
+        /** 자동 생성 허용 (#407): let the automatic generator file questions under this category (allowed true) or not. A new category starts off; the five the seed puts into an empty tree start on (ADR-0231). Any category, hidden ones too — the generator also skips one no new market may be filed under — but sports (the slug sports or under it, M15-D1): turning it on is VALIDATION_ERROR naming allowed. The value it has already changes and records nothing */
         put: operations["adminSetCategoryAutoGeneration"];
         post?: never;
         delete?: never;

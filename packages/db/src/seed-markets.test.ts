@@ -1,11 +1,11 @@
 import {
+  CATEGORY_SLUGS,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   type ExcludedTextHit,
   LEAD_CLOSE_GAP_UNDECIDED,
   MARKET_SLUG_PATTERN,
   MARKET_TAGS_MAX,
   MARKET_TAGS_MIN,
-  SUBCATEGORY_SLUGS,
   createMarketBodySchema,
   findExcludedText,
   marketTagsSchema,
@@ -79,14 +79,14 @@ function allScreenTexts(market: ScreenCopy): { field: ScreenField; text: string 
 }
 
 describe('seed market copy (#125)', () => {
-  it('has 55 markets with unique, valid slugs filed under a leaf category', () => {
-    expect(SEED_MARKETS).toHaveLength(55);
+  it("has 49 markets with unique, valid slugs, each filed under one of the seed's five categories (ADR-0231)", () => {
+    expect(SEED_MARKETS).toHaveLength(49);
     const slugs = SEED_MARKETS.map((market) => market.slug);
     expect(new Set(slugs).size).toBe(slugs.length);
-    const leaves = new Set<string>(Object.values(SUBCATEGORY_SLUGS).flat());
+    const five = new Set<string>(CATEGORY_SLUGS);
     for (const market of SEED_MARKETS) {
       expect(market.slug).toMatch(MARKET_SLUG_PATTERN);
-      expect(leaves.has(market.category), market.slug).toBe(true);
+      expect(five.has(market.category), market.slug).toBe(true);
       expect(Number.isNaN(Date.parse(market.closeAt)), market.slug).toBe(false);
       expect(Number.isNaN(Date.parse(market.eventDeadline)), market.slug).toBe(false);
     }
@@ -144,7 +144,8 @@ function openItemsOf(market: SeedMarket, now: Date, leadCloseGapMinutes: number 
     scheduledOpenAt: seedScheduledOpenAt(new Date(market.closeAt), now).toISOString(),
     // Seed data: the open items as they stood before #400 (M15-D40), as the seed writes it.
     legacyOpenItems: true,
-    // The seed files it under a leaf and gives it its tags (`seedMarkets`).
+    // The seed files it under one of its five, which have no sub-category (ADR-0231), and gives
+    // it its tags (`seedMarkets`).
     categorySelectable: true,
     tagCount: market.tags.length,
     leadCloseGapMinutes,
@@ -256,13 +257,6 @@ describe('seed market rule items (#23, ADR-0097)', () => {
         '대한민국 정책브리핑 보도자료',
         '국방부 공동성명 게시판(한미안보협의회의 공동성명 전문)',
       ],
-      'korea-men-basketball-world-cup-qualify-2027': [
-        'FIBA 공식 홈페이지 2027 농구 월드컵 아시아 예선 본선 진출 팀 안내(Qualified Teams)',
-      ],
-      'kbl-seoul-samsung-sole-first-jan-31-2027': ['다음스포츠(Daum) KBL 기록'],
-      'vleague-women-gs-caltex-first-after-round-3-2027': ['다음스포츠(Daum) V-리그 여자부 기록'],
-      'acl-elite-jeonbuk-round-of-16-2027': ['전북 현대 모터스 공식 홈페이지'],
-      'acl-two-fc-seoul-quarter-final-2027': ['FC서울 공식 홈페이지 경기 일정/결과'],
       'oscar-99-jeon-doyeon-actress-nomination-2027': [
         '아카데미(AMPAS) 보도자료실(Academy Press Office)',
         '연합뉴스 연예 기사 목록',
@@ -406,30 +400,6 @@ const EXPECTED_TIMES: Record<string, { announcement: string | null; judgement: s
     announcement: null,
     judgement: '2027-02-01T01:00:00Z',
   },
-  'korea-men-basketball-world-cup-qualify-2027': {
-    announcement: '2027-02-28T15:00:00Z',
-    judgement: '2027-03-04T01:00:00Z',
-  },
-  'kbl-seoul-samsung-sole-first-jan-31-2027': {
-    announcement: '2027-01-28T10:00:00Z',
-    judgement: '2027-02-01T01:00:00Z',
-  },
-  'vleague-women-gs-caltex-first-after-round-3-2027': {
-    announcement: '2027-01-12T10:00:00Z',
-    judgement: '2027-01-13T01:00:00Z',
-  },
-  'acl-elite-jeonbuk-round-of-16-2027': {
-    announcement: '2027-02-16T10:00:00Z',
-    judgement: '2027-02-18T01:00:00Z',
-  },
-  'acl-two-fc-seoul-quarter-final-2027': {
-    announcement: '2027-02-16T15:00:00Z',
-    judgement: '2027-03-04T01:00:00Z',
-  },
-  'kbo-2027-fa-all-22-signed-by-jan-31-2027': {
-    announcement: null,
-    judgement: '2027-02-02T01:00:00Z',
-  },
   'oscar-99-jeon-doyeon-actress-nomination-2027': {
     announcement: '2027-01-20T15:00:00Z',
     judgement: '2027-01-26T01:00:00Z',
@@ -538,9 +508,10 @@ describe('seed market times (#22, ADR-0098)', () => {
       ),
     ).toEqual(EXPECTED_TIMES);
     // '없음' where the publisher has no calendar: observations, ad-hoc announcements, data with no
-    // stated time (#172 item 13).
+    // stated time (#172 item 13). 36 before ADR-0231 left out the six 스포츠 markets, one of them
+    // without a release (KBO's FA signings).
     expect(SEED_MARKETS.filter((market) => market.scheduledAnnouncementAt === null)).toHaveLength(
-      36,
+      35,
     );
   });
 
@@ -628,6 +599,42 @@ describe('seed market times (#22, ADR-0098)', () => {
         expect(minuteOf(opens.toISOString()), label).toBeLessThan(minuteOf(market.closeAt));
       }
     }
+  });
+});
+
+describe("seed markets in N07 §2.1's five categories (#408, ADR-0231)", () => {
+  /** ADR-0209's six 스포츠 markets, left out since M15-D1. */
+  const SPORTS = [
+    'korea-men-basketball-world-cup-qualify-2027',
+    'kbl-seoul-samsung-sole-first-jan-31-2027',
+    'vleague-women-gs-caltex-first-after-round-3-2027',
+    'acl-elite-jeonbuk-round-of-16-2027',
+    'acl-two-fc-seoul-quarter-final-2027',
+    'kbo-2027-fa-all-22-signed-by-jan-31-2027',
+  ];
+
+  it('files each under one of the five, by the legacy sub-category it was written under', () => {
+    const count = (category: string) =>
+      SEED_MARKETS.filter((market) => market.category === category).length;
+    expect(Object.fromEntries(CATEGORY_SLUGS.map((slug) => [slug, count(slug)]))).toEqual({
+      politics: 6,
+      economy: 11,
+      society: 9,
+      tech: 9,
+      culture: 14,
+    });
+  });
+
+  it('tags every 사회·교육 market 날씨, first, and no other one: the weather markets (인수 조건 2)', () => {
+    for (const market of SEED_MARKETS) {
+      expect(market.tags.includes('날씨'), market.slug).toBe(market.category === 'society');
+      if (market.category === 'society') expect(market.tags[0], market.slug).toBe('날씨');
+    }
+  });
+
+  it('lists no sports market (M15-D1)', () => {
+    const slugs = new Set(SEED_MARKETS.map((market) => market.slug));
+    for (const slug of SPORTS) expect(slugs.has(slug), slug).toBe(false);
   });
 });
 

@@ -503,7 +503,9 @@ describe('the 범위 설명', () => {
   });
 
   it('says what the switch does in the plan’s words, with sports out of the first scope', () => {
-    expect(copy.adminCategoriesHintAutoGeneration).toContain('처음에는 모두 꺼져');
+    // A new category starts off; the seed's five start on (ADR-0231), so the hint says no more.
+    expect(copy.adminCategoriesHintAutoGeneration).toContain('새로 만든 카테고리는 꺼진 채로 시작');
+    expect(copy.adminCategoriesHintAutoGeneration).not.toContain('모두 꺼져');
     expect(copy.adminCategoriesHintAutoGeneration).toContain(
       `스포츠(주소 ${SPORTS_CATEGORY_SLUG}와 그 하위 카테고리)`,
     );

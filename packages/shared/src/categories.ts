@@ -71,7 +71,8 @@ export const categoryScopeDescriptionSchema = z
 
 /**
  * 스포츠, left out of automatic generation (M15-D1 '생성기는 스포츠를 다루지 않음'; N07 §2.1 '스포츠는
- * 이번 초기 자동 상장 범위에서 제외한다'; ADR-0229 I-4): the seed's sports category (ADR-0209) and
+ * 이번 초기 자동 상장 범위에서 제외한다'; ADR-0229 I-4): the legacy seed tree's sports category
+ * (ADR-0209; the deployed site's until its reset — the seed's tree since ADR-0231 has none) and
  * every sub-category under it, known by slug — fixed at creation, so a rename keeps it out.
  */
 export const SPORTS_CATEGORY_SLUG = 'sports';
@@ -120,9 +121,10 @@ export const adminCategorySchema = z
     /** Markets filed under this category itself, in any status (not its sub-categories'). */
     marketCount: z.number().int(),
     /**
-     * 자동 생성 허용 (#407): whether the automatic generator may file questions here. Off unless an
-     * admin turned it on; the generator also skips a category no new market may be filed under
-     * (hidden, under a hidden parent, or with a shown sub-category).
+     * 자동 생성 허용 (#407): whether the automatic generator may file questions here. A new
+     * category starts off, and so does one there before migration 0095; the seed's five on a fresh
+     * or reset database start on (ADR-0231). The generator also skips a category no new market may
+     * be filed under (hidden, under a hidden parent, or with a shown sub-category).
      */
     autoGenerationAllowed: z.boolean(),
     /** 범위 설명 (#407): what the category covers (N07 §2.1 주요 대상), or null when none is written. */

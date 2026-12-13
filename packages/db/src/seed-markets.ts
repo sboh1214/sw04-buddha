@@ -1,5 +1,5 @@
 import {
-  type AnyCategorySlug,
+  type CategorySlug,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   type MarketSource,
   floorToMinute,
@@ -10,8 +10,11 @@ import {
  * CLI (seed-markets.test.ts).
  */
 export interface SeedMarket {
-  /** Almost always a leaf: a card's header names it, and the parent lists it too. */
-  category: AnyCategorySlug;
+  /**
+   * One of the seed's five top-level categories (SEED_CATEGORIES, ADR-0231), which have no
+   * sub-category: a market is filed under it, and a card's header names it.
+   */
+  category: CategorySlug;
   slug: string;
   /**
    * 질문: a comparison word it has is one of its YES condition's — '넘을까?' and '이상일까?' differ
@@ -131,15 +134,21 @@ export const SEED_RULE_NO_DELAY_NO = '늦어진 것만으로 NO로 판정하지 
  * price, unemployment, first snow, October rain, November cold; Q-M3-4): their times are still the
  * true schedule of the event they ask about.
  *
- * Then 41 Korean markets on events still open on 2026-12-04 (ADR-0209), for the deployed site
- * to have real markets to open: economy, 정치, 스포츠, entertainment, tech, weather and culture,
- * each event, name, figure and schedule checked against its publisher on that day, closing from
- * 2026-12-15 to 2027-03-31. They follow the same rules as the 14 — drafts, every rule item and
- * time, no liquidity setting — and an operator still checks and approves each before it opens.
+ * Then 35 Korean markets on events still open on 2026-12-04 (ADR-0209), for the deployed site
+ * to have real markets to open: economy, 정치, entertainment, tech, weather and culture, each event,
+ * name, figure and schedule checked against its publisher on that day, closing from 2026-12-15 to
+ * 2027-03-31. They follow the same rules as the 14 — drafts, every rule item and time, no
+ * liquidity setting — and an operator still checks and approves each before it opens.
+ *
+ * Since ADR-0231 (N07 §2.1, M15-D1) each is filed under one of the seed's five categories, by the
+ * legacy sub-category it was written under: 경제's under 경제·기업; 정치's under 정치·정책; 테크's and
+ * 게임 under 과학·IT; 문화's and 엔터테인먼트's other three under 문화·엔터; 날씨's under 사회·교육 with
+ * the tag 날씨 first. The six 스포츠 markets ADR-0209 added are gone: sports is out of the seed.
+ * The deployed site's markets keep the categories they have (M15-Q6): the seed changes no row.
  */
 export const SEED_MARKETS: readonly SeedMarket[] = [
   {
-    category: 'rates',
+    category: 'economy',
     slug: 'bok-october-rate-cut-2026',
     title: '10월 한국은행 금융통화위원회에서 기준금리가 인하될까?',
     description:
@@ -169,7 +178,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'prices',
+    category: 'economy',
     slug: 'cpi-september-2026-above-2pct',
     title: '9월 소비자물가 상승률(전년 동월 대비)이 2.0% 이상으로 발표될까?',
     description:
@@ -198,7 +207,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'fx',
+    category: 'economy',
     slug: 'krw-usd-yearend-2026-above-1400',
     title: '올해 마지막 거래일 원/달러 환율 종가가 1,400원 이상일까?',
     description:
@@ -231,7 +240,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'housing',
+    category: 'economy',
     slug: 'seoul-apartment-price-november-2026-up',
     title: '11월 서울 아파트 매매가격지수가 전월 대비 상승할까?',
     description:
@@ -261,7 +270,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'jobs',
+    category: 'economy',
     slug: 'unemployment-october-2026-below-3pct',
     title: '10월 실업률(계절조정)이 3.0% 미만으로 발표될까?',
     description:
@@ -290,7 +299,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'rain',
+    category: 'society',
     slug: 'seoul-first-snow-before-nov-20-2026',
     title: '서울의 올해 첫눈이 11월 20일 이전에 관측될까?',
     description:
@@ -307,7 +316,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '관측 발표가 늦어지거나 미뤄지면 발표를 기다려 판정하며, 관측 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 사건 기한 안에 관측된 첫눈은 발표가 기한 뒤에 나와도 인정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 기상청의 관측 자료가 공개되지 않아 첫눈 관측 기록을 확인할 수 없거나, 관측이 중단되거나 자료 공개가 취소되어 사건 기한까지의 첫눈 여부를 정할 수 없으면 무효(VOID)로 판정합니다.',
-    tags: ['첫눈', '서울', '기상청'],
+    tags: ['날씨', '첫눈', '서울', '기상청'],
     // 2026-11-20 00:00 KST: the rule's own cutoff.
     closeAt: '2026-11-19T15:00:00Z',
     // 없음: a first snow is an observation KMA reports when it happens, on no calendar.
@@ -317,7 +326,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'rain',
+    category: 'society',
     slug: 'seoul-october-2026-rain-above-50mm',
     title: '10월 서울 월 강수량이 50mm를 넘을까?',
     description:
@@ -335,7 +344,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 30,
     delayHandling:
       '자료 공개가 늦어지거나 연기되면 공개를 기다려 판정하며, 공개가 늦어진 것만으로 NO로 판정하지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 월자료와 일자료 어느 쪽에도 10월 강수량이 공개되지 않아 확인할 수 없거나, 자료 공개가 취소되거나 관측이 빠진 날 때문에 50.0mm 초과 여부를 정할 수 없으면 무효(VOID)로 판정합니다.',
-    tags: ['강수량', '서울', '기상청'],
+    tags: ['날씨', '강수량', '서울', '기상청'],
     // 2026-10-31 23:59:59 KST: end of the month being measured.
     closeAt: '2026-10-31T14:59:59Z',
     // 없음: KMA's portal publishes the data on no calendar; its ASOS page states only "전일 자료는
@@ -347,7 +356,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'temperature',
+    category: 'society',
     slug: 'seoul-november-2026-below-minus-5',
     title: '11월 중 서울 일 최저기온이 영하 5도 이하로 내려가는 날이 있을까?',
     description:
@@ -364,7 +373,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '자료 공개가 늦어지거나 연기되면 공개를 기다려 판정하며, 공개가 늦어진 것만으로 NO로 판정하지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 11월 일자료가 공개되지 않아 확인할 수 없거나, 자료 공개가 취소되거나 관측이 빠진 날 때문에 영하 5.0℃ 이하인 날이 있었는지를 정할 수 없으면 무효(VOID)로 판정합니다.',
-    tags: ['한파', '기온', '서울', '기상청'],
+    tags: ['날씨', '한파', '기온', '서울', '기상청'],
     // 2026-11-30 23:59:59 KST: end of the month being measured.
     closeAt: '2026-11-30T14:59:59Z',
     // 없음: daily observations on KMA's portal, on no calendar (its ASOS page, as above).
@@ -374,7 +383,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'devices',
+    category: 'tech',
     slug: 'korea-telco-6g-trial-2026',
     title: '연내 국내 통신 3사 중 한 곳이라도 6G 시범 서비스 개시를 공식 발표할까?',
     description:
@@ -407,7 +416,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'devices',
+    category: 'tech',
     slug: 'samsung-trifold-korea-launch-2026',
     title: '삼성전자가 연내 국내에 3단 접이식(트라이폴드) 스마트폰을 정식 출시할까?',
     description:
@@ -435,7 +444,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'movies',
+    category: 'culture',
     slug: 'november-2026-korean-film-3m-in-2-weeks',
     title: '11월 개봉 한국 영화 중 개봉 2주 안에 누적 관객 300만 명 이상인 작품이 나올까?',
     description:
@@ -462,7 +471,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'music',
+    category: 'culture',
     slug: 'melon-last-week-2026-domestic-no1',
     title: '12월 마지막 주 멜론 주간 차트 1위가 국내 아티스트의 곡일까?',
     description:
@@ -491,7 +500,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'exhibitions',
+    category: 'culture',
     slug: 'national-museum-2026-visitors-above-4m',
     title: '국립중앙박물관의 2026년 연간 관람객이 400만 명을 넘을까?',
     description:
@@ -520,7 +529,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'books',
+    category: 'culture',
     slug: 'korea-new-books-2026-more-than-2025',
     title: '2026년 국내 신간 발행 종수가 2025년보다 많을까?',
     description:
@@ -550,7 +559,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'rates',
+    category: 'economy',
     slug: 'bok-january-rate-hike-2027',
     title: '2027년 1월 한국은행 금융통화위원회에서 기준금리가 인상될까?',
     description:
@@ -594,7 +603,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'prices',
+    category: 'economy',
     slug: 'cpi-december-above-2-7pct-2026',
     title: '2026년 12월 소비자물가 상승률(전년 동월 대비)이 2.7% 이상으로 발표될까?',
     description:
@@ -629,7 +638,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'stocks',
+    category: 'economy',
     slug: 'kospi-yearend-above-5500-2026',
     title: '2026년 마지막 거래일 코스피 종가가 5,500 이상일까?',
     description:
@@ -666,7 +675,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'exports',
+    category: 'economy',
     slug: 'exports-january-above-120b-usd-2027',
     title: '2027년 1월 수출액이 1,200억 달러 이상으로 발표될까?',
     description:
@@ -707,7 +716,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'jobs',
+    category: 'economy',
     slug: 'jobs-january-gain-150k-2027',
     title: '2027년 1월 취업자 수가 1년 전보다 15만 명 이상 늘었다고 발표될까?',
     description:
@@ -743,7 +752,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'housing',
+    category: 'economy',
     slug: 'molit-weekly-apartment-stats-change-2027',
     title:
       '국토교통부가 2027년 2월 말까지 주간 아파트 가격동향의 공표 중단이나 주기 변경을 발표할까?',
@@ -787,7 +796,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'assembly',
+    category: 'politics',
     slug: 'dosi-jeongbi-act-plenary-2026',
     title: '주택공급 3법 중 도시정비법 개정안이 12월 31일까지 국회 본회의를 통과할까?',
     description:
@@ -827,7 +836,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'assembly',
+    category: 'politics',
     slug: 'retirement-age-65-bill-plenary-feb-2027',
     title: '법정 정년을 65세로 올리는 법안이 2027년 2월 말까지 국회 본회의를 통과할까?',
     description:
@@ -866,7 +875,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'government',
+    category: 'politics',
     slug: 'gallup-president-approval-40pct-jan-2027',
     title: '1월 첫 한국갤럽 주간 보고서에서 이재명 대통령 직무 긍정률이 40% 이상일까?',
     description:
@@ -902,7 +911,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'government',
+    category: 'politics',
     slug: 'public-institution-relocation-plan-2026',
     title: "정부가 12월 31일까지 '2차 공공기관 지방이전 계획'을 발표할까?",
     description:
@@ -946,7 +955,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'diplomacy',
+    category: 'politics',
     slug: 'korea-china-fta-services-initialing-mar-2027',
     title: '한중 FTA 서비스·투자 후속협상 협정문이 2027년 3월 말까지 가서명 또는 서명될까?',
     description:
@@ -986,7 +995,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'diplomacy',
+    category: 'politics',
     slug: 'rok-us-scm-held-by-jan-2027',
     title: '2027년 초로 미뤄진 한미안보협의회의(SCM)가 1월 31일까지 열릴까?',
     description:
@@ -1027,247 +1036,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'basketball',
-    slug: 'korea-men-basketball-world-cup-qualify-2027',
-    title: '한국 남자농구, 2027 FIBA 농구 월드컵 본선 진출권을 따낼까?',
-    description:
-      '2027 FIBA 농구 월드컵 아시아 예선 2라운드 F조에서 한국 남자농구 대표팀은 12월 4일 기준 1라운드 성적을 합쳐 5승 5패로 사우디아라비아·중국과 승패가 같지만 세 팀 간 상대 전적에서 앞서 3위이며, 2027년 2월 26일 레바논, 3월 1일 카타르와 홈에서 마지막 두 경기를 치릅니다. FIBA 공식 집계표 안내에 따르면 개최국 카타르는 자동으로 본선에 나가며, 카타르와 치른 경기 결과는 각 팀 성적에 그대로 반영되지만 카타르 자신은 최종 집계에서 빠지고, 각 조 1~3위와 두 조 4위 가운데 성적이 더 나은 한 팀이 본선에 오릅니다(F조에서는 일본·레바논이 이미 본선 진출을 확정). 이 시장은 한국이 이 예선에서 본선 진출을 확정할지를 묻습니다.',
-    yesCondition:
-      'FIBA 공식 대회 페이지의 조별 집계표(Standings)나 FIBA 공식 발표에서 대한민국이 2027 FIBA 농구 월드컵 본선 진출 팀(Qualified)으로 표시되면 YES로 판정합니다. 2027년 3월 2일(KST)까지 치른 아시아 예선 경기 결과로 확정된 진출만 인정합니다.',
-    noCondition:
-      '사건 기한(2027년 3월 2일, KST)까지 아시아 예선 경기가 모두 끝나 대한민국이 본선 진출 팀에 들지 못한 것으로 정해지면 NO입니다.',
-    // 2027-03-02 23:59:59 KST (Tue): the event's last day as FIBA dates it (24 Nov 2025 - 2 Mar
-    // 2027), the day after the last Asian Qualifiers game date (03-01). The extra day is a buffer,
-    // not a time-zone need.
-    eventDeadline: '2027-03-02T14:59:59Z',
-    primarySource: {
-      name: 'FIBA 공식 홈페이지 2027 농구 월드컵 아시아 예선 집계표(Standings)',
-      url: 'https://www.fiba.basketball/en/events/fiba-basketball-world-cup-2027-asian-qualifiers/standings',
-    },
-    fallbackSources: [
-      {
-        name: 'FIBA 공식 홈페이지 2027 농구 월드컵 아시아 예선 본선 진출 팀 안내(Qualified Teams)',
-        url: 'https://www.fiba.basketball/en/events/fiba-basketball-world-cup-2027-asian-qualifiers/news/tracker-who-qualified-for-the-world-cup-2027',
-      },
-    ],
-    fallbackCondition:
-      '1차 출처에서 대한민국의 본선 진출 여부를 확인할 수 없으면 FIBA 공식 홈페이지의 본선 진출 팀 안내(Qualified Teams)로 판정합니다.',
-    longDelayDays: 14,
-    delayHandling:
-      '집계표 게시가 늦어지면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 대한민국의 본선 진출 여부가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다. 남은 경기가 취소되거나 사건 기한 뒤로 연기되어 그때까지 진출 여부가 정해지지 않으면 무효(VOID)로 판정하며, 몰수 경기나 FIBA의 징계 결정은 FIBA가 공식 반영한 결과대로 판정합니다.',
-    tags: ['FIBA', '남자농구 대표팀', '농구 월드컵'],
-    // 2027-02-25 23:59:59 KST (Thu): the day before the first remaining games of either group
-    // (02-26), none with a published tip-off hour, so nothing can be decided while trading is open.
-    closeAt: '2027-02-25T14:59:59Z',
-    // 2027-03-01 00:00 KST (Mon), a date with no hour. The 02-26 results may already settle it,
-    // after trading has closed. FIBA's games page dates the last games of both groups (incl.
-    // KOR-QAT) 2027-03-01 with no tip-off time, so the day's earliest instant:
-    // https://www.fiba.basketball/en/events/fiba-basketball-world-cup-2027-asian-qualifiers/games
-    scheduledAnnouncementAt: '2027-02-28T15:00:00Z',
-    // 2027-03-04 10:00 KST (Thu): the first weekday after the 03-02 deadline is Wed 03-03, plus one
-    // weekday because FIBA publishes no tip-off hour. 3·1절 (Mon 03-01) is the only public holiday
-    // that week; the seed checker's holiday list also holds 03-03.
-    scheduledJudgementAt: '2027-03-04T01:00:00Z',
-    judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
-  },
-  {
-    category: 'basketball',
-    slug: 'kbl-seoul-samsung-sole-first-jan-31-2027',
-    title: '서울 삼성, 2027년 1월 31일 기준 KBL 정규리그 단독 1위일까?',
-    description:
-      '2026-2027 KBL 정규리그에서 서울 삼성 썬더스는 12월 3일까지 치른 경기 기준 12승 3패로 1위이고, 안양 정관장 레드부스터스가 12승 5패로 1경기 뒤진 2위, 공동 3위 원주 DB·서울 SK는 선두와 4.5경기 차입니다. 삼성과 정관장은 12월 31일과 2027년 1월 26일 안양에서 맞붙으며, KBL 공식 일정상 1월 28일 경기 뒤로는 2월 2일까지 정규리그 경기가 없습니다. 이 시장은 2027년 1월 31일까지 치른 경기 결과로 서울 삼성이 단독 1위에 있을지를 묻습니다.',
-    yesCondition:
-      'KBL 공식 홈페이지 팀 기록에서 2027년 1월 31일(KST)까지 치러진 2026-2027 정규리그 경기 결과를 기준으로 서울 삼성 썬더스가 다른 팀과 같은 자리 없이 단독 1위로 표시되면 YES로 판정합니다.',
-    noCondition:
-      '사건 기한(2027년 1월 31일, KST)까지 치러진 정규리그 경기 결과를 기준으로 다른 팀이 1위이거나, 서울 삼성이 다른 팀과 같은 성적으로 공동 1위로 표시되면 NO입니다.',
-    // 2027-01-31 23:59:59 KST (Sun): the snapshot the rule names; no regular-season game is played
-    // from 01-29 to 02-02.
-    eventDeadline: '2027-01-31T14:59:59Z',
-    primarySource: { name: 'KBL 공식 홈페이지 팀 기록', url: 'https://www.kbl.or.kr/record/team' },
-    fallbackSources: [
-      { name: '다음스포츠(Daum) KBL 기록', url: 'https://sports.daum.net/record/kbl' },
-    ],
-    fallbackCondition:
-      '1차 출처에서 사건 기한까지의 경기 결과 기준 팀 기록을 확인할 수 없으면 대체 출처의 같은 기준 기록으로 판정합니다.',
-    longDelayDays: 14,
-    delayHandling:
-      '기록 게시가 늦어지면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 2월 3일 정규리그가 다시 시작해 표가 바뀌면 사건 기한까지의 KBL 공식 경기 결과로 다시 따져 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 사건 기한까지의 경기 결과가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다. 연기되거나 취소된 경기는 사건 기한까지 치러진 것만 세며, 몰수 경기는 KBL이 공식 기록에 반영한 결과대로 셉니다.',
-    tags: ['KBL', '서울 삼성', '안양 정관장', '프로농구'],
-    // 2026-12-30 23:59:59 KST (Wed): before the 12-31 22:00 head-to-head at Anyang (안양 정관장 아레나).
-    // Samsung and 정관장 then still have 9 games each to the snapshot, both head-to-heads included, so
-    // the answer cannot be settled while trading is open.
-    closeAt: '2026-12-30T14:59:59Z',
-    // 2027-01-28 19:00 KST (Thu): on the KBL schedule the last regular-season games before the
-    // snapshot (수원 KT v 서울 삼성, 원주 DB v 대구 한국가스공사) start then; play resumes on 02-03:
-    // https://www.kbl.or.kr/match/schedule
-    scheduledAnnouncementAt: '2027-01-28T10:00:00Z',
-    // 2027-02-01 10:00 KST (Mon): the first weekday 10:00 after the 01-31 deadline, with no extra
-    // day as the hour is published, and before play resumes on 02-03. No holiday in between.
-    scheduledJudgementAt: '2027-02-01T01:00:00Z',
-    judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
-  },
-  {
-    category: 'volleyball',
-    slug: 'vleague-women-gs-caltex-first-after-round-3-2027',
-    title: 'GS칼텍스, V-리그 여자부 3라운드를 마친 시점에 1위일까?',
-    description:
-      'HK흥국금융 2026~2027 V-리그 여자부에서 12월 3일 기준 한국도로공사가 7승 2패(승점 21)로 1위, 한 경기를 덜 치른 GS칼텍스가 7승 1패(승점 20)로 2위, IBK기업은행이 5승 4패(승점 16)로 3위입니다. 두 선두 팀은 12월 6일과 12월 22일 맞붙으며, KOVO 공식 일정상 3라운드는 2027년 1월 12일 끝나고 4라운드는 1월 20일 시작합니다. 이 시장은 3라운드가 끝난 시점에 GS칼텍스가 여자부 1위에 있을지를 묻습니다.',
-    yesCondition:
-      '한국배구연맹(KOVO) 공식 홈페이지의 V-리그 여자부 팀 성적(승점·승패로 매긴 정규리그 표이며 공격 성공률 같은 부문 기록이 아님)에서 2026-2027 V-리그 여자부 3라운드가 끝난 시점, 곧 2027년 1월 12일(KST)까지 치러진 정규리그 경기 결과를 기준으로 GS칼텍스 서울Kixx가 1위이면 YES로 판정합니다. 3라운드 경기가 연기되어도 그날까지 치러진 경기만 셉니다.',
-    noCondition:
-      '사건 기한(2027년 1월 12일, KST)까지 치러진 정규리그 경기 결과를 기준으로 다른 팀이 1위이면 NO입니다.',
-    // 2027-01-12 23:59:59 KST (Tue): the day of the last round-3 women's game (흥국생명 v 정관장, 19:00);
-    // round 4 starts 01-20.
-    eventDeadline: '2027-01-12T14:59:59Z',
-    primarySource: {
-      name: '한국배구연맹(KOVO) 공식 홈페이지 V-리그 여자부 팀 성적',
-      url: 'https://kovo.co.kr/games/v-leagues/team-ranks?season=023&gender=2&league=201&round=all',
-    },
-    fallbackSources: [
-      { name: '다음스포츠(Daum) V-리그 여자부 기록', url: 'https://sports.daum.net/record/wvl' },
-    ],
-    fallbackCondition:
-      '1차 출처에서 사건 기한까지의 경기 결과 기준 팀 성적을 확인할 수 없으면 대체 출처의 같은 기준 성적으로 판정합니다.',
-    longDelayDays: 14,
-    delayHandling:
-      '기록 게시가 늦어지면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 1월 20일 4라운드가 시작해 표가 바뀌면 사건 기한까지의 KOVO 공식 경기 결과로 KOVO 규정의 승점·승수 등 기준에 따라 다시 따져 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 사건 기한까지의 경기 결과가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다. 연기되거나 취소된 경기는 사건 기한까지 치러진 것만 세며, 몰수 경기는 KOVO가 공식 기록에 반영한 결과대로 셉니다.',
-    tags: ['V리그', 'GS칼텍스', '한국도로공사', '여자배구'],
-    // 2026-12-21 23:59:59 KST (Mon): before the 12-22 19:00 round-3 head-to-head (GS칼텍스 v 한국도로공사).
-    // GS then still has 6 round-3 games and 도로공사 5, so the order at the end of round 3 cannot be
-    // settled while trading is open.
-    closeAt: '2026-12-21T14:59:59Z',
-    // 2027-01-12 19:00 KST (Tue): the start of the final round-3 women's game (흥국생명 v 정관장) on
-    // KOVO's schedule: https://kovo.co.kr/games/v-leagues/schedules
-    scheduledAnnouncementAt: '2027-01-12T10:00:00Z',
-    // 2027-01-13 10:00 KST (Wed): the first weekday 10:00 after the deadline, in the break before
-    // round 4, with no extra day as the hour is published. No holiday in between.
-    scheduledJudgementAt: '2027-01-13T01:00:00Z',
-    judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
-  },
-  {
-    category: 'football',
-    slug: 'acl-elite-jeonbuk-round-of-16-2027',
-    title: '전북 현대, AFC 챔피언스리그 엘리트 2026-27 16강에 오를까?',
-    description:
-      'AFC 챔피언스리그 엘리트 2026-27 리그 스테이지 동부 권역(16팀)에서는 상위 8팀이 16강에 오르며, 전북 현대는 12월 2일 전주에서 감바 오사카를 1-0으로 꺾고 승점 10(3승 1무 2패)으로 8위에 있습니다. 6~8위 상하이 포트·교토 상가·전북이 모두 승점 10이고, 9~11위 세 팀은 승점 7입니다. 전북은 2027년 2월 9일 교토 상가 원정 경기와 2월 16일 상하이 포트와의 홈경기를 남겼습니다. 이 시장은 전북이 리그 스테이지를 동부 권역 8위 안에서 마쳐 16강에 오를지를 묻습니다.',
-    yesCondition:
-      'AFC 공식 홈페이지의 AFC 챔피언스리그 엘리트 2026/27 리그 스테이지 동부 권역 최종 결과에서 전북 현대 모터스가 8위 안에 들어 16강 진출 팀으로 확정되면 YES로 판정합니다.',
-    noCondition:
-      '사건 기한(2027년 2월 17일, KST)까지 리그 스테이지가 끝나 전북 현대 모터스가 동부 권역 9위 이하로 정해지면 NO입니다.',
-    // 2027-02-17 23:59:59 KST (Wed): the day after East MD8 (02-16), a one-day buffer for a
-    // postponed game.
-    eventDeadline: '2027-02-17T14:59:59Z',
-    primarySource: {
-      name: 'AFC 공식 홈페이지 AFC 챔피언스리그 엘리트 Fixtures & Standings',
-      url: 'https://www.the-afc.com/en/club/afc_champions_league_elite/fixtures__standings.html',
-    },
-    fallbackSources: [
-      { name: '전북 현대 모터스 공식 홈페이지', url: 'https://hyundai-motorsfc.com/' },
-    ],
-    fallbackCondition:
-      '1차 출처에서 동부 권역 최종 결과를 확인할 수 없으면 전북 현대 모터스 공식 홈페이지의 발표로 판정합니다.',
-    longDelayDays: 14,
-    delayHandling:
-      '최종 결과 게시가 늦어지면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 전북의 리그 스테이지 최종 결과가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다. 남은 경기가 취소되거나 사건 기한 뒤로 연기되어 그때까지 전북의 16강 진출 여부가 정해지지 않으면 무효(VOID)로 판정하며, 몰수 경기나 AFC의 징계 결정은 AFC가 공식 반영한 결과대로 판정합니다.',
-    tags: ['전북 현대', 'ACLE', 'AFC', 'K리그'],
-    // 2027-02-08 23:59:59 KST (Mon): before any remaining East game; the first East MD7 game is at
-    // 16:45 KST on 02-09, and Kyoto Sanga v Jeonbuk (Kyoto Stadium) at 19:00 KST that day.
-    closeAt: '2027-02-08T14:59:59Z',
-    // 2027-02-16 19:00 KST (Tue): all eight East MD8 games, including Jeonbuk v Shanghai Port in
-    // Jeonju, kick off together at 10:00 UTC in the fixtures data behind AFC's Fixtures & Standings
-    // page. The AFC Competitions Calendar marks ACL Elite MD8-E on 16-17 Feb:
-    // https://assets.the-afc.com/downloads/calendars/AFC-Competitions-Calendar-(Jul-2026-Jun-2027)-upd-29Jul.pdf
-    scheduledAnnouncementAt: '2027-02-16T10:00:00Z',
-    // 2027-02-18 10:00 KST (Thu): the first non-holiday weekday 10:00 after the 02-17 deadline,
-    // with no extra day as the hour is published. The 설날 holidays (02-06~02-09) are earlier.
-    scheduledJudgementAt: '2027-02-18T01:00:00Z',
-    judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
-  },
-  {
-    category: 'football',
-    slug: 'acl-two-fc-seoul-quarter-final-2027',
-    title: 'FC서울, AFC 챔피언스리그2 2026-27 8강에 오를까?',
-    description:
-      'FC서울은 AFC 챔피언스리그2 2026-27 조별리그 E조를 2승 1무 3패(승점 7)로 페르시브 반둥에 이어 2위로 마쳐 16강에 올랐으며, 16강 상대는 아직 정해지지 않았습니다. 16강은 홈 앤드 어웨이 두 경기로 치르며, AFC 대회 일정상 동부 권역 16강 1차전은 2027년 2월 10~11일, 2차전은 2월 17~18일에 열립니다. 이 시장은 FC서울이 16강을 통과해 8강에 오를지를 묻습니다.',
-    yesCondition:
-      'AFC 공식 홈페이지 기준으로 FC서울이 AFC 챔피언스리그2 2026/27 16강(1·2차전 합계, 연장전·승부차기 포함)을 통과해 8강 진출 팀으로 확정되면 YES로 판정합니다.',
-    noCondition:
-      '사건 기한(2027년 3월 2일, KST)까지 16강 경기가 끝나 FC서울이 탈락한 것으로 정해지면 NO입니다.',
-    // 2027-03-02 23:59:59 KST (Tue): about 12 days after the last East R16 second-leg date (17-18
-    // Feb on the AFC Competitions Calendar), as slack for a rescheduled leg; the East
-    // quarter-finals start 10-11 Mar. A 02-28 deadline would put the judgement on 03-03, which the
-    // seed checker's holiday list rejects.
-    eventDeadline: '2027-03-02T14:59:59Z',
-    primarySource: {
-      name: 'AFC 공식 홈페이지 AFC 챔피언스리그2 Fixtures & Standings',
-      url: 'https://www.the-afc.com/en/club/afc_champions_league_two/fixtures__standings.html',
-    },
-    fallbackSources: [
-      {
-        name: 'FC서울 공식 홈페이지 경기 일정/결과',
-        url: 'https://www.fcseoul.com/matches/schresultList',
-      },
-    ],
-    fallbackCondition:
-      '1차 출처에서 FC서울의 16강 결과를 확인할 수 없으면 FC서울 공식 홈페이지 경기 일정/결과의 16강 1·2차전 결과로 판정합니다.',
-    longDelayDays: 14,
-    delayHandling:
-      '결과 게시가 늦어지면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 FC서울의 16강 결과가 게시되지 않아 확인할 수 없으면 무효(VOID)로 판정합니다. 16강 경기가 취소되거나 사건 기한 뒤로 연기되어 그때까지 8강 진출 여부가 정해지지 않으면 무효(VOID)로 판정하며, 몰수 경기나 상대 팀의 기권, AFC의 징계 결정은 AFC가 공식 반영한 결과대로 판정합니다.',
-    tags: ['FC서울', 'ACL2', 'AFC', 'K리그'],
-    // 2027-02-08 23:59:59 KST (Mon): before the earliest ACL Two R16 first-leg dates (West 9-10
-    // Feb, East 10-11 Feb on the AFC Competitions Calendar). The knockout draw happens while
-    // trading is open, which is intended.
-    closeAt: '2027-02-08T14:59:59Z',
-    // 2027-02-17 00:00 KST (Wed), a date with no hour: the AFC Competitions Calendar marks ACL Two
-    // R16-2(E) on 17-18 Feb 2027, and Seoul's exact date and hour follow the draw, so the earliest
-    // instant:
-    // https://assets.the-afc.com/downloads/calendars/AFC-Competitions-Calendar-(Jul-2026-Jun-2027)-upd-29Jul.pdf
-    scheduledAnnouncementAt: '2027-02-16T15:00:00Z',
-    // 2027-03-04 10:00 KST (Thu): the first non-holiday weekday after the 03-02 deadline is Wed
-    // 03-03, plus one weekday because Seoul's R16 hours are not published. 3·1절 (Mon 03-01) is the
-    // only public holiday that week.
-    scheduledJudgementAt: '2027-03-04T01:00:00Z',
-    judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
-  },
-  {
-    category: 'baseball',
-    slug: 'kbo-2027-fa-all-22-signed-by-jan-31-2027',
-    title: 'KBO 2027년 FA 승인 선수 22명, 2027년 1월 31일까지 모두 계약이 공시될까?',
-    description:
-      "KBO는 2026년 11월 16일 2027년 FA 승인 선수 22명을 공시했고, 12월 3일 오후 기준으로 양의지·최지훈·오태곤·문승원(원소속 구단 잔류)과 구자욱(SSG 이적) 5명이 계약했으며 원태인·홍창기·박동원 등 17명은 아직 계약하지 않았습니다. KBO 선수 이동 현황의 날짜는 구단의 계약 발표일과 다를 수 있으며, 11월 17일 계약이 발표된 양의지·오태곤은 11월 30일 날짜로 올라 있습니다. 최근 네 차례 FA 시장의 마지막 'FA 계약' 공시일은 2023년 3월 30일, 2024년 1월 31일, 2025년 2월 5일, 2026년 2월 9일이었습니다. 이 시장은 이번 FA 승인 선수 22명 전원의 계약이 2027년 1월 31일까지 공시될지를 묻습니다.",
-    yesCondition:
-      "KBO 공식 홈페이지 선수 이동 현황에 2027년 FA 승인 선수 22명 전원의 'FA 계약'이 목록의 날짜 2027년 1월 31일 이하로 올라 있으면 YES로 판정합니다. 원소속 구단과 계약한 뒤 트레이드되는 경우(사인 앤드 트레이드)도 'FA 계약'으로 올라 있으면 계약으로 봅니다.",
-    noCondition:
-      "사건 기한(2027년 1월 31일, KST)까지의 날짜로 'FA 계약'이 올라 있는 승인 선수가 22명에 못 미치면 NO입니다. 해외 구단 입단이나 은퇴처럼 KBO 구단과 계약하지 않은 선수가 한 명이라도 있어도 NO입니다.",
-    // 2027-01-31 23:59:59 KST (Sun): the rule's own deadline, checked against the date column of 선수
-    // 이동 현황 (항목 'FA 계약').
-    eventDeadline: '2027-01-31T14:59:59Z',
-    primarySource: {
-      name: 'KBO 공식 홈페이지 선수 이동 현황',
-      url: 'https://www.koreabaseball.com/Player/Trade.aspx',
-    },
-    fallbackSources: [],
-    fallbackCondition: '',
-    longDelayDays: 14,
-    delayHandling:
-      "선수 이동 현황 게시가 늦어지면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 목록의 날짜가 2027년 1월 31일 이하인 'FA 계약'은 그 뒤에 게시되어도 인정하며, 구단이 1월 31일까지 계약을 발표했는데 목록에 아직 게시되지 않았으면 게시를 기다려 목록의 날짜로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처에서 22명의 'FA 계약' 날짜를 확인할 수 없으면 무효(VOID)로 판정합니다. 구단이 발표한 계약이 취소되어 목록에 'FA 계약'으로 올라가지 않은 선수나, 계약이 미뤄져 목록의 날짜가 2027년 1월 31일보다 늦은 선수는 기한 안에 계약하지 않은 것으로 셉니다. 계약이 올라간 뒤 해지되어도 판정은 바뀌지 않습니다.",
-    tags: ['KBO', 'FA', '스토브리그', '프로야구'],
-    // 2027-01-10 23:59:59 KST (Sun): three weeks before the deadline; YES could be public before
-    // then only if every remaining FA were posted, which happened by 01-10 in no recent cycle. NO
-    // can become public at any time if an approved player signs abroad or retires, which points to
-    // no particular close.
-    closeAt: '2027-01-10T14:59:59Z',
-    // 없음: KBO has no release calendar; it posts each FA contract on 선수 이동 현황 with its own date,
-    // which can trail the club's announcement by about two weeks:
-    // https://www.koreabaseball.com/Player/Trade.aspx
-    scheduledAnnouncementAt: null,
-    // 2027-02-02 10:00 KST (Tue): 01-31 is a Sunday, so the first weekday is Mon 02-01, plus one
-    // weekday because the list states no time. No holiday in between; 설날 starts 02-06.
-    scheduledJudgementAt: '2027-02-02T01:00:00Z',
-    judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
-  },
-  {
-    category: 'movies',
+    category: 'culture',
     slug: 'oscar-99-jeon-doyeon-actress-nomination-2027',
     title: '전도연이 제99회 아카데미 여우주연상 후보에 오를까?',
     description:
@@ -1312,7 +1081,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'movies',
+    category: 'culture',
     slug: 'korea-box-office-admissions-120m-2026',
     title: '2026년 국내 극장 관객 수가 1억 2천만 명 이상일까?',
     description:
@@ -1353,7 +1122,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'tv',
+    category: 'culture',
     slug: 'mbc-drama-awards-daesang-iu-2026',
     title: '2026 MBC 연기대상 대상, 아이유가 받을까?',
     description:
@@ -1394,7 +1163,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'tv',
+    category: 'culture',
     slug: 'kbs-drama-awards-daesang-namgoong-min-2026',
     title: '2026 KBS 연기대상 대상, 남궁민이 받을까?',
     description:
@@ -1432,7 +1201,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'music',
+    category: 'culture',
     slug: 'golden-disc-41-digital-daesang-ive-2027',
     title: '제41회 골든디스크어워즈 디지털 음원 대상, 아이브가 받을까?',
     description:
@@ -1471,7 +1240,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'games',
+    category: 'tech',
     slug: 'ncsoft-astraea-oratio-korea-launch-2027',
     title: "엔씨 '아스트라에 오라티오', 2027년 3월까지 국내 정식 출시될까?",
     description:
@@ -1509,7 +1278,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'semiconductors',
+    category: 'tech',
     slug: 'semiconductor-exports-december-720-2026',
     title: '2026년 12월 반도체 수출액이 720억 달러 이상일까?',
     description:
@@ -1551,7 +1320,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'semiconductors',
+    category: 'tech',
     slug: 'sk-hynix-q4-operating-margin-83pct-2026',
     title: 'SK하이닉스의 2026년 4분기 영업이익률이 83% 이상일까?',
     description:
@@ -1591,7 +1360,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'devices',
+    category: 'tech',
     slug: 'msit-5g-average-download-1000mbps-2026',
     title: '2026년 통신서비스 품질평가의 5G 평균 다운로드 속도가 1,000Mbps 이상일까?',
     description:
@@ -1634,7 +1403,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'devices',
+    category: 'tech',
     slug: 'galaxy-s27-unpacked-by-january-2027',
     title: '삼성전자가 2027년 1월 안에 갤럭시 S27 언팩을 열까?',
     description:
@@ -1666,7 +1435,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'ai',
+    category: 'tech',
     slug: 'sovereign-ai-upstage-final-two-2027',
     title: '독자 AI 파운데이션 모델 3차 평가에서 업스테이지 정예팀이 최종 2개 팀에 들까?',
     description:
@@ -1705,7 +1474,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'ai',
+    category: 'tech',
     slug: 'ai-basic-act-grace-period-extension-2027',
     title: '과기정통부가 2027년 1월 22일까지 AI 기본법 계도기간 연장을 발표할까?',
     description:
@@ -1744,7 +1513,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'rain',
+    category: 'society',
     slug: 'seoul-white-christmas-2026',
     title: '올해 성탄절(12월 25일) 서울에 눈이 관측될까?',
     description:
@@ -1770,7 +1539,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '자료 공개가 늦어지거나 연기되면 공개를 기다려 판정하며, 공개가 늦어진 것만으로 NO로 판정하지 않습니다. 당일 자료는 다음 날 고쳐질 수 있으므로 예정 판정 시각에 게시된 자료로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 12월 25일 서울의 관측 자료가 공개되지 않아 그날의 날씨 현상을 확인할 수 없거나, 관측이 중단되거나 자료 공개가 취소되어 눈 기록 여부를 정할 수 없으면 무효(VOID)로 판정합니다.',
-    tags: ['성탄절', '눈', '서울', '기상청'],
+    tags: ['날씨', '성탄절', '눈', '서울', '기상청'],
     // 2026-12-24 23:59:59 KST (Thu): before Christmas Day starts, so before any snow on the day can
     // be seen.
     closeAt: '2026-12-24T14:59:59Z',
@@ -1784,7 +1553,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'typhoons',
+    category: 'society',
     slug: 'typhoon-33-by-end-of-2026',
     title: '올해 33번째 태풍이 12월 31일까지 발생할까?',
     description:
@@ -1810,7 +1579,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '자료 반영이 늦어지거나 연기되면 반영을 기다려 판정하며, 반영이 늦어진 것만으로 NO로 판정하지 않습니다. 사건 기한 안에 발생한 태풍은 표에 늦게 반영되어도 인정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 12월까지 반영된 자료가 공개되지 않아 그달 태풍 발생 수를 확인할 수 없거나, 기상청의 태풍 집계가 취소·중단되어 그 수를 정할 수 없으면 무효(VOID)로 판정합니다. 기상청이 판정 뒤에 집계를 고쳐도 판정은 바뀌지 않습니다.',
-    tags: ['태풍', '북서태평양', '기상청'],
+    tags: ['날씨', '태풍', '북서태평양', '기상청'],
     // 2026-12-31 23:59:59 KST (Thu): the rule's own cutoff, as in the seed's other 'by date'
     // markets; a December typhoon before then becomes public while trading is open.
     closeAt: '2026-12-31T14:59:59Z',
@@ -1824,7 +1593,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'temperature',
+    category: 'society',
     slug: 'seoul-december-below-minus-10-2026',
     title: '12월 중 서울 일 최저기온이 영하 10도 이하로 내려가는 날이 있을까?',
     description:
@@ -1850,7 +1619,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '자료 공개가 늦어지거나 연기되면 공개를 기다려 판정하며, 공개가 늦어진 것만으로 NO로 판정하지 않습니다. 당일 자료는 다음 날 고쳐질 수 있으므로 예정 판정 시각에 게시된 자료로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 12월 일 최저기온이 공개되지 않아 확인할 수 없거나, 관측이 빠진 날 때문에, 또는 관측이 중단되거나 자료 공개가 취소되어 영하 10.0℃ 이하인 날이 있었는지를 정할 수 없으면 무효(VOID)로 판정합니다.',
-    tags: ['한파', '기온', '서울', '기상청'],
+    tags: ['날씨', '한파', '기온', '서울', '기상청'],
     // 2026-12-31 23:59:59 KST (Thu): the end of the month measured, as in the November ≤-5 °C
     // market.
     closeAt: '2026-12-31T14:59:59Z',
@@ -1864,7 +1633,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'temperature',
+    category: 'society',
     slug: 'han-river-freeze-by-jan-20-2027',
     title: '이번 겨울 한강 첫 결빙이 1월 20일까지 관측될까?',
     description:
@@ -1889,7 +1658,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '결빙 발표가 늦어지거나 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 사건 기한 안에 관측된 결빙은 발표가 기한 뒤에 나와도 인정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처가 열리지 않거나 게시물 목록이 공개되지 않는 등의 이유로 사건 기한까지의 결빙 여부를 확인할 수 없거나, 결빙 관측이 취소되거나 중단되어 그 여부를 정할 수 없으면 무효(VOID)로 판정합니다. 기상청이 판정 뒤에 결빙일을 고쳐도 판정은 바뀌지 않습니다.',
-    tags: ['한강', '결빙', '서울', '기상청'],
+    tags: ['날씨', '한강', '결빙', '서울', '기상청'],
     // 2027-01-20 23:59:59 KST (Wed): the rule's own cutoff, as in the seed's 'by date' markets; a
     // freeze announced before then becomes public while trading is open.
     closeAt: '2027-01-20T14:59:59Z',
@@ -1902,7 +1671,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'air-quality',
+    category: 'society',
     slug: 'seoul-fine-dust-emergency-by-jan-2027',
     title: '올겨울 1월 말까지 서울에 미세먼지 비상저감조치가 발령될까?',
     description:
@@ -1928,7 +1697,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '발령 내역 게시가 늦어지면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 사건 기한 안에 발령된 조치는 게시가 기한 뒤에 나와도 인정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처가 열리지 않거나 발령 내역이 그 기간까지 공개되지 않고 대체 출처로도 그 기간의 발령 여부를 확인할 수 없으면 무효(VOID)로 판정합니다. 발령 기준이 바뀌어도 1차 출처에 비상저감조치로 실린 발령으로 판정하며, 발령된 조치의 시행이 연기되거나 조치가 시행 전에 해제·취소되어도 발령된 것으로 봅니다.',
-    tags: ['미세먼지', '비상저감조치', '서울'],
+    tags: ['날씨', '미세먼지', '비상저감조치', '서울'],
     // 2027-01-31 23:59:59 KST (Sun): the rule's own cutoff, as in the seed's 'by date' markets; an
     // issuance before then becomes public while trading is open.
     closeAt: '2027-01-31T14:59:59Z',
@@ -1941,7 +1710,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'temperature',
+    category: 'society',
     slug: 'korea-winter-mean-temp-above-2c-2027',
     title: '이번 겨울(12~2월) 전국 평균기온이 2.0℃ 이상일까?',
     description:
@@ -1967,7 +1736,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     longDelayDays: 14,
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 겨울철 평균기온은 사건 기한까지의 관측으로 정해지며 공표는 그 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 이번 겨울의 전국 평균기온이 공표되지 않아 확인할 수 없거나, 통계 작성이 취소되어 그 값이 나오지 않거나, 그 값이 소수 첫째 자리까지 나오지 않아 2.0℃와 견줄 수 없으면 무효(VOID)로 판정합니다. 관측 지점 구성이 바뀌어도 판정에 쓴 출처의 전국 평균기온으로 판정합니다.',
-    tags: ['겨울', '기온', '기상청'],
+    tags: ['날씨', '겨울', '기온', '기상청'],
     // 2027-02-28 23:59:59 KST (Sun): the end of the period measured; the seasonal release comes
     // days later.
     closeAt: '2027-02-28T14:59:59Z',
@@ -1982,7 +1751,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'food',
+    category: 'culture',
     slug: 'k-food-exports-11bn-usd-2026',
     title: '2026년 농식품(K-푸드) 수출액이 110억 달러 이상일까?',
     description:
@@ -2019,7 +1788,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'books',
+    category: 'culture',
     slug: 'booker-intl-korean-longlist-2027',
     title: '2027 인터내셔널 부커상 롱리스트에 한국어 작품이 오를까?',
     description:
@@ -2068,7 +1837,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'performances',
+    category: 'culture',
     slug: 'kopis-ticket-bookings-up-2026',
     title: '2026년 공연 티켓 예매 수가 2025년보다 늘어날까?',
     description:
@@ -2115,7 +1884,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'food',
+    category: 'culture',
     slug: 'rice-per-capita-below-53kg-2026',
     title: '2026년 1인당 쌀 소비량이 53.0kg 밑으로 내려갈까?',
     description:
@@ -2158,7 +1927,7 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     judgementTimeZone: DEFAULT_JUDGEMENT_TIME_ZONE,
   },
   {
-    category: 'food',
+    category: 'culture',
     slug: 'michelin-seoul-busan-50-stars-2027',
     title: '미쉐린 가이드 서울 & 부산 2027의 스타 레스토랑이 50곳 이상일까?',
     description:
