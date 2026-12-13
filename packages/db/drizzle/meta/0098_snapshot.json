@@ -15912,7 +15912,24 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "allowed_sources_one_wire_on": {
+          "name": "allowed_sources_one_wire_on",
+          "columns": [
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"allowed_sources\".\"kind\" = 'wire' AND \"allowed_sources\".\"enabled\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "allowed_sources_category_id_categories_id_fk": {
           "name": "allowed_sources_category_id_categories_id_fk",

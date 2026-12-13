@@ -46,8 +46,8 @@ describe('migration 0098: 허용 출처와 관심 키워드 (#434, ADR-0233; sta
     expect(MIGRATION).toContain('ADR-0233');
   });
 
-  it('is the two tables, their keys and index and the no-DELETE grant, and nothing else', () => {
-    expect(STATEMENTS).toHaveLength(9);
+  it('is the two tables, their keys and indexes and the no-DELETE grant, and nothing else', () => {
+    expect(STATEMENTS).toHaveLength(10);
     expect(STATEMENTS[0]).toMatch(/^CREATE TABLE "allowed_sources" \(/);
     expect(STATEMENTS[1]).toMatch(/^CREATE TABLE "interest_keywords" \(/);
     expect(STATEMENTS.slice(2)).toEqual([
@@ -55,6 +55,7 @@ describe('migration 0098: 허용 출처와 관심 키워드 (#434, ADR-0233; sta
       'ALTER TABLE "allowed_sources" ADD CONSTRAINT "allowed_sources_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;',
       'ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "public"."categories"("id") ON DELETE restrict ON UPDATE no action;',
       'ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;',
+      'CREATE UNIQUE INDEX "allowed_sources_one_wire_on" ON "allowed_sources" USING btree ("kind") WHERE "allowed_sources"."kind" = \'wire\' AND "allowed_sources"."enabled";',
       'CREATE UNIQUE INDEX "interest_keywords_keyword_key" ON "interest_keywords" USING btree (lower("keyword"));',
       'REVOKE DELETE ON TABLE "allowed_sources" FROM buddha_app;',
       'REVOKE DELETE ON TABLE "interest_keywords" FROM buddha_app;',
@@ -169,6 +170,13 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
     }
     await insert({ domain: 'xn--3e0b707e.kr', expectedIntervalMinutes: 527040 });
     await insert({ domain: 'ecos.bok.or.kr', feedUrl: 'HTTPS://ecos.bok.or.kr/api' });
+    // M15-Q3 '통신사 1곳': any number of wire services listed, one of them on.
+    await insert({ domain: 'yna.co.kr', kind: 'wire', enabled: true });
+    await insert({ domain: 'newsis.com', kind: 'wire' });
+    await expect(insert({ domain: 'news1.kr', kind: 'wire', enabled: true })).rejects.toMatchObject(
+      { cause: { code: '23505', constraint: 'allowed_sources_one_wire_on' } },
+    );
+    await insert({ domain: 'daily.co.kr', kind: 'press', enabled: true });
 
     await t.db.insert(interestKeywords).values({ keyword: 'AI' });
     await expect(t.db.insert(interestKeywords).values({ keyword: 'ai' })).rejects.toMatchObject({

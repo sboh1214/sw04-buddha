@@ -9,6 +9,7 @@
 --   night collection, expected update interval (M15-D36, minutes), on or off, suggested or an
 --   admin's. Written by apps/api sources (one admin, an `allowed_source_*` admin record each) and
 --   by the seed, which puts the suggested list in turned off (M15-Q3) into a table no admin wrote.
+--   At most one wire service is on (M15-Q3 '통신사 1곳': the partial unique index on kind).
 -- - interest_keywords: the keywords, one per text case ignored, each with its category or none.
 -- - Neither is ever deleted (turned off instead): buddha_app keeps INSERT, SELECT and UPDATE (tail).
 --   No release setting, trigger, enum or retention kind: nothing collects before #438.
@@ -51,6 +52,7 @@ ALTER TABLE "allowed_sources" ADD CONSTRAINT "allowed_sources_category_id_catego
 ALTER TABLE "allowed_sources" ADD CONSTRAINT "allowed_sources_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "public"."categories"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "allowed_sources_one_wire_on" ON "allowed_sources" USING btree ("kind") WHERE "allowed_sources"."kind" = 'wire' AND "allowed_sources"."enabled";--> statement-breakpoint
 CREATE UNIQUE INDEX "interest_keywords_keyword_key" ON "interest_keywords" USING btree (lower("keyword"));--> statement-breakpoint
 -- Hand-edited: a source or a keyword is turned off, never removed — the admin records name them.
 REVOKE DELETE ON TABLE "allowed_sources" FROM buddha_app;--> statement-breakpoint

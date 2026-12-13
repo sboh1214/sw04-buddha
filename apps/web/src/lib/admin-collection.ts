@@ -1,8 +1,11 @@
 import {
   ALLOWED_SOURCE_REFUSALS,
+  FEED_URL_CREDENTIAL_REFUSAL,
   SOURCE_INTERVAL_MAX_MINUTES,
   SOURCE_INTERVAL_MIN_MINUTES,
   allowedSourceNameSchema,
+  feedUrlCarriesCredential,
+  feedUrlOnDomain,
   interestKeywordSchema,
   normalizeSourceDomain,
   sourceFeedUrlSchema,
@@ -41,10 +44,11 @@ export const SOURCE_METHOD_LABEL: Readonly<Record<AllowedSourceMethod, string>> 
   api: copy.adminSourceMethodApi,
 };
 
-/** Whether the collector reads it now, and why not (ADR-0233 I-7·I-8). */
+/** Whether the collector reads it now, and why not (ADR-0233 I-7·I-8·I-16). */
 export const COLLECTION_STATE_LABEL: Readonly<Record<CollectionState, string>> = {
   collected: copy.adminCollectionCollected,
   disabled: copy.adminCollectionDisabled,
+  outside_q3: copy.adminCollectionOutsideQ3,
   no_feed_url: copy.adminCollectionNoFeedUrl,
   category_unused: copy.adminCollectionCategoryUnused,
 };
@@ -145,11 +149,13 @@ export function intervalMinutes(values: Pick<SourceFormValues, 'intervalAmount' 
 }
 
 /**
- * The source form's rules, the API's schemas restated in the admin's words. `editing` leaves the
- * domain out (fixed once added). The API checks everything again; a domain another source has is
- * its alone to refuse (`sourceFormError`).
+ * The source form's rules, the API's schemas restated in the admin's words. `fixedDomain` is the
+ * source's domain on an edit (the field is left out: fixed once added), null on an add (the
+ * field's host). The 수집 주소 is an http(s) address with no key or password in it, on that domain
+ * or a host under it (ADR-0233 I-8). The API checks everything again; a domain another source has
+ * and a second wire service on are its alone to refuse (`collectionFormError`).
  */
-export function sourceFormSchema(editing: boolean) {
+export function sourceFormSchema(fixedDomain: string | null) {
   return z
     .object({
       name: z
@@ -159,19 +165,24 @@ export function sourceFormSchema(editing: boolean) {
       domain: z
         .string()
         .refine(
-          (v) => editing || normalizeSourceDomain(v) !== undefined,
+          (v) => fixedDomain !== null || normalizeSourceDomain(v) !== undefined,
           copy.adminSourceErrDomain,
         ),
       method: z.enum(['rss', 'api']),
-      feedUrl: z
-        .string()
-        .refine((v) => sourceFeedUrlSchema.safeParse(v).success, copy.adminSourceErrFeedUrl),
+      feedUrl: z.string(),
       categoryId: z.string(),
       nightCollection: z.boolean(),
       intervalAmount: z.string(),
       intervalUnit: z.enum(INTERVAL_UNITS),
     })
     .superRefine((values, ctx) => {
+      const feedUrlError = feedUrlFormError(
+        values.feedUrl,
+        fixedDomain ?? normalizeSourceDomain(values.domain),
+      );
+      if (feedUrlError !== undefined) {
+        ctx.addIssue({ code: 'custom', path: ['feedUrl'], message: feedUrlError });
+      }
       if (intervalMinutes(values) === undefined) {
         ctx.addIssue({
           code: 'custom',
@@ -180,6 +191,22 @@ export function sourceFormSchema(editing: boolean) {
         });
       }
     });
+}
+
+/**
+ * What is wrong with a 수집 주소 as typed, in the admin's words, or undefined: not an http(s)
+ * address of 500 characters or less, one carrying a key or a password, or one off the domain
+ * (when the domain is known: an add with no valid domain yet is the domain field's to say).
+ */
+function feedUrlFormError(feedUrl: string, domain: string | undefined): string | undefined {
+  const trimmed = feedUrl.trim();
+  if (trimmed === '') return undefined;
+  if (feedUrlCarriesCredential(trimmed)) return copy.adminSourceErrFeedUrlCredential;
+  if (!sourceFeedUrlSchema.safeParse(trimmed).success) return copy.adminSourceErrFeedUrl;
+  if (domain !== undefined && !feedUrlOnDomain(trimmed, domain)) {
+    return copy.adminSourceErrFeedUrlDomain;
+  }
+  return undefined;
 }
 
 /** `PUT /admin/sources/:id`'s fields (all but the domain), as the API will store them. */
@@ -232,18 +259,37 @@ export const keywordFormSchema = z.object({
 export type KeywordFormValues = z.infer<typeof keywordFormSchema>;
 export const EMPTY_KEYWORD_FORM: KeywordFormValues = { keyword: '', categoryId: '' };
 
-/** A refusal that belongs on a field: a domain or keyword already listed. */
+/**
+ * A refusal that belongs on a field: a domain or keyword already listed, a 수집 주소 off the domain
+ * or carrying a key, or a second wire service on (M15-Q3 '통신사 1곳' — the kind field's on a form,
+ * the toast's on 켜기).
+ */
 export function collectionFormError(
   error: unknown,
-): { field: 'domain' | 'keyword'; message: string } | undefined {
+): { field: 'domain' | 'keyword' | 'feedUrl' | 'kind'; message: string } | undefined {
   if (!isApiError(error, 'VALIDATION_ERROR')) return undefined;
   const field = validationField(error);
-  const taken = validationMessage(error) === ALLOWED_SOURCE_REFUSALS.domainTaken.message;
+  const message = validationMessage(error);
+  const taken = message === ALLOWED_SOURCE_REFUSALS.domainTaken.message;
   if (field === 'domain') {
     return { field, message: taken ? copy.adminSourceErrDomainTaken : copy.adminSourceErrDomain };
   }
   if (field === 'keyword') {
     return { field, message: taken ? copy.adminKeywordErrTaken : copy.adminKeywordErr };
+  }
+  if (field === 'feedUrl') {
+    return {
+      field,
+      message:
+        message === ALLOWED_SOURCE_REFUSALS.feedUrlOffDomain.message
+          ? copy.adminSourceErrFeedUrlDomain
+          : message === FEED_URL_CREDENTIAL_REFUSAL
+            ? copy.adminSourceErrFeedUrlCredential
+            : copy.adminSourceErrFeedUrl,
+    };
+  }
+  if (field === 'kind' && message === ALLOWED_SOURCE_REFUSALS.wireTaken.message) {
+    return { field, message: copy.adminSourceErrWireTaken };
   }
   return undefined;
 }

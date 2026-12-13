@@ -35,9 +35,11 @@ import { createdAt, timestampTz } from './columns.js';
  *   admin record and `updated_by` null.
  * - Never deleted (turned off instead), so buddha_app has no DELETE on it (migration 0098), and
  *   the domain never changes after the insert (the API has no route for it).
+ * - M15-Q3 '통신사 1곳' (ADR-0233 I-16): at most one wire service is on at a time
+ *   (`allowed_sources_one_wire_on`); the API answers a second as VALIDATION_ERROR naming `kind`.
  * - The collector (#438) and the classifier (#441) read it through `readCollectionSources`
- *   (collection-targets.ts): enabled, and with no category or one the generator may use. Nothing
- *   reads it yet, and nothing here fetches `feed_url`.
+ *   (collection-targets.ts): enabled, within M15-Q3, with an address, and with no category or one
+ *   the generator may use. Nothing reads it yet, and nothing here fetches `feed_url`.
  */
 export const allowedSources = pgTable(
   'allowed_sources',
@@ -67,6 +69,10 @@ export const allowedSources = pgTable(
     updatedAt: timestampTz().defaultNow().notNull(),
   },
   (t) => [
+    // M15-Q3 '통신사 1곳': one wire service on at a time (ADR-0233 I-16).
+    uniqueIndex('allowed_sources_one_wire_on')
+      .on(t.kind)
+      .where(sql`${t.kind} = 'wire' AND ${t.enabled}`),
     check('allowed_sources_kind_check', sql`${t.kind} IN ('official', 'press', 'wire')`),
     check('allowed_sources_method_check', sql`${t.method} IN ('rss', 'api')`),
     check('allowed_sources_name_check', sql`btrim(${t.name}) <> ''`),

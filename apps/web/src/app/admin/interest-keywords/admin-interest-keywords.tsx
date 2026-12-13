@@ -1,17 +1,6 @@
 'use client';
 
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  Field,
-  HStack,
-  Input,
-  Skeleton,
-  Stack,
-  Text,
-} from '@chakra-ui/react';
+import { Badge, Button, Card, Field, HStack, Input, Skeleton, Stack, Text } from '@chakra-ui/react';
 import { INTEREST_KEYWORD_MAX } from '@buddha/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -40,7 +29,7 @@ import {
 import { type AdminInterestKeyword, api, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { RefreshFailedNotice } from '../markets/[id]/admin-market-detail';
-import { CategoryField, type CategoryOptions } from '../sources/admin-sources';
+import { CategoryField, type CategoryOptions, LoadFailed } from '../sources/admin-sources';
 
 /**
  * 관심 키워드 (#434, ADR-0233; N07 §9), in the 주제·시리즈 area: every keyword, turned-off ones too,
@@ -49,62 +38,68 @@ import { CategoryField, type CategoryOptions } from '../sources/admin-sources';
  * site. 키워드 추가 above the list adds one turned on. The text never changes: a wrong one is
  * turned off and added again. One admin, no reason; the API records each change (AC1).
  *
- * Every write names the admin on screen (`useOperatorId`, ADR-0092); the add form is drawn for
- * that admin (keyed by it).
+ * The form and the rows wait for the category list: a row's picker is a native select, and one
+ * mounted before its option is there would show '없음' while the form holds the keyword's
+ * category. Every write names the admin on screen (`useOperatorId`, ADR-0092); the add form is
+ * drawn for that admin (keyed by it).
  */
 export function AdminInterestKeywords() {
   const keywords = useAdminInterestKeywords();
   const categories = useAdminCategories();
   const operatorId = useOperatorId();
-  const options = collectionCategoryOptions(categories.data ?? []);
+  const options =
+    categories.data === undefined ? undefined : collectionCategoryOptions(categories.data);
   return (
     <Stack gap="4">
       <Text fontSize="sm" color="fg.muted" data-testid="admin-keywords-hint">
         {copy.adminKeywordsHint}
       </Text>
-      <Card.Root>
-        <Card.Header>
-          <Text fontWeight="semibold">{copy.adminKeywordCreate}</Text>
-        </Card.Header>
-        <Card.Body>
-          <CreateKeywordForm key={operatorId ?? ''} options={options} />
-        </Card.Body>
-      </Card.Root>
-      {keywords.isRefetchError && (
-        <RefreshFailedNotice
-          testId="admin-keywords-stale"
-          onRetry={() => void keywords.refetch()}
-        />
-      )}
-      {keywords.isPending ? (
+      {categories.isLoadingError ? (
+        <LoadFailed testId="admin-keywords-categories-failed" />
+      ) : options === undefined ? (
         <Skeleton height="24" />
-      ) : keywords.isLoadingError ? (
-        <Alert.Root status="error" role="alert">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{copy.errUnknown}</Alert.Description>
-          </Alert.Content>
-        </Alert.Root>
-      ) : keywords.data.length === 0 ? (
-        <Text color="fg.muted" data-testid="admin-keywords-empty">
-          {copy.adminKeywordsEmpty}
-        </Text>
       ) : (
-        <Stack gap="3" data-testid="admin-keywords-list">
-          {keywords.data.map((keyword) => (
-            <KeywordRow
-              key={`${keyword.id}-${operatorId ?? ''}`}
-              keyword={keyword}
-              options={options}
+        <>
+          <Card.Root>
+            <Card.Header>
+              <Text fontWeight="semibold">{copy.adminKeywordCreate}</Text>
+            </Card.Header>
+            <Card.Body>
+              <CreateKeywordForm key={operatorId ?? ''} options={options} />
+            </Card.Body>
+          </Card.Root>
+          {keywords.isRefetchError && (
+            <RefreshFailedNotice
+              testId="admin-keywords-stale"
+              onRetry={() => void keywords.refetch()}
             />
-          ))}
-        </Stack>
+          )}
+          {keywords.isPending ? (
+            <Skeleton height="24" />
+          ) : keywords.isLoadingError ? (
+            <LoadFailed testId="admin-keywords-failed" />
+          ) : keywords.data.length === 0 ? (
+            <Text color="fg.muted" data-testid="admin-keywords-empty">
+              {copy.adminKeywordsEmpty}
+            </Text>
+          ) : (
+            <Stack gap="3" data-testid="admin-keywords-list">
+              {keywords.data.map((keyword) => (
+                <KeywordRow
+                  key={`${keyword.id}-${operatorId ?? ''}`}
+                  keyword={keyword}
+                  options={options}
+                />
+              ))}
+            </Stack>
+          )}
+        </>
       )}
     </Stack>
   );
 }
 
-/** One keyword: its text, state, category picker, last change, and 끄기 or 켜기. */
+/** One keyword: its text, state, category (as text and a picker), last change, 끄기 or 켜기. */
 function KeywordRow({
   keyword,
   options,
@@ -183,6 +178,9 @@ function KeywordRow({
           {COLLECTION_STATE_LABEL[keyword.collection]}
         </Badge>
       </HStack>
+      <Text fontSize="sm" data-testid={testId('category-name')}>
+        {copy.adminCollectionCategory}: {keyword.category?.nameKo ?? copy.adminCollectionNoCategory}
+      </Text>
       <Text fontSize="xs" color="fg.muted" data-testid={testId('changed')}>
         {copy.adminCollectionChanged}:{' '}
         {keyword.updatedBy === null

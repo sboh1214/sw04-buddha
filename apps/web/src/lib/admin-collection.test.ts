@@ -1,7 +1,12 @@
-import { ALLOWED_SOURCE_REFUSALS } from '@buddha/shared';
+import {
+  ALLOWED_SOURCE_REFUSALS,
+  COLLECTION_STATES,
+  FEED_URL_CREDENTIAL_REFUSAL,
+} from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import {
+  COLLECTION_STATE_LABEL,
   EMPTY_SOURCE_FORM,
   changedSourceFields,
   collectionCategoryOptions,
@@ -80,7 +85,7 @@ describe('the source form', () => {
   };
 
   it('checks a new source as the API will, the domain as its host', () => {
-    expect(sourceFormSchema(false).safeParse(valid).success).toBe(true);
+    expect(sourceFormSchema(null).safeParse(valid).success).toBe(true);
     expect(toCreateSourceFields(valid)).toEqual({
       name: '연합뉴스',
       kind: 'wire',
@@ -91,20 +96,35 @@ describe('the source form', () => {
       nightCollection: false,
       expectedIntervalMinutes: 60,
     });
-    const errors = (values: object) =>
-      sourceFormSchema(false)
+    const errors = (values: object, fixedDomain: string | null = null) =>
+      sourceFormSchema(fixedDomain)
         .safeParse({ ...valid, ...values })
         .error?.issues.map((issue) => [issue.path.join('.'), issue.message]);
     expect(errors({ domain: 'localhost' })).toEqual([['domain', copy.adminSourceErrDomain]]);
     expect(errors({ feedUrl: 'ftp://yna.co.kr' })).toEqual([
       ['feedUrl', copy.adminSourceErrFeedUrl],
     ]);
+    // The address on the domain or a host under it, with no key in it (ADR-0233 I-8).
+    expect(errors({ feedUrl: 'https://www.yna.co.kr/rss/news.xml' })).toBeUndefined();
+    expect(errors({ feedUrl: 'https://other.example/rss' })).toEqual([
+      ['feedUrl', copy.adminSourceErrFeedUrlDomain],
+    ]);
+    expect(errors({ feedUrl: 'https://yna.co.kr/api?serviceKey=x' })).toEqual([
+      ['feedUrl', copy.adminSourceErrFeedUrlCredential],
+    ]);
+    // An edit holds the address to the source's fixed domain, whatever the domain field holds.
+    expect(errors({ domain: '', feedUrl: 'https://news.bok.or.kr/rss' }, 'bok.or.kr')).toBe(
+      undefined,
+    );
+    expect(errors({ domain: '', feedUrl: 'https://www.yna.co.kr/rss' }, 'bok.or.kr')).toEqual([
+      ['feedUrl', copy.adminSourceErrFeedUrlDomain],
+    ]);
     expect(errors({ intervalAmount: '10', intervalUnit: 'minutes' })).toEqual([
       ['intervalAmount', copy.adminSourceErrInterval],
     ]);
     expect(errors({ name: ' ' })).toEqual([['name', copy.adminSourceErrName]]);
     // An edit carries no domain: whatever the field holds is not checked.
-    expect(sourceFormSchema(true).safeParse({ ...valid, domain: '' }).success).toBe(true);
+    expect(sourceFormSchema('yna.co.kr').safeParse({ ...valid, domain: '' }).success).toBe(true);
   });
 
   it('opens an edit as the source stands and sends nothing for the same values', () => {
@@ -141,6 +161,15 @@ describe('the source form', () => {
   });
 });
 
+describe('수집 상태 (ADR-0233 I-15·I-16)', () => {
+  it('has words for every state, none of them a claim about the category flag alone', () => {
+    expect(Object.keys(COLLECTION_STATE_LABEL).sort()).toEqual([...COLLECTION_STATES].sort());
+    expect(COLLECTION_STATE_LABEL.outside_q3).toBe(copy.adminCollectionOutsideQ3);
+    // category_unused also covers a hidden category, one with a shown sub-category and sports.
+    expect(COLLECTION_STATE_LABEL.category_unused).not.toContain('꺼짐');
+  });
+});
+
 describe('refusals', () => {
   it('puts a taken domain or keyword on its field and the rest in the toast', () => {
     expect(
@@ -153,6 +182,20 @@ describe('refusals', () => {
       field: 'domain',
       message: copy.adminSourceErrDomain,
     });
+    expect(
+      collectionFormError(refused('feedUrl', ALLOWED_SOURCE_REFUSALS.feedUrlOffDomain.message)),
+    ).toEqual({ field: 'feedUrl', message: copy.adminSourceErrFeedUrlDomain });
+    expect(collectionFormError(refused('feedUrl', FEED_URL_CREDENTIAL_REFUSAL))).toEqual({
+      field: 'feedUrl',
+      message: copy.adminSourceErrFeedUrlCredential,
+    });
+    // M15-Q3 '통신사 1곳': on the kind field of a form, in the toast of 켜기.
+    const wire = refused('kind', ALLOWED_SOURCE_REFUSALS.wireTaken.message);
+    expect(collectionFormError(wire)).toEqual({
+      field: 'kind',
+      message: copy.adminSourceErrWireTaken,
+    });
+    expect(collectionWriteErrorMessage(wire)).toBe(copy.adminSourceErrWireTaken);
     expect(
       collectionWriteErrorMessage(
         refused('expectedAccountId', 'another account', 'FORBIDDEN', 403),

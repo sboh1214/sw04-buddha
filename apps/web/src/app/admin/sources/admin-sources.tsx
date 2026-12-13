@@ -20,6 +20,7 @@ import {
   ALLOWED_SOURCE_KINDS,
   ALLOWED_SOURCE_METHODS,
   ALLOWED_SOURCE_NAME_MAX,
+  withinQ3,
 } from '@buddha/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -61,22 +62,26 @@ import { RefreshFailedNotice } from '../markets/[id]/admin-market-detail';
 /**
  * 허용 출처 (#434, ADR-0233; N07 §1, M15-Q3·D36·D7), in the 주제·시리즈 area: every source, turned-off
  * and suggested ones too, in the order added — its name with its kind, 제안 for the seed's
- * suggested list and its collection state (수집 대상, 꺼짐, 수집 주소 없음, or its category's
- * 자동 생성 off), then its domain, how and where it is read, its category, its expected update
- * interval (AC4) and night collection, and the last change's admin and time. Per row: 고치기
- * (every field but the domain, in place), 끄기 at once, and 켜기 after a confirmation — which, for
- * a suggested source, says the owner confirms the list first (M15-Q3). 출처 추가 above the list
- * adds one turned on. One admin, no reason; the API records each change (AC1). Nothing collects
- * yet, and nothing here reads the address.
+ * suggested list and its collection state (수집 대상, 꺼짐, outside M15-Q3, 수집 주소 없음, or a
+ * category the generator does not use), then its domain, how and where it is read, its category,
+ * its expected update interval (AC4) and night collection, and the last change's admin and time.
+ * Per row: 고치기 (every field but the domain, in place), 끄기 at once, and 켜기 after a
+ * confirmation — which, for a suggested source, says the owner confirms the list first (M15-Q3),
+ * and for a press outlet or a wire service by API that it stays uncollected. 출처 추가 above the
+ * list adds one turned on. One admin, no reason; the API records each change (AC1). Nothing
+ * collects yet, and nothing here reads the address.
  *
- * Every write names the admin on screen (`useOperatorId`, ADR-0092), as on the categories' screen;
- * a form or confirmation opened is held for that admin (`useHeldForOperator`).
+ * The forms and the list wait for the category list, whose options the pickers need: a native
+ * select mounted before its option is there would show none while the form holds the id. Every
+ * write names the admin on screen (`useOperatorId`, ADR-0092), as on the categories' screen; a
+ * form or confirmation opened is held for that admin (`useHeldForOperator`).
  */
 export function AdminSources() {
   const sources = useAdminSources();
   const categories = useAdminCategories();
   const operatorId = useOperatorId();
-  const options = collectionCategoryOptions(categories.data ?? []);
+  const options =
+    categories.data === undefined ? undefined : collectionCategoryOptions(categories.data);
   return (
     <Stack gap="4">
       <Stack gap="1" data-testid="admin-sources-hint">
@@ -84,37 +89,58 @@ export function AdminSources() {
           {copy.adminSourcesHint}
         </Text>
         <Text fontSize="sm" color="fg.muted">
+          {copy.adminSourcesHintQ3}
+        </Text>
+        <Text fontSize="sm" color="fg.muted">
           {copy.adminSourcesHintSuggested}
         </Text>
       </Stack>
-      <Card.Root>
-        <Card.Header>
-          <Text fontWeight="semibold">{copy.adminSourceCreate}</Text>
-        </Card.Header>
-        <Card.Body>
-          <SourceForm key={operatorId ?? ''} source={null} options={options} />
-        </Card.Body>
-      </Card.Root>
-      {sources.isRefetchError && (
-        <RefreshFailedNotice testId="admin-sources-stale" onRetry={() => void sources.refetch()} />
-      )}
-      {sources.isPending ? (
+      {categories.isLoadingError ? (
+        <LoadFailed testId="admin-sources-categories-failed" />
+      ) : options === undefined ? (
         <Skeleton height="24" />
-      ) : sources.isLoadingError ? (
-        <Alert.Root status="error" role="alert">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{copy.errUnknown}</Alert.Description>
-          </Alert.Content>
-        </Alert.Root>
-      ) : sources.data.length === 0 ? (
-        <Text color="fg.muted" data-testid="admin-sources-empty">
-          {copy.adminSourcesEmpty}
-        </Text>
       ) : (
-        <SourceList rows={sources.data} options={options} />
+        <>
+          <Card.Root>
+            <Card.Header>
+              <Text fontWeight="semibold">{copy.adminSourceCreate}</Text>
+            </Card.Header>
+            <Card.Body>
+              <SourceForm key={operatorId ?? ''} source={null} options={options} />
+            </Card.Body>
+          </Card.Root>
+          {sources.isRefetchError && (
+            <RefreshFailedNotice
+              testId="admin-sources-stale"
+              onRetry={() => void sources.refetch()}
+            />
+          )}
+          {sources.isPending ? (
+            <Skeleton height="24" />
+          ) : sources.isLoadingError ? (
+            <LoadFailed testId="admin-sources-failed" />
+          ) : sources.data.length === 0 ? (
+            <Text color="fg.muted" data-testid="admin-sources-empty">
+              {copy.adminSourcesEmpty}
+            </Text>
+          ) : (
+            <SourceList rows={sources.data} options={options} />
+          )}
+        </>
       )}
     </Stack>
+  );
+}
+
+/** A list (or the category list its pickers need) that could not be read. */
+export function LoadFailed({ testId }: { testId: string }) {
+  return (
+    <Alert.Root status="error" role="alert" data-testid={testId}>
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Description>{copy.errUnknown}</Alert.Description>
+      </Alert.Content>
+    </Alert.Root>
   );
 }
 
@@ -227,6 +253,9 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
           {enabling?.suggested && (
             <Text data-testid="source-enable-suggested">{copy.adminSourceEnableSuggested}</Text>
           )}
+          {enabling && !withinQ3(enabling.kind, enabling.method) && (
+            <Text data-testid="source-enable-outside-q3">{copy.adminSourceEnableOutsideQ3}</Text>
+          )}
           {enabling?.feedUrl === null && <Text>{copy.adminSourceEnableNoFeedUrl}</Text>}
         </Stack>
       </ConfirmDialog>
@@ -283,7 +312,7 @@ function SourceSummary({ source }: { source: AdminAllowedSource }) {
 /**
  * 출처 추가 (`source` null: a new one, turned on, the form emptied for the next) or 고치기 in a
  * row's place (every field but the domain; the values it has already are no request). A domain
- * another source has lands on its field.
+ * another source has, a 수집 주소 the API refuses and a second wire service on land on their field.
  */
 function SourceForm({
   source,
@@ -305,7 +334,7 @@ function SourceForm({
     setError,
     formState: { errors, isSubmitting },
   } = useForm<SourceFormValues>({
-    resolver: zodResolver(sourceFormSchema(source !== null)),
+    resolver: zodResolver(sourceFormSchema(source?.domain ?? null)),
     defaultValues: source === null ? EMPTY_SOURCE_FORM : sourceFormValues(source),
   });
 
@@ -340,8 +369,13 @@ function SourceForm({
     onError: (error) => {
       if (!sessionChanged(error)) void refreshAdminSources(queryClient);
       const onField = collectionFormError(error);
-      if (onField?.field === 'domain' && source === null) {
-        setError('domain', { message: onField.message });
+      if (
+        onField !== undefined &&
+        (onField.field === 'feedUrl' ||
+          onField.field === 'kind' ||
+          (onField.field === 'domain' && source === null))
+      ) {
+        setError(onField.field, { message: onField.message });
         return;
       }
       toaster.create({ type: 'error', title: collectionWriteErrorMessage(error) });
@@ -389,7 +423,7 @@ function SourceForm({
             <Field.ErrorText>{errors.name?.message}</Field.ErrorText>
           </Field.Root>
           <Stack direction={{ base: 'column', md: 'row' }} gap="3">
-            <Field.Root>
+            <Field.Root invalid={!!errors.kind}>
               <Field.Label>{copy.adminSourceKind}</Field.Label>
               <NativeSelect.Root>
                 <NativeSelect.Field data-testid={testId('kind')} {...register('kind')}>
@@ -401,6 +435,7 @@ function SourceForm({
                 </NativeSelect.Field>
                 <NativeSelect.Indicator />
               </NativeSelect.Root>
+              <Field.ErrorText>{errors.kind?.message}</Field.ErrorText>
             </Field.Root>
             <Field.Root>
               <Field.Label>{copy.adminSourceMethod}</Field.Label>

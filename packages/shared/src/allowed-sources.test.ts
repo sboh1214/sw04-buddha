@@ -7,10 +7,13 @@ import {
   SOURCE_INTERVAL_MIN_MINUTES,
   createAllowedSourceBodySchema,
   createInterestKeywordBodySchema,
+  feedUrlCarriesCredential,
+  feedUrlOnDomain,
   normalizeSourceDomain,
   setCollectionEnabledBodySchema,
   sourceFeedUrlSchema,
   updateAllowedSourceBodySchema,
+  withinQ3,
 } from './allowed-sources.js';
 import { ADMIN_ACTION_TYPES } from './enums.js';
 
@@ -35,7 +38,9 @@ describe('허용 출처 (#434, ADR-0233)', () => {
       ['data.kma.go.kr', 'data.kma.go.kr'],
       // An IDN in its xn-- form, as URL gives it.
       ['한국.kr', 'xn--3e0b707e.kr'],
-      // Not a host name: blank, spaces, one label, an address, a path only, a user part.
+      // A user part is no part of the host.
+      ['user@korea.kr', 'korea.kr'],
+      // Not a host name: blank, spaces, one label, an address, a path only, a bad label.
       ['', undefined],
       ['korea .kr', undefined],
       ['localhost', undefined],
@@ -44,11 +49,16 @@ describe('허용 출처 (#434, ADR-0233)', () => {
       ['/briefing', undefined],
       ['-korea.kr', undefined],
       ['korea.k', undefined],
+      // One www. is dropped; a host that still begins www. is refused, as the CHECK does.
+      ['www.www.korea.kr', undefined],
+      ['https://www.www.korea.kr/rss', undefined],
     ];
     for (const [text, domain] of cases) {
       expect(normalizeSourceDomain(text), text).toBe(domain);
       if (domain !== undefined) expect(SOURCE_DOMAIN_PATTERN.test(domain), domain).toBe(true);
     }
+    expect(SOURCE_DOMAIN_PATTERN.test('www.korea.kr')).toBe(false);
+    expect(SOURCE_DOMAIN_PATTERN.test('www2.korea.kr')).toBe(true);
   });
 
   it('takes a feed address as an http(s) URL, blank as none', () => {
@@ -64,6 +74,58 @@ describe('허용 출처 (#434, ADR-0233)', () => {
     expect(sourceFeedUrlSchema.safeParse(`https://korea.kr/${'a'.repeat(490)}`).success).toBe(
       false,
     );
+  });
+
+  it('refuses a feed address that carries a key or a password (I-8)', () => {
+    const carrying = [
+      'https://user:pass@korea.kr/rss',
+      'https://user@korea.kr/rss',
+      'https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=abc',
+      'https://kosis.kr/openapi/statisticsData.do?method=getList&apiKey=abc',
+      'https://opendart.fss.or.kr/api/list.json?crtfc_key=abc',
+      'https://kobis.or.kr/kobisopenapi/webservice/rest/boxoffice/searchDailyBoxOfficeList.json?key=abc',
+      'http://kopis.or.kr/openApi/restful/pblprfr?service=abc',
+      'https://law.go.kr/DRF/lawSearch.do?OC=abc&target=law',
+      'https://example.go.kr/api?AUTH_KEY=abc',
+      'https://example.go.kr/api?access-token=abc',
+    ];
+    for (const url of carrying) {
+      expect(feedUrlCarriesCredential(url), url).toBe(true);
+      expect(sourceFeedUrlSchema.safeParse(url).success, url).toBe(false);
+    }
+    for (const url of [
+      'https://www.yna.co.kr/rss/news.xml',
+      'https://korea.kr/rss/policy.xml?type=press&page=1',
+      'https://ecos.bok.or.kr/api/StatisticSearch',
+    ]) {
+      expect(feedUrlCarriesCredential(url), url).toBe(false);
+      expect(sourceFeedUrlSchema.safeParse(url).success, url).toBe(true);
+    }
+  });
+
+  it("holds a feed address to the source's own host or one under it (I-8)", () => {
+    expect(feedUrlOnDomain('https://korea.kr/rss', 'korea.kr')).toBe(true);
+    expect(feedUrlOnDomain('https://www.korea.kr/rss', 'korea.kr')).toBe(true);
+    expect(feedUrlOnDomain('https://news.korea.kr/rss', 'korea.kr')).toBe(true);
+    expect(feedUrlOnDomain('HTTPS://ECOS.BOK.OR.KR:443/api', 'ecos.bok.or.kr')).toBe(true);
+    for (const [url, domain] of [
+      ['https://other.example/rss', 'korea.kr'],
+      ['https://notkorea.kr/rss', 'korea.kr'],
+      ['https://bok.or.kr/rss', 'ecos.bok.or.kr'],
+      ['https://opendart.fss.or.kr/api/list.json', 'dart.fss.or.kr'],
+      ['https://127.0.0.1/rss', 'korea.kr'],
+    ] as const) {
+      expect(feedUrlOnDomain(url, domain), `${url} ${domain}`).toBe(false);
+    }
+  });
+
+  it('collects an official body and a wire service by RSS, never a press outlet (M15-Q3, I-16)', () => {
+    expect(withinQ3('official', 'rss')).toBe(true);
+    expect(withinQ3('official', 'api')).toBe(true);
+    expect(withinQ3('wire', 'rss')).toBe(true);
+    expect(withinQ3('wire', 'api')).toBe(false);
+    expect(withinQ3('press', 'rss')).toBe(false);
+    expect(withinQ3('press', 'api')).toBe(false);
   });
 
   it('reads a new source with its interval in minutes, 15 to 366 days', () => {

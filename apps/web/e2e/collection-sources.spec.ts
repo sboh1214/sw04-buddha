@@ -11,8 +11,8 @@ import { adminAccount, expect, expectNoSideScroll, freshTag, signIn, test } from
  * starts on with no address (수집 주소 없음), writes its address and a new interval in 고치기 (수집 대상), turns
  * it off at once and on again through the confirmation; each step is recorded (AC1, read back
  * through the API's list: the last change's admin). On 관심 키워드 the admin adds a keyword under a
- * category, is refused the same text in another case, moves it to no category and turns it off
- * (AC2: 꺼짐).
+ * category — read cold, its picker and its line show that category —, is refused the same text in
+ * another case, moves it to no category and turns it off (AC2: 꺼짐).
  *
  * Both viewports run on one database, so every source and keyword here carries a fresh tag and
  * nothing of the seed's is changed: the suggested rows are only read.
@@ -168,7 +168,15 @@ test.describe('허용 출처와 관심 키워드 (#434)', () => {
     await expect(page.getByTestId(`admin-keyword-state-${id}`)).toHaveText(
       copy.adminCollectionCollected,
     );
-    await letToastsGo(page);
+    // Read cold (no category list held): the row's picker and its line show the category.
+    await page.reload();
+    await expect(page.getByTestId(`admin-keyword-category-${id}`)).toHaveValue(
+      String(made!.category!.id),
+    );
+    await expect(page.getByTestId(`admin-keyword-category-name-${id}`)).toHaveText(
+      `${copy.adminCollectionCategory}: 경제·기업`,
+    );
+    await expect(page.getByTestId(`admin-keyword-category-save-${id}`)).toBeDisabled();
 
     // The same text in another case: refused on the field.
     await page.getByTestId('keyword-form-keyword').fill(keyword.toLowerCase());

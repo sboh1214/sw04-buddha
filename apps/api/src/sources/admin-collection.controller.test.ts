@@ -13,6 +13,7 @@ import { readCollectionKeywords, readCollectionSources, schema } from '@buddha/d
 import { completeOnboarding, createCategory } from '@buddha/db/test';
 import {
   ALLOWED_SOURCE_REFUSALS,
+  FEED_URL_CREDENTIAL_REFUSAL,
   type AdminAllowedSource,
   type AdminInterestKeyword,
 } from '@buddha/shared';
@@ -220,6 +221,126 @@ describe.skipIf(!hasTestInfra)(
         ['allowed_source_create', expect.anything()],
         ['allowed_source_disable', { before: { enabled: true }, after: { enabled: false } }],
         ['allowed_source_enable', { before: { enabled: false }, after: { enabled: true } }],
+      ]);
+    });
+
+    it("refuses an address off the source's host or carrying a key, and records nothing (I-8)", async () => {
+      const refusedOn = (res: { statusCode: number; json: <U>() => U }, message: string) => {
+        expect(res.statusCode).toBe(400);
+        expect(errorOf(res)).toMatchObject({
+          code: 'VALIDATION_ERROR',
+          details: [{ path: ['feedUrl'], message }],
+        });
+      };
+      const offDomain = ALLOWED_SOURCE_REFUSALS.feedUrlOffDomain.message;
+      refusedOn(
+        await send('POST', '/admin/sources', { ...SOURCE, feedUrl: 'https://other.example/rss' }),
+        offDomain,
+      );
+      refusedOn(
+        await send('POST', '/admin/sources', {
+          ...SOURCE,
+          feedUrl: 'https://www.bok.or.kr/api?serviceKey=secret',
+        }),
+        FEED_URL_CREDENTIAL_REFUSAL,
+      );
+      const source = data<AdminAllowedSource>(await send('POST', '/admin/sources', SOURCE));
+      const { domain: _domain, ...fields } = SOURCE;
+      refusedOn(
+        await send('PUT', `/admin/sources/${String(source.id)}`, {
+          ...fields,
+          feedUrl: 'https://notbok.or.kr/rss',
+        }),
+        offDomain,
+      );
+      refusedOn(
+        await send('PUT', `/admin/sources/${String(source.id)}`, {
+          ...fields,
+          feedUrl: 'https://user:pass@www.bok.or.kr/rss',
+        }),
+        FEED_URL_CREDENTIAL_REFUSAL,
+      );
+      // A host under the domain is the source's own.
+      const sub = await send('PUT', `/admin/sources/${String(source.id)}`, {
+        ...fields,
+        feedUrl: 'https://news.bok.or.kr/rss',
+      });
+      expect(data<AdminAllowedSource>(sub)).toMatchObject({
+        feedUrl: 'https://news.bok.or.kr/rss',
+      });
+      expect((await records()).map((row) => row.type)).toEqual([
+        'allowed_source_create',
+        'allowed_source_update',
+      ]);
+    });
+
+    it('lists a press outlet and a wire service by API as outside M15-Q3, and keeps one wire service on (I-16)', async () => {
+      const press = data<AdminAllowedSource>(
+        await send('POST', '/admin/sources', {
+          ...SOURCE,
+          name: '어느 일간지',
+          kind: 'press',
+          domain: 'daily.co.kr',
+          feedUrl: 'https://daily.co.kr/rss',
+        }),
+      );
+      expect(press).toMatchObject({ enabled: true, collection: 'outside_q3' });
+      const wire = {
+        ...SOURCE,
+        name: '연합뉴스',
+        kind: 'wire',
+        domain: 'yna.co.kr',
+        feedUrl: 'https://www.yna.co.kr/rss/news.xml',
+        nightCollection: false,
+        expectedIntervalMinutes: 60,
+      };
+      const yna = data<AdminAllowedSource>(await send('POST', '/admin/sources', wire));
+      expect(yna).toMatchObject({ enabled: true, collection: 'collected' });
+      expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual(['yna.co.kr']);
+
+      // A second wire service while 연합뉴스 is on: refused, naming the kind — added, made one by
+      // an edit, or turned on.
+      const wireTaken = [ALLOWED_SOURCE_REFUSALS.wireTaken].map(({ field, message }) => ({
+        path: [field],
+        message,
+      }));
+      const second = await send('POST', '/admin/sources', {
+        ...wire,
+        name: '뉴시스',
+        domain: 'newsis.com',
+        feedUrl: null,
+      });
+      expect(second.statusCode).toBe(400);
+      expect(errorOf(second)).toMatchObject({ code: 'VALIDATION_ERROR', details: wireTaken });
+      const { domain: _domain, ...pressFields } = { ...SOURCE, name: '어느 일간지' };
+      const made = await send('PUT', `/admin/sources/${String(press.id)}`, {
+        ...pressFields,
+        kind: 'wire',
+        feedUrl: 'https://daily.co.kr/rss',
+      });
+      expect(made.statusCode).toBe(400);
+      expect(errorOf(made)).toMatchObject({ details: wireTaken });
+      await send('PUT', `/admin/sources/${String(yna.id)}/enabled`, { enabled: false });
+      const byApi = await send('PUT', `/admin/sources/${String(press.id)}`, {
+        ...pressFields,
+        kind: 'wire',
+        method: 'api',
+        feedUrl: 'https://daily.co.kr/rss',
+      });
+      expect(data<AdminAllowedSource>(byApi)).toMatchObject({
+        kind: 'wire',
+        method: 'api',
+        collection: 'outside_q3',
+      });
+      const on = await send('PUT', `/admin/sources/${String(yna.id)}/enabled`, { enabled: true });
+      expect(on.statusCode).toBe(400);
+      expect(errorOf(on)).toMatchObject({ details: wireTaken });
+      expect(await readCollectionSources(t.db)).toEqual([]);
+      expect((await records()).map((row) => row.type)).toEqual([
+        'allowed_source_create',
+        'allowed_source_create',
+        'allowed_source_disable',
+        'allowed_source_update',
       ]);
     });
 

@@ -8,6 +8,7 @@ import {
 } from '@buddha/db';
 import {
   ALLOWED_SOURCE_REFUSALS,
+  feedUrlOnDomain,
   type AdminActionType,
   type AdminAllowedSource,
   type AdminInterestKeyword,
@@ -36,6 +37,8 @@ type KeywordRow = typeof schema.interestKeywords.$inferSelect;
 export const ALLOWED_SOURCE_DOMAIN_UNIQUE = 'allowed_sources_domain_unique';
 /** The unique index on lower(keyword) (migration 0098): one keyword per text, case ignored. */
 export const INTEREST_KEYWORD_UNIQUE = 'interest_keywords_keyword_key';
+/** The partial unique index on kind (migration 0098): one wire service on (M15-Q3, I-16). */
+export const ALLOWED_SOURCE_ONE_WIRE_ON = 'allowed_sources_one_wire_on';
 
 /** The fields of a source an edit may change and its record names: all but the domain. */
 const SOURCE_FIELDS = [
@@ -60,6 +63,11 @@ type SourceField = (typeof SOURCE_FIELDS)[number];
  * id) with the values before and after. A value it already holds writes nothing. A new source or
  * keyword starts on (ADR-0233 I-6); the seed's suggested sources start off (M15-Q3).
  *
+ * A source's 수집 주소 is on its domain or a host under it (`feedUrlOnDomain`, I-8), else
+ * VALIDATION_ERROR naming `feedUrl`; the body's schema has already refused one carrying a
+ * credential. A wire service added, turned on or made one while another is on breaks
+ * `allowed_sources_one_wire_on` (M15-Q3 '통신사 1곳', I-16): VALIDATION_ERROR naming `kind`.
+ *
  * A category is any there is, hidden or turned off for the generator included — whether the
  * collector reads the row is the readers' (`collectionStateOf`), so hiding a category never has
  * to touch its sources. An unknown one is NOT_FOUND naming `categoryId`. Each answer carries that
@@ -82,6 +90,7 @@ export class CollectionAdminService {
     adminId: string,
     body: WithoutExpectedAccount<CreateAllowedSourceBody>,
   ): Promise<AdminAllowedSource> {
+    assertFeedUrlOnDomain(body.feedUrl, body.domain);
     try {
       return await this.db.transaction(async (tx) => {
         await this.assertCategory(tx, body.categoryId);
@@ -112,7 +121,7 @@ export class CollectionAdminService {
       if (isPgError(error, PG_UNIQUE_VIOLATION, ALLOWED_SOURCE_DOMAIN_UNIQUE)) {
         throw refusal(ALLOWED_SOURCE_REFUSALS.domainTaken, 'This domain is already listed', error);
       }
-      throw error;
+      throw wireRefusal(error);
     }
   }
 
@@ -125,52 +134,64 @@ export class CollectionAdminService {
     sourceId: number,
     body: WithoutExpectedAccount<UpdateAllowedSourceBody>,
   ): Promise<AdminAllowedSource> {
-    return this.db.transaction(async (tx) => {
-      const current = await this.lockSource(tx, sourceId);
-      await this.assertCategory(tx, body.categoryId);
-      const now = await clockTimestamp(tx);
-      const changed = SOURCE_FIELDS.filter((field) => current[field] !== body[field]);
-      if (changed.length > 0) {
-        const after = Object.fromEntries(changed.map((field) => [field, body[field]]));
-        await tx
-          .update(schema.allowedSources)
-          .set({ ...after, updatedBy: adminId, updatedAt: now })
-          .where(eq(schema.allowedSources.id, sourceId));
-        await this.audit(tx, adminId, 'allowed_source_update', 'allowed_source', sourceId, now, {
-          before: Object.fromEntries(changed.map((field) => [field, current[field]])),
-          after,
-        });
-      }
-      return this.source(tx, sourceId);
-    });
+    try {
+      return await this.db.transaction(async (tx) => {
+        const current = await this.lockSource(tx, sourceId);
+        assertFeedUrlOnDomain(body.feedUrl, current.domain);
+        await this.assertCategory(tx, body.categoryId);
+        const now = await clockTimestamp(tx);
+        const changed = SOURCE_FIELDS.filter((field) => current[field] !== body[field]);
+        if (changed.length > 0) {
+          const after = Object.fromEntries(changed.map((field) => [field, body[field]]));
+          await tx
+            .update(schema.allowedSources)
+            .set({ ...after, updatedBy: adminId, updatedAt: now })
+            .where(eq(schema.allowedSources.id, sourceId));
+          await this.audit(tx, adminId, 'allowed_source_update', 'allowed_source', sourceId, now, {
+            before: Object.fromEntries(changed.map((field) => [field, current[field]])),
+            after,
+          });
+        }
+        return this.source(tx, sourceId);
+      });
+    } catch (error) {
+      throw wireRefusal(error);
+    }
   }
 
-  /** `PUT /admin/sources/:id/enabled`: on or off, a suggested one too. */
+  /**
+   * `PUT /admin/sources/:id/enabled`: on or off, a suggested one too. A wire service while another
+   * is on is VALIDATION_ERROR naming `kind` (M15-Q3 '통신사 1곳').
+   */
   async setSourceEnabled(
     adminId: string,
     sourceId: number,
     enabled: boolean,
   ): Promise<AdminAllowedSource> {
-    return this.db.transaction(async (tx) => {
-      const current = await this.lockSource(tx, sourceId);
-      const now = await clockTimestamp(tx);
-      if (current.enabled !== enabled) {
-        await tx
-          .update(schema.allowedSources)
-          .set({ enabled, updatedBy: adminId, updatedAt: now })
-          .where(eq(schema.allowedSources.id, sourceId));
-        await this.audit(
-          tx,
-          adminId,
-          enabled ? 'allowed_source_enable' : 'allowed_source_disable',
-          'allowed_source',
-          sourceId,
-          now,
-          { before: { enabled: current.enabled }, after: { enabled } },
-        );
-      }
-      return this.source(tx, sourceId);
-    });
+    try {
+      return await this.db.transaction(async (tx) => {
+        const current = await this.lockSource(tx, sourceId);
+        const now = await clockTimestamp(tx);
+        if (current.enabled !== enabled) {
+          await tx
+            .update(schema.allowedSources)
+            .set({ enabled, updatedBy: adminId, updatedAt: now })
+            .where(eq(schema.allowedSources.id, sourceId));
+          await this.audit(
+            tx,
+            adminId,
+            enabled ? 'allowed_source_enable' : 'allowed_source_disable',
+            'allowed_source',
+            sourceId,
+            now,
+            { before: { enabled: current.enabled }, after: { enabled } },
+          );
+        }
+        return this.source(tx, sourceId);
+      });
+    } catch (error) {
+      throw wireRefusal(error);
+    }
   }
 
   /** `GET /admin/interest-keywords`: every keyword, turned-off ones too, in the order added. */
@@ -436,6 +457,24 @@ function categoryOf(
   nameKo: string | null,
 ): Pick<CollectionTargetCategory, 'id' | 'nameKo'> | null {
   return categoryId === null ? null : { id: categoryId, nameKo: nameKo ?? '' };
+}
+
+/** A 수집 주소 on another host than the source's domain is refused, naming `feedUrl` (I-8). */
+function assertFeedUrlOnDomain(feedUrl: string | null, domain: string): void {
+  if (feedUrl !== null && !feedUrlOnDomain(feedUrl, domain)) {
+    throw refusal(
+      ALLOWED_SOURCE_REFUSALS.feedUrlOffDomain,
+      "The address is not on the source's domain",
+      undefined,
+    );
+  }
+}
+
+/** A second wire service on (`allowed_sources_one_wire_on`) as its refusal; anything else as is. */
+function wireRefusal(error: unknown): unknown {
+  return isPgError(error, PG_UNIQUE_VIOLATION, ALLOWED_SOURCE_ONE_WIRE_ON)
+    ? refusal(ALLOWED_SOURCE_REFUSALS.wireTaken, 'Another wire service is on', error)
+    : error;
 }
 
 /** A VALIDATION_ERROR naming one field, with one of the ALLOWED_SOURCE_REFUSALS. */

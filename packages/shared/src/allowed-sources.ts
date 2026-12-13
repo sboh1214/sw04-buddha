@@ -12,15 +12,21 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * reason, as the categories' writes (ADR-0229 I-2). Members never see either.
  *
  * A source is one host (`domain`, lower-case, `www.` dropped) of an official body, a press outlet
- * or a wire service, read by RSS or by an API at its `feedUrl` (none until an admin writes it;
- * nothing here fetches it), with the category its items belong to (or none), whether it is read at
- * night (M15-D7: official items are kept at night) and how often it is expected to publish
- * something new (M15-D36: the monitor #450 calls a source stale past this). The seed puts the
- * suggested list in turned off (M15-Q3: the owner confirms it before collection is turned on).
+ * or a wire service, read by RSS or by an API at its `feedUrl` (none until an admin writes it; on
+ * that host or under it, with no credential in it; nothing here fetches it), with the category its
+ * items belong to (or none), whether it is read at night (M15-D7: official items are kept at
+ * night) and how often it is expected to publish something new (M15-D36: the monitor #450 calls a
+ * source stale past this). The seed puts the suggested list in turned off (M15-Q3: the owner
+ * confirms it before collection is turned on).
+ *
+ * M15-Q3 allows official bodies and one wire service read by RSS (ADR-0233 I-16): a press outlet
+ * or a wire service read otherwise is listed but never collected (`outside_q3`), and only one wire
+ * service is on at a time (`allowed_sources_one_wire_on`).
  *
  * Nothing collects yet: the collector (#438) and the classifier (#441) read the enabled ones
- * through `readCollectionSources` and `readCollectionKeywords` in @buddha/db — enabled, and with no
- * category or one the generator may use (`readAutoGenerationCategories`, ADR-0229).
+ * through `readCollectionSources` and `readCollectionKeywords` in @buddha/db — enabled, within
+ * M15-Q3, and with no category or one the generator may use (`readAutoGenerationCategories`,
+ * ADR-0229).
  */
 
 /** How a source is known: 공식 기관, 언론 or 통신사 (#434 '공식·언론·통신'). */
@@ -54,16 +60,18 @@ export const INTEREST_KEYWORD_MAX = 40;
 /**
  * A host name as stored: lower-case ASCII labels (an IDN in its `xn--` form) joined by dots, two
  * or more, the last a top-level domain — so no IP address and no single-label name — and never
- * beginning `www.`. Mirrored by the CHECK on `allowed_sources.domain` (migration 0098).
+ * beginning `www.`. Mirrored by the CHECK on `allowed_sources.domain` (migration 0098: the same
+ * expression and `left(domain, 4) <> 'www.'`).
  */
 export const SOURCE_DOMAIN_PATTERN =
-  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+  /^(?!www\.)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 
 /**
  * A domain as the admin types it — 'korea.kr', 'www.Korea.kr' or a whole address
  * 'https://www.korea.kr/briefing' — as its host: lower-case (an IDN in `xn--` form, as `URL`
- * gives it), no scheme, port, path or trailing dot, and `www.` dropped, so www.korea.kr and
- * korea.kr are one source (ADR-0233 I-4). Undefined for anything that is not a host name.
+ * gives it), no scheme, port, path or trailing dot, and one leading `www.` dropped, so www.korea.kr
+ * and korea.kr are one source (ADR-0233 I-4). Undefined for anything that is not a host name, and
+ * for a host that still begins `www.` ('www.www.korea.kr'), which the CHECK refuses.
  */
 export function normalizeSourceDomain(text: string): string | undefined {
   const raw = text.normalize('NFC').trim();
@@ -96,9 +104,57 @@ export const allowedSourceNameSchema = z
   .pipe(z.string().min(1).max(ALLOWED_SOURCE_NAME_MAX));
 
 /**
- * 수집 주소 — the feed's or the API's address, an absolute http or https URL as written (trimmed),
- * or null for none (a blank one too). Never fetched here: the collector (#436) checks where it
- * leads before it reads it.
+ * Query parameters that carry an API key or a password in the official APIs the suggested list
+ * points at — data.go.kr `serviceKey`, KOSIS `apiKey`, OpenDART `crtfc_key`, KOBIS `key`, KOPIS
+ * `service`, law.go.kr `OC` — and the usual others, compared in lower case with `_` and `-`
+ * dropped. A 수집 주소 never carries one (ADR-0233 I-8): it is shown to every admin and kept in the
+ * admin records, which nothing may change; the collector (#438) adds the key from its secrets.
+ */
+export const FEED_URL_CREDENTIAL_PARAMS: readonly string[] = [
+  'servicekey',
+  'apikey',
+  'key',
+  'crtfckey',
+  'authkey',
+  'certkey',
+  'appkey',
+  'oc',
+  'service',
+  'token',
+  'accesstoken',
+  'secret',
+  'clientsecret',
+  'password',
+  'passwd',
+  'pwd',
+];
+
+/** The body's refusal of a 수집 주소 that carries a credential, naming `feedUrl`. */
+export const FEED_URL_CREDENTIAL_REFUSAL = 'must carry no credential';
+
+/**
+ * Whether an http(s) address carries a credential this can see: a user or password part, or a
+ * query parameter of FEED_URL_CREDENTIAL_PARAMS. A key inside the path (ECOS, Seoul's open data)
+ * is no part this can tell from a word, so the field's hint says so too.
+ */
+export function feedUrlCarriesCredential(text: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return false;
+  }
+  if (url.username !== '' || url.password !== '') return true;
+  return [...url.searchParams.keys()].some((name) =>
+    FEED_URL_CREDENTIAL_PARAMS.includes(name.toLowerCase().replace(/[_-]/g, '')),
+  );
+}
+
+/**
+ * 수집 주소 — the feed's or the API's address, an absolute http or https URL as written (trimmed)
+ * with no credential in it (feedUrlCarriesCredential), or null for none (a blank one too). Never
+ * fetched here: the collector (#436) checks where it leads before it reads it. Its host must be
+ * the source's domain or under it (`feedUrlOnDomain`) — the API checks that against the domain.
  */
 export const sourceFeedUrlSchema = z
   .string()
@@ -108,7 +164,8 @@ export const sourceFeedUrlSchema = z
     z
       .string()
       .max(ALLOWED_SOURCE_FEED_URL_MAX)
-      .refine((url) => url === '' || isHttpUrl(url), 'must be an http(s) URL'),
+      .refine((url) => url === '' || isHttpUrl(url), 'must be an http(s) URL')
+      .refine((url) => url === '' || !feedUrlCarriesCredential(url), FEED_URL_CREDENTIAL_REFUSAL),
   )
   .transform((url) => (url === '' ? null : url));
 
@@ -120,6 +177,17 @@ function isHttpUrl(text: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether a 수집 주소 reads the source's own host (ADR-0233 I-8, M15-Q3 '닫힌 목록'): its host,
+ * as normalizeSourceDomain leaves it, is `domain` or a host under it — 'https://www.korea.kr/rss'
+ * and 'https://news.korea.kr/rss' for korea.kr, never 'https://other.example/rss'. An API on
+ * another host (apis.data.go.kr) is a source of that host of its own.
+ */
+export function feedUrlOnDomain(feedUrl: string, domain: string): boolean {
+  const host = normalizeSourceDomain(feedUrl);
+  return host !== undefined && (host === domain || host.endsWith(`.${domain}`));
 }
 
 export const sourceIntervalMinutesSchema = z
@@ -145,18 +213,37 @@ export const ALLOWED_SOURCE_REFUSALS = {
   domainTaken: { field: 'domain', message: 'already listed' },
   /** One keyword per text, case ignored (`interest_keywords_keyword_key`). */
   keywordTaken: { field: 'keyword', message: 'already listed' },
+  /** A 수집 주소 on a host that is not the source's domain or under it (feedUrlOnDomain). */
+  feedUrlOffDomain: { field: 'feedUrl', message: 'must be on the source domain' },
+  /**
+   * M15-Q3 '통신사 1곳': a wire service added, turned on or made one while another wire service is
+   * on (`allowed_sources_one_wire_on`, ADR-0233 I-16).
+   */
+  wireTaken: { field: 'kind', message: 'another wire service is on' },
 } as const;
 
 /**
- * 수집 상태 (#434 AC2, ADR-0233 I-7·I-8): whether the collector reads a source or keyword now, and
- * why not — turned off; a source with no 수집 주소 yet (nothing to read); or filed under a category
- * the generator may not use (자동 생성 허용 off, hidden, not pickable for a new market, or sports:
- * `readAutoGenerationCategories`, ADR-0229). The admin lists answer it per row and the readers of
- * @buddha/db (`collectionStateOf`) return only the `collected` ones.
+ * M15-Q3 '공식 기관+통신사 1곳 … 통신사 1곳 RSS' (ADR-0233 I-16): whether a source of this kind read
+ * this way may be collected — an official body by RSS or API, a wire service by RSS. A press
+ * outlet (the option '주요 언론 RSS 추가' the owner did not pick) and a wire service read by API
+ * wait for the owner: listed and recorded, never collected (`outside_q3`).
+ */
+export function withinQ3(kind: AllowedSourceKind, method: AllowedSourceMethod): boolean {
+  return kind === 'official' || (kind === 'wire' && method === 'rss');
+}
+
+/**
+ * 수집 상태 (#434 AC2, ADR-0233 I-7·I-8·I-16): whether the collector reads a source or keyword now,
+ * and why not — turned off; a source outside M15-Q3 (a press outlet, or a wire service read by
+ * API: `withinQ3`); a source with no 수집 주소 yet (nothing to read); or filed under a category the
+ * generator may not use (자동 생성 허용 off, hidden, under a hidden parent, with a shown
+ * sub-category, or sports: `readAutoGenerationCategories`, ADR-0229). The admin lists answer it
+ * per row and the readers of @buddha/db (`collectionStateOf`) return only the `collected` ones.
  */
 export const COLLECTION_STATES = [
   'collected',
   'disabled',
+  'outside_q3',
   'no_feed_url',
   'category_unused',
 ] as const;

@@ -1,16 +1,48 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { readCollectionKeywords, readCollectionSources } from './collection-targets.js';
+import {
+  collectionStateOf,
+  readCollectionKeywords,
+  readCollectionSources,
+} from './collection-targets.js';
 import { allowedSources, categories, interestKeywords } from './schema/index.js';
 import { createCategory } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 
 /**
- * 수집 대상 (#434 AC2, ADR-0233 I-7): what the collector (#438) and the classifier (#441) read — the
- * sources and keywords turned on, with no category or one the generator may use
- * (readAutoGenerationCategories: 자동 생성 허용 on, pickable, not sports), in the order they were
- * added. A turned-off one is left out, and so is one whose category the generator skips.
+ * 수집 대상 (#434 AC2, ADR-0233 I-7·I-16): what the collector (#438) and the classifier (#441) read —
+ * the sources and keywords turned on, sources within M15-Q3 (an official body, or the one wire
+ * service by RSS), with no category or one the generator may use (readAutoGenerationCategories:
+ * 자동 생성 허용 on, pickable, not sports), in the order they were added. A turned-off one is left
+ * out, and so is a press outlet, a wire service read by API and one whose category the generator
+ * skips.
  */
+describe('collectionStateOf (#434, ADR-0233 I-15·I-16)', () => {
+  const usable = new Map([[7, { id: 7, slug: 'economy', nameKo: '경제·기업' }]]);
+  const on = {
+    enabled: true,
+    categoryId: 7,
+    feedUrl: 'https://korea.kr/rss',
+    kind: 'official',
+    method: 'rss',
+  };
+
+  it('says the first thing to fix: off, outside M15-Q3, no address, then the category', () => {
+    expect(collectionStateOf(on, usable)).toBe('collected');
+    expect(collectionStateOf({ ...on, enabled: false, kind: 'press' }, usable)).toBe('disabled');
+    expect(collectionStateOf({ ...on, kind: 'press', feedUrl: null }, usable)).toBe('outside_q3');
+    expect(collectionStateOf({ ...on, kind: 'wire', method: 'api' }, usable)).toBe('outside_q3');
+    expect(collectionStateOf({ ...on, kind: 'wire' }, usable)).toBe('collected');
+    expect(collectionStateOf({ ...on, method: 'api' }, usable)).toBe('collected');
+    expect(collectionStateOf({ ...on, feedUrl: null, categoryId: 8 }, usable)).toBe('no_feed_url');
+    expect(collectionStateOf({ ...on, categoryId: 8 }, usable)).toBe('category_unused');
+    expect(collectionStateOf({ ...on, categoryId: null }, usable)).toBe('collected');
+    // A keyword has no kind, method or address.
+    expect(collectionStateOf({ enabled: true, categoryId: 7 }, usable)).toBe('collected');
+    expect(collectionStateOf({ enabled: true, categoryId: 8 }, usable)).toBe('category_unused');
+  });
+});
+
 describe.skipIf(!hasTestDb())('collection targets (#434; integration)', () => {
   let t: TestDb;
   beforeAll(async () => {
@@ -122,6 +154,33 @@ describe.skipIf(!hasTestDb())('collection targets (#434; integration)', () => {
     expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual([
       'yna.co.kr',
       'bok.or.kr',
+    ]);
+  });
+
+  it('leaves out a press outlet and a wire service read by API, and keeps one wire service on (M15-Q3)', async () => {
+    await source({ name: '어느 일간지', kind: 'press', domain: 'daily.co.kr' });
+    await source({ name: '통신사 API', kind: 'wire', method: 'api', domain: 'wire-api.co.kr' });
+    const official = await source({ domain: 'korea.kr' });
+    expect((await readCollectionSources(t.db)).map((row) => row.id)).toEqual([official.id]);
+
+    // The wire service by API is the one on; a second wire service may be listed but not on.
+    await source({ name: '연합뉴스', kind: 'wire', domain: 'yna.co.kr', enabled: false });
+    await expect(
+      source({ name: '뉴시스', kind: 'wire', domain: 'newsis.com', enabled: true }),
+    ).rejects.toMatchObject({
+      cause: { code: '23505', constraint: 'allowed_sources_one_wire_on' },
+    });
+    await t.db
+      .update(allowedSources)
+      .set({ enabled: false })
+      .where(eq(allowedSources.domain, 'wire-api.co.kr'));
+    await t.db
+      .update(allowedSources)
+      .set({ enabled: true })
+      .where(eq(allowedSources.domain, 'yna.co.kr'));
+    expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual([
+      'korea.kr',
+      'yna.co.kr',
     ]);
   });
 

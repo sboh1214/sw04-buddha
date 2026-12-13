@@ -1,6 +1,7 @@
 'use client';
 
 import { type QueryClient, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { ADMIN_INTEREST_KEYWORDS_KEY, ADMIN_SOURCES_KEY } from '@/hooks/use-admin-collection';
 import { ADMIN_MARKETS_KEY, ADMIN_MARKET_KEY } from '@/hooks/use-admin-markets';
 import { mergeAdminCategories } from '@/lib/admin-categories';
 import { type AdminCategory, type AdminCategoryChange, api, unwrap } from '@/lib/api';
@@ -68,9 +69,11 @@ export function useAdminCategoryChanges() {
  * Every list a category write changes: the admin's, its 변경 기록 with it (a key under it); the
  * public `['categories']` (`useCategories`) that the header's row, the home's sidebar, the explore
  * and search filters, the interest pick, the proposal form and the market form's picker all read;
- * and the admin market reads (`['admin', 'markets']` lists, `['admin', 'market', id]` details),
+ * the admin market reads (`['admin', 'markets']` lists, `['admin', 'market', id]` details),
  * whose category names and `missingOpenItems` follow the tree — a draft's leaf hidden or given its
- * first sub-category stops being one it can open with (#17). Marked rather than written:
+ * first sub-category stops being one it can open with (#17); and the allowed sources and interest
+ * keywords (#434, ADR-0233), whose category names and 수집 상태 follow the category's name,
+ * visibility and 자동 생성 허용. Marked rather than written:
  * `refetchType` stays `'active'`, so only a mounted list asks again and the rest ask on their next
  * mount (PLAN 11.5).
  */
@@ -80,6 +83,8 @@ function invalidateCategories(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY }),
     queryClient.invalidateQueries({ queryKey: ADMIN_MARKETS_KEY }),
     queryClient.invalidateQueries({ queryKey: ADMIN_MARKET_KEY }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_SOURCES_KEY }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_INTEREST_KEYWORDS_KEY }),
   ]);
 }
 

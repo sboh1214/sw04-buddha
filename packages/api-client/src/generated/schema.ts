@@ -3090,7 +3090,7 @@ export type paths = {
         /** 허용 출처 (#434): every source, turned-off and suggested ones too, in the order added, each with its kind, domain, method, feed address, category, night collection, expected update interval (minutes, M15-D36), whether it is on and its collection state */
         get: operations["adminListAllowedSources"];
         put?: never;
-        /** Add a source, turned on. The domain is kept as its host (lower-case, www. dropped) and fixed from here; one another source has is refused naming domain. An unknown category is NOT_FOUND naming categoryId */
+        /** Add a source, turned on. The domain is kept as its host (lower-case, www. dropped) and fixed from here; one another source has is refused naming domain. A feed address off that host and the hosts under it, or carrying a key or a password, is refused naming feedUrl; a wire service while another is on, naming kind (M15-Q3). An unknown category is NOT_FOUND naming categoryId */
         post: operations["adminCreateAllowedSource"];
         delete?: never;
         options?: never;
@@ -3106,7 +3106,7 @@ export type paths = {
             cookie?: never;
         };
         get?: never;
-        /** Change a source: every field but the domain. Recorded with the fields that changed; the values it has already record nothing */
+        /** Change a source: every field but the domain. Recorded with the fields that changed; the values it has already record nothing. A feed address off its domain or carrying a key is refused naming feedUrl; made a wire service while another is on, naming kind (M15-Q3) */
         put: operations["adminUpdateAllowedSource"];
         post?: never;
         delete?: never;
@@ -3123,7 +3123,7 @@ export type paths = {
             cookie?: never;
         };
         get?: never;
-        /** Turn a source on or off (never deleted). A suggested one is turned on once the owner confirmed the list (M15-Q3). The value it has already records nothing */
+        /** Turn a source on or off (never deleted). A suggested one is turned on once the owner confirmed the list (M15-Q3); a wire service while another is on is refused naming kind. The value it has already records nothing */
         put: operations["adminSetAllowedSourceEnabled"];
         post?: never;
         delete?: never;
@@ -5242,7 +5242,7 @@ export type components = {
         AdminAllowedSource: {
             category: components["schemas"]["CollectionCategory"] | null;
             /** @enum {string} */
-            collection: "collected" | "disabled" | "no_feed_url" | "category_unused";
+            collection: "collected" | "disabled" | "outside_q3" | "no_feed_url" | "category_unused";
             domain: string;
             enabled: boolean;
             expectedIntervalMinutes: number;
@@ -5539,7 +5539,7 @@ export type components = {
         AdminInterestKeyword: {
             category: components["schemas"]["CollectionCategory"] | null;
             /** @enum {string} */
-            collection: "collected" | "disabled" | "no_feed_url" | "category_unused";
+            collection: "collected" | "disabled" | "outside_q3" | "no_feed_url" | "category_unused";
             enabled: boolean;
             id: number;
             keyword: string;

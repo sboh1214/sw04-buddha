@@ -81,7 +81,9 @@ export class AdminSourcesController {
     operationId: 'adminCreateAllowedSource',
     summary:
       'Add a source, turned on. The domain is kept as its host (lower-case, www. dropped) and ' +
-      'fixed from here; one another source has is refused naming domain. An unknown category ' +
+      'fixed from here; one another source has is refused naming domain. A feed address off ' +
+      'that host and the hosts under it, or carrying a key or a password, is refused naming ' +
+      'feedUrl; a wire service while another is on, naming kind (M15-Q3). An unknown category ' +
       'is NOT_FOUND naming categoryId',
   })
   @ApiData(adminAllowedSourceSchema, 201)
@@ -100,7 +102,8 @@ export class AdminSourcesController {
     operationId: 'adminUpdateAllowedSource',
     summary:
       'Change a source: every field but the domain. Recorded with the fields that changed; the ' +
-      'values it has already record nothing',
+      'values it has already record nothing. A feed address off its domain or carrying a key is ' +
+      'refused naming feedUrl; made a wire service while another is on, naming kind (M15-Q3)',
   })
   @ApiData(adminAllowedSourceSchema)
   @ApiErrors(...WRITE_ERRORS)
@@ -119,7 +122,8 @@ export class AdminSourcesController {
     operationId: 'adminSetAllowedSourceEnabled',
     summary:
       'Turn a source on or off (never deleted). A suggested one is turned on once the owner ' +
-      'confirmed the list (M15-Q3). The value it has already records nothing',
+      'confirmed the list (M15-Q3); a wire service while another is on is refused naming kind. ' +
+      'The value it has already records nothing',
   })
   @ApiData(adminAllowedSourceSchema)
   @ApiErrors(...WRITE_ERRORS)

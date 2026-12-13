@@ -128,7 +128,6 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // 카테고리 관리 (#17): the operators' /admin/categories. After the modules above, so the
     // document keeps their routes where they were.
     CategoriesModule,
-    SourcesModule,
     // 제한적 재지급 (#74, ADR-0155): the member's /me/regrant and the admins' /admin/regrants. After
     // the modules above, so the document keeps their routes where they were.
     RegrantModule,
@@ -148,6 +147,10 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // 관리자 알림 (#397, ADR-0218): the admin alert dispatcher and the admins' /admin/alerts. After
     // the modules above, so the document keeps their routes where they were.
     AdminAlertsModule,
+    // 허용 출처와 관심 키워드 (#434, ADR-0233): the admins' /admin/sources and
+    // /admin/interest-keywords. After the modules above, so the document keeps their routes where
+    // they were.
+    SourcesModule,
   ],
   controllers: [HealthController],
 })

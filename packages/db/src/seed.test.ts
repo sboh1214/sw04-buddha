@@ -21,6 +21,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   account,
   adminActions,
+  allowedSources,
   approvalRequests,
   balances,
   categories,
@@ -51,6 +52,7 @@ import {
 } from './seed-markets.js';
 import { SEED_DISPLAY_MARKETS } from './seed-display-markets.js';
 import { SEED_DRAFT_PAYLOAD } from './seed-scheduled.js';
+import { SUGGESTED_SOURCES } from './seed-sources.js';
 import { lockSeed } from './seed-writes.js';
 import {
   createCategory,
@@ -867,6 +869,36 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
         `markets: 0 inserted, 0 already existed (0 of them given the seed's tags, 0 the seed's rule items, 0 the seed's times), ${String(SEED_MARKET_COUNT)} skipped (category not in the tree)`,
       );
       expect(await t.db.select().from(markets)).toEqual([]);
+
+      // The one row this deploy writes (#434, ADR-0233 결과 4): the suggested sources, turned off,
+      // with no address and — the legacy tree has no top-level seed category without
+      // sub-categories — no category, and no admin record.
+      const sources = await t.db.select().from(allowedSources).orderBy(asc(allowedSources.id));
+      expect(stdout).toContain(
+        `allowed sources: ${String(SUGGESTED_SOURCES.length)} of ${String(SUGGESTED_SOURCES.length)} suggested inserted, all turned off`,
+      );
+      expect(sources.map((row) => row.domain)).toEqual(SUGGESTED_SOURCES.map((row) => row.domain));
+      expect(sources).toHaveLength(41);
+      for (const row of sources) {
+        expect(row, row.domain).toMatchObject({
+          enabled: false,
+          suggested: true,
+          feedUrl: null,
+          categoryId: null,
+          updatedBy: null,
+        });
+      }
+      expect(
+        await t.db.select().from(adminActions).where(eq(adminActions.targetType, 'allowed_source')),
+      ).toEqual([]);
+
+      // The next deploy's seed leaves them as they are.
+      const again = runSeedIo({ displayMarkets: true });
+      expect(again.stdout).toContain('allowed sources: already listed, left untouched');
+      expect(await t.db.select().from(allowedSources).orderBy(asc(allowedSources.id))).toEqual(
+        sources,
+      );
+      expect(await tree()).toEqual(before);
     });
 
     it('files a seed market under a top-level category with no sub-category only (ADR-0231)', async () => {

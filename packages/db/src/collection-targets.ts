@@ -1,4 +1,9 @@
-import type { AllowedSourceKind, AllowedSourceMethod, CollectionState } from '@buddha/shared';
+import {
+  type AllowedSourceKind,
+  type AllowedSourceMethod,
+  type CollectionState,
+  withinQ3,
+} from '@buddha/shared';
 import { asc, eq } from 'drizzle-orm';
 import { readAutoGenerationCategories } from './category-auto-generation.js';
 import type { Db } from './client.js';
@@ -39,19 +44,35 @@ export interface CollectionKeyword {
 type Reader = Pick<Db, 'select'>;
 
 /**
- * 수집 상태 (#434 AC2 '꺼진 출처와 키워드는 수집 대상 목록에서 빠진다'; ADR-0233 I-7·I-8): whether a
- * source or keyword with these values is read, and why not. Turned off is `disabled`; a source
- * (`feedUrl` given, null or not) with no address is `no_feed_url` — there is nothing to read;
- * one filed under a category that is not in `usable` — the categories the generator may use
- * (readAutoGenerationCategories: 자동 생성 허용 on, pickable for a new market, not sports) — is
- * `category_unused`: it feeds nothing the generator may draft, until the category may be used
- * again. Else `collected`. The admin lists answer the same, so the screen says why one is not read.
+ * 수집 상태 (#434 AC2 '꺼진 출처와 키워드는 수집 대상 목록에서 빠진다'; ADR-0233 I-7·I-8·I-15·I-16):
+ * whether a source or keyword with these values is read, and why not. Turned off is `disabled`;
+ * a source (`kind` and `method` given) outside M15-Q3 — a press outlet, or a wire service read by
+ * API (`withinQ3`) — is `outside_q3` until the owner decides otherwise; a source (`feedUrl` given,
+ * null or not) with no address is `no_feed_url` — there is nothing to read; one filed under a
+ * category that is not in `usable` — the categories the generator may use
+ * (readAutoGenerationCategories: 자동 생성 허용 on, shown with its parent, no shown sub-category,
+ * not sports) — is `category_unused`: it feeds nothing the generator may draft, until the category
+ * may be used again. Else `collected`. The admin lists answer the same, so the screen says why
+ * one is not read.
  */
 export function collectionStateOf(
-  row: { enabled: boolean; categoryId: number | null; feedUrl?: string | null },
+  row: {
+    enabled: boolean;
+    categoryId: number | null;
+    feedUrl?: string | null;
+    kind?: string;
+    method?: string;
+  },
   usable: ReadonlyMap<number, CollectionTargetCategory>,
 ): CollectionState {
   if (!row.enabled) return 'disabled';
+  if (
+    row.kind !== undefined &&
+    row.method !== undefined &&
+    !withinQ3(row.kind as AllowedSourceKind, row.method as AllowedSourceMethod)
+  ) {
+    return 'outside_q3';
+  }
   if (row.feedUrl === null) return 'no_feed_url';
   if (row.categoryId !== null && !usable.has(row.categoryId)) return 'category_unused';
   return 'collected';
@@ -68,11 +89,14 @@ export async function readCollectionCategories(
 /**
  * 허용 출처 for the collector (#438) and the classifier (#441): every source whose state is
  * `collected` (collectionStateOf), in the order they were added. Turned-off sources — the seed's
- * suggested list until the owner confirms it (M15-Q3) among them — and sources with no address
- * are left out. Nothing calls
- * this yet; the collector is to read its sources through it and nothing else, and to treat an
- * empty list as nothing to collect (#438 '켜진 출처가 없으면 실행이 꺼짐'). A plain read of two
- * statements, as readAutoGenerationCategories is.
+ * suggested list until the owner confirms it (M15-Q3) among them —, press outlets and wire
+ * services read by API (M15-Q3, I-16), and sources with no address are left out; at most one
+ * wire service is on (`allowed_sources_one_wire_on`). The API keeps every address on its source's
+ * host or under it, with no credential in it (feedUrlOnDomain, feedUrlCarriesCredential; I-8);
+ * the collector still checks where it leads before it reads it (#436). Nothing calls this yet;
+ * the collector is to read its sources through it and nothing else, and to treat an empty list as
+ * nothing to collect (#438 '켜진 출처가 없으면 실행이 꺼짐'). A plain read of two statements, as
+ * readAutoGenerationCategories is.
  */
 export async function readCollectionSources(db: Reader): Promise<CollectionSource[]> {
   const usable = await readCollectionCategories(db);
