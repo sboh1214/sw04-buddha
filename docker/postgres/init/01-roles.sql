@@ -37,12 +37,13 @@
 --                   user_id and market_id only; market_visit_collection: SELECT only;
 --                   signup_allowlist: no UPDATE; market_watches: no UPDATE but of its
 --                   price_alert column; admin_alerts: INSERT/SELECT only;
---                   admin_alert_deliveries: no DELETE, no UPDATE but of its progress columns)
+--                   admin_alert_deliveries: no DELETE, no UPDATE but of its progress columns;
+--                   allowed_sources, interest_keywords: no DELETE)
 --                   are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -164,4 +165,6 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- 0092 (#402: market_validation_runs: UPDATE, DELETE): a 자동 검증 run, stored at a draft write
 -- that makes a new 내용 버전, at a review submission and at an approval, is a record — never
 -- changed or removed (ADR-0224).
+-- 0098 (#434: allowed_sources: DELETE; interest_keywords: DELETE): an allowed source or an
+-- interest keyword is turned off, never removed — its admin records name it (ADR-0233).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

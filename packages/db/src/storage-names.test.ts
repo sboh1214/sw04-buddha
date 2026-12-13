@@ -5,6 +5,8 @@ import {
   ADMIN_ALERT_DELIVERY_STATUSES,
   ADMIN_ALERT_NOT_SENT_REASONS,
   ADMIN_ALERT_URGENCIES,
+  ALLOWED_SOURCE_KINDS,
+  ALLOWED_SOURCE_METHODS,
   AUDIT_FAILURE_KINDS,
   CATEGORY_SLUGS,
   CONSENT_ITEMS,
@@ -199,6 +201,9 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   // checks' codes are jsonb, MARKET_VALIDATION_CHECKS (read below).
   'market_validation_runs.occasion': MARKET_VALIDATION_OCCASIONS,
   'market_validation_runs.result': MARKET_VALIDATION_RESULTS,
+  // #434 (ADR-0233): an allowed source's kind and how it is read, each held by a CHECK.
+  'allowed_sources.kind': ALLOWED_SOURCE_KINDS,
+  'allowed_sources.method': ALLOWED_SOURCE_METHODS,
 };
 
 /**

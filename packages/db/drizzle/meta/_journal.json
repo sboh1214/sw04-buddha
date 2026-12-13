@@ -687,6 +687,13 @@
       "when": 1797163766297,
       "tag": "0097_m15_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797174170058,
+      "tag": "0098_allowed_sources",
+      "breakpoints": true
     }
   ]
 }

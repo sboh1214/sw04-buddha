@@ -11929,7 +11929,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
             'market_sources', 'market_rule_versions', 'market_judgement_delays', 'orders',
             'fills', 'fill_realizations', 'regrants', 'market_judgement_incidents',
             'judgement_compensations', 'signup_allowlist', 'market_news',
-            'market_validation_runs')
+            'market_validation_runs', 'allowed_sources', 'interest_keywords')
         ORDER BY 1, 2`);
       const grants = Object.groupBy(rows, (r) => r.table);
       const privs = (table: string) => grants[table]?.map((r) => r.privilege).sort() ?? [];
@@ -11987,6 +11987,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(privs('market_news')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       // Migration 0092 (#402): a stored validation run is a fact of the review, as its event.
       expect(privs('market_validation_runs')).toEqual(['INSERT', 'SELECT']);
+      // Migration 0098 (#434): an allowed source or keyword is turned off, never removed.
+      expect(privs('allowed_sources')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
+      expect(privs('interest_keywords')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
       // Migration 0032 (#58): a consent record is never rewritten, and goes only after its
       // retention period (#184); holds and interest picks are written and removed freely.
       expect(privs('consent_records')).toEqual(['DELETE', 'INSERT', 'SELECT']);

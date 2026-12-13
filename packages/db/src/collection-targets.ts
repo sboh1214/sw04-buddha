@@ -1,0 +1,121 @@
+import type { AllowedSourceKind, AllowedSourceMethod, CollectionState } from '@buddha/shared';
+import { asc, eq } from 'drizzle-orm';
+import { readAutoGenerationCategories } from './category-auto-generation.js';
+import type { Db } from './client.js';
+import { allowedSources, interestKeywords } from './schema/index.js';
+
+/** The category a collection target is filed under, as readAutoGenerationCategories has it. */
+export interface CollectionTargetCategory {
+  id: number;
+  slug: string;
+  nameKo: string;
+}
+
+/** One source the collector reads (#434, ADR-0233). */
+export interface CollectionSource {
+  id: number;
+  name: string;
+  kind: AllowedSourceKind;
+  domain: string;
+  method: AllowedSourceMethod;
+  /** The feed's or the API's address (a source with none is not read). */
+  feedUrl: string;
+  /** Null for a source of every category. */
+  category: CollectionTargetCategory | null;
+  /** 야간 수집 (M15-D7): read outside 08:00–23:00 KST too. */
+  nightCollection: boolean;
+  /** 예상 갱신 간격 (M15-D36), in minutes: the stale-data monitor's (#450) yardstick. */
+  expectedIntervalMinutes: number;
+}
+
+/** One keyword the collector looks for (#434, ADR-0233). */
+export interface CollectionKeyword {
+  id: number;
+  keyword: string;
+  category: CollectionTargetCategory | null;
+}
+
+/** A reader on the pool or inside a caller's transaction. */
+type Reader = Pick<Db, 'select'>;
+
+/**
+ * 수집 상태 (#434 AC2 '꺼진 출처와 키워드는 수집 대상 목록에서 빠진다'; ADR-0233 I-7·I-8): whether a
+ * source or keyword with these values is read, and why not. Turned off is `disabled`; a source
+ * (`feedUrl` given, null or not) with no address is `no_feed_url` — there is nothing to read;
+ * one filed under a category that is not in `usable` — the categories the generator may use
+ * (readAutoGenerationCategories: 자동 생성 허용 on, pickable for a new market, not sports) — is
+ * `category_unused`: it feeds nothing the generator may draft, until the category may be used
+ * again. Else `collected`. The admin lists answer the same, so the screen says why one is not read.
+ */
+export function collectionStateOf(
+  row: { enabled: boolean; categoryId: number | null; feedUrl?: string | null },
+  usable: ReadonlyMap<number, CollectionTargetCategory>,
+): CollectionState {
+  if (!row.enabled) return 'disabled';
+  if (row.feedUrl === null) return 'no_feed_url';
+  if (row.categoryId !== null && !usable.has(row.categoryId)) return 'category_unused';
+  return 'collected';
+}
+
+/** The categories the generator may use, by id: the `usable` of collectionStateOf. */
+export async function readCollectionCategories(
+  db: Reader,
+): Promise<Map<number, CollectionTargetCategory>> {
+  const rows = await readAutoGenerationCategories(db);
+  return new Map(rows.map(({ id, slug, nameKo }) => [id, { id, slug, nameKo }]));
+}
+
+/**
+ * 허용 출처 for the collector (#438) and the classifier (#441): every source whose state is
+ * `collected` (collectionStateOf), in the order they were added. Turned-off sources — the seed's
+ * suggested list until the owner confirms it (M15-Q3) among them — and sources with no address
+ * are left out. Nothing calls
+ * this yet; the collector is to read its sources through it and nothing else, and to treat an
+ * empty list as nothing to collect (#438 '켜진 출처가 없으면 실행이 꺼짐'). A plain read of two
+ * statements, as readAutoGenerationCategories is.
+ */
+export async function readCollectionSources(db: Reader): Promise<CollectionSource[]> {
+  const usable = await readCollectionCategories(db);
+  const rows = await db
+    .select()
+    .from(allowedSources)
+    .where(eq(allowedSources.enabled, true))
+    .orderBy(asc(allowedSources.id));
+  return rows.flatMap((row) =>
+    collectionStateOf(row, usable) === 'collected' && row.feedUrl !== null
+      ? [
+          {
+            id: row.id,
+            name: row.name,
+            kind: row.kind as AllowedSourceKind,
+            domain: row.domain,
+            method: row.method as AllowedSourceMethod,
+            feedUrl: row.feedUrl,
+            category: row.categoryId === null ? null : usable.get(row.categoryId)!,
+            nightCollection: row.nightCollection,
+            expectedIntervalMinutes: row.expectedIntervalMinutes,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * 관심 키워드 for the collector and the classifier: every keyword whose state is `collected`, in
+ * the order they were added. Read like readCollectionSources.
+ */
+export async function readCollectionKeywords(db: Reader): Promise<CollectionKeyword[]> {
+  const usable = await readCollectionCategories(db);
+  const rows = await db
+    .select()
+    .from(interestKeywords)
+    .where(eq(interestKeywords.enabled, true))
+    .orderBy(asc(interestKeywords.id));
+  return rows
+    .filter((row) => collectionStateOf(row, usable) === 'collected')
+    .map((row) => ({
+      id: row.id,
+      keyword: row.keyword,
+      category: row.categoryId === null ? null : usable.get(row.categoryId)!,
+    }));
+}

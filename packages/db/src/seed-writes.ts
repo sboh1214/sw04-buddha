@@ -81,7 +81,7 @@ export async function seedMarketsInsertable(db: Pick<Db, 'select'>): Promise<boo
  * (`no-category`): a seed market never sits on a category that takes no new market (#17), nor on
  * an operator's leaf it was not written for.
  */
-export async function seedMarketCategoryIds(db: Db): Promise<Map<string, number>> {
+export async function seedMarketCategoryIds(db: Pick<Db, 'select'>): Promise<Map<string, number>> {
   const children = alias(categories, 'children');
   const rows = await db
     .select({ id: categories.id, slug: categories.slug })

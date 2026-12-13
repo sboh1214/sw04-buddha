@@ -24,6 +24,7 @@ import type { MarketRowWrite } from './market-stats.js';
 import { SEED_CATEGORIES } from './seed-categories.js';
 import { seedDisplayMarkets } from './seed-display.js';
 import { SEED_MARKETS, seedScheduledOpenAt } from './seed-markets.js';
+import { SUGGESTED_SOURCES, seedSuggestedSources } from './seed-sources.js';
 import {
   assertSeedMarketLiteral,
   dbNow,
@@ -97,6 +98,22 @@ async function seedCategories(db: Db): Promise<void> {
   }
   console.log(
     `[db:seed] categories: ${String(outcome.inserted)} inserted into an empty tree (ADR-0231: the five of N07 §2.1, 자동 생성 허용 on)`,
+  );
+}
+
+/**
+ * 제안 출처 목록 (#434, ADR-0233; M15-Q3): the suggested allowed sources, turned off, into a table
+ * that holds none and no admin wrote (seed-sources.ts). After the categories, whose seed tree
+ * files them. Nothing reads them before the owner confirms the list and turns one on.
+ */
+async function seedSources(db: Db): Promise<void> {
+  const outcome = await seedSuggestedSources(db);
+  console.log(
+    outcome.kind === 'inserted'
+      ? `[db:seed] allowed sources: ${String(outcome.count)} of ${String(SUGGESTED_SOURCES.length)} suggested inserted, all turned off (M15-Q3: the owner confirms the list before one is turned on — 관리자 → 출처)`
+      : outcome.kind === 'managed'
+        ? '[db:seed] allowed sources: written by an admin, left untouched'
+        : '[db:seed] allowed sources: already listed, left untouched',
   );
 }
 
@@ -897,6 +914,7 @@ if (secondAdmin && secondAdmin.email === firstAdmin?.email) {
 const db = createDb(url, { max: 1, applicationName: 'buddha-seed' });
 try {
   await seedCategories(db);
+  await seedSources(db);
   await seedChargePackages(db);
   await seedMarketMakerAccount(db);
   if (firstAdmin) {

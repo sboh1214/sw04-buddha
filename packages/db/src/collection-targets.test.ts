@@ -1,0 +1,167 @@
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { readCollectionKeywords, readCollectionSources } from './collection-targets.js';
+import { allowedSources, categories, interestKeywords } from './schema/index.js';
+import { createCategory } from './test/factories.js';
+import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+
+/**
+ * 수집 대상 (#434 AC2, ADR-0233 I-7): what the collector (#438) and the classifier (#441) read — the
+ * sources and keywords turned on, with no category or one the generator may use
+ * (readAutoGenerationCategories: 자동 생성 허용 on, pickable, not sports), in the order they were
+ * added. A turned-off one is left out, and so is one whose category the generator skips.
+ */
+describe.skipIf(!hasTestDb())('collection targets (#434; integration)', () => {
+  let t: TestDb;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
+  });
+
+  let hosts = 0;
+  const source = (values: Partial<typeof allowedSources.$inferInsert> = {}) => {
+    hosts += 1;
+    return t.db
+      .insert(allowedSources)
+      .values({
+        name: `출처 ${String(hosts)}`,
+        kind: 'official',
+        domain: `source-${String(hosts)}.go.kr`,
+        method: 'rss',
+        feedUrl: `https://source-${String(hosts)}.go.kr/rss`,
+        expectedIntervalMinutes: 60,
+        enabled: true,
+        ...values,
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+  };
+  const keyword = (values: Partial<typeof interestKeywords.$inferInsert> & { keyword: string }) =>
+    t.db
+      .insert(interestKeywords)
+      .values({ enabled: true, ...values })
+      .returning()
+      .then((rows) => rows[0]!);
+
+  it('reads nothing while nothing is turned on, as the seed leaves its suggested list', async () => {
+    await source({ enabled: false, suggested: true, feedUrl: null });
+    await keyword({ keyword: '수능', enabled: false });
+    expect(await readCollectionSources(t.db)).toEqual([]);
+    expect(await readCollectionKeywords(t.db)).toEqual([]);
+  });
+
+  it('reads the ones turned on with an address, with their category, and drops one off (AC2)', async () => {
+    const economy = await createCategory(t.db, {
+      nameKo: '경제·기업',
+      autoGenerationAllowed: true,
+    });
+    const wire = await source({
+      name: '연합뉴스',
+      kind: 'wire',
+      domain: 'yna.co.kr',
+      feedUrl: 'https://www.yna.co.kr/rss/news.xml',
+    });
+    const bank = await source({
+      name: '한국은행',
+      domain: 'bok.or.kr',
+      method: 'api',
+      feedUrl: 'https://ecos.bok.or.kr/api/',
+      categoryId: economy.id,
+      nightCollection: true,
+      expectedIntervalMinutes: 3 * 24 * 60,
+    });
+    await source({ domain: 'off.go.kr', enabled: false });
+    // On, but with no address yet: nothing to read (ADR-0233 I-8).
+    await source({ domain: 'no-address.go.kr', feedUrl: null });
+    const rate = await keyword({ keyword: '기준금리', categoryId: economy.id });
+    await keyword({ keyword: '환율', enabled: false });
+
+    const category = { id: economy.id, slug: economy.slug, nameKo: '경제·기업' };
+    expect(await readCollectionSources(t.db)).toEqual([
+      {
+        id: wire.id,
+        name: '연합뉴스',
+        kind: 'wire',
+        domain: 'yna.co.kr',
+        method: 'rss',
+        feedUrl: 'https://www.yna.co.kr/rss/news.xml',
+        category: null,
+        nightCollection: false,
+        expectedIntervalMinutes: 60,
+      },
+      {
+        id: bank.id,
+        name: '한국은행',
+        kind: 'official',
+        domain: 'bok.or.kr',
+        method: 'api',
+        feedUrl: 'https://ecos.bok.or.kr/api/',
+        category,
+        nightCollection: true,
+        expectedIntervalMinutes: 4320,
+      },
+    ]);
+    expect(await readCollectionKeywords(t.db)).toEqual([
+      { id: rate.id, keyword: '기준금리', category },
+    ]);
+
+    // Turned off: out of the list; turned on again: back.
+    await t.db.update(allowedSources).set({ enabled: false }).where(eq(allowedSources.id, wire.id));
+    await t.db
+      .update(interestKeywords)
+      .set({ enabled: false })
+      .where(eq(interestKeywords.id, rate.id));
+    expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual(['bok.or.kr']);
+    expect(await readCollectionKeywords(t.db)).toEqual([]);
+    await t.db.update(allowedSources).set({ enabled: true }).where(eq(allowedSources.id, wire.id));
+    expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual([
+      'yna.co.kr',
+      'bok.or.kr',
+    ]);
+  });
+
+  it('leaves out one turned on whose category the generator skips, until it may again', async () => {
+    const off = await createCategory(t.db, { nameKo: '사회·교육' });
+    const hidden = await createCategory(t.db, {
+      nameKo: '정치·정책',
+      autoGenerationAllowed: true,
+      isActive: false,
+    });
+    const sports = await createCategory(t.db, {
+      slug: 'sports',
+      nameKo: '스포츠',
+      autoGenerationAllowed: true,
+    });
+    await source({ domain: 'weather.go.kr', categoryId: off.id });
+    await source({ domain: 'assembly.go.kr', categoryId: hidden.id });
+    await source({ domain: 'kbo.or.kr', categoryId: sports.id });
+    await keyword({ keyword: '수능', categoryId: off.id });
+    await keyword({ keyword: '야구', categoryId: sports.id });
+    const all = await source({ domain: 'korea.kr' });
+    const anywhere = await keyword({ keyword: '선거' });
+
+    expect((await readCollectionSources(t.db)).map((row) => row.id)).toEqual([all.id]);
+    expect((await readCollectionKeywords(t.db)).map((row) => row.id)).toEqual([anywhere.id]);
+
+    // The category turned on, or shown again: its sources and keywords are read.
+    await t.db
+      .update(categories)
+      .set({ autoGenerationAllowed: true })
+      .where(eq(categories.id, off.id));
+    await t.db.update(categories).set({ isActive: true }).where(eq(categories.id, hidden.id));
+    expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual([
+      'weather.go.kr',
+      'assembly.go.kr',
+      'korea.kr',
+    ]);
+    expect((await readCollectionKeywords(t.db)).map((row) => row.keyword)).toEqual([
+      '수능',
+      '선거',
+    ]);
+  });
+});
