@@ -17,7 +17,9 @@ import { type ThemeFormValues } from '@/lib/admin-themes';
  * The inputs of the theme form (#81, ADR-0088), shared by 주제 만들기 and the detail's 수정 card so
  * the two cannot drift: the address, the name, the introduction and the period in Korean dates
  * (owner decision 2026-10-19) — optional since #409, both dates or neither (ADR-0230 I-2), so the
- * date fields are not marked required. The owner of the `useForm` decides what a submit means.
+ * date fields are not marked required. The owner of the `useForm` decides what a submit means;
+ * both resolve with `themeFormResolver`, which reads a date input left half filled from the
+ * element `register` holds, so it is refused rather than read as no date.
  */
 export function ThemeFormFields({
   form,

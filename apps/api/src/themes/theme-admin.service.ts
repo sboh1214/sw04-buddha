@@ -322,7 +322,8 @@ export class ThemeAdminService {
    * write, ADR-0069 decision 4; ADR-0230 I-3) — and answers the theme's markets. The market must
    * be in the theme: an unknown market is NOT_FOUND naming `marketId`, one not in it
    * VALIDATION_ERROR naming it (`THEME_REFUSALS.notInTheme`). Any market in the theme may have
-   * it, in one theme alone too — the screen offers it for a market in several (ADR-0230 I-4).
+   * it, in one theme alone too — the screen offers it for a market in several (ADR-0230 I-4) —
+   * and a theme not published as well: the mark is the link's (ADR-0230 I-10).
    * The market's links are locked first, in one order, so two admins setting it are one after the
    * other; the one set before is cleared and the change recorded, before and after; this theme
    * again changes nothing.

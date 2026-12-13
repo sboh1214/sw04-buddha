@@ -52,7 +52,7 @@ import {
   representativeWriteErrorMessage,
   themeActorName,
   themeFormError,
-  themeFormSchema,
+  themeFormResolver,
   themeFormValues,
   themeNoticeFormSchema,
   themePickState,
@@ -323,7 +323,7 @@ function EditThemeCard({ theme }: { theme: AdminTheme }) {
   // `values` follows the server as the market edit form does (FOLLOW_SERVER_RESET): a refetch
   // that changed a field resets it unless the admin has edited it.
   const form = useForm<ThemeFormValues>({
-    resolver: zodResolver(themeFormSchema),
+    resolver: themeFormResolver,
     values: original,
     resetOptions: FOLLOW_SERVER_RESET,
   });

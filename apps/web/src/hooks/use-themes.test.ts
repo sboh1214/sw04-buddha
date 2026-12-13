@@ -13,6 +13,7 @@ import {
 } from '@/lib/themes';
 import { applyMarket } from './use-admin-markets';
 import {
+  ADMIN_FEATURED_THEMES_KEY,
   ADMIN_THEMES_KEY,
   adminThemeKey,
   adminThemeMarketsKey,
@@ -124,6 +125,7 @@ function heldClient() {
     themeMarketsKey(ID),
     ADMIN_THEMES_KEY,
     adminThemeMarketsKey(ID),
+    ADMIN_FEATURED_THEMES_KEY,
   ]) {
     queryClient.setQueryData(key, { held: true });
   }
@@ -178,6 +180,9 @@ describe('what an admin theme write marks', () => {
     for (const key of [themeMarketsKey(ID), themeResultsKey(ID), adminThemeMarketsKey(ID)]) {
       expect(invalidated(key), JSON.stringify(key)).toBe(true);
     }
+    // 추천 주제 순서 (#409): whether the public read shows a theme hangs on its public markets,
+    // which a market's status decides — a draft approved, or a market reverted to one.
+    expect(invalidated(ADMIN_FEATURED_THEMES_KEY)).toBe(true);
     // The list, the page and the links hold nothing of a market's own.
     expect(invalidated(THEME_LIST_KEY)).toBe(false);
     expect(invalidated(themeKey(ID))).toBe(false);

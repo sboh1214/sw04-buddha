@@ -11,6 +11,7 @@ import {
   FEATURED_VISIBILITY_LABEL,
   type ThemeFormValues,
   canSetRepresentative,
+  dateInputIncomplete,
   featuredThemeVisibility,
   featuredWriteErrorMessage,
   formatAdminThemePeriod,
@@ -22,6 +23,7 @@ import {
   formatThemeNoticeByline,
   themeActorName,
   themeFormError,
+  themeFormResolver,
   themeFormSchema,
   themeFormValues,
   themeNoticeFormSchema,
@@ -141,6 +143,68 @@ describe('themeFormSchema (#81, owner decision 2026-10-19)', () => {
     ]);
     for (const slug of ['ab', 'Upper', 'with space', ID]) {
       expect(issues({ ...values, slug }), slug).toEqual([['slug', copy.errThemeSlug]]);
+    }
+  });
+});
+
+describe('themeFormResolver (#409, ADR-0230 decision 7)', () => {
+  /** A date input as react-hook-form holds it: its value, and whether it is half filled. */
+  const dateInput = (name: string, value: string, badInput: boolean) => ({
+    name,
+    ref: { name, type: 'date', value, validity: { badInput } },
+  });
+  const resolve = (input: ThemeFormValues, start: boolean, end: boolean) =>
+    themeFormResolver(input, undefined, {
+      fields: {
+        startDate: dateInput('startDate', input.startDate, start),
+        endDate: dateInput('endDate', input.endDate, end),
+      },
+      shouldUseNativeValidation: false,
+    });
+  const messages = (result: Awaited<ReturnType<typeof resolve>>) =>
+    Object.fromEntries(
+      Object.entries(result.errors).map(([field, error]) => [field, error?.message]),
+    );
+
+  it('refuses a date input left half filled, whose value is as empty as an empty one', async () => {
+    const half = { ...values, startDate: '', endDate: '' };
+    // Read from the values alone, two half-filled inputs are a theme with no period.
+    expect(themeFormSchema.safeParse(half).success).toBe(true);
+    const result = await resolve(half, true, true);
+    expect(result.values).toEqual({});
+    expect(messages(result)).toEqual({
+      startDate: copy.errThemeDateIncomplete,
+      endDate: copy.errThemeDateIncomplete,
+    });
+    // One half filled beside a date: that input's own refusal, not 'enter the start'.
+    expect(messages(await resolve({ ...values, startDate: '' }, true, false))).toEqual({
+      startDate: copy.errThemeDateIncomplete,
+    });
+    expect(messages(await resolve({ ...values, endDate: '' }, false, true))).toEqual({
+      endDate: copy.errThemeDateIncomplete,
+    });
+  });
+
+  it('takes two empty inputs as no period, and keeps the other fields’ refusals', async () => {
+    const none = await resolve({ ...values, startDate: '', endDate: '' }, false, false);
+    expect(none.errors).toEqual({});
+    expect(none.values).toMatchObject({ slug: '2026-election', startDate: '', endDate: '' });
+    expect(messages(await resolve({ ...values, slug: '', startDate: '' }, true, false))).toEqual({
+      slug: copy.errThemeSlug,
+      startDate: copy.errThemeDateIncomplete,
+    });
+    // A field with no element is read from its value alone.
+    const bare = await themeFormResolver({ ...values, endDate: '' }, undefined, {
+      fields: {},
+      shouldUseNativeValidation: false,
+    });
+    expect(bare.errors.endDate?.message).toBe(copy.errThemeEndDateRequired);
+  });
+
+  it('reads only an element whose validity says so as half filled', () => {
+    expect(dateInputIncomplete({ validity: { badInput: true } })).toBe(true);
+    for (const ref of [undefined, null, {}, { validity: {} }, { validity: { badInput: false } }]) {
+      expect(dateInputIncomplete(ref), JSON.stringify(ref)).toBe(false);
     }
   });
 });

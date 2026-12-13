@@ -1101,6 +1101,8 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
   });
 
   it('sets a market’s representative theme among the themes it is in, one at a time, recorded before and after (#409)', async () => {
+    // Neither theme is published: a link to one counts, and it may be the representative too
+    // (ADR-0230 I-10).
     const first = await create({ name: '수능' });
     const second = await create({ name: '입시' });
     const linked = await market();

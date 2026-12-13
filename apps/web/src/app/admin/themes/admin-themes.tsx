@@ -12,7 +12,6 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { FEATURED_THEMES_MAX } from '@buddha/shared';
-import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -35,7 +34,7 @@ import {
   type ThemeFormValues,
   formatAdminThemePeriod,
   themeFormError,
-  themeFormSchema,
+  themeFormResolver,
   themeWriteErrorMessage,
   toCreateThemeBody,
 } from '@/lib/admin-themes';
@@ -204,7 +203,7 @@ function CreateThemeCard() {
   const operatorId = useOperatorId();
   const sessionChanged = useSessionChanged();
   const form = useForm<ThemeFormValues>({
-    resolver: zodResolver(themeFormSchema),
+    resolver: themeFormResolver,
     defaultValues: EMPTY_THEME_FORM,
   });
   const {

@@ -112,10 +112,24 @@ test.describe('주제', () => {
       await expect(adminPage.getByTestId('theme-period-hint')).toHaveText(
         copy.adminThemePeriodHint,
       );
+      // A start half typed gives the empty value an empty input gives: refused from the input's
+      // own state, not read as no period (ADR-0230 decision 7); nothing is made. One digit in the
+      // first part, whichever part the browser puts first, leaves the other parts blank.
+      const startDate = adminPage.getByTestId('theme-start-date');
+      await startDate.focus();
+      await adminPage.keyboard.type('1');
+      expect(await startDate.inputValue()).toBe('');
+      expect(await startDate.evaluate((input: HTMLInputElement) => input.validity.badInput)).toBe(
+        true,
+      );
+      await adminPage.getByTestId('theme-create').click();
+      await expect(adminPage.getByText(copy.errThemeDateIncomplete)).toBeVisible();
+      await expect(adminPage).toHaveURL(/\/admin\/themes$/);
       // A start alone asks for the end (both dates or neither, ADR-0230 I-2); nothing is made.
-      await adminPage.getByTestId('theme-start-date').fill(koreanDate(0));
+      await startDate.fill(koreanDate(0));
       await adminPage.getByTestId('theme-create').click();
       await expect(adminPage.getByText(copy.errThemeEndDateRequired)).toBeVisible();
+      await expect(adminPage.getByText(copy.errThemeDateIncomplete)).toHaveCount(0);
       await expect(adminPage).toHaveURL(/\/admin\/themes$/);
       await adminPage.getByTestId('theme-start-date').fill('');
       await adminPage.getByTestId('theme-create').click();

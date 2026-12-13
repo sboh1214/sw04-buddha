@@ -514,7 +514,8 @@ export type AdminThemeMarket = z.infer<typeof adminThemeMarketSchema>;
  * one representative theme; the card and the path show it, #445): the theme an admin set, else
  * the market's one theme when it is in exactly one, else none — a market in several themes with
  * none set has no representative until an admin sets one (ADR-0230 I-4). `links` are the market's
- * `theme_markets` rows; at most one is set (`theme_markets_representative_unique`).
+ * `theme_markets` rows, to themes published or not (ADR-0230 I-10); at most one is set
+ * (`theme_markets_representative_unique`).
  */
 export function representativeThemeId(
   links: readonly { themeId: string; representative: boolean }[],

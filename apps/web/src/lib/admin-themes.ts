@@ -10,6 +10,8 @@ import {
   THEME_REFUSALS,
   themeSlugSchema,
 } from '@buddha/shared';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { type FieldErrors, type Resolver } from 'react-hook-form';
 import * as z from 'zod';
 import { copy } from '@/copy';
 import { nicknameShown } from './account-closure';
@@ -67,7 +69,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * No date: the input is empty. Only that is a period left out (#409) — any other value, a year of
- * five digits that a date input can hold too, is a date the form refuses.
+ * five digits that a date input can hold too, is a date the form refuses. An input half filled
+ * gives '' as well: `themeFormResolver` refuses it from the input's own state.
  */
 const isEmpty = (value: string) => value === '';
 /**
@@ -117,6 +120,42 @@ export const themeFormSchema = z
       values.endDate >= values.startDate,
     { message: copy.errThemeEndDate, path: ['endDate'] },
   );
+
+/**
+ * Whether a date input holds a date begun but not finished — a year typed with the month still
+ * blank, or a part of a stored date deleted. Such an input gives '' as an empty one does, so the
+ * schema alone would read it as no date and a save would drop the period unasked; only the
+ * input's own `validity.badInput` tells the two apart (#409, ADR-0230 decision 7). The forms are
+ * `noValidate`, so the browser does not stop it either. A field with no element (as in a test
+ * without a DOM) is not half filled.
+ */
+export function dateInputIncomplete(ref: unknown): boolean {
+  if (typeof ref !== 'object' || ref === null || !('validity' in ref)) return false;
+  const { validity } = ref as { validity?: { badInput?: unknown } };
+  return validity?.badInput === true;
+}
+
+const THEME_DATE_FIELDS = ['startDate', 'endDate'] as const;
+const themeSchemaResolver = zodResolver(themeFormSchema);
+
+/**
+ * The theme form's resolver: `themeFormSchema`, and on each date input left half filled
+ * (`dateInputIncomplete`) a refusal in place of what the schema read from its '' — so only an
+ * input that is really empty is a period left out. The other fields' refusals stay, so one
+ * submit shows them all.
+ */
+export const themeFormResolver: Resolver<ThemeFormValues> = async (values, context, options) => {
+  const result = await themeSchemaResolver(values, context, options);
+  const incomplete = THEME_DATE_FIELDS.filter((name) =>
+    dateInputIncomplete(options.fields[name]?.ref),
+  );
+  if (incomplete.length === 0) return result;
+  const errors: FieldErrors<ThemeFormValues> = { ...result.errors };
+  for (const name of incomplete) {
+    errors[name] = { type: 'incomplete', message: copy.errThemeDateIncomplete };
+  }
+  return { values: {}, errors };
+};
 
 /**
  * A date input's value as the API takes it: the date, or null for an empty input — no period
