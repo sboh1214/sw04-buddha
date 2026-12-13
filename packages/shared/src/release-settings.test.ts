@@ -17,6 +17,7 @@ import {
   MARKET_VISITS_RETENTION_SETTING,
   NOTIFICATIONS_RETENTION_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+  MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_ALERT_INTERVAL_SETTING,
@@ -665,6 +666,32 @@ describe('release settings registry', () => {
         /approval rule/,
       );
     }
+  });
+
+  it('holds the opening and stops the bot on a 미정 key of the three risk stages only (ADR-0124 결정 4, #410 ADR-0232)', () => {
+    // The keys whose 미정 or wrong combination holds the opening and stops bot quotes: the three.
+    const halting = [
+      'market_maker.reduce_at_bp',
+      'market_maker.halt_at_bp',
+      'market_maker.reduce_ratio_bp',
+    ];
+    expect(MARKET_MAKER_STAGE_SETTINGS.map((definition) => definition.key)).toEqual(halting);
+    // Every other registered market maker or realtime key keeps today's behaviour while 미정
+    // (M15-D6, ADR-0215 결정 7): a PR that registers one adds it HERE, never to the three — and
+    // a per-market or per-quote M15 rule reads it only for a market with the M15 운영 규칙 표시
+    // (`runsM15Rules`). The six liquidity suggestions fill only an empty form (#72) and the
+    // concentration is an observation (#182).
+    const keepsToday = [
+      ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map((definition) => definition.key),
+      MARKET_MAKER_CONCENTRATION_TOP_N_SETTING.key,
+    ];
+    const registered = [...RELEASE_SETTINGS.keys()].filter((key) =>
+      /^(market_maker|realtime)\./.test(key),
+    );
+    expect(registered.filter((key) => !halting.includes(key)).sort()).toEqual(
+      [...keepsToday].sort(),
+    );
+    expect(keepsToday.filter((key) => halting.includes(key))).toEqual([]);
   });
 
   it('records the change as its own admin action type', () => {

@@ -307,6 +307,8 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       marketId,
       version: nextVersion,
       ...marketLiquiditySettingsInputSchema.parse(current.next),
+      // The market keeps the M15 운영 규칙 표시 it opened with (#410, ADR-0232; migration 0097).
+      m15Rules: current.config.m15Rules,
       createdBy: approval.decidedBy,
       reason: approval.decisionReason!,
       createdAt: at,

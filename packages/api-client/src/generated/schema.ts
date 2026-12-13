@@ -6800,6 +6800,7 @@ export type components = {
                 b: number;
                 budgetCoin: components["schemas"]["CoinAmount"];
                 levels: number;
+                m15Rules: boolean;
                 maxLossCoin: components["schemas"]["CoinAmount"];
                 quantity: number;
                 reason: string;
@@ -7853,6 +7854,8 @@ export type components = {
             createdAt: string;
             createdBy: components["schemas"]["AdminAccountActor"];
             levels: number;
+            /** @description 'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097. */
+            m15Rules: boolean;
             /** Format: uuid */
             marketId: string;
             maxLossCoin: components["schemas"]["CoinAmount"];
@@ -8928,6 +8931,7 @@ export type components = {
             /** Format: uuid */
             batchId: string;
             expectedAccountId: string;
+            m15Rules?: boolean;
             marketIds: string[];
             reason: string;
             /** Format: date-time */
@@ -9875,6 +9879,7 @@ export type components = {
         SetMarketLiquidityBody: {
             baseVersion: number | null;
             expectedAccountId: string;
+            m15Rules?: boolean;
             reason: string;
             releaseApproval?: boolean;
             settings: {

@@ -87,6 +87,7 @@ describe('first liquidity form suggestions', () => {
         levels: 2,
         quantity: 1,
         safetyTicks: 0,
+        m15Rules: false,
         reason: '등록',
         createdAt: '2026-11-11T00:00:00.000Z',
         createdBy: { id: 'admin-a', nickname: '운영자' },
@@ -98,6 +99,41 @@ describe('first liquidity form suggestions', () => {
       expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('700');
       expect(byTestId(html, 'market-liquidity-input-b')?.attributes.value).toBe('1e-100');
       expect(byTestId(html, 'market-liquidity-defaults')).toBeUndefined();
+    } finally {
+      client.clear();
+    }
+  });
+  it("starts the 'M15 운영 규칙' 표시 unchecked for a first version and as the current one's after (#410)", () => {
+    const client = clientFor();
+    try {
+      client.setQueryData(liquidityDefaultsKey('admin-a'), defaults);
+      const first = byTestId(draw(client), 'market-liquidity-m15-rules');
+      expect(first?.attributes['data-state']).toBe('unchecked');
+      expect(first?.text).toContain(copy.marketLiquidityM15RulesChoice);
+      for (const m15Rules of [false, true]) {
+        const current = {
+          marketId: empty.id,
+          version: 1,
+          budgetCoin: '700',
+          maxLossCoin: '100',
+          b: 100,
+          levels: 2,
+          quantity: 1,
+          safetyTicks: 0,
+          m15Rules,
+          reason: '등록',
+          createdAt: '2026-11-11T00:00:00.000Z',
+          createdBy: { id: 'admin-a', nickname: '운영자' },
+        };
+        const html = draw(client, {
+          ...empty,
+          liquidity: { current, openedVersion: null, history: [current] },
+        });
+        expect(byTestId(html, 'market-liquidity-m15-rules')?.attributes['data-state']).toBe(
+          m15Rules ? 'checked' : 'unchecked',
+        );
+        expect(html).toContain(copy.marketLiquidityM15RulesHint);
+      }
     } finally {
       client.clear();
     }

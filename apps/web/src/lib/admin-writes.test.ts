@@ -141,7 +141,7 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   // 시드 시장 일괄 개장 (ADR-0213), new since and written the same way: 일괄 준비 and 일괄 승인, each
   // chunk of a run naming the admin on screen when it was confirmed
   '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
-    "await api.POST('/api/v1/admin/seed-opening/prepare', {\n            body: { batchId, marketIds, scheduledOpenAt, settings, reason, expectedAccountId: by },",
+    "await api.POST('/api/v1/admin/seed-opening/prepare', {\n            body: {\n              batchId,\n              marketIds,\n              scheduledOpenAt,\n              settings,\n              m15Rules,\n              reason,\n              expectedAccountId: by,\n            },",
   ],
   '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
     "await api.POST('/api/v1/admin/seed-opening/batches/{batchId}/approve', {\n            params: { path: { batchId: sent } },\n            body: { items, checklist, reason, expectedAccountId: by },",
@@ -247,7 +247,8 @@ describe('the admin the admin writes name (ADR-0092)', () => {
     const waits: Readonly<Record<string, number>> = {
       '../app/admin/treasury/treasury-dialogs.tsx': 2,
       '../app/admin/treasury/admin-treasury.tsx': 1,
-      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 3,
+      // 저장, the button opening the dialog, the fields and the 'M15 운영 규칙' checkbox (#410)
+      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 4,
       '../app/admin/audit-failures/reconciliation-correction-dialogs.tsx': 3,
       // 확인함, and the button that opens its dialog
       '../app/admin/moderation/link-flags/admin-link-flags.tsx': 2,

@@ -14,6 +14,7 @@ import {
   liquidityInitialForm,
   liquidityReleasesApproval,
   liquidityVersionChanged,
+  m15RulesText,
 } from './market-liquidity';
 
 const settings = {
@@ -134,6 +135,29 @@ describe('관리자 유동성 설정', () => {
       ready: false,
       unchanged: true,
     });
+  });
+
+  it("counts the 'M15 운영 규칙' 표시 as part of the version: it alone makes a new one (#410)", () => {
+    const text = liquidityTexts(settings);
+    // A version before migration 0097 has the 표시 false; a missing one reads the same.
+    for (const current of [settings, { ...settings, m15Rules: false }]) {
+      expect(liquidityDraft(text, reason, current)).toMatchObject({
+        unchanged: true,
+        ready: false,
+      });
+      expect(liquidityDraft(text, reason, current, true)).toMatchObject({
+        unchanged: false,
+        ready: true,
+      });
+    }
+    const marked = { ...settings, m15Rules: true };
+    expect(liquidityDraft(text, reason, marked, true)).toMatchObject({ unchanged: true });
+    expect(liquidityDraft(text, reason, marked, false)).toMatchObject({ unchanged: false });
+    expect(liquidityDraft(text, reason, null, true).ready).toBe(true);
+    expect([m15RulesText(true), m15RulesText(false)]).toEqual([
+      copy.marketLiquidityM15RulesOn,
+      copy.marketLiquidityM15RulesOff,
+    ]);
   });
 
   it('preserves exact Coin integers and rejects a loss limit above the budget', () => {

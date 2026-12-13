@@ -34,7 +34,7 @@ import {
   unwrap,
 } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
-import { LIQUIDITY_LABEL } from '@/lib/market-liquidity';
+import { LIQUIDITY_LABEL, m15RulesText } from '@/lib/market-liquidity';
 import { approveDraft, reviewReasonDraft } from '@/lib/market-review';
 import {
   SEED_OPENING_WAIT_PENDING,
@@ -588,10 +588,10 @@ function ReviewRows({
 }
 
 /**
- * A review's liquidity version whole: its number, A and L, the four ladder values and the reason
- * it was recorded with (what the checklist's '봇 예산·유동성 설정' asked for until #402; a reading
- * aid since its checklist is the three items of meaning, ADR-0224), then the values off the
- * release settings' 표준값, if any.
+ * A review's liquidity version whole: its number, A and L, the four ladder values, its 'M15 운영
+ * 규칙' 표시 (#410, ADR-0232) and the reason it was recorded with (what the checklist's '봇
+ * 예산·유동성 설정' asked for until #402; a reading aid since its checklist is the three items of
+ * meaning, ADR-0224), then the values off the release settings' 표준값, if any.
  */
 function LiquidityCell({
   marketId,
@@ -621,6 +621,9 @@ function LiquidityCell({
           quantity: liquidity.quantity,
           safetyTicks: liquidity.safetyTicks,
         })}
+      </Text>
+      <Text whiteSpace="nowrap" data-testid={`seed-opening-review-${marketId}-m15-rules`}>
+        {copy.marketLiquidityM15Rules}: {m15RulesText(liquidity.m15Rules)}
       </Text>
       <Text color="fg.muted" wordBreak="break-word">
         {fillText(copy.adminSeedOpeningLiquidityReason, { reason: liquidity.reason })}

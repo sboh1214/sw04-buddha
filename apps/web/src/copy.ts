@@ -1108,6 +1108,13 @@ export const copy = {
   marketLiquidityStale:
     '설정 버전이나 시장 상태가 바뀌었습니다. 창을 닫고 최신 내용을 확인한 뒤 다시 열어 주세요.',
   marketLiquidityUnchanged: '지금의 설정과 같습니다.',
+  // #410 (ADR-0232; ADR-0215 I-13): the liquidity version's 'M15 운영 규칙' 표시.
+  marketLiquidityM15Rules: 'M15 운영 규칙',
+  marketLiquidityM15RulesOn: '적용',
+  marketLiquidityM15RulesOff: '적용 안 함',
+  marketLiquidityM15RulesChoice: 'M15 운영 규칙 적용',
+  marketLiquidityM15RulesHint:
+    '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 규칙 값이 정해지지 않은 동안에는 지금과 똑같이 움직입니다. 개장한 뒤에는 바꿀 수 없습니다.',
   errMarketLiquidityCoin: '0보다 큰 정수 Coin을 입력해 주세요.',
   errMarketLiquidityMaxLoss: '배정 예산 A 이하의 양의 정수 Coin을 입력해 주세요.',
   errMarketLiquidityB: '허용 범위의 양수를 입력해 주세요.',

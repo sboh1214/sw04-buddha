@@ -680,6 +680,13 @@
       "when": 1797134652403,
       "tag": "0096_topic_bundles",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797163766297,
+      "tag": "0097_m15_rules",
+      "breakpoints": true
     }
   ]
 }

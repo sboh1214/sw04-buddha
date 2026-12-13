@@ -12,6 +12,7 @@ const fresh = { id: 'market-a', title: '저장된 시장' } as AdminMarket;
 const current = { ...fresh, title: '새 운영자의 조회 결과' };
 const input: LiquidityWrite = {
   by: 'admin-a',
+  m15Rules: false,
   baseVersion: 1,
   reason: '유동성 설정 변경 근거',
   settings: {

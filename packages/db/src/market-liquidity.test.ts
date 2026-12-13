@@ -117,6 +117,46 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
     expect((await marketOf(market.id)).contentVersion).toBe(2);
   });
 
+  it("records the 'M15 운영 규칙' 표시 an admin chooses with a new version, unmarked by default (#410)", async () => {
+    const { market, actorId } = await draft();
+    const mark = (baseVersion: number | null, m15Rules?: boolean) =>
+      t.db.transaction((tx) =>
+        setMarketLiquidity(tx, {
+          marketId: market.id,
+          actorId,
+          baseVersion,
+          settings: SETTINGS,
+          reason: 'M15 운영 규칙 선택',
+          ...(m15Rules === undefined ? {} : { m15Rules }),
+        }),
+      );
+    // Unmarked when not chosen: today's rules, as every version before migration 0097.
+    expect(await mark(null)).toMatchObject({ version: 1, m15Rules: false });
+    await expect(mark(1, false)).rejects.toMatchObject({ code: 'unchanged' });
+    // The marker alone makes a new version — who and when are the version's own.
+    const marked = await mark(1, true);
+    expect(marked).toMatchObject({ version: 2, m15Rules: true, createdBy: actorId });
+    await expect(mark(2, true)).rejects.toMatchObject({ code: 'unchanged' });
+    expect(await readMarketMakerConfig(t.db, market.id)).toEqual(marked);
+    // Taken off again only by another new version of the draft; the old rows never change.
+    expect(await mark(2, false)).toMatchObject({ version: 3, m15Rules: false });
+    expect(
+      (await readMarketLiquidityHistory(t.db, market.id)).map((version) => version.m15Rules),
+    ).toEqual([false, true, false]);
+    const owner = new Client({ connectionString: testDbUrls()!.migrateUrl });
+    await owner.connect();
+    try {
+      await expect(
+        owner.query(
+          'UPDATE market_liquidity_versions SET m15_rules = NOT m15_rules WHERE market_id=$1',
+          [market.id],
+        ),
+      ).rejects.toMatchObject({ code: '23000' });
+    } finally {
+      await owner.end();
+    }
+  });
+
   it('serializes simultaneous forms with the same base version', async () => {
     const { market, actorId } = await draft();
     const results = await Promise.allSettled([

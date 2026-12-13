@@ -731,6 +731,7 @@ export async function listSeedOpeningReviews(
         levels: marketLiquidityVersions.levels,
         quantity: marketLiquidityVersions.quantity,
         safetyTicks: marketLiquidityVersions.safetyTicks,
+        m15Rules: marketLiquidityVersions.m15Rules,
         reason: marketLiquidityVersions.reason,
       },
       sameConditionCount: sql<number>`(${sameConditionCount})`.mapWith(Number),

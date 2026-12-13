@@ -5,6 +5,7 @@ import {
   readLiveBook,
   readMarketMakerRiskSnapshot,
   requestMarketMakerRefresh,
+  schema,
 } from '@buddha/db';
 import {
   connectTestDb,
@@ -18,6 +19,7 @@ import {
   type TestDb,
 } from '@buddha/db/test';
 import { botRisk, CONTRACT_TERMS, type Outcome } from '@buddha/shared';
+import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { z } from 'zod';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,13 +30,37 @@ import { refreshMarketMaker } from './market-maker.js';
 /*
  * #410 (ADR-0232): the same-behaviour test through the operating service. A market configured as
  * production's demo markets are (ADR-0214): C5's liquidity version (#71 inputs.json, ADR-0171),
- * the risk stages at C5's 70%·90%·50% as test values, 가격 보호 폭 5 ticks, order intake open —
- * and no M15 release setting with a value (M15-D6: a new key starts 미정). Members trade against
- * the bot through the real intake and the bot refreshes through the worker's job
- * (`refreshMarketMaker`); every step records what the cycle did and the bot's whole live book.
- * The trace must equal the golden one recorded by this file at base 22897a08, before #410
- * (`market-maker-same-behaviour.golden.json`) — the order plan of the code before the M15 rules.
+ * the risk stages at C5's 70%·90%·50% as test values, 가격 보호 폭 5 ticks, order intake open.
+ * Members trade against the bot through the real intake and the bot refreshes through the worker's
+ * job (`refreshMarketMaker`); every step records what the cycle did and the bot's whole live book.
+ * The trace must equal the golden one this file recorded at base 22897a08, before #410
+ * (`market-maker-same-behaviour.golden.json`, never re-recorded) — the order plan of the code
+ * before the M15 rules — for each of the VARIANTS: a market without the 'M15 운영 규칙' 표시 with
+ * every M15 key 미정 (production before the reset, ADR-0215 I-13 1); one with the 표시 while every
+ * M15 key is 미정 (M15-D6: a 미정 key keeps today's behaviour); and one without the 표시 while the
+ * M15 keys have values (a per-market or per-quote rule applies only to a marked market, ADR-0215
+ * 결정 7 '적용 범위').
+ *
+ * How a later PR extends it: one that registers a per-market or per-quote market maker or realtime
+ * key (#411 on) adds the key and a representative value to M15_KEY_VALUES, so the third variant
+ * sets it, and keeps all three equal to the golden; its rule's own behaviour on a marked market
+ * with the key set is tested beside them. A global limit (#413–#415) applies to every bot
+ * allocation, marked or not (ADR-0215 I-13 4), and is not listed here.
  */
+
+/**
+ * Per-market and per-quote M15 keys with a value the third variant sets: none is registered yet
+ * (#410). Each PR that registers one adds it here.
+ */
+const M15_KEY_VALUES: readonly { key: string; value: unknown }[] = [];
+
+/** The market and settings of each variant; every one must replay the golden trace. */
+const VARIANTS = [
+  { name: '표시 없음 · M15 키 미정', m15Rules: false, setKeys: false },
+  { name: 'M15 표시 · M15 키 미정', m15Rules: true, setKeys: false },
+  { name: '표시 없음 · M15 키 값 있음', m15Rules: false, setKeys: true },
+] as const;
+type Variant = (typeof VARIANTS)[number];
 
 const GOLDEN_URL = new URL('./market-maker-same-behaviour.golden.json', import.meta.url);
 /** Set to a file path to record the traces there instead of comparing (never the golden file). */
@@ -180,14 +206,24 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
       await setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
   });
 
-  async function trace(scenario: (run: Run) => Promise<void>): Promise<Trace> {
+  async function trace(scenario: (run: Run) => Promise<void>, variant: Variant): Promise<Trace> {
+    if (variant.setKeys) {
+      for (const { key, value } of M15_KEY_VALUES)
+        await setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
+    }
     const members: string[] = [];
     for (let i = 0; i < 2; i++)
       members.push((await createUser(t.db, { balanceCoin: WALLET_COIN })).user.id);
     const { market } = await createOpenedMarket(t.db, {
       liquiditySettings: SETTINGS,
       priceProtectionTicks: PROTECTION_TICKS,
+      m15Rules: variant.m15Rules,
     });
+    const [version] = await t.db
+      .select({ m15Rules: schema.marketLiquidityVersions.m15Rules })
+      .from(schema.marketLiquidityVersions)
+      .where(eq(schema.marketLiquidityVersions.marketId, market.id));
+    expect(version).toEqual({ m15Rules: variant.m15Rules });
     const steps: Trace = [];
     const record = async (step: string, cycle: string, member?: string) => {
       const snapshot = await readMarketMakerRiskSnapshot(t.db, market.id);
@@ -252,8 +288,18 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
     return steps;
   }
 
-  it.each(Object.keys(SCENARIOS))('%s', async (name) => {
-    const steps = await trace(SCENARIOS[name]!);
+  it('replays every scenario of the golden trace, captured before #410', () => {
+    expect(Object.keys(golden?.scenarios ?? SCENARIOS)).toEqual(Object.keys(SCENARIOS));
+  });
+
+  it.each(
+    Object.keys(SCENARIOS).flatMap((name) =>
+      (RECORD ? VARIANTS.slice(0, 1) : VARIANTS).map(
+        (variant) => [name, variant.name, variant] as const,
+      ),
+    ),
+  )('%s — %s', async (name, _, variant) => {
+    const steps = await trace(SCENARIOS[name]!, variant);
     if (RECORD) {
       recorded[name] = steps;
       return;

@@ -37695,6 +37695,10 @@
             "exclusiveMinimum": true,
             "maximum": 9007199254740991
           },
+          "m15Rules": {
+            "type": "boolean",
+            "description": "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097."
+          },
           "reason": {
             "type": "string"
           },
@@ -37716,6 +37720,7 @@
           "safetyTicks",
           "marketId",
           "version",
+          "m15Rules",
           "reason",
           "createdAt",
           "createdBy"
@@ -43366,6 +43371,9 @@
             "maxLength": 500
           },
           "releaseApproval": {
+            "type": "boolean"
+          },
+          "m15Rules": {
             "type": "boolean"
           },
           "expectedAccountId": {
@@ -49238,6 +49246,9 @@
             ],
             "additionalProperties": false
           },
+          "m15Rules": {
+            "type": "boolean"
+          },
           "reason": {
             "type": "string",
             "minLength": 1,
@@ -49455,6 +49466,9 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "m15Rules": {
+                "type": "boolean"
+              },
               "reason": {
                 "type": "string"
               }
@@ -49467,6 +49481,7 @@
               "levels",
               "quantity",
               "safetyTicks",
+              "m15Rules",
               "reason"
             ],
             "additionalProperties": false

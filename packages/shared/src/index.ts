@@ -59,6 +59,7 @@ export * from './market-maker/ladder.js';
 export * from './market-maker/risk.js';
 export * from './market-maker/risk-matching.js';
 export * from './market-maker/terms.js';
+export * from './market-maker/m15-rules.js';
 export * from './matching.js';
 export * from './media.js';
 export * from './me.js';

@@ -53,6 +53,10 @@ export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema
   .extend({
     marketId: uuidSchema,
     version: z.number().int().positive(),
+    m15Rules: z.boolean().meta({
+      description:
+        "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097.",
+    }),
     reason: z.string(),
     createdAt: z.iso.datetime(),
     createdBy: adminAccountActorSchema,
@@ -81,6 +85,11 @@ export const setMarketLiquidityBodySchema = z
      * was in REVIEW never releases an approval given meanwhile. Not read in another status.
      */
     releaseApproval: z.boolean().optional(),
+    /**
+     * The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice on screen, false
+     * when absent (today's rules). A version that changes only this is a new version too.
+     */
+    m15Rules: z.boolean().optional(),
     expectedAccountId: expectedAccountIdSchema,
   })
   .strict()

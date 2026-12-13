@@ -549,7 +549,8 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       requestedBy: await actorOf(second),
       requestedAt: (await requestsFor(market.id))[0]!.requestedAt.toISOString(),
       // The version the request pins, with the reason the prepare recorded it with.
-      liquidity: { version: 1, ...SETTINGS, reason: REASON },
+      // Unmarked: the prepare sent no 'M15 운영 규칙' 표시 (#410, ADR-0232).
+      liquidity: { version: 1, ...SETTINGS, m15Rules: false, reason: REASON },
       sameConditionCount: 0,
     });
     const paged = (await reviews(third, batchId, '?limit=1')).json<Page<AdminSeedOpeningReview>>();
@@ -600,6 +601,42 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       message: 'This batch was prepared by another admin',
       details: [{ path: ['batchId'], message: 'other admin' }],
     });
+  });
+
+  it("gives every market of a chunk the 'M15 운영 규칙' 표시 its admin chose, and its review shows it (#410, ADR-0232)", async () => {
+    const markets = [await seedMarket(), await seedDraft()];
+    const batchId = randomUUID();
+    const res = await prepare(
+      second,
+      batchId,
+      markets.map((market) => market.id),
+      { m15Rules: true },
+    );
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(data<SeedOpeningPrepareAnswer>(res).results.map((result) => result.outcome)).toEqual([
+      'prepared',
+      'prepared',
+    ]);
+    for (const market of markets) {
+      const versions = await t.db
+        .select({
+          version: schema.marketLiquidityVersions.version,
+          m15Rules: schema.marketLiquidityVersions.m15Rules,
+        })
+        .from(schema.marketLiquidityVersions)
+        .where(eq(schema.marketLiquidityVersions.marketId, market.id));
+      expect(versions).toEqual([{ version: 1, m15Rules: true }]);
+      // The liquidity record of the prepare names it, as a single save's does.
+      expect((await snapshot(market.id)).actions.map((action) => action.payload)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            liquidity: { beforeVersion: null, afterVersion: 1, settings: SETTINGS, m15Rules: true },
+          }),
+        ]),
+      );
+    }
+    const page = (await reviews(third, batchId)).json<Page<AdminSeedOpeningReview>>();
+    expect(page.data.map((review) => review.liquidity?.m15Rules)).toEqual([true, true]);
   });
 
   it('skips, writing nothing, a market it may not take, and says why', async () => {
@@ -864,6 +901,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       [{ settings: { ...SETTINGS, maxLossCoin: '10001' } }, 'settings'],
       [{ reason: '   ' }, 'reason'],
       [{ batchId: 'batch-1' }, 'batchId'],
+      [{ m15Rules: 'true' }, 'm15Rules'],
     ];
     for (const [overrides, field] of cases) {
       const res = await prepare(second, randomUUID(), [market.id], overrides);

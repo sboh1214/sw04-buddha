@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CONTRACT_TERMS } from '../contract.js';
 import type { Outcome, OrderSide } from '../enums.js';
-import { quoteLadder, type LadderSettings, type QuoteLevel } from './ladder.js';
+import { type LadderSettings, type QuoteLevel } from './ladder.js';
+import { planMarketMakerQuotes } from './m15-rules.js';
 import {
-  planBotQuotes,
   reconcileBotQuotes,
   type BotBook,
   type BotQuoteChanges,
@@ -19,8 +19,15 @@ import {
  * stages 70%·90%·50%) — its holdings and live orders — and the plan the code before #410 made of
  * it: the ladder (`quoteLadder`), the plan the risk trims it to (`planBotQuotes`) and the orders
  * to cancel and place (`reconcileBotQuotes`). The entries were computed at base 22897a08 with
- * those three functions (`same-behaviour.golden.json`, `capturedAt`); the expectations are never
- * re-recorded.
+ * those three functions (`same-behaviour.golden.json`, `capturedAt`) and are never re-recorded.
+ *
+ * The plan now comes from `planMarketMakerQuotes`, the seam the M15 rules branch in, and must equal
+ * the golden one for a market without the 'M15 운영 규칙' 표시 and for one with it while every M15
+ * key is 미정 (M15-D6, ADR-0215 결정 7). A PR that adds an M15 rule to the plan (#411 on) gives
+ * the seam its key's reading and keeps both cases here — with its key 미정 on a marked market,
+ * and with a value on an unmarked one — and tests the rule's own plans beside them. A new state
+ * is added to the golden from the plan of an unmarked market with every M15 key 미정, which this
+ * test holds to the code before #410.
  */
 
 interface GoldenOutput {
@@ -105,19 +112,23 @@ describe('the bot order plan equals the pre-#410 plan (ADR-0232)', () => {
     expect(golden.entries.length).toBeGreaterThanOrEqual(36);
   });
 
-  it.each(golden.entries.map((entry) => [entry.name, entry] as const))('%s', (_, entry) => {
+  it.each(
+    golden.entries.flatMap((entry) =>
+      [false, true].map(
+        (m15Rules) => [entry.name, m15Rules ? 'M15 표시' : '표시 없음', entry, m15Rules] as const,
+      ),
+    ),
+  )('%s — %s', (_, __, entry, m15Rules) => {
     const book = bookOf(entry.input.book);
     const liveOrders: LiveBotOrder[] = entry.input.liveOrders;
-    const limits = limitsOf(entry.input.limits ?? golden.limits);
-    const ladder = quoteLadder(book.noQty - book.yesQty, golden.settings, CONTRACT_TERMS);
-    const plan = planBotQuotes(
-      ladder,
+    const { ladder, plan } = planMarketMakerQuotes({
+      settings: golden.settings,
       book,
       liveOrders,
-      golden.settings.quantity,
-      limits,
-      CONTRACT_TERMS,
-    );
+      limits: limitsOf(entry.input.limits ?? golden.limits),
+      terms: CONTRACT_TERMS,
+      m15Rules,
+    });
     expect(outputOf(ladder, plan, reconcileBotQuotes(plan, liveOrders))).toEqual(entry.output);
   });
 });

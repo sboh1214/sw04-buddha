@@ -17,6 +17,7 @@ const version = {
   ...settings,
   marketId: 'm1',
   version: 1,
+  m15Rules: false,
   reason: '첫 예산 근거',
   createdAt: '2026-11-10T00:00:00.000Z',
   createdBy: { id: 'a1', nickname: '운영자' },
@@ -57,8 +58,9 @@ describe('유동성 설정 관리자 카드', () => {
       expect(byTestId(html, 'market-liquidity-current-version')?.text).toContain('2');
       expect(byTestId(html, 'market-liquidity-version-1')?.text).toContain(version.reason);
       expect(byTestId(html, 'market-liquidity-version-2')?.text).toContain(second.reason);
-      expect(testIdsStartingWith(html, 'liquidity-history-1-')).toHaveLength(6);
-      expect(testIdsStartingWith(html, 'liquidity-current-')).toHaveLength(6);
+      // The six settings and the 'M15 운영 규칙' 표시 (#410).
+      expect(testIdsStartingWith(html, 'liquidity-history-1-')).toHaveLength(7);
+      expect(testIdsStartingWith(html, 'liquidity-current-')).toHaveLength(7);
     }
   });
 
@@ -85,6 +87,24 @@ describe('유동성 설정 관리자 카드', () => {
     expect(byTestId(html, 'market-liquidity-opened-version')?.text).toContain('1');
     expect(byTestId(html, 'liquidity-current-budgetCoin')?.text).toContain('9,007,199,254,740,993');
     expect(byTestId(html, 'market-liquidity-locked')?.text).toBe(copy.marketLiquidityOpenedLocked);
+  });
+
+  it("shows each version's 'M15 운영 규칙' 표시, read-only (#410)", () => {
+    const marked = { ...version, version: 2, m15Rules: true, reason: 'M15 운영 규칙을 고릅니다.' };
+    const html = draw({
+      status: 'open',
+      liquidity: { current: marked, openedVersion: 2, history: [marked, version] },
+    });
+    expect(byTestId(html, 'liquidity-current-m15Rules')?.text).toBe(
+      `${copy.marketLiquidityM15Rules}${copy.marketLiquidityM15RulesOn}`,
+    );
+    expect(byTestId(html, 'liquidity-history-2-m15Rules')?.text).toContain(
+      copy.marketLiquidityM15RulesOn,
+    );
+    expect(byTestId(html, 'liquidity-history-1-m15Rules')?.text).toContain(
+      copy.marketLiquidityM15RulesOff,
+    );
+    expect(byTestId(html, 'market-liquidity-m15-rules')).toBeUndefined();
   });
 
   it('keeps a legacy ended market without settings read-only without suggesting a new review', () => {
