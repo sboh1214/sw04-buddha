@@ -831,7 +831,7 @@ API는 이미지 업로드의 본문·변환·이미지 읽기를 받기 전에 
 
 | 영역           | 화면(주소)                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 주제·시리즈    | 테마(`/admin/themes`), 카테고리(`/admin/categories`), 그리고 '준비 중' 자리 넷 — 관심 키워드, 출처, 반복 일정, 시리즈                                                                                                                                                                                                                                                                  |
+| 주제·시리즈    | 주제(`/admin/themes` — #409 전의 이름은 테마), 카테고리(`/admin/categories`), 그리고 '준비 중' 자리 넷 — 관심 키워드, 출처, 반복 일정, 시리즈                                                                                                                                                                                                                                          |
 | 질문 검토      | 검수 대기(`/admin/markets/reviews`), 시장 제안(`/admin/proposals`)                                                                                                                                                                                                                                                                                                                     |
 | 공개·시장 운영 | 시장(`/admin/markets`), 금고(`/admin/treasury`), 거래 패턴 검토(`/admin/trading-anomalies`), 체결 분류(`/admin/fill-classifications`)                                                                                                                                                                                                                                                  |
 | 봇 운영        | 마켓메이커 지표(`/admin/market-makers`)                                                                                                                                                                                                                                                                                                                                                |
@@ -1622,6 +1622,32 @@ SELECT id, slug, name_ko, parent_id, is_active, auto_generation_allowed, scope_d
 FROM categories
 WHERE auto_generation_allowed OR scope_description IS NOT NULL
 ORDER BY parent_id NULLS FIRST, sort_order, id;
+```
+
+## 주제 — 기간 없는 주제, 대표 주제, 추천 주제 순서 (#409, ADR-0230)
+
+관리자 메뉴 주제·시리즈의 '주제'(`/admin/themes` — #409 전의 이름은 '테마'이고 주소는 그대로)에서 주제를 만들고 고친다(만들기·수정·시장 넣기와 빼기·공개·공지는 ADR-0088 그대로). 회원 화면은 주제 표시(#445)까지 '테마'라 부르고 바뀌지 않는다.
+
+- **기간 없는 주제.** 'AI'·'엔비디아'처럼 끝이 없는 주제는 만들기·수정 양식의 시작일과 종료일을 모두 비운다. 한 날짜만 넣을 수는 없다(빈 칸이 다른 날짜를 묻는다). 기간 없는 주제는 늘 진행 중이고, 공개 목록·홈의 테마 줄·시장 상세의 링크에서 날짜 있는 진행 중 테마 뒤에 온다. 관리자 화면의 기간은 '기간 없음'이고, 공개 페이지와 카드에는 기간 줄 없이 상태 배지만 있다. 날짜 있는 주제의 기간을 지우려면 수정에서 두 칸을 비우고 저장한다(ADR-0230 I-1·I-2).
+- **대표 주제.** 주제 둘 이상에 든 시장은 대표 주제 하나를 둔다. 주제 상세의 시장 줄에 '주제 N개에 들어 있음'과 '대표 주제: 이름 · 정한 시각 · 관리자'(정하지 않았으면 '대표 주제를 정하지 않았습니다.')가 보이고, '이 주제를 대표로'를 누르면 그 주제가 대표가 된다 — 확인 창은 없고, 다른 주제의 상세에서 누르면 그쪽으로 바뀐다. 주제 하나에만 든 시장은 정하지 않아도 그 주제가 대표로 읽힌다. 대표 주제에서 시장을 빼면 대표도 없어진다(빼기의 확인 창이 그렇게 말한다) — 남은 주제가 둘 이상이면 다시 정한다(ADR-0230 I-4). 아직 회원 화면은 대표 주제를 보이지 않는다(#445).
+- **추천 주제 순서.** 주제 목록 위의 '추천 주제 순서' 카드다. 목록 행의 '추천에 넣기'가 그 주제를 순서의 끝에 넣고, 카드의 '위로'·'아래로'·'추천에서 빼기'가 고친다. 공개하지 않았거나 공개 시장(초안·검수 중이 아닌 시장)이 없는 주제도 넣을 수 있지만 공개 읽기에서는 빠지고, 카드가 그 까닭('비공개라 보이지 않음'·'공개 시장이 없어 보이지 않음')을 보인다. 공개 읽기 `GET /api/v1/featured-themes`가 이 순서로 답한다 — 홈은 아직 이것을 읽지 않는다(#445). 다른 관리자가 그 사이 순서를 바꿨으면 누른 것은 거절되고('다른 관리자가 추천 주제 순서를 바꿨습니다.') 카드가 순서를 다시 읽는다 — 다시 보고 누른다.
+- **기록.** 관리자 한 명으로 되고 사유는 받지 않는다(다른 주제 쓰기와 같다 — ADR-0230 I-3). 바뀐 것이 있을 때만 관리자 작업 기록에 담당자·시각·전후 값을 남긴다 — 대표 주제는 `theme_market_representative`(대상 그 주제, payload `{marketId, before, after}` — 주제 id 또는 null), 추천 순서는 `theme_featured_order`(대상 없음, payload `{before, after}` — 주제 id의 목록). 대표 주제에서 시장을 빼면 `theme_market_unlink`와 `theme_market_representative`(`after`가 null) 둘이 남는다. 시장별 작업 이력에는 나오지 않는다(다른 주제 기록처럼).
+- **롤백(ADR-0230 결과 4).** 이 PR 전의 태그로 되돌아가기 전에 기간 없는 주제를 모두 비공개로 돌리거나 기간을 넣는다 — 옛 코드는 기간이 늘 있다고 보아 기간 없는 주제가 든 공개 목록·페이지·홈의 테마 줄·시장 상세의 링크를 그리지 못한다. 대표 주제와 추천 순서의 열은 남아도 옛 코드가 읽지 않는다.
+
+**확인(읽기만).** 추천 순서, 정한 대표 주제, 그 기록:
+
+```sql
+SELECT featured_position, id, slug, name, published_at IS NOT NULL AS published
+FROM themes WHERE featured_position IS NOT NULL ORDER BY featured_position;
+
+SELECT l.market_id, l.theme_id, t.name, l.representative_at, l.representative_by
+FROM theme_markets l JOIN themes t ON t.id = l.theme_id
+WHERE l.representative_at IS NOT NULL ORDER BY l.representative_at DESC;
+
+SELECT created_at, admin_id, type, target_id, payload
+FROM admin_actions
+WHERE type IN ('theme_market_representative', 'theme_featured_order')
+ORDER BY created_at DESC LIMIT 50;
 ```
 
 ## 시드 초안 (ADR-0227)
