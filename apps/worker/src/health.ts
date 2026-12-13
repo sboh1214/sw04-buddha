@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { type Logger } from 'pino';
+import { type CheckTickStatus } from './tick/check-tick.js';
 
 export interface HealthServerOptions {
   /** 0 disables the server (env.ts WORKER_HEALTH_PORT). */
@@ -13,6 +14,11 @@ export interface HealthServerOptions {
    * here never moves the 200/503 (see the body doc below).
    */
   queues?: readonly string[];
+  /**
+   * The 1-second check tick's state (#416, ADR-0234), read per request; null leaves it out of the
+   * body. Descriptive only, like `queues`: a tick that fails or stalls never moves the 200/503.
+   */
+  checkTick?: () => CheckTickStatus | null;
   logger: Logger;
 }
 
@@ -22,6 +28,8 @@ export interface WorkerHealthBody {
   /** Whole seconds since this process started; the cheapest way to spot a restart loop. */
   uptimeSeconds: number;
   queues: readonly string[];
+  /** Present when main.ts runs the tick: its checks, its ticks and their last duration. */
+  checkTick?: CheckTickStatus;
 }
 
 export interface HealthServer {
@@ -48,7 +56,7 @@ export interface HealthServer {
 export async function startHealthServer(
   options: HealthServerOptions,
 ): Promise<HealthServer | null> {
-  const { port, host, isReady, queues, logger } = options;
+  const { port, host, isReady, queues, checkTick, logger } = options;
   if (port === 0) {
     logger.info('health server disabled (WORKER_HEALTH_PORT=0)');
     return null;
@@ -67,10 +75,12 @@ export async function startHealthServer(
     // owner decision this milestone records rather than takes. `uptimeSeconds` and `queues`
     // answer the two questions the old one-word body could not — is it restarting, and is it
     // the worker I think it is — without touching the flag Playwright and CI wait on.
+    const tick = checkTick?.() ?? null;
     const body: WorkerHealthBody = {
       status: ready ? 'ok' : 'starting',
       uptimeSeconds: Math.floor(process.uptime()),
       queues: queues ?? [],
+      ...(tick ? { checkTick: tick } : {}),
     };
     res.writeHead(ready ? 200 : 503, {
       'content-type': 'application/json',
