@@ -550,7 +550,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       requestedAt: (await requestsFor(market.id))[0]!.requestedAt.toISOString(),
       // The version the request pins, with the reason the prepare recorded it with.
       // Unmarked: the prepare sent no 'M15 운영 규칙' 표시 (#410, ADR-0232).
-      liquidity: { version: 1, ...SETTINGS, m15Rules: false, reason: REASON },
+      liquidity: { version: 1, ...SETTINGS, m15Rules: false, supplyCaps: null, reason: REASON },
       sameConditionCount: 0,
     });
     const paged = (await reviews(third, batchId, '?limit=1')).json<Page<AdminSeedOpeningReview>>();
@@ -630,7 +630,13 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       expect((await snapshot(market.id)).actions.map((action) => action.payload)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            liquidity: { beforeVersion: null, afterVersion: 1, settings: SETTINGS, m15Rules: true },
+            liquidity: {
+              beforeVersion: null,
+              afterVersion: 1,
+              settings: SETTINGS,
+              m15Rules: true,
+              supplyCaps: null,
+            },
           }),
         ]),
       );

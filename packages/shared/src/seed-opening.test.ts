@@ -155,6 +155,7 @@ describe('a batch’s review as the approving admin reads it', () => {
         version: 1,
         ...settings,
         m15Rules: false,
+        supplyCaps: null,
         reason: '시드 시장 일괄 개장 (ADR-0213)',
       },
       sameConditionCount: 0,
@@ -171,6 +172,31 @@ describe('a batch’s review as the approving admin reads it', () => {
     expect(
       issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: unmarked })),
     ).toContain('liquidity.m15Rules');
+    // So are its 공급 상한 (#411, ADR-0235): null, or both on a marked version.
+    const { supplyCaps: _supplyCaps, ...uncapped } = review.liquidity;
+    expect(
+      issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: uncapped })),
+    ).toContain('liquidity.supplyCaps');
+    const capped = {
+      ...review,
+      liquidity: {
+        ...review.liquidity,
+        m15Rules: true,
+        supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+      },
+    };
+    expect(adminSeedOpeningReviewSchema.parse(capped).liquidity?.supplyCaps).toEqual({
+      increaseQty: 20,
+      decreaseQty: 100,
+    });
+    expect(
+      issuesOf(
+        adminSeedOpeningReviewSchema.safeParse({
+          ...capped,
+          liquidity: { ...capped.liquidity, supplyCaps: { increaseQty: 20 } },
+        }),
+      ),
+    ).toContain('liquidity.supplyCaps.decreaseQty');
   });
 });
 

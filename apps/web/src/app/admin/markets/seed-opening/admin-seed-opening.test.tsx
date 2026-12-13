@@ -101,6 +101,7 @@ const review = (
     quantity: 10,
     safetyTicks: 1,
     m15Rules: false,
+    supplyCaps: null,
     reason: LIQUIDITY_REASON,
     ...liquidity,
   },

@@ -142,13 +142,15 @@ export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 
 /**
  * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
- * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1).
+ * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1) — and
+ * 봇 운영 (2), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411, ADR-0235).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
   'economic',
   'observation',
   'retention',
   'order_intake',
+  'bot_operation',
 ] as const;
 export type ReleaseSettingApprovalGroup = (typeof RELEASE_SETTING_APPROVAL_GROUPS)[number];
 
@@ -161,6 +163,9 @@ export type ReleaseSettingStageSlot = (typeof RELEASE_SETTING_STAGE_SLOTS)[numbe
  * 승인됨 is two admins' (ADR-0171 133-23, 331-6), and a status-only change away from it is one's.
  * Otherwise:
  * - `observation`: one admin (ADR-0171 결정 6);
+ * - `bot_operation`: one admin with the reason every change carries — entering, changing and
+ *   clearing a value alike (M15-Q7; ADR-0215 I-6: the observation group's shape). Its `reduce` is
+ *   only the record of ADR-0215 결정 7's '줄이는 방향' column (I-4), read by no path;
  * - `order_intake`: closing (false or 미정) is one admin's, opening (true) two (결정 10의 1);
  * - `economic` and `retention`: a value-to-value change is one admin's only in `reduce`'s
  *   direction — `lower` or `higher` (331-1), null for none (always two, 331-1 and 331-3);
@@ -174,6 +179,7 @@ export type ReleaseSettingStageSlot = (typeof RELEASE_SETTING_STAGE_SLOTS)[numbe
 export type ReleaseSettingApprovalRule =
   | { readonly group: 'observation' }
   | { readonly group: 'order_intake' }
+  | { readonly group: 'bot_operation'; readonly reduce: 'lower' | 'higher' | null }
   | {
       readonly group: 'economic' | 'retention';
       readonly reduce: 'lower' | 'higher' | null;
@@ -192,6 +198,7 @@ export const releaseSettingApprovalRuleSchema = z
   .discriminatedUnion('group', [
     z.object({ group: z.literal('observation') }).strict(),
     z.object({ group: z.literal('order_intake') }).strict(),
+    z.object({ group: z.literal('bot_operation'), reduce: directedRuleFields.reduce }).strict(),
     z.object({ group: z.literal('economic'), ...directedRuleFields }).strict(),
     z.object({ group: z.literal('retention'), ...directedRuleFields }).strict(),
   ])
@@ -210,6 +217,7 @@ export const releaseSettingChangePathSchema = z
  * - `status_only` (one): the value stays and the status leaves 승인됨, or moves between 설계 제안 and
  *   시험값 (331-5; I-c);
  * - `observation` (one): an observation value (ADR-0171 결정 6);
+ * - `bot_operation` (one): a 봇 운영 value, any change but to 승인됨 (M15-Q7, ADR-0215 I-6);
  * - `intake_open` (two) / `intake_close` (one): order intake to true / to false or 미정;
  * - `undecided_stop` (one), `undecided_loosens` (two), `undecided_blocks` (two): a value to 미정
  *   (331-5);
@@ -223,6 +231,7 @@ export const RELEASE_SETTING_CHANGE_BASES = [
   'approved_target',
   'status_only',
   'observation',
+  'bot_operation',
   'intake_open',
   'intake_close',
   'undecided_stop',
@@ -248,6 +257,7 @@ export const RELEASE_SETTING_BASIS_PATH: Readonly<
   approved_target: 'two_admin',
   status_only: 'one_admin',
   observation: 'one_admin',
+  bot_operation: 'one_admin',
   intake_open: 'two_admin',
   intake_close: 'one_admin',
   undecided_stop: 'one_admin',
@@ -620,6 +630,35 @@ export const MARKET_LIQUIDITY_DEFAULT_SETTINGS = {
     description: `0 이상 안전한 정수로 입력한다. ${LIQUIDITY_DEFAULT_RULES}`,
     schema: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     approval: economic(null),
+  }),
+} as const;
+/**
+ * 공급 상한 표준값 (#411, ADR-0235; M15-D19·D20, ADR-0215 결정 7·I-3·I-4): the two caps an admin's
+ * new liquidity version with the 'M15 운영 규칙' 표시 records — read once, in the saving transaction,
+ * as they stand (`setMarketLiquidity` of @buddha/db, any status but 미정), and both or neither: a
+ * version made while either is 미정 gets none and its market plans as today (M15-D6,
+ * `planMarketMakerQuotes`). No bot cycle reads them, and an unmarked version never takes them.
+ * 봇 운영 group (M15-Q7): one admin with a reason, 승인됨 two. Neither halts an opening or a bot
+ * (ADR-0232 결정 6): they are not MARKET_MAKER_STAGE_SETTINGS.
+ */
+const SUPPLY_CAP_RULES =
+  'M15 운영 규칙 표시를 고른 새 유동성 버전을 저장할 때 그 버전에 이 값을 적고(상태와 상관없이), 그 시장의 봇은 그 버전의 값으로 호가한다. 두 값이 모두 있어야 적고, 하나라도 미정이면 상한 없이 지금의 호가 계획이다. 이미 만든 버전과 열린 시장은 바뀌지 않는다. 미정이어도 개장과 봇 호가는 멈추지 않는다.';
+export const MARKET_MAKER_SUPPLY_CAP_SETTINGS = {
+  increase: defineReleaseSetting({
+    key: 'market_maker.default_supply_increase_cap',
+    label: '위험 증가 공급 상한 표준값',
+    unit: '계약',
+    description: `YES 쪽·NO 쪽마다 위험을 늘리는 봇 호가의 합(모든 가격대와 취소 대기 포함)의 상한이다. 그 시장의 기본 물량을 넘지 않는다 — 기본 물량보다 크면 기본 물량이 상한이다. 위험 축소 단계에서는 그 상한에 축소 비율을 곱하고, 중단 단계와 손실 한도를 넘은 동안은 0이다. 1부터 ${ORDER_QTY_MAX}까지 정수. ${SUPPLY_CAP_RULES}`,
+    schema: z.number().int().min(1).max(ORDER_QTY_MAX),
+    approval: { group: 'bot_operation', reduce: 'lower' },
+  }),
+  decrease: defineReleaseSetting({
+    key: 'market_maker.default_supply_decrease_cap',
+    label: '위험 감소 공급 상한 표준값',
+    unit: '계약',
+    description: `YES 쪽·NO 쪽마다 위험을 줄이는 봇 호가 — 재고 불균형을 줄이고 최악 손실을 늘리지 않는 것 — 의 합의 상한이다. YES와 NO 보유가 같아지면(중립) 그 뒤의 호가는 위험 증가로 센다. 1부터 ${ORDER_QTY_MAX}까지 정수. ${SUPPLY_CAP_RULES}`,
+    schema: z.number().int().min(1).max(ORDER_QTY_MAX),
+    approval: { group: 'bot_operation', reduce: null },
   }),
 } as const;
 /** Global risk stages (#129). No initial value or economic default is inferred. */
@@ -1007,6 +1046,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   ORDER_RATE_LIMIT_SETTING,
   PRICE_PROTECTION_TICKS_SETTING,
   ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS),
+  ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS),
   MARKET_MAKER_REDUCE_AT_BP_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,

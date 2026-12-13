@@ -6940,6 +6940,7 @@ export type components = {
                 quantity: number;
                 reason: string;
                 safetyTicks: number;
+                supplyCaps: components["schemas"]["MarketSupplyCaps"];
                 version: number;
             } | null;
             /** Format: uuid */
@@ -8019,6 +8020,7 @@ export type components = {
             quantity: number;
             reason: string;
             safetyTicks: number;
+            supplyCaps: components["schemas"]["MarketSupplyCaps"];
             version: number;
         };
         MarketMakerControlExecution: {
@@ -8384,6 +8386,11 @@ export type components = {
         };
         /** @enum {string} */
         MarketSupplementRejectReason: "meaning_change" | "other";
+        /** @description 공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Recorded from the two standard values when an admin saved the version, and kept by a control version. Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099. */
+        MarketSupplyCaps: {
+            decreaseQty: number;
+            increaseQty: number;
+        } | null;
         MarketValidationCheck: {
             check: components["schemas"]["MarketValidationCheckCode"];
             details: string[];
@@ -9647,6 +9654,11 @@ export type components = {
             group: "order_intake";
         } | {
             /** @enum {string} */
+            group: "bot_operation";
+            /** @enum {string|null} */
+            reduce: "lower" | "higher" | null;
+        } | {
+            /** @enum {string} */
             group: "economic";
             /** @enum {string|null} */
             reduce: "lower" | "higher" | null;
@@ -9683,7 +9695,7 @@ export type components = {
             requestedBy: components["schemas"]["ReleaseSettingActor"] | null;
         };
         /** @enum {string} */
-        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
+        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
         ReleaseSettingChangeBody: {
             expectedAccountId: string;
             reason: string;

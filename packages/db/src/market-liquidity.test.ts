@@ -21,6 +21,8 @@ import {
   createOpenedMarket,
   createScheduledMarket,
   createUser,
+  setReleaseSetting,
+  setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
 import { prepareMarketMakerOpening } from './test/ledger.js';
@@ -161,6 +163,64 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
       ).rejects.toMatchObject({ code: '23000' });
     } finally {
       await owner.end();
+    }
+  });
+
+  it('records the supply caps’ standard values on a marked version only, none while either is 미정 (#411)', async () => {
+    const { market, actorId } = await draft();
+    const caps = (row: { supplyIncreaseCap: number | null; supplyDecreaseCap: number | null }) => [
+      row.supplyIncreaseCap,
+      row.supplyDecreaseCap,
+    ];
+    const save = (baseVersion: number | null, m15Rules: boolean, settings = SETTINGS) =>
+      t.db.transaction((tx) =>
+        setMarketLiquidity(tx, {
+          marketId: market.id,
+          actorId,
+          baseVersion,
+          settings,
+          m15Rules,
+          reason: '공급 상한',
+        }),
+      );
+    // Both 미정: a marked version without caps — its market plans as today (M15-D6).
+    expect(caps(await save(null, true))).toEqual([null, null]);
+    // One of the two set is not enough.
+    await setReleaseSetting(t.db, {
+      adminId: actorId,
+      key: 'market_maker.default_supply_increase_cap',
+      value: 20,
+      status: 'proposal',
+    });
+    await expect(save(1, true)).rejects.toMatchObject({ code: 'unchanged' });
+    await setSupplyCapStandards(t.db, { adminId: actorId, increase: 20, decrease: 100 });
+    // Both set, any status but 미정: the next marked version records them, the six values kept.
+    expect(caps(await save(1, true))).toEqual([20, 100]);
+    await expect(save(2, true)).rejects.toMatchObject({ code: 'unchanged' });
+    // An unmarked version never takes them, whatever they hold.
+    expect(caps(await save(2, false))).toEqual([null, null]);
+    // A later change of the standard values leaves every version made before it as it was.
+    await setSupplyCapStandards(t.db, { adminId: actorId, increase: 5, decrease: 7 });
+    expect(caps(await save(3, true, { ...SETTINGS, b: 150 }))).toEqual([5, 7]);
+    expect((await readMarketLiquidityHistory(t.db, market.id)).map(caps)).toEqual([
+      [5, 7],
+      [null, null],
+      [20, 100],
+      [null, null],
+    ]);
+    // The database keeps them a pair, on a marked version, within one order's size.
+    for (const [m15Rules, increase, decrease] of [
+      [false, 20, 100],
+      [true, 20, null],
+      [true, 0, 100],
+      [true, 20, 1_000_001],
+    ] as const) {
+      await expect(
+        t.db.execute(sql`INSERT INTO market_liquidity_versions (market_id, version, budget_coin,
+          max_loss_coin, b, levels, quantity, safety_ticks, m15_rules, supply_increase_cap,
+          supply_decrease_cap, reason, created_by, created_at) VALUES (${market.id}, 5, 10000,
+          5000, 100, 3, 10, 1, ${m15Rules}, ${increase}, ${decrease}, '원시', ${actorId}, now())`),
+      ).rejects.toMatchObject({ cause: { code: '23514' } });
     }
   });
 

@@ -278,6 +278,7 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       'maxLossCoin',
       'safetyTicks',
       'm15Rules',
+      'supplyCaps',
       reason1,
       reason2,
     ]) {
@@ -305,8 +306,13 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await expect(dialog).toContainText(copy.marketLiquidityM15RulesHint);
     const reason1 = `M15운영규칙을고릅니다${market.tag}`;
     await fillSettings(page, TEST_MARKET_LIQUIDITY, reason1);
+    await expect(dialog.getByTestId('market-liquidity-supply-caps-hint')).toHaveCount(0);
     await box.click();
     await expect(box).toHaveAttribute('data-state', 'checked');
+    // #411 (ADR-0235): a marked version records the supply caps' standard values when saved.
+    await expect(dialog.getByTestId('market-liquidity-supply-caps-hint')).toHaveText(
+      copy.marketLiquiditySupplyCapsHint,
+    );
     const firstSave = saveResponse(page, market.id);
     await page.getByTestId('market-liquidity-dialog-confirm').click();
     const first = await firstSave;
@@ -315,6 +321,10 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await expect(page.getByTestId('market-liquidity-current-version')).toContainText('1');
     await expect(page.getByTestId('liquidity-current-m15Rules')).toContainText(
       copy.marketLiquidityM15RulesOn,
+    );
+    // The suite leaves both standard values 미정 (release-settings.spec.ts): no caps, today's plan.
+    await expect(page.getByTestId('liquidity-current-supplyCaps')).toContainText(
+      copy.marketLiquiditySupplyCapsNone,
     );
     await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
       copy.marketLiquidityM15RulesOn,
@@ -345,6 +355,11 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     );
     await expect(page.getByTestId('liquidity-history-1-m15Rules')).toContainText(
       copy.marketLiquidityM15RulesOn,
+    );
+    // An unmarked version has no 공급 상한 row; the marked one keeps its own.
+    await expect(page.getByTestId('liquidity-history-2-supplyCaps')).toHaveCount(0);
+    await expect(page.getByTestId('liquidity-history-1-supplyCaps')).toContainText(
+      copy.marketLiquiditySupplyCapsNone,
     );
     // The 표시 is chosen in the dialog only: nowhere else on the page.
     await expect(page.getByTestId('market-liquidity-m15-rules')).toHaveCount(0);

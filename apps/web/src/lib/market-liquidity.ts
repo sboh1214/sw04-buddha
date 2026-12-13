@@ -100,6 +100,16 @@ export function m15RulesText(m15Rules: boolean): string {
 }
 
 /**
+ * A version's 공급 상한 as the admin reads it (#411, ADR-0235): both caps, or 없음 — today's plan.
+ */
+export function supplyCapsText(caps: { increaseQty: number; decreaseQty: number } | null): string {
+  if (caps === null) return copy.marketLiquiditySupplyCapsNone;
+  return copy.marketLiquiditySupplyCapsValue
+    .replace('{increase}', caps.increaseQty.toLocaleString('ko-KR'))
+    .replace('{decrease}', caps.decreaseQty.toLocaleString('ko-KR'));
+}
+
+/**
  * The dialog's settings, reason and 'M15 운영 규칙' 표시 (#410, ADR-0232) against the current
  * version: `unchanged` when the six settings and the 표시 are the current version's, so the 표시
  * alone is a new version.

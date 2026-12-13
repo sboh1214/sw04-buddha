@@ -73,6 +73,7 @@ import {
   sameTimeItem,
   seedOpeningCloseLeadOk,
   serializeCoinAmount,
+  supplyCapsOf,
   SETTLEMENT_STEPS,
   slugify,
   SUPPLEMENT_ONLY_WHILE_OPEN,
@@ -2554,6 +2555,8 @@ export class MarketAdminService {
       reason: body.reason,
       settings: body.settings,
       ...(body.m15Rules === undefined ? {} : { m15Rules: body.m15Rules }),
+      // #411 (ADR-0235): a marked version records the supply caps' standard values as they stand.
+      registry: this.registry,
     }).catch((error: unknown) => {
       if (!(error instanceof MarketLiquidityError)) throw error;
       switch (error.code) {
@@ -2584,6 +2587,7 @@ export class MarketAdminService {
             maxLossCoin: serializeCoinAmount(body.settings.maxLossCoin),
           },
           m15Rules: version.m15Rules,
+          supplyCaps: supplyCapsOf(version),
         },
         reason: body.reason,
         // `setMarketLiquidity` made the next 내용 버전 in its UPDATE, under this lock (#399).

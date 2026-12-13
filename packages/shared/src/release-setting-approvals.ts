@@ -24,9 +24,10 @@ import {
  *    승인됨).
  * 3. The value stays and only the status moves (away from 승인됨, or between 설계 제안 and 시험값):
  *    one admin (331-5 '값은 그대로 승인됨에서 내리기는 1인'; I-c — no runtime effect otherwise).
- * 4. The item's rule (`ReleaseSettingApprovalRule`): observation one admin; order intake closing
- *    one, opening two; then 미정 by its effect (331-5), the risk stages' combination when the change
- *    moves it between valid and 미정·무효 (331-2, I-a) and the direction (331-1).
+ * 4. The item's rule (`ReleaseSettingApprovalRule`): observation and 봇 운영 (M15-Q7) one admin;
+ *    order intake closing one, opening two; then 미정 by its effect (331-5), the risk stages'
+ *    combination when the change moves it between valid and 미정·무효 (331-2, I-a) and the direction
+ *    (331-1).
  */
 
 /** The path a change takes and why, or `unchanged` for a change to the current state. */
@@ -86,6 +87,7 @@ export function classifyReleaseSettingChange(
     return classified('status_only');
   }
   if (rule.group === 'observation') return classified('observation');
+  if (rule.group === 'bot_operation') return classified('bot_operation');
   if (rule.group === 'order_intake') {
     return classified(
       after.status !== 'undecided' && after.value === true ? 'intake_open' : 'intake_close',

@@ -38533,6 +38533,9 @@
             "type": "boolean",
             "description": "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097."
           },
+          "supplyCaps": {
+            "$ref": "#/components/schemas/MarketSupplyCaps"
+          },
           "reason": {
             "type": "string"
           },
@@ -38555,9 +38558,32 @@
           "marketId",
           "version",
           "m15Rules",
+          "supplyCaps",
           "reason",
           "createdAt",
           "createdBy"
+        ],
+        "additionalProperties": false
+      },
+      "MarketSupplyCaps": {
+        "nullable": true,
+        "description": "공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Recorded from the two standard values when an admin saved the version, and kept by a control version. Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099.",
+        "type": "object",
+        "properties": {
+          "increaseQty": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "decreaseQty": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "increaseQty",
+          "decreaseQty"
         ],
         "additionalProperties": false
       },
@@ -42404,6 +42430,30 @@
               "group": {
                 "type": "string",
                 "enum": [
+                  "bot_operation"
+                ]
+              },
+              "reduce": {
+                "nullable": true,
+                "type": "string",
+                "enum": [
+                  "lower",
+                  "higher"
+                ]
+              }
+            },
+            "required": [
+              "group",
+              "reduce"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string",
+                "enum": [
                   "economic"
                 ]
               },
@@ -42589,6 +42639,7 @@
           "approved_target",
           "status_only",
           "observation",
+          "bot_operation",
           "intake_open",
           "intake_close",
           "undecided_stop",
@@ -50303,6 +50354,9 @@
               "m15Rules": {
                 "type": "boolean"
               },
+              "supplyCaps": {
+                "$ref": "#/components/schemas/MarketSupplyCaps"
+              },
               "reason": {
                 "type": "string"
               }
@@ -50316,6 +50370,7 @@
               "quantity",
               "safetyTicks",
               "m15Rules",
+              "supplyCaps",
               "reason"
             ],
             "additionalProperties": false

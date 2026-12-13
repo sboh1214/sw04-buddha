@@ -61,9 +61,9 @@ const MARKET_MAKER_NAMESPACED_KEY =
   /(['"])market_maker\.(?:recall|refresh|scan|reduce_at_bp|halt_at_bp|reduce_ratio_bp|concentration_top_n)\1/g;
 /** The type named as itself: its values, its column, its field. */
 const NAMES_THE_TYPE = /\bmarket_maker\b|\baccount_type\b|\baccountType\b/;
-/** Exact #72 setting literals do not inspect an account type. No prefix exemption. */
+/** Exact #72 and #411 setting literals do not inspect an account type. No prefix exemption. */
 const LIQUIDITY_SETTING_LITERAL =
-  /(['"])market_maker\.default_(?:budget_coin|max_loss_coin|b|levels|quantity|safety_ticks)\1/g;
+  /(['"])market_maker\.default_(?:budget_coin|max_loss_coin|b|levels|quantity|safety_ticks|supply_increase_cap|supply_decrease_cap)\1/g;
 function namesAccountType(text: string): boolean {
   return NAMES_THE_TYPE.test(
     text

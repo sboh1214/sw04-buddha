@@ -34,6 +34,7 @@ import {
   createUser,
   createWatch,
   setReleaseSetting,
+  setSupplyCapStandards as setCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { fundTestTreasury, ledgerAccountBalance, ledgerSupply } from './test/ledger.js';
@@ -71,6 +72,8 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
   });
   const opened = async () =>
     (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
+  const setSupplyCapStandards = (increase: number, decrease: number) =>
+    setCapStandards(t.db, { adminId: asker, increase, decrease });
   const run = (marketId: string) => t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
   async function request(marketId: string, change: MarketMakerControlChange) {
     return t.db.transaction(async (tx) => {
@@ -238,9 +241,15 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     expect(await ledgerSupply(t.db)).toEqual(before);
   });
 
-  it('keeps the M15 운영 규칙 표시 of the version the market opened with through every control version (#410)', async () => {
-    // An unmarked market — production's 547 are (M15-Q6) — stays unmarked, a marked one marked.
-    for (const m15Rules of [false, true]) {
+  it('keeps the M15 운영 규칙 표시 and the supply caps of the version the market opened with through every control version (#410, #411)', async () => {
+    // An unmarked market — production's 547 are (M15-Q6) — stays unmarked, a marked one marked;
+    // the caps' standard values set before a marked market's version, it keeps those caps.
+    for (const [m15Rules, caps] of [
+      [false, null],
+      [true, null],
+      [true, [20, 100]],
+    ] as const) {
+      if (caps !== null) await setSupplyCapStandards(...caps);
       const { market } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules });
       await fundTestTreasury(t.db, 2000n);
       await approve(
@@ -256,16 +265,34 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
         .select({
           version: marketLiquidityVersions.version,
           m15Rules: marketLiquidityVersions.m15Rules,
+          supplyIncreaseCap: marketLiquidityVersions.supplyIncreaseCap,
+          supplyDecreaseCap: marketLiquidityVersions.supplyDecreaseCap,
         })
         .from(marketLiquidityVersions)
         .where(eq(marketLiquidityVersions.marketId, market.id))
         .orderBy(marketLiquidityVersions.version);
-      expect(versions).toEqual([1, 2, 3].map((version) => ({ version, m15Rules })));
+      expect(versions).toEqual(
+        [1, 2, 3].map((version) => ({
+          version,
+          m15Rules,
+          supplyIncreaseCap: caps?.[0] ?? null,
+          supplyDecreaseCap: caps?.[1] ?? null,
+        })),
+      );
     }
   });
 
-  it('refuses, in the database, a control version that adds or drops the marker (#410, migration 0097)', async () => {
-    for (const m15Rules of [false, true]) {
+  it('refuses, in the database, a control version that adds or drops the marker or changes the caps (#410, #411, migrations 0097 and 0099)', async () => {
+    type Row = typeof marketLiquidityVersions.$inferInsert;
+    for (const [m15Rules, change, refusal] of [
+      [false, (row: Row) => ({ ...row, m15Rules: true }), /keeps the market's M15 rules marker/],
+      [true, (row: Row) => ({ ...row, m15Rules: false }), /keeps the market's M15 rules marker/],
+      [
+        true,
+        (row: Row) => ({ ...row, supplyIncreaseCap: 5, supplyDecreaseCap: 5 }),
+        /a control version keeps the market's supply caps/,
+      ],
+    ] as const) {
       const { market } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules });
       const r = await request(market.id, {
         action: 'settings',
@@ -282,8 +309,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
                 const insert = target.insert(table as typeof marketLiquidityVersions);
                 if (table !== marketLiquidityVersions) return insert;
                 return {
-                  values: (row: typeof marketLiquidityVersions.$inferInsert) =>
-                    insert.values({ ...row, m15Rules: !row.m15Rules }),
+                  values: (row: Row) => insert.values(change(row)),
                 };
               };
             },
@@ -309,9 +335,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
           () => undefined,
           (caught: unknown) => caught as { cause?: { message?: string } },
         );
-      expect(error?.cause?.message).toMatch(
-        /a control version keeps the market's M15 rules marker/,
-      );
+      expect(error?.cause?.message).toMatch(refusal);
       expect(await state(market.id)).toEqual(before);
     }
   });

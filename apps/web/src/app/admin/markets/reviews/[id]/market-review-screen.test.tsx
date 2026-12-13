@@ -34,6 +34,7 @@ const LIQUIDITY_V1 = {
   quantity: 10,
   safetyTicks: 1,
   m15Rules: false,
+  supplyCaps: null,
   reason: '첫 예산 근거',
   createdAt: '2026-10-30T00:00:00.000Z',
   createdBy: SUBMITTER,

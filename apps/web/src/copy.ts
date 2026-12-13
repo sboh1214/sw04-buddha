@@ -1115,6 +1115,13 @@ export const copy = {
   marketLiquidityM15RulesChoice: 'M15 운영 규칙 적용',
   marketLiquidityM15RulesHint:
     '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 규칙 값이 정해지지 않은 동안에는 지금과 똑같이 움직입니다. 개장한 뒤에는 바꿀 수 없습니다.',
+  // #411 (ADR-0235): the version's 공급 상한, recorded from the two standard values at the save.
+  marketLiquiditySupplyCaps: '공급 상한',
+  marketLiquiditySupplyCapsValue:
+    'YES·NO 쪽마다 위험 증가 {increase}계약 · 위험 감소 {decrease}계약, 호가 단계 제한 없음',
+  marketLiquiditySupplyCapsNone: '없음 — 지금의 호가 계획(호가 단계·기본 물량)',
+  marketLiquiditySupplyCapsHint:
+    'M15 운영 규칙을 고른 버전에는 저장할 때의 공급 상한 표준값 두 개(위험 증가·위험 감소)가 적힙니다. 하나라도 미정이면 상한 없이 지금의 호가 계획입니다.',
   errMarketLiquidityCoin: '0보다 큰 정수 Coin을 입력해 주세요.',
   errMarketLiquidityMaxLoss: '배정 예산 A 이하의 양의 정수 Coin을 입력해 주세요.',
   errMarketLiquidityB: '허용 범위의 양수를 입력해 주세요.',
@@ -3131,6 +3138,9 @@ export const copy = {
   // 항목 줄의 '변경 승인' 한 줄: 묶음과 1인 방향.
   adminReleaseSettingApprovalLabel: '변경 승인',
   adminReleaseSettingRuleObservation: '관측 값 · 관리자 한 명이 바로 바꿉니다.',
+  // #411 (ADR-0235; M15-Q7): 봇 운영 — 승인됨으로 바꾸는 것 말고는 관리자 한 명이 사유와 함께.
+  adminReleaseSettingRuleBotOperation:
+    '봇 운영 · 값 넣기·바꾸기·미정으로 돌리기 모두 관리자 한 명이 사유와 함께 바로.',
   adminReleaseSettingRuleIntake:
     '주문 접수 · 닫기(거짓·미정)는 관리자 한 명이 바로, 열기(참)는 승인.',
   adminReleaseSettingRuleRetention:
@@ -3159,6 +3169,7 @@ export const copy = {
   adminReleaseSettingBasisApprovedTarget: '승인됨으로 바꾸는 변경',
   adminReleaseSettingBasisStatusOnly: '값은 그대로, 상태만 승인됨이 아닌 쪽으로',
   adminReleaseSettingBasisObservation: '관측 값',
+  adminReleaseSettingBasisBotOperation: '봇 운영 값',
   adminReleaseSettingBasisIntakeOpen: '주문 접수 열기',
   adminReleaseSettingBasisIntakeClose: '주문 접수 닫기',
   adminReleaseSettingBasisUndecidedStop: '미정으로 돌려 멈추기',

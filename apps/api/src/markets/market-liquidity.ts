@@ -1,5 +1,5 @@
 import { readMarketLiquidityHistory, schema, type Db } from '@buddha/db';
-import { serializeCoinAmount, type AdminMarket } from '@buddha/shared';
+import { serializeCoinAmount, supplyCapsOf, type AdminMarket } from '@buddha/shared';
 import { inArray } from 'drizzle-orm';
 import type { MarketRow } from './market.service.js';
 
@@ -30,6 +30,7 @@ export async function readAdminMarketLiquidity(
     quantity: row.quantity,
     safetyTicks: row.safetyTicks,
     m15Rules: row.m15Rules,
+    supplyCaps: supplyCapsOf(row),
     reason: row.reason,
     createdAt: row.createdAt.toISOString(),
     createdBy: { id: row.createdBy, nickname: names.get(row.createdBy) ?? null },

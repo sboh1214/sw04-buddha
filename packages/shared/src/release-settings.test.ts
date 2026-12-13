@@ -17,6 +17,7 @@ import {
   MARKET_VISITS_RETENTION_SETTING,
   NOTIFICATIONS_RETENTION_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+  MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -150,6 +151,9 @@ describe('release settings registry', () => {
       'market_maker.default_levels',
       'market_maker.default_quantity',
       'market_maker.default_safety_ticks',
+      // 공급 상한 표준값 둘 (#411, ADR-0235): beside the six liquidity standard values they join.
+      'market_maker.default_supply_increase_cap',
+      'market_maker.default_supply_decrease_cap',
       'market_maker.reduce_at_bp',
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
@@ -726,10 +730,17 @@ describe('release settings registry', () => {
     // are working names), and keeps today's behaviour while 미정 (M15-D6): a PR that registers
     // one adds it to M15_KEEPS_TODAY, never to the three — and a per-market or per-quote M15
     // rule reads it only for a market with the M15 운영 규칙 표시 (`runsM15Rules`).
-    const M15_KEEPS_TODAY: readonly string[] = [];
+    const M15_KEEPS_TODAY: readonly string[] = [
+      // #411 (ADR-0235): read only when a marked version is saved; 미정 → no caps, today's plan.
+      'market_maker.default_supply_increase_cap',
+      'market_maker.default_supply_decrease_cap',
+    ];
     expect(
       [...RELEASE_SETTINGS.keys()].filter((key) => !REGISTERED_BEFORE_M15_RULES.includes(key)),
     ).toEqual([...M15_KEEPS_TODAY]);
+    expect(Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key)).toEqual([
+      ...M15_KEEPS_TODAY,
+    ]);
     // Of the keys before it, the market maker ones other than the three keep today's behaviour
     // too: the six liquidity suggestions fill only an empty form (#72) and the concentration is
     // an observation (#182).

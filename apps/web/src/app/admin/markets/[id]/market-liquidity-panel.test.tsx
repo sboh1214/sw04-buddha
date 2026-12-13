@@ -18,6 +18,7 @@ const version = {
   marketId: 'm1',
   version: 1,
   m15Rules: false,
+  supplyCaps: null,
   reason: '첫 예산 근거',
   createdAt: '2026-11-10T00:00:00.000Z',
   createdBy: { id: 'a1', nickname: '운영자' },
@@ -105,6 +106,28 @@ describe('유동성 설정 관리자 카드', () => {
       copy.marketLiquidityM15RulesOff,
     );
     expect(byTestId(html, 'market-liquidity-m15-rules')).toBeUndefined();
+    // 공급 상한 (#411): a row on a marked version only — 없음 when it recorded none.
+    expect(byTestId(html, 'liquidity-current-supplyCaps')?.text).toBe(
+      `${copy.marketLiquiditySupplyCaps}${copy.marketLiquiditySupplyCapsNone}`,
+    );
+    expect(byTestId(html, 'liquidity-history-1-supplyCaps')).toBeUndefined();
+  });
+
+  it('shows a marked version’s 공급 상한, read-only (#411)', () => {
+    const capped = {
+      ...version,
+      version: 2,
+      m15Rules: true,
+      supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+    };
+    const html = draw({
+      status: 'review',
+      liquidity: { current: capped, openedVersion: null, history: [capped, version] },
+    });
+    expect(byTestId(html, 'liquidity-current-supplyCaps')?.text).toBe(
+      `${copy.marketLiquiditySupplyCaps}YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약, 호가 단계 제한 없음`,
+    );
+    expect(byTestId(html, 'liquidity-history-2-supplyCaps')?.text).toContain('위험 감소 100계약');
   });
 
   it('keeps a legacy ended market without settings read-only without suggesting a new review', () => {

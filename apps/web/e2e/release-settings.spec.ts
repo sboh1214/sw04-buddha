@@ -97,6 +97,15 @@ const LIQUIDITY_ITEMS = [
   ['market_maker.default_safety_ticks', '시장 안전 간격 표준값', '틱', 'integer'],
 ] as const;
 
+/**
+ * #411 (ADR-0235; M15-Q7): the supply caps' two standard values, after the six liquidity standard
+ * values — whole contracts in one order's size, 봇 운영 group. The suite enters no value for
+ * them: 미정 keeps every marked version uncapped (M15-D6).
+ */
+const SUPPLY_CAP_ITEMS = [
+  ['market_maker.default_supply_increase_cap', '위험 증가 공급 상한 표준값'],
+  ['market_maker.default_supply_decrease_cap', '위험 감소 공급 상한 표준값'],
+] as const;
 const CONCENTRATION_ITEM = [
   'market_maker.concentration_top_n',
   '마켓메이커 보유 집중도 상위 인원',
@@ -155,6 +164,7 @@ const SHIPPED_KEYS = [
   DISPUTE_WINDOW_KEY,
   ...ORDER_ITEMS.map(([key]) => key),
   ...LIQUIDITY_ITEMS.map(([key]) => key),
+  ...SUPPLY_CAP_ITEMS.map(([key]) => key),
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
   ...TRADING_ANOMALY_KEYS,
@@ -188,14 +198,20 @@ async function expectForbidden(response: APIResponse): Promise<void> {
 }
 
 test.describe('출시 설정 (#170)', () => {
-  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·집중도 인원·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
+  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·공급 상한 표준값 둘·집중도 인원·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
     page,
     admin,
   }) => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(39);
+    expect(SHIPPED_KEYS).toHaveLength(41);
+    for (const [key, label] of SUPPLY_CAP_ITEMS) {
+      const item = items.find((entry) => entry.key === key);
+      expect(item, key).toMatchObject({ key, label, unit: '계약' });
+      expect(item?.valueSchema).toMatchObject({ type: 'integer', minimum: 1, maximum: 1_000_000 });
+      expect(item?.approval.group, key).toBe('bot_operation');
+    }
     // #146's two: whole numbers in their bounds, in the economic group with no direction (146-14).
     for (const [key, label, unit, minimum, maximum] of PRICE_ALERT_ITEMS) {
       const item = items.find((entry) => entry.key === key);
@@ -258,11 +274,11 @@ test.describe('출시 설정 (#170)', () => {
     // There is no seeded N or fallback 5: the screen follows this registry reading.
     for (const item of items)
       expect(item.status === 'undecided', item.key).toBe(item.value === null);
-    // Each item names who changes it (#331, ADR-0175), and none has a request waiting: the global
-    // setup's requests were all approved.
+    // Each item names who changes it (#331, ADR-0175; 봇 운영 #411), and none has a request
+    // waiting: the global setup's requests were all approved.
     for (const item of items) {
       expect(item.approval.group, item.key).toMatch(
-        /^(economic|observation|retention|order_intake)$/,
+        /^(economic|observation|retention|order_intake|bot_operation)$/,
       );
       expect(item.pendingRequest, item.key).toBeNull();
     }

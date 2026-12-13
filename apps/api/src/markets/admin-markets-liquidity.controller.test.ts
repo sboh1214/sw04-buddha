@@ -5,6 +5,7 @@ import {
   createMarket,
   createMarketInReview,
   prepareMarketMakerOpening,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import { MARKET_REVIEW_CHECKLIST, RELEASE_REASON_REQUIRED, type AdminMarket } from '@buddha/shared';
@@ -158,6 +159,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             afterVersion: 2,
             settings: { ...settings, b: 150 },
             m15Rules: false,
+            supplyCaps: null,
           },
           reason: '곡선 기울기를 다시 검토했다',
         }),
@@ -214,7 +216,13 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     expect(audit.map((row) => row.payload)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          liquidity: { beforeVersion: 1, afterVersion: 2, settings, m15Rules: true },
+          liquidity: {
+            beforeVersion: 1,
+            afterVersion: 2,
+            settings,
+            m15Rules: true,
+            supplyCaps: null,
+          },
         }),
         expect.objectContaining({
           liquidity: {
@@ -222,6 +230,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             afterVersion: 3,
             settings: { ...settings, b: 150 },
             m15Rules: true,
+            supplyCaps: null,
           },
         }),
       ]),
@@ -236,6 +245,46 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       status: 'open',
       liquidity: { openedVersion: 3, current: { version: 3, m15Rules: true } },
     });
+  });
+
+  it('records the supply caps’ standard values on a marked version and in its record (#411, ADR-0235)', async () => {
+    const market = await draft();
+    // While either standard value is 미정, a marked version has no caps: today's quote plan.
+    const marked = await save(market.id, { m15Rules: true });
+    expect(detail(marked).liquidity.current).toMatchObject({ m15Rules: true, supplyCaps: null });
+    await setSupplyCapStandards(t.db, { adminId: editor.id, increase: 20, decrease: 100 });
+    // The same six values and marker take a new version that records the caps.
+    const capped = await save(market.id, { baseVersion: 1, m15Rules: true });
+    expect(capped.statusCode).toBe(200);
+    expect(detail(capped).liquidity.current).toMatchObject({
+      version: 2,
+      m15Rules: true,
+      supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+    });
+    // An unmarked version never takes them.
+    const unmarked = await save(market.id, { baseVersion: 2, m15Rules: false });
+    expect(detail(unmarked).liquidity.history.map((row) => row.supplyCaps)).toEqual([
+      null,
+      { increaseQty: 20, decreaseQty: 100 },
+      null,
+    ]);
+    const audit = await t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.targetId, market.id));
+    expect(audit.map((row) => row.payload)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          liquidity: {
+            beforeVersion: 1,
+            afterVersion: 2,
+            settings,
+            m15Rules: true,
+            supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+          },
+        }),
+      ]),
+    );
   });
 
   it('serializes competing first saves so exactly one version and audit survive', async () => {
