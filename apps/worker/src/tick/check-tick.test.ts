@@ -235,6 +235,36 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
     await tick.stop();
   });
 
+  it('counts the seconds an overrun skips in its own minute’s summary, at the boundary too', async () => {
+    let call = 0;
+    const { clock, tick, reports, lines } = harness([
+      {
+        name: 'sixtieth-slow',
+        run: async () => (++call === 60 ? clockRef.sleep(2_500) : undefined),
+      },
+    ]);
+    const clockRef = clock;
+    tick.start();
+    // Ticks at 11 s to 70 s: the 60th, the minute's last, ends at 72.5 s and skips 71 s and 72 s.
+    await clock.advance(750 + 59_000 + 2_500);
+    const summaries = () => lines.filter((l) => l.msg === 'check tick summary');
+    expect(summaries()).toHaveLength(1);
+    expect(summaries()[0]).toMatchObject({
+      level: 'warn',
+      obj: { ticks: 60, overruns: 1, skippedTicks: 2 },
+    });
+    // The next minute (73 s to 132 s) is clean: quiet, nothing carried over into it.
+    await clock.advance(60_000);
+    expect(reports.slice(58, 61).map((r) => r.scheduledAt)).toEqual([69_000, 70_000, 73_000]);
+    expect(summaries()).toHaveLength(2);
+    expect(summaries()[1]).toMatchObject({
+      level: 'debug',
+      obj: { ticks: 60, overruns: 0, skippedTicks: 0 },
+    });
+    expect(tick.status()).toMatchObject({ ticks: 120, overruns: 1, skippedTicks: 2 });
+    await tick.stop();
+  });
+
   it('runs the next tick at once when one took exactly its second', async () => {
     let call = 0;
     const { clock, tick, reports } = harness([
@@ -647,6 +677,8 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
       tick.start();
       await clock.advance(1_000);
       const stopped = tick.stop();
+      // A second stop shares the first: one wait, one release.
+      expect(tick.stop()).toBe(stopped);
       let done = false;
       void stopped.then(() => (done = true));
       await settle();
@@ -701,19 +733,86 @@ describe('the 1-second check tick (#416, ADR-0234)', () => {
         },
       ]);
       tick.start();
-      // The tick of 11 s gave up on it at 16 s.
+      // The tick of 11 s gave up on it at 16 s; the tick of 16 s skipped it as busy.
       await clock.advance(750 + CHECK_TICK_CHECK_TIMEOUT_MS);
       expect(tick.status().failures).toBe(1);
+      expect(lease?.acquire).toHaveBeenCalledTimes(2);
       const stopped = tick.stop();
       let done = false;
       void stopped.then(() => (done = true));
       await clock.advance(10_000);
       expect(done).toBe(false);
       expect(lease?.release).not.toHaveBeenCalled();
+      // No tick renews it now: the stop does, once a second (17 s to 26 s), so it never lapses
+      // under the call still running and no successor overlaps it.
+      expect(lease?.acquire).toHaveBeenCalledTimes(12);
       expect(lines.some((l) => l.msg === 'check tick waiting for checks still running')).toBe(true);
       release();
       await stopped;
       expect(lease?.release).toHaveBeenCalledTimes(1);
+      expect(lease?.acquire).toHaveBeenCalledTimes(12);
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('a stop gives the lease up only after the renewal in flight has settled', async () => {
+      let renew!: (held: boolean) => void;
+      const lease = {
+        acquire: vi
+          .fn<() => Promise<boolean>>()
+          .mockResolvedValueOnce(true)
+          .mockResolvedValueOnce(true)
+          .mockReturnValueOnce(new Promise<boolean>((resolve) => (renew = resolve))),
+        release: vi.fn(() => Promise.resolve()),
+      };
+      let finish!: () => void;
+      const { clock, tick } = harness(
+        [{ name: 'stuck', run: () => new Promise<void>((resolve) => (finish = resolve)) }],
+        { lease },
+      );
+      tick.start();
+      await clock.advance(750 + CHECK_TICK_CHECK_TIMEOUT_MS);
+      const stopped = tick.stop();
+      // The renewal of 17 s is waiting on Redis when the call ends.
+      await clock.advance(1_000);
+      expect(lease.acquire).toHaveBeenCalledTimes(3);
+      finish();
+      await settle();
+      // Released before that renewal lands, the renewal would take the lease again.
+      expect(lease.release).not.toHaveBeenCalled();
+      renew(true);
+      await stopped;
+      expect(lease.release).toHaveBeenCalledTimes(1);
+      expect(clock.pending()).toBe(0);
+    });
+
+    it('a stop keeps renewing through a Redis error, but not a lease another process took', async () => {
+      const lease = {
+        acquire: vi
+          .fn<() => Promise<boolean>>()
+          .mockResolvedValueOnce(true)
+          .mockResolvedValueOnce(true)
+          .mockRejectedValueOnce(new Error('redis away'))
+          .mockResolvedValue(false),
+        release: vi.fn(() => Promise.resolve()),
+      };
+      let finish!: () => void;
+      const { clock, tick, lines } = harness(
+        [{ name: 'stuck', run: () => new Promise<void>((resolve) => (finish = resolve)) }],
+        { lease },
+      );
+      tick.start();
+      await clock.advance(750 + CHECK_TICK_CHECK_TIMEOUT_MS);
+      const stopped = tick.stop();
+      // 17 s: Redis does not answer, tried again; 18 s: it lapsed and another process holds it.
+      await clock.advance(10_000);
+      expect(lease.acquire).toHaveBeenCalledTimes(4);
+      expect(lines.some((l) => l.msg === 'check tick lease unavailable')).toBe(true);
+      finish();
+      await stopped;
+      // Not this process's to give up.
+      expect(lease.release).not.toHaveBeenCalled();
+      expect(tick.status().leader).toBe(false);
+      expect(clock.pending()).toBe(0);
     });
 
     it('stops between ticks with nothing pending, and cannot start again', async () => {

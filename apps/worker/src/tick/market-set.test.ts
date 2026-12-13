@@ -219,9 +219,10 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
   it('ticks on whole seconds of the real clock, every skipped one accounted for', async () => {
     await createOpenedMarket(t.db, { liquiditySettings: settings });
     const reports: CheckTickReport[] = [];
-    // The count as each tick reports: the seconds a tick's overrun skips are counted when it ends,
-    // so those of the last tick before the stop show in no gap — compare at the last report.
-    let skippedAtLastReport = -1;
+    // The count as each tick reports, its own skipped seconds included (counted with it): they show
+    // in the gap to the next tick, so the count at a report is the gaps up to the next one; the last
+    // tick's own show in no gap.
+    const skippedAt: number[] = [];
     const tick = createCheckTick({
       checks: [{ name: 'noop', run: () => Promise.resolve() }],
       db: pool(),
@@ -229,7 +230,7 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
       logger,
       onTick: (r) => {
         reports.push(r);
-        skippedAtLastReport = tick.status().skippedTicks;
+        skippedAt.push(tick.status().skippedTicks);
       },
     });
     tick.start();
@@ -247,8 +248,9 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
       const gap = report.scheduledAt - reports[i - 1]!.scheduledAt;
       expect(gap).toBeGreaterThanOrEqual(CHECK_TICK_INTERVAL_MS);
       skipped += gap / CHECK_TICK_INTERVAL_MS - 1;
+      expect(skippedAt[i - 1]).toBe(skipped);
     }
-    expect(skippedAtLastReport).toBe(skipped);
-    expect(tick.status().skippedTicks).toBeGreaterThanOrEqual(skipped);
+    // Nothing is counted after the last report.
+    expect(tick.status().skippedTicks).toBe(skippedAt.at(-1));
   });
 });

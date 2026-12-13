@@ -739,14 +739,14 @@ ORDER BY o.market_id, o.arrival_seq;
 
   본문의 `checkTick`이 틱이다 — `running`(도는지), `checks`(등록된 점검의 이름 — 지금은 빈 목록), `leader`(이 워커가 임대를 쥐었는지 — 점검이 없으면 `null`. 거짓은 다른 워커가 쥐었거나 Redis가 답하지 않은 것이고, 뒤의 것이면 `failures`도 는다), `ticks`(시작 뒤 틱 수 — 1초에 하나씩 는다. 두 번 불러 늘었으면 돈다), `overruns`(제 초가 지난 뒤에 끝난 틱 — 오래 걸렸거나 타이머가 늦게 울린 것), `skippedTicks`(그 때문에 건너뛴 초), `failures`(실패한 집합 읽기, 임대의 Redis 오류, 실패·시간 초과한 점검), `busy`(5초를 넘긴 호출이 아직 도는 점검의 이름 — 그 호출이 끝날 때까지 틱마다 건너뛰므로 그 점검은 돌지 않는다. 비어 있어야 정상이다), `busySkips`(그렇게 건너뛴 호출의 수), `lastTickAt`·`lastDurationMs`(마지막 틱의 초와 걸린 밀리초). 셈은 워커가 시작한 뒤의 것이다. `checkTick`은 설명일 뿐 200/503을 바꾸지 않는다 — 틱이 멈추거나 실패해도 컨테이너 헬스체크는 통과하고 재시작하지 않는다(ADR-0234 I-6).
 
-- **로그.** 시작에 'check tick started with no checks: idle'(점검이 있으면 'check tick started'와 그 이름), 멈출 때 'check tick stopped'. 60틱마다 'check tick summary'(넘침·건너뜀·실패의 수, 가장 긴 틱 `maxMs`, 가장 늦게 시작한 틱의 늦음 `maxLateMs`) — 그 1분이 깨끗하면 debug라 보이지 않고, 넘침·건너뜀·실패가 있었거나 바쁜 점검(5초를 넘긴 호출이 아직 도는 것)이 있었으면 warn이다 — 멈춘 점검은 풀릴 때까지 1분마다 warn 요약의 `busy`·`busySkips`로 보인다. 실패는 종류마다 1분에 많아야 한 줄(error)이고 그 사이의 것은 `suppressedSinceLast`로 센다 — 'check tick market set read failed'(집합 읽기 — 그 틱의 점검은 부르지 않는다), 'check tick check failed'(점검 하나 — 다른 점검은 그대로 불린다), 'check tick check timed out; skipped until it finishes'(점검 하나가 5초를 넘겼다 — 끝날 때까지 그 점검만 건너뛰고, 그동안 `/health`의 `busy`와 1분마다의 warn 요약에 남는다), 'check tick lease unavailable'(Redis가 답하지 않는다 — 그동안 틱은 일하지 않고 실패로 센다). 멈출 때 시간 초과 뒤에도 도는 점검이 있으면 'check tick waiting for checks still running'(warn) — 그 점검이 끝나야 임대를 놓고, 끝나지 않으면 종료 감시(10초)가 워커를 끝낸다. 경고·오류만 보려면:
+- **로그.** 시작에 'check tick started with no checks: idle'(점검이 있으면 'check tick started'와 그 이름), 멈출 때 'check tick stopped'. 60틱마다 'check tick summary'(넘침·건너뜀·실패의 수 — 건너뜀은 같은 줄의 넘침이 건너뛴 초다, 가장 긴 틱 `maxMs`, 가장 늦게 시작한 틱의 늦음 `maxLateMs`) — 그 1분이 깨끗하면 debug라 보이지 않고, 넘침·건너뜀·실패가 있었거나 바쁜 점검(5초를 넘긴 호출이 아직 도는 것)이 있었으면 warn이다 — 멈춘 점검은 풀릴 때까지 1분마다 warn 요약의 `busy`·`busySkips`로 보인다. 실패는 종류마다 1분에 많아야 한 줄(error)이고 그 사이의 것은 `suppressedSinceLast`로 센다 — 'check tick market set read failed'(집합 읽기 — 그 틱의 점검은 부르지 않는다), 'check tick check failed'(점검 하나 — 다른 점검은 그대로 불린다), 'check tick check timed out; skipped until it finishes'(점검 하나가 5초를 넘겼다 — 끝날 때까지 그 점검만 건너뛰고, 그동안 `/health`의 `busy`와 1분마다의 warn 요약에 남는다), 'check tick lease unavailable'(Redis가 답하지 않는다 — 그동안 틱은 일하지 않고 실패로 센다). 멈출 때 시간 초과 뒤에도 도는 점검이 있으면 'check tick waiting for checks still running'(warn) — 그 점검이 끝나야 임대를 놓고(기다리는 동안 1초마다 갱신해 다른 워커가 넘겨받지 않는다), 끝나지 않으면 종료 감시(10초)가 워커를 끝낸다. 경고·오류만 보려면:
 
   ```sh
   sudo docker compose -f /data/buddha/compose.yaml logs --since 15m worker | grep 'check tick' | grep -E '"level":(40|50)' | tail -n 20
   ```
 
 - **1초를 넘기면.** 틱은 끝까지 돌고 두 틱이 함께 돌지 않는다. 제 초 안에 끝나지 못한 틱(오래 걸렸거나, 워커가 바빠 타이머가 늦게 울렸거나)이 넘침이고, 그동안 지나간 초는 늦게 돌지 않고 건너뛰며(`skippedTicks`), 다음 틱은 다음 정각 초다. 점검은 지난 호출이 아니라 DB의 시각과 상태로 판단하므로 건너뛴 초의 일은 다음 틱이 한다. `overruns`가 계속 늘면 요약의 `maxMs`(오래 걸림)·`maxLateMs`(늦게 울림)와 점검마다의 실패를 보고 오너에게 알린다 — 547개 규모의 측정은 한 틱 p95 21.5ms였다(ADR-0234 결정 9).
-- **워커가 둘이면.** 점검이 등록되어 있으면 Redis 임대(`buddha:worker:check-tick:leader`, 10초)를 쥔 워커 하나만 일하고 다른 것은 `leader`가 거짓이다. 쥔 워커가 멈추면 놓고, 죽으면 10초 안에 다른 워커가 넘겨받는다. 점검이 없으면 임대를 쓰지 않는다.
+- **워커가 둘이면.** 점검이 등록되어 있으면 Redis 임대(`buddha:worker:check-tick:leader`, 10초)를 쥔 워커 하나만 일하고 다른 것은 `leader`가 거짓이다. 쥔 워커가 멈추면 도는 점검이 끝날 때까지 쥐고 있다가 놓고, 죽으면 10초 안에 다른 워커가 넘겨받는다. 점검이 없으면 임대를 쓰지 않는다.
 
 ## 시장 마감과 주문 만료 (#120, ADR-0115)
 

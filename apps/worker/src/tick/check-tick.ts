@@ -28,10 +28,11 @@ export const CHECK_TICK_CHECK_TIMEOUT_MS = 5_000;
 export const CHECK_TICK_QUERY_TIMEOUT_MS = 5_000;
 
 /**
- * The lease's lifetime (leader-lease.ts). The holder renews it at each tick and again before a
- * check when a second has passed since, so it lapses only when the holder stopped ticking: a
- * crashed worker's successor takes over within this time. Longer than one check's timeout plus a
- * renewal, so a holder that is merely slow keeps it.
+ * The lease's lifetime (leader-lease.ts). The holder renews it at each tick, again before a check
+ * when a second has passed since, and once a second while its stop waits for the checks still
+ * running, so it lapses only when the holder is gone: a crashed worker's successor takes over
+ * within this time. Longer than one check's timeout plus a renewal, so a holder that is merely
+ * slow keeps it.
  */
 export const CHECK_TICK_LEASE_TTL_MS = 10_000;
 
@@ -180,7 +181,8 @@ export interface CheckTick {
   start(): void;
   /**
    * Stops scheduling; the tick in flight calls no further check. Waits for it and for every check
-   * call still running (one past its timeout too), then gives the lease up. Never rejects.
+   * call still running (one past its timeout too), keeping the lease renewed meanwhile, then gives
+   * the lease up. Never rejects.
    */
   stop(): Promise<void>;
   status(): CheckTickStatus;
@@ -203,8 +205,9 @@ export interface CheckTick {
  *   Redis does not answer is a failure, not a follower.
  * - Isolation: a failed read skips that tick's checks; a failing or stuck check never stops the
  *   others or the tick; failures are logged at most once a minute per kind, with counts.
- * - Stop: no further check is called; the stop waits for the calls still running, then gives the
- *   lease up — so the resources they use stay open and no successor overlaps them.
+ * - Stop: no further check is called; the stop waits for the calls still running, renewing the
+ *   lease once a second meanwhile, then gives it up — so the resources they use stay open and no
+ *   successor overlaps them (unless the shutdown watchdog ends the process first: ADR-0234 결정 8).
  */
 export function createCheckTick(options: CheckTickOptions): CheckTick {
   const { checks, db, lease, logger } = options;
@@ -269,6 +272,44 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     if (!leader) return 'elsewhere';
     leaseRenewedAt = clock.now();
     return 'held';
+  };
+
+  /**
+   * While `stop` waits for the calls still running, renews the lease once a second as the ticks
+   * did, so it cannot lapse under them and let a successor overlap them (ADR-0234 결정 5) — only
+   * while this process holds it: a lease already lost (a Redis flap) is not taken back. The end it
+   * returns settles the renewal in flight, so the release after it is the last word in Redis.
+   */
+  const keepLease = (): (() => Promise<void>) => {
+    if (!lease || leader !== true) return () => Promise.resolve();
+    let ended = false;
+    let handle: unknown = null;
+    let renewing: Promise<void> = Promise.resolve();
+    const renew = async () => {
+      try {
+        // False only if it lapsed and another process took it: nothing left to keep.
+        if (await lease.acquire()) leaseRenewedAt = clock.now();
+        else leader = false;
+      } catch (err) {
+        // Redis away: tried again in a second; if it stays away, the lease lapses on its own.
+        logFailure('lease', { err, message: messageOf(err) }, 'check tick lease unavailable');
+      }
+    };
+    const schedule = (delayMs: number) => {
+      handle = clock.setTimer(() => {
+        handle = null;
+        renewing = renew().then(() => {
+          if (!ended && leader === true) schedule(interval);
+        });
+      }, delayMs);
+    };
+    schedule(Math.max(0, leaseRenewedAt + interval - clock.now()));
+    return async () => {
+      ended = true;
+      if (handle !== null) clock.clearTimer(handle);
+      handle = null;
+      await renewing;
+    };
   };
 
   /** Settles to the check's outcome, or 'timed_out' with the call left running. */
@@ -400,19 +441,35 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
   /** From the tick's second on the grid to its end: the overrun and the skipping both use it. */
   const elapsedOf = (result: CheckTickReport) => result.lateMs + result.durationMs;
 
-  const account = (result: CheckTickReport) => {
+  /** The seconds on the grid a tick passed, ending `elapsed` after its own: none unless it overran. */
+  const missedBy = (elapsed: number) =>
+    elapsed > interval ? Math.ceil((elapsed - interval) / interval) : 0;
+
+  /**
+   * An overrun and, for a tick of the schedule, the seconds it skipped — counted together, before
+   * the minute's summary, so a summary's `skippedTicks` are always those of its own `overruns`
+   * (ADR-0234 결정 2). `runOnce` skips nothing: it has no schedule.
+   */
+  const countLateness = (elapsed: number, scheduled: boolean) => {
+    const overrun = elapsed > interval ? 1 : 0;
+    const skipped = scheduled ? missedBy(elapsed) : 0;
+    totals.overruns += overrun;
+    totals.skippedTicks += skipped;
+    window.overruns += overrun;
+    window.skippedTicks += skipped;
+  };
+
+  const account = (result: CheckTickReport, scheduled: boolean) => {
     const failures =
       (result.kind === 'load_failed' ? 1 : 0) +
       (result.leaseFailed ? 1 : 0) +
       result.checks.filter((c) => c.outcome === 'failed' || c.outcome === 'timed_out').length;
     const busySkips = result.checks.filter((c) => c.outcome === 'busy').length;
-    const overrun = elapsedOf(result) > interval ? 1 : 0;
+    countLateness(elapsedOf(result), scheduled);
     totals.ticks += 1;
-    totals.overruns += overrun;
     totals.failures += failures;
     totals.busySkips += busySkips;
     window.ticks += 1;
-    window.overruns += overrun;
     window.failures += failures;
     window.busySkips += busySkips;
     window.maxMs = Math.max(window.maxMs, result.durationMs);
@@ -436,17 +493,6 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     }
   };
 
-  /**
-   * The next second on the grid still ahead of a tick that ended `elapsed` after its second; the
-   * seconds an overrun passed are skipped — exactly when `account` counted an overrun.
-   */
-  const nextAfter = (scheduledAt: number, elapsed: number): number => {
-    const missed = elapsed > interval ? Math.ceil((elapsed - interval) / interval) : 0;
-    totals.skippedTicks += missed;
-    window.skippedTicks += missed;
-    return scheduledAt + (missed + 1) * interval;
-  };
-
   const arm = (at: number) => {
     timer = clock.setTimer(() => fire(at), Math.max(0, at - clock.now()));
   };
@@ -458,16 +504,51 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     inFlight = tick(at, true)
       .then((result) => {
         elapsed = elapsedOf(result);
-        account(result);
+        account(result, true);
       })
       .catch((err: unknown) => {
-        // `tick` catches what it calls; this is a bug in it, logged and survived.
+        // `tick` catches what it calls; this is a bug in it (or in `onTick`), logged and survived.
         logFailure('tick', { err, message: messageOf(err) }, 'check tick failed');
+        if (elapsed !== null) return;
+        // The tick itself failed, so `account` never saw it: its overrun and skipped seconds still
+        // count, so every skipped second stays explained.
+        elapsed = clock.now() - at;
+        countLateness(elapsed, true);
       })
       .finally(() => {
         inFlight = null;
-        if (state === 'running') arm(nextAfter(at, elapsed ?? clock.now() - at));
+        // The next second on the grid still ahead; the ones the tick passed were counted with it.
+        if (state === 'running') arm(at + (missedBy(elapsed ?? clock.now() - at) + 1) * interval);
       });
+  };
+
+  /** The stop, once: a second call shares it, so two never keep and release the lease at once. */
+  let stopped: Promise<void> | null = null;
+  const stopOnce = async () => {
+    const wasRunning = state === 'running';
+    state = 'stopped';
+    if (timer !== null) clock.clearTimer(timer);
+    timer = null;
+    // No tick renews the lease from here: the stop does, until the calls it waits for end.
+    const endKeeping = keepLease();
+    await inFlight;
+    // A call still running past its timeout uses the tick's pool, the publisher and the queues,
+    // which main.ts closes after this, and holds what a successor would take with the lease: wait
+    // for it — bounded, like a job in flight, by the shutdown watchdog (ADR-0234 결정 8).
+    if (late.size > 0)
+      logger.warn({ checks: [...busy] }, 'check tick waiting for checks still running');
+    while (late.size > 0) await Promise.all([...late]);
+    await endKeeping();
+    if (lease && leader) {
+      try {
+        await lease.release();
+      } catch (err) {
+        // It lapses on its own within CHECK_TICK_LEASE_TTL_MS.
+        logger.warn({ err, message: messageOf(err) }, 'check tick lease not released');
+      }
+      leader = false;
+    }
+    if (wasRunning) logger.info({ ticks: totals.ticks }, 'check tick stopped');
   };
 
   return {
@@ -480,28 +561,9 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
         names.length > 0 ? 'check tick started' : 'check tick started with no checks: idle',
       );
     },
-    async stop() {
-      const wasRunning = state === 'running';
-      state = 'stopped';
-      if (timer !== null) clock.clearTimer(timer);
-      timer = null;
-      await inFlight;
-      // A call still running past its timeout uses the tick's pool, the publisher and the queues,
-      // which main.ts closes after this, and holds what a successor would take with the lease: wait
-      // for it — bounded, like a job in flight, by the shutdown watchdog (ADR-0234 결정 8).
-      if (late.size > 0)
-        logger.warn({ checks: [...busy] }, 'check tick waiting for checks still running');
-      while (late.size > 0) await Promise.all([...late]);
-      if (lease && leader) {
-        try {
-          await lease.release();
-        } catch (err) {
-          // It lapses on its own within CHECK_TICK_LEASE_TTL_MS.
-          logger.warn({ err, message: messageOf(err) }, 'check tick lease not released');
-        }
-        leader = false;
-      }
-      if (wasRunning) logger.info({ ticks: totals.ticks }, 'check tick stopped');
+    stop() {
+      stopped ??= stopOnce();
+      return stopped;
     },
     status: () => ({
       intervalMs: interval,
@@ -516,7 +578,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     async runOnce(scheduledAt = clock.now()) {
       if (state === 'running') throw new Error('Check tick runOnce: it is running on its own');
       const result = await tick(scheduledAt, false);
-      account(result);
+      account(result, false);
       return result;
     },
   };
