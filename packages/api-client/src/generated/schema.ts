@@ -3038,7 +3038,7 @@ export type paths = {
         /** Every theme, published or not, newest first */
         get: operations["adminListThemes"];
         put?: never;
-        /** Create an unpublished theme: slug, name, introduction and Korean period, all required, dates from 2000-01-01 to 2100-12-31; a slug another theme has is refused naming slug */
+        /** Create an unpublished theme: slug, name and introduction, and a Korean period of both dates or none (no period: an ongoing theme with no end), dates from 2000-01-01 to 2100-12-31; a slug another theme has is refused naming slug, a lone date naming the missing one */
         post: operations["adminCreateTheme"];
         delete?: never;
         options?: never;
@@ -3060,7 +3060,7 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Edit the name, introduction or period at any time, and the slug until the theme is first published (refused naming slug after that, unpublished or not); an end before the start is refused naming the half the body sent (start == end is a one-day theme), and a date outside 2000-01-01 to 2100-12-31 naming its field */
+        /** Edit the name, introduction or period at any time, and the slug until the theme is first published (refused naming slug after that, unpublished or not); an end before the start is refused naming the half the body sent (start == end is a one-day theme), and a date outside 2000-01-01 to 2100-12-31 naming its field. Null clears a date: both nulls make a theme with no period, one date alone is refused naming the missing one */
         patch: operations["adminUpdateTheme"];
         trace?: never;
     };
@@ -3094,6 +3094,23 @@ export type paths = {
         post?: never;
         /** Take a market out of the theme; a market not in changes nothing. Answers the theme's markets as they stand */
         delete: operations["adminUnlinkThemeMarket"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/{id}/markets/{marketId}/representative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Make this theme the market's representative theme (one per market; the one set before is cleared), recorded before and after; this theme again changes nothing. Refused naming marketId when the market is not in the theme. Answers the theme's markets */
+        put: operations["adminSetThemeMarketRepresentative"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3195,6 +3212,24 @@ export type paths = {
         put?: never;
         /** Take the theme off every public answer (it is never deleted) */
         post: operations["adminUnpublishTheme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/featured": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The recommended order of themes, first to last, each with its public market count (the public answer shows the published ones with a public market) */
+        get: operations["adminListFeaturedThemes"];
+        /** Set the whole recommended order, first to last (empty clears it), any theme; refused naming expectedThemeIds when the stored order is not the one read, and NOT_FOUND naming themeIds for a theme that is not there. One admin, no reason; recorded before and after */
+        put: operations["adminUpdateFeaturedThemes"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3502,6 +3537,23 @@ export type paths = {
         put?: never;
         /** Redeem a coupon code for Coin. Closed while paid Coin is off: 404 (ADR-0049) */
         post: operations["redeemCoupon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/featured-themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The recommended themes in the order an admin set, each published and holding a public market (the others of the order are left out); a theme with no period has null dates and is ongoing */
+        get: operations["listFeaturedThemes"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4884,7 +4936,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Published themes: ongoing ones by the soonest end, then upcoming ones by the soonest start, then ended ones by the latest end; status narrows them to one of the three, read on the Korean date (both dates of the period are in it) */
+        /** Published themes: ongoing ones by the soonest end, then upcoming ones by the soonest start, then ended ones by the latest end; status narrows them to one of the three, read on the Korean date (both dates of the period are in it). A theme with no period has null dates and is ongoing, after the dated ongoing ones */
         get: operations["listThemes"];
         put?: never;
         post?: never;
@@ -5326,6 +5378,28 @@ export type components = {
             /** Format: date-time */
             submittedAt: string;
             submitter: components["schemas"]["AdminAccountActor"];
+        };
+        AdminFeaturedTheme: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date */
+            endDate: string | null;
+            featuredPosition: number | null;
+            /** Format: date-time */
+            firstPublishedAt: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            publicMarketCount: number;
+            /** Format: date-time */
+            publishedAt: string | null;
+            slug: string;
+            /** Format: date */
+            startDate: string | null;
+            /** @enum {string} */
+            status: "upcoming" | "ongoing" | "ended";
+            /** Format: date-time */
+            updatedAt: string;
         };
         AdminGrantBody: {
             expectedAccountId: string;
@@ -6789,7 +6863,8 @@ export type components = {
             createdAt: string;
             createdBy: components["schemas"]["AdminAccountActor"];
             /** Format: date */
-            endDate: string;
+            endDate: string | null;
+            featuredPosition: number | null;
             /** Format: date-time */
             firstPublishedAt: string | null;
             /** Format: uuid */
@@ -6801,7 +6876,7 @@ export type components = {
             publishedAt: string | null;
             slug: string;
             /** Format: date */
-            startDate: string;
+            startDate: string | null;
             /** @enum {string} */
             status: "upcoming" | "ongoing" | "ended";
             /** Format: date-time */
@@ -6833,6 +6908,14 @@ export type components = {
             linkedBy: components["schemas"]["AdminAccountActor"];
             /** Format: date-time */
             openAt: string | null;
+            representative: {
+                /** Format: date-time */
+                setAt: string;
+                setBy: components["schemas"]["AdminAccountActor"];
+                /** Format: uuid */
+                themeId: string;
+                themeName: string;
+            } | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
@@ -6841,6 +6924,7 @@ export type components = {
             /** @enum {string} */
             status: "draft" | "review" | "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled";
             statusEventId: string | null;
+            themeCount: number;
             title: string;
             tradeCount: number;
             traderCount: number;
@@ -6863,7 +6947,8 @@ export type components = {
             /** Format: date-time */
             createdAt: string;
             /** Format: date */
-            endDate: string;
+            endDate: string | null;
+            featuredPosition: number | null;
             /** Format: date-time */
             firstPublishedAt: string | null;
             /** Format: uuid */
@@ -6873,7 +6958,7 @@ export type components = {
             publishedAt: string | null;
             slug: string;
             /** Format: date */
-            startDate: string;
+            startDate: string | null;
             /** @enum {string} */
             status: "upcoming" | "ongoing" | "ended";
             /** Format: date-time */
@@ -7236,13 +7321,13 @@ export type components = {
         };
         CreateThemeBody: {
             /** Format: date */
-            endDate: string;
+            endDate?: string | null;
             expectedAccountId: string;
             intro: string;
             name: string;
             slug: string;
             /** Format: date */
-            startDate: string;
+            startDate?: string | null;
         };
         CreateThemeNoticeBody: {
             body: string;
@@ -9902,7 +9987,7 @@ export type components = {
         SupplementItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "judgementTimeZone";
         Theme: {
             /** Format: date */
-            endDate: string;
+            endDate: string | null;
             /** Format: uuid */
             id: string;
             intro: string;
@@ -9910,7 +9995,7 @@ export type components = {
             notices: components["schemas"]["ThemeNotice"][];
             slug: string;
             /** Format: date */
-            startDate: string;
+            startDate: string | null;
             /** @enum {string} */
             status: "upcoming" | "ongoing" | "ended";
         };
@@ -9938,13 +10023,13 @@ export type components = {
         };
         ThemeSummary: {
             /** Format: date */
-            endDate: string;
+            endDate: string | null;
             /** Format: uuid */
             id: string;
             name: string;
             slug: string;
             /** Format: date */
-            startDate: string;
+            startDate: string | null;
             /** @enum {string} */
             status: "upcoming" | "ongoing" | "ended";
         };
@@ -10113,6 +10198,11 @@ export type components = {
             maxRedemptions?: number | null;
             memo?: string | null;
         };
+        UpdateFeaturedThemesBody: {
+            expectedAccountId: string;
+            expectedThemeIds: string[];
+            themeIds: string[];
+        };
         UpdateLikeBody: {
             expectedAccountId: string;
             liked: boolean;
@@ -10195,13 +10285,13 @@ export type components = {
         };
         UpdateThemeBody: {
             /** Format: date */
-            endDate?: string;
+            endDate?: string | null;
             expectedAccountId: string;
             intro?: string;
             name?: string;
             slug?: string;
             /** Format: date */
-            startDate?: string;
+            startDate?: string | null;
         };
         UpdateThemeNoticeBody: {
             body?: string;
@@ -25819,6 +25909,88 @@ export interface operations {
             };
         };
     };
+    adminSetThemeMarketRepresentative: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                marketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpectedAccountBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminThemeMarket"][];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminCreateThemeNotice: {
         parameters: {
             query?: never;
@@ -26249,6 +26421,142 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["AdminTheme"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListFeaturedThemes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminFeaturedTheme"][];
+                    };
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminUpdateFeaturedThemes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFeaturedThemesBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminFeaturedTheme"][];
                     };
                 };
             };
@@ -27584,6 +27892,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listFeaturedThemes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ThemeSummary"][];
+                    };
                 };
             };
             /** @description RATE_LIMITED */

@@ -590,4 +590,106 @@ describe.skipIf(!hasTestInfra)('themes in public (integration)', () => {
     expect((await get(`/markets/${randomUUID()}/themes`)).statusCode).toBe(404);
     expect((await get(`/markets/${linked.slug}/themes`)).statusCode).toBe(400);
   });
+  // ---- #409 (ADR-0230): a theme with no period, and the recommended order ---------------------
+
+  it('lists a theme with no period as 진행 중, after the dated ones, in the filter, the pages and the links (#409)', async () => {
+    const today = await kstToday();
+    const ongoing = await theme({ startDate: shift(today, -1), endDate: shift(today, 3) });
+    const farEnd = await theme({ startDate: shift(today, -1), endDate: '9999-12-31' });
+    const ai = await theme({ name: 'AI', startDate: null, endDate: null });
+    const nvidia = await theme({ name: '엔비디아', startDate: null, endDate: null });
+    const upcoming = await theme({ startDate: shift(today, 1), endDate: shift(today, 2) });
+    const ended = await theme({ startDate: shift(today, -5), endDate: shift(today, -2) });
+    // Among themselves the themes with no period run by id (ADR-0230 I-1).
+    const undated = [ai.id, nvidia.id].sort();
+    const all = [ongoing.id, farEnd.id, ...undated, upcoming.id, ended.id];
+    const listed = await page<ThemeSummary>('/themes');
+    expect(listed.data.map((row) => row.id)).toEqual(all);
+    expect(listed.data.find((row) => row.id === ai.id)).toEqual({
+      id: ai.id,
+      slug: ai.slug,
+      name: 'AI',
+      startDate: null,
+      endDate: null,
+      status: 'ongoing',
+    });
+    // Its key is past every date's, so a cursor on it reads on.
+    expect(await walk('/themes?limit=1')).toEqual(all);
+    expect(await walk('/themes?status=ongoing&limit=1')).toEqual(all.slice(0, 4));
+    expect(await walk('/themes?status=upcoming')).toEqual([upcoming.id]);
+    expect(await walk('/themes?status=ended')).toEqual([ended.id]);
+    // The page and a market detail's links say the same.
+    const shown = (await get(`/themes/${ai.slug}`)).json<{ data: Theme }>().data;
+    expect(shown).toMatchObject({ startDate: null, endDate: null, status: 'ongoing' });
+    const linked = await market();
+    for (const holder of [ended, ai, ongoing]) await put(holder.id, linked.id);
+    const links = (await get(`/markets/${linked.id}/themes`)).json<{ data: ThemeSummary[] }>();
+    expect(links.data.map((row) => [row.id, row.status])).toEqual([
+      [ongoing.id, 'ongoing'],
+      [ai.id, 'ongoing'],
+      [ended.id, 'ended'],
+    ]);
+    // The SQL filter agrees with the label (themeStatusAt) for a theme with no period.
+    for (const status of THEME_STATUSES) {
+      const [row] = await t.db
+        .select({ id: schema.themes.id })
+        .from(schema.themes)
+        .where(and(eq(schema.themes.id, ai.id), themeStatusWhere(status, today)));
+      expect({ status, hit: row !== undefined }).toEqual({
+        status,
+        hit: themeStatusAt({ startDate: null, endDate: null }, Date.now()) === status,
+      });
+    }
+    const [ordered] = await t.db
+      .select(themeListOrder(today).fields)
+      .from(schema.themes)
+      .where(eq(schema.themes.id, ai.id));
+    expect(ordered).toEqual({ rank: 0, key: 9_999_999 });
+  });
+
+  it('answers the recommended themes in the admin’s order, the published ones with a public market only (#409)', async () => {
+    const empty = await get('/featured-themes');
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json<{ data: ThemeSummary[] }>().data).toEqual([]);
+    const today = await kstToday();
+    const second = await theme({ featuredPosition: 2, startDate: null, endDate: null });
+    const first = await theme({
+      featuredPosition: 1,
+      startDate: shift(today, -10),
+      endDate: shift(today, -5),
+    });
+    const fourth = await theme({ featuredPosition: 4 });
+    // In the order but not shown: unpublished; published with only a draft and a review in it;
+    // published with nothing in it.
+    const unpublished = await theme({ featuredPosition: 3, publishedAt: null });
+    const draftsOnly = await theme({ featuredPosition: 5 });
+    const emptied = await theme({ featuredPosition: 6 });
+    // Published with a market, not in the order.
+    const unordered = await theme();
+    for (const holder of [first, second, fourth, unpublished, unordered]) {
+      await put(holder.id, (await market()).id);
+    }
+    await put(draftsOnly.id, (await market({ status: 'draft' })).id);
+    await put(draftsOnly.id, (await market({ status: 'review' })).id);
+    // A cancelled market is public: it counts, as a publish counts it.
+    await put(fourth.id, (await market({ status: 'cancelled' })).id);
+    const res = await get('/featured-themes');
+    expect(res.statusCode).toBe(200);
+    const rows = res.json<{ data: ThemeSummary[] }>().data;
+    expect(rows.map((row) => row.id)).toEqual([first.id, second.id, fourth.id]);
+    // The list row, ended and dateless ones too; nothing about who ordered it.
+    expect(rows[0]).toEqual({
+      id: first.id,
+      slug: first.slug,
+      name: first.name,
+      startDate: shift(today, -10),
+      endDate: shift(today, -5),
+      status: 'ended',
+    });
+    expect(rows[1]).toMatchObject({ startDate: null, endDate: null, status: 'ongoing' });
+    expect(rows.map((row) => row.id)).not.toContain(emptied.id);
+    // Signed in, the same.
+    const asMember = await get('/featured-themes', member.cookie);
+    expect(asMember.json<{ data: ThemeSummary[] }>().data).toEqual(rows);
+  });
 });

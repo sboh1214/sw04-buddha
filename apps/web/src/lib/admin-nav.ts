@@ -63,7 +63,7 @@ export const ADMIN_NAV: readonly AdminNavArea[] = [
     label: copy.adminNavTopics,
     secondary: false,
     items: [
-      // 테마 is the screen M15-D3 widens into 주제 (#409 renames it); its address stays.
+      // 주제: the 테마 screen M15-D3 widened (#409, ADR-0230); its address stays /admin/themes.
       link('/admin/themes', copy.adminThemes),
       link('/admin/categories', copy.adminCategories),
       pending('keywords', copy.adminNavKeywords),

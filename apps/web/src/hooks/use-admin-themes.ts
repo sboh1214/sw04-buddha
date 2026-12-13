@@ -2,6 +2,7 @@
 
 import { type QueryClient, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
+  type AdminFeaturedTheme,
   type AdminTheme,
   type AdminThemeMarket,
   type AdminThemeSummary,
@@ -11,13 +12,15 @@ import {
 import { THEMES_KEY, THEME_MARKETS_KEY } from '@/lib/themes';
 
 /**
- * 테마 (#81, ADR-0088) for admins: the list, one theme with its notices, and its markets. Every
- * key is under the private `['admin']` root, so nothing here is ever dehydrated into a page.
+ * 테마 (#81, ADR-0088) for admins — 주제 on their screens since #409: the list, one theme with its
+ * notices, its markets, and the recommended order (ADR-0230). Every key is under the private
+ * `['admin']` root, so nothing here is ever dehydrated into a page.
  */
 
 export const ADMIN_THEMES_KEY = ['admin', 'themes'] as const;
 export const ADMIN_THEME_KEY = ['admin', 'theme'] as const;
 export const ADMIN_THEME_MARKETS_KEY = ['admin', 'theme-markets'] as const;
+export const ADMIN_FEATURED_THEMES_KEY = ['admin', 'featured-themes'] as const;
 
 export const adminThemeKey = (id: string) => [...ADMIN_THEME_KEY, id.toLowerCase()] as const;
 export const adminThemeMarketsKey = (id: string) =>
@@ -65,6 +68,30 @@ export function useAdminThemeMarkets(id: string, enabled: boolean) {
 }
 
 /**
+ * 추천 주제 순서 (#409, ADR-0230): every theme in the order, published or not, with its place and
+ * public market count (`GET /admin/themes/featured`).
+ */
+export function useAdminFeaturedThemes() {
+  return useQuery({
+    queryKey: ADMIN_FEATURED_THEMES_KEY,
+    queryFn: async (): Promise<AdminFeaturedTheme[]> =>
+      unwrap(await api.GET('/api/v1/admin/themes/featured')).data,
+  });
+}
+
+/**
+ * After the order was written: the order as the answer says, then the admin list, whose rows say
+ * each theme's place. No member screen reads the order yet (#445), so no public key is marked.
+ */
+export function applyAdminFeaturedThemes(queryClient: QueryClient, fresh: AdminFeaturedTheme[]) {
+  queryClient.setQueryData(ADMIN_FEATURED_THEMES_KEY, fresh);
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ADMIN_FEATURED_THEMES_KEY }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_THEMES_KEY }),
+  ]);
+}
+
+/**
  * The public theme reads a theme write can change: the list and the home's row (name, period,
  * publication), a page (its notices) and the market detail's links — all under `['themes']` —
  * and, for a write that puts a market in or takes one out, the theme's cards under
@@ -89,23 +116,29 @@ export function applyAdminTheme(queryClient: QueryClient, fresh: AdminTheme) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: adminThemeKey(fresh.id) }),
     queryClient.invalidateQueries({ queryKey: ADMIN_THEMES_KEY }),
+    // A publish or an unpublish changes whether the order's public read shows it (#409).
+    queryClient.invalidateQueries({ queryKey: ADMIN_FEATURED_THEMES_KEY }),
     invalidatePublicThemes(queryClient, false),
   ]);
 }
 
 /**
- * After a market was put in or taken out: the theme's markets as the answer says, then the
- * public cards, results and the detail links of the market (`['themes', 'market', id]`), all of
- * which the link changes.
+ * After a market was put in or taken out, or its representative theme set (#409): the theme's
+ * markets as the answer says, then every theme's markets — another theme's rows say how many
+ * themes the market is in and its representative — and the recommended order, whose public market
+ * counts a link changes; and for a link, the public cards, results and the detail links of the
+ * market (`['themes', 'market', id]`). A representative changes no public read yet (#445).
  */
 export function applyAdminThemeMarkets(
   queryClient: QueryClient,
   themeId: string,
   fresh: AdminThemeMarket[],
+  publicReads = true,
 ) {
   queryClient.setQueryData(adminThemeMarketsKey(themeId), fresh);
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: adminThemeMarketsKey(themeId) }),
-    invalidatePublicThemes(queryClient, true),
+    queryClient.invalidateQueries({ queryKey: ADMIN_THEME_MARKETS_KEY }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_FEATURED_THEMES_KEY }),
+    publicReads ? invalidatePublicThemes(queryClient, true) : undefined,
   ]);
 }

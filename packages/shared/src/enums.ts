@@ -877,6 +877,20 @@ export const ADMIN_ACTION_TYPES = [
   /** A hidden notice is shown again (`hidden_at` cleared). Payload `{noticeId}`. */
   'theme_notice_show',
   /**
+   * 대표 주제 (#409, ADR-0230): a market's representative theme changed — target `theme` / the
+   * theme set (or, when it is cleared, the theme that was), payload `{marketId, before, after}`,
+   * each a theme id or null. Written when an admin sets one (`PUT
+   * /admin/themes/:id/markets/:marketId/representative`, one admin, no reason — M15-Q7) and
+   * when taking the market out of its representative theme clears it, beside that
+   * `theme_market_unlink`.
+   */
+  'theme_market_representative',
+  /**
+   * 추천 주제 순서 (#409, ADR-0230): the recommended order changed — no target (it is no one
+   * theme's), payload `{before, after}`, each the theme ids first to last. One admin, no reason.
+   */
+  'theme_featured_order',
+  /**
    * 카테고리 관리 (#17, ADR-0093 decision 2 #172 item 1): an admin added a category — target
    * `category` / its id, payload `{after: {slug, nameKo, parentId, sortOrder, isActive}}`. Every
    * category record below has the same target (a reorder: the parent's id, or none for the

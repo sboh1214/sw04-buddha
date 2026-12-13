@@ -4165,14 +4165,19 @@ export interface CreateThemeInput {
   slug?: string;
   name?: string;
   intro?: string;
-  /** A Korean date, `YYYY-MM-DD`. Default: yesterday — 진행 중 with the default end. */
-  startDate?: string;
+  /**
+   * A Korean date, `YYYY-MM-DD`. Default: yesterday — 진행 중 with the default end. Null, with a
+   * null `endDate`, for a theme with no period (#409).
+   */
+  startDate?: string | null;
   /** Default: a week from today (KST). */
-  endDate?: string;
+  endDate?: string | null;
   /** When it was made public; default null, an unpublished theme as `POST /admin/themes` leaves it. */
   publishedAt?: Date | null;
   /** Default: `publishedAt` — a published theme has been published once at least. */
   firstPublishedAt?: Date | null;
+  /** Its place in the recommended order (#409); default null, not in it. */
+  featuredPosition?: number | null;
   createdAt?: Date;
 }
 
@@ -4190,9 +4195,10 @@ export async function createTheme(db: Db, input: CreateThemeInput = {}) {
       slug: input.slug ?? `theme-${t}`,
       name: input.name ?? `테스트 테마 ${t}`,
       intro: input.intro ?? '테스트용 테마 소개.',
-      startDate: input.startDate ?? koreanDateFromToday(-1),
-      endDate: input.endDate ?? koreanDateFromToday(7),
+      startDate: input.startDate === undefined ? koreanDateFromToday(-1) : input.startDate,
+      endDate: input.endDate === undefined ? koreanDateFromToday(7) : input.endDate,
       publishedAt,
+      featuredPosition: input.featuredPosition ?? null,
       firstPublishedAt: input.firstPublishedAt === undefined ? publishedAt : input.firstPublishedAt,
       createdBy,
       ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
@@ -4208,6 +4214,11 @@ export interface CreateThemeMarketInput {
   createdBy?: string;
   /** Default: the database clock. */
   createdAt?: Date;
+  /**
+   * The market's representative theme (#409): set by this admin at the database clock. Default:
+   * none set.
+   */
+  representativeBy?: string;
 }
 
 /** A market put in a theme (#81): the `theme_markets` row alone, no `admin_actions` row. */
@@ -4220,6 +4231,9 @@ export async function createThemeMarket(db: Db, input: CreateThemeMarketInput) {
       marketId: input.marketId,
       createdBy,
       ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
+      ...(input.representativeBy === undefined
+        ? {}
+        : { representativeBy: input.representativeBy, representativeAt: sql`now()` }),
     })
     .returning();
   return row!;

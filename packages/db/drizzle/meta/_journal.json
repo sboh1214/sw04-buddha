@@ -673,6 +673,13 @@
       "when": 1797127055457,
       "tag": "0095_category_auto_generation",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1797134652403,
+      "tag": "0096_topic_bundles",
+      "breakpoints": true
     }
   ]
 }

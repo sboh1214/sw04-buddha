@@ -107,6 +107,7 @@ const theme: AdminTheme = {
   intro: '소개',
   createdBy: { id: 'admin-1', nickname: '운영자' },
   notices: [],
+  featuredPosition: null,
 };
 
 /** A client holding one entry of each theme read, none mounted. */

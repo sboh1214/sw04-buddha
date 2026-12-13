@@ -14,9 +14,10 @@ import { copy } from '@/copy';
 import { type ThemeFormValues } from '@/lib/admin-themes';
 
 /**
- * The inputs of the theme form (#81, ADR-0088), shared by 테마 만들기 and the detail's 수정 card so
+ * The inputs of the theme form (#81, ADR-0088), shared by 주제 만들기 and the detail's 수정 card so
  * the two cannot drift: the address, the name, the introduction and the period in Korean dates
- * (owner decision 2026-10-19). The owner of the `useForm` decides what a submit means.
+ * (owner decision 2026-10-19) — optional since #409, both dates or neither (ADR-0230 I-2), so the
+ * date fields are not marked required. The owner of the `useForm` decides what a submit means.
  */
 export function ThemeFormFields({
   form,
@@ -75,7 +76,7 @@ export function ThemeFormFields({
 
       <Stack gap="1">
         <HStack gap="2" align="start" flexWrap="wrap">
-          <Field.Root invalid={!!errors.startDate} required maxW="56">
+          <Field.Root invalid={!!errors.startDate} maxW="56">
             <Field.Label>{copy.adminThemeStartDate}</Field.Label>
             {/* `min`/`max`: the dates the API takes (2000-01-01 to 2100-12-31, owner decision
                 2026-10-19, second round), so a browser's picker offers no day it refuses. */}
@@ -89,7 +90,7 @@ export function ThemeFormFields({
             />
             <Field.ErrorText>{errors.startDate?.message}</Field.ErrorText>
           </Field.Root>
-          <Field.Root invalid={!!errors.endDate} required maxW="56">
+          <Field.Root invalid={!!errors.endDate} maxW="56">
             <Field.Label>{copy.adminThemeEndDate}</Field.Label>
             <Input
               type="date"

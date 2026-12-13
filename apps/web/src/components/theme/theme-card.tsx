@@ -42,6 +42,8 @@ export function ThemeCard({
   /** The name's heading level, one below the heading of the list the card sits in. */
   titleAs?: 'h3' | 'h4';
 }) {
+  // A theme with no period (#409) shows its status alone: no period line (ADR-0230 I-1).
+  const period = formatThemePeriod(theme, readAt);
   // `LinkBox`/`LinkOverlay`, as the market card: the whole card takes the click, and the link's
   // accessible name is the theme's name alone.
   return (
@@ -59,9 +61,11 @@ export function ThemeCard({
       <Stack gap="2">
         <HStack gap="2" flexWrap="wrap">
           <ThemeStatusBadge theme={theme} />
-          <Text fontSize="sm" color="fg.muted" data-testid={`theme-card-period-${theme.id}`}>
-            {formatThemePeriod(theme, readAt)}
-          </Text>
+          {period !== null && (
+            <Text fontSize="sm" color="fg.muted" data-testid={`theme-card-period-${theme.id}`}>
+              {period}
+            </Text>
+          )}
         </HStack>
         <Heading as={titleAs} size="md" lineClamp="2">
           <LinkOverlay asChild>

@@ -185,11 +185,17 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/themes/:id/publish': 'theme_publish',
   'POST /admin/themes/:id/unpublish': 'theme_unpublish',
   'POST /admin/themes/:id/markets': 'theme_market_link',
-  'DELETE /admin/themes/:id/markets/:marketId': 'theme_market_unlink',
+  // Taking a market out of its representative theme records that too (#409, ADR-0230).
+  'DELETE /admin/themes/:id/markets/:marketId': [
+    'theme_market_unlink',
+    'theme_market_representative',
+  ],
   'POST /admin/themes/:id/notices': 'theme_notice_create',
   'PATCH /admin/themes/:id/notices/:noticeId': 'theme_notice_update',
   'POST /admin/themes/:id/notices/:noticeId/hide': 'theme_notice_hide',
   'POST /admin/themes/:id/notices/:noticeId/show': 'theme_notice_show',
+  'PUT /admin/themes/:id/markets/:marketId/representative': 'theme_market_representative',
+  'PUT /admin/themes/featured': 'theme_featured_order',
   'POST /admin/categories': 'category_create',
   'PATCH /admin/categories/:id': 'category_rename',
   'PUT /admin/categories/order': 'category_reorder',
@@ -357,9 +363,25 @@ describe('admin audit log completeness', () => {
       'PATCH /admin/release-settings/:key',
       'POST /admin/release-settings/change-requests/:requestId/approve',
     ]);
+    // A market's representative theme is set by its route and cleared by taking the market out of
+    // that theme, which records it beside the unlink (#409, ADR-0230).
+    expect(
+      Object.entries(AUDITED)
+        .filter(([, type]) =>
+          ([] as AdminActionType[]).concat(type).includes('theme_market_representative'),
+        )
+        .map(([route]) => route)
+        .sort(),
+    ).toEqual([
+      'DELETE /admin/themes/:id/markets/:marketId',
+      'PUT /admin/themes/:id/markets/:marketId/representative',
+    ]);
     const others = used.filter(
       (type) =>
-        type !== 'market_update' && type !== 'release_setting_change' && bulk[type] === undefined,
+        type !== 'market_update' &&
+        type !== 'release_setting_change' &&
+        type !== 'theme_market_representative' &&
+        bulk[type] === undefined,
     );
     expect(new Set(others).size).toBe(others.length);
     expect(used.filter((type) => retired.includes(type))).toEqual([]);

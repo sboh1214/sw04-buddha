@@ -7,7 +7,7 @@ import {
   type ThemeStatus,
   type ThemeSummary,
 } from '@buddha/shared';
-import { and, asc, gt, gte, lt, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, gt, gte, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import { tupleKeysetPredicate } from '../common/keyset.js';
 
 export type ThemeRow = typeof schema.themes.$inferSelect;
@@ -25,11 +25,19 @@ export function dateOfEpochDay(day: number): string {
 }
 
 /**
+ * The key of a theme with no period (#409) in the list's order: past every stored date's key
+ * (9999-12-31 is 2932896), so it sorts after every dated 진행 중 theme, the ids ordering those
+ * themes among themselves (ADR-0230 I-1); seven digits, the cursor's `signedEpochDay` shape.
+ */
+export const UNDATED_THEME_KEY = 9_999_999;
+
+/**
  * The themes of one status on the Korean date `today`, as a predicate: the SQL side of
  * `themeStatusAt` (@buddha/shared), which labels every answer. Both days of the period are in it
  * (owner decision 2026-10-19), so a theme is 진행 중 on its start date and on its end date and 종료
  * from the day after; both sides compare against the one Korean date the request read from the
- * database clock.
+ * database clock. A theme with no period (#409, both dates NULL) is 진행 중: a NULL compares to
+ * nothing, so 예정 and 종료 leave it out by themselves.
  */
 export function themeStatusWhere(status: ThemeStatus, today: string): SQL | undefined {
   const { themes } = schema;
@@ -37,7 +45,10 @@ export function themeStatusWhere(status: ThemeStatus, today: string): SQL | unde
     case 'upcoming':
       return gt(themes.startDate, today);
     case 'ongoing':
-      return and(lte(themes.startDate, today), gte(themes.endDate, today));
+      return or(
+        isNull(themes.startDate),
+        and(lte(themes.startDate, today), gte(themes.endDate, today)),
+      );
     case 'ended':
       return lt(themes.endDate, today);
   }
@@ -53,8 +64,10 @@ export function themeStatusWhere(status: ThemeStatus, today: string): SQL | unde
 export function themeListOrder(today: string) {
   const { themes } = schema;
   const day = sql`${today}::date`;
-  const rank = sql<number>`(CASE WHEN ${themes.startDate} > ${day} THEN 1 WHEN ${themes.endDate} >= ${day} THEN 0 ELSE 2 END)`;
-  const key = sql<number>`(CASE WHEN ${themes.startDate} > ${day} THEN ${themes.startDate} - DATE '1970-01-01' WHEN ${themes.endDate} >= ${day} THEN ${themes.endDate} - DATE '1970-01-01' ELSE DATE '1970-01-01' - ${themes.endDate} END)`;
+  // A theme with no period (#409) is 진행 중 with a key past every date's: the first branch, or
+  // its NULLs would fall to ELSE and read as 종료.
+  const rank = sql<number>`(CASE WHEN ${themes.startDate} IS NULL THEN 0 WHEN ${themes.startDate} > ${day} THEN 1 WHEN ${themes.endDate} >= ${day} THEN 0 ELSE 2 END)`;
+  const key = sql<number>`(CASE WHEN ${themes.startDate} IS NULL THEN ${sql.raw(String(UNDATED_THEME_KEY))} WHEN ${themes.startDate} > ${day} THEN ${themes.startDate} - DATE '1970-01-01' WHEN ${themes.endDate} >= ${day} THEN ${themes.endDate} - DATE '1970-01-01' ELSE DATE '1970-01-01' - ${themes.endDate} END)`;
   return {
     fields: { rank: rank.mapWith(Number), key: key.mapWith(Number) },
     orderBy: [asc(rank), asc(key), asc(themes.id)],

@@ -595,8 +595,10 @@ export type Theme = components['schemas']['Theme'];
 export type ThemeNotice = components['schemas']['ThemeNotice'];
 export type ThemeResult = components['schemas']['ThemeResult'];
 /**
- * 테마 for admins: a list row with its publication, one theme with who made it and every notice
- * (hidden ones too), a notice as the admin sees it, and a market of the theme with who put it in.
+ * 테마 for admins (주제 on their screens since #409): a list row with its publication and its place
+ * in the recommended order, one theme with who made it and every notice (hidden ones too), a notice
+ * as the admin sees it, and a market of the theme with who put it in, how many themes it is in and
+ * its representative theme.
  */
 export type AdminThemeSummary = components['schemas']['AdminThemeSummary'];
 export type AdminTheme = components['schemas']['AdminTheme'];
@@ -609,6 +611,14 @@ export type CreateThemeFields = Omit<CreateThemeBody, 'expectedAccountId'>;
 export type UpdateThemeFields = Omit<UpdateThemeBody, 'expectedAccountId'>;
 export type CreateThemeNoticeBody = components['schemas']['CreateThemeNoticeBody'];
 export type UpdateThemeNoticeBody = components['schemas']['UpdateThemeNoticeBody'];
+/**
+ * 추천 주제 순서 (#409, ADR-0230): a theme of the recommended order as the admin sees it — its
+ * place and how many public markets it holds, so the screen says whether the public read shows it —
+ * and the write naming the whole order and the order it was read as.
+ */
+export type AdminFeaturedTheme = components['schemas']['AdminFeaturedTheme'];
+export type UpdateFeaturedThemesBody = components['schemas']['UpdateFeaturedThemesBody'];
+export type UpdateFeaturedThemesFields = Omit<UpdateFeaturedThemesBody, 'expectedAccountId'>;
 /**
  * 시장 제안 (#77, ADR-0089): one of the caller's proposals as 내 제안 shows it — no operator, no
  * internal memo, a market only once it is public.

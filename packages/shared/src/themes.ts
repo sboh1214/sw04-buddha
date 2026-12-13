@@ -41,6 +41,13 @@ import { type PublicMarketStatus, marketSlugSchema, marketSummarySchema } from '
  *
  * A theme changes nothing of its markets: no rule, status, order, fill, position or settlement
  * path reads `themes` or `theme_markets` (N05 §7 "개별 시장의 거래·정산 규칙은 바꾸지 않는다").
+ *
+ * #409 (ADR-0230, M15-D3 주제 묶음 모델) widens the theme into the plan's 주제 (N07 §2.1·§2.2: a
+ * topic such as '수능' or 'AI' that gathers questions): the admin screens call it 주제 while the
+ * member screens keep 테마 until the topic display (#445); the period is optional — a theme with
+ * none (기간 없음) is 진행 중 for as long as it exists; a market in several themes has one
+ * representative theme (대표 주제) an admin chooses; and an admin orders the recommended themes
+ * (추천 주제 순서), which `GET /featured-themes` answers in that order. The addresses stay.
  */
 
 /**
@@ -121,18 +128,25 @@ const themeDateSchema = z.iso
     { message: THEME_DATE_OUT_OF_RANGE },
   );
 
-/** A theme's period as stored and sent: Korean dates, `YYYY-MM-DD`. */
+/**
+ * A theme's period as stored and sent: Korean dates, `YYYY-MM-DD` — or none, both null (#409,
+ * ADR-0230: 기간 없음, a topic such as 'AI' that has no end). The two are set together or not at
+ * all (`themes_period_halves_check`, migration 0096).
+ */
 export interface ThemePeriod {
-  startDate: string;
-  endDate: string;
+  startDate: string | null;
+  endDate: string | null;
 }
 
 /**
  * A theme's status at `now`: the one rule every answer's label follows, and the one the API's
  * filters and order spell in SQL against the same Korean date (`koreanDateAt` of one clock read).
- * `YYYY-MM-DD` strings order as the dates do.
+ * `YYYY-MM-DD` strings order as the dates do. A theme with no period is 진행 중 (ADR-0230 I-1): it
+ * has started and does not end, so it is among the ongoing themes of the list, its filter and the
+ * home's row, after the dated ones.
  */
 export function themeStatusAt(period: ThemePeriod, now: Date | number): ThemeStatus {
+  if (period.startDate === null || period.endDate === null) return 'ongoing';
   const today = koreanDateAt(now);
   if (today < period.startDate) return 'upcoming';
   if (today <= period.endDate) return 'ongoing';
@@ -142,7 +156,8 @@ export function themeStatusAt(period: ThemePeriod, now: Date | number): ThemeSta
 /**
  * The order of the public list (owner decision 2026-10-19): 진행 중 first, the soonest to end
  * first; then 예정, the soonest to start first; then 종료, the most recently ended first. A
- * market detail's theme links follow it too.
+ * market detail's theme links follow it too. A theme with no period (#409) ends never, so it is
+ * last among the 진행 중 ones (ADR-0230 I-1).
  */
 export const THEME_LIST_STATUS_ORDER = [
   'ongoing',
@@ -169,11 +184,14 @@ const themeSummaryFields = {
   /** The page's address, `/themes/<slug>`. */
   slug: z.string(),
   name: z.string(),
-  /** The period's first Korean date, `YYYY-MM-DD`: 진행 중 from its 00:00 KST. */
-  startDate: z.iso.date(),
+  /**
+   * The period's first Korean date, `YYYY-MM-DD`: 진행 중 from its 00:00 KST. Null for a theme
+   * with no period (#409, ADR-0230), and then so is `endDate`.
+   */
+  startDate: z.iso.date().nullable(),
   /** The period's last Korean date, in it: 종료 from 00:00 KST of the day after. */
-  endDate: z.iso.date(),
-  /** At the Korean date of the database clock of the read (`themeStatusAt`). */
+  endDate: z.iso.date().nullable(),
+  /** At the Korean date of the database clock of the read (`themeStatusAt`); 진행 중 with no period. */
   status: themeStatusSchema,
 };
 
@@ -254,12 +272,18 @@ const themeNameSchema = z.string().trim().min(1).max(THEME_NAME_MAX);
 /** Line breaks inside are kept; the ends are trimmed. */
 const themeIntroSchema = z.string().trim().min(1).max(THEME_INTRO_MAX);
 
+/**
+ * A period half as a write sends it: a date within the range, or null for no period (#409,
+ * ADR-0230). Optional on a create too: a create without the two is a theme with no period.
+ */
+const themePeriodHalfSchema = themeDateSchema.nullable().optional();
+
 const themeFields = {
   slug: themeSlugSchema,
   name: themeNameSchema,
   intro: themeIntroSchema,
-  startDate: themeDateSchema,
-  endDate: themeDateSchema,
+  startDate: themePeriodHalfSchema,
+  endDate: themePeriodHalfSchema,
 };
 
 /**
@@ -282,6 +306,23 @@ export const THEME_REFUSALS = {
   },
   endBeforeStart: { field: 'endDate', message: 'must not be before startDate' },
   startAfterEnd: { field: 'startDate', message: 'must not be after endDate' },
+  /**
+   * #409 (ADR-0230): a period is both dates or none — the half that would be missing is named
+   * (in a body that sends both, the null one; in an edit of one half, the stored half's
+   * partner that the result would lack).
+   */
+  startDateWithEnd: { field: 'startDate', message: 'required with endDate' },
+  endDateWithStart: { field: 'endDate', message: 'required with startDate' },
+  /** 대표 주제 (#409): the market is not in this theme, so this theme cannot be its representative. */
+  notInTheme: { field: 'marketId', message: 'not in this theme' },
+  /**
+   * 추천 주제 순서 (#409): the order the screen read (`expectedThemeIds`) is not the stored one —
+   * another admin changed it since — so the write is refused rather than undoing that change.
+   */
+  featuredOrderChanged: {
+    field: 'expectedThemeIds',
+    message: 'the recommended order changed since it was read',
+  },
 } as const;
 
 /**
@@ -289,10 +330,10 @@ export const THEME_REFUSALS = {
  * calendar dates are compared: a date that is none is its own field's one issue (`themeDateSchema`),
  * and an order against it would be a second issue that means nothing.
  */
-function periodInOrder(value: { startDate?: string; endDate?: string }): boolean {
+function periodInOrder(value: { startDate?: string | null; endDate?: string | null }): boolean {
   return (
-    value.startDate === undefined ||
-    value.endDate === undefined ||
+    typeof value.startDate !== 'string' ||
+    typeof value.endDate !== 'string' ||
     !isCalendarDate(value.startDate) ||
     !isCalendarDate(value.endDate) ||
     value.endDate >= value.startDate
@@ -304,14 +345,36 @@ const PERIOD_ORDER = {
 };
 
 /**
- * `POST /admin/themes` → an unpublished theme. Every field is required (owner decision
- * 2026-10-19): the address, the name, the introduction and the period. And the admin on screen
- * (`expectedAccountId`, ADR-0092 — every admin write on a theme names it: the bodiless ones with
- * `expectedAccountBodySchema`, the market's removal in its query).
+ * Both period halves or neither (#409, ADR-0230 I-2), over the halves a body sends: a create's
+ * missing half counts as null (`absentIsNull`), an edit's is the stored one and the service
+ * checks it. The missing half is named, so the form puts the words on the field to fill.
+ */
+function periodHalvesTogether(absentIsNull: boolean) {
+  return (
+    value: { startDate?: string | null; endDate?: string | null },
+    ctx: z.RefinementCtx,
+  ): void => {
+    if (!absentIsNull && (value.startDate === undefined || value.endDate === undefined)) return;
+    const start = value.startDate ?? null;
+    const end = value.endDate ?? null;
+    if ((start === null) === (end === null)) return;
+    const missing =
+      start === null ? THEME_REFUSALS.startDateWithEnd : THEME_REFUSALS.endDateWithStart;
+    ctx.addIssue({ code: 'custom', message: missing.message, path: [missing.field] });
+  };
+}
+
+/**
+ * `POST /admin/themes` → an unpublished theme. The address, the name and the introduction are
+ * required (owner decision 2026-10-19); the period is both dates or neither (#409, ADR-0230 — a
+ * theme with no period, absent or null). And the admin on screen (`expectedAccountId`, ADR-0092 —
+ * every admin write on a theme names it: the bodiless ones with `expectedAccountBodySchema`, the
+ * market's removal in its query).
  */
 export const createThemeBodySchema = z
   .object({ ...themeFields, expectedAccountId: expectedAccountIdSchema })
   .refine(periodInOrder, PERIOD_ORDER)
+  .superRefine(periodHalvesTogether(true))
   .meta({ id: 'CreateThemeBody' });
 export type CreateThemeBody = z.infer<typeof createThemeBodySchema>;
 
@@ -319,7 +382,9 @@ export type CreateThemeBody = z.infer<typeof createThemeBodySchema>;
  * `PATCH /admin/themes/:id`: any of the fields, at any time — before, during or after the period,
  * published or not — except the slug once the theme has been published (the service refuses it
  * naming `slug`; the same slug again is no change). A period half is checked against the other
- * half as stored, naming the half the body sent. At least one field beside the account.
+ * half as stored, naming the half the body sent. Null clears a half (#409): both nulls make a
+ * theme with no period, and a period that would keep one half alone is refused naming the
+ * missing one. At least one field beside the account.
  */
 export const updateThemeBodySchema = z
   .object(themeFields)
@@ -327,6 +392,7 @@ export const updateThemeBodySchema = z
   .extend({ expectedAccountId: expectedAccountIdSchema })
   .refine(namesAFieldBesideAccount, 'at least one field is required')
   .refine(periodInOrder, PERIOD_ORDER)
+  .superRefine(periodHalvesTogether(false))
   .meta({ id: 'UpdateThemeBody' });
 export type UpdateThemeBody = z.infer<typeof updateThemeBodySchema>;
 
@@ -367,6 +433,12 @@ const adminThemeSummaryFields = {
   publishedAt: z.iso.datetime().nullable(),
   /** When it was first made public, kept through an unpublish: the slug is fixed from then. */
   firstPublishedAt: z.iso.datetime().nullable(),
+  /**
+   * Its place in the recommended order (추천 주제 순서, #409), 1 first; null when it is not in it.
+   * In the order is not shown: `GET /featured-themes` leaves out an unpublished theme and one with
+   * no public market.
+   */
+  featuredPosition: z.number().int().min(1).nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 };
@@ -413,6 +485,91 @@ export const adminThemeMarketSchema = marketSummarySchema
   .extend({
     linkedBy: adminAccountActorSchema,
     linkedAt: z.iso.datetime(),
+    /** How many themes the market is in, this one included, published or not (#409). */
+    themeCount: z.number().int().min(1),
+    /**
+     * The market's representative theme as an admin set it (대표 주제, #409) — this theme or
+     * another — with who set it and when; null while none is set. A market in one theme alone
+     * has that theme for its representative without one (`representativeThemeId`).
+     */
+    representative: z
+      .object({
+        themeId: z.uuid(),
+        themeName: z.string(),
+        setBy: adminAccountActorSchema,
+        setAt: z.iso.datetime(),
+      })
+      .nullable(),
   })
   .meta({ id: 'AdminThemeMarket' });
 export type AdminThemeMarket = z.infer<typeof adminThemeMarketSchema>;
+
+// ---- 대표 주제 and 추천 주제 순서 (#409, ADR-0230) ---------------------------------------------
+
+/**
+ * A market's representative theme (대표 주제, M15-D3: a market may be in several themes and has
+ * one representative theme; the card and the path show it, #445): the theme an admin set, else
+ * the market's one theme when it is in exactly one, else none — a market in several themes with
+ * none set has no representative until an admin sets one (ADR-0230 I-4). `links` are the market's
+ * `theme_markets` rows; at most one is set (`theme_markets_representative_unique`).
+ */
+export function representativeThemeId(
+  links: readonly { themeId: string; representative: boolean }[],
+): string | null {
+  const set = links.find((link) => link.representative);
+  if (set) return set.themeId;
+  return links.length === 1 ? links[0]!.themeId : null;
+}
+
+/**
+ * How many themes one write of the recommended order may name: a bound on the request, not a
+ * product rule — the plan and the owner set no number of recommended themes (ADR-0230 I-6), and
+ * how many the home shows is #445's.
+ */
+export const FEATURED_THEMES_MAX = 50;
+
+const featuredThemeIdsSchema = z
+  .array(uuidSchema)
+  .max(FEATURED_THEMES_MAX)
+  .refine((ids) => new Set(ids).size === ids.length, 'ids must not repeat');
+
+/**
+ * `PUT /admin/themes/featured`: the whole recommended order, first to last (empty clears it) —
+ * any theme, published or not; the public answer shows the published ones with a public market
+ * (ADR-0230 I-5). `expectedThemeIds` is the order the screen read: when the stored one is no
+ * longer it, the write is refused naming it (`THEME_REFUSALS.featuredOrderChanged`), so one
+ * admin never undoes another's change unseen. One admin, no reason (M15-Q7), recorded before
+ * and after (`theme_featured_order`).
+ */
+export const updateFeaturedThemesBodySchema = z
+  .object({
+    themeIds: featuredThemeIdsSchema,
+    expectedThemeIds: featuredThemeIdsSchema,
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .meta({ id: 'UpdateFeaturedThemesBody' });
+export type UpdateFeaturedThemesBody = z.infer<typeof updateFeaturedThemesBodySchema>;
+
+/**
+ * A theme in the recommended order as the admin sees it (`GET /admin/themes/featured` and the
+ * answer of its write): the list row and how many of its markets are public, so the screen can
+ * say which of them the public answer leaves out (unpublished, or no public market).
+ */
+export const adminFeaturedThemeSchema = adminThemeSummarySchema
+  .extend({
+    /** Its markets the public pages show (neither DRAFT nor REVIEW, `isPublicMarket`). */
+    publicMarketCount: z.number().int().min(0),
+  })
+  .meta({ id: 'AdminFeaturedTheme' });
+export type AdminFeaturedTheme = z.infer<typeof adminFeaturedThemeSchema>;
+
+/**
+ * Whether `GET /featured-themes` shows a theme of the recommended order: published, and with a
+ * public market in it — the publish's own rule (owner decisions 2026-10-19), read again at every
+ * answer, since a published theme may lose its markets (ADR-0230 I-5).
+ */
+export function featuredThemeShown(
+  theme: Pick<AdminFeaturedTheme, 'publishedAt' | 'publicMarketCount'>,
+): boolean {
+  return theme.publishedAt !== null && theme.publicMarketCount > 0;
+}

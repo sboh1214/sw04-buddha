@@ -8,8 +8,17 @@ import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import {
   EMPTY_THEME_FORM,
+  FEATURED_VISIBILITY_LABEL,
   type ThemeFormValues,
+  canSetRepresentative,
+  featuredThemeVisibility,
+  featuredWriteErrorMessage,
+  formatAdminThemePeriod,
   formatThemeMarketLinked,
+  formatThemeMarketRepresentative,
+  formatThemeMarketThemeCount,
+  moveFeatured,
+  representativeWriteErrorMessage,
   formatThemeNoticeByline,
   themeActorName,
   themeFormError,
@@ -25,6 +34,7 @@ import {
 } from './admin-themes';
 import { type AdminTheme, ApiError, type ErrorEnvelope } from './api';
 import { formatKst } from './datetime';
+import { formatThemePeriod } from './themes';
 
 const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 
@@ -42,6 +52,7 @@ const theme: AdminTheme = {
   intro: '소개',
   createdBy: { id: 'admin-1', nickname: '운영자' },
   notices: [],
+  featuredPosition: null,
 };
 
 const values: ThemeFormValues = {
@@ -67,16 +78,24 @@ describe('themeFormSchema (#81, owner decision 2026-10-19)', () => {
     expect(themeFormSchema.safeParse({ ...values, endDate: values.startDate }).success).toBe(true);
   });
 
-  it('requires every field, in the admin’s words', () => {
+  it('requires every field but the period, in the admin’s words', () => {
     expect(issues(EMPTY_THEME_FORM)).toEqual([
       ['slug', copy.errThemeSlug],
       ['name', copy.errThemeName],
       ['intro', copy.errThemeIntro],
-      ['startDate', copy.errThemeStartDate],
-      ['endDate', copy.errThemeEndDateRequired],
     ]);
-    // An empty end asks for the end, not for an order nothing entered can have.
+    // An empty end beside a start asks for the end, not for an order nothing entered can have.
     expect(issues({ ...values, endDate: '' })).toEqual([['endDate', copy.errThemeEndDateRequired]]);
+  });
+
+  it('takes both dates or neither, one alone asking for the other (#409, ADR-0230 I-2)', () => {
+    expect(themeFormSchema.safeParse({ ...values, startDate: '', endDate: '' }).success).toBe(true);
+    expect(issues({ ...values, startDate: '' })).toEqual([['startDate', copy.errThemeStartDate]]);
+    expect(issues({ ...values, endDate: '' })).toEqual([['endDate', copy.errThemeEndDateRequired]]);
+    // Each says to empty both for a theme with no period.
+    for (const message of [copy.errThemeStartDate, copy.errThemeEndDateRequired]) {
+      expect(message).toContain('두 날짜를 모두 비웁니다');
+    }
   });
 
   it('takes the dates the API takes, from 2000-01-01 to 2100-12-31, and says the range otherwise (owner decision 2026-10-19, second round)', () => {
@@ -110,6 +129,37 @@ describe('themeFormSchema (#81, owner decision 2026-10-19)', () => {
 });
 
 describe('the bodies', () => {
+  it('creates a theme with no period with both dates null (#409)', () => {
+    expect(toCreateThemeBody({ ...values, startDate: '', endDate: '' })).toEqual({
+      slug: '2026-election',
+      name: '선거 주간',
+      intro: '소개',
+      startDate: null,
+      endDate: null,
+    });
+  });
+
+  it('empties a period with both nulls, and gives a theme with none one (#409)', () => {
+    expect(
+      toUpdateThemeBody({ ...themeFormValues(theme), startDate: '', endDate: '' }, theme),
+    ).toEqual({ startDate: null, endDate: null });
+    const undated: AdminTheme = { ...theme, startDate: null, endDate: null, status: 'ongoing' };
+    expect(themeFormValues(undated)).toMatchObject({ startDate: '', endDate: '' });
+    expect(toUpdateThemeBody(themeFormValues(undated), undated)).toBeUndefined();
+    expect(toUpdateThemeBody(values, undated)).toEqual({
+      startDate: '2026-10-20',
+      endDate: '2026-11-03',
+    });
+  });
+
+  it('writes 기간 없음 on the admin screens for a theme with no period', () => {
+    const now = Date.parse('2026-10-19T00:00:00Z');
+    expect(formatAdminThemePeriod({ startDate: null, endDate: null }, now)).toBe(
+      copy.adminThemePeriodNone,
+    );
+    expect(formatAdminThemePeriod(theme, now)).toBe(formatThemePeriod(theme, now));
+  });
+
   it('creates with every field trimmed', () => {
     expect(toCreateThemeBody(values)).toEqual({
       slug: '2026-election',
@@ -278,5 +328,79 @@ describe('who did it (#140, ADR-0086)', () => {
     expect(formatThemeNoticeByline({ createdAt: at, createdBy: former, editedAt: edited })).toBe(
       `${formatKst(at)} · ${copy.postAuthorFormer} · ${copy.adminThemeNoticeEditedAt} ${formatKst(edited)}`,
     );
+  });
+});
+
+describe('대표 주제 (#409, ADR-0230)', () => {
+  const OTHER = '3f2504e0-4f89-11d3-9a0c-0305e82c3302';
+  const set = {
+    themeId: OTHER,
+    themeName: '입시',
+    setAt: '2026-12-13T01:02:03.000Z',
+    setBy: { id: 'admin-2', nickname: null },
+  };
+
+  it('says the theme set, when and by whom, or that none is set', () => {
+    expect(formatThemeMarketRepresentative({ representative: null })).toBe(
+      copy.adminThemeMarketRepresentativeNone,
+    );
+    expect(formatThemeMarketRepresentative({ representative: set })).toBe(
+      `${copy.adminThemeMarketRepresentative}: 입시 · ${formatKst(set.setAt)} · ${themeActorName(set.setBy)}`,
+    );
+    expect(formatThemeMarketThemeCount({ themeCount: 2 })).toBe('주제 2개에 들어 있음');
+  });
+
+  it('offers this theme for a market in two themes or more whose representative is another', () => {
+    expect(canSetRepresentative({ themeCount: 1, representative: null }, ID)).toBe(false);
+    expect(canSetRepresentative({ themeCount: 2, representative: null }, ID)).toBe(true);
+    expect(canSetRepresentative({ themeCount: 3, representative: set }, ID)).toBe(true);
+    expect(
+      canSetRepresentative(
+        { themeCount: 2, representative: { ...set, themeId: ID } },
+        ID.toUpperCase(),
+      ),
+    ).toBe(false);
+  });
+
+  it('says a market no longer in the theme in its words, and the rest as every theme write', () => {
+    expect(
+      representativeWriteErrorMessage(refused('marketId', THEME_REFUSALS.notInTheme.message)),
+    ).toBe(copy.adminThemeMarketRepresentativeNotIn);
+    expect(
+      representativeWriteErrorMessage(
+        new ApiError(404, { code: 'NOT_FOUND', message: 'gone', details: [] }),
+      ),
+    ).toBe(copy.adminThemeNotFound);
+  });
+});
+
+describe('추천 주제 순서 (#409, ADR-0230)', () => {
+  it('says whether the public read shows a theme of the order, and why not', () => {
+    const shown = { publishedAt: '2026-12-13T00:00:00.000Z', publicMarketCount: 1 };
+    expect(featuredThemeVisibility(shown)).toBe('shown');
+    expect(featuredThemeVisibility({ ...shown, publicMarketCount: 0 })).toBe('noMarket');
+    expect(featuredThemeVisibility({ publishedAt: null, publicMarketCount: 0 })).toBe(
+      'unpublished',
+    );
+    expect(FEATURED_VISIBILITY_LABEL).toEqual({
+      shown: copy.adminThemeFeaturedShown,
+      unpublished: copy.adminThemeFeaturedHiddenUnpublished,
+      noMarket: copy.adminThemeFeaturedHiddenNoMarket,
+    });
+  });
+
+  it('moves a theme one place, never off the list', () => {
+    const ids = ['a', 'b', 'c'];
+    expect(moveFeatured(ids, 1, -1)).toEqual(['b', 'a', 'c']);
+    expect(moveFeatured(ids, 1, 1)).toEqual(['a', 'c', 'b']);
+    expect(moveFeatured(ids, 0, -1)).toEqual(ids);
+    expect(moveFeatured(ids, 2, 1)).toEqual(ids);
+    expect(ids).toEqual(['a', 'b', 'c']);
+  });
+
+  it('says an order another admin changed in its words, and the rest as every theme write', () => {
+    const { field, message } = THEME_REFUSALS.featuredOrderChanged;
+    expect(featuredWriteErrorMessage(refused(field, message))).toBe(copy.adminThemeFeaturedChanged);
+    expect(featuredWriteErrorMessage(new Error('boom'))).toBe(copy.errUnknown);
   });
 });

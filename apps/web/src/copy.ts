@@ -2678,41 +2678,45 @@ export const copy = {
     '제목에 쓸 수 없는 낱말이 있습니다: {words}. 이 낱말 없이 고쳐 적어 주세요.',
   errMarketNewsTitleGenreTail: " 장르 이름 '예측시장'은 그대로 쓸 수 있습니다.",
   errMarketNewsGone: '이미 삭제된 소식입니다. 목록을 다시 읽었습니다.',
-  // 관리자 테마 (#81, ADR-0088): 만들기·고치기(주소·이름·소개·기간), 시장 넣기·빼기(제목으로 찾기),
-  // 공지 쓰기·고치기·숨기기, 공개·비공개 전환. 지우는 기능은 없다(ADR-0069 결정 4의 #81 '공개 뒤',
+  // 관리자 주제 (#81, ADR-0088; #409, ADR-0230): 만들기·고치기(주소·이름·소개·기간), 시장 넣기·빼기(제목으로
+  // 찾기), 공지 쓰기·고치기·숨기기, 공개·비공개 전환. 지우는 기능은 없다(ADR-0069 결정 4의 #81 '공개 뒤',
   // 공지는 오너 결정 2026-10-19). 담당자와 시각만 기록에 남고 사유와 다른 운영자의 승인은 받지 않는다
-  // ('기록·승인'). 시각은 한국 시간으로 본다(ADR-0063).
-  adminThemes: '테마',
-  adminThemeCreate: '테마 만들기',
-  adminThemeCreated: '테마를 만들었습니다.',
+  // ('기록·승인'). 시각은 한국 시간으로 본다(ADR-0063). 관리자 화면의 이름은 '주제'다(M15-D3, #409) —
+  // 회원 화면은 주제 표시(#445)까지 '테마' 그대로라, 관리자 글이 회원 화면을 가리킬 때는 '공개 목록·공개
+  // 페이지'처럼 이름 없이 쓴다. 주소(/admin/themes, /themes/…)와 API 경로는 그대로다.
+  adminThemes: '주제',
+  adminThemeCreate: '주제 만들기',
+  adminThemeCreated: '주제를 만들었습니다.',
   adminThemeSlug: '주소',
   // 주소는 만들 때 정하고 공개한 뒤에는 바꾸지 않는다(오너 결정 2026-10-19). 글자는 시장 주소와 같다.
   adminThemeSlugHint:
     '/themes/ 뒤에 붙는 주소입니다. 영문 소문자·숫자·한글·하이픈(-)으로 3~80자이고, 공개한 뒤에는 바꿀 수 없습니다.',
-  adminThemeSlugFixed: '공개한 적이 있는 테마라 주소를 바꿀 수 없습니다.',
+  adminThemeSlugFixed: '공개한 적이 있는 주제라 주소를 바꿀 수 없습니다.',
   adminThemeName: '이름',
   adminThemeIntro: '소개',
   adminThemeStartDate: '시작일',
   adminThemeEndDate: '종료일',
   // 기간의 뜻(오너 결정 2026-10-19): 한국 날짜 단위, 두 날 모두 기간에 든다. 날짜는 2000년 1월 1일부터
-  // 2100년 12월 31일까지(같은 날 2차).
+  // 2100년 12월 31일까지(같은 날 2차). 기간은 선택이다(M15-D3, #409): 두 날짜를 모두 비우면 기간 없는
+  // 주제로 늘 진행 중이고, 한 날짜만 넣을 수는 없다(ADR-0230 I-1·I-2).
   adminThemePeriodHint:
-    '한국 날짜로 넣습니다(2000년 1월 1일~2100년 12월 31일). 시작일 0시부터 진행 중, 종료일 다음 날 0시부터 종료로 보입니다.',
-  adminThemesEmpty: '만든 테마가 없습니다.',
-  adminThemeNotFound: '테마를 찾을 수 없습니다.',
-  adminBackToThemes: '테마 목록으로',
+    '한국 날짜로 넣습니다(2000년 1월 1일~2100년 12월 31일). 시작일 0시부터 진행 중, 종료일 다음 날 0시부터 종료로 보입니다. AI처럼 기간이 없는 주제는 두 날짜를 모두 비워 둡니다 — 늘 진행 중으로 보입니다.',
+  adminThemePeriodNone: '기간 없음',
+  adminThemesEmpty: '만든 주제가 없습니다.',
+  adminThemeNotFound: '주제를 찾을 수 없습니다.',
+  adminBackToThemes: '주제 목록으로',
   adminThemePublished: '공개',
   adminThemeUnpublished: '비공개',
   adminThemePublish: '공개하기',
-  adminThemePublishDone: '테마를 공개했습니다.',
+  adminThemePublishDone: '주제를 공개했습니다.',
   adminThemeUnpublish: '비공개로 돌리기',
-  adminThemeUnpublishTitle: '테마를 비공개로 돌립니다',
+  adminThemeUnpublishTitle: '주제를 비공개로 돌립니다',
   adminThemeUnpublishBody:
-    '비공개로 돌리면 테마 목록·테마 페이지·홈·시장 상세에서 보이지 않습니다. 테마는 지워지지 않고 다시 공개할 수 있습니다. 계속할까요?',
-  adminThemeUnpublishDone: '테마를 비공개로 돌렸습니다.',
+    '비공개로 돌리면 공개 목록·공개 페이지·홈·시장 상세에서 보이지 않습니다. 주제는 지워지지 않고 다시 공개할 수 있습니다. 계속할까요?',
+  adminThemeUnpublishDone: '주제를 비공개로 돌렸습니다.',
   adminThemeViewPublic: '공개 페이지 보기',
   adminThemeEdit: '수정',
-  adminThemeSaved: '테마를 저장했습니다.',
+  adminThemeSaved: '주제를 저장했습니다.',
   adminThemeCreatedBy: '만든 관리자',
   adminThemeCreatedAt: '만든 시각',
   adminThemeUpdatedAt: '고친 시각',
@@ -2721,14 +2725,16 @@ export const copy = {
   // 편성은 자유롭다(ADR-0069 결정 4의 #81 '편성 규칙'): 어느 상태의 시장이든 넣고, 초안 시장은 공개
   // 페이지에 보이지 않으며 공개 조건에도 세지 않는다(오너 결정 2026-10-19 2차). #174부터 검수 중도
   // 그렇고, 개장 예정 시장은 열리기 전에도 공개다(ADR-0093 결정 1의 12). 넣고 빼는 것은 시장의
-  // 규칙·거래·판정·정산을 바꾸지 않는다(N05 §7).
+  // 규칙·거래·판정·정산을 바꾸지 않는다(N05 §7). 여러 주제에 든 시장은 대표 주제 하나를 둔다(M15-D3,
+  // #409) — 주제 하나에만 든 시장은 그 주제가 대표다(ADR-0230 I-4).
   adminThemeMarketsHint:
-    '넣은 시장은 테마 페이지에 시장 카드로 보입니다. 초안·검수 중인 시장은 개장 예정이나 거래 중이 될 때까지 보이지 않고, 공개에 필요한 시장으로도 세지 않습니다. 넣고 빼도 시장의 규칙·거래·판정·정산은 바뀌지 않습니다.',
+    '넣은 시장은 공개 페이지에 시장 카드로 보입니다. 초안·검수 중인 시장은 개장 예정이나 거래 중이 될 때까지 보이지 않고, 공개에 필요한 시장으로도 세지 않습니다. 넣고 빼도 시장의 규칙·거래·판정·정산은 바뀌지 않습니다. 여러 주제에 든 시장은 대표 주제를 하나 정합니다.',
   adminThemeMarketsEmpty: '넣은 시장이 없습니다.',
   adminThemeMarketLinkedAt: '넣음',
   adminThemeMarketUnlink: '빼기',
-  adminThemeMarketUnlinkTitle: '테마에서 시장을 뺍니다',
-  adminThemeMarketUnlinkBody: '빼면 테마 페이지의 시장과 결과에서 보이지 않습니다. 계속할까요?',
+  adminThemeMarketUnlinkTitle: '주제에서 시장을 뺍니다',
+  adminThemeMarketUnlinkBody:
+    '빼면 공개 페이지의 시장과 결과에서 보이지 않습니다. 이 주제가 그 시장의 대표 주제였다면 대표 주제도 함께 없어집니다. 계속할까요?',
   // 공개에는 초안이 아닌 시장이 하나 이상 있어야 한다(오너 결정 2026-10-19, 초안은 세지 않는 것은 같은
   // 날 2차; #174부터 검수 중도 세지 않는다). 공개한 뒤 모두 빼는 것은 된다. 앞의 것은 공개 거절, 뒤의
   // 것은 공개 전의 공개하기 옆 안내.
@@ -2736,17 +2742,46 @@ export const copy = {
     '초안·검수 중이 아닌 시장을 하나 이상 넣어야 공개할 수 있습니다. 초안·검수 중인 시장은 세지 않습니다.',
   adminThemePublishHint:
     '공개하려면 초안·검수 중이 아닌 시장이 하나 이상 들어 있어야 합니다. 초안·검수 중인 시장은 개장 예정이나 거래 중이 된 뒤부터 셉니다.',
-  adminThemeMarketUnlinked: '테마에서 시장을 뺐습니다.',
+  adminThemeMarketUnlinked: '주제에서 시장을 뺐습니다.',
   adminThemeMarketSearchLabel: '넣을 시장 찾기',
   adminThemeMarketSearchSubmit: '찾기',
   adminThemeMarketLink: '넣기',
-  adminThemeMarketLinked: '테마에 시장을 넣었습니다.',
+  adminThemeMarketLinked: '주제에 시장을 넣었습니다.',
   adminThemeMarketAlreadyLinked: '들어 있음',
-  // 테마 공지(ADR-0069 결정 2 #45-8, 결정 4의 #81 '공지'): 커뮤니티 공지와 따로, 테마 페이지 안에만
-  // 보인다. 평문이고 웹 주소는 링크가 되며, 지우지 않고 숨긴다(오너 결정 2026-10-19).
+  // 대표 주제 (#409, ADR-0230; M15-D3): 여러 주제에 든 시장마다 관리자 한 명이 사유 없이 정하고(M15-Q7),
+  // 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 회원 화면의 카드·경로 표시는 #445가 붙인다.
+  adminThemeMarketThemeCountPrefix: '주제',
+  adminThemeMarketThemeCountSuffix: '개에 들어 있음',
+  adminThemeMarketRepresentative: '대표 주제',
+  adminThemeMarketRepresentativeThis: '이 주제가 대표 주제',
+  adminThemeMarketRepresentativeNone: '대표 주제를 정하지 않았습니다.',
+  adminThemeMarketRepresentativeSet: '이 주제를 대표로',
+  adminThemeMarketRepresentativeDone: '대표 주제를 정했습니다.',
+  adminThemeMarketRepresentativeNotIn:
+    '이 주제에 들어 있지 않은 시장입니다. 목록을 다시 읽었습니다.',
+  // 추천 주제 순서 (#409, ADR-0230; M15-D3 '홈 추천 주제 순서는 관리자가 정함'): 관리자 한 명이 사유 없이
+  // 정하고 바꿀 때마다 전후 순서가 기록에 남는다. 공개 읽기(GET /featured-themes)는 공개했고 공개 시장이
+  // 있는 주제만 이 순서로 돌려준다(I-5). 회원 화면(홈의 추천 주제)은 아직 읽지 않는다 — #445가 붙인다.
+  adminThemeFeatured: '추천 주제 순서',
+  adminThemeFeaturedHint:
+    '홈의 추천 주제에 이 순서로 보일 주제입니다(회원 화면은 아직 이 순서를 쓰지 않습니다). 공개하고 공개 시장이 있는 주제만 보입니다.',
+  adminThemeFeaturedEmpty: '추천 주제가 없습니다. 아래 목록에서 넣습니다.',
+  adminThemeFeaturedAdd: '추천에 넣기',
+  adminThemeFeaturedRemove: '추천에서 빼기',
+  adminThemeFeaturedUp: '위로',
+  adminThemeFeaturedDown: '아래로',
+  adminThemeFeaturedPlace: '번째',
+  adminThemeFeaturedBadge: '추천',
+  adminThemeFeaturedShown: '보임',
+  adminThemeFeaturedHiddenUnpublished: '비공개라 보이지 않음',
+  adminThemeFeaturedHiddenNoMarket: '공개 시장이 없어 보이지 않음',
+  adminThemeFeaturedSaved: '추천 주제 순서를 바꿨습니다.',
+  adminThemeFeaturedChanged: '다른 관리자가 추천 주제 순서를 바꿨습니다. 순서를 다시 읽었습니다.',
+  // 주제 공지(ADR-0069 결정 2 #45-8, 결정 4의 #81 '공지'): 커뮤니티 공지와 따로, 주제의 공개 페이지
+  // 안에만 보인다. 평문이고 웹 주소는 링크가 되며, 지우지 않고 숨긴다(오너 결정 2026-10-19).
   adminThemeNotices: '공지',
   adminThemeNoticesHint:
-    '공지는 테마 페이지에 최신순으로 보입니다. 평문이고 http·https 주소는 링크가 됩니다. 고친 공지에는 수정됨이 붙고, 숨긴 공지는 지워지지 않아 다시 보이게 할 수 있습니다.',
+    '공지는 공개 페이지에 최신순으로 보입니다. 평문이고 http·https 주소는 링크가 됩니다. 고친 공지에는 수정됨이 붙고, 숨긴 공지는 지워지지 않아 다시 보이게 할 수 있습니다.',
   adminThemeNoticesEmpty: '쓴 공지가 없습니다.',
   adminThemeNoticeTitle: '제목',
   adminThemeNoticeBody: '내용',
@@ -2756,19 +2791,22 @@ export const copy = {
   adminThemeNoticeSaved: '공지를 고쳤습니다.',
   adminThemeNoticeHide: '숨기기',
   adminThemeNoticeHideTitle: '공지를 숨깁니다',
-  adminThemeNoticeHideBody: '숨기면 테마 페이지에서 보이지 않습니다. 계속할까요?',
+  adminThemeNoticeHideBody: '숨기면 공개 페이지에서 보이지 않습니다. 계속할까요?',
   adminThemeNoticeHidden: '공지를 숨겼습니다.',
   adminThemeNoticeShow: '다시 보이기',
   adminThemeNoticeShown: '공지를 다시 보이게 했습니다.',
   adminThemeNoticeHiddenTag: '숨김',
   adminThemeNoticeEditedAt: '고침',
   errThemeSlug: '주소는 영문 소문자·숫자·한글·하이픈(-)으로 3~80자여야 합니다.',
-  errThemeSlugTaken: '이미 다른 테마가 쓰는 주소입니다.',
+  errThemeSlugTaken: '이미 다른 주제가 쓰는 주소입니다.',
   errThemeName: '이름은 1~100자로 입력해 주세요.',
   errThemeIntro: '소개는 1~5,000자로 입력해 주세요.',
-  errThemeStartDate: '시작일을 입력해 주세요.',
+  // 기간은 두 날짜를 함께 넣거나 모두 비운다(#409, ADR-0230 I-2).
+  errThemeStartDate:
+    '종료일을 넣었으면 시작일도 입력해 주세요. 기간이 없는 주제는 두 날짜를 모두 비웁니다.',
   errThemeStartDateOrder: '시작일은 종료일과 같거나 앞서야 합니다.',
-  errThemeEndDateRequired: '종료일을 입력해 주세요.',
+  errThemeEndDateRequired:
+    '시작일을 넣었으면 종료일도 입력해 주세요. 기간이 없는 주제는 두 날짜를 모두 비웁니다.',
   errThemeEndDate: '종료일은 시작일과 같거나 뒤여야 합니다.',
   errThemeDateRange: '날짜는 2000년 1월 1일부터 2100년 12월 31일 사이로 입력해 주세요.',
   errThemeNoticeTitle: '제목은 1~100자로 입력해 주세요.',
