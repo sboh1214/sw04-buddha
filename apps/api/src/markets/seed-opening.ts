@@ -680,17 +680,6 @@ const requesterProfile = alias(profiles, 'seed_opening_requester');
 const creatorProfile = alias(profiles, 'seed_opening_creator');
 const sameCondition = alias(markets, 'seed_opening_same_condition');
 
-/**
- * `GET /admin/seed-opening/batches/:batchId/reviews`: the batch's pending reviews of markets in
- * REVIEW, the oldest submission first over `(requested_at, id)` ascending, as the 검수 대기 queue
- * pages (`listMarketReviews`), each with the liquidity version its request pins — the payload's
- * `liquidityVersion`, the one the approval's allocation checks; in REVIEW the market's current one,
- * as a market in REVIEW whose request a batch opened takes no new liquidity version (#404, ADR-0226
- * I-9: `pendingBatchPin`) — with the six values and the reason it was recorded with, and its 중복
- * count — the other unfinished markets with the same YES condition (trimmed) and event deadline,
- * none while either is blank (`sameConditionMarkets` in market-review.ts).
- */
-
 /** A review row's liquidity version as the API shows it: Coin as strings, the caps a pair. */
 function liquidityOf<
   T extends {
@@ -710,6 +699,16 @@ function liquidityOf<
   };
 }
 
+/**
+ * `GET /admin/seed-opening/batches/:batchId/reviews`: the batch's pending reviews of markets in
+ * REVIEW, the oldest submission first over `(requested_at, id)` ascending, as the 검수 대기 queue
+ * pages (`listMarketReviews`), each with the liquidity version its request pins — the payload's
+ * `liquidityVersion`, the one the approval's allocation checks; in REVIEW the market's current one,
+ * as a market in REVIEW whose request a batch opened takes no new liquidity version (#404, ADR-0226
+ * I-9: `pendingBatchPin`) — with the six values and the reason it was recorded with, and its 중복
+ * count — the other unfinished markets with the same YES condition (trimmed) and event deadline,
+ * none while either is blank (`sameConditionMarkets` in market-review.ts).
+ */
 export async function listSeedOpeningReviews(
   db: Db,
   batchId: string,

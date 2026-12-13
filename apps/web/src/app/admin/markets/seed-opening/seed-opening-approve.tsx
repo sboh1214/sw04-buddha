@@ -627,7 +627,8 @@ function LiquidityCell({
       </Text>
       {liquidity.m15Rules && (
         <Text wordBreak="break-word" data-testid={`seed-opening-review-${marketId}-supply-caps`}>
-          {copy.marketLiquiditySupplyCaps}: {supplyCapsText(liquidity.supplyCaps)}
+          {copy.marketLiquiditySupplyCaps}:{' '}
+          {supplyCapsText(liquidity.supplyCaps, liquidity.quantity)}
         </Text>
       )}
       <Text color="fg.muted" wordBreak="break-word">

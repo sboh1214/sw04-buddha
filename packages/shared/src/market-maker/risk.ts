@@ -1,3 +1,4 @@
+import { ORDER_QTY_MAX } from '../constants.js';
 import { ORDER_SIDES, OUTCOMES, type OrderSide, type Outcome } from '../enums.js';
 import { type QuoteLadder, type QuoteLevel } from './ladder.js';
 import type { ContractTerms } from '../contract.js';
@@ -544,7 +545,9 @@ export interface BotQuoteChanges {
  * `place` lists the plan's first direction first, best price first in each, which is the order
  * the plan gave the Coin out in (결정 1의 6). #129 cancels (#178), then places in that order. A
  * placement that `checkBotOrder` refuses — the Coin of a cancel not yet done is still locked —
- * ends its direction there, so no farther level goes in ahead of a nearer one.
+ * ends its direction there, so no farther level goes in ahead of a nearer one. What a price still
+ * lacks beyond one order's quantity (`ORDER_QTY_MAX` — only a capped plan's level can, #411) is
+ * placed as several orders at that price, full ones first.
  */
 export function reconcileBotQuotes(
   plan: Pick<PlannedQuotes, 'first' | 'yesBids' | 'noBids'>,
@@ -565,7 +568,9 @@ export function reconcileBotQuotes(
       if (keep < order.qty) cancel.push({ id: order.id, qty: order.qty - keep });
     }
     for (const [priceCoin, qty] of wanted) {
-      if (qty > 0) place.push({ outcome, side: 'buy', priceCoin, qty });
+      for (let left = qty; left > 0; left -= ORDER_QTY_MAX) {
+        place.push({ outcome, side: 'buy', priceCoin, qty: Math.min(left, ORDER_QTY_MAX) });
+      }
     }
   }
   return { cancel, place };

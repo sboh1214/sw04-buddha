@@ -50,6 +50,7 @@ import {
   liquidityReleasesApproval,
   liquidityVersionChanged,
   m15RulesText,
+  standardSupplyCaps,
   supplyCapsText,
 } from '@/lib/market-liquidity';
 import { isSeedScheduled } from '@/lib/market-review';
@@ -119,7 +120,7 @@ export function LiquidityValues({
         >
           <DataList.ItemLabel>{copy.marketLiquiditySupplyCaps}</DataList.ItemLabel>
           <DataList.ItemValue overflowWrap="anywhere">
-            {supplyCapsText(supplyCaps)}
+            {supplyCapsText(supplyCaps, settings.quantity)}
           </DataList.ItemValue>
         </DataList.Item>
       )}
@@ -337,9 +338,11 @@ export function LiquidityDialog({
   // approval (`releaseApproval`), and any later status is stale.
   const [openedStatus] = useState(() => market.status);
   const releases = liquidityReleasesApproval(openedStatus);
+  // The release settings: a first version's suggestions, and for a marked version the supply
+  // caps a save would record now (#411, ADR-0235) — a save recording others is not 'unchanged'.
   const defaults = useQuery({
     queryKey: liquidityDefaultsKey(operatorId),
-    enabled: base === null && operatorId !== undefined,
+    enabled: (base === null || base.m15Rules) && operatorId !== undefined,
     queryFn: async ({ signal }) =>
       unwrap(await api.GET('/api/v1/admin/release-settings', { signal })).data,
   });
@@ -370,7 +373,13 @@ export function LiquidityDialog({
     market.liquidity.current?.version ?? null,
     baseVersion,
   );
-  const draft = liquidityDraft(text, reason, base, m15Rules);
+  const draft = liquidityDraft(
+    text,
+    reason,
+    base,
+    m15Rules,
+    base?.m15Rules === true ? standardSupplyCaps(defaults.data) : undefined,
+  );
   const mutation = useMutation(
     liquidityWriteOptions({
       client: queryClient,

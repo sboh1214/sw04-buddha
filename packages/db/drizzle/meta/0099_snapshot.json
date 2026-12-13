@@ -13751,7 +13751,7 @@
         },
         "market_liquidity_versions_supply_caps_check": {
           "name": "market_liquidity_versions_supply_caps_check",
-          "value": "(\"market_liquidity_versions\".\"supply_increase_cap\" IS NULL AND \"market_liquidity_versions\".\"supply_decrease_cap\" IS NULL) OR (\"market_liquidity_versions\".\"m15_rules\" AND \"market_liquidity_versions\".\"supply_increase_cap\" BETWEEN 1 AND 1000000 AND \"market_liquidity_versions\".\"supply_decrease_cap\" BETWEEN 1 AND 1000000)"
+          "value": "(\"market_liquidity_versions\".\"supply_increase_cap\" IS NULL AND \"market_liquidity_versions\".\"supply_decrease_cap\" IS NULL) OR (\"market_liquidity_versions\".\"m15_rules\" AND \"market_liquidity_versions\".\"supply_increase_cap\" IS NOT NULL AND \"market_liquidity_versions\".\"supply_decrease_cap\" IS NOT NULL AND \"market_liquidity_versions\".\"supply_increase_cap\" BETWEEN 1 AND 1000000 AND \"market_liquidity_versions\".\"supply_decrease_cap\" BETWEEN 1 AND 1000000)"
         },
         "market_liquidity_versions_reason_check": {
           "name": "market_liquidity_versions_reason_check",

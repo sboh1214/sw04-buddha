@@ -113,21 +113,26 @@ describe('유동성 설정 관리자 카드', () => {
     expect(byTestId(html, 'liquidity-history-1-supplyCaps')).toBeUndefined();
   });
 
-  it('shows a marked version’s 공급 상한, read-only (#411)', () => {
+  it('shows a marked version’s 공급 상한 as the bot uses it, read-only (#411)', () => {
     const capped = {
       ...version,
       version: 2,
+      quantity: 20,
       m15Rules: true,
       supplyCaps: { increaseQty: 20, decreaseQty: 100 },
     };
+    // 기본 물량 10 below the recorded 20: the bot posts at most 10 risk-increasing (I-4 4).
+    const small = { ...capped, version: 3, quantity: 10 };
     const html = draw({
       status: 'review',
-      liquidity: { current: capped, openedVersion: null, history: [capped, version] },
+      liquidity: { current: small, openedVersion: null, history: [small, capped, version] },
     });
     expect(byTestId(html, 'liquidity-current-supplyCaps')?.text).toBe(
+      `${copy.marketLiquiditySupplyCaps}YES·NO 쪽마다 위험 증가 10계약 · 위험 감소 100계약, 호가 단계 제한 없음 (위험 증가는 기본 물량까지 — 적힌 상한 20계약)`,
+    );
+    expect(byTestId(html, 'liquidity-history-2-supplyCaps')?.text).toBe(
       `${copy.marketLiquiditySupplyCaps}YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약, 호가 단계 제한 없음`,
     );
-    expect(byTestId(html, 'liquidity-history-2-supplyCaps')?.text).toContain('위험 감소 100계약');
   });
 
   it('keeps a legacy ended market without settings read-only without suggesting a new review', () => {

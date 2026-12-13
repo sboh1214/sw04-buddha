@@ -208,20 +208,30 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
       [20, 100],
       [null, null],
     ]);
-    // The database keeps them a pair, on a marked version, within one order's size.
+    // The database keeps them a pair, on a marked version, within one order's size: a direct
+    // writer that moves the pointer with its version, so only the caps' own check refuses it.
+    const direct = (m15Rules: boolean, increase: number | null, decrease: number | null) =>
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`INSERT INTO market_liquidity_versions (market_id, version, budget_coin,
+          max_loss_coin, b, levels, quantity, safety_ticks, m15_rules, supply_increase_cap,
+          supply_decrease_cap, reason, created_by, created_at) VALUES (${market.id}, 5, 10000,
+          5000, 100, 3, 10, 1, ${m15Rules}, ${increase}, ${decrease}, '원시', ${actorId}, now())`);
+        await tx.execute(sql`UPDATE markets SET current_liquidity_version = 5,
+          content_version = content_version + 1 WHERE id = ${market.id}`);
+      });
     for (const [m15Rules, increase, decrease] of [
       [false, 20, 100],
       [true, 20, null],
+      [true, null, 100],
       [true, 0, 100],
       [true, 20, 1_000_001],
     ] as const) {
-      await expect(
-        t.db.execute(sql`INSERT INTO market_liquidity_versions (market_id, version, budget_coin,
-          max_loss_coin, b, levels, quantity, safety_ticks, m15_rules, supply_increase_cap,
-          supply_decrease_cap, reason, created_by, created_at) VALUES (${market.id}, 5, 10000,
-          5000, 100, 3, 10, 1, ${m15Rules}, ${increase}, ${decrease}, '원시', ${actorId}, now())`),
-      ).rejects.toMatchObject({ cause: { code: '23514' } });
+      await expect(direct(m15Rules, increase, decrease)).rejects.toMatchObject({
+        cause: { code: '23514', constraint: 'market_liquidity_versions_supply_caps_check' },
+      });
     }
+    await direct(true, 20, 100);
+    expect(caps((await readMarketLiquidityHistory(t.db, market.id))[0]!)).toEqual([20, 100]);
   });
 
   it('serializes simultaneous forms with the same base version', async () => {

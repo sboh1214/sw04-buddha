@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { ORDER_QTY_MAX } from '../constants.js';
 import { OUTCOMES, ORDER_SIDES } from '../enums.js';
 import { type LadderSettings, type QuoteLadder, type QuoteLevel, quoteLadder } from './ladder.js';
 import {
@@ -900,6 +901,23 @@ describe('reconcileBotQuotes (#128 줄이거나 취소할 봇 대기 주문)', (
       ),
       RUNS,
     );
+  });
+
+  it('places what a price lacks beyond one order’s quantity as several orders (#411)', () => {
+    // Only a capped plan's level can pass ORDER_QTY_MAX (ADR-0235); each placement stays within.
+    const plan = {
+      first: 'noBids' as const,
+      yesBids: [{ priceCoin: 49, qty: 2 * ORDER_QTY_MAX + 1 }],
+      noBids: [{ priceCoin: 50, qty: ORDER_QTY_MAX }],
+    };
+    expect(reconcileBotQuotes(plan, [live('a', buy('YES', 49, 5))])).toEqual({
+      cancel: [],
+      place: [
+        buy('NO', 50, ORDER_QTY_MAX),
+        buy('YES', 49, ORDER_QTY_MAX),
+        buy('YES', 49, ORDER_QTY_MAX - 4),
+      ],
+    });
   });
 });
 

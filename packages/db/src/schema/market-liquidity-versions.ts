@@ -71,7 +71,7 @@ export const marketLiquidityVersions = pgTable(
     ),
     check(
       'market_liquidity_versions_supply_caps_check',
-      sql`(${t.supplyIncreaseCap} IS NULL AND ${t.supplyDecreaseCap} IS NULL) OR (${t.m15Rules} AND ${t.supplyIncreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.supplyDecreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))})`,
+      sql`(${t.supplyIncreaseCap} IS NULL AND ${t.supplyDecreaseCap} IS NULL) OR (${t.m15Rules} AND ${t.supplyIncreaseCap} IS NOT NULL AND ${t.supplyDecreaseCap} IS NOT NULL AND ${t.supplyIncreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))} AND ${t.supplyDecreaseCap} BETWEEN 1 AND ${sql.raw(String(ORDER_QTY_MAX))})`,
     ),
     check(
       'market_liquidity_versions_reason_check',

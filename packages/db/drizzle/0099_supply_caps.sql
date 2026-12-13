@@ -5,11 +5,12 @@
 -- those of production's 547 OPEN demo markets (ADR-0214) among them — holds none and its market
 -- plans as today, with no UPDATE or backfill (#411 AC4, M15-Q6). The check reads each row once
 -- (all null pass); it keeps the caps a pair, on a marked version only, within one order's size.
+-- Its second branch names both NOT NULL: a NULL cap there would leave the check NULL, a pass.
 -- No market, allocation, ledger, treasury, admin record or release setting is written;
 -- buddha_app's INSERT grant covers the new columns.
 ALTER TABLE "market_liquidity_versions" ADD COLUMN "supply_increase_cap" integer;--> statement-breakpoint
 ALTER TABLE "market_liquidity_versions" ADD COLUMN "supply_decrease_cap" integer;--> statement-breakpoint
-ALTER TABLE "market_liquidity_versions" ADD CONSTRAINT "market_liquidity_versions_supply_caps_check" CHECK (("market_liquidity_versions"."supply_increase_cap" IS NULL AND "market_liquidity_versions"."supply_decrease_cap" IS NULL) OR ("market_liquidity_versions"."m15_rules" AND "market_liquidity_versions"."supply_increase_cap" BETWEEN 1 AND 1000000 AND "market_liquidity_versions"."supply_decrease_cap" BETWEEN 1 AND 1000000));--> statement-breakpoint
+ALTER TABLE "market_liquidity_versions" ADD CONSTRAINT "market_liquidity_versions_supply_caps_check" CHECK (("market_liquidity_versions"."supply_increase_cap" IS NULL AND "market_liquidity_versions"."supply_decrease_cap" IS NULL) OR ("market_liquidity_versions"."m15_rules" AND "market_liquidity_versions"."supply_increase_cap" IS NOT NULL AND "market_liquidity_versions"."supply_decrease_cap" IS NOT NULL AND "market_liquidity_versions"."supply_increase_cap" BETWEEN 1 AND 1000000 AND "market_liquidity_versions"."supply_decrease_cap" BETWEEN 1 AND 1000000));--> statement-breakpoint
 -- market_liquidity_versions_check_insert (0097): 0097's function, and an OPEN market's control
 -- version (`settings`·`increase`, ADR-0127) must also carry the current version's caps unchanged —
 -- the caps come with a version of a draft or a market in review (M15-D20), so a control version

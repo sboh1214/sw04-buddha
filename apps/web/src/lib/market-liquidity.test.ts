@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   RELEASE_REASON_REQUIRED,
   SEED_OPENING_BATCH_REVIEW,
 } from '@buddha/shared';
@@ -15,6 +16,8 @@ import {
   liquidityReleasesApproval,
   liquidityVersionChanged,
   m15RulesText,
+  standardSupplyCaps,
+  supplyCapsText,
 } from './market-liquidity';
 
 const settings = {
@@ -158,6 +161,70 @@ describe('관리자 유동성 설정', () => {
       copy.marketLiquidityM15RulesOn,
       copy.marketLiquidityM15RulesOff,
     ]);
+  });
+
+  it('counts the 공급 상한 a marked save would record, as the server does, once they are read (#411)', () => {
+    const row = (
+      definition: (typeof MARKET_MAKER_SUPPLY_CAP_SETTINGS)[keyof typeof MARKET_MAKER_SUPPLY_CAP_SETTINGS],
+      status: ReleaseSetting['status'],
+      value: unknown,
+    ): ReleaseSetting => ({
+      key: definition.key,
+      label: definition.label,
+      unit: definition.unit,
+      description: definition.description,
+      valueSchema: {},
+      status,
+      value,
+      updatedAt: null,
+      updatedBy: null,
+      approval: definition.approval,
+      pendingRequest: null,
+    });
+    const { increase, decrease } = MARKET_MAKER_SUPPLY_CAP_SETTINGS;
+    const caps = { increaseQty: 20, decreaseQty: 100 };
+    // Any status but 미정 counts; either 미정 is none; not read, missing or invalid is unknown.
+    expect(standardSupplyCaps([row(increase, 'test', 20), row(decrease, 'proposal', 100)])).toEqual(
+      caps,
+    );
+    expect(standardSupplyCaps([row(increase, 'test', 20), row(decrease, 'undecided', null)])).toBe(
+      null,
+    );
+    expect(standardSupplyCaps(undefined)).toBeUndefined();
+    expect(standardSupplyCaps([row(increase, 'test', 20)])).toBeUndefined();
+    expect(standardSupplyCaps([row(increase, 'test', 0), row(decrease, 'test', 100)])).toBe(
+      undefined,
+    );
+
+    const text = liquidityTexts(settings);
+    const markedNone = { ...settings, m15Rules: true, supplyCaps: null };
+    const markedCaps = { ...markedNone, supplyCaps: caps };
+    // A marked version saved while either was 미정: the same values record the caps now.
+    expect(liquidityDraft(text, reason, markedNone, true, caps)).toMatchObject({
+      unchanged: false,
+      ready: true,
+    });
+    expect(liquidityDraft(text, reason, markedNone, true, null).unchanged).toBe(true);
+    expect(liquidityDraft(text, reason, markedCaps, true, caps).unchanged).toBe(true);
+    expect(
+      liquidityDraft(text, reason, markedCaps, true, { ...caps, decreaseQty: 50 }).unchanged,
+    ).toBe(false);
+    // Unknown standard values leave the caps out, as before #411.
+    expect(liquidityDraft(text, reason, markedNone, true).unchanged).toBe(true);
+    // An unmarked save records none, whatever the standard values hold.
+    const unmarked = { ...settings, m15Rules: false, supplyCaps: null };
+    expect(liquidityDraft(text, reason, unmarked, false, caps).unchanged).toBe(true);
+  });
+
+  it('shows the risk-increasing cap as the bot uses it: at most the 기본 물량 (#411)', () => {
+    const caps = { increaseQty: 20, decreaseQty: 100 };
+    expect(supplyCapsText(null, 10)).toBe(copy.marketLiquiditySupplyCapsNone);
+    expect(supplyCapsText(caps, 20)).toBe(
+      'YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약, 호가 단계 제한 없음',
+    );
+    expect(supplyCapsText({ increaseQty: 1_000_000, decreaseQty: 100 }, 20_000)).toBe(
+      'YES·NO 쪽마다 위험 증가 20,000계약 · 위험 감소 100계약, 호가 단계 제한 없음 (위험 증가는 기본 물량까지 — 적힌 상한 1,000,000계약)',
+    );
   });
 
   it('preserves exact Coin integers and rejects a loss limit above the budget', () => {

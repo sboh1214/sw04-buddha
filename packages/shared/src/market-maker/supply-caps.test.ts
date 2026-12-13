@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { ORDER_QTY_MAX } from '../constants.js';
 import { CONTRACT_TERMS } from '../contract.js';
 import { type LadderSettings, type QuoteLevel, quoteLadder } from './ladder.js';
 import { planMarketMakerQuotes } from './m15-rules.js';
@@ -12,6 +13,7 @@ import {
   type RiskLimits,
   orderPnlDelta,
   planBotQuotes,
+  reconcileBotQuotes,
   reservedPnl,
   resultPnl,
   worstLoss,
@@ -215,6 +217,33 @@ describe('planCappedBotQuotes (M15-D19, ADR-0235)', () => {
     expect(total(capped.yesBids)).toBe(SETTINGS.quantity);
     const small = plan(book, [], { caps: { increaseQty: 7, decreaseQty: 100 } });
     expect([total(small.yesBids), total(small.noBids)]).toEqual([7, 7]);
+  });
+
+  it('places a level past one order’s quantity as several orders, each within it', () => {
+    // A flat curve puts every contract at one price: with 10 held NO, the YES side's one level
+    // holds 10 decreasing and 1,000,000 increasing contracts — more than one order may.
+    const book = holding(0, 10, 10n ** 12n);
+    const capped = plan(book, [], {
+      caps: { increaseQty: ORDER_QTY_MAX, decreaseQty: 10 },
+      limits: { maxLoss: 10n ** 12n },
+      settings: { b: 1e20, quantity: ORDER_QTY_MAX },
+    });
+    expect(capped.yesBids).toHaveLength(1);
+    expect(capped.yesBids[0]!.qty).toBe(ORDER_QTY_MAX + 10);
+    const { cancel, place } = reconcileBotQuotes(capped, []);
+    expect(cancel).toEqual([]);
+    expect(place.every((o) => o.qty >= 1 && o.qty <= ORDER_QTY_MAX)).toBe(true);
+    for (const [side, outcome] of [
+      ['yesBids', 'YES'],
+      ['noBids', 'NO'],
+    ] as const) {
+      for (const level of capped[side]) {
+        const placed = place.filter(
+          (o) => o.outcome === outcome && o.priceCoin === level.priceCoin,
+        );
+        expect(placed.reduce((n, o) => n + o.qty, 0)).toBe(level.qty);
+      }
+    }
   });
 
   it('counts pending cancels, ahead of the new contracts or behind them', () => {

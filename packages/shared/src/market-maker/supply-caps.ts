@@ -48,7 +48,10 @@ import { assertWhole } from './validate.js';
 /** What one contract of supply does to the bot's risk. */
 export type SupplyRisk = 'decreasing' | 'increasing';
 
-/** The supply caps of a liquidity version (`market_liquidity_versions.supply_*_cap`): both or none. */
+/**
+ * The supply caps of a liquidity version (`market_liquidity_versions.supply_*_cap`): both or
+ * none.
+ */
 export interface SupplyCaps {
   /** 위험 증가 공급 상한: risk-increasing contracts per side, never above the 기본 물량 (I-4 4). */
   readonly increaseQty: number;

@@ -2,8 +2,10 @@ import {
   type M15RulesMarker,
   type MarketLiquiditySettings,
   type MarketStatus,
+  type MarketSupplyCaps,
   marketLiquiditySettingsInputSchema,
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   type ReleaseSettingStatus,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -101,24 +103,68 @@ export function m15RulesText(m15Rules: boolean): string {
 
 /**
  * A version's 공급 상한 as the admin reads it (#411, ADR-0235): both caps, or 없음 — today's plan.
+ * The risk-increasing one is what the bot uses, min(increase cap, the version's 기본 물량
+ * `quantity`) (ADR-0215 I-4 4), with the recorded cap named when the 기본 물량 is below it.
  */
-export function supplyCapsText(caps: { increaseQty: number; decreaseQty: number } | null): string {
+export function supplyCapsText(caps: MarketSupplyCaps, quantity: number): string {
   if (caps === null) return copy.marketLiquiditySupplyCapsNone;
-  return copy.marketLiquiditySupplyCapsValue
-    .replace('{increase}', caps.increaseQty.toLocaleString('ko-KR'))
-    .replace('{decrease}', caps.decreaseQty.toLocaleString('ko-KR'));
+  const count = (n: number) => n.toLocaleString('ko-KR');
+  const text = copy.marketLiquiditySupplyCapsValue
+    .replace('{increase}', count(Math.min(caps.increaseQty, quantity)))
+    .replace('{decrease}', count(caps.decreaseQty));
+  if (caps.increaseQty <= quantity) return text;
+  return `${text} ${copy.marketLiquiditySupplyCapsBaseBound.replace('{cap}', count(caps.increaseQty))}`;
 }
+
+/**
+ * The supply caps a marked version saved now would record (#411, ADR-0235), from the release
+ * settings the dialog read — both standard values, or null while either is 미정, as the server
+ * reads them (`readSupplyCapStandards`). Undefined when they are unknown (not read, an item
+ * missing or invalid): the dialog's 'unchanged' check then leaves the caps out.
+ */
+export function standardSupplyCaps(
+  rows: readonly ReleaseSetting[] | undefined,
+): MarketSupplyCaps | undefined {
+  if (rows === undefined) return undefined;
+  const values: number[] = [];
+  let undecided = false;
+  for (const definition of [
+    MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase,
+    MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease,
+  ]) {
+    const row = rows.find(({ key }) => key === definition.key);
+    if (row === undefined) return undefined;
+    if (row.status === 'undecided') {
+      undecided = true;
+      continue;
+    }
+    const parsed = definition.schema.safeParse(row.value);
+    if (!parsed.success) return undefined;
+    values.push(parsed.data);
+  }
+  if (undecided) return null;
+  return { increaseQty: values[0]!, decreaseQty: values[1]! };
+}
+
+const sameSupplyCaps = (a: MarketSupplyCaps, b: MarketSupplyCaps): boolean =>
+  a === null || b === null
+    ? a === b
+    : a.increaseQty === b.increaseQty && a.decreaseQty === b.decreaseQty;
 
 /**
  * The dialog's settings, reason and 'M15 운영 규칙' 표시 (#410, ADR-0232) against the current
  * version: `unchanged` when the six settings and the 표시 are the current version's, so the 표시
- * alone is a new version.
+ * alone is a new version — and, when `standardCaps` is known (#411, ADR-0235:
+ * `standardSupplyCaps`), the 공급 상한 the save would record are the current version's too, as
+ * the server's check reads them (a marked save records the standard values, an unmarked none).
  */
 export function liquidityDraft(
   text: LiquidityText,
   reasonText: string,
-  current: (MarketLiquiditySettings & Partial<M15RulesMarker>) | null,
+  current:
+    (MarketLiquiditySettings & Partial<M15RulesMarker> & { supplyCaps?: MarketSupplyCaps }) | null,
   m15Rules = false,
+  standardCaps?: MarketSupplyCaps,
 ): {
   settings: MarketLiquiditySettings | null;
   reason: string;
@@ -161,11 +207,13 @@ export function liquidityDraft(
         }
       : null;
   const { reason, error: reasonError } = reviewReasonDraft(reasonText);
+  const recorded = m15Rules ? standardCaps : null;
   const unchanged =
     settings !== null &&
     current !== null &&
     (current.m15Rules ?? false) === m15Rules &&
-    LIQUIDITY_FIELDS.every((field) => settings[field] === current[field]);
+    LIQUIDITY_FIELDS.every((field) => settings[field] === current[field]) &&
+    (recorded === undefined || sameSupplyCaps(current.supplyCaps ?? null, recorded));
   return {
     settings,
     reason,

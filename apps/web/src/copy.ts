@@ -1120,6 +1120,8 @@ export const copy = {
   marketLiquiditySupplyCapsValue:
     'YES·NO 쪽마다 위험 증가 {increase}계약 · 위험 감소 {decrease}계약, 호가 단계 제한 없음',
   marketLiquiditySupplyCapsNone: '없음 — 지금의 호가 계획(호가 단계·기본 물량)',
+  // The bot's risk-increasing supply is min(cap, 기본 물량): named when the 기본 물량 is smaller.
+  marketLiquiditySupplyCapsBaseBound: '(위험 증가는 기본 물량까지 — 적힌 상한 {cap}계약)',
   marketLiquiditySupplyCapsHint:
     'M15 운영 규칙을 고른 버전에는 저장할 때의 공급 상한 표준값 두 개(위험 증가·위험 감소)가 적힙니다. 하나라도 미정이면 상한 없이 지금의 호가 계획입니다.',
   errMarketLiquidityCoin: '0보다 큰 정수 Coin을 입력해 주세요.',
