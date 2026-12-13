@@ -3217,6 +3217,48 @@ export async function marketCategoryOf(
   return { top, leaf: categories.find((row) => row.parentId === top.id) ?? top };
 }
 
+/** The e2e run's own top-level category with a sub-category (`ensureCategoryTree`). */
+export const E2E_TREE = {
+  top: { slug: 'e2e-tree', nameKo: 'E2E 분류' },
+  sub: { slug: 'e2e-tree-sub', nameKo: 'E2E 하위' },
+} as const;
+
+/**
+ * Makes the e2e run's own top-level category with one sub-category (E2E_TREE), through the admin
+ * API as an operator would (#17), unless an earlier run made them; shown again if hidden. The
+ * seed's tree has no sub-category since ADR-0231 (#408: N07 §2.1's five alone), so the specs that
+ * pick a category at either level — an interest (#57-7), a proposal's wish (ADR-0041) — find this
+ * one (`globalSetup`). It goes last among the top-level ones, behind every position
+ * `topLevelCategory` reads, and no market is filed under it unless a spec asks.
+ */
+export async function ensureCategoryTree(admin: APIRequestContext): Promise<void> {
+  type Row = Category & { isActive: boolean };
+  const list = async () => unwrap<Row[]>(await admin.get('/api/v1/admin/categories'));
+  const ensure = async (
+    { slug, nameKo }: { slug: string; nameKo: string },
+    parentId: number | null,
+  ): Promise<Row> => {
+    let row = (await list()).find((category) => category.slug === slug);
+    if (row === undefined) {
+      row = await unwrap<Row>(
+        await admin.post('/api/v1/admin/categories', {
+          data: { slug, nameKo, parentId, expectedAccountId: await accountIdOf(admin) },
+        }),
+      );
+    }
+    if (!row.isActive) {
+      await unwrap(
+        await admin.post(`/api/v1/admin/categories/${String(row.id)}/show`, {
+          data: { expectedAccountId: await accountIdOf(admin) },
+        }),
+      );
+    }
+    return row;
+  };
+  const top = await ensure(E2E_TREE.top, null);
+  await ensure(E2E_TREE.sub, top.id);
+}
+
 /**
  * A draft through `POST /admin/markets`, left a draft: on no public page, for a spec that checks
  * what a draft does not do (a theme of drafts alone is not published, ADR-0088). The options and

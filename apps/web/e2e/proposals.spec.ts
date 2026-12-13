@@ -12,6 +12,7 @@ import {
   createOpenMarket,
   DEFAULT_JUDGEMENT_TIME_ZONE,
   E2E_PASSWORD,
+  E2E_TREE,
   expect,
   fillTimeInputs,
   freshEmail,
@@ -226,8 +227,14 @@ test.describe('시장 제안', () => {
     const question = `E2E 제안 ${tag}: 연말까지 발표될까?`;
     await fillForm(page, question, koreanDateIn(2));
     await page.getByTestId('proposal-background').fill('배경 설명입니다.');
-    // The first parent, which has sub-categories: a wish the form takes at either level.
-    await page.getByTestId('proposal-category').selectOption({ index: 1 });
+    // A parent that has a sub-category — the run's own (E2E_TREE; the seed's five have none since
+    // ADR-0231): a wish the form takes at either level.
+    const tree = (await (await request.get('/api/v1/categories')).json()) as {
+      data: { id: number; slug: string }[];
+    };
+    const wish = tree.data.find((row) => row.slug === E2E_TREE.top.slug);
+    expect(wish, 'the global setup makes E2E_TREE').toBeDefined();
+    await page.getByTestId('proposal-category').selectOption({ value: String(wish!.id) });
     await page.getByTestId('proposal-submit').click();
     await expect(page.getByText(copy.proposalSubmitted)).toBeVisible();
 

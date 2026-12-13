@@ -1,6 +1,7 @@
 import { type FullConfig, request } from '@playwright/test';
 import {
   awaitOwnStartGrant,
+  ensureCategoryTree,
   ensureDisputeWindow,
   ensureOrderSettings,
   ensureRegrantSettings,
@@ -61,6 +62,10 @@ import { marketMakerE2eProfile, prepareMarketMakerTestProfile } from './market-m
  * notifications.spec.ts' rows among them — so each stays as the database holds it, 미정 on a fresh
  * one (release-settings.spec.ts reads them as they are).
  *
+ * And a category tree of the run's own (`ensureCategoryTree`): a top-level category with a
+ * sub-category, which the seed's five have none of since ADR-0231 (#408), for the specs that pick
+ * a category at either level. Made once, through the admin API; a later run finds it.
+ *
  * Before any test, so no spec writes a setting while another reads it:
  * release-settings.spec.ts reads the whole list once and holds the screen to it. The values stay
  * in the database for the runs after this one (README '테스트').
@@ -78,6 +83,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     await ensureDisputeWindow(admins);
     await ensureRegrantSettings(admins, await ensureStartCoin(admins));
     await ensureOrderSettings(admins);
+    await ensureCategoryTree(context);
     await awaitOwnStartGrant(context);
     await awaitOwnStartGrant(approver);
     await prepareMarketMakerTestProfile(context, approver, profile);

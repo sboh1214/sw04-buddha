@@ -476,7 +476,7 @@ test.describe('가입 직후 온보딩 (#58)', () => {
     const parent = categories.find((row) => row.parentId === null);
     const child = categories.find((row) => row.parentId !== null && row.parentId !== parent?.id);
     if (parent === undefined || child === undefined) {
-      throw new Error('the seeded categories are missing: run `pnpm db:seed`');
+      throw new Error('no sub-category: run `pnpm db:seed` and the global setup (E2E_TREE)');
     }
     await expect(page.getByTestId('interests-save')).toBeDisabled();
     await page.getByTestId(`interest-${parent.slug}`).click();
