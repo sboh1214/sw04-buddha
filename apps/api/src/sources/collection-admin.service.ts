@@ -57,7 +57,7 @@ type SourceField = (typeof SOURCE_FIELDS)[number];
  * UPDATE: the id never changes), reads the database clock (`clockTimestamp`) and, when something
  * changed, updates the row with the admin and that time and writes one `admin_actions` row
  * (`allowed_source_*` / `interest_keyword_*`, target `allowed_source` / `interest_keyword` and the
- * id) with the values before and after. A value it has already writes nothing. A new source or
+ * id) with the values before and after. A value it already holds writes nothing. A new source or
  * keyword starts on (ADR-0233 I-6); the seed's suggested sources start off (M15-Q3).
  *
  * A category is any there is, hidden or turned off for the generator included — whether the

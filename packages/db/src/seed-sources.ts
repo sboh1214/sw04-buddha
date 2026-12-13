@@ -55,7 +55,7 @@ function official(
  * no official body's (seed-sources.test.ts derives the counts from the seed markets). Private
  * companies, foreign bodies, associations and press outlets the seed cites are not on it. Every
  * row goes in turned off: turning one on is the owner's step once the list is confirmed and its
- * address written (LAUNCH-CHECKLIST '허용 출처 확인'). Methods and intervals are proposals.
+ * address written (LAUNCH-CHECKLIST '허용 출처 초기 목록 확인'). Methods and intervals are proposals.
  */
 export const SUGGESTED_SOURCES: readonly SuggestedSource[] = [
   // The forty official bodies, most cited first: host, name, category, method, interval.
