@@ -145,6 +145,8 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   theme_notice_update: 'theme records stay as they are (145-10, 145-13)',
   theme_notice_hide: 'theme records stay as they are (145-10, 145-13)',
   theme_notice_show: 'theme records stay as they are (145-10, 145-13)',
+  theme_market_representative: 'theme records stay as they are (145-10, 145-13)',
+  theme_featured_order: 'theme records stay as they are (145-10, 145-13)',
   category_create: 'the category list: its own change records on /admin/categories (145-10)',
   category_rename: 'the category list: its own change records on /admin/categories (145-10)',
   category_reorder: 'the category list: its own change records on /admin/categories (145-10)',

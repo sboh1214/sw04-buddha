@@ -13,6 +13,7 @@ import {
 } from '@/lib/themes';
 import { applyMarket } from './use-admin-markets';
 import {
+  ADMIN_FEATURED_THEMES_KEY,
   ADMIN_THEMES_KEY,
   adminThemeKey,
   adminThemeMarketsKey,
@@ -35,6 +36,8 @@ import {
 
 const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const MARKET_ID = '9c858901-8a57-4791-81fe-4c455b099bc9';
+/** Another theme the market is in (#409): its admin rows name the market's representative. */
+const OTHER_THEME_ID = '7b1e4c52-2d3a-4f6e-9b8c-0a1d2e3f4a5b';
 
 const ok = (data: unknown) => ({
   data: { data, meta: { nextCursor: null } },
@@ -107,6 +110,7 @@ const theme: AdminTheme = {
   intro: '소개',
   createdBy: { id: 'admin-1', nickname: '운영자' },
   notices: [],
+  featuredPosition: null,
 };
 
 /** A client holding one entry of each theme read, none mounted. */
@@ -121,6 +125,7 @@ function heldClient() {
     themeMarketsKey(ID),
     ADMIN_THEMES_KEY,
     adminThemeMarketsKey(ID),
+    ADMIN_FEATURED_THEMES_KEY,
   ]) {
     queryClient.setQueryData(key, { held: true });
   }
@@ -132,6 +137,7 @@ function heldClient() {
 describe('what an admin theme write marks', () => {
   it('seeds the theme and marks the admin list and every public theme read, not the cards', async () => {
     const { queryClient, invalidated } = heldClient();
+    queryClient.setQueryData(adminThemeMarketsKey(OTHER_THEME_ID), { held: true });
     await applyAdminTheme(queryClient, theme);
     expect(queryClient.getQueryData(adminThemeKey(ID))).toEqual(theme);
     for (const key of [
@@ -146,7 +152,10 @@ describe('what an admin theme write marks', () => {
     }
     // A name, a period, a notice or the publication moves no card.
     expect(invalidated(themeMarketsKey(ID))).toBe(false);
-    expect(invalidated(adminThemeMarketsKey(ID))).toBe(false);
+    // The admin's market rows name each market's representative theme (#409): a rename moves
+    // them, in this theme's list and in the market's other themes'.
+    expect(invalidated(adminThemeMarketsKey(ID))).toBe(true);
+    expect(invalidated(adminThemeMarketsKey(OTHER_THEME_ID))).toBe(true);
     // Marked, never written: the public entries keep what they held until they ask again.
     expect(queryClient.getQueryData(themeKey(ID))).toEqual({ held: true });
   });
@@ -171,6 +180,9 @@ describe('what an admin theme write marks', () => {
     for (const key of [themeMarketsKey(ID), themeResultsKey(ID), adminThemeMarketsKey(ID)]) {
       expect(invalidated(key), JSON.stringify(key)).toBe(true);
     }
+    // 추천 주제 순서 (#409): whether the public read shows a theme hangs on its public markets,
+    // which a market's status decides — a draft approved, or a market reverted to one.
+    expect(invalidated(ADMIN_FEATURED_THEMES_KEY)).toBe(true);
     // The list, the page and the links hold nothing of a market's own.
     expect(invalidated(THEME_LIST_KEY)).toBe(false);
     expect(invalidated(themeKey(ID))).toBe(false);

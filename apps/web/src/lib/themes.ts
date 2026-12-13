@@ -2,6 +2,7 @@ import {
   THEME_RESULT_STATUSES,
   koreanDateAt,
   type MarketStatus,
+  type ThemePeriod,
   type ThemeStatus,
 } from '@buddha/shared';
 import { type QueryClient } from '@tanstack/react-query';
@@ -297,12 +298,12 @@ function dateParts(date: string): { year: number; month: number; day: number } {
  * This year is the Korean date's at `now`, which the caller takes from the read that brought the
  * theme (the query's `dataUpdatedAt`) rather than from the clock in a render: the server's HTML
  * and the hydrating browser then write the same text, as the home's countdowns are measured
- * against their read (app/page.tsx).
+ * against their read (app/page.tsx). Null for a theme with no period (#409).
  */
-export function formatThemePeriod(
-  period: { startDate: string; endDate: string },
-  now: number,
-): string {
+export function formatThemePeriod(period: ThemePeriod, now: number): string | null {
+  // A theme with no period (#409, ADR-0230) has no line to write: null, and the caller leaves
+  // its period out — no new words on a member screen until the topic display (#445).
+  if (period.startDate === null || period.endDate === null) return null;
   const thisYear = Number(koreanDateAt(now).slice(0, 4));
   const start = dateParts(period.startDate);
   const end = dateParts(period.endDate);

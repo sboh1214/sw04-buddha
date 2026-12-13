@@ -122,6 +122,10 @@ describe('formatThemePeriod (owner decisions 2026-10-19)', () => {
     );
   });
 
+  it('writes nothing for a theme with no period, which shows its status alone (#409, ADR-0230)', () => {
+    expect(formatThemePeriod({ startDate: null, endDate: null }, IN_2026)).toBeNull();
+  });
+
   it('writes a one-day theme as its one date', () => {
     expect(formatThemePeriod({ startDate: '2026-10-20', endDate: '2026-10-20' }, IN_2026)).toBe(
       '10월 20일',

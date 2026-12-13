@@ -13,7 +13,7 @@ import {
   type ThemeResultStatus,
   type ThemeSummary,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import { tupleKeysetPredicate } from '../common/keyset.js';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
@@ -96,6 +96,37 @@ export class ThemesService {
           ? themeListCursor(page.today, { rank: last.rank, key: last.key, id: last.theme.id })
           : null,
     };
+  }
+
+  /**
+   * `GET /featured-themes` (#409, ADR-0230): the recommended themes (추천 주제) in the order an
+   * admin set (`themes.featured_position`, 1 first), each as a list row — the themes of that
+   * order that are published and hold a public market (the publish's own rule, read at every
+   * answer since a published theme may lose its markets; ADR-0230 I-5). Unpaginated: the admin
+   * names the whole order in one write (`FEATURED_THEMES_MAX`). Nothing on a member screen reads
+   * it yet: the home's 추천 주제 are #445's.
+   */
+  async listFeatured(): Promise<ThemeSummary[]> {
+    const { themes, themeMarkets, markets } = schema;
+    const now = await clockTimestamp(this.db);
+    const rows = await this.db
+      .select()
+      .from(themes)
+      .where(
+        and(
+          isNotNull(themes.featuredPosition),
+          isNotNull(themes.publishedAt),
+          exists(
+            this.db
+              .select({ one: sql`1` })
+              .from(themeMarkets)
+              .innerJoin(markets, eq(markets.id, themeMarkets.marketId))
+              .where(and(eq(themeMarkets.themeId, themes.id), isPublicMarket())),
+          ),
+        ),
+      )
+      .orderBy(asc(themes.featuredPosition));
+    return rows.map((row) => toThemeSummary(row, now));
   }
 
   /**

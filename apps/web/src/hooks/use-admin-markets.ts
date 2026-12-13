@@ -35,7 +35,7 @@ import {
 import { marketNewsKey } from '@/lib/market-news';
 import { relatedSearchQuery } from '@/lib/related-markets';
 import { THEME_MARKETS_KEY, THEME_RESULTS_KEY } from '@/lib/themes';
-import { ADMIN_THEME_MARKETS_KEY } from './use-admin-themes';
+import { ADMIN_FEATURED_THEMES_KEY, ADMIN_THEME_MARKETS_KEY } from './use-admin-themes';
 import { ADMIN_RECONCILIATION_KEY } from './use-reconciliation';
 import { adminMarketMakerKey } from './use-admin-market-maker';
 import { ADMIN_MARKET_WORK_KEY } from './use-admin-market-work';
@@ -656,6 +656,8 @@ export function useMarketFills(id: string, enabled: boolean) {
  * and its results (`['themes', 'results', id]`) show a market's title and status — which decide
  * whether it is a result at all — and the admin's theme market lists badge each market's status.
  * Which themes hold this market is the server's to say, so every one of those lists is marked.
+ * So is the admin's 추천 주제 순서 (#409, ADR-0230): each theme in it says whether the public read
+ * shows it, which needs a public market — a draft approved, or reverted to one, moves that count.
  *
  * Not 남발 (PLAN 11.5): `refetchType` stays at its default `'active'`, so a list page that is
  * not mounted is only marked, and its next mount is the request.
@@ -691,6 +693,7 @@ export function invalidateMarket(queryClient: QueryClient, id: string) {
     queryClient.invalidateQueries({ queryKey: THEME_MARKETS_KEY }),
     queryClient.invalidateQueries({ queryKey: THEME_RESULTS_KEY }),
     queryClient.invalidateQueries({ queryKey: ADMIN_THEME_MARKETS_KEY }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_FEATURED_THEMES_KEY }),
   ]);
 }
 

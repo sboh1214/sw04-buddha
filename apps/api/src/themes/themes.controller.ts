@@ -53,7 +53,8 @@ export class ThemesController {
     summary:
       'Published themes: ongoing ones by the soonest end, then upcoming ones by the soonest ' +
       'start, then ended ones by the latest end; status narrows them to one of the three, read ' +
-      'on the Korean date (both dates of the period are in it)',
+      'on the Korean date (both dates of the period are in it). A theme with no period has ' +
+      'null dates and is ongoing, after the dated ongoing ones',
   })
   @ApiPageOf(themeSummarySchema)
   @ApiErrors('VALIDATION_ERROR')
@@ -114,6 +115,30 @@ export class ThemesController {
   ): Promise<ApiPage<ThemeResult>> {
     const { items, nextCursor } = await this.themes.listResults(id, query.cursor, query.limit);
     return new ApiPage(items, { nextCursor });
+  }
+}
+
+/**
+ * 추천 주제 (#409, ADR-0230; M15-D3 '홈 추천 주제 순서는 관리자가 정함') in public, signed out
+ * too: a path of its own, since `GET /themes/featured` would be `GET /themes/:idOrSlug` for a
+ * theme whose slug is `featured` — a slug the operator may already have chosen.
+ */
+@ApiTags('themes')
+@Controller('featured-themes')
+export class FeaturedThemesController {
+  constructor(private readonly themes: ThemesService) {}
+
+  @Get()
+  @ApiOperation({
+    operationId: 'listFeaturedThemes',
+    summary:
+      'The recommended themes in the order an admin set, each published and holding a public ' +
+      'market (the others of the order are left out); a theme with no period has null dates ' +
+      'and is ongoing',
+  })
+  @ApiData(themeSummarySchema.array())
+  listFeaturedThemes(): Promise<ThemeSummary[]> {
+    return this.themes.listFeatured();
   }
 }
 

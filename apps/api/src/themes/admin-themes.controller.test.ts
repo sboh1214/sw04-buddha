@@ -23,6 +23,7 @@ import {
 import {
   PUBLIC_MARKET_STATUSES,
   koreanDateAt,
+  type AdminFeaturedTheme,
   type AdminTheme,
   type AdminThemeMarket,
   type AdminThemeSummary,
@@ -32,10 +33,35 @@ import { randomUUID } from 'node:crypto';
 import { asc, eq, like } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
+import type * as Clock from '../infra/db/clock.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { waitForLockWaiter } from '../test/wait.js';
 import { ThemeAdminService } from './theme-admin.service.js';
 import { dateOfEpochDay, epochDayOf } from './theme-rows.js';
+
+/**
+ * The database clock as the services read it (`clockTimestamp`), moved by `clock.shiftMs` — a
+ * negative shift is a clock that stepped back — and, for the next read alone, held after it by
+ * `clock.hold`: a write that has read its clock and not yet written (#409).
+ */
+const clock = vi.hoisted(() => ({
+  shiftMs: 0,
+  hold: null as (() => Promise<void>) | null,
+}));
+vi.mock('../infra/db/clock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof Clock>();
+  return {
+    ...actual,
+    clockTimestamp: async (tx: Clock.StatementExecutor) => {
+      const read = new Date((await actual.clockTimestamp(tx)).getTime() + clock.shiftMs);
+      const hold = clock.hold;
+      clock.hold = null;
+      await hold?.();
+      return read;
+    },
+  };
+});
 
 const ORIGIN = 'http://localhost:3000';
 const jsonHeaders = { origin: ORIGIN, 'content-type': 'application/json' };
@@ -58,6 +84,8 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     await t?.close(); // undefined when beforeAll timed out waiting for the file lock
   });
   beforeEach(async () => {
+    clock.shiftMs = 0;
+    clock.hold = null;
     await t.reset();
     admin = await signUpTestUser(t);
     other = await signUpTestUser(t);
@@ -83,11 +111,11 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     [admin, other, member].find((user) => user.cookie === cookie)?.id;
   /**
    * A request as the screen sends it. A write names the admin on screen (ADR-0092) — the cookie's
-   * own account unless `shown` says another, `null` for none: in the body of a POST or a PATCH
-   * (the bodiless transitions too), in the query of a DELETE.
+   * own account unless `shown` says another, `null` for none: in the body of a POST, a PATCH or a
+   * PUT (the bodiless transitions too), in the query of a DELETE.
    */
   const send = (
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     url: string,
     payload?: object,
     /** `null` for a visitor with no session; the admin's by default. */
@@ -96,7 +124,7 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
   ) => {
     const named = method === 'GET' || shown == null ? undefined : shown;
     const body =
-      (method === 'POST' || method === 'PATCH') && named !== undefined
+      (method === 'POST' || method === 'PATCH' || method === 'PUT') && named !== undefined
         ? { ...payload, expectedAccountId: named }
         : payload;
     const query =
@@ -308,8 +336,8 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     // After the period, too (ADR-0069 decision 4, '끝난 뒤에도 편성 수정'): moved into the past, it
     // is 종료 and still edited.
     const past = {
-      startDate: shift(theme.startDate, -30),
-      endDate: shift(theme.startDate, -20),
+      startDate: shift(theme.startDate!, -30),
+      endDate: shift(theme.startDate!, -20),
     };
     const moved = await send('PATCH', `/admin/themes/${theme.id}`, past);
     expect(data<AdminTheme>(moved)).toMatchObject({ ...past, status: 'ended' });
@@ -326,8 +354,8 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
 
   it('checks a period half sent alone against the other as stored, naming the half sent', async () => {
     const theme = await create();
-    const late = shift(theme.endDate, 1);
-    const early = shift(theme.startDate, -1);
+    const late = shift(theme.endDate!, 1);
+    const early = shift(theme.startDate!, -1);
     const startAfterEnd = await send('PATCH', `/admin/themes/${theme.id}`, { startDate: late });
     expect(startAfterEnd.statusCode).toBe(400);
     // The words of THEME_REFUSALS, which the edit form reads to say which half is out of order.
@@ -895,6 +923,9 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
       ['PATCH', `/admin/themes/${theme.id}/notices/${notice.id}`, { title: '바꿈' }],
       ['POST', `/admin/themes/${theme.id}/notices/${notice.id}/hide`, undefined],
       ['POST', `/admin/themes/${theme.id}/notices/${notice.id}/show`, undefined],
+      ['GET', '/admin/themes/featured', undefined],
+      ['PUT', '/admin/themes/featured', { themeIds: [theme.id], expectedThemeIds: [] }],
+      ['PUT', `/admin/themes/${theme.id}/markets/${linked.id}/representative`, undefined],
     ] as const;
     const recorded = await types();
     for (const [method, url, payload] of routes) {
@@ -942,6 +973,8 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
       ['PATCH', `/admin/themes/${theme.id}/notices/${notice.id}`, { title: '바꿈' }],
       ['POST', `/admin/themes/${theme.id}/notices/${notice.id}/hide`, undefined],
       ['POST', `/admin/themes/${theme.id}/notices/${notice.id}/show`, undefined],
+      ['PUT', '/admin/themes/featured', { themeIds: [theme.id], expectedThemeIds: [] }],
+      ['PUT', `/admin/themes/${theme.id}/markets/${linked.id}/representative`, undefined],
     ] as const;
     const recorded = await actions();
     const before = {
@@ -959,7 +992,7 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
       const unnamed = await send(
         method,
         url,
-        method === 'POST' && payload === undefined ? {} : payload,
+        (method === 'POST' || method === 'PUT') && payload === undefined ? {} : payload,
         admin.cookie,
         null,
       );
@@ -988,5 +1021,515 @@ describe.skipIf(!hasTestInfra)('themes for admins (integration)', () => {
     );
     expect(published.statusCode, published.body).toBe(200);
     expect((await actions()).at(-1)).toMatchObject({ type: 'theme_publish', adminId: other.id });
+  });
+  // ---- #409 (ADR-0230): 주제 with no period, 대표 주제, 추천 주제 순서 ------------------------------
+
+  it('creates a theme with no period, both dates absent or null, and refuses a lone date naming the missing one (#409)', async () => {
+    const ai = await send('POST', '/admin/themes', {
+      slug: 'topic-ai',
+      name: 'AI',
+      intro: 'AI 질문 모음',
+    });
+    expect(ai.statusCode, ai.body).toBe(201);
+    const created = data<AdminTheme>(ai);
+    expect(created).toMatchObject({
+      name: 'AI',
+      startDate: null,
+      endDate: null,
+      status: 'ongoing',
+      publishedAt: null,
+      featuredPosition: null,
+    });
+    const [record] = await actions();
+    expect(record).toMatchObject({
+      type: 'theme_create',
+      targetId: created.id,
+      payload: {
+        slug: 'topic-ai',
+        name: 'AI',
+        intro: 'AI 질문 모음',
+        startDate: null,
+        endDate: null,
+      },
+    });
+    const nulls = await send('POST', '/admin/themes', {
+      slug: 'nvidia',
+      name: '엔비디아',
+      intro: '소개',
+      startDate: null,
+      endDate: null,
+    });
+    expect(nulls.statusCode).toBe(201);
+    const { startDate, endDate } = await period();
+    for (const [body, missing] of [
+      [{ startDate }, 'endDate'],
+      [{ endDate }, 'startDate'],
+      [{ startDate, endDate: null }, 'endDate'],
+      [{ startDate: null, endDate }, 'startDate'],
+    ] as const) {
+      const res = await send('POST', '/admin/themes', {
+        slug: 'lone-date',
+        name: '테마',
+        intro: '소개',
+        ...body,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(errorOf(res).details).toEqual([
+        {
+          path: [missing],
+          message: missing === 'startDate' ? 'required with endDate' : 'required with startDate',
+        },
+      ]);
+    }
+    expect(await types()).toEqual(['theme_create', 'theme_create']);
+  });
+
+  it('gives a dated theme no period and a theme with none a period, both dates together, recorded before and after (#409)', async () => {
+    const theme = await create();
+    const cleared = await send('PATCH', `/admin/themes/${theme.id}`, {
+      startDate: null,
+      endDate: null,
+    });
+    expect(cleared.statusCode, cleared.body).toBe(200);
+    expect(data<AdminTheme>(cleared)).toMatchObject({
+      startDate: null,
+      endDate: null,
+      status: 'ongoing',
+    });
+    expect((await actions()).at(-1)).toMatchObject({
+      type: 'theme_update',
+      payload: {
+        before: { startDate: theme.startDate, endDate: theme.endDate },
+        after: { startDate: null, endDate: null },
+      },
+    });
+    // One half alone: against the stored halves, naming the one the result would lack.
+    const { startDate, endDate } = await period();
+    const lone = await send('PATCH', `/admin/themes/${theme.id}`, { startDate });
+    expect(errorOf(lone).details).toEqual([
+      { path: ['endDate'], message: 'required with startDate' },
+    ]);
+    const restored = await send('PATCH', `/admin/themes/${theme.id}`, { startDate, endDate });
+    expect(data<AdminTheme>(restored)).toMatchObject({ startDate, endDate, status: 'ongoing' });
+    const half = await send('PATCH', `/admin/themes/${theme.id}`, { endDate: null });
+    expect(errorOf(half).details).toEqual([
+      { path: ['endDate'], message: 'required with startDate' },
+    ]);
+    const both = await send('PATCH', `/admin/themes/${theme.id}`, { startDate: null, endDate });
+    expect(errorOf(both).details).toEqual([
+      { path: ['startDate'], message: 'required with endDate' },
+    ]);
+    expect(await types()).toEqual(['theme_create', 'theme_update', 'theme_update']);
+    // The database holds the rule too: never one date alone.
+    await expect(
+      t.db.update(schema.themes).set({ endDate: null }).where(eq(schema.themes.id, theme.id)),
+    ).rejects.toThrow();
+  });
+
+  it('sets a market’s representative theme among the themes it is in, one at a time, recorded before and after (#409)', async () => {
+    // Neither theme is published: a link to one counts, and it may be the representative too
+    // (ADR-0230 I-10).
+    const first = await create({ name: '수능' });
+    const second = await create({ name: '입시' });
+    const linked = await market();
+    const alone = await market();
+    for (const theme of [first, second]) {
+      await createThemeMarket(t.db, {
+        themeId: theme.id,
+        marketId: linked.id,
+        createdBy: admin.id,
+      });
+    }
+    await createThemeMarket(t.db, { themeId: first.id, marketId: alone.id, createdBy: admin.id });
+    const marketBefore = await t.db
+      .select()
+      .from(schema.markets)
+      .where(eq(schema.markets.id, linked.id));
+    const rowOf = (rows: AdminThemeMarket[], id: string) => rows.find((row) => row.id === id)!;
+
+    // Before any is set: how many themes each is in, and none set.
+    const listed = data<AdminThemeMarket[]>(await send('GET', `/admin/themes/${first.id}/markets`));
+    expect(rowOf(listed, linked.id)).toMatchObject({ themeCount: 2, representative: null });
+    expect(rowOf(listed, alone.id)).toMatchObject({ themeCount: 1, representative: null });
+
+    const url = (themeId: string, marketId: string) =>
+      `/admin/themes/${themeId}/markets/${marketId}/representative`;
+    const set = await send('PUT', url(first.id, linked.id));
+    expect(set.statusCode, set.body).toBe(200);
+    const nickname = await nicknameOf(admin.id);
+    const afterSet = rowOf(data<AdminThemeMarket[]>(set), linked.id);
+    expect(afterSet.representative).toMatchObject({
+      themeId: first.id,
+      themeName: '수능',
+      setBy: { id: admin.id, nickname },
+    });
+    let records = await actions();
+    expect(records.at(-1)).toMatchObject({
+      adminId: admin.id,
+      type: 'theme_market_representative',
+      targetType: 'theme',
+      targetId: first.id,
+      payload: { marketId: linked.id, before: null, after: first.id },
+    });
+    expect(records.at(-1)!.createdAt.toISOString()).toBe(afterSet.representative!.setAt);
+    // The other theme's list says the same representative.
+    const fromSecond = data<AdminThemeMarket[]>(
+      await send('GET', `/admin/themes/${second.id}/markets`),
+    );
+    expect(rowOf(fromSecond, linked.id).representative?.themeId).toBe(first.id);
+
+    // The same again changes nothing; another admin moves it, and the first is cleared.
+    expect((await send('PUT', url(first.id, linked.id))).statusCode).toBe(200);
+    expect((await actions()).length).toBe(records.length);
+    const moved = await send('PUT', url(second.id, linked.id), undefined, other.cookie);
+    expect(rowOf(data<AdminThemeMarket[]>(moved), linked.id).representative).toMatchObject({
+      themeId: second.id,
+      setBy: { id: other.id },
+    });
+    records = await actions();
+    expect(records.at(-1)).toMatchObject({
+      adminId: other.id,
+      type: 'theme_market_representative',
+      targetId: second.id,
+      payload: { marketId: linked.id, before: first.id, after: second.id },
+    });
+    const links = await t.db
+      .select()
+      .from(schema.themeMarkets)
+      .where(eq(schema.themeMarkets.marketId, linked.id));
+    expect(
+      links.filter((link) => link.representativeAt !== null).map((link) => link.themeId),
+    ).toEqual([second.id]);
+
+    // Not in the theme: refused naming the market; an unknown market is NOT_FOUND naming it.
+    const outside = await send('PUT', url(second.id, alone.id));
+    expect(outside.statusCode).toBe(400);
+    expect(errorOf(outside).details).toEqual([
+      { path: ['marketId'], message: 'not in this theme' },
+    ]);
+    const unknown = await send('PUT', url(first.id, randomUUID()));
+    expect(unknown.statusCode).toBe(404);
+    expect(errorOf(unknown).details?.map((detail) => detail.path)).toEqual([['marketId']]);
+    expect((await send('PUT', url(randomUUID(), linked.id))).statusCode).toBe(404);
+    // A market in one theme may have it set too (ADR-0230 I-4).
+    expect((await send('PUT', url(first.id, alone.id))).statusCode).toBe(200);
+    expect((await actions()).length).toBe(records.length + 1);
+
+    // Taking the market out of its representative theme clears it, recorded beside the unlink.
+    const unlinked = await send('DELETE', `/admin/themes/${second.id}/markets/${linked.id}`);
+    expect(unlinked.statusCode).toBe(200);
+    const tail = (await actions()).slice(-2);
+    expect(tail.map((row) => [row.type, row.payload])).toEqual([
+      ['theme_market_unlink', { themeId: second.id, marketId: linked.id }],
+      ['theme_market_representative', { marketId: linked.id, before: second.id, after: null }],
+    ]);
+    const left = data<AdminThemeMarket[]>(await send('GET', `/admin/themes/${first.id}/markets`));
+    // No other theme becomes it: the market is in one theme now, with none set.
+    expect(rowOf(left, linked.id)).toMatchObject({ themeCount: 1, representative: null });
+    // Taking out a market that was no theme's representative records the unlink alone.
+    await send('DELETE', `/admin/themes/${first.id}/markets/${linked.id}`);
+    expect((await actions()).at(-1)?.type).toBe('theme_market_unlink');
+    // Nothing of the market moved (N05 §7).
+    expect(
+      await t.db.select().from(schema.markets).where(eq(schema.markets.id, linked.id)),
+    ).toEqual(marketBefore);
+  });
+
+  it('keeps one representative theme when two admins set different ones at once (#409)', async () => {
+    const one = await create();
+    const two = await create();
+    const linked = await market();
+    for (const theme of [one, two]) {
+      await createThemeMarket(t.db, {
+        themeId: theme.id,
+        marketId: linked.id,
+        createdBy: admin.id,
+      });
+    }
+    const url = (themeId: string) => `/admin/themes/${themeId}/markets/${linked.id}/representative`;
+    const answers = await Promise.all([
+      send('PUT', url(one.id)),
+      send('PUT', url(two.id), undefined, other.cookie),
+    ]);
+    expect(answers.map((res) => res.statusCode)).toEqual([200, 200]);
+    const set = (
+      await t.db
+        .select()
+        .from(schema.themeMarkets)
+        .where(eq(schema.themeMarkets.marketId, linked.id))
+    ).filter((link) => link.representativeAt !== null);
+    expect(set).toHaveLength(1);
+    // The records chain: the second's before is the first's after.
+    const records = (await actions()).filter((row) => row.type === 'theme_market_representative');
+    expect(records).toHaveLength(2);
+    const [earlier, later] = records.map((row) => row.payload as { before: string; after: string });
+    expect(earlier!.before).toBeNull();
+    expect(later!.before).toBe(earlier!.after);
+    expect(later!.after).toBe(set[0]!.themeId);
+  });
+
+  it('records the clearing of a representative after its setting when the unlink waited on it (#409)', async () => {
+    const one = await create();
+    const two = await create();
+    const linked = await market();
+    for (const theme of [one, two]) {
+      await createThemeMarket(t.db, {
+        themeId: theme.id,
+        marketId: linked.id,
+        createdBy: admin.id,
+      });
+    }
+    // The setting holds the market's links until released, before it reads its clock.
+    const service = t.app.get<
+      ThemeAdminService,
+      { lockMarketLinks: (...args: unknown[]) => Promise<unknown> }
+    >(ThemeAdminService);
+    const original = service.lockMarketLinks.bind(service);
+    let locked!: () => void;
+    const holding = new Promise<void>((resolve) => (locked = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const spy = vi.spyOn(service, 'lockMarketLinks').mockImplementationOnce(async (...args) => {
+      const rows = await original(...args);
+      locked();
+      await released;
+      return rows;
+    });
+    const poll = await t.db.$client.connect();
+    try {
+      const setting = send('PUT', `/admin/themes/${one.id}/markets/${linked.id}/representative`);
+      await holding;
+      // Another admin takes the market out of that theme: the unlink waits on the link's row.
+      const unlinking = send(
+        'DELETE',
+        `/admin/themes/${one.id}/markets/${linked.id}`,
+        undefined,
+        other.cookie,
+      );
+      await waitForLockWaiter(poll, 'the unlink, on the link the setting holds');
+      release();
+      const [set, unlinked] = await Promise.all([setting, unlinking]);
+      expect(set.statusCode, set.body).toBe(200);
+      expect(unlinked.statusCode, unlinked.body).toBe(200);
+    } finally {
+      release();
+      spy.mockRestore();
+      poll.release();
+    }
+    // In time order the records chain: set (none → one), then cleared by the unlink (one →
+    // none), strictly after — the state they end on is the stored one, none set.
+    const records = await actions();
+    const representative = records.filter((row) => row.type === 'theme_market_representative');
+    expect(representative.map((row) => row.payload)).toEqual([
+      { marketId: linked.id, before: null, after: one.id },
+      { marketId: linked.id, before: one.id, after: null },
+    ]);
+    const [setAt, clearedAt] = representative.map((row) => row.createdAt.getTime());
+    expect(clearedAt).toBeGreaterThan(setAt!);
+    const unlinkRecord = records.find((row) => row.type === 'theme_market_unlink');
+    expect(unlinkRecord?.createdAt.getTime()).toBe(clearedAt);
+    expect(
+      await t.db
+        .select()
+        .from(schema.themeMarkets)
+        .where(eq(schema.themeMarkets.marketId, linked.id)),
+    ).toMatchObject([{ themeId: two.id, representativeAt: null }]);
+  });
+
+  it('keeps a market’s link records in the order of the changes should the clock step back (#409)', async () => {
+    const one = await create();
+    const two = await create();
+    const linked = await market();
+    for (const theme of [one, two]) {
+      await createThemeMarket(t.db, {
+        themeId: theme.id,
+        marketId: linked.id,
+        createdBy: admin.id,
+      });
+    }
+    const representative = (themeId: string) =>
+      send('PUT', `/admin/themes/${themeId}/markets/${linked.id}/representative`);
+    const unlink = (themeId: string) =>
+      send('DELETE', `/admin/themes/${themeId}/markets/${linked.id}`);
+    expect((await representative(one.id)).statusCode).toBe(200);
+    // Taking the market out of the set theme clears it: the row with its time is gone.
+    expect((await unlink(one.id)).statusCode).toBe(200);
+    const record = async (type: string) => (await actions()).filter((row) => row.type === type);
+    const [cleared] = (await record('theme_market_representative')).slice(-1);
+    expect(cleared?.payload).toEqual({ marketId: linked.id, before: one.id, after: null });
+    const clearedAt = cleared!.createdAt.getTime();
+    // From here on the clock reads a minute earlier: each record goes 1 ms after the one it
+    // follows rather than before it — the setting after that clearing, the unlink after the
+    // setting it clears, the link back after that unlink.
+    clock.shiftMs = -60_000;
+    expect((await representative(two.id)).statusCode).toBe(200);
+    const [set] = (await record('theme_market_representative')).slice(-1);
+    expect(set).toMatchObject({ payload: { marketId: linked.id, before: null, after: two.id } });
+    expect(set!.createdAt.getTime()).toBe(clearedAt + 1);
+    expect((await unlink(two.id)).statusCode).toBe(200);
+    const [unlinked] = (await record('theme_market_unlink')).slice(-1);
+    expect(unlinked).toMatchObject({ targetId: two.id });
+    expect(unlinked!.createdAt.getTime()).toBe(clearedAt + 2);
+    const linkedBack = await send('POST', `/admin/themes/${two.id}/markets`, {
+      marketId: linked.id,
+    });
+    expect(linkedBack.statusCode).toBe(200);
+    const [relinked] = (await record('theme_market_link')).slice(-1);
+    expect(relinked).toMatchObject({ targetId: two.id });
+    expect(relinked!.createdAt.getTime()).toBe(clearedAt + 3);
+    expect(
+      await t.db
+        .select()
+        .from(schema.themeMarkets)
+        .where(eq(schema.themeMarkets.marketId, linked.id)),
+    ).toMatchObject([{ themeId: two.id, representativeAt: null }]);
+  });
+
+  it('keeps the link and unlink records of a market in a theme in the order of the changes when the two race (#409)', async () => {
+    const theme = await create();
+    const linked = await market();
+    const url = `/admin/themes/${theme.id}/markets`;
+    expect((await send('POST', url, { marketId: linked.id })).statusCode).toBe(200);
+    // One admin's link of the market already in it reads its clock and is held there; another
+    // admin's unlink comes then. The link holds the market's links, so the unlink waits on it.
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    clock.hold = async () => {
+      read();
+      await released;
+    };
+    const poll = await t.db.$client.connect();
+    try {
+      const linking = send('POST', url, { marketId: linked.id });
+      await reading;
+      const unlinking = send('DELETE', `${url}/${linked.id}`, undefined, other.cookie);
+      // Before #409's fix the link read its clock before any lock: the unlink went through at
+      // once, and the held link then put the market back in with a record before the unlink's.
+      await waitForLockWaiter(poll, 'the unlink, on the link the held link locked');
+      release();
+      const answers = await Promise.all([linking, unlinking]);
+      expect(answers.map((res) => res.statusCode)).toEqual([200, 200]);
+    } finally {
+      release();
+      clock.hold = null;
+      poll.release();
+    }
+    // Replayed in time order, the records give the rows as they stand, and no two share a time.
+    const records = (await actions()).filter(
+      (row) => row.type === 'theme_market_link' || row.type === 'theme_market_unlink',
+    );
+    const times = records.map((row) => row.createdAt.getTime());
+    expect(new Set(times).size).toBe(times.length);
+    const replayed = records.reduce((isIn, row) => {
+      expect(row.type).toBe(isIn ? 'theme_market_unlink' : 'theme_market_link');
+      return row.type === 'theme_market_link';
+    }, false);
+    const rows = await t.db
+      .select()
+      .from(schema.themeMarkets)
+      .where(eq(schema.themeMarkets.marketId, linked.id));
+    expect(rows.length > 0).toBe(replayed);
+    expect(records.map((row) => row.type)).toEqual(['theme_market_link', 'theme_market_unlink']);
+  });
+
+  it('sets the recommended order, any theme, recorded before and after with no target, refusing an order read before another write (#409)', async () => {
+    const a = await create({ name: 'AI' });
+    const b = await create({ name: '수능' });
+    const c = await create({ name: '지방선거' });
+    await withMarket(a.id);
+    await withMarket(b.id);
+    expect((await send('POST', `/admin/themes/${a.id}/publish`)).statusCode).toBe(200);
+    const featured = () => send('GET', '/admin/themes/featured');
+    expect(data<AdminFeaturedTheme[]>(await featured())).toEqual([]);
+    // Each theme's `updated_at` by id: an UPDATE moves a row, so the table's order is no key.
+    const updatedAts = async () =>
+      Object.fromEntries(
+        (await t.db.select().from(schema.themes)).map((row) => [row.id, row.updatedAt]),
+      );
+    const updatedBefore = await updatedAts();
+
+    const put = (themeIds: string[], expectedThemeIds: string[], cookie = admin.cookie) =>
+      send('PUT', '/admin/themes/featured', { themeIds, expectedThemeIds }, cookie);
+    const first = await put([b.id, a.id, c.id], []);
+    expect(first.statusCode, first.body).toBe(200);
+    const rows = data<AdminFeaturedTheme[]>(first);
+    expect(rows.map((row) => [row.id, row.featuredPosition, row.publicMarketCount])).toEqual([
+      [b.id, 1, 1],
+      [a.id, 2, 1],
+      [c.id, 3, 0],
+    ]);
+    expect(data<AdminFeaturedTheme[]>(await featured())).toEqual(rows);
+    // The admin list says each theme's place.
+    const list = data<AdminThemeSummary[]>(await send('GET', '/admin/themes'));
+    expect(Object.fromEntries(list.map((row) => [row.id, row.featuredPosition]))).toEqual({
+      [a.id]: 2,
+      [b.id]: 1,
+      [c.id]: 3,
+    });
+    let records = (await actions()).filter((row) => row.type === 'theme_featured_order');
+    expect(records).toEqual([
+      expect.objectContaining({
+        adminId: admin.id,
+        targetType: null,
+        targetId: null,
+        payload: { before: [], after: [b.id, a.id, c.id] },
+      }),
+    ]);
+    // The public answer: only the published one with a public market (a), in its place.
+    const shown = await t.app.inject({ method: 'GET', url: '/api/v1/featured-themes' });
+    expect(shown.json<{ data: { id: string }[] }>().data.map((row) => row.id)).toEqual([a.id]);
+    // A place is no edit of the theme.
+    expect(await updatedAts()).toEqual(updatedBefore);
+
+    // Another admin reorders and drops one; an order read before that is refused, nothing written.
+    const second = await put([a.id, b.id], [b.id, a.id, c.id], other.cookie);
+    expect(data<AdminFeaturedTheme[]>(second).map((row) => [row.id, row.featuredPosition])).toEqual(
+      [
+        [a.id, 1],
+        [b.id, 2],
+      ],
+    );
+    const stale = await put([c.id], [b.id, a.id, c.id]);
+    expect(stale.statusCode).toBe(400);
+    expect(errorOf(stale).details).toEqual([
+      { path: ['expectedThemeIds'], message: 'the recommended order changed since it was read' },
+    ]);
+    // The same order again writes nothing; an unknown theme is NOT_FOUND naming the list.
+    expect((await put([a.id, b.id], [a.id, b.id])).statusCode).toBe(200);
+    const unknown = await put([a.id, randomUUID()], [a.id, b.id]);
+    expect(unknown.statusCode).toBe(404);
+    expect(errorOf(unknown).details?.map((detail) => detail.path)).toEqual([['themeIds']]);
+    // Repeats and more than FEATURED_THEMES_MAX are the schema's to refuse.
+    expect((await put([a.id, a.id], [a.id, b.id])).statusCode).toBe(400);
+    records = (await actions()).filter((row) => row.type === 'theme_featured_order');
+    expect(records.map((row) => [row.adminId, row.payload])).toEqual([
+      [admin.id, { before: [], after: [b.id, a.id, c.id] }],
+      [other.id, { before: [b.id, a.id, c.id], after: [a.id, b.id] }],
+    ]);
+    // Empty clears it.
+    const cleared = await put([], [a.id, b.id]);
+    expect(data<AdminFeaturedTheme[]>(cleared)).toEqual([]);
+    expect(
+      (await t.db.select().from(schema.themes)).every((row) => row.featuredPosition === null),
+    ).toBe(true);
+  });
+
+  it('orders one write after another when two admins set the recommended order at once (#409)', async () => {
+    const a = await create();
+    const b = await create();
+    const answers = await Promise.all([
+      send('PUT', '/admin/themes/featured', { themeIds: [a.id], expectedThemeIds: [] }),
+      send(
+        'PUT',
+        '/admin/themes/featured',
+        { themeIds: [b.id, a.id], expectedThemeIds: [] },
+        other.cookie,
+      ),
+    ]);
+    // One wins; the other read the order the first wrote and is refused, not merged.
+    expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 400]);
+    expect((await actions()).filter((row) => row.type === 'theme_featured_order')).toHaveLength(1);
   });
 });

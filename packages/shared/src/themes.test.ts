@@ -16,6 +16,8 @@ import {
   THEME_REFUSALS,
   THEME_RESULT_STATUSES,
   THEME_STATUSES,
+  FEATURED_THEMES_MAX,
+  adminFeaturedThemeSchema,
   adminThemeMarketSchema,
   createThemeBodySchema,
   createThemeNoticeBodySchema,
@@ -28,6 +30,9 @@ import {
   themeSlugSchema,
   themeStatusAt,
   themeSummarySchema,
+  featuredThemeShown,
+  representativeThemeId,
+  updateFeaturedThemesBodySchema,
   updateThemeBodySchema,
   updateThemeNoticeBodySchema,
 } from './themes.js';
@@ -340,11 +345,11 @@ describe('the other request shapes', () => {
 });
 
 describe('the answers', () => {
-  it('give the admin a market row with who linked it and when, nothing more', () => {
+  it('give the admin a market row with who linked it and when, its theme count and representative, nothing more', () => {
     const extra = Object.keys(adminThemeMarketSchema.shape).filter(
       (key) => !(key in marketSummarySchema.shape),
     );
-    expect(extra.sort()).toEqual(['linkedAt', 'linkedBy']);
+    expect(extra.sort()).toEqual(['linkedAt', 'linkedBy', 'representative', 'themeCount']);
     expect(adminThemeMarketSchema.shape.linkedBy).toBe(adminAccountActorSchema);
   });
 
@@ -397,6 +402,8 @@ describe('the answers', () => {
       'theme_notice_update',
       'theme_notice_hide',
       'theme_notice_show',
+      'theme_market_representative',
+      'theme_featured_order',
     ]);
     for (const type of types) {
       expect(type.length).toBeLessThanOrEqual(40); // admin_actions.type is varchar(40)
@@ -406,5 +413,138 @@ describe('the answers', () => {
 
   it('use the screen name 테마, which no excluded word holds', () => {
     expect(findExcludedText('테마 · 예정 · 진행 중 · 종료 · 결과 목록 · 공지')).toEqual([]);
+  });
+});
+
+describe('주제 with no period (#409, ADR-0230)', () => {
+  const body = { slug: 'topic-ai', name: 'AI', intro: 'AI 질문 모음', ...account };
+
+  it('is 진행 중 at any time: started, and never ending (I-1)', () => {
+    const none = { startDate: null, endDate: null };
+    for (const at of [
+      '2000-01-01T00:00:00Z',
+      '2026-12-13T12:00:00+09:00',
+      '2100-12-31T23:59:59Z',
+    ]) {
+      expect(themeStatusAt(none, Date.parse(at)), at).toBe('ongoing');
+    }
+  });
+
+  it('is created with both dates absent or null, never one alone, naming the missing one', () => {
+    expect(createThemeBodySchema.parse(body)).toEqual(body);
+    expect(createThemeBodySchema.parse({ ...body, startDate: null, endDate: null })).toEqual({
+      ...body,
+      startDate: null,
+      endDate: null,
+    });
+    for (const [period, missing] of [
+      [{ startDate: PERIOD.startDate }, THEME_REFUSALS.endDateWithStart],
+      [{ endDate: PERIOD.endDate }, THEME_REFUSALS.startDateWithEnd],
+      [{ startDate: PERIOD.startDate, endDate: null }, THEME_REFUSALS.endDateWithStart],
+      [{ startDate: null, endDate: PERIOD.endDate }, THEME_REFUSALS.startDateWithEnd],
+    ] as const) {
+      const result = createThemeBodySchema.safeParse({ ...body, ...period });
+      expect(result.error?.issues.map((issue) => [issue.path, issue.message])).toEqual([
+        [[missing.field], missing.message],
+      ]);
+    }
+  });
+
+  it('is edited to none with both nulls; one half alone is the service’s to check against the stored one', () => {
+    expect(updateThemeBodySchema.parse({ startDate: null, endDate: null, ...account })).toEqual({
+      startDate: null,
+      endDate: null,
+      ...account,
+    });
+    expect(updateThemeBodySchema.parse({ endDate: null, ...account })).toEqual({
+      endDate: null,
+      ...account,
+    });
+    const lone = updateThemeBodySchema.safeParse({
+      startDate: null,
+      endDate: PERIOD.endDate,
+      ...account,
+    });
+    expect(lone.error?.issues.map((issue) => issue.path)).toEqual([['startDate']]);
+  });
+});
+
+describe('대표 주제 (#409, M15-D3)', () => {
+  const A = 'a1b2c3d4-0000-4000-8000-00000000000a';
+  const B = 'a1b2c3d4-0000-4000-8000-00000000000b';
+
+  it('is the set theme, else the one theme of a market in one, else none (I-4)', () => {
+    expect(representativeThemeId([])).toBeNull();
+    expect(representativeThemeId([{ themeId: A, representative: false }])).toBe(A);
+    expect(
+      representativeThemeId([
+        { themeId: A, representative: false },
+        { themeId: B, representative: false },
+      ]),
+    ).toBeNull();
+    expect(
+      representativeThemeId([
+        { themeId: A, representative: false },
+        { themeId: B, representative: true },
+      ]),
+    ).toBe(B);
+  });
+});
+
+describe('추천 주제 순서 (#409, M15-D3)', () => {
+  const A = 'A1B2C3D4-0000-4000-8000-00000000000A';
+  const B = 'a1b2c3d4-0000-4000-8000-00000000000b';
+
+  it('takes the whole order and the one read, ids once each, lower-cased, empty clearing it', () => {
+    expect(
+      updateFeaturedThemesBodySchema.parse({ themeIds: [A, B], expectedThemeIds: [], ...account }),
+    ).toEqual({ themeIds: [A.toLowerCase(), B], expectedThemeIds: [], ...account });
+    expect(
+      updateFeaturedThemesBodySchema.safeParse({ themeIds: [], expectedThemeIds: [B], ...account })
+        .success,
+    ).toBe(true);
+    expect(
+      updateFeaturedThemesBodySchema.safeParse({
+        themeIds: [B, B],
+        expectedThemeIds: [],
+        ...account,
+      }).success,
+    ).toBe(false);
+    expect(updateFeaturedThemesBodySchema.safeParse({ themeIds: [B], ...account }).success).toBe(
+      false,
+    );
+    const many = Array.from(
+      { length: FEATURED_THEMES_MAX + 1 },
+      (_, index) => `a1b2c3d4-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    expect(
+      updateFeaturedThemesBodySchema.safeParse({ themeIds: many, expectedThemeIds: [], ...account })
+        .success,
+    ).toBe(false);
+    expect(
+      updateFeaturedThemesBodySchema.safeParse({
+        themeIds: many.slice(1),
+        expectedThemeIds: [],
+        ...account,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('shows a theme of the order in public when it is published with a public market (I-5)', () => {
+    const now = '2026-12-13T00:00:00.000Z';
+    expect(featuredThemeShown({ publishedAt: now, publicMarketCount: 1 })).toBe(true);
+    expect(featuredThemeShown({ publishedAt: now, publicMarketCount: 0 })).toBe(false);
+    expect(featuredThemeShown({ publishedAt: null, publicMarketCount: 3 })).toBe(false);
+  });
+
+  it('names its answers and requests with no excluded word', () => {
+    for (const key of [
+      ...Object.keys(adminFeaturedThemeSchema.shape),
+      ...Object.keys(updateFeaturedThemesBodySchema.shape),
+      ...Object.keys(adminThemeMarketSchema.shape),
+    ]) {
+      expect(findExcludedIdentifier(key, 'api'), key).toEqual([]);
+    }
+    expect(findExcludedText('주제 · 대표 주제 · 추천 주제 순서 · 기간 없음')).toEqual([]);
   });
 });

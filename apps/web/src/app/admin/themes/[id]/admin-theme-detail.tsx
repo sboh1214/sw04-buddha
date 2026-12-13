@@ -31,6 +31,7 @@ import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { useAdminRelatedSearch } from '@/hooks/use-admin-markets';
 import {
+  ADMIN_THEME_MARKETS_KEY,
   applyAdminTheme,
   applyAdminThemeMarkets,
   useAdminTheme,
@@ -42,11 +43,16 @@ import {
   EMPTY_THEME_NOTICE_FORM,
   type ThemeFormValues,
   type ThemeNoticeFormValues,
+  canSetRepresentative,
+  formatAdminThemePeriod,
   formatThemeMarketLinked,
+  formatThemeMarketRepresentative,
+  formatThemeMarketThemeCount,
   formatThemeNoticeByline,
+  representativeWriteErrorMessage,
   themeActorName,
   themeFormError,
-  themeFormSchema,
+  themeFormResolver,
   themeFormValues,
   themeNoticeFormSchema,
   themePickState,
@@ -70,7 +76,7 @@ import { AFTER_SAVE_RESET, FOLLOW_SERVER_RESET } from '@/lib/market-form';
 import { SEARCH_INPUT_MAX_LENGTH } from '@/lib/market-search';
 import { listSection } from '@/lib/query-client';
 import { relatedSearchSection, relatedSearchSubmit } from '@/lib/related-markets';
-import { formatThemePeriod, themePath } from '@/lib/themes';
+import { themePath } from '@/lib/themes';
 import { RefreshFailedNotice, RelatedMarketLine } from '../../markets/[id]/admin-market-detail';
 import { ThemeFormFields } from '../theme-form-fields';
 
@@ -81,7 +87,8 @@ import { ThemeFormFields } from '../theme-form-fields';
  * never deleted; publishing needs a market in the theme that is public — neither a draft nor in
  * review since #174 (the second round's answer); the address is fixed once published, through an
  * unpublish too; every change records the admin and the time and asks no reason (the API's). Times
- * are in Korean time (`formatKst`, ADR-0063); the period is Korean dates as they are.
+ * are in Korean time (`formatKst`, ADR-0063); the period is Korean dates as they are, or 기간
+ * 없음 for a theme with none (#409, ADR-0230 — 주제 on the admin screens).
  */
 export function AdminThemeDetail({ id }: { id: string }) {
   // A malformed id is a wrong address, so it is 찾을 수 없습니다 without a request.
@@ -149,7 +156,9 @@ export function AdminThemeDetail({ id }: { id: string }) {
       <Card.Root>
         <Card.Body>
           <DataList.Root orientation="horizontal" size="sm">
-            <Item label={copy.themePeriod}>{formatThemePeriod(data, theme.dataUpdatedAt)}</Item>
+            <Item label={copy.themePeriod}>
+              {formatAdminThemePeriod(data, theme.dataUpdatedAt)}
+            </Item>
             <Item label={copy.adminThemeCreatedBy}>{themeActorName(data.createdBy)}</Item>
             <Item label={copy.adminThemeCreatedAt}>{formatKst(data.createdAt)}</Item>
             <Item label={copy.adminThemeUpdatedAt}>{formatKst(data.updatedAt)}</Item>
@@ -314,7 +323,7 @@ function EditThemeCard({ theme }: { theme: AdminTheme }) {
   // `values` follows the server as the market edit form does (FOLLOW_SERVER_RESET): a refetch
   // that changed a field resets it unless the admin has edited it.
   const form = useForm<ThemeFormValues>({
-    resolver: zodResolver(themeFormSchema),
+    resolver: themeFormResolver,
     values: original,
     resetOptions: FOLLOW_SERVER_RESET,
   });
@@ -398,7 +407,9 @@ function EditThemeCard({ theme }: { theme: AdminTheme }) {
  * of themes. Putting in or taking out changes nothing of the market (N05 §7). The picker's 더 보기
  * that failed keeps the results read so far and says so above its button (`LoadMoreFailed`, the
  * first read's `copy.errUnknown` — owner decision 2026-10-20 7, ADR-0075 5-14, as 관련 시장's
- * picker on the market detail).
+ * picker on the market detail). A market in two themes or more says how many, its representative
+ * theme (대표 주제, #409 — who set it and when, or none) and offers 이 주제를 대표로 unless this
+ * theme is it (ADR-0230 I-4).
  */
 function ThemeMarketsPanel({ themeId }: { themeId: string }) {
   const queryClient = useQueryClient();
@@ -445,6 +456,29 @@ function ThemeMarketsPanel({ themeId }: { themeId: string }) {
       await applyAdminThemeMarkets(queryClient, themeId, fresh);
     },
     onError,
+  });
+
+  // 대표 주제 (#409, ADR-0230): this theme, for a market in two themes or more. Recorded with the
+  // admin, the time and the theme before; no reason and no confirmation (ADR-0230 I-3) — a wrong
+  // one is moved by this press on the right theme's page, recorded too; none set is not restored.
+  const represent = useMutation({
+    mutationFn: async ({ marketId, by }: { marketId: string; by: string }) =>
+      unwrap(
+        await api.PUT('/api/v1/admin/themes/{id}/markets/{marketId}/representative', {
+          params: { path: { id: themeId, marketId } },
+          body: { expectedAccountId: by },
+        }),
+      ).data,
+    onSuccess: async (fresh) => {
+      toaster.create({ type: 'success', title: copy.adminThemeMarketRepresentativeDone });
+      await applyAdminThemeMarkets(queryClient, themeId, fresh, false);
+    },
+    onError: (error) => {
+      sessionChanged(error);
+      toaster.create({ type: 'error', title: representativeWriteErrorMessage(error) });
+      // A market another admin took out of the theme: the list as it stands.
+      void queryClient.invalidateQueries({ queryKey: ADMIN_THEME_MARKETS_KEY });
+    },
   });
 
   const unlink = useMutation({
@@ -512,16 +546,62 @@ function ThemeMarketsPanel({ themeId }: { themeId: string }) {
                       <Text fontSize="xs" color="fg.muted">
                         {formatThemeMarketLinked(row)}
                       </Text>
+                      {row.themeCount >= 2 && (
+                        <HStack gap="2" flexWrap="wrap">
+                          <Badge
+                            size="sm"
+                            variant="subtle"
+                            data-testid={`admin-theme-market-theme-count-${row.id}`}
+                          >
+                            {formatThemeMarketThemeCount(row)}
+                          </Badge>
+                          {row.representative?.themeId === themeId.toLowerCase() && (
+                            <Badge
+                              size="sm"
+                              colorPalette="blue"
+                              variant="subtle"
+                              data-testid={`admin-theme-market-representative-this-${row.id}`}
+                            >
+                              {copy.adminThemeMarketRepresentativeThis}
+                            </Badge>
+                          )}
+                          <Text
+                            fontSize="xs"
+                            color="fg.muted"
+                            data-testid={`admin-theme-market-representative-${row.id}`}
+                          >
+                            {formatThemeMarketRepresentative(row)}
+                          </Text>
+                        </HStack>
+                      )}
                     </RelatedMarketLine>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={operatorId === undefined}
-                      onClick={() => setRemoving(row)}
-                      data-testid={`admin-theme-market-unlink-${row.id}`}
-                    >
-                      {copy.adminThemeMarketUnlink}
-                    </Button>
+                    <HStack gap="2">
+                      {canSetRepresentative(row, themeId) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          loading={represent.isPending && represent.variables?.marketId === row.id}
+                          disabled={represent.isPending || operatorId === undefined}
+                          onClick={() => {
+                            if (operatorId !== undefined) {
+                              represent.mutate({ marketId: row.id, by: operatorId });
+                            }
+                          }}
+                          data-testid={`admin-theme-market-represent-${row.id}`}
+                        >
+                          {copy.adminThemeMarketRepresentativeSet}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={operatorId === undefined}
+                        onClick={() => setRemoving(row)}
+                        data-testid={`admin-theme-market-unlink-${row.id}`}
+                      >
+                        {copy.adminThemeMarketUnlink}
+                      </Button>
+                    </HStack>
                   </HStack>
                 ))}
               </Stack>

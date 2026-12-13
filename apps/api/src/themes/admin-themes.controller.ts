@@ -7,11 +7,13 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
+  adminFeaturedThemeSchema,
   adminThemeMarketSchema,
   adminThemeSchema,
   adminThemeSummarySchema,
@@ -21,9 +23,11 @@ import {
   expectedAccountBodySchema,
   expectedAccountQuerySchema,
   linkThemeMarketBodySchema,
+  updateFeaturedThemesBodySchema,
   updateThemeBodySchema,
   updateThemeNoticeBodySchema,
   uuidParamSchema,
+  type AdminFeaturedTheme,
   type AdminTheme,
   type AdminThemeMarket,
   type AdminThemeSummary,
@@ -33,6 +37,7 @@ import {
   type ExpectedAccountBody,
   type ExpectedAccountQuery,
   type LinkThemeMarketBody,
+  type UpdateFeaturedThemesBody,
   type UpdateThemeBody,
   type UpdateThemeNoticeBody,
 } from '@buddha/shared';
@@ -49,9 +54,11 @@ import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { ThemeAdminService } from './theme-admin.service.js';
 
 /**
- * 테마 (#81) for admins. Guards run in order, as on every admin route: SessionGuard (401 without a
- * session, 403 for a foreign Origin on a mutation), AdminGuard (403 for a member), then
- * OnboardedGuard (409 for an admin that has not finished the onboarding, ADR-0072). Every
+ * 테마 (#81) for admins — 주제 on their screens since #409 (ADR-0230), which adds the
+ * recommended order (`featured`) and a market's representative theme. Guards run in order, as
+ * on every admin route: SessionGuard (401 without a session, 403 for a foreign Origin on a
+ * mutation), AdminGuard (403 for a member), then OnboardedGuard (409 for an admin that has not
+ * finished the onboarding, ADR-0072). Every
  * write records the admin and the time in `admin_actions` when it changes something
  * (admin-audit.test.ts's AUDITED); none asks a reason or a second admin (ADR-0069 decision 4).
  * There is no DELETE of a theme or a notice: a theme is unpublished, a notice hidden.
@@ -85,12 +92,50 @@ export class AdminThemesController {
     return new ApiPage(items, { nextCursor });
   }
 
+  /**
+   * 추천 주제 순서 (#409, ADR-0230). Declared before `:id`, so `featured` is never read as an id
+   * (an id is a uuid, which `featured` is not).
+   */
+  @Get('featured')
+  @ApiOperation({
+    operationId: 'adminListFeaturedThemes',
+    summary:
+      'The recommended order of themes, first to last, each with its public market count ' +
+      '(the public answer shows the published ones with a public market)',
+  })
+  @ApiData(adminFeaturedThemeSchema.array())
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED')
+  adminListFeaturedThemes(): Promise<AdminFeaturedTheme[]> {
+    return this.themes.listFeatured();
+  }
+
+  @Put('featured')
+  @ApiOperation({
+    operationId: 'adminUpdateFeaturedThemes',
+    summary:
+      'Set the whole recommended order, first to last (empty clears it), any theme; refused ' +
+      'naming expectedThemeIds when the stored order is not the one read, and NOT_FOUND naming ' +
+      'themeIds for a theme that is not there. One admin, no reason; recorded before and after',
+  })
+  @ApiData(adminFeaturedThemeSchema.array())
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminUpdateFeaturedThemes(
+    @CurrentUser() admin: SessionUser,
+    @Body({ schema: updateFeaturedThemesBodySchema }) body: UpdateFeaturedThemesBody,
+  ): Promise<AdminFeaturedTheme[]> {
+    const { expectedAccountId, ...order } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.themes.updateFeatured(admin.id, order);
+  }
+
   @Post()
   @ApiOperation({
     operationId: 'adminCreateTheme',
     summary:
-      'Create an unpublished theme: slug, name, introduction and Korean period, all required, ' +
-      'dates from 2000-01-01 to 2100-12-31; a slug another theme has is refused naming slug',
+      'Create an unpublished theme: slug, name and introduction, and a Korean period of both ' +
+      'dates or none (no period: an ongoing theme with no end), dates from 2000-01-01 to ' +
+      '2100-12-31; a slug another theme has is refused naming slug, a lone date naming the ' +
+      'missing one',
   })
   @ApiData(adminThemeSchema, 201)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
@@ -121,7 +166,8 @@ export class AdminThemesController {
       'Edit the name, introduction or period at any time, and the slug until the theme is first ' +
       'published (refused naming slug after that, unpublished or not); an end before the start ' +
       'is refused naming the half the body sent (start == end is a one-day theme), and a date ' +
-      'outside 2000-01-01 to 2100-12-31 naming its field',
+      'outside 2000-01-01 to 2100-12-31 naming its field. Null clears a date: both nulls make ' +
+      'a theme with no period, one date alone is refused naming the missing one',
   })
   @ApiData(adminThemeSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
@@ -212,8 +258,9 @@ export class AdminThemesController {
   @ApiOperation({
     operationId: 'adminUnlinkThemeMarket',
     summary:
-      "Take a market out of the theme; a market not in changes nothing. Answers the theme's " +
-      'markets as they stand',
+      'Take a market out of the theme; a market not in changes nothing. When this theme is the ' +
+      "market's representative theme, that is cleared too and recorded (before this theme, " +
+      "after none); no other theme becomes it. Answers the theme's markets as they stand",
   })
   @ApiData(adminThemeMarketSchema.array())
   // NOT_FOUND names the path's `marketId` for an unknown market, as the link names the body's.
@@ -226,6 +273,27 @@ export class AdminThemesController {
   ): Promise<AdminThemeMarket[]> {
     assertExpectedAccount(admin.id, query.expectedAccountId);
     return this.themes.unlink(admin.id, id, marketId);
+  }
+
+  @Put(':id/markets/:marketId/representative')
+  @ApiOperation({
+    operationId: 'adminSetThemeMarketRepresentative',
+    summary:
+      "Make this theme the market's representative theme (one per market; the one set before " +
+      'is cleared), recorded before and after; this theme again changes nothing. Refused ' +
+      "naming marketId when the market is not in the theme. Answers the theme's markets",
+  })
+  @ApiData(adminThemeMarketSchema.array())
+  // NOT_FOUND names `marketId` for an unknown market (an unknown theme is a plain NOT_FOUND).
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminSetThemeMarketRepresentative(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
+    @Body({ schema: expectedAccountBodySchema }) body: ExpectedAccountBody,
+  ): Promise<AdminThemeMarket[]> {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.themes.setRepresentative(admin.id, id, marketId);
   }
 
   @Post(':id/notices')

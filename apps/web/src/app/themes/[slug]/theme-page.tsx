@@ -56,6 +56,8 @@ export function ThemePage({
   // The year the period is written against is the one of the read that brought the row, so the
   // server's HTML and the hydrating browser agree (`formatThemePeriod`).
   const readAt = query.data === undefined ? fallbackReadAt : query.dataUpdatedAt;
+  // None for a theme with no period (#409): its status alone (ADR-0230 I-1).
+  const period = formatThemePeriod(theme, readAt);
   return (
     <Stack gap="10" data-testid="theme-page">
       <Stack gap="3">
@@ -66,9 +68,11 @@ export function ThemePage({
         </ChakraLink>
         <HStack gap="2" flexWrap="wrap">
           <ThemeStatusBadge theme={theme} testId="theme-status" />
-          <Text color="fg.muted" data-testid="theme-period">
-            {formatThemePeriod(theme, readAt)}
-          </Text>
+          {period !== null && (
+            <Text color="fg.muted" data-testid="theme-period">
+              {period}
+            </Text>
+          )}
         </HStack>
         <Heading as="h2" size="2xl" data-testid="theme-name">
           {theme.name}

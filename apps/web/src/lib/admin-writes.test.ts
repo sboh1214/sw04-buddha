@@ -148,6 +148,12 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   ],
   '../app/admin/themes/admin-themes.tsx': [
     '.mutateAsync({ ...toCreateThemeBody(values), expectedAccountId: operatorId })',
+    // 추천에 넣기 (#409, ADR-0230): the order read on screen, this theme last
+    'themeIds: [...ids, theme.id],\n          expectedThemeIds: ids,\n          expectedAccountId: operatorId,',
+  ],
+  // 추천 주제 순서 (#409, ADR-0230): 위로 · 아래로 · 추천에서 빼기, each the whole order
+  '../app/admin/themes/featured-themes-card.tsx': [
+    'write.mutate({ themeIds, expectedThemeIds: ids, expectedAccountId: operatorId });',
   ],
   '../app/admin/themes/[id]/admin-theme-detail.tsx': [
     // 공개 · 비공개로 돌리기
@@ -155,9 +161,10 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.POST('/api/v1/admin/themes/{id}/unpublish', {\n              params: { path: { id: theme.id } },\n              body: { expectedAccountId: by },",
     // 수정
     '.mutateAsync({ ...body, expectedAccountId: operatorId })',
-    // the theme's markets: in, out (a DELETE's query)
+    // the theme's markets: in, out (a DELETE's query), and 이 주제를 대표로 (#409)
     'body: { marketId, expectedAccountId: by },',
     'params: { path: { id: themeId, marketId }, query: { expectedAccountId: by } },',
+    "await api.PUT('/api/v1/admin/themes/{id}/markets/{marketId}/representative', {\n          params: { path: { id: themeId, marketId } },\n          body: { expectedAccountId: by },",
     // its notices: written, edited, hidden, shown
     'body: { ...toThemeNoticeBody(values), expectedAccountId: by },',
     'body: { ...fields, expectedAccountId: by },',
@@ -298,11 +305,12 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       // 일괄 승인 (the button opening its confirmation) and the confirmation, and the checklist's
       // fields (ADR-0213)
       '../app/admin/markets/seed-opening/seed-opening-approve.tsx': 3,
-      // 만들기, and the form's fields
-      '../app/admin/themes/admin-themes.tsx': 2,
+      // 만들기, and the form's fields; 추천에 넣기 (#409)
+      '../app/admin/themes/admin-themes.tsx': 3,
       // 공개, 비공개의 confirm, 저장, 넣기, 빼기의 confirm, 공지 쓰기·고치기, 보이기, 숨기기의 confirm;
-      // the buttons opening 비공개, 빼기, 공지 고치기 and 숨기기, and the edit form's fields
-      '../app/admin/themes/[id]/admin-theme-detail.tsx': 14,
+      // the buttons opening 비공개, 빼기, 공지 고치기 and 숨기기, and the edit form's fields; 이 주제를
+      // 대표로 (#409)
+      '../app/admin/themes/[id]/admin-theme-detail.tsx': 15,
       // 위로, 아래로, 숨기기의 confirm, 다시 보이기, 이름 바꾸기의 저장, 추가, 자동 생성 켜기의 confirm,
       // 자동 생성 끄기, 범위 설명의 저장; the buttons opening 이름 바꾸기, 숨기기, 하위 카테고리 추가,
       // 자동 생성 켜기 and 범위 설명 바꾸기, and the fields of the rename, scope and add forms (#407)
@@ -325,10 +333,12 @@ describe('the admin the admin writes name (ADR-0092)', () => {
         ) ?? [];
       expect(off, file).toHaveLength(count);
     }
-    // The notices' 고정 and 고정 해제 are off through `busy`.
+    // The notices' 고정 and 고정 해제, and 추천 주제 순서's 위로 · 아래로 · 추천에서 빼기 (#409), are
+    // off through `busy`.
     for (const file of [
       '../app/admin/notices/notice-forms.tsx',
       '../app/admin/notices/admin-notices.tsx',
+      '../app/admin/themes/featured-themes-card.tsx',
     ]) {
       expect(source(file), file).toMatch(/const busy = [^;]*\|\| operatorId === undefined;/);
     }
@@ -681,7 +691,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       ],
       '../app/admin/themes/[id]/admin-theme-detail.tsx': [
         "disabled={operatorId === undefined}\n            onClick={() => setConfirming('unpublish')}",
-        'disabled={operatorId === undefined}\n                      onClick={() => setRemoving(row)}',
+        'disabled={operatorId === undefined}\n                        onClick={() => setRemoving(row)}',
         'disabled={operatorId === undefined}\n                          onClick={() => setEditing(notice.id)}',
         'disabled={operatorId === undefined}\n                            onClick={() => setHiding(notice)}',
       ],
