@@ -15,6 +15,15 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * keep it. Hiding a top-level category hides its sub-categories with it — `GET /categories` leaves
  * them out and none can be picked (`categoryUnselectableReason`) — without touching their own
  * `is_active`, so showing it again brings back exactly the ones that were showing.
+ *
+ * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6): each category says whether
+ * the automatic generator may file questions under it — off for every category there before
+ * migration 0095 and for every new one, until an admin turns it on — and what it covers (the
+ * plan's 주요 대상, e.g. '선거, 정책 발표, 법안 처리, 공공기관 결정'). The admin toggles the one and
+ * edits the other on `/admin/categories`, each change recorded like the others (actor, time, value
+ * before and after; no reason, no second admin). Members never see either. Nothing generates
+ * markets yet: the generator (#432 onward) reads the categories it may use through
+ * `readAutoGenerationCategories` in @buddha/db — on, and pickable for a new market.
  */
 
 /** Chosen at creation and fixed: `?category=<slug>` links keep working after a rename. */
@@ -43,6 +52,21 @@ export const categoryNameSchema = z
   .string()
   .transform((name) => name.normalize('NFC').trim().replace(/\s+/g, ' '))
   .pipe(z.string().min(1).max(CATEGORY_NAME_MAX));
+
+/** `categories.scope_description` is varchar(200). */
+export const CATEGORY_SCOPE_DESCRIPTION_MAX = 200;
+
+/**
+ * 범위 설명 as stored: NFC, trimmed, every run of whitespace one space (one line, as the plan's
+ * '선거, 정책 발표, …'), at most CATEGORY_SCOPE_DESCRIPTION_MAX characters. A blank one — or
+ * `null` — clears it, stored as NULL.
+ */
+export const categoryScopeDescriptionSchema = z
+  .string()
+  .nullable()
+  .transform((text) => (text ?? '').normalize('NFC').trim().replace(/\s+/g, ' '))
+  .pipe(z.string().max(CATEGORY_SCOPE_DESCRIPTION_MAX))
+  .transform((text) => (text === '' ? null : text));
 
 const categoryIdSchema = z.number().int().positive().max(INT4_MAX);
 
@@ -74,6 +98,14 @@ export const adminCategorySchema = z
     isActive: z.boolean(),
     /** Markets filed under this category itself, in any status (not its sub-categories'). */
     marketCount: z.number().int(),
+    /**
+     * 자동 생성 허용 (#407): whether the automatic generator may file questions here. Off unless an
+     * admin turned it on; the generator also skips a category no new market may be filed under
+     * (hidden, under a hidden parent, or with a shown sub-category).
+     */
+    autoGenerationAllowed: z.boolean(),
+    /** 범위 설명 (#407): what the category covers (N07 §2.1 주요 대상), or null when none is written. */
+    scopeDescription: z.string().nullable(),
   })
   .meta({ id: 'AdminCategory' });
 export type AdminCategory = z.infer<typeof adminCategorySchema>;
@@ -115,3 +147,25 @@ export const reorderCategoriesBodySchema = z
   })
   .meta({ id: 'ReorderCategoriesBody' });
 export type ReorderCategoriesBody = z.infer<typeof reorderCategoriesBodySchema>;
+
+/**
+ * `PUT /admin/categories/:id/auto-generation` (#407): 자동 생성 허용 on (`allowed` true) or off. The
+ * same value again changes and records nothing.
+ */
+export const setCategoryAutoGenerationBodySchema = z
+  .object({ allowed: z.boolean(), expectedAccountId: expectedAccountIdSchema })
+  .meta({ id: 'SetCategoryAutoGenerationBody' });
+export type SetCategoryAutoGenerationBody = z.infer<typeof setCategoryAutoGenerationBodySchema>;
+
+/**
+ * `PUT /admin/categories/:id/scope-description` (#407): the 범위 설명 as a whole —
+ * `categoryScopeDescriptionSchema`, a blank one or null clearing it. The same text again changes
+ * and records nothing.
+ */
+export const setCategoryScopeDescriptionBodySchema = z
+  .object({
+    scopeDescription: categoryScopeDescriptionSchema,
+    expectedAccountId: expectedAccountIdSchema,
+  })
+  .meta({ id: 'SetCategoryScopeDescriptionBody' });
+export type SetCategoryScopeDescriptionBody = z.infer<typeof setCategoryScopeDescriptionBodySchema>;

@@ -113,7 +113,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Every category, hidden ones too, in the public order (top-level first, siblings by sortOrder then id), each with the markets filed under it in any status */
+        /** Every category, hidden ones too, in the public order (top-level first, siblings by sortOrder then id), each with the markets filed under it in any status, its 자동 생성 허용 and its 범위 설명 (#407) */
         get: operations["adminListCategories"];
         put?: never;
         /** Add a top-level category (parentId null) or a sub-category of an active top-level one, last among its siblings; the slug is fixed from here. A slug any category has or a name a sibling has is refused naming the field, and so is a parent that is a sub-category or hidden; an unknown parent is NOT_FOUND naming parentId */
@@ -141,6 +141,23 @@ export type paths = {
         patch: operations["adminRenameCategory"];
         trace?: never;
     };
+    "/api/v1/admin/categories/{id}/auto-generation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 자동 생성 허용 (#407): let the automatic generator file questions under this category (allowed true) or not. Every category starts off. Any category, hidden ones too — the generator also skips one no new market may be filed under. The value it has already changes and records nothing */
+        put: operations["adminSetCategoryAutoGeneration"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/categories/{id}/hide": {
         parameters: {
             query?: never;
@@ -152,6 +169,23 @@ export type paths = {
         put?: never;
         /** Take a category out of new-market entry, the explore categories and the interest pick (never deleted; its markets keep it). A top-level category’s sub-categories go with it, their own state untouched */
         post: operations["adminHideCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/categories/{id}/scope-description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 범위 설명 (#407): what the category covers (N07 §2.1 주요 대상), one line of at most 200 characters after whitespace is folded; a blank one or null clears it. The text it has already changes and records nothing */
+        put: operations["adminSetCategoryScopeDescription"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -182,7 +216,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** 카테고리 변경 기록 (145-10): every add, rename, reorder, hide and show, newest first, with its admin, its time and the values before and after; categories by their current names */
+        /** 카테고리 변경 기록 (145-10): every add, rename, reorder, hide and show, and every change of 자동 생성 허용 and 범위 설명 (#407), newest first, with its admin, its time and the values before and after; categories by their current names */
         get: operations["adminListCategoryChanges"];
         put?: never;
         post?: never;
@@ -5076,15 +5110,45 @@ export type components = {
             title: string;
         };
         AdminCategory: {
+            autoGenerationAllowed: boolean;
             id: number;
             isActive: boolean;
             marketCount: number;
             nameKo: string;
             parentId: number | null;
+            scopeDescription: string | null;
             slug: string;
             sortOrder: number;
         };
-        AdminCategoryChange: components["schemas"]["AdminCategoryCreated"] | components["schemas"]["AdminCategoryRenamed"] | components["schemas"]["AdminCategoryReordered"] | components["schemas"]["AdminCategoryHidden"] | components["schemas"]["AdminCategoryShown"];
+        AdminCategoryAutoGenerationAllowed: {
+            actor: components["schemas"]["AdminAccountActor"];
+            /** Format: date-time */
+            at: string;
+            category: components["schemas"]["AdminCategoryRef"] | null;
+            details: {
+                after: boolean;
+                before: boolean;
+            };
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "category_auto_generation_allow";
+        };
+        AdminCategoryAutoGenerationDisallowed: {
+            actor: components["schemas"]["AdminAccountActor"];
+            /** Format: date-time */
+            at: string;
+            category: components["schemas"]["AdminCategoryRef"] | null;
+            details: {
+                after: boolean;
+                before: boolean;
+            };
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "category_auto_generation_disallow";
+        };
+        AdminCategoryChange: components["schemas"]["AdminCategoryCreated"] | components["schemas"]["AdminCategoryRenamed"] | components["schemas"]["AdminCategoryReordered"] | components["schemas"]["AdminCategoryHidden"] | components["schemas"]["AdminCategoryShown"] | components["schemas"]["AdminCategoryAutoGenerationAllowed"] | components["schemas"]["AdminCategoryAutoGenerationDisallowed"] | components["schemas"]["AdminCategoryScopeUpdated"];
         AdminCategoryCreated: {
             actor: components["schemas"]["AdminAccountActor"];
             /** Format: date-time */
@@ -5145,6 +5209,20 @@ export type components = {
             id: string;
             /** @enum {string} */
             type: "category_reorder";
+        };
+        AdminCategoryScopeUpdated: {
+            actor: components["schemas"]["AdminAccountActor"];
+            /** Format: date-time */
+            at: string;
+            category: components["schemas"]["AdminCategoryRef"] | null;
+            details: {
+                after: string | null;
+                before: string | null;
+            };
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "category_scope_update";
         };
         AdminCategoryShown: {
             actor: components["schemas"]["AdminAccountActor"];
@@ -9693,6 +9771,14 @@ export type components = {
             restingSellQty: number;
             unlockedQty: number;
         };
+        SetCategoryAutoGenerationBody: {
+            allowed: boolean;
+            expectedAccountId: string;
+        };
+        SetCategoryScopeDescriptionBody: {
+            expectedAccountId: string;
+            scopeDescription: string | null;
+        };
         SetInterestCategoriesBody: {
             categoryIds: number[];
             expectedAccountId: string;
@@ -10955,6 +11041,87 @@ export interface operations {
             };
         };
     };
+    adminSetCategoryAutoGeneration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCategoryAutoGenerationBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminCategory"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminHideCategory: {
         parameters: {
             query?: never;
@@ -10967,6 +11134,87 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ExpectedAccountBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminCategory"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminSetCategoryScopeDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCategoryScopeDescriptionBody"];
             };
         };
         responses: {

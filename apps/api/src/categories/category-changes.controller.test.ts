@@ -195,6 +195,60 @@ describe.skipIf(!hasTestInfra)('카테고리 변경 기록 (integration)', () =>
     }
   });
 
+  it('lists 자동 생성 허용 on and off and 범위 설명 written and cleared, newest first (#407)', async () => {
+    const economy = await create('경제', 'economy');
+    const url = `/admin/categories/${String(economy.id)}`;
+    await write('PUT', `${url}/auto-generation`, admin, { allowed: true });
+    await write('PUT', `${url}/scope-description`, other, { scopeDescription: '경제지표' });
+    await write('PUT', `${url}/scope-description`, admin, { scopeDescription: '' });
+    await write('PUT', `${url}/auto-generation`, other, { allowed: false });
+    // The same values again change nothing and record nothing.
+    await write('PUT', `${url}/auto-generation`, other, { allowed: false });
+    await write('PUT', `${url}/scope-description`, admin, { scopeDescription: null });
+
+    const by = { admin: await actorOf(admin), other: await actorOf(other) };
+    const category = { id: economy.id, nameKo: '경제' };
+    expect(
+      (await changes()).map(({ type, actor, category, details }) => ({
+        type,
+        actor,
+        category,
+        details,
+      })),
+    ).toEqual([
+      {
+        type: 'category_auto_generation_disallow',
+        actor: by.other,
+        category,
+        details: { before: true, after: false },
+      },
+      {
+        type: 'category_scope_update',
+        actor: by.admin,
+        category,
+        details: { before: '경제지표', after: null },
+      },
+      {
+        type: 'category_scope_update',
+        actor: by.other,
+        category,
+        details: { before: null, after: '경제지표' },
+      },
+      {
+        type: 'category_auto_generation_allow',
+        actor: by.admin,
+        category,
+        details: { before: false, after: true },
+      },
+      {
+        type: 'category_create',
+        actor: by.admin,
+        category,
+        details: { nameKo: '경제', parent: null },
+      },
+    ]);
+  });
+
   it('is every admin’s and no one else’s: a member 403, a visitor 401, the public tree without it', async () => {
     await create('경제', 'economy');
     expect((await get('/admin/categories/changes', member.cookie)).statusCode).toBe(403);

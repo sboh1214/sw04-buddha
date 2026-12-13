@@ -2828,6 +2828,28 @@ export const copy = {
     '한 묶음(상위끼리, 또는 같은 상위 아래)에는 카테고리를 200개까지 둘 수 있습니다. 숨긴 것도 셉니다.',
   adminCategoryErrOrder:
     '그사이 카테고리 목록이 바뀌어 순서를 바꾸지 못했습니다. 다시 읽은 목록에서 옮겨 주세요.',
+  // 자동 생성 허용과 범위 설명 (#407, ADR-0229; 추가 기획안 §2.1, M15-D1·D6·Q6): 카테고리마다 자동 생성이
+  // 그 카테고리를 쓸지(처음에는 모두 꺼짐 — 0095 전에 있던 카테고리와 새로 만든 카테고리 모두)와 그 카테고리가
+  // 다루는 주요 대상. 관리자 한 명이 사유 없이 켜고 끄고 고치며, 바꿀 때마다 담당자·시각·전후 값이 변경 기록에
+  // 남는다(다른 카테고리 쓰기와 같다). 회원 화면에는 없다. 아직 생성기가 없어 켜도 바로 바뀌는 것은 없다.
+  adminCategoriesHintAutoGeneration:
+    '자동 생성 허용은 카테고리마다 켜고 끕니다. 처음에는 모두 꺼져 있고, 숨긴 카테고리·숨긴 상위 아래의 카테고리·보이는 하위 카테고리가 있는 상위 카테고리는 켜 두어도 자동 생성이 쓰지 않습니다. 스포츠는 이번 초기 자동 생성 범위에서 뺍니다.',
+  adminCategoryAutoGenerationOnTag: '자동 생성 허용',
+  adminCategoryAutoGenerationOffTag: '자동 생성 꺼짐',
+  adminCategoryAutoGenerationAllow: '자동 생성 켜기',
+  adminCategoryAutoGenerationDisallow: '자동 생성 끄기',
+  adminCategoryAutoGenerationAllowTitle: '이 카테고리의 자동 생성을 허용합니다',
+  adminCategoryAutoGenerationAllowBody:
+    '켜면 자동 생성이 질문의 카테고리로 이 카테고리를 고를 수 있습니다. 만든 질문은 초안으로만 생기고, 질문 검토에서 승인해야 공개됩니다. 언제든 다시 끌 수 있고, 켜고 끈 것은 변경 기록에 남습니다. 계속할까요?',
+  adminCategoryAutoGenerationAllowed: '자동 생성을 허용했습니다.',
+  adminCategoryAutoGenerationDisallowed: '자동 생성을 껐습니다.',
+  adminCategoryScope: '범위 설명',
+  adminCategoryScopeNone: '없음',
+  adminCategoryScopeEdit: '범위 설명 바꾸기',
+  adminCategoryScopeHint:
+    '이 카테고리가 다루는 주요 대상을 쉼표로 나눠 적습니다. 예: 선거, 정책 발표, 법안 처리, 공공기관 결정. 한 줄로 200자까지 저장되고, 비우면 범위 설명이 없어집니다.',
+  adminCategoryScopeSaved: '범위 설명을 바꿨습니다.',
+  adminCategoryErrScope: '범위 설명은 200자까지 입력해 주세요.',
   adminMarketFills: '최근 체결',
   adminNoFills: '아직 체결이 없습니다.',
   buy: '매수',
@@ -6026,13 +6048,17 @@ export const copy = {
   // 카테고리 변경 기록(145-10): /admin/categories의 목록 아래, 최신순. 종류 이름 가운데 추가·이름 바꾸기·숨기기·다시
   // 보이기는 그 버튼의 말을 쓴다.
   adminCategoryChanges: '변경 기록',
-  adminCategoryChangesHint: '카테고리의 추가·이름·순서·숨김을 최신순으로 보입니다.',
+  adminCategoryChangesHint:
+    '카테고리의 추가·이름·순서·숨김과 자동 생성 허용·범위 설명을 최신순으로 보입니다.',
   adminCategoryChangesEmpty: '변경 기록이 없습니다.',
   adminCategoryChangeReorder: '순서 바꾸기',
   adminCategoryChangesColCategory: '카테고리',
   adminCategoryChangesColValues: '전후 값',
   adminCategoryChangeTopLevel: '상위 카테고리',
   adminCategoryChangeShownTag: '보임',
+  // 자동 생성 켜기·끄기 줄의 전후 값(#407): '꺼짐 → 허용'.
+  adminCategoryChangeAutoGenerationOn: '허용',
+  adminCategoryChangeAutoGenerationOff: '꺼짐',
 
   // --- admin: 관측 지표 (#96, ADR-0169; 오너 답 ADR-0167 95-1~95-12·96-1~96-6, 96-7~96-9) ---
   // 관측 지표(#96, ADR-0169): 관리자 메뉴의 맨 끝(기타 관리의 끝, 96-7 — ADR-0216). 첫 체결 전환·정산 후 재참여(코호트, 7×24시간)·유효

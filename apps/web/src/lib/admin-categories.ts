@@ -2,6 +2,7 @@ import {
   CATEGORY_REFUSALS,
   type CategoryChangeType,
   categoryNameSchema,
+  categoryScopeDescriptionSchema,
   newCategorySlugSchema,
 } from '@buddha/shared';
 import * as z from 'zod';
@@ -12,6 +13,7 @@ import {
   type AdminCategoryRef,
   type CreateCategoryBody,
   type RenameCategoryBody,
+  type SetCategoryScopeDescriptionBody,
   isApiError,
   isForAnotherAccount,
   validationField,
@@ -32,6 +34,11 @@ import {
  * changes the name only, and no category moves to another parent or level.
  *
  * The rows are `GET /admin/categories`'s, hidden ones included (`AdminCategory`, lib/api.ts).
+ *
+ * 자동 생성 허용 and 범위 설명 (#407, ADR-0229): each row says whether the automatic generator may
+ * use the category — off for every category until an admin turns it on — and what it covers (the
+ * 주요 대상 of N07 §2.1). One admin turns the one on or off and writes the other, with no reason;
+ * each change is a record of 변경 기록 like the rest.
  */
 
 /** A top-level category with every sub-category of it, hidden ones too, in display order. */
@@ -206,6 +213,57 @@ export function toRenameCategoryFields(
   return nameKo === category.nameKo ? undefined : { nameKo };
 }
 
+/** 범위 설명's form (#407): the text the input holds. */
+export interface CategoryScopeValues {
+  scopeDescription: string;
+}
+
+/**
+ * The 범위 설명 form's rule — the API's own (`categoryScopeDescriptionSchema`: one line, at most
+ * 200 characters once whitespace is folded; blank clears it) in the admin's words.
+ */
+export const categoryScopeFormSchema = z.object({
+  scopeDescription: z
+    .string()
+    .refine(
+      (value) => categoryScopeDescriptionSchema.safeParse(value).success,
+      copy.adminCategoryErrScope,
+    ),
+});
+
+/** The form's start: the stored text, or empty for none. */
+export function categoryScopeFormValues(
+  category: Pick<AdminCategory, 'scopeDescription'>,
+): CategoryScopeValues {
+  return { scopeDescription: category.scopeDescription ?? '' };
+}
+
+/**
+ * `PUT /admin/categories/:id/scope-description`: the text as the API stores it (null for blank),
+ * or `undefined` when it is what the category has — the API would change nothing and record
+ * nothing, so the save is no request.
+ */
+export function toScopeDescriptionFields(
+  values: CategoryScopeValues,
+  category: Pick<AdminCategory, 'scopeDescription'>,
+): Omit<SetCategoryScopeDescriptionBody, 'expectedAccountId'> | undefined {
+  const parsed = categoryScopeDescriptionSchema.safeParse(values.scopeDescription);
+  // The form refuses an invalid one before this is asked; sent as typed, the API refuses it.
+  const scopeDescription = parsed.success ? parsed.data : values.scopeDescription;
+  return scopeDescription === category.scopeDescription ? undefined : { scopeDescription };
+}
+
+/** The 범위 설명 a row shows: the stored text, or 없음. */
+export function formatScopeDescription(category: Pick<AdminCategory, 'scopeDescription'>): string {
+  return category.scopeDescription ?? copy.adminCategoryScopeNone;
+}
+
+/** A refused 범위 설명 on its field: a text the API would not take. Anything else is the toast's. */
+export function scopeDescriptionFormError(error: unknown): string | undefined {
+  if (!isApiError(error, 'VALIDATION_ERROR')) return undefined;
+  return validationField(error) === 'scopeDescription' ? copy.adminCategoryErrScope : undefined;
+}
+
 export type CategoryFormField = keyof CategoryFormValues;
 
 /**
@@ -272,8 +330,8 @@ export function categoryWriteErrorMessage(error: unknown): string {
 // ---- 변경 기록 (#145 part 2, ADR-0164; 145-10, ADR-0096 결과 5) -----------------------------
 
 /**
- * Each category record's name: the button's own word for 추가, 이름 바꾸기, 숨기기 and 다시 보이기, and
- * 순서 바꾸기 for the 위로 · 아래로 that wrote a reorder.
+ * Each category record's name: the button's own word for 추가, 이름 바꾸기, 숨기기, 다시 보이기, 자동
+ * 생성 켜기·끄기 and 범위 설명 바꾸기 (#407), and 순서 바꾸기 for the 위로 · 아래로 that wrote a reorder.
  */
 export const CATEGORY_CHANGE_LABEL: Readonly<Record<CategoryChangeType, string>> = {
   category_create: copy.adminCategoryCreate,
@@ -281,6 +339,9 @@ export const CATEGORY_CHANGE_LABEL: Readonly<Record<CategoryChangeType, string>>
   category_reorder: copy.adminCategoryChangeReorder,
   category_hide: copy.adminCategoryHide,
   category_show: copy.adminCategoryShow,
+  category_auto_generation_allow: copy.adminCategoryAutoGenerationAllow,
+  category_auto_generation_disallow: copy.adminCategoryAutoGenerationDisallow,
+  category_scope_update: copy.adminCategoryScopeEdit,
 };
 
 /**
@@ -295,10 +356,16 @@ export function categoryRefText(ref: AdminCategoryRef | null): string {
 const shownText = (active: boolean) =>
   active ? copy.adminCategoryChangeShownTag : copy.adminCategoryHiddenTag;
 
+const autoGenerationText = (allowed: boolean) =>
+  allowed ? copy.adminCategoryChangeAutoGenerationOn : copy.adminCategoryChangeAutoGenerationOff;
+
+const scopeText = (text: string | null) => text ?? copy.adminCategoryScopeNone;
+
 /**
  * A record's before and after (145-10 "전후 값"): 추가 its name under its parent ('상위 › 이름'), 이름
  * 바꾸기 the names as stored, 순서 바꾸기 the group's order before and after (current names, '·'
- * between), 숨기기·다시 보이기 보임 → 숨김 and back.
+ * between), 숨기기·다시 보이기 보임 → 숨김 and back, 자동 생성 켜기·끄기 꺼짐 → 허용 and back, and 범위 설명
+ * 바꾸기 the texts as stored (없음 for none).
  */
 export function categoryChangeValues(change: AdminCategoryChange): string {
   switch (change.type) {
@@ -315,5 +382,10 @@ export function categoryChangeValues(change: AdminCategoryChange): string {
     case 'category_hide':
     case 'category_show':
       return `${shownText(change.details.before)} → ${shownText(change.details.after)}`;
+    case 'category_auto_generation_allow':
+    case 'category_auto_generation_disallow':
+      return `${autoGenerationText(change.details.before)} → ${autoGenerationText(change.details.after)}`;
+    case 'category_scope_update':
+      return `${scopeText(change.details.before)} → ${scopeText(change.details.after)}`;
   }
 }

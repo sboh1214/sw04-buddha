@@ -19,6 +19,7 @@
  * (#185),
  * `admin-themes.controller.test` for the themes, their markets and notices,
  * `admin-categories.controller.test` for the categories' creation, renames, order and hiding,
+ * and their 자동 생성 허용 and 범위 설명 (#407),
  * `admin-proposals.controller.test` for the review of market proposals,
  * `release-settings.controller.test` and `release-setting-approvals.controller.test` for the
  * release settings, their change requests and decisions (#331),
@@ -194,6 +195,12 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'PUT /admin/categories/order': 'category_reorder',
   'POST /admin/categories/:id/hide': 'category_hide',
   'POST /admin/categories/:id/show': 'category_show',
+  // #407 (ADR-0229): on or off, by the value sent.
+  'PUT /admin/categories/:id/auto-generation': [
+    'category_auto_generation_allow',
+    'category_auto_generation_disallow',
+  ],
+  'PUT /admin/categories/:id/scope-description': 'category_scope_update',
   'POST /admin/payments/:id/refund': 'payment_refund',
   // #331 (ADR-0175): one admin's change is written at once; a two-admin one is a request, then
   // another admin's approval — which writes the change, by the approver, in the same transaction

@@ -150,6 +150,12 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   category_reorder: 'the category list: its own change records on /admin/categories (145-10)',
   category_hide: 'the category list: its own change records on /admin/categories (145-10)',
   category_show: 'the category list: its own change records on /admin/categories (145-10)',
+  category_auto_generation_allow:
+    'the category list: its own change records on /admin/categories (145-10, #407)',
+  category_auto_generation_disallow:
+    'the category list: its own change records on /admin/categories (145-10, #407)',
+  category_scope_update:
+    'the category list: its own change records on /admin/categories (145-10, #407)',
   payment_refund: 'a refund: no market',
   release_setting_change: 'a release setting: no market',
   admin_grant: 'an admin role change: no market',
@@ -648,13 +654,19 @@ export const adminMarketWorkPageSchema = pageEnvelope(adminMarketWorkEntrySchema
 export type AdminMarketWorkPage = z.infer<typeof adminMarketWorkPageSchema>;
 
 // ---- 카테고리 변경 기록 (145-10) --------------------------------------------------------
-/** The category records `/admin/categories` lists (ADR-0096 결과 5). */
+/**
+ * The category records `/admin/categories` lists (ADR-0096 결과 5): every `category_*` admin
+ * action — since #407 (ADR-0229) 자동 생성 허용 on and off and 범위 설명 too.
+ */
 export const CATEGORY_CHANGE_TYPES = [
   'category_create',
   'category_rename',
   'category_reorder',
   'category_hide',
   'category_show',
+  'category_auto_generation_allow',
+  'category_auto_generation_disallow',
+  'category_scope_update',
 ] as const satisfies readonly AdminActionType[];
 export type CategoryChangeType = (typeof CATEGORY_CHANGE_TYPES)[number];
 
@@ -679,12 +691,15 @@ const categoryChangeBase = {
   category: adminCategoryRefSchema.nullable(),
 };
 
-const visibilityDetails = z.object({ before: z.boolean(), after: z.boolean() });
+/** A flag before and after: 숨김 (`isActive`), or 자동 생성 허용 (#407). */
+const flagDetails = z.object({ before: z.boolean(), after: z.boolean() });
 
 /**
  * One category record (145-10 "추가·이름·순서·숨김의 담당자·시각·전후 값"): 추가 with its name and
  * parent, 이름 바꾸기 with the names as stored before and after, 순서 바꾸기 with the group's order
- * before and after (current names), 숨기기·다시 보이기 with the flag before and after.
+ * before and after (current names), 숨기기·다시 보이기 with the flag before and after, and since #407
+ * 자동 생성 허용 켜기·끄기 with that flag before and after and 범위 설명 with the text before and after
+ * (null for none).
  */
 export const adminCategoryChangeSchema = z
   .discriminatedUnion('type', [
@@ -717,16 +732,37 @@ export const adminCategoryChangeSchema = z
       .object({
         ...categoryChangeBase,
         type: z.literal('category_hide'),
-        details: visibilityDetails,
+        details: flagDetails,
       })
       .meta({ id: 'AdminCategoryHidden' }),
     z
       .object({
         ...categoryChangeBase,
         type: z.literal('category_show'),
-        details: visibilityDetails,
+        details: flagDetails,
       })
       .meta({ id: 'AdminCategoryShown' }),
+    z
+      .object({
+        ...categoryChangeBase,
+        type: z.literal('category_auto_generation_allow'),
+        details: flagDetails,
+      })
+      .meta({ id: 'AdminCategoryAutoGenerationAllowed' }),
+    z
+      .object({
+        ...categoryChangeBase,
+        type: z.literal('category_auto_generation_disallow'),
+        details: flagDetails,
+      })
+      .meta({ id: 'AdminCategoryAutoGenerationDisallowed' }),
+    z
+      .object({
+        ...categoryChangeBase,
+        type: z.literal('category_scope_update'),
+        details: z.object({ before: z.string().nullable(), after: z.string().nullable() }),
+      })
+      .meta({ id: 'AdminCategoryScopeUpdated' }),
   ])
   .meta({ id: 'AdminCategoryChange' });
 export type AdminCategoryChange = z.infer<typeof adminCategoryChangeSchema>;

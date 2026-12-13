@@ -38,6 +38,10 @@ describe('enums', () => {
         'category_reorder',
         'category_hide',
         'category_show',
+        // #407 (ADR-0229): 자동 생성 허용 on and off, and 범위 설명.
+        'category_auto_generation_allow',
+        'category_auto_generation_disallow',
+        'category_scope_update',
       ]),
     );
   });

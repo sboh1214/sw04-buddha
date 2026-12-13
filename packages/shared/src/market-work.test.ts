@@ -759,6 +759,25 @@ describe('작업 이력 schemas', () => {
       },
       { ...base, type: 'category_hide', category: null, details: { before: true, after: false } },
       { ...base, type: 'category_show', category: null, details: { before: false, after: true } },
+      // #407 (ADR-0229): 자동 생성 허용 on and off, and 범위 설명 written, then cleared (null).
+      {
+        ...base,
+        type: 'category_auto_generation_allow',
+        category: { id: 4, nameKo: '경제' },
+        details: { before: false, after: true },
+      },
+      {
+        ...base,
+        type: 'category_auto_generation_disallow',
+        category: { id: 4, nameKo: '경제' },
+        details: { before: true, after: false },
+      },
+      {
+        ...base,
+        type: 'category_scope_update',
+        category: { id: 4, nameKo: '경제' },
+        details: { before: null, after: '경제지표, 기업 실적' },
+      },
     ].map((row) => adminCategoryChangeSchema.parse(row).type);
     expect(parsed).toEqual([...CATEGORY_CHANGE_TYPES]);
   });

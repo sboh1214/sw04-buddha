@@ -16,8 +16,9 @@ import { adminActions, categories, profiles } from './schema/index.js';
 /*
  * 카테고리 변경 기록 (#145 part 2, ADR-0164; 145-10 "/admin/categories 아래에 변경 기록을 최신순으로
  * 보인다"; ADR-0096 결과 5): the `category_*` admin actions, newest first, with the actor, the time
- * and the values before and after. Two statements in one REPEATABLE READ, READ ONLY transaction:
- * the page (`admin_actions_type_created_at_id_idx`, five types — category writes are
+ * and the values before and after — since #407 (ADR-0229) 자동 생성 허용 on and off and 범위 설명
+ * too (CATEGORY_CHANGE_TYPES). Two statements in one REPEATABLE READ, READ ONLY transaction:
+ * the page (`admin_actions_type_created_at_id_idx`, eight types — category writes are
  * operator-paced, so no partial index; ADR-0164 구현의 선택), then one lookup of every category
  * id the page names, so a reorder's ids and a creation's parent read as names. Names are the
  * CURRENT ones: a category renamed since shows its new name there (a rename's own before and
@@ -34,6 +35,9 @@ const record = (value: unknown): Record<string, unknown> =>
     : {};
 
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** A stored text, or null for none (a 범위 설명 cleared or never written). */
+const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
 /** A stored category id (number, or text from `target_id`), or null for none or a bad value. */
 function categoryIdOf(value: unknown): number | null {
@@ -171,6 +175,25 @@ function changeOf(
         ...base,
         type,
         details: { before: before.isActive === true, after: after.isActive === true },
+      };
+    case 'category_auto_generation_allow':
+    case 'category_auto_generation_disallow':
+      return {
+        ...base,
+        type,
+        details: {
+          before: before.autoGenerationAllowed === true,
+          after: after.autoGenerationAllowed === true,
+        },
+      };
+    case 'category_scope_update':
+      return {
+        ...base,
+        type,
+        details: {
+          before: textOrNull(before.scopeDescription),
+          after: textOrNull(after.scopeDescription),
+        },
       };
   }
 }

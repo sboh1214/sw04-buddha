@@ -9,7 +9,9 @@
  * at creation, a sub-category only under an active top-level one, siblings never sharing a name,
  * a reorder naming every sibling, hiding a parent hiding its sub-categories without touching their
  * own state, and a write that changes nothing recording nothing. The public `GET /categories`
- * answers every write.
+ * answers every write. And #407 (ADR-0229): 자동 생성 허용 off for every category until one admin
+ * turns it on, and the 범위 설명 written and cleared, each change recorded the same way — neither
+ * shown to members.
  * Skips when TEST_* are unset.
  */
 import { clockTimestamp, schema } from '@buddha/db';
@@ -192,6 +194,8 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
       parentId: economy.id,
       isActive: true,
       marketCount: 2,
+      autoGenerationAllowed: false,
+      scopeDescription: null,
     });
     expect(Object.fromEntries(rows.map((row) => [row.slug, row.marketCount]))).toEqual({
       culture: 0,
@@ -224,6 +228,9 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
       parentId: null,
       isActive: true,
       marketCount: 0,
+      // A new category starts off, with no 범위 설명 (#407).
+      autoGenerationAllowed: false,
+      scopeDescription: null,
     });
     const [record] = await actions();
     expect(record).toMatchObject({
@@ -238,6 +245,8 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
           parentId: null,
           sortOrder: 50,
           isActive: true,
+          autoGenerationAllowed: false,
+          scopeDescription: null,
         },
       },
     });
@@ -668,6 +677,181 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
     expect(unknown.statusCode).toBe(404);
   });
 
+  it('starts every category with 자동 생성 허용 off, and lets one admin turn it on and off, each change recorded once (#407)', async () => {
+    // Every category there before — top-level, sub-category, hidden — reads off (#407 AC1).
+    const politics = await createCategory(t.db, {
+      slug: 'politics',
+      nameKo: '정치',
+      sortOrder: 10,
+    });
+    const election = await createCategory(t.db, {
+      slug: 'election',
+      nameKo: '선거',
+      parentId: politics.id,
+    });
+    const sports = await createCategory(t.db, {
+      slug: 'sports',
+      nameKo: '스포츠',
+      sortOrder: 20,
+      isActive: false,
+    });
+    expect((await list()).map((row) => [row.slug, row.autoGenerationAllowed])).toEqual([
+      ['politics', false],
+      ['sports', false],
+      ['election', false],
+    ]);
+
+    const url = `/admin/categories/${String(election.id)}/auto-generation`;
+    const before = await clockTimestamp(t.db);
+    const on = await send('PUT', url, { allowed: true });
+    const after = await clockTimestamp(t.db);
+    expect(on.statusCode, on.body).toBe(200);
+    expect(data<AdminCategory>(on)).toMatchObject({
+      id: election.id,
+      autoGenerationAllowed: true,
+      // Nothing else about it changes.
+      slug: 'election',
+      nameKo: '선거',
+      isActive: true,
+      scopeDescription: null,
+    });
+    const [record] = await actions();
+    expect(record).toMatchObject({
+      adminId: admin.id,
+      type: 'category_auto_generation_allow',
+      targetType: 'category',
+      targetId: String(election.id),
+      payload: { before: { autoGenerationAllowed: false }, after: { autoGenerationAllowed: true } },
+    });
+    expect(record!.createdAt.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(record!.createdAt.getTime()).toBeLessThanOrEqual(after.getTime());
+
+    // On again: no change, no record. Another admin turns it off: one record, theirs.
+    expect((await send('PUT', url, { allowed: true })).statusCode).toBe(200);
+    expect(await types()).toEqual(['category_auto_generation_allow']);
+    const off = await send('PUT', url, { allowed: false }, other.cookie);
+    expect(off.statusCode, off.body).toBe(200);
+    expect(data<AdminCategory>(off).autoGenerationAllowed).toBe(false);
+    expect((await actions()).at(-1)).toMatchObject({
+      adminId: other.id,
+      type: 'category_auto_generation_disallow',
+      payload: { before: { autoGenerationAllowed: true }, after: { autoGenerationAllowed: false } },
+    });
+    expect((await send('PUT', url, { allowed: false })).statusCode).toBe(200);
+    expect(await types()).toEqual([
+      'category_auto_generation_allow',
+      'category_auto_generation_disallow',
+    ]);
+
+    // A hidden category takes the flag too: whether the generator uses it is the flag and the
+    // selectability together (readAutoGenerationCategories), so hiding never touches it.
+    const hidden = await send('PUT', `/admin/categories/${String(sports.id)}/auto-generation`, {
+      allowed: true,
+    });
+    expect(hidden.statusCode, hidden.body).toBe(200);
+    expect(data<AdminCategory>(hidden)).toMatchObject({
+      autoGenerationAllowed: true,
+      isActive: false,
+    });
+
+    // Two admins at once: one change, one record.
+    const both = await Promise.all([
+      send('PUT', url, { allowed: true }),
+      send('PUT', url, { allowed: true }, other.cookie),
+    ]);
+    expect(both.map((res) => res.statusCode)).toEqual([200, 200]);
+    expect(
+      (await types()).filter((type) => type === 'category_auto_generation_allow'),
+    ).toHaveLength(3);
+
+    // The flag is a boolean; an unknown category is NOT_FOUND; nothing else was written.
+    for (const allowed of ['true', 1, null]) {
+      const bad = await send('PUT', url, { allowed });
+      expect({ allowed, status: bad.statusCode }).toEqual({ allowed, status: 400 });
+      expect(errorOf(bad).details?.map((detail) => detail.path)).toEqual([['allowed']]);
+    }
+    expect(
+      (await send('PUT', '/admin/categories/2000000000/auto-generation', { allowed: true }))
+        .statusCode,
+    ).toBe(404);
+    expect((await categoryRows()).map((row) => [row.slug, row.autoGenerationAllowed])).toEqual([
+      ['politics', false],
+      ['election', true],
+      ['sports', true],
+    ]);
+    // Members never see it: the public list answers what it did.
+    expect(Object.keys((await publicList())[0]!).sort()).toEqual([
+      'id',
+      'nameKo',
+      'parentId',
+      'slug',
+      'sortOrder',
+    ]);
+  });
+
+  it('writes, keeps and clears the 범위 설명 as one line of at most 200 characters, each change recorded once (#407)', async () => {
+    const economy = await createCategory(t.db, { slug: 'economy', nameKo: '경제', sortOrder: 10 });
+    const url = `/admin/categories/${String(economy.id)}/scope-description`;
+    expect((await list())[0]).toMatchObject({ id: economy.id, scopeDescription: null });
+
+    const written = await send('PUT', url, {
+      scopeDescription: '  경제지표,  기업 실적,\n제품·사업 발표, 기업 인사 ',
+    });
+    expect(written.statusCode, written.body).toBe(200);
+    const text = '경제지표, 기업 실적, 제품·사업 발표, 기업 인사';
+    expect(data<AdminCategory>(written)).toMatchObject({
+      id: economy.id,
+      scopeDescription: text,
+      nameKo: '경제',
+      autoGenerationAllowed: false,
+    });
+    expect((await actions()).at(-1)).toMatchObject({
+      adminId: admin.id,
+      type: 'category_scope_update',
+      targetType: 'category',
+      targetId: String(economy.id),
+      payload: { before: { scopeDescription: null }, after: { scopeDescription: text } },
+    });
+    // The same text — once folded — again: no change, no record.
+    expect((await send('PUT', url, { scopeDescription: ` ${text} ` })).statusCode).toBe(200);
+    expect(await types()).toEqual(['category_scope_update']);
+
+    // Longer than 200 once folded: refused naming the field, nothing written.
+    const tooLong = await send('PUT', url, { scopeDescription: '가'.repeat(201) });
+    expect(tooLong.statusCode).toBe(400);
+    expect(errorOf(tooLong).details?.map((detail) => detail.path)).toEqual([['scopeDescription']]);
+    const longest = '가'.repeat(200);
+    expect((await send('PUT', url, { scopeDescription: longest })).statusCode).toBe(200);
+
+    // Blank clears it, and so does null; the second is no change.
+    const cleared = await send('PUT', url, { scopeDescription: '   ' }, other.cookie);
+    expect(cleared.statusCode, cleared.body).toBe(200);
+    expect(data<AdminCategory>(cleared).scopeDescription).toBeNull();
+    expect((await send('PUT', url, { scopeDescription: null })).statusCode).toBe(200);
+    expect((await actions()).slice(1).map((row) => [row.type, row.adminId, row.payload])).toEqual([
+      [
+        'category_scope_update',
+        admin.id,
+        { before: { scopeDescription: text }, after: { scopeDescription: longest } },
+      ],
+      [
+        'category_scope_update',
+        other.id,
+        { before: { scopeDescription: longest }, after: { scopeDescription: null } },
+      ],
+    ]);
+    // The text must be sent (null to clear); an unknown category is NOT_FOUND.
+    expect((await send('PUT', url, {})).statusCode).toBe(400);
+    expect(
+      (
+        await send('PUT', '/admin/categories/2000000000/scope-description', {
+          scopeDescription: 'x',
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(await types()).toHaveLength(3);
+  });
+
   it('places two categories added at once one after the other, and records one hide when two admins hide at once', async () => {
     await createCategory(t.db, { slug: 'economy', nameKo: '경제', sortOrder: 10 });
     const [first, second] = await Promise.all([
@@ -715,6 +899,12 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
       ['PATCH', `/admin/categories/${String(economy.id)}`, { nameKo: '바뀌지 않음' }],
       ['PUT', '/admin/categories/order', { parentId: null, ids: [culture.id, economy.id] }],
       ['POST', `/admin/categories/${String(economy.id)}/hide`, {}],
+      ['PUT', `/admin/categories/${String(economy.id)}/auto-generation`, { allowed: true }],
+      [
+        'PUT',
+        `/admin/categories/${String(economy.id)}/scope-description`,
+        { scopeDescription: '경제지표' },
+      ],
     ] as const) {
       const failing = failAfterRecord();
       const res = await send(method, url, payload);
@@ -735,6 +925,8 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
       ['PUT', '/admin/categories/order', { parentId: null, ids: [economy.id] }],
       ['POST', `/admin/categories/${id}/hide`, {}],
       ['POST', `/admin/categories/${id}/show`, {}],
+      ['PUT', `/admin/categories/${id}/auto-generation`, { allowed: true }],
+      ['PUT', `/admin/categories/${id}/scope-description`, { scopeDescription: '경제지표' }],
     ] as const;
     const rows = await categoryRows();
     for (const [method, url, payload] of routes) {
@@ -769,6 +961,8 @@ describe.skipIf(!hasTestInfra)('categories for admins (integration)', () => {
       ['PUT', '/admin/categories/order', { parentId: null, ids: [economy.id] }],
       ['POST', `/admin/categories/${id}/hide`, {}],
       ['POST', `/admin/categories/${id}/show`, {}],
+      ['PUT', `/admin/categories/${id}/auto-generation`, { allowed: true }],
+      ['PUT', `/admin/categories/${id}/scope-description`, { scopeDescription: '경제지표' }],
     ] as const;
     const rows = await categoryRows();
     for (const [method, url, payload] of writes) {

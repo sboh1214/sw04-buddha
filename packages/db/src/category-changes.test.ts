@@ -204,6 +204,73 @@ describe.skipIf(!hasTestDb())(
       });
     });
 
+    it('reads 자동 생성 허용 on and off and 범위 설명 before and after (#407, ADR-0229)', async () => {
+      const ids = await seed();
+      const allow = await record(
+        ids.admin,
+        'category_auto_generation_allow',
+        ids.politics,
+        { before: { autoGenerationAllowed: false }, after: { autoGenerationAllowed: true } },
+        at(-4),
+      );
+      const written = await record(
+        ids.admin,
+        'category_scope_update',
+        ids.politics,
+        { before: { scopeDescription: null }, after: { scopeDescription: '선거, 정책 발표' } },
+        at(-3),
+      );
+      const cleared = await record(
+        ids.admin,
+        'category_scope_update',
+        ids.politics,
+        { before: { scopeDescription: '선거, 정책 발표' }, after: { scopeDescription: null } },
+        at(-2),
+      );
+      const disallow = await record(
+        ids.admin,
+        'category_auto_generation_disallow',
+        ids.politics,
+        { before: { autoGenerationAllowed: true }, after: { autoGenerationAllowed: false } },
+        at(-1),
+      );
+      const rows = await walk();
+      // Newest first, ahead of the five older kinds; the theme record is still left out.
+      expect(rows.map((row) => row.id)).toEqual([
+        disallow,
+        cleared,
+        written,
+        allow,
+        ids.show,
+        ids.hide,
+        ids.reorderTop,
+        ids.rename,
+        ids.create,
+      ]);
+      const politics = { id: ids.politics, nameKo: '정치' };
+      expect(rows.slice(0, 4)).toEqual([
+        expect.objectContaining({
+          type: 'category_auto_generation_disallow',
+          category: politics,
+          details: { before: true, after: false },
+        }),
+        expect.objectContaining({
+          type: 'category_scope_update',
+          category: politics,
+          details: { before: '선거, 정책 발표', after: null },
+        }),
+        expect.objectContaining({
+          type: 'category_scope_update',
+          details: { before: null, after: '선거, 정책 발표' },
+        }),
+        expect.objectContaining({
+          type: 'category_auto_generation_allow',
+          actor: { id: ids.admin, nickname: '분류담당' },
+          details: { before: false, after: true },
+        }),
+      ]);
+    });
+
     it('pages without repeats or gaps, two records at one instant included', async () => {
       const ids = await seed();
       await record(
