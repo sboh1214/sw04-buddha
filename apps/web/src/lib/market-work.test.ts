@@ -315,6 +315,20 @@ describe('an entry’s details', () => {
         action('market_assigned_admin_change', { ...change, beforeSource: 'assigned' }),
       ),
     ).toEqual([]);
+    // 결과 선공개 의심 보류 (#406, ADR-0228): the set's reason is the 사유 column's; the release names
+    // when the hold it released was set ('건 시각'), and a shape it cannot read is one JSON line.
+    expect(
+      marketWorkRows(action('market_known_result_hold_set', { reason: 'r', source: 'admin' })),
+    ).toEqual([]);
+    const setAt = '2026-11-20T03:00:00.000Z';
+    expect(
+      marketWorkRows(
+        action('market_known_result_hold_release', { reason: 'r', setBy: 'a', setAt }),
+      ),
+    ).toEqual([{ label: copy.adminKnownResultHoldAt, value: formatKst(setAt) }]);
+    expect(
+      marketWorkRows(action('market_known_result_hold_release', { reason: 'r', setAt: 'x' })),
+    ).toBeUndefined();
     // A 판정 정정: the version it corrects, its 정정 사유 (its 설명 is the 사유 column's, 145-16)
     // and the disputes registered with it; the approval's 정정 사유; a 반려's or 철회's disputes
     // sent back to review.

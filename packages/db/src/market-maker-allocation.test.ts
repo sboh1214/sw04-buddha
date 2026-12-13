@@ -278,6 +278,41 @@ describe.skipIf(!hasTestDb())('initial market maker allocation and runtime (#129
     ).toBeNull();
   });
 
+  it('rechecks the 사건 기한 after waiting for the treasury lock (#406, ADR-0228)', async () => {
+    const { market } = await prepared();
+    const deadline = new Date(Date.now() + 500);
+    await t.db.update(markets).set({ eventDeadline: deadline }).where(eq(markets.id, market.id));
+    let release!: () => void;
+    let locked!: () => void;
+    const acquired = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const unblock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holder = t.db.transaction(async (tx) => {
+      await lockLedgerAccounts(tx, [{ kind: 'treasury' }]);
+      locked();
+      await unblock;
+    });
+    await acquired;
+    const pending = allocateAndOpen(market.id);
+    try {
+      await waitForLockWaiter(t.db.$client, 'allocation waits on the treasury balance');
+      // The DB owns the clock; this wait only crosses the fixture's 사건 기한, the close ahead.
+      await t.db.execute(
+        sql`SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ${deadline}::timestamptz-clock_timestamp()))+0.05)`,
+      );
+    } finally {
+      release();
+    }
+    await holder;
+    expect(await pending).toMatchObject({ outcome: 'unavailable', reason: 'known_result_by_date' });
+    expect(await t.db.select().from(marketMakerAllocations)).toEqual([]);
+    const [row] = await t.db.select().from(markets).where(eq(markets.id, market.id));
+    expect(row!.status).toBe('scheduled');
+  });
+
   it('only ready completes its captured generation, retaining newer work and stale failure evidence', async () => {
     const { market } = await prepared();
     await allocateAndOpen(market.id);

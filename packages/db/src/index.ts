@@ -133,6 +133,12 @@ export {
   type OpenSource,
 } from './market-open.js';
 export {
+  KNOWN_RESULT_HOLD_EVENT_TYPES,
+  readKnownResultHold,
+  readKnownResultHolds,
+  type KnownResultHold,
+} from './market-known-result-hold.js';
+export {
   SEED_DRAFT_PAYLOAD,
   SEED_SCHEDULED_PAYLOAD,
   SEED_WITHDRAWN_PAYLOAD,

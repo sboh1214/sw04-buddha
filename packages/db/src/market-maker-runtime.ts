@@ -1,4 +1,5 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { OPEN_RECHECK_VERSION } from '@buddha/shared';
 import type { Db } from './client.js';
 import {
   marketMakerRuntime,
@@ -26,11 +27,33 @@ export async function readMarketMakerOpenAttempt(
   return row ?? null;
 }
 
+/** `readMarketMakerOpenAttempt` of each of `marketIds` in one read, by market id. */
+export async function readMarketMakerOpenAttempts(
+  reader: Reader,
+  marketIds: readonly string[],
+): Promise<Map<string, MarketMakerOpenAttemptRow>> {
+  if (marketIds.length === 0) return new Map();
+  const rows = await reader
+    .select()
+    .from(marketMakerOpenAttempts)
+    .where(inArray(marketMakerOpenAttempts.marketId, [...marketIds]));
+  return new Map(rows.map((row) => [row.marketId, row]));
+}
+
+/**
+ * The market's open-attempt record, written at each attempt (one row per market, the last one):
+ * `reason` the first reason it was held for (null for the success), and since #406 (ADR-0228)
+ * `holdReasons` every reason — `[]` for the success — and the version of the checks that found
+ * them (`recheckVersion`, OPEN_RECHECK_VERSION). Both are written null when not given, as on a row
+ * from before migration 0094, which the screens read as `[reason]`.
+ */
 export async function recordMarketMakerOpenAttempt(
   tx: Tx,
   input: {
     marketId: string;
     reason: string | null;
+    holdReasons?: readonly string[] | null;
+    recheckVersion?: number | null;
     requiredCoin: bigint | null;
     availableCoin: bigint | null;
     liquidityVersion: number | null;
@@ -46,6 +69,9 @@ export async function recordMarketMakerOpenAttempt(
   const values = {
     marketId: input.marketId,
     reason: input.reason,
+    holdReasons:
+      input.holdReasons === undefined || input.holdReasons === null ? null : [...input.holdReasons],
+    recheckVersion: input.recheckVersion ?? null,
     requiredCoin: input.requiredCoin,
     availableCoin: input.availableCoin,
     liquidityVersion: input.liquidityVersion,
@@ -120,6 +146,8 @@ export async function recordMarketMakerOpenFailure(
   await recordMarketMakerOpenAttempt(tx, {
     marketId: input.marketId,
     reason: 'execution_failed',
+    holdReasons: ['execution_failed'],
+    recheckVersion: OPEN_RECHECK_VERSION,
     requiredCoin: config?.budgetCoin ?? null,
     availableCoin: null,
     liquidityVersion: config?.version ?? null,

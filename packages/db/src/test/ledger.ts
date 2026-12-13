@@ -390,6 +390,39 @@ export async function withLedgerGuardsOff<T>(
   }
 }
 
+/**
+ * Owner-only fixture in the configured TEST database (#406, ADR-0228): a SCHEDULED market whose
+ * 내용 버전 moved past the version its approval approved — what migration 0093's guard
+ * (`markets_keep_content_version`) refuses every writer, so only the owner's disabled-guard
+ * transaction makes it. The open's re-check must hold such a market ('approved_version_mismatch').
+ */
+export async function forceContentVersionForTest(marketId: string, version: number): Promise<void> {
+  const urls = testDbUrls();
+  if (!urls) throw new Error('forceContentVersionForTest needs the test database');
+  const client = new Client({ connectionString: urls.migrateUrl });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    try {
+      await client.query('ALTER TABLE markets DISABLE TRIGGER markets_keep_content_version');
+      const changed = await client.query('UPDATE markets SET content_version=$1 WHERE id=$2', [
+        version,
+        marketId,
+      ]);
+      if (changed.rowCount !== 1) throw new Error(`Market ${marketId} not found`);
+      // The update queued deferred checks, and a table with a pending trigger event takes no ALTER.
+      await client.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await client.query('ALTER TABLE markets ENABLE TRIGGER markets_keep_content_version');
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  } finally {
+    await client.end();
+  }
+}
+
 /** Owner-only incident fixture in the configured TEST database: leave the immutable ledger and
  * its copy untouched, changing only actual available Coin. Never use on a development database.
  */

@@ -411,8 +411,9 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
   });
 
   it('refuses a version whose event deadline comes at or before its scheduled open, though ahead (M15-D9)', async () => {
-    // Approved now, it would open after its 사건 기한: the worker opens it without checking again
-    // (ADR-0100), so the dates show its result known by then.
+    // Approved now, it would open after its 사건 기한, so the dates show its result known by then.
+    // The approval refuses it as the earlier gate; since #406 the open would hold it too
+    // (ADR-0228 결정 1, `known_result_by_date`).
     const close = week();
     const market = await submitted({
       eventDeadline: iso(close - 3 * DAY_MS),

@@ -182,6 +182,8 @@ export const MARKET_EVENT_LABEL: Record<MarketEventType, string> = {
   reverted: copy.eventReverted,
   open_rescheduled: copy.eventOpenRescheduled,
   approval_released: copy.eventApprovalReleased,
+  known_result_hold_set: copy.eventKnownResultHoldSet,
+  known_result_hold_released: copy.eventKnownResultHoldReleased,
   seed_scheduled: copy.eventSeedScheduled,
   seed_withdrawn: copy.eventSeedWithdrawn,
   opened: copy.eventOpened,
@@ -1105,6 +1107,8 @@ export function marketEventRows(type: MarketEventType, payload: unknown): EventR
     case 'rejected':
     case 'reverted':
     case 'open_rescheduled':
+    case 'known_result_hold_set':
+    case 'known_result_hold_released':
       // A reschedule's times in KST, as every time in these rows.
       return reviewPayloadRows(type, payload, (iso) => formatKst(iso));
     default:
@@ -1280,6 +1284,9 @@ const REVIEW_PAYLOADS: {
     })),
   // Its rows are `approvalReleasedRows`, from its own payload (`marketEventRows`).
   approval_released: z.object({}),
+  // #406 (M15-D12): the '결과 선공개 의심' hold and its release, each with its reason.
+  known_result_hold_set: z.object({ reason: z.string() }),
+  known_result_hold_released: z.object({ reason: z.string() }),
 };
 
 /** The `approval_released` event's payload (#404, `MarketApprovalReleasedPayload`), as shown. */

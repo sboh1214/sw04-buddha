@@ -135,6 +135,7 @@ const market: AdminMarket = {
   priceProtectionTicks: 5,
   liquidity: { current: null, openedVersion: null, history: [] },
   assignedAdmin: null,
+  openReadiness: { hold: null, knownResultHold: null, warnings: [] },
   review: {
     pending: null,
     contentVersion: { version: 1, changedItems: [], by: null, at: null },

@@ -1,4 +1,5 @@
 import { and, eq, or, sql } from 'drizzle-orm';
+import { knownResultDates } from '@buddha/shared';
 import { marketMakerAccountId } from './account-types.js';
 import type { Db } from './client.js';
 import { findLedgerAccount, ledgerKeys, lockLedgerAccounts, recordLedgerEntry } from './ledger.js';
@@ -21,6 +22,7 @@ export type InitialMarketMakerAllocationReason =
   | 'not_scheduled'
   | 'not_due'
   | 'close_passed'
+  | 'known_result_by_date'
   | 'ledger_hold'
   | 'liquidity_missing'
   | 'approval_missing'
@@ -161,6 +163,17 @@ export async function allocateMarketMakerInitial(
   if (!market.scheduledOpenAt || market.scheduledOpenAt.getTime() > at.getTime())
     return unavailable('not_due');
   if (market.closeAt.getTime() <= at.getTime()) return unavailable('close_passed');
+  // #406 (ADR-0228 결정 1): the open's 사건 기한 and 발표 예정 시각 check, again at the instant it
+  // opens — the wait for the treasury lock may cross either, as it may the close.
+  const known = knownResultDates(
+    {
+      scheduledOpenAt: market.scheduledOpenAt.toISOString(),
+      scheduledAnnouncementAt: market.scheduledAnnouncementAt?.toISOString() ?? null,
+      eventDeadline: market.eventDeadline?.toISOString() ?? null,
+    },
+    at.getTime(),
+  );
+  if (known.length > 0) return unavailable('known_result_by_date');
   const [balance] = await tx.select().from(balances).where(eq(balances.accountId, treasury.id));
   if (!balance) return unavailable('treasury_inconsistent');
   availableCoin = balance.availableCoin;

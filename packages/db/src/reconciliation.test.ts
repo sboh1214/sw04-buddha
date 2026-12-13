@@ -797,7 +797,7 @@ describe.skipIf(!hasTestDb())('reconciliation and persistent recovery (#93)', ()
           source: 'job',
         });
       });
-    expect(await open()).toEqual({ opened: false, reason: 'ledger_hold' });
+    expect(await open()).toMatchObject({ opened: false, reason: 'ledger_hold' });
 
     // Even a status changed outside the opening path must not bypass the persistent hold.
     // Keep the immutable configuration pin valid while isolating that status/hold violation.

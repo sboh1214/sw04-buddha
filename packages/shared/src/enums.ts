@@ -483,6 +483,22 @@ export const MARKET_EVENT_TYPES = [
    * market (ADR-0210) is never released: it has no approval, and its edits are refused.
    */
   'approval_released',
+  /**
+   * No status change (`from_status`/`to_status` null): one admin, the actor, set a '결과 선공개
+   * 의심' hold with a reason (#406, ADR-0228; M15-D12) on a market in REVIEW or SCHEDULED — the
+   * twin of `market_known_result_hold_set`. While it is the market's latest hold event the open
+   * does not open it (`openScheduledMarket`'s `known_result_hold`). Payload `{reason, source}`
+   * (`MarketKnownResultHoldSetPayload`, market-open-hold.ts), `source` 'admin' (a later Claude
+   * recheck may only set one).
+   */
+  'known_result_hold_set',
+  /**
+   * No status change: any one admin, the actor, released the active '결과 선공개 의심' hold with a
+   * reason (M15-D12 '1인이 해제'), in any status before the open — the twin of
+   * `market_known_result_hold_release`. Payload `{reason, setBy, setAt}`
+   * (`MarketKnownResultHoldReleasedPayload`): the hold it released.
+   */
+  'known_result_hold_released',
 ] as const;
 export type MarketEventType = (typeof MARKET_EVENT_TYPES)[number];
 export const marketEventTypeSchema = z.enum(MARKET_EVENT_TYPES);
@@ -1077,6 +1093,19 @@ export const ADMIN_ACTION_TYPES = [
    * event, no new review, no 내용 버전: the market's content and status are as they were.
    */
   'market_assigned_admin_change',
+  /**
+   * '결과 선공개 의심' 보류 (#406, ADR-0228; M15-D12): one admin set the hold on a market in REVIEW
+   * or SCHEDULED, with a reason. Target `market` / its id, payload `{reason, source}`
+   * (`MarketKnownResultHoldSetPayload`), with the market's `known_result_hold_set` event.
+   */
+  'market_known_result_hold_set',
+  /**
+   * Its release by any one admin with a reason (M15-D12 '1인이 해제'), in any status before the
+   * open. Payload `{reason, setBy, setAt}` (`MarketKnownResultHoldReleasedPayload`), with the
+   * market's `known_result_hold_released` event. It releases that hold alone: a treasury or budget
+   * shortfall is released by no reason (M15-D9).
+   */
+  'market_known_result_hold_release',
   /**
    * 시장 취소 (#20, ADR-0117; ADR-0107 결정 5 '#20 운영자의 취소 경로'): target `market` / its id,
    * as each cancel record below. An admin asked to cancel a SCHEDULED market, which opens a

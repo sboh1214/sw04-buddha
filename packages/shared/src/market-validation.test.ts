@@ -164,8 +164,8 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
   });
 
   it('refuses a date that comes at or before the scheduled open, though not yet passed', () => {
-    // Approved before its 사건 기한 but opening after it: the worker would open it with the result
-    // known by date (ADR-0100 opens without checking again), so it is an error at the check.
+    // Approved before its 사건 기한 but opening after it: the open would hold it as
+    // `known_result_by_date` (#406, ADR-0228), so it is an error at the check, the earlier gate.
     // No order holds the deadline to the close (owner answer A1): it may come before the open.
     const early = { ...ready, eventDeadline: '2026-11-20T00:00:30.000Z' };
     expect(failed({ ...early, scheduledOpenAt: '2026-11-25T00:00:00.000Z' })).toEqual({

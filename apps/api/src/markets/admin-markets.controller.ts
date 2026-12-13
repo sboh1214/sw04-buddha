@@ -21,9 +21,11 @@ import {
   createMarketBodySchema,
   expectedAccountBodySchema,
   expectedAccountQuerySchema,
+  adminMarketSummarySchema,
   linkRelatedMarketBodySchema,
-  marketSummarySchema,
   rejectMarketReviewBodySchema,
+  releaseKnownResultHoldBodySchema,
+  setKnownResultHoldBodySchema,
   rescheduleMarketOpenBodySchema,
   setMarketLiquidityBodySchema,
   revertMarketBodySchema,
@@ -38,9 +40,11 @@ import {
   type CreateMarketBody,
   type ExpectedAccountBody,
   type ExpectedAccountQuery,
+  type AdminMarketSummary,
   type LinkRelatedMarketBody,
-  type MarketSummary,
   type RejectMarketReviewBody,
+  type ReleaseKnownResultHoldBody,
+  type SetKnownResultHoldBody,
   type RescheduleMarketOpenBody,
   type SetMarketLiquidityBody,
   type RevertMarketBody,
@@ -76,7 +80,9 @@ import { RelatedMarketsService } from './related-markets.service.js';
  * scheduled → draft) by any admin with a reason, and a SCHEDULED market's scheduled open moved
  * with a reason (reschedule). An OPEN or PAUSED market's 가격 보호 폭
  * changes with a reason (price-protection, #119, ADR-0112), and a market's 담당 관리자 past its
- * draft too (assigned-admin, #401, ADR-0222). The queue of pending reviews is
+ * draft too (assigned-admin, #401, ADR-0222). One admin holds a market in review or scheduled from
+ * opening on a '결과 선공개 의심' with a reason, and any one admin releases it with a reason
+ * (known-result-hold, #406, ADR-0228). The queue of pending reviews is
  * AdminMarketReviewsController's. No route opens a market directly (#21, ADR-0100): the worker
  * opens a SCHEDULED one at its scheduled open, and an approval or a reschedule that finds that
  * instant come opens it at once — the interim draft → open route is gone. After the open the
@@ -131,16 +137,18 @@ export class AdminMarketsController {
   @ApiOperation({
     operationId: 'adminListMarkets',
     summary:
-      'Every market, draft and in-review ones included, newest first; q narrows it to titles ' +
-      'holding the term (a case-insensitive partial match), as the related-market picker searches',
+      'Every market, draft and in-review ones included, newest first, each with its open ' +
+      'readiness (the hold reasons of a due scheduled market not open, the result-known hold, ' +
+      'the warnings); q narrows it to titles holding the term (a case-insensitive partial ' +
+      'match), as the related-market picker searches',
   })
   // No `@ApiQuery`: `adminMarketListQuerySchema` has no component id, so swagger expands it
   // into the cursor/limit/status/q parameters itself (see markets.controller.ts).
-  @ApiPageOf(marketSummarySchema)
+  @ApiPageOf(adminMarketSummarySchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
   async adminListMarkets(
     @Query({ schema: adminMarketListQuerySchema }) query: AdminMarketListQuery,
-  ): Promise<ApiPage<MarketSummary>> {
+  ): Promise<ApiPage<AdminMarketSummary>> {
     const { items, nextCursor } = await this.markets.list(query);
     return new ApiPage(items, { nextCursor });
   }
@@ -534,5 +542,55 @@ export class AdminMarketsController {
     const { expectedAccountId, ...change } = body;
     assertExpectedAccount(admin.id, expectedAccountId);
     return this.markets.changeAssignedAdmin(admin.id, id, change);
+  }
+
+  @Post(':id/known-result-hold')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminSetMarketKnownResultHold',
+    summary:
+      'Hold a market in review or scheduled from opening on a suspicion that its result is ' +
+      "known (결과 선공개 의심 보류), with a reason, by one admin; a scheduled market's due open " +
+      'leaves it scheduled while the hold is active (공개 보류), and members keep seeing it as ' +
+      'scheduled',
+  })
+  @ApiData(adminMarketSchema)
+  // VALIDATION_ERROR names `reason` from the body, then `status` (not in review or scheduled, or
+  // 'seed scheduled' — a seed 개장 예정 market, ADR-0210), then `knownResultHold` 'held' (one is
+  // active already).
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminSetMarketKnownResultHold(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: setKnownResultHoldBodySchema }) body: SetKnownResultHoldBody,
+  ): Promise<AdminMarket> {
+    const { expectedAccountId, ...hold } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.markets.setKnownResultHold(admin.id, id, hold);
+  }
+
+  @Post(':id/known-result-hold/release')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminReleaseMarketKnownResultHold',
+    summary:
+      'Release the active result-known hold of a market before its open, with a reason, by any ' +
+      'one admin, naming the hold the screen showed (holdId); it releases that hold alone — a ' +
+      'treasury or budget shortfall and the other pre-open checks are released by no reason, and ' +
+      'a due scheduled market opens once all pass',
+  })
+  @ApiData(adminMarketSchema)
+  // VALIDATION_ERROR names `reason` or `holdId` from the body, then `status` (past the open), then
+  // `knownResultHold` 'not held' (none is active), then `holdId` 'changed since read' (the active
+  // hold is another, set after the screen read it).
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminReleaseMarketKnownResultHold(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: releaseKnownResultHoldBodySchema }) body: ReleaseKnownResultHoldBody,
+  ): Promise<AdminMarket> {
+    const { expectedAccountId, ...release } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.markets.releaseKnownResultHold(admin.id, id, release);
   }
 }

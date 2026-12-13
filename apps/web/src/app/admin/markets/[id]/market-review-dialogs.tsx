@@ -33,6 +33,7 @@ import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, api, unwrap } from '@/lib/api';
 import { formatKst, isoToKstLocal } from '@/lib/datetime';
 import { REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/lib/market-admin';
+import { knownResultHoldReleaseStale } from '@/lib/market-open-hold';
 import {
   REVIEW_CHECK_HINT,
   type ReviewField,
@@ -52,11 +53,12 @@ import {
 } from '@/lib/market-review';
 
 /**
- * The 개설 검수's four dialogs (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6): 승인 (every
+ * The 개설 검수's dialogs (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6): 승인 (every
  * checklist item, each a checkbox with its line of what to confirm, the reason and — for a version
  * the 자동 검증 warns on, #402 — the 경고 무시 사유), 반려 (a reason
  * from the list and the 설명 the creator reads), 초안으로 되돌리기 (the reason) and 예정 개장 시각 변경
- * (the new time in KST and the reason). Each confirm stays off until what it would send is whole —
+ * (the new time in KST and the reason), and since #406 결과 선공개 의심 보류 and its 해제 (the reason).
+ * Each confirm stays off until what it would send is whole —
  * the server's own rules (lib/market-review.ts) — and until the admin on screen is known
  * (`useOperatorId`, ADR-0092): every write names that admin. Mounted only while the panel holds
  * it for the admin who opened it (`useHeldForOperator`), so what was checked and typed for A goes
@@ -68,7 +70,8 @@ import {
  * market in the same write (#21, ADR-0100): its toast says so (`reviewWriteSuccess`).
  */
 
-export type ReviewDialogKind = 'approve' | 'reject' | 'revert' | 'reschedule';
+export type ReviewDialogKind =
+  'approve' | 'reject' | 'revert' | 'reschedule' | 'knownResultHold' | 'knownResultHoldRelease';
 
 export function ReviewDialog({
   kind,
@@ -88,6 +91,10 @@ export function ReviewDialog({
       return <RevertDialog market={market} onClose={onClose} />;
     case 'reschedule':
       return <RescheduleDialog market={market} onClose={onClose} />;
+    case 'knownResultHold':
+      return <KnownResultHoldDialog market={market} release={false} onClose={onClose} />;
+    case 'knownResultHoldRelease':
+      return <KnownResultHoldDialog market={market} release onClose={onClose} />;
   }
 }
 
@@ -827,6 +834,93 @@ function RevertDialog({ market, onClose }: { market: AdminMarket; onClose: () =>
     >
       <ReasonField
         testId="market-review-revert-reason"
+        label={copy.adminMarketReviewReason}
+        value={reasonText}
+        onChange={setReasonText}
+        error={errorOf('reason')}
+        disabled={mutation.isPending}
+      />
+    </ReviewDialogShell>
+  );
+}
+
+/**
+ * '결과 선공개 의심' 보류 and its 해제 (#406, ADR-0228; M15-D12 '관리자 1인이 사유와 함께 거는 … 보류(1인이
+ * 해제)'): the reason alone, as 되돌리기's. The hold keeps a due 개장 예정 market from opening; the
+ * release ends that hold alone — a shortfall and the other 공개 보류 reasons are released by no
+ * reason. The release names the hold the dialog showed when it opened (`holdId`, its reason shown
+ * above the field), held as the approval holds its request: a detail read again meanwhile does
+ * not move it. A hold set or released by another admin meanwhile — or released and set again —
+ * is refused above the buttons and the detail read again (`reviewFailure`). Once the release's
+ * hold is not the active one — refused as changed since read, or the detail read again shows
+ * another hold or none — its confirm stays off and the dialog says to close it and open it again
+ * on the hold now active (`knownResultHoldReleaseStale`, #406 review).
+ */
+function KnownResultHoldDialog({
+  market,
+  release,
+  onClose,
+}: {
+  market: AdminMarket;
+  release: boolean;
+  onClose: () => void;
+}) {
+  const operatorId = useOperatorId();
+  // The hold on screen when the dialog opened: the one the reason is written for.
+  const [shownHold] = useState(() => market.openReadiness.knownResultHold);
+  const [reasonText, setReasonText] = useState('');
+  const draft = revertDraft(reasonText);
+  const { mutation, errorOf, refusal } = useReviewWrite(
+    market,
+    onClose,
+    release ? copy.adminKnownResultHoldReleased : copy.adminKnownResultHoldSetDone,
+    async ({ reason, by }: RevertVariables) =>
+      unwrap(
+        release
+          ? await api.POST('/api/v1/admin/markets/{id}/known-result-hold/release', {
+              params: { path: { id: market.id } },
+              body: { holdId: shownHold?.id ?? '', reason, expectedAccountId: by },
+            })
+          : await api.POST('/api/v1/admin/markets/{id}/known-result-hold', {
+              params: { path: { id: market.id } },
+              body: { reason, expectedAccountId: by },
+            }),
+      ).data,
+  );
+  const testId = release ? 'market-known-result-hold-release' : 'market-known-result-hold-set';
+  const stale =
+    release &&
+    knownResultHoldReleaseStale(
+      shownHold?.id ?? null,
+      market.openReadiness.knownResultHold?.id ?? null,
+      refusal === copy.errKnownResultHoldChanged,
+    );
+  return (
+    <ReviewDialogShell
+      testId={`${testId}-dialog`}
+      title={release ? copy.adminKnownResultHoldReleaseTitle : copy.adminKnownResultHoldSetTitle}
+      body={release ? copy.adminKnownResultHoldReleaseBody : copy.adminKnownResultHoldSetBody}
+      confirmLabel={release ? copy.adminKnownResultHoldRelease : copy.adminKnownResultHoldSet}
+      pending={mutation.isPending}
+      confirmDisabled={
+        !draft.ready || operatorId === undefined || (release && shownHold === null) || stale
+      }
+      refusal={refusal ?? (stale ? copy.adminKnownResultHoldMoved : null)}
+      onClose={onClose}
+      onConfirm={() => {
+        if (operatorId !== undefined) mutation.mutate({ reason: draft.reason, by: operatorId });
+      }}
+    >
+      {release && shownHold !== null && (
+        <Text fontSize="sm" whiteSpace="pre-wrap" data-testid={`${testId}-target`}>
+          <Text as="span" fontWeight="medium">
+            {copy.adminKnownResultHoldReleaseTarget}
+          </Text>{' '}
+          {shownHold.reason}
+        </Text>
+      )}
+      <ReasonField
+        testId={`${testId}-reason`}
         label={copy.adminMarketReviewReason}
         value={reasonText}
         onChange={setReasonText}

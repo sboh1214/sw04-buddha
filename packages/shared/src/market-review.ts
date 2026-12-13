@@ -427,6 +427,9 @@ export const MARKET_REVIEW_EVENT_TYPES = [
   'reverted',
   'open_rescheduled',
   'approval_released',
+  // #406 (ADR-0228; M15-D12): the '결과 선공개 의심' hold and its release, with their reasons.
+  'known_result_hold_set',
+  'known_result_hold_released',
 ] as const satisfies readonly MarketEventType[];
 export type MarketReviewEventType = (typeof MARKET_REVIEW_EVENT_TYPES)[number];
 export const marketReviewEventTypeSchema = z

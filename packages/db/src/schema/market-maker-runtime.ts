@@ -90,7 +90,13 @@ export const marketMakerAllocations = pgTable(
 
 export type MarketMakerOperationalState = 'ready' | 'waiting' | 'stopped' | 'error';
 
-/** Last opening observation, separate from economic records and never an implicit allocation. */
+/**
+ * Last opening observation, separate from economic records and never an implicit allocation.
+ * `reason` is the first reason a skip found (null for the success); since #406 (ADR-0228, migration
+ * 0094) `hold_reasons` holds every reason the open's checks found — the '공개 보류' reasons, `reason`
+ * first among them — and `recheck_version` the version of those checks (OPEN_RECHECK_VERSION). Both
+ * are null on a row last written before 0094, read as `[reason]` and no version (no backfill).
+ */
 export const marketMakerOpenAttempts = pgTable(
   'market_maker_open_attempts',
   {
@@ -103,6 +109,8 @@ export const marketMakerOpenAttempts = pgTable(
     availableCoin: bigint({ mode: 'bigint' }),
     liquidityVersion: integer(),
     succeededAt: timestampTz(),
+    holdReasons: text().array(),
+    recheckVersion: integer(),
   },
   (t) => [
     check(

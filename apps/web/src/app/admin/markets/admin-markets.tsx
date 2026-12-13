@@ -54,6 +54,7 @@ import {
   marketFormSchema,
   toCreateMarketBody,
 } from '@/lib/market-form';
+import { openHoldText } from '@/lib/market-open-hold';
 import { readFailed } from '@/lib/query-client';
 import { MarketFormFields } from './market-form-fields';
 
@@ -177,6 +178,38 @@ export function AdminMarkets() {
                   {isAwaitingSettlement(market.status) && (
                     <Badge colorPalette="brand" variant="solid">
                       {copy.adminMarketAwaitingSettlement}
+                    </Badge>
+                  )}
+                  {/* 공개 준비 (#406, ADR-0228; M15-D12·D14): a due 개장 예정 market not open, with
+                      its reasons; a '결과 선공개 의심' hold not yet due; the 담당 관리자's lost role.
+                      Admin-only — the public list shows 개장 예정. */}
+                  {market.openReadiness.hold !== null && (
+                    <Badge
+                      colorPalette="orange"
+                      variant="solid"
+                      whiteSpace="normal"
+                      data-testid={`admin-market-open-hold-${market.id}`}
+                    >
+                      {openHoldText(market.openReadiness.hold)}
+                    </Badge>
+                  )}
+                  {market.openReadiness.hold === null &&
+                    market.openReadiness.knownResultHold !== null && (
+                      <Badge
+                        colorPalette="orange"
+                        variant="subtle"
+                        data-testid={`admin-market-known-result-hold-${market.id}`}
+                      >
+                        {copy.adminKnownResultHoldActive}
+                      </Badge>
+                    )}
+                  {market.openReadiness.warnings.length > 0 && (
+                    <Badge
+                      colorPalette="red"
+                      variant="subtle"
+                      data-testid={`admin-market-open-warning-${market.id}`}
+                    >
+                      {copy.adminOpenWarning}
                     </Badge>
                   )}
                 </HStack>

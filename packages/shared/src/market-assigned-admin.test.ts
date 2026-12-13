@@ -16,13 +16,22 @@ describe('담당 관리자 (#401, ADR-0222; M15-D14)', () => {
   it('reads the stored one or the approver, with a nickname that may be gone', () => {
     expect(MARKET_ASSIGNED_ADMIN_SOURCES).toEqual(['assigned', 'approver']);
     for (const value of [
-      { id: 'admin-1', nickname: '운영자1', source: 'assigned' },
-      { id: 'admin-2', nickname: null, source: 'approver' },
+      { id: 'admin-1', nickname: '운영자1', source: 'assigned', isAdmin: true },
+      // An approver who has lost the admin role since: #406's '공개 준비 경고' (ADR-0228).
+      { id: 'admin-2', nickname: null, source: 'approver', isAdmin: false },
     ]) {
       expect(adminMarketAssignedAdminSchema.parse(value)).toEqual(value);
     }
     expect(
-      adminMarketAssignedAdminSchema.safeParse({ id: 'a', nickname: null, source: 'creator' })
+      adminMarketAssignedAdminSchema.safeParse({
+        id: 'a',
+        nickname: null,
+        source: 'creator',
+        isAdmin: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      adminMarketAssignedAdminSchema.safeParse({ id: 'a', nickname: null, source: 'assigned' })
         .success,
     ).toBe(false);
   });

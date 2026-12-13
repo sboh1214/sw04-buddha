@@ -154,10 +154,11 @@ export type KnownResultDate = (typeof KNOWN_RESULT_DATES)[number];
  * one that passes before that open lets the approval send it to trading with its result known by
  * date, and the reschedule of its open refuses an open these dates come at or before (ADR-0224).
  * An open that has to wait past it (a ledger hold, the liquidity, the risk settings, the treasury,
- * the market maker's approval: `openScheduledMarket`'s skips; a worker running late) is not
- * checked again — the worker opens a SCHEDULED market without these dates (ADR-0100) until P13's
- * re-check before the open (#406, N07 §4.4 '공개 직전에 … 결과 선공개 여부를 다시 확인한다',
- * ADR-0224 I-15).
+ * the market maker's approval: `openScheduledMarket`'s skips; a worker running late) is checked
+ * again at the open: `openScheduledMarket` calls this before it opens, and
+ * `allocateMarketMakerInitial` again at the instant after its treasury lock, and a date passed by
+ * then holds the market SCHEDULED as `known_result_by_date` (#406, N07 §4.4 '공개 직전에 … 결과
+ * 선공개 여부를 다시 확인한다', ADR-0228 결정 1, which supersedes ADR-0224 I-15).
  */
 export function knownResultDates(
   times: Pick<OpenItemsInput, KnownResultDate | 'scheduledOpenAt'>,

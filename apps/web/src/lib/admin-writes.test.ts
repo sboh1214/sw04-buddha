@@ -250,10 +250,12 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       // 관련 소식 (#82): 넣기 and an item's 저장 (their forms' fields), the buttons opening 고치기 and
       // 삭제, and 삭제's confirm
       '../app/admin/markets/[id]/market-news-panel.tsx': 5,
-      // 검수 제출, and the buttons opening 승인, 반려, 예정 개장 시각 변경 and 초안으로 되돌리기 (#78)
-      '../app/admin/markets/[id]/market-review-panel.tsx': 5,
-      // the confirms of 승인, 반려, 초안으로 되돌리기 and 예정 개장 시각 변경
-      '../app/admin/markets/[id]/market-review-dialogs.tsx': 4,
+      // 검수 제출, and the buttons opening 승인, 반려, 예정 개장 시각 변경 and 초안으로 되돌리기 (#78),
+      // and the '결과 선공개 의심' 보류 and its 해제 (#406, ADR-0228)
+      '../app/admin/markets/[id]/market-review-panel.tsx': 7,
+      // the confirms of 승인, 반려, 초안으로 되돌리기 and 예정 개장 시각 변경, and the one of the
+      // '결과 선공개 의심' 보류 and its 해제 (#406, ADR-0228)
+      '../app/admin/markets/[id]/market-review-dialogs.tsx': 5,
       // the buttons opening 보충 요청, 승인, 반려 and 철회, the form's fields and its 보충 요청 (#80)
       '../app/admin/markets/[id]/market-supplement-panel.tsx': 6,
       // the confirms of 승인, 반려 and 철회 (#80)

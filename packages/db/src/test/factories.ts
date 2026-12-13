@@ -2061,6 +2061,12 @@ export interface CreateScheduledMarketInput extends CreateMarketInReviewInput {
   approvedAt?: Date;
   /** The approval's reason (the request's decision reason). Default '검수 승인'. */
   approvalReason?: string;
+  /**
+   * The 승인 버전 its `approved` payload names (#399, ADR-0220) — an approval since #399 names the
+   * version it approved; 'current' the market's own as the review left it. Default: none, an
+   * approval from before #399.
+   */
+  approvedVersion?: number | 'current';
 }
 
 /**
@@ -2068,8 +2074,9 @@ export interface CreateScheduledMarketInput extends CreateMarketInReviewInput {
  * `createMarketInReview`'s market, its request approved by an admin with a reason, and the
  * `approved` transition — the `market_events` row (payload `{approvalId, checklist, reason}`, every
  * MARKET_REVIEW_CHECKLIST item) and the market in `scheduled` — in one transaction. Writes no
- * `market_approve` record. The `approved` payload names no 내용 버전 either: an approval from before
- * #399, read as version 1 (ADR-0220).
+ * `market_approve` record. The `approved` payload names no 내용 버전 either unless `approvedVersion`
+ * gives one: an approval from before #399, read as version 1 (ADR-0220), which the open's re-check
+ * passes (#406, ADR-0228).
  *
  * The scheduled open is createMarket's (a minute before now) unless given: due, as a SCHEDULED
  * market is once its time comes and before the worker's `market.open` job runs, which opens it
@@ -2081,7 +2088,7 @@ export async function createScheduledMarket(
   db: Db,
   input: CreateScheduledMarketInput = {},
 ): Promise<ReviewedMarket> {
-  const { approvedBy, approvedAt, approvalReason, ...reviewInput } = input;
+  const { approvedBy, approvedAt, approvalReason, approvedVersion, ...reviewInput } = input;
   const approver = approvedBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const createdBy = reviewInput.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const { market: review, request } = await createMarketInReview(db, {
@@ -2102,7 +2109,16 @@ export async function createScheduledMarket(
       to: 'scheduled',
       type: 'approved',
       actorId: approver,
-      payload: { approvalId: request.id, checklist: [...MARKET_REVIEW_CHECKLIST], reason },
+      payload: {
+        approvalId: request.id,
+        checklist: [...MARKET_REVIEW_CHECKLIST],
+        reason,
+        ...(approvedVersion === undefined
+          ? {}
+          : {
+              version: approvedVersion === 'current' ? review.contentVersion : approvedVersion,
+            }),
+      },
       at,
     });
     const [market] = await tx.select().from(markets).where(eq(markets.id, review.id));

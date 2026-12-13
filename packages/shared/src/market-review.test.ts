@@ -124,8 +124,9 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
     expect(APPROVAL_REFUSALS).toEqual(expect.arrayContaining(['creator', 'editor', 'requester']));
   });
 
-  it('records six market event types, each a market event type', () => {
-    // #404 (ADR-0226): the release of an approval by an edit joins the 검수 기록.
+  it('records eight market event types, each a market event type', () => {
+    // #404 (ADR-0226): the release of an approval by an edit joins the 검수 기록, and #406
+    // (ADR-0228) the '결과 선공개 의심' hold and its release.
     expect(MARKET_REVIEW_EVENT_TYPES).toEqual([
       'submitted',
       'approved',
@@ -133,6 +134,8 @@ describe('market review constants (#78, ADR-0093 decision 2 #172 items 4·5)', (
       'reverted',
       'open_rescheduled',
       'approval_released',
+      'known_result_hold_set',
+      'known_result_hold_released',
     ]);
     for (const type of MARKET_REVIEW_EVENT_TYPES) expect(MARKET_EVENT_TYPES).toContain(type);
   });

@@ -426,6 +426,9 @@ describe.skipIf(!hasTestInfra)(
       const again = await approve(market.id, third, { openTiming: 'immediate' });
       expect(again.statusCode).toBe(200);
       expect(detail(again).status).toBe('scheduled');
+      // Due at its decision instant, it waits for the worker's open: no 공개 보류 (#406, ADR-0228
+      // I-12).
+      expect(detail(again).openReadiness.hold).toBeNull();
       const approval = (await eventsFor(market.id)).at(-1)!;
       expect(approval).toMatchObject({
         type: 'approved',

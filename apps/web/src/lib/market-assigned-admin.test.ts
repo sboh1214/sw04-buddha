@@ -19,7 +19,7 @@ const apiError = (status: number, code: string, message = 'x', details?: unknown
   } as never);
 
 const REASON = '휴가로 운영을 넘깁니다.';
-const ADMIN = { id: 'admin-1', nickname: '운영자', source: 'assigned' } as const;
+const ADMIN = { id: 'admin-1', nickname: '운영자', source: 'assigned', isAdmin: true } as const;
 
 describe('운영 설정 (#401, ADR-0222)', () => {
   it('names the bot settings version and the budget, or says none is registered', () => {

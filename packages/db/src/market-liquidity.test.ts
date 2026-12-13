@@ -272,7 +272,7 @@ describe.skipIf(!hasTestDb())('market liquidity versions (#72)', () => {
 
   it('does not open an old scheduled market with no explicit settings or backfill opened ones', async () => {
     const scheduled = await createMarket(t.db, { status: 'scheduled' });
-    expect(await open(scheduled.id)).toEqual({ opened: false, reason: 'liquidity_missing' });
+    expect(await open(scheduled.id)).toMatchObject({ opened: false, reason: 'liquidity_missing' });
     const old = await createMarket(t.db, { status: 'open' });
     expect(await readMarketMakerConfig(t.db, old.id)).toBeNull();
     expect(old.openedLiquidityVersion).toBeNull();

@@ -131,6 +131,8 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_revert: 'market',
   market_reschedule: 'market',
   market_assigned_admin_change: 'market',
+  market_known_result_hold_set: 'market',
+  market_known_result_hold_release: 'market',
   market_cancel_request: 'market',
   market_cancel_approve: 'market',
   market_cancel_reject: 'market',
