@@ -19,8 +19,11 @@ export const CHECK_TICK_INTERVAL_MS = 1_000;
 export const CHECK_TICK_CHECK_TIMEOUT_MS = 5_000;
 
 /**
- * The statement bound of the tick's own database pool (main.ts): the set's read must not hold the
- * tick for the pool's usual 30 seconds.
+ * The statement bound of the tick's own database pool (main.ts), so the set's read never holds the
+ * tick for the pool's usual 30 seconds. It bounds every statement on that pool — a registered
+ * check's on `CheckTickContext.db` too, its wait for a market lock (`lockMarket`) included: a
+ * check whose lock waits longer behind a bot's cycle is cancelled and counted as failed
+ * (ADR-0234 결정 7).
  */
 export const CHECK_TICK_QUERY_TIMEOUT_MS = 5_000;
 
@@ -74,7 +77,8 @@ export interface CheckTickContext {
   /**
    * The tick's own pool. The set is a snapshot to decide from: a check that writes does so per
    * market in its own transaction under the market lock (`lockMarket`), reading again what it
-   * decides on, as the minute scans do (GUARDS.md: one writer per market).
+   * decides on, as the minute scans do (GUARDS.md: one writer per market). Each statement, the
+   * lock's wait included, is bounded by CHECK_TICK_QUERY_TIMEOUT_MS.
    */
   readonly db: Db;
   /** The worker's logger with the check's name. */
@@ -95,7 +99,8 @@ export interface CheckTickCheck {
   /**
    * Called once per tick, after the set is loaded, in registration order. A throw or a rejection
    * is logged and counted and the tick goes on; a call still running after
-   * CHECK_TICK_CHECK_TIMEOUT_MS is left to finish and the check is skipped until it does.
+   * CHECK_TICK_CHECK_TIMEOUT_MS is left to finish and the check is skipped until it does. Once the
+   * worker stops, no further check is called; `stop` waits for the ones still running.
    */
   run(context: CheckTickContext): Promise<void>;
 }
@@ -106,14 +111,21 @@ export interface CheckTickStatus {
   readonly running: boolean;
   /** The registered checks' names; empty — the tick reads and writes nothing. */
   readonly checks: readonly string[];
-  /** Whether this process held the lease at its last tick; null while it has not asked. */
+  /**
+   * Whether this process held the lease at its last tick; null while it has not asked. False
+   * either because another process holds it or because Redis did not answer — the latter is
+   * counted in `failures`.
+   */
   readonly leader: boolean | null;
   readonly ticks: number;
-  /** Ticks that took longer than the interval. */
+  /**
+   * Ticks that ended after their second was over — measured from the second on the grid, so a
+   * timer that fired late (a blocked event loop) counts as well as a tick that ran long.
+   */
   readonly overruns: number;
   /** Seconds left out after an overrun (never run late, never queued). */
   readonly skippedTicks: number;
-  /** Failed set reads, failed and timed-out checks, since the start. */
+  /** Failed set reads, lease errors (Redis), failed and timed-out checks, since the start. */
   readonly failures: number;
   /** The scheduled second of the last tick (ISO), and how long it took. */
   readonly lastTickAt: string | null;
@@ -127,12 +139,19 @@ export type CheckOutcome = 'ok' | 'failed' | 'timed_out' | 'busy';
 export interface CheckTickReport {
   readonly seq: number;
   readonly scheduledAt: number;
-  /** 'idle' with no registered check; 'follower' when another process holds the lease. */
-  readonly kind: 'idle' | 'follower' | 'load_failed' | 'ran';
+  /**
+   * 'idle' with no registered check; 'follower' when another process holds the lease;
+   * 'lease_failed' when Redis did not answer; 'stopped' when the worker stopped before the read.
+   */
+  readonly kind: 'idle' | 'follower' | 'lease_failed' | 'stopped' | 'load_failed' | 'ran';
   readonly markets: number;
   readonly botOrders: number;
   readonly loadMs: number | null;
+  /** How long after its second the tick began (its timer's lateness). */
+  readonly lateMs: number;
   readonly durationMs: number;
+  /** A lease call failed in this tick (Redis away): at its start, or renewing it before a check. */
+  readonly leaseFailed: boolean;
   readonly checks: readonly { name: string; outcome: CheckOutcome; ms: number }[];
 }
 
@@ -152,7 +171,10 @@ export interface CheckTickOptions {
 export interface CheckTick {
   /** Starts the ticks at the next whole second. Once only. */
   start(): void;
-  /** Stops scheduling, waits for a tick in flight, and gives the lease up. */
+  /**
+   * Stops scheduling; the tick in flight calls no further check. Waits for it and for every check
+   * call still running (one past its timeout too), then gives the lease up. Never rejects.
+   */
   stop(): Promise<void>;
   status(): CheckTickStatus;
   /** One tick now, outside the schedule (tests, the load measurement); not while started. */
@@ -165,13 +187,17 @@ export interface CheckTick {
  *
  * - Grid: ticks fall on whole seconds of the clock, each timer aimed at its second, so lateness
  *   never accumulates (drift).
- * - Overrun: a tick runs to its end — never two at once. The seconds that passed meanwhile are
+ * - Overrun: a tick runs to its end — never two at once. One that ends after its second is over
+ *   (it began late, ran long, or both) is an overrun; the seconds that passed meanwhile are
  *   skipped, not queued, and the next tick is the next second still ahead (ADR-0234 결정 2).
  * - No registered check: the tick only counts; it takes no lease, reads nothing and writes nothing
  *   (#416 AC3).
- * - One process: with checks, a tick runs only where the lease is held (leader-lease.ts).
+ * - One process: with checks, a tick runs only where the lease is held (leader-lease.ts); a lease
+ *   Redis does not answer is a failure, not a follower.
  * - Isolation: a failed read skips that tick's checks; a failing or stuck check never stops the
  *   others or the tick; failures are logged at most once a minute per kind, with counts.
+ * - Stop: no further check is called; the stop waits for the calls still running, then gives the
+ *   lease up — so the resources they use stay open and no successor overlaps them.
  */
 export function createCheckTick(options: CheckTickOptions): CheckTick {
   const { checks, db, lease, logger } = options;
@@ -192,10 +218,20 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
   let leader: boolean | null = null;
   let leaseRenewedAt = Number.NEGATIVE_INFINITY;
   const busy = new Set<string>();
+  /** The calls still running after their timeout, each settling once and never rejecting. */
+  const late = new Set<Promise<void>>();
   const totals = { ticks: 0, overruns: 0, skippedTicks: 0, failures: 0 };
   let last: { at: number; ms: number } | null = null;
   // The minute's window for the summary line.
-  let window = { ticks: 0, overruns: 0, skippedTicks: 0, failures: 0, maxMs: 0 };
+  const freshWindow = () => ({
+    ticks: 0,
+    overruns: 0,
+    skippedTicks: 0,
+    failures: 0,
+    maxMs: 0,
+    maxLateMs: 0,
+  });
+  let window = freshWindow();
   const failureLog = new Map<string, { at: number; suppressed: number }>();
 
   /** An error line per kind (`key`) once a minute; the ones in between are counted into it. */
@@ -210,17 +246,21 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     logger.error({ ...fields, suppressedSinceLast: seen?.suppressed ?? 0 }, message);
   };
 
-  const holdLease = async (): Promise<boolean> => {
-    if (!lease) return true;
+  /** 'elsewhere' when another process holds it; 'failed' when Redis did not answer. */
+  const holdLease = async (): Promise<'held' | 'elsewhere' | 'failed'> => {
+    if (!lease) return 'held';
     try {
       leader = await lease.acquire();
     } catch (err) {
-      // Redis away: this process cannot know it is alone, so it does nothing this tick.
+      // Redis away: this process cannot know it is alone, so it does nothing this tick — and
+      // counts it, so that an outage never looks like a healthy follower.
       leader = false;
       logFailure('lease', { err, message: messageOf(err) }, 'check tick lease unavailable');
+      return 'failed';
     }
-    if (leader) leaseRenewedAt = clock.now();
-    return leader;
+    if (!leader) return 'elsewhere';
+    leaseRenewedAt = clock.now();
+    return 'held';
   };
 
   /** Settles to the check's outcome, or 'timed_out' with the call left running. */
@@ -241,17 +281,22 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     clock.clearTimer(handle);
     if (outcome === 'timed_out') {
       busy.add(check.name);
-      call.then(
-        () => busy.delete(check.name),
-        (err: unknown) => {
+      const settled: Promise<void> = call
+        .then(
+          () => undefined,
+          (err: unknown) => {
+            logFailure(
+              `check:${check.name}:late`,
+              { check: check.name, err, message: messageOf(err) },
+              'check tick check failed after its timeout',
+            );
+          },
+        )
+        .finally(() => {
           busy.delete(check.name);
-          logFailure(
-            `check:${check.name}:late`,
-            { check: check.name, err, message: messageOf(err) },
-            'check tick check failed after its timeout',
-          );
-        },
-      );
+          late.delete(settled);
+        });
+      late.add(settled);
       logFailure(
         `check:${check.name}:timeout`,
         { check: check.name, timeoutMs: CHECK_TICK_CHECK_TIMEOUT_MS },
@@ -270,9 +315,11 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     return 'ok' as const;
   };
 
-  const tick = async (scheduledAt: number): Promise<CheckTickReport> => {
+  /** `scheduled`: a tick of the schedule, which a stop cuts short (not `runOnce`'s). */
+  const tick = async (scheduledAt: number, scheduled: boolean): Promise<CheckTickReport> => {
     const started = clock.now();
     seq += 1;
+    let leaseFailed = false;
     const report = (
       kind: CheckTickReport['kind'],
       rest: Partial<Pick<CheckTickReport, 'markets' | 'botOrders' | 'loadMs' | 'checks'>> = {},
@@ -283,12 +330,21 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
       markets: rest.markets ?? 0,
       botOrders: rest.botOrders ?? 0,
       loadMs: rest.loadMs ?? null,
+      lateMs: started - scheduledAt,
       durationMs: clock.now() - started,
+      leaseFailed,
       checks: rest.checks ?? [],
     });
+    const stopping = () => scheduled && state !== 'running';
     // #416 AC3: with nothing registered the tick touches neither Redis nor the database.
     if (checks.length === 0) return report('idle');
-    if (!(await holdLease())) return report('follower');
+    const held = await holdLease();
+    if (held === 'failed') {
+      leaseFailed = true;
+      return report('lease_failed');
+    }
+    if (held === 'elsewhere') return report('follower');
+    if (stopping()) return report('stopped');
     let set: TickMarketSet;
     const loadStarted = clock.now();
     try {
@@ -300,12 +356,18 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     const loadMs = clock.now() - loadStarted;
     const outcomes: { name: string; outcome: CheckOutcome; ms: number }[] = [];
     for (const check of checks) {
+      // After a stop the tick calls no further check: the shutdown waits only for the one running.
+      if (stopping()) break;
       if (busy.has(check.name)) {
         outcomes.push({ name: check.name, outcome: 'busy', ms: 0 });
         continue;
       }
       // A slow tick renews before the next check; one that lost the lease stops here.
-      if (clock.now() - leaseRenewedAt >= interval && !(await holdLease())) break;
+      if (clock.now() - leaseRenewedAt >= interval) {
+        const renewed = await holdLease();
+        if (renewed === 'failed') leaseFailed = true;
+        if (renewed !== 'held') break;
+      }
       const checkStarted = clock.now();
       const outcome = await callCheck(check, {
         seq,
@@ -325,11 +387,15 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     });
   };
 
+  /** From the tick's second on the grid to its end: the overrun and the skipping both use it. */
+  const elapsedOf = (result: CheckTickReport) => result.lateMs + result.durationMs;
+
   const account = (result: CheckTickReport) => {
     const failures =
       (result.kind === 'load_failed' ? 1 : 0) +
+      (result.leaseFailed ? 1 : 0) +
       result.checks.filter((c) => c.outcome === 'failed' || c.outcome === 'timed_out').length;
-    const overrun = result.durationMs > interval ? 1 : 0;
+    const overrun = elapsedOf(result) > interval ? 1 : 0;
     totals.ticks += 1;
     totals.overruns += overrun;
     totals.failures += failures;
@@ -337,6 +403,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     window.overruns += overrun;
     window.failures += failures;
     window.maxMs = Math.max(window.maxMs, result.durationMs);
+    window.maxLateMs = Math.max(window.maxLateMs, result.lateMs);
     last = { at: result.scheduledAt, ms: result.durationMs };
     options.onTick?.(result);
     if (window.ticks >= SUMMARY_EVERY_TICKS) {
@@ -346,21 +413,19 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
         { ...window, leader, checks: names, busy: [...busy] },
         'check tick summary',
       );
-      window = { ticks: 0, overruns: 0, skippedTicks: 0, failures: 0, maxMs: 0 };
+      window = freshWindow();
     }
   };
 
-  /** The next second on the grid still ahead; the seconds an overrun passed are skipped. */
-  const nextAfter = (scheduledAt: number): number => {
-    const now = clock.now();
-    let next = scheduledAt + interval;
-    if (next < now) {
-      const missed = Math.ceil((now - next) / interval);
-      next += missed * interval;
-      totals.skippedTicks += missed;
-      window.skippedTicks += missed;
-    }
-    return next;
+  /**
+   * The next second on the grid still ahead of a tick that ended `elapsed` after its second; the
+   * seconds an overrun passed are skipped — exactly when `account` counted an overrun.
+   */
+  const nextAfter = (scheduledAt: number, elapsed: number): number => {
+    const missed = elapsed > interval ? Math.ceil((elapsed - interval) / interval) : 0;
+    totals.skippedTicks += missed;
+    window.skippedTicks += missed;
+    return scheduledAt + (missed + 1) * interval;
   };
 
   const arm = (at: number) => {
@@ -370,15 +435,19 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
   const fire = (at: number) => {
     timer = null;
     if (state !== 'running') return;
-    inFlight = tick(at)
-      .then(account)
+    let elapsed: number | null = null;
+    inFlight = tick(at, true)
+      .then((result) => {
+        elapsed = elapsedOf(result);
+        account(result);
+      })
       .catch((err: unknown) => {
         // `tick` catches what it calls; this is a bug in it, logged and survived.
         logFailure('tick', { err, message: messageOf(err) }, 'check tick failed');
       })
       .finally(() => {
         inFlight = null;
-        if (state === 'running') arm(nextAfter(at));
+        if (state === 'running') arm(nextAfter(at, elapsed ?? clock.now() - at));
       });
   };
 
@@ -398,6 +467,12 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
       if (timer !== null) clock.clearTimer(timer);
       timer = null;
       await inFlight;
+      // A call still running past its timeout uses the tick's pool, the publisher and the queues,
+      // which main.ts closes after this, and holds what a successor would take with the lease: wait
+      // for it — bounded, like a job in flight, by the shutdown watchdog (ADR-0234 결정 8).
+      if (late.size > 0)
+        logger.warn({ checks: [...busy] }, 'check tick waiting for checks still running');
+      while (late.size > 0) await Promise.all([...late]);
       if (lease && leader) {
         try {
           await lease.release();
@@ -420,7 +495,7 @@ export function createCheckTick(options: CheckTickOptions): CheckTick {
     }),
     async runOnce(scheduledAt = clock.now()) {
       if (state === 'running') throw new Error('Check tick runOnce: it is running on its own');
-      const result = await tick(scheduledAt);
+      const result = await tick(scheduledAt, false);
       account(result);
       return result;
     },

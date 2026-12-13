@@ -1,4 +1,4 @@
-import { clockTimestamp, schema, type Db } from '@buddha/db';
+import { clockTimestamp, marketMakerAccountId, schema, type Db } from '@buddha/db';
 import {
   LIVE_ORDER_STATUSES,
   runsM15Rules,
@@ -6,7 +6,7 @@ import {
   type OrderStatus,
   type Outcome,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 
 /**
  * The statuses whose markets the 1-second tick looks at (#416, ADR-0234 결정 3): the ones a bot
@@ -66,8 +66,9 @@ export interface TickMarketSet {
  * Loads the tick's market set with set-level reads — never a query per market (#416): the
  * database clock, every market in TICK_MARKET_STATUSES that has a market maker runtime (a bot
  * allocation, ADR-0124) with its runtime and its 'M15 운영 규칙' 표시, and, when `botOrders`, the
- * 운영 마켓메이커's live orders of those markets. All in one REPEATABLE READ READ ONLY transaction,
- * so the reads agree with each other and Postgres refuses any write in it (ADR-0234 결정 4).
+ * 운영 마켓메이커's account and its live orders of those markets — four statements at most. All in
+ * one REPEATABLE READ READ ONLY transaction, so the reads agree with each other and Postgres
+ * refuses any write in it (ADR-0234 결정 4).
  *
  * Every market with a bot is in the set, marked or not: the tick is infrastructure and each check
  * decides its own scope — a per-market M15 rule reads `m15Rules` (ADR-0215 결정 7 '적용 범위').
@@ -136,11 +137,16 @@ export async function loadTickMarketSet(
 type ReadTx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /**
- * The 운영 마켓메이커's live orders in the set's markets, by market, in one read: its account's live
- * orders (`orders_user_live_idx`) joined to the same markets and runtimes as the set.
+ * The 운영 마켓메이커's live orders in the set's markets, by market: its account found by the one
+ * reader of account types (`marketMakerAccountId`, #115 — never kept, as #116's wipe makes it
+ * again under a new id; none before the seed made it, so no order), then its live orders
+ * (`orders_user_live_idx`) joined to the same markets and runtimes as the set, in one read.
  */
 async function readBotOrders(tx: ReadTx): Promise<Map<string, TickBotOrder[]>> {
-  const { markets, marketMakerRuntime: runtime, orders, user } = schema;
+  const byMarket = new Map<string, TickBotOrder[]>();
+  const botId = await marketMakerAccountId(tx);
+  if (botId === null) return byMarket;
+  const { markets, marketMakerRuntime: runtime, orders } = schema;
   const rows = await tx
     .select({
       id: orders.id,
@@ -159,15 +165,12 @@ async function readBotOrders(tx: ReadTx): Promise<Map<string, TickBotOrder[]>> {
     .innerJoin(markets, eq(markets.id, orders.marketId))
     .where(
       and(
-        sql`${orders.userId} = (
-          SELECT ${user.id} FROM ${user} WHERE ${user.accountType} = 'market_maker'
-        )`,
+        eq(orders.userId, botId),
         inArray(orders.status, [...LIVE_ORDER_STATUSES]),
         inArray(markets.status, [...TICK_MARKET_STATUSES]),
       ),
     )
     .orderBy(asc(orders.marketId), asc(orders.arrivalSeq));
-  const byMarket = new Map<string, TickBotOrder[]>();
   for (const row of rows) {
     const list = byMarket.get(row.marketId);
     if (list) list.push(row);

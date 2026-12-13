@@ -255,10 +255,18 @@ function installShutdownHandlers(handles: Handles): void {
       // 0. Stop answering /health: a poller must not take a worker that is draining for one
       //    that will pick up the next job.
       ['health', () => handles.health?.close() ?? Promise.resolve()],
-      // 0b. No new tick; the one in flight finishes and the lease is given up (#416).
-      ['checkTick', () => handles.checkTick.stop()],
-      // 1. Stop taking new jobs, wait for in-flight ones, close blocking duplicates.
-      ['workers', () => Promise.all(handles.workers.map((worker) => worker.close()))],
+      // 1. Stop taking new jobs, wait for in-flight ones, close blocking duplicates. Alongside, no
+      //    new tick and no further check: the checks still running finish and the lease is given
+      //    up (#416, ADR-0234 결정 8) — side by side, so a slow check never takes the jobs' share
+      //    of the watchdog. `stop` never rejects.
+      [
+        'workers',
+        () =>
+          Promise.all([
+            handles.checkTick.stop(),
+            ...handles.workers.map((worker) => worker.close()),
+          ]),
+      ],
       // 2. Release queue-side resources (the shared connection stays open).
       ['queues', () => Promise.all(handles.queues.map((queue) => queue.close()))],
       // 3. Close the connections we own. The publisher's `quit()` runs under its own

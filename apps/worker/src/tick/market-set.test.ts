@@ -12,9 +12,10 @@ import {
   passMarketClose,
   placeTestOrder,
   testDbUrls,
+  tradeOnce,
   type TestDb,
 } from '@buddha/db/test';
-import { sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { refreshMarketMaker } from '../jobs/market-maker.js';
@@ -85,11 +86,20 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
       ).market;
       const paused = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
       await createMarketPause(t.db, { marketId: paused.id });
-      // Not in it: a closed market with a bot, a scheduled one (no runtime yet), an open one
+      // Not in it: a closed and a cancelled market with a bot (a member's fill makes the close
+      // CLOSED, none makes it CANCELLED — #20), a scheduled one (no runtime yet), an open one
       // without a bot.
       const closed = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
-      await passMarketClose(t.db, closed.id);
-      await closeTestMarket(t.db, closed.id);
+      await tradeOnce(t.db, closed.id);
+      const cancelled = (await createOpenedMarket(t.db, { liquiditySettings: settings })).market;
+      for (const id of [closed.id, cancelled.id]) await passMarketClose(t.db, id);
+      expect(await closeTestMarket(t.db, closed.id)).toMatchObject({ status: 'closed' });
+      expect(await closeTestMarket(t.db, cancelled.id)).toMatchObject({ status: 'cancelled' });
+      const ended = await t.db
+        .select({ id: schema.marketMakerRuntime.marketId })
+        .from(schema.marketMakerRuntime)
+        .where(inArray(schema.marketMakerRuntime.marketId, [closed.id, cancelled.id]));
+      expect(ended).toHaveLength(2);
       await createScheduledMarket(t.db, {
         liquiditySettings: settings,
         scheduledOpenAt: new Date(Date.now() + 3_600_000),
@@ -152,7 +162,8 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
       expect(loaded.markets.find((m) => m.id === quiet.id)?.botOrders).toEqual([]);
       expect(loaded.botOrderCount).toBe(live.length);
 
-      // A market that closes takes its bot orders with it: they end 만료 (ADR-0115).
+      // A market that closes (here CANCELLED — no member's fill) takes its bot orders with it:
+      // they end 만료 (ADR-0115).
       await passMarketClose(t.db, quoted.id);
       await closeTestMarket(t.db, quoted.id);
       const after = await loadTickMarketSet(pool(), { botOrders: true });
@@ -205,7 +216,7 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
     expect(seen[0]!.markets[0]!.botOrders?.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('ticks on whole seconds of the real clock, each within its second', async () => {
+  it('ticks on whole seconds of the real clock, every skipped one accounted for', async () => {
     await createOpenedMarket(t.db, { liquiditySettings: settings });
     const reports: CheckTickReport[] = [];
     const tick = createCheckTick({
@@ -218,13 +229,19 @@ describe.skipIf(!hasTestDb())('the check tick over the test database (#416)', ()
     tick.start();
     await new Promise((resolve) => setTimeout(resolve, 3_500));
     await tick.stop();
-    expect(reports.length).toBeGreaterThanOrEqual(3);
+    expect(reports.length).toBeGreaterThanOrEqual(2);
+    // A stalled runner may skip a second (the designed behaviour), never two ticks for one: each
+    // gap is a whole number of seconds, and the ones beyond the first are the skipped ticks.
+    let skipped = 0;
     for (const [i, report] of reports.entries()) {
       expect(report.kind).toBe('ran');
       expect(report.markets).toBe(1);
       expect(report.scheduledAt % CHECK_TICK_INTERVAL_MS).toBe(0);
-      expect(report.durationMs).toBeLessThan(CHECK_TICK_INTERVAL_MS);
-      if (i > 0) expect(report.scheduledAt - reports[i - 1]!.scheduledAt).toBe(1_000);
+      if (i === 0) continue;
+      const gap = report.scheduledAt - reports[i - 1]!.scheduledAt;
+      expect(gap).toBeGreaterThanOrEqual(CHECK_TICK_INTERVAL_MS);
+      skipped += gap / CHECK_TICK_INTERVAL_MS - 1;
     }
+    expect(tick.status().skippedTicks).toBe(skipped);
   });
 });
