@@ -1,5 +1,5 @@
 import { type APIRequestContext, type APIResponse, type Page } from '@playwright/test';
-import type { AdminCategory, Category } from '@buddha/shared';
+import { isSportsCategory, type AdminCategory, type Category } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
   accountIdOf,
@@ -265,6 +265,157 @@ test.describe('카테고리 관리 (#17)', () => {
       // checked.
       await expect(page.getByTestId('nav-categories').getByRole('link').nth(1)).toBeVisible();
       await expect(page.getByTestId(`nav-category-${top.slug}`)).toHaveCount(0);
+    } finally {
+      await hideIfShown(admin, top.slug);
+    }
+  });
+
+  /**
+   * 자동 생성 허용 and 범위 설명 (#407, ADR-0229; N07 §2.1, M15-D1·D6·Q6): every category the seed
+   * made — as every one production had before migration 0095 — is off with no 범위 설명 (AC1), and
+   * so is a new one; sports is left out, with no 켜기 (M15-D1). On this run's own top-level category
+   * the admin turns 자동 생성 on after a confirmation and off again, and writes a 범위 설명: the row shows
+   * each (AC3), and each change is a 변경 기록 row with the admin and the values before and after
+   * (AC2). Members' lists carry neither. Only this run's category is changed, and it is hidden at
+   * the end.
+   */
+  test('카테고리마다 자동 생성 허용은 꺼진 채로 시작하고, 관리자가 켜고 끄고 범위 설명을 쓰면 화면과 변경 기록에 남는다', async ({
+    admin,
+    page,
+    request,
+  }) => {
+    const tag = freshTag();
+    const top = { slug: `e2e-${tag}-gen`, name: `생성 ${tag}` };
+    const scope = '선거, 정책 발표, 법안 처리, 공공기관 결정';
+
+    try {
+      // --- AC1: every category the seed made starts off, with no 범위 설명.
+      const seeded = (await adminCategories(admin)).filter((row) => !row.slug.startsWith('e2e-'));
+      expect(seeded.length).toBeGreaterThan(0);
+      expect(
+        seeded.filter((row) => row.autoGenerationAllowed || row.scopeDescription !== null),
+      ).toEqual([]);
+      // A new one too.
+      const made = await dataOf<AdminCategory>(
+        await admin.post('/api/v1/admin/categories', {
+          data: {
+            slug: top.slug,
+            nameKo: top.name,
+            parentId: null,
+            expectedAccountId: await accountIdOf(admin),
+          },
+        }),
+      );
+      expect(made).toMatchObject({ autoGenerationAllowed: false, scopeDescription: null });
+
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto('/admin/categories');
+      await expect(page.getByTestId('admin-categories-hint-auto-generation')).toHaveText(
+        copy.adminCategoriesHintAutoGeneration,
+      );
+      // A seed row on screen reads off too.
+      const first = seeded.find((row) => row.parentId === null)!;
+      await expect(page.getByTestId(`admin-category-auto-generation-${first.slug}`)).toHaveText(
+        copy.adminCategoryAutoGenerationOffTag,
+      );
+      // Sports is left out (M15-D1, ADR-0229 I-4): each seed category that is sports — the seed's
+      // tree has them until P15 (#408) replaces it — reads 제외(스포츠) with no 켜기, and the API
+      // refuses to turn one on.
+      const parentSlug = (row: AdminCategory) =>
+        seeded.find((other) => other.id === row.parentId)?.slug;
+      const sports = seeded.filter((row) => isSportsCategory(row.slug, parentSlug(row)));
+      for (const row of sports) {
+        await expect(page.getByTestId(`admin-category-auto-generation-${row.slug}`)).toHaveText(
+          copy.adminCategoryAutoGenerationSportsTag,
+        );
+        await expect(page.getByTestId(`admin-category-auto-generation-on-${row.slug}`)).toHaveCount(
+          0,
+        );
+      }
+      for (const row of sports.slice(0, 1)) {
+        const refusedSports = await admin.put(
+          `/api/v1/admin/categories/${String(row.id)}/auto-generation`,
+          { data: { allowed: true, expectedAccountId: await accountIdOf(admin) } },
+        );
+        expect(refusedSports.status()).toBe(400);
+      }
+      const badge = page.getByTestId(`admin-category-auto-generation-${top.slug}`);
+      const range = page.getByTestId(`admin-category-range-${top.slug}`);
+      await expect(badge).toHaveText(copy.adminCategoryAutoGenerationOffTag);
+      await expect(badge).toHaveAttribute('data-state', 'off');
+      await expect(range).toHaveText(`${copy.adminCategoryScope}: ${copy.adminCategoryScopeNone}`);
+
+      // This category's 변경 기록 rows, newest first.
+      const mine = page
+        .getByTestId('category-changes-list')
+        .locator('tbody > tr')
+        .filter({ has: page.getByTestId(/-category$/).getByText(top.name, { exact: true }) });
+      const nickname = (await meOf(admin)).profile.nickname;
+
+      // --- 자동 생성 켜기, after a confirmation that says what it does (AC2).
+      await page.getByTestId(`admin-category-auto-generation-on-${top.slug}`).click();
+      const dialog = page.getByRole('alertdialog');
+      await expect(dialog).toContainText(top.name);
+      await expect(dialog).toContainText(copy.adminCategoryAutoGenerationAllowBody);
+      await page.getByTestId('category-auto-generation-dialog-confirm').click();
+      await expect(badge).toHaveText(copy.adminCategoryAutoGenerationOnTag);
+      await expect(badge).toHaveAttribute('data-state', 'on');
+      await expect(mine.first()).toHaveAttribute('data-type', 'category_auto_generation_allow');
+      await expect(mine.first().getByTestId(/-type$/)).toHaveText(
+        copy.adminCategoryAutoGenerationAllow,
+      );
+      await expect(mine.first().getByTestId(/-actor$/)).toHaveText(nickname);
+      await expect(mine.first().getByTestId(/-values$/)).toHaveText(
+        `${copy.adminCategoryChangeAutoGenerationOff} → ${copy.adminCategoryChangeAutoGenerationOn}`,
+      );
+
+      // --- 범위 설명 바꾸기, in place: folded to one line, shown on the row (AC3).
+      await letToastsGo(page);
+      await page.getByTestId(`admin-category-scope-open-${top.slug}`).click();
+      const text = page.getByTestId(`admin-category-scope-text-${top.slug}`);
+      await expect(text).toHaveValue('');
+      await expect(page.getByTestId(`admin-category-scope-form-${top.slug}`)).toContainText(
+        copy.adminCategoryScopeHint,
+      );
+      await text.fill(`  ${scope.replace(', ', ',   ')} `);
+      await page.getByTestId(`admin-category-scope-save-${top.slug}`).click();
+      await expect(page.getByTestId(`admin-category-scope-form-${top.slug}`)).toHaveCount(0);
+      await expect(range).toHaveText(`${copy.adminCategoryScope}: ${scope}`);
+      await expect(mine.first()).toHaveAttribute('data-type', 'category_scope_update');
+      await expect(mine.first().getByTestId(/-values$/)).toHaveText(
+        `${copy.adminCategoryScopeNone} → ${scope}`,
+      );
+      await expectNoSideScroll(page);
+
+      // --- 자동 생성 끄기: no confirmation, one more record (AC2).
+      await letToastsGo(page);
+      await page.getByTestId(`admin-category-auto-generation-off-${top.slug}`).click();
+      await expect(badge).toHaveText(copy.adminCategoryAutoGenerationOffTag);
+      await expect(mine.first()).toHaveAttribute('data-type', 'category_auto_generation_disallow');
+      await expect(mine.first().getByTestId(/-values$/)).toHaveText(
+        `${copy.adminCategoryChangeAutoGenerationOn} → ${copy.adminCategoryChangeAutoGenerationOff}`,
+      );
+      // Three changes and the add, newest first.
+      await expect(mine).toHaveCount(4);
+      await expect(mine.getByTestId(/-type$/)).toHaveText([
+        copy.adminCategoryAutoGenerationDisallow,
+        copy.adminCategoryScopeEdit,
+        copy.adminCategoryAutoGenerationAllow,
+        copy.adminCategoryCreate,
+      ]);
+
+      // The admin list holds what the screen shows; the members' list carries neither.
+      const after = (await adminCategories(admin)).find((row) => row.slug === top.slug);
+      expect(after).toMatchObject({ autoGenerationAllowed: false, scopeDescription: scope });
+      const listed = (await publicCategories(request)).find((row) => row.slug === top.slug);
+      expect(listed).toBeDefined();
+      expect(Object.keys(listed!).sort()).toEqual([
+        'id',
+        'nameKo',
+        'parentId',
+        'slug',
+        'sortOrder',
+      ]);
     } finally {
       await hideIfShown(admin, top.slug);
     }

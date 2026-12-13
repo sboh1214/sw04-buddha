@@ -28,6 +28,8 @@ const row = (id: number, parentId: number | null, sortOrder: number): AdminCateg
   parentId,
   isActive: true,
   marketCount: 0,
+  autoGenerationAllowed: false,
+  scopeDescription: null,
 });
 
 afterEach(() => {

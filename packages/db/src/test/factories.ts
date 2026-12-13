@@ -264,6 +264,10 @@ export interface CreateCategoryInput {
   isActive?: boolean;
   /** A sub-category names its parent; omitted (or null) makes a top-level one. */
   parentId?: number | null;
+  /** 자동 생성 허용 (#407): the column's default, off, when omitted. */
+  autoGenerationAllowed?: boolean;
+  /** 범위 설명 (#407): none when omitted. */
+  scopeDescription?: string | null;
 }
 
 export async function createCategory(db: Db, input: CreateCategoryInput = {}) {
@@ -276,6 +280,10 @@ export async function createCategory(db: Db, input: CreateCategoryInput = {}) {
       sortOrder: input.sortOrder ?? 0,
       isActive: input.isActive ?? true,
       parentId: input.parentId ?? null,
+      ...(input.autoGenerationAllowed === undefined
+        ? {}
+        : { autoGenerationAllowed: input.autoGenerationAllowed }),
+      scopeDescription: input.scopeDescription ?? null,
     })
     .returning();
   return row!;

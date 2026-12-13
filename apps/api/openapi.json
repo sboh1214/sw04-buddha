@@ -32010,7 +32010,7 @@
             "session": []
           }
         ],
-        "summary": "Every category, hidden ones too, in the public order (top-level first, siblings by sortOrder then id), each with the markets filed under it in any status",
+        "summary": "Every category, hidden ones too, in the public order (top-level first, siblings by sortOrder then id), each with the markets filed under it in any status, its 자동 생성 허용 and its 범위 설명 (#407)",
         "tags": [
           "admin"
         ]
@@ -32230,7 +32230,7 @@
             "session": []
           }
         ],
-        "summary": "카테고리 변경 기록 (145-10): every add, rename, reorder, hide and show, newest first, with its admin, its time and the values before and after; categories by their current names",
+        "summary": "카테고리 변경 기록 (145-10): every add, rename, reorder, hide and show, and every change of 자동 생성 허용 and 범위 설명 (#407), newest first, with its admin, its time and the values before and after; categories by their current names",
         "tags": [
           "admin"
         ]
@@ -32691,6 +32691,240 @@
           }
         ],
         "summary": "Show a hidden category again",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/categories/{id}/auto-generation": {
+      "put": {
+        "operationId": "adminSetCategoryAutoGeneration",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "description": "A category’s id: a positive integer",
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,9}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCategoryAutoGenerationBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminCategory"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "자동 생성 허용 (#407): let the automatic generator file questions under this category (allowed true) or not. Every category starts off. Any category, hidden ones too — the generator also skips one no new market may be filed under — but sports (the slug sports or under it, M15-D1): turning it on is VALIDATION_ERROR naming allowed. The value it has already changes and records nothing",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/categories/{id}/scope-description": {
+      "put": {
+        "operationId": "adminSetCategoryScopeDescription",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "description": "A category’s id: a positive integer",
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,9}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCategoryScopeDescriptionBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminCategory"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "범위 설명 (#407): what the category covers (N07 §2.1 주요 대상), one line of at most 200 characters after whitespace is folded; a blank one or null clears it. The text it has already changes and records nothing",
         "tags": [
           "admin"
         ]
@@ -56565,6 +56799,13 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "autoGenerationAllowed": {
+            "type": "boolean"
+          },
+          "scopeDescription": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -56574,7 +56815,9 @@
           "sortOrder",
           "parentId",
           "isActive",
-          "marketCount"
+          "marketCount",
+          "autoGenerationAllowed",
+          "scopeDescription"
         ],
         "additionalProperties": false
       },
@@ -56594,6 +56837,15 @@
           },
           {
             "$ref": "#/components/schemas/AdminCategoryShown"
+          },
+          {
+            "$ref": "#/components/schemas/AdminCategoryAutoGenerationAllowed"
+          },
+          {
+            "$ref": "#/components/schemas/AdminCategoryAutoGenerationDisallowed"
+          },
+          {
+            "$ref": "#/components/schemas/AdminCategoryScopeUpdated"
           }
         ]
       },
@@ -56921,6 +57173,179 @@
         ],
         "additionalProperties": false
       },
+      "AdminCategoryAutoGenerationAllowed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/AdminAccountActor"
+          },
+          "category": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminCategoryRef"
+              }
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "category_auto_generation_allow"
+            ]
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "type": "boolean"
+              },
+              "after": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "before",
+              "after"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "category",
+          "type",
+          "details"
+        ],
+        "additionalProperties": false
+      },
+      "AdminCategoryAutoGenerationDisallowed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/AdminAccountActor"
+          },
+          "category": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminCategoryRef"
+              }
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "category_auto_generation_disallow"
+            ]
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "type": "boolean"
+              },
+              "after": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "before",
+              "after"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "category",
+          "type",
+          "details"
+        ],
+        "additionalProperties": false
+      },
+      "AdminCategoryScopeUpdated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/AdminAccountActor"
+          },
+          "category": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminCategoryRef"
+              }
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "category_scope_update"
+            ]
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "nullable": true,
+                "type": "string"
+              },
+              "after": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "before",
+              "after"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "category",
+          "type",
+          "details"
+        ],
+        "additionalProperties": false
+      },
       "CreateCategoryBody": {
         "type": "object",
         "properties": {
@@ -57000,6 +57425,41 @@
         },
         "required": [
           "nameKo",
+          "expectedAccountId"
+        ]
+      },
+      "SetCategoryAutoGenerationBody": {
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "expectedAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "allowed",
+          "expectedAccountId"
+        ]
+      },
+      "SetCategoryScopeDescriptionBody": {
+        "type": "object",
+        "properties": {
+          "scopeDescription": {
+            "nullable": true,
+            "type": "string"
+          },
+          "expectedAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "scopeDescription",
           "expectedAccountId"
         ]
       },

@@ -898,6 +898,18 @@ export const ADMIN_ACTION_TYPES = [
   'category_hide',
   /** It came back: the same payload. */
   'category_show',
+  /**
+   * 자동 생성 허용 was turned on (#407, ADR-0229): payload
+   * `{before: {autoGenerationAllowed}, after: {autoGenerationAllowed}}`.
+   */
+  'category_auto_generation_allow',
+  /** 자동 생성 허용 was turned off: the same payload. */
+  'category_auto_generation_disallow',
+  /**
+   * 범위 설명 changed (#407, ADR-0229): payload `{before: {scopeDescription}, after:
+   * {scopeDescription}}`, each the stored text or null for none.
+   */
+  'category_scope_update',
   'payment_refund',
   /**
    * A release setting's status and value changed (#170): target `release_setting` / its key,

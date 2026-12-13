@@ -20,6 +20,8 @@ import {
   expectedAccountBodySchema,
   renameCategoryBodySchema,
   reorderCategoriesBodySchema,
+  setCategoryAutoGenerationBodySchema,
+  setCategoryScopeDescriptionBodySchema,
   type AdminCategory,
   type AdminCategoryChange,
   type AdminCategoryChangesQuery,
@@ -27,6 +29,8 @@ import {
   type ExpectedAccountBody,
   type RenameCategoryBody,
   type ReorderCategoriesBody,
+  type SetCategoryAutoGenerationBody,
+  type SetCategoryScopeDescriptionBody,
 } from '@buddha/shared';
 import * as z from 'zod';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -61,7 +65,8 @@ export const categoryIdParamSchema = z
  * something (admin-audit.test.ts's AUDITED); none asks a reason or a second admin (ADR-0093
  * decision 2 #172 item 1). There is no DELETE: a category is hidden, and shown again. Those
  * records are read back as 변경 기록 (`GET changes`, 145-10, ADR-0164), declared right after the
- * list GET and before the `:id` routes.
+ * list GET and before the `:id` routes. Since #407 (ADR-0229) 자동 생성 허용 and 범위 설명 are set
+ * by a PUT each, recorded the same way.
  *
  * Every write names the admin the screen shows (`expectedAccountId` in the body;
  * assertExpectedAccount, ADR-0092): a mismatch with the cookie is refused (403 FORBIDDEN naming the
@@ -79,7 +84,8 @@ export class AdminCategoriesController {
     operationId: 'adminListCategories',
     summary:
       'Every category, hidden ones too, in the public order (top-level first, siblings by ' +
-      'sortOrder then id), each with the markets filed under it in any status',
+      'sortOrder then id), each with the markets filed under it in any status, its 자동 생성 ' +
+      '허용 and its 범위 설명 (#407)',
   })
   @ApiData(adminCategorySchema.array())
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED')
@@ -91,8 +97,9 @@ export class AdminCategoriesController {
   @ApiOperation({
     operationId: 'adminListCategoryChanges',
     summary:
-      '카테고리 변경 기록 (145-10): every add, rename, reorder, hide and show, newest first, with ' +
-      'its admin, its time and the values before and after; categories by their current names',
+      '카테고리 변경 기록 (145-10): every add, rename, reorder, hide and show, and every change ' +
+      'of 자동 생성 허용 and 범위 설명 (#407), newest first, with its admin, its time and the ' +
+      'values before and after; categories by their current names',
   })
   @ApiQuery(CURSOR_QUERY_PARAMS[0])
   @ApiQuery(CURSOR_QUERY_PARAMS[1])
@@ -197,5 +204,45 @@ export class AdminCategoriesController {
   ): Promise<AdminCategory> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.categories.show(admin.id, id);
+  }
+
+  @Put(':id/auto-generation')
+  @ApiOperation({
+    operationId: 'adminSetCategoryAutoGeneration',
+    summary:
+      '자동 생성 허용 (#407): let the automatic generator file questions under this category ' +
+      '(allowed true) or not. Every category starts off. Any category, hidden ones too — the ' +
+      'generator also skips one no new market may be filed under — but sports (the slug ' +
+      'sports or under it, M15-D1): turning it on is VALIDATION_ERROR naming allowed. The ' +
+      'value it has already changes and records nothing',
+  })
+  @ApiData(adminCategorySchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminSetCategoryAutoGeneration(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: categoryIdParamSchema }) id: number,
+    @Body({ schema: setCategoryAutoGenerationBodySchema }) body: SetCategoryAutoGenerationBody,
+  ): Promise<AdminCategory> {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.categories.setAutoGeneration(admin.id, id, body.allowed);
+  }
+
+  @Put(':id/scope-description')
+  @ApiOperation({
+    operationId: 'adminSetCategoryScopeDescription',
+    summary:
+      '범위 설명 (#407): what the category covers (N07 §2.1 주요 대상), one line of at most 200 ' +
+      'characters after whitespace is folded; a blank one or null clears it. The text it has ' +
+      'already changes and records nothing',
+  })
+  @ApiData(adminCategorySchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminSetCategoryScopeDescription(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: categoryIdParamSchema }) id: number,
+    @Body({ schema: setCategoryScopeDescriptionBodySchema }) body: SetCategoryScopeDescriptionBody,
+  ): Promise<AdminCategory> {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.categories.setScopeDescription(admin.id, id, body.scopeDescription);
   }
 }

@@ -2,12 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   CATEGORY_GROUP_MAX,
   CATEGORY_NAME_MAX,
+  CATEGORY_SCOPE_DESCRIPTION_MAX,
+  adminCategorySchema,
   categoryNameSchema,
+  categoryScopeDescriptionSchema,
+  SPORTS_CATEGORY_SLUG,
   createCategoryBodySchema,
+  isSportsCategory,
   newCategorySlugSchema,
   reorderCategoriesBodySchema,
+  setCategoryAutoGenerationBodySchema,
+  setCategoryScopeDescriptionBodySchema,
 } from './categories.js';
-import { ALL_CATEGORY_SLUGS } from './enums.js';
+import { ALL_CATEGORY_SLUGS, CATEGORY_SLUGS, SUBCATEGORY_SLUGS } from './enums.js';
 
 describe('admin category bodies (#17)', () => {
   it('takes the seed’s slug shape, and an operator’s new slug too (D10)', () => {
@@ -58,5 +65,86 @@ describe('admin category bodies (#17)', () => {
     expect(reorderCategoriesBodySchema.safeParse(body).success).toBe(true);
     expect(reorderCategoriesBodySchema.safeParse({ ...body, ids: [1, 2, 1] }).success).toBe(false);
     expect(reorderCategoriesBodySchema.safeParse({ ...body, ids: [] }).success).toBe(false);
+  });
+});
+
+describe('자동 생성 허용 and 범위 설명 (#407, ADR-0229)', () => {
+  it('normalises a 범위 설명 to one line, bounds it, and reads a blank one as none', () => {
+    expect(categoryScopeDescriptionSchema.parse('  선거,  정책 발표,\n법안 처리 ')).toBe(
+      '선거, 정책 발표, 법안 처리',
+    );
+    expect(categoryScopeDescriptionSchema.parse('   ')).toBeNull();
+    expect(categoryScopeDescriptionSchema.parse('')).toBeNull();
+    expect(categoryScopeDescriptionSchema.parse(null)).toBeNull();
+    // The bound is on the stored text: inner whitespace is folded before it is counted.
+    const longest = '가'.repeat(CATEGORY_SCOPE_DESCRIPTION_MAX);
+    expect(categoryScopeDescriptionSchema.parse(` ${longest} `)).toBe(longest);
+    expect(categoryScopeDescriptionSchema.safeParse(`${longest}나`).success).toBe(false);
+    expect(categoryScopeDescriptionSchema.safeParse(1).success).toBe(false);
+  });
+
+  it('takes the flag as a boolean and the 범위 설명 as text or null, naming the admin on screen', () => {
+    expect(
+      setCategoryAutoGenerationBodySchema.parse({ allowed: true, expectedAccountId: 'admin-1' }),
+    ).toEqual({ allowed: true, expectedAccountId: 'admin-1' });
+    for (const allowed of ['true', 1, null, undefined]) {
+      expect(
+        setCategoryAutoGenerationBodySchema.safeParse({ allowed, expectedAccountId: 'admin-1' })
+          .success,
+        String(allowed),
+      ).toBe(false);
+    }
+    expect(
+      setCategoryAutoGenerationBodySchema.safeParse({ allowed: false }).success,
+      'the admin on screen is required',
+    ).toBe(false);
+    expect(
+      setCategoryScopeDescriptionBodySchema.parse({
+        scopeDescription: ' AI, 기술 발표 ',
+        expectedAccountId: 'admin-1',
+      }),
+    ).toEqual({ scopeDescription: 'AI, 기술 발표', expectedAccountId: 'admin-1' });
+    expect(
+      setCategoryScopeDescriptionBodySchema.parse({
+        scopeDescription: null,
+        expectedAccountId: 'admin-1',
+      }),
+    ).toEqual({ scopeDescription: null, expectedAccountId: 'admin-1' });
+    expect(
+      setCategoryScopeDescriptionBodySchema.safeParse({ expectedAccountId: 'admin-1' }).success,
+      'the text is always sent, null to clear',
+    ).toBe(false);
+  });
+
+  it('answers both on the admin row', () => {
+    const row = {
+      id: 1,
+      slug: 'politics',
+      nameKo: '정치',
+      sortOrder: 10,
+      parentId: null,
+      isActive: true,
+      marketCount: 0,
+    };
+    expect(adminCategorySchema.safeParse(row).success).toBe(false);
+    expect(
+      adminCategorySchema.parse({ ...row, autoGenerationAllowed: false, scopeDescription: null }),
+    ).toMatchObject({ autoGenerationAllowed: false, scopeDescription: null });
+  });
+
+  it('knows sports by slug: the seed’s sports category and every sub-category under it (M15-D1)', () => {
+    expect(CATEGORY_SLUGS).toContain(SPORTS_CATEGORY_SLUG);
+    expect(isSportsCategory(SPORTS_CATEGORY_SLUG, null)).toBe(true);
+    for (const leaf of SUBCATEGORY_SLUGS.sports) {
+      expect(isSportsCategory(leaf, SPORTS_CATEGORY_SLUG), leaf).toBe(true);
+    }
+    // Every other seed category, on either level, is not.
+    for (const top of CATEGORY_SLUGS.filter((slug) => slug !== SPORTS_CATEGORY_SLUG)) {
+      expect(isSportsCategory(top, null), top).toBe(false);
+      expect(isSportsCategory(top, undefined), top).toBe(false);
+      for (const leaf of SUBCATEGORY_SLUGS[top]) {
+        expect(isSportsCategory(leaf, top), leaf).toBe(false);
+      }
+    }
   });
 });

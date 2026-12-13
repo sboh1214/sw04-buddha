@@ -3,6 +3,7 @@ import { readCategoryChanges, schema, type Db } from '@buddha/db';
 import {
   CATEGORY_GROUP_MAX,
   CATEGORY_REFUSALS,
+  isSportsCategory,
   type AdminActionType,
   type AdminCategory,
   type AdminCategoryChangePage,
@@ -73,7 +74,12 @@ function refusal(
  * can be picked (`categoryUnselectableReason`) — without touching their own `is_active`. Names are
  * not held to the excluded words, and sports and politics may be added (D10). The record is read
  * back newest first on `/admin/categories` (`changes`, 145-10, ADR-0164); the themes' stays
- * write-only (ADR-0088).
+ * write-only (ADR-0088). Since #407 (ADR-0229) the admin also turns 자동 생성 허용 on and off and
+ * writes the 범위 설명 (N07 §2.1 주요 대상) — written and recorded the same way, by one admin with no
+ * reason (ADR-0229 I-2), on any category, hidden ones too: whether the generator may use one is the
+ * flag and the selectability together (`readAutoGenerationCategories`), so hiding never has to
+ * touch the flag. Sports is never turned on (M15-D1, `isSportsCategory`). A new category starts
+ * off with none.
  *
  * Each write runs in one transaction. It locks what it changes (`WRITE_LOCK`) — a sub-category's
  * parent first, then the sub-category, the order readCategorySelectability takes them in; a new
@@ -98,9 +104,10 @@ export class CategoryAdminService {
   }
 
   /**
-   * `GET /admin/categories/changes` (카테고리 변경 기록, 145-10, ADR-0164): the five `category_*`
-   * records newest first, each with its admin, time and values before and after, the categories
-   * by their current names — one REPEATABLE READ, READ ONLY transaction (category-changes.ts).
+   * `GET /admin/categories/changes` (카테고리 변경 기록, 145-10, ADR-0164): every `category_*`
+   * record (CATEGORY_CHANGE_TYPES, eight since #407) newest first, each with its admin, time and
+   * values before and after, the categories by their current names — one REPEATABLE READ, READ
+   * ONLY transaction (category-changes.ts).
    */
   changes(query: AdminCategoryChangesQuery): Promise<AdminCategoryChangePage> {
     return readCategoryChanges(this.db, query);
@@ -171,6 +178,9 @@ export class CategoryAdminService {
               parentId: category.parentId,
               sortOrder: category.sortOrder,
               isActive: category.isActive,
+              // Off, with none, as every new one starts (#407).
+              autoGenerationAllowed: category.autoGenerationAllowed,
+              scopeDescription: category.scopeDescription,
             },
           },
           now,
@@ -183,9 +193,9 @@ export class CategoryAdminService {
   }
 
   /**
-   * `PATCH /admin/categories/:id`: the name, the one thing about a category that changes (the
-   * slug is fixed, so `?category=` links outlive a rename). The same name again is no change; a
-   * name a sibling has is VALIDATION_ERROR naming `nameKo`.
+   * `PATCH /admin/categories/:id`: the name (the slug is fixed, so `?category=` links outlive a
+   * rename). The same name again is no change; a name a sibling has is VALIDATION_ERROR naming
+   * `nameKo`. 자동 생성 허용 and 범위 설명 have writes of their own (#407).
    */
   async rename(adminId: string, categoryId: number, nameKo: string): Promise<AdminCategory> {
     try {
@@ -324,6 +334,84 @@ export class CategoryAdminService {
   }
 
   /**
+   * `PUT /admin/categories/:id/auto-generation` (#407, ADR-0229): 자동 생성 허용 on or off — any
+   * category, hidden ones too (the generator also asks whether a market may be filed there,
+   * `readAutoGenerationCategories`). Recorded as `category_auto_generation_allow` or `_disallow`
+   * with the flag before and after; the value it has already changes and records nothing. Sports
+   * (`isSportsCategory` — the slug `sports` or under it, M15-D1) is not turned on: VALIDATION_ERROR
+   * naming `allowed` (`autoGenerationSports`), nothing written. Off is always taken.
+   */
+  async setAutoGeneration(
+    adminId: string,
+    categoryId: number,
+    allowed: boolean,
+  ): Promise<AdminCategory> {
+    return this.db.transaction(async (tx) => {
+      const current = await this.lockForWrite(tx, categoryId);
+      if (allowed && isSportsCategory(current.slug, await this.parentSlug(tx, current))) {
+        throw refusal(
+          CATEGORY_REFUSALS.autoGenerationSports,
+          'Sports is left out of automatic generation',
+        );
+      }
+      const now = await clockTimestamp(tx);
+      if (current.autoGenerationAllowed !== allowed) {
+        await tx
+          .update(schema.categories)
+          .set({ autoGenerationAllowed: allowed })
+          .where(eq(schema.categories.id, categoryId));
+        await this.audit(
+          tx,
+          adminId,
+          allowed ? 'category_auto_generation_allow' : 'category_auto_generation_disallow',
+          categoryId,
+          {
+            before: { autoGenerationAllowed: current.autoGenerationAllowed },
+            after: { autoGenerationAllowed: allowed },
+          },
+          now,
+        );
+      }
+      return this.row(tx, categoryId);
+    });
+  }
+
+  /**
+   * `PUT /admin/categories/:id/scope-description` (#407, ADR-0229): the 범위 설명 as a whole, as
+   * `categoryScopeDescriptionSchema` left it — one line, or null to clear it. Recorded as
+   * `category_scope_update` with the text before and after (null for none); the text it has
+   * already changes and records nothing.
+   */
+  async setScopeDescription(
+    adminId: string,
+    categoryId: number,
+    scopeDescription: string | null,
+  ): Promise<AdminCategory> {
+    return this.db.transaction(async (tx) => {
+      const current = await this.lockForWrite(tx, categoryId);
+      const now = await clockTimestamp(tx);
+      if (current.scopeDescription !== scopeDescription) {
+        await tx
+          .update(schema.categories)
+          .set({ scopeDescription })
+          .where(eq(schema.categories.id, categoryId));
+        await this.audit(
+          tx,
+          adminId,
+          'category_scope_update',
+          categoryId,
+          {
+            before: { scopeDescription: current.scopeDescription },
+            after: { scopeDescription },
+          },
+          now,
+        );
+      }
+      return this.row(tx, categoryId);
+    });
+  }
+
+  /**
    * The category a write changes, locked: its parent first when it has one, then the row — the
    * order readCategorySelectability takes them in. The parent's id is read unlocked: a category
    * never moves. NOT_FOUND for an unknown id (the path's).
@@ -336,6 +424,16 @@ export class CategoryAdminService {
     if (!placed) throw new AppError('NOT_FOUND', { message: 'Category not found' });
     if (placed.parentId !== null) await this.lockRow(tx, placed.parentId);
     return this.lockRow(tx, categoryId);
+  }
+
+  /** The slug of a category's parent (locked by lockForWrite; a slug never changes), or null. */
+  private async parentSlug(tx: Tx, category: CategoryRow): Promise<string | null> {
+    if (category.parentId === null) return null;
+    const [parent] = await tx
+      .select({ slug: schema.categories.slug })
+      .from(schema.categories)
+      .where(eq(schema.categories.id, category.parentId));
+    return parent?.slug ?? null;
   }
 
   /** One category row, locked; NOT_FOUND (naming `path` when the body sent the id) when unknown. */
@@ -397,7 +495,8 @@ export class CategoryAdminService {
 
   /**
    * Categories as the admin sees them, hidden ones too, in the public list's order, each with the
-   * markets filed under it in any status (not those of its sub-categories).
+   * markets filed under it in any status (not those of its sub-categories), its 자동 생성 허용 and its
+   * 범위 설명.
    */
   private async rows(executor: Executor, where?: SQL): Promise<AdminCategory[]> {
     const { categories, markets } = schema;
@@ -417,6 +516,8 @@ export class CategoryAdminService {
         parentId: categories.parentId,
         isActive: categories.isActive,
         marketCount: sql<number>`coalesce(${counts.n}, 0)`.mapWith(Number),
+        autoGenerationAllowed: categories.autoGenerationAllowed,
+        scopeDescription: categories.scopeDescription,
       })
       .from(categories)
       .leftJoin(counts, eq(counts.categoryId, categories.id))

@@ -3,6 +3,8 @@ import {
   CATEGORY_GROUP_MAX,
   CATEGORY_NAME_MAX,
   CATEGORY_REFUSALS,
+  CATEGORY_SCOPE_DESCRIPTION_MAX,
+  SPORTS_CATEGORY_SLUG,
 } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
@@ -10,19 +12,25 @@ import {
   CATEGORY_CHANGE_LABEL,
   EMPTY_CATEGORY_FORM,
   adminCategoryState,
+  autoGenerationState,
   categoryChangeValues,
   categoryFormError,
   categoryFormSchema,
   categoryRefText,
   categoryRenameFormSchema,
+  categoryScopeFormSchema,
+  categoryScopeFormValues,
   categoryWriteErrorMessage,
   formatAdminCategoryMeta,
+  formatScopeDescription,
   groupAdminCategories,
   mergeAdminCategories,
   movedOrder,
+  scopeDescriptionFormError,
   siblingIds,
   toCreateCategoryFields,
   toRenameCategoryFields,
+  toScopeDescriptionFields,
 } from './admin-categories';
 import { type AdminCategory, type AdminCategoryChange, ApiError, type ErrorEnvelope } from './api';
 
@@ -44,6 +52,8 @@ const row = (
   parentId,
   isActive: true,
   marketCount: 0,
+  autoGenerationAllowed: false,
+  scopeDescription: null,
   ...overrides,
 });
 
@@ -284,6 +294,15 @@ describe('a refused write', () => {
       [refused('ids', 'ids must not repeat'), copy.adminCategoryErrOrder],
       [refused(slugTaken.field, slugTaken.message), copy.adminCategoryErrSlugTaken],
       [refused(nameTaken.field, nameTaken.message), copy.adminCategoryErrNameTaken],
+      [
+        refused(
+          CATEGORY_REFUSALS.autoGenerationSports.field,
+          CATEGORY_REFUSALS.autoGenerationSports.message,
+        ),
+        copy.adminCategoryErrAutoGenerationSports,
+      ],
+      // A malformed flag is not the sports refusal.
+      [refused(CATEGORY_REFUSALS.autoGenerationSports.field, 'Invalid input'), copy.errUnknown],
       [refused('parentId', 'not found', 'NOT_FOUND', 404), copy.adminCategoryNotFound],
       [
         new ApiError(404, { code: 'NOT_FOUND', message: 'Category not found' }),
@@ -308,7 +327,7 @@ describe('the category records', () => {
     actor: { id: 'admin-1', nickname: '운영자1' },
   };
 
-  it('names the five records in the approved words (145-18), the buttons’ own where they have one', () => {
+  it('names every record in the approved words (145-18), the buttons’ own where they have one', () => {
     expect(Object.keys(CATEGORY_CHANGE_LABEL)).toEqual([...CATEGORY_CHANGE_TYPES]);
     expect(Object.values(CATEGORY_CHANGE_LABEL)).toEqual([
       '추가',
@@ -316,10 +335,19 @@ describe('the category records', () => {
       '순서 바꾸기',
       '숨기기',
       '다시 보이기',
+      // #407 (ADR-0229): the row's buttons.
+      copy.adminCategoryAutoGenerationAllow,
+      copy.adminCategoryAutoGenerationDisallow,
+      copy.adminCategoryScopeEdit,
     ]);
+    expect([
+      copy.adminCategoryAutoGenerationAllow,
+      copy.adminCategoryAutoGenerationDisallow,
+      copy.adminCategoryScopeEdit,
+    ]).toEqual(['자동 생성 켜기', '자동 생성 끄기', '범위 설명 바꾸기']);
     expect(copy.adminCategoryChanges).toBe('변경 기록');
     expect(copy.adminCategoryChangesHint).toBe(
-      '카테고리의 추가·이름·순서·숨김을 최신순으로 보입니다.',
+      '카테고리의 추가·이름·순서·숨김과 자동 생성 허용·범위 설명을 최신순으로 보입니다.',
     );
   });
 
@@ -384,5 +412,104 @@ describe('the category records', () => {
         details: { before: false, after: true },
       }),
     ).toBe('숨김 → 보임');
+    // #407 (ADR-0229): 자동 생성 허용 and 범위 설명, 없음 for none.
+    expect(
+      values({
+        type: 'category_auto_generation_allow',
+        category: { id: 5, nameKo: '물가' },
+        details: { before: false, after: true },
+      }),
+    ).toBe('꺼짐 → 허용');
+    expect(
+      values({
+        type: 'category_auto_generation_disallow',
+        category: { id: 5, nameKo: '물가' },
+        details: { before: true, after: false },
+      }),
+    ).toBe('허용 → 꺼짐');
+    expect(
+      values({
+        type: 'category_scope_update',
+        category: { id: 5, nameKo: '물가' },
+        details: { before: null, after: '소비자물가지수' },
+      }),
+    ).toBe('없음 → 소비자물가지수');
+    expect(
+      values({
+        type: 'category_scope_update',
+        category: { id: 5, nameKo: '물가' },
+        details: { before: '소비자물가지수', after: null },
+      }),
+    ).toBe('소비자물가지수 → 없음');
+  });
+});
+
+/** 자동 생성 허용 and 범위 설명 (#407, ADR-0229): the row's line, the form and its refusal. */
+describe('the 범위 설명', () => {
+  it('shows the stored text, or 없음', () => {
+    expect(formatScopeDescription(row(1, null, 10))).toBe(copy.adminCategoryScopeNone);
+    expect(formatScopeDescription(row(1, null, 10, { scopeDescription: 'AI, 기술 발표' }))).toBe(
+      'AI, 기술 발표',
+    );
+    expect(copy.adminCategoryScopeNone).toBe('없음');
+  });
+
+  it('starts the form from the stored text and sends only a change, blank as none', () => {
+    const none = row(1, null, 10);
+    const some = row(2, null, 20, { scopeDescription: '선거, 정책 발표' });
+    expect(categoryScopeFormValues(none)).toEqual({ scopeDescription: '' });
+    expect(categoryScopeFormValues(some)).toEqual({ scopeDescription: '선거, 정책 발표' });
+    // The same text — once folded — is no request; blank on a category with none neither.
+    expect(toScopeDescriptionFields({ scopeDescription: ' 선거,  정책 발표 ' }, some)).toBe(
+      undefined,
+    );
+    expect(toScopeDescriptionFields({ scopeDescription: '  ' }, none)).toBe(undefined);
+    expect(toScopeDescriptionFields({ scopeDescription: '선거,\n법안 처리' }, some)).toEqual({
+      scopeDescription: '선거, 법안 처리',
+    });
+    expect(toScopeDescriptionFields({ scopeDescription: '' }, some)).toEqual({
+      scopeDescription: null,
+    });
+  });
+
+  it('refuses more than 200 characters on the form, and reads the API’s refusal onto the field', () => {
+    const longest = '가'.repeat(CATEGORY_SCOPE_DESCRIPTION_MAX);
+    expect(categoryScopeFormSchema.safeParse({ scopeDescription: longest }).success).toBe(true);
+    expect(categoryScopeFormSchema.safeParse({ scopeDescription: '' }).success).toBe(true);
+    const tooLong = categoryScopeFormSchema.safeParse({ scopeDescription: `${longest}나` });
+    expect(tooLong.success).toBe(false);
+    expect(tooLong.error?.issues[0]?.message).toBe(copy.adminCategoryErrScope);
+    expect(scopeDescriptionFormError(refused('scopeDescription', 'too long'))).toBe(
+      copy.adminCategoryErrScope,
+    );
+    expect(scopeDescriptionFormError(refused('nameKo', 'too long'))).toBe(undefined);
+    expect(
+      scopeDescriptionFormError(refused('scopeDescription', 'not found', 'NOT_FOUND', 404)),
+    ).toBe(undefined);
+  });
+
+  it('reads sports — the slug sports or under it — as left out, unless it is on anyway (M15-D1)', () => {
+    const sports = row(1, null, 10, { slug: SPORTS_CATEGORY_SLUG });
+    const baseball = row(2, 1, 10, { slug: 'baseball' });
+    const politics = row(3, null, 20, { slug: 'politics' });
+    expect(autoGenerationState(sports)).toBe('sports');
+    expect(autoGenerationState(baseball, sports)).toBe('sports');
+    // The same slug under another parent is not under sports.
+    expect(autoGenerationState(baseball, politics)).toBe('off');
+    expect(autoGenerationState(politics)).toBe('off');
+    expect(autoGenerationState({ ...politics, autoGenerationAllowed: true })).toBe('on');
+    // On anyway (not through the screen): it reads on, so 끄기 can turn it off.
+    expect(autoGenerationState({ ...baseball, autoGenerationAllowed: true }, sports)).toBe('on');
+  });
+
+  it('says what the switch does in the plan’s words, with sports out of the first scope', () => {
+    expect(copy.adminCategoriesHintAutoGeneration).toContain('처음에는 모두 꺼져');
+    expect(copy.adminCategoriesHintAutoGeneration).toContain(
+      `스포츠(주소 ${SPORTS_CATEGORY_SLUG}와 그 하위 카테고리)`,
+    );
+    expect(copy.adminCategoryAutoGenerationSportsTag).toBe('자동 생성 제외(스포츠)');
+    expect(copy.adminCategoryAutoGenerationAllowBody).toContain('초안으로만');
+    expect(copy.adminCategoryAutoGenerationOnTag).toBe('자동 생성 허용');
+    expect(copy.adminCategoryAutoGenerationOffTag).toBe('자동 생성 꺼짐');
   });
 });
