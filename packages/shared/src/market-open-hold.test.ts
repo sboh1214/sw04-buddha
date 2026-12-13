@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  OPEN_CHECK_GRACE_MS,
   OPEN_HOLD_REASONS,
   OPEN_RECHECK_VERSION,
   adminMarketOpenHoldSchema,
   isBeforeOpen,
+  releaseKnownResultHoldBodySchema,
   isOpenHoldReason,
   openHoldOf,
   sortOpenHoldReasons,
@@ -49,14 +51,21 @@ describe('openHoldOf (#406, ADR-0228)', () => {
     }
   });
 
-  it('says a due market not checked yet waits for the next scan', () => {
-    expect(openHoldOf(DUE, NOW)).toEqual({
+  it('shows none while a due market nothing holds waits for the open, not_checked after the grace', () => {
+    // A '즉시' approval: due at its decision instant, which is its status event's too.
+    expect(openHoldOf({ ...DUE, scheduledOpenAt: NOW, statusEventAt: NOW }, NOW)).toBeNull();
+    expect(openHoldOf(DUE, NOW)).toBeNull();
+    const late = new Date(DUE.scheduledOpenAt!.getTime() + OPEN_CHECK_GRACE_MS);
+    expect(openHoldOf(DUE, new Date(late.getTime() - 1))).toBeNull();
+    expect(openHoldOf(DUE, late)).toEqual({
       reasons: ['not_checked'],
       checkedAt: null,
       recheckVersion: null,
       requiredCoin: null,
       availableCoin: null,
     });
+    // Due since the approval, not since the scheduled open, for one approved past it.
+    expect(openHoldOf({ ...DUE, scheduledOpenAt: at(-60), statusEventAt: at(-1) }, NOW)).toBeNull();
   });
 
   it('shows close_passed alone once the close has come: it never opens', () => {
@@ -101,26 +110,34 @@ describe('openHoldOf (#406, ADR-0228)', () => {
   });
 
   it('ignores an attempt from before the market became due or before its approval', () => {
-    expect(openHoldOf({ ...DUE, attempt: attempt(['ledger_hold'], -2) }, NOW)?.reasons).toEqual([
+    const late = at(OPEN_CHECK_GRACE_MS / MINUTE + 1);
+    expect(openHoldOf({ ...DUE, attempt: attempt(['ledger_hold'], -2) }, NOW)).toBeNull();
+    expect(openHoldOf({ ...DUE, attempt: attempt(['ledger_hold'], -2) }, late)?.reasons).toEqual([
       'not_checked',
     ]);
     expect(
-      openHoldOf({ ...DUE, statusEventAt: at(0.5), attempt: attempt(['ledger_hold'], 0) }, NOW)
+      openHoldOf({ ...DUE, statusEventAt: at(0.5), attempt: attempt(['ledger_hold'], 0) }, late)
         ?.reasons,
     ).toEqual(['not_checked']);
   });
 
-  it('reads the liquidity and the hold live: a released hold waits for the next scan', () => {
+  it('reads the liquidity and the hold live: a released hold waits for the next attempt', () => {
     expect(openHoldOf({ ...DUE, liquidityConfigured: false }, NOW)?.reasons).toEqual([
       'liquidity_missing',
     ]);
-    expect(openHoldOf({ ...DUE, attempt: attempt(['known_result_hold']) }, NOW)?.reasons).toEqual([
-      'not_checked',
-    ]);
+    // Released: nothing holds it, and it waits from its last attempt, not from its due instant.
+    const released = { ...DUE, scheduledOpenAt: at(-60), attempt: attempt(['known_result_hold']) };
+    expect(openHoldOf(released, NOW)).toBeNull();
+    const late = new Date(NOW.getTime() + OPEN_CHECK_GRACE_MS);
+    expect(openHoldOf(released, late)).toMatchObject({
+      reasons: ['not_checked'],
+      checkedAt: NOW.toISOString(),
+    });
   });
 
   it('keeps unknown stored reasons out', () => {
-    expect(openHoldOf({ ...DUE, attempt: attempt(['something_else']) }, NOW)?.reasons).toEqual([
+    const late = new Date(NOW.getTime() + OPEN_CHECK_GRACE_MS);
+    expect(openHoldOf({ ...DUE, attempt: attempt(['something_else']) }, late)?.reasons).toEqual([
       'not_checked',
     ]);
     expect(isOpenHoldReason('treasury_insufficient')).toBe(true);
@@ -132,6 +149,16 @@ describe('openHoldOf (#406, ADR-0228)', () => {
       sortOpenHoldReasons(['treasury_insufficient', 'ledger_hold', 'ledger_hold', 'close_passed']),
     ).toEqual(['close_passed', 'ledger_hold', 'treasury_insufficient']);
     expect(new Set(OPEN_HOLD_REASONS).size).toBe(OPEN_HOLD_REASONS.length);
+  });
+
+  it('takes the id of the hold the release dialog showed', () => {
+    const body = { reason: '확인함', expectedAccountId: 'a' };
+    expect(releaseKnownResultHoldBodySchema.safeParse({ ...body, holdId: '42' }).success).toBe(
+      true,
+    );
+    for (const holdId of [undefined, '', '0', '042', '-1', '1.5', 42]) {
+      expect(releaseKnownResultHoldBodySchema.safeParse({ ...body, holdId }).success).toBe(false);
+    }
   });
 
   it('reads the 공개 준비 before the open only', () => {

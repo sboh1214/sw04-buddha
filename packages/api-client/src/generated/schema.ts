@@ -1092,7 +1092,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Release the active result-known hold of a market before its open, with a reason, by any one admin; it releases that hold alone — a treasury or budget shortfall and the other pre-open checks are released by no reason, and a due scheduled market opens once all pass */
+        /** Release the active result-known hold of a market before its open, with a reason, by any one admin, naming the hold the screen showed (holdId); it releases that hold alone — a treasury or budget shortfall and the other pre-open checks are released by no reason, and a due scheduled market opens once all pass */
         post: operations["adminReleaseMarketKnownResultHold"];
         delete?: never;
         options?: never;
@@ -5595,6 +5595,7 @@ export type components = {
             pending: components["schemas"]["MarketJudgementPending"] | null;
         };
         AdminMarketKnownResultHold: {
+            id: string;
             reason: string;
             /** Format: date-time */
             setAt: string;
@@ -9291,6 +9292,7 @@ export type components = {
         };
         ReleaseMarketKnownResultHoldBody: {
             expectedAccountId: string;
+            holdId: string;
             reason: string;
         };
         ReleaseSetting: {

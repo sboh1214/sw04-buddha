@@ -135,6 +135,7 @@ export {
 export {
   KNOWN_RESULT_HOLD_EVENT_TYPES,
   readKnownResultHold,
+  readKnownResultHolds,
   type KnownResultHold,
 } from './market-known-result-hold.js';
 export {

@@ -4,7 +4,12 @@
  * recorded, `openHoldOf`), its active '결과 선공개 의심' hold and its '공개 준비 경고'. A read: it
  * locks nothing, and what it shows may be a minute behind the scan, which says when it checked.
  */
-import { readKnownResultHold, readMarketMakerOpenAttempt, schema } from '@buddha/db';
+import {
+  readKnownResultHolds,
+  readMarketMakerOpenAttempts,
+  schema,
+  type KnownResultHold,
+} from '@buddha/db';
 import {
   type AdminMarketAssignedAdmin,
   type AdminMarketOpenReadiness,
@@ -12,7 +17,7 @@ import {
   isBeforeOpen,
   openHoldOf,
 } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { type Executor } from './market-item-rules.js';
 import { type MarketRow } from './market.service.js';
 
@@ -24,6 +29,12 @@ export const NO_OPEN_READINESS: AdminMarketOpenReadiness = {
   knownResultHold: null,
   warnings: [],
 };
+
+/** A market and its 담당 관리자 as the screen shows it (`readAssignedAdmin`). */
+export interface OpenReadinessEntry {
+  row: MarketRow;
+  assignedAdmin: AdminMarketAssignedAdmin | null;
+}
 
 /**
  * `row`'s 공개 준비 at `now`, its 담당 관리자 as the screen shows it (`readAssignedAdmin`):
@@ -40,48 +51,99 @@ export async function readOpenReadiness(
   assignedAdmin: AdminMarketAssignedAdmin | null,
   now: Date,
 ): Promise<AdminMarketOpenReadiness> {
-  if (!isBeforeOpen(row.status)) return NO_OPEN_READINESS;
-  const hold = await readKnownResultHold(executor, row.id);
-  const setBy =
-    hold?.setBy == null
-      ? null
+  const [readiness] = await readOpenReadinessOf(executor, [{ row, assignedAdmin }], now);
+  return readiness ?? NO_OPEN_READINESS;
+}
+
+/**
+ * `readOpenReadiness` of each entry, in its order, in five reads at most whatever their number —
+ * the holds, their setters' profiles, and for the due SCHEDULED markets their open attempts and
+ * status events — so the admin list's page costs as much as one market (#406, ADR-0228). A
+ * market past its open reads nothing.
+ */
+export async function readOpenReadinessOf(
+  executor: Executor,
+  entries: readonly OpenReadinessEntry[],
+  now: Date,
+): Promise<AdminMarketOpenReadiness[]> {
+  const before = entries.filter(({ row }) => isBeforeOpen(row.status)).map(({ row }) => row);
+  if (before.length === 0) return entries.map(() => NO_OPEN_READINESS);
+  const holds = await readKnownResultHolds(
+    executor,
+    before.map((row) => row.id),
+  );
+  const nicknames = await setterNicknames(executor, [...holds.values()]);
+  const due = before.filter(
+    (row) =>
+      row.status === 'scheduled' &&
+      row.scheduledOpenAt !== null &&
+      row.scheduledOpenAt.getTime() <= now.getTime(),
+  );
+  const attempts = await readMarketMakerOpenAttempts(
+    executor,
+    due.map((row) => row.id),
+  );
+  const statusEventIds = due.flatMap((row) =>
+    row.statusEventId === null ? [] : [row.statusEventId],
+  );
+  const statusEvents =
+    statusEventIds.length === 0
+      ? []
       : await executor
-          .select({ nickname: profiles.nickname })
-          .from(profiles)
-          .where(eq(profiles.userId, hold.setBy))
-          .limit(1)
-          .then(([profile]) => ({ id: hold.setBy!, nickname: profile?.nickname ?? null }));
-  const due =
-    row.status === 'scheduled' &&
-    row.scheduledOpenAt !== null &&
-    row.scheduledOpenAt.getTime() <= now.getTime();
-  const attempt = due ? await readMarketMakerOpenAttempt(executor, row.id) : null;
-  const [statusEvent] =
-    due && row.statusEventId !== null
-      ? await executor
-          .select({ createdAt: marketEvents.createdAt })
+          .select({ id: marketEvents.id, createdAt: marketEvents.createdAt })
           .from(marketEvents)
-          .where(eq(marketEvents.id, row.statusEventId))
-      : [];
-  const warnings: OpenWarning[] =
-    assignedAdmin !== null && !assignedAdmin.isAdmin ? ['assigned_admin_not_admin'] : [];
-  return {
-    hold: openHoldOf(
-      {
-        status: row.status,
-        scheduledOpenAt: row.scheduledOpenAt,
-        closeAt: row.closeAt,
-        liquidityConfigured: row.currentLiquidityVersion !== null,
-        statusEventAt: statusEvent?.createdAt ?? null,
-        attempt,
-        knownResultHoldActive: hold !== null,
-      },
-      now,
-    ),
-    knownResultHold:
-      hold === null
-        ? null
-        : { setBy, setAt: hold.setAt.toISOString(), reason: hold.reason, source: hold.source },
-    warnings,
-  };
+          .where(inArray(marketEvents.id, statusEventIds));
+  const statusEventAt = new Map(statusEvents.map((event) => [event.id, event.createdAt]));
+  const dueIds = new Set(due.map((row) => row.id));
+  return entries.map(({ row, assignedAdmin }) => {
+    if (!isBeforeOpen(row.status)) return NO_OPEN_READINESS;
+    const hold = holds.get(row.id) ?? null;
+    const warnings: OpenWarning[] =
+      assignedAdmin !== null && !assignedAdmin.isAdmin ? ['assigned_admin_not_admin'] : [];
+    return {
+      hold: openHoldOf(
+        {
+          status: row.status,
+          scheduledOpenAt: row.scheduledOpenAt,
+          closeAt: row.closeAt,
+          liquidityConfigured: row.currentLiquidityVersion !== null,
+          statusEventAt:
+            dueIds.has(row.id) && row.statusEventId !== null
+              ? (statusEventAt.get(row.statusEventId) ?? null)
+              : null,
+          attempt: attempts.get(row.id) ?? null,
+          knownResultHoldActive: hold !== null,
+        },
+        now,
+      ),
+      knownResultHold:
+        hold === null
+          ? null
+          : {
+              id: String(hold.eventId),
+              setBy:
+                hold.setBy === null
+                  ? null
+                  : { id: hold.setBy, nickname: nicknames.get(hold.setBy) ?? null },
+              setAt: hold.setAt.toISOString(),
+              reason: hold.reason,
+              source: hold.source,
+            },
+      warnings,
+    };
+  });
+}
+
+/** The nicknames of the admins who set `holds`, by account id (null for one closed since). */
+async function setterNicknames(
+  executor: Executor,
+  holds: readonly KnownResultHold[],
+): Promise<Map<string, string | null>> {
+  const ids = [...new Set(holds.flatMap((hold) => (hold.setBy === null ? [] : [hold.setBy])))];
+  if (ids.length === 0) return new Map();
+  const rows = await executor
+    .select({ userId: profiles.userId, nickname: profiles.nickname })
+    .from(profiles)
+    .where(inArray(profiles.userId, ids));
+  return new Map(rows.map((row) => [row.userId, row.nickname]));
 }

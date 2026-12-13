@@ -10,7 +10,7 @@ import {
   type AdminMarketAssignedAdmin,
   type MarketStatus,
 } from '@buddha/shared';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { fieldError, type Executor, type Tx } from './market-item-rules.js';
 import { type MarketRow } from './market.service.js';
 
@@ -51,26 +51,42 @@ export async function assertAssignableAdmin(tx: Tx, accountId: string): Promise<
 }
 
 /**
- * The admin who approved `marketId`'s last review — the decider of its latest approved
- * `market_review` request — or null for none (a market opened before the review, or a seed 개장
- * 예정 one the seed wrote). One indexed read (`approval_requests_target_idx`).
+ * The admin who approved each of `marketIds`' last review — the decider of its latest approved
+ * `market_review` request — by market id; none for a market opened before the review, or a seed
+ * 개장 예정 one the seed wrote. One read (`approval_requests_target_idx`), DISTINCT ON the market.
  */
-async function lastApprover(executor: Executor, marketId: string): Promise<string | null> {
-  const [row] = await executor
-    .select({ decidedBy: approvalRequests.decidedBy })
+async function lastApprovers(
+  executor: Executor,
+  marketIds: readonly string[],
+): Promise<Map<string, string>> {
+  if (marketIds.length === 0) return new Map();
+  const rows = await executor
+    .selectDistinctOn([approvalRequests.targetId], {
+      targetId: approvalRequests.targetId,
+      decidedBy: approvalRequests.decidedBy,
+    })
     .from(approvalRequests)
     .where(
       and(
         eq(approvalRequests.kind, MARKET_REVIEW_APPROVAL_KIND),
         eq(approvalRequests.targetType, 'market'),
-        eq(approvalRequests.targetId, marketId),
+        inArray(approvalRequests.targetId, [...marketIds]),
         eq(approvalRequests.status, 'approved'),
       ),
     )
-    .orderBy(desc(approvalRequests.decidedAt), desc(approvalRequests.id))
-    .limit(1);
-  return row?.decidedBy ?? null;
+    .orderBy(
+      approvalRequests.targetId,
+      desc(approvalRequests.decidedAt),
+      desc(approvalRequests.id),
+    );
+  const approvers = new Map<string, string>();
+  for (const { targetId, decidedBy } of rows) {
+    if (targetId !== null && decidedBy !== null) approvers.set(targetId, decidedBy);
+  }
+  return approvers;
 }
+
+type AssignedAdminRow = Pick<MarketRow, 'id' | 'status' | 'assignedAdminId'>;
 
 /**
  * The 담당 관리자 of `row` as the screen shows it, `{id, nickname, source, isAdmin}`, or null:
@@ -85,20 +101,55 @@ async function lastApprover(executor: Executor, marketId: string): Promise<strin
  */
 export async function readAssignedAdmin(
   executor: Executor,
-  row: Pick<MarketRow, 'id' | 'status' | 'assignedAdminId'>,
+  row: AssignedAdminRow,
 ): Promise<AdminMarketAssignedAdmin | null> {
-  const stored = row.assignedAdminId;
-  const id = stored ?? (PAST_REVIEW.has(row.status) ? await lastApprover(executor, row.id) : null);
-  if (id === null) return null;
-  const [profile] = await executor
-    .select({ nickname: profiles.nickname, role: profiles.role, closedAt: profiles.closedAt })
-    .from(profiles)
-    .where(eq(profiles.userId, id))
-    .limit(1);
-  return {
-    id,
-    nickname: profile?.nickname ?? null,
-    source: stored === null ? 'approver' : 'assigned',
-    isAdmin: profile?.role === 'admin' && profile.closedAt === null,
-  };
+  return (await readAssignedAdmins(executor, [row])).get(row.id) ?? null;
+}
+
+/**
+ * `readAssignedAdmin` of each of `rows` in two reads at most — the approvers of those storing
+ * none, then the profiles — by market id, a market with none left out (the admin list's page,
+ * #406).
+ */
+export async function readAssignedAdmins(
+  executor: Executor,
+  rows: readonly AssignedAdminRow[],
+): Promise<Map<string, AdminMarketAssignedAdmin>> {
+  const approvers = await lastApprovers(
+    executor,
+    rows
+      .filter((row) => row.assignedAdminId === null && PAST_REVIEW.has(row.status))
+      .map((row) => row.id),
+  );
+  const ids = new Map<string, { id: string; stored: boolean }>();
+  for (const row of rows) {
+    const stored = row.assignedAdminId;
+    const id = stored ?? approvers.get(row.id) ?? null;
+    if (id !== null) ids.set(row.id, { id, stored: stored !== null });
+  }
+  const accounts = [...new Set([...ids.values()].map(({ id }) => id))];
+  const profileRows =
+    accounts.length === 0
+      ? []
+      : await executor
+          .select({
+            userId: profiles.userId,
+            nickname: profiles.nickname,
+            role: profiles.role,
+            closedAt: profiles.closedAt,
+          })
+          .from(profiles)
+          .where(inArray(profiles.userId, accounts));
+  const byId = new Map(profileRows.map((profile) => [profile.userId, profile]));
+  const shown = new Map<string, AdminMarketAssignedAdmin>();
+  for (const [marketId, { id, stored }] of ids) {
+    const profile = byId.get(id);
+    shown.set(marketId, {
+      id,
+      nickname: profile?.nickname ?? null,
+      source: stored ? 'assigned' : 'approver',
+      isAdmin: profile?.role === 'admin' && profile.closedAt === null,
+    });
+  }
+  return shown;
 }

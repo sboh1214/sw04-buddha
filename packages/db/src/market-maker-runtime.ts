@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { OPEN_RECHECK_VERSION } from '@buddha/shared';
 import type { Db } from './client.js';
 import {
@@ -25,6 +25,19 @@ export async function readMarketMakerOpenAttempt(
     .from(marketMakerOpenAttempts)
     .where(eq(marketMakerOpenAttempts.marketId, marketId));
   return row ?? null;
+}
+
+/** `readMarketMakerOpenAttempt` of each of `marketIds` in one read, by market id. */
+export async function readMarketMakerOpenAttempts(
+  reader: Reader,
+  marketIds: readonly string[],
+): Promise<Map<string, MarketMakerOpenAttemptRow>> {
+  if (marketIds.length === 0) return new Map();
+  const rows = await reader
+    .select()
+    .from(marketMakerOpenAttempts)
+    .where(inArray(marketMakerOpenAttempts.marketId, [...marketIds]));
+  return new Map(rows.map((row) => [row.marketId, row]));
 }
 
 /**

@@ -3,6 +3,9 @@ import {
   COMPARISON_KINDS,
   EXCEPTION_CASES,
   KNOWN_RESULT_DATES,
+  KNOWN_RESULT_HOLD_ACTIVE,
+  KNOWN_RESULT_HOLD_CHANGED,
+  KNOWN_RESULT_HOLD_NOT_ACTIVE,
   LEAD_CLOSE_GAP_UNDECIDED,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
@@ -813,6 +816,23 @@ describe('reviewFailure', () => {
       message: copy.errMarketInvalid,
       refresh: true,
     });
+    // #406: the '결과 선공개 의심' hold set or released by another admin, or released and set again
+    // after the release dialog read it — read again.
+    expect(invalid('knownResultHold', KNOWN_RESULT_HOLD_ACTIVE)).toEqual({
+      kind: 'alert',
+      message: copy.errKnownResultHoldActive,
+      refresh: true,
+    });
+    expect(invalid('knownResultHold', KNOWN_RESULT_HOLD_NOT_ACTIVE)).toMatchObject({
+      message: copy.errKnownResultHoldNotActive,
+      refresh: true,
+    });
+    expect(invalid('holdId', KNOWN_RESULT_HOLD_CHANGED)).toEqual({
+      kind: 'alert',
+      message: copy.errKnownResultHoldChanged,
+      refresh: true,
+    });
+    expect(invalid('holdId', 'Invalid string')).toMatchObject({ message: copy.errMarketInvalid });
     expect(reviewFailure(refused(404, 'NOT_FOUND'))).toMatchObject({
       message: copy.adminMarketNotFound,
       refresh: true,

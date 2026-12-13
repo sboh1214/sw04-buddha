@@ -32,13 +32,7 @@ export async function readKnownResultHold(
   marketId: string,
 ): Promise<KnownResultHold | null> {
   const [latest] = await reader
-    .select({
-      id: marketEvents.id,
-      type: marketEvents.type,
-      actorId: marketEvents.actorId,
-      payload: marketEvents.payload,
-      createdAt: marketEvents.createdAt,
-    })
+    .select(HOLD_EVENT_COLUMNS)
     .from(marketEvents)
     .where(
       and(
@@ -48,7 +42,54 @@ export async function readKnownResultHold(
     )
     .orderBy(desc(marketEvents.id))
     .limit(1);
-  if (latest?.type !== 'known_result_hold_set') return null;
+  return latest === undefined ? null : holdOf(latest);
+}
+
+/**
+ * `readKnownResultHold` of each of `marketIds` in one read — the admin list's page (#406): the
+ * markets with an active hold, by id. A read without the markets' locks, as the screens' is.
+ */
+export async function readKnownResultHolds(
+  reader: Pick<Db, 'selectDistinctOn'>,
+  marketIds: readonly string[],
+): Promise<Map<string, KnownResultHold>> {
+  const holds = new Map<string, KnownResultHold>();
+  if (marketIds.length === 0) return holds;
+  const latest = await reader
+    .selectDistinctOn([marketEvents.marketId], HOLD_EVENT_COLUMNS)
+    .from(marketEvents)
+    .where(
+      and(
+        inArray(marketEvents.marketId, [...marketIds]),
+        inArray(marketEvents.type, [...KNOWN_RESULT_HOLD_EVENT_TYPES]),
+      ),
+    )
+    .orderBy(marketEvents.marketId, desc(marketEvents.id));
+  for (const row of latest) {
+    const hold = holdOf(row);
+    if (hold !== null) holds.set(row.marketId, hold);
+  }
+  return holds;
+}
+
+const HOLD_EVENT_COLUMNS = {
+  id: marketEvents.id,
+  marketId: marketEvents.marketId,
+  type: marketEvents.type,
+  actorId: marketEvents.actorId,
+  payload: marketEvents.payload,
+  createdAt: marketEvents.createdAt,
+};
+
+/** The hold a market's latest hold event stands for: active when it is a set. */
+function holdOf(latest: {
+  id: number;
+  type: string;
+  actorId: string | null;
+  payload: Record<string, unknown> | null;
+  createdAt: Date;
+}): KnownResultHold | null {
+  if (latest.type !== 'known_result_hold_set') return null;
   const reason = latest.payload?.['reason'];
   return {
     eventId: Number(latest.id),

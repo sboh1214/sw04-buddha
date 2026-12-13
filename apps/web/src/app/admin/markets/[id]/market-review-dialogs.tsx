@@ -847,8 +847,10 @@ function RevertDialog({ market, onClose }: { market: AdminMarket; onClose: () =>
  * '결과 선공개 의심' 보류 and its 해제 (#406, ADR-0228; M15-D12 '관리자 1인이 사유와 함께 거는 … 보류(1인이
  * 해제)'): the reason alone, as 되돌리기's. The hold keeps a due 개장 예정 market from opening; the
  * release ends that hold alone — a shortfall and the other 공개 보류 reasons are released by no
- * reason. A hold set or released by another admin meanwhile is refused above the buttons and the
- * detail read again (`reviewFailure`).
+ * reason. The release names the hold the dialog showed when it opened (`holdId`, its reason shown
+ * above the field), held as the approval holds its request: a detail read again meanwhile does
+ * not move it. A hold set or released by another admin meanwhile — or released and set again —
+ * is refused above the buttons and the detail read again (`reviewFailure`).
  */
 function KnownResultHoldDialog({
   market,
@@ -860,6 +862,8 @@ function KnownResultHoldDialog({
   onClose: () => void;
 }) {
   const operatorId = useOperatorId();
+  // The hold on screen when the dialog opened: the one the reason is written for.
+  const [shownHold] = useState(() => market.openReadiness.knownResultHold);
   const [reasonText, setReasonText] = useState('');
   const draft = revertDraft(reasonText);
   const { mutation, errorOf, refusal } = useReviewWrite(
@@ -871,7 +875,7 @@ function KnownResultHoldDialog({
         release
           ? await api.POST('/api/v1/admin/markets/{id}/known-result-hold/release', {
               params: { path: { id: market.id } },
-              body: { reason, expectedAccountId: by },
+              body: { holdId: shownHold?.id ?? '', reason, expectedAccountId: by },
             })
           : await api.POST('/api/v1/admin/markets/{id}/known-result-hold', {
               params: { path: { id: market.id } },
@@ -887,13 +891,21 @@ function KnownResultHoldDialog({
       body={release ? copy.adminKnownResultHoldReleaseBody : copy.adminKnownResultHoldSetBody}
       confirmLabel={release ? copy.adminKnownResultHoldRelease : copy.adminKnownResultHoldSet}
       pending={mutation.isPending}
-      confirmDisabled={!draft.ready || operatorId === undefined}
+      confirmDisabled={!draft.ready || operatorId === undefined || (release && shownHold === null)}
       refusal={refusal}
       onClose={onClose}
       onConfirm={() => {
         if (operatorId !== undefined) mutation.mutate({ reason: draft.reason, by: operatorId });
       }}
     >
+      {release && shownHold !== null && (
+        <Text fontSize="sm" whiteSpace="pre-wrap" data-testid={`${testId}-target`}>
+          <Text as="span" fontWeight="medium">
+            {copy.adminKnownResultHoldReleaseTarget}
+          </Text>{' '}
+          {shownHold.reason}
+        </Text>
+      )}
       <ReasonField
         testId={`${testId}-reason`}
         label={copy.adminMarketReviewReason}

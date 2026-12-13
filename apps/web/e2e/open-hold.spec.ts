@@ -11,7 +11,10 @@ import {
   dataOf,
   expect,
   freshEmail,
+  freshTag,
+  marketCategoryOf,
   meOf,
+  minuteIsoOf,
   sendBackToDraft,
   signIn,
   signUp,
@@ -19,6 +22,7 @@ import {
   test,
   workerProbeDisabled,
 } from './helpers';
+import { openHoldFixture } from './open-hold-fixture';
 
 /**
  * 공개 직전 재확인과 공개 보류 (#406, ADR-0228; N07 §4.4, M15-D9·D12), at 375px and 1280px:
@@ -29,11 +33,16 @@ import {
  * 2. a '결과 선공개 의심' hold set on the 질문 검토 화면 while the market is in review holds it at its
  *    approval ('공개 보류: 결과 선공개 의심'); released on screen, the worker opens it — a ready
  *    market opens as before (AC 5);
- * 3. a 담당 관리자 who lost the admin role is a '공개 준비 경고' on the detail and the list (AC 4),
+ * 3. a 승인 버전 불일치 (AC 1) and no liquidity setting (AC 3) show '공개 보류: …' on the admin list
+ *    and detail while a member sees 개장 예정, and a '결과 선공개 의심' hold before the open shows
+ *    the list's badge alone;
+ * 4. a market approved before #399 — its approval naming no 승인 버전 — opens at its time, the
+ *    worker's, with no 공개 보류 meanwhile (AC 5);
+ * 5. a 담당 관리자 who lost the admin role is a '공개 준비 경고' on the detail and the list (AC 4),
  *    the temporary admin granted and revoked under the admin-role lock (admin-role-fixture.ts).
- * A 승인 버전 불일치 (AC 1), no liquidity setting (AC 3) and an approval from before #399 (AC 5)
- * cannot be made through the screens: the API's integration tests have them
- * (admin-markets-open-hold.controller.test.ts).
+ * The markets of 3 and 4 no screen makes come from the 공개 보류 fixture (open-hold-fixture.ts):
+ * the 내용 버전 moved past the approval's, which only the owner's guard-off write makes, and the
+ * approvals from before #72 and #399.
  * Each market is the spec's own; a run that fails halfway sends it back to a draft.
  */
 
@@ -209,6 +218,148 @@ test.describe('공개 보류 (#406)', () => {
       expect(opened.openReadiness).toEqual({ hold: null, knownResultHold: null, warnings: [] });
     } finally {
       await sendBackToDraft(admin, market.id);
+    }
+  });
+});
+
+test.describe('공개 보류 — 화면으로 만들 수 없는 시장 (#406)', () => {
+  test('승인 버전이 바뀐 시장과 유동성 설정이 없는 시장은 관리자 목록·상세에 공개 보류와 사유가 보이고 회원에게는 개장 예정이며, 기한 전의 결과 선공개 의심 보류는 목록에 배지로만 보인다', async ({
+    admin,
+    browser,
+    page,
+  }) => {
+    const adminId = await accountIdOf(admin);
+    // AC 1: approved an hour ahead of its open — 개장 예정, not due.
+    const market = await createDraftMarket(admin, {
+      times: { scheduledOpenAt: minuteIsoOf(Date.now() + 60 * 60_000) },
+    });
+    let noLiquidity: { id: string; tag: string } | undefined;
+    const fixture = await openHoldFixture();
+    try {
+      await submitForReview(admin, market.id);
+      expect((await approveAsReviewer(admin, market.id)).openReadiness.hold).toBeNull();
+
+      // A '결과 선공개 의심' hold before the open: the list's badge, and no 공개 보류 yet.
+      const held = await dataOf<AdminMarket>(
+        await admin.post(`/api/v1/admin/markets/${market.id}/known-result-hold`, {
+          data: { reason: `제보를 확인합니다 ${market.tag}`, expectedAccountId: adminId },
+        }),
+      );
+      expect(held.openReadiness.hold).toBeNull();
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto('/admin/markets');
+      await page.getByTestId('market-status-filter').selectOption('scheduled');
+      await expect(page.getByTestId(`admin-market-known-result-hold-${market.id}`)).toHaveText(
+        copy.adminKnownResultHoldActive,
+      );
+      await expect(page.getByTestId(`admin-market-open-hold-${market.id}`)).toHaveCount(0);
+      await dataOf(
+        await admin.post(`/api/v1/admin/markets/${market.id}/known-result-hold/release`, {
+          data: {
+            holdId: held.openReadiness.knownResultHold?.id,
+            reason: `제보가 사실이 아님을 확인했습니다 ${market.tag}`,
+            expectedAccountId: adminId,
+          },
+        }),
+      );
+
+      // Its 내용 버전 moved past its 승인 버전, then its open moved to the minute already come:
+      // the reschedule asks the open at once, which holds it.
+      await fixture.forceVersion(market.id);
+      const moved = await dataOf<AdminMarket>(
+        await admin.post(`/api/v1/admin/markets/${market.id}/reschedule`, {
+          data: {
+            scheduledOpenAt: minuteIsoOf(Date.now()),
+            reason: `공개 보류 확인 ${market.tag}`,
+            expectedAccountId: adminId,
+          },
+        }),
+      );
+      expect(moved.status).toBe('scheduled');
+      expect(moved.openReadiness.hold).toMatchObject({
+        reasons: ['approved_version_mismatch'],
+        recheckVersion: 1,
+      });
+
+      // AC 3: approved before #72 with no liquidity setting, due a minute ago.
+      const tag = freshTag();
+      const made = await fixture.noLiquidity({
+        createdBy: adminId,
+        categoryId: (await marketCategoryOf(admin)).leaf.id,
+        slug: `e2e-${tag}`,
+        title: `E2E 시장 ${tag}`,
+        tag,
+      });
+      noLiquidity = { id: made.id, tag };
+
+      const versionText = `${copy.adminOpenHoldPrefix} ${copy.openHoldApprovedVersionMismatch}`;
+      const liquidityText = `${copy.adminOpenHoldPrefix} ${copy.openHoldLiquidityMissing}`;
+      await page.goto('/admin/markets');
+      await page.getByTestId('market-status-filter').selectOption('scheduled');
+      await expect(page.getByTestId(`admin-market-open-hold-${market.id}`)).toHaveText(versionText);
+      await expect(page.getByTestId(`admin-market-open-hold-${made.id}`)).toHaveText(liquidityText);
+      for (const [id, text] of [
+        [market.id, versionText],
+        [made.id, liquidityText],
+      ] as const) {
+        await page.goto(`/admin/markets/${id}`);
+        await expect(page.getByTestId('market-detail-status')).toHaveText(
+          copy.marketStatusScheduled,
+        );
+        await expect(page.getByTestId('market-open-hold-text')).toHaveText(text);
+        await expect(page.getByTestId('market-open-hold-note')).toHaveText(copy.adminOpenHoldNote);
+        await expect(page.getByTestId('market-review-scheduled')).toHaveCount(0);
+      }
+      await expectVisitorSeesScheduled(browser, market);
+      await expectVisitorSeesScheduled(browser, noLiquidity);
+    } finally {
+      await fixture.close();
+      await sendBackToDraft(admin, market.id);
+      if (noLiquidity !== undefined) await sendBackToDraft(admin, noLiquidity.id);
+    }
+  });
+
+  test('#399 전의 승인(승인 버전 없음)으로 개장 예정인 시장은 공개 보류 없이 예정 개장 시각에 워커가 연다', async ({
+    admin,
+    page,
+  }) => {
+    test.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
+    const adminId = await accountIdOf(admin);
+    const fixture = await openHoldFixture();
+    let marketId: string | undefined;
+    try {
+      const tag = freshTag();
+      const made = await fixture.versionlessApproval({
+        createdBy: adminId,
+        categoryId: (await marketCategoryOf(admin)).leaf.id,
+        slug: `e2e-${tag}`,
+        title: `E2E 시장 ${tag}`,
+        tag,
+      });
+      marketId = made.id;
+      // Due a minute ago, nothing holds it: it waits for the worker, no 공개 보류 meanwhile.
+      const before = await adminMarketOf(admin, made.id);
+      expect(before.openReadiness.hold).toBeNull();
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto(`/admin/markets/${made.id}`);
+      // Scheduled or, should the worker be quicker, open: either way no 공개 보류 notice.
+      await expect(page.getByTestId('market-detail-status')).toBeVisible();
+      await expect(page.getByTestId('market-open-hold')).toHaveCount(0);
+
+      await expect
+        .poll(async () => (await adminMarketOf(admin, made.id)).status, { timeout: OPEN_WAIT_MS })
+        .toBe('open');
+      await page.reload();
+      await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusOpen);
+      const opened = await adminMarketOf(admin, made.id);
+      expect(opened.events.find((event) => event.type === 'opened')).toMatchObject({
+        actorId: null,
+        payload: { source: 'job' },
+      });
+      expect(opened.openReadiness).toEqual({ hold: null, knownResultHold: null, warnings: [] });
+    } finally {
+      await fixture.close();
+      if (marketId !== undefined) await sendBackToDraft(admin, marketId);
     }
   });
 });

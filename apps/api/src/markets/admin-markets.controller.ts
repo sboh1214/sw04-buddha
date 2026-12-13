@@ -555,8 +555,9 @@ export class AdminMarketsController {
       'scheduled',
   })
   @ApiData(adminMarketSchema)
-  // VALIDATION_ERROR names `reason` from the body, then `status` (not in review or scheduled),
-  // then `knownResultHold` 'held' (one is active already).
+  // VALIDATION_ERROR names `reason` from the body, then `status` (not in review or scheduled, or
+  // 'seed scheduled' — a seed 개장 예정 market, ADR-0210), then `knownResultHold` 'held' (one is
+  // active already).
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminSetMarketKnownResultHold(
     @CurrentUser() admin: SessionUser,
@@ -574,12 +575,14 @@ export class AdminMarketsController {
     operationId: 'adminReleaseMarketKnownResultHold',
     summary:
       'Release the active result-known hold of a market before its open, with a reason, by any ' +
-      'one admin; it releases that hold alone — a treasury or budget shortfall and the other ' +
-      'pre-open checks are released by no reason, and a due scheduled market opens once all pass',
+      'one admin, naming the hold the screen showed (holdId); it releases that hold alone — a ' +
+      'treasury or budget shortfall and the other pre-open checks are released by no reason, and ' +
+      'a due scheduled market opens once all pass',
   })
   @ApiData(adminMarketSchema)
-  // VALIDATION_ERROR names `reason` from the body, then `status` (past the open), then
-  // `knownResultHold` 'not held' (none is active).
+  // VALIDATION_ERROR names `reason` or `holdId` from the body, then `status` (past the open), then
+  // `knownResultHold` 'not held' (none is active), then `holdId` 'changed since read' (the active
+  // hold is another, set after the screen read it).
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
   adminReleaseMarketKnownResultHold(
     @CurrentUser() admin: SessionUser,

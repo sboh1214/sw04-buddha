@@ -19,11 +19,13 @@ import {
   completeOnboarding,
   createMarket,
   createScheduledMarket,
+  createSeedScheduledMarket,
   forceContentVersionForTest,
   prepareMarketMakerOpening,
 } from '@buddha/db/test';
 import {
   KNOWN_RESULT_HOLD_ACTIVE,
+  KNOWN_RESULT_HOLD_CHANGED,
   KNOWN_RESULT_HOLD_NOT_ACTIVE,
   OPEN_RECHECK_VERSION,
   marketOpenJobId,
@@ -102,6 +104,9 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     return res.json<{ data: AdminMarketSummary[] }>().data.find((item) => item.id === id);
   };
   const errorOf = (res: Res) => res.json<ErrorBody>().error;
+  /** The id of the hold a write's answer shows, as the release dialog reads it. */
+  const holdIdOf = (res: Res) =>
+    res.json<{ data: AdminMarket }>().data.openReadiness.knownResultHold!.id;
   /** What a member sees: 개장 예정, and nothing of the 공개 보류. */
   async function expectMemberSeesScheduled(id: string) {
     const res = await t.app.inject({ method: 'GET', url: `/api/v1/markets/${id}` });
@@ -147,10 +152,24 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       .orderBy(asc(schema.marketEvents.id));
   }
 
-  it('AC5: shows a due market never checked as waiting for the scan, and opens it as before', async () => {
+  it('AC5: shows a due market nothing holds as waiting, then 확인 대기 once the worker has not reached it, and opens it as before', async () => {
     // An approval from before #399 (no 승인 버전), no attempt row: a market scheduled before #406.
+    // Due a minute ago, it waits for the open: no 공개 보류 (ADR-0228 I-12).
     const { market } = await createScheduledMarket(t.db, { assignedAdminId: first.id });
     expect((await detail(market.id)).openReadiness).toEqual({
+      hold: null,
+      knownResultHold: null,
+      warnings: [],
+    });
+    // Due ten minutes and approved twenty minutes ago, never attempted: the worker has not
+    // reached it.
+    const now = Date.now();
+    const { market: stale } = await createScheduledMarket(t.db, {
+      assignedAdminId: first.id,
+      submittedAt: new Date(now - 20 * MINUTE_MS),
+      scheduledOpenAt: new Date(now - 10 * MINUTE_MS),
+    });
+    expect((await detail(stale.id)).openReadiness).toEqual({
       hold: {
         reasons: ['not_checked'],
         checkedAt: null,
@@ -161,6 +180,7 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       knownResultHold: null,
       warnings: [],
     });
+    expect((await listed(stale.id))?.openReadiness.hold?.reasons).toEqual(['not_checked']);
     await prepareMarketMakerOpening(t.db, market.id);
     expect(await workerOpen(market.id)).toBe('opened');
     const opened = await detail(market.id);
@@ -203,6 +223,7 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     });
     // No route releases a shortfall: the release asks for a hold, and there is none.
     const none = await post(`${marketUrl(short.id)}/known-result-hold/release`, second, {
+      holdId: '1',
       reason: '예산 부족을 풀어 주세요',
     });
     expect(none.statusCode).toBe(400);
@@ -210,13 +231,17 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       { path: ['knownResultHold'], message: KNOWN_RESULT_HOLD_NOT_ACTIVE },
     ]);
     // A hold set and released releases that hold alone.
+    const set = await post(`${marketUrl(short.id)}/known-result-hold`, first, {
+      reason: '제보 확인 중',
+    });
+    expect(set.statusCode).toBe(200);
     expect(
-      (await post(`${marketUrl(short.id)}/known-result-hold`, first, { reason: '제보 확인 중' }))
-        .statusCode,
-    ).toBe(200);
-    expect(
-      (await post(`${marketUrl(short.id)}/known-result-hold/release`, second, { reason: '확인함' }))
-        .statusCode,
+      (
+        await post(`${marketUrl(short.id)}/known-result-hold/release`, second, {
+          holdId: holdIdOf(set),
+          reason: '확인함',
+        })
+      ).statusCode,
     ).toBe(200);
     expect(await workerOpen(short.id)).toBe('treasury_insufficient');
     await expectMemberSeesScheduled(short.id);
@@ -288,6 +313,7 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     });
     expect(set.statusCode).toBe(200);
     const held = set.json<{ data: AdminMarket }>().data;
+    expect(held.openReadiness.knownResultHold?.id).toMatch(/^[1-9][0-9]*$/);
     expect(held.openReadiness.knownResultHold).toMatchObject({
       setBy: { id: first.id },
       reason: '발표가 이미 났다는 제보',
@@ -312,13 +338,15 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
     await expectMemberSeesScheduled(market.id);
 
     const released = await post(`${marketUrl(market.id)}/known-result-hold/release`, second, {
+      holdId: held.openReadiness.knownResultHold!.id,
       reason: '제보가 사실이 아님을 확인',
     });
     expect(released.statusCode).toBe(200);
     const after = released.json<{ data: AdminMarket }>().data;
     expect(after.openReadiness.knownResultHold).toBeNull();
-    // Released, it waits for the next check, which the release asks for at once.
-    expect(after.openReadiness.hold?.reasons).toEqual(['not_checked']);
+    // Released, nothing holds it: it waits for the next check, which the release asks for at once
+    // (no 공개 보류 meanwhile, ADR-0228 I-12).
+    expect(after.openReadiness.hold).toBeNull();
     expect((await jobQueue.getJobs(['delayed', 'waiting'])).map((job) => job.id)).toContain(
       marketOpenJobId(market.id, new Date(market.scheduledOpenAt!)),
     );
@@ -366,10 +394,63 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       openReadiness: { knownResultHold: { reason: '제보' } },
     });
     const released = await post(`${marketUrl(market.id)}/known-result-hold/release`, first, {
+      holdId: reverted.json<{ data: AdminMarket }>().data.openReadiness.knownResultHold!.id,
       reason: '고친 뒤 확인함',
     });
     expect(released.statusCode).toBe(200);
     expect(released.json<{ data: AdminMarket }>().data.openReadiness.knownResultHold).toBeNull();
+  });
+
+  it('releases only the hold the screen showed: one released and set again meanwhile is refused', async () => {
+    const { market } = await createScheduledMarket(t.db, {
+      assignedAdminId: first.id,
+      scheduledOpenAt: new Date(Date.now() + 60 * MINUTE_MS),
+    });
+    const shownId = holdIdOf(
+      await post(`${marketUrl(market.id)}/known-result-hold`, first, { reason: '첫 제보' }),
+    );
+    // Another admin releases it and sets a new one while the first admin's dialog stays open.
+    expect(
+      (
+        await post(`${marketUrl(market.id)}/known-result-hold/release`, second, {
+          holdId: shownId,
+          reason: '첫 제보는 사실이 아님',
+        })
+      ).statusCode,
+    ).toBe(200);
+    const newId = holdIdOf(
+      await post(`${marketUrl(market.id)}/known-result-hold`, second, { reason: '새 제보' }),
+    );
+    expect(newId).not.toBe(shownId);
+    const stale = await post(`${marketUrl(market.id)}/known-result-hold/release`, first, {
+      holdId: shownId,
+      reason: '첫 제보를 확인함',
+    });
+    expect(stale.statusCode).toBe(400);
+    expect(errorOf(stale).details).toEqual([
+      { path: ['holdId'], message: KNOWN_RESULT_HOLD_CHANGED },
+    ]);
+    expect((await detail(market.id)).openReadiness.knownResultHold).toMatchObject({
+      id: newId,
+      reason: '새 제보',
+    });
+    expect((await actionsFor(market.id)).map((row) => row.type)).toEqual([
+      'market_known_result_hold_set',
+      'market_known_result_hold_release',
+      'market_known_result_hold_set',
+    ]);
+  });
+
+  it('refuses the hold on a seed 개장 예정 market, as its reschedule (ADR-0210)', async () => {
+    const seed = await createSeedScheduledMarket(t.db, { createdBy: first.id });
+    const res = await post(`${marketUrl(seed.id)}/known-result-hold`, first, { reason: '제보' });
+    expect(res.statusCode).toBe(400);
+    expect(errorOf(res).details).toEqual([{ path: ['status'], message: 'seed scheduled' }]);
+    // Nothing recorded: its 검수 기록 stays empty, as the screens read a seed 개장 예정 market by.
+    const shown = await detail(seed.id);
+    expect(shown.review.log).toEqual([]);
+    expect(shown.openReadiness.knownResultHold).toBeNull();
+    expect(await actionsFor(seed.id)).toEqual([]);
   });
 
   it('reads nothing of the 공개 준비 on a market past its open', async () => {
@@ -380,6 +461,7 @@ describe.skipIf(!hasTestInfra)('admin market 공개 보류 (#406, integration)',
       warnings: [],
     });
     const res = await post(`${marketUrl(open.id)}/known-result-hold/release`, first, {
+      holdId: '1',
       reason: '해제',
     });
     expect(res.statusCode).toBe(400);

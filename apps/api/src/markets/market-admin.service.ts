@@ -2,8 +2,12 @@ import { readMarketJudgingRecord } from './market-judging-record.js';
 import { readAdminMarketLiquidity } from './market-liquidity.js';
 import { marketCreationTimestamp } from '@buddha/db';
 import { assertMarketConflictAdmin } from './market-conflicts.js';
-import { assertAssignableAdmin, readAssignedAdmin } from './market-assigned-admin.js';
-import { readOpenReadiness } from './market-open-readiness.js';
+import {
+  assertAssignableAdmin,
+  readAssignedAdmin,
+  readAssignedAdmins,
+} from './market-assigned-admin.js';
+import { readOpenReadiness, readOpenReadinessOf } from './market-open-readiness.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import {
@@ -31,6 +35,7 @@ import {
   ASSIGNED_ADMIN_CHANGE_WITH_REASON,
   ASSIGNED_ADMIN_UNCHANGED,
   KNOWN_RESULT_HOLD_ACTIVE,
+  KNOWN_RESULT_HOLD_CHANGED,
   KNOWN_RESULT_HOLD_NOT_ACTIVE,
   KNOWN_RESULT_HOLD_RELEASE_STATUSES,
   KNOWN_RESULT_HOLD_SET_STATUSES,
@@ -2127,7 +2132,9 @@ export class MarketAdminService {
       );
       // #402 (ADR-0224; M15-D9 '날짜로 확인되는 결과 선공개(사건 기한·발표 시각 경과)'): no open the
       // 사건 기한 or the announcement comes at or before, nor one after either has passed — the
-      // approval checked the open it approved, and the worker opens without checking (ADR-0100).
+      // approval checked the open it approved, and this is the earlier gate for a new one. Since
+      // #406 the open checks the dates again before it opens and holds the market (ADR-0228 결정 1,
+      // `known_result_by_date`).
       const known = knownResultDates(
         {
           eventDeadline: current.eventDeadline?.toISOString() ?? null,
@@ -2316,8 +2323,11 @@ export class MarketAdminService {
    * the market's `known_result_hold_set` event and `market_known_result_hold_set`, each `{reason,
    * source: 'admin'}`. No status, version or approval changes: the open finds it under the same
    * market lock and leaves the market SCHEDULED (`known_result_hold`), shown to admins as '공개
-   * 보류: 결과 선공개 의심' (members keep seeing 개장 예정). Any other status is refused on `status`;
-   * a hold already active on `knownResultHold`, KNOWN_RESULT_HOLD_ACTIVE. Nothing is published.
+   * 보류: 결과 선공개 의심' (members keep seeing 개장 예정). Any other status is refused on `status`,
+   * and a seed 개장 예정 market (ADR-0210, `isSeedScheduledMarket`) on `status`, 'seed scheduled',
+   * as its reschedule is: it never opens as it is, and a review event would make the screens read
+   * it as an approved one (`isSeedScheduled`, web); a hold already active on `knownResultHold`,
+   * KNOWN_RESULT_HOLD_ACTIVE. Nothing is published.
    */
   async setKnownResultHold(
     adminId: string,
@@ -2329,6 +2339,9 @@ export class MarketAdminService {
       const current = await lockedMarketRow(tx, id);
       if (!(KNOWN_RESULT_HOLD_SET_STATUSES as readonly MarketStatus[]).includes(current.status)) {
         throw wrongStatus(current.status);
+      }
+      if (current.status === 'scheduled' && (await isSeedScheduledMarket(tx, current))) {
+        throw seedScheduledRefused();
       }
       if ((await readKnownResultHold(tx, id)) !== null) {
         throw fieldError('knownResultHold', 'A hold is active already', KNOWN_RESULT_HOLD_ACTIVE);
@@ -2366,7 +2379,9 @@ export class MarketAdminService {
    * ADR-0228 I-4): `known_result_hold_released` and `market_known_result_hold_release`, each
    * `{reason, setBy, setAt}`. It releases that hold alone — a treasury or budget shortfall, the
    * dates, the 승인 버전 are released by no reason (M15-D9, N07 §9). Refused on `status` past the
-   * open, on `knownResultHold` (KNOWN_RESULT_HOLD_NOT_ACTIVE) with none active. After COMMIT a due
+   * open, on `knownResultHold` (KNOWN_RESULT_HOLD_NOT_ACTIVE) with none active, and on `holdId`
+   * (KNOWN_RESULT_HOLD_CHANGED) when the active hold is not the one the screen showed — released
+   * and set again meanwhile: the reason was given for that one. After COMMIT a due
    * SCHEDULED market's `market.open` is registered again (best effort, the scan the safety net),
    * so the worker checks it at once rather than at the next minute.
    */
@@ -2386,6 +2401,13 @@ export class MarketAdminService {
       const hold = await readKnownResultHold(tx, id);
       if (hold === null) {
         throw fieldError('knownResultHold', 'No hold is active', KNOWN_RESULT_HOLD_NOT_ACTIVE);
+      }
+      if (String(hold.eventId) !== body.holdId) {
+        throw fieldError(
+          'holdId',
+          'The active hold is not the one the screen read',
+          KNOWN_RESULT_HOLD_CHANGED,
+        );
       }
       const now = await clockTimestamp(tx);
       const payload = {
@@ -2724,19 +2746,24 @@ export class MarketAdminService {
     const hasMore = rows.length > limit;
     const kept = hasMore ? rows.slice(0, limit) : rows;
     const last = kept.at(-1);
-    // #406 (ADR-0228): each market's 공개 준비, read for the markets before their open alone — a
-    // few indexed reads each, none for an open or later one.
+    // #406 (ADR-0228): the page's 공개 준비, read for the markets before their open alone, in a
+    // few reads for the whole page (`readAssignedAdmins`, `readOpenReadinessOf`) — none for an
+    // open or later one.
     const now = new Date();
-    const items: AdminMarketSummary[] = [];
-    for (const { market, category } of kept) {
-      const assignedAdmin = isBeforeOpen(market.status)
-        ? await readAssignedAdmin(this.db, market)
-        : null;
-      items.push({
-        ...toMarketSummary(market, category, now.getTime()),
-        openReadiness: await readOpenReadiness(this.db, market, assignedAdmin, now),
-      });
-    }
+    const before = kept.map(({ market }) => market).filter((market) => isBeforeOpen(market.status));
+    const assignedAdmins = await readAssignedAdmins(this.db, before);
+    const readiness = await readOpenReadinessOf(
+      this.db,
+      kept.map(({ market }) => ({
+        row: market,
+        assignedAdmin: assignedAdmins.get(market.id) ?? null,
+      })),
+      now,
+    );
+    const items: AdminMarketSummary[] = kept.map(({ market, category }, index) => ({
+      ...toMarketSummary(market, category, now.getTime()),
+      openReadiness: readiness[index]!,
+    }));
     return {
       items,
       nextCursor:

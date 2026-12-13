@@ -131,7 +131,9 @@ export type OpenScheduledMarketResult =
  * the '공개 보류' the admin screens show. Only when all pass is the treasury asked: the existing
  * approved review authorizes one allocation of A from treasury, atomically with OPEN, the runtime
  * row and the pinned configuration, and a shortfall or an inconsistency is the attempt's one
- * reason. A market held stays SCHEDULED; no reason an admin gives releases a check (M15-D9 '담보·
+ * reason. The allocation reads the clock again after its treasury lock — the open's instant —
+ * and checks the close and the dates (`known_result_by_date`) again at it, since the wait may
+ * cross them. A market held stays SCHEDULED; no reason an admin gives releases a check (M15-D9 '담보·
  * 예산 부족은 … 공개 보류'), and the next attempt — the scan's, each minute — opens it once all
  * pass. No implicit mint or old-OPEN backfill is allowed. Other opening content is not checked
  * again, since the approval was the last gate: not the open items — a category hidden since keeps
@@ -209,8 +211,9 @@ export async function openScheduledMarket(
           : allocation.reason;
     return skip([reason], allocation.requiredCoin, allocation.availableCoin);
   }
-  // Allocation has acquired the final asset locks and rechecked the close. Its instant is
-  // the actual open, including when this transaction waited for another market's treasury use.
+  // Allocation has acquired the final asset locks and rechecked the close and the dates
+  // (`known_result_by_date`, #406). Its instant is the actual open, including when this
+  // transaction waited for another market's treasury use.
   now = allocation.at;
   await recordMarketMakerOpenAttempt(tx, {
     marketId: market.id,

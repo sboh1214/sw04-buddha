@@ -689,6 +689,37 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
     }
   });
 
+  it('says 확인 대기 with its own note — the worker has not reached it — and not the recheck one (I-12)', () => {
+    const waiting = withReadiness(scheduled, {
+      hold: {
+        reasons: ['not_checked'],
+        checkedAt: null,
+        recheckVersion: null,
+        requiredCoin: null,
+        availableCoin: null,
+      },
+    });
+    const html = draw(waiting, THIRD, NOW);
+    expect(byTestId(html, 'market-open-hold-text')?.text).toBe(
+      `${copy.adminOpenHoldPrefix} ${copy.openHoldNotChecked}`,
+    );
+    expect(byTestId(html, 'market-open-hold-note')?.text).toBe(copy.adminOpenHoldNotCheckedNote);
+    expect(byTestId(html, 'market-open-hold')?.text).not.toContain(copy.adminOpenHoldNote);
+    expect(byTestId(html, 'market-open-hold-rows')?.text).toContain(copy.adminOpenHoldNotChecked);
+  });
+
+  it('keeps the 개장 예정 note on a due market nothing holds yet, as a 즉시 approval answers it', () => {
+    // The server's answer for a '즉시' approval: due at its decision instant, no hold (I-12).
+    const due = { ...scheduled, scheduledOpenAt: new Date(NOW).toISOString() };
+    for (const html of [
+      draw(due, THIRD, NOW),
+      renderWithQueries(<MarketReviewScreenCard market={due} readAt={NOW} />),
+    ]) {
+      expect(byTestId(html, 'market-review-scheduled')).toBeDefined();
+      expect(byTestId(html, 'market-open-hold')).toBeUndefined();
+    }
+  });
+
   it('keeps the 개장 예정 note while the market is not due, and the close warning past its close', () => {
     expect(byTestId(draw(scheduled, THIRD, NOW), 'market-review-scheduled')).toBeDefined();
     const closed = withReadiness(scheduled, {
@@ -717,6 +748,7 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
 
   it('shows the active hold with who, when and why, and offers its release before the open', () => {
     const knownResultHold = {
+      id: '42',
       setBy: CREATOR,
       setAt: HOLD_SET_AT,
       reason: '발표가 이미 났다는 제보',

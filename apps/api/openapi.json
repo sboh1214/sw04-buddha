@@ -11456,7 +11456,7 @@
             "session": []
           }
         ],
-        "summary": "Release the active result-known hold of a market before its open, with a reason, by any one admin; it releases that hold alone — a treasury or budget shortfall and the other pre-open checks are released by no reason, and a due scheduled market opens once all pass",
+        "summary": "Release the active result-known hold of a market before its open, with a reason, by any one admin, naming the hold the screen showed (holdId); it releases that hold alone — a treasury or budget shortfall and the other pre-open checks are released by no reason, and a due scheduled market opens once all pass",
         "tags": [
           "admin"
         ]
@@ -43444,6 +43444,10 @@
       "AdminMarketKnownResultHold": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
           "setBy": {
             "nullable": true,
             "allOf": [
@@ -43468,6 +43472,7 @@
           }
         },
         "required": [
+          "id",
           "setBy",
           "setAt",
           "reason",
@@ -46643,6 +46648,10 @@
       "ReleaseMarketKnownResultHoldBody": {
         "type": "object",
         "properties": {
+          "holdId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
           "reason": {
             "type": "string",
             "minLength": 1,
@@ -46655,6 +46664,7 @@
           }
         },
         "required": [
+          "holdId",
           "reason",
           "expectedAccountId"
         ]

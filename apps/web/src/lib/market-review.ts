@@ -12,6 +12,7 @@ import {
   type MarketValidationRun,
   type MarketValidationSeverity,
   KNOWN_RESULT_HOLD_ACTIVE,
+  KNOWN_RESULT_HOLD_CHANGED,
   KNOWN_RESULT_HOLD_NOT_ACTIVE,
   OPEN_AFTER_KNOWN_RESULT,
   OPEN_TIMING_REQUIRED,
@@ -771,6 +772,12 @@ export function reviewFailure(error: unknown): ReviewFailure {
           : alert(copy.errMarketInvalid, true);
       case 'closeAt':
         return alert(copy.errMarketReviewCloseAtPassed, true);
+      // #406 (Codex review): the hold the release dialog showed was released and another set
+      // since — read it again before releasing it.
+      case 'holdId':
+        return validationMessage(error) === KNOWN_RESULT_HOLD_CHANGED
+          ? alert(copy.errKnownResultHoldChanged, true)
+          : alert(copy.errMarketInvalid, true);
       // #406 (M15-D12): another admin set or released the hold after the screen read it.
       case 'knownResultHold':
         return validationMessage(error) === KNOWN_RESULT_HOLD_ACTIVE

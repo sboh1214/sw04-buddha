@@ -38,7 +38,10 @@ export const OPEN_RECHECK_VERSION = 1;
 /**
  * Why a due SCHEDULED market is not open, in the order the screens list them:
  * - `close_passed`: its close has come; it never opens (ADR-0100) — send it back to a draft;
- * - `not_checked`: due, but no attempt since it became due — the next scan (each minute) checks it;
+ * - `not_checked`: due for OPEN_CHECK_GRACE_MS and more, and nothing holds it that the open's
+ *   last attempt since it became due recorded or the screen reads live — the job and the scan
+ *   (each minute) have not reached it (ADR-0228 I-12). Within that time it is no '공개 보류': it
+ *   waits for the open, as a '즉시' approval or a released hold does for the next attempt;
  * - the open's checks (`openScheduledMarket`), each recorded on its attempt:
  *   - `ledger_hold`: reconciliation recovery waits for approval (ADR-0124);
  *   - `approved_version_mismatch`: the 내용 버전 is not the one its approval approved (ADR-0220;
@@ -80,6 +83,17 @@ export const OPEN_HOLD_REASONS = [
 export type OpenHoldReason = (typeof OPEN_HOLD_REASONS)[number];
 export const openHoldReasonSchema = z.enum(OPEN_HOLD_REASONS).meta({ id: 'OpenHoldReason' });
 
+/**
+ * How long a due SCHEDULED market with nothing holding it waits for the open before the screens
+ * call it '공개 보류: 확인 대기' (`not_checked`, ADR-0228 I-12): the `market.open` job at the
+ * scheduled open — and at a '즉시' approval's decision instant (ADR-0226 I-2) or a released hold
+ * (I-10) — and the per-minute scan normally attempt it within a minute, so one neither attempted
+ * nor opened this long after it became due, or after its last attempt, is one the worker has not
+ * reached (stopped, or behind its batch). M15-D12's '열지 못한' is read so: a market the open has
+ * not tried yet is not held.
+ */
+export const OPEN_CHECK_GRACE_MS = 5 * 60_000;
+
 /** Whether `value` is one of OPEN_HOLD_REASONS (a stored text column is read through it). */
 export const isOpenHoldReason = (value: unknown): value is OpenHoldReason =>
   typeof value === 'string' && (OPEN_HOLD_REASONS as readonly string[]).includes(value);
@@ -110,6 +124,15 @@ export const KNOWN_RESULT_HOLD_RELEASE_STATUSES = [
 export const KNOWN_RESULT_HOLD_ACTIVE = 'held';
 /** The detail of a release asked for with no hold active. */
 export const KNOWN_RESULT_HOLD_NOT_ACTIVE = 'not held';
+/**
+ * The detail, on `holdId`, of a release whose screen read another hold than the one active now:
+ * released and set again meanwhile, by another admin (Codex review of #406). The reason was
+ * written for the hold the screen showed, so the new one is read before it is released.
+ */
+export const KNOWN_RESULT_HOLD_CHANGED = 'changed since read';
+
+/** A hold's id as the API carries it: its set event's id (`market_events.id`) as text. */
+const knownResultHoldIdSchema = z.string().regex(/^[1-9][0-9]{0,18}$/);
 
 /**
  * `POST /admin/markets/:id/known-result-hold` (M15-D12): one admin sets a '결과 선공개 의심' hold
@@ -123,9 +146,16 @@ export type SetKnownResultHoldBody = z.infer<typeof setKnownResultHoldBodySchema
 /**
  * `POST /admin/markets/:id/known-result-hold/release` (M15-D12 '1인이 해제'): any one admin — the
  * one who set it too — releases the active hold with a reason. Nothing else is released by it.
+ * `holdId` is the hold the screen showed when its dialog opened (`AdminMarketKnownResultHold.id`):
+ * the server releases only while it is still the active one — otherwise VALIDATION_ERROR on
+ * `holdId`, KNOWN_RESULT_HOLD_CHANGED.
  */
 export const releaseKnownResultHoldBodySchema = z
-  .object({ reason: approvalReasonSchema, expectedAccountId: expectedAccountIdSchema })
+  .object({
+    holdId: knownResultHoldIdSchema,
+    reason: approvalReasonSchema,
+    expectedAccountId: expectedAccountIdSchema,
+  })
   .meta({ id: 'ReleaseMarketKnownResultHoldBody' });
 export type ReleaseKnownResultHoldBody = z.infer<typeof releaseKnownResultHoldBodySchema>;
 
@@ -145,9 +175,13 @@ export interface MarketKnownResultHoldReleasedPayload {
   setAt: string;
 }
 
-/** The active '결과 선공개 의심' hold: who set it, when, why and from where. */
+/**
+ * The active '결과 선공개 의심' hold: its id (its set event's, which a release names), who set it,
+ * when, why and from where.
+ */
 export const adminMarketKnownResultHoldSchema = z
   .object({
+    id: knownResultHoldIdSchema,
     setBy: adminAccountActorSchema.nullable(),
     setAt: z.iso.datetime(),
     reason: z.string(),
@@ -233,7 +267,9 @@ export interface OpenHoldInput {
  *   liquidity setting (the scan does not attempt a market with none, ADR-0100) and the '결과
  *   선공개 의심' hold — added while it is active, left out once released (the next scan opens the
  *   market);
- * - none of them: `not_checked`.
+ * - none of them: null while it waits for the open — less than OPEN_CHECK_GRACE_MS since it
+ *   became due or since that attempt (a '즉시' approval, a released hold) — and `not_checked`
+ *   after (ADR-0228 I-12).
  */
 export function openHoldOf(input: OpenHoldInput, now: Date): AdminMarketOpenHold | null {
   const { scheduledOpenAt } = input;
@@ -254,7 +290,12 @@ export function openHoldOf(input: OpenHoldInput, now: Date): AdminMarketOpenHold
   else reasons.add('liquidity_missing');
   if (input.knownResultHoldActive) reasons.add('known_result_hold');
   else reasons.delete('known_result_hold');
-  if (reasons.size === 0) reasons.add('not_checked');
+  if (reasons.size === 0) {
+    // Nothing holds it: it waits for the open, until the worker should have reached it.
+    const waiting = Math.max(since, attempt?.lastAttemptAt.getTime() ?? 0);
+    if (now.getTime() - waiting < OPEN_CHECK_GRACE_MS) return null;
+    reasons.add('not_checked');
+  }
   const treasury = [...reasons].some((reason) => reason.startsWith('treasury_'));
   return {
     reasons: sortOpenHoldReasons(reasons),

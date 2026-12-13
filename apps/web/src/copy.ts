@@ -1252,6 +1252,11 @@ export const copy = {
   adminOpenHoldPrefix: '공개 보류:',
   adminOpenHoldNote:
     '예정 개장 시각이 됐지만 공개 직전 재확인에서 열지 못했습니다. 회원에게는 개장 예정으로 보입니다. 사유가 풀리면 다음 개장 스캔(1분마다)에 자동으로 열립니다. 담보·예산 부족은 사유로 풀 수 없습니다.',
+  // 확인 대기(`not_checked`, ADR-0228 I-12): 예정 개장 시각이 되고(또는 마지막 확인 뒤) 5분이 넘도록
+  // 막는 사유도 없고 열리지도 않은 시장 — 워커가 닿지 않았다. 5분 안의 시장(즉시 승인, 보류를 푼 직후)은
+  // 공개 보류가 아니다.
+  adminOpenHoldNotCheckedNote:
+    '예정 개장 시각이 지나고 5분이 넘도록 개장 처리(개장 작업과 1분마다의 개장 스캔)가 이 시장을 확인하지 않았습니다. 워커가 돌고 있는지 확인하세요. 회원에게는 개장 예정으로 보입니다.',
   adminOpenHoldCheckedAt: '마지막 확인',
   adminOpenHoldNotChecked: '아직 확인 전',
   adminOpenHoldRecheckVersion: '재확인 규칙',
@@ -1295,6 +1300,9 @@ export const copy = {
   adminKnownResultHoldReleased: '결과 선공개 의심 보류를 풀었습니다.',
   errKnownResultHoldActive: '이미 결과 선공개 의심 보류가 걸려 있습니다.',
   errKnownResultHoldNotActive: '걸려 있는 결과 선공개 의심 보류가 없습니다.',
+  errKnownResultHoldChanged:
+    '창을 연 뒤 다른 관리자가 보류를 풀고 새 결과 선공개 의심 보류를 걸었습니다. 새 보류의 사유를 확인한 뒤 다시 푸세요.',
+  adminKnownResultHoldReleaseTarget: '풀 보류의 사유',
   // 공개 준비 경고(M15-D14 '담당자가 관리자 권한을 잃으면 공개 준비 경고'): 개장 전 시장의 담당 관리자
   // (저장된 담당자, 또는 0091 전에 승인된 시장의 승인한 관리자)가 관리자 권한을 잃었다. 경고일 뿐 개장을
   // 막지 않는다(ADR-0228 I-5). '운영 설정'의 담당 관리자 변경으로 푼다.

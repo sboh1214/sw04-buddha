@@ -24,6 +24,7 @@ import {
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import * as txClock from './tx-helpers.js';
 import { forceContentVersionForTest, prepareMarketMakerOpening } from './test/ledger.js';
+import { readKnownResultHold, readKnownResultHolds } from './market-known-result-hold.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -464,6 +465,21 @@ describe.skipIf(!hasTestDb())('openScheduledMarket (#21, docker test profile)', 
       // No announcement: nothing to lead, as before.
       const { market: none } = await createScheduledMarket(t.db, { leadCloseGapMinutes: null });
       expect((await open(none.id)).result).toMatchObject({ opened: true });
+    });
+
+    it('reads the active hold of many markets in one read as it reads one (the admin list)', async () => {
+      const { market: held } = await createScheduledMarket(t.db);
+      const { market: released } = await createScheduledMarket(t.db);
+      const { market: none } = await createScheduledMarket(t.db);
+      await holdEvent(held.id, 'set');
+      await holdEvent(released.id, 'set');
+      await holdEvent(released.id, 'released');
+      const ids = [held.id, released.id, none.id];
+      const holds = await readKnownResultHolds(t.db, ids);
+      expect([...holds.keys()]).toEqual([held.id]);
+      expect(holds.get(held.id)).toEqual(await readKnownResultHold(t.db, held.id));
+      expect(await readKnownResultHold(t.db, released.id)).toBeNull();
+      expect(await readKnownResultHolds(t.db, [])).toEqual(new Map());
     });
 
     it('holds while a 결과 선공개 의심 hold is active and opens once it is released (M15-D12)', async () => {
