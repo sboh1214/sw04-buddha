@@ -7,8 +7,9 @@ import { createCategory, createOpenedMarket, createUser } from './test/factories
 import { connectTestDb, hasTestDb, testDbUrls, type TestDb } from './test/harness.js';
 
 /*
- * Migration 0098 (#434, ADR-0233): the 허용 출처 and 관심 키워드 tables. Additive — two new tables
- * and DELETE taken from buddha_app on them — and it writes no row anywhere.
+ * Migration 0098 (#434, ADR-0233): the 허용 출처 and 관심 키워드 tables. Additive — two new tables,
+ * DELETE taken from buddha_app on them and UPDATE narrowed to the columns an edit or a switch
+ * writes — and it writes no row anywhere.
  */
 
 const STATEMENT_BREAKPOINT = '--> statement-breakpoint';
@@ -46,8 +47,8 @@ describe('migration 0098: 허용 출처와 관심 키워드 (#434, ADR-0233; sta
     expect(MIGRATION).toContain('ADR-0233');
   });
 
-  it('is the two tables, their keys and indexes and the no-DELETE grant, and nothing else', () => {
-    expect(STATEMENTS).toHaveLength(10);
+  it('is the two tables, their keys and indexes and the narrowed grants, and nothing else', () => {
+    expect(STATEMENTS).toHaveLength(14);
     expect(STATEMENTS[0]).toMatch(/^CREATE TABLE "allowed_sources" \(/);
     expect(STATEMENTS[1]).toMatch(/^CREATE TABLE "interest_keywords" \(/);
     expect(STATEMENTS.slice(2)).toEqual([
@@ -55,10 +56,14 @@ describe('migration 0098: 허용 출처와 관심 키워드 (#434, ADR-0233; sta
       'ALTER TABLE "allowed_sources" ADD CONSTRAINT "allowed_sources_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;',
       'ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "public"."categories"("id") ON DELETE restrict ON UPDATE no action;',
       'ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;',
+      'CREATE UNIQUE INDEX "allowed_sources_feed_url_key" ON "allowed_sources" USING btree ("feed_url");',
+      'CREATE UNIQUE INDEX "allowed_sources_domain_no_feed_key" ON "allowed_sources" USING btree ("domain") WHERE "allowed_sources"."feed_url" IS NULL;',
       'CREATE UNIQUE INDEX "allowed_sources_one_wire_on" ON "allowed_sources" USING btree ("kind") WHERE "allowed_sources"."kind" = \'wire\' AND "allowed_sources"."enabled";',
       'CREATE UNIQUE INDEX "interest_keywords_keyword_key" ON "interest_keywords" USING btree (lower("keyword"));',
-      'REVOKE DELETE ON TABLE "allowed_sources" FROM buddha_app;',
-      'REVOKE DELETE ON TABLE "interest_keywords" FROM buddha_app;',
+      'REVOKE DELETE, UPDATE ON TABLE "allowed_sources" FROM buddha_app;',
+      'REVOKE DELETE, UPDATE ON TABLE "interest_keywords" FROM buddha_app;',
+      'GRANT UPDATE ("name", "kind", "method", "feed_url", "category_id", "night_collection", "expected_interval_minutes", "enabled", "updated_by", "updated_at") ON TABLE "allowed_sources" TO buddha_app;',
+      'GRANT UPDATE ("category_id", "enabled", "updated_by", "updated_at") ON TABLE "interest_keywords" TO buddha_app;',
     ]);
   });
 
@@ -69,7 +74,6 @@ describe('migration 0098: 허용 출처와 관심 키워드 (#434, ADR-0233; sta
       ['DELETE FROM', /\bDELETE\s+FROM\b/i],
       ['TRUNCATE', /\bTRUNCATE\b/i],
       ['DROP', /\bDROP\b/i],
-      ['GRANT', /\bGRANT\b/i],
       ['TRIGGER', /\bTRIGGER\b/i],
       ['FUNCTION', /\bFUNCTION\b/i],
     ];
@@ -77,6 +81,11 @@ describe('migration 0098: 허용 출처와 관심 키워드 (#434, ADR-0233; sta
       ...forbidden
         .filter(([, pattern]) => pattern.test(code))
         .map(([name]) => `statement ${String(index)}: ${name}`),
+      // A GRANT gives buddha_app back only some of what a REVOKE here took, on a new table.
+      ...(/\bGRANT\b/i.test(code) &&
+      !/^GRANT UPDATE \([^)]*\) ON TABLE "\w+" TO buddha_app;$/.test(code)
+        ? [`statement ${String(index)}: GRANT`]
+        : []),
       ...[...code.matchAll(/\b(?:ALTER TABLE|ON TABLE|ON)\s+"(\w+)"/g)]
         .filter((match) => !NEW_TABLES.includes(match[1]!))
         .map((match) => `statement ${String(index)}: ${match[1]!}`),
@@ -131,7 +140,7 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
     }
   });
 
-  it('holds a source to its lists and bounds, one per host, and a keyword one per text', async () => {
+  it('holds a source to its lists and bounds, one per address, and a keyword one per text', async () => {
     const admin = (await createUser(t.db, { role: 'admin' })).user.id;
     const insert = (values: Partial<typeof allowedSources.$inferInsert>) =>
       t.db.insert(allowedSources).values({
@@ -147,8 +156,36 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
     const [row] = await t.db.select().from(allowedSources);
     // Off and an admin's own unless said otherwise; no night collection.
     expect(row).toMatchObject({ enabled: false, suggested: false, nightCollection: false });
+    // A host holds one source with no address (I-4) …
     await expect(insert({ name: '다른 이름' })).rejects.toMatchObject({
-      cause: { code: '23505', constraint: 'allowed_sources_domain_unique' },
+      cause: { code: '23505', constraint: 'allowed_sources_domain_no_feed_key' },
+    });
+    // … and any number with one each: a gateway serving several bodies' APIs.
+    const gateway = 'https://apis.data.go.kr';
+    await insert({
+      name: '기상청 단기예보',
+      domain: 'apis.data.go.kr',
+      method: 'api',
+      feedUrl: `${gateway}/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey={key}`,
+    });
+    await insert({
+      name: '에어코리아 대기오염정보',
+      domain: 'apis.data.go.kr',
+      method: 'api',
+      feedUrl: `${gateway}/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty?serviceKey={key}`,
+    });
+    await insert({ name: '공공데이터포털', domain: 'apis.data.go.kr' });
+    // One source per address, whatever its host says.
+    await expect(
+      insert({
+        name: '정책브리핑',
+        domain: 'korea.kr',
+        feedUrl: 'https://korea.kr/rss/a.xml',
+      }).then(() =>
+        insert({ name: '정책 둘', domain: 'news.korea.kr', feedUrl: 'https://korea.kr/rss/a.xml' }),
+      ),
+    ).rejects.toMatchObject({
+      cause: { code: '23505', constraint: 'allowed_sources_feed_url_key' },
     });
     const refused: Partial<typeof allowedSources.$inferInsert>[] = [
       { domain: 'www.korea.kr' },
@@ -187,7 +224,7 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
     });
   });
 
-  it('lets the app change a row but never remove one', async () => {
+  it('lets the app change what an edit or a switch writes, never a domain or a text, and never remove a row', async () => {
     await t.db.insert(allowedSources).values({
       name: '연합뉴스',
       kind: 'wire',
@@ -196,10 +233,27 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
       expectedIntervalMinutes: 60,
     });
     await t.db.insert(interestKeywords).values({ keyword: '수능' });
-    await t.db.execute(sql`UPDATE allowed_sources SET enabled = true`);
-    await t.db.execute(sql`UPDATE interest_keywords SET enabled = true`);
-    for (const table of NEW_TABLES) {
-      await expect(t.db.execute(sql.raw(`DELETE FROM ${table}`))).rejects.toMatchObject({
+    await t.db.execute(sql`UPDATE allowed_sources SET enabled = true, name = '연합뉴스 전체',
+      kind = 'wire', method = 'rss', feed_url = 'https://www.yna.co.kr/rss/news.xml',
+      category_id = NULL, night_collection = false, expected_interval_minutes = 30,
+      updated_by = NULL, updated_at = now()`);
+    await t.db.execute(sql`UPDATE interest_keywords SET enabled = true, category_id = NULL,
+      updated_by = NULL, updated_at = now()`);
+    // FOR NO KEY UPDATE, as the API locks a row before it writes it.
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM allowed_sources FOR NO KEY UPDATE`);
+      await tx.execute(sql`SELECT id FROM interest_keywords FOR NO KEY UPDATE`);
+    });
+    for (const write of [
+      `UPDATE allowed_sources SET domain = 'yonhapnews.co.kr'`,
+      'UPDATE allowed_sources SET suggested = true',
+      'UPDATE allowed_sources SET created_at = now()',
+      'UPDATE allowed_sources SET id = id + 1',
+      `UPDATE interest_keywords SET keyword = '수학능력시험'`,
+      'UPDATE interest_keywords SET created_at = now()',
+      ...NEW_TABLES.map((table) => `DELETE FROM ${table}`),
+    ]) {
+      await expect(t.db.execute(sql.raw(write)), write).rejects.toMatchObject({
         cause: { code: '42501' },
       });
     }

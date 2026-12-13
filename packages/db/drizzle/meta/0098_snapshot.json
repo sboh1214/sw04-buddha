@@ -15913,6 +15913,37 @@
         }
       },
       "indexes": {
+        "allowed_sources_feed_url_key": {
+          "name": "allowed_sources_feed_url_key",
+          "columns": [
+            {
+              "expression": "feed_url",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "allowed_sources_domain_no_feed_key": {
+          "name": "allowed_sources_domain_no_feed_key",
+          "columns": [
+            {
+              "expression": "domain",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"allowed_sources\".\"feed_url\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "allowed_sources_one_wire_on": {
           "name": "allowed_sources_one_wire_on",
           "columns": [
@@ -15959,15 +15990,7 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "allowed_sources_domain_unique": {
-          "name": "allowed_sources_domain_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "domain"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
         "allowed_sources_kind_check": {

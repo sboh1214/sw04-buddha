@@ -38,7 +38,8 @@
 --                   signup_allowlist: no UPDATE; market_watches: no UPDATE but of its
 --                   price_alert column; admin_alerts: INSERT/SELECT only;
 --                   admin_alert_deliveries: no DELETE, no UPDATE but of its progress columns;
---                   allowed_sources, interest_keywords: no DELETE)
+--                   allowed_sources, interest_keywords: no DELETE, no UPDATE but of the
+--                   columns an edit or a switch writes)
 --                   are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
@@ -165,6 +166,9 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- 0092 (#402: market_validation_runs: UPDATE, DELETE): a 자동 검증 run, stored at a draft write
 -- that makes a new 내용 버전, at a review submission and at an approval, is a record — never
 -- changed or removed (ADR-0224).
--- 0098 (#434: allowed_sources: DELETE; interest_keywords: DELETE): an allowed source or an
--- interest keyword is turned off, never removed — its admin records name it (ADR-0233).
+-- 0098 (#434: allowed_sources: DELETE, UPDATE but of name, kind, method, feed_url,
+-- category_id, night_collection, expected_interval_minutes, enabled, updated_by and updated_at;
+-- interest_keywords: DELETE, UPDATE but of category_id, enabled, updated_by and updated_at): an
+-- allowed source or an interest keyword is turned off, never removed, and its domain or text never
+-- changes — its admin records name it (ADR-0233).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

@@ -11,17 +11,20 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * and after (`allowed_source_*` and `interest_keyword_*` in ADMIN_ACTION_TYPES), one admin and no
  * reason, as the categories' writes (ADR-0229 I-2). Members never see either.
  *
- * A source is one host (`domain`, lower-case, `www.` dropped) of an official body, a press outlet
- * or a wire service, read by RSS or by an API at its `feedUrl` (none until an admin writes it; on
- * that host or under it, with no credential in it; nothing here fetches it), with the category its
- * items belong to (or none), whether it is read at night (M15-D7: official items are kept at
- * night) and how often it is expected to publish something new (M15-D36: the monitor #450 calls a
- * source stale past this). The seed puts the suggested list in turned off (M15-Q3: the owner
- * confirms it before collection is turned on).
+ * A source is one address the collector reads (`feedUrl`, none until an admin writes it; on the
+ * source's host or under it, with no credential in it but the `{key}` slot; nothing here fetches
+ * it) on a host (`domain`, lower-case, `www.` dropped) of an official body, a press outlet or a
+ * wire service, read by RSS or by an API, with the category its items belong to (or none), whether
+ * it is read at night (M15-D7: official items are kept at night) and how often it is expected to
+ * publish something new (M15-D36: the monitor #450 calls a source stale past this). A host may
+ * hold several sources — a gateway serving several bodies' APIs (apis.data.go.kr), a site with
+ * several feeds — one per address, and at most one with no address yet (ADR-0233 I-4). The seed
+ * puts the suggested list in turned off (M15-Q3: the owner confirms it before collection is turned
+ * on).
  *
- * M15-Q3 allows official bodies and one wire service read by RSS (ADR-0233 I-16): a press outlet
- * or a wire service read otherwise is listed but never collected (`outside_q3`), and only one wire
- * service is on at a time (`allowed_sources_one_wire_on`).
+ * M15-Q3 allows official bodies (RSS or API) and one wire service read by RSS (ADR-0233 I-16): a
+ * press outlet or a wire service read otherwise is listed but never collected (`outside_q3`), and
+ * only one wire source — one feed — is on at a time (`allowed_sources_one_wire_on`).
  *
  * Nothing collects yet: the collector (#438) and the classifier (#441) read the enabled ones
  * through `readCollectionSources` and `readCollectionKeywords` in @buddha/db — enabled, within
@@ -107,8 +110,9 @@ export const allowedSourceNameSchema = z
  * Query parameters that carry an API key or a password in the official APIs the suggested list
  * points at — data.go.kr `serviceKey`, KOSIS `apiKey`, OpenDART `crtfc_key`, KOBIS `key`, KOPIS
  * `service`, law.go.kr `OC` — and the usual others, compared in lower case with `_` and `-`
- * dropped. A 수집 주소 never carries one (ADR-0233 I-8): it is shown to every admin and kept in the
- * admin records, which nothing may change; the collector (#438) adds the key from its secrets.
+ * dropped. A name ending in one of FEED_URL_CREDENTIAL_SUFFIXES or holding 'passw' is one too. A
+ * 수집 주소 never carries one (ADR-0233 I-8): it is shown to every admin and kept in the admin
+ * records, which nothing may change; the key's place holds FEED_URL_KEY_SLOT instead.
  */
 export const FEED_URL_CREDENTIAL_PARAMS: readonly string[] = [
   'servicekey',
@@ -118,6 +122,7 @@ export const FEED_URL_CREDENTIAL_PARAMS: readonly string[] = [
   'authkey',
   'certkey',
   'appkey',
+  'appid',
   'oc',
   'service',
   'token',
@@ -129,13 +134,39 @@ export const FEED_URL_CREDENTIAL_PARAMS: readonly string[] = [
   'pwd',
 ];
 
+/**
+ * Endings of a parameter name, as FEED_URL_CREDENTIAL_PARAMS compares it, that mark a credential:
+ * `access_key`, `secretKey`, `api_token`, `auth_token`, `sessionKey`, `client_secret`. `keyword`,
+ * `type` and `page` end otherwise.
+ */
+export const FEED_URL_CREDENTIAL_SUFFIXES: readonly string[] = ['key', 'token', 'secret'];
+
+/**
+ * The key's place in a 수집 주소 (ADR-0233 I-8): a path segment or a credential parameter's whole
+ * value written `{key}` — `https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/10`,
+ * `https://apis.data.go.kr/…?serviceKey={key}&pageNo=1`. The collector (#438) puts the key from
+ * its secrets there when it reads; nothing here does.
+ */
+export const FEED_URL_KEY_SLOT = '{key}';
+
 /** The body's refusal of a 수집 주소 that carries a credential, naming `feedUrl`. */
 export const FEED_URL_CREDENTIAL_REFUSAL = 'must carry no credential';
 
+/** Whether a query parameter's name, as written, names a credential. */
+function isCredentialParam(name: string): boolean {
+  const word = name.toLowerCase().replace(/[_-]/g, '');
+  return (
+    FEED_URL_CREDENTIAL_PARAMS.includes(word) ||
+    FEED_URL_CREDENTIAL_SUFFIXES.some((suffix) => word.endsWith(suffix)) ||
+    word.includes('passw')
+  );
+}
+
 /**
  * Whether an http(s) address carries a credential this can see: a user or password part, or a
- * query parameter of FEED_URL_CREDENTIAL_PARAMS. A key inside the path (ECOS, Seoul's open data)
- * is no part this can tell from a word, so the field's hint says so too.
+ * credential parameter (isCredentialParam) whose value, as written, is anything but
+ * FEED_URL_KEY_SLOT. A key written into the path (ECOS, Seoul's open data) is no part this can
+ * tell from a word, so the field's hint asks for `{key}` there.
  */
 export function feedUrlCarriesCredential(text: string): boolean {
   let url: URL;
@@ -145,9 +176,17 @@ export function feedUrlCarriesCredential(text: string): boolean {
     return false;
   }
   if (url.username !== '' || url.password !== '') return true;
-  return [...url.searchParams.keys()].some((name) =>
-    FEED_URL_CREDENTIAL_PARAMS.includes(name.toLowerCase().replace(/[_-]/g, '')),
-  );
+  // `search` keeps the value as written (`{key}` stays, `%7Bkey%7D` too); the name is decoded.
+  return url.search
+    .slice(1)
+    .split('&')
+    .filter((pair) => pair !== '')
+    .some((pair) => {
+      const [name = ''] = new URLSearchParams(pair).keys();
+      const equals = pair.indexOf('=');
+      const value = equals < 0 ? '' : pair.slice(equals + 1);
+      return isCredentialParam(name) && value !== FEED_URL_KEY_SLOT;
+    });
 }
 
 /**
@@ -183,11 +222,23 @@ function isHttpUrl(text: string): boolean {
  * Whether a 수집 주소 reads the source's own host (ADR-0233 I-8, M15-Q3 '닫힌 목록'): its host,
  * as normalizeSourceDomain leaves it, is `domain` or a host under it — 'https://www.korea.kr/rss'
  * and 'https://news.korea.kr/rss' for korea.kr, never 'https://other.example/rss'. An API on
- * another host (apis.data.go.kr) is a source of that host of its own.
+ * another host — 기상청's and 에어코리아's on apis.data.go.kr — is a source of that host: a host
+ * holds as many sources as it has addresses (I-4).
  */
 export function feedUrlOnDomain(feedUrl: string, domain: string): boolean {
   const host = normalizeSourceDomain(feedUrl);
   return host !== undefined && (host === domain || host.endsWith(`.${domain}`));
+}
+
+/**
+ * Whether a stored 수집 주소 is one the API would store for a source of `domain`: as
+ * sourceFeedUrlSchema leaves it (trimmed, http(s), 500 characters at most, no credential) and on
+ * that host (feedUrlOnDomain). The readers of @buddha/db hold every row to it whatever wrote the
+ * row (`bad_feed_url`), so a row written around the API is never read.
+ */
+export function feedUrlAllowed(feedUrl: string, domain: string): boolean {
+  const parsed = sourceFeedUrlSchema.safeParse(feedUrl);
+  return parsed.success && parsed.data === feedUrl && feedUrlOnDomain(feedUrl, domain);
 }
 
 export const sourceIntervalMinutesSchema = z
@@ -209,8 +260,15 @@ const categoryIdSchema = z.number().int().positive().max(INT4_MAX);
  * category is NOT_FOUND naming `categoryId`; an unknown source or keyword NOT_FOUND.
  */
 export const ALLOWED_SOURCE_REFUSALS = {
-  /** One source per host (`allowed_sources_domain_unique`), turned-off ones included. */
-  domainTaken: { field: 'domain', message: 'already listed' },
+  /**
+   * A new source with no 수집 주소 on a host that has one with none already
+   * (`allowed_sources_domain_no_feed_key`), turned-off and suggested ones included (I-4).
+   */
+  domainTaken: { field: 'domain', message: 'already listed with no address' },
+  /** One source per 수집 주소 (`allowed_sources_feed_url_key`), turned-off ones included (I-4). */
+  feedUrlTaken: { field: 'feedUrl', message: 'already listed' },
+  /** An edit emptying the 수집 주소 while another source of the host has none (I-4). */
+  feedUrlNeeded: { field: 'feedUrl', message: 'another source of this domain has none' },
   /** One keyword per text, case ignored (`interest_keywords_keyword_key`). */
   keywordTaken: { field: 'keyword', message: 'already listed' },
   /** A 수집 주소 on a host that is not the source's domain or under it (feedUrlOnDomain). */
@@ -235,16 +293,19 @@ export function withinQ3(kind: AllowedSourceKind, method: AllowedSourceMethod): 
 /**
  * 수집 상태 (#434 AC2, ADR-0233 I-7·I-8·I-16): whether the collector reads a source or keyword now,
  * and why not — turned off; a source outside M15-Q3 (a press outlet, or a wire service read by
- * API: `withinQ3`); a source with no 수집 주소 yet (nothing to read); or filed under a category the
- * generator may not use (자동 생성 허용 off, hidden, under a hidden parent, with a shown
- * sub-category, or sports: `readAutoGenerationCategories`, ADR-0229). The admin lists answer it
- * per row and the readers of @buddha/db (`collectionStateOf`) return only the `collected` ones.
+ * API: `withinQ3`); a source with no 수집 주소 yet (nothing to read); a source whose 수집 주소 the
+ * API would not store (`feedUrlAllowed` — off its host or carrying a credential: only a row written
+ * around the API has one); or filed under a category the generator may not use (자동 생성 허용 off,
+ * hidden, under a hidden parent, with a shown sub-category, or sports:
+ * `readAutoGenerationCategories`, ADR-0229). The admin lists answer it per row and the readers of
+ * @buddha/db (`collectionStateOf`) return only the `collected` ones.
  */
 export const COLLECTION_STATES = [
   'collected',
   'disabled',
   'outside_q3',
   'no_feed_url',
+  'bad_feed_url',
   'category_unused',
 ] as const;
 export type CollectionState = (typeof COLLECTION_STATES)[number];

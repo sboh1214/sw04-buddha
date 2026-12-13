@@ -2,6 +2,7 @@ import {
   type AllowedSourceKind,
   type AllowedSourceMethod,
   type CollectionState,
+  feedUrlAllowed,
   withinQ3,
 } from '@buddha/shared';
 import { asc, eq } from 'drizzle-orm';
@@ -23,7 +24,11 @@ export interface CollectionSource {
   kind: AllowedSourceKind;
   domain: string;
   method: AllowedSourceMethod;
-  /** The feed's or the API's address (a source with none is not read). */
+  /**
+   * The feed's or the API's address, on `domain` or a host under it and with no credential (a
+   * source with none, or with one the API would not store, is not read). The key's place is
+   * written `{key}` (FEED_URL_KEY_SLOT of @buddha/shared): the collector puts its key there.
+   */
   feedUrl: string;
   /** Null for a source of every category. */
   category: CollectionTargetCategory | null;
@@ -48,18 +53,22 @@ type Reader = Pick<Db, 'select'>;
  * whether a source or keyword with these values is read, and why not. Turned off is `disabled`;
  * a source (`kind` and `method` given) outside M15-Q3 — a press outlet, or a wire service read by
  * API (`withinQ3`) — is `outside_q3` until the owner decides otherwise; a source (`feedUrl` given,
- * null or not) with no address is `no_feed_url` — there is nothing to read; one filed under a
- * category that is not in `usable` — the categories the generator may use
- * (readAutoGenerationCategories: 자동 생성 허용 on, shown with its parent, no shown sub-category,
- * not sports) — is `category_unused`: it feeds nothing the generator may draft, until the category
- * may be used again. Else `collected`. The admin lists answer the same, so the screen says why
- * one is not read.
+ * null or not) with no address is `no_feed_url` — there is nothing to read; one whose address the
+ * API would not store for its `domain` (`feedUrlAllowed`: off the host, carrying a credential, not
+ * http(s)) is `bad_feed_url` — the API refuses such an address, so only a row written around it
+ * (an operator's SQL, a later writer) has one, and the closed list (M15-Q3) holds whatever wrote
+ * the row; one filed under a category that is not in `usable` — the categories the generator may
+ * use (readAutoGenerationCategories: 자동 생성 허용 on, shown with its parent, no shown
+ * sub-category, not sports) — is `category_unused`: it feeds nothing the generator may draft,
+ * until the category may be used again. Else `collected`. The admin lists answer the same, so the
+ * screen says why one is not read.
  */
 export function collectionStateOf(
   row: {
     enabled: boolean;
     categoryId: number | null;
     feedUrl?: string | null;
+    domain?: string;
     kind?: string;
     method?: string;
   },
@@ -74,6 +83,9 @@ export function collectionStateOf(
     return 'outside_q3';
   }
   if (row.feedUrl === null) return 'no_feed_url';
+  if (row.feedUrl !== undefined && !feedUrlAllowed(row.feedUrl, row.domain ?? '')) {
+    return 'bad_feed_url';
+  }
   if (row.categoryId !== null && !usable.has(row.categoryId)) return 'category_unused';
   return 'collected';
 }
@@ -90,12 +102,13 @@ export async function readCollectionCategories(
  * 허용 출처 for the collector (#438) and the classifier (#441): every source whose state is
  * `collected` (collectionStateOf), in the order they were added. Turned-off sources — the seed's
  * suggested list until the owner confirms it (M15-Q3) among them —, press outlets and wire
- * services read by API (M15-Q3, I-16), and sources with no address are left out; at most one
- * wire service is on (`allowed_sources_one_wire_on`). The API keeps every address on its source's
- * host or under it, with no credential in it (feedUrlOnDomain, feedUrlCarriesCredential; I-8);
- * the collector still checks where it leads before it reads it (#436). Nothing calls this yet;
- * the collector is to read its sources through it and nothing else, and to treat an empty list as
- * nothing to collect (#438 '켜진 출처가 없으면 실행이 꺼짐'). A plain read of two statements, as
+ * services read by API (M15-Q3, I-16), sources with no address and sources whose address is off
+ * their host or carries a credential (`bad_feed_url`: checked here again, not only by the API,
+ * so a row written around the API is never read; I-8) are left out; at most one wire source is
+ * on (`allowed_sources_one_wire_on`). Several may share a host, each with its own address (I-4).
+ * The collector still checks where an address leads before it reads it (#436). Nothing calls this
+ * yet; the collector is to read its sources through it and nothing else, and to treat an empty list
+ * as nothing to collect (#438 '켜진 출처가 없으면 실행이 꺼짐'). A plain read of two statements, as
  * readAutoGenerationCategories is.
  */
 export async function readCollectionSources(db: Reader): Promise<CollectionSource[]> {

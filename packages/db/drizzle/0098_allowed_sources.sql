@@ -5,13 +5,16 @@
 -- the foreign keys take a brief SHARE ROW EXCLUSIVE lock on "categories" and "user" while they are
 -- added (on empty new tables, so no row is checked).
 --
--- - allowed_sources: one row per host the collector may read — kind, method, feed address, category,
---   night collection, expected update interval (M15-D36, minutes), on or off, suggested or an
---   admin's. Written by apps/api sources (one admin, an `allowed_source_*` admin record each) and
---   by the seed, which puts the suggested list in turned off (M15-Q3) into a table no admin wrote.
---   At most one wire service is on (M15-Q3 '통신사 1곳': the partial unique index on kind).
+-- - allowed_sources: one row per address the collector reads, on a host — kind, method, feed
+--   address, category, night collection, expected update interval (M15-D36, minutes), on or off,
+--   suggested or an admin's. A host holds several (an API gateway, a site with several feeds): one
+--   per address, and one with no address yet (I-4). Written by apps/api sources (one admin, an
+--   `allowed_source_*` admin record each) and by the seed, which puts the suggested list in
+--   turned off (M15-Q3) into a table no admin wrote. At most one wire source is on (M15-Q3 '통신사
+--   1곳': the partial unique index on kind).
 -- - interest_keywords: the keywords, one per text case ignored, each with its category or none.
--- - Neither is ever deleted (turned off instead): buddha_app keeps INSERT, SELECT and UPDATE (tail).
+-- - Neither is ever deleted (turned off instead), and buddha_app updates only the columns an edit
+--   or a switch writes — never a source's domain or a keyword's text (tail).
 --   No release setting, trigger, enum or retention kind: nothing collects before #438.
 CREATE TABLE "allowed_sources" (
 	"id" serial PRIMARY KEY NOT NULL,
@@ -28,7 +31,6 @@ CREATE TABLE "allowed_sources" (
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"updated_by" text,
 	"updated_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "allowed_sources_domain_unique" UNIQUE("domain"),
 	CONSTRAINT "allowed_sources_kind_check" CHECK ("allowed_sources"."kind" IN ('official', 'press', 'wire')),
 	CONSTRAINT "allowed_sources_method_check" CHECK ("allowed_sources"."method" IN ('rss', 'api')),
 	CONSTRAINT "allowed_sources_name_check" CHECK (btrim("allowed_sources"."name") <> ''),
@@ -52,8 +54,14 @@ ALTER TABLE "allowed_sources" ADD CONSTRAINT "allowed_sources_category_id_catego
 ALTER TABLE "allowed_sources" ADD CONSTRAINT "allowed_sources_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "public"."categories"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "interest_keywords" ADD CONSTRAINT "interest_keywords_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "allowed_sources_feed_url_key" ON "allowed_sources" USING btree ("feed_url");--> statement-breakpoint
+CREATE UNIQUE INDEX "allowed_sources_domain_no_feed_key" ON "allowed_sources" USING btree ("domain") WHERE "allowed_sources"."feed_url" IS NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "allowed_sources_one_wire_on" ON "allowed_sources" USING btree ("kind") WHERE "allowed_sources"."kind" = 'wire' AND "allowed_sources"."enabled";--> statement-breakpoint
 CREATE UNIQUE INDEX "interest_keywords_keyword_key" ON "interest_keywords" USING btree (lower("keyword"));--> statement-breakpoint
--- Hand-edited: a source or a keyword is turned off, never removed — the admin records name them.
-REVOKE DELETE ON TABLE "allowed_sources" FROM buddha_app;--> statement-breakpoint
-REVOKE DELETE ON TABLE "interest_keywords" FROM buddha_app;
+-- Hand-edited: a source or a keyword is turned off, never removed — the admin records name them —
+-- and its domain or text, what those records name, never changes: buddha_app keeps INSERT and
+-- SELECT, and UPDATE of the columns the API's edits and switches write only (as 0085 for a watch).
+REVOKE DELETE, UPDATE ON TABLE "allowed_sources" FROM buddha_app;--> statement-breakpoint
+REVOKE DELETE, UPDATE ON TABLE "interest_keywords" FROM buddha_app;--> statement-breakpoint
+GRANT UPDATE ("name", "kind", "method", "feed_url", "category_id", "night_collection", "expected_interval_minutes", "enabled", "updated_by", "updated_at") ON TABLE "allowed_sources" TO buddha_app;--> statement-breakpoint
+GRANT UPDATE ("category_id", "enabled", "updated_by", "updated_at") ON TABLE "interest_keywords" TO buddha_app;

@@ -112,6 +112,12 @@ describe('the source form', () => {
     expect(errors({ feedUrl: 'https://yna.co.kr/api?serviceKey=x' })).toEqual([
       ['feedUrl', copy.adminSourceErrFeedUrlCredential],
     ]);
+    expect(errors({ feedUrl: 'https://yna.co.kr/api?access_key=x' })).toEqual([
+      ['feedUrl', copy.adminSourceErrFeedUrlCredential],
+    ]);
+    // The key's place written {key}: in the path or as a key parameter's value.
+    expect(errors({ feedUrl: 'https://yna.co.kr/api?serviceKey={key}&keyword=a' })).toBe(undefined);
+    expect(errors({ feedUrl: 'https://yna.co.kr/api/{key}/json' })).toBeUndefined();
     // An edit holds the address to the source's fixed domain, whatever the domain field holds.
     expect(errors({ domain: '', feedUrl: 'https://news.bok.or.kr/rss' }, 'bok.or.kr')).toBe(
       undefined,
@@ -171,7 +177,7 @@ describe('수집 상태 (ADR-0233 I-15·I-16)', () => {
 });
 
 describe('refusals', () => {
-  it('puts a taken domain or keyword on its field and the rest in the toast', () => {
+  it('puts a taken domain, address or keyword on its field and the rest in the toast', () => {
     expect(
       collectionFormError(refused('domain', ALLOWED_SOURCE_REFUSALS.domainTaken.message)),
     ).toEqual({ field: 'domain', message: copy.adminSourceErrDomainTaken });
@@ -188,6 +194,21 @@ describe('refusals', () => {
     expect(collectionFormError(refused('feedUrl', FEED_URL_CREDENTIAL_REFUSAL))).toEqual({
       field: 'feedUrl',
       message: copy.adminSourceErrFeedUrlCredential,
+    });
+    // One source per address, and per host one with none (ADR-0233 I-4).
+    expect(
+      collectionFormError(refused('feedUrl', ALLOWED_SOURCE_REFUSALS.feedUrlTaken.message)),
+    ).toEqual({ field: 'feedUrl', message: copy.adminSourceErrFeedUrlTaken });
+    expect(
+      collectionFormError(refused('feedUrl', ALLOWED_SOURCE_REFUSALS.feedUrlNeeded.message)),
+    ).toEqual({ field: 'feedUrl', message: copy.adminSourceErrFeedUrlNeeded });
+    expect(collectionFormError(refused('feedUrl', 'must be an http(s) URL'))).toEqual({
+      field: 'feedUrl',
+      message: copy.adminSourceErrFeedUrl,
+    });
+    expect(collectionFormError(refused('keyword', 'Too long'))).toEqual({
+      field: 'keyword',
+      message: copy.adminKeywordErr,
     });
     // M15-Q3 '통신사 1곳': on the kind field of a form, in the toast of 켜기.
     const wire = refused('kind', ALLOWED_SOURCE_REFUSALS.wireTaken.message);

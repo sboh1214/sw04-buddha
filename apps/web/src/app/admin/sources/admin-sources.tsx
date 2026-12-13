@@ -62,8 +62,10 @@ import { RefreshFailedNotice } from '../markets/[id]/admin-market-detail';
 /**
  * 허용 출처 (#434, ADR-0233; N07 §1, M15-Q3·D36·D7), in the 주제·시리즈 area: every source, turned-off
  * and suggested ones too, in the order added — its name with its kind, 제안 for the seed's
- * suggested list and its collection state (수집 대상, 꺼짐, outside M15-Q3, 수집 주소 없음, or a
- * category the generator does not use), then its domain, how and where it is read, its category,
+ * suggested list and its collection state (수집 대상, 꺼짐, outside M15-Q3, 수집 주소 없음, an address
+ * the API would not store, or a category the generator does not use), then its domain (several
+ * sources may share one, each with its own address: ADR-0233 I-4), how and where it is read, its
+ * category,
  * its expected update interval (AC4) and night collection, and the last change's admin and time.
  * Per row: 고치기 (every field but the domain, in place), 끄기 at once, and 켜기 after a
  * confirmation — which, for a suggested source, says the owner confirms the list first (M15-Q3),
@@ -187,7 +189,8 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
           borderRadius="l2"
           p="3"
           minW="0"
-          data-testid={`admin-source-${source.domain}`}
+          data-testid={`admin-source-${String(source.id)}`}
+          data-domain={source.domain}
         >
           <SourceSummary source={source} />
           {editing === source.id ? (
@@ -199,7 +202,7 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
                 variant="outline"
                 disabled={operatorId === undefined}
                 onClick={() => setEditing(source.id)}
-                data-testid={`admin-source-edit-${source.domain}`}
+                data-testid={`admin-source-edit-${String(source.id)}`}
               >
                 {copy.adminSourceEdit}
               </Button>
@@ -213,7 +216,7 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
                     if (operatorId !== undefined)
                       toggle.mutate({ id: source.id, enabled: false, by: operatorId });
                   }}
-                  data-testid={`admin-source-disable-${source.domain}`}
+                  data-testid={`admin-source-disable-${String(source.id)}`}
                 >
                   {copy.adminCollectionDisable}
                 </Button>
@@ -223,7 +226,7 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
                   variant="outline"
                   disabled={operatorId === undefined}
                   onClick={() => setEnabling(source)}
-                  data-testid={`admin-source-enable-${source.domain}`}
+                  data-testid={`admin-source-enable-${String(source.id)}`}
                 >
                   {copy.adminCollectionEnable}
                 </Button>
@@ -265,7 +268,7 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
 
 /** One source's values, each on a line of its own so a narrow screen wraps, never scrolls. */
 function SourceSummary({ source }: { source: AdminAllowedSource }) {
-  const id = (part: string) => `admin-source-${part}-${source.domain}`;
+  const id = (part: string) => `admin-source-${part}-${String(source.id)}`;
   return (
     <Stack gap="0.5" minW="0">
       <HStack gap="2" flexWrap="wrap">
@@ -311,8 +314,10 @@ function SourceSummary({ source }: { source: AdminAllowedSource }) {
 
 /**
  * 출처 추가 (`source` null: a new one, turned on, the form emptied for the next) or 고치기 in a
- * row's place (every field but the domain; the values it has already are no request). A domain
- * another source has, a 수집 주소 the API refuses and a second wire service on land on their field.
+ * row's place (every field but the domain; the values it has already are no request). A second
+ * source of a host with no address, a 수집 주소 the API refuses (off the host, with a key, another
+ * source's, or emptied while another source of the host has none) and a second wire service on
+ * land on their field.
  */
 function SourceForm({
   source,
@@ -388,7 +393,7 @@ function SourceForm({
     await save.mutateAsync({ values, by: operatorId }).catch(() => undefined);
   });
 
-  const scope = source === null ? 'new' : source.domain;
+  const scope = source === null ? 'new' : String(source.id);
   const testId = (part: string) => `source-form-${part}-${scope}`;
   return (
     <form onSubmit={(event) => void submit(event)} noValidate data-testid={testId('form')}>

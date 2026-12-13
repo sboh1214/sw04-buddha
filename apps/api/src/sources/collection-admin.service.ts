@@ -33,8 +33,10 @@ type Executor = Db | Tx;
 type SourceRow = typeof schema.allowedSources.$inferSelect;
 type KeywordRow = typeof schema.interestKeywords.$inferSelect;
 
-/** UNIQUE (domain) on allowed_sources (migration 0098): one source per host. */
-export const ALLOWED_SOURCE_DOMAIN_UNIQUE = 'allowed_sources_domain_unique';
+/** The unique index on feed_url (migration 0098): one source per 수집 주소 (ADR-0233 I-4). */
+export const ALLOWED_SOURCE_FEED_URL_UNIQUE = 'allowed_sources_feed_url_key';
+/** The partial unique index on domain (migration 0098): per host one source with no address. */
+export const ALLOWED_SOURCE_DOMAIN_NO_FEED_UNIQUE = 'allowed_sources_domain_no_feed_key';
 /** The unique index on lower(keyword) (migration 0098): one keyword per text, case ignored. */
 export const INTEREST_KEYWORD_UNIQUE = 'interest_keywords_keyword_key';
 /** The partial unique index on kind (migration 0098): one wire service on (M15-Q3, I-16). */
@@ -65,8 +67,11 @@ type SourceField = (typeof SOURCE_FIELDS)[number];
  *
  * A source's 수집 주소 is on its domain or a host under it (`feedUrlOnDomain`, I-8), else
  * VALIDATION_ERROR naming `feedUrl`; the body's schema has already refused one carrying a
- * credential. A wire service added, turned on or made one while another is on breaks
- * `allowed_sources_one_wire_on` (M15-Q3 '통신사 1곳', I-16): VALIDATION_ERROR naming `kind`.
+ * credential. A host holds several sources, one per address and one with none (I-4): an address
+ * another source has is VALIDATION_ERROR naming `feedUrl`, and a second source of a host with no
+ * address naming `domain` on an add, `feedUrl` on an edit. A wire service added, turned on or made
+ * one while another is on breaks `allowed_sources_one_wire_on` (M15-Q3 '통신사 1곳', I-16):
+ * VALIDATION_ERROR naming `kind`.
  *
  * A category is any there is, hidden or turned off for the generator included — whether the
  * collector reads the row is the readers' (`collectionStateOf`), so hiding a category never has
@@ -83,8 +88,9 @@ export class CollectionAdminService {
   }
 
   /**
-   * `POST /admin/sources`: a new source, turned on, with its domain (fixed from here). A domain
-   * another source has — turned off or a suggested one too — is VALIDATION_ERROR naming `domain`.
+   * `POST /admin/sources`: a new source, turned on, with its domain (fixed from here). An address
+   * another source has — turned off or a suggested one too — is VALIDATION_ERROR naming `feedUrl`;
+   * none on a host that has a source with none already, naming `domain`.
    */
   async createSource(
     adminId: string,
@@ -118,16 +124,22 @@ export class CollectionAdminService {
         return this.source(tx, source.id);
       });
     } catch (error) {
-      if (isPgError(error, PG_UNIQUE_VIOLATION, ALLOWED_SOURCE_DOMAIN_UNIQUE)) {
-        throw refusal(ALLOWED_SOURCE_REFUSALS.domainTaken, 'This domain is already listed', error);
+      if (isPgError(error, PG_UNIQUE_VIOLATION, ALLOWED_SOURCE_DOMAIN_NO_FEED_UNIQUE)) {
+        throw refusal(
+          ALLOWED_SOURCE_REFUSALS.domainTaken,
+          'A source of this domain with no address is already listed',
+          error,
+        );
       }
-      throw wireRefusal(error);
+      throw sourceRefusal(error);
     }
   }
 
   /**
    * `PUT /admin/sources/:id`: every field but the domain, as the edit form holds them; recorded as
-   * `allowed_source_update` with the fields that changed, before and after.
+   * `allowed_source_update` with the fields that changed, before and after. An address another
+   * source has, or none while another source of the host has none, is VALIDATION_ERROR naming
+   * `feedUrl`.
    */
   async updateSource(
     adminId: string,
@@ -155,7 +167,14 @@ export class CollectionAdminService {
         return this.source(tx, sourceId);
       });
     } catch (error) {
-      throw wireRefusal(error);
+      if (isPgError(error, PG_UNIQUE_VIOLATION, ALLOWED_SOURCE_DOMAIN_NO_FEED_UNIQUE)) {
+        throw refusal(
+          ALLOWED_SOURCE_REFUSALS.feedUrlNeeded,
+          'Another source of this domain has no address',
+          error,
+        );
+      }
+      throw sourceRefusal(error);
     }
   }
 
@@ -190,7 +209,7 @@ export class CollectionAdminService {
         return this.source(tx, sourceId);
       });
     } catch (error) {
-      throw wireRefusal(error);
+      throw sourceRefusal(error);
     }
   }
 
@@ -470,8 +489,14 @@ function assertFeedUrlOnDomain(feedUrl: string | null, domain: string): void {
   }
 }
 
-/** A second wire service on (`allowed_sources_one_wire_on`) as its refusal; anything else as is. */
-function wireRefusal(error: unknown): unknown {
+/**
+ * An address another source has (`allowed_sources_feed_url_key`) or a second wire service on
+ * (`allowed_sources_one_wire_on`) as its refusal; anything else as is.
+ */
+function sourceRefusal(error: unknown): unknown {
+  if (isPgError(error, PG_UNIQUE_VIOLATION, ALLOWED_SOURCE_FEED_URL_UNIQUE)) {
+    return refusal(ALLOWED_SOURCE_REFUSALS.feedUrlTaken, 'This address is already listed', error);
+  }
   return isPgError(error, PG_UNIQUE_VIOLATION, ALLOWED_SOURCE_ONE_WIRE_ON)
     ? refusal(ALLOWED_SOURCE_REFUSALS.wireTaken, 'Another wire service is on', error)
     : error;

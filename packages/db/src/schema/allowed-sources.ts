@@ -23,10 +23,12 @@ import { createdAt, timestampTz } from './columns.js';
 
 /**
  * 허용 출처 (#434, ADR-0233; N07 §1, M15-Q3, M15-D36): the closed list of sources the collector
- * may read — one row per host (`domain`, unique, as @buddha/shared `normalizeSourceDomain` leaves
- * it) with its kind (공식 기관·언론·통신사), how it is read (RSS or API) and where (`feed_url`, none
- * until an admin writes it), the category its items belong to (or none), whether it is read at
- * night (M15-D7), how often it is expected to publish (M15-D36, minutes) and whether it is on.
+ * may read — one row per address it reads (`feed_url`, unique; none until an admin writes it) on
+ * a host (`domain`, as @buddha/shared `normalizeSourceDomain` leaves it) with its kind (공식
+ * 기관·언론·통신사), how it is read (RSS or API), the category its items belong to (or none),
+ * whether it is read at night (M15-D7), how often it is expected to publish (M15-D36, minutes) and
+ * whether it is on. A host holds several rows — an API gateway serving several bodies, a site with
+ * several feeds — and at most one with no address (`allowed_sources_domain_no_feed_key`, I-4).
  *
  * - The admins write it on `/admin/sources` (apps/api sources), one admin, no reason, each write
  *   with an `allowed_source_*` row of `admin_actions` in the same transaction; `updated_by` and
@@ -34,12 +36,15 @@ import { createdAt, timestampTz } from './columns.js';
  *   in, `suggested` and turned off, into a table no admin has written (seed-sources.ts), with no
  *   admin record and `updated_by` null.
  * - Never deleted (turned off instead), so buddha_app has no DELETE on it (migration 0098), and
- *   the domain never changes after the insert (the API has no route for it).
- * - M15-Q3 '통신사 1곳' (ADR-0233 I-16): at most one wire service is on at a time
+ *   the domain never changes after the insert: buddha_app updates the columns an edit or a switch
+ *   writes and no other (`domain`, `suggested`, `created_at` and the id stay as inserted).
+ * - M15-Q3 '통신사 1곳' (ADR-0233 I-16): at most one wire source — one feed — is on at a time
  *   (`allowed_sources_one_wire_on`); the API answers a second as VALIDATION_ERROR naming `kind`.
  * - The collector (#438) and the classifier (#441) read it through `readCollectionSources`
- *   (collection-targets.ts): enabled, within M15-Q3, with an address, and with no category or one
- *   the generator may use. Nothing reads it yet, and nothing here fetches `feed_url`.
+ *   (collection-targets.ts): enabled, within M15-Q3, with an address the API would store (on the
+ *   host, no credential — checked again on every read, whatever wrote the row), and with no
+ *   category or one the generator may use. Nothing reads it yet, and nothing here fetches
+ *   `feed_url`.
  */
 export const allowedSources = pgTable(
   'allowed_sources',
@@ -50,10 +55,13 @@ export const allowedSources = pgTable(
     /** ALLOWED_SOURCE_KINDS: official, press or wire. */
     kind: varchar({ length: 16 }).notNull(),
     /** The host, lower-case, `www.` dropped; fixed once inserted. */
-    domain: varchar({ length: ALLOWED_SOURCE_DOMAIN_MAX }).notNull().unique(),
+    domain: varchar({ length: ALLOWED_SOURCE_DOMAIN_MAX }).notNull(),
     /** ALLOWED_SOURCE_METHODS: rss or api. */
     method: varchar({ length: 8 }).notNull(),
-    /** The feed's or the API's address, http or https as entered; null for none yet. */
+    /**
+     * The feed's or the API's address, http or https as entered (the key's place written `{key}`),
+     * one source each; null for none yet.
+     */
     feedUrl: varchar({ length: ALLOWED_SOURCE_FEED_URL_MAX }),
     /** The category its items belong to, or null for none (a source of every category). */
     categoryId: integer().references(() => categories.id, { onDelete: 'restrict' }),
@@ -69,7 +77,12 @@ export const allowedSources = pgTable(
     updatedAt: timestampTz().defaultNow().notNull(),
   },
   (t) => [
-    // M15-Q3 '통신사 1곳': one wire service on at a time (ADR-0233 I-16).
+    // One source per address, and per host one with no address yet (ADR-0233 I-4).
+    uniqueIndex('allowed_sources_feed_url_key').on(t.feedUrl),
+    uniqueIndex('allowed_sources_domain_no_feed_key')
+      .on(t.domain)
+      .where(sql`${t.feedUrl} IS NULL`),
+    // M15-Q3 '통신사 1곳': one wire source on at a time (ADR-0233 I-16).
     uniqueIndex('allowed_sources_one_wire_on')
       .on(t.kind)
       .where(sql`${t.kind} = 'wire' AND ${t.enabled}`),
@@ -94,7 +107,8 @@ export const allowedSources = pgTable(
  * category it belongs to (or none) and whether it is on. One per text, case ignored (the unique
  * index on `lower(keyword)`); the text never changes after the insert — a wrong one is turned off.
  * Written, recorded and read like `allowed_sources` (`interest_keyword_*` records,
- * `readCollectionKeywords`), never deleted (no DELETE for buddha_app). The seed puts none in.
+ * `readCollectionKeywords`), never deleted (no DELETE for buddha_app) and its text never rewritten
+ * (buddha_app updates its category, switch and last change only). The seed puts none in.
  */
 export const interestKeywords = pgTable(
   'interest_keywords',

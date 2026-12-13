@@ -74,6 +74,11 @@ describe.skipIf(!hasTestInfra)(
       });
     const data = <T>(res: { json: <U>() => U }) => res.json<{ data: T }>().data;
     const errorOf = (res: { json: <U>() => U }) => res.json<ErrorBody>().error;
+    /** A refusal of ALLOWED_SOURCE_REFUSALS as the error's details carry it. */
+    const refused = ({ field, message }: { field: string; message: string }) => ({
+      path: [field],
+      message,
+    });
 
     const SOURCE = {
       name: '한국은행',
@@ -141,17 +146,134 @@ describe.skipIf(!hasTestInfra)(
       expect(data<AdminAllowedSource[]>(await send('GET', '/admin/sources'))).toEqual([source]);
       expect((await readCollectionSources(t.db)).map((row) => row.domain)).toEqual(['bok.or.kr']);
 
-      // One per host: www., case and path are the same host.
+      // One source per address: the same one again is refused naming feedUrl.
       const again = await send('POST', '/admin/sources', { ...SOURCE, domain: 'bok.or.kr' });
       expect(again.statusCode).toBe(400);
       expect(errorOf(again)).toMatchObject({
         code: 'VALIDATION_ERROR',
-        details: [ALLOWED_SOURCE_REFUSALS.domainTaken].map(({ field, message }) => ({
-          path: [field],
-          message,
-        })),
+        details: [refused(ALLOWED_SOURCE_REFUSALS.feedUrlTaken)],
       });
       expect(await records()).toHaveLength(1);
+    });
+
+    it('holds several sources on one host, one per address and one with none (I-4)', async () => {
+      // 기상청 and 에어코리아 both read through the data.go.kr gateway, each with its own interval.
+      const gateway = {
+        ...SOURCE,
+        kind: 'official',
+        method: 'api',
+        domain: 'apis.data.go.kr',
+      };
+      const weather = await send('POST', '/admin/sources', {
+        ...gateway,
+        name: '기상청 단기예보',
+        feedUrl:
+          'https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey={key}&dataType=JSON',
+        expectedIntervalMinutes: 3 * 60,
+      });
+      expect(weather.statusCode, weather.body).toBe(201);
+      const air = await send('POST', '/admin/sources', {
+        ...gateway,
+        name: '에어코리아 대기오염정보',
+        domain: 'https://apis.data.go.kr/B552584',
+        feedUrl:
+          'https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty?serviceKey={key}',
+        expectedIntervalMinutes: 60,
+      });
+      expect(air.statusCode, air.body).toBe(201);
+      expect(
+        (await readCollectionSources(t.db)).map((row) => [
+          row.name,
+          row.domain,
+          row.expectedIntervalMinutes,
+        ]),
+      ).toEqual([
+        ['기상청 단기예보', 'apis.data.go.kr', 180],
+        ['에어코리아 대기오염정보', 'apis.data.go.kr', 60],
+      ]);
+
+      // One with no address yet; a second with none is refused naming the domain.
+      const bare = await send('POST', '/admin/sources', {
+        ...gateway,
+        name: '공공데이터포털',
+        feedUrl: null,
+      });
+      expect(bare.statusCode).toBe(201);
+      const bareAgain = await send('POST', '/admin/sources', {
+        ...gateway,
+        name: '공공데이터포털 둘',
+        domain: 'www.apis.data.go.kr',
+        feedUrl: '  ',
+      });
+      expect(bareAgain.statusCode).toBe(400);
+      expect(errorOf(bareAgain)).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        details: [refused(ALLOWED_SOURCE_REFUSALS.domainTaken)],
+      });
+
+      // An edit to another source's address, or to none while 공공데이터포털 has none: naming
+      // feedUrl, and nothing recorded.
+      const { domain: _domain, ...fields } = gateway;
+      const airId = data<AdminAllowedSource>(air).id;
+      const taken = await send('PUT', `/admin/sources/${String(airId)}`, {
+        ...fields,
+        name: '에어코리아 대기오염정보',
+        feedUrl: data<AdminAllowedSource>(weather).feedUrl,
+        expectedIntervalMinutes: 60,
+      });
+      expect(taken.statusCode).toBe(400);
+      expect(errorOf(taken)).toMatchObject({
+        details: [refused(ALLOWED_SOURCE_REFUSALS.feedUrlTaken)],
+      });
+      const emptied = await send('PUT', `/admin/sources/${String(airId)}`, {
+        ...fields,
+        name: '에어코리아 대기오염정보',
+        feedUrl: null,
+        expectedIntervalMinutes: 60,
+      });
+      expect(emptied.statusCode).toBe(400);
+      expect(errorOf(emptied)).toMatchObject({
+        details: [refused(ALLOWED_SOURCE_REFUSALS.feedUrlNeeded)],
+      });
+      expect((await records()).map((row) => row.type)).toEqual([
+        'allowed_source_create',
+        'allowed_source_create',
+        'allowed_source_create',
+      ]);
+    });
+
+    it('lists an address written around the API as one it does not read (I-8)', async () => {
+      // As an operator's SQL could: off its host, and carrying a key.
+      await t.db.insert(schema.allowedSources).values([
+        {
+          name: '정책브리핑',
+          kind: 'official',
+          domain: 'korea.kr',
+          method: 'rss',
+          feedUrl: 'https://other.example/rss',
+          expectedIntervalMinutes: 60,
+          enabled: true,
+        },
+        {
+          name: '국가통계포털',
+          kind: 'official',
+          domain: 'kosis.kr',
+          method: 'api',
+          feedUrl: 'https://kosis.kr/openapi/list.do?apiKey=abc',
+          expectedIntervalMinutes: 60,
+          enabled: true,
+        },
+      ]);
+      expect(
+        data<AdminAllowedSource[]>(await send('GET', '/admin/sources')).map((row) => [
+          row.domain,
+          row.collection,
+        ]),
+      ).toEqual([
+        ['korea.kr', 'bad_feed_url'],
+        ['kosis.kr', 'bad_feed_url'],
+      ]);
+      expect(await readCollectionSources(t.db)).toEqual([]);
     });
 
     it('records an edit with the fields it changed, and nothing for the same values', async () => {

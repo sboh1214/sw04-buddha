@@ -10,12 +10,13 @@ import { createCategory } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 
 /**
- * 수집 대상 (#434 AC2, ADR-0233 I-7·I-16): what the collector (#438) and the classifier (#441) read —
- * the sources and keywords turned on, sources within M15-Q3 (an official body, or the one wire
- * service by RSS), with no category or one the generator may use (readAutoGenerationCategories:
- * 자동 생성 허용 on, pickable, not sports), in the order they were added. A turned-off one is left
- * out, and so is a press outlet, a wire service read by API and one whose category the generator
- * skips.
+ * 수집 대상 (#434 AC2, ADR-0233 I-7·I-8·I-16): what the collector (#438) and the classifier (#441)
+ * read — the sources and keywords turned on, sources within M15-Q3 (an official body, or the one
+ * wire service by RSS) with an address the API would store (on the host, no credential), with no
+ * category or one the generator may use (readAutoGenerationCategories: 자동 생성 허용 on,
+ * pickable, not sports), in the order they were added. A turned-off one is left out, and so is a
+ * press outlet, a wire service read by API, a source whose address was written around the API and
+ * one whose category the generator skips.
  */
 describe('collectionStateOf (#434, ADR-0233 I-15·I-16)', () => {
   const usable = new Map([[7, { id: 7, slug: 'economy', nameKo: '경제·기업' }]]);
@@ -23,11 +24,12 @@ describe('collectionStateOf (#434, ADR-0233 I-15·I-16)', () => {
     enabled: true,
     categoryId: 7,
     feedUrl: 'https://korea.kr/rss',
+    domain: 'korea.kr',
     kind: 'official',
     method: 'rss',
   };
 
-  it('says the first thing to fix: off, outside M15-Q3, no address, then the category', () => {
+  it('says the first thing to fix: off, outside M15-Q3, the address, then the category', () => {
     expect(collectionStateOf(on, usable)).toBe('collected');
     expect(collectionStateOf({ ...on, enabled: false, kind: 'press' }, usable)).toBe('disabled');
     expect(collectionStateOf({ ...on, kind: 'press', feedUrl: null }, usable)).toBe('outside_q3');
@@ -35,6 +37,21 @@ describe('collectionStateOf (#434, ADR-0233 I-15·I-16)', () => {
     expect(collectionStateOf({ ...on, kind: 'wire' }, usable)).toBe('collected');
     expect(collectionStateOf({ ...on, method: 'api' }, usable)).toBe('collected');
     expect(collectionStateOf({ ...on, feedUrl: null, categoryId: 8 }, usable)).toBe('no_feed_url');
+    // An address the API would not store, whatever wrote it (I-8): off the host, with a key.
+    for (const feedUrl of [
+      'https://other.example/rss',
+      'https://korea.kr/rss?serviceKey=abc',
+      'https://user:pass@korea.kr/rss',
+      'https://korea.kr/rss ',
+    ]) {
+      expect(collectionStateOf({ ...on, feedUrl, categoryId: 8 }, usable), feedUrl).toBe(
+        'bad_feed_url',
+      );
+    }
+    expect(collectionStateOf({ ...on, feedUrl: 'https://news.korea.kr/rss' }, usable)).toBe(
+      'collected',
+    );
+    expect(collectionStateOf({ ...on, domain: undefined }, usable)).toBe('bad_feed_url');
     expect(collectionStateOf({ ...on, categoryId: 8 }, usable)).toBe('category_unused');
     expect(collectionStateOf({ ...on, categoryId: null }, usable)).toBe('collected');
     // A keyword has no kind, method or address.
@@ -58,14 +75,15 @@ describe.skipIf(!hasTestDb())('collection targets (#434; integration)', () => {
   let hosts = 0;
   const source = (values: Partial<typeof allowedSources.$inferInsert> = {}) => {
     hosts += 1;
+    const domain = values.domain ?? `source-${String(hosts)}.go.kr`;
     return t.db
       .insert(allowedSources)
       .values({
         name: `출처 ${String(hosts)}`,
         kind: 'official',
-        domain: `source-${String(hosts)}.go.kr`,
+        domain,
         method: 'rss',
-        feedUrl: `https://source-${String(hosts)}.go.kr/rss`,
+        feedUrl: `https://${domain}/rss`,
         expectedIntervalMinutes: 60,
         enabled: true,
         ...values,
@@ -182,6 +200,34 @@ describe.skipIf(!hasTestDb())('collection targets (#434; integration)', () => {
       'korea.kr',
       'yna.co.kr',
     ]);
+  });
+
+  it('reads several sources of one host, each its own, and never an address written around the API (I-4, I-8)', async () => {
+    const gateway = 'https://apis.data.go.kr';
+    const weather = await source({
+      name: '기상청 단기예보',
+      domain: 'apis.data.go.kr',
+      method: 'api',
+      feedUrl: `${gateway}/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey={key}`,
+      expectedIntervalMinutes: 3 * 60,
+    });
+    const air = await source({
+      name: '에어코리아 대기오염정보',
+      domain: 'apis.data.go.kr',
+      method: 'api',
+      feedUrl: `${gateway}/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty?serviceKey={key}`,
+      expectedIntervalMinutes: 60,
+    });
+    // Written around the API, as an operator's SQL could: off its host, or carrying a key.
+    await source({ domain: 'korea.kr', feedUrl: 'https://other.example/rss' });
+    await source({ domain: 'kosis.kr', feedUrl: 'https://kosis.kr/openapi/list.do?apiKey=abc' });
+    await source({ domain: 'law.go.kr', feedUrl: 'https://law.go.kr/DRF/a.do?OC=abc' });
+    const read = await readCollectionSources(t.db);
+    expect(read.map((row) => [row.id, row.domain, row.expectedIntervalMinutes])).toEqual([
+      [weather.id, 'apis.data.go.kr', 180],
+      [air.id, 'apis.data.go.kr', 60],
+    ]);
+    expect(read[0]!.feedUrl).toContain('serviceKey={key}');
   });
 
   it('leaves out one turned on whose category the generator skips, until it may again', async () => {

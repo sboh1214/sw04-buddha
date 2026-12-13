@@ -81,10 +81,11 @@ export class AdminSourcesController {
     operationId: 'adminCreateAllowedSource',
     summary:
       'Add a source, turned on. The domain is kept as its host (lower-case, www. dropped) and ' +
-      'fixed from here; one another source has is refused naming domain. A feed address off ' +
-      'that host and the hosts under it, or carrying a key or a password, is refused naming ' +
-      'feedUrl; a wire service while another is on, naming kind (M15-Q3). An unknown category ' +
-      'is NOT_FOUND naming categoryId',
+      'fixed from here; a host holds one source per feed address and one with none, so no ' +
+      'address on a host that has a source with none is refused naming domain. A feed address ' +
+      'another source has, off that host and the hosts under it, or carrying a key or a ' +
+      'password (the key written {key}), is refused naming feedUrl; a wire service while ' +
+      'another is on, naming kind (M15-Q3). An unknown category is NOT_FOUND naming categoryId',
   })
   @ApiData(adminAllowedSourceSchema, 201)
   @ApiErrors(...WRITE_ERRORS)
@@ -102,7 +103,8 @@ export class AdminSourcesController {
     operationId: 'adminUpdateAllowedSource',
     summary:
       'Change a source: every field but the domain. Recorded with the fields that changed; the ' +
-      'values it has already record nothing. A feed address off its domain or carrying a key is ' +
+      'values it has already record nothing. A feed address another source has, off its ' +
+      'domain or carrying a key, or none while another source of the domain has none, is ' +
       'refused naming feedUrl; made a wire service while another is on, naming kind (M15-Q3)',
   })
   @ApiData(adminAllowedSourceSchema)

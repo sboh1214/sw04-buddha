@@ -2904,14 +2904,15 @@ export const copy = {
   adminCategoryErrAutoGenerationSports:
     '스포츠 카테고리는 이번 초기 자동 생성 범위에서 빠져 자동 생성을 켤 수 없습니다.',
   // 허용 출처와 관심 키워드 (#434, ADR-0233; 추가 기획안 §1·§9, M15-Q3·D36·D7): 수집이 읽을 출처(공식 기관·
-  // 언론·통신사, 호스트 하나, RSS 또는 API)와 찾을 키워드. 관리자 한 명이 사유 없이 더하고 고치고 끄고 다시
-  // 켜며, 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 지우지 않는다. 새로 더한 것은 켜진 채로 시작하고
-  // 시드의 제안 목록은 꺼진 채로 들어 있다 — 오너가 목록을 확인한 뒤 켠다(M15-Q3). 언론과 API로 읽는 통신사는
-  // 수집하지 않고 통신사는 한 곳만 켠다(M15-Q3, I-16). 아직 수집은 없다.
+  // 언론·통신사의 호스트에서 읽는 수집 주소 하나, RSS 또는 API — 한 호스트에 여럿)와 찾을 키워드. 관리자 한
+  // 명이 사유 없이 더하고 고치고 끄고 다시 켜며, 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 지우지
+  // 않는다. 새로 더한 것은 켜진 채로 시작하고 시드의 제안 목록은 꺼진 채로 들어 있다 — 오너가 목록을 확인한
+  // 뒤 켠다(M15-Q3). 언론과 API로 읽는 통신사는 수집하지 않고 통신사 출처는 하나만 켠다(M15-Q3, I-16).
+  // 수집 주소의 키 자리는 {key}다(I-8). 아직 수집은 없다.
   adminSourcesHint:
     '수집이 읽을 출처입니다. 켜져 있고, 공식 기관이거나 RSS로 읽는 통신사이며, 수집 주소가 있고, 카테고리가 없거나 자동 생성에 쓰는 카테고리인 출처만 수집 대상입니다. 출처는 지우지 않고 끕니다. 아직 수집은 실행되지 않습니다.',
   adminSourcesHintQ3:
-    '허용 출처는 공식 기관과 통신사 한 곳의 RSS입니다(M15-Q3). 언론과 API로 읽는 통신사는 목록에 둘 수 있지만 오너가 정하기 전에는 수집하지 않고, 통신사는 한 번에 한 곳만 켤 수 있습니다.',
+    '허용 출처는 공식 기관(RSS·API)과 통신사 한 곳(RSS)입니다(M15-Q3). 언론과 API로 읽는 통신사는 목록에 둘 수 있지만 오너가 정하기 전에는 수집하지 않고, 통신사 출처는 한 번에 하나만 켤 수 있습니다.',
   adminSourcesHintSuggested:
     "'제안'은 시드 시장이 인용한 공식 기관과 통신사 한 곳으로 만든 초기 목록입니다. 꺼진 채로 들어 있고, 오너가 목록을 확인한 뒤 수집 주소를 넣고 켭니다. 읽는 방식과 예상 갱신 간격은 제안값입니다.",
   adminSourcesEmpty: '출처가 없습니다.',
@@ -2922,7 +2923,7 @@ export const copy = {
   adminSourceName: '이름',
   adminSourceDomain: '도메인',
   adminSourceDomainHint:
-    '예: korea.kr. 주소를 붙여 넣으면 호스트만 남기고 앞의 www.는 뺍니다. 더한 뒤에는 바꿀 수 없습니다.',
+    '예: korea.kr. 주소를 붙여 넣으면 호스트만 남기고 앞의 www.는 뺍니다. 더한 뒤에는 바꿀 수 없습니다. 한 호스트에 수집 주소마다 출처를 따로 둘 수 있습니다.',
   adminSourceKind: '종류',
   adminSourceKindOfficial: '공식 기관',
   adminSourceKindPress: '언론',
@@ -2932,7 +2933,7 @@ export const copy = {
   adminSourceMethodApi: 'API',
   adminSourceFeedUrl: '수집 주소',
   adminSourceFeedUrlHint:
-    'RSS 피드나 API의 http(s) 주소로, 이 출처의 도메인이나 그 하위 도메인에 있어야 합니다. 인증 키나 비밀번호는 경로에도 넣지 않습니다 — 주소는 모든 관리자에게 보이고 기록에 남습니다. 비워 두면 켜져 있어도 수집하지 않습니다. 저장할 때 이 주소에 접속하지 않습니다.',
+    'RSS 피드나 API의 http(s) 주소로, 이 출처의 도메인이나 그 하위 도메인에 있어야 합니다. 인증 키나 비밀번호는 넣지 않고, 키가 들어갈 자리(경로의 한 칸이나 serviceKey 같은 칸의 값)에는 {key}라고 씁니다 — 수집기가 서버의 비밀값으로 바꿉니다. 주소는 모든 관리자에게 보이고 기록에 남습니다. 비워 두면 켜져 있어도 수집하지 않습니다. 저장할 때 이 주소에 접속하지 않습니다.',
   adminSourceNoFeedUrl: '수집 주소 없음',
   adminSourceInterval: '예상 갱신 간격',
   adminSourceIntervalAmount: '예상 갱신 간격의 수',
@@ -2961,14 +2962,19 @@ export const copy = {
   adminSourceDisabled: '출처를 껐습니다.',
   adminSourceErrName: '이름은 1~60자로 입력해 주세요.',
   adminSourceErrDomain: 'korea.kr 같은 도메인을 입력해 주세요.',
-  adminSourceErrDomainTaken: '이미 목록에 있는 도메인입니다. 꺼진 출처와 제안 출처도 셉니다.',
+  adminSourceErrDomainTaken:
+    '이 도메인에는 수집 주소가 없는 출처가 이미 있습니다(꺼진 출처와 제안 출처도 셉니다). 그 출처를 고쳐 주소를 넣거나, 이 출처에 수집 주소를 넣어 주세요.',
+  adminSourceErrFeedUrlTaken:
+    '이미 다른 출처가 쓰는 수집 주소입니다. 꺼진 출처와 제안 출처도 셉니다.',
+  adminSourceErrFeedUrlNeeded:
+    '이 도메인에는 수집 주소가 없는 출처가 이미 있어 이 출처의 주소를 비울 수 없습니다.',
   adminSourceErrFeedUrl: 'http 또는 https로 시작하는 500자 이하의 주소를 입력하거나 비워 두세요.',
   adminSourceErrFeedUrlCredential:
-    '수집 주소에 인증 키나 비밀번호를 넣지 않습니다. 키는 수집기가 서버의 비밀값으로 붙입니다.',
+    '수집 주소에 인증 키나 비밀번호를 넣지 않습니다. 키가 들어갈 자리에는 {key}라고 쓰면 수집기가 서버의 비밀값으로 바꿉니다.',
   adminSourceErrFeedUrlDomain:
-    '수집 주소는 이 출처의 도메인이나 그 하위 도메인에 있어야 합니다. 다른 호스트라면 그 호스트를 출처로 따로 더해 주세요.',
+    '수집 주소는 이 출처의 도메인이나 그 하위 도메인에 있어야 합니다. 다른 호스트에서 읽는 API라면 그 호스트를 도메인으로 출처를 새로 더해 주세요 — 한 호스트에 수집 주소마다 출처를 둘 수 있습니다.',
   adminSourceErrWireTaken:
-    '켜진 통신사 출처가 이미 있습니다. 통신사는 한 곳만 켤 수 있으니(M15-Q3) 그 출처를 먼저 꺼 주세요.',
+    '켜진 통신사 출처가 이미 있습니다. 통신사 출처는 하나만 켤 수 있으니(M15-Q3) 그 출처를 먼저 꺼 주세요.',
   adminSourceErrInterval: '예상 갱신 간격은 15분부터 366일까지의 정수로 입력해 주세요.',
   adminKeywordsHint:
     '수집과 분류가 찾을 키워드입니다. 켜져 있고 카테고리가 없거나 자동 생성에 쓰는 카테고리인 키워드만 수집 대상입니다. 키워드는 지우지 않고 끄며, 글자는 바꾸지 않습니다.',
@@ -2993,6 +2999,7 @@ export const copy = {
   adminCollectionDisabled: '꺼짐',
   adminCollectionOutsideQ3: '허용 범위 밖(M15-Q3)',
   adminCollectionNoFeedUrl: '수집 주소 없음',
+  adminCollectionBadFeedUrl: '쓸 수 없는 수집 주소',
   adminCollectionCategoryUnused: '자동 생성에 쓰지 않는 카테고리',
   adminCollectionChanged: '마지막 변경',
   adminCollectionNotFound: '항목이나 카테고리를 찾을 수 없습니다. 목록을 다시 읽었습니다.',

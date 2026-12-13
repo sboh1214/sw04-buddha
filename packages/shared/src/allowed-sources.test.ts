@@ -7,6 +7,7 @@ import {
   SOURCE_INTERVAL_MIN_MINUTES,
   createAllowedSourceBodySchema,
   createInterestKeywordBodySchema,
+  feedUrlAllowed,
   feedUrlCarriesCredential,
   feedUrlOnDomain,
   normalizeSourceDomain,
@@ -88,6 +89,20 @@ describe('허용 출처 (#434, ADR-0233)', () => {
       'https://law.go.kr/DRF/lawSearch.do?OC=abc&target=law',
       'https://example.go.kr/api?AUTH_KEY=abc',
       'https://example.go.kr/api?access-token=abc',
+      // Names ending in key, token or secret, or holding 'passw', are credentials too.
+      'https://example.go.kr/api?access_key=abc',
+      'https://example.go.kr/api?secretKey=abc',
+      'https://example.go.kr/api?privateKey=abc',
+      'https://example.go.kr/api?api_token=abc',
+      'https://example.go.kr/api?auth_token=abc',
+      'https://example.go.kr/api?sessionKey=abc',
+      'https://example.go.kr/api?appid=abc',
+      'https://example.go.kr/api?user_password=abc',
+      // Only the key's place written `{key}` as it is passes: not encoded, not empty.
+      'https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty?serviceKey=%7Bkey%7D',
+      'https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty?serviceKey=',
+      'https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty?serviceKey',
+      'https://apis.data.go.kr/x?serviceKey={key}&token=abc',
     ];
     for (const url of carrying) {
       expect(feedUrlCarriesCredential(url), url).toBe(true);
@@ -96,7 +111,12 @@ describe('허용 출처 (#434, ADR-0233)', () => {
     for (const url of [
       'https://www.yna.co.kr/rss/news.xml',
       'https://korea.kr/rss/policy.xml?type=press&page=1',
+      'https://korea.kr/rss/search.xml?keyword=%EC%88%98%EB%8A%A5&pageNo=1',
       'https://ecos.bok.or.kr/api/StatisticSearch',
+      // The key's place written `{key}` (I-8): in the path, or as a credential parameter's value.
+      'https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/10/722Y001/D/20260101/20261231',
+      'https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey={key}&pageNo=1&dataType=JSON',
+      'https://opendart.fss.or.kr/api/list.json?crtfc_key={key}&bgn_de=20261201',
     ]) {
       expect(feedUrlCarriesCredential(url), url).toBe(false);
       expect(sourceFeedUrlSchema.safeParse(url).success, url).toBe(true);
@@ -116,6 +136,23 @@ describe('허용 출처 (#434, ADR-0233)', () => {
       ['https://127.0.0.1/rss', 'korea.kr'],
     ] as const) {
       expect(feedUrlOnDomain(url, domain), `${url} ${domain}`).toBe(false);
+    }
+  });
+
+  it('allows a stored feed address only as the API would store it (I-8)', () => {
+    expect(feedUrlAllowed('https://korea.kr/rss', 'korea.kr')).toBe(true);
+    expect(feedUrlAllowed('https://apis.data.go.kr/x?serviceKey={key}', 'apis.data.go.kr')).toBe(
+      true,
+    );
+    for (const [url, domain] of [
+      ['https://other.example/rss', 'korea.kr'],
+      ['https://korea.kr/rss?serviceKey=abc', 'korea.kr'],
+      ['https://user:pass@korea.kr/rss', 'korea.kr'],
+      ['https://korea.kr/rss ', 'korea.kr'],
+      ['ftp://korea.kr/rss', 'korea.kr'],
+      [`https://korea.kr/${'a'.repeat(490)}`, 'korea.kr'],
+    ] as const) {
+      expect(feedUrlAllowed(url, domain), `${url} ${domain}`).toBe(false);
     }
   });
 

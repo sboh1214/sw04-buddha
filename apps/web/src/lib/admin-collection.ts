@@ -50,6 +50,7 @@ export const COLLECTION_STATE_LABEL: Readonly<Record<CollectionState, string>> =
   disabled: copy.adminCollectionDisabled,
   outside_q3: copy.adminCollectionOutsideQ3,
   no_feed_url: copy.adminCollectionNoFeedUrl,
+  bad_feed_url: copy.adminCollectionBadFeedUrl,
   category_unused: copy.adminCollectionCategoryUnused,
 };
 
@@ -151,9 +152,10 @@ export function intervalMinutes(values: Pick<SourceFormValues, 'intervalAmount' 
 /**
  * The source form's rules, the API's schemas restated in the admin's words. `fixedDomain` is the
  * source's domain on an edit (the field is left out: fixed once added), null on an add (the
- * field's host). The 수집 주소 is an http(s) address with no key or password in it, on that domain
- * or a host under it (ADR-0233 I-8). The API checks everything again; a domain another source has
- * and a second wire service on are its alone to refuse (`collectionFormError`).
+ * field's host). The 수집 주소 is an http(s) address with no key or password in it (the key's
+ * place written `{key}`), on that domain or a host under it (ADR-0233 I-8). The API checks
+ * everything again; an address another source has, a second source of a host with none and a
+ * second wire service on are its alone to refuse (`collectionFormError`).
  */
 export function sourceFormSchema(fixedDomain: string | null) {
   return z
@@ -260,9 +262,10 @@ export type KeywordFormValues = z.infer<typeof keywordFormSchema>;
 export const EMPTY_KEYWORD_FORM: KeywordFormValues = { keyword: '', categoryId: '' };
 
 /**
- * A refusal that belongs on a field: a domain or keyword already listed, a 수집 주소 off the domain
- * or carrying a key, or a second wire service on (M15-Q3 '통신사 1곳' — the kind field's on a form,
- * the toast's on 켜기).
+ * A refusal that belongs on a field: a host with a source with no address already, a keyword or
+ * a 수집 주소 already listed, a 수집 주소 off the domain or carrying a key, one emptied while
+ * another source of the host has none (ADR-0233 I-4), or a second wire service on (M15-Q3 '통신사
+ * 1곳' — the kind field's on a form, the toast's on 켜기).
  */
 export function collectionFormError(
   error: unknown,
@@ -270,23 +273,32 @@ export function collectionFormError(
   if (!isApiError(error, 'VALIDATION_ERROR')) return undefined;
   const field = validationField(error);
   const message = validationMessage(error);
-  const taken = message === ALLOWED_SOURCE_REFUSALS.domainTaken.message;
   if (field === 'domain') {
-    return { field, message: taken ? copy.adminSourceErrDomainTaken : copy.adminSourceErrDomain };
-  }
-  if (field === 'keyword') {
-    return { field, message: taken ? copy.adminKeywordErrTaken : copy.adminKeywordErr };
-  }
-  if (field === 'feedUrl') {
     return {
       field,
       message:
-        message === ALLOWED_SOURCE_REFUSALS.feedUrlOffDomain.message
-          ? copy.adminSourceErrFeedUrlDomain
-          : message === FEED_URL_CREDENTIAL_REFUSAL
-            ? copy.adminSourceErrFeedUrlCredential
-            : copy.adminSourceErrFeedUrl,
+        message === ALLOWED_SOURCE_REFUSALS.domainTaken.message
+          ? copy.adminSourceErrDomainTaken
+          : copy.adminSourceErrDomain,
     };
+  }
+  if (field === 'keyword') {
+    return {
+      field,
+      message:
+        message === ALLOWED_SOURCE_REFUSALS.keywordTaken.message
+          ? copy.adminKeywordErrTaken
+          : copy.adminKeywordErr,
+    };
+  }
+  if (field === 'feedUrl') {
+    const words = new Map<string | undefined, string>([
+      [ALLOWED_SOURCE_REFUSALS.feedUrlOffDomain.message, copy.adminSourceErrFeedUrlDomain],
+      [ALLOWED_SOURCE_REFUSALS.feedUrlTaken.message, copy.adminSourceErrFeedUrlTaken],
+      [ALLOWED_SOURCE_REFUSALS.feedUrlNeeded.message, copy.adminSourceErrFeedUrlNeeded],
+      [FEED_URL_CREDENTIAL_REFUSAL, copy.adminSourceErrFeedUrlCredential],
+    ]);
+    return { field, message: words.get(message) ?? copy.adminSourceErrFeedUrl };
   }
   if (field === 'kind' && message === ALLOWED_SOURCE_REFUSALS.wireTaken.message) {
     return { field, message: copy.adminSourceErrWireTaken };
