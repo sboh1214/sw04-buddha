@@ -1,0 +1,616 @@
+{
+  "capturedAt": "22897a08f6ee6d4e5157171e6b9d4b424680b12b",
+  "scenarios": {
+    "opening, then an idle refresh": [
+      {
+        "step": "opening",
+        "cycle": "ready · placed 10 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      },
+      {
+        "step": "idle refresh",
+        "cycle": "ready · placed 0 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      }
+    ],
+    "members buy YES until the bot halts on that side, then NO back": [
+      {
+        "step": "opening",
+        "cycle": "ready · placed 10 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      },
+      {
+        "step": "YES 1",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 239 · reserved 1092",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, NO buy 47×3, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 50×1, YES buy 49×4, NO buy 43×4"
+      },
+      {
+        "step": "YES 2",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 472 · reserved 1260",
+        "book": "YES buy 48×4, YES buy 47×4, NO buy 46×2, NO buy 45×4, NO buy 44×4, YES buy 50×1, YES buy 49×4, NO buy 43×4, YES buy 51×2, YES buy 50×3, NO buy 42×4"
+      },
+      {
+        "step": "YES 3",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 699 · reserved 1424",
+        "book": "YES buy 48×4, NO buy 45×1, NO buy 44×4, YES buy 50×1, YES buy 49×4, NO buy 43×4, YES buy 51×2, YES buy 50×3, NO buy 42×4, YES buy 52×3, YES buy 51×2, NO buy 41×4"
+      },
+      {
+        "step": "YES 4",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 920 · reserved 1740",
+        "book": "YES buy 50×1, YES buy 49×4, NO buy 43×4, YES buy 51×2, YES buy 50×3, NO buy 42×4, YES buy 52×3, YES buy 51×2, NO buy 41×4, YES buy 53×4, YES buy 52×1, NO buy 40×4, NO buy 39×4"
+      },
+      {
+        "step": "YES 5",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "normal · worst 1134 · reserved 1931",
+        "book": "YES buy 51×2, NO buy 42×3, YES buy 52×3, YES buy 51×2, NO buy 41×4, YES buy 53×4, YES buy 52×1, NO buy 40×4, NO buy 39×4, YES buy 55×1, YES buy 54×4, NO buy 39×1, NO buy 38×4"
+      },
+      {
+        "step": "YES 6",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1342 · reserved 2079",
+        "book": "YES buy 52×3, NO buy 41×2, YES buy 53×4, YES buy 52×1, NO buy 40×4, NO buy 39×4, YES buy 55×1, YES buy 54×4, NO buy 39×1, NO buy 38×4, YES buy 56×2, YES buy 55×3, NO buy 37×4"
+      },
+      {
+        "step": "YES 7",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1544 · reserved 2223",
+        "book": "YES buy 53×4, NO buy 40×1, NO buy 39×4, YES buy 55×1, YES buy 54×4, NO buy 39×1, NO buy 38×4, YES buy 56×2, YES buy 55×3, NO buy 37×4, YES buy 57×3, YES buy 56×2, NO buy 36×4"
+      },
+      {
+        "step": "YES 8",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 1740 · reserved 2398",
+        "book": "YES buy 55×1, YES buy 54×4, NO buy 39×1, NO buy 38×4, YES buy 56×2, YES buy 55×3, NO buy 37×4, YES buy 57×3, YES buy 56×2, NO buy 36×4, YES buy 58×4, YES buy 57×1, NO buy 35×5"
+      },
+      {
+        "step": "YES 9",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 5 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1931 · reserved 2633",
+        "book": "YES buy 55×1, YES buy 56×2, NO buy 37×4, YES buy 57×3, YES buy 56×2, NO buy 36×4, YES buy 58×4, YES buy 57×1, NO buy 35×5, YES buy 59×4, YES buy 58×1, YES buy 55×2, NO buy 34×4, NO buy 33×3"
+      },
+      {
+        "step": "YES 10",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 4 · fills 0 · burned 0",
+        "risk": "normal · worst 2115 · reserved 2794",
+        "book": "YES buy 57×3, NO buy 36×3, YES buy 58×4, YES buy 57×1, NO buy 35×5, YES buy 59×4, YES buy 58×1, NO buy 34×4, NO buy 33×3, YES buy 61×1, YES buy 60×4, NO buy 33×1, NO buy 32×4"
+      },
+      {
+        "step": "YES 11",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 2293 · reserved 2950",
+        "book": "YES buy 58×4, NO buy 35×3, YES buy 59×4, YES buy 58×1, NO buy 34×4, NO buy 33×3, YES buy 61×1, YES buy 60×4, NO buy 33×1, NO buy 32×4, YES buy 62×2, YES buy 61×3, NO buy 32×1, NO buy 31×4"
+      },
+      {
+        "step": "YES 12",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 2466 · reserved 3100",
+        "book": "YES buy 59×4, NO buy 34×2, NO buy 33×3, YES buy 61×1, YES buy 60×4, NO buy 33×1, NO buy 32×4, YES buy 62×2, YES buy 61×3, NO buy 32×1, NO buy 31×4, YES buy 63×2, YES buy 62×3, NO buy 30×5"
+      },
+      {
+        "step": "YES 13",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2633 · reserved 3245",
+        "book": "YES buy 61×1, YES buy 60×4, NO buy 33×1, NO buy 32×4, YES buy 62×2, YES buy 61×3, NO buy 32×1, NO buy 31×4, YES buy 63×2, YES buy 62×3, NO buy 30×5, YES buy 64×3, YES buy 63×2, NO buy 29×5"
+      },
+      {
+        "step": "YES 14",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 2794 · reserved 3385",
+        "book": "YES buy 61×1, YES buy 62×2, NO buy 32×1, NO buy 31×4, YES buy 63×2, YES buy 62×3, NO buy 30×5, YES buy 64×3, YES buy 63×2, NO buy 29×5, YES buy 65×4, YES buy 64×1, YES buy 61×2, NO buy 28×5"
+      },
+      {
+        "step": "YES 15",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 4 · fills 0 · burned 0",
+        "risk": "reduce · worst 2950 · reserved 3245",
+        "book": "YES buy 62×2, YES buy 63×2, NO buy 30×5, YES buy 64×3, YES buy 63×2, NO buy 29×5, YES buy 65×4, YES buy 64×1, YES buy 66×4, YES buy 65×1, YES buy 62×1"
+      },
+      {
+        "step": "YES 16",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 2 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3100 · reserved 3385",
+        "book": "YES buy 63×2, YES buy 64×3, NO buy 29×5, YES buy 65×4, YES buy 64×1, YES buy 66×4, YES buy 65×1, YES buy 67×5, NO buy 28×5"
+      },
+      {
+        "step": "YES 17",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3245 · reserved 3519",
+        "book": "YES buy 65×4, YES buy 66×4, YES buy 65×1, YES buy 67×5, NO buy 28×5, YES buy 68×5, YES buy 64×1, NO buy 27×4, NO buy 26×1"
+      },
+      {
+        "step": "YES 18",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3385 · reserved 3648",
+        "book": "YES buy 66×4, YES buy 67×5, YES buy 68×5, NO buy 27×4, NO buy 26×1, YES buy 69×5, YES buy 65×1, NO buy 26×4, NO buy 25×1"
+      },
+      {
+        "step": "YES 19",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "reduce · worst 3519 · reserved 3773",
+        "book": "YES buy 67×5, YES buy 68×5, YES buy 69×5, NO buy 26×4, NO buy 25×1, YES buy 71×1, YES buy 70×4, NO buy 25×5"
+      },
+      {
+        "step": "YES 20",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 2 · cancelled 2 · fills 0 · burned 0",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "YES buy 68×5, YES buy 69×5, YES buy 71×1, YES buy 70×4, YES buy 72×1, YES buy 71×4"
+      },
+      {
+        "step": "YES 21",
+        "member": "YES 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "YES buy 68×5, YES buy 69×5, YES buy 71×1, YES buy 70×4, YES buy 72×1, YES buy 71×4"
+      },
+      {
+        "step": "YES 22",
+        "member": "YES 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "YES buy 68×5, YES buy 69×5, YES buy 71×1, YES buy 70×4, YES buy 72×1, YES buy 71×4"
+      },
+      {
+        "step": "YES 23",
+        "member": "YES 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "YES buy 68×5, YES buy 69×5, YES buy 71×1, YES buy 70×4, YES buy 72×1, YES buy 71×4"
+      },
+      {
+        "step": "YES 24",
+        "member": "YES 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "YES buy 68×5, YES buy 69×5, YES buy 71×1, YES buy 70×4, YES buy 72×1, YES buy 71×4"
+      },
+      {
+        "step": "NO back 1",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 0 · fills 0 · burned 0",
+        "risk": "reduce · worst 3504 · reserved 3758",
+        "book": "YES buy 68×5, YES buy 69×5, YES buy 70×4, YES buy 71×1, YES buy 67×5, NO buy 26×4, NO buy 25×6"
+      },
+      {
+        "step": "NO back 2",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 5 · cancelled 1 · fills 0 · burned 0",
+        "risk": "reduce · worst 3355 · reserved 3618",
+        "book": "YES buy 68×5, YES buy 69×5, YES buy 67×5, NO buy 26×4, YES buy 66×4, YES buy 65×1, NO buy 27×4, NO buy 26×1, NO buy 25×1"
+      },
+      {
+        "step": "NO back 3",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3200 · reserved 3474",
+        "book": "YES buy 68×5, YES buy 67×5, YES buy 66×4, YES buy 65×1, NO buy 27×4, YES buy 65×4, YES buy 64×1, NO buy 28×5, NO buy 26×1"
+      },
+      {
+        "step": "NO back 4",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "reduce · worst 3040 · reserved 3325",
+        "book": "YES buy 67×5, YES buy 66×4, YES buy 65×1, YES buy 65×4, YES buy 64×1, NO buy 28×5, YES buy 64×3, YES buy 63×2, NO buy 29×5"
+      },
+      {
+        "step": "NO back 5",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "reduce · worst 2875 · reserved 3170",
+        "book": "YES buy 66×4, YES buy 65×1, YES buy 65×4, YES buy 64×1, YES buy 64×3, YES buy 63×2, NO buy 29×5, YES buy 63×2, YES buy 62×3, NO buy 30×5"
+      },
+      {
+        "step": "NO back 6",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 5 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 2704 · reserved 3295",
+        "book": "YES buy 65×4, YES buy 64×1, YES buy 64×3, YES buy 63×2, NO buy 29×5, YES buy 63×2, YES buy 62×3, NO buy 30×5, YES buy 62×2, YES buy 61×3, NO buy 32×1, NO buy 31×4, NO buy 28×5"
+      },
+      {
+        "step": "NO back 7",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2528 · reserved 3140",
+        "book": "YES buy 64×3, YES buy 63×2, NO buy 29×5, YES buy 63×2, YES buy 62×3, NO buy 30×5, YES buy 62×2, YES buy 61×3, NO buy 32×1, NO buy 31×4, YES buy 61×1, YES buy 60×4, NO buy 33×1, NO buy 32×4"
+      },
+      {
+        "step": "NO back 8",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2346 · reserved 2980",
+        "book": "YES buy 63×2, YES buy 62×3, NO buy 30×5, YES buy 62×2, YES buy 61×3, NO buy 32×1, NO buy 31×4, YES buy 61×1, YES buy 60×4, NO buy 33×1, NO buy 32×4, YES buy 59×4, NO buy 34×2, NO buy 33×3"
+      },
+      {
+        "step": "NO back 9",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2158 · reserved 2815",
+        "book": "YES buy 62×2, YES buy 61×3, NO buy 32×1, NO buy 31×4, YES buy 61×1, YES buy 60×4, NO buy 33×1, NO buy 32×4, YES buy 59×4, NO buy 34×2, NO buy 33×3, YES buy 58×5, NO buy 35×3, NO buy 34×2"
+      },
+      {
+        "step": "NO back 10",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1965 · reserved 2644",
+        "book": "NO buy 32×1, YES buy 61×1, YES buy 60×4, NO buy 33×1, YES buy 59×4, NO buy 34×2, NO buy 33×3, YES buy 58×5, NO buy 35×3, NO buy 34×2, YES buy 57×4, NO buy 36×3, NO buy 35×2, NO buy 32×3"
+      }
+    ],
+    "members buy NO until the bot halts on that side, then YES back": [
+      {
+        "step": "opening",
+        "cycle": "ready · placed 10 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      },
+      {
+        "step": "NO 1",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 239 · reserved 1092",
+        "book": "YES buy 47×3, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 50×1, NO buy 49×4, YES buy 43×4"
+      },
+      {
+        "step": "NO 2",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 472 · reserved 1260",
+        "book": "YES buy 46×2, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 50×1, NO buy 49×4, YES buy 43×4, NO buy 51×2, NO buy 50×3, YES buy 42×4"
+      },
+      {
+        "step": "NO 3",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 699 · reserved 1424",
+        "book": "YES buy 45×1, YES buy 44×4, NO buy 48×4, NO buy 50×1, NO buy 49×4, YES buy 43×4, NO buy 51×2, NO buy 50×3, YES buy 42×4, NO buy 52×3, NO buy 51×2, YES buy 41×4"
+      },
+      {
+        "step": "NO 4",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 920 · reserved 1740",
+        "book": "NO buy 50×1, NO buy 49×4, YES buy 43×4, NO buy 51×2, NO buy 50×3, YES buy 42×4, NO buy 52×3, NO buy 51×2, YES buy 41×4, NO buy 53×4, NO buy 52×1, YES buy 40×4, YES buy 39×4"
+      },
+      {
+        "step": "NO 5",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "normal · worst 1134 · reserved 1931",
+        "book": "NO buy 51×2, YES buy 42×3, NO buy 52×3, NO buy 51×2, YES buy 41×4, NO buy 53×4, NO buy 52×1, YES buy 40×4, YES buy 39×4, NO buy 55×1, NO buy 54×4, YES buy 39×1, YES buy 38×4"
+      },
+      {
+        "step": "NO 6",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1342 · reserved 2079",
+        "book": "NO buy 52×3, YES buy 41×2, NO buy 53×4, NO buy 52×1, YES buy 40×4, YES buy 39×4, NO buy 55×1, NO buy 54×4, YES buy 39×1, YES buy 38×4, NO buy 56×2, NO buy 55×3, YES buy 37×4"
+      },
+      {
+        "step": "NO 7",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1544 · reserved 2223",
+        "book": "NO buy 53×4, YES buy 40×1, YES buy 39×4, NO buy 55×1, NO buy 54×4, YES buy 39×1, YES buy 38×4, NO buy 56×2, NO buy 55×3, YES buy 37×4, NO buy 57×3, NO buy 56×2, YES buy 36×4"
+      },
+      {
+        "step": "NO 8",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 1740 · reserved 2398",
+        "book": "NO buy 55×1, NO buy 54×4, YES buy 39×1, YES buy 38×4, NO buy 56×2, NO buy 55×3, YES buy 37×4, NO buy 57×3, NO buy 56×2, YES buy 36×4, NO buy 58×4, NO buy 57×1, YES buy 35×5"
+      },
+      {
+        "step": "NO 9",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 5 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1931 · reserved 2633",
+        "book": "NO buy 55×1, NO buy 56×2, YES buy 37×4, NO buy 57×3, NO buy 56×2, YES buy 36×4, NO buy 58×4, NO buy 57×1, YES buy 35×5, NO buy 59×4, NO buy 58×1, NO buy 55×2, YES buy 34×4, YES buy 33×3"
+      },
+      {
+        "step": "NO 10",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 4 · fills 0 · burned 0",
+        "risk": "normal · worst 2115 · reserved 2794",
+        "book": "NO buy 57×3, YES buy 36×3, NO buy 58×4, NO buy 57×1, YES buy 35×5, NO buy 59×4, NO buy 58×1, YES buy 34×4, YES buy 33×3, NO buy 61×1, NO buy 60×4, YES buy 33×1, YES buy 32×4"
+      },
+      {
+        "step": "NO 11",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 2293 · reserved 2950",
+        "book": "NO buy 58×4, YES buy 35×3, NO buy 59×4, NO buy 58×1, YES buy 34×4, YES buy 33×3, NO buy 61×1, NO buy 60×4, YES buy 33×1, YES buy 32×4, NO buy 62×2, NO buy 61×3, YES buy 32×1, YES buy 31×4"
+      },
+      {
+        "step": "NO 12",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 2466 · reserved 3100",
+        "book": "NO buy 59×4, YES buy 34×2, YES buy 33×3, NO buy 61×1, NO buy 60×4, YES buy 33×1, YES buy 32×4, NO buy 62×2, NO buy 61×3, YES buy 32×1, YES buy 31×4, NO buy 63×2, NO buy 62×3, YES buy 30×5"
+      },
+      {
+        "step": "NO 13",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2633 · reserved 3245",
+        "book": "NO buy 61×1, NO buy 60×4, YES buy 33×1, YES buy 32×4, NO buy 62×2, NO buy 61×3, YES buy 32×1, YES buy 31×4, NO buy 63×2, NO buy 62×3, YES buy 30×5, NO buy 64×3, NO buy 63×2, YES buy 29×5"
+      },
+      {
+        "step": "NO 14",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 2794 · reserved 3385",
+        "book": "NO buy 61×1, NO buy 62×2, YES buy 32×1, YES buy 31×4, NO buy 63×2, NO buy 62×3, YES buy 30×5, NO buy 64×3, NO buy 63×2, YES buy 29×5, NO buy 65×4, NO buy 64×1, NO buy 61×2, YES buy 28×5"
+      },
+      {
+        "step": "NO 15",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 4 · fills 0 · burned 0",
+        "risk": "reduce · worst 2950 · reserved 3245",
+        "book": "NO buy 62×2, NO buy 63×2, YES buy 30×5, NO buy 64×3, NO buy 63×2, YES buy 29×5, NO buy 65×4, NO buy 64×1, NO buy 66×4, NO buy 65×1, NO buy 62×1"
+      },
+      {
+        "step": "NO 16",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 2 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3100 · reserved 3385",
+        "book": "NO buy 63×2, NO buy 64×3, YES buy 29×5, NO buy 65×4, NO buy 64×1, NO buy 66×4, NO buy 65×1, NO buy 67×5, YES buy 28×5"
+      },
+      {
+        "step": "NO 17",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3245 · reserved 3519",
+        "book": "NO buy 65×4, NO buy 66×4, NO buy 65×1, NO buy 67×5, YES buy 28×5, NO buy 68×5, NO buy 64×1, YES buy 27×4, YES buy 26×1"
+      },
+      {
+        "step": "NO 18",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3385 · reserved 3648",
+        "book": "NO buy 66×4, NO buy 67×5, NO buy 68×5, YES buy 27×4, YES buy 26×1, NO buy 69×5, NO buy 65×1, YES buy 26×4, YES buy 25×1"
+      },
+      {
+        "step": "NO 19",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "reduce · worst 3519 · reserved 3773",
+        "book": "NO buy 67×5, NO buy 68×5, NO buy 69×5, YES buy 26×4, YES buy 25×1, NO buy 71×1, NO buy 70×4, YES buy 25×5"
+      },
+      {
+        "step": "NO 20",
+        "member": "NO 5 → filled 5",
+        "cycle": "ready · placed 2 · cancelled 2 · fills 0 · burned 0",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "NO buy 68×5, NO buy 69×5, NO buy 71×1, NO buy 70×4, NO buy 72×1, NO buy 71×4"
+      },
+      {
+        "step": "NO 21",
+        "member": "NO 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "NO buy 68×5, NO buy 69×5, NO buy 71×1, NO buy 70×4, NO buy 72×1, NO buy 71×4"
+      },
+      {
+        "step": "NO 22",
+        "member": "NO 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "NO buy 68×5, NO buy 69×5, NO buy 71×1, NO buy 70×4, NO buy 72×1, NO buy 71×4"
+      },
+      {
+        "step": "NO 23",
+        "member": "NO 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "NO buy 68×5, NO buy 69×5, NO buy 71×1, NO buy 70×4, NO buy 72×1, NO buy 71×4"
+      },
+      {
+        "step": "NO 24",
+        "member": "NO 5 → filled 0",
+        "cycle": "skipped (already_completed)",
+        "risk": "halt · worst 3648 · reserved 3648",
+        "book": "NO buy 68×5, NO buy 69×5, NO buy 71×1, NO buy 70×4, NO buy 72×1, NO buy 71×4"
+      },
+      {
+        "step": "YES back 1",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 0 · fills 0 · burned 0",
+        "risk": "reduce · worst 3504 · reserved 3758",
+        "book": "NO buy 68×5, NO buy 69×5, NO buy 70×4, NO buy 71×1, NO buy 67×5, YES buy 26×4, YES buy 25×6"
+      },
+      {
+        "step": "YES back 2",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 5 · cancelled 1 · fills 0 · burned 0",
+        "risk": "reduce · worst 3355 · reserved 3618",
+        "book": "NO buy 68×5, NO buy 69×5, NO buy 67×5, YES buy 26×4, NO buy 66×4, NO buy 65×1, YES buy 27×4, YES buy 26×1, YES buy 25×1"
+      },
+      {
+        "step": "YES back 3",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 3 · fills 0 · burned 0",
+        "risk": "reduce · worst 3200 · reserved 3474",
+        "book": "NO buy 68×5, NO buy 67×5, NO buy 66×4, NO buy 65×1, YES buy 27×4, NO buy 65×4, NO buy 64×1, YES buy 28×5, YES buy 26×1"
+      },
+      {
+        "step": "YES back 4",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 2 · fills 0 · burned 0",
+        "risk": "reduce · worst 3040 · reserved 3325",
+        "book": "NO buy 67×5, NO buy 66×4, NO buy 65×1, NO buy 65×4, NO buy 64×1, YES buy 28×5, NO buy 64×3, NO buy 63×2, YES buy 29×5"
+      },
+      {
+        "step": "YES back 5",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "reduce · worst 2875 · reserved 3170",
+        "book": "NO buy 66×4, NO buy 65×1, NO buy 65×4, NO buy 64×1, NO buy 64×3, NO buy 63×2, YES buy 29×5, NO buy 63×2, NO buy 62×3, YES buy 30×5"
+      },
+      {
+        "step": "YES back 6",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 5 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 2704 · reserved 3295",
+        "book": "NO buy 65×4, NO buy 64×1, NO buy 64×3, NO buy 63×2, YES buy 29×5, NO buy 63×2, NO buy 62×3, YES buy 30×5, NO buy 62×2, NO buy 61×3, YES buy 32×1, YES buy 31×4, YES buy 28×5"
+      },
+      {
+        "step": "YES back 7",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2528 · reserved 3140",
+        "book": "NO buy 64×3, NO buy 63×2, YES buy 29×5, NO buy 63×2, NO buy 62×3, YES buy 30×5, NO buy 62×2, NO buy 61×3, YES buy 32×1, YES buy 31×4, NO buy 61×1, NO buy 60×4, YES buy 33×1, YES buy 32×4"
+      },
+      {
+        "step": "YES back 8",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2346 · reserved 2980",
+        "book": "NO buy 63×2, NO buy 62×3, YES buy 30×5, NO buy 62×2, NO buy 61×3, YES buy 32×1, YES buy 31×4, NO buy 61×1, NO buy 60×4, YES buy 33×1, YES buy 32×4, NO buy 59×4, YES buy 34×2, YES buy 33×3"
+      },
+      {
+        "step": "YES back 9",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 3 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 2158 · reserved 2815",
+        "book": "NO buy 62×2, NO buy 61×3, YES buy 32×1, YES buy 31×4, NO buy 61×1, NO buy 60×4, YES buy 33×1, YES buy 32×4, NO buy 59×4, YES buy 34×2, YES buy 33×3, NO buy 58×5, YES buy 35×3, YES buy 34×2"
+      },
+      {
+        "step": "YES back 10",
+        "member": "YES 5 → filled 5",
+        "cycle": "ready · placed 4 · cancelled 2 · fills 0 · burned 0",
+        "risk": "normal · worst 1965 · reserved 2644",
+        "book": "YES buy 32×1, NO buy 61×1, NO buy 60×4, YES buy 33×1, NO buy 59×4, YES buy 34×2, YES buy 33×3, NO buy 58×5, YES buy 35×3, YES buy 34×2, NO buy 57×4, YES buy 36×3, YES buy 35×2, YES buy 32×3"
+      }
+    ],
+    "small buys both ways return the bot to an even book": [
+      {
+        "step": "opening",
+        "cycle": "ready · placed 10 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      },
+      {
+        "step": "YES 1",
+        "member": "YES 1 → filled 1",
+        "cycle": "ready · placed 1 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 48 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×3, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 49×1"
+      },
+      {
+        "step": "NO 1",
+        "member": "NO 1 → filled 1",
+        "cycle": "ready · placed 2 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 917",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×3, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 44×4, NO buy 48×1"
+      },
+      {
+        "step": "YES 2",
+        "member": "YES 1 → filled 1",
+        "cycle": "ready · placed 1 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 45 · reserved 917",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×2, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 48×1, YES buy 49×1"
+      },
+      {
+        "step": "NO 2",
+        "member": "NO 1 → filled 1",
+        "cycle": "ready · placed 2 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 914",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×2, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 48×1, YES buy 44×4, NO buy 48×1"
+      },
+      {
+        "step": "YES 3",
+        "member": "YES 1 → filled 1",
+        "cycle": "ready · placed 1 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 42 · reserved 914",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×1, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 48×1, NO buy 48×1, YES buy 49×1"
+      },
+      {
+        "step": "NO 3",
+        "member": "NO 1 → filled 1",
+        "cycle": "ready · placed 2 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 911",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×1, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 48×1, NO buy 48×1, YES buy 44×4, NO buy 48×1"
+      },
+      {
+        "step": "YES 4",
+        "member": "YES 1 → filled 1",
+        "cycle": "ready · placed 1 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 39 · reserved 911",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 48×1, NO buy 48×1, NO buy 48×1, YES buy 49×1"
+      },
+      {
+        "step": "NO 4",
+        "member": "NO 1 → filled 1",
+        "cycle": "ready · placed 2 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 908",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 48×1, NO buy 48×1, NO buy 48×1, YES buy 44×4, NO buy 48×1"
+      },
+      {
+        "step": "YES 3 at an even book",
+        "member": "YES 3 → filled 3",
+        "cycle": "ready · placed 1 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 132 · reserved 908",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 48×1, YES buy 49×3"
+      }
+    ],
+    "near the close and past it": [
+      {
+        "step": "opening",
+        "cycle": "ready · placed 10 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      },
+      {
+        "step": "YES before the close",
+        "member": "YES 2 → filled 2",
+        "cycle": "ready · placed 1 · cancelled 1 · fills 0 · burned 0",
+        "risk": "normal · worst 96 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×2, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 49×2"
+      },
+      {
+        "step": "close two minutes ahead",
+        "cycle": "ready · placed 0 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 96 · reserved 920",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×2, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 49×2"
+      },
+      {
+        "step": "NO near the close",
+        "member": "NO 2 → filled 2",
+        "cycle": "ready · placed 2 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 914",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×2, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 44×4, NO buy 48×2"
+      },
+      {
+        "step": "close passed",
+        "cycle": "waiting (close_passed) · placed 0 · cancelled 0 · fills 0 · burned 0",
+        "risk": "normal · worst 0 · reserved 914",
+        "book": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×2, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 44×4, NO buy 48×2"
+      }
+    ]
+  }
+}

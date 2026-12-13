@@ -1,0 +1,1051 @@
+{
+  "capturedAt": "22897a08f6ee6d4e5157171e6b9d4b424680b12b",
+  "terms": {
+    "payoutCoin": 100,
+    "tickCoin": 1,
+    "priceMinCoin": 1,
+    "priceMaxCoin": 99,
+    "voidPayoutYesCoin": 50,
+    "voidPayoutNoCoin": 50
+  },
+  "settings": { "b": 100, "levels": 5, "quantity": 20, "safetyTicks": 1 },
+  "limits": { "maxLoss": "4000", "reduceAtBp": 7000, "haltAtBp": 9000, "reduceRatioBp": 5000 },
+  "entries": [
+    {
+      "name": "opening: even book, no orders",
+      "input": {
+        "book": { "coin": "10000", "yesQty": 0, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+        }
+      }
+    },
+    {
+      "name": "opening: its own ladder already posted",
+      "input": {
+        "book": { "coin": "10000", "yesQty": 0, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          { "id": "o1", "outcome": "YES", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o2", "outcome": "YES", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o3", "outcome": "YES", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o4", "outcome": "YES", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o5", "outcome": "YES", "side": "buy", "priceCoin": 44, "qty": 4 },
+          { "id": "o6", "outcome": "NO", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o7", "outcome": "NO", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o8", "outcome": "NO", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o9", "outcome": "NO", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o10", "outcome": "NO", "side": "buy", "priceCoin": 44, "qty": 4 }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": ""
+        }
+      }
+    },
+    {
+      "name": "bot holds 3 NO bought at 50 (YES result loses 150)",
+      "input": {
+        "book": { "coin": "9850", "yesQty": 0, "noQty": 3, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "49×3 48×4 47×4 46×4 45×4",
+          "noBids": "48×1 47×4 46×4 45×4 44×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "49×3 48×4 47×4 46×4 45×4",
+          "noBids": "48×1 47×4 46×4 45×4 44×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 49×3, YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, NO buy 48×1, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 3 YES bought at 50 (NO result loses 150)",
+      "input": {
+        "book": { "coin": "9850", "yesQty": 3, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "48×1 47×4 46×4 45×4 44×4",
+          "noBids": "49×3 48×4 47×4 46×4 45×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "48×1 47×4 46×4 45×4 44×4",
+          "noBids": "49×3 48×4 47×4 46×4 45×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 49×3, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, YES buy 48×1, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 10 NO bought at 50 (YES result loses 500)",
+      "input": {
+        "book": { "coin": "9500", "yesQty": 0, "noQty": 10, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "51×2 50×4 49×4 48×4 47×4",
+          "noBids": "46×2 45×4 44×4 43×4 42×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "51×2 50×4 49×4 48×4 47×4",
+          "noBids": "46×2 45×4 44×4 43×4 42×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 51×2, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, NO buy 46×2, NO buy 45×4, NO buy 44×4, NO buy 43×4, NO buy 42×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 10 YES bought at 50 (NO result loses 500)",
+      "input": {
+        "book": { "coin": "9500", "yesQty": 10, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "46×2 45×4 44×4 43×4 42×4",
+          "noBids": "51×2 50×4 49×4 48×4 47×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "46×2 45×4 44×4 43×4 42×4",
+          "noBids": "51×2 50×4 49×4 48×4 47×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 51×2, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, YES buy 46×2, YES buy 45×4, YES buy 44×4, YES buy 43×4, YES buy 42×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 25 NO bought at 50 (YES result loses 1250)",
+      "input": {
+        "book": { "coin": "8750", "yesQty": 0, "noQty": 25, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "55×1 54×4 53×4 52×4 51×4",
+          "noBids": "42×3 41×4 40×4 39×5 38×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "55×1 54×4 53×4 52×4 51×4",
+          "noBids": "42×3 41×4 40×4 39×5 38×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 55×1, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, NO buy 42×3, NO buy 41×4, NO buy 40×4, NO buy 39×5, NO buy 38×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 25 YES bought at 50 (NO result loses 1250)",
+      "input": {
+        "book": { "coin": "8750", "yesQty": 25, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "42×3 41×4 40×4 39×5 38×4",
+          "noBids": "55×1 54×4 53×4 52×4 51×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "42×3 41×4 40×4 39×5 38×4",
+          "noBids": "55×1 54×4 53×4 52×4 51×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 55×1, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, YES buy 42×3, YES buy 41×4, YES buy 40×4, YES buy 39×5, YES buy 38×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 40 NO bought at 50 (YES result loses 2000)",
+      "input": {
+        "book": { "coin": "8000", "yesQty": 0, "noQty": 40, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "58×4 57×4 56×4 55×4 54×4",
+          "noBids": "39×1 38×4 37×4 36×4 35×5"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "58×4 57×4 56×4 55×4 54×4",
+          "noBids": "39×1 38×4 37×4 36×4 35×5"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 58×4, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, NO buy 39×1, NO buy 38×4, NO buy 37×4, NO buy 36×4, NO buy 35×5"
+        }
+      }
+    },
+    {
+      "name": "bot holds 40 YES bought at 50 (NO result loses 2000)",
+      "input": {
+        "book": { "coin": "8000", "yesQty": 40, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "39×1 38×4 37×4 36×4 35×5",
+          "noBids": "58×4 57×4 56×4 55×4 54×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "39×1 38×4 37×4 36×4 35×5",
+          "noBids": "58×4 57×4 56×4 55×4 54×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 58×4, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, YES buy 39×1, YES buy 38×4, YES buy 37×4, YES buy 36×4, YES buy 35×5"
+        }
+      }
+    },
+    {
+      "name": "bot holds 55 NO bought at 50 (YES result loses 2750)",
+      "input": {
+        "book": { "coin": "7250", "yesQty": 0, "noQty": 55, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "62×2 61×4 60×4 59×4 58×5",
+          "noBids": "35×3 34×4 33×4 32×5 31×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "62×2 61×4 60×4 59×4 58×5",
+          "noBids": "35×3 34×4 33×4 32×5 31×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 62×2, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, NO buy 35×3, NO buy 34×4, NO buy 33×4, NO buy 32×5, NO buy 31×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 55 YES bought at 50 (NO result loses 2750)",
+      "input": {
+        "book": { "coin": "7250", "yesQty": 55, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "35×3 34×4 33×4 32×5 31×4",
+          "noBids": "62×2 61×4 60×4 59×4 58×5"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "35×3 34×4 33×4 32×5 31×4",
+          "noBids": "62×2 61×4 60×4 59×4 58×5"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 62×2, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, YES buy 35×3, YES buy 34×4, YES buy 33×4, YES buy 32×5, YES buy 31×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 56 NO bought at 50 (YES result loses 2800)",
+      "input": {
+        "book": { "coin": "7200", "yesQty": 0, "noQty": 56, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "62×3 61×4 60×4 59×4 58×5",
+          "noBids": "35×2 34×4 33×4 32×5 31×4"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "62×3 61×4 60×4 59×4 58×5",
+          "noBids": "35×2 34×4 33×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 62×3, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, NO buy 35×2, NO buy 34×4, NO buy 33×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 56 YES bought at 50 (NO result loses 2800)",
+      "input": {
+        "book": { "coin": "7200", "yesQty": 56, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "35×2 34×4 33×4 32×5 31×4",
+          "noBids": "62×3 61×4 60×4 59×4 58×5"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "35×2 34×4 33×4",
+          "noBids": "62×3 61×4 60×4 59×4 58×5"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 62×3, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, YES buy 35×2, YES buy 34×4, YES buy 33×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 60 NO bought at 50 (YES result loses 3000)",
+      "input": {
+        "book": { "coin": "7000", "yesQty": 0, "noQty": 60, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": "34×2 33×4 32×5 31×4 30×5"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": "34×2 33×4 32×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 63×2, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, NO buy 34×2, NO buy 33×4, NO buy 32×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 60 YES bought at 50 (NO result loses 3000)",
+      "input": {
+        "book": { "coin": "7000", "yesQty": 60, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "34×2 33×4 32×5 31×4 30×5",
+          "noBids": "63×2 62×5 61×4 60×4 59×4"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "34×2 33×4 32×4",
+          "noBids": "63×2 62×5 61×4 60×4 59×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 63×2, NO buy 62×5, NO buy 61×4, NO buy 60×4, NO buy 59×4, YES buy 34×2, YES buy 33×4, YES buy 32×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 71 NO bought at 50 (YES result loses 3550)",
+      "input": {
+        "book": { "coin": "6450", "yesQty": 0, "noQty": 71, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "65×5 64×4 63×4 62×5 61×2",
+          "noBids": "31×4 30×5 29×5 28×5 27×1"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "65×5 64×4 63×4 62×5 61×2",
+          "noBids": "31×4 30×5 29×1"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 65×5, YES buy 64×4, YES buy 63×4, YES buy 62×5, YES buy 61×2, NO buy 31×4, NO buy 30×5, NO buy 29×1"
+        }
+      }
+    },
+    {
+      "name": "bot holds 71 YES bought at 50 (NO result loses 3550)",
+      "input": {
+        "book": { "coin": "6450", "yesQty": 71, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "31×4 30×5 29×5 28×5 27×1",
+          "noBids": "65×5 64×4 63×4 62×5 61×2"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "31×4 30×5 29×1",
+          "noBids": "65×5 64×4 63×4 62×5 61×2"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 65×5, NO buy 64×4, NO buy 63×4, NO buy 62×5, NO buy 61×2, YES buy 31×4, YES buy 30×5, YES buy 29×1"
+        }
+      }
+    },
+    {
+      "name": "bot holds 72 NO bought at 50 (YES result loses 3600)",
+      "input": {
+        "book": { "coin": "6400", "yesQty": 0, "noQty": 72, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "66×1 65×5 64×4 63×4 62×5",
+          "noBids": "31×3 30×5 29×5 28×5 27×2"
+        },
+        "plan": {
+          "stage": "halt",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "66×1 65×5 64×4 63×4 62×5",
+          "noBids": ""
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 66×1, YES buy 65×5, YES buy 64×4, YES buy 63×4, YES buy 62×5"
+        }
+      }
+    },
+    {
+      "name": "bot holds 72 YES bought at 50 (NO result loses 3600)",
+      "input": {
+        "book": { "coin": "6400", "yesQty": 72, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "31×3 30×5 29×5 28×5 27×2",
+          "noBids": "66×1 65×5 64×4 63×4 62×5"
+        },
+        "plan": {
+          "stage": "halt",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "",
+          "noBids": "66×1 65×5 64×4 63×4 62×5"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 66×1, NO buy 65×5, NO buy 64×4, NO buy 63×4, NO buy 62×5"
+        }
+      }
+    },
+    {
+      "name": "bot holds 75 NO bought at 50 (YES result loses 3750)",
+      "input": {
+        "book": { "coin": "6250", "yesQty": 0, "noQty": 75, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "66×4 65×5 64×4 63×4 62×3",
+          "noBids": "30×5 29×5 28×5 27×4 26×1"
+        },
+        "plan": {
+          "stage": "halt",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "66×4 65×5 64×4 63×4 62×3",
+          "noBids": ""
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 66×4, YES buy 65×5, YES buy 64×4, YES buy 63×4, YES buy 62×3"
+        }
+      }
+    },
+    {
+      "name": "bot holds 75 YES bought at 50 (NO result loses 3750)",
+      "input": {
+        "book": { "coin": "6250", "yesQty": 75, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "30×5 29×5 28×5 27×4 26×1",
+          "noBids": "66×4 65×5 64×4 63×4 62×3"
+        },
+        "plan": {
+          "stage": "halt",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "",
+          "noBids": "66×4 65×5 64×4 63×4 62×3"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 66×4, NO buy 65×5, NO buy 64×4, NO buy 63×4, NO buy 62×3"
+        }
+      }
+    },
+    {
+      "name": "bot holds 80 NO bought at 50 (YES result loses 4000)",
+      "input": {
+        "book": { "coin": "6000", "yesQty": 0, "noQty": 80, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "67×5 66×4 65×5 64×4 63×2",
+          "noBids": "29×5 28×5 27×4 26×5 25×1"
+        },
+        "plan": {
+          "stage": "halt",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "67×5 66×4 65×5 64×4 63×2",
+          "noBids": ""
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 67×5, YES buy 66×4, YES buy 65×5, YES buy 64×4, YES buy 63×2"
+        }
+      }
+    },
+    {
+      "name": "bot holds 80 YES bought at 50 (NO result loses 4000)",
+      "input": {
+        "book": { "coin": "6000", "yesQty": 80, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "29×5 28×5 27×4 26×5 25×1",
+          "noBids": "67×5 66×4 65×5 64×4 63×2"
+        },
+        "plan": {
+          "stage": "halt",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "",
+          "noBids": "67×5 66×4 65×5 64×4 63×2"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "NO buy 67×5, NO buy 66×4, NO buy 65×5, NO buy 64×4, NO buy 63×2"
+        }
+      }
+    },
+    {
+      "name": "bot holds 3 NO, the opening ladder still posted",
+      "input": {
+        "book": { "coin": "9850", "yesQty": 0, "noQty": 3, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          { "id": "o1", "outcome": "YES", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o2", "outcome": "YES", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o3", "outcome": "YES", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o4", "outcome": "YES", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o5", "outcome": "YES", "side": "buy", "priceCoin": 44, "qty": 4 },
+          { "id": "o6", "outcome": "NO", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o7", "outcome": "NO", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o8", "outcome": "NO", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o9", "outcome": "NO", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o10", "outcome": "NO", "side": "buy", "priceCoin": 44, "qty": 4 }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "49×3 48×4 47×4 46×4 45×4",
+          "noBids": "48×1 47×4 46×4 45×4 44×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "49×3 48×4 47×4 46×4 45×4",
+          "noBids": "48×1 47×4 46×4 45×4 44×4"
+        },
+        "changes": {
+          "cancel": "o5×4 o6×3",
+          "place": "YES buy 49×3"
+        }
+      }
+    },
+    {
+      "name": "bot holds 25 NO, the opening ladder still posted",
+      "input": {
+        "book": { "coin": "8750", "yesQty": 0, "noQty": 25, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          { "id": "o1", "outcome": "YES", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o2", "outcome": "YES", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o3", "outcome": "YES", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o4", "outcome": "YES", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o5", "outcome": "YES", "side": "buy", "priceCoin": 44, "qty": 4 },
+          { "id": "o6", "outcome": "NO", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o7", "outcome": "NO", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o8", "outcome": "NO", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o9", "outcome": "NO", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o10", "outcome": "NO", "side": "buy", "priceCoin": 44, "qty": 4 }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "55×1 54×4 53×4 52×4 51×4",
+          "noBids": "42×3 41×4 40×4 39×5 38×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "55×1 54×4 53×4 52×4 51×4",
+          "noBids": "42×3 41×4 40×4 39×5 38×4"
+        },
+        "changes": {
+          "cancel": "o1×4 o2×4 o3×4 o4×4 o5×4 o6×4 o7×4 o8×4 o9×4 o10×4",
+          "place": "YES buy 55×1, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, NO buy 42×3, NO buy 41×4, NO buy 40×4, NO buy 39×5, NO buy 38×4"
+        }
+      }
+    },
+    {
+      "name": "bot holds 60 NO, the opening ladder still posted",
+      "input": {
+        "book": { "coin": "7000", "yesQty": 0, "noQty": 60, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          { "id": "o1", "outcome": "YES", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o2", "outcome": "YES", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o3", "outcome": "YES", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o4", "outcome": "YES", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o5", "outcome": "YES", "side": "buy", "priceCoin": 44, "qty": 4 },
+          { "id": "o6", "outcome": "NO", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o7", "outcome": "NO", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o8", "outcome": "NO", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o9", "outcome": "NO", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o10", "outcome": "NO", "side": "buy", "priceCoin": 44, "qty": 4 }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": "34×2 33×4 32×5 31×4 30×5"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": "34×2 33×4 32×4"
+        },
+        "changes": {
+          "cancel": "o1×4 o2×4 o3×4 o4×4 o5×4 o6×4 o7×4 o8×4 o9×4 o10×4",
+          "place": "YES buy 63×2, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, NO buy 34×2, NO buy 33×4, NO buy 32×4"
+        }
+      }
+    },
+    {
+      "name": "reduce stage (60 NO): its own ladder already posted",
+      "input": {
+        "book": { "coin": "7000", "yesQty": 0, "noQty": 60, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          { "id": "r1", "outcome": "YES", "side": "buy", "priceCoin": 63, "qty": 2 },
+          { "id": "r2", "outcome": "YES", "side": "buy", "priceCoin": 62, "qty": 5 },
+          { "id": "r3", "outcome": "YES", "side": "buy", "priceCoin": 61, "qty": 4 },
+          { "id": "r4", "outcome": "YES", "side": "buy", "priceCoin": 60, "qty": 4 },
+          { "id": "r5", "outcome": "YES", "side": "buy", "priceCoin": 59, "qty": 4 },
+          { "id": "r6", "outcome": "NO", "side": "buy", "priceCoin": 34, "qty": 2 },
+          { "id": "r7", "outcome": "NO", "side": "buy", "priceCoin": 33, "qty": 4 },
+          { "id": "r8", "outcome": "NO", "side": "buy", "priceCoin": 32, "qty": 4 }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": "34×2 33×4 32×5 31×4 30×5"
+        },
+        "plan": {
+          "stage": "reduce",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": "34×2 33×4 32×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": ""
+        }
+      }
+    },
+    {
+      "name": "opening ladder with its first two orders pending a cancel",
+      "input": {
+        "book": { "coin": "10000", "yesQty": 0, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          {
+            "id": "o1",
+            "outcome": "YES",
+            "side": "buy",
+            "priceCoin": 48,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o2",
+            "outcome": "YES",
+            "side": "buy",
+            "priceCoin": 47,
+            "qty": 4,
+            "cancelPending": true
+          },
+          { "id": "o3", "outcome": "YES", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o4", "outcome": "YES", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o5", "outcome": "YES", "side": "buy", "priceCoin": 44, "qty": 4 },
+          { "id": "o6", "outcome": "NO", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "o7", "outcome": "NO", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "o8", "outcome": "NO", "side": "buy", "priceCoin": 46, "qty": 4 },
+          { "id": "o9", "outcome": "NO", "side": "buy", "priceCoin": 45, "qty": 4 },
+          { "id": "o10", "outcome": "NO", "side": "buy", "priceCoin": 44, "qty": 4 }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": ""
+        }
+      }
+    },
+    {
+      "name": "bot holds 10 NO, every opening order pending a cancel",
+      "input": {
+        "book": { "coin": "9500", "yesQty": 0, "noQty": 10, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          {
+            "id": "o1",
+            "outcome": "YES",
+            "side": "buy",
+            "priceCoin": 48,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o2",
+            "outcome": "YES",
+            "side": "buy",
+            "priceCoin": 47,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o3",
+            "outcome": "YES",
+            "side": "buy",
+            "priceCoin": 46,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o4",
+            "outcome": "YES",
+            "side": "buy",
+            "priceCoin": 45,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o5",
+            "outcome": "YES",
+            "side": "buy",
+            "priceCoin": 44,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o6",
+            "outcome": "NO",
+            "side": "buy",
+            "priceCoin": 48,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o7",
+            "outcome": "NO",
+            "side": "buy",
+            "priceCoin": 47,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o8",
+            "outcome": "NO",
+            "side": "buy",
+            "priceCoin": 46,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o9",
+            "outcome": "NO",
+            "side": "buy",
+            "priceCoin": 45,
+            "qty": 4,
+            "cancelPending": true
+          },
+          {
+            "id": "o10",
+            "outcome": "NO",
+            "side": "buy",
+            "priceCoin": 44,
+            "qty": 4,
+            "cancelPending": true
+          }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "51×2 50×4 49×4 48×4 47×4",
+          "noBids": "46×2 45×4 44×4 43×4 42×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "",
+          "noBids": ""
+        },
+        "changes": {
+          "cancel": "",
+          "place": ""
+        }
+      }
+    },
+    {
+      "name": "little Coin left (300) at an even book",
+      "input": {
+        "book": { "coin": "300", "yesQty": 0, "noQty": 0, "invested": "300", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "48×4 47×2",
+          "noBids": ""
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 48×4, YES buy 47×2"
+        }
+      }
+    },
+    {
+      "name": "little Coin left (300) holding 30 NO",
+      "input": {
+        "book": { "coin": "300", "yesQty": 0, "noQty": 30, "invested": "1800", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "56×2 55×4 54×4 53×4 52×4",
+          "noBids": "41×2 40×4 39×5 38×4 37×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "56×2 55×3",
+          "noBids": ""
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 56×2, YES buy 55×3"
+        }
+      }
+    },
+    {
+      "name": "both sides held (5 YES, 5 NO) at an even d",
+      "input": {
+        "book": { "coin": "9500", "yesQty": 5, "noQty": 5, "invested": "10000", "recovered": "0" },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "48×4 47×4 46×4 45×4 44×4",
+          "noBids": "48×4 47×4 46×4 45×4 44×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+        }
+      }
+    },
+    {
+      "name": "a sell order and an off-grid price among the live orders",
+      "input": {
+        "book": { "coin": "9800", "yesQty": 4, "noQty": 0, "invested": "10000", "recovered": "0" },
+        "liveOrders": [
+          { "id": "s1", "outcome": "YES", "side": "sell", "priceCoin": 60, "qty": 2 },
+          { "id": "x1", "outcome": "NO", "side": "buy", "priceCoin": 3, "qty": 1 },
+          { "id": "ko1", "outcome": "YES", "side": "buy", "priceCoin": 48, "qty": 4 },
+          { "id": "ko2", "outcome": "YES", "side": "buy", "priceCoin": 47, "qty": 4 },
+          { "id": "ko3", "outcome": "YES", "side": "buy", "priceCoin": 46, "qty": 4 }
+        ]
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "47×4 46×4 45×4 44×4 43×4",
+          "noBids": "49×4 48×4 47×4 46×4 45×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "noBids",
+          "yesBids": "47×4 46×4 45×4 44×4 43×4",
+          "noBids": "49×4 48×4 47×4 46×4 45×4"
+        },
+        "changes": {
+          "cancel": "x1×1 s1×2 ko1×4",
+          "place": "NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, YES buy 45×4, YES buy 44×4, YES buy 43×4"
+        }
+      }
+    },
+    {
+      "name": "past L with a lowered L (2000) holding 60 NO",
+      "input": {
+        "book": { "coin": "7000", "yesQty": 0, "noQty": 60, "invested": "10000", "recovered": "0" },
+        "liveOrders": [],
+        "limits": { "maxLoss": "2000", "reduceAtBp": 7000, "haltAtBp": 9000, "reduceRatioBp": 5000 }
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": "34×2 33×4 32×5 31×4 30×5"
+        },
+        "plan": {
+          "stage": "halt",
+          "overLimit": true,
+          "first": "yesBids",
+          "yesBids": "63×2 62×5 61×4 60×4 59×4",
+          "noBids": ""
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 63×2, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4"
+        }
+      }
+    },
+    {
+      "name": "some Coin already recovered to the vault",
+      "input": {
+        "book": {
+          "coin": "6000",
+          "yesQty": 0,
+          "noQty": 20,
+          "invested": "10000",
+          "recovered": "3000"
+        },
+        "liveOrders": []
+      },
+      "output": {
+        "ladder": {
+          "yesBids": "53×4 52×4 51×4 50×4 49×4",
+          "noBids": "43×4 42×4 41×4 40×4 39×4"
+        },
+        "plan": {
+          "stage": "normal",
+          "overLimit": false,
+          "first": "yesBids",
+          "yesBids": "53×4 52×4 51×4 50×4 49×4",
+          "noBids": "43×4 42×4 41×4 40×4 39×4"
+        },
+        "changes": {
+          "cancel": "",
+          "place": "YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, NO buy 43×4, NO buy 42×4, NO buy 41×4, NO buy 40×4, NO buy 39×4"
+        }
+      }
+    }
+  ]
+}
