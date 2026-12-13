@@ -238,6 +238,84 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     expect(await ledgerSupply(t.db)).toEqual(before);
   });
 
+  it('keeps the M15 운영 규칙 표시 of the version the market opened with through every control version (#410)', async () => {
+    // An unmarked market — production's 547 are (M15-Q6) — stays unmarked, a marked one marked.
+    for (const m15Rules of [false, true]) {
+      const { market } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules });
+      await fundTestTreasury(t.db, 2000n);
+      await approve(
+        (
+          await request(market.id, {
+            action: 'settings',
+            settings: { maxLossCoin: '4000', levels: 2, quantity: 4, safetyTicks: 2 },
+          })
+        ).id,
+      );
+      await approve((await request(market.id, increase())).id);
+      const versions = await t.db
+        .select({
+          version: marketLiquidityVersions.version,
+          m15Rules: marketLiquidityVersions.m15Rules,
+        })
+        .from(marketLiquidityVersions)
+        .where(eq(marketLiquidityVersions.marketId, market.id))
+        .orderBy(marketLiquidityVersions.version);
+      expect(versions).toEqual([1, 2, 3].map((version) => ({ version, m15Rules })));
+    }
+  });
+
+  it('refuses, in the database, a control version that adds or drops the marker (#410, migration 0097)', async () => {
+    for (const m15Rules of [false, true]) {
+      const { market } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules });
+      const r = await request(market.id, {
+        action: 'settings',
+        settings: { maxLossCoin: '4000', levels: 2, quantity: 4, safetyTicks: 2 },
+      });
+      const before = await state(market.id);
+      // The control's own writes, but its version insert flips the marker, as a raw writer might.
+      const error = await t.db
+        .transaction(async (tx) => {
+          const flipping = new Proxy(tx, {
+            get(target, key, receiver) {
+              if (key !== 'insert') return Reflect.get(target, key, receiver) as unknown;
+              return (table: unknown) => {
+                const insert = target.insert(table as typeof marketLiquidityVersions);
+                if (table !== marketLiquidityVersions) return insert;
+                return {
+                  values: (row: typeof marketLiquidityVersions.$inferInsert) =>
+                    insert.values({ ...row, m15Rules: !row.m15Rules }),
+                };
+              };
+            },
+          });
+          const [row] = await tx
+            .select()
+            .from(approvalRequests)
+            .where(eq(approvalRequests.id, r.id));
+          await lockMarket(tx, row!.targetId!);
+          await lockAdminRoles(tx, 'shared');
+          await tx
+            .update(approvalRequests)
+            .set({
+              status: 'approved',
+              decidedBy: decider,
+              decisionReason: '독립 검토 완료',
+              decidedAt: await clockTimestamp(tx),
+            })
+            .where(eq(approvalRequests.id, r.id));
+          return applyMarketMakerControl(flipping, { approvalId: r.id });
+        })
+        .then(
+          () => undefined,
+          (caught: unknown) => caught as { cause?: { message?: string } },
+        );
+      expect(error?.cause?.message).toMatch(
+        /a control version keeps the market's M15 rules marker/,
+      );
+      expect(await state(market.id)).toEqual(before);
+    }
+  });
+
   it('transfers exactly the fixed additional capital once, preserving issue totals and evidence', async () => {
     const market = await opened();
     await fundTestTreasury(t.db, 2000n);

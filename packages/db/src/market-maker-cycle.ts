@@ -5,9 +5,9 @@ import {
   ORDER_FILLED_NOTIFICATION,
   RELEASE_SETTINGS,
   isOrderIntakeOpen,
-  quoteLadder,
-  planBotQuotes,
+  planMarketMakerQuotes,
   reconcileBotQuotes,
+  runsM15Rules,
   type Outcome,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
@@ -214,16 +214,16 @@ export async function runMarketMakerCycle(
     if (!isOrderIntakeOpen(accepting)) return await finish('waiting', 'intake_closed');
     snapshot = await readMarketMakerRiskSnapshot(tx, marketId);
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
-    const limits = { ...snapshot.limits, ...stages.settings };
-    const ladder = quoteLadder(snapshot.book.noQty - snapshot.book.yesQty, config, CONTRACT_TERMS);
-    const target = planBotQuotes(
-      ladder,
-      snapshot.book,
-      snapshot.liveOrders,
-      config.quantity,
-      limits,
-      CONTRACT_TERMS,
-    );
+    // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
+    // liquidity version carries the M15 운영 규칙 표시, and none is built yet.
+    const { plan: target } = planMarketMakerQuotes({
+      settings: config,
+      book: snapshot.book,
+      liveOrders: snapshot.liveOrders,
+      limits: { ...snapshot.limits, ...stages.settings },
+      terms: CONTRACT_TERMS,
+      m15Rules: runsM15Rules(config),
+    });
     const changes = reconcileBotQuotes(target, snapshot.liveOrders);
     // The pure diff can trim a partial remainder; storage only cancels whole orders. Cancel
     // each affected row completely, then recalculate what this SAME target still lacks.

@@ -64,7 +64,8 @@ export async function readMarketLiquidityHistory(
  * `content_version` one up in the same UPDATE), which the caller's record names. A draft or a
  * market in REVIEW takes one (#404, ADR-0226; M15-D10 — migration 0093 admits REVIEW beside the
  * draft): an approved SCHEDULED market is first released to REVIEW by the caller, in the same
- * transaction, and any other status is `non_draft`.
+ * transaction, and any other status is `non_draft`. The version's 'M15 운영 규칙' 표시 is chosen here
+ * only (#410, ADR-0232): an OPEN market's control version carries its current one (migration 0097).
  */
 export async function setMarketLiquidity(
   tx: Writer,
@@ -72,6 +73,13 @@ export async function setMarketLiquidity(
     marketId: string;
     actorId: string;
     settings: MarketLiquiditySettingsInput;
+    /**
+     * The version's 'M15 운영 규칙' 표시 (#410, ADR-0232): the admin's choice. Absent, a later version
+     * keeps the current one's and a first version is unmarked (today's rules) — so a caller that
+     * does not know the field neither adds nor drops it (ADR-0232 I-2). A version that changes only
+     * this is a new version too.
+     */
+    m15Rules?: boolean;
     baseVersion: number | null;
     reason: string;
   },
@@ -101,8 +109,10 @@ export async function setMarketLiquidity(
     throw new MarketLiquidityError('non_draft');
   if (market.currentLiquidityVersion !== input.baseVersion) throw new MarketLiquidityError('stale');
   const current = await readMarketMakerConfig(tx, input.marketId);
+  const m15Rules = input.m15Rules ?? current?.m15Rules ?? false;
   if (
     current &&
+    current.m15Rules === m15Rules &&
     (Object.keys(settings) as (keyof typeof settings)[]).every(
       (key) => current[key] === settings[key],
     )
@@ -115,6 +125,7 @@ export async function setMarketLiquidity(
       marketId: input.marketId,
       version: (market.currentLiquidityVersion ?? 0) + 1,
       ...settings,
+      m15Rules,
       reason: input.reason,
       createdBy: input.actorId,
       createdAt: now,

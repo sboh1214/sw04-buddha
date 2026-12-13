@@ -317,6 +317,8 @@ export interface SeedMarketPrepareInput {
   /** An ISO instant (`storableInstantSchema`); one already past opens the market at its approval. */
   scheduledOpenAt: string;
   settings: MarketLiquiditySettingsInput;
+  /** The version's 'M15 운영 규칙' 표시, the admin's choice for the chunk (#410, ADR-0232). */
+  m15Rules: boolean;
   /** The liquidity version's reason, and the 되돌리기's of a seed 개장 예정 market (ADR-0227). */
   reason: string;
 }
@@ -2543,12 +2545,15 @@ export class MarketAdminService {
           })
         : null;
     const before = await readMarketMakerConfig(tx, id);
+    // #410 (ADR-0232): the 'M15 운영 규칙' 표시 is the admin's choice with this version; absent, it
+    // is the current version's, and unmarked (today's rules) for a first version (I-2).
     const version = await setMarketLiquidity(tx, {
       marketId: id,
       actorId: adminId,
       baseVersion: body.baseVersion,
       reason: body.reason,
       settings: body.settings,
+      ...(body.m15Rules === undefined ? {} : { m15Rules: body.m15Rules }),
     }).catch((error: unknown) => {
       if (!(error instanceof MarketLiquidityError)) throw error;
       switch (error.code) {
@@ -2578,6 +2583,7 @@ export class MarketAdminService {
             budgetCoin: serializeCoinAmount(body.settings.budgetCoin),
             maxLossCoin: serializeCoinAmount(body.settings.maxLossCoin),
           },
+          m15Rules: version.m15Rules,
         },
         reason: body.reason,
         // `setMarketLiquidity` made the next 내용 버전 in its UPDATE, under this lock (#399).
@@ -2699,7 +2705,12 @@ export class MarketAdminService {
           tx,
           adminId,
           marketId,
-          { settings: input.settings, baseVersion: null, reason: input.reason },
+          {
+            settings: input.settings,
+            m15Rules: input.m15Rules,
+            baseVersion: null,
+            reason: input.reason,
+          },
           mark,
         );
         const submitted = await this.submitIn(tx, adminId, marketId, mark);

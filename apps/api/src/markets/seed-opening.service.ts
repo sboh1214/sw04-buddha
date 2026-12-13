@@ -232,6 +232,7 @@ export class SeedOpeningService {
           batchId: body.batchId,
           scheduledOpenAt: body.scheduledOpenAt,
           settings: body.settings,
+          m15Rules: body.m15Rules ?? false,
           reason: body.reason,
         });
         results.push(

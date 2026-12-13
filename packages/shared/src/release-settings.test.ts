@@ -17,6 +17,7 @@ import {
   MARKET_VISITS_RETENTION_SETTING,
   NOTIFICATIONS_RETENTION_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+  MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_ALERT_INTERVAL_SETTING,
@@ -77,6 +78,52 @@ const window = defineReleaseSetting({
   schema: z.object({ from: z.number().int(), to: z.number().int() }).strict(),
   approval: { group: 'observation' },
 });
+
+/**
+ * The registry as #410 found it (ADR-0232 결정 6), never edited: a key outside it was registered
+ * by an M15 rule's PR, and the test of the three risk stages below asks it to declare itself.
+ */
+const REGISTERED_BEFORE_M15_RULES: readonly string[] = [
+  'grant.start_coin',
+  'grant.regrant_threshold_coin',
+  'grant.regrant_amount_coin',
+  'grant.regrant_wait_hours',
+  'grant.regrant_period_days',
+  'grant.regrant_period_limit',
+  'grant.regrant_total_cap_coin',
+  'market.lead_close_gap',
+  'market.dispute_window',
+  'order.accepting',
+  'order.rate_limit',
+  'order.price_protection_ticks',
+  'market_maker.default_budget_coin',
+  'market_maker.default_max_loss_coin',
+  'market_maker.default_b',
+  'market_maker.default_levels',
+  'market_maker.default_quantity',
+  'market_maker.default_safety_ticks',
+  'market_maker.reduce_at_bp',
+  'market_maker.halt_at_bp',
+  'market_maker.reduce_ratio_bp',
+  'market_maker.concentration_top_n',
+  'trading_anomaly.pair_min_fills',
+  'trading_anomaly.pair_window_seconds',
+  'trading_anomaly.pair_lookback_seconds',
+  'trading_anomaly.round_trip_min_pairs',
+  'trading_anomaly.round_trip_window_seconds',
+  'trading_anomaly.round_trip_lookback_seconds',
+  'price_alert.threshold_pp',
+  'price_alert.interval_hours',
+  'retention.consent_records',
+  'retention.phone_verification_records',
+  'retention.deleted_posts',
+  'retention.moderation_records',
+  'retention.removed_profile_items',
+  'retention.market_proposals',
+  'retention.notifications',
+  'retention.market_visits',
+  'retention.expired_sessions',
+];
 
 describe('release settings registry', () => {
   it('ships the items the issues that use them registered: the start grant (#70), the re-grant (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and price-protection width (#119), the price alerts’ two (#146) and the retention periods (#184, #77)', () => {
@@ -665,6 +712,37 @@ describe('release settings registry', () => {
         /approval rule/,
       );
     }
+  });
+
+  it('holds the opening and stops the bot on a 미정 key of the three risk stages only (ADR-0124 결정 4, #410 ADR-0232)', () => {
+    // The keys whose 미정 or wrong combination holds the opening and stops bot quotes: the three.
+    const halting = [
+      'market_maker.reduce_at_bp',
+      'market_maker.halt_at_bp',
+      'market_maker.reduce_ratio_bp',
+    ];
+    expect(MARKET_MAKER_STAGE_SETTINGS.map((definition) => definition.key)).toEqual(halting);
+    // Every key registered after #410 is an M15 key, whatever its name (ADR-0215 결정 7's names
+    // are working names), and keeps today's behaviour while 미정 (M15-D6): a PR that registers
+    // one adds it to M15_KEEPS_TODAY, never to the three — and a per-market or per-quote M15
+    // rule reads it only for a market with the M15 운영 규칙 표시 (`runsM15Rules`).
+    const M15_KEEPS_TODAY: readonly string[] = [];
+    expect(
+      [...RELEASE_SETTINGS.keys()].filter((key) => !REGISTERED_BEFORE_M15_RULES.includes(key)),
+    ).toEqual([...M15_KEEPS_TODAY]);
+    // Of the keys before it, the market maker ones other than the three keep today's behaviour
+    // too: the six liquidity suggestions fill only an empty form (#72) and the concentration is
+    // an observation (#182).
+    const keepsToday = [
+      ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map((definition) => definition.key),
+      MARKET_MAKER_CONCENTRATION_TOP_N_SETTING.key,
+    ];
+    expect(
+      REGISTERED_BEFORE_M15_RULES.filter(
+        (key) => /^(market_maker|realtime)\./.test(key) && !halting.includes(key),
+      ).sort(),
+    ).toEqual([...keepsToday].sort());
+    expect([...keepsToday, ...M15_KEEPS_TODAY].filter((key) => halting.includes(key))).toEqual([]);
   });
 
   it('records the change as its own admin action type', () => {

@@ -1108,6 +1108,13 @@ export const copy = {
   marketLiquidityStale:
     '설정 버전이나 시장 상태가 바뀌었습니다. 창을 닫고 최신 내용을 확인한 뒤 다시 열어 주세요.',
   marketLiquidityUnchanged: '지금의 설정과 같습니다.',
+  // #410 (ADR-0232; ADR-0215 I-13): the liquidity version's 'M15 운영 규칙' 표시.
+  marketLiquidityM15Rules: 'M15 운영 규칙',
+  marketLiquidityM15RulesOn: '적용',
+  marketLiquidityM15RulesOff: '적용 안 함',
+  marketLiquidityM15RulesChoice: 'M15 운영 규칙 적용',
+  marketLiquidityM15RulesHint:
+    '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 규칙 값이 정해지지 않은 동안에는 지금과 똑같이 움직입니다. 개장한 뒤에는 바꿀 수 없습니다.',
   errMarketLiquidityCoin: '0보다 큰 정수 Coin을 입력해 주세요.',
   errMarketLiquidityMaxLoss: '배정 예산 A 이하의 양의 정수 Coin을 입력해 주세요.',
   errMarketLiquidityB: '허용 범위의 양수를 입력해 주세요.',
@@ -6636,6 +6643,10 @@ export const copy = {
   adminSeedOpeningLiquidity: '유동성 설정',
   adminSeedOpeningLiquidityHint:
     '모든 시장에 같은 값이 설정 버전 1로 들어갑니다. 출시 설정에 표준값이 있으면 미리 채워집니다.',
+  // #410 (ADR-0232 I-1): the bulk prepare's 'M15 운영 규칙' 표시 is final once prepared — a batch
+  // market in review takes no new liquidity version (ADR-0226 I-9), so the hint says so.
+  adminSeedOpeningM15RulesHint:
+    '고르면 묶음의 모든 시장의 설정 버전 1에 기록되어 그 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 규칙 값이 정해지지 않은 동안에는 지금과 똑같이 움직입니다. 준비한 시장은 검수 중에 새 유동성 설정을 받지 않으므로, 준비한 뒤 표시를 고치려면 승인 전에 시장마다 반려하거나 되돌려 하나씩 다시 검수해야 합니다. 연 시장은 고칠 수 없습니다. 재초기화 전에는 고르지 않고, 재초기화 뒤에는 고릅니다.',
   adminSeedOpeningReasonHint:
     '시장마다 유동성 설정의 사유로(개장 예정 시장은 되돌리기의 사유로도) 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
   adminSeedOpeningTreasuryNeed: '필요한 금고 {need} (시장 {n}개 × 배정 예산 + 예비분 {reserve})',

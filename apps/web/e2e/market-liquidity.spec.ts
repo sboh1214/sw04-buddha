@@ -164,6 +164,8 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     expect(first.status()).toBe(200);
     expect(first.request().postDataJSON()).toEqual({
       settings: TEST_MARKET_LIQUIDITY,
+      // Unchecked unless the admin checks it (#410, ADR-0232).
+      m15Rules: false,
       baseVersion: null,
       reason: reason1,
       expectedAccountId: await accountIdOf(admin),
@@ -275,12 +277,105 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
       'budgetCoin',
       'maxLossCoin',
       'safetyTicks',
+      'm15Rules',
       reason1,
       reason2,
     ]) {
       expect(JSON.stringify(publicMarket)).not.toContain(secret);
       expect(html).not.toContain(secret);
     }
+  });
+
+  test("새 설정 버전에서 'M15 운영 규칙'을 고르면 그 버전에 기록되고 상세·검수 화면에서 읽기로만 보인다 (#410)", async ({
+    page,
+    admin,
+  }) => {
+    const market = await createDraftMarket(admin, { liquidity: false });
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await page.goto(`/admin/markets/${market.id}`);
+    // No version yet: the card says so rather than guess the 표시.
+    await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
+      copy.adminMarketOperationsNone,
+    );
+    await page.getByTestId('market-liquidity-edit').click();
+    const dialog = page.getByTestId('market-liquidity-dialog');
+    await expect(dialog).toBeVisible();
+    const box = dialog.getByTestId('market-liquidity-m15-rules');
+    await expect(box).toHaveAttribute('data-state', 'unchecked');
+    await expect(dialog).toContainText(copy.marketLiquidityM15RulesHint);
+    const reason1 = `M15운영규칙을고릅니다${market.tag}`;
+    await fillSettings(page, TEST_MARKET_LIQUIDITY, reason1);
+    await box.click();
+    await expect(box).toHaveAttribute('data-state', 'checked');
+    const firstSave = saveResponse(page, market.id);
+    await page.getByTestId('market-liquidity-dialog-confirm').click();
+    const first = await firstSave;
+    expect(first.status()).toBe(200);
+    expect(first.request().postDataJSON()).toMatchObject({ m15Rules: true, baseVersion: null });
+    await expect(page.getByTestId('market-liquidity-current-version')).toContainText('1');
+    await expect(page.getByTestId('liquidity-current-m15Rules')).toContainText(
+      copy.marketLiquidityM15RulesOn,
+    );
+    await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
+      copy.marketLiquidityM15RulesOn,
+    );
+
+    // The 표시 alone is a new version: the dialog starts from the current one's, and the same
+    // settings with it unchanged are refused before anything is sent.
+    await page.getByTestId('market-liquidity-edit').click();
+    await expect(box).toHaveAttribute('data-state', 'checked');
+    const reason2 = `M15운영규칙을뺍니다${market.tag}`;
+    await page.getByTestId('market-liquidity-reason').fill(reason2);
+    await expect(dialog).toContainText(copy.marketLiquidityUnchanged);
+    await expect(page.getByTestId('market-liquidity-dialog-confirm')).toBeDisabled();
+    await box.click();
+    await expect(box).toHaveAttribute('data-state', 'unchecked');
+    const secondSave = saveResponse(page, market.id);
+    await page.getByTestId('market-liquidity-dialog-confirm').click();
+    const second = await secondSave;
+    expect(second.status()).toBe(200);
+    expect(second.request().postDataJSON()).toMatchObject({
+      settings: TEST_MARKET_LIQUIDITY,
+      m15Rules: false,
+      baseVersion: 1,
+    });
+    await expect(page.getByTestId('market-liquidity-current-version')).toContainText('2');
+    await expect(page.getByTestId('liquidity-history-2-m15Rules')).toContainText(
+      copy.marketLiquidityM15RulesOff,
+    );
+    await expect(page.getByTestId('liquidity-history-1-m15Rules')).toContainText(
+      copy.marketLiquidityM15RulesOn,
+    );
+    // The 표시 is chosen in the dialog only: nowhere else on the page.
+    await expect(page.getByTestId('market-liquidity-m15-rules')).toHaveCount(0);
+
+    // Chosen again, then submitted: the 질문 검토 화면's 운영 설정 reads it.
+    await page.getByTestId('market-liquidity-edit').click();
+    await box.click();
+    await page.getByTestId('market-liquidity-reason').fill(`다시고릅니다${market.tag}`);
+    const thirdSave = saveResponse(page, market.id);
+    await page.getByTestId('market-liquidity-dialog-confirm').click();
+    expect((await thirdSave).status()).toBe(200);
+    await expect(page.getByTestId('market-liquidity-current-version')).toContainText('3');
+    await page.getByTestId('market-review-submit').click();
+    await expect(page.getByTestId('market-detail-status')).toHaveText(copy.marketStatusReview);
+    await page.getByTestId('market-review-screen-link').click();
+    await expect(page).toHaveURL(`/admin/markets/reviews/${market.id}`);
+    await expect(page.getByTestId('market-operations-bot-version')).toContainText('v3');
+    await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
+      copy.marketLiquidityM15RulesOn,
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    const stored = await read(admin, market.id);
+    expect(stored.liquidity.history.map((row) => [row.version, row.m15Rules])).toEqual([
+      [3, true],
+      [2, false],
+      [1, true],
+    ]);
   });
 
   test('다른 관리자의 최신 버전을 덮지 않고 계정이 바뀐 탭의 저장을 거절한다', async ({

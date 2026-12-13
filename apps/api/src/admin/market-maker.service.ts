@@ -8,9 +8,7 @@ import {
 } from '@buddha/db';
 import {
   isOrderIntakeOpen,
-  MARKET_MAKER_REDUCE_AT_BP_SETTING,
-  MARKET_MAKER_HALT_AT_BP_SETTING,
-  MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
+  MARKET_MAKER_STAGE_SETTINGS,
   marketMakerStageSettings,
   ORDER_ACCEPTING_SETTING,
   type AdminMarketMaker,
@@ -60,10 +58,13 @@ export class AdminMarketMakerService {
       .select()
       .from(schema.marketMakerRecallAttempts)
       .where(eq(schema.marketMakerRecallAttempts.marketId, marketId));
+    // The three risk stages of ADR-0124 결정 4, from the one list of the keys whose 미정 holds the
+    // bot (#410, ADR-0232 결정 6): no M15 key is read here.
+    const [reduceAt, haltAt, reduceRatio] = MARKET_MAKER_STAGE_SETTINGS;
     const readings = {
-      reduceAtBp: await this.settings.get(MARKET_MAKER_REDUCE_AT_BP_SETTING, tx),
-      haltAtBp: await this.settings.get(MARKET_MAKER_HALT_AT_BP_SETTING, tx),
-      reduceRatioBp: await this.settings.get(MARKET_MAKER_REDUCE_RATIO_BP_SETTING, tx),
+      reduceAtBp: await this.settings.get(reduceAt, tx),
+      haltAtBp: await this.settings.get(haltAt, tx),
+      reduceRatioBp: await this.settings.get(reduceRatio, tx),
     };
     const stage = marketMakerStageSettings(readings);
     const intake = await this.settings.get(ORDER_ACCEPTING_SETTING, tx);

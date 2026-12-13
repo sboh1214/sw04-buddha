@@ -2,6 +2,7 @@ import { MAX_COIN_AMOUNT, ORDER_QTY_MAX } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   check,
   doublePrecision,
   integer,
@@ -28,6 +29,15 @@ export const marketLiquidityVersions = pgTable(
     levels: bigint({ mode: 'number' }).notNull(),
     quantity: integer().notNull(),
     safetyTicks: bigint({ mode: 'number' }).notNull(),
+    /**
+     * 'M15 운영 규칙' 표시 (#410, ADR-0232): the market runs the per-market and per-quote market
+     * maker and realtime rules of M15 (N07 — `runsM15Rules` of @buddha/shared asks). An admin
+     * chooses it with a new version on a draft or in review, as every other value here; an OPEN
+     * market's control version (ADR-0127) carries the current one's (migration 0097). False on
+     * every version before 0097 — production's 547 demo markets' among them (M15-Q6) — with no
+     * backfill.
+     */
+    m15Rules: boolean().notNull().default(false),
     reason: text().notNull(),
     createdBy: text()
       .notNull()

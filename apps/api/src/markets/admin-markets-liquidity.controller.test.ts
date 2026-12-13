@@ -153,11 +153,89 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     expect(audit.map((row) => row.payload)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          liquidity: { beforeVersion: 1, afterVersion: 2, settings: { ...settings, b: 150 } },
+          liquidity: {
+            beforeVersion: 1,
+            afterVersion: 2,
+            settings: { ...settings, b: 150 },
+            m15Rules: false,
+          },
           reason: '곡선 기울기를 다시 검토했다',
         }),
       ]),
     );
+  });
+
+  it("records the 'M15 운영 규칙' 표시 an admin chooses with a new version, and opens with it (#410)", async () => {
+    const market = await draft();
+    // Unmarked unless chosen (today's rules), as every version before migration 0097.
+    const first = await save(market.id);
+    expect(first.statusCode).toBe(200);
+    expect(detail(first).liquidity.current).toMatchObject({ version: 1, m15Rules: false });
+    // The marker alone is a new version, by one admin with the version's reason (M15-Q7).
+    const marked = await save(market.id, {
+      baseVersion: 1,
+      m15Rules: true,
+      reason: '재초기화 뒤 시장이라 M15 운영 규칙을 고른다',
+    });
+    expect(marked.statusCode).toBe(200);
+    expect(detail(marked).liquidity.current).toMatchObject({
+      version: 2,
+      m15Rules: true,
+      createdBy: { id: editor.id },
+      reason: '재초기화 뒤 시장이라 M15 운영 규칙을 고른다',
+    });
+    expect(detail(marked).liquidity.history.map((row) => [row.version, row.m15Rules])).toEqual([
+      [2, true],
+      [1, false],
+    ]);
+    expect(error(await save(market.id, { baseVersion: 2, m15Rules: true }))).toMatchObject({
+      details: [{ path: ['settings'], message: 'unchanged' }],
+    });
+    expect(error(await save(market.id, { baseVersion: 2, m15Rules: 'yes' }))).toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    // A client that leaves it out (a script, a stale screen) keeps the current version's marker
+    // (ADR-0232 I-2): the same settings are unchanged, new ones a version that is still marked.
+    expect(error(await save(market.id, { baseVersion: 2 }))).toMatchObject({
+      details: [{ path: ['settings'], message: 'unchanged' }],
+    });
+    const kept = await save(market.id, { baseVersion: 2, settings: { ...settings, b: 150 } });
+    expect(kept.statusCode).toBe(200);
+    expect(detail(kept).liquidity.current).toMatchObject({ version: 3, m15Rules: true });
+    expect((await versions(market.id)).map((row) => row.m15Rules).sort()).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    const audit = await t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.targetId, market.id));
+    expect(audit.map((row) => row.payload)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          liquidity: { beforeVersion: 1, afterVersion: 2, settings, m15Rules: true },
+        }),
+        expect.objectContaining({
+          liquidity: {
+            beforeVersion: 2,
+            afterVersion: 3,
+            settings: { ...settings, b: 150 },
+            m15Rules: true,
+          },
+        }),
+      ]),
+    );
+    // Reviewed and opened, the market keeps the version it was approved with, marker and all.
+    const submitted = await submit(market.id);
+    expect(submitted.statusCode).toBe(200);
+    await prepareMarketMakerOpening(t.db, market.id);
+    const opened = await approve(detail(submitted));
+    expect(opened.statusCode).toBe(200);
+    expect(detail(opened)).toMatchObject({
+      status: 'open',
+      liquidity: { openedVersion: 3, current: { version: 3, m15Rules: true } },
+    });
   });
 
   it('serializes competing first saves so exactly one version and audit survive', async () => {

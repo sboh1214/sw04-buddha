@@ -220,6 +220,11 @@ export const prepareSeedOpeningBodySchema = z
       .refine(uniqueIds, 'must be unique'),
     scheduledOpenAt: storableInstantSchema,
     settings: marketLiquiditySettingsInputSchema,
+    /**
+     * The 'M15 운영 규칙' 표시 every version 1 of the chunk records (#410, ADR-0232; ADR-0215 I-13
+     * 2): the admin's choice on screen, false when absent (today's rules).
+     */
+    m15Rules: z.boolean().optional(),
     reason: approvalReasonSchema,
     expectedAccountId: expectedAccountIdSchema,
   })
@@ -375,6 +380,8 @@ export const adminSeedOpeningReviewSchema = z
         levels: z.number().int(),
         quantity: z.number().int(),
         safetyTicks: z.number().int(),
+        /** Its 'M15 운영 규칙' 표시 (#410, ADR-0232). */
+        m15Rules: z.boolean(),
         reason: z.string(),
       })
       .nullable(),

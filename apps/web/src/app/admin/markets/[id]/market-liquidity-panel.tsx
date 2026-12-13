@@ -3,6 +3,7 @@
 import {
   Button,
   Card,
+  Checkbox,
   DataList,
   Field,
   HStack,
@@ -47,6 +48,7 @@ import {
   liquidityInitialForm,
   liquidityReleasesApproval,
   liquidityVersionChanged,
+  m15RulesText,
 } from '@/lib/market-liquidity';
 import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
@@ -73,9 +75,12 @@ export function MarketLiquidityPanel({ market }: { market: AdminMarket }) {
 export function LiquidityValues({
   settings,
   prefix,
+  m15Rules,
 }: {
   settings: MarketLiquiditySettings;
   prefix: string;
+  /** The version's 'M15 운영 규칙' 표시 (#410, ADR-0232), read-only; a row when given. */
+  m15Rules?: boolean;
 }) {
   return (
     <DataList.Root orientation={{ base: 'vertical', md: 'horizontal' }} size="sm">
@@ -93,6 +98,15 @@ export function LiquidityValues({
           </DataList.ItemValue>
         </DataList.Item>
       ))}
+      {m15Rules !== undefined && (
+        <DataList.Item
+          flexDirection={{ base: 'column', md: 'row' }}
+          data-testid={`${prefix}-m15Rules`}
+        >
+          <DataList.ItemLabel>{copy.marketLiquidityM15Rules}</DataList.ItemLabel>
+          <DataList.ItemValue>{m15RulesText(m15Rules)}</DataList.ItemValue>
+        </DataList.Item>
+      )}
     </DataList.Root>
   );
 }
@@ -150,7 +164,11 @@ export function LiquidityPanelBody({
             <Text fontWeight="medium" data-testid="market-liquidity-current-version">
               {copy.marketLiquidityCurrentVersion} {current.version}
             </Text>
-            <LiquidityValues settings={current} prefix="liquidity-current" />
+            <LiquidityValues
+              settings={current}
+              prefix="liquidity-current"
+              m15Rules={current.m15Rules}
+            />
           </Stack>
         )}
         {openedVersion !== null && (
@@ -196,6 +214,7 @@ export function LiquidityPanelBody({
                 <LiquidityValues
                   settings={version}
                   prefix={`liquidity-history-${version.version}`}
+                  m15Rules={version.m15Rules}
                 />
               </Stack>
             ))}
@@ -208,6 +227,8 @@ export function LiquidityPanelBody({
 
 export interface LiquidityWrite {
   settings: MarketLiquiditySettings;
+  /** The new version's 'M15 운영 규칙' 표시 (#410, ADR-0232), always sent as chosen. */
+  m15Rules: boolean;
   baseVersion: number | null;
   reason: string;
   by: string;
@@ -311,6 +332,9 @@ export function LiquidityDialog({
   // Keep this Shell mounted throughout loading, manual entry and save (focus restoration).
   if (form === null && defaults.isSuccess) setForm(liquidityInitialForm(null, defaults.data));
   const text = form?.text ?? liquidityTexts(null);
+  // #410 (ADR-0232): the version's 'M15 운영 규칙' 표시 — the current version's, unmarked for the
+  // first (an admin chooses it; ADR-0215 I-13).
+  const [m15Rules, setM15Rules] = useState(() => base?.m15Rules ?? false);
   const [reason, setReason] = useState('');
   const [sent, setSent] = useState<LiquidityText | null>(null);
   const [fieldError, setFieldError] = useState<{
@@ -328,17 +352,18 @@ export function LiquidityDialog({
     market.liquidity.current?.version ?? null,
     baseVersion,
   );
-  const draft = liquidityDraft(text, reason, base);
+  const draft = liquidityDraft(text, reason, base, m15Rules);
   const mutation = useMutation(
     liquidityWriteOptions({
       client: queryClient,
       marketId: market.id,
-      send: async ({ settings, baseVersion, reason, by }) =>
+      send: async ({ settings, m15Rules, baseVersion, reason, by }) =>
         unwrap(
           await api.POST('/api/v1/admin/markets/{id}/liquidity-settings', {
             params: { path: { id: market.id } },
             body: {
               settings,
+              m15Rules,
               baseVersion,
               reason,
               ...(releases ? { releaseApproval: true } : {}),
@@ -385,6 +410,7 @@ export function LiquidityDialog({
         setSent({ ...text });
         mutation.mutate({
           settings: draft.settings,
+          m15Rules,
           baseVersion,
           reason: draft.reason,
           by: operatorId,
@@ -430,6 +456,11 @@ export function LiquidityDialog({
               : null)
           }
         />
+        <LiquidityM15RulesField
+          checked={m15Rules}
+          onChange={setM15Rules}
+          disabled={form === null || mutation.isPending || changed || operatorId === undefined}
+        />
         <ReasonField
           testId="market-liquidity-reason"
           label={copy.marketLiquidityReason}
@@ -470,4 +501,40 @@ export function LiquidityFields({
       </Field.ErrorText>
     </Field.Root>
   ));
+}
+
+/**
+ * The 'M15 운영 규칙' 표시 of the version being made (#410, ADR-0232): a checkbox, unchecked unless
+ * the admin checks it (ADR-0215 I-13 2) — the single dialog's and the seed bulk prepare's, which
+ * gives its own hint (a prepared market takes no new version, ADR-0232 I-1).
+ */
+export function LiquidityM15RulesField({
+  checked,
+  onChange,
+  disabled,
+  testId = 'market-liquidity-m15-rules',
+  hint = copy.marketLiquidityM15RulesHint,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled: boolean;
+  testId?: string;
+  hint?: string;
+}) {
+  return (
+    <Field.Root>
+      <Checkbox.Root
+        checked={checked}
+        onCheckedChange={(details) => onChange(details.checked === true)}
+        disabled={disabled}
+        data-testid={testId}
+        alignItems="start"
+      >
+        <Checkbox.HiddenInput />
+        <Checkbox.Control />
+        <Checkbox.Label>{copy.marketLiquidityM15RulesChoice}</Checkbox.Label>
+      </Checkbox.Root>
+      <Field.HelperText data-testid={`${testId}-hint`}>{hint}</Field.HelperText>
+    </Field.Root>
+  );
 }

@@ -204,10 +204,13 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
         marketIds: string[];
         scheduledOpenAt: string;
         settings: unknown;
+        m15Rules: boolean;
         reason: string;
         expectedAccountId: string;
       };
       expect(sent.batchId).toMatch(UUID);
+      // Left unchecked, as for a seed market before the reset (#410, ADR-0215 I-13 1).
+      expect(sent.m15Rules).toBe(false);
       expect([...sent.marketIds].sort()).toEqual([a.id, b.id].sort());
       expect(sent.settings).toEqual(TEST_MARKET_LIQUIDITY);
       expect(sent.reason).toBe(reason);
@@ -407,6 +410,12 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       for (const [field, value] of Object.entries(TEST_MARKET_LIQUIDITY)) {
         await prepare.getByTestId(`market-liquidity-input-${field}`).fill(String(value));
       }
+      // #410 (ADR-0232; ADR-0215 I-13 2): the 'M15 운영 규칙' 표시, unchecked until the admin
+      // checks it, for every version 1 of the chunk.
+      const m15Rules = prepare.getByTestId('seed-opening-prepare-m15-rules');
+      await expect(m15Rules).toHaveAttribute('data-state', 'unchecked');
+      await m15Rules.click();
+      await expect(m15Rules).toHaveAttribute('data-state', 'checked');
       await prepare
         .getByTestId('seed-opening-prepare-reason')
         .fill(`시드 초안을 일괄 개장합니다 ${tag}`);
@@ -414,6 +423,9 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await expect(submit).toHaveText('3개 일괄 준비');
       await submit.click();
       const dialog = page.getByTestId('seed-opening-prepare-dialog');
+      await expect(dialog.getByTestId('seed-opening-prepare-confirm-m15-rules')).toHaveText(
+        `${copy.marketLiquidityM15Rules}: ${copy.marketLiquidityM15RulesOn}`,
+      );
       await dialog.getByTestId('seed-opening-prepare-confirmation').fill('일괄 준비');
       const prepared = nextBulkWrite(page, '/admin/seed-opening/prepare');
       await dialog.getByTestId('seed-opening-prepare-dialog-confirm').click();
@@ -421,9 +433,11 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
         batchId: string;
         marketIds: string[];
         scheduledOpenAt: string;
+        m15Rules: boolean;
         expectedAccountId: string;
       };
       expect([...sent.marketIds].sort()).toEqual(ids);
+      expect(sent.m15Rules).toBe(true);
       expect(sent.scheduledOpenAt).toBe(openAt);
       expect(sent.expectedAccountId).toBe(first.id);
       await expect(page.getByText('3개를 검수 제출했습니다.')).toBeVisible();
@@ -435,6 +449,11 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await expect(card.getByTestId('seed-opening-batch-counts')).toContainText('검수 대기 3');
       // Its own markets, marked as a record that stops nothing (ADR-0219).
       await expect(card.getByTestId('seed-opening-review-own')).toHaveCount(3);
+      for (const id of ids) {
+        await expect(card.getByTestId(`seed-opening-review-${id}-m15-rules`)).toHaveText(
+          `${copy.marketLiquidityM15Rules}: ${copy.marketLiquidityM15RulesOn}`,
+        );
+      }
       const approveSubmit = card.getByTestId('seed-opening-approve-submit');
       await expect(approveSubmit).toHaveText('3개 일괄 승인');
       for (const item of REVIEW_CHECKLIST) {
@@ -477,6 +496,8 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
         );
         expect(held.status).toBe('scheduled');
         expect(held.assignedAdmin).toMatchObject({ id: first.id, source: 'assigned' });
+        // Its version 1 carries the 표시 the prepare chose (#410).
+        expect(held.liquidity.current).toMatchObject({ version: 1, m15Rules: true });
         expect(
           held.review.log.map((entry) => [entry.type, entry.actor?.id ?? null, entry.toStatus]),
         ).toEqual([
@@ -487,6 +508,9 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await page.goto(`/admin/markets/reviews/${drafts[0]!.id}`);
       await expect(page.getByTestId('market-review-screen-status')).toHaveText(
         copy.marketStatusScheduled,
+      );
+      await expect(page.getByTestId('market-operations-m15-rules')).toContainText(
+        copy.marketLiquidityM15RulesOn,
       );
       await expect(page.getByTestId('market-review-log-0')).toHaveAttribute(
         'data-type',

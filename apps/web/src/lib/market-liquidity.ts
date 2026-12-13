@@ -1,4 +1,5 @@
 import {
+  type M15RulesMarker,
   type MarketLiquiditySettings,
   type MarketStatus,
   marketLiquiditySettingsInputSchema,
@@ -91,10 +92,23 @@ export function liquidityTexts(settings: MarketLiquiditySettings | null): Liquid
   };
 }
 
+/**
+ * The 'M15 운영 규칙' 표시 of a version as the admin reads it (#410, ADR-0232): 적용 or 적용 안 함.
+ */
+export function m15RulesText(m15Rules: boolean): string {
+  return m15Rules ? copy.marketLiquidityM15RulesOn : copy.marketLiquidityM15RulesOff;
+}
+
+/**
+ * The dialog's settings, reason and 'M15 운영 규칙' 표시 (#410, ADR-0232) against the current
+ * version: `unchanged` when the six settings and the 표시 are the current version's, so the 표시
+ * alone is a new version.
+ */
 export function liquidityDraft(
   text: LiquidityText,
   reasonText: string,
-  current: MarketLiquiditySettings | null,
+  current: (MarketLiquiditySettings & Partial<M15RulesMarker>) | null,
+  m15Rules = false,
 ): {
   settings: MarketLiquiditySettings | null;
   reason: string;
@@ -140,6 +154,7 @@ export function liquidityDraft(
   const unchanged =
     settings !== null &&
     current !== null &&
+    (current.m15Rules ?? false) === m15Rules &&
     LIQUIDITY_FIELDS.every((field) => settings[field] === current[field]);
   return {
     settings,

@@ -702,6 +702,8 @@ export async function createMarket(db: Db, input: CreateMarketInput = {}) {
 
 export type CreateConfiguredOpenMarketInput = Omit<CreateMarketInput, 'status' | 'openAt'> & {
   liquiditySettings: MarketLiquiditySettingsInput;
+  /** The liquidity version's 'M15 운영 규칙' 표시 (#410, ADR-0232). Default false. */
+  m15Rules?: boolean;
 };
 
 /**
@@ -712,7 +714,7 @@ export type CreateConfiguredOpenMarketInput = Omit<CreateMarketInput, 'status' |
  * Review/approval and opening events remain the responsibility of createOpenedMarket.
  */
 export async function createConfiguredOpenMarket(db: Db, input: CreateConfiguredOpenMarketInput) {
-  const { liquiditySettings, ...fields } = input;
+  const { liquiditySettings, m15Rules, ...fields } = input;
   const createdBy = fields.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
   const draft = await createMarket(db, {
     ...fields,
@@ -729,6 +731,7 @@ export async function createConfiguredOpenMarket(db: Db, input: CreateConfigured
       actorId: createdBy,
       baseVersion: null,
       settings: liquiditySettings,
+      ...(m15Rules === undefined ? {} : { m15Rules }),
       reason: '명시적 MM 거래 회귀 시험 설정',
     });
     // Both fixture transitions retain the configuration writer's market lock.
@@ -1948,6 +1951,8 @@ export interface CreateMarketInReviewInput extends ReviewedMarketFields {
   liquidityReason?: string;
   /** Explicit draft settings for liquidity/runtime integration fixtures. */
   liquiditySettings?: MarketLiquiditySettingsInput;
+  /** The liquidity version's 'M15 운영 규칙' 표시 (#410, ADR-0232). Default false. */
+  m15Rules?: boolean;
 }
 
 /** A market under review, scheduled or opened from it, with its `market_review` request (#78). */
@@ -1984,6 +1989,7 @@ export async function createMarketInReview(
     withoutLiquidity,
     liquidityReason,
     liquiditySettings,
+    m15Rules,
     ...fields
   } = input;
   const createdBy = fields.createdBy ?? (await createUser(db, { role: 'admin' })).user.id;
@@ -2000,6 +2006,7 @@ export async function createMarketInReview(
         actorId: createdBy,
         baseVersion: null,
         reason: liquidityReason ?? '시험용 유동성 설정',
+        ...(m15Rules === undefined ? {} : { m15Rules }),
         settings: liquiditySettings ?? {
           budgetCoin: 10_000n,
           maxLossCoin: 5_000n,

@@ -151,7 +151,12 @@ describe('a batch’s review as the approving admin reads it', () => {
       createdBy: { id: 'admin-1', nickname: '만든이' },
       requestedBy: { id: 'admin-1', nickname: '만든이' },
       requestedAt: '2026-12-08T00:00:00.000Z',
-      liquidity: { version: 1, ...settings, reason: '시드 시장 일괄 개장 (ADR-0213)' },
+      liquidity: {
+        version: 1,
+        ...settings,
+        m15Rules: false,
+        reason: '시드 시장 일괄 개장 (ADR-0213)',
+      },
       sameConditionCount: 0,
     };
     expect(adminSeedOpeningReviewSchema.parse(review).liquidity?.reason).toBe(
@@ -161,6 +166,11 @@ describe('a batch’s review as the approving admin reads it', () => {
     expect(
       issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: withoutReason })),
     ).toContain('liquidity.reason');
+    // Its 'M15 운영 규칙' 표시 (#410, ADR-0232) is always there.
+    const { m15Rules: _m15Rules, ...unmarked } = review.liquidity;
+    expect(
+      issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: unmarked })),
+    ).toContain('liquidity.m15Rules');
   });
 });
 

@@ -100,6 +100,7 @@ const review = (
     levels: 3,
     quantity: 10,
     safetyTicks: 1,
+    m15Rules: false,
     reason: LIQUIDITY_REASON,
     ...liquidity,
   },
@@ -307,6 +308,15 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, 'seed-opening-treasury-short')).toBeDefined();
     // Off until the reason is typed and the other fields are whole.
     expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
+    // #410 (ADR-0232; ADR-0215 I-13 2): the 'M15 운영 규칙' 표시 waits for the admin to check it.
+    expect(byTestId(html, 'seed-opening-prepare-m15-rules')?.attributes['data-state']).toBe(
+      'unchecked',
+    );
+    // Its own hint: once prepared, a batch market takes no new liquidity version (ADR-0232 I-1).
+    expect(byTestId(html, 'seed-opening-prepare-m15-rules-hint')?.text).toBe(
+      copy.adminSeedOpeningM15RulesHint,
+    );
+    expect(html).not.toContain(copy.marketLiquidityM15RulesHint);
   });
 
   it('waits for `GET /me` before anything can be pressed', () => {
@@ -370,6 +380,16 @@ describe('AdminSeedOpening', () => {
     expect(off).toContain(fillText(copy.adminSeedOpeningLiquidityVersion, { n: 2 }));
     expect(off).toContain('A 12,000 Coin · L 5,000 Coin');
     expect(off).toContain('b 0.5 ·');
+    // Each version's 'M15 운영 규칙' 표시 (#410, ADR-0232).
+    expect(byTestId(html, `seed-opening-review-${MARKET_A}-m15-rules`)?.text).toBe(
+      `${copy.marketLiquidityM15Rules}: ${copy.marketLiquidityM15RulesOff}`,
+    );
+    expect(
+      byTestId(
+        drawn(OTHER.id, summary(), [review(MARKET_A, OTHER, { m15Rules: true })]),
+        `seed-opening-review-${MARKET_A}-m15-rules`,
+      )?.text,
+    ).toBe(`${copy.marketLiquidityM15Rules}: ${copy.marketLiquidityM15RulesOn}`);
     // b has no 표준값 among the settings drawn, so only the budget is pointed out.
     expect(byTestId(html, `seed-opening-review-${MARKET_B}-off-default`)?.text).toBe(
       fillText(copy.adminSeedOpeningLiquidityOffDefault, { fields: LIQUIDITY_LABEL.budgetCoin }),

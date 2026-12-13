@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   SEED_OPENING_NOT_IN_BATCH,
   SEED_OPENING_OTHER_ADMIN_BATCH,
@@ -104,6 +105,11 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
     expect(SEED_OPENING_READINESS_KEYS).toContain(ORDER_ACCEPTING_SETTING.key);
     expect(SEED_OPENING_READINESS_KEYS).toContain(START_COIN_SETTING.key);
     expect(new Set(SEED_OPENING_READINESS_KEYS).size).toBe(SEED_OPENING_READINESS_KEYS.length);
+    // Of the market maker keys, only the three risk stages whose 미정 holds the bot (ADR-0124
+    // 결정 4): a 미정 M15 key is never shown as missing (#410, ADR-0232 결정 6).
+    expect(
+      SEED_OPENING_READINESS_KEYS.filter((key) => /^(market_maker|realtime)\./.test(key)),
+    ).toEqual(MARKET_MAKER_STAGE_SETTINGS.map((definition) => definition.key));
   });
 
   it('sums the treasury the approval needs: the budgets and the 예비분 after them', () => {
