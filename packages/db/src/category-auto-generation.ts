@@ -26,8 +26,11 @@ type Reader = Pick<Db, 'select'>;
  * takes it out without touching its flag. Sports (`isSportsCategory`: the slug `sports` or under
  * it, M15-D1) is never one, whatever its flag says.
  *
- * Nothing calls this yet: there is no generator before #432 (P39). The generator and its server
- * check (#441, P48 — which also refuses a sports question filed elsewhere, M15-D1) are to read the
+ * No generator calls this yet: there is none before #432 (P39). The admin screens of 허용 출처 and
+ * 관심 키워드 do (#434, ADR-0233 — `readCollectionCategories` in collection-targets.ts), for each
+ * row's 수집 상태, and so do the collection readers `readCollectionSources` and
+ * `readCollectionKeywords`, which nothing calls yet either. The generator and its server check
+ * (#441, P48 — which also refuses a sports question filed elsewhere, M15-D1) are to read the
  * categories through this and nothing else, and to treat an empty list as nothing to generate.
  * Every category there before migration 0095 starts off (#407 AC1), but the screen does not stop
  * an admin turning one on before the pre-launch reset (M15-Q6): the flag alone does not keep the

@@ -97,6 +97,9 @@ const ADDED_SINCE_395 = [
   '/admin/design',
   // 관리자 알림 (#397, ADR-0218): in 기타 관리, right after SMS 발송 현황.
   '/admin/alerts',
+  // 관심 키워드 and 출처 (#434, ADR-0233): in 주제·시리즈, where ADR-0216 held their places.
+  '/admin/interest-keywords',
+  '/admin/sources',
 ];
 
 describe('ADMIN_NAV', () => {
@@ -112,12 +115,13 @@ describe('ADMIN_NAV', () => {
     expect(ADMIN_NAV.map((area) => area.key)).toEqual([...ADMIN_NAV_AREA_KEYS]);
   });
 
-  it('puts 테마 and 카테고리 in 주제·시리즈, then the four new features as places, in §9’s words', () => {
+  it('puts 테마, 카테고리, 관심 키워드 and 출처 in 주제·시리즈, then the two features to come as places', () => {
     expect(areaOf('topics').items).toEqual([
       { kind: 'link', href: '/admin/themes', label: copy.adminThemes },
       { kind: 'link', href: '/admin/categories', label: copy.adminCategories },
-      { kind: 'pending', key: 'keywords', label: '관심 키워드' },
-      { kind: 'pending', key: 'sources', label: '출처' },
+      // #434 (ADR-0233): the two places became their screens, in §9's words.
+      { kind: 'link', href: '/admin/interest-keywords', label: '관심 키워드' },
+      { kind: 'link', href: '/admin/sources', label: '출처' },
       { kind: 'pending', key: 'schedules', label: '반복 일정' },
       { kind: 'pending', key: 'series', label: '시리즈' },
     ]);

@@ -924,6 +924,33 @@ export const ADMIN_ACTION_TYPES = [
    * {scopeDescription}}`, each the stored text or null for none.
    */
   'category_scope_update',
+  /**
+   * 허용 출처 (#434, ADR-0233): an admin added a source — target `allowed_source` / its id, payload
+   * `{after: {name, kind, domain, method, feedUrl, categoryId, nightCollection,
+   * expectedIntervalMinutes, enabled}}`. Every source record below has the same target and records
+   * the actor, the time and the value before and after; no reason, no second admin (ADR-0233
+   * I-2). Each is written only when its write changed something. The seed's suggested list goes
+   * in with no record.
+   */
+  'allowed_source_create',
+  /** Its fields changed (all but the domain): payload `{before, after}`, the changed ones only. */
+  'allowed_source_update',
+  /** It was turned on: payload `{before: {enabled}, after: {enabled}}`. */
+  'allowed_source_enable',
+  /** It was turned off: the same payload. */
+  'allowed_source_disable',
+  /**
+   * 관심 키워드 (#434, ADR-0233): an admin added a keyword — target `interest_keyword` / its id,
+   * payload `{after: {keyword, categoryId, enabled}}`. The keyword records below have the same
+   * target, actor, time and values before and after; no reason, no second admin.
+   */
+  'interest_keyword_create',
+  /** Its category changed: payload `{before: {categoryId}, after: {categoryId}}`. */
+  'interest_keyword_update',
+  /** It was turned on: payload `{before: {enabled}, after: {enabled}}`. */
+  'interest_keyword_enable',
+  /** It was turned off: the same payload. */
+  'interest_keyword_disable',
   'payment_refund',
   /**
    * A release setting's status and value changed (#170): target `release_setting` / its key,

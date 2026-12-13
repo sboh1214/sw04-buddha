@@ -11929,7 +11929,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
             'market_sources', 'market_rule_versions', 'market_judgement_delays', 'orders',
             'fills', 'fill_realizations', 'regrants', 'market_judgement_incidents',
             'judgement_compensations', 'signup_allowlist', 'market_news',
-            'market_validation_runs')
+            'market_validation_runs', 'allowed_sources', 'interest_keywords')
         ORDER BY 1, 2`);
       const grants = Object.groupBy(rows, (r) => r.table);
       const privs = (table: string) => grants[table]?.map((r) => r.privilege).sort() ?? [];
@@ -11987,6 +11987,34 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(privs('market_news')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       // Migration 0092 (#402): a stored validation run is a fact of the review, as its event.
       expect(privs('market_validation_runs')).toEqual(['INSERT', 'SELECT']);
+      // Migration 0098 (#434): an allowed source or keyword is turned off, never removed, and
+      // its domain or text never changes — UPDATE of the columns an edit or a switch writes only.
+      expect(privs('allowed_sources')).toEqual(['INSERT', 'SELECT']);
+      expect(privs('interest_keywords')).toEqual(['INSERT', 'SELECT']);
+      const { rows: collectionColumns } = await t.db.execute<{ table: string; column: string }>(sql`
+        SELECT table_name AS "table", column_name AS "column"
+        FROM information_schema.column_privileges
+        WHERE grantee = 'buddha_app' AND table_schema = 'public' AND privilege_type = 'UPDATE'
+          AND table_name IN ('allowed_sources', 'interest_keywords')
+        ORDER BY 1, 2`);
+      expect(collectionColumns).toEqual([
+        ...[
+          'category_id',
+          'enabled',
+          'expected_interval_minutes',
+          'feed_url',
+          'kind',
+          'method',
+          'name',
+          'night_collection',
+          'updated_at',
+          'updated_by',
+        ].map((column) => ({ table: 'allowed_sources', column })),
+        ...['category_id', 'enabled', 'updated_at', 'updated_by'].map((column) => ({
+          table: 'interest_keywords',
+          column,
+        })),
+      ]);
       // Migration 0032 (#58): a consent record is never rewritten, and goes only after its
       // retention period (#184); holds and interest picks are written and removed freely.
       expect(privs('consent_records')).toEqual(['DELETE', 'INSERT', 'SELECT']);

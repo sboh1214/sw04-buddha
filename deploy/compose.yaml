@@ -211,7 +211,9 @@ services:
 
   # One-shot: `docker compose run --rm migrate` (the profile keeps `up` from starting it). Runs the
   # committed drizzle migrations as buddha_migrate, then the idempotent seed as buddha_app
-  # (categories, off-sale charge packages, the 운영 마켓메이커 account when it is missing (#115),
+  # (categories, off-sale charge packages, the suggested allowed sources — 41 rows turned off with
+  # no address, only into an empty table no admin wrote (ADR-0233), so on the first deploy after
+  # migration 0098, not on later ones —, the 운영 마켓메이커 account when it is missing (#115),
   # the two bootstrap admins while no admin exists, and the seed's markets — SEED_MARKETS and
   # SEED_DISPLAY_MARKETS — as drafts nobody sees, only into a database whose markets are all seed
   # drafts (`seedMarketsInsertable`, ADR-0227: a fresh database or a reset). On a database in use,

@@ -41,7 +41,7 @@ describe('AdminNav', () => {
         area.items.flatMap((item) => (item.kind === 'link' ? [[item.href, item.label]] : [])),
       ),
     );
-    for (const key of ['keywords', 'sources', 'schedules', 'series']) {
+    for (const key of ['schedules', 'series']) {
       const place = byTestId(html, `admin-nav-pending-${key}`);
       expect(place?.text.endsWith(copy.adminNavPending), key).toBe(true);
       const name = place?.text.slice(0, -copy.adminNavPending.length) ?? '';

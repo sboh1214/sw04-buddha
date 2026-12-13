@@ -40,6 +40,7 @@ import { ReleaseSettingsModule } from './release-settings/release-settings.modul
 import { RetentionModule } from './retention/retention.module.js';
 import { SearchHistoryModule } from './search-history/search-history.module.js';
 import { SignupAllowlistModule } from './signup-allowlist/signup-allowlist.module.js';
+import { SourcesModule } from './sources/sources.module.js';
 import { StartGrantModule } from './start-grant/start-grant.module.js';
 import { ThemesModule } from './themes/themes.module.js';
 import { TradesModule } from './trades/trades.module.js';
@@ -146,6 +147,10 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // 관리자 알림 (#397, ADR-0218): the admin alert dispatcher and the admins' /admin/alerts. After
     // the modules above, so the document keeps their routes where they were.
     AdminAlertsModule,
+    // 허용 출처와 관심 키워드 (#434, ADR-0233): the admins' /admin/sources and
+    // /admin/interest-keywords. After the modules above, so the document keeps their routes where
+    // they were.
+    SourcesModule,
   ],
   controllers: [HealthController],
 })

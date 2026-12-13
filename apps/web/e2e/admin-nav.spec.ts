@@ -4,7 +4,8 @@ import { adminAccount, expect, signIn, test } from './helpers';
 
 /**
  * 관리자 메뉴 (#395, ADR-0216, M15-D32): N07 §9's five areas in its order, 기타 관리 below them, the
- * four places of 주제·시리즈 that are not screens yet, and every admin address opening as it did
+ * places of 주제·시리즈 that are not screens yet (two since #434 made 관심 키워드 and 출처 links,
+ * ADR-0233), and every admin address opening as it did
  * before the regrouping. What goes in which area is lib/admin-nav.test.ts's; this sees it drawn,
  * at both widths, and the addresses served.
  */
@@ -74,15 +75,19 @@ test.describe('관리자 메뉴 (#395)', () => {
     const other = await groups.nth(ADMIN_NAV.length - 1).boundingBox();
     expect(other!.y).toBeGreaterThanOrEqual(judgement!.y + judgement!.height);
 
-    // 관심 키워드·출처·반복 일정·시리즈: a name and 준비 중, nothing to click.
+    // 반복 일정·시리즈: a name and 준비 중, nothing to click. 관심 키워드 and 출처 are links (#434).
     const topics = nav.getByRole('group', { name: copy.adminNavTopics, exact: true });
     const places = ADMIN_NAV[0]!.items.filter((item): item is Place => item.kind === 'pending');
     expect(places.map((place) => place.label)).toEqual([
-      copy.adminNavKeywords,
-      copy.adminNavSources,
       copy.adminNavSchedules,
       copy.adminNavSeries,
     ]);
+    await expect(
+      topics.getByRole('link', { name: copy.adminNavKeywords, exact: true }),
+    ).toHaveAttribute('href', '/admin/interest-keywords');
+    await expect(
+      topics.getByRole('link', { name: copy.adminNavSources, exact: true }),
+    ).toHaveAttribute('href', '/admin/sources');
     for (const place of places) {
       const shown = topics.getByTestId(`admin-nav-pending-${place.key}`);
       await expect(shown.getByText(place.label, { exact: true })).toBeVisible();
