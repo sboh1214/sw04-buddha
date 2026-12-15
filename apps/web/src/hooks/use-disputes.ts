@@ -2,6 +2,7 @@
 
 import {
   type QueryClient,
+  type QueryKey,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -21,6 +22,7 @@ import {
   unwrap,
 } from '@/lib/api';
 import {
+  MY_DISPUTES_KEY,
   disputeSubmitFailure,
   myDisputesKey,
   myMarketDisputeKey,
@@ -106,10 +108,21 @@ export async function retryDisputeIdentity(
   refetchSession: () => Promise<void>,
 ) {
   await resetBlockedDisputeStanding(client, marketId);
+  await refreshDisputeAccount(client, refetchSession);
+}
+
+// An expired cookie may be the first failure while both identity caches
+// still match. Revalidate them, then retry only a still-active private read.
+export async function refreshDisputeAccount(
+  client: QueryClient,
+  refetchSession: () => Promise<void>,
+  queryKey?: QueryKey,
+) {
   await Promise.allSettled([
     refetchSession(),
     client.refetchQueries({ queryKey: ME_QUERY_KEY, exact: true, type: 'active' }),
   ]);
+  if (queryKey) await client.refetchQueries({ queryKey, exact: true, type: 'active' });
 }
 
 function useDisputeIdentity(accountId: string | undefined) {
@@ -130,7 +143,9 @@ function useDisputeSessionRefresh(
   error: unknown,
   refetchSession: () => Promise<void>,
 ) {
-  const refresh = mismatchedAccount ?? (isForAnotherAccount(error) ? error : null);
+  const expired =
+    isAccessRefusal(error) && (error.status === 401 || error.code === 'UNAUTHENTICATED');
+  const refresh = mismatchedAccount ?? (expired || isForAnotherAccount(error) ? error : null);
   const lastRefresh = useRef<unknown>(null);
   useEffect(() => {
     if (refresh && refresh !== lastRefresh.current) void refetchSession();
@@ -164,8 +179,11 @@ export function useMyMarketDispute(marketId: string, accountId: string | undefin
     ...query,
     data: options.enabled && !refused ? query.data : undefined,
     refused,
-    retry: () =>
-      blocked ? retryDisputeIdentity(client, marketId, refetchSession) : query.refetch(),
+    retry: () => {
+      if (blocked) return retryDisputeIdentity(client, marketId, refetchSession);
+      if (refused) return refreshDisputeAccount(client, refetchSession, options.queryKey);
+      return query.refetch();
+    },
     isPending: sessionPending || (session != null && !refused && query.isPending),
     isLoggedIn: session != null,
   };
@@ -187,9 +205,16 @@ export function myDisputesInfiniteQueryOptions(
 ) {
   return {
     queryKey: myDisputesKey(accountId),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<DisputePage> => {
+    queryFn: async ({
+      pageParam,
+      signal,
+    }: {
+      pageParam: string | undefined;
+      signal?: AbortSignal;
+    }): Promise<DisputePage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/me/disputes', {
+          signal,
           params: { query: pageParam === undefined ? {} : { cursor: pageParam } },
         }),
       );
@@ -200,6 +225,12 @@ export function myDisputesInfiniteQueryOptions(
     getNextPageParam: (last: DisputePage) => last.nextCursor ?? undefined,
     enabled: accountId !== undefined && session?.user.id === accountId,
   };
+}
+
+// The blocked profile may name a different account from the previous
+// observer. Cancel its pending pages too before either identity can return.
+export function resetBlockedDisputeLists(client: QueryClient) {
+  return client.resetQueries({ queryKey: MY_DISPUTES_KEY, type: 'inactive' });
 }
 
 /**
@@ -221,25 +252,14 @@ export function useMyDisputes(accountId: string | undefined) {
   );
   useDisputeSessionRefresh(mismatch ? accountId : undefined, query.error, refetchSession);
   useEffect(() => {
-    if (blocked && accountId)
-      void client.resetQueries({
-        queryKey: myDisputesKey(accountId),
-        exact: true,
-        type: 'inactive',
-      });
-  }, [blocked, accountId, client]);
+    if (blocked) void resetBlockedDisputeLists(client);
+  }, [blocked, client]);
   return {
     ...query,
     data: options.enabled && !refused ? query.data : undefined,
     refused,
-    retry: async () => {
-      await Promise.allSettled([
-        refetchSession(),
-        client.refetchQueries({ queryKey: ME_QUERY_KEY, exact: true, type: 'active' }),
-      ]);
-      if (!blocked)
-        await client.refetchQueries({ queryKey: options.queryKey, exact: true, type: 'active' });
-    },
+    retry: () =>
+      refreshDisputeAccount(client, refetchSession, blocked ? undefined : options.queryKey),
     isPending: sessionPending || (session != null && !refused && query.isPending),
     isLoggedIn: session != null,
   };
