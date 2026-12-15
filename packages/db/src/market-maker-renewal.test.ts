@@ -24,6 +24,7 @@ import {
   balances,
   fills,
   ledgerEntries,
+  marketMakerLossWindows as lossWindows,
   marketMakerRuns,
   marketMakerRuntime,
   marketMakerSupplyIntervals,
@@ -44,6 +45,7 @@ import {
   placeTestOrder,
   type PlaceTestOrderInput,
 } from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 const liquiditySettings = {
@@ -153,6 +155,57 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await renew(id)).toBe(2);
     expect(await ordinaryFacts()).toEqual(facts);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('rejects a direct renewal if a loss timer matures while waiting for the policy lock', async () => {
+    const marketId = await open();
+    await setting(flow.lossCoin, 50);
+    await setting(flow.holdSeconds, 60);
+    const bot = await placed({
+      marketId,
+      ownerId: (await marketMakerAccountId(t.db))!,
+      outcome: 'NO',
+      qty: 2,
+      limitPriceCoin: 50,
+    });
+    await placed({
+      marketId,
+      ownerId: await member(),
+      outcome: 'YES',
+      qty: 1,
+      timeInForce: 'ioc',
+      limitPriceCoin: 99,
+    });
+    await record(marketId, 'ready');
+    const before = await row(bot.id);
+    expect(before.status).toBe('partially_filled');
+    expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+    await waitUntil(bot.createdAt.getTime() + 1000);
+    await t.asOwner('BEGIN');
+    let pending!: Promise<unknown>;
+    try {
+      await t.asOwner('SELECT pg_advisory_xact_lock(hashtext($1::text))', [
+        `release_setting:${flow.holdSeconds.key}`,
+      ]);
+      pending = t.db
+        .transaction(async (tx) => {
+          await tx.execute(sql`UPDATE orders SET
+          renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
+          WHERE id=${bot.id}`);
+        })
+        .catch((error: unknown) => error);
+      await waitForLockWaiter(t.db.$client, 'renewal waiting for the protection lock');
+      await t.db
+        .update(lossWindows)
+        .set({ aboveSince: sql`clock_timestamp()-interval '59.980 seconds'` });
+      await t.db.execute(
+        sql`SELECT pg_sleep_until(${lossWindows.aboveSince}+interval '60 seconds') FROM ${lossWindows}`,
+      );
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await pending).toMatchObject({ cause: { constraint: 'orders_renewal_signal_pending' } });
+    expect(await row(bot.id)).toEqual(before);
   });
 
   it('retains FIFO after a partial fill and skips a pending protection signal before the next tick', async () => {
@@ -319,55 +372,79 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await row(before.id)).toEqual(before);
   });
 
-  it('reconciles the market once per flush, including a multi-row IMMEDIATE write', async () => {
+  it('validates the whole market once and refuses to drain the final callback early', async () => {
     const id = await open();
     await run(id);
     const before = await rows(id);
     expect(before).toHaveLength(2);
-    await waitUntil(before[1]!.createdAt.getTime() + 2000);
-    // Wrap the real validator on the isolated owner connection. The counted calls,
-    // function replacement and writes all roll back together, even on assertion failure.
+    await waitUntil(before[1]!.createdAt.getTime() + 1000);
+    // A temporary sequence keeps its count across rollback to a savepoint.
+    // The wrapper, sequence and quotes all disappear in the outer rollback.
     await t.asOwner('BEGIN');
     try {
+      await t.asOwner('CREATE TEMP SEQUENCE validator_calls');
       await t.asOwner(
         'ALTER FUNCTION market_maker_control_assets_valid(uuid) RENAME TO test_assets_valid',
       );
       await t.asOwner(`CREATE FUNCTION market_maker_control_assets_valid(uuid) RETURNS boolean
         LANGUAGE plpgsql AS $$
         BEGIN
-          PERFORM set_config('test.validator_calls',
-            (coalesce(current_setting('test.validator_calls',true),'0')::integer+1)::text,true);
+          PERFORM nextval('pg_temp.validator_calls');
           RETURN test_assets_valid($1);
         END $$`);
-      const extend = () =>
-        t.asOwner(
-          `UPDATE orders SET
-        renewed_at=coalesce(renewed_at,created_at)+interval '1 second',
+      await t.asOwner('SAVEPOINT before_quotes');
+      await t.asOwner(
+        `UPDATE orders SET
+        renewed_at=created_at+interval '1 second',
         expires_at=expires_at+interval '1 second' WHERE market_id=$1`,
-          [id],
-        );
-      const checks = async () =>
+        [id],
+      );
+      expect(
         (
-          await t.asOwner(
-            `SELECT pending,
-        current_setting('test.validator_calls',true) AS calls
-        FROM market_maker_renewal_checks WHERE market_id=$1`,
-            [id],
-          )
-        ).rows;
-      await extend();
-      expect(await checks()).toEqual([{ pending: 2, calls: null }]);
-      await t.asOwner('SET CONSTRAINTS orders_confirm_renewal IMMEDIATE');
-      expect(await checks()).toEqual([{ pending: 0, calls: '1' }]);
-      await extend();
-      expect(await checks()).toEqual([{ pending: 0, calls: '2' }]);
+          await t.asOwner('SELECT pending FROM market_maker_renewal_checks WHERE market_id=$1', [
+            id,
+          ])
+        ).rows,
+      ).toEqual([{ pending: 2 }]);
+      await expect(
+        t.asOwner('SET CONSTRAINTS orders_confirm_renewal IMMEDIATE'),
+      ).rejects.toMatchObject({ constraint: 'orders_renewal_commit' });
+      await t.asOwner('ROLLBACK TO before_quotes');
+      expect(
+        (await t.asOwner('SELECT last_value::integer AS n, is_called FROM pg_temp.validator_calls'))
+          .rows,
+      ).toEqual([{ n: 1, is_called: true }]);
     } finally {
       await t.asOwner('ROLLBACK');
     }
     expect(await rows(id)).toEqual(before);
   });
 
-  it('does not trust an earlier flush after a same-transaction asset mutation', async () => {
+  it('rejects an early flush even if no further quote is ever renewed', async () => {
+    const id = await open();
+    await run(id);
+    const before = await rows(id);
+    await waitUntil(before[0]!.createdAt.getTime() + 1000);
+    const extend = sql`UPDATE orders SET renewed_at=created_at+interval '1 second',
+      expires_at=expires_at+interval '1 second' WHERE id=${before[0]!.id}`;
+    const refusal = { cause: { constraint: 'orders_renewal_commit' } };
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(extend);
+        await tx.execute(sql`SET CONSTRAINTS orders_confirm_renewal IMMEDIATE`);
+      }),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        await tx.execute(extend);
+      }),
+    ).rejects.toMatchObject(refusal);
+    await expect(t.db.execute(extend)).rejects.toMatchObject(refusal);
+    expect(await rows(id)).toEqual(before);
+  });
+
+  it('rejects a same-transaction asset mutation at commit', async () => {
     const id = await open();
     await run(id);
     const before = await rows(id);
@@ -381,13 +458,10 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     await expect(
       t.db.transaction(async (tx) => {
         await tx.execute(extend(before[0]!.id));
-        await tx.execute(sql`SET CONSTRAINTS orders_confirm_renewal IMMEDIATE`);
-        await tx.execute(sql`SET CONSTRAINTS orders_confirm_renewal DEFERRED`);
         await tx.execute(extend(before[1]!.id));
         await tx.execute(sql`UPDATE balances SET available_coin=available_coin+1,locked_coin=locked_coin-1
         WHERE account_id=(SELECT id FROM ledger_accounts
           WHERE market_id=${id} AND kind='market_maker_funds')`);
-        await tx.execute(sql`SET CONSTRAINTS orders_confirm_renewal IMMEDIATE`);
       }),
     ).rejects.toMatchObject({ cause: { constraint: 'orders_confirm_renewal' } });
     expect(await rows(id)).toEqual(before);
@@ -403,8 +477,10 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     const late = initial[1]!;
     // Stagger the deadlines with a real, earlier renewal of the second quote.
     await waitUntil(late.createdAt.getTime() + 2000);
-    await t.db.execute(sql`UPDATE orders SET renewed_at=created_at+interval '2 seconds',
-      expires_at=expires_at+interval '2 seconds' WHERE id=${late.id}`);
+    await t.db.transaction((tx) =>
+      tx.execute(sql`UPDATE orders SET renewed_at=created_at+interval '2 seconds',
+      expires_at=expires_at+interval '2 seconds' WHERE id=${late.id}`),
+    );
     const before = await rows(id);
     const firstDeadline = early.expiresAt!;
     const laterDeadline = before[1]!.expiresAt!;
@@ -414,23 +490,16 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
       SET renewed_at=coalesce(renewed_at,created_at)+interval '1 second',
           expires_at=expires_at+interval '1 second'
       WHERE id=${orderId}`;
-    let flushed = false;
     await expect(
       t.db.transaction(async (tx) => {
         await tx.execute(extend(early.id));
-        // Explicit flush fixes the order of the two callbacks. Only the
-        // second callback will see that the first deadline has elapsed.
-        await tx.execute(sql`SET CONSTRAINTS orders_confirm_renewal IMMEDIATE`);
-        flushed = true;
         // This was previously a session variable that a direct writer could overwrite.
         await tx.execute(sql`SELECT set_config('buddha.renewal_deadline_ms','9999999999999',true)`);
-        await tx.execute(sql`SET CONSTRAINTS orders_confirm_renewal DEFERRED`);
         await tx.execute(extend(late.id));
         await tx.execute(sql`SELECT pg_sleep_until(${firstDeadline.toISOString()}::timestamptz)`);
         expect((await clockTimestamp(tx)).getTime()).toBeLessThan(laterDeadline.getTime());
       }),
     ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_elapsed' } });
-    expect(flushed).toBe(true);
     expect(await rows(id)).toEqual(before);
   });
 

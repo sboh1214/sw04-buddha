@@ -46,6 +46,7 @@ import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 
 const limits = { windowSeconds: 60, minQty: 2, biasBp: 0 };
+type Tx = Parameters<Parameters<TestDb['db']['transaction']>[0]>[0];
 const checkViolation = { cause: { code: '23514' } };
 const reason = '시험 공급 관측 기준과 체결 내역 확인';
 
@@ -267,42 +268,115 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     expect(await observation()).toMatchObject({ firstOrderId: next.order.id, totalQty: 0n });
   });
 
+  async function directQuote(tx: Tx, at: Date) {
+    const [order] = await tx
+      .insert(orders)
+      .values({
+        marketId,
+        userId: bot,
+        outcome: 'YES',
+        side: 'buy',
+        timeInForce: 'gtc',
+        qty: 1,
+        limitPrice: 40,
+        protectedLimitPrice: 40,
+        status: 'open',
+        idempotencyKey: randomUUID(),
+        createdAt: at,
+        updatedAt: at,
+      })
+      .returning();
+    return order!;
+  }
+  async function directObservation(
+    tx: Tx,
+    first: typeof orders.$inferSelect,
+    windowSeconds = limits.windowSeconds,
+  ) {
+    await tx.insert(windows).values({
+      trialId,
+      firstOrderId: first.id,
+      startedAt: first.createdAt,
+      deadline: new Date(first.createdAt.getTime() + windowSeconds * 1000),
+      ...limits,
+      windowSeconds,
+      totalQty: 0n,
+      netQty: 0n,
+    });
+  }
+  it.each(['backdated', 'future'])(
+    'refuses a %s start even when the first order and observation agree',
+    async (when) => {
+      const previous = await clockTimestamp(t.db);
+      await t.db.execute(
+        sql`SELECT pg_sleep_until(${new Date(previous.getTime() + 2).toISOString()}::timestamptz)`,
+      );
+      await expect(
+        t.db.transaction(async (tx) => {
+          const at =
+            when === 'backdated'
+              ? previous
+              : new Date((await clockTimestamp(tx)).getTime() + 60_000);
+          await directObservation(tx, await directQuote(tx, at));
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '23514', message: 'invalid first trial quote timestamp' },
+      });
+      expect(await observation()).toBeUndefined();
+    },
+  );
+
+  it('locks every criterion at the first direct quote until its observation commits', async () => {
+    const { pending } = await t.db.transaction(async (tx) => {
+      const { rows } = await tx.execute<{ ms: string }>(
+        sql`SELECT floor(extract(epoch FROM transaction_timestamp())*1000)::text AS ms`,
+      );
+      const first = await directQuote(tx, new Date(Number(rows[0]!.ms)));
+      for (const { key } of Object.values(settings)) {
+        const result = await t.db.execute(
+          sql`SELECT pg_try_advisory_xact_lock(hashtext(${'release_setting:' + key}::text)) AS free`,
+        );
+        expect(result.rows[0]).toEqual({ free: false });
+      }
+      // This direct row writer omits the advisory key, so the row lock
+      // itself must also survive from order INSERT to observation INSERT.
+      const pending = set(settings.windowSeconds.key, 120);
+      await waitForLockWaiter(t.db.$client, 'observation criteria pinned by the first quote');
+      await directObservation(tx, first);
+      return { pending };
+    });
+    await pending;
+    expect(await observation()).toMatchObject(limits);
+  });
+
+  it('rejects a replacement criterion written by the quoting transaction itself', async () => {
+    await expect(
+      t.db.transaction(async (tx) => {
+        const first = await directQuote(tx, await clockTimestamp(tx));
+        await setReleaseSetting(tx as unknown as TestDb['db'], {
+          adminId,
+          key: settings.windowSeconds.key,
+          status: 'test',
+          value: 120,
+        });
+        await directObservation(tx, first, 120);
+      }),
+    ).rejects.toMatchObject({
+      cause: {
+        code: '23514',
+        message: 'trial requires a fresh maker order and decided observation criteria',
+      },
+    });
+    expect(await observation()).toBeUndefined();
+  });
+
   it('rejects skipping an earlier eligible intake even when both orders share the insertion transaction', async () => {
     await expect(
       t.db.transaction(async (tx) => {
-        const quote = async () => {
-          const at = await clockTimestamp(tx);
-          const [order] = await tx
-            .insert(orders)
-            .values({
-              marketId,
-              userId: bot,
-              outcome: 'YES',
-              side: 'buy',
-              timeInForce: 'gtc',
-              qty: 1,
-              limitPrice: 40,
-              protectedLimitPrice: 40,
-              status: 'open',
-              idempotencyKey: randomUUID(),
-              createdAt: at,
-              updatedAt: at,
-            })
-            .returning();
-          return order!;
-        };
-        const first = await quote();
-        const second = await quote();
+        const first = await directQuote(tx, await clockTimestamp(tx));
+        const second = await directQuote(tx, await clockTimestamp(tx));
         expect(first.arrivalSeq).toBeLessThan(second.arrivalSeq);
-        await tx.insert(windows).values({
-          trialId,
-          firstOrderId: second.id,
-          startedAt: second.createdAt,
-          deadline: new Date(second.createdAt.getTime() + 60_000),
-          ...limits,
-          totalQty: 0n,
-          netQty: 0n,
-        });
+        await directObservation(tx, second);
         await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
         throw simulated;
       }),

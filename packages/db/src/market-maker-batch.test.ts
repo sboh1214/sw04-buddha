@@ -1,13 +1,20 @@
 import {
+  BOT_ORDER_RENEW_SECONDS_SETTING,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS,
   RECALC_BATCH_MS_SETTING,
 } from '@buddha/shared';
+import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { makerPlanChangedSql, runMarketMakerCycle } from './market-maker-cycle.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readLiveBook } from './orders.js';
-import { marketMakerProtectionEvents, marketMakerRuns } from './schema/index.js';
+import {
+  marketMakerProtectionEvents,
+  marketMakerRuns,
+  marketMakerRuntime,
+  markets,
+} from './schema/index.js';
 import {
   createOpenedMarket,
   createUser,
@@ -86,6 +93,36 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
       tick: (ms: number) => spy.mockResolvedValue(new Date(base + ms)),
     };
   }
+
+  it.each([RECALC_BATCH_MS_SETTING.key, BOT_ORDER_RENEW_SECONDS_SETTING.key])(
+    'compares completed M15 runs across approval and withdrawal of %s',
+    async (key) => {
+      const id = await open();
+      const legacy = await open(false);
+      const changed = async (marketId: string) => {
+        const [row] = await t.db
+          .select({ changed: makerPlanChangedSql() })
+          .from(markets)
+          .innerJoin(marketMakerRuntime, eq(marketMakerRuntime.marketId, markets.id))
+          .where(eq(markets.id, marketId));
+        return row!.changed;
+      };
+      await run(id);
+      await run(legacy);
+      expect(await changed(id)).toBe(false);
+      await setReleaseSetting(t.db, { adminId, key, status: 'approved', value: 5 });
+      expect(await changed(id)).toBe(true);
+      expect(await changed(legacy)).toBe(false);
+      await request(id, false);
+      await run(id);
+      expect(await changed(id)).toBe(false);
+      await setReleaseSetting(t.db, { adminId, key, status: 'undecided', value: null });
+      expect(await changed(id)).toBe(true);
+      await request(id, false);
+      await run(id);
+      expect(await changed(id)).toBe(false);
+    },
+  );
 
   it('anchors the window to execution even when the intake took longer than the delay', async () => {
     const id = await open();

@@ -1,10 +1,12 @@
 import {
   closeDb,
   createDb,
+  invalidateMakerPlans,
   MarketMakerCycleError,
   readMarketMakerRuntime,
   recordMarketMakerRun,
   requestMarketMakerRefresh,
+  runMarketMakerCycle,
   schema,
   setNotificationCategory,
   type Db,
@@ -18,6 +20,7 @@ import {
   createScheduledMarket,
   createUser,
   createWatch,
+  fundTestTreasury,
   hasTestDb,
   mintTestPairs,
   openOrderIntake,
@@ -29,7 +32,9 @@ import {
   type TestDb,
 } from '@buddha/db/test';
 import {
+  BOT_ORDER_RENEW_SECONDS_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
+  MARKET_SCAN_BATCH_MAX,
   MARKET_MAKER_IDLE_REFRESH_MINUTES,
   PRICE_ALERT_SETTINGS,
   RECALC_BATCH_MS_SETTING,
@@ -200,6 +205,98 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
       'cancelled',
     ]);
   });
+
+  it.each([RECALC_BATCH_MS_SETTING.key, BOT_ORDER_RENEW_SECONDS_SETTING.key])(
+    'recovers a completed plan skipped by invalidation with only %s approved (#425)',
+    async (key) => {
+      const {
+        market: { id },
+      } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
+      await setReleaseSetting(t.db, { adminId, key, status: 'approved', value: 5 });
+      // The settings writer stamps its row first. Commit it after the old
+      // plan finishes but before the cycle releases the market lock.
+      await t.db.transaction(async (cycle) => {
+        await t.db.transaction(async (write) => {
+          await setReleaseSetting(write as unknown as Db, {
+            adminId,
+            key: MARKET_MAKER_HALT_AT_BP_SETTING.key,
+            status: 'undecided',
+            value: null,
+          });
+          expect(await runMarketMakerCycle(cycle, { marketId: id })).toMatchObject({
+            outcome: 'ready',
+          });
+        });
+        expect(await invalidateMakerPlans(t.db, false)).toEqual([]);
+      });
+      const runtime = (await readMarketMakerRuntime(t.db, id))!;
+      expect(runtime).toMatchObject({ generation: 1n, completedGeneration: 1n, normalDueAt: null });
+      const [setting] = await t.db
+        .select()
+        .from(schema.releaseSettings)
+        .where(eq(schema.releaseSettings.key, MARKET_MAKER_HALT_AT_BP_SETTING.key));
+      expect(setting!.updatedAt.getTime()).toBeLessThanOrEqual(runtime.lastAttemptAt!.getTime());
+      const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+      for (let retry = 0; retry < 2; retry++) {
+        expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 1, failed: 0 });
+      }
+      expect(enqueue.mock.calls).toEqual([
+        [id, 2n],
+        [id, 2n],
+      ]);
+      expect(await refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger)).toMatchObject({
+        outcome: 'waiting',
+        reason: 'risk_settings_missing',
+        cancelledOrders: 2,
+      });
+    },
+  );
+
+  it('keeps urgent recovery ahead of a full scan of older future batches (#425)', async () => {
+    const open = async () =>
+      (await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true })).market.id;
+    const first = await open();
+    await fundTestTreasury(t.db, settings.budgetCoin * BigInt(MARKET_SCAN_BATCH_MAX));
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 3_600_000,
+    });
+    // Reuse one real plan stamp for the older, otherwise equivalent runs.
+    await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: first }));
+    const [run] = await t.db.select().from(schema.marketMakerRuns);
+    const planStamp = run!.detail.planStamp;
+    expect(planStamp).toBeTypeOf('string');
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, first, { normal: true }));
+    async function delayed() {
+      const marketId = await open();
+      await t.db.transaction(async (tx) => {
+        await recordMarketMakerRun(tx, {
+          marketId,
+          generation: 1n,
+          outcome: 'ready',
+          startedAt: run!.startedAt,
+          detail: { planStamp },
+        });
+        await requestMarketMakerRefresh(tx, marketId, { normal: true });
+      });
+    }
+    for (let i = 1; i < MARKET_SCAN_BATCH_MAX; i += 4)
+      await Promise.all(Array.from({ length: Math.min(4, MARKET_SCAN_BATCH_MAX - i) }, delayed));
+    const urgent = await open();
+    await t.db.transaction(async (tx) => {
+      await runMarketMakerCycle(tx, { marketId: urgent });
+      await requestMarketMakerRefresh(tx, urgent);
+    });
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({
+      queued: MARKET_SCAN_BATCH_MAX,
+      failed: 0,
+    });
+    expect(enqueue.mock.calls[0]).toEqual([urgent, 2n]);
+    expect((await readMarketMakerRuntime(t.db, first))?.normalDueAt).toBeInstanceOf(Date);
+  }, 180_000);
 
   it('publishes one committed book, no trade/tick for quotes, and a duplicate publishes nothing', async () => {
     const market = await opened();

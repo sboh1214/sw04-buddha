@@ -215,6 +215,7 @@ export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<
         (plan.stage !== 'normal' && reconcileBotQuotes(plan, risk.liveOrders).cancel.length)
       )
         return 0;
+      await tx.execute(sql`SELECT public.market_maker_trial_lock_protection()`);
       const at = await clockTimestamp(tx);
       const pending = await trialExpansionSignal(tx, marketId, risk.book, at);
       if (
