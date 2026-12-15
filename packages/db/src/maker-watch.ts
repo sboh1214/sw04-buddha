@@ -85,14 +85,24 @@ export function watchSignature(f: ReconciliationFinding) {
 /** Old results can prove a repair even when some other check still
  * failed. A generic settlement or recall diagnostic alone cannot tell
  * whether its numeric discrepancy changed. Preserve it until cleared. */
-function oldSignatures(findings: ReconciliationFinding[]) {
+function oldSignatures(findings: ReconciliationFinding[], status: string | null) {
   const signatures = new Set<string>();
   for (const f of findings) {
     if (f.code === 'settlement_books') signatures.add('settlement');
     else if (f.code === 'market_maker_recall') {
       if (f.actual === 'completed recall has remaining or inconsistent funds')
         signatures.add('recall');
-    } else signatures.add(watchSignature(f));
+    } else {
+      // A legacy settlement audit ignored nonzero retired quantities in its
+      // supply check. It cannot prove a repair while those quantities remain.
+      if (
+        (status === 'settling' || status === 'settled') &&
+        f.code === 'retired_position' &&
+        f.actual !== '0'
+      )
+        signatures.add('retired');
+      signatures.add(watchSignature(f));
+    }
   }
   return signatures;
 }
@@ -102,6 +112,17 @@ function retainedByOldAudit(
   key: string,
 ) {
   if (signatures.has(key)) return true;
+  // Earlier workers did not inspect individual payouts before SETTLING.
+  // An immutable payout cannot become unmatched again after a permanent
+  // binding. Its presence today proves the gap was never repaired.
+  if (f.detail?.startsWith('settlement:payout:')) return true;
+  if (
+    signatures.has('retired') &&
+    (f.detail === 'settlement:supply' ||
+      f.detail === 'settlement:principal' ||
+      f.detail === 'settlement:remaining')
+  )
+    return true;
   if (f.detail?.startsWith('settlement:')) return signatures.has('settlement');
   if (f.code === 'market_maker_recall') return signatures.has('recall');
   // A pre-0124 worker identified the holder only. Accept that evidence solely
@@ -159,12 +180,31 @@ export async function watchAssets(
   if (assets.length && boundary && (known.size || baseline.size)) {
     // Only the gap since the latest watch (or deployment), empty in the
     // normal case. Keep a signature only while every old audit carries it.
-    const { rows } = await reader.execute<{ findings: ReconciliationFinding[] }>(sql`
-      SELECT DISTINCT findings FROM reconciliation_results
+    const { rows } = await reader.execute<{
+      findings: ReconciliationFinding[];
+      status: string | null;
+    }>(sql`
+      SELECT DISTINCT findings, facts->>'status' AS status FROM reconciliation_results
       WHERE target_key='market:'||${marketId}::text AND id>${boundary}::bigint`);
+    // A pre-0124 audit saw a restored (settled=false) paid holding only
+    // as a settlement error. That generic error cannot prove a repair.
+    // Keep the exception scoped to permanent claims during a rollback.
+    const recorded = new Set<string>();
+    if (rows.length && assets.some((f) => f.code === 'retired_position')) {
+      const records = await reader.execute<{ detail: string }>(sql`
+        SELECT user_id||':'||outcome::text AS detail FROM position_settlements
+        WHERE market_id=${marketId}`);
+      for (const record of records.rows) recorded.add(record.detail);
+    }
     for (const row of rows) {
-      const retained = oldSignatures(row.findings);
+      const retained = oldSignatures(row.findings, row.status);
       for (const asset of assets) {
+        if (
+          asset.code === 'retired_position' &&
+          retained.has('settlement') &&
+          recorded.has(asset.detail ?? '')
+        )
+          continue;
         const key = watchSignature(asset);
         if (retainedByOldAudit(retained, asset, key)) continue;
         baseline.delete(key);

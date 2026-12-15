@@ -215,11 +215,20 @@ export function controlBaseChanged(
     maker.runtime?.controlGeneration !== base.baseControlGeneration
   );
 }
+// A rollback can read newer recorded settings, but only changes accepted
+// by this version's write schema can be approved.
+export function unsupportedControlRequest(request: MarketMakerControlRequest) {
+  return (
+    request.status === 'pending' &&
+    request.payload.change.action === 'settings' &&
+    !requestMarketMakerControlBodySchema.shape.change.safeParse(request.payload.change).success
+  );
+}
 export function controlStanding(request: MarketMakerControlRequest, operator: string | undefined) {
   const pending = request.status === 'pending';
   const own = !!operator && request.requestedBy.id === operator;
   return {
-    approve: pending && !!operator && !own,
+    approve: pending && !!operator && !own && !unsupportedControlRequest(request),
     reject: pending && !!operator && !own,
     retract: pending && own,
   };

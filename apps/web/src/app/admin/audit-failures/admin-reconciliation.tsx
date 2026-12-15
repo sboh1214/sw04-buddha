@@ -25,7 +25,7 @@ import { formatKst } from '@/lib/datetime';
 import {
   RECONCILIATION_SCOPE_LABEL,
   RECONCILIATION_SOURCE_LABEL,
-  RECONCILIATION_FINDING_LABEL,
+  reconciliationFindingLabel,
   type RecoveryAction,
   reconciliationHoldTarget,
   reconciliationRecoveryState,
@@ -93,7 +93,7 @@ export function ReconciliationResultCard({
       </Text>
       {result.findings.map((finding, index) => (
         <Stack key={`${finding.code}-${index}`} gap="1" borderLeftWidth="2px" pl="3">
-          <Text fontWeight="medium">{RECONCILIATION_FINDING_LABEL[finding.code]}</Text>
+          <Text fontWeight="medium">{reconciliationFindingLabel(finding)}</Text>
           <Text fontSize="sm" wordBreak="break-word">
             {copy.reconciliationExpected} {finding.expected} · {copy.reconciliationActual}{' '}
             {finding.actual}

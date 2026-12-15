@@ -492,6 +492,15 @@ export async function readMarketMakerMetricsOverview(
   };
 }
 
+/** Controls close before the worker necessarily records the status change.
+ * A paused market can still stop its bot. Resume requires an open market. */
+export function marketMakerControlWindowOpen(
+  market: Pick<typeof markets.$inferSelect, 'status' | 'closeAt'>,
+  asOf: Date,
+) {
+  return (market.status === 'open' || market.status === 'paused') && market.closeAt > asOf;
+}
+
 /** Keyset pagination is only for the list; use the independent overview for whole-domain sums. */
 export async function readMarketMakerMetricsPage(
   tx: Tx,
@@ -525,6 +534,7 @@ export async function readMarketMakerMetricsPage(
     const orders = book.filter((o) => !o.owner.human);
     data.push({
       ...(await readAdminMarketMakerOperation(tx, market, runtime, asOf, observed)),
+      controlWindowOpen: marketMakerControlWindowOpen(market, asOf),
       ...(observed.marked &&
         runtime && { operationControlGeneration: runtime.controlGeneration.toString() }),
       botOrders: {
