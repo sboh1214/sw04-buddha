@@ -42592,7 +42592,8 @@
                     "enum": [
                       "waiting",
                       "observing",
-                      "passed"
+                      "passed",
+                      "expired"
                     ]
                   },
                   "startedAt": {

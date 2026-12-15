@@ -31,6 +31,8 @@ export const copy = {
   makerTrialSaved: '시험 공급을 승인했습니다.',
   makerTrialWaiting: '첫 시험 호가 대기 중',
   makerTrialObserving: '시험 공급 관측 중',
+  makerTrialExpired: '시험 공급 관측 기한 만료',
+  makerTrialExpiredHint: '위험을 늘리는 주문을 추가하거나 정상 확대를 승인할 수 없습니다.',
   makerTrialPassed: '시험 공급 관측 통과',
   makerTrialDisabled: '시험 공급의 관측 기준이 정해지지 않았습니다.',
   makerTrialCriteria:

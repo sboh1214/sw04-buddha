@@ -22,11 +22,13 @@ export function TrialObservation({ reading }: { reading: Observation }) {
           {
             waiting: copy.makerTrialWaiting,
             observing: copy.makerTrialObserving,
+            expired: copy.makerTrialExpired,
             passed: copy.makerTrialPassed,
           }[status]
         }
       </Text>
       {status === 'passed' && <Text>{copy.makerTrialPassedHint}</Text>}
+      {status === 'expired' && <Text>{copy.makerTrialExpiredHint}</Text>}
       <Text>
         {copy.makerTrialObserved} {metricsCount(reading.totalQty)}
         {copy.unitContracts} · {copy.makerTrialNet} {metricsCount(reading.netQty)}
@@ -116,10 +118,12 @@ export function MakerOperation({
             {copy.makerTrialLive} {trial.liveQty}
             {copy.unitContracts}
           </Text>
-          <Text>
-            {copy.makerTrialRemaining} {trial.remainingQty}
-            {copy.unitContracts}
-          </Text>
+          {trial.observation?.status !== 'expired' && (
+            <Text>
+              {copy.makerTrialRemaining} {trial.remainingQty}
+              {copy.unitContracts}
+            </Text>
+          )}
         </HStack>
       )}
       {trial && (

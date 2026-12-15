@@ -141,6 +141,7 @@ describe('control dialog read and stale boundaries', () => {
         { ...passed, trial: { ...trial, observation: undefined } },
         { ...passed, trial: { ...trial, observation: { ...observation, status: 'waiting' } } },
         { ...passed, trial: { ...trial, observation: { ...observation, status: 'observing' } } },
+        { ...passed, trial: { ...trial, observation: { ...observation, status: 'expired' } } },
         { ...passed, state: 'manual_stop' },
         operation,
       ] as const) {
