@@ -189,22 +189,60 @@ CREATE CONSTRAINT TRIGGER orders_confirm_trial_observation AFTER INSERT ON order
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION orders_confirm_trial_observation() FROM PUBLIC,buddha_app;
 --> statement-breakpoint
--- The protection tick can lag. Evaluate both signals at the same instant
--- as the approval, before its loss timer is cleared. Pin even absent keys.
-CREATE FUNCTION market_maker_trial_signal_pending(mid uuid, decided_at timestamptz,
-    preserve_timer boolean DEFAULT false) RETURNS boolean
+-- Lock in the same order as the decision path, including keys whose
+-- initial setting has not committed and rows that are still undecided.
+CREATE FUNCTION market_maker_trial_lock_protection() RETURNS text[]
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE
   keys text[]:=ARRAY['market_maker.protection_bias_bp','market_maker.protection_hold_seconds',
     'market_maker.protection_loss_coin','market_maker.protection_min_qty','market_maker.protection_window_seconds'];
-  k text; policy record; total numeric; net numeric; loss numeric;
+  k text;
 BEGIN
   FOREACH k IN ARRAY keys LOOP
     PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:'||k));
   END LOOP;
+  PERFORM key FROM release_settings WHERE key=ANY(keys) ORDER BY key FOR SHARE;
+  RETURN keys;
+END;
+$$;
+--> statement-breakpoint
+-- The default now() and a caller's timestamp can both precede lock waits.
+-- Stamp this one audit type after the market and protection inputs are stable.
+-- The writer and both expansion checks use this exact decision instant.
+CREATE FUNCTION market_maker_trial_expansion_clock() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE decided_at timestamptz(3);
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext(NEW.target_id::uuid::text));
+  PERFORM market_maker_trial_lock_protection();
+  decided_at:=clock_timestamp();
+  IF NEW.created_at IS NULL OR NEW.created_at<transaction_timestamp()::timestamptz(3)
+     OR NEW.created_at>decided_at THEN
+    RAISE EXCEPTION 'invalid expansion audit timestamp' USING ERRCODE='check_violation';
+  END IF;
+  NEW.created_at:=decided_at;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER admin_actions_expansion_clock BEFORE INSERT ON admin_actions
+ FOR EACH ROW WHEN (NEW.type='market_maker_trial_expand')
+ EXECUTE FUNCTION market_maker_trial_expansion_clock();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION market_maker_trial_expansion_clock() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+-- The protection tick can lag. Evaluate both signals at the same instant
+-- as the approval, before its loss timer is cleared.
+CREATE FUNCTION market_maker_trial_signal_pending(mid uuid, decided_at timestamptz,
+    preserve_timer boolean DEFAULT false) RETURNS boolean
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  keys text[]:=market_maker_trial_lock_protection();
+  policy record; total numeric; net numeric; loss numeric;
+BEGIN
   WITH limits AS MATERIALIZED (
     SELECT key,CASE WHEN jsonb_typeof(value)='number' THEN value::numeric END AS n,updated_at
-    FROM release_settings WHERE key=ANY(keys) AND status<>'undecided' ORDER BY key FOR SHARE
+    FROM release_settings WHERE key=ANY(keys) AND status<>'undecided'
   ) SELECT max(n) FILTER(WHERE key=keys[1]) AS bias_bp,
       max(n) FILTER(WHERE key=keys[2]) AS hold_seconds,
       max(n) FILTER(WHERE key=keys[3]) AS loss_coin,

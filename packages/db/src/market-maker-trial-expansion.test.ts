@@ -12,6 +12,7 @@ import {
   prepareMarketMakerControlRequest,
 } from './market-maker-control.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
+import * as signals from './market-maker-protection-signals.js';
 import { checkMarketMakerProtection } from './market-maker-protection-signals.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
@@ -42,7 +43,6 @@ import {
   placeTestOrder,
 } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
-import * as txClock from './tx-helpers.js';
 import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 
 const limits = { windowSeconds: 60, minQty: 2, biasBp: 0 };
@@ -158,18 +158,16 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
   ) {
     return t.db.transaction(async (tx) => {
       const r = (await readMarketMakerRuntime(tx, marketId))!;
-      const at = patch.at ?? (await clockTimestamp(tx));
-      const actionId =
-        patch.actionId ??
-        (
-          await tx
+      const [action] = patch.actionId
+        ? [{ id: patch.actionId, createdAt: patch.at! }]
+        : await tx
             .insert(adminActions)
             .values({
               adminId: patch.adminId ?? adminId,
               type: patch.type ?? 'market_maker_trial_expand',
               targetType: 'market',
               targetId: patch.targetId ?? marketId,
-              createdAt: at,
+              ...(patch.at ? { createdAt: patch.at } : {}),
               payload: {
                 trialId: String(trialId),
                 baseVersion: 1,
@@ -178,8 +176,8 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
                 ...patch.payload,
               },
             })
-            .returning({ id: adminActions.id })
-        )[0]!.id;
+            .returning({ id: adminActions.id, createdAt: adminActions.createdAt });
+      const { id: actionId, createdAt: at } = action!;
       if (patch.clearBefore) await tx.delete(lossWindows).where(eq(lossWindows.marketId, marketId));
       const generation = r.generation + (patch.skipGeneration ? 0n : 1n);
       const controlGeneration = r.controlGeneration + (patch.skipControl ? 0n : 1n);
@@ -426,7 +424,6 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
           baseControlGeneration: String(before.controlGeneration),
           reason,
         },
-        createdAt: await clockTimestamp(t.db),
       })
       .returning();
     await expect(directExpansion({ actionId: old!.id, at: old!.createdAt })).rejects.toMatchObject(
@@ -472,24 +469,27 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     const body = await decision();
     const before = await readMarketMakerRiskSnapshot(t.db, marketId);
     if (before.kind !== 'ready') throw new Error(before.reason);
-    const at = await t.db.transaction(async (tx) => {
-      const at = await clockTimestamp(tx);
-      // The timer matures one millisecond after this decision. A second clock
-      // read for the audit would grant expansion at the forbidden instant.
-      await tx.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 59_999) });
-      const clock = vi
-        .spyOn(txClock, 'clockTimestamp')
-        .mockResolvedValueOnce(at)
-        .mockResolvedValueOnce(new Date(at.getTime() + 1));
-      try {
-        expect((await expandMarketMakerTrial(tx, body)).performedAt).toEqual(at);
-        expect(clock).toHaveBeenCalledTimes(1);
-      } finally {
-        clock.mockRestore();
-      }
-      return at;
-    });
-    expect(await actions()).toMatchObject([{ createdAt: at }]);
+    const evaluate = signals.trialExpansionSignal;
+    const check = vi
+      .spyOn(signals, 'trialExpansionSignal')
+      .mockImplementationOnce(async (tx, id, book, at) => {
+        // Mature one millisecond after the database's decision, but before
+        // either signal check runs. Neither may substitute a later clock.
+        await tx.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 59_999) });
+        await tx.execute(
+          sql`SELECT pg_sleep_until(${new Date(at.getTime() + 1).toISOString()}::timestamptz)`,
+        );
+        return evaluate(tx, id, book, at);
+      });
+    try {
+      const { performedAt } = await expand(body);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(check.mock.calls[0]![3]).toEqual(performedAt);
+      expect(await actions()).toMatchObject([{ createdAt: performedAt }]);
+      expect((await current()).updatedAt).toEqual(performedAt);
+    } finally {
+      check.mockRestore();
+    }
     expect(await t.db.select().from(lossWindows)).toEqual([]);
     expect(await checkMarketMakerProtection(t.db, marketId)).toBeNull();
     expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
@@ -507,12 +507,12 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     const body = await decision();
     const at = await clockTimestamp(t.db);
     await t.db.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 60_000) });
-    const clock = vi.spyOn(txClock, 'clockTimestamp').mockResolvedValue(at);
-    try {
-      await expect(expand(body)).rejects.toMatchObject({ code: 'state' });
-    } finally {
-      clock.mockRestore();
-    }
+    const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (risk.kind !== 'ready') throw new Error(risk.reason);
+    expect(
+      await t.db.transaction((tx) => signals.trialExpansionSignal(tx, marketId, risk.book, at)),
+    ).toBe(true);
+    await expect(expand(body)).rejects.toMatchObject({ code: 'state' });
     expect(await actions()).toEqual([]);
     expect(await checkMarketMakerProtection(t.db, marketId)).not.toBeNull();
   });
@@ -558,6 +558,50 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     expect(await actions()).toEqual([]);
     expect(await t.db.select().from(lossWindows)).toHaveLength(1);
   });
+
+  it.each(['market', 'protection key', 'protection row'])(
+    'stamps the expansion after waiting for the %s lock across loss maturity',
+    async (lock) => {
+      await crossLoss();
+      const before = await current();
+      const row = await observation();
+      await t.asOwner('BEGIN');
+      let pending!: Promise<unknown>;
+      try {
+        if (lock === 'market')
+          await t.asOwner('SELECT pg_advisory_xact_lock(hashtext($1::text))', [marketId]);
+        else if (lock === 'protection key')
+          await t.asOwner('SELECT pg_advisory_xact_lock(hashtext($1::text))', [
+            `release_setting:${signal.holdSeconds.key}`,
+          ]);
+        else
+          await t.asOwner('SELECT key FROM release_settings WHERE key=$1 FOR UPDATE', [
+            signal.holdSeconds.key,
+          ]);
+        // Let the app role use admin_actions.created_at's default now().
+        pending = directExpansion({ clearTimer: true }).catch((error: unknown) => error);
+        await waitForLockWaiter(t.db.$client, `expansion waiting for the ${lock}`);
+        // Move the deadline to just after the observed wait started and
+        // release the lock only once the database clock passes it.
+        await t.db
+          .update(lossWindows)
+          .set({ aboveSince: sql`clock_timestamp()-interval '59.990 seconds'` });
+        await t.db.execute(
+          sql`SELECT pg_sleep_until(${lossWindows.aboveSince}+interval '60 seconds') FROM ${lossWindows}`,
+        );
+      } finally {
+        await t.asOwner('ROLLBACK');
+      }
+      expect(await pending).toMatchObject({
+        cause: { code: '23514', message: 'expansion requires an observed pass and fresh approval' },
+      });
+      expect(await actions()).toEqual([]);
+      expect(await current()).toEqual(before);
+      expect(await observation()).toEqual(row);
+      expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+      expect(await checkMarketMakerProtection(t.db, marketId)).not.toBeNull();
+    },
+  );
 
   it('keeps the ordinary below-threshold reset available after a pass', async () => {
     await crossLoss();
