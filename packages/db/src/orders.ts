@@ -678,11 +678,13 @@ export async function placeOrder(
       ...humanPlan.result.counterpartyOwnerIds,
       ...(snapshot?.kind === 'ready' ? [snapshot.ownerId] : []),
     ]);
+    // Expiry can remove every bot order, but cannot remove or worsen
+    // the best human price while this transaction holds the market.
     if (!owner.human && snapshot?.kind === 'ready')
       admission = await prepareBotReservation(
         tx,
         snapshot,
-        input,
+        { ...input, limitPriceCoin: humanPlan.protectedLimitPriceCoin },
         options.reservation,
         options.registry,
       );

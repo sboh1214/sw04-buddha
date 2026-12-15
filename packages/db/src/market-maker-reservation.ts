@@ -68,13 +68,13 @@ async function allowance(
   // Legacy markets participate in both totals and can exhaust a budget,
   // but only marked quotes are constrained (ADR-0215 I-13).
   let ceiling = requested;
-  let constrained: 'loss_budget' | 'reservation_limit' | null = null;
+  let constrained: 'loss_budget' | 'reservation_limit' | 'reservation_unavailable' | null = null;
   if (marked && reservedLimit !== null) {
     const other = await otherReservedLoss(tx, snapshot.marketId, snapshot.ownerId);
     const room = other === null ? before : reservedLimit - other;
     if (room < ceiling) {
       ceiling = room > before ? room : before;
-      constrained = 'reservation_limit';
+      constrained = other === null ? 'reservation_unavailable' : 'reservation_limit';
     }
   }
   if (lossBudget !== null) {
@@ -147,7 +147,7 @@ export async function prepareBotReservation(
           ),
         );
   // On a timed book the final IOC reference is known only AFTER waiting.
-  // The submitted limit is an upper bound for acquiring the lock. Judge
+  // The human-only protected limit bounds the need for a lock. Judge
   // admission at the protected price actually used for the asset lock.
   const requested = exposure(order.limitPriceCoin);
   let ceiling = before;
