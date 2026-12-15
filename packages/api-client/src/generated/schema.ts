@@ -6684,6 +6684,7 @@ export type components = {
                 /** @enum {string} */
                 kind: "ready";
                 maxLossCoin: string;
+                plannedWorstLossCoin?: string;
                 pnl: {
                     holdings: {
                         NO: components["schemas"]["CoinAmount"];
@@ -6746,6 +6747,7 @@ export type components = {
                 /** @enum {string} */
                 kind: "ready";
                 maxLossCoin: string;
+                plannedWorstLossCoin?: string;
                 pnl: {
                     holdings: {
                         NO: components["schemas"]["CoinAmount"];

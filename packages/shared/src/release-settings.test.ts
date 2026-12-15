@@ -22,6 +22,7 @@ import {
   NOTIFICATIONS_RETENTION_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -158,6 +159,7 @@ describe('release settings registry', () => {
       // 공급 상한 표준값 둘 (#411, ADR-0235): beside the six liquidity standard values they join.
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
+      'market_maker.use_planned_risk',
       'market_maker.reduce_at_bp',
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
@@ -280,6 +282,29 @@ describe('release settings registry', () => {
       for (const value of ['1', true, 0, -1, 0.001, 1.001, 1_000_000_000.01, Infinity, NaN]) {
         expect(definition.schema.safeParse(value).success).toBe(false);
       }
+    }
+  });
+
+  it('keeps the planned-risk switch undecided until an explicit boolean is recorded (#412)', () => {
+    const definition = MARKET_MAKER_USE_PLANNED_RISK_SETTING;
+    expect(RELEASE_SETTINGS.get('market_maker.use_planned_risk')).toBe(definition);
+    expect(releaseSettingValueJsonSchema(definition)).toMatchObject({ type: 'boolean' });
+    expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toEqual({
+      key: definition.key,
+      status: 'undecided',
+      value: null,
+    });
+    for (const status of ['proposal', 'test', 'approved'] as const) {
+      for (const value of [true, false]) {
+        expect(readReleaseSetting(RELEASE_SETTINGS, definition, { status, value })).toEqual({
+          key: definition.key,
+          status,
+          value,
+        });
+      }
+    }
+    for (const value of ['true', 'false', 0, 1, '', null]) {
+      expect(definition.schema.safeParse(value).success).toBe(false);
     }
   });
 
@@ -822,6 +847,8 @@ describe('release settings registry', () => {
       // #411 (ADR-0235): read only when a marked version is saved; 미정 → no caps, today's plan.
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
+      // #412: missing or disabled keeps the holdings-based stage.
+      'market_maker.use_planned_risk',
       // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
       'realtime.bot_order_ttl_seconds',
       // #432: missing generation controls disable only Claude, never market maker quotes.
@@ -836,6 +863,7 @@ describe('release settings registry', () => {
     ).toEqual([...M15_KEEPS_TODAY]);
     expect([
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
+      MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
       BOT_ORDER_TTL_SECONDS_SETTING.key,
       ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
       CLAUDE_DAILY_DRAFT_LIMIT.key,

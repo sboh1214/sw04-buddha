@@ -58,6 +58,20 @@ export function MakerRiskFacts({
 }) {
   if (risk.kind !== 'ready') return <MetricsUnavailable risk={risk} />;
   const pnl = risk.pnl;
+  const planned =
+    risk.stage !== null && risk.stageStatus === 'ready' ? risk.plannedWorstLossCoin : undefined;
+  const basis: [string, ReactNode][] = [];
+  if (planned !== undefined) {
+    const loss = BigInt(planned);
+    const limit = BigInt(risk.maxLossCoin);
+    const percent = limit > 0n ? ` (${metricsPercent(String((loss * 10_000n) / limit))})` : '';
+    basis.push(
+      [copy.makerMetricsPlannedLoss, `${formatCoin(loss)}${percent}`],
+      [copy.makerMetricsStageBasis, copy.makerMetricsPlannedBasis],
+    );
+  } else if (risk.stage !== null) {
+    basis.push([copy.makerMetricsStageBasis, copy.makerMetricsHoldingsPnl]);
+  }
   const stage =
     risk.stage === null
       ? MARKET_MAKER_STAGE_LABEL[risk.stageStatus]
@@ -104,9 +118,15 @@ export function MakerRiskFacts({
           [copy.makerMetricsWorstLoss, formatCoin(BigInt(risk.worstLossCoin))],
           [copy.makerMetricsReservedLoss, formatCoin(BigInt(risk.reservedWorstLossCoin))],
           [copy.makerMetricsUtilization, metricsPercent(risk.utilizationBp)],
+          ...basis,
           [copy.makerMetricsStage, stage],
         ]}
       />
+      {planned !== undefined && (
+        <Text color="fg.muted" fontSize="sm" data-testid="maker-metrics-planned-hint">
+          {copy.makerMetricsPlannedHint}
+        </Text>
+      )}
       {!compact &&
         (pnl.kind === 'actual' ? (
           <Stack gap="2" data-testid="maker-metrics-actual-pnl">

@@ -705,7 +705,12 @@ export const copy = {
   makerMetricsReservedLossSum: '대기 주문 포함 최악 손실 합계',
   makerMetricsWorstLoss: '현재 최악 손실',
   makerMetricsReservedLoss: '대기 주문 포함 최악 손실',
-  makerMetricsUtilization: '현재 위험 비율',
+  makerMetricsUtilization: '보유 기준 위험 비율',
+  makerMetricsPlannedLoss: '계획한 호가 포함 최악 손실',
+  makerMetricsStageBasis: '단계 산정 기준',
+  makerMetricsPlannedBasis: '수량 축소 전의 호가 계획',
+  makerMetricsPlannedHint:
+    '지금 봇이 호가를 낸다고 가정하고 수량을 줄이기 전의 호가까지 포함해 위험 단계를 계산합니다. 봇이 정지된 동안에도 이 예상 단계를 표시합니다.',
   makerMetricsStage: '현재 위험 단계',
   makerMetricsNormal: '정상 단계',
   makerMetricsReduce: '축소 단계',

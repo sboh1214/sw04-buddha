@@ -48,6 +48,8 @@ export interface MarketMakerPlanInput {
    * value was 미정 (M15-D6). Read only with `m15Rules`.
    */
   readonly supplyCaps?: SupplyCaps | null;
+  /** Stage from the full capped quote reservation (#412). Off unless explicitly selected. */
+  readonly usePlannedRisk?: boolean;
 }
 
 export interface MarketMakerPlan {
@@ -55,6 +57,8 @@ export interface MarketMakerPlan {
   readonly ladder: QuoteLadder;
   /** That ladder trimmed to the stage, L and the Coin (`planBotQuotes`). */
   readonly plan: PlannedQuotes;
+  /** Unreduced capped reservation (#412), present only when it determined the stage. */
+  readonly plannedWorstLoss?: bigint;
 }
 
 /**
@@ -69,24 +73,25 @@ export interface MarketMakerPlan {
  *   `planCappedBotQuotes` along a ladder without the 호가 단계 limit (M15-D19). The caps come from
  *   their standard values when the version was made, so a version made while either was 미정 has
  *   none and plans as today, as does every unmarked one whatever it holds.
+ * - With those caps and the planned-risk setting (#412), the stage follows the loss reserved
+ *   by the unreduced plan. Reduced resting quantities cannot change the next cycle's stage.
  */
 export function planMarketMakerQuotes(input: MarketMakerPlanInput): MarketMakerPlan {
   const { settings, book, liveOrders, limits, terms, m15Rules, supplyCaps } = input;
   const d = book.noQty - book.yesQty;
   if (m15Rules && supplyCaps) {
     const ladder = quoteLadder(d, cappedLadderSettings(settings, supplyCaps), terms);
-    return {
+    const { plannedWorstLoss, ...plan } = planCappedBotQuotes(
       ladder,
-      plan: planCappedBotQuotes(
-        ladder,
-        book,
-        liveOrders,
-        settings.quantity,
-        supplyCaps,
-        limits,
-        terms,
-      ),
-    };
+      book,
+      liveOrders,
+      settings.quantity,
+      supplyCaps,
+      limits,
+      terms,
+      input.usePlannedRisk === true,
+    );
+    return plannedWorstLoss === undefined ? { ladder, plan } : { ladder, plan, plannedWorstLoss };
   }
   const ladder = quoteLadder(d, settings, terms);
   return {

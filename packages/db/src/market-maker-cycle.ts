@@ -20,7 +20,11 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
-import { readBotOrderTtlSeconds, readMarketMakerStageSettings } from './market-maker-settings.js';
+import {
+  readBotOrderTtlSeconds,
+  readMarketMakerStageSettings,
+  readUsePlannedRisk,
+} from './market-maker-settings.js';
 import { createNotifications, notifiedUserIds } from './notifications.js';
 import { cancelOrder, expireDueBotOrders } from './order-cancel.js';
 import {
@@ -237,14 +241,17 @@ export async function runMarketMakerCycle(
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
     // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
     // liquidity version carries the M15 운영 규칙 표시 — the version's supply caps (#411, ADR-0235).
+    const m15Rules = runsM15Rules(config);
+    const supplyCaps = supplyCapsOf(config);
     const { plan: target } = planMarketMakerQuotes({
       settings: config,
       book: snapshot.book,
       liveOrders: snapshot.liveOrders,
       limits: { ...snapshot.limits, ...stages.settings },
       terms: CONTRACT_TERMS,
-      m15Rules: runsM15Rules(config),
-      supplyCaps: supplyCapsOf(config),
+      m15Rules,
+      supplyCaps,
+      usePlannedRisk: m15Rules && supplyCaps !== null && (await readUsePlannedRisk(tx, registry)),
     });
     const changes = reconcileBotQuotes(target, snapshot.liveOrders);
     // The pure diff can trim a partial remainder; storage only cancels whole orders. Cancel

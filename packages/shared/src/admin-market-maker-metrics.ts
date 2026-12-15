@@ -28,6 +28,9 @@ const readyRisk = z.object({
   maxLossCoin: count,
   worstLossCoin: count,
   reservedWorstLossCoin: count,
+  /** Present only when the unscaled plan determines the stage (#412).
+   * Utilization and actual open-order reservations stay on their existing bases. */
+  plannedWorstLossCoin: count.optional(),
   utilizationBp: count,
   stage: z.enum(['normal', 'reduce', 'halt']).nullable(),
   stageStatus: z.enum(['ready', 'undecided', 'invalid']),

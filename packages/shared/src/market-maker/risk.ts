@@ -202,10 +202,10 @@ export function reservedPnl(
   );
 }
 
-/** The stage for a worst loss on holdings (결정 1의 8·12). */
-export function riskStage(holdingsWorstLoss: bigint, limits: RiskLimits): RiskStage {
+/** The stage for a loss on holdings (ADR-0058) or the unreduced reservation (#412). */
+export function riskStage(loss: bigint, limits: RiskLimits): RiskStage {
   assertRiskLimits(limits);
-  const used = holdingsWorstLoss * BP;
+  const used = loss * BP;
   if (used >= BigInt(limits.haltAtBp) * limits.maxLoss) return 'halt';
   if (used >= BigInt(limits.reduceAtBp) * limits.maxLoss) return 'reduce';
   return 'normal';
@@ -221,7 +221,7 @@ export interface BotRisk {
   readonly stage: RiskStage;
 }
 
-/** The figures #182 shows and the stage the quotes follow, for one market's bot. */
+/** Holdings stage and live reservation for one bot. The #412 quote stage can differ. */
 export function botRisk(
   book: BotBook,
   liveOrders: readonly BotOrder[],
@@ -352,7 +352,7 @@ export type QuoteDirection = 'yesBids' | 'noBids';
 export interface PlannedQuotes {
   readonly stage: RiskStage;
   /**
-   * Some result's reserved loss — holdings and pending cancels — is past L. Then only quotes
+   * Some result's reserved loss — holdings and every live order — is past L. Then only quotes
    * that do not raise the worst loss on holdings are planned, whatever the stage (결정 2).
    */
   readonly overLimit: boolean;

@@ -5,22 +5,26 @@ import {
   addResultPnl,
   adverseResultPnl,
   assertBotBook,
-  botRisk,
+  assertRiskLimits,
   orderPnlDelta,
   pendingCancelPath,
   quoteLevelsOf,
   quoteUnits,
+  reconcileBotQuotes,
   reservedPnl,
   resultPnl,
+  riskStage,
   withinLossLimit,
   worstLoss,
   type BotBook,
   type BotOrder,
+  type BotRisk,
   type ByResult,
   type PlanBotOrder,
   type PlannedQuotes,
   type QuoteDirection,
   type RiskLimits,
+  type RiskStage,
 } from './risk.js';
 import { assertContractTerms } from './terms.js';
 import { assertWhole } from './validate.js';
@@ -156,6 +160,10 @@ export function cappedLadderSettings(settings: LadderSettings, caps: SupplyCaps)
  * - The ladder comes without a 호가 단계 limit (`cappedLadderSettings`).
  *
  * A side ends at the first new contract it may not post.
+ *
+ * #412 (M15-D24): when enabled, stage once from the normal plan with all other bounds in
+ * force. Only pending cancels survive alongside that target. Other resting orders are
+ * replaced by the target, including quantities retained at their current price.
  */
 export function planCappedBotQuotes(
   ladder: QuoteLadder,
@@ -165,12 +173,44 @@ export function planCappedBotQuotes(
   caps: SupplyCaps,
   limits: RiskLimits,
   terms: ContractTerms,
-): PlannedQuotes {
+  usePlannedRisk = false,
+): PlannedQuotes & { readonly plannedWorstLoss?: bigint } {
   assertWhole('quantity', quantity, 1);
   assertSupplyCaps(caps);
-  const pendingCancelOrders = liveOrders.filter((o) => o.cancelPending === true);
-  const risk = botRisk(book, pendingCancelOrders, limits, terms);
-  const overLimit = worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss;
+  assertRiskLimits(limits);
+  const pending = liveOrders.filter((o) => o.cancelPending === true);
+  const pnl = resultPnl(book, terms);
+  const risk = {
+    pnl,
+    worstLoss: worstLoss(pnl),
+    reservedPnl: reservedPnl(book, pending, terms),
+    overLimit: worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss,
+  };
+  const planAt = (stage: RiskStage) =>
+    walkCappedLadder(ladder, book, pending, quantity, caps, limits, terms, { ...risk, stage });
+  if (!usePlannedRisk) return planAt(riskStage(risk.worstLoss, limits));
+
+  const full = planAt('normal');
+  // Reconcile against an empty book to get every price and quantity after both sides'
+  // trims. The last running reservation of a walk may still include a trimmed tail.
+  const target = reconcileBotQuotes(full, []).place;
+  const plannedWorstLoss = worstLoss(reservedPnl(book, [...pending, ...target], terms));
+  const stage = riskStage(plannedWorstLoss, limits);
+  const plan = stage === 'normal' ? full : planAt(stage);
+  return { ...plan, plannedWorstLoss };
+}
+
+function walkCappedLadder(
+  ladder: QuoteLadder,
+  book: BotBook,
+  pendingCancelOrders: readonly BotOrder[],
+  quantity: number,
+  caps: SupplyCaps,
+  limits: RiskLimits,
+  terms: ContractTerms,
+  risk: Pick<BotRisk, 'pnl' | 'worstLoss' | 'reservedPnl' | 'stage'> & { overLimit: boolean },
+): PlannedQuotes {
+  const { overLimit } = risk;
   const normal = Math.min(caps.increaseQty, quantity);
   const budget: Record<'decreasing' | 'increasing', number> = {
     increasing: overLimit

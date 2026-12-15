@@ -2,6 +2,7 @@ import {
   BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   RELEASE_SETTINGS,
   marketMakerStageSettings,
   type ReleaseSettingsRegistry,
@@ -60,4 +61,15 @@ export async function readBotOrderTtlSeconds(
   if (!registry.has(BOT_ORDER_TTL_SECONDS_SETTING.key)) return null;
   const ttl = await getReleaseSetting(tx, registry, BOT_ORDER_TTL_SECONDS_SETTING);
   return ttl.status === 'approved' ? ttl.value : null;
+}
+
+/** #412 changes only the basis of the existing stages. An undecided switch,
+ * false, and a legacy registry all keep the holdings-only calculation. */
+export async function readUsePlannedRisk(
+  tx: Db | Tx,
+  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
+): Promise<boolean> {
+  if (!registry.has(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key)) return false;
+  const setting = await getReleaseSetting(tx, registry, MARKET_MAKER_USE_PLANNED_RISK_SETTING);
+  return setting.status !== 'undecided' && setting.value;
 }

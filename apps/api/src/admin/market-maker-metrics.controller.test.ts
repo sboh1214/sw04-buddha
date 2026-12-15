@@ -9,8 +9,10 @@ import {
   openOrderIntake,
   placeTestOrder,
   setReleaseSetting,
+  setSupplyCapStandards,
 } from '@buddha/db/test';
 import {
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   adminMarketMakerMetricsListItemSchema,
   adminMarketMakerMetricsOverviewSchema,
   adminMarketMakerMetricsSchema,
@@ -126,6 +128,50 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       missing: [],
     });
     expect(await facts()).toEqual(before);
+  });
+
+  it('keeps the projected stage in read-only admin detail and list responses (#412)', async () => {
+    await setSupplyCapStandards(t.db, { adminId: admin.id, increase: 20, decrease: 100 });
+    await setReleaseSetting(t.db, {
+      adminId: admin.id,
+      key: MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
+      status: 'test',
+      value: true,
+    });
+    const { market } = await createOpenedMarket(t.db, {
+      m15Rules: true,
+      liquiditySettings: {
+        budgetCoin: 10_000n,
+        maxLossCoin: 1_200n,
+        b: 100_000,
+        levels: 3,
+        quantity: 20,
+        safetyTicks: 1,
+      },
+    });
+    const before = await facts();
+    const detail = await get(detailPath(market.id));
+    const list = await get(base);
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(list.statusCode, list.body).toBe(200);
+    const risk = adminMarketMakerMetricsSchema.parse(detail.json<{ data: unknown }>().data).risk;
+    expect(risk).toMatchObject({
+      stage: 'reduce',
+      plannedWorstLossCoin: '960',
+      worstLossCoin: '0',
+      reservedWorstLossCoin: '0',
+      utilizationBp: '0',
+    });
+    expect(
+      adminMarketMakerMetricsListItemSchema.parse(list.json<{ data: unknown[] }>().data[0]).risk,
+    ).toEqual(risk);
+    expect(await facts()).toEqual(before);
+    for (const url of [`/api/v1/markets/${market.id}`, `/api/v1/markets?ids=${market.id}`]) {
+      const response = await t.app.inject({ method: 'GET', url });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.body).toContain(market.id);
+      expect(response.body).not.toContain('plannedWorstLossCoin');
+    }
   });
 
   it('returns only current nicknames and admin account identifiers for configured human concentration', async () => {

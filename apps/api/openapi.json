@@ -44929,6 +44929,10 @@
                     "type": "string",
                     "pattern": "^(0|[1-9]\\d*)$"
                   },
+                  "plannedWorstLossCoin": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
                   "utilizationBp": {
                     "type": "string",
                     "pattern": "^(0|[1-9]\\d*)$"
@@ -45377,6 +45381,10 @@
                     "pattern": "^(0|[1-9]\\d*)$"
                   },
                   "reservedWorstLossCoin": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
+                  "plannedWorstLossCoin": {
                     "type": "string",
                     "pattern": "^(0|[1-9]\\d*)$"
                   },

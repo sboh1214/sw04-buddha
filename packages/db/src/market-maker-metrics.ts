@@ -1,14 +1,18 @@
 import {
   CONTRACT_TERMS,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+  PAYOUT_PER_CONTRACT_COIN,
   RELEASE_SETTINGS,
   decodeKeyset,
   encodeKeyset,
   listMarketMakerMetricsQuerySchema,
   matchLine,
+  planMarketMakerQuotes,
   reservedPnl,
   resultPnl,
   riskStage,
+  runsM15Rules,
+  supplyCapsOf,
   worstLoss,
   type AdminMarketMakerMetrics,
   type AdminMarketMakerMetricsListItem,
@@ -23,12 +27,17 @@ import {
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { isHumanAccountSql } from './account-types.js';
 import type { Db } from './client.js';
-import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { readMarketMakerConfig } from './market-liquidity.js';
+import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerPeriodMetrics } from './market-maker-period-metrics.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { readMarketMakerStageSettings } from './market-maker-settings.js';
+import {
+  readBotOrderTtlSeconds,
+  readMarketMakerStageSettings,
+  readUsePlannedRisk,
+} from './market-maker-settings.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
-import { readLiveBook } from './orders.js';
+import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js';
 import { getReleaseSetting } from './release-settings.js';
 import {
   balances,
@@ -81,11 +90,71 @@ function depth(book: readonly BookOrder[]): Depth {
   return { YES: one('YES'), NO: one('NO') };
 }
 
+interface StagePolicy {
+  stage: MarketMakerStageSettingsResult;
+  projection?: { asOf: Date; timedOrders: boolean };
+}
+
+/** Read each release setting once per snapshot. The all-market totals never need a quote plan. */
+async function readStagePolicy(
+  tx: Tx,
+  registry: ReleaseSettingsRegistry,
+  asOf: Date,
+): Promise<StagePolicy> {
+  const stage = await readMarketMakerStageSettings(tx, registry);
+  if (stage.kind !== 'ready' || !(await readUsePlannedRisk(tx, registry))) return { stage };
+  return {
+    stage,
+    projection: { asOf, timedOrders: (await readBotOrderTtlSeconds(tx, registry)) !== null },
+  };
+}
+
+/** What the cycle would plan now, even while the operator has stopped posting.
+ * Simulate expiry, pair burn and the first TTL activation in cycle order. Keep
+ * every actual balance, order, lock and PnL in the read-only snapshot intact.
+ */
+async function projectStage(
+  tx: Tx,
+  snapshot: Extract<MarketMakerRiskSnapshot, { kind: 'ready' }>,
+  book: readonly LiveBookOrder[],
+  policy: StagePolicy,
+) {
+  const { stage, projection } = policy;
+  if (!projection || stage.kind !== 'ready') return;
+  const config = await readMarketMakerConfig(tx, snapshot.marketId);
+  if (!config || !runsM15Rules(config)) return;
+  const supplyCaps = supplyCapsOf(config);
+  if (!supplyCaps) return;
+  const unlocked = { YES: snapshot.book.yesQty, NO: snapshot.book.noQty };
+  const kept = new Set<string>();
+  for (const order of executableBookAt(book, projection.asOf)) {
+    if (order.owner.id !== snapshot.ownerId) continue;
+    if (order.side === 'sell') unlocked[order.outcome] -= order.remainingQty;
+    if (!projection.timedOrders || order.expiresAt !== undefined) kept.add(order.id);
+  }
+  const pairs = Math.min(unlocked.YES, unlocked.NO);
+  return planMarketMakerQuotes({
+    settings: config,
+    m15Rules: runsM15Rules(config),
+    supplyCaps,
+    usePlannedRisk: true,
+    terms: CONTRACT_TERMS,
+    book: {
+      ...snapshot.book,
+      coin: snapshot.book.coin + BigInt(pairs) * PAYOUT_PER_CONTRACT_COIN,
+      yesQty: snapshot.book.yesQty - pairs,
+      noQty: snapshot.book.noQty - pairs,
+    },
+    liveOrders: snapshot.liveOrders.filter((order) => kept.has(order.id)),
+    limits: { ...snapshot.limits, ...stage.settings },
+  });
+}
+
 async function riskOf(
   tx: Tx,
   market: Market,
-  stage: MarketMakerStageSettingsResult,
-  book: readonly BookOrder[],
+  policy: StagePolicy,
+  book: readonly LiveBookOrder[],
 ): Promise<Risk> {
   const snapshot = await readMarketMakerRiskSnapshot(tx, market.id, book);
   if (snapshot.kind !== 'ready') return { kind: snapshot.kind, reason: snapshot.reason };
@@ -136,6 +205,11 @@ async function riskOf(
   const pnl = resultPnl(snapshot.book, CONTRACT_TERMS);
   const reserved = reservedPnl(snapshot.book, snapshot.liveOrders, CONTRACT_TERMS);
   const loss = worstLoss(pnl);
+  const { stage, projection } = policy;
+  const projected =
+    projection && market.status === 'open' && market.closeAt > projection.asOf
+      ? await projectStage(tx, snapshot, book, policy)
+      : undefined;
   return {
     kind: 'ready',
     assets: {
@@ -154,9 +228,14 @@ async function riskOf(
     maxLossCoin: String(snapshot.limits.maxLoss),
     worstLossCoin: String(loss),
     reservedWorstLossCoin: String(worstLoss(reserved)),
+    ...(projected?.plannedWorstLoss === undefined
+      ? {}
+      : { plannedWorstLossCoin: String(projected.plannedWorstLoss) }),
     utilizationBp: String((loss * 10_000n) / snapshot.limits.maxLoss),
     stage:
-      stage.kind === 'ready' ? riskStage(loss, { ...snapshot.limits, ...stage.settings }) : null,
+      stage.kind === 'ready'
+        ? (projected?.plan.stage ?? riskStage(loss, { ...snapshot.limits, ...stage.settings }))
+        : null,
     stageStatus: stage.kind === 'ready' ? 'ready' : stage.reason,
     pnl:
       paid || market.status === 'cancelled'
@@ -231,17 +310,17 @@ export async function readMarketMakerMetrics(
 ): Promise<AdminMarketMakerMetrics | null> {
   const [market] = await tx.select().from(markets).where(eq(markets.id, marketId));
   if (!market) return null;
-  const asOf = (await clockTimestamp(tx)).toISOString();
+  const asOf = await clockTimestamp(tx);
   const book = await readLiveBook(tx, marketId);
   return {
     marketId: market.id,
     title: market.title,
     status: market.status,
-    asOf,
-    period: await readMarketMakerPeriodMetrics(tx, market, new Date(asOf)),
+    asOf: asOf.toISOString(),
+    period: await readMarketMakerPeriodMetrics(tx, market, asOf),
     configVersion: market.currentLiquidityVersion,
     openedVersion: market.openedLiquidityVersion,
-    risk: await riskOf(tx, market, await readMarketMakerStageSettings(tx, registry), book),
+    risk: await riskOf(tx, market, await readStagePolicy(tx, registry, asOf), book),
     depth: {
       bot: depth(book.filter((o) => !o.owner.human)),
       human: depth(book.filter((o) => o.owner.human)),
@@ -269,7 +348,7 @@ export async function readMarketMakerMetricsOverview(
     funds = 0n;
   const missing: AdminMarketMakerMetricsOverview['missing'] = [];
   for (const market of rows) {
-    const risk = await riskOf(tx, market, stage, await readLiveBook(tx, market.id));
+    const risk = await riskOf(tx, market, { stage }, await readLiveBook(tx, market.id));
     if (risk.kind !== 'ready') {
       missing.push({ marketId: market.id, ...risk });
       continue;
@@ -323,8 +402,8 @@ export async function readMarketMakerMetricsPage(
     )
     .orderBy(desc(markets.createdAt), desc(markets.id))
     .limit(query.limit + 1);
-  const asOf = (await clockTimestamp(tx)).toISOString();
-  const stage = await readMarketMakerStageSettings(tx, registry);
+  const asOf = await clockTimestamp(tx);
+  const policy = await readStagePolicy(tx, registry, asOf);
   const data: AdminMarketMakerMetricsListItem[] = [];
   for (const market of rows.slice(0, query.limit)) {
     const runtime = await readMarketMakerRuntime(tx, market.id);
@@ -332,10 +411,10 @@ export async function readMarketMakerMetricsPage(
       marketId: market.id,
       title: market.title,
       status: market.status,
-      asOf,
+      asOf: asOf.toISOString(),
       configVersion: market.currentLiquidityVersion,
       openedVersion: market.openedLiquidityVersion,
-      risk: await riskOf(tx, market, stage, await readLiveBook(tx, market.id)),
+      risk: await riskOf(tx, market, policy, await readLiveBook(tx, market.id)),
       runtime: runtime
         ? { desiredEnabled: runtime.desiredEnabled, state: runtime.state, reason: runtime.reason }
         : null,

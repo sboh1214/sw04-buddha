@@ -670,6 +670,21 @@ export const MARKET_MAKER_SUPPLY_CAP_SETTINGS = {
     approval: { group: 'bot_operation', reduce: null },
   }),
 } as const;
+
+/**
+ * #412 (ADR-0215 결정 7·I-4): only the stage basis changes. The three economic settings below
+ * still own the thresholds and reduction ratio. Enabling (false → true, 'higher') tightens risk.
+ */
+export const MARKET_MAKER_USE_PLANNED_RISK_SETTING = defineReleaseSetting({
+  key: 'market_maker.use_planned_risk',
+  label: '예약 위험 단계의 기준',
+  unit: null,
+  description:
+    'M15 운영 규칙 표시와 공급 상한이 모두 있는 시장에 적용한다. true이면 설계 제안·시험값도 적용하며, 축소 전 상한으로 낼 호가까지 포함한 예약 위험으로 단계를 정한다. false이거나 미정이면 기존처럼 보유 위험으로 정한다. 축소·중단 시작 비율과 축소 수량 비율은 기존 설정을 따른다.',
+  schema: z.boolean(),
+  approval: { group: 'bot_operation', reduce: 'higher' },
+});
+
 /** Global risk stages (#129). No initial value or economic default is inferred. */
 export const MARKET_MAKER_REDUCE_AT_BP_SETTING = defineReleaseSetting({
   key: 'market_maker.reduce_at_bp',
@@ -1124,6 +1139,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   PRICE_PROTECTION_TICKS_SETTING,
   ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS),
   ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS),
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_REDUCE_AT_BP_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
