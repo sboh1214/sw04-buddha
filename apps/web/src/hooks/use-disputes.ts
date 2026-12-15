@@ -21,6 +21,7 @@ import {
   unwrap,
 } from '@/lib/api';
 import {
+  MY_DISPUTES_KEY,
   disputeSubmitFailure,
   myDisputesKey,
   myMarketDisputeKey,
@@ -202,6 +203,12 @@ export function myDisputesInfiniteQueryOptions(
   };
 }
 
+// The blocked profile may name a different account from the previous
+// observer. Cancel its pending pages too before either identity can return.
+export function resetBlockedDisputeLists(client: QueryClient) {
+  return client.resetQueries({ queryKey: MY_DISPUTES_KEY, type: 'inactive' });
+}
+
 /**
  * MY '판정 이의' for `accountId`. `isPending` covers the session lookup too, as `useMyProposals`
  * does — and the account's: the list waits for `GET /me`.
@@ -221,13 +228,8 @@ export function useMyDisputes(accountId: string | undefined) {
   );
   useDisputeSessionRefresh(mismatch ? accountId : undefined, query.error, refetchSession);
   useEffect(() => {
-    if (blocked && accountId)
-      void client.resetQueries({
-        queryKey: myDisputesKey(accountId),
-        exact: true,
-        type: 'inactive',
-      });
-  }, [blocked, accountId, client]);
+    if (blocked) void resetBlockedDisputeLists(client);
+  }, [blocked, client]);
   return {
     ...query,
     data: options.enabled && !refused ? query.data : undefined,
