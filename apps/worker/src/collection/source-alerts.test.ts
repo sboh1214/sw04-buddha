@@ -156,6 +156,10 @@ describe.skipIf(!hasTestDb())('source incident scan (#450)', () => {
     expect(await scan()).toBe(1);
     await failures(sourceId, 26);
     expect(await scan()).toBe(0);
+    // A skipped request or missing key cannot prove that a failing feed recovered.
+    await run(sourceId, 25, 'disabled');
+    await failures(sourceId, 24, 23, 22);
+    expect(await scan()).toBe(0);
     await run(sourceId, 20, 'succeeded', await item(sourceId, 'new'));
     expect(await scan()).toBe(0);
     await failures(sourceId, 15, 10, 5);

@@ -160,7 +160,7 @@ export async function scanSourceAlerts(db: Db): Promise<number> {
         FROM due d
         LEFT JOIN LATERAL (
           SELECT r.id, r.created_at FROM ${collectionRuns} r
-          WHERE r.source_id = d.id AND r.status <> 'failed'
+          WHERE r.source_id = d.id AND r.status = 'succeeded'
             AND r.created_at BETWEEN coalesce(d.failed_at, d.updated_at) AND least(d.deadline, d.at)
           ORDER BY r.created_at DESC, r.id DESC LIMIT 1
         ) recovery ON true

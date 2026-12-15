@@ -113,6 +113,7 @@ describe('operations alerts (#450)', () => {
       title: byTestId(html, 'admin-alert-type')?.text,
       details: byTestId(html, 'admin-alert-params')?.text,
       href: byTestId(html, 'admin-alert-operation-link')?.attributes.href,
+      drafts: byTestId(html, 'admin-alert-drafts-link')?.attributes.href,
     };
   }
 
@@ -273,6 +274,7 @@ describe('operations alerts (#450)', () => {
       expect(digest.details).toContain('미검토 초안 0건');
       expect(digest.details).toContain('검수 대기 1,234건');
       expect(digest.href).toBe('/admin/markets/reviews');
+      expect(digest.drafts).toBe('/admin/markets?status=draft');
       expect(
         inbox('operations_digest', {
           slot: 'private-note',
