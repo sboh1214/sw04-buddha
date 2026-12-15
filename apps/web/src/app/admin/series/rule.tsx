@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Alert,
   Button,
   Field,
   HStack,
@@ -19,14 +20,17 @@ import {
   THEME_NAME_MAX,
 } from '@buddha/shared';
 import { useForm, useWatch } from 'react-hook-form';
+import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
+import type { useAdminThemes } from '@/hooks/use-admin-themes';
 import type { SeriesWrite } from '@/hooks/use-admin-series';
 import { calendarSourceLabel } from '@/lib/admin-calendar';
-import type { AdminAllowedSource, AdminThemeSummary, Category } from '@/lib/api';
+import type { AdminAllowedSource, Category } from '@/lib/api';
 import { groupCategories } from '@/lib/category-tree';
-import { SeriesAlert, writeError } from './access';
+import { refreshFailed } from '@/lib/query-client';
+import { SeriesAlert, SeriesRefreshWarning, writeError } from './access';
 import { labels } from './series-copy';
 
 const textFields = [
@@ -45,11 +49,8 @@ type Fields = Record<
 type Options =
   | {
       kind: 'create';
-      themes: AdminThemeSummary[];
+      themes: ReturnType<typeof useAdminThemes>;
       categories: Category[];
-      more: boolean;
-      loading: boolean;
-      load: () => void;
     }
   | { kind: 'edit'; series: SeriesSummary; rule: SeriesRule; cancel: () => void };
 
@@ -90,6 +91,7 @@ export function RuleForm({
     setError,
     formState: { errors },
   } = useForm<Fields>({ defaultValues: defaults(options) });
+  const themes = options.kind === 'create' ? options.themes : null;
   const category = useWatch({ control, name: 'categoryId' });
   const available = sources.filter(
     (source) => !source.category || source.category.id === Number(category),
@@ -153,7 +155,7 @@ export function RuleForm({
     <form noValidate onSubmit={(e) => void submit(e)}>
       <OperatorFieldset disabled={save.isPending}>
         <Stack gap="4">
-          {options.kind === 'create' && (
+          {options.kind === 'create' && themes && (
             <SimpleGrid columns={{ base: 1, md: 2 }} gap="3">
               <Field.Root required invalid={!!errors.name}>
                 <Field.Label>{labels.name}</Field.Label>
@@ -188,27 +190,54 @@ export function RuleForm({
               </Field.Root>
               <Field.Root required invalid={!!errors.themeId}>
                 <Field.Label>{labels.theme}</Field.Label>
-                <NativeSelect.Root>
+                {themes.isLoadingError && (
+                  <Alert.Root status="error" role="alert">
+                    <Alert.Indicator />
+                    <Alert.Description>{copy.errUnknown}</Alert.Description>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void themes.refetch()}
+                    >
+                      {copy.retry}
+                    </Button>
+                  </Alert.Root>
+                )}
+                {refreshFailed(themes) && (
+                  <SeriesRefreshWarning retry={() => void themes.refetch()} />
+                )}
+                <NativeSelect.Root disabled={!themes.data}>
                   <NativeSelect.Field {...register('themeId')} data-testid="series-themeId">
                     <option value="">{labels.select}</option>
-                    {options.themes.map((theme) => (
-                      <option key={theme.id} value={theme.id}>
-                        {theme.name} · {theme.slug}
-                      </option>
-                    ))}
+                    {themes.data?.pages
+                      .flatMap((page) => page.items)
+                      .map((theme) => (
+                        <option key={theme.id} value={theme.id}>
+                          {theme.name} · {theme.slug}
+                        </option>
+                      ))}
                   </NativeSelect.Field>
                   <NativeSelect.Indicator />
                 </NativeSelect.Root>
-                {options.more && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={options.load}
-                    loading={options.loading}
-                  >
-                    {copy.loadMore}
-                  </Button>
+                {themes.hasNextPage && (
+                  <>
+                    <LoadMoreFailed
+                      list={themes}
+                      message={copy.errUnknown}
+                      data-testid="series-themes-more-failed"
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      data-testid="series-themes-more"
+                      onClick={() => void themes.fetchNextPage()}
+                      loading={themes.isFetchingNextPage}
+                    >
+                      {copy.loadMore}
+                    </Button>
+                  </>
                 )}
               </Field.Root>
               <Field.Root required invalid={!!errors.sourceId}>
@@ -254,6 +283,7 @@ export function RuleForm({
               size="sm"
               type="submit"
               loading={save.isPending}
+              disabled={themes !== null && !themes.data}
               data-testid={options.kind === 'create' ? 'series-create' : 'series-save-rule'}
             >
               {options.kind === 'create' ? labels.create : labels.saveRule}

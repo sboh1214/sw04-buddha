@@ -24,7 +24,7 @@ import { useForm } from 'react-hook-form';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { copy } from '@/copy';
 import type { SeriesWrite } from '@/hooks/use-admin-series';
-import { calendarLocalTime, calendarUtc } from '@/lib/admin-calendar';
+import { calendarLocalTime, calendarSourceLabel, calendarUtc } from '@/lib/admin-calendar';
 import type { AdminCalendarEvent } from '@/lib/api';
 import { SeriesAlert, writeError } from '../access';
 import { labels } from '../series-copy';
@@ -180,7 +180,14 @@ export function ScheduleForm({
               <NativeSelect.Indicator />
             </NativeSelect.Root>
             <Field.ErrorText>{labels.staleEvent}</Field.ErrorText>
-            {selected && <Field.HelperText>{eventWindow(selected)}</Field.HelperText>}
+            {selected && (
+              <Field.HelperText data-testid="series-selected-event">
+                {eventWindow(selected)} · {copy.adminCalendarSources} ·{' '}
+                {selected.sources.length
+                  ? selected.sources.map(calendarSourceLabel).join(', ')
+                  : labels.unrestrictedSources}
+              </Field.HelperText>
+            )}
             {!events.length && (
               <Field.HelperText>
                 {labels.missingEvent}{' '}

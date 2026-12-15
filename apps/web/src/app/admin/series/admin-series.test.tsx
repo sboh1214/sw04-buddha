@@ -1,5 +1,7 @@
 import type { SeriesDetail, SeriesOccurrence, SeriesRule, SeriesSummary } from '@buddha/shared';
-import { describe, expect, it } from 'vitest';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ADMIN_CALENDAR_KEY } from '@/hooks/use-admin-calendar';
 import { ADMIN_SOURCES_KEY } from '@/hooks/use-admin-collection';
@@ -10,13 +12,16 @@ import {
   useSeriesMarket,
   useSeriesWrite,
 } from '@/hooks/use-admin-series';
+import * as seriesHooks from '@/hooks/use-admin-series';
 import { ADMIN_THEMES_KEY } from '@/hooks/use-admin-themes';
 import { type AdminCalendarEvent, ApiError } from '@/lib/api';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
+import * as sessions from '@/lib/use-session';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { AdminSeriesDetail } from './[id]/admin-series-detail';
 import { previewChanges, renderVersion, Review } from './[id]/review';
-import { calendarMatches, scheduleBody } from './[id]/schedule';
+import { calendarMatches, scheduleBody, ScheduleForm } from './[id]/schedule';
+import { useSeriesDenial } from './access';
 import { AdminSeries } from './admin-series';
 import { labels } from './series-copy';
 
@@ -299,5 +304,164 @@ describe('시리즈 관리 (#447)', () => {
         { ...current, primarySource: null },
       ).conflict,
     ).toBe(true);
+  });
+});
+
+describe('series reads and revisions', () => {
+  it('reports a settled sign-out even if an admin profile still remains in the cache', () => {
+    const read = sessions.useSession;
+    const session = vi.spyOn(sessions, 'useSession').mockImplementation(function useSignedOut() {
+      return { ...read(), data: null, isPending: false };
+    });
+    try {
+      for (const me of [null, account]) {
+        const html = draw(detail, [event], me);
+        expect(html).toContain(copy.errUnauthenticated);
+        expect(html).not.toContain(series.name);
+      }
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it.each([null, new Error('offline')])(
+    'holds a review denial while a retry is pending or failed (%s)',
+    (next) => {
+      let attempts = 0;
+      function Gate() {
+        const denied = useSeriesDenial(account.id, [
+          {
+            error: attempts++ ? next : new ApiError(403, undefined),
+            isLoadingError: !!next,
+            isRefetchError: false,
+            refetch: () => Promise.resolve({ isSuccess: false }),
+          },
+        ]);
+        return denied ?? <AdminSeriesDetail id={series.id} />;
+      }
+      const html = renderWithQueries(<Gate />, [
+        [['me'], account],
+        [key, detail],
+        [ADMIN_CALENDAR_KEY, [event]],
+        [ADMIN_SOURCES_KEY, [source]],
+      ]);
+      expect(attempts).toBeGreaterThan(1);
+      expect(html).toContain(copy.adminOnly);
+      expect(html).toContain(copy.retry);
+      expect(html).not.toContain(series.name);
+      expect(byTestId(html, 'series-add')).toBeUndefined();
+    },
+  );
+
+  it('keeps the editor and shows a retry warning after a transient background read failure', () => {
+    for (const queryKey of [key, ADMIN_CALENDAR_KEY, ADMIN_SOURCES_KEY, ['me']]) {
+      const html = draw(detail, [event], account, (client) => {
+        client
+          .getQueryCache()
+          .find({ queryKey, exact: true })
+          ?.setState({ status: 'error', error: new Error('offline') });
+      });
+      expect(html).toContain(copy.adminMarketRefreshFailed);
+      expect(html).toContain(copy.retry);
+      expect(byTestId(html, `series-edit-${period.id}`)).toBeDefined();
+    }
+  });
+
+  it('keeps the create form and loaded themes on a next-page failure, except for access denial', () => {
+    const list = (error: Error) =>
+      renderWithQueries(
+        <AdminSeries />,
+        [
+          [['me'], account],
+          [seriesListKey(account.id), { series: [series] }],
+          [
+            ADMIN_THEMES_KEY,
+            {
+              pages: [
+                {
+                  items: [{ id: series.themeId, name: '물가 지표', slug: 'cpi' }],
+                  nextCursor: 'next',
+                },
+              ],
+              pageParams: [undefined],
+            },
+          ],
+          [CATEGORIES_QUERY_KEY, [category]],
+          [ADMIN_SOURCES_KEY, [source]],
+        ],
+        (client) => {
+          // Keep the failed page direction as it was in the mounted picker.
+          client.setDefaultOptions({ queries: { retry: false, refetchOnMount: false } });
+          client
+            .getQueryCache()
+            .find({ queryKey: ADMIN_THEMES_KEY })
+            ?.setState({
+              status: 'error',
+              error,
+              fetchMeta: { fetchMore: { direction: 'forward' } },
+            });
+        },
+      );
+    const html = list(new Error('offline'));
+    expect(byTestId(html, 'series-themeId')?.text).toContain('물가 지표');
+    expect(byTestId(html, 'series-create')).toBeDefined();
+    expect(byTestId(html, 'series-themes-more-failed')?.text).toContain(copy.errUnknown);
+    expect(byTestId(html, 'series-themes-more')?.text).toBe(copy.loadMore);
+    expect(html).not.toContain(copy.adminMarketRefreshFailed);
+    const rejected = list(new ApiError(403, undefined));
+    expect(rejected).toContain(copy.adminOnly);
+    expect(rejected).not.toContain(series.name);
+    expect(byTestId(rejected, 'series-create')).toBeUndefined();
+  });
+
+  it('shows the selected calendar revision’s current source list or explicit absence on reconfirmation', () => {
+    function Edit({ row }: { row: AdminCalendarEvent }) {
+      const save = useSeriesWrite();
+      return (
+        <ScheduleForm
+          series={series}
+          account={account.id}
+          events={[row]}
+          period={period}
+          save={save}
+          cancel={() => undefined}
+        />
+      );
+    }
+    const selected = (sources: AdminCalendarEvent['sources']) =>
+      byTestId(
+        renderWithQueries(<Edit row={{ ...event, updatedAt: event.startsAt, sources }} />),
+        'series-selected-event',
+      )?.text;
+    expect(selected([source])).toContain(source.domain);
+    expect(selected([])).toContain(labels.unrestrictedSources);
+  });
+
+  it('keeps the rejected mutation visible when the detail refresh advances the revision', () => {
+    const useOriginal = seriesHooks.useSeriesWrite;
+    const conflict = new ApiError(409, { code: 'SERIES_CONFLICT', message: 'revision' });
+    // Re-render the component that owns the mutation after the conflict refresh.
+    const write = vi
+      .spyOn(seriesHooks, 'useSeriesWrite')
+      .mockImplementation(function useConflict() {
+        const client = useQueryClient();
+        const mutation = useOriginal();
+        const [rejected, setRejected] = useState(false);
+        if (!rejected) {
+          client.setQueryData(key, {
+            ...detail,
+            series: { ...series, name: '동시 수정', revision: series.revision + 1 },
+          });
+          setRejected(true);
+        }
+        return Object.assign(mutation, { error: conflict, isError: true });
+      });
+    try {
+      const html = draw();
+      expect(html).toContain('동시 수정');
+      expect(html).toContain(labels.conflict);
+    } finally {
+      write.mockRestore();
+    }
   });
 });
