@@ -26,7 +26,7 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * press outlet or a wire service read otherwise is listed but never collected (`outside_q3`), and
  * only one wire source — one feed — is on at a time (`allowed_sources_one_wire_on`).
  *
- * Nothing collects yet: the collector (#438) and the classifier (#441) read the enabled ones
+ * The collector (#436, schedule #438) and the classifier (#441) read the enabled ones
  * through `readCollectionSources` and `readCollectionKeywords` in @buddha/db — enabled, within
  * M15-Q3, and with no category or one the generator may use (`readAutoGenerationCategories`,
  * ADR-0229).

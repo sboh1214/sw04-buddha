@@ -715,6 +715,13 @@
       "when": 1797301986437,
       "tag": "0101_claude_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797304529906,
+      "tag": "0102_collected_items",
+      "breakpoints": true
     }
   ]
 }
