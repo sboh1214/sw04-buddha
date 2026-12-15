@@ -108,12 +108,12 @@ describe('outcomeRows', () => {
   });
 
   it('names each row by the words the badge used to show', () => {
-    // "YES 63%" / "NO 37%": the reading in words, never the colour alone (PLAN 11.2).
+    // "YES 63 Coin" / "NO 37 Coin": the reading in words, never the colour alone (PLAN 11.2).
     const [yes, no] = readings(63);
     expect(yes.accessibleName).toBe(formatYesPrice(63));
     expect(no.accessibleName).toBe(formatNoPrice(63));
-    expect(yes.accessibleName).toBe(`${copy.yes} 63%`);
-    expect(no.accessibleName).toBe(`${copy.no} 37%`);
+    expect(yes.accessibleName).toBe(`${copy.yes} 63 Coin`);
+    expect(no.accessibleName).toBe(`${copy.no} 37 Coin`);
   });
 
   it('sums the two percents to 100 across the whole range', () => {
@@ -128,23 +128,23 @@ describe('outcomeRows', () => {
     }
   });
 
-  it('handles the two ends: a 1% market and a 99% market', () => {
+  it('handles the two ends: a 1 Coin market and a 99 Coin market', () => {
     const [yesLow, noLow] = readings(PRICE_MIN);
     expect(yesLow.percent).toBe(1);
     expect(noLow.percent).toBe(99);
-    expect(yesLow.accessibleName).toBe(`${copy.yes} 1%`);
-    expect(noLow.accessibleName).toBe(`${copy.no} 99%`);
+    expect(yesLow.accessibleName).toBe(`${copy.yes} 1 Coin`);
+    expect(noLow.accessibleName).toBe(`${copy.no} 99 Coin`);
 
     const [yesHigh, noHigh] = readings(PRICE_MAX);
     expect(yesHigh.percent).toBe(99);
     expect(noHigh.percent).toBe(1);
-    expect(yesHigh.accessibleName).toBe(`${copy.yes} 99%`);
-    expect(noHigh.accessibleName).toBe(`${copy.no} 1%`);
+    expect(yesHigh.accessibleName).toBe(`${copy.yes} 99 Coin`);
+    expect(noHigh.accessibleName).toBe(`${copy.no} 1 Coin`);
   });
 
   it('keeps both rows before the first fill, with no reading at all (N02 §5)', () => {
     // Owner decision #125 (ADR-0048): the YES and NO rows stay, labelled and coloured as ever,
-    // and nothing stands in for the price — no percent and no 50% opening setting.
+    // and nothing stands in for the price — no percent and no 50 Coin opening setting.
     const [yes, no] = outcomeRows(null);
     expect([yes.key, no.key]).toEqual(['yes', 'no']);
     expect([yes.label, no.label]).toEqual([copy.yes, copy.no]);

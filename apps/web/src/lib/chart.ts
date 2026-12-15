@@ -1,4 +1,5 @@
 import { BP_MAX } from '@buddha/shared';
+import { marketPriceCoin } from '@/lib/market-price';
 
 /**
  * SVG geometry for the probability chart (PLAN 11.4). Presentation only: the market stores YES prices.
@@ -24,9 +25,9 @@ import { BP_MAX } from '@buddha/shared';
 export const CHART_VIEWBOX = { w: 1000, h: 300 } as const;
 
 /**
- * Smallest y span the axis may show, in basis points (10 percentage points). A-M4-1: neither
- * a fixed 0..100% axis (a 61%->66% market would be a flat line at mid-height) nor a free
- * min/max fit (a 0.2%p ripple would fill the frame and read as a crash, against PLAN 11.1-5).
+ * Smallest y span the axis may show, in basis points (10 Coin). A-M4-1: neither
+ * a fixed 0..100 Coin axis (a move from 61 to 66 would look flat at mid-height) nor
+ * a free min/max fit (small movements could fill the frame, against PLAN 11.1-5).
  */
 export const CHART_MIN_SPAN_BP = 1000;
 
@@ -109,7 +110,7 @@ export interface ChartGeometryOptions {
   readonly end?: number;
 }
 
-/** One gridline: where it sits in the box, and the probability it names. */
+/** One gridline: where it sits in the box, and the price it names. */
 export interface ChartAxisLabel {
   readonly y: number;
   readonly bp: number;
@@ -255,7 +256,7 @@ export function chartLayout(
 
 /**
  * The window the axes describe: the given time window — the series' own, `chartLayout` — or else
- * the points' own time span, and their probability span widened to at least `CHART_MIN_SPAN_BP`
+ * the points' own time span, and their price span widened to at least `CHART_MIN_SPAN_BP`
  * (A-M4-1).
  *
  * At the 0 and 10000 edges the widened window slides back inside rather than being squashed,
@@ -306,7 +307,7 @@ function xFraction(t: number, domain: ChartDomain): number {
   return clamp01((t - domain.t0) / (domain.t1 - domain.t0));
 }
 
-/** y grows downwards in SVG, so a higher probability is a smaller y. */
+/** y grows downwards in SVG, so a higher price is a smaller y. */
 function yFraction(bp: number, domain: ChartDomain): number {
   const value = clamp01((bp - domain.lo) / (domain.hi - domain.lo));
   return CHART_PAD + (1 - value) * (1 - 2 * CHART_PAD);
@@ -366,8 +367,8 @@ export function chartGeometry(
 
 /**
  * The three gridlines for the current window, top to bottom. They are text, not decoration:
- * the y window floats, so an unlabelled axis would be a lie. Each sits on a whole percent
- * (ADR-0139) — the highest and the lowest inside the window and the one nearest their middle —
+ * the y window floats, so an unlabelled axis would be a lie. Each sits on a whole Coin
+ * (ADR-0139, M15-Q8) — the highest and the lowest inside the window and the one nearest their middle —
  * and the line is drawn where that value is, so the label and its line agree.
  */
 export function axisLabels(domain: ChartDomain): readonly ChartAxisLabel[] {
@@ -394,18 +395,13 @@ export function chartExtent(points: readonly ChartPoint[]): ChartExtent | undefi
   return { first: first.bp, min, max, last: last.bp };
 }
 
-/**
- * The chart's number: a whole percent, 6300 → '63%' (ADR-0135 결과 4, ADR-0139) — its axis, its
- * readout, its table and its summary. The fills are whole percents.
- */
-export function formatChartPct(bp: number): string {
-  return `${String(Math.round(bp / 100))}%`;
+/** One Coin is 100 bp. Round only for display, including the 0 and 100 Coin axis edges. */
+export function formatChartCoin(bp: number): string {
+  return marketPriceCoin(Math.round(bp / 100));
 }
 
-const percent = formatChartPct;
-
 /**
- * One sentence for the chart's accessible name — '시작 61%, 최고 66%, 최저 60%, 현재 63%' — so a
+ * One sentence for the chart's accessible name using the same unit as the axis, so a
  * screen reader gets the shape of the series before the sampled table. `''` when empty.
  *
  * The four words are passed in rather than read from `copy` here: this module stays free of
@@ -416,10 +412,10 @@ export function chartSummary(points: readonly ChartPoint[], labels: ChartSummary
   const extent = chartExtent(points);
   if (extent === undefined) return '';
   return [
-    `${labels.start} ${percent(extent.first)}`,
-    `${labels.high} ${percent(extent.max)}`,
-    `${labels.low} ${percent(extent.min)}`,
-    `${labels.current} ${percent(extent.last)}`,
+    `${labels.start} ${formatChartCoin(extent.first)}`,
+    `${labels.high} ${formatChartCoin(extent.max)}`,
+    `${labels.low} ${formatChartCoin(extent.min)}`,
+    `${labels.current} ${formatChartCoin(extent.last)}`,
   ].join(', ');
 }
 

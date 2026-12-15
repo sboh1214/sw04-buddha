@@ -2370,8 +2370,9 @@ test.describe('시장 통계 (#121)', () => {
       const card = page.getByTestId(`market-card-${market.id}`);
       await expect(card.getByRole('link', { name: market.title })).toBeVisible();
       await expect(card).toContainText(after.category.nameKo);
-      await expect(card.getByTestId('market-card-probability')).toHaveText('55%');
-      await expect(card.getByTestId('market-card-probability-no')).toHaveText('45%');
+      await expect(card.getByTestId('market-card-probability')).toHaveText('55 Coin');
+      await expect(card.getByTestId('market-card-probability-no')).toHaveText('45 Coin');
+      await expect(card).not.toContainText('%');
       await expect(card.getByTestId('market-card-last-fill')).toHaveText(
         `${copy.marketLastFillAt} ${formatKst(after.lastFillAt ?? '')}`,
       );
@@ -2418,7 +2419,7 @@ test.describe('시장 통계 (#121)', () => {
       await page.goto(`/markets/${market.slug}`);
       const reading = page.getByTestId('market-probability');
       await expect(
-        reading.getByTestId('market-probability-value').getByText(`${copy.yes} 55%`, {
+        reading.getByTestId('market-probability-value').getByText(`${copy.yes} 55 Coin`, {
           exact: true,
         }),
       ).toHaveCount(1);
@@ -2432,7 +2433,7 @@ test.describe('시장 통계 (#121)', () => {
       // While trading goes on the summary ends on '현재' (ADR-0139).
       await expect(chart.getByTestId('probability-chart-svg')).toHaveAttribute(
         'aria-label',
-        new RegExp(`${copy.chartSummaryCurrent} \\d+%$`),
+        new RegExp(`${copy.chartSummaryCurrent} \\d+ Coin$`),
       );
     } finally {
       await aContext.close();

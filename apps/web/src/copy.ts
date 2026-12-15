@@ -4804,7 +4804,7 @@ export const copy = {
   // 규칙 버전의 항목 이름 가운데 배경의 근거 링크(#401, ADR-0222). 배경과 따로 바뀔 수 있어 이름을 따로 둔다.
   ruleVersionsItemBackgroundLinks: '배경 근거 링크',
 
-  // 시장가격 추이 차트. 값의 이름은 '확률'이 아니라 시장가격이다(N02 §5). 표기 단위 %는 #60.
+  // 시장가격 추이 차트. 값의 이름은 '확률'이 아니라 시장가격이다(N02 §5). 최근 체결가는 Coin 단위로 표시한다(#464).
   chartLabel: '시장가격 추이',
   chartSideLabel: '시장가격 기준',
   chartNoComplement: '100 − YES 보완값',
@@ -4820,7 +4820,7 @@ export const copy = {
   chartRangeAll: '전체',
   chartTruncated: '최근 구간만 표시하고 있습니다.',
   // 스크린 리더용 표의 캡션과 두 열 머리글. 한 쌍으로 읽히므로 차트 라벨 옆에 둔다.
-  // 차트의 접근 가능한 이름이 되는 한 문장('시작 61%, 최고 66%, 최저 60%, 현재 63%').
+  // 차트의 접근 가능한 이름이 되는 한 문장('시작 61 Coin, 최고 66 Coin, 최저 60 Coin, 현재 63 Coin').
   chartSummaryStart: '시작',
   chartSummaryHigh: '최고',
   chartSummaryLow: '최저',

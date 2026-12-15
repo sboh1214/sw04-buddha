@@ -136,10 +136,10 @@ test.describe('시장 상세', () => {
     expect(html).toContain('data-testid="market-detail-question"');
 
     // 가격 — hydrated from the seeded `['market', id]` entry, so it reaches the HTML too. With no
-    // fill it is 체결 없음 (N02 §5), and no opening setting may stand in for it: the 50% a
+    // fill it is 체결 없음 (N02 §5), and no opening setting may stand in for it: the 50 Coin a
     // direct-AMM market used to open at must not be anywhere on the page (#125).
     expect(html).toContain(copy.noFills);
-    expect(html).not.toContain(`${copy.yes} 50%`);
+    expect(html).not.toContain(`${copy.yes} 50 Coin`);
     // …and 체결 없음 is the header's one reading: no NO complement beside it, since there is no
     // fill to take 100 − YES of (ADR-0061 decision 1, item 2; #122).
     expect(html).not.toContain('data-testid="market-probability-no"');
@@ -445,7 +445,7 @@ test.describe('시장 상세', () => {
      * Real fills exist since the order intake (orders.spec.ts makes them for #121's figures), but
      * this test is about the header's layout, so the reading is pinned rather than traded: the
      * browser's own reads of this market's row are answered with the API's real answer and a
-     * price put in — 63% after two trades, 61% 24 hours before (the badge's baseline, ADR-0135
+     * price put in — 63 Coin after two trades, 61 Coin 24 hours before (the badge's baseline, ADR-0135
      * 결정 1의 5). The server's HTML stays the real, unpriced one. The price arrives the way an
      * admin's edit reaches an open detail: the edit — a tag added, which an open market takes
      * directly (#80: its rule version items change by a supplement alone) — publishes
@@ -495,12 +495,12 @@ test.describe('시장 상세', () => {
     const meta = reading.getByTestId('market-detail-price-meta');
     // YES and its display complement together (ADR-0061 decision 1, item 2). The rolling figure's
     // digit stacks are `aria-hidden`; its words are the visually hidden label beside them.
-    await expect(yes.getByText(`${copy.yes} 63%`, { exact: true })).toHaveCount(1);
-    await expect(no).toHaveText(`${copy.no} 37%`);
-    // '24시간 ▲+2%p' (63 − 61): the period, then the arrow on the number; its name for a screen
+    await expect(yes.getByText(`${copy.yes} 63 Coin`, { exact: true })).toHaveCount(1);
+    await expect(no).toHaveText(`${copy.no} 37 Coin`);
+    // '24시간 ▲+2 Coin' (63 − 61): the period, then the arrow on the number; its name for a screen
     // reader is 시장가격 변화.
     await expect(badge).toBeVisible();
-    await expect(badge).toContainText(`${copy.marketDelta24h} ▲+2%p`);
+    await expect(badge).toContainText(`${copy.marketDelta24h} ▲+2 Coin`);
     await expect(badge).toContainText(copy.probabilityChange);
     // The third line: what the figure is and when it was set, in Korean time as this browser's
     // is, on one line with no 판정 기준 시간대 under it (owner answer 64-Q1).
@@ -509,7 +509,7 @@ test.describe('시장 상세', () => {
     );
 
     // The badge is YES's move, so it stands right after the YES figure on the YES line, and NO has
-    // the line under it (owner decision 2026-10-17, 'NO를 아래 줄로'): a badge after 'NO 37%' reads
+    // the line under it (owner decision 2026-10-17, 'NO를 아래 줄로'): a badge after 'NO 37 Coin' reads
     // as NO's own move, which went the other way. The name and time come last.
     const order = await reading.evaluate((root) =>
       Array.from(
@@ -597,7 +597,7 @@ test.describe('시장 상세', () => {
     // 24-hour move stays while the row says so (ADR-0139).
     await page.waitForTimeout(5_500);
     await expect(badge).toBeVisible();
-    await expect(no).toHaveText(`${copy.no} 37%`);
+    await expect(no).toHaveText(`${copy.no} 37 Coin`);
     const noAfter = await boxOf(page, 'market-probability-no');
     expect(Math.abs(noAfter.x - noBox.x)).toBeLessThanOrEqual(0.5);
     expect(Math.abs(noAfter.y - noBox.y)).toBeLessThanOrEqual(0.5);
@@ -721,31 +721,54 @@ test.describe('시장 상세 · 실제 체결', () => {
     // no clock), so the hold is drawn by the server's layout below, which ends at its own now.
     const first = await tradeAt(40);
     expect(first.lastPrice).toBe(60);
-    await expect(price.getByText(`${copy.yes} 60%`, { exact: true })).toHaveCount(1);
+    await expect(price.getByText(`${copy.yes} 60 Coin`, { exact: true })).toHaveCount(1);
     await expect(chart.getByTestId('probability-chart-empty')).toHaveCount(0);
     await expect(chart.getByTestId('probability-chart-dot')).toHaveCount(1);
-    await expect(svg).toHaveAttribute('aria-label', new RegExp(`${copy.chartSummaryCurrent} 60%$`));
+    await expect(svg).toHaveAttribute(
+      'aria-label',
+      new RegExp(`${copy.chartSummaryCurrent} 60 Coin$`),
+    );
     // The keyboard's reading of it, announced (`aria-live` only for the keys).
     await plot.focus();
     await page.keyboard.press('End');
-    await expect(readout).toHaveText(/수량 1계약 · 60%$/);
+    await expect(readout).toHaveText(/수량 1계약 · 60 Coin$/);
     await expect(readout).toHaveAttribute('aria-live', 'polite');
+    const ticks = chart.getByTestId('probability-chart-axis-label');
+    await expect(ticks.first()).toBeVisible();
+    for (const tick of await ticks.all()) {
+      await expect(tick).toHaveText(/^\d+ Coin$/);
+    }
+    for (const label of [readout, ...(await ticks.all())]) {
+      expect(
+        await label.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          return (
+            box.left >= 0 &&
+            box.right <= document.documentElement.clientWidth + 0.5 &&
+            node.scrollWidth <= node.clientWidth + 1
+          );
+        }),
+      ).toBe(true);
+    }
 
     // A second trade immediately changes the chart, including within one bucket.
     const second = await tradeAt(55);
     expect(second.lastPrice).toBe(45);
-    await expect(price.getByText(`${copy.yes} 45%`, { exact: true })).toHaveCount(1);
+    await expect(price.getByText(`${copy.yes} 45 Coin`, { exact: true })).toHaveCount(1);
     const line = chart.getByTestId('probability-chart-line');
     await expect(line).toHaveCount(1);
     // A step from 60 down to 45: a move, then a vertical to the new level.
     await expect(line).toHaveAttribute('d', /^M[\d.]+,[\d.]+ H[\d.]+ V[\d.]+/);
     await expect(chart.getByTestId('probability-chart-dot')).toHaveCount(1);
-    await expect(svg).toHaveAttribute('aria-label', new RegExp(`${copy.chartSummaryCurrent} 45%$`));
+    await expect(svg).toHaveAttribute(
+      'aria-label',
+      new RegExp(`${copy.chartSummaryCurrent} 45 Coin$`),
+    );
     await plot.focus();
     await page.keyboard.press('Home');
-    await expect(readout).toHaveText(/수량 1계약 · 60%$/);
+    await expect(readout).toHaveText(/수량 1계약 · 60 Coin$/);
     await page.keyboard.press('End');
-    await expect(readout).toHaveText(/수량 1계약 · 45%$/);
+    await expect(readout).toHaveText(/수량 1계약 · 45 Coin$/);
     const sides = page.getByTestId('chart-side').getByRole('radio');
     await expect(sides.first()).toBeChecked();
     await sides.first().focus();
@@ -754,7 +777,7 @@ test.describe('시장 상세 · 실제 체결', () => {
     await expect(page.getByTestId('chart-no-complement')).toContainText('100 − YES');
     await plot.focus();
     await page.keyboard.press('End');
-    await expect(readout).toHaveText(/수량 1계약 · 55%$/);
+    await expect(readout).toHaveText(/수량 1계약 · 55 Coin$/);
     // A live point ends at its fill. The new window ends at the later DB read,
     // so only that trailing span should be shaded.
     const hour = chart.getByTestId('chart-range').getByRole('radio', { name: '1시간' });
@@ -763,7 +786,7 @@ test.describe('시장 상세 · 실제 체결', () => {
     await expect(hour).toBeChecked();
     await expect(chart.getByTestId('probability-chart-shade')).toHaveCount(1);
     await expect(chart.getByTestId('chart-no-hold-label')).toContainText('이후 체결 없음');
-    await expect(price.getByText(`${copy.yes} 45%`, { exact: true })).toHaveCount(1);
+    await expect(price.getByText(`${copy.yes} 45 Coin`, { exact: true })).toHaveCount(1);
     expect(await documentSurvived(page)).toBe(true);
     await expectNoExcludedText(page);
 
@@ -1507,7 +1530,7 @@ test.describe('시장 상세 · 상태와 로그인', () => {
     // The summary ends on '마지막' once trading has ended (ADR-0139); the value is not asserted.
     await expect(chart.getByTestId('probability-chart-svg')).toHaveAttribute(
       'aria-label',
-      new RegExp(`${copy.chartSummaryLast} \\d+%$`),
+      new RegExp(`${copy.chartSummaryLast} \\d+ Coin$`),
     );
     // The dot and the hold clear of the y-axis values (ADR-0139): the one fill sits at the
     // window's right edge, at the level of the middle value — the price itself — so a value drawn

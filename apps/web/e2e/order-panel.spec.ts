@@ -1103,7 +1103,7 @@ test.describe('주문 패널 (#66)', () => {
       realtime.restore();
       await page.context().setOffline(false);
       await expect.poll(realtime.joins, { timeout: 20_000 }).toBeGreaterThan(joinsBefore);
-      await expect(price.getByText(`${copy.yes} 70%`, { exact: true })).toHaveCount(1);
+      await expect(price.getByText(`${copy.yes} 70 Coin`, { exact: true })).toHaveCount(1);
       await expect(fillRows).toHaveCount(2);
       const readBack = page.waitForRequest((request) =>
         request.url().includes(`/api/v1/me/orders/request/${sent.keys[0] ?? ''}`),

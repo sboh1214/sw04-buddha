@@ -654,7 +654,7 @@ test.describe('정산', () => {
           await expect(chart.getByTestId('probability-chart-dot')).toHaveCount(1);
           await expect(chart.getByTestId('probability-chart-svg')).toHaveAttribute(
             'aria-label',
-            new RegExp(`${copy.chartSummaryLast} 30%$`),
+            new RegExp(`${copy.chartSummaryLast} 30 Coin$`),
           );
           await selectDetailTab(page, 'discussion');
           const post = page.getByTestId('market-discussion').getByTestId(`post-card-${postId}`);

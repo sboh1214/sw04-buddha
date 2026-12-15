@@ -43,7 +43,7 @@ export function cardChangeWait(
 
 /**
  * The arithmetic behind the card's two outcome rows (ADR-0041's Kalshi tile, PLAN 11.1-1): the
- * percentage each row shows and the words a screen reader hears for it — and the footer's 참여자
+ * price each row shows and the words a screen reader hears for it — and the footer's 참여자
  * line beside them. Pure functions of the row, so a node test pins the text and the component
  * only lays it out. A market with no fill has no `lastPrice`, so its two rows keep their labels
  * and carry no reading: the card prints '—' in the pills and says 체결 없음 once beside them (N02
@@ -74,11 +74,11 @@ export interface OutcomeRow {
 
 /** A row's reading, both halves from the same `lastPrice`. */
 export interface OutcomeReading {
-  /** The whole-percent reading the pill shows: `lastPrice` for YES, its complement for NO. */
+  /** The whole-Coin reading the pill shows: `lastPrice` for YES, its complement for NO. */
   percent: number;
   /**
-   * `formatYesPrice` / `formatNoPrice` — "YES 63%" / "NO 37%": the bar's `aria-label`, so the
-   * row is read by its reading and not by the bare "63%" the pill paints.
+   * `formatYesPrice` / `formatNoPrice` — "YES 63 Coin" / "NO 37 Coin": the bar's `aria-label`, so the
+   * row is read by its reading and not by the bare "63 Coin" the pill paints.
    */
   accessibleName: string;
 }

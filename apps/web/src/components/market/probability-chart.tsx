@@ -12,7 +12,7 @@ import {
   VisuallyHidden,
 } from '@chakra-ui/react';
 import { type MarketStatus, isPreCloseMarketStatus } from '@buddha/shared';
-import { type PointerEvent, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, type PointerEvent, useId, useMemo, useRef, useState } from 'react';
 import { useDisplayTimeZone } from '@/components/time-zone/time-zone-provider';
 import { ChartDataTable, LineChart } from '@/components/ui/line-chart';
 import { copy } from '@/copy';
@@ -24,7 +24,7 @@ import {
   axisLabels,
   chartLayout,
   chartSummary,
-  formatChartPct,
+  formatChartCoin,
   pointerIndex,
   readoutIndex,
   readoutMove,
@@ -228,8 +228,8 @@ interface ExecutionPlotProps {
   side: ChartSide;
 }
 
-/** The plot spans the chart except the 48px reserved for the right axis. The
- * tooltip, crosshair and last fill dot are HTML positioned in that same box. */
+/** The right column fits the widest Coin label. Positions for the tooltip,
+ * crosshair and fill marker refer only to the remaining plot width. */
 function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
   const { points, geometry, lastFill } = layout;
   const interactive = points.length > 0;
@@ -241,7 +241,7 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
   const plotRef = useRef<HTMLDivElement>(null);
   const summary =
     chartSummary(points, summaryLabels(status, layout.catchingUp)) ||
-    (lastFill ? `${copy.chartSummaryLast} ${formatChartPct(lastFill.bp)}` : '');
+    (lastFill ? `${copy.chartSummaryLast} ${formatChartCoin(lastFill.bp)}` : '');
   // A live update can move the selected fill. Preserve its identity if it is
   // still here, otherwise clamp the selection to the new window.
   const found = held ? points.findIndex((p) => p.fillId === held.fillId) : -1;
@@ -280,6 +280,10 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
       <Box
         position="relative"
         h={{ base: '40', md: '56' }}
+        display="grid"
+        gridTemplateColumns="minmax(0, 1fr) max-content"
+        gridTemplateRows="minmax(0, 1fr)"
+        columnGap="2"
         colorPalette="brand"
         color="colorPalette.fg"
         role={interactive ? 'group' : undefined}
@@ -303,49 +307,54 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
           else select(move.index, true);
         }}
       >
-        {/* Label the floating y-axis. The table gives each fill's exact reading. */}
-        <Box position="absolute" inset="0" pointerEvents="none" aria-hidden="true">
-          {axisLabels(geometry.domain).map((row) => (
-            <Box
-              key={`${String(row.bp)}:${String(row.y)}`}
-              position="absolute"
-              left="0"
-              right="0"
-              top={`${String(row.y * 100)}%`}
-              borderTopWidth="1px"
-              borderColor="border"
-            >
+        {/* The grid lines cross both columns. Even “100 Coin” fits beside the
+            rightmost marker without measuring a font or reducing the plot by a fixed width. */}
+        {axisLabels(geometry.domain).map((row) => {
+          const top = `${String(row.y * 100)}%`;
+          return (
+            <Fragment key={row.bp}>
+              <Box
+                position="absolute"
+                insetInline="0"
+                top={top}
+                borderTopWidth="1px"
+                borderColor="border"
+                pointerEvents="none"
+                aria-hidden="true"
+              />
               <Text
                 as="span"
-                position="absolute"
-                right="0"
+                gridArea="1 / 2"
+                alignSelf="start"
+                justifySelf="end"
+                position="relative"
+                top={top}
                 transform="translateY(-50%)"
                 px="1"
                 bg="bg"
                 fontSize="xs"
+                whiteSpace="nowrap"
                 color="fg.muted"
+                pointerEvents="none"
+                aria-hidden="true"
                 data-testid="probability-chart-axis-label"
               >
-                {formatChartPct(row.bp)}
+                {formatChartCoin(row.bp)}
               </Text>
-            </Box>
-          ))}
-        </Box>
+            </Fragment>
+          );
+        })}
 
-        {/* Keep the rightmost dot clear of the axis labels. */}
         <Box
           ref={plotRef}
-          position="absolute"
-          top="0"
-          bottom="0"
-          left="0"
-          right="12"
+          gridArea="1 / 1"
+          position="relative"
+          minW="0"
           data-testid="probability-chart-plot"
         >
           <LineChart
             geometry={geometry}
-            // The summary comes first so a screen reader hears the shape of the series
-            // ('시작 61%, 최고 66%, 최저 60%, 현재 63%') before it reaches the sampled table.
+            // A screen reader hears the series summary before the sampled table.
             label={`${copy.chartLabel} · ${label} · ${side} · ${summary}`}
             describedBy={interactive ? tableId : undefined}
             area
@@ -421,9 +430,14 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
             py={point ? '1' : '0'}
             shadow={point ? 'sm' : undefined}
           >
-            {point
-              ? `${formatChartTime(point.t, zone)} · ${copy.fillQty} ${formatContracts(point.quantity)} · ${formatChartPct(point.bp)}`
-              : ''}
+            {point && (
+              <>
+                {`${formatChartTime(point.t, zone)} · ${copy.fillQty} ${formatContracts(point.quantity)} · `}
+                <Text as="span" whiteSpace="nowrap">
+                  {formatChartCoin(point.bp)}
+                </Text>
+              </>
+            )}
           </Text>
         </Box>
       </Box>

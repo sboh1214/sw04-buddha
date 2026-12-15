@@ -190,8 +190,8 @@ describe('MarketCard buy links (#453)', () => {
 
   it('keeps the last fill and time separate from both actual buy prices', () => {
     const html = draw(market);
-    expect(text(html, 'market-card-probability')).toBe('63%');
-    expect(text(html, 'market-card-probability-no')).toBe('37%');
+    expect(text(html, 'market-card-probability')).toBe('63 Coin');
+    expect(text(html, 'market-card-probability-no')).toBe('37 Coin');
     expect(text(html, 'market-card-last-fill')).toBe(
       `${copy.marketLastFillAt} ${formatKst(market.lastFillAt!)}`,
     );
@@ -267,10 +267,10 @@ describe('MarketCard items (#61)', () => {
     expect(html).toContain(TRADED.title);
     expect(html).toContain(TRADED.category.nameKo);
     expect(text(html, 'market-countdown')?.startsWith(copy.marketCloseAt)).toBe(true);
-    expect(byTestId(html, 'market-card-probability')?.text).toBe('63%');
-    expect(byTestId(html, 'market-card-probability-no')?.text).toBe('37%');
-    expect(html).toContain(`aria-label="${copy.yes} 63%"`);
-    expect(html).toContain(`aria-label="${copy.no} 37%"`);
+    expect(byTestId(html, 'market-card-probability')?.text).toBe('63 Coin');
+    expect(byTestId(html, 'market-card-probability-no')?.text).toBe('37 Coin');
+    expect(html).toContain(`aria-label="${copy.yes} 63 Coin"`);
+    expect(html).toContain(`aria-label="${copy.no} 37 Coin"`);
     expect(text(html, 'market-card-last-fill')).toBe(
       `${copy.marketLastFillAt} ${formatKst(TRADED.lastFillAt ?? '')}`,
     );
@@ -284,10 +284,10 @@ describe('MarketCard items (#61)', () => {
     expect(byTagName(html, 'a')).toHaveLength(2);
   });
 
-  it("reads 체결 없음 before the first fill, never 50%, and leaves the time's slot empty", () => {
+  it("reads 체결 없음 before the first fill, never 50 Coin, and leaves the time's slot empty", () => {
     const html = draw({ ...TRADED, lastPrice: null, lastFillAt: null, traderCount: 0 });
     expect(text(html, 'market-card-no-fills')).toBe(copy.noFills);
-    expect(html).not.toContain('50%');
+    expect(html).not.toContain('50 Coin');
     expect(byTestId(html, 'market-card-last-fill')).toBeUndefined();
     expect(text(html, 'market-card-traders')).toBe(`${copy.marketTraders} 0`);
   });
@@ -295,7 +295,7 @@ describe('MarketCard items (#61)', () => {
   it('keeps an ended card as it was, with no result on it (ADR-0135 A2)', () => {
     for (const resolvedResult of ['YES', 'VOID'] as const) {
       const html = draw({ ...CLOSED, status: 'settled', resolvedResult, statusEventId: '9' });
-      expect(byTestId(html, 'market-card-probability')?.text, resolvedResult).toBe('63%');
+      expect(byTestId(html, 'market-card-probability')?.text, resolvedResult).toBe('63 Coin');
       expect(text(html, 'market-card-last-fill'), resolvedResult).toBe(
         `${copy.marketLastFillAt} ${formatKst(CLOSED.lastFillAt ?? '')}`,
       );

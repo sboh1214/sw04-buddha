@@ -4,13 +4,14 @@ import { Badge, HStack, Stack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { RollingNumber } from '@/components/ui/rolling-number';
 import { copy } from '@/copy';
-import { deltaLabel, formatYesPrice } from '@/lib/market-admin';
+import { marketPriceCoin } from '@/lib/market-price';
+import { formatYesPrice } from '@/lib/market-admin';
 import { complementReading } from '@/lib/market-detail';
 
 /**
  * The detail screen's big reading (PLAN 11.4 ProbabilityDisplay), in three lines: the last fill's
- * price, "YES 63%", with its 24시간 badge right after it on a market 거래 중; under that its display
- * complement "NO 37%"; and under that what the number is and when it was set — '시장가격 · 최근 체결
+ * price, "YES 63 Coin", with its 24시간 badge right after it on a market 거래 중; under that its display
+ * complement "NO 37 Coin"; and under that what the number is and when it was set — '시장가격 · 최근 체결
  * <절대 시각>' (#64, ADR-0139). Before the first fill, 체결 없음 once, no NO line and '시장가격' alone
  * (N02 §5), where no initial setting stands in for a price.
  *
@@ -24,7 +25,7 @@ import { complementReading } from '@/lib/market-detail';
  *
  * The badge is YES's move over 24 hours — 시장가격 now minus 시장가격 24 hours before the row was
  * read (`delta24h`, ADR-0135 결정 1의 5) — so it stands on the YES line, right after the figure;
- * beside 'NO 37%' it would read as NO's own move, which is the opposite one. It stays as long as
+ * beside 'NO 37 Coin' it would read as NO's own move, which is the opposite one. It stays as long as
  * the row says so: the five-second badge of PLAN 11.4 is gone (ADR-0139).
  *
  * The time is the card's one line (`marketLastFillAt`, ADR-0136): the reader's zone, with no
@@ -37,12 +38,12 @@ import { complementReading } from '@/lib/market-detail';
  * the same on the server and after hydration, with nothing measured: see `PriceMeta`.
  *
  * Rolling lives here and nowhere else. A card renders `formatYesPrice` as plain text: AC 1 asks
- * a card to UPDATE within a second, not to animate, PLAN 11.1-1 says a card shows "63%" only,
+ * a card to UPDATE within a second, not to animate, PLAN 11.1-1 says a card shows "63 Coin" only,
  * and ten digit stacks per card would be paid for in the home page's HTML twenty times over.
  * The roll itself is `RollingNumber`'s CSS transition, so this component holds no state.
  *
  * The number itself stays on `fg` (~21:1). The semantic colour rides on the YES label the format
- * carries and on the badge, and the badge writes its direction out as `+2%p` / `−2%p`, so
+ * carries and on the badge, and the badge writes its direction out as `+2 Coin` / `−2 Coin`, so
  * nothing means anything by colour alone (PLAN 11.2, AC 6).
  */
 
@@ -90,7 +91,10 @@ export function ProbabilityDisplay({
   size = 'lg',
   'data-testid': testId = 'market-probability',
 }: ProbabilityDisplayProps) {
-  const label = deltaLabel(delta24hPp);
+  const label =
+    delta24hPp === null || delta24hPp === 0
+      ? ''
+      : `${delta24hPp > 0 ? '+' : ''}${marketPriceCoin(delta24hPp)}`;
   const formatDateTime = useFormatDateTime();
   const up = (delta24hPp ?? 0) > 0;
   const complement = complementReading(lastPrice);
@@ -124,7 +128,7 @@ export function ProbabilityDisplay({
             variant="subtle"
             data-testid="market-probability-delta"
           >
-            {/* '24시간 ▲+2%p': the period, then the arrow on the number. The hidden name is the
+            {/* '24시간 ▲+2 Coin': the period, then the arrow on the number. The hidden name is the
                 only thing that says what the number is. No live region: the value beside it
                 changes on every tick, and a region here would announce the market's history. */}
             <VisuallyHidden>{`${copy.probabilityChange} `}</VisuallyHidden>
@@ -139,7 +143,7 @@ export function ProbabilityDisplay({
         )}
       </HStack>
       {/* Line 2: NO, under the YES line rather than after the badge — the badge is YES's move, and
-          beside 'NO 37%' it would read as NO's own, which went the other way; and on a line of its
+          beside 'NO 37 Coin' it would read as NO's own, which went the other way; and on a line of its
           own nothing the badge does can move it. */}
       {complement !== null && (
         <Text
