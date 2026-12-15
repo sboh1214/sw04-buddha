@@ -85,7 +85,9 @@ export async function applyControlWrite(
   if (action === 'increase') changedReads.push(treasuryBalanceKey);
   await Promise.all([
     client.cancelQueries({ queryKey: [...CONTROL_KEY, operator] }),
-    client.cancelQueries({ queryKey: adminMarketMakerKey(snapshot.marketId) }),
+    // A new console dialog owns its own uncached GET. Only replace the
+    // ordinary detail snapshot below, never cancel that independent read.
+    client.cancelQueries({ queryKey: adminMarketMakerKey(snapshot.marketId), exact: true }),
     ...changedReads.map((queryKey) => client.cancelQueries({ queryKey, exact: true })),
   ]);
   if (client.getQueryData<{ id: string }>(['me'])?.id !== operator) return false;

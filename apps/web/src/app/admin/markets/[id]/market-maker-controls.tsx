@@ -30,7 +30,11 @@ import { copy } from '@/copy';
 import { toaster } from '@/components/ui/toaster';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
-import { adminMarketMakerKey, useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
+import {
+  adminMarketMakerKey,
+  denyConsoleAccess,
+  useAdminMarketMaker,
+} from '@/hooks/use-admin-market-maker';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import {
@@ -249,7 +253,10 @@ export function controlWriteOptions<T extends ControlResult>(
       sessionChanged(error);
       // Console approvals must be chosen afresh after an access refusal,
       // even if all following reads fail or the role is restored immediately.
-      if (onDenied && isAccessRefusal(error)) return onDenied();
+      if (onDenied && isAccessRefusal(error)) {
+        denyConsoleAccess(client, by);
+        return onDenied();
+      }
       const failure = controlFailure(error);
       if (failure.close) {
         toaster.create({ type: 'error', title: failure.message });
@@ -505,6 +512,7 @@ export function canSwitch(
 ) {
   if (
     !maker?.config ||
+    maker.controlWindowOpen === false ||
     !maker.runtime ||
     maker.readiness.blockers.includes('ledger_hold') ||
     maker.readiness.blockers.includes('not_allocated')
