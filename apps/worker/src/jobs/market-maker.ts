@@ -7,7 +7,7 @@ import {
   requestMarketMakerRefresh,
   runMarketMakerCycle,
   schema,
-  waitingMakerBatchRun,
+  makerBatchRetry,
   type Db,
   type MarketMakerCycleResult,
   type MarketMakerCycleContext,
@@ -15,6 +15,7 @@ import {
 } from '@buddha/db';
 import {
   MARKET_MAKER_IDLE_REFRESH_MINUTES,
+  MARKET_MAKER_TIMING_SETTINGS,
   MARKET_SCAN_BATCH_MAX,
   marketBookEvent,
   marketChannel,
@@ -26,7 +27,7 @@ import {
   type UserBalanceEvent,
   type UserPositionEvent,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, max, notInArray, or, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
 import type { Publish } from '../realtime.js';
@@ -67,6 +68,7 @@ export async function refreshMarketMaker(
           controlGeneration: cycle.controlGeneration,
           startedAt: cycle.startedAt,
           returnedRunId: cycle.runId,
+          ...(cycle.planStamp ? { planStamp: cycle.planStamp } : {}),
         };
       }
       return cycle;
@@ -87,7 +89,11 @@ export async function refreshMarketMaker(
             outcome: 'error',
             reason: 'runtime_error',
             retryExhausted: retry.attempt >= retry.maxAttempts,
-            ...(retry.retryRunId ? { detail: { retryRunId: retry.retryRunId } } : {}),
+            detail: {
+              ...(context.planStamp ? { planStamp: context.planStamp } : {}),
+              ...(retry.retryRunId ? { retryRunId: retry.retryRunId } : {}),
+              ...(retry.batchDueAt !== undefined ? { batchDueAt: retry.batchDueAt } : {}),
+            },
             error: messageOf(error instanceof MarketMakerCycleError ? error.cause : error).slice(
               0,
               2_000,
@@ -185,8 +191,8 @@ interface IdleRefreshInputs {
 /**
  * Whether a completed, enabled runtime is due a new generation (ADR-0213 결정 7): never attempted;
  * or, since its last attempt, touched (`updated_at` — a control or a refresh), a release setting
- * changed (the risk stages, `order.accepting` or any other: changes are rare, so any wakes every
- * bot once) or its market's status changed (a pause or a 재개); or last attempted more than
+ * changed (except inactive timing candidates, #426) or its market's status changed
+ * (a pause or a 재개); or last attempted more than
  * MARKET_MAKER_IDLE_REFRESH_MINUTES ago, less IDLE_REFRESH_SLACK_SECONDS. So an idle bot sees a
  * change of what its cycle reads at the next scan, as before the throttle, and otherwise looks
  * again every ten minutes. A cycle that read a setting just before the change committed and
@@ -231,6 +237,15 @@ export async function scanMarketMakers(
       ? sql`clock_timestamp()`
       : sql`${options.now.toISOString()}::timestamptz`;
   const changedPlan = makerPlanChangedSql();
+  // Candidate timing edits cannot wake an idle book either. A withdrawal
+  // reconciles and advances the generation in the setting write itself.
+  const activeSetting = or(
+    eq(releaseSettings.status, 'approved'),
+    notInArray(
+      releaseSettings.key,
+      MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => key),
+    ),
+  );
   const due = await db
     .select({ id: runtime.marketId })
     .from(runtime)
@@ -241,7 +256,7 @@ export async function scanMarketMakers(
           ${runtime.lastAttemptAt} IS NULL
           OR ${changedPlan}
           OR ${runtime.updatedAt} > ${runtime.lastAttemptAt}
-          OR ${runtime.lastAttemptAt} < (SELECT max(${releaseSettings.updatedAt}) FROM ${releaseSettings})
+          OR ${runtime.lastAttemptAt} < (SELECT max(${releaseSettings.updatedAt}) FROM ${releaseSettings} WHERE ${activeSetting})
           OR ${runtime.lastAttemptAt} < (SELECT ${marketEvents.createdAt} FROM ${marketEvents} WHERE ${marketEvents.id} = ${markets.statusEventId})
           OR ${runtime.lastAttemptAt} < ${nowSql} - make_interval(mins => ${MARKET_MAKER_IDLE_REFRESH_MINUTES})
             + make_interval(secs => ${IDLE_REFRESH_SLACK_SECONDS})
@@ -283,19 +298,20 @@ export async function scanMarketMakers(
             // this urgent generation durable even if the queue is unavailable.
             return {
               generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
-              retryRunId: undefined,
+              retry: undefined,
             };
           }
           return {
             generation: current.generation,
-            retryRunId: await waitingMakerBatchRun(tx, current),
+            retry: await makerBatchRetry(tx, current),
           };
         }
         if (!current.desiredEnabled) return null;
         // After the lock: a run that completed meanwhile has just attempted.
         const [settings] = await tx
           .select({ changedAt: max(releaseSettings.updatedAt) })
-          .from(releaseSettings);
+          .from(releaseSettings)
+          .where(activeSetting);
         const wake = idleRefreshDue(current, {
           now: options.now ?? (await clockTimestamp(tx)),
           settingsChangedAt: settings?.changedAt ?? null,
@@ -304,12 +320,14 @@ export async function scanMarketMakers(
         if (!wake && !market.planChanged) return null;
         return {
           generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
-          retryRunId: undefined,
+          retry: undefined,
         };
       });
       if (!work) return false;
-      if (work.retryRunId)
-        await enqueue(marketId, work.generation, { retryRunId: work.retryRunId });
+      if (work.retry?.retryRunId)
+        await enqueue(marketId, work.generation, { retryRunId: work.retry.retryRunId });
+      else if (work.retry?.dueAt)
+        await enqueue(marketId, work.generation, { dueAt: work.retry.dueAt, delayMs: 0 });
       else await enqueue(marketId, work.generation);
       return true;
     },

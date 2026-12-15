@@ -19,7 +19,7 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { damageActualCoinForTest, mintTestPairs } from './test/ledger.js';
+import { damageActualCoinForTest, mintTestPairs, withLedgerGuardsOff } from './test/ledger.js';
 import { createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { lockMarket } from './tx-helpers.js';
@@ -213,6 +213,29 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     expect(await selectDueMarketReconciliationIds(t.db)).toEqual([id]);
     expect((await audit(id)).result.findings).toMatchObject([
       { code: 'market_maker_account_missing' },
+    ]);
+    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
+  it('schedules a balance restored with its stale ledger copy and older timestamp', async () => {
+    const m = await market();
+    const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: m.id });
+    const first = await audit(m.id);
+    expect(first.result.passed).toBe(true);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+    await withLedgerGuardsOff(async (client) => {
+      await client.query(
+        `UPDATE balances SET available_coin=available_coin-1, ledger_coin=ledger_coin-1,
+        updated_at=updated_at-interval '1 day' WHERE account_id=$1`,
+        [funds!.id],
+      );
+    });
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([m.id]);
+    const next = await audit(m.id);
+    expect(next.result.ledgerCursor).toBe(first.result.ledgerCursor);
+    expect(next.result.findings.map((f) => f.code)).toEqual([
+      'account_balance',
+      'account_ledger_copy',
     ]);
     expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
   });

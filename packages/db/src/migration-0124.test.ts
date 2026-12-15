@@ -105,6 +105,8 @@ describe.skipIf(!hasTestDb())('0124 existing demo markets (#423)', () => {
     try {
       await t.asOwner(`DROP TRIGGER maker_watch_fill ON fills;
         DROP TRIGGER maker_watch_payout ON ledger_entries;
+        DROP TRIGGER maker_watch_void_binding ON position_settlements;
+        DROP FUNCTION maker_watch_void_binding();
         DROP TRIGGER maker_watch_strategy ON orders;
         DROP FUNCTION maker_watch_strategy();
         DROP TRIGGER orders_stamp_maker_strategy ON orders;

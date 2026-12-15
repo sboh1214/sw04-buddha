@@ -33,6 +33,7 @@ import {
 } from '@buddha/db/test';
 import {
   BOT_ORDER_RENEW_SECONDS_SETTING,
+  BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_SCAN_BATCH_MAX,
   MARKET_MAKER_IDLE_REFRESH_MINUTES,
@@ -171,6 +172,63 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, dirty!.generation, { dueAt, delayMs: 0 });
   });
 
+  it('recovers the original timer and its retry budget unless the plan changed (#425)', async () => {
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 250,
+    });
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    await refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger);
+    const dirty = (await t.db.transaction((tx) =>
+      requestMarketMakerRefresh(tx, id, { normal: true }),
+    ))!;
+    const dueAt = dirty.normalDueAt!;
+    await t.db.execute(sql`SELECT pg_sleep_until(${dueAt.toISOString()}::timestamptz)`);
+    const batchDueAt = dueAt.getTime();
+    await expect(
+      refreshMarketMaker(failOneTransaction(), id, vi.fn(), enqueue, logger, {
+        attempt: 1,
+        maxAttempts: 3,
+        batchDueAt,
+      }),
+    ).rejects.toThrow('rolled-back fixture failure');
+    const failed = await readMarketMakerRuntime(t.db, id);
+    expect(failed).toMatchObject({
+      state: 'error',
+      normalDueAt: dueAt,
+      generation: dirty.generation,
+    });
+    enqueue.mockClear();
+    expect(await scanMarketMakers(t.db, enqueue)).toMatchObject({ queued: 1, failed: 0 });
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, dirty.generation, { dueAt, delayMs: 0 });
+    expect(await refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger)).toMatchObject({
+      reason: 'batch_superseded',
+    });
+    expect(await readMarketMakerRuntime(t.db, id)).toEqual(failed);
+    await expect(
+      refreshMarketMaker(failOneTransaction(), id, vi.fn(), enqueue, logger, {
+        attempt: 2,
+        maxAttempts: 3,
+        batchDueAt,
+      }),
+    ).rejects.toThrow('rolled-back fixture failure');
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 500,
+    });
+    enqueue.mockClear();
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, dirty.generation + 1n);
+    expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({ normalDueAt: null });
+  });
+
   it('an old waiting retry cannot exhaust another generation after its first failure (#425)', async () => {
     const { id } = await opened();
     const runtime = (await readMarketMakerRuntime(t.db, id))!;
@@ -194,6 +252,14 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
           retryRunId,
         }),
       ).rejects.toThrow('rolled-back fixture failure');
+      const failed = await readMarketMakerRuntime(t.db, id);
+      const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+      await scanMarketMakers(t.db, enqueue);
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, runtime.generation, { retryRunId });
+      expect(await refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger)).toMatchObject({
+        reason: 'batch_superseded',
+      });
+      expect(await readMarketMakerRuntime(t.db, id)).toEqual(failed);
     }
     await t.db.transaction((tx) => requestMarketMakerRefresh(tx, id));
     await expect(
@@ -209,6 +275,62 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
       }),
     ).toMatchObject({ reason: 'batch_superseded' });
     expect(await readMarketMakerRuntime(t.db, id)).toEqual(before);
+  });
+
+  it('keeps idle and partially filled batched books on schedule across inactive timing edits (#426)', async () => {
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 120_000,
+    });
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    const refresh = () => refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger);
+    const scan = () => scanMarketMakers(t.db, enqueue);
+    const ttl = (status: 'test' | 'proposal' | 'approved' | 'undecided', value: number | null) =>
+      setReleaseSetting(t.db, { adminId, key: BOT_ORDER_TTL_SECONDS_SETTING.key, status, value });
+    expect(await refresh()).toMatchObject({ outcome: 'ready', placedOrders: 2 });
+    const idle = await readMarketMakerRuntime(t.db, id);
+    await ttl('test', 10);
+    expect(await scan()).toMatchObject({ queued: 0, failed: 0 });
+    expect(await readMarketMakerRuntime(t.db, id)).toEqual(idle);
+
+    const [bid] = await t.db.select().from(schema.orders).where(eq(schema.orders.outcome, 'YES'));
+    const human = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
+    expect(
+      await placeTestOrder(t.db, {
+        marketId: id,
+        ownerId: human,
+        outcome: 'NO',
+        qty: 1,
+        limitPriceCoin: 100 - bid!.limitPrice,
+      }),
+    ).toMatchObject({ kind: 'placed', order: { status: 'filled' } });
+    const pending = (await readMarketMakerRuntime(t.db, id))!;
+    expect(pending.normalDueAt).toBeInstanceOf(Date);
+    const orders = () => t.db.select().from(schema.orders).orderBy(schema.orders.arrivalSeq);
+    const before = await orders();
+    expect(before.find((o) => o.id === bid!.id)?.status).toBe('partially_filled');
+    for (const [status, value] of [
+      ['proposal', 20],
+      ['undecided', null],
+    ] as const) {
+      await ttl(status, value);
+      expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
+      expect(await readMarketMakerRuntime(t.db, id)).toEqual(pending);
+      expect(await refresh()).toMatchObject({ reason: 'batch_pending' });
+      expect(await orders()).toEqual(before);
+    }
+    // A lost API wake-up for an approved change must still be recovered.
+    await ttl('approved', 20);
+    expect(await scan()).toMatchObject({ queued: 1, failed: 0 });
+    expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({
+      generation: pending.generation + 1n,
+      normalDueAt: null,
+    });
   });
 
   it('wakes an outstanding batch if a risk change committed after the plan lost its API refresh (#425)', async () => {

@@ -235,7 +235,7 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "body: { memo: memo.trim() === '' ? null : memo.trim(), expectedAccountId: by },",
   ],
   '../app/admin/settings/admin-release-settings.tsx': [
-    'body: toReleaseSettingChangeBody(values, item.valueSchema, operatorId)',
+    'body: toReleaseSettingChangeBody(values, item, operatorId)',
   ],
   '../app/admin/coupons/admin-coupons.tsx': [
     'expectedAccountId: by,',
