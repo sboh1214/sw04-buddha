@@ -74,6 +74,10 @@ export const adminMarketMakerMetricsSchema = z
   .object({
     marketId: z.uuid(),
     operation: adminMarketMakerOperationSchema.optional(),
+    operationControlGeneration: z
+      .string()
+      .regex(/^(0|[1-9]\d*)$/)
+      .optional(),
     title: z.string(),
     status: marketStatusSchema,
     asOf: z.iso.datetime(),

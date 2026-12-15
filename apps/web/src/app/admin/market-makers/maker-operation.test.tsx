@@ -229,13 +229,23 @@ describe('admin-only bot operation (#418)', () => {
   );
 
   it.each([
+    [10, 11, 2, 1, copy.marketMakerManualStop, '9007199254740992'],
+    [11, 10, 1, 2, copy.marketMakerFault, '9007199254740994'],
+    [10, 11, 2, 1, copy.marketMakerFault, '9007199254740993'],
     [10, 11, 2, 1, copy.marketMakerFault],
     [11, 10, 1, 2, copy.marketMakerManualStop],
     [10, 10, 1, 2, copy.marketMakerFault],
     [10, 10, 2, 1, copy.marketMakerManualStop],
   ] as const)(
     'compares execution and metrics server times (%i and %i) before delivery order (%i and %i)',
-    (executionAt, metricsAt, executionReceived, metricsReceived, label) => {
+    (
+      executionAt,
+      metricsAt,
+      executionReceived,
+      metricsReceived,
+      label,
+      operationControlGeneration?: string,
+    ) => {
       const id = maker.marketId;
       const html = renderWithQueries(
         <MarketMakerPanel marketId={id} />,
@@ -246,6 +256,7 @@ describe('admin-only bot operation (#418)', () => {
             {
               ...maker,
               operation: { state: 'manual_stop', trialRequired: false, fault: null },
+              runtime: { ...ready, controlGeneration: '9007199254740993' },
               operationAsOf: new Date(executionAt).toISOString(),
             },
             { updatedAt: executionReceived },
@@ -255,6 +266,7 @@ describe('admin-only bot operation (#418)', () => {
             {
               ...makerMetrics,
               operation: retry,
+              operationControlGeneration,
               asOf: new Date(metricsAt).toISOString(),
             },
             { updatedAt: metricsReceived },

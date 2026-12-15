@@ -300,9 +300,11 @@ export function MarketMakerPanel({
 }) {
   const query = useAdminMarketMaker(marketId);
   const metrics = useMarketMakerMetrics(marketId);
-  // Responses may arrive out of order. Only fall back to successful cache
-  // updates for identical server times or an older response without a clock.
+  // A poll started after a write timestamp can still see the pre-commit version.
+  const metricsVersion = metrics.data?.operationControlGeneration;
+  const controlVersion = query.data?.runtime?.controlGeneration;
   const delta =
+    (metricsVersion && controlVersion && Number(BigInt(metricsVersion) - BigInt(controlVersion))) ||
     operationTimeDelta(metrics.data?.asOf, query.data?.operationAsOf) ||
     metrics.dataUpdatedAt - query.dataUpdatedAt;
   const newerMetrics =

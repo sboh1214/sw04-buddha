@@ -172,25 +172,23 @@ async function metricsRisk(
   config: MarketLiquidityVersionRow | null,
 ): Promise<Risk> {
   if (snapshot.kind !== 'ready') return { kind: snapshot.kind, reason: snapshot.reason };
-  // The operation fault can be masked by a hold or a ledger-failure pause.
-  // Verify independently before deriving any PnL or contributing to totals.
+  // Operations end at close. The asset proof still applies to every
+  // subsequent snapshot, including paid, recalled and cancelled markets.
   // Historic unmarked books and markets without runtime keep their #182 checks.
   const [balance] = await tx
     .select({
       availableCoin: balances.availableCoin,
       lockedCoin: balances.lockedCoin,
-      assetsValid:
-        runsM15Rules(config) && ['open', 'paused'].includes(market.status)
-          ? sql<boolean>`CASE WHEN EXISTS (SELECT 1 FROM ${marketMakerRuntime}
+      assetsValid: runsM15Rules(config)
+        ? sql<boolean>`CASE WHEN EXISTS (SELECT 1 FROM ${marketMakerRuntime}
             WHERE ${marketMakerRuntime.marketId}=${market.id}::uuid)
           THEN ${adminMakerAssetsValidSql(market.id)} ELSE true END`
-          : sql<boolean>`true`,
+        : sql<boolean>`true`,
     })
     .from(balances)
     .where(eq(balances.accountId, snapshot.fundsAccountId));
   // The caller's repeatable snapshot guarantees the row read by #128 still exists here.
   if (!balance) return { kind: 'inconsistent', reason: 'missing_balance' };
-  if (!balance.assetsValid) return { kind: 'inconsistent', reason: 'coin_gap' };
   const holdings = await tx.select().from(positions).where(eq(positions.marketId, market.id));
   const botHoldings = holdings.filter((p) => p.userId === snapshot.ownerId && !p.settled);
   const [coinStep] = await tx
@@ -228,6 +226,15 @@ async function metricsRisk(
       holdings.some((p) => p.qty !== 0 || p.lockedQty !== 0 || p.costBasisCoin !== 0n)
     )
       return { kind: 'inconsistent', reason: 'cancelled_books' };
+  }
+  if (!balance.assetsValid) {
+    // The proof also covers collateral, contract supply and human sell locks.
+    // Only diagnose a maker Coin gap if its own ledger confirms one.
+    const { rows } = await tx.execute<{ gap: boolean }>(sql`
+      SELECT b->>'ledger' IS DISTINCT FROM b->>'sum'
+          OR b->>'ledger' IS DISTINCT FROM b->>'last' AS gap
+      FROM public.reconciliation_correction_book(${snapshot.fundsAccountId}::bigint) AS maker(b)`);
+    return { kind: 'inconsistent', reason: rows[0]?.gap ? 'coin_gap' : 'asset_validation' };
   }
   const pnl = resultPnl(snapshot.book, CONTRACT_TERMS);
   const reserved = reservedPnl(snapshot.book, snapshot.liveOrders, CONTRACT_TERMS);
@@ -348,6 +355,8 @@ export async function readMarketMakerMetrics(
   const runtime = await readMarketMakerRuntime(tx, marketId);
   return {
     ...(await readAdminMarketMakerOperation(tx, market, runtime, asOf, observed)),
+    ...(observed.marked &&
+      runtime && { operationControlGeneration: runtime.controlGeneration.toString() }),
     marketId: market.id,
     title: market.title,
     status: market.status,
