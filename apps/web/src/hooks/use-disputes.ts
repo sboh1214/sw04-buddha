@@ -21,7 +21,6 @@ import {
   unwrap,
 } from '@/lib/api';
 import {
-  DISPUTES_KEY,
   disputeSubmitFailure,
   myDisputesKey,
   myMarketDisputeKey,
@@ -221,27 +220,39 @@ export function refreshMyMarketDisputeOnStatus(
  * writes nothing into what another account's screen draws.
  */
 export function storeDispute(queryClient: QueryClient, dispute: MyDispute, account: string) {
-  queryClient.setQueryData<{ pages: DisputePage[]; pageParams: unknown[] }>(
-    myDisputesKey(account),
-    (held) =>
-      held === undefined
-        ? held
-        : {
-            ...held,
-            pages: held.pages.map((page) => ({
-              ...page,
-              items: page.items.map((item) => (item.id === dispute.id ? dispute : item)),
-            })),
-          },
+  const list = myDisputesKey(account);
+  const standing = myMarketDisputeKey(dispute.market.id, account);
+  // A refetch over cached data can outlive its screen. Stop it before writing
+  // the answer, since the invalidation below only refetches active observers.
+  void queryClient.cancelQueries({ queryKey: list, exact: true });
+  void queryClient.cancelQueries({ queryKey: standing, exact: true });
+  queryClient.setQueryData<{ pages: DisputePage[]; pageParams: unknown[] }>(list, (held) =>
+    held === undefined
+      ? held
+      : {
+          ...held,
+          pages: held.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) => (item.id === dispute.id ? dispute : item)),
+          })),
+        },
   );
-  queryClient.setQueryData<MyMarketDispute>(
-    myMarketDisputeKey(dispute.market.id, account),
-    (held) =>
-      held?.accountId !== account || held.judgementVersion !== dispute.judgementVersion
-        ? held
-        : // The one per version: once one is submitted the standing is `duplicate`, retracted or not.
-          { ...held, eligibility: 'duplicate', dispute },
+  queryClient.setQueryData<MyMarketDispute>(standing, (held) =>
+    held?.accountId !== account || held.judgementVersion !== dispute.judgementVersion
+      ? held
+      : // The one per version: once one is submitted the standing is `duplicate`, retracted or not.
+        { ...held, eligibility: 'duplicate', dispute },
   );
+}
+
+// Recovery can start a first GET while the write is pending. With no data
+// to patch, merely invalidating would accept that pre-write response.
+async function refreshDisputeReads(client: QueryClient, marketId: string, account: string) {
+  await Promise.all([
+    restartQueries(client, myMarketDisputeKey(marketId, account)),
+    restartQueries(client, myDisputesKey(account)),
+    restartQueries(client, marketKey(marketId)),
+  ]);
 }
 
 /** What a submission sends: the market and the body (the version, the links, the reason). */
@@ -274,10 +285,7 @@ export function submitDisputeOptions(
     mutationFn: post,
     onSuccess: async (dispute: MyDispute, variables: SubmitDisputeVariables) => {
       storeDispute(queryClient, dispute, variables.body.expectedAccountId);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: DISPUTES_KEY }),
-        queryClient.invalidateQueries({ queryKey: marketKey(variables.marketId) }),
-      ]);
+      await refreshDisputeReads(queryClient, variables.marketId, variables.body.expectedAccountId);
     },
     onError: async (error: Error, variables: SubmitDisputeVariables) => {
       const failure = disputeSubmitFailure(error);
@@ -287,10 +295,11 @@ export function submitDisputeOptions(
       }
       if (failure.kind === 'refusal' && failure.refresh) {
         await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: myMarketDisputeKey(variables.marketId, variables.body.expectedAccountId),
-          }),
-          queryClient.invalidateQueries({ queryKey: marketKey(variables.marketId) }),
+          restartQueries(
+            queryClient,
+            myMarketDisputeKey(variables.marketId, variables.body.expectedAccountId),
+          ),
+          restartQueries(queryClient, marketKey(variables.marketId)),
         ]);
       }
     },
@@ -336,20 +345,15 @@ export function retractDisputeOptions(
   onSessionChanged: () => void,
   post: (variables: RetractDisputeVariables) => Promise<MyDispute> = postRetract,
 ) {
-  const settle = (marketId: string) =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: DISPUTES_KEY }),
-      queryClient.invalidateQueries({ queryKey: marketKey(marketId) }),
-    ]);
   return {
     mutationFn: post,
     onSuccess: async (dispute: MyDispute, variables: RetractDisputeVariables) => {
       storeDispute(queryClient, dispute, variables.expectedAccountId);
-      await settle(variables.marketId);
+      await refreshDisputeReads(queryClient, variables.marketId, variables.expectedAccountId);
     },
     onError: async (error: Error, variables: RetractDisputeVariables) => {
       if (isForAnotherAccount(error)) onSessionChanged();
-      await settle(variables.marketId);
+      await refreshDisputeReads(queryClient, variables.marketId, variables.expectedAccountId);
     },
   };
 }

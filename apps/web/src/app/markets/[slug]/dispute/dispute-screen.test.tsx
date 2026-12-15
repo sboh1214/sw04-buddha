@@ -72,11 +72,11 @@ const provisional: Market = {
 };
 
 const ACCOUNT = { id: 'b7c9a1d2-6f34-4e58-9b0a-2d1e5f8c7a46' } as Me;
-const session = { id: ACCOUNT.id as string | null };
+const session = { id: ACCOUNT.id as string | null, pending: false };
 vi.mock('@/lib/use-session', () => ({
   useSession: () => ({
     data: session.id ? { user: { id: session.id } } : null,
-    isPending: false,
+    isPending: session.pending,
   }),
 }));
 
@@ -177,7 +177,8 @@ describe('DisputeScreen', () => {
         const html = drawn(provisional, standing);
         expect(html).not.toContain(own.reason);
         if (id === null) {
-          expect(byTestId(html, 'dispute-standing-pending')).toBeDefined();
+          expect(byTestId(html, 'dispute-login-link')?.text).toBe(copy.login);
+          expect(byTestId(html, 'dispute-standing-pending')).toBeUndefined();
         } else {
           expect(byTestId(html, 'dispute-standing-failed')?.text).toContain(copy.retry);
           expect(byTestId(html, 'dispute-standing-pending')).toBeUndefined();
@@ -337,6 +338,54 @@ describe('DisputeScreen', () => {
     );
     expect(byTestId(moved, 'dispute-standing')?.attributes['data-view']).toBe('pending');
     expect(byTestId(moved, 'dispute-closed')).toBeUndefined();
+  });
+
+  it('links back through login after the session expires and the guard clears the profile', () => {
+    const screen = () =>
+      renderWithQueries(<DisputeScreen marketId={MARKET_ID} />, [
+        [marketKey(MARKET_ID), provisional],
+      ]);
+    try {
+      session.id = null;
+      session.pending = true;
+      const pending = screen();
+      expect(byTestId(pending, 'dispute-standing-pending')).toBeDefined();
+      expect(byTestId(pending, 'dispute-login-link')).toBeUndefined();
+
+      session.pending = false;
+      const expired = screen();
+      expect(byTestId(expired, 'dispute-login-link')?.attributes.href).toBe(
+        `/login?next=${encodeURIComponent('/markets/first-snow/dispute')}`,
+      );
+      expect(byTestId(expired, 'dispute-standing-pending')).toBeUndefined();
+      expect(byTestId(expired, 'dispute-form')).toBeUndefined();
+    } finally {
+      session.id = ACCOUNT.id;
+      session.pending = false;
+    }
+  });
+
+  it('offers a retry after the first profile read fails following a cache reset', () => {
+    const html = renderWithQueries(
+      <DisputeScreen marketId={MARKET_ID} />,
+      [
+        [marketKey(MARKET_ID), provisional],
+        [ME_QUERY_KEY, ACCOUNT],
+      ],
+      (client) => {
+        client.setQueryDefaults(ME_QUERY_KEY, { retryOnMount: false });
+        client
+          .getQueryCache()
+          .find({ queryKey: ME_QUERY_KEY })
+          ?.setState({
+            status: 'error',
+            data: undefined,
+            error: new ApiError(401, undefined),
+          });
+      },
+    );
+    expect(byTestId(html, 'dispute-profile-failed')?.text).toContain(copy.retry);
+    expect(byTestId(html, 'dispute-form')).toBeUndefined();
   });
 
   it('waits for the standing, and for `GET /me`', () => {
