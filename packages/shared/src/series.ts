@@ -184,6 +184,7 @@ export const addSeriesOccurrenceBodySchema = z
     ...expected,
     calendarEventId: uuidSchema,
     expectedCalendarUpdatedAt: instant,
+    expectedReplacedEventUpdatedAt: instant.optional(),
     ...timing.shape,
   })
   .superRefine(checkTiming)

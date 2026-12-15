@@ -89,12 +89,15 @@ export function scheduleBody(
   event: AdminCalendarEvent | undefined,
   series: SeriesSummary,
   account: string,
+  change?: SeriesOccurrence['calendarChange'],
 ) {
   return addSeriesOccurrenceBodySchema.safeParse({
     expectedAccountId: account,
     expectedRevision: series.revision,
     calendarEventId: event?.id,
     expectedCalendarUpdatedAt: event?.updatedAt,
+    ...(change &&
+      change.eventId !== event?.id && { expectedReplacedEventUpdatedAt: change.eventUpdatedAt }),
     targetStart: values.targetStart,
     targetEnd: values.targetEnd,
     scheduledOpenAt: calendarUtc(values.scheduledOpenAt),
@@ -146,7 +149,7 @@ export function ScheduleForm({
     (event) => event.id === picked?.id && event.updatedAt === picked.updatedAt,
   );
   const submit = handleSubmit((values) => {
-    const result = scheduleBody(values, selected, series, account);
+    const result = scheduleBody(values, selected, series, account, period?.calendarChange);
     if (!result.success) {
       for (const key of fields)
         if (result.error.issues.some(({ path }) => path[0] === key))

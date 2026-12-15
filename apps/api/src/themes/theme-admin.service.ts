@@ -265,6 +265,11 @@ export class ThemeAdminService {
   async link(adminId: string, themeId: string, marketId: string): Promise<AdminThemeMarket[]> {
     return this.db.transaction(async (tx) => {
       await this.requireTheme(tx, themeId);
+      // A new membership has no row to lock. Serialize first links without
+      // taking the market's trading lock, before looking up the last unlink.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext('buddha:theme-link'), hashtext(${marketId}))`,
+      );
       await this.requireMarket(tx, marketId, true);
       // The market's links first (#409): an unlink of this one in flight holds its row, so the
       // link waits for it, then reads the clock (clock.ts) and goes strictly after that unlink's

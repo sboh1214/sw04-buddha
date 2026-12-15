@@ -5601,6 +5601,8 @@ export type components = {
             expectedAccountId: string;
             /** Format: date-time */
             expectedCalendarUpdatedAt: string;
+            /** Format: date-time */
+            expectedReplacedEventUpdatedAt?: string;
             expectedRevision: number;
             /** Format: date-time */
             scheduledAnnouncementAt: string | null;

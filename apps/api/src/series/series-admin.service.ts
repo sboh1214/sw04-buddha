@@ -379,7 +379,24 @@ export class SeriesAdminService {
       await requireAdmin(tx, adminId);
       const current = occurrenceId ? await occurrenceOf(tx, row, occurrenceId) : null;
       if (current?.marketId) throw conflict('The occurrence already has a draft');
-      const event = (await calendars(tx, row, [body.calendarEventId])).get(body.calendarEventId);
+      // When a flagged event is replaced, lock both in ID order. The scan's
+      // revision and the one the admin last saw can be different.
+      const flagged = current?.calendarChange;
+      const replacing = flagged && flagged.eventId !== body.calendarEventId;
+      const events = await calendars(
+        tx,
+        row,
+        replacing ? [flagged.eventId, body.calendarEventId] : [body.calendarEventId],
+      );
+      const event = events.get(body.calendarEventId);
+      const original = replacing ? events.get(flagged.eventId) : undefined;
+      if (
+        replacing &&
+        (!original || original.updatedAt.toISOString() !== body.expectedReplacedEventUpdatedAt)
+      )
+        throw conflict('The replaced event changed. Review both schedules again');
+      if (!replacing && body.expectedReplacedEventUpdatedAt !== undefined)
+        throw conflict('There is no pending event replacement');
       if (!event) throw missing('Calendar event');
       if (event.updatedAt.getTime() !== Date.parse(body.expectedCalendarUpdatedAt))
         throw conflict('The calendar event changed. Confirm the schedule again');
@@ -433,10 +450,7 @@ export class SeriesAdminService {
       return finish(tx, adminId, row, 'series_occurrence', {
         occurrenceId: saved.id,
         before: current ? schedule(current) : null,
-        reviewedChange:
-          current?.calendarChange?.eventId === event.change.eventId
-            ? event.change
-            : (current?.calendarChange ?? null),
+        reviewedChange: flagged ? (original ?? event).change : null,
         flaggedAtRevision: current?.calendarChange?.eventUpdatedAt ?? null,
         after: schedule(saved),
       });

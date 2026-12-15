@@ -169,6 +169,10 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
   const confirm = ({ series, occurrences }: SeriesDetail) =>
     send('PUT', `/${series.id}/occurrences/${occurrences[0]!.id}`, {
       ...occurrence(),
+      ...(occurrences[0]?.calendarChange &&
+        occurrences[0].calendarChange.eventId !== event.id && {
+          expectedReplacedEventUpdatedAt: occurrences[0].calendarChange.eventUpdatedAt,
+        }),
       expectedRevision: series.revision,
     });
   const schedule = async () => detail(edit(await create(), '/occurrences', occurrence()));
@@ -527,12 +531,26 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     await reviseCalendar();
     await runSeriesSchedule(t.db, slot);
     const original = event;
+    const stale = await read(active);
+    const [cancelled] = await t.db
+      .update(calendarEvents)
+      .set({
+        cancelledAt: new Date(),
+        updatedAt: sql`${calendarEvents.updatedAt}+interval '1 second'`,
+      })
+      .where(eq(calendarEvents.id, original.id))
+      .returning();
     event = await calendar();
+    await conflict(confirm(stale));
     await detail(confirm(await read(active)), 200);
     expect((await logs()).at(-1)).toMatchObject({
       type: 'series_occurrence',
       payload: {
-        reviewedChange: { eventId: original.id, eventUpdatedAt: original.updatedAt.toISOString() },
+        reviewedChange: {
+          eventId: original.id,
+          eventUpdatedAt: cancelled!.updatedAt.toISOString(),
+          cancelled: true,
+        },
         flaggedAtRevision: original.updatedAt.toISOString(),
         after: { calendarEventId: event.id },
       },
