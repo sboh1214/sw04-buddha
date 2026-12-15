@@ -138,6 +138,11 @@ ALTER TABLE orders ADD COLUMN trial_insert_txid text;
 --> statement-breakpoint
 CREATE FUNCTION orders_mark_trial_insert() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  keys text[]:=ARRAY['market_maker.trial_bias_bp','market_maker.trial_min_qty',
+    'market_maker.trial_window_seconds'];
+  k text;
+  intake_at timestamptz(3);
 BEGIN
   IF TG_OP='UPDATE' THEN
     IF NEW.trial_insert_txid IS DISTINCT FROM OLD.trial_insert_txid THEN
@@ -153,8 +158,21 @@ BEGIN
       AND NOT EXISTS(SELECT 1 FROM market_maker_trial_observations ob WHERE ob.trial_id=t.id)
       AND market_maker_trial_incident(NEW.market_id) IS NULL
   ) THEN
-    IF (SELECT count(*) FROM release_settings WHERE status<>'undecided' AND key IN
-        ('market_maker.trial_window_seconds','market_maker.trial_min_qty','market_maker.trial_bias_bp'))=3 THEN
+    -- Sample before any waits. A caller must not be able to supply a
+    -- future time and wait for the clock to catch up before observation.
+    intake_at:=clock_timestamp();
+    -- Match pinTrialCriteria, including keys not yet configured. Take
+    -- the market first for direct writes as well as the normal intake.
+    PERFORM pg_advisory_xact_lock(hashtext(NEW.market_id::text));
+    FOREACH k IN ARRAY keys LOOP
+      PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:'||k));
+    END LOOP;
+    PERFORM key FROM release_settings WHERE key=ANY(keys) ORDER BY key FOR SHARE;
+    IF (SELECT count(*) FROM release_settings WHERE status<>'undecided' AND key=ANY(keys))=3 THEN
+      IF NEW.created_at IS NULL OR NEW.created_at<date_trunc('milliseconds',transaction_timestamp())
+        OR NEW.created_at>intake_at THEN
+        RAISE EXCEPTION 'invalid first trial quote timestamp' USING ERRCODE='check_violation';
+      END IF;
       NEW.trial_insert_txid:=pg_current_xact_id()::text;
     END IF;
   END IF;
@@ -335,7 +353,10 @@ BEGIN
       WHERE o.id=NEW.first_order_id AND o.market_id=t.market_id AND a.kind='market_maker_funds'
       AND o.created_at=NEW.started_at AND o.created_at>=t.created_at AND o.trial_insert_txid=pg_current_xact_id()::text
       AND (o.status IN ('open','partially_filled') OR o.filled_qty>0)
+    -- FOR SHARE cannot prevent a writer from changing its own locked
+    -- settings. Only a committed policy may begin an observation.
     ) OR (SELECT count(*) FROM release_settings WHERE status<>'undecided'
+        AND NOT market_maker_control_current_write(xmin)
         AND ((key='market_maker.trial_window_seconds' AND value=to_jsonb(NEW.window_seconds))
           OR (key='market_maker.trial_min_qty' AND value=to_jsonb(NEW.min_qty))
           OR (key='market_maker.trial_bias_bp' AND value=to_jsonb(NEW.bias_bp))))<>3 THEN

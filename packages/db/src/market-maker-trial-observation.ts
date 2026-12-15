@@ -12,7 +12,10 @@ import { isMarketMakerTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
-import { writeProtectionBeforeClose } from './market-maker-protection-signals.js';
+import {
+  pendingTrialSignal,
+  writeProtectionBeforeClose,
+} from './market-maker-protection-signals.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readReleaseSettingVersions } from './release-settings.js';
@@ -213,23 +216,25 @@ export async function checkMarketMakerTrial(db: Db, marketId: string) {
     if (!current?.desiredEnabled) return null;
     const config = await readMarketMakerConfig(tx, marketId);
     if (!config || !runsM15Rules(config)) return null;
-    if (!w) {
-      const risk = await readMarketMakerRiskSnapshot(tx, marketId);
-      if (
-        risk.kind !== 'ready' ||
-        risk.decreaseOnly ||
-        risk.trialRemainingQty !== 0 ||
+    const risk = await readMarketMakerRiskSnapshot(tx, marketId);
+    if (risk.kind !== 'ready' || risk.decreaseOnly) return null;
+    if (
+      !w &&
+      (risk.trialRemainingQty !== 0 ||
         risk.book.yesQty !== risk.book.noQty ||
-        !(await pinTrialCriteria(tx))
-      )
-        return null;
-    }
+        !(await pinTrialCriteria(tx)))
+    )
+      return null;
+    // The separate protection tick may have skipped a busy market. Recheck
+    // both signals after market and policy waits before falling back to expiry.
+    await tx.execute(sql`SELECT public.market_maker_trial_lock_protection()`);
+    const signal = await pendingTrialSignal(tx, marketId, risk.book, await clockTimestamp(tx));
     const result = await writeProtectionBeforeClose(tx, marketId, 'event', (savepoint) =>
       enterMarketMakerProtection(savepoint, {
         marketId,
         controlGeneration: current.controlGeneration,
         liquidityVersion: config.version,
-        reason: w ? 'trial_timeout' : 'trial_exhausted',
+        reason: signal ?? (w ? 'trial_timeout' : 'trial_exhausted'),
       }),
     );
     if (result?.outcome !== 'entered') return null;
