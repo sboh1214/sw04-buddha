@@ -494,13 +494,22 @@ export function canSwitch(
   status: AdminMarket['status'],
   operation: ObservedMakerOperation | undefined,
 ) {
-  if (!maker?.config || !maker.runtime || maker.readiness.blockers.includes('ledger_hold'))
+  if (
+    !maker?.config ||
+    !maker.runtime ||
+    maker.readiness.blockers.includes('ledger_hold') ||
+    maker.readiness.blockers.includes('not_allocated')
+  )
     return false;
   if (
     (operation?.controlGeneration &&
       operation.controlGeneration !== maker.runtime.controlGeneration) ||
     [operation, maker.operation].some(
-      (o) => o?.state === 'ended' || o?.fault === 'ledger_hold' || o?.fault === 'ledger_failure',
+      (o) =>
+        o?.state === 'ended' ||
+        o?.fault === 'assets' ||
+        o?.fault === 'ledger_hold' ||
+        o?.fault === 'ledger_failure',
     )
   )
     return false;

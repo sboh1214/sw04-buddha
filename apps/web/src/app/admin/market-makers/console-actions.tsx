@@ -1,13 +1,11 @@
 'use client';
 
 import { Button, HStack, Stack, Text } from '@chakra-ui/react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { copy } from '@/copy';
-import { consoleMakerKey, useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
+import type { useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
 import type { AdminMarketMaker, AdminMarketMakerMetricsListItem as Row } from '@/lib/api';
 import { CONTROL_LABEL } from '@/lib/market-maker-controls';
-import { readRefusal } from '@/lib/query-client';
 import {
   canSwitch,
   trialApprovalSnapshot,
@@ -40,7 +38,13 @@ export function consoleActions(row: Row): { action: Action; eligible: boolean }[
   )
     return [];
   const actions: { action: Action; eligible: boolean }[] = [];
-  const clear = operation?.fault !== 'ledger_hold' && operation?.fault !== 'ledger_failure';
+  // Healthy assets are mandatory even for stopping. A missing risk-stage
+  // policy alone must never prevent stopping a bot.
+  const clear =
+    row.risk.kind === 'ready' &&
+    operation?.fault !== 'assets' &&
+    operation?.fault !== 'ledger_hold' &&
+    operation?.fault !== 'ledger_failure';
   if (operation?.trialRequired) {
     actions.push({
       action: 'trial',
@@ -128,8 +132,13 @@ export function consoleSnapshot(
     row.operationControlGeneration !== current.operationControlGeneration ||
     (row.operationControlGeneration !== undefined &&
       row.operationControlGeneration !== maker.runtime.controlGeneration) ||
-    row.operation?.incidentKey !== current.operation?.incidentKey ||
-    row.operation?.state !== current.operation?.state ||
+    [current.operation, maker.operation].some(
+      (observed) =>
+        row.operation?.state !== observed?.state ||
+        row.operation?.incidentKey !== observed?.incidentKey ||
+        row.operation?.trialRequired !== observed?.trialRequired ||
+        row.operation?.fault !== observed?.fault,
+    ) ||
     row.runtime?.desiredEnabled !== current.runtime?.desiredEnabled ||
     current.runtime?.desiredEnabled !== maker.runtime.desiredEnabled ||
     !consoleActions(current).some((choice) => choice.action === action && choice.eligible)
@@ -152,24 +161,25 @@ export function consoleSnapshot(
 export function ConsoleActionDialog({
   target,
   current,
-  operator,
+  query,
   close,
   refresh,
 }: {
   target: ConsoleTarget;
   current: Row | undefined;
-  operator: string;
+  query: ReturnType<typeof useAdminMarketMaker>;
   close: () => void;
   refresh: () => void;
 }) {
   const { row, action } = target;
-  const client = useQueryClient();
-  const query = useAdminMarketMaker(row.marketId, operator);
-  const failed = query.isError || !!readRefusal(client, consoleMakerKey(row.marketId, operator));
+  const failed = query.isError;
   const ready = query.isFetchedAfterMount && !failed;
   const snapshot = consoleSnapshot(target, current, ready ? query.data : undefined);
   const [base, setBase] = useState<AdminMarketMaker>();
   if (!base && snapshot) setBase(snapshot);
+  // Positive evidence of a changed target also discards the old reason if
+  // the operation later returns to the same state. Network failures only block.
+  if (base && ready && current && !snapshot) setBase(undefined);
   const retry = () => {
     refresh();
     void query.refetch();
