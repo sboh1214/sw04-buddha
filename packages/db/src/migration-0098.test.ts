@@ -121,6 +121,7 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
     await createCategory(t.db, { nameKo: '정치' });
     await migrate.query('BEGIN');
     try {
+      await migrate.query('DROP TABLE series_occurrences, series_rule_versions, series'); // 0111
       await migrate.query('DROP TABLE draft_reviews'); // 0110
       // Restore the schema preceding 0098 in this rolled-back transaction: 0102 adds
       // references from the collection tables to allowed_sources.

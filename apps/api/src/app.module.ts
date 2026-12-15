@@ -41,6 +41,7 @@ import { RegrantModule } from './regrant/regrant.module.js';
 import { ReleaseSettingsModule } from './release-settings/release-settings.module.js';
 import { RetentionModule } from './retention/retention.module.js';
 import { SearchHistoryModule } from './search-history/search-history.module.js';
+import { SeriesModule } from './series/series.module.js';
 import { SignupAllowlistModule } from './signup-allowlist/signup-allowlist.module.js';
 import { SourcesModule } from './sources/sources.module.js';
 import { StartGrantModule } from './start-grant/start-grant.module.js';
@@ -153,6 +154,7 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // /admin/interest-keywords. After the modules above, so the document keeps their routes where
     // they were.
     SourcesModule,
+    SeriesModule,
     // 운영 캘린더 (#435), with links to the sources and admins already in the system.
     CalendarModule,
     IssuesModule,

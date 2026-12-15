@@ -18,6 +18,7 @@ import {
 import { readOpenReadiness, readOpenReadinessOf } from './market-open-readiness.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   DAY_AGO,
   changeDraftGeneration,
@@ -123,6 +124,7 @@ import {
   type MarketRejectedPayload,
   type MarketRevertedPayload,
   type MarketRuleItems,
+  type renderSeriesDraft,
   type MarketStatus,
   type MarketSubmittedPayload,
   type MarketTimeItems,
@@ -1288,6 +1290,56 @@ export class MarketAdminService {
       released ? this.jobs.cancelClose(id, released.closeAt) : undefined,
     ]);
     return market;
+  }
+
+  /** A series revision can only patch its own changed fields on the original draft. */
+  async applySeriesRuleIn(
+    tx: Tx,
+    adminId: string,
+    id: string,
+    expectedContentVersion: number,
+    before: ReturnType<typeof renderSeriesDraft>,
+    after: ReturnType<typeof renderSeriesDraft>,
+    reason: string,
+  ): Promise<void> {
+    await lockMarket(tx, id);
+    const current = await lockedMarketRow(tx, id);
+    const conflict = () => new AppError('SERIES_CONFLICT', { message: 'The series draft changed' });
+    if (current.status !== 'draft' || current.contentVersion !== expectedContentVersion) {
+      throw conflict();
+    }
+
+    // A version match guards edits since the proposal. Compare against the old template as
+    // well, to preserve earlier manual work and changes to tags (which have no version).
+    const patch: WithoutExpectedAccount<UpdateMarketBody> = {};
+    for (const field of ['title', 'yesCondition', 'noCondition'] as const) {
+      if (before[field] === after[field]) continue;
+      if (before[field] !== current[field]) throw conflict();
+      patch[field] = after[field];
+    }
+    if (!isDeepStrictEqual(before.primarySource, after.primarySource)) {
+      const { primarySource } = await readMarketSources(tx, id);
+      if (!isDeepStrictEqual(primarySource, before.primarySource)) throw conflict();
+      patch.primarySource = after.primarySource;
+    }
+    if (!sameTags(before.tags, after.tags)) {
+      if (!sameTags(before.tags, await marketTagNames(tx, id))) throw conflict();
+      patch.tags = after.tags;
+    }
+    if (Object.keys(patch).length === 0) return;
+    const edited = await this.updateIn(tx, adminId, id, { ...patch, reason });
+    if (edited.versioned) {
+      // Series writes never probe. Even unchanged URLs need verification on this version.
+      const market = await this.toAdminMarket(
+        tx,
+        edited.row,
+        edited.tags,
+        edited.sources,
+        edited.at,
+        new Map(),
+      );
+      await recordDraftRun(tx, adminId, market, edited.at);
+    }
   }
 
   /**

@@ -61,6 +61,7 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<ErrorCode, number>> = {
   NOTICE_EDIT_CONFLICT: HttpStatus.CONFLICT,
   CALENDAR_EDIT_CONFLICT: HttpStatus.CONFLICT,
   ISSUE_TRIAGE_CONFLICT: HttpStatus.CONFLICT,
+  SERIES_CONFLICT: HttpStatus.CONFLICT,
   // The target's state or the reporter refuses the report (one's own, a pending one of the same
   // person, a placeholder, #50): a conflict with that state.
   REPORT_NOT_ALLOWED: HttpStatus.CONFLICT,
