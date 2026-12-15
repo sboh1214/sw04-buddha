@@ -63,7 +63,7 @@ async function allowance(
   before: bigint,
   requested: bigint,
   marked: boolean,
-): Promise<bigint> {
+): Promise<bigint | null> {
   if (requested <= before) return before;
   if (!registry.has(limit.key)) return requested;
 
@@ -80,7 +80,7 @@ async function allowance(
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))`);
   if (!marked) return requested;
   const other = await otherReservedLoss(tx, snapshot.marketId, snapshot.ownerId);
-  if (other === null) return before;
+  if (other === null) return null;
   const room = BigInt(cap.value) - other;
   return room > before ? room : before;
 }
@@ -94,7 +94,8 @@ export async function admitMarketMakerPlan(
 ) {
   const { plan } = planMarketMakerQuotes(input);
   const requested = marketMakerPlanReservation(plan, snapshot.book, CONTRACT_TERMS);
-  const ceiling = await allowance(tx, registry, snapshot, before, requested, input.m15Rules);
+  const available = await allowance(tx, registry, snapshot, before, requested, input.m15Rules);
+  const ceiling = available ?? before;
   const target =
     requested <= ceiling
       ? plan
@@ -104,7 +105,13 @@ export async function admitMarketMakerPlan(
     marketId: snapshot.marketId,
     ceiling,
   };
-  return { target, reservation, constrained: requested > ceiling };
+  const constrained =
+    available === null
+      ? 'reservation_unavailable'
+      : requested > ceiling
+        ? 'reservation_limit'
+        : null;
+  return { target, reservation, constrained };
 }
 
 /** Standalone bot intake follows the same budget. A fill at the limit or
@@ -138,7 +145,7 @@ export async function prepareBotReservation(
           ),
         );
   // On a timed book the final IOC reference is known only AFTER waiting.
-  // The submitted limit is an upper bound for acquiring the lock. Judge
+  // The human-only protected limit bounds the need for a lock. Judge
   // admission at the protected price actually used for the asset lock.
   const requested = exposure(order.limitPriceCoin);
   let ceiling = before;
@@ -148,7 +155,7 @@ export async function prepareBotReservation(
     ceiling = cycle.ceiling;
   } else if (requested > before) {
     const marked = runsM15Rules(await readMarketMakerConfig(tx, snapshot.marketId));
-    ceiling = await allowance(tx, registry, snapshot, before, requested, marked);
+    ceiling = (await allowance(tx, registry, snapshot, before, requested, marked)) ?? before;
   }
   return {
     accepts: (protectedPrice: number) =>

@@ -272,9 +272,15 @@ export async function runMarketMakerCycle(
         usePlannedRisk,
       },
     );
-    // Another market's increase may have kept us waiting past the close.
-    if (market.closeAt <= (await clockTimestamp(tx)))
-      return await finish('waiting', 'close_passed');
+    // Another market's increase may have kept us waiting past the close
+    // or a retained quote's expiry. Never count dead quantity as supplied.
+    const admittedAt = await clockTimestamp(tx);
+    if (market.closeAt <= admittedAt) return await finish('waiting', 'close_passed');
+    if (book.some((order) => order.expiresAt !== undefined && order.expiresAt <= admittedAt)) {
+      expired = (await expireDueBotOrders(tx, marketId)) !== null || expired;
+      snapshot = await readMarketMakerRiskSnapshot(tx, marketId);
+      if (snapshot.kind !== 'ready') throw new Error('MM expiry left invalid assets');
+    }
     const changes = reconcileBotQuotes(target, snapshot.liveOrders);
     // The pure diff can trim a partial remainder; storage only cancels whole orders. Cancel
     // each affected row completely, then recalculate what this SAME target still lacks.
@@ -325,7 +331,7 @@ export async function runMarketMakerCycle(
     if (refused.size > 0) return await finish('waiting', 'admission_refused');
     // Another market can release room without a fill on this one. Keep
     // this generation outstanding for the next regular worker scan.
-    if (constrained) return await finish('waiting', 'reservation_limit');
+    if (constrained) return await finish('waiting', constrained);
     return await finish(
       'ready',
       target.yesBids.length + target.noBids.length === 0 ? 'no_quotes' : null,
