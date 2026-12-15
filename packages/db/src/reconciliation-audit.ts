@@ -666,8 +666,9 @@ export async function selectDueMarketReconciliationIds(
       OR EXISTS(SELECT 1 FROM orders o
         WHERE o.market_id=m.id AND o.status IN ('open','partially_filled') AND NOT ${isHumanAccountSql(sql`o.user_id`)}
           AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))
-      -- No historical position scan. The market revision covers inserts,
-      -- edits, moves, deletions and the expected locks from live sells.
+      -- Revisit each pre-0124 audit once, even before the first position
+      -- revision. An explicit JSON null means this market was checked.
+      OR NOT (r.facts ? 'positionRevision')
       OR p.revision::text IS DISTINCT FROM r.facts->>'positionRevision'
       OR ${makerWatchDueSql(sql`m.id`, sql`r.facts`)}
     ORDER BY r.checked_at ASC NULLS FIRST,m.id LIMIT ${limit}`);

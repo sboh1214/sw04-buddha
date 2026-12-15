@@ -47,7 +47,13 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { damageActualCoinForTest, fundMarketMakerFunds, mintTestPairs } from './test/ledger.js';
+import {
+  damageActualCoinForTest,
+  fundMarketMakerFunds,
+  fundTestTreasury,
+  mintTestPairs,
+  recordLegacyCorrectionForTest,
+} from './test/ledger.js';
 import { createOrder, openOrderIntake, passMarketClose } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -143,6 +149,95 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
     t.asOwner(migration.find((s) => s.includes('INSERT INTO maker_watch_baseline'))!);
   const watchAlerts = () =>
     t.db.select().from(adminAlerts).where(eq(adminAlerts.type, 'reconciliation_watch'));
+
+  it.each([false, true])(
+    'revisits a pre-revision passing audit once, including a pre-deployment position deletion (%s)',
+    async (deleted) => {
+      const { id } = await createMarket(t.db);
+      if (deleted)
+        await mintTestPairs(t.db, {
+          marketId: id,
+          yesHolderId: await person(),
+          noHolderId: await person(),
+          qty: 1,
+        });
+      const { rows } = await t.db.execute<{ cursor: string }>(sql`INSERT INTO reconciliation_results
+        (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+        SELECT 'market','market:'||${id}::text,${id},'scheduled',true,clock_timestamp(),
+          (SELECT coalesce(max(id),0) FROM ledger_entries WHERE market_id=${id}), '[]',
+          jsonb_build_object('accounts',coalesce(jsonb_agg(jsonb_build_object(
+            'accountId',a.id::text,'ledgerCoin',b.ledger_coin::text)),'[]'))
+          FROM ledger_accounts a JOIN balances b ON b.account_id=a.id WHERE a.market_id=${id}
+        RETURNING ledger_cursor::text AS cursor`);
+      if (deleted) {
+        // Simulate a deletion in the gap before the revision triggers existed.
+        await t.asOwner("DELETE FROM positions WHERE market_id=$1 AND outcome='YES'", [id]);
+        await t.asOwner('DELETE FROM maker_watch_position_revisions WHERE market_id=$1', [id]);
+        await applyBaseline();
+      }
+      expect(await selectDueMarketReconciliationIds(t.db)).toEqual([id]);
+      const checked = await reconcile(id);
+      expect(checked.result.facts).toHaveProperty('positionRevision', null);
+      expect(checked.result.ledgerCursor).toBe(Number(rows[0]!.cursor));
+      expect(checked.result.passed).toBe(!deleted);
+      if (deleted) expect(checked.result.findings.map((f) => f.code)).toContain('pair_supply');
+      else expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+      expect(await watchAlerts()).toEqual([]);
+    },
+  );
+
+  it.each(['enabled', 'disabled', 'legacy'])(
+    'detects an unmatched payout that exactly offsets a collateral surplus (%s)',
+    async (mode) => {
+      const { id, createdBy } = await createMarket(t.db);
+      await mintTestPairs(t.db, {
+        marketId: id,
+        yesHolderId: await person(),
+        noHolderId: await person(),
+        qty: 1,
+      });
+      await fundTestTreasury(t.db, 50n);
+      await recordLegacyCorrectionForTest({
+        amountCoin: 50n,
+        from: { kind: 'treasury' },
+        to: { kind: 'market_collateral', marketId: id },
+        refType: 'audit_failure',
+        refId: randomUUID(),
+        idempotencyKey: randomUUID(),
+      });
+      const enable = () =>
+        setReleaseSetting(t.db, {
+          adminId: createdBy,
+          key: RECONCILIATION_AUTO_PAUSE_SETTING.key,
+          status: 'test',
+          value: true,
+        });
+      if (mode !== 'disabled') await enable();
+      if (mode !== 'legacy') await applyBaseline();
+      const { entry } = await pay(id, await person(), 'offset-surplus');
+      if (mode === 'legacy') await applyBaseline();
+      const payout = {
+        code: 'pair_ledger',
+        detail: 'settlement:payout:' + entry.id,
+        expected: '0',
+        actual: '50',
+      };
+      expect(await readSettlementWatch(t.db, id)).toEqual([payout]);
+      expect(await read(id)).toEqual(clear);
+      const checked = await reconcile(id);
+      const blocks = mode === 'enabled';
+      expect(checked.result.findings).toEqual(blocks ? [payout] : []);
+      expect(checked.result.passed).toBe(!blocks);
+      expect(checked.hold !== null).toBe(blocks);
+      expect(checked.systemPause?.marketId).toBe(blocks ? id : undefined);
+      expect(await watchAlerts()).toMatchObject(
+        mode === 'legacy' ? [] : [{ params: { cause: 'asset_mismatch', automaticPause: blocks } }],
+      );
+      if (mode === 'disabled') await enable();
+      expect((await reconcile(id)).result.findings).toEqual([]);
+      expect(await watchAlerts()).toHaveLength(mode === 'legacy' ? 0 : 1);
+    },
+  );
 
   it('upgrades populated books with existing late fills, bot levels, discrepancies and repeated payouts without replaying any event', async () => {
     const { id } = await createMarket(t.db, {

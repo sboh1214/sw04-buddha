@@ -54,7 +54,16 @@ export async function marketWatch(
   const watch = { ...current, assets, baseline };
   const fresh: Cause[] = [];
   const extra: ReconciliationFinding[] = [];
-  if (assets.some((key) => !known.has(key))) fresh.push('asset_mismatch');
+  const freshAssets = active.filter((f) => !known.has(watchSignature(f)));
+  if (freshAssets.length) fresh.push('asset_mismatch');
+  // A credit can exactly offset a legacy collateral surplus. In that case
+  // the unmatched transfer is the only failure, even with balanced totals.
+  if (earlyPayout && existing.length === 0)
+    extra.push(
+      ...freshAssets.filter(
+        (f) => f.code === 'pair_ledger' && f.detail?.startsWith('settlement:payout:'),
+      ),
+    );
   for (const key of Object.keys(causes) as (keyof typeof causes)[]) {
     const evidence = current[key];
     if (evidence === null || evidence === prior?.[key]) continue;
