@@ -8,6 +8,7 @@ import {
 import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureAutomationAccount } from './account-types.js';
+import { readOperationsCounts } from './admin-alerts.js';
 import { transitionMarket } from './market-transitions.js';
 import {
   adminActions,
@@ -300,6 +301,7 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
     const period = await occurrence((await template()).id);
     await runSeriesSchedule(t.db, slot);
     const marketId = (await readPeriod(period.id)).marketId!;
+    expect(await readOperationsCounts(t.db)).toEqual({ drafts: 1, reviews: 0 });
     await t.db.transaction(async (tx) => {
       await lockMarket(tx, marketId);
       const [draft] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
@@ -326,6 +328,7 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
         at,
         payload: { approvalId },
       });
+      expect(await readOperationsCounts(tx)).toEqual({ drafts: 0, reviews: 1 });
       const decidedAt = new Date(at.getTime() + 1);
       await tx
         .update(approvalRequests)
@@ -347,6 +350,7 @@ describe.skipIf(!hasTestDb())('daily series schedule (#448)', () => {
       });
     });
     const rejected = await t.db.select().from(markets);
+    expect(await readOperationsCounts(t.db)).toEqual({ drafts: 0, reviews: 0 });
     await runSeriesSchedule(t.db, slot);
     expect(await t.db.select().from(markets)).toEqual(rejected);
     expect((await readPeriod(period.id)).marketId).toBe(marketId);

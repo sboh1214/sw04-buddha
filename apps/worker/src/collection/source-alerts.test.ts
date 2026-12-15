@@ -165,6 +165,36 @@ describe.skipIf(!hasTestDb())('source incident scan (#450)', () => {
     expect(new Set(entries.map((a) => a.eventKey)).size).toBe(2);
   });
 
+  it('never rearms the same three failures when a preceding success commits late', async () => {
+    const sourceId = await source('late-before-failures', { updatedAt: ago(55) });
+    await createUser(t.db, { role: 'admin' });
+    await t.db.transaction(async (tx) => {
+      await tx.insert(collectionRuns).values({
+        sourceId,
+        origin: 'source',
+        status: 'succeeded',
+        itemCount: 0,
+        createdAt: ago(45),
+      });
+      await failures(sourceId, 42, 39, 36);
+      expect(await scan()).toBe(1);
+    });
+    const [first] = await alerts();
+    expect(first?.params).toEqual({ sourceId, reason: 'failures' });
+    expect(await scan()).toBe(0);
+    await failures(sourceId, 33, 30, 27);
+    expect(await scan()).toBe(0);
+    expect(await alerts()).toEqual([first]);
+    expect(await t.db.select().from(adminAlertDeliveries)).toHaveLength(1);
+
+    // Only a break after the reported failures starts another incident.
+    await run(sourceId, 24, 'succeeded');
+    await failures(sourceId, 21, 18, 15);
+    expect((await Promise.all([scan(), scan()])).sort()).toEqual([0, 1]);
+    expect(await alerts()).toHaveLength(2);
+    expect(await t.db.select().from(adminAlertDeliveries)).toHaveLength(2);
+  });
+
   it('keeps a failure incident open across the stale deadline and unchanged successful replays', async () => {
     const sourceId = await source('overlap');
     const id = await item(sourceId, 'overlap');

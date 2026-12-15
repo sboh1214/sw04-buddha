@@ -589,6 +589,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     ]);
     expect(alerts[0]!.params).toStrictEqual({
       kind: 'draft',
+      issueId: observation.issueId,
       urgent: true,
       reason: 'provider_error',
     });

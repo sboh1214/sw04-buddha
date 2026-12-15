@@ -21,6 +21,7 @@ type Target = {
   id: number;
   updated: string;
   alerted: string | null;
+  failed: string | null;
   since: string;
   through: string | null;
   runs: string;
@@ -110,15 +111,19 @@ export async function scanSourceAlerts(db: Db): Promise<number> {
     const saved = Array.from(prior?.values() ?? [], ({ id, through }) => ({ id, through }));
     const targets = await tx.execute<Target>(sql`
       WITH previous AS (
-        SELECT params->>'sourceId' AS source, max(created_at) AS alerted
-        FROM ${adminAlerts} WHERE type = ${type} GROUP BY 1
+        SELECT DISTINCT ON (params->>'sourceId') params->>'sourceId' AS source, created_at AS alerted,
+               split_part(event_key, ':', 3) AS revision,
+               substring(event_key FROM ':failure:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$') AS failed
+        FROM ${adminAlerts} WHERE type = ${type}
+        ORDER BY params->>'sourceId', created_at DESC, id DESC
       )
-      SELECT s.id, s.updated_at::text AS updated, alerted::text AS alerted,
+      SELECT s.id, s.updated_at::text AS updated, alerted::text AS alerted, failed,
              greatest(s.updated_at, coalesce(alerted, now()::timestamptz(3))
                - expected_interval_minutes * interval '1 minute')::text AS since,
              keys.*
       FROM ${allowedSources} s
       LEFT JOIN previous ON source = s.id::text AND alerted >= s.updated_at
+        AND previous.revision = (extract(epoch from s.updated_at) * 1000)::bigint::text
       LEFT JOIN jsonb_to_recordset(${JSON.stringify(saved)}::jsonb) c(id int, through timestamptz)
         ON c.id = s.id
       CROSS JOIN LATERAL (
@@ -136,32 +141,39 @@ export async function scanSourceAlerts(db: Db): Promise<number> {
       const changed = await latestChange(tx, target, prior?.get(target.id));
       next.set(target.id, { ...target, changed });
     }
+    // An alert pins the newest failed run it saw. Even if a preceding
+    // success commits late, or more failures accumulate, only a streak break
+    // *after* that marker while the feed was fresh can rearm this incident.
     const { rows } = await tx.execute<Incident>(sql`
       WITH due AS (
         SELECT s.id, s.updated_at, c.alerted, now()::timestamptz(3) AS at,
+               marker.created_at AS failed_at, marker.id AS failed_id,
                coalesce(c.changed, s.updated_at) + s.expected_interval_minutes * interval '1 minute' AS deadline
         FROM ${allowedSources} s
         JOIN jsonb_to_recordset(${JSON.stringify([...next.values()])}::jsonb)
-          c(id int, alerted timestamptz, changed timestamptz) ON c.id = s.id
+          c(id int, alerted timestamptz, failed uuid, changed timestamptz) ON c.id = s.id
+        LEFT JOIN ${collectionRuns} marker ON marker.id = c.failed AND marker.source_id = s.id
       ), incidents AS (
-        SELECT id AS "sourceId", CASE WHEN at > deadline THEN 'stale' ELSE 'failures' END AS reason,
-               'source:' || id || ':' || (extract(epoch from updated_at)*1000)::bigint || ':' ||
-               coalesce((
-                 SELECT r.id::text FROM ${collectionRuns} r
-                 WHERE r.source_id = d.id AND r.status <> 'failed'
-                   AND r.created_at BETWEEN d.updated_at AND least(d.deadline,d.at)
-                 ORDER BY r.created_at DESC, r.id DESC LIMIT 1
-               ), 'initial') AS "eventKey"
+        SELECT d.id AS "sourceId", CASE WHEN d.at > d.deadline THEN 'stale' ELSE 'failures' END AS reason,
+               'source:' || d.id || ':' || (extract(epoch from d.updated_at)*1000)::bigint || ':' ||
+               coalesce('failure:' || streak.latest, recovery.id::text, 'initial') AS "eventKey"
         FROM due d
-        WHERE (alerted IS NULL OR alerted <= deadline) AND (
-          at > deadline OR (
-            SELECT count(*) = 3 AND bool_and(status = 'failed') FROM (
-              SELECT status FROM ${collectionRuns} r
-              WHERE r.source_id = d.id AND r.created_at BETWEEN d.updated_at AND d.at
-              ORDER BY r.created_at DESC, r.id DESC LIMIT 3
-            ) recent
-          )
-        )
+        LEFT JOIN LATERAL (
+          SELECT r.id, r.created_at FROM ${collectionRuns} r
+          WHERE r.source_id = d.id AND r.status <> 'failed'
+            AND r.created_at BETWEEN coalesce(d.failed_at, d.updated_at) AND least(d.deadline, d.at)
+          ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+        ) recovery ON true
+        LEFT JOIN LATERAL (
+          SELECT (array_agg(id ORDER BY created_at DESC, id DESC))[1] AS latest FROM (
+            SELECT r.id, r.created_at, r.status FROM ${collectionRuns} r
+            WHERE r.source_id = d.id AND r.created_at BETWEEN d.updated_at AND d.at
+            ORDER BY r.created_at DESC, r.id DESC LIMIT 3
+          ) recent HAVING count(*) = 3 AND bool_and(status = 'failed')
+        ) streak ON true
+        WHERE (d.alerted IS NULL OR d.alerted <= d.deadline)
+          AND (d.failed_id IS NULL OR (recovery.created_at, recovery.id) > (d.failed_at, d.failed_id))
+          AND (d.at > d.deadline OR streak.latest IS NOT NULL)
       )
       SELECT i.* FROM incidents i
       WHERE NOT EXISTS (
@@ -169,8 +181,7 @@ export async function scanSourceAlerts(db: Db): Promise<number> {
       ) ORDER BY i."sourceId"
     `);
 
-    // The last streak break at or before the deadline identifies both kinds
-    // of alert. Once stale, even a successful replay cannot end the incident.
+    // Once stale, even a successful replay cannot end the incident.
     // Never re-fan-out to new admins on every scan of an unresolved incident.
     let created = 0;
     for (const { sourceId, reason, eventKey } of rows) {

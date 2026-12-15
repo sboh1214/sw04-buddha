@@ -263,7 +263,13 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
           type: 'generation_failed',
         },
       ]);
-      expect(alerts[0]!.params).toStrictEqual({ kind, reason: 'provider_error', urgent: true });
+      const [draft] = await t.db.select().from(schema.issueDraftRuns);
+      expect(alerts[0]!.params).toStrictEqual({
+        kind,
+        reason: 'provider_error',
+        urgent: true,
+        ...(kind === 'draft' ? { issueId: draft!.issueId } : {}),
+      });
       expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
         { recipientId: admin, channel: 'sms', status: 'pending', alertId: alerts[0]!.id },
       ]);

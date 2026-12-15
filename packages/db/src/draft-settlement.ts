@@ -266,7 +266,7 @@ export async function enqueueGenerationFailure(
         type: reason === 'refusal' ? 'generation_refused' : 'generation_failed',
         eventKey: `claude:${runId}`,
         urgency: urgent ? 'urgent' : 'regular',
-        params: { kind, urgent, reason },
+        params: { kind, urgent, reason, ...(kind === 'draft' && issueId ? { issueId } : {}) },
       });
     });
   } catch {

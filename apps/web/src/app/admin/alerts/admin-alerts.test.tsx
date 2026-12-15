@@ -134,6 +134,15 @@ describe('operations alerts (#450)', () => {
     expect(refused.href).toBe(href);
   });
 
+  it('links a draft alert to the exact issue only for a valid issue ID', () => {
+    const issueId = '2b46aa85-aead-4ed3-84c1-757350d25e6d';
+    for (const type of ['generation_failed', 'generation_refused'] as const) {
+      expect(inbox(type, { kind: 'draft', issueId }).href).toBe('/admin/issues/' + issueId);
+      expect(inbox(type, { kind: 'draft', issueId: '../other' }).href).toBe('/admin/issues');
+      expect(inbox(type, { kind: 'classification', issueId }).href).toBe('/admin/issues');
+    }
+  });
+
   it('does not infer refusal from a malformed provider response or accept raw errors', () => {
     expect(
       inbox('generation_failed', { kind: 'draft', urgent: true, reason: 'draft_rejected' }).details,
