@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MARKET_MAKER_CONTROL_REFUSALS,
+  approveMarketMakerTrialBodySchema,
   requestMarketMakerControlBodySchema,
 } from './market-maker-controls.js';
 const body = {
@@ -11,6 +12,33 @@ const body = {
   change: { action: 'stop' },
 };
 describe('private fixed maker controls wire', () => {
+  it('pins one trial to the reviewed incident and rejects caller-selected quantities (#420)', () => {
+    const trial = {
+      expectedAccountId: body.expectedAccountId,
+      baseVersion: body.baseVersion,
+      baseControlGeneration: body.baseControlGeneration,
+      incidentKey: 'c0'.repeat(32),
+      reason: '  근거  ',
+    };
+    expect(approveMarketMakerTrialBodySchema.parse(trial)).toEqual({ ...trial, reason: '근거' });
+    for (const patch of [
+      { expectedAccountId: undefined },
+      { reason: '  ' },
+      { reason: 'x'.repeat(501) },
+      { baseControlGeneration: '9223372036854775807' },
+      { baseVersion: 0 },
+      { incidentKey: undefined },
+      { incidentKey: 'a'.repeat(63) },
+      { incidentKey: 'z'.repeat(64) },
+      { incidentKey: 'a'.repeat(65) },
+      { limitQty: 100 },
+      { change: { action: 'resume' } },
+    ]) {
+      expect(approveMarketMakerTrialBodySchema.safeParse({ ...trial, ...patch }).success).toBe(
+        false,
+      );
+    }
+  });
   it('only initial funding checks market count and the cumulative loss budget (#413, #415)', () => {
     expect(MARKET_MAKER_CONTROL_REFUSALS).toContain('allocation_limit');
     expect(MARKET_MAKER_CONTROL_REFUSALS).not.toContain('market_count_limit');

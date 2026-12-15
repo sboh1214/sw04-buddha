@@ -6,6 +6,7 @@ import {
   marketLiquiditySettingsInputSchema,
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   type ReleaseSettingStatus,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -116,34 +117,38 @@ export function supplyCapsText(caps: MarketSupplyCaps, quantity: number): string
   return `${text} ${copy.marketLiquiditySupplyCapsBaseBound.replace('{cap}', count(caps.increaseQty))}`;
 }
 
-/**
- * The supply caps a marked version saved now would record (#411, ADR-0235), from the release
- * settings the dialog read — both standard values, or null while either is 미정, as the server
- * reads them (`readSupplyCapStandards`). Undefined when they are unknown (not read, an item
- * missing or invalid): the dialog's 'unchanged' check then leaves the caps out.
- */
+export function trialCapText(cap: number | null | undefined): string {
+  return cap === null || cap === undefined
+    ? copy.marketLiquidityTrialCapNone
+    : copy.marketLiquidityTrialCapValue.replace('{qty}', cap.toLocaleString('ko-KR'));
+}
+
+/** Undefined means unknown (missing or invalid). Null means the operator left it 미정. */
+function standardCap(
+  rows: readonly ReleaseSetting[] | undefined,
+  definition: typeof MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+): number | null | undefined {
+  const row = rows?.find(({ key }) => key === definition.key);
+  if (!row) return undefined;
+  if (row.status === 'undecided') return null;
+  return definition.schema.safeParse(row.value).data;
+}
+
+export function standardTrialCap(
+  rows: readonly ReleaseSetting[] | undefined,
+): number | null | undefined {
+  return standardCap(rows, MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING);
+}
+
+/** Both directional caps or neither (#411), independent of the trial cap (#420). */
 export function standardSupplyCaps(
   rows: readonly ReleaseSetting[] | undefined,
 ): MarketSupplyCaps | undefined {
-  if (rows === undefined) return undefined;
-  const values: number[] = [];
-  let undecided = false;
-  for (const definition of [
-    MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase,
-    MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease,
-  ]) {
-    const row = rows.find(({ key }) => key === definition.key);
-    if (row === undefined) return undefined;
-    if (row.status === 'undecided') {
-      undecided = true;
-      continue;
-    }
-    const parsed = definition.schema.safeParse(row.value);
-    if (!parsed.success) return undefined;
-    values.push(parsed.data);
-  }
-  if (undecided) return null;
-  return { increaseQty: values[0]!, decreaseQty: values[1]! };
+  const increaseQty = standardCap(rows, MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase);
+  const decreaseQty = standardCap(rows, MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease);
+  if (increaseQty === undefined || decreaseQty === undefined) return undefined;
+  if (increaseQty === null || decreaseQty === null) return null;
+  return { increaseQty, decreaseQty };
 }
 
 const sameSupplyCaps = (a: MarketSupplyCaps, b: MarketSupplyCaps): boolean =>
@@ -162,9 +167,12 @@ export function liquidityDraft(
   text: LiquidityText,
   reasonText: string,
   current:
-    (MarketLiquiditySettings & Partial<M15RulesMarker> & { supplyCaps?: MarketSupplyCaps }) | null,
+    | (MarketLiquiditySettings &
+        Partial<M15RulesMarker> & { supplyCaps?: MarketSupplyCaps; trialCap?: number | null })
+    | null,
   m15Rules = false,
   standardCaps?: MarketSupplyCaps,
+  trialCap?: number | null,
 ): {
   settings: MarketLiquiditySettings | null;
   reason: string;
@@ -208,11 +216,13 @@ export function liquidityDraft(
       : null;
   const { reason, error: reasonError } = reviewReasonDraft(reasonText);
   const recorded = m15Rules ? standardCaps : null;
+  const recordedTrial = m15Rules ? trialCap : null;
   const unchanged =
     settings !== null &&
     current !== null &&
     (current.m15Rules ?? false) === m15Rules &&
     LIQUIDITY_FIELDS.every((field) => settings[field] === current[field]) &&
+    (recordedTrial === undefined || (current.trialCap ?? null) === recordedTrial) &&
     (recorded === undefined || sameSupplyCaps(current.supplyCaps ?? null, recorded));
   return {
     settings,

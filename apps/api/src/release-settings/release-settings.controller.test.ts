@@ -31,6 +31,7 @@ import {
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
@@ -1004,6 +1005,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       PRICE_PROTECTION_TICKS_SETTING.key,
       ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map(({ key }) => key),
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map(({ key }) => key),
+      MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key,
       MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
       MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
       MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
@@ -1025,9 +1027,9 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       'claude.daily_draft_limit',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price alerts, two supply caps, stage basis, four global limits,
+    // 37 at launch + two price alerts, three supply caps, stage basis, four global limits,
     // five protection thresholds, TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(57);
+    expect(RELEASE_SETTINGS.size).toBe(58);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1197,8 +1199,11 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         updatedAt: null,
         updatedBy: null,
       })),
-      // #411 (ADR-0235): whole contracts within one order's size, undecided (M15-D6).
-      ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((definition) => ({
+      // #411 and #420: whole contracts within one order's size, undecided (M15-D6).
+      ...[
+        ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS),
+        MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+      ].map((definition) => ({
         key: definition.key,
         label: definition.label,
         unit: '계약',

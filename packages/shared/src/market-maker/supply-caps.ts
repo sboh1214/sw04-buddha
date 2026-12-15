@@ -29,6 +29,7 @@ import {
   type RiskStage,
 } from './risk.js';
 import { assertContractTerms } from './terms.js';
+import type { TrialLimits } from './trial.js';
 import { assertWhole } from './validate.js';
 
 /**
@@ -182,6 +183,7 @@ export function planCappedBotQuotes(
   usePlannedRisk = false,
   maxReservedLossCoin?: bigint,
   protection?: ProtectionAllowance,
+  trial?: TrialLimits,
 ): PlannedQuotes & { readonly plannedWorstLoss?: bigint } {
   const { heldLoss, planAt, project } = cappedPlanner(
     ladder,
@@ -192,15 +194,16 @@ export function planCappedBotQuotes(
     limits,
     terms,
   );
-  if (!usePlannedRisk) return planAt(riskStage(heldLoss, limits), maxReservedLossCoin, protection);
+  if (!usePlannedRisk)
+    return planAt(riskStage(heldLoss, limits), maxReservedLossCoin, protection, trial);
   // Stage from the unrestricted local plan (#412). Reallocate Coin under the
   // global allowance and protection only after the stage has been fixed.
   const { full, stage, plannedWorstLoss } = project();
   const fits = maxReservedLossCoin === undefined || plannedWorstLoss <= maxReservedLossCoin;
   const plan =
-    stage === 'normal' && fits && !protection
+    stage === 'normal' && fits && !protection && !trial
       ? full
-      : planAt(stage, maxReservedLossCoin, protection);
+      : planAt(stage, maxReservedLossCoin, protection, trial);
   return { ...plan, plannedWorstLoss };
 }
 
@@ -248,11 +251,17 @@ function cappedPlanner(
     reservedPnl: reservedPnl(book, pending, terms),
     overLimit: worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss,
   };
-  const planAt = (stage: RiskStage, allowance?: bigint, protection?: ProtectionAllowance) =>
+  const planAt = (
+    stage: RiskStage,
+    allowance?: bigint,
+    protection?: ProtectionAllowance,
+    trial?: TrialLimits,
+  ) =>
     walkCappedLadder(ladder, book, pending, quantity, caps, limits, terms, {
       ...risk,
       stage,
       protection,
+      trial,
       maxLoss: quoteLossLimit(risk.reservedPnl, limits.maxLoss, allowance),
     });
   const project = () => {
@@ -288,6 +297,7 @@ function walkCappedLadder(
     overLimit: boolean;
     maxLoss: bigint;
     protection: ProtectionAllowance | undefined;
+    trial: TrialLimits | undefined;
   },
 ): PlannedQuotes {
   const { overLimit, protection } = risk;
@@ -342,7 +352,7 @@ function walkCappedLadder(
     const toward = Math.max(0, -SIDE_D_STEP[side] * (book.noQty - book.yesQty));
     if (protection && side !== protection.direction) return;
     const total = toward > budget.decreasing ? budget.decreasing : toward + budget.increasing;
-    const limit = protection ? Math.min(total, protection.qty) : total;
+    const limit = Math.min(total, protection?.qty ?? risk.trial?.[side] ?? total);
     let room = Math.min(maxNew, limit - pending[side]);
     const line = waiting[side];
     let next = 0;

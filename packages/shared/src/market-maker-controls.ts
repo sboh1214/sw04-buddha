@@ -91,6 +91,14 @@ export const requestMarketMakerControlBodySchema = expectedAccountBodySchema
   .strict()
   .meta({ id: 'RequestMarketMakerControlBody' });
 export type RequestMarketMakerControlBody = z.infer<typeof requestMarketMakerControlBodySchema>;
+/** #420. One administrator approves a specific incident on its observed
+ * liquidity and control versions. Only the server determines the trial size. */
+export const approveMarketMakerTrialBodySchema = requestMarketMakerControlBodySchema
+  .omit({ change: true })
+  .extend({ incidentKey: z.string().regex(/^[0-9a-f]{64}$/) })
+  .strict()
+  .meta({ id: 'ApproveMarketMakerTrialBody' });
+export type ApproveMarketMakerTrialBody = z.infer<typeof approveMarketMakerTrialBodySchema>;
 export const decideMarketMakerControlBodySchema = expectedAccountBodySchema
   .extend({ reason: approvalReasonSchema })
   .strict()

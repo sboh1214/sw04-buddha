@@ -105,6 +105,7 @@ const review = (
     safetyTicks: 1,
     m15Rules: false,
     supplyCaps: null,
+    trialCap: null,
     reason: LIQUIDITY_REASON,
     ...liquidity,
   },
@@ -451,7 +452,7 @@ describe('AdminSeedOpening', () => {
     const UNMARKED = 'dddddddd-0000-4000-8000-000000000004';
     const caps = { increaseQty: 20, decreaseQty: 100 };
     const html = drawn(OTHER.id, summary(), [
-      review(MARKET_A, OTHER, { m15Rules: true, quantity: 20, supplyCaps: caps }),
+      review(MARKET_A, OTHER, { m15Rules: true, quantity: 20, supplyCaps: caps, trialCap: 5 }),
       review(MARKET_B, PREPARER, { m15Rules: true, quantity: 10, supplyCaps: caps }),
       review(SOON, OTHER, { m15Rules: true }),
       review(UNMARKED),
@@ -470,6 +471,10 @@ describe('AdminSeedOpening', () => {
     );
     expect(byTestId(html, `seed-opening-review-${UNMARKED}-m15-rules`)).toBeDefined();
     expect(row(UNMARKED)).toBeUndefined();
+    const trial = (id: string) => byTestId(html, `seed-opening-review-${id}-trial-cap`)?.text;
+    expect(trial(MARKET_A)).toContain('승인 1회당 5계약');
+    expect(trial(MARKET_B)).toContain(copy.marketLiquidityTrialCapNone);
+    expect(trial(UNMARKED)).toBeUndefined();
   });
 
   it('keeps the reviews drawn under a notice when their read again fails', () => {

@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { MARKET_MAKER_PROTECTION_SETTINGS as settings } from '@buddha/shared';
+import { readMarketMakerMetrics } from './market-maker-metrics.js';
+import { approveMarketMakerTrial } from './market-maker-trial.js';
+import {
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+  MARKET_MAKER_PROTECTION_SETTINGS as settings,
+} from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -37,6 +42,7 @@ describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     member = (await createUser(t.db, { balanceCoin: 100_000n })).user.id;
     await openOrderIntake(t.db, { adminId });
+    await set(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key, 5);
     await set(settings.lossCoin.key, 3500);
     await set(settings.holdSeconds.key, 3);
     const { market } = await createOpenedMarket(t.db, {
@@ -96,6 +102,42 @@ describe.skipIf(!hasTestDb())('real-time holdings loss window (#419)', () => {
     ]);
     expect(await pending()).toBeUndefined();
     expect(await candidates(await clockTimestamp(t.db))).toEqual([]);
+  });
+  it('requires a fresh crossing after an approval at 3,600 and selects the trial on the next tick (#420)', async () => {
+    await fill('YES', 72);
+    await mature();
+    expect(await check()).not.toBeNull();
+    const detail = await t.db.transaction((tx) => readMarketMakerMetrics(tx, marketId), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+    await t.db.transaction((tx) =>
+      approveMarketMakerTrial(tx, {
+        marketId,
+        adminId,
+        baseVersion: 1,
+        baseControlGeneration: '1',
+        incidentKey: detail!.operation!.incidentKey!,
+        reason: '누적 위험 재확인',
+      }),
+    );
+    expect(await pending()).toBeUndefined();
+    await fill('NO', 2);
+    expect(await pending()).toBeUndefined();
+    expect(await check()).toBeNull();
+    await fill('NO', 1);
+    const next = await fill('YES', 1);
+    expect((await pending())?.aboveSince).toEqual(next);
+    expect(await candidates(new Date(next.getTime() + 2999))).toEqual([]);
+    expect(await candidates(new Date(next.getTime() + 3000))).toEqual([marketId]);
+    await mature();
+    expect(await check()).not.toBeNull();
+    expect(await t.db.select({ state: events.state }).from(events).orderBy(events.id)).toEqual([
+      { state: 'protected' },
+      { state: 'trial' },
+      { state: 'protected' },
+    ]);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
   it('a brief crossing clears on a reducing fill and must start anew', async () => {
     await set(settings.holdSeconds.key, 120);

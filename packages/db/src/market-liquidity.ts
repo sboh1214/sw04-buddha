@@ -69,7 +69,8 @@ export async function readMarketLiquidityHistory(
  * transaction, and any other status is `non_draft`. The version's 'M15 운영 규칙' 표시 is chosen here
  * only (#410, ADR-0232): an OPEN market's control version carries its current one (migration 0097).
  * A marked version records the supply caps' standard values as they stand (#411, ADR-0235:
- * `readSupplyCapStandards`, none while either is 미정); an unmarked one never has caps.
+ * `readSupplyCapStandards`, none while either is 미정) and the trial cap independently (#420,
+ * ADR-0269). Unmarked versions never have caps.
  */
 export async function setMarketLiquidity(
   tx: Writer,
@@ -116,7 +117,9 @@ export async function setMarketLiquidity(
   if (market.currentLiquidityVersion !== input.baseVersion) throw new MarketLiquidityError('stale');
   const current = await readMarketMakerConfig(tx, input.marketId);
   const m15Rules = input.m15Rules ?? current?.m15Rules ?? false;
-  const caps = m15Rules ? await readSupplyCapStandards(tx, input.registry) : null;
+  const { supplyCaps: caps, trialCap } = m15Rules
+    ? await readSupplyCapStandards(tx, input.registry)
+    : { supplyCaps: null, trialCap: null };
   const supplyIncreaseCap = caps?.increaseQty ?? null;
   const supplyDecreaseCap = caps?.decreaseQty ?? null;
   // A version that would record other caps is a new one, the six values and the marker kept.
@@ -125,6 +128,7 @@ export async function setMarketLiquidity(
     current.m15Rules === m15Rules &&
     current.supplyIncreaseCap === supplyIncreaseCap &&
     current.supplyDecreaseCap === supplyDecreaseCap &&
+    current.trialCap === trialCap &&
     (Object.keys(settings) as (keyof typeof settings)[]).every(
       (key) => current[key] === settings[key],
     )
@@ -140,6 +144,7 @@ export async function setMarketLiquidity(
       m15Rules,
       supplyIncreaseCap,
       supplyDecreaseCap,
+      trialCap,
       reason: input.reason,
       createdBy: input.actorId,
       createdAt: now,

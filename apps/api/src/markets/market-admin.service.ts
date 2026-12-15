@@ -2963,6 +2963,7 @@ export class MarketAdminService {
           },
           m15Rules: version.m15Rules,
           supplyCaps: supplyCapsOf(version),
+          trialCap: version.trialCap,
         },
         reason: body.reason,
         // `setMarketLiquidity` made the next 내용 버전 in its UPDATE, under this lock (#399).

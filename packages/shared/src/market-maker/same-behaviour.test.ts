@@ -164,6 +164,9 @@ describe('the bot order plan equals the pre-#410 plan (ADR-0232)', () => {
     expect(planMarketMakerQuotes({ ...input, usePlannedRisk: true })).toStrictEqual(original);
     // Protection cannot opt an unmarked market in (#417).
     expect(planMarketMakerQuotes({ ...input, decreaseOnly: !m15Rules })).toStrictEqual(original);
+    // A trial allowance cannot affect an unmarked market (#420).
+    if (!m15Rules)
+      expect(planMarketMakerQuotes({ ...input, trialRemainingQty: 5 })).toStrictEqual(original);
   });
 
   it.each(golden.entries)('keeps the #411 plan with planned risk off (#412) — $name', (entry) => {

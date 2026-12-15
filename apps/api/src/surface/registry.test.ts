@@ -780,14 +780,22 @@ describe('the public API document (static)', () => {
     expect(found).toEqual([]);
   });
 
-  it('keeps market maker operation fields and modes out of all non-admin paths and their schemas (#418)', () => {
+  it('keeps market maker operation and trial fields out of non-admin paths and schemas (#418, #420)', () => {
+    const trialUsage = ['filledQty', 'limitQty', 'liveQty', 'remainingQty'];
     for (const name of [
       'AdminMarketMaker',
       'AdminMarketMakerMetrics',
       'AdminMarketMakerMetricsListItem',
     ]) {
       expect(fieldNames(schemas[name]), name).toContain('operation');
-      expect(objectShapes(schemas[name]), name).toContainEqual(['fault', 'state', 'trialRequired']);
+      expect(objectShapes(schemas[name]), name).toContainEqual([
+        'fault',
+        'incidentKey',
+        'state',
+        'trial',
+        'trialRequired',
+      ]);
+      expect(objectShapes(schemas[name]), name).toContainEqual(trialUsage);
     }
     // Public pause reasons, order refusals and theme statuses already have their own
     // ledger_failure, ledger_hold and ended. They must never import the bot status object.
@@ -807,6 +815,7 @@ describe('the public API document (static)', () => {
     const leaks = operations
       .filter(({ key }) => !admin.has(key))
       .flatMap(({ key, url, operation }) => {
+        expect(objectShapes(operation), key).not.toContainEqual(trialUsage);
         const names = [
           ...url.split('/'),
           ...(operation.parameters ?? []).map((p) => p.name),
@@ -817,9 +826,16 @@ describe('the public API document (static)', () => {
           const normalized = name.replaceAll(/[-_{}]/g, '').toLowerCase();
           return (
             normalized.includes('marketmaker') ||
-            ['operation', 'operationasof', 'trialrequired', 'fault', 'decreaseonly'].includes(
-              normalized,
-            )
+            [
+              'operation',
+              'operationasof',
+              'trialrequired',
+              'trial',
+              'trialcap',
+              'incidentkey',
+              'fault',
+              'decreaseonly',
+            ].includes(normalized)
           );
         });
         const privateValues = enumValues(operation).filter((value) => modes.has(value));

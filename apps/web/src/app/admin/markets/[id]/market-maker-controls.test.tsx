@@ -6,17 +6,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { CONTROL_KEY, controlDetailKey } from '@/hooks/use-market-maker-controls';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
-import { ApiError, type AdminMarket } from '@/lib/api';
+import { ApiError, type AdminMarket, type AdminMarketMaker } from '@/lib/api';
 import { getQueryClient } from '@/lib/query-client';
 import { marketMaker } from '@/test/market-maker';
 import { makerControlApproved, makerControlRequest } from '@/test/market-maker-control';
-import { byTestId } from '@/test/render';
+import { byTestId, renderWithQueries } from '@/test/render';
 import { system } from '@/theme/system';
+import { CurrentMakerOperation } from '../../market-makers/maker-operation';
 import type * as Dialogs from './market-review-dialogs';
 import {
   ControlDecisionDialog,
   MarketMakerControlInbox,
   MarketMakerControlsPanel,
+  trialBaseChanged,
 } from './market-maker-controls';
 vi.mock('./market-review-dialogs', async (importOriginal) => {
   const original = await importOriginal<typeof Dialogs>();
@@ -48,6 +50,85 @@ function draw(client: QueryClient, action: 'approve' | 'reject' | 'retract' = 'a
   );
 }
 describe('control dialog read and stale boundaries', () => {
+  describe('single-administrator trial (#420)', () => {
+    const operation = {
+      state: 'fault',
+      fault: 'retry_exhausted',
+      trialRequired: true,
+      incidentKey: 'a'.repeat(64),
+    } as const;
+    const maker = {
+      ...marketMaker,
+      config: { ...marketMaker.config!, m15Rules: true, trialCap: 5 },
+      runtime: { ...marketMaker.runtime!, desiredEnabled: false },
+      operation,
+    };
+    const controls = (data: AdminMarketMaker, latest?: AdminMarketMaker['operation']) =>
+      renderWithQueries(
+        <CurrentMakerOperation.Provider value={latest}>
+          <MarketMakerControlsPanel
+            market={{ id: maker.marketId, status: 'open' } as AdminMarket}
+          />
+        </CurrentMakerOperation.Provider>,
+        [
+          [['me'], { id: 'admin-b' }],
+          [adminMarketMakerKey(maker.marketId), data],
+        ],
+      );
+    it('only offers a server-eligible trial and blocks ordinary resume while recovery is required', () => {
+      const html = controls(maker);
+      expect(byTestId(html, 'maker-trial-open')?.text).toBe(copy.makerTrialApprove);
+      expect(byTestId(html, 'maker-control-open-resume')?.attributes).toHaveProperty('disabled');
+      expect(html).not.toContain(operation.incidentKey);
+      const paused = { state: 'fault', fault: 'ledger_hold', trialRequired: true } as const;
+      for (const stale of [
+        controls(maker, paused),
+        controls({ ...maker, operation: paused }),
+        controls({ ...maker, config: { ...maker.config, trialCap: null } }),
+        controls({ ...maker, stageSettings: { ...maker.stageSettings, status: 'undecided' } }),
+        controls(maker, { ...operation, incidentKey: 'f'.repeat(64) }),
+      ]) {
+        expect(byTestId(stale, 'maker-trial-open')).toBeUndefined();
+        expect(byTestId(stale, 'maker-control-open-resume')?.attributes).toHaveProperty('disabled');
+      }
+      const stopped = controls({
+        ...maker,
+        operation: { state: 'manual_stop', fault: null, trialRequired: false },
+      });
+      expect(byTestId(stopped, 'maker-trial-open')).toBeUndefined();
+      expect(byTestId(stopped, 'maker-control-open-resume')?.attributes).not.toHaveProperty(
+        'disabled',
+      );
+    });
+    it('pins the reviewed incident even without a new control generation', () => {
+      expect(trialBaseChanged(maker, maker)).toBe(false);
+      for (const changed of [
+        undefined,
+        { ...maker, marketId: 'other' },
+        { ...maker, operation: { ...operation, incidentKey: 'b'.repeat(64) } },
+        { ...maker, config: { ...maker.config, version: 2 } },
+        { ...maker, config: { ...maker.config, trialCap: 6 } },
+        { ...maker, runtime: { ...maker.runtime, controlGeneration: '2' } },
+      ])
+        expect(trialBaseChanged(maker, changed)).toBe(true);
+    });
+    it('blocks approving an old ordinary resume when a trial is now required', () => {
+      const client = new QueryClient();
+      try {
+        client.setQueryData(['me'], { id: 'admin-b' });
+        client.setQueryData(controlDetailKey('admin-b', maker.marketId, makerControlRequest.id), {
+          request: {
+            ...makerControlRequest,
+            payload: { ...makerControlRequest.payload, change: { action: 'resume' } },
+          },
+          marketMaker: maker,
+        });
+        expect(draw(client)).toContain(copy.makerControlsChanged);
+      } finally {
+        client.clear();
+      }
+    });
+  });
   it.each(['market', 'history', 'inbox'] as const)(
     'keeps the %s rows and a retryable notice at the failed next-page button',
     async (location) => {

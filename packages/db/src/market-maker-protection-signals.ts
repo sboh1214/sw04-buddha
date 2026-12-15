@@ -11,7 +11,7 @@ import {
   type MakerFlowGroup,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
-import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, or, sql } from 'drizzle-orm';
 import { isMarketMakerTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
@@ -22,7 +22,6 @@ import { readReleaseSettingVersions } from './release-settings.js';
 import {
   fills,
   marketMakerLossWindows as windows,
-  marketMakerProtectionEvents as events,
   marketMakerRuntime as runtime,
 } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -189,12 +188,11 @@ export async function marketMakerProtectionCandidates(db: Db, ids: readonly stri
   const eligible = await db
     .select({ id: runtime.marketId })
     .from(runtime)
-    .leftJoin(events, eq(events.marketId, runtime.marketId))
     .where(
       and(
         inArray(runtime.marketId, [...candidates]),
         eq(runtime.desiredEnabled, true),
-        isNull(events.id),
+        sql`public.market_maker_trial_incident(${runtime.marketId}) IS NULL`,
       ),
     )
     .orderBy(runtime.marketId);

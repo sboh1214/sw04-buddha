@@ -1,4 +1,10 @@
-import { schema, runMarketMakerCycle, requestMarketMakerRefresh } from '@buddha/db';
+import {
+  MarketMakerControlError,
+  schema,
+  runMarketMakerCycle,
+  recordMarketMakerRun,
+  requestMarketMakerRefresh,
+} from '@buddha/db';
 import {
   completeOnboarding,
   createOpenedMarket,
@@ -9,9 +15,16 @@ import {
   ledgerSupply,
   openOrderIntake,
   placeTestOrder,
+  resumeMarket,
+  setReleaseSetting,
+  setSupplyCapStandards,
   withLedgerGuardsOff,
 } from '@buddha/db/test';
-import { marketMakerControlWriteSchema, type MarketMakerControlChange } from '@buddha/shared';
+import {
+  adminMarketMakerSchema,
+  marketMakerControlWriteSchema,
+  type MarketMakerControlChange,
+} from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import {
   afterAll,
@@ -28,6 +41,7 @@ import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../t
 import { hasTestInfra } from '../test/setup-env.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
+import { AdminMarketMakerService } from './market-maker.service.js';
 
 const origin = 'http://localhost:3000';
 const settings = {
@@ -115,6 +129,174 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       actualDemand: 'PRIVATE_DEMAND',
     },
   };
+
+  describe('single-admin trial supply (#420)', () => {
+    const url = () => `/api/v1/admin/markets/${marketId}/market-maker`;
+    const trial = (body: Record<string, unknown>, who = asker) =>
+      t.app.inject({
+        method: 'POST',
+        url: `${url()}/trial`,
+        headers: { origin, cookie: who.cookie },
+        payload: { expectedAccountId: who.id, ...body },
+      });
+    const actions = () =>
+      t.db
+        .select()
+        .from(schema.adminActions)
+        .where(eq(schema.adminActions.type, 'market_maker_trial_approve'));
+    const trialRequest = async (retryStop = false) => {
+      await setSupplyCapStandards(t.db, { adminId: asker.id, increase: 20, decrease: 100 });
+      await setReleaseSetting(t.db, {
+        adminId: asker.id,
+        key: 'market_maker.default_trial_cap',
+        value: 5,
+        status: 'test',
+      });
+      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
+        .market.id;
+      if (retryStop) {
+        await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+        await t.db.transaction(async (tx) => {
+          const pending = (await requestMarketMakerRefresh(tx, marketId))!;
+          await recordMarketMakerRun(tx, {
+            marketId,
+            generation: pending.generation,
+            controlGeneration: pending.controlGeneration,
+            startedAt: pending.updatedAt,
+            outcome: 'error',
+            error: 'PRIVATE_RETRY_STOP',
+            retryExhausted: true,
+          });
+        });
+      } else {
+        await createMarketPause(t.db, { marketId, reason: 'ledger_failure' });
+        await resumeMarket(t.db, marketId);
+      }
+      const res = await t.app.inject({
+        method: 'GET',
+        url: url(),
+        headers: { cookie: asker.cookie },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const maker = adminMarketMakerSchema.parse(res.json<{ data: unknown }>().data);
+      expect(maker.operation?.trialRequired).toBe(true);
+      expect(maker.operation?.incidentKey).toMatch(/^[0-9a-f]{64}$/);
+      return {
+        baseVersion: maker.config!.version,
+        baseControlGeneration: maker.runtime!.controlGeneration,
+        incidentKey: maker.operation!.incidentKey!,
+        reason: '  PRIVATE_TRIAL_APPROVAL  ',
+      };
+    };
+
+    it('commits once, records the approving operator and refreshes only after commit', async () => {
+      const body = await trialRequest();
+      const before = await ledgerSupply(t.db);
+      const requests = () =>
+        t.db.select().from(schema.approvalRequests).orderBy(schema.approvalRequests.id);
+      const beforeRequests = await requests();
+      refreshSpy.mockImplementation(async () => {
+        expect(await actions()).toHaveLength(1);
+      });
+      const responses = await Promise.all([trial(body), trial(body)]);
+      expect(
+        responses.map((r) => r.statusCode).sort(),
+        responses.map((r) => r.body).join(' '),
+      ).toEqual([200, 409]);
+      const maker = adminMarketMakerSchema.parse(
+        responses.find((r) => r.statusCode === 200)!.json<{ data: unknown }>().data,
+      );
+      expect(maker.operation).toEqual({
+        state: 'trial',
+        trialRequired: false,
+        fault: null,
+        trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
+      });
+      expect(await actions()).toMatchObject([
+        {
+          adminId: asker.id,
+          targetType: 'market',
+          targetId: marketId,
+          payload: { reason: 'PRIVATE_TRIAL_APPROVAL' },
+        },
+      ]);
+      expect(await requests()).toEqual(beforeRequests);
+      expect(await ledgerSupply(t.db)).toEqual(before);
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(refreshSpy).toHaveBeenCalledWith(marketId, BigInt(maker.runtime!.generation));
+      expect(bookSpy).not.toHaveBeenCalled();
+      type Row = { marketId: string; operation?: unknown };
+      for (const endpoint of [url(), `${url()}/metrics`, '/api/v1/admin/market-makers']) {
+        const read = await t.app.inject({
+          method: 'GET',
+          url: endpoint,
+          headers: { cookie: asker.cookie },
+        });
+        expect(read.statusCode, read.body).toBe(200);
+        const result = read.json<{ data: Row | Row[] }>().data;
+        const row = Array.isArray(result)
+          ? result.find((item) => item.marketId === marketId)
+          : result;
+        expect(row?.operation).toEqual(maker.operation);
+      }
+      for (const endpoint of [`/api/v1/markets/${marketId}`, `/api/v1/markets?ids=${marketId}`]) {
+        const read = await t.app.inject({ method: 'GET', url: endpoint });
+        expect(read.statusCode, read.body).toBe(200);
+        expect(read.body).toContain(marketId);
+        expect(read.body).not.toContain(body.incidentKey);
+        expect(read.body).not.toMatch(
+          /"(operation|trialRequired|incidentKey|trial|trialCap)"|PRIVATE_TRIAL_APPROVAL/,
+        );
+      }
+    });
+
+    it('publishes a changed book after clearing retry-stop remainders and committing the trial', async () => {
+      const body = await trialRequest(true);
+      const orders = () =>
+        t.db.select().from(schema.orders).where(eq(schema.orders.marketId, marketId));
+      expect((await orders()).some((order) => order.status === 'open')).toBe(true);
+      // A failed response snapshot is still inside the transaction.
+      vi.spyOn(t.app.get(AdminMarketMakerService), 'readIn').mockRejectedValueOnce(
+        new MarketMakerControlError('state'),
+      );
+      const rejected = await trial(body);
+      expect(rejected.statusCode, rejected.body).toBe(409);
+      expect(await actions()).toEqual([]);
+      expect((await orders()).some((order) => order.status === 'open')).toBe(true);
+      expect(bookSpy).not.toHaveBeenCalled();
+      expect(refreshSpy).not.toHaveBeenCalled();
+      bookSpy.mockImplementation(async () => {
+        expect(await actions()).toHaveLength(1);
+        expect((await orders()).every((order) => order.status === 'cancelled')).toBe(true);
+      });
+      const response = await trial(body);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(bookSpy).toHaveBeenCalledExactlyOnceWith([marketId], (await actions())[0]!.createdAt);
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses stale incidents, overrides, malformed bodies and changed operators without effects', async () => {
+      const body = await trialRequest();
+      const member = await signUpTestUser(t);
+      expect((await trial(body, member)).statusCode).toBe(403);
+      expect((await trial({ ...body, expectedAccountId: decider.id })).statusCode).toBe(403);
+      for (const patch of [{ reason: '  ' }, { incidentKey: 'bad' }, { limitQty: 10 }]) {
+        expect((await trial({ ...body, ...patch })).statusCode).toBe(400);
+      }
+      for (const patch of [
+        { incidentKey: '0'.repeat(64) },
+        { baseControlGeneration: String(BigInt(body.baseControlGeneration) + 1n) },
+        { baseVersion: body.baseVersion + 1 },
+      ]) {
+        const res = await trial({ ...body, ...patch });
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({ error: { code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED' } });
+      }
+      expect(await actions()).toEqual([]);
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(bookSpy).not.toHaveBeenCalled();
+    });
+  });
 
   it('shows a manual stop without requiring trial supply on all marked admin views (#418)', async () => {
     const legacyId = marketId;

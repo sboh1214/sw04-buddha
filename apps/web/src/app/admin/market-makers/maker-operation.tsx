@@ -1,11 +1,14 @@
 'use client';
 
 import { Badge, HStack, Stack, Text } from '@chakra-ui/react';
+import { createContext } from 'react';
 import { copy } from '@/copy';
 import type { AdminMarketMaker, AdminMarketMakerMetricsListItem } from '@/lib/api';
 import { MARKET_MAKER_STATE_LABEL, marketMakerReason } from '@/lib/market-maker';
 
 type Operation = NonNullable<AdminMarketMaker['operation']>;
+/** Share the operation selected by server observation time with control dialogs. */
+export const CurrentMakerOperation = createContext<Operation | undefined>(undefined);
 const states = {
   protected: { label: copy.marketMakerProtected, color: 'orange' },
   trial: { label: copy.marketMakerTrial, color: 'blue' },
@@ -31,9 +34,9 @@ export function MakerOperation({
   operation: Operation;
   runtime?: AdminMarketMakerMetricsListItem['runtime'];
 }) {
-  const { state, fault, trialRequired } = operation;
+  const { state, fault, trialRequired, trial } = operation;
   const badge = state && states[state];
-  if (!badge && !trialRequired && !fault && !runtime) return null;
+  if (!badge && !trialRequired && !fault && !runtime && !trial) return null;
   return (
     <Stack gap="1" data-testid="market-maker-operation">
       {(badge || trialRequired) && (
@@ -57,6 +60,26 @@ export function MakerOperation({
         <Text fontSize="sm" data-testid="market-maker-fault">
           {faults[fault]}
         </Text>
+      )}
+      {trial && (
+        <HStack flexWrap="wrap" fontSize="sm" data-testid="market-maker-trial-usage">
+          <Text>
+            {copy.makerTrialLimit} {trial.limitQty}
+            {copy.unitContracts}
+          </Text>
+          <Text>
+            {copy.makerTrialFilled} {trial.filledQty}
+            {copy.unitContracts}
+          </Text>
+          <Text>
+            {copy.makerTrialLive} {trial.liveQty}
+            {copy.unitContracts}
+          </Text>
+          <Text>
+            {copy.makerTrialRemaining} {trial.remainingQty}
+            {copy.unitContracts}
+          </Text>
+        </HStack>
       )}
       {runtime && (
         <Stack gap="1" data-testid="market-maker-execution">

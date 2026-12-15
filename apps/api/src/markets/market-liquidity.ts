@@ -31,6 +31,7 @@ export async function readAdminMarketLiquidity(
     safetyTicks: row.safetyTicks,
     m15Rules: row.m15Rules,
     supplyCaps: supplyCapsOf(row),
+    trialCap: row.trialCap,
     reason: row.reason,
     createdAt: row.createdAt.toISOString(),
     createdBy: { id: row.createdBy, nickname: names.get(row.createdBy) ?? null },

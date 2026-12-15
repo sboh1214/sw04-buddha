@@ -720,7 +720,14 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       requestedAt: (await requestsFor(market.id))[0]!.requestedAt.toISOString(),
       // The version the request pins, with the reason the prepare recorded it with.
       // Unmarked: the prepare sent no 'M15 운영 규칙' 표시 (#410, ADR-0232).
-      liquidity: { version: 1, ...SETTINGS, m15Rules: false, supplyCaps: null, reason: REASON },
+      liquidity: {
+        version: 1,
+        ...SETTINGS,
+        m15Rules: false,
+        supplyCaps: null,
+        trialCap: null,
+        reason: REASON,
+      },
       sameConditionCount: 0,
     });
     const paged = (await reviews(third, batchId, '?limit=1')).json<Page<AdminSeedOpeningReview>>();
@@ -806,6 +813,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
               settings: SETTINGS,
               m15Rules: true,
               supplyCaps: null,
+              trialCap: null,
             },
           }),
         ]),
@@ -816,8 +824,14 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
   });
 
   it('records the supply caps’ standard values on each market of a marked chunk only, and its review shows them (#411, ADR-0235)', async () => {
-    // RESET·LAUNCH-CHECKLIST: the two standard values go in before the bulk prepare.
+    // RESET·LAUNCH-CHECKLIST: the three standard values go in before the bulk prepare.
     await setSupplyCapStandards(t.db, { adminId: second.id, increase: 20, decrease: 100 });
+    await setReleaseSetting(t.db, {
+      adminId: second.id,
+      key: 'market_maker.default_trial_cap',
+      status: 'test',
+      value: 5,
+    });
     const caps = { increaseQty: 20, decreaseQty: 100 };
     const chunks = [
       { batchId: randomUUID(), markets: [await seedMarket(), await seedDraft()], m15Rules: true },
@@ -835,12 +849,14 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
         data<SeedOpeningPrepareAnswer>(res).results.every(({ outcome }) => outcome === 'prepared'),
       ).toBe(true);
       const supplyCaps = m15Rules ? caps : null;
+      const trialCap = m15Rules ? 5 : null;
       for (const market of markets) {
         const versions = await t.db
           .select({
             version: schema.marketLiquidityVersions.version,
             increase: schema.marketLiquidityVersions.supplyIncreaseCap,
             decrease: schema.marketLiquidityVersions.supplyDecreaseCap,
+            trialCap: schema.marketLiquidityVersions.trialCap,
           })
           .from(schema.marketLiquidityVersions)
           .where(eq(schema.marketLiquidityVersions.marketId, market.id));
@@ -849,6 +865,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
             version: 1,
             increase: supplyCaps?.increaseQty ?? null,
             decrease: supplyCaps?.decreaseQty ?? null,
+            trialCap,
           },
         ]);
         expect((await snapshot(market.id)).actions.map((action) => action.payload)).toEqual(
@@ -860,12 +877,16 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
                 settings: SETTINGS,
                 m15Rules,
                 supplyCaps,
+                trialCap,
               },
             }),
           ]),
         );
       }
       const page = (await reviews(third, batchId)).json<Page<AdminSeedOpeningReview>>();
+      expect(page.data.map((review) => review.liquidity?.trialCap)).toEqual(
+        markets.map(() => trialCap),
+      );
       expect(page.data.map((review) => review.liquidity?.supplyCaps)).toEqual(
         markets.map(() => supplyCaps),
       );

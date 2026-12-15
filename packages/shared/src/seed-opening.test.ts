@@ -72,6 +72,7 @@ describe('the seed opening bodies (ADR-0213)', () => {
     ['a scheduled open that is no instant', { scheduledOpenAt: '2026-12-10' }, 'scheduledOpenAt'],
     ['no admin on screen', { expectedAccountId: undefined }, 'expectedAccountId'],
     ['an unknown key', { categoryId: 3 }, ''],
+    ['a client-supplied trial cap', { m15Rules: true, trialCap: 5 }, ''],
   ])('refuses a prepare with %s', (_name, overrides, path) => {
     const result = prepareSeedOpeningBodySchema.safeParse(prepare(overrides));
     expect(result.success).toBe(false);
@@ -159,6 +160,7 @@ describe('a batch’s review as the approving admin reads it', () => {
         ...settings,
         m15Rules: false,
         supplyCaps: null,
+        trialCap: null,
         reason: '시드 시장 일괄 개장 (ADR-0213)',
       },
       sameConditionCount: 0,
@@ -180,6 +182,12 @@ describe('a batch’s review as the approving admin reads it', () => {
     expect(
       issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: uncapped })),
     ).toContain('liquidity.supplyCaps');
+    const { trialCap: _trialCap, ...withoutTrialCap } = review.liquidity;
+    expect(
+      issuesOf(adminSeedOpeningReviewSchema.safeParse({ ...review, liquidity: withoutTrialCap })),
+    ).toContain('liquidity.trialCap');
+    const trial = { ...review, liquidity: { ...review.liquidity, m15Rules: true, trialCap: 5 } };
+    expect(adminSeedOpeningReviewSchema.parse(trial).liquidity?.trialCap).toBe(5);
     const capped = {
       ...review,
       liquidity: {

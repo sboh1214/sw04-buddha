@@ -17,7 +17,18 @@ export const copy = {
   makerControlsCurve: '곡선 b',
   makerControlsTitle: '마켓메이커 운영 요청',
   makerControlsHelp:
-    '다른 현직 관리자의 승인이 있어야 실행됩니다. 시장 거래는 그대로 유지되며 마켓메이커만 제어합니다.',
+    '정지·재개·설정 변경·예산 증액은 다른 관리자가 승인합니다. 시험 공급은 관리자 한 명이 사유를 적고 승인합니다. 시장 거래는 그대로 유지됩니다.',
+  makerTrialApprove: '시험 공급 승인',
+  makerTrialReason: '시험 공급 승인 사유',
+  makerTrialEffect:
+    '기존 봇 주문의 미체결분을 취소합니다. 이후 위험을 늘리는 누적 체결 수량과 미체결 잔량을 합쳐 상한까지 공급합니다. 체결된 수량은 계속 한도에 포함됩니다. 손실과 재고는 그대로 유지됩니다.',
+  makerTrialLimit: '시험 공급 상한',
+  makerTrialFilled: '누적 체결',
+  makerTrialLive: '미체결 잔량',
+  makerTrialRemaining: '추가 가능',
+  makerTrialChanged:
+    '보호 사유 또는 설정이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 승인해 주세요.',
+  makerTrialSaved: '시험 공급을 승인했습니다.',
   makerControlsStop: '봇 정지',
   makerControlsResume: '봇 재개',
   makerControlsSettings: '설정 변경',
@@ -1138,7 +1149,7 @@ export const copy = {
   marketLiquidityM15RulesOff: '적용 안 함',
   marketLiquidityM15RulesChoice: 'M15 운영 규칙 적용',
   marketLiquidityM15RulesHint:
-    '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 규칙 값이 정해지지 않은 동안에는 지금과 똑같이 움직입니다. 개장한 뒤에는 바꿀 수 없습니다.',
+    '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 개장한 뒤에는 이 선택과 상한을 바꿀 수 없습니다.',
   // #411 (ADR-0235): the version's 공급 상한, recorded from the two standard values at the save.
   marketLiquiditySupplyCaps: '공급 상한',
   marketLiquiditySupplyCapsValue:
@@ -1148,6 +1159,11 @@ export const copy = {
   marketLiquiditySupplyCapsBaseBound: '(위험 증가는 기본 물량까지 — 적힌 상한 {cap}계약)',
   marketLiquiditySupplyCapsHint:
     'M15 운영 규칙을 고른 버전에는 저장할 때의 공급 상한 표준값 두 개(위험 증가·위험 감소)가 적힙니다. 하나라도 미정이면 상한 없이 지금의 호가 계획입니다.',
+  marketLiquidityTrialCap: '시험 공급 상한',
+  marketLiquidityTrialCapValue: '승인 1회당 {qty}계약',
+  marketLiquidityTrialCapNone: '미정 · 시험 공급 승인 불가',
+  marketLiquidityTrialCapHint:
+    '시험 공급 상한은 별도 표준값으로 저장됩니다. 승인 1회당 위험을 늘리는 방향의 누적 체결량과 남은 주문량을 합쳐 제한합니다. 저장할 때 미정이면 이 버전으로는 보호·장애 뒤 시험 공급을 승인할 수 없습니다.',
   errMarketLiquidityCoin: '0보다 큰 정수 Coin을 입력해 주세요.',
   errMarketLiquidityMaxLoss: '배정 예산 A 이하의 양의 정수 Coin을 입력해 주세요.',
   errMarketLiquidityB: '허용 범위의 양수를 입력해 주세요.',

@@ -6,13 +6,13 @@ import {
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import NextLink from 'next/link';
-import { type MarketMakerControlChange } from '@buddha/shared';
+import { approveMarketMakerTrialBodySchema, type MarketMakerControlChange } from '@buddha/shared';
 import { copy } from '@/copy';
 import { toaster } from '@/components/ui/toaster';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
-import { useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
+import { adminMarketMakerKey, useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import {
@@ -46,9 +46,11 @@ import {
   type ControlForm,
 } from '@/lib/market-maker-controls';
 import { ReviewDialogShell, ReasonField } from './market-review-dialogs';
+import { CurrentMakerOperation } from '../../market-makers/maker-operation';
 
 type Decision = 'approve' | 'reject' | 'retract';
 type Target =
+  | { kind: 'trial'; maker: AdminMarketMaker }
   | { kind: 'request'; action: MarketMakerControlChange['action']; maker: AdminMarketMaker }
   | { kind: 'decision'; action: Decision; id: string; marketId: string };
 const decisionLabel = (action: Decision) =>
@@ -153,13 +155,15 @@ export function ControlRequestFacts({ request }: { request: MarketMakerControlRe
     </Stack>
   );
 }
-export function controlWriteOptions(
+type ControlResult = MarketMakerControlWrite | AdminMarketMaker;
+export function controlWriteOptions<T extends ControlResult>(
   client: QueryClient,
-  send: (by: string) => Promise<MarketMakerControlWrite>,
+  send: (by: string) => Promise<T>,
   close: () => void,
   sessionChanged: (error: unknown) => boolean,
   setRefusal: (message: string | null) => void,
-): MutationOptions<MarketMakerControlWrite, unknown, string> {
+  trialMarketId?: string,
+): MutationOptions<T, unknown, string> {
   return {
     mutationFn: send,
     onMutate: () => setRefusal(null),
@@ -168,7 +172,10 @@ export function controlWriteOptions(
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
       if (!(await applyControlWrite(client, by, fresh))) return;
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
-      toaster.create({ type: 'success', title: copy.makerControlsSaved });
+      toaster.create({
+        type: 'success',
+        title: 'request' in fresh ? copy.makerControlsSaved : copy.makerTrialSaved,
+      });
       close();
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
     },
@@ -179,20 +186,114 @@ export function controlWriteOptions(
       if (failure.close) {
         toaster.create({ type: 'error', title: failure.message });
         close();
-      } else setRefusal(failure.message);
+      } else {
+        setRefusal(
+          trialMarketId && failure.message === copy.makerControlsChanged
+            ? copy.makerTrialChanged
+            : failure.message,
+        );
+        if (trialMarketId)
+          void client.invalidateQueries({ queryKey: adminMarketMakerKey(trialMarketId) });
+      }
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
     },
   };
 }
 
-function useWrite(send: (by: string) => Promise<MarketMakerControlWrite>, close: () => void) {
+function useWrite<T extends ControlResult>(
+  send: (by: string) => Promise<T>,
+  close: () => void,
+  trialMarketId?: string,
+) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
   const [refusal, setRefusal] = useState<string | null>(null);
   const mutation = useMutation(
-    controlWriteOptions(client, send, close, sessionChanged, setRefusal),
+    controlWriteOptions(client, send, close, sessionChanged, setRefusal, trialMarketId),
   );
   return { mutation, refusal };
+}
+
+/** A later poll may withdraw an incident without changing the control generation. */
+export function trialBaseChanged(base: AdminMarketMaker, current: AdminMarketMaker | undefined) {
+  return (
+    !base.config ||
+    !base.runtime ||
+    !base.operation?.incidentKey ||
+    current?.marketId !== base.marketId ||
+    current.operation?.incidentKey !== base.operation.incidentKey ||
+    current.config?.trialCap !== base.config.trialCap ||
+    controlBaseChanged(current, {
+      baseVersion: base.config.version,
+      baseControlGeneration: base.runtime.controlGeneration,
+    })
+  );
+}
+
+function TrialDialog({
+  base,
+  current,
+  onClose,
+}: {
+  base: AdminMarketMaker;
+  current: AdminMarketMaker | undefined;
+  onClose: () => void;
+}) {
+  const operator = useOperatorId();
+  const [reason, setReason] = useState('');
+  const changed = trialBaseChanged(base, current);
+  const draft = approveMarketMakerTrialBodySchema.safeParse({
+    expectedAccountId: operator,
+    baseVersion: base.config?.version,
+    baseControlGeneration: base.runtime?.controlGeneration,
+    incidentKey: base.operation?.incidentKey,
+    reason,
+  });
+  const { mutation, refusal } = useWrite(
+    async (by) => {
+      if (changed || !draft.success || draft.data.expectedAccountId !== by)
+        throw new Error('invalid trial');
+      return unwrap(
+        await api.POST('/api/v1/admin/markets/{marketId}/market-maker/trial', {
+          params: { path: { marketId: base.marketId } },
+          body: draft.data,
+        }),
+      ).data;
+    },
+    onClose,
+    base.marketId,
+  );
+  const ready = !changed && draft.success && !mutation.isPending;
+  return (
+    <ReviewDialogShell
+      testId="maker-trial-dialog"
+      title={copy.makerTrialApprove}
+      body={copy.makerTrialEffect}
+      confirmLabel={copy.makerTrialApprove}
+      pending={mutation.isPending}
+      confirmDisabled={!ready}
+      refusal={changed ? copy.makerTrialChanged : refusal}
+      onClose={onClose}
+      onConfirm={() => {
+        if (operator && ready) mutation.mutate(operator);
+      }}
+    >
+      <Stack>
+        <Text>
+          {copy.makerTrialLimit} {base.config?.trialCap}
+          {copy.unitContracts}
+        </Text>
+        <ReasonField
+          testId="maker-trial-reason"
+          label={copy.makerTrialReason}
+          error={null}
+          value={reason}
+          onChange={setReason}
+          disabled={changed || mutation.isPending}
+        />
+      </Stack>
+    </ReviewDialogShell>
+  );
 }
 function RequestDialog({
   target,
@@ -205,10 +306,12 @@ function RequestDialog({
   const [base] = useState(target.maker);
   const [form, setForm] = useState(() => controlForm(base));
   const current = useAdminMarketMaker(base.marketId);
+  const operation = useContext(CurrentMakerOperation) ?? current.data?.operation;
   const action = target.action;
   const draft = controlDraft(base, action, form, operator);
   const changed =
     !current.data ||
+    (action === 'resume' && !!operation?.trialRequired) ||
     controlBaseChanged(current.data, {
       baseVersion: base.config!.version,
       baseControlGeneration: base.runtime!.controlGeneration,
@@ -319,8 +422,12 @@ export function ControlDecisionDialog({
   if (!pinned && query.data) setPinned(query.data.request);
   const request = pinned;
   const latest = query.data?.request;
+  const operation = useContext(CurrentMakerOperation) ?? query.data?.marketMaker.operation;
   const stale =
-    !!request && !!query.data && controlBaseChanged(query.data.marketMaker, request.payload);
+    !!request &&
+    !!query.data &&
+    (controlBaseChanged(query.data.marketMaker, request.payload) ||
+      (request.payload.change.action === 'resume' && !!operation?.trialRequired));
   const changed =
     !!request && !!latest && (request.id !== latest.id || latest.status !== 'pending');
   const standing = request ? controlStanding(request, operator) : null;
@@ -397,6 +504,20 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
   const [target, hold] = useHeldForOperator<Target>();
   const allocated = !!maker.data?.runtime && !!maker.data.config;
   const held = maker.data?.readiness.blockers.includes('ledger_hold');
+  const operation = useContext(CurrentMakerOperation) ?? maker.data?.operation;
+  const trial =
+    operator &&
+    allocated &&
+    !maker.isError &&
+    !held &&
+    market.status === 'open' &&
+    maker.data?.stageSettings.status === 'ready' &&
+    operation?.trialRequired &&
+    operation.incidentKey &&
+    maker.data?.operation?.incidentKey === operation.incidentKey &&
+    maker.data.config?.trialCap
+      ? maker.data
+      : undefined;
   return (
     <Card.Root data-testid="maker-controls">
       <Card.Header>
@@ -410,6 +531,15 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
           )}
           {!allocated && <Text>{copy.makerControlsUnavailable}</Text>}
           <HStack flexWrap="wrap">
+            {trial && (
+              <Button
+                type="button"
+                data-testid="maker-trial-open"
+                onClick={() => hold({ kind: 'trial', maker: trial })}
+              >
+                {copy.makerTrialApprove}
+              </Button>
+            )}
             {(['stop', 'resume', 'settings', 'increase'] as const).map((action) => (
               <Button
                 type="button"
@@ -425,7 +555,9 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                     ? !['open', 'paused'].includes(market.status) ||
                       !maker.data?.runtime?.desiredEnabled
                     : market.status !== 'open' ||
-                      (action === 'resume' && maker.data?.runtime?.desiredEnabled === true))
+                      (action === 'resume' &&
+                        (!!operation?.trialRequired ||
+                          maker.data?.runtime?.desiredEnabled === true)))
                 }
                 onClick={() => {
                   if (maker.data) hold({ kind: 'request', action, maker: maker.data });
@@ -533,6 +665,9 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                 {copy.loadMore}
               </Button>
             </>
+          )}
+          {target?.kind === 'trial' && (
+            <TrialDialog base={target.maker} current={trial} onClose={() => hold(null)} />
           )}
           {target?.kind === 'request' && (
             <RequestDialog target={target} onClose={() => hold(null)} />

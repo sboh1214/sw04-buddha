@@ -33,6 +33,8 @@ import {
   type LossLimits,
   type QuoteDirection,
 } from './risk.js';
+import { trialFilledQty, trialOrderQty, type TrialOrders } from './trial.js';
+import { assertWhole } from './validate.js';
 
 /** A single market's snapshot; no stage settings or lifecycle configuration are needed. */
 export interface BotMatchSnapshot {
@@ -43,6 +45,8 @@ export interface BotMatchSnapshot {
   /** #417. Only a protected, marked market restricts fills to decreasing supply. */
   readonly decreaseOnly?: boolean;
   readonly supplyCaps?: MarketMakerPlanInput['supplyCaps'];
+  /** #420. Approval quantity less increasing fills, before live reservations. */
+  readonly trialRemainingQty?: number;
 }
 
 /** Internal only: cancel this remainder after its optional fill, in matcher encounter order. */
@@ -96,6 +100,7 @@ class BotProjection implements BotMatchRiskPolicy {
   readonly orders = new Map<string, BotOrder>();
   private readonly reserved = { YES: 0n, NO: 0n, VOID: 0n };
   private readonly protection?: { direction: QuoteDirection | null; room: bigint };
+  private readonly trial?: { orders: TrialOrders; remaining: bigint };
   private readonly snapshot: BotMatchSnapshot;
 
   constructor(book: readonly BookOrder[], snapshot: BotMatchSnapshot) {
@@ -106,6 +111,12 @@ class BotProjection implements BotMatchRiskPolicy {
     if (snapshot.decreaseOnly) {
       const { direction, qty } = protectionAllowance(this.book, snapshot.supplyCaps ?? null);
       this.protection = { direction, room: BigInt(qty) };
+    } else if (snapshot.trialRemainingQty !== undefined) {
+      assertWhole('trialRemainingQty', snapshot.trialRemainingQty, 0);
+      this.trial = {
+        orders: { yesBids: 0n, noBids: 0n },
+        remaining: BigInt(snapshot.trialRemainingQty),
+      };
     }
     for (const order of book) {
       if (order.owner.human) continue;
@@ -129,12 +140,15 @@ class BotProjection implements BotMatchRiskPolicy {
     if (this.protection?.direction === quoteDirectionOf(order)) {
       this.protection.room -= sign * BigInt(order.qty);
     }
+    if (this.trial) this.trial.orders[quoteDirectionOf(order)] += sign * BigInt(order.qty);
   }
 
   // Through neutral every valid price on this direction improves the worst holdings
   // result (#411, VOID included). Count each live remainder once, even if it is behind
   // us in price/time priority. Only the resting order being evaluated can use its share.
   private protectedQty(order: BotOrder, resting: boolean): number {
+    if (this.trial)
+      return trialOrderQty(this.book, this.trial.orders, this.trial.remaining, order, resting);
     if (!this.protection) return order.qty;
     if (this.protection.direction !== quoteDirectionOf(order)) return 0;
     const qty = BigInt(order.qty);
@@ -193,6 +207,7 @@ class BotProjection implements BotMatchRiskPolicy {
     // budget fills, so the same decrease allowance cannot be used again at another price.
     if (this.protection) this.protection.room -= BigInt(order.qty);
     const direction = order.side === 'buy' ? 1 : -1;
+    const before = this.book;
     this.book = {
       ...this.book,
       coin: this.book.coin - BigInt(direction) * BigInt(order.priceCoin) * BigInt(order.qty),
@@ -200,6 +215,13 @@ class BotProjection implements BotMatchRiskPolicy {
       noQty: this.book.noQty + (order.outcome === 'NO' ? direction * order.qty : 0),
     };
     assertBotBook(this.book);
+    if (this.trial) {
+      this.trial.remaining -= trialFilledQty(
+        BigInt(order.qty),
+        before.noQty - before.yesQty,
+        this.book.noQty - this.book.yesQty,
+      );
+    }
   }
 
   onFill: BotMatchRiskPolicy['onFill'] = (incoming, resting, fill) => {

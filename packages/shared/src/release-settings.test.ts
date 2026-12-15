@@ -22,6 +22,7 @@ import {
   NOTIFICATIONS_RETENTION_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
@@ -164,6 +165,7 @@ describe('release settings registry', () => {
       // 공급 상한 표준값 둘 (#411, ADR-0235): beside the six liquidity standard values they join.
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
+      'market_maker.default_trial_cap',
       'market_maker.use_planned_risk',
       'market_maker.max_funded_markets',
       'market_maker.max_allocated_coin',
@@ -909,6 +911,17 @@ describe('release settings registry', () => {
     }
   });
 
+  it('records an independent trial contract limit without a fallback (#420)', () => {
+    const def = MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING;
+    expect(readReleaseSetting(RELEASE_SETTINGS, def, undefined)).toMatchObject({
+      status: 'undecided',
+      value: null,
+    });
+    for (const value of [1, 5, 1_000_000]) expect(def.schema.parse(value)).toBe(value);
+    for (const value of [null, '5', true, 0, -1, 2.5, 1_000_001])
+      expect(def.schema.safeParse(value).success).toBe(false);
+  });
+
   it('holds the opening and stops the bot on a 미정 key of the three risk stages only (ADR-0124 결정 4, #410 ADR-0232)', () => {
     // The keys whose 미정 or wrong combination holds the opening and stops bot quotes: the three.
     const halting = [
@@ -925,6 +938,7 @@ describe('release settings registry', () => {
       // #411 (ADR-0235): read only when a marked version is saved; 미정 → no caps, today's plan.
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
+      'market_maker.default_trial_cap',
       // #412: missing or disabled keeps the holdings-based stage.
       'market_maker.use_planned_risk',
       'market_maker.max_funded_markets',
@@ -950,6 +964,7 @@ describe('release settings registry', () => {
     ).toEqual([...M15_KEEPS_TODAY]);
     expect([
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
+      MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key,
       MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
       MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
       MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,

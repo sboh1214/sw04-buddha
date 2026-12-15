@@ -1,0 +1,47 @@
+import {
+  runsM15Rules,
+  supplyCapsOf,
+  trialFilledQty,
+  type BotBook,
+  type SupplyCapColumns,
+} from '@buddha/shared';
+import { sql, type SQLWrapper } from 'drizzle-orm';
+import { isMarketMakerTypeSql } from './account-types.js';
+import { fills } from './schema/index.js';
+
+/** Only the latest immutable approval can spend capacity. The stored fill
+ * cursor is a market-local cut under lockMarket, not a timestamp or the id
+ * of a person's order. The public card batch reads these same facts. */
+export type TrialPolicyRow = { required: boolean; start: number | null; total: string | null };
+function trialPolicySql(mid: SQLWrapper) {
+  return sql<TrialPolicyRow>`jsonb_build_object(
+    'required', public.market_maker_trial_incident(${mid}) IS NOT NULL,
+    'start', t.trial_start_imbalance,
+    'total', CASE WHEN t.state='trial' THEN (SELECT coalesce(sum(${fills.qty}),0)::text FROM ${fills}
+      WHERE ${fills.marketId}=${mid} AND ${fills.id}>t.trial_after_fill_id
+        AND (${isMarketMakerTypeSql(fills.incomingAccountType)} OR ${isMarketMakerTypeSql(fills.restingAccountType)}))
+      END)`;
+}
+
+export function currentTrialPolicySql(mid: SQLWrapper) {
+  return sql<TrialPolicyRow>`(SELECT ${trialPolicySql(mid)}
+    FROM (VALUES(1)) AS anchor(n)
+    LEFT JOIN LATERAL (SELECT state, trial_start_imbalance, trial_after_fill_id
+      FROM market_maker_protection_events WHERE market_id=${mid} ORDER BY id DESC LIMIT 1) t ON true)`;
+}
+
+export function trialConstraints(
+  row: SupplyCapColumns & { m15Rules: boolean; trialCap: number | null },
+  policy: TrialPolicyRow | null | undefined,
+) {
+  if (!runsM15Rules(row) || !policy) return {};
+  if (policy.required) return { decreaseOnly: true, supplyCaps: supplyCapsOf(row) };
+  if (policy.total === null || policy.start === null || row.trialCap === null) return {};
+  return { trial: { total: BigInt(policy.total), start: policy.start, limit: row.trialCap } };
+}
+export type TrialFacts = { total: bigint; start: number; limit: number };
+export function trialRoom(book: BotBook, trial: TrialFacts) {
+  const used = trialFilledQty(trial.total, trial.start, book.noQty - book.yesQty);
+  const left = BigInt(trial.limit) - used;
+  return left > 0n ? Number(left) : 0;
+}

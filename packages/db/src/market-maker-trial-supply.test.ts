@@ -1,0 +1,277 @@
+import { MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, bookDepth, quoteOrder } from '@buddha/shared';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { readAdminMarketMakerOperation } from './market-maker-operation.js';
+import { enterMarketMakerProtection } from './market-maker-protection.js';
+import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
+import { approveMarketMakerTrial } from './market-maker-trial.js';
+import { readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
+import { readLiveBook } from './orders.js';
+import { readPublicBestAsks } from './public-best-asks.js';
+import {
+  createOpenedMarket,
+  createUser,
+  setReleaseSetting,
+  setSupplyCapStandards,
+} from './test/factories.js';
+import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import {
+  cancelTestOrder,
+  checkMarketStats,
+  checkOrderInvariants,
+  openOrderIntake,
+  placeTestOrder,
+  tradeOnce,
+} from './test/orders.js';
+import { clockTimestamp } from './tx-helpers.js';
+
+const liquiditySettings = {
+  budgetCoin: 10_000n,
+  maxLossCoin: 5_000n,
+  b: 10_000,
+  levels: 3,
+  quantity: 20,
+  safetyTicks: 1,
+};
+const refusal = { kind: 'bot_risk_rejected', reason: 'loss_limit' };
+const immediate = {
+  side: 'buy',
+  timeInForce: 'ioc',
+  limitPriceCoin: 99,
+  budgetCoin: null,
+} as const;
+
+describe.skipIf(!hasTestDb())('trial supply across fills and live orders (#420)', () => {
+  let t: TestDb;
+  let adminId: string;
+  let member: string;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
+    adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    member = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
+    await openOrderIntake(t.db, { adminId });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key,
+      value: 5,
+      status: 'test',
+    });
+  });
+  async function risk(marketId: string) {
+    const snapshot = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (snapshot.kind !== 'ready') throw new Error(snapshot.reason);
+    return snapshot;
+  }
+  async function startTrial(initialYes = 0) {
+    const { market } = await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings });
+    const marketId = market.id;
+    const { ownerId } = await risk(marketId);
+    if (initialYes > 0) {
+      await tradeOnce(t.db, marketId, { yesOwner: ownerId, noOwner: member, qty: initialYes });
+    }
+    const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
+    expect(
+      await t.db.transaction((tx) =>
+        enterMarketMakerProtection(tx, {
+          marketId,
+          controlGeneration: runtime.controlGeneration,
+          liquidityVersion: runtime.lastConfigVersion,
+          reason: 'directional_flow',
+        }),
+      ),
+    ).toMatchObject({ outcome: 'entered' });
+    const operation = () =>
+      t.db.transaction(
+        async (tx) => {
+          const current = (await readMarketMakerRuntime(tx, marketId))!;
+          const { operation } = await readAdminMarketMakerOperation(
+            tx,
+            market,
+            current,
+            await clockTimestamp(tx),
+          );
+          return operation;
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      );
+    const protectedState = await operation();
+    expect(protectedState?.state).toBe('protected');
+    expect(protectedState?.incidentKey).toMatch(/^[a-f0-9]{64}$/);
+    await t.db.transaction((tx) =>
+      approveMarketMakerTrial(tx, {
+        marketId,
+        adminId,
+        baseVersion: runtime.lastConfigVersion,
+        baseControlGeneration: String(runtime.controlGeneration),
+        incidentKey: protectedState!.incidentKey!,
+        reason: '보호 상태와 재고 확인 후 시험 공급 승인',
+      }),
+    );
+    const usage = async (filledQty: number, liveQty: number) => {
+      expect(await operation()).toMatchObject({
+        state: 'trial',
+        trial: { limitQty: 5, filledQty, liveQty, remainingQty: 5 - filledQty - liveQty },
+      });
+      // The matcher subtracts live orders itself. The snapshot must not deduct them twice.
+      expect(await risk(marketId)).toMatchObject({ trialRemainingQty: 5 - filledQty });
+    };
+    await usage(0, 0);
+    return { marketId, bot: { ownerId, marketId }, usage };
+  }
+  const cycle = (marketId: string) =>
+    t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+  async function invariants() {
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+    expect(await checkMarketStats(t.db)).toEqual([]);
+  }
+
+  it('uses one allowance on both sides, preserving a full reservation through repeat cycles', async () => {
+    await setSupplyCapStandards(t.db, { adminId, increase: 20, decrease: 10 });
+    const { marketId, bot, usage } = await startTrial();
+    expect(await cycle(marketId)).toMatchObject({ outcome: 'ready' });
+    const initial = (await risk(marketId)).liveOrders;
+    expect(initial).toHaveLength(2);
+    expect(initial).toContainEqual(expect.objectContaining({ outcome: 'YES', qty: 3 }));
+    expect(initial).toContainEqual(expect.objectContaining({ outcome: 'NO', qty: 2 }));
+    await usage(0, 5);
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, marketId));
+    expect(await cycle(marketId)).toMatchObject({ outcome: 'ready', bookChanged: false });
+    expect((await risk(marketId)).liveOrders).toEqual(initial);
+    for (const outcome of ['YES', 'NO'] as const) {
+      expect(await placeTestOrder(t.db, { ...bot, outcome, qty: 1, limitPriceCoin: 30 })).toEqual(
+        refusal,
+      );
+    }
+    await t.db.transaction(
+      async (tx) => {
+        const facts = (await readMarketTradingFacts(tx, marketId))!;
+        const { book, risk } = await readPublicBookSnapshot(tx, marketId, facts.now);
+        expect(risk?.trialRemainingQty).toBe(5);
+        const depth = bookDepth(book, risk);
+        expect(depth).toMatchObject([
+          { outcome: 'YES', asks: [{ qty: 2 }], bids: [{ qty: 3 }] },
+          { outcome: 'NO', asks: [{ qty: 3 }], bids: [{ qty: 2 }] },
+        ]);
+        expect((await readPublicBestAsks(tx, [marketId], facts.now)).get(marketId)).toEqual({
+          yes: depth[0]!.bestAskCoin,
+          no: depth[1]!.bestAskCoin,
+        });
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    await invariants();
+  });
+
+  it('serializes competing maker placements and excludes unrelated human fills', async () => {
+    const { marketId, bot, usage } = await startTrial();
+    const bid = { ...bot, qty: 3, limitPriceCoin: 30 };
+    const results = await Promise.all([
+      placeTestOrder(t.db, { ...bid, outcome: 'YES' }),
+      placeTestOrder(t.db, { ...bid, outcome: 'NO' }),
+    ]);
+    expect(results.map((r) => r.kind).sort()).toEqual(['bot_risk_rejected', 'placed']);
+    expect(results).toContainEqual(refusal);
+    await usage(0, 3);
+    // The human pair at 50 cannot cross a maker bid at 30.
+    await tradeOnce(t.db, marketId, { yesOwner: member, qty: 7 });
+    await usage(0, 3);
+    expect(await placeTestOrder(t.db, { ...bid, qty: 2 })).toMatchObject({
+      order: { status: 'open' },
+    });
+    await usage(0, 5);
+    await invariants();
+  });
+
+  it('releases just a cancelled remainder and charges a later fill only beyond neutral', async () => {
+    const { marketId, bot, usage } = await startTrial();
+    const placed = await placeTestOrder(t.db, { ...bot, qty: 5, limitPriceCoin: 45 });
+    if (placed.kind !== 'placed') throw new Error('Expected the trial quote to rest');
+    await usage(0, 5);
+    expect(
+      await placeTestOrder(t.db, {
+        ...immediate,
+        ownerId: member,
+        marketId,
+        outcome: 'NO',
+        qty: 2,
+      }),
+    ).toMatchObject({ order: { filledQty: 2 } });
+    await usage(2, 3);
+    expect(await placeTestOrder(t.db, { ...bot, qty: 1 })).toEqual(refusal);
+    expect(
+      await cancelTestOrder(t.db, { ownerId: bot.ownerId, orderId: placed.order.id }),
+    ).toMatchObject({ kind: 'cancelled' });
+    await usage(2, 0);
+    // Two YES contracts reduce to neutral. The remaining three use all the approval.
+    const reverse = { ...bot, outcome: 'NO', limitPriceCoin: 44 } as const;
+    expect(await placeTestOrder(t.db, { ...reverse, qty: 6 })).toEqual(refusal);
+    expect(await placeTestOrder(t.db, { ...reverse, qty: 5 })).toMatchObject({
+      order: { status: 'open' },
+    });
+    await usage(2, 3);
+    const take = { ...immediate, outcome: 'YES', qty: 10 } as const;
+    await t.db.transaction(
+      async (tx) => {
+        const facts = (await readMarketTradingFacts(tx, marketId))!;
+        const { book, risk } = await readPublicBookSnapshot(tx, marketId, facts.now);
+        expect(risk?.trialRemainingQty).toBe(3);
+        expect(bookDepth(book, risk)[0]?.asks).toEqual([{ priceCoin: 56, qty: 5 }]);
+        expect(quoteOrder(book, facts, take, null, risk)).toMatchObject({
+          kind: 'quoted',
+          figures: { filledQty: 5, filledAmountCoin: 280n },
+        });
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    expect(await placeTestOrder(t.db, { ...take, ownerId: member, marketId })).toMatchObject({
+      order: { filledQty: 5, filledAmountCoin: 280n },
+    });
+    await usage(5, 0);
+    expect((await risk(marketId)).book).toMatchObject({ yesQty: 0, noQty: 3 });
+    expect(await cycle(marketId)).toMatchObject({ outcome: 'ready' });
+    expect((await risk(marketId)).liveOrders).toMatchObject([{ outcome: 'YES', qty: 3 }]);
+    await usage(5, 0);
+    expect(
+      await placeTestOrder(t.db, { ...take, ownerId: member, marketId, outcome: 'NO' }),
+    ).toMatchObject({
+      order: { filledQty: 3 },
+    });
+    expect((await risk(marketId)).book).toMatchObject({ yesQty: 0, noQty: 0 });
+    await usage(5, 0);
+    expect(await cycle(marketId)).toMatchObject({ outcome: 'ready', orders: [] });
+    expect(await readLiveBook(t.db, marketId)).toEqual([]);
+    expect(await placeTestOrder(t.db, { ...bot, qty: 1 })).toEqual(refusal);
+    await invariants();
+  });
+
+  it('excludes pre-approval inventory fills and rejects over-budget growth before any partial write', async () => {
+    const { marketId, bot, usage } = await startTrial(2);
+    const human = { marketId, ownerId: member };
+    await placeTestOrder(t.db, { ...human, qty: 3, limitPriceCoin: 55 });
+    await placeTestOrder(t.db, { ...human, qty: 5, limitPriceCoin: 54 });
+    const before = await readLiveBook(t.db, marketId);
+    // At 45, two reduce and one increases. At 46, only four more may fill.
+    const buy = { ...bot, outcome: 'NO', limitPriceCoin: 99 } as const;
+    expect(await placeTestOrder(t.db, { ...buy, budgetCoin: 365n })).toEqual(refusal);
+    expect(await readLiveBook(t.db, marketId)).toEqual(before);
+    await usage(0, 0);
+    expect(await placeTestOrder(t.db, { ...buy, budgetCoin: 319n })).toMatchObject({
+      order: { filledQty: 7, filledAmountCoin: 319n },
+      fills: [
+        { qty: 3, priceCoin: 45 },
+        { qty: 4, priceCoin: 46 },
+      ],
+    });
+    await usage(5, 0);
+    expect(await placeTestOrder(t.db, { ...buy, budgetCoin: 46n })).toEqual(refusal);
+    expect(await readLiveBook(t.db, marketId)).toMatchObject([{ remainingQty: 1 }]);
+    await invariants();
+  });
+});

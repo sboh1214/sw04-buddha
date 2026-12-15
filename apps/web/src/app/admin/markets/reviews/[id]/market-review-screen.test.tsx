@@ -44,6 +44,7 @@ const LIQUIDITY_V1 = {
   safetyTicks: 1,
   m15Rules: false,
   supplyCaps: null,
+  trialCap: null,
   reason: '첫 예산 근거',
   createdAt: '2026-10-30T00:00:00.000Z',
   createdBy: SUBMITTER,
@@ -656,15 +657,18 @@ describe('ReviewScreenBody', () => {
     expect(value('market-operations-budget')).not.toContain(formatCoin(8_000n));
     // #410 (ADR-0232): the current version's 'M15 운영 규칙' 표시, read-only.
     expect(value('market-operations-m15-rules')).toContain(copy.marketLiquidityM15RulesOff);
-    expect(
-      byTestId(
-        draw({
-          ...inReview,
-          liquidity: { ...inReview.liquidity, current: { ...LIQUIDITY_V2, m15Rules: true } },
-        }),
-        'market-operations-m15-rules',
-      )?.text,
-    ).toContain(copy.marketLiquidityM15RulesOn);
+    expect(value('market-operations-trial-cap')).toBeUndefined();
+    const marked = draw({
+      ...inReview,
+      liquidity: {
+        ...inReview.liquidity,
+        current: { ...LIQUIDITY_V2, m15Rules: true, trialCap: 5 },
+      },
+    });
+    expect(byTestId(marked, 'market-operations-m15-rules')?.text).toContain(
+      copy.marketLiquidityM15RulesOn,
+    );
+    expect(byTestId(marked, 'market-operations-trial-cap')?.text).toContain('승인 1회당 5계약');
     expect(value('market-operations-assigned-admin-value')).toBe(SUBMITTER.nickname);
     expect(value('market-operations-scheduled-open-at')).toContain(
       formatKst(inReview.scheduledOpenAt ?? ''),

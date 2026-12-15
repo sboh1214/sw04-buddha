@@ -16,7 +16,7 @@ import {
 import { formatCoin } from '@buddha/shared';
 import NextLink from 'next/link';
 import type { ReactNode } from 'react';
-import { MakerOperation } from '../../market-makers/maker-operation';
+import { CurrentMakerOperation, MakerOperation } from '../../market-makers/maker-operation';
 import { MarketMakerMetricsPanel } from './market-maker-metrics-panel';
 import { copy } from '@/copy';
 import { useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
@@ -314,7 +314,7 @@ export function MarketMakerPanel({
   return (
     <>
       <ExecutionPanel query={query} operation={operation} />
-      {children}
+      <CurrentMakerOperation.Provider value={operation}>{children}</CurrentMakerOperation.Provider>
       <MarketMakerMetricsPanel query={metrics} showOperation={!query.data?.runtime} />
     </>
   );

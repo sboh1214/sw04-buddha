@@ -67,6 +67,7 @@ export * from './market-maker/risk.js';
 export * from './market-maker/plan-reservation.js';
 export * from './market-maker/protection.js';
 export * from './market-maker/protection-signals.js';
+export * from './market-maker/trial.js';
 export * from './market-maker/risk-matching.js';
 export * from './market-maker/terms.js';
 export * from './market-maker/m15-rules.js';

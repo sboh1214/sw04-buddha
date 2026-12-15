@@ -423,6 +423,9 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       );
       // #411 (ADR-0235): a marked version records the supply caps' standard values when prepared.
       await expect(capsHint).toHaveText(copy.marketLiquiditySupplyCapsHint);
+      await expect(prepare.getByTestId('seed-opening-prepare-trial-cap-hint')).toHaveText(
+        copy.marketLiquidityTrialCapHint,
+      );
       await prepare
         .getByTestId('seed-opening-prepare-reason')
         .fill(`시드 초안을 일괄 개장합니다 ${tag}`);
@@ -463,6 +466,9 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
         // The suite leaves both standard values 미정 (release-settings.spec.ts): no caps.
         await expect(card.getByTestId(`seed-opening-review-${id}-supply-caps`)).toHaveText(
           `${copy.marketLiquiditySupplyCaps}: ${copy.marketLiquiditySupplyCapsNone}`,
+        );
+        await expect(card.getByTestId(`seed-opening-review-${id}-trial-cap`)).toHaveText(
+          `${copy.marketLiquidityTrialCap} ${copy.marketLiquidityTrialCapNone}`,
         );
       }
       const approveSubmit = card.getByTestId('seed-opening-approve-submit');

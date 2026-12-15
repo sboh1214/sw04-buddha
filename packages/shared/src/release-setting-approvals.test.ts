@@ -72,6 +72,7 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   // #411 (ADR-0235): 봇 운영 — 1인 + 사유 (M15-Q7), '줄이는 방향' 낮추기 / 없음 as a record.
   ['market_maker.default_supply_increase_cap', BOT_OPERATION('lower')],
   ['market_maker.default_supply_decrease_cap', BOT_OPERATION(null)],
+  ['market_maker.default_trial_cap', BOT_OPERATION('lower')],
   ['market_maker.use_planned_risk', BOT_OPERATION('higher')],
   ['market_maker.max_funded_markets', BOT_OPERATION('lower')],
   ['market_maker.max_allocated_coin', BOT_OPERATION('lower')],
@@ -174,7 +175,7 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 57 to the owner answers, in registry order', () => {
+  it('pins each of the 58 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
@@ -191,7 +192,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('order_intake'),
       count('bot_operation'),
       count('claude'),
-    ]).toEqual([22, 7, 9, 1, 13, 5]);
+    ]).toEqual([22, 7, 9, 1, 14, 5]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {

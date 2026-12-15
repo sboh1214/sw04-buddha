@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   applyMarketMakerControl,
+  approveMarketMakerTrial,
   assertMarketMakerControlAdmin,
   lockMarket,
   lockMarketMakerControl,
@@ -17,6 +18,8 @@ import {
   encodeKeyset,
   MARKET_MAKER_CONTROL_KIND,
   marketMakerControlPayloadSchema,
+  type AdminMarketMaker,
+  type ApproveMarketMakerTrialBody,
   type CursorQuery,
   type MarketMakerControlExecution,
   type MarketMakerControlRequest,
@@ -127,6 +130,30 @@ export class MarketMakerControlService {
           ? encodeKeyset({ id: last.approvalId, createdAt: last.performedAt })
           : null,
     };
+  }
+  async trial(
+    adminId: string,
+    marketId: string,
+    body: ApproveMarketMakerTrialBody,
+  ): Promise<AdminMarketMaker> {
+    const { result, snapshot } = await this.mapped(() =>
+      withTransactionRetry(this.db, async (tx) => {
+        const result = await approveMarketMakerTrial(tx, {
+          adminId,
+          marketId,
+          baseVersion: body.baseVersion,
+          baseControlGeneration: body.baseControlGeneration,
+          incidentKey: body.incidentKey,
+          reason: body.reason,
+        });
+        return { result, snapshot: await this.maker.readIn(tx, marketId) };
+      }),
+    );
+    await Promise.all([
+      result.bookChanged ? this.publisher.publishBook([marketId], result.performedAt) : undefined,
+      this.jobs.refreshMarketMaker(marketId, result.generation),
+    ]);
+    return snapshot;
   }
   request(
     adminId: string,

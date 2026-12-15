@@ -671,6 +671,16 @@ export const MARKET_MAKER_SUPPLY_CAP_SETTINGS = {
   }),
 } as const;
 
+/** 시험 공급 (#420, ADR-0269). A marked version freezes this value independently of #411. */
+export const MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING = defineReleaseSetting({
+  key: 'market_maker.default_trial_cap',
+  label: '시험 공급 상한 표준값',
+  unit: '계약',
+  description: `시험 공급 승인 1회에 위험을 늘리는 방향의 누적 체결량과 살아 있는 주문 잔량을 YES·NO 합쳐 이 값으로 제한한다. 체결분은 다시 채우지 않고 취소가 확인된 잔량만 한도에서 뺀다. 1부터 ${ORDER_QTY_MAX}까지 정수. 운영안은 5계약이다. M15 운영 규칙을 고른 새 유동성 버전을 저장할 때 공급 상한 두 값과 별개로 이 값을 적는다. 미정이면 그 버전에 상한을 적지 않아 시험 공급을 승인할 수 없다. 이미 만든 버전과 열린 시장은 바뀌지 않는다.`,
+  schema: z.number().int().min(1).max(ORDER_QTY_MAX),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+
 /**
  * #412 (ADR-0215 결정 7·I-4): only the stage basis changes. The three economic settings below
  * still own the thresholds and reduction ratio. Enabling (false → true, 'higher') tightens risk.
@@ -1237,6 +1247,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   PRICE_PROTECTION_TICKS_SETTING,
   ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS),
   ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS),
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,

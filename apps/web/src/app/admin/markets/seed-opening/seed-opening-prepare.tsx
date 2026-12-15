@@ -330,6 +330,15 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
                 {copy.marketLiquiditySupplyCapsHint}
               </Text>
             )}
+            {m15Rules && (
+              <Text
+                fontSize="sm"
+                color="fg.muted"
+                data-testid="seed-opening-prepare-trial-cap-hint"
+              >
+                {copy.marketLiquidityTrialCapHint}
+              </Text>
+            )}
             <ReasonField
               testId="seed-opening-prepare-reason"
               label={copy.adminMarketReviewReason}

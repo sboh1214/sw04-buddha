@@ -5,6 +5,7 @@ import {
   createMarket,
   createMarketInReview,
   prepareMarketMakerOpening,
+  setReleaseSetting,
   setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
@@ -163,6 +164,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             settings: { ...settings, b: 150 },
             m15Rules: false,
             supplyCaps: null,
+            trialCap: null,
           },
           reason: '곡선 기울기를 다시 검토했다',
         }),
@@ -225,6 +227,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             settings,
             m15Rules: true,
             supplyCaps: null,
+            trialCap: null,
           },
         }),
         expect.objectContaining({
@@ -234,6 +237,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             settings: { ...settings, b: 150 },
             m15Rules: true,
             supplyCaps: null,
+            trialCap: null,
           },
         }),
       ]),
@@ -254,7 +258,17 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
     const market = await draft();
     // While either standard value is 미정, a marked version has no caps: today's quote plan.
     const marked = await save(market.id, { m15Rules: true });
-    expect(detail(marked).liquidity.current).toMatchObject({ m15Rules: true, supplyCaps: null });
+    expect(detail(marked).liquidity.current).toMatchObject({
+      m15Rules: true,
+      supplyCaps: null,
+      trialCap: null,
+    });
+    await setReleaseSetting(t.db, {
+      adminId: editor.id,
+      key: 'market_maker.default_trial_cap',
+      status: 'proposal',
+      value: 5,
+    });
     await setSupplyCapStandards(t.db, { adminId: editor.id, increase: 20, decrease: 100 });
     // The same six values and marker take a new version that records the caps.
     const capped = await save(market.id, { baseVersion: 1, m15Rules: true });
@@ -263,9 +277,11 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       version: 2,
       m15Rules: true,
       supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+      trialCap: 5,
     });
     // An unmarked version never takes them.
     const unmarked = await save(market.id, { baseVersion: 2, m15Rules: false });
+    expect(detail(unmarked).liquidity.history.map((row) => row.trialCap)).toEqual([null, 5, null]);
     expect(detail(unmarked).liquidity.history.map((row) => row.supplyCaps)).toEqual([
       null,
       { increaseQty: 20, decreaseQty: 100 },
@@ -284,6 +300,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
             settings,
             m15Rules: true,
             supplyCaps: { increaseQty: 20, decreaseQty: 100 },
+            trialCap: 5,
           },
         }),
       ]),

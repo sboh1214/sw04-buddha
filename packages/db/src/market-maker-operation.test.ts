@@ -230,9 +230,8 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
       reason: 'stopped',
     });
     expect(await operation(marketId)).toEqual(fault('retry_exhausted'));
-    // A runtime restart is not evidence of approved trial supply.
-    await control(marketId, 'resume');
-    expect(await operation(marketId)).toEqual({ ...ordinary, trialRequired: true });
+    await expect(control(marketId, 'resume')).rejects.toMatchObject({ code: 'state' });
+    expect(await operation(marketId)).toEqual(fault('retry_exhausted'));
   });
 
   it('keeps manual stop resumable and ignores stale retry evidence from before the approved controls', async () => {
