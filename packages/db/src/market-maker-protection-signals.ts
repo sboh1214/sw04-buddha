@@ -138,19 +138,23 @@ export function currentMakerLossWindows(reader: WindowReader, ids: readonly stri
   // folds the active flow into the existing one-statement book projection.
   const incoming = isMarketMakerTypeSql(fills.incomingAccountType);
   const flow = sql<{
-    seconds: number;
-    minQty: number;
-    biasBp: number;
-    groups: Array<Omit<MakerFlowGroup, 'qty'> & { qty: string }>;
+    seconds: ReleaseSettingState;
+    minQty: ReleaseSettingState;
+    biasBp: ReleaseSettingState;
+    groups: Array<Omit<MakerFlowGroup, 'qty'> & { qty: string }> | null;
   } | null>`CASE WHEN
-       ${marketLiquidityVersions.m15Rules} AND ${seconds.value} IS NOT NULL AND ${minimum.value} IS NOT NULL AND ${bias.value} IS NOT NULL
-    THEN jsonb_build_object('seconds',${seconds.value}::jsonb,'minQty',${minimum.value}::jsonb,'biasBp',${bias.value}::jsonb,
-    'groups',(SELECT jsonb_agg(g) FROM (SELECT ${fills.outcome} AS outcome, ${fills.side} AS side,
+       ${marketLiquidityVersions.m15Rules}
+    THEN jsonb_build_object(
+      'seconds',jsonb_build_object('status',coalesce(${seconds.status},'undecided'),'value',${seconds.value}::jsonb),
+      'minQty',jsonb_build_object('status',coalesce(${minimum.status},'undecided'),'value',${minimum.value}::jsonb),
+      'biasBp',jsonb_build_object('status',coalesce(${bias.status},'undecided'),'value',${bias.value}::jsonb),
+    'groups',CASE WHEN ${seconds.value}::jsonb BETWEEN '1'::jsonb AND '2147483647'::jsonb
+      AND ${minimum.value} IS NOT NULL AND ${bias.value} IS NOT NULL THEN (SELECT jsonb_agg(g) FROM (SELECT ${fills.outcome} AS outcome, ${fills.side} AS side,
         ${incoming} AS "makerIncoming",sum(${fills.qty})::text AS qty
       FROM ${fills} WHERE ${fills.marketId}=${markets.id} AND ${fills.createdAt}<=to_timestamp(${clock.ms}/1000.0)
-        AND ${fills.createdAt}>to_timestamp(${clock.ms}/1000.0)-${seconds.value}::int*interval '1 second'
+        AND ${fills.createdAt}>to_timestamp(${clock.ms}/1000.0)-${seconds.value}::numeric*interval '1 second'
         AND (${incoming} OR ${isMarketMakerTypeSql(fills.restingAccountType)})
-      GROUP BY ${fills.outcome},${fills.side},${fills.incomingAccountType}) g)) END`.as(
+      GROUP BY ${fills.outcome},${fills.side},${fills.incomingAccountType}) g) END) END`.as(
     'signal_flow',
   );
   return reader
@@ -185,15 +189,29 @@ export function currentMakerLossWindows(reader: WindowReader, ids: readonly stri
 export type CurrentMakerLossWindow = Awaited<ReturnType<typeof currentMakerLossWindows>>[number];
 
 export function publicLossDeadline(before: BotBook, row: CurrentMakerLossWindow) {
-  if (
-    row.flow?.groups &&
-    hasMakerFlowBias(
-      row.flow.groups.map((g) => ({ ...g, qty: BigInt(g.qty) })),
-      row.flow.minQty,
-      row.flow.biasBp,
+  if (row.flow) {
+    // Validate even an incomplete policy and even an empty window. The
+    // SQL range only bounds the scan until the registry validates values.
+    const seconds = readReleaseSetting(
+      RELEASE_SETTINGS,
+      settings.windowSeconds,
+      row.flow.seconds,
+    ).value;
+    const minimum = readReleaseSetting(RELEASE_SETTINGS, settings.minQty, row.flow.minQty).value;
+    const bias = readReleaseSetting(RELEASE_SETTINGS, settings.biasBp, row.flow.biasBp).value;
+    if (
+      seconds &&
+      minimum &&
+      bias &&
+      row.flow.groups &&
+      hasMakerFlowBias(
+        row.flow.groups.map((g) => ({ ...g, qty: BigInt(g.qty) })),
+        minimum,
+        bias,
+      )
     )
-  )
-    return 0;
+      return 0;
+  }
   if (!row.since || !row.lossStatus || !row.holdStatus) return null;
   const threshold = readReleaseSetting(RELEASE_SETTINGS, settings.lossCoin, {
     status: row.lossStatus,
