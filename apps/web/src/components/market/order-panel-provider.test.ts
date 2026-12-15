@@ -279,6 +279,12 @@ describe('OrderPanelProvider', () => {
     expect(effect).toContain('bookQuery.isFetchedAfterMount');
     expect(effect).toContain('!bookQuery.isStale');
     expect(effect).toContain('withoutCardOrderIntent(');
+    // A failed initial profile read drops the intent while sign-in restore
+    // still waits. A later successful retry must find no superseded draft.
+    const clear = effect.indexOf('clearSessionOrderDraft(marketId);');
+    expect(clear).toBeGreaterThan(effect.indexOf("if (entry === 'wait' || mdUp === null) return;"));
+    expect(clear).toBeLessThan(effect.indexOf('window.history.replaceState('));
+    expect(clear).toBeLessThan(effect.indexOf("if (entry === 'drop') return;"));
     expect(effect).toContain(
       "dispatch({ type: 'cardBuy', ...entry, sheet: !mdUp, expectedInput });",
     );

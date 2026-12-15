@@ -1,12 +1,13 @@
 import {
   FILLS_RECENT_LIMIT,
+  MARKET_IDS_MAX,
   REALTIME_ROOMS_MAX,
   type MarketBookEvent,
   type MarketTradeEvent,
 } from '@buddha/shared';
 import { type QueryClient, type QueryKey } from '@tanstack/react-query';
-import { type Fill, type MarketSummary, type OrderBook } from './api';
-import { marketBookKey, marketFillsKey } from './market-keys';
+import { api, unwrap, type Fill, type MarketSummary, type OrderBook } from './api';
+import { holdingMarketIdsOf, marketBookKey, marketFillsKey } from './market-keys';
 import { applyToPages, type MarketPages } from './market-live';
 
 /** Rejoining a room can miss changes, even inside staleTime. A second panel watching
@@ -57,13 +58,24 @@ export function applyCardBookSnapshot(
   if (!yes || !no) return;
   const bestAsks =
     snapshot.marketRejectReason === null ? { yes: yes.bestAskCoin, no: no.bestAskCoin } : undefined;
+  writeCardBook(client, roots, marketId, { bestAsks });
+}
+
+function writeCardBook(
+  client: QueryClient,
+  roots: readonly QueryKey[],
+  marketId: string,
+  book: CardBook,
+) {
+  // Patch inactive pages too. A tick for a neighbour can keep a cached page
+  // fresh through a round trip to the detail, even after this ask was taken.
   const cache = client.getQueryCache();
   for (const queryKey of roots) {
-    for (const query of cache.findAll({ queryKey, type: 'active' })) {
-      const update: CardBook = { bestAsks };
+    for (const query of cache.findAll({ queryKey })) {
+      const update: CardBook = { ...book };
       const data = applyToPages(query.state.data as MarketPages | undefined, (row) => {
         if (row.id !== marketId) return;
-        update.statusEventId = row.statusEventId;
+        if (update.statusEventId === undefined) update.statusEventId = row.statusEventId;
         return patchCard(row, update);
       });
       // A book cannot clear a failed page's warning or renew the whole list's staleTime.
@@ -85,11 +97,7 @@ export function applyCardBookSnapshot(
           pendingCardBooks.delete(read);
           // TanStack releases the settled promise. A different one belongs
           // to a subsequent fetch, and a removed query must stay removed.
-          if (
-            (query.promise && query.promise !== read) ||
-            cache.get(query.queryHash) !== query ||
-            !query.isActive()
-          )
+          if ((query.promise && query.promise !== read) || cache.get(query.queryHash) !== query)
             return;
           // A page that withholds trading (e.g. a ledger hold) takes priority
           // over a concurrent snapshot with no comparable read watermark.
@@ -102,6 +110,93 @@ export function applyCardBookSnapshot(
       );
     }
   }
+}
+
+// A tick writes fresh numbers and clears Query's invalidation bit, but is
+// not a server read of the book. Remember missed signals until a page read.
+const missedBooks = new WeakSet<object>();
+export function cardRefetchOnMount(query: object) {
+  return missedBooks.has(query) ? ('always' as const) : true;
+}
+export function noteCardPageRead(query: object) {
+  missedBooks.delete(query);
+}
+
+/** Called within the existing per-market book throttle only when no snapshot
+ * arrived. Coalesce all visible markets into public price reads. No private
+ * list, cursor chain or MY holdings request is needed for this recovery. */
+export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]) {
+  const pending = new Set<string>();
+  const reading = new Map<string, symbol>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function read(ids: string[]) {
+    const token = Symbol();
+    for (const id of ids) reading.set(id, token);
+    const rows = new Map<string, MarketSummary>();
+    try {
+      const { data } = unwrap(await api.GET('/api/v1/markets', { params: { query: { ids } } }));
+      for (const row of data) rows.set(row.id, row);
+    } catch {
+      // An unavailable or now private book cannot back the previous buy price.
+      // A later signal, snapshot or list read can restore the links.
+    }
+    for (const id of ids) {
+      if (reading.get(id) !== token) continue;
+      reading.delete(id);
+      const row = rows.get(id);
+      writeCardBook(client, roots, id, {
+        statusEventId: row?.statusEventId,
+        bestAsks: row?.bestAsks,
+      });
+    }
+  }
+
+  function flush() {
+    timer = undefined;
+    const wanted = new Set<string>();
+    for (const queryKey of roots) {
+      for (const query of client.getQueryCache().findAll({ queryKey })) {
+        if (holdingMarketIdsOf(query.queryKey).length) continue;
+        const pages = query.state.data as MarketPages | undefined;
+        if (!pages) continue;
+        const active = query.isActive();
+        for (const page of pages.pages) {
+          for (const row of page.items) {
+            if (row.status !== 'open' || !pending.has(row.id)) continue;
+            if (active) wanted.add(row.id);
+            else {
+              missedBooks.add(query);
+              query.invalidate();
+            }
+          }
+        }
+      }
+    }
+    pending.clear();
+    const ids = [...wanted];
+    for (let i = 0; i < ids.length; i += MARKET_IDS_MAX) {
+      void read(ids.slice(i, i + MARKET_IDS_MAX));
+    }
+  }
+
+  return {
+    request(id: string) {
+      pending.add(id);
+      timer ??= setTimeout(flush, 0);
+    },
+    // A complete socket snapshot supersedes both queued and in-flight reads.
+    cancel(id: string) {
+      pending.delete(id);
+      reading.delete(id);
+    },
+    clear() {
+      clearTimeout(timer);
+      timer = undefined;
+      pending.clear();
+      reading.clear();
+    },
+  };
 }
 
 // GET /markets/:id/fills orders by createdAt DESC, numeric id DESC. IDs are

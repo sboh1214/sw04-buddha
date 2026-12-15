@@ -100,7 +100,12 @@ import {
 } from '@/lib/themes';
 import { refreshRelatedMarketsOnStatus } from '@/lib/related-markets';
 import { applyLiveFill } from '@/lib/ticks';
-import { applyBookSnapshot, applyCardBookSnapshot, applyRecentFill } from '@/lib/market-depth-live';
+import {
+  applyBookSnapshot,
+  applyCardBookSnapshot,
+  applyRecentFill,
+  cardBookRecovery,
+} from '@/lib/market-depth-live';
 
 /**
  * The tab's ONE Socket.IO connection (PLAN 8, 11.5): the room registry every screen drives
@@ -403,6 +408,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     const marketRestart = new Throttle(MARKET_RESTART_MS);
     const book = new Throttle(BOOK_INVALIDATE_MS);
     const bookPending = new Map<string, () => void>();
+    const cardBooks = cardBookRecovery(queryClient, CARD_PAGES_KEYS);
     // The account's live orders on `market:book` (`refreshOwnOrders`): one window for every market,
     // keeping each market signalled inside it for the next round.
     const ownOrders = new MarketWindow(OWN_ORDERS_INVALIDATE_MS);
@@ -487,6 +493,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       forgetHoldingReads();
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
+      cardBooks.clear();
       for (const queryKey of snapshotKeys) {
         void restartQueries(queryClient, queryKey);
       }
@@ -506,6 +513,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (book.take(marketId, now)) {
         void restartQueries(queryClient, marketBookKey(marketId));
+        cardBooks.request(marketId);
         return;
       }
       if (bookPending.has(marketId)) return;
@@ -968,6 +976,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         if (parsed.data.snapshot) {
           bookPending.get(parsed.data.marketId)?.();
           bookPending.delete(parsed.data.marketId);
+          cardBooks.cancel(parsed.data.marketId);
           applyBookSnapshot(queryClient, parsed.data);
           applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS);
         } else {
@@ -1156,6 +1165,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       setResnapshotOwed(queryClient, null);
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
+      cardBooks.clear();
       ownOrdersPending?.();
       ownOrdersPending = null;
       ownOrders.clear();
