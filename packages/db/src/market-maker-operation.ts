@@ -102,7 +102,7 @@ export async function readAdminMarketMakerOperation(
     risk.trialRemainingQty !== undefined
   ) {
     const liveQty = trialLiveQty(risk.book, risk.liveOrders);
-    const observation = await trialObservation(tx, market.id);
+    const observation = await trialObservation(tx, market.id, asOf);
     operation.trial = {
       ...(observation ? { observation } : {}),
       limitQty: cap,

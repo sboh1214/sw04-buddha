@@ -948,6 +948,15 @@ export async function placeOrder(
       fill.incomingAccountType === 'market_maker' || fill.restingAccountType === 'market_maker',
   );
   if (makerFilled) await burnAvailableMarketMakerPairs(tx, marketId, `fill:${order.id}`);
+  // The last fill still belongs to this trial if it also causes protection.
+  if (
+    snapshot?.kind === 'ready' &&
+    !snapshot.decreaseOnly &&
+    snapshot.trialRemainingQty !== undefined &&
+    (makerFilled || (!owner.human && isLiveOrderStatus(order.status)))
+  ) {
+    await observeTrialOrder(tx, marketId, order, made, !owner.human, trialCriteria);
+  }
   // #419. A batch shares one execution timestamp and a final projection.
   // Releasing any new unsafe remainder must precede the next intake.
   const entry =
@@ -967,13 +976,6 @@ export async function placeOrder(
         })
       : null;
   if (entry) cancelledBotOrderIds.push(...entry.cancelledOrderIds);
-  else if (
-    snapshot?.kind === 'ready' &&
-    snapshot.trialRemainingQty !== undefined &&
-    (makerFilled || (!owner.human && isLiveOrderStatus(order.status)))
-  ) {
-    await observeTrialOrder(tx, marketId, order, made, !owner.human, trialCriteria);
-  }
   const refresh =
     entry ??
     (makerFilled || cancelledBotOrderIds.length > 0

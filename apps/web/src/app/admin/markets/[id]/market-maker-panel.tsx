@@ -309,14 +309,15 @@ export function MarketMakerPanel({
     metrics.dataUpdatedAt - query.dataUpdatedAt;
   const newerMetrics =
     delta > 0 || (delta === 0 && query.isRefetchError && !metrics.isRefetchError);
-  const operation =
-    metrics.data?.operation && (!query.data?.operation || newerMetrics)
-      ? metrics.data.operation
-      : query.data?.operation;
+  const fromMetrics = !!metrics.data?.operation && (!query.data?.operation || newerMetrics);
+  const operation = fromMetrics ? metrics.data?.operation : query.data?.operation;
+  const generation = fromMetrics ? metricsVersion : controlVersion;
+  const observed =
+    operation && generation ? { ...operation, controlGeneration: generation } : operation;
   return (
     <>
       <ExecutionPanel query={query} operation={operation} />
-      <CurrentMakerOperation.Provider value={operation}>{children}</CurrentMakerOperation.Provider>
+      <CurrentMakerOperation.Provider value={observed}>{children}</CurrentMakerOperation.Provider>
       <MarketMakerMetricsPanel query={metrics} showOperation={!query.data?.runtime} />
     </>
   );

@@ -12833,6 +12833,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "reconciliation_holds_market_id_idx": {
+          "name": "reconciliation_holds_market_id_idx",
+          "columns": [
+            {
+              "expression": "market_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"reconciliation_holds\".\"market_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {

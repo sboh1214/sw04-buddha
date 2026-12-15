@@ -22,6 +22,7 @@ import {
 } from './market-maker-trial-observation.js';
 import { readPublicBookSnapshot } from './order-book.js';
 import { readPublicBestAsks } from './public-best-asks.js';
+import { marketMakerTrialObservations as windows } from './schema/index.js';
 import {
   createApprovalRequest,
   createOpenedMarket,
@@ -199,6 +200,7 @@ describe.skipIf(!hasTestDb())(
       });
       const wait = deadline.getTime() - (await clockTimestamp(t.db)).getTime();
       if (wait >= 0) await new Promise((resolve) => setTimeout(resolve, wait + 10));
+      expect((await trial())?.observation?.status).toBe('expired');
       const offset = await placeTestOrder(t.db, {
         marketId,
         ownerId: member,
@@ -288,6 +290,33 @@ describe.skipIf(!hasTestDb())(
         netQty: '-5',
       });
       await expect(expand()).rejects.toMatchObject({ code: 'state' });
+    });
+    it('returns an exhausted neutral trial to protection once missing criteria are decided', async () => {
+      await set(observation.biasBp.key, null);
+      await approve();
+      await trade('YES', 5);
+      await trade('NO', 5);
+      const candidates = () => marketMakerTrialCandidates(t.db, [marketId], new Date());
+      expect(await candidates()).toEqual([]);
+      expect(await checkMarketMakerTrial(t.db, marketId)).toBeNull();
+      await set(observation.biasBp.key, 4000);
+      expect(await candidates()).toEqual([marketId]);
+      expect(await checkMarketMakerTrial(t.db, marketId)).not.toBeNull();
+      expect((await metrics())?.operation).toMatchObject({
+        state: 'protected',
+        trialRequired: true,
+      });
+      expect(await candidates()).toEqual([]);
+      expect(await t.db.select().from(windows)).toEqual([]);
+    });
+    it('records the triggering fill before a new protection signal supersedes the trial', async () => {
+      await approve();
+      await set(signal.windowSeconds.key, 60);
+      await set(signal.minQty.key, 3);
+      await set(signal.biasBp.key, 8000);
+      await trade('YES', 3);
+      expect((await metrics())?.operation?.state).toBe('protected');
+      expect(await t.db.select().from(windows)).toMatchObject([{ totalQty: 3n, netQty: 3n }]);
     });
     it('a fresh signal supersedes a prior pass without refreshing the cap', async () => {
       await approve();

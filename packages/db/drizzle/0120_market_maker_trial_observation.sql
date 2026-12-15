@@ -28,7 +28,7 @@ ALTER TABLE "market_maker_trial_observations" ADD CONSTRAINT "market_maker_trial
 CREATE INDEX "market_maker_trial_deadline_idx" ON "market_maker_trial_observations" USING btree ("deadline") WHERE "market_maker_trial_observations"."passed_at" IS NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "market_maker_trial_expansion_idx" ON "market_maker_trial_observations" USING btree ("expansion_action_id");--> statement-breakpoint
 ALTER TABLE "market_maker_protection_events" ADD CONSTRAINT "market_maker_protection_transition_check" CHECK ((
-        "market_maker_protection_events"."state"='protected' AND "market_maker_protection_events"."reason" IN ('directional_flow','cumulative_risk','trial_timeout')
+        "market_maker_protection_events"."state"='protected' AND "market_maker_protection_events"."reason" IN ('directional_flow','cumulative_risk','trial_timeout','trial_exhausted')
         AND "market_maker_protection_events"."trial_action_id" IS NULL AND "market_maker_protection_events"."trial_after_fill_id" IS NULL
         AND "market_maker_protection_events"."trial_start_imbalance" IS NULL AND "market_maker_protection_events"."trial_fault_count" IS NULL
         AND "market_maker_protection_events"."trial_generation" IS NULL
@@ -132,6 +132,98 @@ $$;
 --> statement-breakpoint
 REVOKE DELETE ON market_maker_trial_observations FROM buddha_app;
 --> statement-breakpoint
+-- xmin changes on every fill. Stamp the top-level transaction once,
+-- only for a potential first maker intake, and never on a resting update.
+ALTER TABLE orders ADD COLUMN trial_insert_txid text;
+--> statement-breakpoint
+CREATE FUNCTION orders_mark_trial_insert() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF TG_OP='UPDATE' THEN
+    IF NEW.trial_insert_txid IS DISTINCT FROM OLD.trial_insert_txid THEN
+      RAISE EXCEPTION 'trial insertion evidence is immutable' USING ERRCODE='check_violation';
+    END IF;
+  ELSIF NEW.trial_insert_txid IS NOT NULL THEN
+    RAISE EXCEPTION 'trial insertion evidence is assigned at intake' USING ERRCODE='check_violation';
+  ELSIF (NEW.status IN ('open','partially_filled') OR NEW.filled_qty>0) AND EXISTS(
+    SELECT 1 FROM ledger_accounts a
+    JOIN LATERAL (SELECT e.id,e.state FROM market_maker_protection_events e
+      WHERE e.market_id=a.market_id ORDER BY e.id DESC LIMIT 1) t ON t.state='trial'
+    WHERE a.market_id=NEW.market_id AND a.owner_id=NEW.user_id AND a.kind='market_maker_funds'
+      AND NOT EXISTS(SELECT 1 FROM market_maker_trial_observations ob WHERE ob.trial_id=t.id)
+  ) THEN
+    IF (SELECT count(*) FROM release_settings WHERE status<>'undecided' AND key IN
+        ('market_maker.trial_window_seconds','market_maker.trial_min_qty','market_maker.trial_bias_bp'))=3 THEN
+      NEW.trial_insert_txid:=pg_current_xact_id()::text;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER orders_mark_trial_insert BEFORE INSERT OR UPDATE OF trial_insert_txid ON orders
+ FOR EACH ROW EXECUTE FUNCTION orders_mark_trial_insert();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION orders_mark_trial_insert() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+-- The protection tick can lag. Evaluate both signals at the same instant
+-- as the approval, before its loss timer is cleared. Pin even absent keys.
+CREATE FUNCTION market_maker_trial_signal_pending(mid uuid, decided_at timestamptz) RETURNS boolean
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  keys text[]:=ARRAY['market_maker.protection_bias_bp','market_maker.protection_hold_seconds',
+    'market_maker.protection_loss_coin','market_maker.protection_min_qty','market_maker.protection_window_seconds'];
+  k text; policy record; total numeric; net numeric; loss numeric;
+BEGIN
+  FOREACH k IN ARRAY keys LOOP
+    PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:'||k));
+  END LOOP;
+  WITH limits AS MATERIALIZED (
+    SELECT key,CASE WHEN jsonb_typeof(value)='number' THEN value::numeric END AS n,updated_at
+    FROM release_settings WHERE key=ANY(keys) AND status<>'undecided' ORDER BY key FOR SHARE
+  ) SELECT max(n) FILTER(WHERE key=keys[1]) AS bias_bp,
+      max(n) FILTER(WHERE key=keys[2]) AS hold_seconds,
+      max(n) FILTER(WHERE key=keys[3]) AS loss_coin,
+      max(n) FILTER(WHERE key=keys[4]) AS min_qty,
+      max(n) FILTER(WHERE key=keys[5]) AS window_seconds,
+      max(updated_at) FILTER(WHERE key=keys[2]) AS hold_at,
+      max(updated_at) FILTER(WHERE key=keys[3]) AS loss_at
+    INTO policy FROM limits;
+
+  IF policy.window_seconds IS NOT NULL AND policy.min_qty IS NOT NULL AND policy.bias_bp IS NOT NULL THEN
+    SELECT sum(f.qty),sum(CASE WHEN ((f.outcome='YES')=(f.side='buy'))=(f.incoming_account_type='market_maker')
+      THEN f.qty ELSE -f.qty END) INTO total,net
+    FROM fills f WHERE f.market_id=mid AND f.created_at>decided_at-policy.window_seconds*interval '1 second'
+      AND f.created_at<=decided_at AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker');
+    IF total>=policy.min_qty AND abs(net)*10000>=total*policy.bias_bp THEN RETURN true; END IF;
+  END IF;
+
+  IF EXISTS(SELECT 1 FROM market_maker_loss_windows w WHERE w.market_id=mid
+    AND w.loss_setting_at=policy.loss_at AND w.hold_setting_at=policy.hold_at
+    AND w.above_since+policy.hold_seconds*interval '1 second'<=decided_at) THEN
+    -- Holdings only. VOID pays 50 on each side, so its payout cannot
+    -- fall below 100 times the smaller of the two unsettled quantities.
+    SELECT coalesce((
+      SELECT sum(CASE WHEN e.from_account_id=v.id AND e.to_account_id=f.id
+                        AND e.type IN ('BOT_ALLOCATION','RECONCILIATION_CORRECTION') THEN e.amount_coin::numeric
+                      WHEN e.to_account_id=v.id AND e.from_account_id=f.id
+                        AND e.type IN ('BOT_RECALL','RECONCILIATION_CORRECTION') THEN -e.amount_coin::numeric
+                      ELSE 0 END)
+      FROM ledger_entries e JOIN ledger_accounts v ON v.kind='treasury'
+      WHERE e.market_id=mid AND e.type IN ('BOT_ALLOCATION','BOT_RECALL','RECONCILIATION_CORRECTION')
+    ),0)-b.ledger_coin-100::numeric*(
+      SELECT least(coalesce(max(p.qty) FILTER(WHERE p.outcome='YES'),0),
+                   coalesce(max(p.qty) FILTER(WHERE p.outcome='NO'),0))
+      FROM positions p WHERE p.market_id=mid AND p.user_id=f.owner_id AND NOT p.settled
+    ) INTO STRICT loss
+    FROM ledger_accounts f JOIN balances b ON b.account_id=f.id
+    WHERE f.market_id=mid AND f.kind='market_maker_funds';
+    IF loss>=policy.loss_coin THEN RETURN true; END IF;
+  END IF;
+  RETURN false;
+END;
+$$;
+--> statement-breakpoint
 -- Freeze the first posted order and its policy. A pass must agree with
 -- actual fills of this episode, including a fill of the very first order.
 CREATE FUNCTION market_maker_trial_observation_guard() RETURNS trigger
@@ -151,7 +243,7 @@ BEGIN
     IF NEW.expansion_action_id IS NOT NULL OR NOT EXISTS (
       SELECT 1 FROM orders o JOIN ledger_accounts a ON a.market_id=o.market_id AND a.owner_id=o.user_id
       WHERE o.id=NEW.first_order_id AND o.market_id=t.market_id AND a.kind='market_maker_funds'
-      AND o.created_at=NEW.started_at AND o.created_at>=t.created_at AND market_maker_control_current_write(o.xmin)
+      AND o.created_at=NEW.started_at AND o.created_at>=t.created_at AND o.trial_insert_txid=pg_current_xact_id()::text
       AND (o.status IN ('open','partially_filled') OR o.filled_qty>0)
     ) OR (SELECT count(*) FROM release_settings WHERE status<>'undecided'
         AND ((key='market_maker.trial_window_seconds' AND value=to_jsonb(NEW.window_seconds))
@@ -179,6 +271,7 @@ BEGIN
           AND a.payload->>'baseControlGeneration'=r.control_generation::text
           AND a.created_at>=OLD.passed_at AND a.created_at>=r.updated_at
           AND a.created_at<=clock_timestamp()::timestamptz(3)
+          AND NOT market_maker_trial_signal_pending(t.market_id,a.created_at)
           AND jsonb_typeof(a.payload->'reason')='string' AND length(btrim(a.payload->>'reason')) BETWEEN 1 AND 500
           AND a.payload->>'reason' ~ '[^[:space:]]'
         ) THEN
@@ -222,6 +315,7 @@ BEGIN
    AND a.payload->>'baseVersion'=m.current_liquidity_version::text
    AND NOT market_maker_control_held(t.market_id) AND market_maker_control_assets_valid(t.market_id)
    AND market_maker_trial_stages_ready()
+   AND NOT market_maker_trial_signal_pending(t.market_id,a.created_at)
    AND NOT EXISTS(SELECT 1 FROM market_maker_loss_windows w WHERE w.market_id=t.market_id)
    AND r.control_generation=NEW.expansion_control_generation AND r.generation=NEW.expansion_generation
    AND r.updated_at=a.created_at AND market_maker_control_current_write(r.xmin)) THEN
