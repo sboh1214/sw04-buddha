@@ -91,6 +91,8 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   ['market_maker.reduce_ratio_bp', economic('lower', 'stop', 'reduceRatioBp')],
   ['market_maker.concentration_top_n', OBSERVATION],
   ['realtime.bot_order_ttl_seconds', BOT_OPERATION('lower')],
+  ['realtime.bot_order_renew_seconds', BOT_OPERATION(null)],
+  ['realtime.recalc_batch_ms', BOT_OPERATION(null)],
   ['trading_anomaly.pair_min_fills', OBSERVATION],
   ['trading_anomaly.pair_window_seconds', OBSERVATION],
   ['trading_anomaly.pair_lookback_seconds', OBSERVATION],
@@ -195,7 +197,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('order_intake'),
       count('bot_operation'),
       count('claude'),
-    ]).toEqual([22, 7, 9, 1, 17, 5]);
+    ]).toEqual([22, 7, 9, 1, 19, 5]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {

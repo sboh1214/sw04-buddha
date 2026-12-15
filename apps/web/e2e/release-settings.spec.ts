@@ -197,6 +197,8 @@ const SHIPPED_KEYS = [
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
   BOT_ORDER_TTL_KEY,
+  'realtime.bot_order_renew_seconds',
+  'realtime.recalc_batch_ms',
   ...TRADING_ANOMALY_KEYS,
   ...PRICE_ALERT_ITEMS.map(([key]) => key),
   ...CLAUDE_KEYS,
@@ -237,7 +239,7 @@ test.describe('출시 설정 (#170)', () => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(61);
+    expect(SHIPPED_KEYS).toHaveLength(63);
     const plannedRisk = items.find((item) => item.key === PLANNED_RISK_KEY);
     expect(plannedRisk).toMatchObject({
       label: '예약 위험 단계의 기준',
@@ -287,6 +289,16 @@ test.describe('출시 설정 (#170)', () => {
       valueSchema: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
       approval: { group: 'bot_operation', reduce: 'lower' },
     });
+    for (const [key, unit] of [
+      ['realtime.bot_order_renew_seconds', '초'],
+      ['realtime.recalc_batch_ms', '밀리초'],
+    ] as const) {
+      expect(items.find((entry) => entry.key === key)).toMatchObject({
+        unit,
+        approval: { group: 'bot_operation', reduce: null },
+        valueSchema: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
+      });
+    }
     expect(ttl?.description).toContain('승인됨일 때만');
     for (const [key, label] of SUPPLY_CAP_ITEMS) {
       const item = items.find((entry) => entry.key === key);

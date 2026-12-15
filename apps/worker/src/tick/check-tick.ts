@@ -90,7 +90,7 @@ export interface CheckTickContext {
  * A check registered on the tick (점검 등록 방식, #416): later issues register theirs in
  * `createCheckTickChecks` (checks.ts) instead of starting a timer of their own — the 3-second
  * persistence of a protection signal (#419), the end of a trial supply's observation (#421), the
- * expiry of bot orders (#424).
+ * expiry of bot orders (#424) and their in-place renewal (#425).
  */
 export interface CheckTickCheck {
   /** Unique among the registered checks; it names the check in logs and `/health`. */

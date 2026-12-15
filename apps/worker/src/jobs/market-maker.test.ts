@@ -31,6 +31,7 @@ import {
 import {
   MARKET_MAKER_IDLE_REFRESH_MINUTES,
   PRICE_ALERT_SETTINGS,
+  RECALC_BATCH_MS_SETTING,
   userChannel,
 } from '@buddha/shared';
 import { and, eq, sql } from 'drizzle-orm';
@@ -82,6 +83,58 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     });
   };
 
+  it('registers an early batch only after commit and ignores its timer after an urgent change (#425)', async () => {
+    const { market } = await createOpenedMarket(t.db, {
+      liquiditySettings: settings,
+      m15Rules: true,
+    });
+    const { id } = market;
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 30_000,
+    });
+    const publish = vi.fn<Publish>().mockResolvedValue(undefined);
+    const scheduled = vi
+      .fn<EnqueueMarketMaker>()
+      .mockImplementation(async (_id, generation, batch) => {
+        expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({
+          generation,
+          normalDueAt: batch?.dueAt,
+        });
+      });
+    const dirty = await t.db.transaction((tx) =>
+      requestMarketMakerRefresh(tx, id, { normal: true }),
+    );
+    const dueAt = dirty!.normalDueAt!;
+    const early = await refreshMarketMaker(t.db, id, publish, scheduled, logger);
+    expect(early).toMatchObject({
+      outcome: 'skipped',
+      reason: 'batch_pending',
+      generation: '2',
+      dueAt: dueAt.toISOString(),
+    });
+    expect(() => JSON.stringify(early)).not.toThrow();
+    expect(scheduled.mock.calls).toMatchObject([[id, 2n, { dueAt }]]);
+    expect(scheduled.mock.calls[0]![2]!.delayMs).toBeGreaterThan(0);
+    expect(publish).not.toHaveBeenCalled();
+    expect(await t.db.select().from(schema.marketMakerRuns)).toEqual([]);
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, id));
+    expect(
+      await refreshMarketMaker(t.db, id, publish, scheduled, logger, {
+        attempt: 1,
+        maxAttempts: 3,
+        batchDueAt: dueAt.getTime(),
+      }),
+    ).toMatchObject({ reason: 'batch_superseded' });
+    expect(await refreshMarketMaker(t.db, id, publish, scheduled, logger)).toMatchObject({
+      outcome: 'ready',
+      generation: '3',
+    });
+    expect(scheduled).toHaveBeenCalledTimes(1);
+    expect(await t.db.select().from(schema.marketMakerRuns)).toHaveLength(1);
+  });
   it('publishes one committed book, no trade/tick for quotes, and a duplicate publishes nothing', async () => {
     const market = await opened();
     const publish = vi.fn<Publish>().mockImplementation(async () => {

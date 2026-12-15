@@ -354,6 +354,7 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
     .set({
       desiredEnabled,
       controlGeneration: current.runtime.controlGeneration + 1n,
+      normalDueAt: null,
       generation: current.runtime.generation + 1n,
       state: desiredEnabled ? 'waiting' : 'stopped',
       reason:
@@ -405,6 +406,7 @@ export async function stopAllMarketMakerOrders(
         .update(marketMakerRuntime)
         .set({
           generation: sql`${marketMakerRuntime.generation}+1`,
+          normalDueAt: null,
           updatedAt: performedAt,
         })
         .where(inArray(marketMakerRuntime.marketId, changedMarketIds))

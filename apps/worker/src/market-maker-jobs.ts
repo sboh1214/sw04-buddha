@@ -4,7 +4,21 @@ import type { Queue } from 'bullmq';
 import type { Logger } from 'pino';
 import { ENQUEUE_TIMEOUT_MS } from './market-jobs.js';
 
-export type EnqueueMarketMaker = (marketId: string, generation: bigint) => Promise<void>;
+export type EnqueueMarketMaker = (
+  marketId: string,
+  generation: bigint,
+  batch?: { dueAt: Date; delayMs: number },
+) => Promise<void>;
+
+// A delayed registration must never occupy the ordinary market key: a
+// protection, cancellation or control can arrive while this timer waits.
+const batchPrefix = (marketId: string) => `${marketId}.normal.`;
+export function marketMakerBatchDueAt(marketId: string, key?: string) {
+  const prefix = batchPrefix(marketId);
+  if (!key?.startsWith(prefix)) return undefined;
+  const at = Number(key.slice(prefix.length));
+  return Number.isSafeInteger(at) && at > 0 ? at : undefined;
+}
 
 /** Best effort after COMMIT. A failed registration never undoes a committed market/fill. */
 export function createEnqueueMarketMaker(
@@ -12,7 +26,7 @@ export function createEnqueueMarketMaker(
   logger: Logger,
   timeoutMs = ENQUEUE_TIMEOUT_MS,
 ): EnqueueMarketMaker {
-  return async (marketId, generation) => {
+  return async (marketId, generation, batch) => {
     const jobId = marketMakerJobId(marketId, generation, randomUUID());
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -27,7 +41,11 @@ export function createEnqueueMarketMaker(
           // An immediate fill can dirty the market and enqueue from inside this active job.
           // Keep one latest follow-up instead of discarding it until the minute scan; its
           // queued generation is only a hint and the locked cycle reads current durable work.
-          deduplication: { id: marketId, keepLastIfActive: true },
+          ...(batch ? { delay: batch.delayMs } : {}),
+          deduplication: {
+            id: batch ? batchPrefix(marketId) + batch.dueAt.getTime() : marketId,
+            keepLastIfActive: true,
+          },
           removeOnComplete: true,
         },
       );

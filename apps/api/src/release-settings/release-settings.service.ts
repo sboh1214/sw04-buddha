@@ -1,8 +1,12 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   applyMarketMakerLossBudgetChange,
   getReleaseSetting,
   lockAdminRoles,
+  lockMarket,
+  normalRecalcMs,
+  readMarketMakerRuntime,
+  requestMarketMakerRefresh,
   schema,
   storedReleaseSettingValue,
   type Db,
@@ -14,6 +18,15 @@ import {
   isReleaseSettingUnchanged,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+  MARKET_MAKER_PROTECTION_SETTINGS,
+  MARKET_MAKER_STAGE_SETTINGS,
+  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  ORDER_ACCEPTING_SETTING,
+  RECALC_BATCH_MS_SETTING,
+  runsM15Rules,
   parseReleaseSettingChange,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   RELEASE_SETTING_STAGE_SLOTS,
@@ -41,7 +54,7 @@ import {
   type ReleaseSettingValue,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   ApprovalService,
@@ -54,6 +67,23 @@ import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { RELEASE_SETTINGS_REGISTRY } from './release-settings.registry.js';
+import { MarketJobs } from '../jobs/market-jobs.service.js';
+
+// Only inputs to live plans. Standard values copied on a new version,
+// concentration reports, and the renewal clock have no effect on a plan.
+const makerInputs = new Set<string>(
+  [
+    ...MARKET_MAKER_STAGE_SETTINGS,
+    ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS),
+    ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS),
+    MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+    MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+    MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+    BOT_ORDER_TTL_SECONDS_SETTING,
+    ORDER_ACCEPTING_SETTING,
+    RECALC_BATCH_MS_SETTING,
+  ].map((d) => d.key),
+);
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Db | Tx;
@@ -146,6 +176,7 @@ export class ReleaseSettingsService {
     @Inject(DB) private readonly db: Db,
     @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
     private readonly approvals: ApprovalService,
+    private readonly jobs: MarketJobs,
   ) {
     this.stageKeys = {};
     for (const definition of registry.values()) {
@@ -307,6 +338,7 @@ export class ReleaseSettingsService {
       return request.id;
     });
 
+    if (requestId === null) await this.refreshMakers(definition.key);
     const setting = await this.setting(this.db, definition);
     if (requestId === null) return { outcome: 'applied', setting, request: null };
     return { outcome: 'requested', setting, request: await this.requestById(this.db, requestId) };
@@ -353,7 +385,63 @@ export class ReleaseSettingsService {
       });
       return definition;
     });
+    await this.refreshMakers(definition.key);
     return this.requestWrite(id, definition);
+  }
+
+  /** #425. Never wait for a market while holding a setting lock. Re-read
+   * eligibility after commit. A stale plan or unavailable queue is also
+   * covered by the regular settings scan. An applied change stays applied. */
+  private async refreshMakers(key: string): Promise<void> {
+    if (!makerInputs.has(key) || !this.registry.has(RECALC_BATCH_MS_SETTING.key)) return;
+    const runtime = schema.marketMakerRuntime,
+      versions = schema.marketLiquidityVersions;
+    const { markets } = schema;
+    const retry = () =>
+      Logger.warn('Maker refresh deferred to the settings scan', ReleaseSettingsService.name);
+    try {
+      const batching = await getReleaseSetting(this.db, this.registry, RECALC_BATCH_MS_SETTING);
+      const enabled = batching.status === 'approved';
+      if (!enabled && key !== RECALC_BATCH_MS_SETTING.key) return;
+      const rows = await this.db
+        .select({ id: markets.id, m15Rules: versions.m15Rules })
+        .from(markets)
+        .innerJoin(runtime, eq(runtime.marketId, markets.id))
+        .innerJoin(
+          versions,
+          and(
+            eq(versions.marketId, markets.id),
+            eq(versions.version, markets.currentLiquidityVersion),
+          ),
+        )
+        .where(
+          and(
+            eq(markets.status, 'open'),
+            eq(runtime.desiredEnabled, true),
+            enabled ? undefined : isNotNull(runtime.normalDueAt),
+          ),
+        )
+        .orderBy(markets.id);
+      for (const row of rows) {
+        if (!runsM15Rules(row)) continue;
+        try {
+          const request = await this.db.transaction(async (tx) => {
+            await lockMarket(tx, row.id);
+            const current = await readMarketMakerRuntime(tx, row.id);
+            if (!current?.desiredEnabled) return null;
+            if ((await normalRecalcMs(tx, row.id, this.registry)) === null && !current.normalDueAt)
+              return null;
+            // Re-check changed risk controls immediately, including a withdrawn timer.
+            return requestMarketMakerRefresh(tx, row.id);
+          });
+          if (request) await this.jobs.refreshMarketMaker(row.id, request.generation);
+        } catch {
+          retry();
+        }
+      }
+    } catch {
+      retry();
+    }
   }
 
   /** Another admin's 반려: nothing changes; recorded as `release_setting_change_reject`. */

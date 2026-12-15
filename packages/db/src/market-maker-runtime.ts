@@ -1,5 +1,11 @@
 import { eq, inArray, sql } from 'drizzle-orm';
-import { OPEN_RECHECK_VERSION } from '@buddha/shared';
+import {
+  OPEN_RECHECK_VERSION,
+  RECALC_BATCH_MS_SETTING,
+  RELEASE_SETTINGS,
+  runsM15Rules,
+  type ReleaseSettingsRegistry,
+} from '@buddha/shared';
 import type { Db } from './client.js';
 import {
   marketMakerRuntime,
@@ -8,6 +14,7 @@ import {
   markets,
 } from './schema/index.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
+import { getReleaseSetting } from './release-settings.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -166,16 +173,57 @@ export async function readMarketMakerRuntime(
   return row ?? null;
 }
 
-/** Dirty work is durable before the producer enqueues after COMMIT. No runtime backfill. */
+/** #425. No timer at all on unmarked markets or for an unapproved value. */
+export async function normalRecalcMs(
+  tx: Tx,
+  marketId: string,
+  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
+) {
+  if (
+    !registry.has(RECALC_BATCH_MS_SETTING.key) ||
+    !runsM15Rules(await readMarketMakerConfig(tx, marketId))
+  )
+    return null;
+  const setting = await getReleaseSetting(tx, registry, RECALC_BATCH_MS_SETTING);
+  return setting.status === 'approved' ? setting.value : null;
+}
+
+/** Dirty work is durable before enqueue. Urgent changes clear any outstanding
+ * delay. Keep the first deadline even when delivery is already late. A fill by
+ * the cycle itself dirties the NEXT generation and starts its own window. */
 export async function requestMarketMakerRefresh(
   tx: Tx,
   marketId: string,
+  options?: { normal: true; registry?: ReleaseSettingsRegistry; fromCycle?: boolean },
 ): Promise<MarketMakerRuntimeRow | null> {
   await lockMarket(tx, marketId);
+  const windowMs = options?.normal ? await normalRecalcMs(tx, marketId, options.registry) : null;
   const now = await clockTimestamp(tx);
+  const due = windowMs === null ? null : new Date(now.getTime() + windowMs);
+  const r = marketMakerRuntime;
   const [row] = await tx
     .update(marketMakerRuntime)
-    .set({ generation: sql`${marketMakerRuntime.generation}+1`, updatedAt: now })
+    .set({
+      generation: sql`${r.generation}+1`,
+      updatedAt: now,
+      // A waiting run leaves a dirty generation. Only re-batch after that
+      // exact attempt, never over an urgent request in the same millisecond.
+      normalDueAt:
+        !due || options?.fromCycle
+          ? due
+          : sql`CASE
+        WHEN NOT ${r.desiredEnabled} THEN NULL
+        WHEN ${r.normalDueAt} IS NOT NULL THEN ${r.normalDueAt}
+        WHEN ${r.generation} > 1 AND ${r.generation} > ${r.completedGeneration}
+          AND NOT EXISTS (
+            SELECT 1 FROM ${marketMakerRuns}
+            WHERE ${marketMakerRuns.marketId} = ${r.marketId}
+              AND ${marketMakerRuns.finishedAt} = ${r.lastAttemptAt}
+              AND ${marketMakerRuns.generation} = ${r.generation}
+              AND ${marketMakerRuns.outcome} = 'waiting'
+          ) THEN NULL
+        ELSE ${due.toISOString()}::timestamptz END`,
+    })
     .where(eq(marketMakerRuntime.marketId, marketId))
     .returning();
   return row ?? null;
@@ -265,6 +313,11 @@ export async function recordMarketMakerRun(tx: Tx, input: RecordMarketMakerRunIn
       reason: !current.desiredEnabled ? current.reason : reason,
       lastAttemptAt: finishedAt,
       updatedAt: finishedAt,
+      // Keep a later fill's window. A rolled-back attempt can retry the
+      // original deadline. A final stop always bypasses ordinary batching.
+      ...(stopping || (input.outcome !== 'error' && current.generation === input.generation)
+        ? { normalDueAt: null }
+        : {}),
       lastConfigVersion: input.configVersion ?? current.lastConfigVersion,
       ...(stopping
         ? {

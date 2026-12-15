@@ -38,7 +38,10 @@ export async function refreshMarketMaker(
   publish: Publish,
   enqueue: EnqueueMarketMaker,
   logger: Logger,
-  retry: { attempt: number; maxAttempts: number } = { attempt: 1, maxAttempts: 3 },
+  retry: { attempt: number; maxAttempts: number; batchDueAt?: number } = {
+    attempt: 1,
+    maxAttempts: 3,
+  },
 ): Promise<Record<string, unknown>> {
   if (
     !Number.isSafeInteger(retry.attempt) ||
@@ -51,7 +54,10 @@ export async function refreshMarketMaker(
   let commitContext: (MarketMakerCycleContext & { returnedRunId: string }) | undefined;
   try {
     result = await db.transaction(async (tx) => {
-      const cycle = await runMarketMakerCycle(tx, { marketId });
+      const cycle = await runMarketMakerCycle(tx, {
+        marketId,
+        ...(retry.batchDueAt === undefined ? {} : { batchDueAt: retry.batchDueAt }),
+      });
       if (cycle.outcome !== 'skipped') {
         commitContext = {
           marketId: cycle.marketId,
@@ -108,7 +114,20 @@ export async function refreshMarketMaker(
     }
     throw error;
   }
-  if (result.outcome === 'skipped') return result;
+  if (result.outcome === 'skipped') {
+    if (result.reason !== 'batch_pending') return result;
+    const { generation, dueAt, delayMs } = result;
+    // No sleep while holding a market, a DB connection or the active
+    // registration. A late or early job always rechecks under lock.
+    await enqueue(marketId, generation, { dueAt, delayMs });
+    return {
+      outcome: result.outcome,
+      reason: result.reason,
+      marketId,
+      generation: generation.toString(),
+      dueAt: dueAt.toISOString(),
+    };
+  }
   await publishCycle(result, publish);
   if (result.nextGeneration !== null) await enqueue(marketId, result.nextGeneration);
   return {

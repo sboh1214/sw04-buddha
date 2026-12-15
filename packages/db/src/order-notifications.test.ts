@@ -86,6 +86,7 @@ const ended = (change: Partial<OrderRow> = {}): OrderRow => ({
   createdAt: AT,
   updatedAt: AT,
   expiresAt: null,
+  renewedAt: null,
   endedAt: AT,
   ...change,
 });

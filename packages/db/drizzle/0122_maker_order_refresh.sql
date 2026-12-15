@@ -1,0 +1,156 @@
+ALTER TABLE "orders" ADD COLUMN "renewed_at" timestamp (3) with time zone;--> statement-breakpoint
+ALTER TABLE "market_maker_runtime" ADD COLUMN "normal_due_at" timestamp (3) with time zone;--> statement-breakpoint
+ALTER TABLE "orders" ADD CONSTRAINT "orders_renewal_check" CHECK ("orders"."renewed_at" IS NULL OR ("orders"."expires_at" IS NOT NULL AND isfinite("orders"."renewed_at")
+        AND "orders"."renewed_at" > "orders"."created_at" AND "orders"."renewed_at" < "orders"."expires_at"));--> statement-breakpoint
+ALTER TABLE "market_maker_runtime" ADD CONSTRAINT "market_maker_runtime_due_check" CHECK ("market_maker_runtime"."normal_due_at" IS NULL OR isfinite("market_maker_runtime"."normal_due_at"));
+--> statement-breakpoint
+-- #425. Preserve 0100's insert policy. Only renewal moves a deadline,
+-- and only the deadline and its own anchor travel together.
+CREATE OR REPLACE FUNCTION orders_check_expiry() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  anchor timestamptz;
+  lifetime numeric;
+  cadence numeric;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.renewed_at IS NOT NULL OR (NEW.expires_at IS NOT NULL AND (
+        NEW.status NOT IN ('open','partially_filled')
+        OR NOT EXISTS (SELECT 1 FROM "user" WHERE id=NEW.user_id AND account_type='market_maker')
+        OR NOT EXISTS (SELECT 1 FROM markets m JOIN market_liquidity_versions v
+          ON v.market_id=m.id AND v.version=m.current_liquidity_version
+          WHERE m.id=NEW.market_id AND v.m15_rules))) THEN
+      RAISE EXCEPTION 'only a resting market maker order on an M15 market takes a deadline'
+        USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (NEW.expires_at,NEW.renewed_at) IS NOT DISTINCT FROM (OLD.expires_at,OLD.renewed_at) THEN
+    RETURN NEW;
+  END IF;
+  IF OLD.status NOT IN ('open','partially_filled') OR OLD.time_in_force<>'gtc'
+    OR OLD.expires_at IS NULL OR NEW.expires_at IS NULL OR NEW.renewed_at IS NULL
+    OR NEW.expires_at<=OLD.expires_at OR NEW.renewed_at>=OLD.expires_at
+    OR (to_jsonb(NEW)-ARRAY['renewed_at','expires_at'])
+       IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['renewed_at','expires_at']) THEN
+    RAISE EXCEPTION 'only the deadline of a live timed order may be extended'
+      USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+  END IF;
+  -- The domain writer already owns both locks. Never wait on one behind
+  -- a direct order-row lock held in the opposite order.
+  IF NOT pg_try_advisory_xact_lock_shared(hashtext('buddha:bot_supply'),1)
+     OR NOT pg_try_advisory_xact_lock(hashtext(OLD.market_id::text)) THEN
+    RAISE EXCEPTION 'market busy during renewal' USING ERRCODE='lock_not_available';
+  END IF;
+  anchor:=coalesce(OLD.renewed_at,OLD.created_at);
+  lifetime:=extract(epoch FROM OLD.expires_at-anchor);
+  SELECT CASE WHEN jsonb_typeof(r.value)='number' THEN r.value::numeric END INTO cadence
+    FROM release_settings r, release_settings t, release_settings i
+    WHERE r.key='realtime.bot_order_renew_seconds' AND r.status='approved'
+      AND t.key='realtime.bot_order_ttl_seconds' AND t.status='approved' AND t.value=to_jsonb(lifetime)
+      AND i.key='order.accepting' AND i.value='true'::jsonb FOR SHARE;
+  IF cadence IS NULL OR cadence<>trunc(cadence) OR cadence<1 OR cadence>=lifetime
+    OR lifetime<>trunc(lifetime) OR lifetime>2147483647
+    OR NEW.renewed_at<anchor+cadence*interval '1 second'
+    OR NEW.expires_at-NEW.renewed_at<>OLD.expires_at-anchor
+    OR NEW.renewed_at>clock_timestamp()::timestamptz(3) THEN
+    RAISE EXCEPTION 'renewal requires approved timing, an unchanged duration and a due order'
+      USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+DROP TRIGGER orders_check_expiry ON orders;
+--> statement-breakpoint
+CREATE TRIGGER orders_check_expiry BEFORE INSERT OR UPDATE OF expires_at,renewed_at ON orders
+FOR EACH ROW EXECUTE FUNCTION orders_check_expiry();
+--> statement-breakpoint
+-- 0062's terms and terminal checks stay intact. A deadline-only renewal
+-- is the one permitted open-to-open update.
+CREATE OR REPLACE FUNCTION orders_keep_record() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'order % is a permanent record and takes no DELETE', OLD.id
+      USING ERRCODE = 'integrity_constraint_violation', CONSTRAINT = TG_NAME;
+  END IF;
+  IF OLD.status NOT IN ('open', 'partially_filled') THEN
+    RAISE EXCEPTION 'order % ended as %: an ended order never changes', OLD.id, OLD.status
+      USING ERRCODE = 'integrity_constraint_violation', CONSTRAINT = TG_NAME;
+  END IF;
+  IF (NEW.id, NEW.user_id, NEW.market_id, NEW.outcome, NEW.side, NEW.time_in_force,
+      NEW.limit_price, NEW.protected_limit_price, NEW.reference_price, NEW.protection_ticks,
+      NEW.qty, NEW.budget_coin, NEW.unspent_coin, NEW.reject_reason, NEW.idempotency_key,
+      NEW.arrival_seq, NEW.created_at)
+     IS DISTINCT FROM
+     (OLD.id, OLD.user_id, OLD.market_id, OLD.outcome, OLD.side, OLD.time_in_force,
+      OLD.limit_price, OLD.protected_limit_price, OLD.reference_price, OLD.protection_ticks,
+      OLD.qty, OLD.budget_coin, OLD.unspent_coin, OLD.reject_reason, OLD.idempotency_key,
+      OLD.arrival_seq, OLD.created_at) THEN
+    RAISE EXCEPTION 'order %: its terms never change', OLD.id
+      USING ERRCODE = 'integrity_constraint_violation', CONSTRAINT = TG_NAME;
+  END IF;
+  IF NEW.filled_qty < OLD.filled_qty OR NEW.filled_amount_coin < OLD.filled_amount_coin THEN
+    RAISE EXCEPTION 'order %: what it filled never goes down', OLD.id
+      USING ERRCODE = 'integrity_constraint_violation', CONSTRAINT = TG_NAME;
+  END IF;
+  IF NEW.status NOT IN ('partially_filled', 'filled', 'cancelled', 'expired')
+    AND NOT (NEW.status='open' AND NEW.expires_at IS DISTINCT FROM OLD.expires_at) THEN
+    RAISE EXCEPTION 'order % moves from % to %: a resting order only moves forward', OLD.id,
+      OLD.status, NEW.status
+      USING ERRCODE = 'integrity_constraint_violation', CONSTRAINT = TG_NAME;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+-- Later waits, including those inside the write itself, cannot resurrect
+-- an expired order. A late renewal rolls back without ending any orders.
+CREATE FUNCTION orders_confirm_renewal() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE closes timestamptz; trial_deadline timestamptz;
+BEGIN
+  SELECT m.close_at INTO closes
+    FROM markets m JOIN market_liquidity_versions v ON v.market_id=m.id AND v.version=m.current_liquidity_version
+    JOIN market_maker_runtime r ON r.market_id=m.id
+    JOIN ledger_accounts f ON f.market_id=m.id AND f.kind='market_maker_funds'
+    JOIN "user" u ON u.id=f.owner_id
+    WHERE m.id=NEW.market_id AND u.id=NEW.user_id AND u.account_type='market_maker'
+      AND m.status='open' AND v.m15_rules AND r.last_config_version=v.version
+      AND r.desired_enabled AND r.state='ready' AND r.completed_generation=r.generation
+      AND r.normal_due_at IS NULL AND r.last_error IS NULL AND r.consecutive_failures=0;
+  IF closes IS NULL OR market_maker_control_held(NEW.market_id)
+     OR market_maker_trial_incident(NEW.market_id) IS NOT NULL
+     OR NOT market_maker_trial_stages_ready()
+     OR market_maker_control_assets_valid(NEW.market_id) IS NOT TRUE THEN
+    RAISE EXCEPTION 'renewal requires a healthy current maker on a trading M15 market'
+      USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+  END IF;
+  SELECT w.deadline INTO trial_deadline FROM
+    (SELECT id FROM market_maker_protection_events WHERE market_id=NEW.market_id ORDER BY id DESC LIMIT 1) e
+    JOIN market_maker_trial_observations w ON w.trial_id=e.id WHERE w.passed_at IS NULL;
+  IF clock_timestamp()::timestamptz(3)>=least(OLD.expires_at,closes,trial_deadline) THEN
+    RAISE EXCEPTION 'renewal missed its deadline' USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_elapsed';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER orders_confirm_renewal AFTER UPDATE OF expires_at ON orders
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.expires_at IS DISTINCT FROM OLD.expires_at)
+  EXECUTE FUNCTION orders_confirm_renewal();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION orders_confirm_renewal() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+-- 0072. A renewal changes no supply fact. Only genuine intake, fill or
+-- end writes should schedule observations, including explicit flushes.
+DROP TRIGGER orders_mark_market_maker_supply_pending ON orders;
+--> statement-breakpoint
+CREATE TRIGGER orders_mark_market_maker_supply_pending AFTER INSERT OR UPDATE OF status,filled_qty ON orders
+FOR EACH ROW EXECUTE FUNCTION market_maker_supply_mark_pending();
+--> statement-breakpoint
+DROP TRIGGER orders_observe_market_maker_supply ON orders;
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER orders_observe_market_maker_supply AFTER INSERT OR UPDATE OF status,filled_qty ON orders
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION market_maker_supply_observe();

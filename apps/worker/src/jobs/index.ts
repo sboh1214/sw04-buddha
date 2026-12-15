@@ -20,7 +20,7 @@ import {
   seriesScheduledAt,
 } from '../queues.js';
 import { type EnqueueFinalize } from '../market-jobs.js';
-import { type EnqueueMarketMaker } from '../market-maker-jobs.js';
+import { marketMakerBatchDueAt, type EnqueueMarketMaker } from '../market-maker-jobs.js';
 import { refreshMarketMaker, scanMarketMakers } from './market-maker.js';
 import { type Publish } from '../realtime.js';
 import {
@@ -117,7 +117,9 @@ const HANDLERS: Partial<Record<string, Handler>> = {
     if (!parsed.success) throw new UnrecoverableError(`Invalid ${job.name} payload`);
     // The queued generation identifies the trigger only. The market-locked DB cycle reads the
     // current generation and current stop/hold/status gates; an already completed one is a no-op.
+    const batchDueAt = marketMakerBatchDueAt(parsed.data.marketId, job.opts?.deduplication?.id);
     return refreshMarketMaker(db, parsed.data.marketId, publish, enqueueMarketMaker, logger, {
+      ...(batchDueAt === undefined ? {} : { batchDueAt }),
       attempt: (job.attemptsMade ?? 0) + 1,
       maxAttempts: job.opts?.attempts ?? DEFAULT_JOB_OPTIONS.attempts,
     });

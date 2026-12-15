@@ -3,6 +3,7 @@ import { ApprovalsModule } from '../approvals/approvals.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { DbModule } from '../infra/db/db.module.js';
 import { RedisModule } from '../infra/redis/redis.module.js';
+import { JobsModule } from '../jobs/jobs.module.js';
 import { AdminReleaseSettingsController } from './admin-release-settings.controller.js';
 import {
   RELEASE_SETTINGS_REGISTRY,
@@ -19,7 +20,7 @@ import { ReleaseSettingsService } from './release-settings.service.js';
  * through (#331, ADR-0175).
  */
 @Module({
-  imports: [DbModule, RedisModule, AuthModule, ApprovalsModule],
+  imports: [DbModule, RedisModule, AuthModule, ApprovalsModule, JobsModule],
   controllers: [AdminReleaseSettingsController],
   providers: [releaseSettingsRegistryProvider, ReleaseSettingsService],
   exports: [ReleaseSettingsService, RELEASE_SETTINGS_REGISTRY],

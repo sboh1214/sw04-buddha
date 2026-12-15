@@ -1,0 +1,355 @@
+import {
+  BOT_ORDER_RENEW_SECONDS_SETTING as cadence,
+  BOT_ORDER_TTL_SECONDS_SETTING as ttl,
+  MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+  MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
+  MARKET_MAKER_HALT_AT_BP_SETTING,
+  MARKET_MAKER_PROTECTION_SETTINGS as flow,
+  ORDER_ACCEPTING_SETTING,
+} from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { marketMakerAccountId } from './account-types.js';
+import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { enterMarketMakerProtection } from './market-maker-protection.js';
+import { marketMakerRenewalCandidates, renewMarketMakerOrders } from './market-maker-renewal.js';
+import {
+  readMarketMakerRuntime,
+  recordMarketMakerRun,
+  requestMarketMakerRefresh,
+} from './market-maker-runtime.js';
+import { approveMarketMakerTrial } from './market-maker-trial.js';
+import { expireBotOrders } from './order-cancel.js';
+import {
+  balances,
+  fills,
+  ledgerEntries,
+  marketMakerRuns,
+  marketMakerRuntime,
+  marketMakerSupplyIntervals,
+  marketMakerSupplyStates,
+  orders,
+} from './schema/index.js';
+import {
+  createMarketPause,
+  createOpenedMarket,
+  createUser,
+  setReleaseSetting,
+} from './test/factories.js';
+import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import {
+  checkOrderInvariants,
+  openOrderIntake,
+  passMarketClose,
+  placeTestOrder,
+  type PlaceTestOrderInput,
+} from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
+import { clockTimestamp } from './tx-helpers.js';
+
+const liquiditySettings = {
+  budgetCoin: 10_000n,
+  maxLossCoin: 5_000n,
+  b: 100_000,
+  levels: 3,
+  quantity: 10,
+  safetyTicks: 1,
+};
+
+describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
+  let t: TestDb;
+  let adminId: string;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
+    adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    await openOrderIntake(t.db, { adminId });
+    await setting(ttl, 10);
+    await setting(cadence, 1);
+  });
+
+  function setting(
+    { key }: { key: string },
+    value: boolean | number | null,
+    status: 'approved' | 'test' | 'proposal' = 'approved',
+  ) {
+    return setReleaseSetting(t.db, {
+      adminId,
+      key,
+      value,
+      status: value === null ? 'undecided' : status,
+    });
+  }
+  const open = async (m15Rules = true) =>
+    (await createOpenedMarket(t.db, { m15Rules, liquiditySettings, priceProtectionTicks: 5 }))
+      .market.id;
+  const run = (marketId: string) => t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+  const renew = (id: string) => renewMarketMakerOrders(t.db, id);
+  const candidates = (ids: string[], now: Date) => marketMakerRenewalCandidates(t.db, ids, now);
+  const rows = (marketId: string) =>
+    t.db.select().from(orders).where(eq(orders.marketId, marketId)).orderBy(orders.arrivalSeq);
+  const row = async (id: string) => (await t.db.select().from(orders).where(eq(orders.id, id)))[0]!;
+  const waitUntil = (at: number) =>
+    t.db.execute(sql`SELECT pg_sleep_until(${new Date(at).toISOString()}::timestamptz)`);
+  const ordinaryFacts = () =>
+    Promise.all([
+      t.db.select().from(marketMakerRuntime),
+      t.db.select().from(marketMakerRuns).orderBy(marketMakerRuns.id),
+      t.db.select().from(marketMakerSupplyStates),
+      t.db.select().from(marketMakerSupplyIntervals).orderBy(marketMakerSupplyIntervals.id),
+      t.db.select().from(ledgerEntries).orderBy(ledgerEntries.id),
+      t.db.select().from(balances).orderBy(balances.userId),
+      t.db.select().from(fills),
+    ]);
+  async function placed(input: PlaceTestOrderInput) {
+    const result = await placeTestOrder(t.db, input);
+    if (result.kind !== 'placed') throw new Error(result.kind);
+    return result.order;
+  }
+  const member = async () => (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+  async function record(marketId: string, outcome: 'ready' | 'error') {
+    const current = (await readMarketMakerRuntime(t.db, marketId))!;
+    await t.db.transaction((tx) =>
+      recordMarketMakerRun(tx, {
+        marketId,
+        generation: current.generation,
+        controlGeneration: current.controlGeneration,
+        startedAt: current.createdAt,
+        outcome,
+        ...(outcome === 'error' ? { error: 'failed' } : {}),
+      }),
+    );
+  }
+
+  it('includes the five-second boundary and serializes duplicate workers without another run, ledger or supply change', async () => {
+    await setting(cadence, 5);
+    const id = await open();
+    await run(id);
+    const before = await rows(id);
+    expect(before).toHaveLength(2);
+    const first = Math.min(...before.map((o) => o.createdAt.getTime()));
+    const last = Math.max(...before.map((o) => o.createdAt.getTime()));
+    expect(await candidates([id], new Date(first + 4999))).toEqual([]);
+    expect(await candidates([id, id], new Date(first + 5000))).toEqual([id]);
+    expect(await candidates([id], new Date(last + 10_000))).toEqual([]);
+    expect(await renew(id)).toBe(0);
+    await setting(cadence, 1);
+    const facts = await ordinaryFacts();
+    await waitUntil(last + 1000);
+    expect((await Promise.all([renew(id), renew(id)])).sort()).toEqual([0, 2]);
+    const after = await rows(id);
+    const at = after[0]!.renewedAt!;
+    expect(at.getTime()).toBeGreaterThanOrEqual(last + 1000);
+    expect(after).toEqual(
+      before.map((o) => ({ ...o, renewedAt: at, expiresAt: new Date(at.getTime() + 10_000) })),
+    );
+    expect(await candidates([id], new Date(at.getTime() + 999))).toEqual([]);
+    expect(await candidates([id], new Date(at.getTime() + 1000))).toEqual([id]);
+    await waitUntil(at.getTime() + 1000);
+    expect(await renew(id)).toBe(2);
+    expect(await ordinaryFacts()).toEqual(facts);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('retains FIFO after a partial fill and skips a pending protection signal before the next tick', async () => {
+    const marketId = await open();
+    const bid = {
+      marketId,
+      outcome: 'NO',
+      side: 'buy',
+      limitPriceCoin: 50,
+      qty: 2,
+      timeInForce: 'gtc',
+    } as const;
+    const bot = await placed({ ...bid, ownerId: (await marketMakerAccountId(t.db))! });
+    const other = await placed({ ...bid, ownerId: await member() });
+    const take = {
+      marketId,
+      ownerId: await member(),
+      outcome: 'YES',
+      side: 'buy',
+      limitPriceCoin: 99,
+      qty: 1,
+      timeInForce: 'ioc',
+    } as const;
+    await placed(take);
+    const partial = await row(bot.id);
+    expect(partial).toMatchObject({ status: 'partially_filled', filledQty: 1 });
+    await record(marketId, 'ready');
+    await setting(flow.windowSeconds, 60);
+    await setting(flow.minQty, 1);
+    await setting(flow.biasBp, 8000);
+    await waitUntil(bot.createdAt.getTime() + 1000);
+    expect(await renew(marketId)).toBe(0);
+    await setting(flow.minQty, null);
+    expect(await renew(marketId)).toBe(1);
+    const next = await row(bot.id);
+    expect(next.renewedAt).not.toBeNull();
+    expect(next).toEqual({
+      ...partial,
+      renewedAt: next.renewedAt,
+      expiresAt: new Date(next.renewedAt!.getTime() + 10_000),
+    });
+    await placed(take);
+    expect(await row(bot.id)).toMatchObject({ status: 'filled', filledQty: 2 });
+    expect(await row(other.id)).toEqual(other);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('requires approved compatible timing, leaves pre-activation and unmarked orders alone and respects global stops', async () => {
+    const legacy = await open(false);
+    await run(legacy);
+    await setting(ttl, null);
+    const untimed = await open();
+    await run(untimed);
+    await setting(ttl, 10);
+    const id = await open();
+    await run(id);
+    const initial = await rows(id);
+    const at = new Date(Math.max(...initial.map((o) => o.createdAt.getTime())) + 1000);
+    await waitUntil(at.getTime());
+    expect(await candidates([legacy, id, untimed], at)).toEqual([id]);
+    for (const old of [legacy, untimed]) expect(await renew(old)).toBe(0);
+    for (const [key, value] of [
+      [cadence, 1],
+      [ttl, 10],
+    ] as const) {
+      for (const status of ['proposal', 'test', 'undecided'] as const) {
+        if (status === 'undecided') await setting(key, null);
+        else await setting(key, value, status);
+        expect(await candidates([id], at)).toEqual([]);
+        expect(await renew(id)).toBe(0);
+      }
+      await setting(key, value);
+    }
+    await setting(cadence, 10);
+    expect(await renew(id)).toBe(0);
+    await setting(cadence, 1);
+    await setting(ttl, 30);
+    expect(await renew(id)).toBe(0);
+    await setting(ttl, 10);
+    await setting(ORDER_ACCEPTING_SETTING, false);
+    expect(await renew(id)).toBe(0);
+    await setting(ORDER_ACCEPTING_SETTING, true);
+    await setting(MARKET_MAKER_HALT_AT_BP_SETTING, null);
+    expect(await renew(id)).toBe(0);
+    expect(await rows(id)).toEqual(initial);
+  });
+
+  it('does not renew stale, dirty, failed, held or closed markets', async () => {
+    const id = await open();
+    const paused = await open();
+    const closed = await open();
+    for (const market of [id, paused, closed]) await run(market);
+    await createMarketPause(t.db, { marketId: paused, reason: 'ledger_failure', by: adminId });
+    await passMarketClose(t.db, closed);
+    const initial = await rows(id);
+    await waitUntil(Math.max(...(await rows(closed)).map((o) => o.createdAt.getTime())) + 1000);
+    const now = await clockTimestamp(t.db);
+    expect(await candidates([id, paused, closed], now)).toEqual([id]);
+    for (const other of [paused, closed]) expect(await renew(other)).toBe(0);
+    await t.db
+      .update(marketMakerRuntime)
+      .set({ normalDueAt: now })
+      .where(eq(marketMakerRuntime.marketId, id));
+    expect(await renew(id)).toBe(0);
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, id));
+    expect(await renew(id)).toBe(0);
+    await record(id, 'error');
+    expect(await renew(id)).toBe(0);
+    expect(await rows(id)).toEqual(initial);
+  });
+
+  it('rechecks the old deadline after waiting for a row and leaves expired quotes for the ordinary expiry pass', async () => {
+    await setting(ttl, 2);
+    const id = await open();
+    await run(id);
+    const before = await rows(id);
+    const end = Math.max(...before.map((o) => o.expiresAt!.getTime()));
+    let result!: Promise<number>;
+    await t.db.transaction(async (tx) => {
+      await tx.select().from(orders).where(eq(orders.marketId, id)).for('update');
+      result = renew(id);
+      await waitForLockWaiter(t.db.$client, 'renewal waits for order locks');
+      await tx.execute(sql`SELECT pg_sleep_until(${new Date(end).toISOString()}::timestamptz)`);
+    });
+    expect(await result).toBe(0);
+    expect(await rows(id)).toEqual(before);
+    expect(await expireBotOrders(t.db, id)).not.toBeNull();
+    expect(await expireBotOrders(t.db, id)).toBeNull();
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('rejects forged deadlines, mixed updates and an extension committing at or after the old deadline', async () => {
+    await setting(ttl, 3);
+    const id = await open();
+    await run(id);
+    const before = (await rows(id))[0]!;
+    const anchor = new Date(before.createdAt.getTime() + 1000);
+    const extension = sql`renewed_at=${anchor.toISOString()}::timestamptz,expires_at=${anchor.toISOString()}::timestamptz+interval '3 seconds'`;
+    const blocked = { cause: { constraint: 'orders_check_expiry' } };
+    await expect(
+      t.db.execute(
+        sql`UPDATE orders SET expires_at=expires_at+interval '1 second' WHERE id=${before.id}`,
+      ),
+    ).rejects.toMatchObject(blocked);
+    await waitUntil(anchor.getTime());
+    await expect(
+      t.db.execute(
+        sql`UPDATE orders SET ${extension},updated_at=clock_timestamp() WHERE id=${before.id}`,
+      ),
+    ).rejects.toMatchObject(blocked);
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`UPDATE orders SET ${extension} WHERE id=${before.id}`);
+        await tx.execute(
+          sql`SELECT pg_sleep_until(${before.expiresAt!.toISOString()}::timestamptz)`,
+        );
+      }),
+    ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_elapsed' } });
+    expect(await row(before.id)).toEqual(before);
+  });
+
+  it('extends an approved active trial only before the fixed observation deadline', async () => {
+    await setting(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, 5);
+    await setting(observation.windowSeconds, 3);
+    await setting(observation.minQty, 1);
+    await setting(observation.biasBp, 4000);
+    const marketId = await open();
+    const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
+    await t.db.transaction((tx) =>
+      enterMarketMakerProtection(tx, {
+        marketId,
+        controlGeneration: runtime.controlGeneration,
+        liquidityVersion: runtime.lastConfigVersion,
+        reason: 'directional_flow',
+      }),
+    );
+    const [incident] = await t.db
+      .select({ key: sql<string>`public.market_maker_trial_incident(${marketId}::uuid)` })
+      .from(marketMakerRuntime);
+    await t.db.transaction((tx) =>
+      approveMarketMakerTrial(tx, {
+        marketId,
+        adminId,
+        baseVersion: runtime.lastConfigVersion,
+        baseControlGeneration: String(runtime.controlGeneration),
+        incidentKey: incident!.key,
+        reason: '보호 상태와 재고 확인 후 시험 공급 승인',
+      }),
+    );
+    await run(marketId);
+    const initial = await rows(marketId);
+    expect(initial.length).toBeGreaterThan(0);
+    const start = Math.max(...initial.map((o) => o.createdAt.getTime()));
+    await waitUntil(start + 1000);
+    expect(await renew(marketId)).toBe(initial.length);
+    await waitUntil(start + 3000);
+    expect(await renew(marketId)).toBe(0);
+  });
+});

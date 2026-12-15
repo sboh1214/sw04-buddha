@@ -5,7 +5,7 @@ import { Queue, QueueEvents, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { describe, expect, it, vi } from 'vitest';
-import { createEnqueueMarketMaker } from './market-maker-jobs.js';
+import { createEnqueueMarketMaker, marketMakerBatchDueAt } from './market-maker-jobs.js';
 import { DEFAULT_JOB_OPTIONS } from './queues.js';
 
 const hasRedis = hasTestDb() && Boolean(process.env.TEST_REDIS_URL);
@@ -13,6 +13,38 @@ const marketId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const logger = pino({ level: 'silent' });
 
 describe('maker producer', () => {
+  it.skipIf(!hasRedis)(
+    'coalesces delayed deliveries without delaying an urgent job (#425)',
+    async () => {
+      const connection = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: null });
+      const prefix = `test-maker-${randomUUID()}`;
+      const queue = new Queue<MarketMakerJobData>('maker', { connection, prefix });
+      try {
+        const enqueue = createEnqueueMarketMaker(queue, logger);
+        const dueAt = new Date(Date.now() + 30_000);
+        for (let n = 1n; n <= 5n; n++) await enqueue(marketId, n, { dueAt, delayMs: 30_000 });
+        await enqueue(marketId, 6n);
+        const delayed = await queue.getJobs(['delayed']);
+        expect(delayed).toHaveLength(1);
+        expect(delayed[0]!.data.generation).toBe('1');
+        expect(marketMakerBatchDueAt(marketId, delayed[0]!.opts.deduplication?.id)).toBe(
+          dueAt.getTime(),
+        );
+        const immediate = await queue.getJobs(['waiting']);
+        expect(immediate).toHaveLength(1);
+        expect(immediate[0]!.data.generation).toBe('6');
+        expect(
+          marketMakerBatchDueAt(marketId, immediate[0]!.opts.deduplication?.id),
+        ).toBeUndefined();
+        await enqueue(marketId, 7n, { dueAt: new Date(dueAt.getTime() + 250), delayMs: 30_250 });
+        expect(await queue.getDelayedCount()).toBe(2);
+      } finally {
+        await queue.obliterate({ force: true });
+        await queue.close();
+        await connection.quit();
+      }
+    },
+  );
   it('sends the durable bigint without rounding and bounds a silent Redis after commit', async () => {
     const add = vi.fn<Queue<MarketMakerJobData>['add']>().mockResolvedValue({} as never);
     const enqueue = createEnqueueMarketMaker({ add }, logger);

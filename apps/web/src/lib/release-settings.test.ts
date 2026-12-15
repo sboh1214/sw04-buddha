@@ -485,6 +485,8 @@ describe('releaseSettingApprovalSummary (#331)', () => {
       'market_maker.trial_min_qty',
       'market_maker.trial_bias_bp',
       'realtime.bot_order_ttl_seconds',
+      'realtime.bot_order_renew_seconds',
+      'realtime.recalc_batch_ms',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
     // Every basis has its sentence.

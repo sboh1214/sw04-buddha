@@ -133,6 +133,8 @@ export const marketMakerRuntime = pgTable(
       .default(sql`1`),
     generation: bigint({ mode: 'bigint' }).notNull(),
     completedGeneration: bigint({ mode: 'bigint' }).notNull(),
+    /** #425. The first ordinary change fixes the deadline. Urgent work has no delay. */
+    normalDueAt: timestampTz(),
     state: varchar({ length: 16 }).$type<MarketMakerOperationalState>().notNull(),
     reason: text(),
     lastConfigVersion: integer().notNull(),
@@ -154,6 +156,10 @@ export const marketMakerRuntime = pgTable(
       sql`${t.state} IN ('ready','waiting','stopped','error')`,
     ),
     check('market_maker_runtime_failures_check', sql`${t.consecutiveFailures} >= 0`),
+    check(
+      'market_maker_runtime_due_check',
+      sql`${t.normalDueAt} IS NULL OR isfinite(${t.normalDueAt})`,
+    ),
     foreignKey({
       columns: [t.marketId, t.lastConfigVersion],
       foreignColumns: [marketLiquidityVersions.marketId, marketLiquidityVersions.version],

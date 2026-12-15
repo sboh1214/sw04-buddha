@@ -9,10 +9,12 @@ import {
   marketAudience,
   marketEventKey,
   marketNotificationInputs,
+  normalRecalcMs,
   notifiedUserIds,
   orderEndNotificationInputs,
   pauseMarket,
   ReconciliationError,
+  requestMarketMakerRefresh,
   runMarketReconciliation,
   schema,
   type Db,
@@ -457,131 +459,140 @@ export class MarketPauseService {
     requestId: string,
     body: WithoutExpectedAccount<ApprovePauseDecisionBody>,
   ): Promise<AdminMarket> {
-    const { market, book, cancelCloseAt, notified } = await this.db.transaction(async (tx) => {
-      await lockMarket(tx, id);
-      const current = await lockedMarketRow(tx, id);
-      const request = await this.decidable(tx, adminId, id, requestId);
-      // The market's live orders and their owners' Coin accounts, last before the clock (#178):
-      // the end cancels them at the decision's instant, before the status changes.
-      const orders = await lockMarketOrders(tx, id);
-      const now = await clockTimestamp(tx);
-      const payload = pauseDecisionPayloadOf(request);
-      if (current.status !== 'paused') throw refused('status', 'notPaused');
-      if (current.closeAt.getTime() <= now.getTime()) throw refused('closeAt', 'closed');
-      const pause = await currentMarketPause(tx, id);
-      if (pause?.id !== payload.pauseId) throw refused('pause', 'stale');
-      // ADR-0223: the pause's reason judged again at the decision, so the 재개 of an `early_result`
-      // pause asked before that rule is refused here as a new one is at its request.
-      const refusal = pauseDecisionRefusal(pause.reason, payload);
-      if (refusal !== null) throw decisionRefused(refusal);
-      const decided = await this.approvals.approve(adminId, request.id, body.reason, tx);
-      const at = decisionInstant(decided);
-      // At the decision's instant, after every lock: a close reached since `now` is refused as one
-      // reached before (`endMarketPause` judges it again), rolling the decision back.
-      const result = await endMarketPause(tx, {
-        market: current,
-        orders,
-        pause: { id: payload.pauseId },
-        now: at,
-        approverId: adminId,
-        path: payload.path,
-        reviewResult: payload.reviewResult,
-        approvalId: request.id,
-        requestedBy: request.requestedBy,
-        recovery:
-          payload.recovery == null
-            ? null
-            : {
-                holdId: payload.recovery.holdId,
-                failureResultId:
-                  payload.recovery.failureResultId === null
-                    ? null
-                    : Number(payload.recovery.failureResultId),
-              },
-      }).catch((error: unknown) => {
-        if (error instanceof ReconciliationError) {
-          throw fieldError(
-            'reconciliation',
-            'Reconciliation recovery is not available',
-            error.code,
-          );
-        }
-        throw error;
-      });
-      if (!result.ended) throw END_SKIPS[result.reason]();
-      const tags = await marketTagNames(tx, id);
-      const sources = await readMarketSources(tx, id);
-      await tx.insert(schema.adminActions).values({
-        adminId,
-        type: 'market_pause_decision_approve',
-        targetType: 'market',
-        targetId: id,
-        payload: {
-          approvalId: request.id,
-          pauseId: payload.pauseId,
+    const { market, book, cancelCloseAt, notified, maker } = await this.db.transaction(
+      async (tx) => {
+        await lockMarket(tx, id);
+        const current = await lockedMarketRow(tx, id);
+        const request = await this.decidable(tx, adminId, id, requestId);
+        // The market's live orders and their owners' Coin accounts, last before the clock (#178):
+        // the end cancels them at the decision's instant, before the status changes.
+        const orders = await lockMarketOrders(tx, id);
+        const now = await clockTimestamp(tx);
+        const payload = pauseDecisionPayloadOf(request);
+        if (current.status !== 'paused') throw refused('status', 'notPaused');
+        if (current.closeAt.getTime() <= now.getTime()) throw refused('closeAt', 'closed');
+        const pause = await currentMarketPause(tx, id);
+        if (pause?.id !== payload.pauseId) throw refused('pause', 'stale');
+        // ADR-0223: the pause's reason judged again at the decision, so the 재개 of an `early_result`
+        // pause asked before that rule is refused here as a new one is at its request.
+        const refusal = pauseDecisionRefusal(pause.reason, payload);
+        if (refusal !== null) throw decisionRefused(refusal);
+        const decided = await this.approvals.approve(adminId, request.id, body.reason, tx);
+        const at = decisionInstant(decided);
+        // At the decision's instant, after every lock: a close reached since `now` is refused as one
+        // reached before (`endMarketPause` judges it again), rolling the decision back.
+        const result = await endMarketPause(tx, {
+          market: current,
+          orders,
+          pause: { id: payload.pauseId },
+          now: at,
+          approverId: adminId,
           path: payload.path,
           reviewResult: payload.reviewResult,
-          reason: decided.decisionReason ?? body.reason,
-          before: snapshot(current, tags, sources),
-          after: snapshot(result.market, tags, sources),
-        } satisfies MarketPauseDecisionApproveActionPayload,
-        createdAt: at,
-      });
-      const market = await this.markets.toAdminMarket(tx, result.market, tags, sources);
-      const eventKey = marketEventKey(result.eventId);
-      // #134 (ADR-0158, 52-3·52-4·52-5): the members whose orders the end cancelled (일시 중단,
-      // the ledger-failure recovery's included) and those whose orders a non-held 조기 마감
-      // expired; then #54's (ADR-0159; 52-8·52-9, 54-2): the watchers' and holders' 재개 with the
-      // ended pause's reason, 조기 마감 or 시장 취소, read at the decision (AC 5) — three types
-      // under the one event key (53-4), one call, last in the transaction.
-      const notices = [
-        ...orderEndNotificationInputs(
-          result.cancelled.cancelled.filter((row) => row.status !== 'expired'),
-          {
-            kind: 'cancelled',
-            reason: 'paused',
-            market: { id: result.market.id, title: result.market.title },
-            eventKey,
-            occurredAt: at,
-          },
-        ),
-        ...(result.expired.expired.length === 0
-          ? []
-          : orderEndNotificationInputs(result.expired.expired, {
-              kind: 'expired',
-              cause: expiryCause(result.market),
+          approvalId: request.id,
+          requestedBy: request.requestedBy,
+          recovery:
+            payload.recovery == null
+              ? null
+              : {
+                  holdId: payload.recovery.holdId,
+                  failureResultId:
+                    payload.recovery.failureResultId === null
+                      ? null
+                      : Number(payload.recovery.failureResultId),
+                },
+        }).catch((error: unknown) => {
+          if (error instanceof ReconciliationError) {
+            throw fieldError(
+              'reconciliation',
+              'Reconciliation recovery is not available',
+              error.code,
+            );
+          }
+          throw error;
+        });
+        if (!result.ended) throw END_SKIPS[result.reason]();
+        const tags = await marketTagNames(tx, id);
+        const sources = await readMarketSources(tx, id);
+        await tx.insert(schema.adminActions).values({
+          adminId,
+          type: 'market_pause_decision_approve',
+          targetType: 'market',
+          targetId: id,
+          payload: {
+            approvalId: request.id,
+            pauseId: payload.pauseId,
+            path: payload.path,
+            reviewResult: payload.reviewResult,
+            reason: decided.decisionReason ?? body.reason,
+            before: snapshot(current, tags, sources),
+            after: snapshot(result.market, tags, sources),
+          } satisfies MarketPauseDecisionApproveActionPayload,
+          createdAt: at,
+        });
+        const market = await this.markets.toAdminMarket(tx, result.market, tags, sources);
+        const eventKey = marketEventKey(result.eventId);
+        // #134 (ADR-0158, 52-3·52-4·52-5): the members whose orders the end cancelled (일시 중단,
+        // the ledger-failure recovery's included) and those whose orders a non-held 조기 마감
+        // expired; then #54's (ADR-0159; 52-8·52-9, 54-2): the watchers' and holders' 재개 with the
+        // ended pause's reason, 조기 마감 or 시장 취소, read at the decision (AC 5) — three types
+        // under the one event key (53-4), one call, last in the transaction.
+        const notices = [
+          ...orderEndNotificationInputs(
+            result.cancelled.cancelled.filter((row) => row.status !== 'expired'),
+            {
+              kind: 'cancelled',
+              reason: 'paused',
               market: { id: result.market.id, title: result.market.title },
               eventKey,
               occurredAt: at,
-            })),
-        ...marketNotificationInputs(await marketAudience(tx, id), result.market, {
-          ...endNotice(result.market, result.pause),
-          eventKey,
-          occurredAt: at,
-        }),
-      ];
-      const notified = notifiedUserIds(await createNotifications(tx, notices));
-      return {
-        market,
-        notified,
-        // The early close's expiry is this market's alone; `publishBook` names it once.
-        book: {
-          marketIds: [
-            ...cancelledMarketIds(result.cancelled),
-            ...(result.expired.expired.length > 0 ? [id] : []),
-          ],
-          at,
-        },
-        // The delayed close job is keyed by market AND instant (marketCloseJobId); the early close
-        // keeps `close_at`, so the job under it is the one to cancel.
-        cancelCloseAt: payload.path === 'early_close' ? current.closeAt : null,
-      };
-    });
+            },
+          ),
+          ...(result.expired.expired.length === 0
+            ? []
+            : orderEndNotificationInputs(result.expired.expired, {
+                kind: 'expired',
+                cause: expiryCause(result.market),
+                market: { id: result.market.id, title: result.market.title },
+                eventKey,
+                occurredAt: at,
+              })),
+          ...marketNotificationInputs(await marketAudience(tx, id), result.market, {
+            ...endNotice(result.market, result.pause),
+            eventKey,
+            occurredAt: at,
+          }),
+        ];
+        const notified = notifiedUserIds(await createNotifications(tx, notices));
+        return {
+          market,
+          notified,
+          // #425. Resume under the same market lock as the status event. Closing
+          // and cancelling orders never depend on the normal queue or its timer.
+          maker:
+            result.market.status === 'open' && (await normalRecalcMs(tx, id)) !== null
+              ? await requestMarketMakerRefresh(tx, id, { normal: true })
+              : null,
+          // The early close's expiry is this market's alone; `publishBook` names it once.
+          book: {
+            marketIds: [
+              ...cancelledMarketIds(result.cancelled),
+              ...(result.expired.expired.length > 0 ? [id] : []),
+            ],
+            at,
+          },
+          // The delayed close job is keyed by market AND instant (marketCloseJobId); the early close
+          // keeps `close_at`, so the job under it is the one to cancel.
+          cancelCloseAt: payload.path === 'early_close' ? current.closeAt : null,
+        };
+      },
+    );
     await Promise.all([
       this.markets.publishStatus(market),
       this.publisher.publishBook(book.marketIds, book.at),
       ...this.publishNotified(notified, book.at),
       cancelCloseAt ? this.jobs.cancelClose(market.id, cancelCloseAt) : undefined,
+      maker?.desiredEnabled ? this.jobs.refreshMarketMaker(market.id, maker.generation) : undefined,
     ]);
     return market;
   }

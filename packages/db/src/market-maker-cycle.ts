@@ -24,7 +24,11 @@ import {
   storeMarketMakerReservation,
 } from './market-maker-reservation.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
-import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
+import {
+  normalRecalcMs,
+  readMarketMakerRuntime,
+  recordMarketMakerRun,
+} from './market-maker-runtime.js';
 import { readBotOrderTtlSeconds, readQuoteStagePolicy } from './market-maker-settings.js';
 import { createNotifications, notifiedUserIds } from './notifications.js';
 import { cancelOrder, expireDueBotOrders } from './order-cancel.js';
@@ -54,7 +58,19 @@ export class MarketMakerCycleError extends Error {
   }
 }
 export type MarketMakerCycleResult =
-  | { outcome: 'skipped'; marketId: string; reason: 'no_runtime' | 'already_completed' }
+  | {
+      outcome: 'skipped';
+      marketId: string;
+      reason: 'no_runtime' | 'already_completed' | 'batch_superseded';
+    }
+  | {
+      outcome: 'skipped';
+      marketId: string;
+      reason: 'batch_pending';
+      generation: bigint;
+      dueAt: Date;
+      delayMs: number;
+    }
   | (MarketMakerCycleContext & {
       /** Permanent identity of this successful attempt, including normal waiting. */
       runId: string;
@@ -107,7 +123,8 @@ export async function runMarketMakerCycle(
   {
     marketId,
     registry = RELEASE_SETTINGS,
-  }: { marketId: string; registry?: ReleaseSettingsRegistry },
+    batchDueAt,
+  }: { marketId: string; registry?: ReleaseSettingsRegistry; batchDueAt?: number },
 ): Promise<MarketMakerCycleResult> {
   // #422. Concurrent cycles share this lock. A global stop drains all
   // successful posts before taking the affected market locks.
@@ -117,6 +134,10 @@ export async function runMarketMakerCycle(
   if (!runtime) return { outcome: 'skipped', marketId, reason: 'no_runtime' };
   if (runtime.generation <= runtime.completedGeneration)
     return { outcome: 'skipped', marketId, reason: 'already_completed' };
+  // A timer is only for its original window. In particular a waiting run
+  // does not complete the generation, but has still consumed that window.
+  if (batchDueAt !== undefined && runtime.normalDueAt?.getTime() !== batchDueAt)
+    return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
   const context = {
     marketId,
     generation: runtime.generation,
@@ -198,6 +219,25 @@ export async function runMarketMakerCycle(
       return await finish('waiting', 'ledger_hold');
     if (market.closeAt.getTime() <= context.startedAt.getTime())
       return await finish('waiting', 'close_passed');
+    if (
+      runtime.desiredEnabled &&
+      market.status === 'open' &&
+      runtime.normalDueAt &&
+      runtime.normalDueAt > context.startedAt
+    ) {
+      const windowMs = await normalRecalcMs(tx, marketId, registry);
+      const now = await clockTimestamp(tx);
+      const delayMs = runtime.normalDueAt.getTime() - now.getTime();
+      if (windowMs !== null && delayMs > 0 && delayMs <= windowMs && market.closeAt > now)
+        return {
+          outcome: 'skipped',
+          marketId,
+          reason: 'batch_pending',
+          generation: runtime.generation,
+          dueAt: runtime.normalDueAt,
+          delayMs,
+        };
+    }
     let book = await readLiveBook(tx, marketId);
     let snapshot = await readMarketMakerRiskSnapshot(tx, marketId, book);
     if (snapshot.kind === 'inconsistent')

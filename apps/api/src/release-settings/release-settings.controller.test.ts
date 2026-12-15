@@ -7,7 +7,7 @@
  * included), the refusal of a change to the current state, the undecided filter, the admin-only
  * surface and that a change and its record commit together. Skips when TEST_* are unset.
  */
-import { findLedgerAccount, runMarketMakerCycle, schema } from '@buddha/db';
+import { findLedgerAccount, readMarketMakerRuntime, runMarketMakerCycle, schema } from '@buddha/db';
 import {
   completeOnboarding,
   createMarket,
@@ -18,6 +18,8 @@ import {
 } from '@buddha/db/test';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
+  RECALC_BATCH_MS_SETTING,
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   CONSENT_RECORDS_RETENTION_SETTING,
@@ -64,7 +66,8 @@ import {
   type ReleaseSettingChangeResult,
 } from '@buddha/shared';
 import { asc, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MarketJobs } from '../jobs/market-jobs.service.js';
 import * as z from 'zod';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { NUL_MESSAGE } from '../common/pipes/validation.pipe.js';
@@ -769,6 +772,41 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     return approveShipped(result.request!.id);
   }
 
+  it('dispatches an approved setting change to enabled M15 markets only after commit (#425)', async () => {
+    const marked = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    const legacy = (await createOpenedMarket(t.db, { m15Rules: false })).market.id;
+    const generation = async (id: string) => (await readMarketMakerRuntime(t.db, id))!.generation;
+    const original = await generation(marked);
+    const old = await generation(legacy);
+    const deliveries: [string, bigint, bigint][] = [];
+    const enqueue = vi
+      .spyOn(t.app.get(MarketJobs), 'refreshMarketMaker')
+      .mockImplementation(async (id, next) => {
+        deliveries.push([id, next, await generation(id)]);
+      });
+    try {
+      const body = { reason: '갱신 주기 확인', value: 250 };
+      const key = RECALC_BATCH_MS_SETTING.key;
+      expect((await patchShipped(key, { ...body, status: 'test' })).statusCode).toBe(200);
+      const res = await patchShipped(key, { ...body, status: 'approved' });
+      const pending = res.json<{ data: ReleaseSettingChangeResult }>().data;
+      expect(pending.outcome).toBe('requested');
+      expect(deliveries).toEqual([]);
+      expect((await approveShipped(pending.request!.id)).statusCode).toBe(200);
+      expect(deliveries).toEqual([[marked, original + 1n, original + 1n]]);
+      const renewed = await changeThrough(BOT_ORDER_TTL_SECONDS_SETTING.key, {
+        status: 'approved',
+        value: 10,
+        reason: '유효기간 확인',
+      });
+      expect(renewed.statusCode).toBe(200);
+      expect(deliveries.at(-1)).toEqual([marked, original + 2n, original + 2n]);
+      expect(await generation(legacy)).toEqual(old);
+    } finally {
+      enqueue.mockRestore();
+    }
+  });
+
   describe('cumulative loss budget decisions (#415)', () => {
     const { key } = MARKET_MAKER_LOSS_BUDGET_COIN_SETTING;
     const events = () =>
@@ -1019,6 +1057,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
       MARKET_MAKER_CONCENTRATION_TOP_N_SETTING.key,
       BOT_ORDER_TTL_SECONDS_SETTING.key,
+      BOT_ORDER_RENEW_SECONDS_SETTING.key,
+      RECALC_BATCH_MS_SETTING.key,
       ...Object.values(TRADING_ANOMALY_SETTINGS).map(({ key }) => key),
       PRICE_ALERT_SETTINGS.thresholdPp.key,
       PRICE_ALERT_SETTINGS.intervalHours.key,
@@ -1031,7 +1071,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     ]);
     // 37 at launch + two price alerts, three supply caps, stage basis, four global limits,
     // five protection thresholds, three trial observation values, TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(61);
+    expect(RELEASE_SETTINGS.size).toBe(63);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1296,6 +1336,36 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         label: '봇 주문 유효기간',
         unit: '초',
         description: BOT_ORDER_TTL_SECONDS_SETTING.description,
+        valueSchema: expect.objectContaining({
+          type: 'integer',
+          minimum: 1,
+          maximum: 2_147_483_647,
+        }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      },
+      {
+        key: 'realtime.bot_order_renew_seconds',
+        label: '봇 주문 유효기간 갱신 시점',
+        unit: '초',
+        description: BOT_ORDER_RENEW_SECONDS_SETTING.description,
+        valueSchema: expect.objectContaining({
+          type: 'integer',
+          minimum: 1,
+          maximum: 2_147_483_647,
+        }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      },
+      {
+        key: 'realtime.recalc_batch_ms',
+        label: '봇 일반 재계산 묶음',
+        unit: '밀리초',
+        description: RECALC_BATCH_MS_SETTING.description,
         valueSchema: expect.objectContaining({
           type: 'integer',
           minimum: 1,
