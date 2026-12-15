@@ -863,6 +863,9 @@ export function OrderPanelProvider({
     });
     if (entry === 'wait' || mdUp === null) return;
     pendingCard.current = null;
+    // The profile can fail before the restore effect knows the account. Retire
+    // the preceding sign-in draft before removing this selection, even on drop.
+    clearSessionOrderDraft(marketId);
     window.history.replaceState(
       null,
       '',
@@ -873,7 +876,6 @@ export function OrderPanelProvider({
       ),
     );
     if (entry === 'drop') return;
-    if (viewer === 'visitor') clearSessionOrderDraft(marketId);
     sheetOrigin.current = null;
     dispatch({ type: 'cardBuy', ...entry, sheet: !mdUp, expectedInput });
     if (mdUp) focusColumnLimit();

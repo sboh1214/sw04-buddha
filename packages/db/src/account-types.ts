@@ -57,6 +57,11 @@ export async function isHumanAccount(executor: Reader, accountId: string): Promi
   return human !== undefined;
 }
 
+/** One maker lookup predicate, including when the user table is aliased for a join. */
+export function isMarketMakerRow(row: { accountType: SQLWrapper }): SQL<boolean> {
+  return sql<boolean>`${row.accountType} = 'market_maker'`;
+}
+
 /**
  * The 운영 마켓메이커 account's id, or null before the seed made it — what #116's funds per market,
  * #119's orders and #129's bot are owned by. Looked up by its type, never kept: #116's wipe empties
@@ -66,7 +71,7 @@ export async function marketMakerAccountId(executor: Reader): Promise<string | n
   const [row] = await executor
     .select({ id: user.id })
     .from(user)
-    .where(eq(user.accountType, 'market_maker'))
+    .where(isMarketMakerRow(user))
     .limit(1);
   return row?.id ?? null;
 }

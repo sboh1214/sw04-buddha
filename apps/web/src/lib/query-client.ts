@@ -38,7 +38,7 @@ import {
 } from './market-keys';
 import { LEDGER_KEY, type LedgerPages, keepNewerHead } from './ledger-join';
 import { type MarketPages, joinMarket, joinMarketPages, joinPositions } from './market-live';
-import { joinRecentFills } from './market-depth-live';
+import { cardRefetchOnMount, joinRecentFills, noteCardPageRead } from './market-depth-live';
 import { MY_ACTIONS_KEY, MY_RESTRICTION_KEY } from './moderation';
 import { type OrderPages, joinOrder, joinOrderPages } from './order-join';
 import { type CachedSeries, joinSeries } from './ticks';
@@ -107,6 +107,7 @@ function makeQueryClient() {
     queryCache: new QueryCache({
       onSuccess: (_, query) => {
         readRefusals.delete(query);
+        noteCardPageRead(query);
       },
       onError: (error, query) => {
         if (
@@ -180,6 +181,7 @@ function makeQueryClient() {
   // The home's lists and, under the same root, the search screen's results (ADR-0066) and a
   // detail's 관련 시장 (`['markets', 'related', id]`, ADR-0068).
   client.setQueryDefaults(MARKETS_KEY, {
+    refetchOnMount: cardRefetchOnMount,
     structuralSharing: (held, incoming) =>
       replaceEqualDeep(
         held,
@@ -191,6 +193,7 @@ function makeQueryClient() {
   // a close must not roll a card back either. `['watchlist', 'pages']` and never the root:
   // `['watchlist', 'market', id, accountId]` is a `WatchState`, which this join would mangle.
   client.setQueryDefaults(WATCHLIST_PAGES_KEY, {
+    refetchOnMount: cardRefetchOnMount,
     structuralSharing: (held, incoming) =>
       replaceEqualDeep(
         held,
