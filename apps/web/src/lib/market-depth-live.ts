@@ -11,12 +11,14 @@ import {
   type Query,
   type QueryKey,
   hashKey,
+  partialMatchKey,
   replaceEqualDeep,
 } from '@tanstack/react-query';
 import { api, unwrap, type Fill, type Market, type MarketSummary, type OrderBook } from './api';
 import {
   MARKET_BOOK_KEY,
   MARKET_KEY,
+  WATCHLIST_PAGES_KEY,
   holdingMarketIdsOf,
   marketBookKey,
   marketFillsKey,
@@ -127,6 +129,23 @@ export function observeBooks(client: QueryClient) {
     if (action.type === 'fetch') {
       const missed = missedBooks.get(query);
       if (missed) missed.refreshing = !query.state.fetchMeta?.fetchMore;
+    }
+    // Watchlist reads consume the abort signal. Losing the last observer
+    // rolls a refresh back to its pre-fetch pages, before socket updates.
+    // Reapply those asks at rollback, before a remount can start a new read.
+    if (
+      action.type === 'setState' &&
+      action.state.fetchStatus === 'idle' &&
+      query.promise &&
+      partialMatchKey(query.queryKey as QueryKey, WATCHLIST_PAGES_KEY)
+    ) {
+      const pending = pendingCardBooks.get(query.promise);
+      if (pending) {
+        const data = applyToPages(query.state.data as MarketPages | undefined, (row) =>
+          patchCard(row, pending.get(row.id)),
+        );
+        if (data) query.setState({ data });
+      }
     }
     const [root, id] = query.queryKey as readonly unknown[];
     if (root === MARKET_BOOK_KEY[0] && action.type === 'fetch' && typeof id === 'string') {
