@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { generatedDraftFixture } from '../test/generated-draft.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { waitForLockWaiter } from '../test/wait.js';
 
@@ -275,6 +276,130 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
       { input: null, claimedAt: null, reason: 'queue_failed' },
     ]);
     expect(res.body).not.toContain(input);
+  });
+
+  async function receipts(issueId?: string) {
+    const response = await send('GET', issueId ? '/' + issueId : '/urgent');
+    expect(response.statusCode, response.body).toBe(200);
+    const data = response.json<{ data: unknown }>().data;
+    const parsed = issueId ? adminIssueDetailSchema.parse(data) : urgentIssueListSchema.parse(data);
+    // Receipt fields must not expose the archive id, input or other internal columns.
+    expect(data).toEqual(parsed);
+    return parsed.requests;
+  }
+
+  it('follows the exact archived item into its issue and current draft without rewriting the receipt', async () => {
+    const archived = await article('archive.example', 'b', '관련 기관 일정');
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({
+        kind: 'link',
+        adminId: actor.id,
+        claimedAt: new Date(),
+        finishedAt: new Date(),
+        deferredItemId: archived.id,
+        reason: 'archive_pending',
+      })
+      .returning();
+    // Another item with the very same title must not make this a match.
+    const duplicate = await article('second.example', 'c', archived.title);
+    const [other] = await t.db.insert(issueGroups).values({ leadItemId: duplicate.id }).returning();
+    await t.db.insert(issueEvidence).values({
+      issueId: other!.id,
+      itemId: duplicate.id,
+      classification: 'skipped_unapproved',
+    });
+    const pending = await receipts();
+    expect(pending).toMatchObject([
+      {
+        id: request!.id,
+        kind: 'link',
+        status: 'finished',
+        reason: 'archive_pending',
+        results: [],
+      },
+    ]);
+    expect(JSON.stringify(pending)).not.toContain(archived.id);
+    expect(await receipts(other!.id)).toEqual([]);
+
+    const category = await createCategory(t.db);
+    const draft = await generatedDraftFixture(
+      t.db,
+      actor.id,
+      category.id,
+      Date.now() + 7 * 86_400_000,
+    );
+    expect(await receipts(draft.issueId)).toEqual([]);
+    // The scheduled feed pass adds the archived item to a group with a different lead.
+    await t.db.insert(issueEvidence).values({
+      issueId: draft.issueId,
+      itemId: archived.id,
+      classification: 'skipped_unapproved',
+    });
+    const matched = {
+      issueId: draft.issueId,
+      title: draft.evidence[0]!.title,
+      generatedMarketId: draft.id,
+      reason: null,
+    };
+    const visible = [{ ...pending[0]!, status: 'finished', reason: null, results: [matched] }];
+    expect(await receipts()).toEqual(visible);
+    expect(await receipts(draft.issueId)).toEqual(visible);
+    expect(await receipts(other!.id)).toEqual([]);
+    expect((await list()).issues.find((row) => row.id === draft.issueId)?.urgent).toBe(true);
+
+    await t.db
+      .update(schema.issueDraftRuns)
+      .set({ lifecycle: 'discarded' })
+      .where(eq(schema.issueDraftRuns.runId, draft.runId));
+    const inactive = [
+      {
+        ...visible[0]!,
+        results: [{ ...matched, generatedMarketId: null, reason: 'no_draft' }],
+      },
+    ];
+    expect(await receipts()).toEqual(inactive);
+    expect(await receipts(draft.issueId)).toEqual(inactive);
+    expect(await t.db.select().from(schema.urgentIssueRequests)).toEqual([request]);
+    expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
+  });
+
+  it('keeps partial matches on a failed collection and scopes each detail to its own result', async () => {
+    const { id, lead } = await issue();
+    const other = await article('other.example', 'b', '다른 회의 일정');
+    const [group] = await t.db.insert(issueGroups).values({ leadItemId: other.id }).returning();
+    await t.db.insert(issueEvidence).values({
+      issueId: group!.id,
+      itemId: other.id,
+      classification: 'skipped_unapproved',
+    });
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({
+        kind: 'keyword',
+        adminId: actor.id,
+        claimedAt: new Date(),
+        finishedAt: new Date(),
+        reason: 'collection_failed',
+      })
+      .returning();
+    const market = await createMarket(t.db, { status: 'draft' });
+    await t.db.insert(schema.urgentIssueResults).values([
+      { requestId: request!.id, issueId: id, generatedMarketId: market.id },
+      { requestId: request!.id, issueId: group!.id, reason: 'no_draft' },
+    ]);
+    const summary = { id: request!.id, status: 'failed', reason: 'collection_failed' };
+    const matches = [
+      { issueId: id, title: lead.title, generatedMarketId: market.id, reason: null },
+      { issueId: group!.id, title: other.title, generatedMarketId: null, reason: 'no_draft' },
+    ];
+    const recent = await receipts();
+    expect(recent).toMatchObject([summary]);
+    expect(recent[0]!.results).toEqual(expect.arrayContaining(matches));
+    expect(recent[0]!.results).toHaveLength(2);
+    for (const match of matches) {
+      expect(await receipts(match.issueId)).toMatchObject([{ ...summary, results: [match] }]);
+    }
   });
 
   it('keeps the results and draft link on issue detail after the operator input is cleared', async () => {

@@ -11,6 +11,7 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 import { user } from './auth.js';
+import { collectedItems } from './collected-items.js';
 import { createdAt, timestampTz } from './columns.js';
 import { issueGroups } from './issue-groups.js';
 import { issueDraftRuns } from './issue-draft-runs.js';
@@ -31,10 +32,15 @@ export const urgentIssueRequests = pgTable(
     createdAt: createdAt(),
     claimedAt: timestampTz(),
     finishedAt: timestampTz(),
+    // A link to a feed archive can arrive before its ordinary classification.
+    deferredItemId: uuid().references(() => collectedItems.id, { onDelete: 'restrict' }),
     reason: varchar({ length: 32 }).$type<UrgentIssueReason>(),
   },
   (t) => [
     index('urgent_issue_admin_idx').on(t.adminId, t.createdAt),
+    index('urgent_issue_deferred_idx')
+      .on(t.deferredItemId)
+      .where(sql`${t.deferredItemId} IS NOT NULL`),
     index('urgent_issue_expiry_idx')
       .on(t.createdAt)
       .where(sql`${t.finishedAt} IS NULL`),
@@ -44,6 +50,7 @@ export const urgentIssueRequests = pgTable(
     AND (${t.input} IS NOT NULL) = (${t.claimedAt} IS NULL AND ${t.finishedAt} IS NULL)
     AND (${t.input} IS NULL OR length(btrim(${t.input})) BETWEEN 1 AND 500)
     AND (${t.reason} IS NULL OR ${t.finishedAt} IS NOT NULL)
+    AND (${t.deferredItemId} IS NULL OR (${t.kind} = 'link' AND ${t.reason} IS NOT DISTINCT FROM 'archive_pending'))
     AND (${t.finishedAt} IS NULL OR ${t.claimedAt} IS NOT NULL OR ${t.reason} IS NOT NULL)`,
     ),
   ],

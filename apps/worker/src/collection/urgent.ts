@@ -2,14 +2,14 @@ import {
   type Db,
   clockTimestamp,
   lockAdminRoles,
+  lockMarkets,
   promoteUrgentReviews,
   readUrgentIssues,
   schema,
-  staleUrgentRequest,
   URGENT_ISSUE_WINDOW_MS,
 } from '@buddha/db';
 import { type IssueSummary, type UrgentIssueReason } from '@buddha/shared';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { collectUrgentIssue } from './urgent-collect.js';
 import type { ClassifierConfig } from './triage.js';
 
@@ -96,19 +96,26 @@ export async function runUrgentIssue(
     const issues = await readUrgentIssues(tx, outcome.issueIds);
     // The issue page keeps a link to the predecessor even if replacement
     // failed. An urgent receipt may link only a still-active draft or review.
-    const activeDrafts = issues.length
-      ? await tx
-          .select({ issueId: issueDraftRuns.issueId, marketId: markets.id })
-          .from(issueDraftRuns)
-          .innerJoin(markets, eq(markets.id, issueDraftRuns.marketId))
-          .where(
-            and(
-              inArray(issueDraftRuns.issueId, outcome.issueIds),
-              eq(issueDraftRuns.lifecycle, 'active'),
-              inArray(markets.status, ['draft', 'review']),
-            ),
-          )
-      : [];
+    const findDrafts = (ids?: string[]) =>
+      tx
+        .select({ issueId: issueDraftRuns.issueId, marketId: markets.id })
+        .from(issueDraftRuns)
+        .innerJoin(markets, eq(markets.id, issueDraftRuns.marketId))
+        .where(
+          and(
+            inArray(issueDraftRuns.issueId, outcome.issueIds),
+            ids ? inArray(markets.id, ids) : undefined,
+            eq(issueDraftRuns.lifecycle, 'active'),
+            inArray(markets.status, ['draft', 'review']),
+          ),
+        );
+    const marketIds = issues.length ? (await findDrafts()).map((row) => row.marketId) : [];
+    // Acquire every advisory lock before the result FK can take a market
+    // KEY SHARE lock. A concurrent review locks the market in that order.
+    if (marketIds.length) await lockMarkets(tx, marketIds);
+    // A market may have left review during the wait. Only record the
+    // still-active attempts whose market locks we hold.
+    const activeDrafts = marketIds.length ? await findDrafts(marketIds) : [];
     const drafts = new Map(activeDrafts.map((row) => [row.issueId, row.marketId]));
     const rows = issues.map((issue) => {
       const generatedMarketId = drafts.get(issue.id) ?? null;
@@ -124,20 +131,28 @@ export async function runUrgentIssue(
     // A match survives a later collection failure, but never an expired
     // request. Check the history/sweeper predicate under the completion
     // lock after resolving the matches, before recording any urgency.
-    const reason = rows.length ? null : (outcome.reason ?? 'no_match');
-    const [receipt] = await tx
+    const finishedAt = await clockTimestamp(tx);
+    const expired = finishedAt.getTime() >= request.expires;
+    const reason = expired
+      ? 'expired'
+      : outcome.reason === 'collection_failed'
+        ? 'collection_failed'
+        : rows.length
+          ? null
+          : (outcome.reason ?? 'no_match');
+    await tx
       .update(requests)
       .set({
-        finishedAt: sql`clock_timestamp()`,
-        reason: sql`case when ${staleUrgentRequest} then 'expired' else ${reason} end`,
+        finishedAt,
+        reason,
+        deferredItemId: reason === 'archive_pending' ? outcome.deferredItemId : null,
       })
-      .where(eq(requests.id, requestId))
-      .returning({ reason: requests.reason });
-    if (receipt?.reason === null && rows.length) {
+      .where(eq(requests.id, requestId));
+    if (!expired && rows.length) {
       await tx.insert(results).values(rows);
       await promoteUrgentReviews(
         tx,
-        rows.map((row) => row.issueId),
+        activeDrafts.map((row) => row.issueId),
       );
     }
   });

@@ -48,6 +48,7 @@ export const URGENT_STATUS_LABEL = {
 export const URGENT_REASON_LABEL = {
   no_match: copy.adminIssueNoMatch,
   collection_failed: copy.adminIssueCollectionFailed,
+  archive_pending: copy.adminIssueArchivePending,
   unavailable: copy.adminIssueUnavailable,
   draft_failed: copy.adminIssueDraftFailed,
   budget_blocked: copy.adminIssueBudgetBlocked,

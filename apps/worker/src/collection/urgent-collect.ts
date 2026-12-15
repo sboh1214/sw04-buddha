@@ -33,6 +33,7 @@ type Evidence = NonNullable<Parameters<typeof triageItem>[2]>;
 type Request = Pick<CreateUrgentIssueBody, 'kind' | 'input'>;
 type Result = {
   issueIds: string[];
+  deferredItemId?: string;
   reason: UrgentIssueReason | null;
   reasons?: Map<string, UrgentIssueReason>;
 };
@@ -89,9 +90,8 @@ async function localHeadlines(db: Db, term: string): Promise<Result> {
   return { issueIds: rows.map(({ issueId }) => issueId), reason: 'outside_hours' };
 }
 
-// Explicit links can reference an overnight archive with no issue yet. Group
-// it from the stored headline and excerpt alone, with no feed approval. Only
-// an admin-owned item with an unchanged fingerprint may use the page body.
+// Only an admin-owned item with an unchanged fingerprint may use the page
+// body. A feed archive remains available for normal daytime classification.
 async function localLink(
   db: Db,
   itemId: string,
@@ -102,14 +102,13 @@ async function localLink(
   if (!active()) return empty('expired');
   if (!item) return empty('collection_failed');
   const admin = item.sourceKind === 'admin';
-  const attached = await attachIssue(
-    db,
-    item,
-    { classification: admin ? 'skipped_unapproved' : 'skipped_no_body' },
-    admin ? pageBody : undefined,
-  );
+  const attached = admin
+    ? await attachIssue(db, item, { classification: 'skipped_unapproved' }, pageBody)
+    : undefined;
   const issueId = attached ?? (await assignedIssues(db, [itemId], active)).get(itemId);
   if (!active()) return empty('expired');
+  if (!issueId && !admin)
+    return { issueIds: [], reason: 'archive_pending', deferredItemId: itemId };
   if (!issueId) return empty('collection_failed');
   return { issueIds: [issueId], reason: 'not_approved' };
 }

@@ -174,7 +174,8 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
   });
 
   async function article(title: string) {
-    const domain = randomUUID() + '.example.org';
+    // Random digit runs in URLs can resemble contact details.
+    const domain = randomUUID().replace(/[0-9]/g, 'x') + '.example.org';
     const feedUrl = 'https://' + domain + '/feed';
     const url = 'https://' + domain + '/item';
     const [source] = await t.db
@@ -365,7 +366,7 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
     expect(await receipt(requestId)).toMatchObject({
       input: null,
       finishedAt: instant,
-      reason: null,
+      reason: 'collection_failed',
     });
     const rows = await t.db.select().from(results);
     expect(rows).toHaveLength(3);

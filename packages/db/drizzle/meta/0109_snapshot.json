@@ -18000,6 +18000,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "deferred_item_id": {
+          "name": "deferred_item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "reason": {
           "name": "reason",
           "type": "varchar(32)",
@@ -18025,6 +18031,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "urgent_issue_deferred_idx": {
+          "name": "urgent_issue_deferred_idx",
+          "columns": [
+            {
+              "expression": "deferred_item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"urgent_issue_requests\".\"deferred_item_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -18059,6 +18081,19 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "urgent_issue_requests_deferred_item_id_collected_items_id_fk": {
+          "name": "urgent_issue_requests_deferred_item_id_collected_items_id_fk",
+          "tableFrom": "urgent_issue_requests",
+          "tableTo": "collected_items",
+          "columnsFrom": [
+            "deferred_item_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -18067,7 +18102,7 @@
       "checkConstraints": {
         "urgent_issue_request_check": {
           "name": "urgent_issue_request_check",
-          "value": "\"urgent_issue_requests\".\"kind\" IN ('link','keyword')\n    AND (\"urgent_issue_requests\".\"input\" IS NOT NULL) = (\"urgent_issue_requests\".\"claimed_at\" IS NULL AND \"urgent_issue_requests\".\"finished_at\" IS NULL)\n    AND (\"urgent_issue_requests\".\"input\" IS NULL OR length(btrim(\"urgent_issue_requests\".\"input\")) BETWEEN 1 AND 500)\n    AND (\"urgent_issue_requests\".\"reason\" IS NULL OR \"urgent_issue_requests\".\"finished_at\" IS NOT NULL)\n    AND (\"urgent_issue_requests\".\"finished_at\" IS NULL OR \"urgent_issue_requests\".\"claimed_at\" IS NOT NULL OR \"urgent_issue_requests\".\"reason\" IS NOT NULL)"
+          "value": "\"urgent_issue_requests\".\"kind\" IN ('link','keyword')\n    AND (\"urgent_issue_requests\".\"input\" IS NOT NULL) = (\"urgent_issue_requests\".\"claimed_at\" IS NULL AND \"urgent_issue_requests\".\"finished_at\" IS NULL)\n    AND (\"urgent_issue_requests\".\"input\" IS NULL OR length(btrim(\"urgent_issue_requests\".\"input\")) BETWEEN 1 AND 500)\n    AND (\"urgent_issue_requests\".\"reason\" IS NULL OR \"urgent_issue_requests\".\"finished_at\" IS NOT NULL)\n    AND (\"urgent_issue_requests\".\"deferred_item_id\" IS NULL OR (\"urgent_issue_requests\".\"kind\" = 'link' AND \"urgent_issue_requests\".\"reason\" IS NOT DISTINCT FROM 'archive_pending'))\n    AND (\"urgent_issue_requests\".\"finished_at\" IS NULL OR \"urgent_issue_requests\".\"claimed_at\" IS NOT NULL OR \"urgent_issue_requests\".\"reason\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false

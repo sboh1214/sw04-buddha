@@ -61,7 +61,12 @@ import {
 import { ApiError, api, isApiError, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { marketReviewScreenPath } from '@/lib/market-review';
-import { IssueRequestHistory, UrgentIssues } from './urgent-issues';
+import {
+  IssueRequestHistory,
+  UrgentIssues,
+  accessDenied,
+  useUrgentReceipts,
+} from './urgent-issues';
 
 /** Decisions acknowledge with 204. No issue or article content is sent back. */
 async function submitDecision(request: IssueRequest) {
@@ -188,10 +193,9 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
       await refresh();
     },
   });
-  const needsMe =
-    isApiError(query.error, 'ONBOARDING_REQUIRED') ||
-    isApiError(query.error, 'FORBIDDEN') ||
-    isApiError(query.error, 'UNAUTHENTICATED');
+  const recent = useUrgentReceipts(operatorId, query.isSuccess);
+  const denied = accessDenied(recent.error);
+  const needsMe = denied || accessDenied(query.error);
   useEffect(() => {
     if (needsMe) void refreshOwnMe(client, operatorId);
   }, [client, operatorId, needsMe]);
@@ -203,6 +207,20 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
     return <LoadFailure error={query.error} reload={() => void query.refetch()} />;
   }
   if (query.isPending) return <Skeleton height="24" />;
+  if (denied) {
+    // An access refusal while polling protects the whole screen, including an
+    // open decision. Retry both reads before reusing the evidence.
+    if (action) setAction(null);
+    return (
+      <LoadFailure
+        error={recent.error}
+        reload={() => {
+          void refresh();
+          void recent.refetch();
+        }}
+      />
+    );
+  }
   const decision = action && (
     <IssueDecision
       key={
@@ -241,7 +259,7 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
           </Button>
         </HStack>
         <IssueCard issue={issue} open={setAction} detail />
-        <IssueRequestHistory operatorId={operatorId} detail={query.data} />
+        <IssueRequestHistory recent={recent} operatorId={operatorId} detail={query.data} />
         {decision}
       </Stack>
     );
@@ -278,7 +296,7 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
           </Text>
         )}
       </Stack>
-      <UrgentIssues operatorId={operatorId} offset={offset} />
+      <UrgentIssues recent={recent} operatorId={operatorId} offset={offset} />
       {issues.length === 0 && <Text color="fg.muted">{copy.adminIssuesEmpty}</Text>}
       {issues.map((issue) => (
         <IssueCard key={issue.id} issue={issue} open={setAction} />
