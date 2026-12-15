@@ -10,6 +10,7 @@ import { canShareMarket, delta24h, marketRefreshNotice } from '@/lib/market-deta
 import { dehydratePublic, marketKey, relatedMarketsKey } from '@/lib/market-keys';
 import { applyStatus, applyTick } from '@/lib/market-live';
 import { prefetchMarketNews } from '@/lib/market-news';
+import type { PayoutReading } from '@/lib/market-payout';
 import { getQueryClient } from '@/lib/query-client';
 import { serviceGuideHref } from '@/lib/service-guide';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
@@ -422,6 +423,123 @@ describe('StatusNotice: 판정 지연 기록 (#142)', () => {
  * A judged market's 요약 (#34 수용 기준 2, ADR-0145; ADR-0135 C5): the last price stays a price —
  * no result beside it and no 24시간 badge — and the result is the status notice's own row.
  */
+describe('the current result in the detail notice (#461)', () => {
+  const publication: Market['judgingRecord']['versions'][number] = {
+    version: 2,
+    result: 'NO',
+    source: { priority: 1, name: '대체 발표', url: 'https://example.com/fallback' },
+    fallbackReason: '공식 발표가 늦어졌습니다.',
+    voidReason: null,
+    correctionReason: '발표 내용이 정정되었습니다.',
+    evidence: { links: ['https://example.com/evidence'], collectedAt: '2026-12-01T01:00:00.000Z' },
+    description: '관측 기록이 없습니다.',
+    ruleVersion: 1,
+    publishedAt: '2026-12-01T02:00:00.000Z',
+    disputeDeadline: '2026-12-01T03:00:00.000Z',
+  };
+  const primary = { priority: 0, name: '공식 발표', url: 'https://example.com/primary' };
+  const provisional: Market = {
+    ...delayed,
+    status: 'provisional',
+    judgementDelayed: false,
+    resolvedResult: publication.result,
+    judgementVersion: publication.version,
+    disputeDeadline: publication.disputeDeadline,
+    disputeOpen: true,
+    primarySource: primary,
+    judgingRecord: {
+      ...delayed.judgingRecord,
+      versions: [{ ...publication, version: 1, source: primary }, publication],
+    },
+  };
+  const settled: Market = { ...provisional, status: 'settled', disputeOpen: false };
+  const reading: PayoutReading & { marketId: string } = {
+    marketId: settled.id,
+    accountId: 'a',
+    status: 'settled',
+    stale: false,
+    view: 'recap',
+    rows: [],
+    recordRows: [{ payoutCoin: '1000' }, { payoutCoin: '200' }],
+  };
+  const paid = (changes: Partial<typeof reading> = {}, market: Market = settled) =>
+    renderWithQueries(
+      <StatusNotice market={market} viewer="member" reading={{ ...reading, ...changes }} />,
+    );
+
+  it('puts the published source between the provisional result and the public deadline', () => {
+    const html = notice(provisional);
+    const sourceId = 'market-detail-judgement-source';
+    expect(byTestId(html, 'market-detail-result')?.text).toBe('NO');
+    expect(byTestId(html, sourceId)?.text).toContain('대체 출처 1');
+    expect(byTestId(html, sourceId)?.text).not.toContain(primary.name);
+    expect(byTagName(html, 'a')[0]).toMatchObject({
+      text: '대체 발표',
+      attributes: { href: publication.source?.url, target: '_blank', rel: 'noopener noreferrer' },
+    });
+    expect(html.indexOf('market-detail-result')).toBeLessThan(html.indexOf(sourceId));
+    expect(html.indexOf(sourceId)).toBeLessThan(html.indexOf('market-detail-dispute-deadline'));
+    const first = notice({ ...provisional, judgementVersion: 1 });
+    expect(byTestId(first, sourceId)?.text).toContain(copy.judgingPrimarySource);
+    expect(byTestId(first, sourceId)?.text).toContain(primary.name);
+  });
+
+  it('never borrows a source for VOID or from a stale, different or unavailable version', () => {
+    const none = notice({
+      ...provisional,
+      resolvedResult: 'VOID',
+      judgingRecord: {
+        ...provisional.judgingRecord,
+        versions: [{ ...publication, result: 'VOID', source: null }],
+      },
+    });
+    expect(byTestId(none, 'market-detail-judgement-source')?.text).toBe(copy.judgingNoSource);
+    for (const html of [
+      notice({ ...provisional, judgingRecordStale: true }),
+      notice({ ...provisional, publicReadRejected: true }),
+      notice({ ...provisional, judgementVersion: 3 }),
+      notice({ ...provisional, resolvedResult: 'YES' }),
+      notice({ ...provisional, disputeDeadline: '2026-12-01T05:00:00.000Z' }),
+      notice(settled),
+    ]) {
+      expect(byTestId(html, 'market-detail-judgement-source')).toBeUndefined();
+    }
+  });
+
+  it('leads with the confirmed result and gross payment, including a recorded zero', () => {
+    const html = paid();
+    expect(byTestId(html, 'market-status-notice')?.text).toContain(copy.marketConfirmedResult);
+    expect(byTestId(html, 'market-detail-payout')?.text).toBe('내 지급액 +1,200 Coin');
+    expect(html.indexOf('market-detail-result')).toBeLessThan(html.indexOf('market-detail-payout'));
+    expect(html.indexOf('market-detail-payout')).toBeLessThan(
+      html.indexOf(copy.marketSettledNotice),
+    );
+    const zero = paid({ recordRows: [{ payoutCoin: '0' }] });
+    expect(byTestId(zero, 'market-detail-payout')?.text).toBe('내 지급액 +0 Coin');
+  });
+
+  it('withholds amounts until both the current market and the member’s records are ready', () => {
+    for (const html of [
+      notice(settled),
+      renderWithQueries(<StatusNotice market={settled} reading={reading} />),
+      renderWithQueries(<StatusNotice market={settled} viewer="visitor" reading={reading} />),
+      paid({}, provisional),
+      paid({}, { ...settled, publicReadRejected: true }),
+      paid({}, { ...settled, judgingRecordStale: true }),
+      paid({ marketId: 'another' }),
+      paid({ status: 'provisional' }),
+      paid({ accountId: undefined }),
+      paid({ recordRows: [] }),
+      paid({ stale: true }),
+      paid({ view: 'pending' }),
+      paid({ view: 'recordsFailed' }),
+    ]) {
+      expect(byTestId(html, 'market-detail-payout')).toBeUndefined();
+      expect(html).not.toContain('1,200 Coin');
+    }
+  });
+});
+
 describe('a settled market’s price and result (#34)', () => {
   it('keeps the result out of the price block and in the status notice', () => {
     const settled: Market = {
@@ -522,6 +640,28 @@ describe('a settled market’s 판정 정정 (#144, 144-5)', () => {
     expect(detail).not.toContain('정답인 계약은 100 Coin씩');
   });
 
+  it('keeps the original payment alongside the corrected result (#461)', () => {
+    const market = corrected('YES', 'NO');
+    const html = renderWithQueries(
+      <StatusNotice
+        market={market}
+        viewer="member"
+        reading={{
+          marketId: market.id,
+          accountId: 'a',
+          status: 'settled',
+          stale: false,
+          view: 'recap',
+          rows: [],
+          recordRows: [{ payoutCoin: '100' }],
+        }}
+      />,
+    );
+    expect(byTestId(html, 'market-detail-result')?.text).toBe('NO');
+    expect(byTestId(html, 'market-detail-payout')?.text).toBe('내 지급액 +100 Coin');
+    expect(byTestId(html, 'market-status-notice-detail')?.text).toContain('원래 결과(YES)');
+  });
+
   it('never claims a 50 Coin payout on a VOID→YES correction', () => {
     const html = notice(corrected('VOID', 'YES'));
     expect(byTestId(html, 'market-detail-result')?.text).toBe(copy.yes);
@@ -583,7 +723,7 @@ describe('market detail information tabs (#458)', () => {
       },
     ],
   };
-  const render = () =>
+  const render = (overrides: Partial<Market> = {}) =>
     renderWithQueries(
       <MarketDetail
         marketId={row.id}
@@ -596,8 +736,20 @@ describe('market detail information tabs (#458)', () => {
         themes={null}
         related={<div data-testid="suggestions" />}
       />,
-      [[marketKey(row.id), row]],
+      [[marketKey(row.id), { ...row, ...overrides }]],
     );
+
+  it.each(['provisional', 'settled'] as const)(
+    'leads the public %s summary with the result and no account data (#461)',
+    (status) => {
+      const html = render({ status, resolvedResult: 'YES' });
+      expect(byTestId(html, 'market-detail-result')?.text).toBe('YES');
+      expect(html.indexOf('market-detail-result')).toBeLessThan(
+        html.indexOf('market-detail-volume'),
+      );
+      expect(byTestId(html, 'market-detail-payout')).toBeUndefined();
+    },
+  );
 
   it('renders the trading area first and mounts each section once on the server', () => {
     const html = render();

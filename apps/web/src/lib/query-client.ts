@@ -87,6 +87,22 @@ export function afterRestricted(client: QueryClient, error: unknown): void {
  * socket. A WeakMap so a server render's client never holds an entry past itself.
  */
 const resnapshotOwed = new WeakMap<QueryClient, readonly (readonly unknown[])[]>();
+const resnapshotListeners = new WeakMap<QueryClient, Set<() => void>>();
+
+/** A disconnected tab may still have a successful cached book. Let its
+ * guidance follow the existing reconnect signal without issuing a read. */
+export function observeResnapshot(client: QueryClient, listener: () => void) {
+  const listeners = resnapshotListeners.get(client) ?? new Set<() => void>();
+  resnapshotListeners.set(client, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function resnapshotPending(client: QueryClient, key: QueryKey) {
+  return resnapshotOwed.get(client)?.some((root) => partialMatchKey(key, root)) ?? false;
+}
 
 /** Records the roots `client`'s next socket `connect` will re-read; `null` says none are owed. */
 export function setResnapshotOwed(
@@ -95,6 +111,7 @@ export function setResnapshotOwed(
 ): void {
   if (keys === null) resnapshotOwed.delete(client);
   else resnapshotOwed.set(client, keys);
+  resnapshotListeners.get(client)?.forEach((listener) => listener());
 }
 
 // A later transport failure replaces query.error while TanStack keeps the private
@@ -150,10 +167,7 @@ function makeQueryClient() {
         // On, as TanStack's default, except for a key a resnapshot is owed on (`setResnapshotOwed`):
         // the socket's `connect` re-reads those, and an `online` read before it is thrown away. A
         // hook's own `refetchOnReconnect` still wins.
-        refetchOnReconnect: (query) =>
-          !(
-            resnapshotOwed.get(client)?.some((key) => partialMatchKey(query.queryKey, key)) ?? false
-          ),
+        refetchOnReconnect: (query) => !resnapshotPending(client, query.queryKey),
         retry: (failureCount, error) => {
           // 4xx never fixes itself by retrying (401 in particular must fail fast).
           if (isApiError(error) && error.status < 500) return false;

@@ -2902,6 +2902,7 @@ export const copy = {
   marketVoidContract: '무효(VOID) 시 YES·NO 계약당',
   marketOpenAt: '연 시각',
   marketResolvedResult: '결과',
+  marketConfirmedResult: '확정 결과',
   // 결과 확정 시각: 잠정 결과가 이의 기한을 지나 확정된 순간 — 판정 이의가 잡아 두었으면 마지막 기각 뒤(#175)
   // (주제 결과의 확정 시각과 같다, ADR-0095 결과 5).
   marketResolvedAt: '결과 확정 시각',
@@ -4267,6 +4268,12 @@ export const copy = {
   marketBookContract: '호가창 계약 선택',
   marketBookLimitAction: '지정가로 입력',
   marketBookLimitHint: '호가를 누르면 지정가만 입력됩니다. 주문은 제출되지 않습니다.',
+  marketBookNeitherSide: '현재 매도호가와 매수호가가 모두 없습니다.',
+  marketBookNoAsks: '현재 매도호가가 없어 바로 살 수 없습니다.',
+  marketBookNoBids: '현재 매수호가가 없어 바로 팔 수 없습니다.',
+  marketBookPartialBuy: '매도호가 수량이 부족해 매수 주문이 부분 체결될 수 있습니다.',
+  marketBookPartialSell: '매수호가 수량이 부족해 매도 주문이 부분 체결될 수 있습니다.',
+  marketBookWaitLimit: '지정가로 대기할 수 있습니다.',
   // 글자는 목록의 '더 보기'와 같지만 다시 읽지 않는다: 이미 받은 그 쪽의 가격대를 펼칠 뿐이라
   // (B2) 알릴 실패가 없고, 쪽 단위 목록을 훑는 load-more-failed.test.ts(`copy.loadMore`) 밖이다.
   marketBookShowAll: '더 보기',

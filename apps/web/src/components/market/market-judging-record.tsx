@@ -44,6 +44,29 @@ type Judgement = Market['judgingRecord']['versions'][number];
 type Pause = Market['judgingRecord']['pauses'][number];
 type Correction = NonNullable<Market['judgingRecord']['correction']>;
 
+// The notice and timeline must name the same published source (#461).
+export function JudgingSource({ source }: { source: Judgement['source'] }) {
+  return source ? (
+    <Stack gap="1" minW="0">
+      <Text fontSize="sm">
+        {source.priority === 0
+          ? copy.judgingPrimarySource
+          : `${copy.judgingFallbackSource} ${String(source.priority)}`}
+      </Text>
+      <ChakraLink
+        href={source.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        overflowWrap="anywhere"
+      >
+        {source.name || source.url}
+      </ChakraLink>
+    </Stack>
+  ) : (
+    copy.judgingNoSource
+  );
+}
+
 /**
  * Whether the record carries 144-9's line — 결과 확정 뒤의 판정 오류는 고객센터 이메일로 — on a
  * market whose result is confirmed (RESOLVED, SETTLING or SETTLED: where an operator registers a
@@ -399,25 +422,7 @@ function JudgementEntry({
           {MARKET_RESULT_LABEL[value.result]}
         </TextRow>
         <TextRow label={copy.judgingSource} id={`${id}-source`}>
-          {value.source ? (
-            <Stack gap="1">
-              <Text fontSize="sm">
-                {value.source.priority === 0
-                  ? copy.judgingPrimarySource
-                  : `${copy.judgingFallbackSource} ${String(value.source.priority)}`}
-              </Text>
-              <ChakraLink
-                href={value.source.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                overflowWrap="anywhere"
-              >
-                {value.source.name || value.source.url}
-              </ChakraLink>
-            </Stack>
-          ) : (
-            copy.judgingNoSource
-          )}
+          <JudgingSource source={value.source} />
         </TextRow>
         {value.fallbackReason !== null && (
           <TextRow label={copy.judgingFallbackReason} id={`${id}-fallback`}>

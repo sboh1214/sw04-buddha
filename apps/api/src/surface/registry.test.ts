@@ -875,6 +875,8 @@ describe('the public API document (static)', () => {
               'operation',
               'operationasof',
               'operationcontrolgeneration',
+              'controlwindowopen',
+              'makerstrategy',
               'trialcaplocked',
               'trialrequired',
               'trial',

@@ -13,8 +13,13 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { isPreCloseMarketStatus } from '@buddha/shared';
-import { useQueryClient } from '@tanstack/react-query';
-import { memo, useCallback, useState } from 'react';
+import {
+  focusManager,
+  onlineManager,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
+import { memo, useCallback, useState, useSyncExternalStore } from 'react';
 import { copy } from '@/copy';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useOrderBook } from '@/hooks/use-markets';
@@ -25,13 +30,14 @@ import {
   type OrderBookLevel,
 } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
-import { marketBookKey } from '@/lib/market-keys';
+import { marketBookKey, marketKey } from '@/lib/market-keys';
 import { bookClockCorrection, noteBookClose } from '@/lib/market-depth-live';
 import {
   BOOK_SIDES,
   type BookOutcome,
   type BookSide,
   type BookSideKey,
+  bookLiquidityHint,
   bookMoreLabel,
   bookReasonMessage,
   bookRereadAt,
@@ -39,7 +45,14 @@ import {
   depthLevels,
   hiddenLevelCount,
 } from '@/lib/order-book-view';
-import { type ListView, listView, restartQueries } from '@/lib/query-client';
+import type { OrderTerms } from '@/lib/order-panel';
+import {
+  type ListView,
+  listView,
+  observeResnapshot,
+  resnapshotPending,
+  restartQueries,
+} from '@/lib/query-client';
 import { type OrderPanelContextValue, useOrderPanel } from './order-panel-provider';
 
 /**
@@ -99,10 +112,42 @@ export function bookPanelControls(
   };
 }
 
+/** Silence actionable guidance when the cached depth might have missed changes.
+ * The table and its own reconnect/refresh behavior remain independent. */
+export function bookHintActive(client: QueryClient, marketId: string) {
+  return (
+    onlineManager.isOnline() &&
+    focusManager.isFocused() &&
+    !resnapshotPending(client, marketBookKey(marketId))
+  );
+}
+
+function useBookHintActive(client: QueryClient, marketId: string) {
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const network = onlineManager.subscribe(notify);
+      const visibility = focusManager.subscribe(notify);
+      const recovery = observeResnapshot(client, notify);
+      return () => {
+        network();
+        visibility();
+        recovery();
+      };
+    },
+    [client],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => bookHintActive(client, marketId),
+    () => false,
+  );
+}
+
 export function OrderBookSection({ marketId, market, now }: OrderBookSectionProps) {
   const queryClient = useQueryClient();
   const query = useOrderBook(marketId);
   const panel = useOrderPanel();
+  const active = useBookHintActive(queryClient, marketId);
   const [inspected, inspect] = useState<BookOutcome>(panel.state.input.outcome);
   // One state per side, each its own: opening YES 매수호가 opens nothing else, and its 접기 folds
   // it back to five. A re-read keeps them; a reload starts folded (ADR-0138).
@@ -132,6 +177,16 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
       view={staleDepth ? (query.isFetching ? 'pending' : 'failed') : listView(query)}
       book={query.data}
       {...bookPanelControls(panel, { outcome: inspected, onSelect: inspect })}
+      showLiquidityHint={
+        active &&
+        market?.status === 'open' &&
+        !market.publicReadRejected &&
+        market.id === query.data?.marketId &&
+        queryClient.getQueryState(marketKey(marketId))?.status === 'success' &&
+        query.fetchStatus === 'idle' &&
+        query.failureCount === 0
+      }
+      terms={panel.check.ok ? panel.check.terms : undefined}
       expanded={expanded}
       onToggle={toggleSide}
       onRetry={() => {
@@ -148,6 +203,8 @@ export interface OrderBookViewProps {
   outcome: BookOutcome;
   onSelect?: (outcome: BookOutcome) => void;
   onPrice?: OrderPanelContextValue['pickBookPrice'];
+  showLiquidityHint: boolean;
+  terms?: OrderTerms;
   expanded: Readonly<Record<BookSideKey, boolean>>;
   /** Opens a folded side or folds an open one: its 더 보기 and 접기 are one button. */
   onToggle: (key: BookSideKey) => void;
@@ -167,12 +224,18 @@ export function OrderBookView({
   outcome,
   onSelect,
   onPrice,
+  showLiquidityHint,
+  terms,
   expanded,
   onToggle,
   onRetry,
 }: OrderBookViewProps) {
   const contract = book?.contracts.find((entry) => entry.outcome === outcome);
   const pick = view === 'ready' ? onPrice : undefined;
+  const hint =
+    showLiquidityHint && pick && contract && book?.marketRejectReason === null
+      ? bookLiquidityHint(contract, terms)
+      : null;
   return (
     <Card.Root data-testid="market-order-book">
       <Card.Header>
@@ -240,6 +303,11 @@ export function OrderBookView({
           </Text>
         ) : contract ? (
           <Stack gap="3">
+            {hint && (
+              <Text fontSize="sm" role="status" data-testid="market-order-book-liquidity-hint">
+                {hint}
+              </Text>
+            )}
             {pick && (contract.asks.length > 0 || contract.bids.length > 0) && (
               <Text fontSize="sm" color="fg.muted">
                 {copy.marketBookLimitHint}

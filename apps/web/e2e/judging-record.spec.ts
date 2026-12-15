@@ -198,6 +198,14 @@ test.describe('공개 판정 기록 (#24)', () => {
       }
       const id = detailCopyTestId(page, 'market-judging-record');
       await expect(page.getByTestId(`${id}-version-1`)).toContainText(description1);
+      const summarySource = page.getByTestId('market-detail-judgement-source');
+      await expect(summarySource).toBeVisible();
+      await expect(summarySource).toContainText('대체 출처 1');
+      await expect(summarySource.getByRole('link', { name: '대체 발표 기관' })).toHaveAttribute(
+        'href',
+        'https://example.org/public-source',
+      );
+      await expect(page.getByTestId('market-detail-dispute-deadline')).toBeVisible();
       await expect(record.getByRole('link', { name: evidence1, exact: true })).toHaveAttribute(
         'href',
         evidence1,

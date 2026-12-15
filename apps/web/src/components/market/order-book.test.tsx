@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
+import { QueryClient, focusManager, onlineManager } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { type OrderBook, type OrderBookContract, type OrderBookLevel } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 import { type BookSideKey } from '@/lib/order-book-view';
-import { INITIAL_ORDER_PANEL } from '@/lib/order-panel';
-import { type ListView } from '@/lib/query-client';
+import { MARKET_BOOK_KEY } from '@/lib/market-keys';
+import { INITIAL_ORDER_PANEL, type OrderTerms } from '@/lib/order-panel';
+import { type ListView, observeResnapshot, setResnapshotOwed } from '@/lib/query-client';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { OrderBookView, bookPanelControls } from './order-book';
+import { OrderBookView, bookHintActive, bookPanelControls } from './order-book';
 
 /**
  * 호가창 (#122, ADR-0138) as drawn: `OrderBookView` from props alone, rendered to HTML (no effects
@@ -63,17 +65,23 @@ const draw = (
     expanded = FOLDED,
     outcome = 'YES',
     enabled = true,
+    active = true,
+    terms,
   }: {
     view?: ListView;
     expanded?: typeof FOLDED;
     outcome?: OrderBookContract['outcome'];
     enabled?: boolean;
+    active?: boolean;
+    terms?: OrderTerms;
   } = {},
 ) =>
   renderWithQueries(
     <OrderBookView
       view={view}
       book={book}
+      showLiquidityHint={active}
+      terms={terms}
       outcome={outcome}
       onSelect={enabled ? () => undefined : undefined}
       onPrice={enabled ? () => undefined : undefined}
@@ -265,6 +273,88 @@ describe('호가창 (#122)', () => {
     expect(byTestId(ready, `${BOOK_ID}-stale`)).toBeUndefined();
     expect(byTestId(ready, `${BOOK_ID}-pending`)).toBeUndefined();
     expect(byTestId(ready, `${BOOK_ID}-failed`)).toBeUndefined();
+  });
+});
+
+describe('public liquidity guidance (#461)', () => {
+  const id = 'market-order-book-liquidity-hint';
+  const oneSided = {
+    ...BOOK,
+    contracts: [
+      { ...YES, bestAskCoin: null, asks: [] },
+      { ...NO, bestBidCoin: null, bids: [] },
+    ],
+  };
+
+  it('offers a limit wait on the selected empty side without suggesting a market halt or naming a supplier', () => {
+    for (const [html, reason] of [
+      [draw(oneSided), copy.marketBookNoAsks],
+      [draw(oneSided, { outcome: 'NO' }), copy.marketBookNoBids],
+      [draw(EMPTY), copy.marketBookNeitherSide],
+    ] as const) {
+      const hint = byTestId(html, id);
+      expect(hint?.attributes.role).toBe('status');
+      expect(hint?.text).toBe(`${reason} 지정가로 대기할 수 있습니다.`);
+      expect(hint?.text).not.toMatch(/봇|보호|중단|종료|마감|마켓메이커|maker|bot/i);
+      expect(byTestId(html, `${BOOK_ID}-reason`)).toBeUndefined();
+      expect(byTestId(html, `${BOOK_ID}-select-yes`)?.attributes.disabled).toBeUndefined();
+    }
+    expect(byTestId(draw(BOOK), id)).toBeUndefined();
+  });
+
+  it('warns only above the full displayed side, accounting for limit prices, independently of expansion', () => {
+    const asks = Array.from({ length: 6 }, (_, index) => ({ priceCoin: 60 + index, qty: 2 }));
+    const book = { ...BOOK, contracts: [{ ...YES, asks }, NO] };
+    const buy = { outcome: 'YES', side: 'buy', timeInForce: 'ioc' } as const;
+    const hint = (terms: OrderTerms) => byTestId(draw(book, { terms }), id)?.text;
+    for (const qty of [10, 11, 12]) expect(hint({ ...buy, qty })).toBeUndefined();
+    const partial = `${copy.marketBookPartialBuy} ${copy.marketBookWaitLimit}`;
+    expect(hint({ ...buy, qty: 13 })).toBe(partial);
+    expect(hint({ ...buy, qty: 5, timeInForce: 'gtc', limitPriceCoin: 61 })).toBe(partial);
+    expect(hint({ ...buy, qty: 4, timeInForce: 'gtc', limitPriceCoin: 61 })).toBeUndefined();
+    expect(hint({ ...buy, qty: 4, side: 'sell' })).toContain(copy.marketBookPartialSell);
+    expect(hint({ ...buy, qty: 3, side: 'sell' })).toBeUndefined();
+    expect(hint({ ...buy, qty: 13, outcome: 'NO' })).toBeUndefined();
+    expect(hint({ ...buy, budgetCoin: '5000' })).toBeUndefined();
+  });
+
+  it('omits guidance while inactive, unable to trade or holding a previous answer', () => {
+    for (const html of [
+      draw(EMPTY, { enabled: false }),
+      draw(EMPTY, { active: false }),
+      ...(['not_open_yet', 'paused', 'closed'] as const).map((marketRejectReason) =>
+        draw({ ...EMPTY, marketRejectReason }),
+      ),
+      ...(['failed', 'pending', 'stale'] as const).map((view) => draw(EMPTY, { view })),
+    ])
+      expect(byTestId(html, id)).toBeUndefined();
+  });
+
+  it('suppresses guidance while offline, hidden or waiting for a fresh book on reconnect', () => {
+    const client = new QueryClient();
+    const notify = vi.fn();
+    const unsubscribe = observeResnapshot(client, notify);
+    const online = onlineManager.isOnline();
+    try {
+      onlineManager.setOnline(true);
+      focusManager.setFocused(true);
+      expect(bookHintActive(client, ID)).toBe(true);
+      onlineManager.setOnline(false);
+      expect(bookHintActive(client, ID)).toBe(false);
+      setResnapshotOwed(client, [MARKET_BOOK_KEY]);
+      onlineManager.setOnline(true);
+      expect(bookHintActive(client, ID)).toBe(false);
+      setResnapshotOwed(client, null);
+      expect(bookHintActive(client, ID)).toBe(true);
+      expect(notify).toHaveBeenCalledTimes(2);
+      focusManager.setFocused(false);
+      expect(bookHintActive(client, ID)).toBe(false);
+    } finally {
+      unsubscribe();
+      onlineManager.setOnline(online);
+      focusManager.setFocused(undefined);
+      client.clear();
+    }
   });
 });
 

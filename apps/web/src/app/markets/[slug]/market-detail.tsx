@@ -21,6 +21,7 @@ import type { Route } from 'next';
 import NextLink from 'next/link';
 import { type ReactNode } from 'react';
 import { SummaryFacts } from '@/components/market/core-rules';
+import { JudgingSource } from '@/components/market/market-judging-record';
 import { MarketTimeline } from '@/components/market/market-timeline';
 import { MarketSeriesOrTheme } from '@/components/market/market-series-or-theme';
 import { MarketShareButton } from '@/components/market/market-share-button';
@@ -66,6 +67,7 @@ import {
   statusNotice,
 } from '@/lib/market-detail';
 import { marketKey } from '@/lib/market-keys';
+import { personalPayout, type PayoutReading } from '@/lib/market-payout';
 import { marketStatusLabel } from '@/lib/market-status';
 import { serviceGuideHref } from '@/lib/service-guide';
 import { initialTickRange } from '@/lib/ticks';
@@ -186,6 +188,10 @@ export function MarketDetail({
   // the 매수 bar and an open sheet away with it (ADR-0048).
   const orderArea = showsOrderArea(data?.status);
 
+  const resultFirst = data?.status === 'provisional' || data?.status === 'settled';
+  const notice = data && (
+    <StatusNotice market={data} now={now} viewer={viewer} reading={position} />
+  );
   const summary = (
     <>
       <Stack gap="4" data-testid="market-summary">
@@ -229,8 +235,9 @@ export function MarketDetail({
           )
         ) : (
           <>
+            {resultFirst && notice}
             <MarketSummary market={data} />
-            <StatusNotice market={data} now={now} />
+            {!resultFirst && notice}
             {/* The '#이름' chips (#17), each its tag's search: the first of the two lines of links
                 out at the end of 요약, the themes' after it (market-tags.tsx). */}
             <MarketTags tags={data.tags} />
@@ -601,11 +608,9 @@ function MarketSummary({ market }: { market: Market }) {
 }
 
 /**
- * 상태별 안내 (PLAN 11.3), plus the one read-only fact a decided market carries: the 결과 —
- * YES·NO·무효 (`MARKET_RESULT_LABEL`), and no row while there is none (before a judgement, and on a
- * cancelled market). A settled market adds the line that says the payout has landed, a 잠정 결과 a
- * 판정 이의 holds why it waits (`statusNotice`). The 판정 record itself (note, evidence, instant,
- * the disputes' count and statuses) is #24's.
+ * 상태별 안내 (PLAN 11.3, #461). The public result comes first. A 잠정 결과 names
+ * the source of that publication, which may differ from the rule's primary source.
+ * A paid holder sees the same guarded, market-specific records as 지급·정산 (#459).
  *
  * A 잠정 결과 (#175, ADR-0104; #173 item 6: 기한과 접수 링크는 비로그인에게도 보인다) adds its 이의
  * 기한 row — the viewer's zone and the market's 판정 기준 시간대 (`DateTimeText`) — for as long as it
@@ -630,7 +635,17 @@ function MarketSummary({ market }: { market: Market }) {
  * The 결과 row is deliberately NOT gated on the status: it is the market's answer and PLAN 11.3
  * asks for it on a settled screen as much as on a resolved one.
  */
-export function StatusNotice({ market, now }: { market: Market; now?: number }) {
+export function StatusNotice({
+  market,
+  now,
+  viewer = 'unknown',
+  reading,
+}: {
+  market: Market;
+  now?: number;
+  viewer?: PersonalAreaView;
+  reading?: PayoutReading & { marketId: string };
+}) {
   const queryClient = useQueryClient();
   // At the deadline a held market publishes nothing: its label turns 판정 지연 on a fresh read. A
   // waiting correction holds one too (#176, ADR-0105), which the public market cannot tell apart
@@ -644,9 +659,24 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
   const reviewCame = useInstantReached(nextReviewWaitAt(delay), now, readAgain);
   const notice = statusNotice(market);
   if (notice === undefined) return null;
-  const deadline =
-    market.status === 'provisional' && !market.judgingRecordStale && !market.publicReadRejected
-      ? market.disputeDeadline
+  const current = !market.judgingRecordStale && !market.publicReadRejected;
+  const deadline = market.status === 'provisional' && current ? market.disputeDeadline : null;
+  const publication =
+    deadline === null
+      ? undefined
+      : market.judgingRecord.versions.find(
+          (item) =>
+            item.version === market.judgementVersion &&
+            item.result === market.resolvedResult &&
+            item.disputeDeadline === deadline,
+        );
+  const payout =
+    current &&
+    market.status === 'settled' &&
+    market.resolvedResult !== null &&
+    reading?.marketId === market.id &&
+    reading.status === market.status
+      ? personalPayout(viewer, reading)
       : null;
   const reviewPassed = delay !== null && (delay.nextReviewPassed || reviewCame);
   const resultRows = market.resolvedResult !== null || deadline !== null;
@@ -657,20 +687,25 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
     <Alert.Root status={notice.tone} role="status" data-testid="market-status-notice">
       <Alert.Indicator />
       <Alert.Content>
-        <Alert.Description>{notice.message}</Alert.Description>
-        {notice.detail !== undefined && (
-          <Alert.Description data-testid="market-status-notice-detail">
-            {notice.detail}
-          </Alert.Description>
-        )}
         {resultRows && (
           <DataList.Root orientation="horizontal" size="sm">
             {market.resolvedResult !== null && (
               <DataList.Item>
-                <DataList.ItemLabel>{copy.marketResolvedResult}</DataList.ItemLabel>
+                <DataList.ItemLabel>
+                  {market.status === 'settled'
+                    ? copy.marketConfirmedResult
+                    : market.status === 'provisional'
+                      ? copy.marketStatusProvisional
+                      : copy.marketResolvedResult}
+                </DataList.ItemLabel>
                 <DataList.ItemValue>
                   <HStack gap="2" flexWrap="wrap">
-                    <Text as="span" data-testid="market-detail-result">
+                    <Text
+                      as="span"
+                      fontSize="lg"
+                      fontWeight="bold"
+                      data-testid="market-detail-result"
+                    >
                       {MARKET_RESULT_LABEL[correction?.result ?? market.resolvedResult]}
                     </Text>
                     {correction !== null && (
@@ -684,6 +719,14 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
                       </ChakraLink>
                     )}
                   </HStack>
+                </DataList.ItemValue>
+              </DataList.Item>
+            )}
+            {publication && (
+              <DataList.Item alignItems="flex-start">
+                <DataList.ItemLabel>{copy.judgingSource}</DataList.ItemLabel>
+                <DataList.ItemValue minW="0" data-testid="market-detail-judgement-source">
+                  <JudgingSource source={publication.source} />
                 </DataList.ItemValue>
               </DataList.Item>
             )}
@@ -702,6 +745,22 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
               </DataList.Item>
             )}
           </DataList.Root>
+        )}
+        {payout?.kind === 'paid' && (
+          <Text
+            fontSize="lg"
+            fontWeight="bold"
+            overflowWrap="anywhere"
+            data-testid="market-detail-payout"
+          >
+            {copy.marketPayoutPaid} +{formatCoin(payout.amount)}
+          </Text>
+        )}
+        <Alert.Description>{notice.message}</Alert.Description>
+        {notice.detail !== undefined && (
+          <Alert.Description data-testid="market-status-notice-detail">
+            {notice.detail}
+          </Alert.Description>
         )}
         {delay !== null && (
           // Label above value below md, as the rules' rows: beside a 120px label column a reason of

@@ -1860,6 +1860,10 @@ test.describe('공개 호가와 견적 (#179)', () => {
       // sides, the other two as they were; 최근 체결 holds C's fills too (`market:trade`).
       await expectBookSide(visitorPage, 'yes-asks', []);
       await expectBookSide(visitorPage, 'yes-bids', [[30, 3]]);
+      const hint = visitorPage.getByTestId('market-order-book-liquidity-hint');
+      await expect(hint).toBeVisible();
+      await expect(hint).toContainText('지정가로 대기할 수 있습니다.');
+      await expect(hint).not.toContainText('봇');
       await chooseBookContract(visitorPage, 'no');
       await expectBookSide(visitorPage, 'no-bids', []);
       await expectBookSide(visitorPage, 'no-asks', [[70, 3]]);

@@ -31,6 +31,7 @@ import {
   adminMarketMakerMetricsOverviewSchema,
   adminMarketMakerMetricsSchema,
   adminMarketMakerSchema,
+  orderBookSchema,
   type AdminMarketMakerOperation,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
@@ -113,13 +114,21 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
   }
 
   async function expectPublicOnly(marketId: string) {
-    for (const url of [`/api/v1/markets/${marketId}`, `/api/v1/markets?ids=${marketId}`]) {
+    const book = `/api/v1/markets/${marketId}/book`;
+    for (const url of [`/api/v1/markets/${marketId}`, `/api/v1/markets?ids=${marketId}`, book]) {
       const response = await t.app.inject({ method: 'GET', url });
       expect(response.statusCode, response.body).toBe(200);
       expect(response.body).toContain(marketId);
       expect(response.body).not.toMatch(
-        /"(operation|controlGeneration|trialRequired|incidentKey|trial|trialCap|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
+        /"(operation|operationAsOf|operationControlGeneration|controlGeneration|controlWindowOpen|trialRequired|incidentKey|trial|trialCap|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly|makerStrategy)"|PRIVATE_RUN_ERROR/,
       );
+      if (url === book) {
+        // #461: constrained supply is still a trading market. Only public
+        // aggregate depth may inform the guidance, even on an empty book.
+        const data = response.json<{ data: unknown }>().data;
+        expect(data).toEqual(orderBookSchema.parse(data));
+        expect(data).toMatchObject({ marketId, marketRejectReason: null });
+      }
     }
   }
 
