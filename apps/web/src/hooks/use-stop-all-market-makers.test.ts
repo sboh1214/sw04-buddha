@@ -20,6 +20,26 @@ function setup() {
   return { client, done, sessionChanged, mismatch, options };
 }
 describe('global market maker stop (#422)', () => {
+  it('persists an emergency refusal even after the observer unmounts (#429)', async () => {
+    const { client, done, sessionChanged, mismatch } = setup();
+    const denied = vi.fn();
+    const error = new ApiError(403, { code: 'FORBIDDEN', message: 'revoked' });
+    const post = vi.spyOn(api, 'POST').mockRejectedValue(error);
+    const observer = new MutationObserver(
+      client,
+      stopAllOptions(client, done, sessionChanged, mismatch, denied),
+    );
+    try {
+      const unmount = observer.subscribe(() => undefined);
+      const attempt = observer.mutate(body);
+      unmount();
+      await expect(attempt).rejects.toBe(error);
+      expect(denied).toHaveBeenCalledOnce();
+    } finally {
+      post.mockRestore();
+      client.clear();
+    }
+  });
   it.each(['initially offline', 'offline event'])(
     'drops confirmations while %s and sends only a new confirmation after reconnect',
     async (mode) => {

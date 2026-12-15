@@ -5,7 +5,7 @@ import {
   RELEASE_SETTINGS,
 } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
-import { isMarketMakerRow } from './account-types.js';
+import { postedMakerQuote } from './beta-quotes.js';
 import type { Db } from './client.js';
 import { getReleaseSettings } from './release-settings.js';
 import { user } from './schema/index.js';
@@ -104,10 +104,7 @@ export async function readBetaQuality(tx: Tx, from: Date, to: Date) {
           AND (o.ended_at IS NULL OR o.ended_at>=o.expires_at))::text AS "expiredWithoutRenewal"
       FROM windows w JOIN orders o ON o.market_id=w.id
       JOIN ${user} ON ${user.id}=o.user_id
-      WHERE o.created_at>=w.starts AND o.created_at<w.ends AND ${isMarketMakerRow(user)}
-        AND o.time_in_force='gtc' AND o.status<>'rejected' AND o.cancel_reason IS DISTINCT FROM 'self_trade'
-        -- An immediately filled GTC never posted a quote.
-        AND (o.status<>'filled' OR EXISTS(SELECT 1 FROM fills f WHERE f.resting_order_id=o.id))
+      WHERE o.created_at>=w.starts AND o.created_at<w.ends AND ${postedMakerQuote}
     ), episodes AS (
       SELECT count(*) FILTER(WHERE e.state='protected')::text AS "protectionEntries",
         count(*) FILTER(WHERE e.state='trial')::text AS "trialApprovals",

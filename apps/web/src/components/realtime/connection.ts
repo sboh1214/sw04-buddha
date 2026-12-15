@@ -12,6 +12,9 @@ export type LiveConnection = {
 };
 export const ConnectionContext = createContext<LiveConnection | null>(null);
 
+// Separate from live status: a retryable socket is still disconnected for orders.
+export const ConnectionRetryContext = createContext<(() => void) | null>(null);
+
 export function useLiveConnection() {
   return useContext(ConnectionContext);
 }

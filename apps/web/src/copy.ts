@@ -4547,6 +4547,7 @@ export const copy = {
   orderSubmit: '주문 제출',
   orderDisconnected:
     '실시간 연결이 없어 주문 제출을 잠시 멈췄습니다. 연결이 돌아와도 자동으로 제출되지 않습니다.',
+  orderConnectionRetry: '연결 다시 확인',
   orderPendingDisconnected:
     '실시간 연결이 끊겼습니다. 보낸 주문은 자동으로 다시 제출되지 않습니다.',
   orderLastBookUpdate: '호가 마지막 갱신',
@@ -7032,9 +7033,9 @@ export const copy = {
   adminBetaSampled: '표본 {count}건 · 최대 {ms}ms',
   adminBetaSynthetic: '체결 후 화면 반영 지연 · 합성 시험',
   adminBetaSyntheticHint:
-    '시험 환경에서 배포용 빌드로 측정한 결과입니다. 회원 브라우저에서는 수집하지 않습니다.',
+    '시험 환경에서 배포용 빌드로 측정합니다. 결과는 배포할 때만 갱신됩니다. 회원 브라우저에서는 수집하지 않습니다.',
   adminBetaSyntheticCriteria:
-    '기간 중 마지막으로 공개한 시험입니다. 화면별로 체결 확정부터 표시까지 20건을 측정합니다. 호가 시험까지 모두 표본 누락 없이 p95가 1초 이하여야 통과합니다.',
+    '현재 배포본에 포함된 결과 중 선택한 기간에 공개된 가장 최근 시험을 표시합니다. 화면별로 체결 확정부터 표시까지 20건을 측정합니다. 호가 시험까지 모두 표본 누락 없이 p95가 1초 이하여야 통과합니다.',
   adminBetaSyntheticRun: '{at} (한국 시간) · 커밋 {commit}',
   adminBetaSyntheticPassed: '시험 통과',
   adminBetaSyntheticFailed: '시험 실패',

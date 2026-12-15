@@ -71,12 +71,28 @@ export function marketMakerLossAssessment(tx: Tx, replacing?: Replacement) {
 // audit, reconstruct both totals together even on a cache hit. Never
 // publish a partial sum as an observed peak.
 export async function observedMakerLosses(tx: Tx) {
+  const ownerId = await marketMakerAccountId(tx);
+  // readLosses starts at the funds accounts. Check the other direction
+  // against the same repeatable-read snapshot, using the maker's live-order
+  // and position indexes, so missing accounts cannot erase exposure.
+  if (ownerId !== null) {
+    const orphan = await tx.execute(sql`
+      SELECT 1 FROM (
+        SELECT market_id FROM public.orders WHERE user_id = ${ownerId}
+          AND status IN ('open', 'partially_filled')
+        UNION ALL
+        SELECT market_id FROM public.positions WHERE user_id = ${ownerId}
+          AND (NOT settled OR locked_qty <> 0)
+      ) exposure
+      WHERE NOT EXISTS (
+        SELECT 1 FROM public.ledger_accounts f WHERE f.kind = 'market_maker_funds'
+          AND f.market_id = exposure.market_id AND f.owner_id = ${ownerId}
+      ) LIMIT 1
+    `);
+    if (orphan.rows.length) return null;
+  }
   const sample = { held: 0n };
-  const result = await readLosses(
-    tx,
-    { kind: 'reservations', ownerId: await marketMakerAccountId(tx) },
-    sample,
-  );
+  const result = await readLosses(tx, { kind: 'reservations', ownerId }, sample);
   return result.complete ? { held: sample.held, reserved: result.reserved } : null;
 }
 
@@ -141,11 +157,11 @@ async function readLosses(tx: Tx, scope: Scope, sample?: { held: bigint }) {
       no: { outcome: no.outcome, settled: no.settled, qty: no.qty, lockedQty: no.lockedQty },
       invested: capital.invested,
       recovered: capital.recovered,
-      // #415. A cached or projected reservation could itself have been
-      // computed from two matching but corrupted mutable balance columns.
+      // #415 and #466. Matching mutable columns alone cannot prove the
+      // balance behind a budget decision or a permanent daily observation.
       // Subtract non-negative amounts to avoid overflow on a damaged book.
       invalidBalance:
-        scope.kind === 'budget'
+        scope.kind === 'budget' || sample !== undefined
           ? sql<boolean>`(${balances.accountId} IS NULL
             OR ${balances.availableCoin} <> ${balances.ledgerCoin} - ${balances.lockedCoin}
             OR ${balances.ledgerCoin} <> public.ledger_account_last_after(${funds.id}))`

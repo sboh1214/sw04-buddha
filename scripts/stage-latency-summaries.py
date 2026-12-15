@@ -14,6 +14,7 @@ PROJECTS = {"mobile-375": "mobile", "desktop-1280": "desktop"}
 EXPECTED = {"book": 40, "trade": 20}
 TARGET_MS = 1000
 MAX_ZIP = 64 * 1024
+DOWNLOAD_RESERVE_SECONDS = 10
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -91,8 +92,8 @@ def collect():
     require(os.environ.get("GITHUB_EVENT_NAME", "push") in ("push", "workflow_dispatch"))
     deadline = time.monotonic() + 30
 
-    def api(path):
-        remaining = deadline - time.monotonic()
+    def api(path, *, reserve=0):
+        remaining = deadline - reserve - time.monotonic()
         if remaining <= 0:
             raise TimeoutError()
         return subprocess.run(
@@ -113,7 +114,9 @@ def collect():
             run_id, sha = run["id"], run["head_sha"]
             require(integer(run_id, 1) and SHA.fullmatch(sha))
             name = "latency-summary-" + sha
-            listing = json.loads(api(f"runs/{run_id}/artifacts?name={name}&per_page=20"))
+            # Leave time for two full download attempts even if older listings stall.
+            path = f"runs/{run_id}/artifacts?name={name}&per_page=20"
+            listing = json.loads(api(path, reserve=DOWNLOAD_RESERVE_SECONDS))
             artifact, = (a for a in listing["artifacts"] if a["name"] == name)
             origin = artifact["workflow_run"]
             require(origin["id"] == run_id and origin["head_sha"] == sha and origin["head_branch"] == "main")
@@ -122,6 +125,8 @@ def collect():
             created = utc(artifact["created_at"])
             require(created <= now < utc(artifact["expires_at"]))
             candidates.append((created, artifact["id"], sha))
+        except TimeoutError:
+            break
         except Exception:
             # Optional evidence. Missing/expired runs must not expose CLI errors.
             continue
@@ -132,6 +137,8 @@ def collect():
             continue
         try:
             staged[sha] = summary(api(f"artifacts/{artifact_id}/zip"), sha, created)
+        except TimeoutError:
+            break
         except Exception:
             continue
         if len(staged) == 10:

@@ -5,7 +5,13 @@ import {
 } from '@buddha/shared';
 import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
-import { watchAssets, watchSignature, readPriorMakerWatch, readMakerWatch } from './maker-watch.js';
+import {
+  watchAssets,
+  watchSignature,
+  readPriorMakerWatch,
+  readMakerWatch,
+  isSettlementWatchFinding,
+} from './maker-watch.js';
 import { readSettlementWatch } from './settlement-watch.js';
 import { getReleaseSetting } from './release-settings.js';
 
@@ -27,6 +33,47 @@ export async function readAutoPausePolicy(tx: Tx) {
     (await getReleaseSetting(tx, RELEASE_SETTINGS, RECONCILIATION_AUTO_PAUSE_SETTING)).value ===
     true
   );
+}
+
+// Other details can start with a text holder ID, even one matching
+// the collateral account's numeric ID.
+const accountFindings = new Set<ReconciliationFinding['code']>([
+  'balance_missing',
+  'account_balance',
+  'account_ledger_copy',
+  'coin_lock',
+  'negative_coin',
+]);
+
+// Classify only the differences that actually triggered this audit's
+// alert. A previous watch alone cannot reveal an intervening repair by an
+// older worker. Keep category names, not holder IDs or balances, here.
+export function freshAssetCategories(
+  findings: readonly ReconciliationFinding[],
+  collateralId?: number,
+) {
+  const names = new Set<'asset' | 'settlement' | 'collateral'>();
+  for (const f of findings) {
+    if (
+      isSettlementWatchFinding(f) ||
+      [
+        'settlement_books',
+        'unexpected_settlement_records',
+        'settled_live_orders',
+        'duplicate_payout',
+      ].includes(f.code)
+    ) {
+      names.add('settlement');
+    } else if (
+      f.code.startsWith('pair_') ||
+      (collateralId !== undefined &&
+        accountFindings.has(f.code) &&
+        f.detail?.split(':')[0] === String(collateralId))
+    ) {
+      names.add('collateral');
+    } else names.add('asset');
+  }
+  return [...names].sort();
 }
 
 /** #423. Called under the same market and asset locks as the audit.
@@ -83,6 +130,7 @@ export async function marketWatch(
   }
   return {
     watch,
+    freshAssets,
     blocking: enabled ? extra : [],
     async notify(resultId: number, automaticPause: boolean) {
       for (const cause of fresh)

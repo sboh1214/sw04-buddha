@@ -1,5 +1,8 @@
+import { ChakraProvider } from '@chakra-ui/react';
 import { QueryObserver } from '@tanstack/react-query';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { ConnectionRetryContext } from '@/components/realtime/connection';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { panelHoldingSnapshot, sellableQueryOptions } from '@/hooks/use-orders-place';
 import { ApiError, api, isForAnotherAccount, type SellableContract } from '@/lib/api';
@@ -12,6 +15,8 @@ import {
   orderTermsOf,
 } from '@/lib/order-panel';
 import { byId, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
+import { system } from '@/theme/system';
+import { OrderConfirm } from './order-confirm';
 import { OrderPanel } from './order-panel';
 import type { OrderPanelContextValue } from './order-panel-provider';
 
@@ -171,6 +176,7 @@ describe('owner-bound sellable reads (#463)', () => {
 function draw(
   overrides: Partial<OrderPanelContextValue> = {},
   place: 'column' | 'sheet' = 'column',
+  retry: (() => void) | null = null,
 ) {
   const state = overrides.state ?? INITIAL_ORDER_PANEL;
   panel.mockReturnValue({
@@ -187,7 +193,11 @@ function draw(
     holdings: [yes, no],
     ...overrides,
   });
-  return renderWithQueries(<OrderPanel place={place} />);
+  return renderWithQueries(
+    <ConnectionRetryContext value={retry}>
+      <OrderPanel place={place} />
+    </ConnectionRetryContext>,
+  );
 }
 
 describe('order panel holdings (#463)', () => {
@@ -208,6 +218,68 @@ describe('order panel holdings (#463)', () => {
         'NO 중도 매도',
       );
       expect(byTestId(html, 'order-submit')).toBeUndefined();
+    },
+  );
+
+  it.each(['column', 'sheet'] as const)(
+    'keeps the warning, time and re-verification by the disabled %s submit',
+    (place) => {
+      const state = orderPanelReducer(INITIAL_ORDER_PANEL, {
+        type: 'openConfirm',
+        requestId: 'one',
+        accountId: 'buyer',
+        frozen: {
+          quotedAt: 0,
+          terms: { side: 'buy', outcome: 'YES', timeInForce: 'gtc', limitPriceCoin: 23, qty: 2 },
+          quote: {
+            protectedLimitPriceCoin: 23,
+            filledQty: 0,
+            filledAmountCoin: '0',
+            remainingQty: 2,
+            unspentCoin: null,
+            maxSpendCoin: '46',
+            feeCoin: '0',
+            status: 'open',
+            stop: 'no_quote',
+            rejectReason: null,
+            cancelReason: null,
+          },
+        },
+      });
+      const offline = { state, connected: false, lastBookUpdate: '13:42:01' };
+      const manual = vi.fn();
+      const html = draw(offline, place, manual);
+      const bar = byTestId(html, 'order-review-actions')!;
+      expect(bar.text).toContain('호가 마지막 갱신 13:42:01');
+      expect(bar.text).toContain('연결 다시 확인');
+      expect(testIdsStartingWith(html, 'order-disconnected')).toEqual(['order-disconnected']);
+      const warning = byTestId(html, 'order-disconnected')!;
+      expect(byTestId(html, 'order-submit')!.attributes).toMatchObject({
+        'aria-describedby': warning.attributes.id,
+        disabled: '',
+      });
+      expect(byTestId(html, 'order-connection-retry')!.attributes.type).toBe('button');
+      // Keep the full warning and retry in normal flow on short screens. Read the
+      // styles from the same confirmation before renderWithQueries strips them.
+      const full = renderToStaticMarkup(
+        <ChakraProvider value={system}>
+          <ConnectionRetryContext value={manual}>
+            <OrderConfirm place={place} closedId="closed" accountLineId="account" />
+          </ConnectionRetryContext>
+        </ChakraProvider>,
+      );
+      const selector = `.${bar.attributes.class ?? ''}{`;
+      const [short, tall] = full
+        .slice(full.indexOf(selector), full.indexOf('</style>', full.indexOf(selector)))
+        .split('@media (min-height: 40rem)');
+      expect(short).toContain('position:static;');
+      expect(tall).toContain(selector);
+      expect(tall).toContain('position:sticky;');
+      expect(manual).not.toHaveBeenCalled();
+      expect(byTestId(draw(offline, place), 'order-connection-retry')).toBeUndefined();
+      expect(
+        byTestId(draw({ state, connected: true }, place, manual), 'order-disconnected'),
+      ).toBeUndefined();
     },
   );
 

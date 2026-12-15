@@ -10,6 +10,7 @@ import {
 } from '@buddha/shared';
 import { InfiniteQueryObserver, QueryObserver, hydrate } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
+import { createAccountHandshake } from '@/components/realtime/account-handshake';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
 import { positionsKey } from '@/hooks/use-portfolio';
 import { balanceHistoryRound } from '@/hooks/use-wallet';
@@ -50,6 +51,7 @@ import {
   positionReopensMarket,
   sameChunk,
 } from './market-live';
+import { MY_MARKET_DISPUTE_KEY, myMarketDisputeKey } from './disputes';
 import { chartLayout } from './chart';
 import { cardLabels } from './market-card';
 import { applyCardBookSnapshot, cardBookRecovery, noteCardRoomGap } from './market-depth-live';
@@ -1722,8 +1724,11 @@ describe('the realtime provider’s resnapshot debt (ADR-0142 결정 2-21)', () 
     const paid = connect.indexOf('setResnapshotOwed(queryClient, null);');
     expect(resnapshot).toBeGreaterThan(-1);
     expect(paid).toBeGreaterThan(resnapshot);
-    // Once: never cleared ahead of the re-read, where an `online` in between would read twice.
-    expect(connect.split('setResnapshotOwed(').length).toBe(2);
+    // Keep private debt across an unverified connection. Public reads are paid already.
+    expect(connect).toMatch(
+      /if \(handshake && !handshake\.isVerified\(\)\)\s*setResnapshotOwed\(queryClient, PRIVATE_SNAPSHOT_KEYS\);\s*else setResnapshotOwed\(queryClient, null\);/,
+    );
+    expect(connect.indexOf('setResnapshotOwed(')).toBeGreaterThan(resnapshot);
   });
 
   it('sets it on a disconnect only for a bootstrapped socket that will reconnect', () => {
@@ -1737,14 +1742,84 @@ describe('the realtime provider’s resnapshot debt (ADR-0142 결정 2-21)', () 
       'const snapshotKeys =\n      identity === null ? SNAPSHOT_KEYS : [...SNAPSHOT_KEYS, ...PRIVATE_SNAPSHOT_KEYS];',
     );
     const resnapshot = effect.slice(effect.indexOf('const resnapshot = () => {'));
-    expect(resnapshot.slice(0, resnapshot.indexOf('\n    };'))).toContain(
-      'for (const queryKey of snapshotKeys) {',
+    const reads = resnapshot.slice(0, resnapshot.indexOf('\n    };'));
+    expect(reads).toContain('for (const queryKey of SNAPSHOT_KEYS) {');
+    expect(reads).toContain('handshake?.requestRecovery();');
+    expect(reads).not.toContain('PRIVATE_SNAPSHOT_KEYS');
+    expect(effect).toMatch(
+      /recover\(\) \{\s*for \(const queryKey of PRIVATE_SNAPSHOT_KEYS\) \{\s*void restartQueries\(queryClient, queryKey\);/,
     );
-    // Every debt names that one list.
+    // The union remains owed until connect, only private reads until verification.
     const owed = [...effect.matchAll(/setResnapshotOwed\(queryClient, ([^)]+)\)/g)].map(
       (match) => match[1],
     );
-    expect(new Set(owed)).toEqual(new Set(['snapshotKeys', 'null']));
+    expect(new Set(owed)).toEqual(new Set(['snapshotKeys', 'PRIVATE_SNAPSHOT_KEYS', 'null']));
+  });
+
+  it('gates the private part of every signal independently of public recovery (#463)', () => {
+    const guard = 'if (identity === null || !handshake?.acceptEvent()) return;';
+    for (const kind of ['balance', 'position', 'notification']) {
+      const start = effect.indexOf(`'user:${kind}': (raw: unknown) => {`);
+      const user = effect.slice(start, effect.indexOf('\n      },', start));
+      expect(start).toBeGreaterThan(0);
+      expect(user.indexOf(guard)).toBeGreaterThan(0);
+      expect(user.indexOf(guard)).toBeLessThan(user.indexOf('.safeParse(raw)'));
+    }
+    for (const [kind, check, firstPrivateCall] of [
+      ['book', 'isVerified', 'bookRestartsOwnOrders('],
+      ['status', 'acceptEvent', 'refreshMyMarketDisputeOnStatus('],
+    ] as const) {
+      const start = effect.indexOf(`'market:${kind}': (raw: unknown) => {`);
+      const signal = effect.slice(start, effect.indexOf('\n      },', start));
+      const gate = signal.indexOf(`if (!handshake?.${check}()) return;`);
+      expect(start).toBeGreaterThan(0);
+      expect(signal.indexOf('refreshBook(')).toBeGreaterThan(0);
+      expect(gate).toBeGreaterThan(signal.indexOf('refreshBook('));
+      expect(gate).toBeLessThan(signal.indexOf(firstPrivateCall));
+    }
+    expect(effect).toMatch(
+      /mismatch\(retry\) \{[^}]*cancelPrivateRounds\(\);[^}]*refreshSession\(\);/,
+    );
+    expect(socketHandler('disconnect')).toContain('cancelPrivateRounds();');
+  });
+
+  it('recovers a missed dispute decision only on a verified account, even at the same judgement version', async () => {
+    const roots = source.slice(source.indexOf('const PRIVATE_SNAPSHOT_KEYS = ['));
+    expect(roots.slice(0, roots.indexOf('] as const;'))).toContain('MY_MARKET_DISPUTE_KEY,');
+    const client = getQueryClient();
+    const key = myMarketDisputeKey(ID, TEST_ACCOUNT);
+    const pending = { judgementVersion: 1, dispute: { status: 'pending', retractable: true } };
+    const dismissed = { judgementVersion: 1, dispute: { status: 'dismissed', retractable: false } };
+    const read = vi.fn(() => Promise.resolve(dismissed));
+    client.setQueryData(key, pending);
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      staleTime: Infinity,
+      queryFn: read,
+    });
+    const stop = observer.subscribe(() => undefined);
+    const socket = { connected: true, id: 'one', disconnect: vi.fn(), connect: vi.fn() };
+    const handshake = createAccountHandshake(socket, TEST_ACCOUNT, vi.fn(), {
+      recover: () => void restartQueries(client, MY_MARKET_DISPUTE_KEY),
+      mismatch: vi.fn(),
+    });
+    try {
+      handshake.onReply({ socketId: 'one', matched: false });
+      expect(handshake.acceptEvent()).toBe(false); // market:status while anonymous
+      handshake.reset();
+      socket.id = 'two';
+      handshake.requestRecovery();
+      handshake.onReply({ socketId: 'one', matched: true });
+      expect(read).not.toHaveBeenCalled();
+      expect(observer.getCurrentResult().data).toEqual(pending);
+      handshake.onReply({ socketId: 'two', matched: true });
+      await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(dismissed));
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      handshake.reset();
+      stop();
+      client.clear();
+    }
   });
 
   it('owes it at a rebuilt socket’s start only after the tab connected once, and clears it with the socket', () => {

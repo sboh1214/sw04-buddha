@@ -14,7 +14,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { isHumanAccountSql, isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
-import { marketWatch, readAutoPausePolicy } from './reconciliation-watch.js';
+import { freshAssetCategories, marketWatch, readAutoPausePolicy } from './reconciliation-watch.js';
 import { makerWatchDueSql } from './maker-watch.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { transitionMarket } from './market-transitions.js';
@@ -512,6 +512,29 @@ async function checkMarket(
   };
 }
 
+// Even a passing audit can emit an alert for an unmatched early payout.
+// Persist the triggering categories alongside its watch on both paths.
+async function observeMarket(tx: Tx, check: MarketCheck, audit: AuditInput, autoPause: boolean) {
+  const { market, stats, books } = check;
+  const earlyPayout = market.status !== 'settling' && market.status !== 'settled' && stats.payout;
+  const observation = await marketWatch(
+    tx,
+    market.id,
+    audit.checkedAt,
+    audit.findings,
+    autoPause,
+    earlyPayout,
+  );
+  audit.facts.watch = observation.watch;
+  if (observation.freshAssets.length) {
+    audit.facts.newMismatchCategories = freshAssetCategories(
+      observation.freshAssets,
+      books.find((book) => book.kind === 'market_collateral')?.accountId,
+    );
+  }
+  return observation;
+}
+
 /** #426. Only the all-passing branch can commit. The caller aborts the
  * surrounding transaction on any mismatch, including a prior hold. */
 export async function reconcileTradingBatch(
@@ -546,16 +569,8 @@ async function checkTradingBatch(tx: Tx, ids: string[], actorId: string, autoPau
     // with immutable evidence or early payouts needs historical comparison.
     const { id } = check.market;
     if (check.stats.evidence || check.stats.payout) {
-      const observation = await marketWatch(
-        tx,
-        id,
-        at,
-        audit.findings,
-        autoPause,
-        check.stats.payout,
-      );
+      const observation = await observeMarket(tx, check, audit, autoPause);
       if (observation.blocking.length) return false;
-      audit.facts.watch = observation.watch;
       observed.set(id, observation);
     } else {
       audit.facts.watch = {
@@ -584,16 +599,13 @@ export async function runMarketReconciliation(
   await lockMarket(tx, marketId);
   // Snapshot once before any book reads or balance-lock waits.
   const autoPause = await readAutoPausePolicy(tx);
-  const [check] = await loadMarketChecks(tx, [marketId]);
-  const { market } = check!;
+  const check = (await loadMarketChecks(tx, [marketId]))[0]!;
+  const { market } = check;
   const at = await clockTimestamp(tx);
-  const audit = await checkMarket(tx, check!, options, at);
-  const earlyPayout =
-    market.status !== 'settling' && market.status !== 'settled' && check!.stats.payout;
-  const observation = await marketWatch(tx, marketId, at, audit.findings, autoPause, earlyPayout);
+  const audit = await checkMarket(tx, check, options, at);
+  const observation = await observeMarket(tx, check, audit, autoPause);
   const watchOnly = audit.findings.length === 0 && observation.blocking.length > 0;
   audit.findings.push(...observation.blocking);
-  audit.facts.watch = observation.watch;
   const result = await saveResult(tx, audit);
   const [legacy] = await tx
     .select({ id: marketPauses.id })

@@ -82,17 +82,52 @@ export function watchSignature(f: ReconciliationFinding) {
   return assetKey(f.code, f.detail ?? '', makerWatchDelta(f));
 }
 
+// Only the numeric pair checks from maker_watch_settlement use this
+// namespace. A text holder ID can itself be "settlement".
+export function isSettlementWatchFinding(f: ReconciliationFinding) {
+  return (
+    (f.code === 'pair_supply' || f.code === 'pair_ledger' || f.code === 'pair_collateral') &&
+    f.detail?.startsWith('settlement:') === true
+  );
+}
+
+// Pre-0124 checkMarketSettlementBooks checked all holdings before
+// validating any settlement record or the aggregate equations. Earlier
+// or unknown failures are inconclusive about a restored holding.
+function checkedHoldingQuantities(marketId: string, message: string) {
+  const prefix = `Market ${marketId} settlement: `;
+  if (!message.startsWith(prefix)) return false;
+  const reason = message.slice(prefix.length);
+  return (
+    reason === 'settlement record has no retired position' ||
+    reason === 'settlement record does not match its position or judgement' ||
+    reason === 'zero payout has a ledger entry' ||
+    reason === 'payout ledger does not match its settlement record' ||
+    reason === 'payout ledger has no settlement record' ||
+    reason === 'contract supply does not match pair collateral' ||
+    reason === 'payout claims do not exhaust pair collateral' ||
+    reason === 'collateral balance is missing' ||
+    /^collateral does not match the remaining [0-9]+ Coin payout$/.test(reason) ||
+    reason === 'collateral ledger does not match the remaining payout'
+  );
+}
+
 /** Old results can prove a repair even when some other check still
  * failed. A generic settlement or recall diagnostic alone cannot tell
  * whether its numeric discrepancy changed. Preserve it until cleared. */
-function oldSignatures(findings: ReconciliationFinding[], status: string | null) {
+function oldSignatures(marketId: string, findings: ReconciliationFinding[], status: string | null) {
   const signatures = new Set<string>();
   for (const f of findings) {
-    if (f.code === 'settlement_books') signatures.add('settlement');
-    else if (f.code === 'market_maker_recall') {
+    if (f.code === 'settlement_books') {
+      signatures.add('settlement');
+      if (!checkedHoldingQuantities(marketId, f.actual)) signatures.add('unchecked_retirement');
+    } else if (f.code === 'market_maker_recall') {
       if (f.actual === 'completed recall has remaining or inconsistent funds')
         signatures.add('recall');
     } else {
+      // Outside settlement, the old audit only counted permanent records.
+      // It could not check restored holdings whose settled flag was lost.
+      if (f.code === 'unexpected_settlement_records') signatures.add('unchecked_retirement');
       // A legacy settlement audit ignored nonzero retired quantities in its
       // supply check. It cannot prove a repair while those quantities remain.
       if (
@@ -106,6 +141,32 @@ function oldSignatures(findings: ReconciliationFinding[], status: string | null)
   }
   return signatures;
 }
+
+type LegacyAudit = {
+  findings: ReconciliationFinding[];
+  status: string | null;
+  yesQty: string | null;
+  noQty: string | null;
+};
+
+// All positions, including retired rows, contributed to these totals.
+// Quantities are nonnegative: a lower total rules out this exact holding
+// even when an old finding named the holder without specifying the side.
+function excludesRetiredQuantity(row: LegacyAudit, f: ReconciliationFinding) {
+  if (f.code !== 'retired_position') return false;
+  const total = f.detail?.endsWith(':YES')
+    ? row.yesQty
+    : f.detail?.endsWith(':NO')
+      ? row.noQty
+      : null;
+  return (
+    total !== null &&
+    /^\d+$/.test(total) &&
+    /^\d+$/.test(f.actual) &&
+    BigInt(total) < BigInt(f.actual)
+  );
+}
+
 function retainedByOldAudit(
   signatures: ReadonlySet<string>,
   f: ReconciliationFinding,
@@ -115,15 +176,17 @@ function retainedByOldAudit(
   // Earlier workers did not inspect individual payouts before SETTLING.
   // An immutable payout cannot become unmatched again after a permanent
   // binding. Its presence today proves the gap was never repaired.
-  if (f.detail?.startsWith('settlement:payout:')) return true;
-  if (
-    signatures.has('retired') &&
-    (f.detail === 'settlement:supply' ||
-      f.detail === 'settlement:principal' ||
-      f.detail === 'settlement:remaining')
-  )
-    return true;
-  if (f.detail?.startsWith('settlement:')) return signatures.has('settlement');
+  if (isSettlementWatchFinding(f)) {
+    if (f.detail?.startsWith('settlement:payout:')) return true;
+    if (
+      signatures.has('retired') &&
+      (f.detail === 'settlement:supply' ||
+        f.detail === 'settlement:principal' ||
+        f.detail === 'settlement:remaining')
+    )
+      return true;
+    return signatures.has('settlement');
+  }
   if (f.code === 'market_maker_recall') return signatures.has('recall');
   // A pre-0124 worker identified the holder only. Accept that evidence solely
   // for continuity through a rollback. New identities always include outcome.
@@ -180,15 +243,13 @@ export async function watchAssets(
   if (assets.length && boundary && (known.size || baseline.size)) {
     // Only the gap since the latest watch (or deployment), empty in the
     // normal case. Keep a signature only while every old audit carries it.
-    const { rows } = await reader.execute<{
-      findings: ReconciliationFinding[];
-      status: string | null;
-    }>(sql`
-      SELECT DISTINCT findings, facts->>'status' AS status FROM reconciliation_results
+    const { rows } = await reader.execute<LegacyAudit>(sql`
+      SELECT DISTINCT findings, facts->>'status' AS status,
+        facts->>'yesQty' AS "yesQty", facts->>'noQty' AS "noQty"
+      FROM reconciliation_results
       WHERE target_key='market:'||${marketId}::text AND id>${boundary}::bigint`);
-    // A pre-0124 audit saw a restored (settled=false) paid holding only
-    // as a settlement error. That generic error cannot prove a repair.
-    // Keep the exception scoped to permanent claims during a rollback.
+    // Scope the exception for inconclusive rollback evidence to the
+    // holder and outcome of a permanent claim.
     const recorded = new Set<string>();
     if (rows.length && assets.some((f) => f.code === 'retired_position')) {
       const records = await reader.execute<{ detail: string }>(sql`
@@ -197,16 +258,18 @@ export async function watchAssets(
       for (const record of records.rows) recorded.add(record.detail);
     }
     for (const row of rows) {
-      const retained = oldSignatures(row.findings, row.status);
+      const retained = oldSignatures(marketId, row.findings, row.status);
       for (const asset of assets) {
-        if (
-          asset.code === 'retired_position' &&
-          retained.has('settlement') &&
-          recorded.has(asset.detail ?? '')
-        )
-          continue;
         const key = watchSignature(asset);
-        if (retainedByOldAudit(retained, asset, key)) continue;
+        if (!excludesRetiredQuantity(row, asset)) {
+          if (
+            asset.code === 'retired_position' &&
+            retained.has('unchecked_retirement') &&
+            recorded.has(asset.detail ?? '')
+          )
+            continue;
+          if (retainedByOldAudit(retained, asset, key)) continue;
+        }
         baseline.delete(key);
         known.delete(key);
       }

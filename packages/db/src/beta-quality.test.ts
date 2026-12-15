@@ -5,6 +5,7 @@ import {
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS as generation,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+  MARKET_MAKER_PROTECTION_SETTINGS as flow,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
@@ -309,6 +310,49 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       expiredWithoutRenewal: '2',
     });
     expect(await read(instant(1), instant(6000))).toMatchObject({ botQuotes: '0' });
+  });
+
+  it('only counts the timed remainder that rested before protection withdrew both orders', async () => {
+    await openOrderIntake(t.db, { adminId });
+    await set(BOT_ORDER_TTL_SECONDS_SETTING, 60);
+    await set(flow.windowSeconds, 60, 'test');
+    await set(flow.minQty, 3, 'test');
+    await set(flow.biasBp, 8_000, 'test');
+    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+    const marketId = market.id;
+    const maker = await createMarketMakerAccount(t.db);
+    const member = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+    const take = async (qty: number, limitPriceCoin: number) => {
+      await placeTestOrder(t.db, {
+        marketId,
+        ownerId: member,
+        outcome: 'NO',
+        limitPriceCoin: 100 - limitPriceCoin,
+        qty,
+      });
+      const result = await placeTestOrder(t.db, {
+        marketId,
+        ownerId: maker,
+        limitPriceCoin,
+        qty: qty + 1,
+      });
+      if (result.kind !== 'placed') throw new Error(result.kind);
+      expect(result.order.filledQty).toBe(qty);
+      expect(result.order.expiresAt).toBeInstanceOf(Date);
+      return result;
+    };
+    const old = await take(1, 40);
+    expect(old.order.status).toBe('partially_filled');
+    const incoming = await take(2, 50);
+    expect([...incoming.cancelledBotOrderIds].sort()).toEqual(
+      [old.order.id, incoming.order.id].sort(),
+    );
+    expect(await read(market.openAt!, market.closeAt)).toMatchObject({
+      botQuotes: '1',
+      timedQuotes: '1',
+      expiredWithoutRenewal: '0',
+      protectionEntries: '1',
+    });
   });
 
   it('keeps a renewed quote in the original denominator without treating its eventual expiry as stale', async () => {

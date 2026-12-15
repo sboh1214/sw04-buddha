@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ledgerKeys, lockCoin, recordLedgerEntry } from './ledger.js';
 import {
   watchAssets,
+  watchSignature,
   readPriorMakerWatch,
   makerWatchDelta,
   makerWatchDueSql,
@@ -19,9 +20,10 @@ import {
 } from './maker-watch.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { renewMarketMakerOrders } from './market-maker-renewal.js';
-import { settleMarketPositions } from './market-settlement.js';
+import { checkMarketSettlementBooks, settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
 import {
+  reconcileTradingBatch,
   runMarketReconciliation,
   selectDueMarketReconciliationIds,
 } from './reconciliation-audit.js';
@@ -35,6 +37,7 @@ import {
   orders,
   positionSettlements,
   positions,
+  reconciliationResults,
 } from './schema/index.js';
 import { readSettlementWatch } from './settlement-watch.js';
 import {
@@ -186,7 +189,7 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
     },
   );
 
-  it.each(['enabled', 'disabled', 'legacy'])(
+  it.each(['enabled', 'disabled', 'legacy', 'batch'])(
     'detects an unmatched payout that exactly offsets a collateral surplus (%s)',
     async (mode) => {
       const { id, createdBy } = await createMarket(t.db);
@@ -212,7 +215,7 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
           status: 'test',
           value: true,
         });
-      if (mode !== 'disabled') await enable();
+      if (mode === 'enabled' || mode === 'legacy') await enable();
       if (mode !== 'legacy') await applyBaseline();
       const { entry } = await pay(id, await person(), 'offset-surplus');
       if (mode === 'legacy') await applyBaseline();
@@ -224,7 +227,27 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
       };
       expect(await readSettlementWatch(t.db, id)).toEqual([payout]);
       expect(await read(id)).toEqual(clear);
+      if (mode === 'batch') {
+        expect(await t.db.transaction((tx) => reconcileTradingBatch(tx, [id], createdBy))).toBe(
+          true,
+        );
+        const [saved] = await t.db
+          .select()
+          .from(reconciliationResults)
+          .where(eq(reconciliationResults.marketId, id));
+        expect(saved).toMatchObject({
+          passed: true,
+          findings: [],
+          facts: { newMismatchCategories: ['settlement'], watch: { settlement: [payout] } },
+        });
+        expect(await watchAlerts()).toMatchObject([
+          { params: { resultId: String(saved!.id), cause: 'asset_mismatch' } },
+        ]);
+      }
       const checked = await reconcile(id);
+      expect(checked.result.facts.newMismatchCategories).toEqual(
+        mode === 'batch' || mode === 'legacy' ? undefined : ['settlement'],
+      );
       const blocks = mode === 'enabled';
       expect(checked.result.findings).toEqual(blocks ? [payout] : []);
       expect(checked.result.passed).toBe(!blocks);
@@ -861,6 +884,162 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
       expect(await watchAlerts()).toMatchObject([
         { params: { marketId, cause: 'asset_mismatch' } },
       ]);
+    },
+  );
+
+  it.each([
+    'contract supply does not match pair collateral',
+    'settlement record does not match its position or judgement',
+  ])(
+    'rearms a restored paid holding when the rollback audit passed the holdings loop before reporting %s',
+    async (reason) => {
+      const { marketId, a, b } = await partialVoidSettlement();
+      const setHolding = (qty: number) =>
+        t.db
+          .update(positions)
+          .set({ qty, settled: qty === 0 })
+          .where(
+            and(
+              eq(positions.marketId, marketId),
+              eq(positions.userId, a),
+              eq(positions.outcome, 'YES'),
+            ),
+          );
+      await setHolding(1);
+      await t.asOwner("DELETE FROM positions WHERE market_id=$1 AND user_id=$2 AND outcome='YES'", [
+        marketId,
+        b,
+      ]);
+      await applyBaseline();
+      expect((await reconcile(marketId)).result.facts.watch).toMatchObject({ assets: [] });
+
+      // A's quantity was repaired. An old worker can still fail in
+      // record validation or in the subsequent aggregate checks.
+      await setHolding(0);
+      if (reason.startsWith('settlement record')) {
+        await t.db
+          .update(positions)
+          .set({ realizedPnlCoin: sql`${positions.realizedPnlCoin} + 1` })
+          .where(
+            and(
+              eq(positions.marketId, marketId),
+              eq(positions.userId, a),
+              eq(positions.outcome, 'YES'),
+            ),
+          );
+      }
+      const actual = `Market ${marketId} settlement: ${reason}`;
+      await expect(
+        t.db.transaction(async (tx) => {
+          const [market] = await tx.select().from(markets).where(eq(markets.id, marketId));
+          const holdings = await tx
+            .select()
+            .from(positions)
+            .where(eq(positions.marketId, marketId));
+          const records = await tx
+            .select()
+            .from(positionSettlements)
+            .where(eq(positionSettlements.marketId, marketId));
+          await checkMarketSettlementBooks(tx, market!, holdings, records, false, true);
+        }),
+      ).rejects.toThrow(actual);
+      const findings = [{ code: 'settlement_books', expected: 'reconciled', actual }];
+      await t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      VALUES('market','market:'||${marketId}::text,${marketId},'scheduled',false,clock_timestamp(),0,${JSON.stringify(findings)}::jsonb,'{"status":"settling"}')`);
+      await setHolding(1);
+      const repeated = await reconcile(marketId);
+      expect(repeated.result.facts.newMismatchCategories).toEqual(['asset']);
+      expect(repeated.result.facts.watch).toMatchObject({
+        assets: [
+          watchSignature({
+            code: 'retired_position',
+            detail: a + ':YES',
+            expected: '0',
+            actual: '1',
+          }),
+        ],
+      });
+      await reconcile(marketId);
+      expect(await watchAlerts()).toMatchObject([
+        { params: { marketId, cause: 'asset_mismatch' } },
+      ]);
+    },
+  );
+
+  it('preserves a restored paid holding through an old resolved audit that only counted permanent records', async () => {
+    const { marketId, a } = await partialVoidSettlement();
+    await t.db.update(markets).set({ status: 'resolved' }).where(eq(markets.id, marketId));
+    const holding = and(
+      eq(positions.marketId, marketId),
+      eq(positions.userId, a),
+      eq(positions.outcome, 'YES'),
+    );
+    await t.db
+      .update(positions)
+      .set({ qty: 2, settled: false, costBasisCoin: 100n })
+      .where(holding);
+    await applyBaseline();
+    const findings = [
+      { code: 'unexpected_settlement_records', expected: '0', actual: '1' },
+      { code: 'pair_collateral', expected: '300', actual: '200' },
+    ];
+    await t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      VALUES('market','market:'||${marketId}::text,${marketId},'scheduled',false,clock_timestamp(),0,${JSON.stringify(findings)}::jsonb,'{"status":"resolved"}')`);
+    const unchanged = await reconcile(marketId);
+    expect(unchanged.result.findings).toContainEqual({
+      code: 'retired_position',
+      detail: a + ':YES',
+      expected: '0',
+      actual: '2',
+    });
+    expect(unchanged.result.facts.watch).toMatchObject({ assets: [] });
+    expect(await watchAlerts()).toEqual([]);
+  });
+
+  it.each([0, 1, 2])(
+    'rearms a restored two-contract NO holding only when an old total excludes it (total=%i)',
+    async (previous) => {
+      const { marketId, a, b, bind } = await partialVoidSettlement();
+      await bind('NO');
+      await t.db.update(markets).set({ status: 'resolved' }).where(eq(markets.id, marketId));
+      const holding = (userId: string, outcome: 'YES' | 'NO') =>
+        and(
+          eq(positions.marketId, marketId),
+          eq(positions.userId, userId),
+          eq(positions.outcome, outcome),
+        );
+      // Isolate this NO quantity. All YES holdings and the paid claims
+      // stay the same across both audits.
+      await t.db.update(positions).set({ qty: 2 }).where(holding(b, 'YES'));
+      await t.db.update(positions).set({ qty: 0, costBasisCoin: 0n }).where(holding(b, 'NO'));
+      const restore = (qty: number) =>
+        t.db
+          .update(positions)
+          .set({ qty, settled: qty === 0 })
+          .where(holding(a, 'NO'));
+      await restore(2);
+      await applyBaseline();
+      const initial = await reconcile(marketId);
+      expect(initial.result.facts.watch).toMatchObject({ assets: [] });
+      await restore(previous);
+      // Pre-0124 counted the permanent records but didn't link them
+      // to a restored position with a missing settled flag.
+      const findings = initial.result.findings.filter((f) => f.code !== 'retired_position');
+      if (previous !== 2)
+        findings.push({ code: 'pair_supply', expected: '2', actual: String(previous) });
+      const facts = { status: 'resolved', yesQty: '2', noQty: String(previous) };
+      await t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      VALUES('market','market:'||${marketId}::text,${marketId},'scheduled',false,clock_timestamp(),0,${JSON.stringify(findings)}::jsonb,${JSON.stringify(facts)}::jsonb)`);
+      await restore(2);
+      const repeated = await reconcile(marketId);
+      expect(repeated.result.facts.newMismatchCategories).toEqual(
+        previous < 2 ? ['asset'] : undefined,
+      );
+      expect((await reconcile(marketId)).result.facts.newMismatchCategories).toBeUndefined();
+      expect(await watchAlerts()).toHaveLength(previous < 2 ? 1 : 0);
     },
   );
 
