@@ -81,13 +81,54 @@ export function myMarketDisputeQueryOptions(
   };
 }
 
+/**
+ * Disabling a standing does not cancel a refetch over cached data. Its late answer
+ * could clear a market:status invalidation while the observer is disabled, leaving
+ * an old decision fresh when the profile recovers. Cancel it and drop the old data.
+ */
+export function resetBlockedDisputeStanding(client: QueryClient, marketId: string) {
+  return client.resetQueries({
+    queryKey: myMarketDisputesKey(marketId),
+    predicate: (query) => !query.isActive(),
+  });
+}
+
+/**
+ * The session can confirm the same user while the cached profile is wrong or refused.
+ * Drop only this market's disabled standings before retrying both identity reads.
+ * Once they agree the enabled observer will ask for a new, owner-checked standing.
+ */
+export async function retryDisputeIdentity(
+  client: QueryClient,
+  marketId: string,
+  refetchSession: () => Promise<void>,
+) {
+  await resetBlockedDisputeStanding(client, marketId);
+  await Promise.allSettled([
+    refetchSession(),
+    client.refetchQueries({ queryKey: ME_QUERY_KEY, exact: true, type: 'active' }),
+  ]);
+}
+
 /** The submission screen's standing for `accountId`. `isPending` covers the session lookup too. */
 export function useMyMarketDispute(marketId: string, accountId: string | undefined) {
   const client = useQueryClient();
   const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
-  const options = myMarketDisputeQueryOptions(marketId, accountId, sessionPending ? null : session);
-  const query = useQuery(options);
   const mismatch = session && accountId && session.user.id !== accountId;
+  const identityBlocked = Boolean(
+    mismatch ||
+    isAccessRefusal(client.getQueryState(ME_QUERY_KEY)?.error) ||
+    readRefusal(client, ME_QUERY_KEY),
+  );
+  const options = myMarketDisputeQueryOptions(
+    marketId,
+    accountId,
+    sessionPending || identityBlocked ? null : session,
+  );
+  const query = useQuery(options);
+  useEffect(() => {
+    if (identityBlocked) void resetBlockedDisputeStanding(client, marketId);
+  }, [client, marketId, identityBlocked]);
   const refresh = mismatch ? accountId : isForAnotherAccount(query.error) ? query.error : null;
   const lastRefresh = useRef<unknown>(null);
   useEffect(() => {
@@ -97,8 +138,8 @@ export function useMyMarketDispute(marketId: string, accountId: string | undefin
   // A failed refetch keeps old data, even after an access refusal. A later
   // transport error or local mutation must not restore that private standing.
   const refused = Boolean(
+    identityBlocked ||
     isAccessRefusal(query.error) ||
-    readRefusal(client, ME_QUERY_KEY) ||
     readRefusal(client, options.queryKey) ||
     (query.data && query.data.accountId !== accountId),
   );
@@ -106,7 +147,9 @@ export function useMyMarketDispute(marketId: string, accountId: string | undefin
     ...query,
     data: options.enabled && !refused ? query.data : undefined,
     refused,
-    isPending: sessionPending || (session != null && query.isPending),
+    retry: () =>
+      identityBlocked ? retryDisputeIdentity(client, marketId, refetchSession) : query.refetch(),
+    isPending: sessionPending || (session != null && !refused && query.isPending),
     isLoggedIn: session != null,
   };
 }

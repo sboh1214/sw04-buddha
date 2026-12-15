@@ -12,7 +12,7 @@ import {
 import { myDisputesKey, myMarketDisputeKey } from '@/lib/disputes';
 import { isPrivateQueryKey, marketKey } from '@/lib/market-keys';
 import { getQueryClient, readRefusal } from '@/lib/query-client';
-import { ME_QUERY_KEY } from './use-me';
+import { ME_QUERY_KEY, fetchMe } from './use-me';
 import {
   type DisputePage,
   type RetractDisputeVariables,
@@ -20,7 +20,9 @@ import {
   myDisputesInfiniteQueryOptions,
   myMarketDisputeQueryOptions,
   refreshMyMarketDisputeOnStatus,
+  resetBlockedDisputeStanding,
   retractDisputeOptions,
+  retryDisputeIdentity,
   storeDispute,
   submitDisputeOptions,
 } from './use-disputes';
@@ -134,6 +136,72 @@ describe('the member’s 판정 이의 reads', () => {
       get.mockRestore();
     }
   });
+
+  it.each([401, 403, 'mismatch'] as const)(
+    're-reads both identities on manual retry after %s, then verifies a fresh standing',
+    async (block) => {
+      const client = getQueryClient();
+      seed(client, dispute());
+      const profile = new QueryObserver(client, {
+        queryKey: ME_QUERY_KEY,
+        queryFn: fetchMe,
+        retry: false,
+      });
+      const stopProfile = profile.subscribe(() => undefined);
+      const get = vi.spyOn(api, 'GET');
+      const accountId = block === 'mismatch' ? 'user-2' : 'user-1';
+      const standing = new QueryObserver(
+        client,
+        myMarketDisputeQueryOptions(MARKET, accountId, null),
+      );
+      const stopStanding = standing.subscribe(() => undefined);
+      const refreshSession = vi
+        .fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue(undefined);
+      try {
+        if (block === 'mismatch') {
+          client.setQueryData(ME_QUERY_KEY, me(accountId));
+        } else {
+          get.mockRejectedValueOnce(
+            refused(block, block === 401 ? 'UNAUTHENTICATED' : 'FORBIDDEN'),
+          );
+          await profile.refetch();
+          expect(readRefusal(client, ME_QUERY_KEY)?.status).toBe(block);
+        }
+        get.mockClear();
+        get.mockRejectedValueOnce(new Error('offline'));
+        await retryDisputeIdentity(client, MARKET, refreshSession);
+        expect(refreshSession).toHaveBeenCalledTimes(1);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(get).toHaveBeenCalledWith('/api/v1/me');
+        expect(client.getQueryData(MINE)).toBeUndefined();
+        expect(client.getQueryData(ME_QUERY_KEY)).toEqual(me(accountId));
+        if (block !== 'mismatch') expect(readRefusal(client, ME_QUERY_KEY)?.status).toBe(block);
+
+        get.mockResolvedValueOnce(answer(me('user-1')));
+        await retryDisputeIdentity(client, MARKET, refreshSession);
+        expect(refreshSession).toHaveBeenCalledTimes(2);
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(get).toHaveBeenLastCalledWith('/api/v1/me');
+        expect(client.getQueryData(ME_QUERY_KEY)).toEqual(me('user-1'));
+        expect(readRefusal(client, ME_QUERY_KEY)).toBeUndefined();
+        expect(client.getQueryData(MINE)).toBeUndefined();
+
+        // As on the screen, the verified session and profile enable the standing.
+        const fresh = { ...eligible, eligibility: 'no_fill' };
+        get.mockResolvedValueOnce(answer(fresh));
+        standing.setOptions(myMarketDisputeQueryOptions(MARKET, 'user-1', session));
+        await vi.waitFor(() => expect(client.getQueryData(MINE)).toEqual(fresh));
+        expect(get).toHaveBeenCalledTimes(3);
+      } finally {
+        stopStanding();
+        stopProfile();
+        get.mockRestore();
+        client.clear();
+      }
+    },
+  );
 
   it.each(['user-2', undefined])(
     'rejects a recovery response owned by %s before caching it',
@@ -342,6 +410,51 @@ describe('the deadline’s timer (useDisputeOpen)', () => {
 });
 
 describe('the standing after a market:status (refreshMyMarketDisputeOnStatus)', () => {
+  it('discards a pre-decision refetch even if the profile recovers without a manual retry', async () => {
+    const client = getQueryClient();
+    const pending = { ...eligible, eligibility: 'duplicate', dispute: dispute() };
+    const dismissed = { ...pending, dispute: dispute({ status: 'dismissed', retractable: false }) };
+    client.setQueryData(ME_QUERY_KEY, me('user-1'));
+    client.setQueryData(MINE, pending);
+    const profile = new QueryObserver(client, { queryKey: ME_QUERY_KEY, queryFn: fetchMe });
+    const active = myMarketDisputeQueryOptions(MARKET, 'user-1', session);
+    const standing = new QueryObserver(client, active);
+    const stopProfile = profile.subscribe(() => undefined);
+    const stopStanding = standing.subscribe(() => undefined);
+    const late = Promise.withResolvers<never>();
+    const get = vi
+      .spyOn(api, 'GET')
+      .mockReturnValueOnce(late.promise)
+      .mockRejectedValueOnce(refused(403, 'FORBIDDEN'))
+      .mockResolvedValueOnce(answer(me('user-1')))
+      .mockResolvedValueOnce(answer(dismissed));
+    try {
+      const started = standing.refetch();
+      await profile.refetch();
+      expect(readRefusal(client, ME_QUERY_KEY)?.status).toBe(403);
+      standing.setOptions(myMarketDisputeQueryOptions(MARKET, 'user-1', null));
+      await resetBlockedDisputeStanding(client, MARKET);
+
+      await refreshMyMarketDisputeOnStatus(client, MARKET);
+      late.resolve(answer(pending));
+      await started;
+      expect(invalidated(client, MINE)).toBe(true);
+      expect(client.getQueryData(MINE)).toBeUndefined();
+      expect(get).toHaveBeenCalledTimes(2);
+
+      await profile.refetch();
+      expect(readRefusal(client, ME_QUERY_KEY)).toBeUndefined();
+      standing.setOptions(active);
+      await vi.waitFor(() => expect(standing.getCurrentResult().data).toEqual(dismissed));
+      expect(get).toHaveBeenCalledTimes(4);
+    } finally {
+      stopStanding();
+      stopProfile();
+      get.mockRestore();
+      client.clear();
+    }
+  });
+
   it('asks again for the member’s standing on that market only — a decision is in no event', async () => {
     const queryClient = getQueryClient();
     const here = 'A1E1C0DE-0000-4000-8000-0000000000AA';
