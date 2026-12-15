@@ -313,7 +313,12 @@ async function loadMarketChecks(tx: Tx, ids: string[]) {
         .select({ id: user.id, profileId: profiles.userId, closedAt: profiles.closedAt })
         .from(user)
         .leftJoin(profiles, eq(profiles.userId, user.id))
-        .where(and(inArray(user.id, positiveOwners), isHumanAccountTypeSql(user.accountType)))
+        .where(
+          and(
+            sql`${user.id} = ANY(${sql.param(positiveOwners)}::text[])`,
+            isHumanAccountTypeSql(user.accountType),
+          ),
+        )
     : [];
   const closedOwners = new Set(
     people.filter((p) => p.profileId === null || p.closedAt !== null).map((p) => p.id),
@@ -509,6 +514,18 @@ export async function reconcileTradingBatch(
   if (!ids.length) return true;
   await lockMarkets(tx, ids, { batch: true });
   const autoPause = await readAutoPausePolicy(tx);
+  // Each evidence row binds a dozen values. Keep the parameter count and
+  // in-memory holdings bounded per audit pass. The caller rolls back all
+  // earlier passes when even the very last market fails.
+  const batchSize = 500;
+  for (let first = 0; first < ids.length; first += batchSize) {
+    if (!(await checkTradingBatch(tx, ids.slice(first, first + batchSize), actorId, autoPause)))
+      return false;
+  }
+  return true;
+}
+
+async function checkTradingBatch(tx: Tx, ids: string[], actorId: string, autoPause: boolean) {
   const checks = await loadMarketChecks(tx, ids);
   const at = await clockTimestamp(tx);
   const rows = [];

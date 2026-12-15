@@ -41,6 +41,7 @@ import {
 } from '@buddha/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ApprovalService } from '../approvals/approval.service.js';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
@@ -227,6 +228,11 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
     const proposal = { status: 'approved', value: 30, reason: '적용 기준 확인' };
     const submit = async (key: string) =>
       request(key, { ...proposal, expectedUpdatedAt: (await itemOf(key)).updatedAt });
+    const expectStaleWhileSupplyBusy = (id: string) =>
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('buddha:bot_supply'),1)`);
+        expectNotAllowed(await decide(id, 'approve', b), 'RELEASE_SETTING_NOT_ALLOWED', 'stale');
+      });
 
     it.each(MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => key))(
       'keeps %s stale when an intervening writer restores the exact prior state',
@@ -286,11 +292,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
           await get(`${BASE}/change-requests?status=pending`),
         );
         expect(listed).toMatchObject([{ id: pending.id, stale: true }]);
-        expectNotAllowed(
-          await decide(pending.id, 'approve', b),
-          'RELEASE_SETTING_NOT_ALLOWED',
-          'stale',
-        );
+        await expectStaleWhileSupplyBusy(pending.id);
         expect((await requestRows())[0]!.status).toBe('pending');
         expect(await snapshot()).toEqual(original);
       },
@@ -316,11 +318,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         })
         .returning();
       expect((await itemOf(ttl)).pendingRequest).toMatchObject({ id: pending!.id, stale: true });
-      expectNotAllowed(
-        await decide(pending!.id, 'approve', b),
-        'RELEASE_SETTING_NOT_ALLOWED',
-        'stale',
-      );
+      await expectStaleWhileSupplyBusy(pending!.id);
       expect((await decide(pending!.id, 'retract', a)).statusCode).toBe(200);
       expect(await rowOf(ttl)).toBeUndefined();
     });
@@ -336,6 +334,18 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         expect((await decide(next.id, 'reject', b)).statusCode).toBe(200);
         expectNotAllowed(await decide(next.id, 'approve', c), 'APPROVAL_NOT_ALLOWED', 'decided');
       });
+    });
+
+    it('reports a concurrent decision before a stale timing revision', async () => {
+      const pending = await submit(ttl);
+      await setReleaseSetting(t.db, { adminId: c.id, key: ttl, status: 'test', value: 40 });
+      let deciding!: Promise<Awaited<ReturnType<typeof decide>>>;
+      await t.db.transaction(async (tx) => {
+        await t.app.get(ApprovalService).reject(c.id, pending.id, '기준 재검토', tx);
+        deciding = Promise.resolve(decide(pending.id, 'approve', b));
+        await waitForLockWaiter(t.db.$client, 'stale approval waits for an uncommitted decision');
+      });
+      expectNotAllowed(await deciding, 'APPROVAL_NOT_ALLOWED', 'decided');
     });
 
     it('rechecks decisions when a requester retracts during the supply lock wait', async () => {
