@@ -17,6 +17,10 @@ const allowedImports = new Map([
       'loadSemanticInput',
       'lockArticleApprovals',
       'lockSemanticSettlement',
+      'planIssueDraft',
+      'reserveIssueDraft',
+      'finishIssueDraft',
+      'draftSlotAvailable',
       'readAutoGenerationCategories',
       'schema',
     ],
@@ -29,6 +33,10 @@ const allowedImports = new Map([
       'CLAUDE_GENERATION_SETTINGS',
       'INT4_MAX',
       'isFeedCredentialParam',
+      'isSportsText',
+      'issueDraftCandidateSchema',
+      'normalizeIssueDraftText',
+      'issueDraftOutputSchema',
       'RELEASE_SETTINGS',
       'SEMANTIC_WARNINGS',
       'semanticWarningSchema',
@@ -36,6 +44,7 @@ const allowedImports = new Map([
     ],
   ],
   ['drizzle-orm', ['and', 'eq', 'gte', 'lt', 'sql']],
+  ['@buddha/shared/public-http', ['publicUrl']],
 ]);
 
 const sourceName = (path: string) => path.replace(/^\.\//, '').replace(/\.js$/, '.ts');
@@ -203,6 +212,27 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         call.arguments[1]?.getText() !== (load ? 'input.runId' : 'runId') ||
         !ts.isAwaitExpression(call.parent) ||
         ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== (load ? 'admit' : 'run')
+      );
+    }
+    case 'planIssueDraft':
+    case 'reserveIssueDraft':
+    case 'draftSlotAvailable':
+    case 'finishIssueDraft': {
+      const allowed = {
+        planIssueDraft: ['tx', 'drafting.observation', 'options.fake'],
+        reserveIssueDraft: ['tx', 'input.runId', 'plan'],
+        draftSlotAvailable: ['tx', 'budget.at', 'options.fake'],
+        finishIssueDraft: ['tx', 'runId', 'candidate'],
+      }[node.text];
+      return (
+        node.getSourceFile().fileName !== sourceName(entryPoint) ||
+        !ts.isCallExpression(call) ||
+        call.expression !== node ||
+        call.arguments.length !== allowed.length ||
+        !call.arguments.every((arg, i) => arg.getText() === allowed[i]) ||
+        !ts.isAwaitExpression(call.parent) ||
+        ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !==
+          (node.text === 'finishIssueDraft' ? 'run' : 'admit')
       );
     }
     case 'lockArticleApprovals':
@@ -383,6 +413,14 @@ describe('generation authority (#433)', () => {
         'options',
         'task',
       ],
+      [
+        'runIssueDraft',
+        'db',
+        "{ runId, kind: 'draft', trigger: 'scheduled' }",
+        'options',
+        'undefined',
+        'drafting',
+      ],
     ]);
   });
 
@@ -440,6 +478,10 @@ describe('generation authority (#433)', () => {
     'const all = RELEASE_SETTINGS; all.values()',
     'const read = getReleaseSettings; read(tx, registry, settings)',
     'const read = lockArticleApprovals',
+    'const write = finishIssueDraft',
+    'async function run() { await finishIssueDraft(tx, runId, input) }',
+    'async function admit() { await reserveIssueDraft(tx, input.runId, input) }',
+    'async function admit() { await planIssueDraft(tx, input.observation, options.fake) }',
     'const read = loadSemanticInput',
     'const settle = lockSemanticSettlement',
     'async function admit() { await loadSemanticInput(tx, input.marketId) }',

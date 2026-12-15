@@ -57,9 +57,8 @@ export type SeedDraftEventFields = SeedScheduledEventFields;
 
 /**
  * Whether `event` is the seed's insert of a draft (ADR-0227): `created`, from none to `draft`,
- * payload `source` 'seed' — the admin create's payload is its body, which has no `source`, and
- * every other writer of a draft writes another type (`rejected`, `reverted`, `seed_withdrawn`,
- * `approval_released` leaves REVIEW).
+ * payload `source` 'seed'. Neither the admin create body nor an automation-generated draft
+ * (#441) has a `source` field. Other transitions to draft write a different event type.
  */
 export function isSeedDraftEvent(event: SeedDraftEventFields): boolean {
   return (

@@ -14,6 +14,8 @@ import { formatKst } from '@/lib/datetime';
 import { VALIDATION_CHECK_LABEL } from '@/lib/market-admin';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { MarketReviewScreen, ReviewScreenBody } from './market-review-screen';
+import { SubmitReviewButton } from '../../[id]/market-review-panel';
+import { LiquidityPanelBody } from '../../[id]/market-liquidity-panel';
 import {
   SemanticPreview,
   pollSemanticReview,
@@ -360,6 +362,50 @@ describe('optional Claude review (#440)', () => {
 });
 
 describe('ReviewScreenBody', () => {
+  it('shows the draft evidence in place of the placeholder and leaves discarded drafts locked', () => {
+    const generatedDraft = {
+      issueId: ID,
+      runId: ID,
+      lifecycleRevision: 1,
+      state: 'discarded' as const,
+      tagsPending: true,
+      themeSuggestion: '겨울',
+      proposedTags: ['눈'],
+      evidence: [
+        {
+          id: ID,
+          title: '첫눈 예보',
+          sourceName: '기상청',
+          url: 'https://www.weather.go.kr/',
+          publishedAt: SUBMITTED_AT,
+          collectedAt: SUBMITTED_AT,
+        },
+      ],
+      draftChecks: [],
+    };
+    const market: AdminMarket = {
+      ...inReview,
+      status: 'draft',
+      review: { ...inReview.review, pending: null },
+      generatedDraft,
+    };
+    const html = draw(market);
+    expect(byTestId(html, 'market-review-evidence-empty')).toBeUndefined();
+    expect(byTestId(html, `generated-evidence-${ID}`)?.text).toContain('첫눈 예보');
+    expect(byTestId(html, 'generated-draft-request')).toBeDefined();
+    expect(byTestId(html, 'market-semantic-request')).toBeUndefined();
+    expect(semanticTarget(market, THIRD)).toBeNull();
+    const settings = renderWithQueries(
+      <>
+        <SubmitReviewButton market={market} />
+        <LiquidityPanelBody market={market} operatorId={THIRD} onEdit={() => {}} />
+      </>,
+      [[ME_QUERY_KEY, { id: THIRD }]],
+    );
+    expect(isOff(settings, 'market-review-submit')).toBe(true);
+    expect(byTestId(settings, 'market-liquidity-edit')).toBeUndefined();
+    expect(byTestId(settings, 'market-liquidity-locked')?.text).toBe(copy.adminGeneratedLocked);
+  });
   it('draws the 사용자 노출 미리보기 first, then 근거, 자동 검증, 운영 설정 and 승인 (AC 1)', () => {
     const html = draw(withRun(runOf({})));
     expect(byTestId(html, 'market-review-screen')?.attributes['data-status']).toBe('review');

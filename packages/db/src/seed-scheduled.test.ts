@@ -16,6 +16,7 @@ import {
 import {
   SEED_SCHEDULED_PAYLOAD,
   SEED_WITHDRAWN_PAYLOAD,
+  isSeedDraftEvent,
   isSeedScheduledEvent,
   isSeedScheduledMarket,
   seedScheduledEventSql,
@@ -101,6 +102,15 @@ describe('the seed status event (ADR-0210)', () => {
       decision: 'ADR-0210',
     });
   });
+
+  it('keeps a generated draft out of both seed paths (ADR-0246)', () => {
+    const generated = event({
+      toStatus: 'draft',
+      payload: { runId: 'run', issueId: 'issue', primarySource: { name: 'seed' } },
+    });
+    expect(isSeedDraftEvent(generated)).toBe(false);
+    expect(isSeedScheduledEvent(generated)).toBe(false);
+  });
 });
 
 /**
@@ -130,23 +140,45 @@ describe('the writers of the seed events (ADR-0210, ADR-0227)', () => {
       .map((path) => relative(root, path).split('\\').join('/'))
       .sort();
 
-  it('writes created in the admin create and the seed, seed_scheduled nowhere (ADR-0227)', () => {
-    expect(writing(/type: 'created'/)).toEqual([
-      'apps/api/src/markets/market-admin.service.ts',
-      'packages/db/src/seed-display.ts',
-      'packages/db/src/seed.ts',
-    ]);
+  const generation = 'packages/db/src/draft-settlement.ts';
+  const draftWriters = [
+    'apps/api/src/markets/market-admin.service.ts',
+    generation,
+    'packages/db/src/seed-display.ts',
+    'packages/db/src/seed.ts',
+  ];
+
+  it('writes created in admin create, generation and seed, seed_scheduled nowhere', () => {
+    expect(writing(/type: 'created'/)).toEqual(draftWriters);
     expect(writing(/type: 'seed_scheduled'/)).toEqual([]);
     expect(writing(/type: 'seed_withdrawn'/)).toEqual(['packages/db/src/seed-scheduled.ts']);
   });
 
-  it('inserts no market SCHEDULED: the admin create and both seed steps write drafts (ADR-0227)', () => {
+  it('inserts no market SCHEDULED (ADR-0227, ADR-0246)', () => {
     expect(writing(/toStatus: 'scheduled'/)).toEqual([]);
-    expect(writing(/toStatus: 'draft'/)).toEqual([
-      'apps/api/src/markets/market-admin.service.ts',
-      'packages/db/src/seed-display.ts',
-      'packages/db/src/seed.ts',
-    ]);
+    expect(writing(/toStatus: 'draft'/)).toEqual(draftWriters);
+  });
+
+  it('links the generated draft to its one creation event without the seed marker', () => {
+    const source = readFileSync(join(root, generation), 'utf8');
+    const writes = source.match(/\.(?:insert|update|delete)\((?:markets|marketEvents)\)[^;]*;/g);
+    expect(writes).toHaveLength(3);
+    const [draft, created, link] = writes!;
+    expect(draft).toContain('.insert(markets)');
+    expect(draft).toContain("status: 'draft'");
+    expect(draft).toContain('openAt: null');
+    expect(draft).toContain('createdBy: actor');
+    expect(created).toContain('.insert(marketEvents)');
+    expect(created).toContain("type: 'created'");
+    expect(created).toContain("toStatus: 'draft'");
+    expect(created).toContain('actorId: actor');
+    expect(created).toContain('issueId: attempt.issueId');
+    expect(created).toContain('runId,');
+    expect(created).not.toMatch(/\bsource\b|SEED_DRAFT_PAYLOAD/);
+    expect(link).toContain('.update(markets)');
+    expect(link).toContain('statusEventId: event!.id');
+    expect(link).toContain('.where(eq(markets.id, marketId))');
+    expect(link).not.toMatch(/\bstatus\s*:/);
   });
 });
 

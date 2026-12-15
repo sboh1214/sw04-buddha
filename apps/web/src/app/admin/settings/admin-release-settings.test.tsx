@@ -112,6 +112,7 @@ describe('출시 설정 screen, 묶음별 승인 (#331, ADR-0175)', () => {
         shipped('grant.start_coin', { pendingRequest: request }),
         shipped('market_maker.concentration_top_n'),
         shipped('claude.monthly_usd'),
+        shipped('claude.daily_draft_limit'),
       ],
       [request],
       'admin-b',
@@ -128,6 +129,10 @@ describe('출시 설정 screen, 묶음별 승인 (#331, ADR-0175)', () => {
     expect(byTestId(html, 'release-setting-claude.monthly_usd')?.text).toContain(
       copy.adminReleaseSettingRuleClaude,
     );
+    const limit = byTestId(html, 'release-setting-claude.daily_draft_limit');
+    expect(limit?.text).toContain('일반 이슈 하루 초안 상한');
+    expect(limit?.text).toContain('10개는 설계 제안');
+    expect(limit?.text).toContain(copy.adminReleaseSettingRuleClaude);
   });
 
   it('offers another admin the approval and 반려, and its requester the retraction', () => {

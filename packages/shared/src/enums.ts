@@ -686,6 +686,8 @@ export const ADMIN_ACTION_TYPES = [
    */
   'market_approve',
   'market_semantic_review',
+  'market_draft_discard',
+  'market_draft_request',
   /** A 반려 (REVIEW → DRAFT): payload `{approvalId, rejectReason, reason}`. */
   'market_reject',
   /**

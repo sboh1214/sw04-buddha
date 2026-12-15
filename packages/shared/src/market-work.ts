@@ -85,6 +85,8 @@ export const MARKET_WORK_ACTION_KIND = {
   market_submit: 'other',
   market_approve: 'other',
   market_semantic_review: 'other',
+  market_draft_discard: 'other',
+  market_draft_request: 'other',
   market_reject: 'other',
   market_revert: 'other',
   market_reschedule: 'other',
@@ -224,7 +226,8 @@ export const isMarketWorkActionType = (type: string): type is MarketWorkActionTy
 
 /**
  * When a market event is read, and its kind (145-6: the worker's processing, actor '시스템').
- * - `system`: only with no actor. Every event an admin writes is the twin of an admin action in
+ * - `system`: with no actor, plus `created` by the automation account (#441), which has no
+ *   admin action. Every event an admin writes is the twin of an admin action in
  *   the same transaction (market-admin, market-pause, market-judgement, market-cancel services),
  *   and the history reads one source per fact — the action. With no actor: 예약 개장 `opened`,
  *   거래 마감 `closed` (a PAUSED market's too), 자동 취소 `cancelled`, 결과 확정 `resolved`, 지급
@@ -389,6 +392,8 @@ export const MARKET_WORK_ACTION_REASON: Readonly<
   market_submit: 'changed_items',
   market_approve: 'recorded',
   market_semantic_review: 'actor_time',
+  market_draft_discard: 'recorded',
+  market_draft_request: 'recorded',
   market_reject: 'recorded',
   market_revert: 'recorded',
   market_reschedule: 'recorded',
@@ -642,7 +647,8 @@ export const MARKET_WORK_RETRY_OUTCOMES = ['settled', 'failed'] as const;
 /**
  * One entry of a market's history, oldest first (145-5 "시각 순").
  * - `id`: opaque — `a:<admin action uuid>`, `e:<market event id>`, `s:<step>`;
- * - `actor`: the admin (nickname null for a closed account), or null for '시스템' (145-6);
+ * - `actor`: the admin (nickname null for a closed account), the draft author '자동 생성'
+ *   (#441), or null for '시스템' (145-6).
  * - `reason`/`reasonBasis`: 145-16 (`marketWorkReasonOf`);
  * - `details`: the stored payload without market snapshots (`marketWorkDetailsOf`), `{step}` for
  *   the step record; `changes`: the compared snapshot fields that moved;

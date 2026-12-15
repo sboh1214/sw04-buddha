@@ -49,6 +49,12 @@ export async function lockArticleApprovals(tx: Tx, approvalIds: readonly string[
   if (!approvalIds.length) return false;
   await lockObservation(tx, itemId);
   if (await existingIssue(tx, itemId)) return false;
+  return lockApprovedFeeds(tx, approvalIds);
+}
+
+// A draft uses evidence that has already been classified and attached.
+export async function lockApprovedFeeds(tx: Tx, approvalIds: readonly string[]) {
+  if (!approvalIds.length) return false;
   const ids = [...new Set(approvalIds)];
   const approvals = sourceArticleApprovals;
   const sources = allowedSources;

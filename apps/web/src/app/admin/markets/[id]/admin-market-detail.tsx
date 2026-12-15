@@ -112,6 +112,7 @@ import {
 } from '@/lib/related-markets';
 import { LONG_DELAY_SEPARATOR, longDelayText } from '@/lib/market-detail';
 import { isSeedScheduled, reviewReasonDraft } from '@/lib/market-review';
+import { generatedDraftLocked } from '@/lib/generated-draft';
 import { marketWorkPath } from '@/lib/market-work';
 import { timeZoneLabel } from '@/lib/time-zone';
 import { MarketFormFields } from '../market-form-fields';
@@ -656,7 +657,8 @@ function EditMarketCard({ market }: { market: AdminMarket }) {
   // turning from A to B in place drops what A typed, and the open market's confirmation with it.
   const operatorId = useOperatorId();
   const seed = isSeedScheduled(market);
-  const editable = isEditable(market.status) && !seed;
+  const locked = generatedDraftLocked(market);
+  const editable = isEditable(market.status) && !seed && !locked;
 
   return (
     <Card.Root>
@@ -665,7 +667,11 @@ function EditMarketCard({ market }: { market: AdminMarket }) {
           <Text fontWeight="semibold">{copy.adminMarketEdit}</Text>
           {!editable && (
             <Text fontSize="sm" color="fg.muted" data-testid="market-edit-locked">
-              {seed ? copy.adminMarketEditLockedSeed : copy.adminMarketEditLocked}
+              {locked
+                ? copy.adminGeneratedLocked
+                : seed
+                  ? copy.adminMarketEditLockedSeed
+                  : copy.adminMarketEditLocked}
             </Text>
           )}
           {editable && (market.status === 'review' || market.status === 'scheduled') && (
@@ -726,7 +732,8 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
   // past the open keeps its '—': nothing could confirm the zone there, its zone being a version
   // item a supplement alone changes (#80).
   const original = useMemo(() => marketToFormValues(market, categories), [market, categories]);
-  const editable = isEditable(market.status) && !isSeedScheduled(market);
+  const editable =
+    isEditable(market.status) && !isSeedScheduled(market) && !generatedDraftLocked(market);
   const draft = market.status === 'draft';
   // #404 (M15-D10): an approved market's save is confirmed first — a change of its content
   // releases the approval — and it may not be edited down to no tags, as the API holds.
@@ -841,7 +848,8 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
   });
 
   const submit = handleSubmit(async (values) => {
-    const body = toUpdateMarketBody(values, original);
+    if (!editable) return;
+    const body = toUpdateMarketBody(values, original, market.generatedDraft?.proposedTags);
     if (Object.keys(body).length === 0) {
       toaster.create({ type: 'info', title: copy.adminMarketNoChanges });
       return;
@@ -905,9 +913,11 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
         }
         confirmLabel={copy.save}
         loading={update.isPending}
-        confirmDisabled={operatorId === undefined || (asksReason && reason.error !== null)}
+        confirmDisabled={
+          operatorId === undefined || !editable || (asksReason && reason.error !== null)
+        }
         onConfirm={() => {
-          if (pending && operatorId !== undefined) {
+          if (editable && pending && operatorId !== undefined) {
             update.mutate({
               ...pending.body,
               ...(asksReason ? { reason: reason.reason } : {}),

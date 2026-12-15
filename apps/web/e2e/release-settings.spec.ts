@@ -113,6 +113,7 @@ const CONCENTRATION_ITEM = [
 ] as const;
 const BOT_ORDER_TTL_KEY = 'realtime.bot_order_ttl_seconds';
 const CLAUDE_KEYS = ['claude.enabled', 'claude.model', 'claude.daily_usd', 'claude.monthly_usd'];
+const DRAFT_LIMIT_KEY = 'claude.daily_draft_limit';
 
 const TRADING_ANOMALY_KEYS = [
   'trading_anomaly.pair_min_fills',
@@ -173,6 +174,7 @@ const SHIPPED_KEYS = [
   ...TRADING_ANOMALY_KEYS,
   ...PRICE_ALERT_ITEMS.map(([key]) => key),
   ...CLAUDE_KEYS,
+  DRAFT_LIMIT_KEY,
   ...RETENTION_ITEMS.map(([key]) => key),
 ];
 
@@ -209,7 +211,7 @@ test.describe('출시 설정 (#170)', () => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(46);
+    expect(SHIPPED_KEYS).toHaveLength(47);
     for (const key of CLAUDE_KEYS) {
       expect(items.find((item) => item.key === key)).toMatchObject({
         approval: { group: 'claude' },
@@ -217,6 +219,12 @@ test.describe('출시 설정 (#170)', () => {
         unit: key.endsWith('_usd') ? 'USD' : null,
       });
     }
+    expect(items.find((entry) => entry.key === DRAFT_LIMIT_KEY)).toMatchObject({
+      label: '일반 이슈 하루 초안 상한',
+      unit: '개',
+      approval: { group: 'claude' },
+      valueSchema: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
+    });
     const ttl = items.find((entry) => entry.key === BOT_ORDER_TTL_KEY);
     expect(ttl).toMatchObject({
       label: '봇 주문 유효기간',

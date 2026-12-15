@@ -28,6 +28,7 @@ import {
 import { useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
+import { generatedDraftLocked } from '@/lib/generated-draft';
 import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
@@ -56,7 +57,7 @@ import {
 import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
-type LiquidityMarket = Pick<AdminMarket, 'status' | 'liquidity'>;
+type LiquidityMarket = Pick<AdminMarket, 'status' | 'liquidity' | 'generatedDraft'>;
 
 /** Admin-only settings; the chosen form is discarded when the operator changes. */
 export function MarketLiquidityPanel({ market }: { market: AdminMarket }) {
@@ -141,7 +142,8 @@ export function LiquidityPanelBody({
   seedScheduled?: boolean;
 }) {
   const { current, openedVersion, history } = market.liquidity;
-  const editable = canEditLiquidity(market.status, seedScheduled);
+  const locked = generatedDraftLocked(market);
+  const editable = !locked && canEditLiquidity(market.status, seedScheduled);
   return (
     <Card.Root data-testid="market-liquidity">
       <Card.Body gap="4">
@@ -196,9 +198,11 @@ export function LiquidityPanelBody({
         )}
         {!editable && (
           <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-locked">
-            {market.status === 'scheduled'
-              ? copy.marketLiquidityLocked
-              : copy.marketLiquidityOpenedLocked}
+            {locked
+              ? copy.adminGeneratedLocked
+              : market.status === 'scheduled'
+                ? copy.marketLiquidityLocked
+                : copy.marketLiquidityOpenedLocked}
           </Text>
         )}
         {/* #404 (M15-D10): a save on an approved market releases the approval. */}
@@ -367,12 +371,14 @@ export function LiquidityDialog({
   const queryClient = useQueryClient();
   const sessionChanged = useSessionChanged();
   const baseVersion = base?.version ?? null;
-  const changed = liquidityVersionChanged(
-    openedStatus,
-    market.status,
-    market.liquidity.current?.version ?? null,
-    baseVersion,
-  );
+  const changed =
+    generatedDraftLocked(market) ||
+    liquidityVersionChanged(
+      openedStatus,
+      market.status,
+      market.liquidity.current?.version ?? null,
+      baseVersion,
+    );
   const draft = liquidityDraft(
     text,
     reason,

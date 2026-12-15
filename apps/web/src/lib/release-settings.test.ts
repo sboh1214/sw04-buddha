@@ -458,7 +458,13 @@ describe('releaseSettingApprovalSummary (#331)', () => {
     expect(summary('market.dispute_window')).toBe(copy.adminReleaseSettingRuleDisputeWindow);
     expect(summary('market.lead_close_gap')).toBe(copy.adminReleaseSettingRuleNoDirection);
     expect(summary('market_maker.halt_at_bp')).toBe(copy.adminReleaseSettingRuleStage);
-    for (const key of ['claude.enabled', 'claude.model', 'claude.daily_usd', 'claude.monthly_usd'])
+    for (const key of [
+      'claude.enabled',
+      'claude.model',
+      'claude.daily_usd',
+      'claude.monthly_usd',
+      'claude.daily_draft_limit',
+    ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleClaude);
     // 봇 운영 (#411, #424, M15-Q7): one admin with a reason, either way.
     for (const key of [
@@ -476,6 +482,19 @@ describe('releaseSettingApprovalSummary (#331)', () => {
 });
 
 describe('releaseSettingChangePreview (#331)', () => {
+  it('starts with an empty draft count and previews direct approval by one admin (#441)', () => {
+    const limit = shipped('claude.daily_draft_limit', { unit: '개', valueSchema: INTEGER });
+    expect(releaseSettingFormDefaults(limit).value).toBe('');
+    expect(
+      releaseSettingChangePreview({ status: 'approved', value: '10' }, limit, [limit]),
+    ).toMatchObject({
+      path: 'one_admin',
+      basis: 'claude',
+      approvedHint: false,
+      blocked: false,
+    });
+  });
+
   it('previews approval, increases and clearing of a Claude limit as one admin (#432)', () => {
     const cap = shipped('claude.daily_usd', {
       status: 'approved',

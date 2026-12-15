@@ -19,6 +19,7 @@ import {
   changeMarketAssignedAdminBodySchema,
   changePriceProtectionBodySchema,
   createMarketBodySchema,
+  draftGenerationBodySchema,
   expectedAccountBodySchema,
   expectedAccountQuerySchema,
   adminMarketSummarySchema,
@@ -39,6 +40,7 @@ import {
   type ChangeMarketAssignedAdminBody,
   type ChangePriceProtectionBody,
   type CreateMarketBody,
+  type DraftGenerationBody,
   type ExpectedAccountBody,
   type ExpectedAccountQuery,
   type AdminMarketSummary,
@@ -310,6 +312,25 @@ export class AdminMarketsController {
     return this.markets.update(admin.id, id, fields);
   }
 
+  @Post(':id/draft-generation')
+  @HttpCode(204)
+  @ApiOperation({
+    operationId: 'adminChangeDraftGeneration',
+    summary:
+      'Discard the current generated draft or request a replacement after rejection or discard. The next eligible observation supplies the evidence',
+  })
+  @ApiResponse({ status: 204, description: 'Draft decision recorded' })
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
+  adminChangeDraftGeneration(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: draftGenerationBodySchema }) body: DraftGenerationBody,
+  ): Promise<void> {
+    const { expectedAccountId, ...decision } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.markets.changeDraftGeneration(admin.id, id, decision);
+  }
+
   @Post(':id/semantic-review')
   @HttpCode(204)
   @ApiOperation({
@@ -380,6 +401,7 @@ export class AdminMarketsController {
       'again, then the automatic validation of that version: an error refuses it whatever is ' +
       'sent, warnings require a warningReason and changing findings need acknowledgement. A ' +
       'potentially known result also requires resultUnconfirmed and resultUnconfirmedReason. ' +
+      'For pending generated tags include the exact ordered tag list in generatedTags. ' +
       'openTiming chooses the open: immediate ' +
       '(the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ' +
       'ahead of the decision, before the close and before the event deadline and the ' +

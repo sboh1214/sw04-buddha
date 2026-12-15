@@ -5,6 +5,13 @@ import {
   loadSemanticInput,
   lockArticleApprovals,
   lockSemanticSettlement,
+  planIssueDraft,
+  reserveIssueDraft,
+  finishIssueDraft,
+  draftSlotAvailable,
+  type DraftObservation,
+  type DraftPlan,
+  type DraftDeferral,
   readAutoGenerationCategories,
   schema,
   type Db,
@@ -22,9 +29,11 @@ import {
   classificationSchema,
   CLAUDE_MAX_OUTPUT_TOKENS,
   CLAUDE_PROMPT_VERSION,
+  DRAFT_PROMPT_VERSION,
   isValidClaudeRequest,
   prepareArticleClassification,
   prepareSemanticValidation,
+  prepareIssueDraft,
   SEMANTIC_PROMPT_VERSION,
   type ClassificationInput,
   type ClassificationResult,
@@ -50,8 +59,11 @@ type ArticleTask = (
   active: (() => boolean) | undefined;
 };
 type RunResult = { runId: string; status: Status; classification?: ClassificationResult };
+type DraftTask = { observation: DraftObservation; active: () => boolean };
 const deferred = { status: 'deferred' } as const;
-type ArticleResult = RunResult | ({ runId: string } & typeof deferred);
+type Deferred = typeof deferred & { scope?: DraftDeferral };
+const stopScan = { ...deferred, scope: 'scan' } as const;
+type ArticleResult = RunResult | ({ runId: string } & Deferred);
 const USD_E7 = 10_000_000n;
 const centsToUnits = (usd: number) => BigInt(Math.round(usd * 100)) * (USD_E7 / 100n);
 
@@ -149,9 +161,10 @@ async function admit(
   input: ClaudeGenerationJobData,
   options: Options,
   task?: ArticleTask,
+  drafting?: DraftTask,
 ): Promise<
   | { status: Status }
-  | typeof deferred
+  | Deferred
   | {
       model: ClaudeModel;
       semantic: boolean;
@@ -161,7 +174,7 @@ async function admit(
 > {
   // A slot can expire while queued for the spend or source locks. Leave the
   // stable article ID unclaimed so the next scan can submit a fresh body.
-  const inactive = () => task?.active?.() === false;
+  const inactive = () => task?.active?.() === false || drafting?.active() === false;
   await lockBudget(tx);
   if (inactive()) return deferred;
   const [previous] = await tx
@@ -169,6 +182,15 @@ async function admit(
     .from(runs)
     .where(eq(runs.id, input.runId));
   if (previous) return { status: previous.status };
+  let plan: DraftPlan | null = null;
+  if (drafting) {
+    const result = await planIssueDraft(tx, drafting.observation, options.fake);
+    if (inactive()) return stopScan;
+    if (typeof result === 'string') return { ...deferred, scope: result };
+    plan = result;
+  }
+  // A draft's source, category and issue waits are over, and its five
+  // settings are pinned. Decide authorization only now, before reserving.
   const at = await clockTimestamp(tx);
   const { enabled, model, dailyUsd, monthlyUsd } = CLAUDE_GENERATION_SETTINGS;
   const [on, selected, day, month] = await getReleaseSettings<boolean | string | number>(
@@ -185,11 +207,13 @@ async function admit(
     trigger: input.trigger,
     model: chosen,
     fake: options.fake,
-    promptVersion: semantic
-      ? SEMANTIC_PROMPT_VERSION
-      : task === undefined
-        ? CLAUDE_PROMPT_VERSION
-        : ARTICLE_PROMPT_VERSION,
+    promptVersion: drafting
+      ? DRAFT_PROMPT_VERSION
+      : semantic
+        ? SEMANTIC_PROMPT_VERSION
+        : task === undefined
+          ? CLAUDE_PROMPT_VERSION
+          : ARTICLE_PROMPT_VERSION,
     startedAt: at,
   };
   async function skip(
@@ -201,6 +225,9 @@ async function admit(
       .values({ ...base, status, reservedUsdE7: 0n, costUsdE7: 0n, finishedAt: at });
     return { status };
   }
+  // A generic queue message has neither a fresh body nor a grant. It
+  // cannot spend money on a category-only call disguised as a draft.
+  if (input.kind === 'draft' && !drafting) return skip('invalid_input');
   if (
     !(options.fake || options.apiKey?.trim()) ||
     on?.status !== 'approved' ||
@@ -211,7 +238,7 @@ async function admit(
     typeof day.value !== 'number' ||
     typeof month.value !== 'number'
   )
-    return skip('disabled');
+    return drafting ? stopScan : skip('disabled');
 
   // Revocation while waiting on the spend lock must stop dispatch. Hold the sources
   // through reservation, never across the provider call.
@@ -223,7 +250,9 @@ async function admit(
   if (inactive()) return deferred;
 
   let send: ((options: Options) => Promise<ClaudeReply>) | null;
-  if (semantic) {
+  if (plan) {
+    send = prepareIssueDraft(plan.categories, plan.evidence);
+  } else if (semantic) {
     // A manual validation is never a category job. Recheck consent and the
     // stored version under the market lock, held only through reservation.
     const vetted = await loadSemanticInput(tx, input.runId);
@@ -241,7 +270,7 @@ async function admit(
         ? (options: Options) => callClaude(request, options)
         : null;
   }
-  if (!send) return skip('invalid_input');
+  if (!send) return drafting ? { ...deferred, scope: 'observation' } : skip('invalid_input');
 
   const budget: Budget = {
     // A market or source lock may have put admission in the next KST day.
@@ -252,9 +281,17 @@ async function admit(
   };
   // The tokenizer is the provider's. Bound usage by its context window, not a local estimate.
   const reservedUsdE7 = claudeCostUsdE7(chosen, 1_000_000, CLAUDE_MAX_OUTPUT_TOKENS);
+  if (plan && !(await draftSlotAvailable(tx, budget.at, options.fake))) return stopScan;
   if (await checkBudget(tx, budget, reservedUsdE7)) return skip('budget_blocked');
   if (inactive()) return deferred;
-  await tx.insert(runs).values({ ...base, startedAt: budget.at, status: 'running', reservedUsdE7 });
+  await tx.insert(runs).values({
+    ...base,
+    trigger: plan?.reservation.retryOf ? 'manual' : base.trigger,
+    startedAt: budget.at,
+    status: 'running',
+    reservedUsdE7,
+  });
+  if (plan) await reserveIssueDraft(tx, input.runId, plan);
   return { model: chosen, semantic, send, budget };
 }
 
@@ -284,7 +321,30 @@ export function runArticleClassification(
   return run(db, { runId, kind: 'classification', trigger: 'scheduled' }, options, task);
 }
 
+// Like classification, this path exists only for an in-memory feed observation.
+// A queue message cannot supply a prompt, a draft candidate or article data.
+export function runIssueDraft(
+  db: Db,
+  runId: string,
+  options: Options,
+  observation: DraftObservation,
+  active: () => boolean,
+): Promise<ArticleResult> {
+  const drafting = {
+    observation: { ...observation, observedAt: new Date(observation.observedAt) },
+    active,
+  };
+  return run(db, { runId, kind: 'draft', trigger: 'scheduled' }, options, undefined, drafting);
+}
+
 function run(db: Db, input: ClaudeGenerationJobData, options: Options): Promise<RunResult>;
+function run(
+  db: Db,
+  input: ClaudeGenerationJobData,
+  options: Options,
+  task: undefined,
+  drafting: DraftTask,
+): Promise<ArticleResult>;
 function run(
   db: Db,
   input: ClaudeGenerationJobData,
@@ -296,10 +356,13 @@ async function run(
   input: ClaudeGenerationJobData,
   options: Options,
   task?: ArticleTask,
+  drafting?: DraftTask,
 ): Promise<ArticleResult> {
   const { runId, kind, trigger } = input;
-  const decision = await db.transaction((tx) => admit(tx, { runId, kind, trigger }, options, task));
-  if ('status' in decision) return { runId, status: decision.status };
+  const decision = await db.transaction((tx) =>
+    admit(tx, { runId, kind, trigger }, options, task, drafting),
+  );
+  if ('status' in decision) return { runId, ...decision };
   const { model, semantic, send, budget } = decision;
   // No transaction, lock or DB connection is held across a network call.
   let reply: ClaudeReply;
@@ -319,7 +382,8 @@ async function run(
           ...(semantic &&
             reply.status === 'succeeded' && { semanticWarnings: reply.semanticWarnings }),
         };
-  const status = reply.status;
+  let status = reply.status;
+  const candidate = reply.status === 'succeeded' ? reply.draft : undefined;
   const matches =
     task && reply.status === 'succeeded' && reply.classification
       ? {
@@ -331,9 +395,27 @@ async function run(
   await db.transaction(async (tx) => {
     await lockBudget(tx);
     if (semantic) await lockSemanticSettlement(tx, runId);
+    if (drafting) {
+      const [current] = await tx
+        .select({ status: runs.status })
+        .from(runs)
+        .where(eq(runs.id, runId));
+      if (current?.status !== 'running') {
+        status = 'provider_error';
+        return;
+      }
+      const saved = await finishIssueDraft(tx, runId, candidate);
+      if (!saved && status === 'succeeded') status = 'invalid_response';
+    }
     await tx
       .update(runs)
-      .set({ ...usage, ...matches, status, finishedAt: await clockTimestamp(tx) })
+      .set({
+        ...usage,
+        ...matches,
+        status,
+        ...(status === 'invalid_response' && { result: null }),
+        finishedAt: await clockTimestamp(tx),
+      })
       .where(eq(runs.id, runId));
     // The charge belongs to the original period. Other work may have been admitted under a
     // new cap while the provider was answering, so alert against the current approved caps.

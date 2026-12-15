@@ -628,6 +628,32 @@ describe('toUpdateMarketBody', () => {
     expect(toUpdateMarketBody({ ...tagged, tagInput: '서울' }, tagged)).toEqual({});
   });
 
+  it('preserves case-only edits to proposed tags, alone or with other fields (#441)', () => {
+    const tagged = { ...original, tags: ['한국 영화', 'ai'] };
+    const edited = { ...tagged, tags: addTags(['한국 영화'], ' AI ').tags };
+    const tags = ['한국 영화', 'AI'];
+    const proposed = ['ai'];
+    expect(toUpdateMarketBody(edited, tagged, proposed)).toEqual({ tags });
+    const title = '새 질문';
+    expect(toUpdateMarketBody({ ...edited, title }, tagged, proposed)).toEqual({ title, tags });
+    expect(toUpdateMarketBody({ ...edited, title }, tagged, [])).toEqual({ title });
+    expect(toUpdateMarketBody(edited, tagged)).toEqual({});
+    const equivalent = { ...tagged, tags: ['  한국   영화 '.normalize('NFD'), 'ai'] };
+    expect(toUpdateMarketBody(equivalent, tagged, proposed)).toEqual({});
+    expect(toUpdateMarketBody({ ...tagged, tags: [] }, tagged, proposed)).toEqual({ tags: [] });
+  });
+
+  it('ignores recasing a catalogue tag alongside a proposed tag in a pending list (#441)', () => {
+    const tagged = { ...original, tags: ['ai', 'CPI'] };
+    const edited = { ...tagged, tags: ['ai', 'cpi'] };
+    const proposed = ['ai'];
+    expect(toUpdateMarketBody(edited, tagged, proposed)).toEqual({});
+    const title = '새 질문';
+    expect(toUpdateMarketBody({ ...edited, title }, tagged, proposed)).toEqual({ title });
+    const tags = ['CPI', 'AI'];
+    expect(toUpdateMarketBody({ ...tagged, tags }, tagged, proposed)).toEqual({ tags });
+  });
+
   it('sends each time whose input changed, and the zone when it is not the stored one (#22)', () => {
     process.env.TZ = 'UTC';
     expect(

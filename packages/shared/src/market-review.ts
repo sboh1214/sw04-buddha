@@ -2,6 +2,7 @@ import * as z from 'zod';
 import { adminAccountActorSchema } from './admin-accounts.js';
 import { uuidSchema } from './api/uuid.js';
 import { approvalReasonSchema } from './approvals.js';
+import { marketTagsSchema } from './tags.js';
 import { jsonbTextProblem } from './release-settings.js';
 import { INT4_MAX } from './constants.js';
 import { type MarketEventType, type MarketStatus, marketStatusSchema } from './enums.js';
@@ -325,6 +326,7 @@ export const approveMarketReviewBodySchema = z
      * is none. No reason passes an error: the approval is refused (MARKET_VALIDATION_FAILED).
      */
     warningReason: approvalReasonSchema.optional(),
+    generatedTags: marketTagsSchema.optional(),
     resultUnconfirmed: z.literal(true).optional(),
     resultUnconfirmedReason: approvalReasonSchema
       .refine((value) => jsonbTextProblem(value) === null)

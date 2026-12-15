@@ -30,6 +30,7 @@ import { toReviewPreviewMarket } from '@/lib/market-preview';
 import { contentVersionName } from '@/lib/market-review';
 import { MarketOperationsSettings } from '../../[id]/market-operations-settings';
 import { MarketReviewPanel } from '../../[id]/market-review-panel';
+import { GeneratedDraftCard } from './generated-draft-card';
 import { MarketSemanticReview } from './market-semantic-review';
 import { MarketValidationCard } from './market-validation-card';
 
@@ -87,7 +88,7 @@ export function MarketReviewScreen({ id }: { id: string }) {
  * what the member will see is read before it is decided):
  * - 사용자 노출 미리보기 and the 내용 버전 it shows: the member screen's own `MarketCard`,
  *   YES/NO explanations, 핵심 규칙, 배경 and 전체 규칙, drawn from the stored row (ADR-0225 I-3).
- * - 근거 (a place for the evidence a later issue collects), 자동 검증, 운영 설정 with the 예정 개장
+ * - 근거 (the source used for generation, when available), 자동 검증, 운영 설정 with the 예정 개장
  *   시각, 카테고리 and 태그, and the 승인 칸 (`MarketReviewPanel`, moved from the admin detail).
  * Each panel is keyed by the market, as on the detail, so a dialog never names the next market.
  */
@@ -155,7 +156,16 @@ export function ReviewScreenBody({
       >
         <PreviewColumn market={market} />
         <Stack gap="4" minW="0" data-testid="market-review-side">
-          <EvidenceCard market={market} />
+          {market.generatedDraft ? (
+            <GeneratedDraftCard
+              key={market.id}
+              market={market}
+              readAt={readAt}
+              refreshFailed={refreshFailed}
+            />
+          ) : (
+            <EvidenceCard market={market} />
+          )}
           <MarketValidationCard market={market} />
           {(market.status === 'draft' || market.status === 'review') && (
             <MarketSemanticReview key={market.id} market={market} refreshFailed={refreshFailed} />
@@ -225,8 +235,8 @@ function PreviewColumn({ market }: { market: AdminMarket }) {
 }
 
 /**
- * 근거 (N07 §9): the place for the evidence a question is drawn from — empty until something
- * collects it (ADR-0225 I-5). The 근거 링크 the admin wrote are 배경's, in the preview.
+ * Non-generated markets have no generation evidence (ADR-0225 I-5).
+ * The 근거 링크 the admin wrote are 배경's, in the preview.
  */
 function EvidenceCard({ market }: { market: AdminMarket }) {
   const links = backgroundLinksShown(market.backgroundLinks);

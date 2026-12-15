@@ -10379,6 +10379,97 @@
         ]
       }
     },
+    "/api/v1/admin/markets/{id}/draft-generation": {
+      "post": {
+        "operationId": "adminChangeDraftGeneration",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftGenerationBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Draft decision recorded"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Discard the current generated draft or request a replacement after rejection or discard. The next eligible observation supplies the evidence",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/markets/{id}/semantic-review": {
       "post": {
         "operationId": "adminRequestSemanticReview",
@@ -10728,7 +10819,7 @@
             "session": []
           }
         ],
-        "summary": "review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, warnings require a warningReason and changing findings need acknowledgement. A potentially known result also requires resultUnconfirmed and resultUnconfirmedReason. openTiming chooses the open: immediate (the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ahead of the decision, before the close and before the event deadline and the announcement; the market becomes public as scheduled and the worker opens it. Without openTiming the stored scheduled open is kept (a market with none is refused), and one already passed opens the market at once (status open). expectedScheduledOpenAt, sent, must still be the stored scheduled open",
+        "summary": "review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, warnings require a warningReason and changing findings need acknowledgement. A potentially known result also requires resultUnconfirmed and resultUnconfirmedReason. For pending generated tags include the exact ordered tag list in generatedTags. openTiming chooses the open: immediate (the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ahead of the decision, before the close and before the event deadline and the announcement; the market becomes public as scheduled and the worker opens it. Without openTiming the stored scheduled open is kept (a market with none is refused), and one already passed opens the market at once (status open). expectedScheduledOpenAt, sent, must still be the stored scheduled open",
         "tags": [
           "admin"
         ]
@@ -45450,6 +45541,13 @@
           "review": {
             "$ref": "#/components/schemas/AdminMarketReview"
           },
+          "generatedDraft": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GeneratedDraft"
+              }
+            ]
+          },
           "supplement": {
             "$ref": "#/components/schemas/AdminMarketSupplement"
           },
@@ -46550,6 +46648,110 @@
           "runId",
           "status",
           "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "GeneratedDraft": {
+        "type": "object",
+        "properties": {
+          "issueId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "lifecycleRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "rejected",
+              "discarded",
+              "requested",
+              "replaced",
+              "submitted",
+              "approved"
+            ]
+          },
+          "tagsPending": {
+            "type": "boolean"
+          },
+          "proposedTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "themeSuggestion": {
+            "nullable": true,
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "sourceName": {
+                  "type": "string"
+                },
+                "publishedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "collectedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "url",
+                "sourceName",
+                "publishedAt",
+                "collectedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "draftChecks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketValidationCheck"
+            }
+          }
+        },
+        "required": [
+          "issueId",
+          "runId",
+          "lifecycleRevision",
+          "state",
+          "tagsPending",
+          "proposedTags",
+          "themeSuggestion",
+          "evidence",
+          "draftChecks"
         ],
         "additionalProperties": false
       },
@@ -48857,6 +49059,53 @@
           "expectedAccountId"
         ]
       },
+      "DraftGenerationBody": {
+        "type": "object",
+        "properties": {
+          "expectedAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "lifecycleRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 2147483647
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "discard",
+              "request"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "expectedAccountId",
+          "runId",
+          "lifecycleRevision",
+          "version",
+          "action",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
       "RequestSemanticReviewBody": {
         "type": "object",
         "properties": {
@@ -48925,6 +49174,13 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 500
+          },
+          "generatedTags": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "resultUnconfirmed": {
             "type": "boolean",
@@ -61053,6 +61309,8 @@
               "market_submit",
               "market_approve",
               "market_semantic_review",
+              "market_draft_discard",
+              "market_draft_request",
               "market_reject",
               "market_revert",
               "market_reschedule",
@@ -62736,6 +62994,11 @@
           },
           "marketId": {
             "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "generatedMarketId": {
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"

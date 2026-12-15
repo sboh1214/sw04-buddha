@@ -592,6 +592,10 @@ const KST_CALLERS: Readonly<Record<string, { names: readonly string[]; reason: s
     names: ['formatKst', 'formatInTimeZone'],
     reason: 'the definition, and the floor for a zone the engine cannot read (KST, unmarked)',
   },
+  'lib/generated-draft.ts': {
+    names: ['draftEvidenceTime'],
+    reason: 'the admin review of publication and collection times for issue drafts (#441)',
+  },
   'lib/market-admin.ts': {
     names: ['settlementStepViews', 'kstInstant', 'marketEventRows'],
     reason:

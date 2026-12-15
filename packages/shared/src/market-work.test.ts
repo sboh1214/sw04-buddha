@@ -204,6 +204,8 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_submit',
         'market_approve',
         'market_semantic_review',
+        'market_draft_discard',
+        'market_draft_request',
         'market_reject',
         'market_revert',
         'market_reschedule',
