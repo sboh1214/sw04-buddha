@@ -8,7 +8,7 @@ import {
   worstLoss,
   type PlanBotOrder,
 } from './risk.js';
-import { sideSupply } from './supply-caps.js';
+import { projectMarketMakerStage, sideSupply } from './supply-caps.js';
 
 // At d=0 the first twenty bids on both sides are 48 Coin each. For each
 // settlement result at most one side loses, so the full reservation adds 960.
@@ -38,6 +38,7 @@ describe('the unreduced reservation determines the capped stage (#412, M15-D24)'
     const target = planMarketMakerQuotes(request);
     expect(target.plannedWorstLoss).toBe(loss);
     expect(target.plan.stage).toBe(stage);
+    expect(projectMarketMakerStage(request)).toStrictEqual({ stage, plannedWorstLoss: loss });
     const levels = qty ? [{ priceCoin: 48, qty }] : [];
     expect(target.plan.yesBids).toEqual(levels);
     expect(target.plan.noBids).toEqual(levels);
@@ -88,6 +89,10 @@ describe('the unreduced reservation determines the capped stage (#412, M15-D24)'
       const request = { ...base, book, liveOrders: [pending, replaced] };
       const result = planMarketMakerQuotes(request);
       expect(result.plannedWorstLoss).toBe(7_000n);
+      expect(projectMarketMakerStage(request)).toStrictEqual({
+        stage: 'reduce',
+        plannedWorstLoss: 7_000n,
+      });
       expect(result.plan.stage).toBe('reduce');
       expect(result.plan.yesBids).toEqual([{ priceCoin: 48, qty: 9 }]);
       expect(result.plan.noBids).toEqual([{ priceCoin: 48, qty: 10 }]);
@@ -142,6 +147,53 @@ describe('the unreduced reservation determines the capped stage (#412, M15-D24)'
         noBids: { decreasing: 0, increasing: 0 },
       });
     }
+  });
+
+  it('skips projection without a marked capped version and an explicit switch', () => {
+    const base = input(6_040n);
+    for (const patch of [{ m15Rules: false }, { supplyCaps: null }, { usePlannedRisk: false }]) {
+      expect(projectMarketMakerStage({ ...base, ...patch })).toBeUndefined();
+    }
+  });
+
+  it('shares the exact full reservation for million-contract caps, including pending orders', () => {
+    const base = input(0n);
+    const large = {
+      ...base,
+      settings: { ...settings, b: 100_000_000, quantity: 1_000_000 },
+      supplyCaps: { increaseQty: 1_000_000, decreaseQty: 1_000_000 },
+    };
+    // 208 units per side fit in 10,000 Coin at 48. No increase at halt.
+    const first = planMarketMakerQuotes(large);
+    expect(first.plan).toMatchObject({ stage: 'halt', yesBids: [], noBids: [] });
+    expect(first.plannedWorstLoss).toBe(9_984n);
+    expect(projectMarketMakerStage(large)).toStrictEqual({
+      stage: 'halt',
+      plannedWorstLoss: 9_984n,
+    });
+    // A large pending cancel takes positions on a single level. The Coin
+    // and loss cap here leave room for every unit through the other side.
+    const pending: PlanBotOrder = {
+      outcome: 'YES',
+      side: 'buy',
+      priceCoin: 48,
+      qty: 600_000,
+      cancelPending: true,
+    };
+    const funded = {
+      ...large,
+      liveOrders: [pending],
+      book: { ...base.book, coin: 100_000_000n, invested: 100_000_000n },
+      limits: { ...limits, maxLoss: 80_000_000n },
+    };
+    const target = planMarketMakerQuotes(funded);
+    expect(target.plan.yesBids).toEqual([{ priceCoin: 48, qty: 400_000 }]);
+    expect(target.plan.noBids).toEqual([{ priceCoin: 48, qty: 1_000_000 }]);
+    expect(target.plannedWorstLoss).toBe(48_000_000n);
+    expect(projectMarketMakerStage(funded)).toStrictEqual({
+      stage: 'normal',
+      plannedWorstLoss: 48_000_000n,
+    });
   });
 
   it('applies Coin, loss headroom and the existing over-limit guard even in the first walk', () => {

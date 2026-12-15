@@ -20,11 +20,7 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
-import {
-  readBotOrderTtlSeconds,
-  readMarketMakerStageSettings,
-  readUsePlannedRisk,
-} from './market-maker-settings.js';
+import { readBotOrderTtlSeconds, readQuoteStagePolicy } from './market-maker-settings.js';
 import { createNotifications, notifiedUserIds } from './notifications.js';
 import { cancelOrder, expireDueBotOrders } from './order-cancel.js';
 import {
@@ -189,7 +185,13 @@ export async function runMarketMakerCycle(
     const config = await readMarketMakerConfig(tx, marketId);
     if (!config) return await finish('waiting', 'missing_config');
     configVersion = config.version;
-    const stages = await readMarketMakerStageSettings(tx, registry);
+    const m15Rules = runsM15Rules(config);
+    const supplyCaps = supplyCapsOf(config);
+    const { stage: stages, usePlannedRisk } = await readQuoteStagePolicy(
+      tx,
+      registry,
+      m15Rules && supplyCaps !== null,
+    );
     const accepting = await getReleaseSetting(tx, registry, ORDER_ACCEPTING_SETTING);
     await lockOrderHolders(tx, marketId, [ownerId, ...book.map((o) => o.owner.id)]);
     const at = await clockTimestamp(tx);
@@ -241,8 +243,6 @@ export async function runMarketMakerCycle(
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
     // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
     // liquidity version carries the M15 운영 규칙 표시 — the version's supply caps (#411, ADR-0235).
-    const m15Rules = runsM15Rules(config);
-    const supplyCaps = supplyCapsOf(config);
     const { plan: target } = planMarketMakerQuotes({
       settings: config,
       book: snapshot.book,
@@ -251,7 +251,7 @@ export async function runMarketMakerCycle(
       terms: CONTRACT_TERMS,
       m15Rules,
       supplyCaps,
-      usePlannedRisk: m15Rules && supplyCaps !== null && (await readUsePlannedRisk(tx, registry)),
+      usePlannedRisk,
     });
     const changes = reconcileBotQuotes(target, snapshot.liveOrders);
     // The pure diff can trim a partial remainder; storage only cancels whole orders. Cancel

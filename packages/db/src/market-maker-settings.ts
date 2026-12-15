@@ -28,9 +28,9 @@ export async function readMarketMakerStageSettings(
     MARKET_MAKER_STAGE_SETTINGS,
   );
   return marketMakerStageSettings({
-    reduceAtBp: reduceAtBp!,
-    haltAtBp: haltAtBp!,
-    reduceRatioBp: reduceRatioBp!,
+    reduceAtBp: reduceAtBp,
+    haltAtBp: haltAtBp,
+    reduceRatioBp: reduceRatioBp,
   });
 }
 
@@ -48,8 +48,8 @@ export async function readSupplyCapStandards(
     MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase,
     MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease,
   ]);
-  if (increase!.status === 'undecided' || decrease!.status === 'undecided') return null;
-  return { increaseQty: increase!.value, decreaseQty: decrease!.value };
+  if (increase.status === 'undecided' || decrease.status === 'undecided') return null;
+  return { increaseQty: increase.value, decreaseQty: decrease.value };
 }
 
 /** #424: only a marked market's bot GTC orders take an approved lifetime (ADR-0215 I-6).
@@ -63,13 +63,21 @@ export async function readBotOrderTtlSeconds(
   return ttl.status === 'approved' ? ttl.value : null;
 }
 
-/** #412 changes only the basis of the existing stages. An undecided switch,
- * false, and a legacy registry all keep the holdings-only calculation. */
-export async function readUsePlannedRisk(
+/** A worker at READ COMMITTED must not combine the old thresholds with a
+ * separately read new basis. Only the three thresholds can block a cycle. */
+export async function readQuoteStagePolicy(
   tx: Db | Tx,
-  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
-): Promise<boolean> {
-  if (!registry.has(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key)) return false;
-  const setting = await getReleaseSetting(tx, registry, MARKET_MAKER_USE_PLANNED_RISK_SETTING);
-  return setting.status !== 'undecided' && setting.value;
+  registry: ReleaseSettingsRegistry,
+  eligible: boolean,
+) {
+  if (!eligible || !registry.has(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key))
+    return { stage: await readMarketMakerStageSettings(tx, registry), usePlannedRisk: false };
+  const [reduceAtBp, haltAtBp, reduceRatioBp, basis] = await getReleaseSettings(tx, registry, [
+    ...MARKET_MAKER_STAGE_SETTINGS,
+    MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  ]);
+  return {
+    stage: marketMakerStageSettings({ reduceAtBp, haltAtBp, reduceRatioBp }),
+    usePlannedRisk: basis.value === true,
+  };
 }
