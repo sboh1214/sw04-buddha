@@ -16,6 +16,7 @@ import {
   CLAUDE_GENERATION_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
+  MARKET_MAKER_TIMING_SETTINGS,
   MARKET_MAKER_PROTECTION_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
@@ -167,6 +168,53 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       expect(error.details).toEqual({ reason });
     }
   }
+
+  it.each(MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => key))(
+    'reads newer %s requests after rollback, allowing only rejection and retraction (#426)',
+    async (key) => {
+      for (const decision of ['reject', 'retract'] as const) {
+        if (decision === 'retract')
+          await setReleaseSetting(t.db, { adminId: c.id, key, status: 'test', value: 5 });
+        const { updatedAt, status, value } = await itemOf(key);
+        const changes = await actions('release_setting_change');
+        const reason = '주문 취소 및 대사 확인';
+        const [pending] = await t.db
+          .insert(schema.approvalRequests)
+          .values({
+            kind: RELEASE_SETTING_CHANGE_APPROVAL_KIND,
+            targetType: 'release_setting',
+            targetId: key,
+            payload: {
+              key,
+              before: { status, value },
+              after: { status: 'approved', value: 10 },
+              basis: 'approved_target',
+              reason,
+              expectedUpdatedAt: updatedAt,
+            },
+            requestedBy: a.id,
+            requestReason: reason,
+            requestedAt: new Date(),
+          })
+          .returning();
+        const id = pending!.id;
+        expect((await itemOf(key)).pendingRequest).toMatchObject({ id, stale: true });
+        expect(
+          data<ReleaseSettingChangeRequest[]>(await get(`${BASE}/change-requests?status=pending`)),
+        ).toMatchObject([{ id, stale: true }]);
+        expectNotAllowed(await decide(id, 'approve', b), 'RELEASE_SETTING_NOT_ALLOWED', 'stale');
+        expect((await decide(id, decision, decision === 'reject' ? b : a)).statusCode).toBe(200);
+        expect(await itemOf(key)).toMatchObject({ status, value, updatedAt, pendingRequest: null });
+        expect(await actions('release_setting_change')).toEqual(changes);
+      }
+      expect(
+        data<ReleaseSettingChangeRequest[]>(await get(`${BASE}/change-requests?key=${key}`)),
+      ).toMatchObject([
+        { status: 'retracted', stale: false },
+        { status: 'rejected', stale: false },
+      ]);
+    },
+  );
 
   describe('one admin, at once', () => {
     it('applies an observation value, a lowering, closing intake and a status-only move, recording the path', async () => {

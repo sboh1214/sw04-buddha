@@ -639,6 +639,9 @@ export class ReleaseSettingsService {
     payload: ReleaseSettingChangeRequestPayload,
     states: ReadonlyMap<string, ReleaseSettingState>,
   ): boolean {
+    // #426 requests require cancellation and reconciliation unavailable
+    // here. A rollback can display and close them, never execute them.
+    if ('expectedUpdatedAt' in payload) return true;
     const current = states.get(payload.key);
     if (!isReleaseSettingUnchanged(current, payload.before)) return true;
     if (definition === undefined) return false;

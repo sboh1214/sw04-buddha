@@ -5,6 +5,7 @@ import {
   type ReleaseSettingStageStates,
 } from './release-setting-approvals.js';
 import {
+  MARKET_MAKER_TIMING_SETTINGS,
   RELEASE_SETTING_BASIS_PATH,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   RELEASE_SETTING_CHANGE_BASES,
@@ -612,6 +613,27 @@ describe('the change-request contract (#331)', () => {
       releaseSettingChangeRequestPayloadSchema.safeParse({ ...old, basis: 'enter_value' }).success,
     ).toBe(true);
     expect(releaseSettingChangeRequestPayloadSchema.safeParse(old).success).toBe(false);
+  });
+
+  it('only accepts the reviewed revision in maker timing request payloads (#426)', () => {
+    const request = {
+      before: UNDECIDED,
+      after: state('approved', 10),
+      basis: 'approved_target',
+      reason: '적용 시점 확인',
+    };
+    const schema = releaseSettingChangeRequestPayloadSchema;
+    for (const { key } of MARKET_MAKER_TIMING_SETTINGS) {
+      const old = { ...request, key };
+      expect(schema.parse(old)).toEqual(old);
+      for (const expectedUpdatedAt of [null, '2026-12-16T01:02:03.456Z']) {
+        const reviewed = { ...old, expectedUpdatedAt };
+        expect(schema.parse(reviewed)).toEqual(reviewed);
+        expect(schema.safeParse({ ...reviewed, key: 'grant.start_coin' }).success).toBe(false);
+        expect(schema.safeParse({ ...reviewed, extra: true }).success).toBe(false);
+      }
+      expect(schema.safeParse({ ...old, expectedUpdatedAt: '1' }).success).toBe(false);
+    }
   });
 
   it('carries the rule and the waiting request on an item, and the path on a record', () => {

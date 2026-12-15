@@ -916,6 +916,13 @@ export const RECALC_BATCH_MS_SETTING = defineReleaseSetting({
   approval: { group: 'bot_operation', reduce: null },
 });
 
+/** #426. Recognize the timing keys in newer approval requests during rollback. */
+export const MARKET_MAKER_TIMING_SETTINGS = [
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
+  RECALC_BATCH_MS_SETTING,
+] as const;
+
 /** #98: no values/defaults; duration bound is the JavaScript Date range in whole seconds. */
 const anomalyCountSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const anomalySecondsSchema = z.number().int().min(1).max(8_640_000_000_000);
@@ -1310,9 +1317,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  BOT_ORDER_RENEW_SECONDS_SETTING,
-  RECALC_BATCH_MS_SETTING,
+  ...MARKET_MAKER_TIMING_SETTINGS,
   ...Object.values(TRADING_ANOMALY_SETTINGS),
   ...Object.values(PRICE_ALERT_SETTINGS),
   ...Object.values(CLAUDE_GENERATION_SETTINGS),
@@ -1512,8 +1517,16 @@ export const releaseSettingChangeRequestPayloadSchema = z
     after: releaseSettingStateSchema,
     reason: z.string(),
     basis: releaseSettingChangeBasisSchema,
+    /** #426. Only timing approvals pin a revision. This API reads but
+     * never approves requests with this field, even when null. */
+    expectedUpdatedAt: z.iso.datetime().nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (payload) =>
+      !('expectedUpdatedAt' in payload) ||
+      MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === payload.key),
+  );
 export type ReleaseSettingChangeRequestPayload = z.infer<
   typeof releaseSettingChangeRequestPayloadSchema
 >;
