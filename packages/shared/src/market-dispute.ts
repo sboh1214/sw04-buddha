@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { adminAccountActorSchema } from './admin-accounts.js';
+import { pageMetaSchema } from './api/envelope.js';
 import { cursorQuerySchema } from './api/pagination.js';
 import { approvalReasonSchema } from './approvals.js';
 import { type AdminActionType, marketStatusSchema } from './enums.js';
@@ -415,6 +416,12 @@ export const myDisputeSchema = z
   })
   .meta({ id: 'MyDispute' });
 export type MyDispute = z.infer<typeof myDisputeSchema>;
+
+/** Bind every GET /me/disputes page to the session account, even when it has no rows. */
+export const myDisputesPageMetaSchema = pageMetaSchema
+  .extend({ accountId: expectedAccountIdSchema })
+  .meta({ id: 'MyDisputesPageMeta' });
+export type MyDisputesPageMeta = z.infer<typeof myDisputesPageMetaSchema>;
 
 /**
  * `GET /me/disputes/markets/:marketId` (NOT_FOUND for a market that is not public): the caller's
