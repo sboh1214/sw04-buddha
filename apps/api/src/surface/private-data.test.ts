@@ -3105,6 +3105,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         'GET /markets/:id/news',
         'GET /markets/:id/posts',
         'GET /markets/:id/related',
+        'GET /markets/:id/suggestions',
         'GET /markets/:id/themes',
         'GET /markets/:id/ticks',
         'POST /markets/:id/quote',
@@ -3300,6 +3301,13 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     ]);
     const related = parse(bodies.get('GET /markets/:id/related')!) as { data: { id: string }[] };
     expect(related.data.map((row) => row.id)).toEqual([f.relatedMarket.id]);
+    const suggested = parse(bodies.get('GET /markets/:id/suggestions')!) as {
+      data: { items: { id: string }[] };
+    };
+    // Exercise the fields on actual theme suggestions, including the early-closed
+    // market's own route above. A manual link alone is not a representative peer.
+    expect(suggested.data.items).toHaveLength(3);
+    expect(suggested.data.items.map((row) => row.id)).not.toContain(f.relatedMarket.id);
     // The theme routes (#81) answered the theme, its two markets, its one result, the link on
     // A's market and the recommended order (#409) — so their items' field names were checked —
     // and none names the admin who made the theme, put the markets in, wrote the notice or set

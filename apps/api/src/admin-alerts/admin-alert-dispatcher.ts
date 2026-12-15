@@ -275,9 +275,9 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       // A daytime alert or a refused attempt may only become due at night.
       // Leave the same row pending until opening, preserving the attempt count.
       const review = row.type === 'draft_review_ready' || row.type === 'draft_review_reminder';
-      const checkReview = async () => {
+      const checkReview = async (claim = false) => {
         if (!review) return;
-        if (!(await awaitingDraftReview(tx, row.runId))) return refuse('review_closed');
+        if (!(await awaitingDraftReview(tx, row.runId, claim))) return refuse('review_closed');
         const next = await nextAllowedReviewDelivery(
           tx,
           row.runId,
@@ -297,7 +297,7 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       if (contact === null || contact === '') return refuse('no_contact');
       const limitReached = channel === 'sms' && (await this.smsRoom(tx)) < 1;
       // The shared SMS lock can cross 23:00 or a change of duty.
-      const beforeSend = await checkReview();
+      const beforeSend = await checkReview(true);
       if (beforeSend) return beforeSend;
       if (limitReached) return refuse('sms_daily_limit');
 

@@ -186,7 +186,16 @@ export function relatedMarketsInfiniteQueryOptions(marketId: string) {
 }
 
 export function useRelatedMarkets(marketId: string) {
+  const queryClient = useQueryClient();
+  useEffect(() => scheduleSuggestionRefresh(queryClient, marketId), [queryClient, marketId]);
   return useInfiniteQuery(relatedMarketsInfiniteQueryOptions(marketId));
+}
+
+// Only the displayed cards have socket rooms. An omitted peer can open and
+// outrank them without sending this tab a status event. Trades cannot reset
+// this timer, even if they update a visible card every second.
+export function scheduleSuggestionRefresh(queryClient: QueryClient, marketId: string) {
+  return scheduleActiveRefresh(queryClient, relatedMarketsKey(marketId.toLowerCase()), 30_000);
 }
 
 /**
@@ -318,14 +327,17 @@ export function scheduleMarketBaselineRefresh(
   queryClient: QueryClient,
   marketId: string,
 ): () => void {
-  const queryKey = marketQueryOptions(marketId).queryKey;
+  return scheduleActiveRefresh(queryClient, marketQueryOptions(marketId).queryKey, LIVE_REFRESH_MS);
+}
+
+function scheduleActiveRefresh(queryClient: QueryClient, queryKey: readonly unknown[], ms: number) {
   const timer = setInterval(() => {
     if (!focusManager.isFocused()) return;
     void queryClient.refetchQueries(
       { queryKey, exact: true, type: 'active' },
       { cancelRefetch: false },
     );
-  }, LIVE_REFRESH_MS);
+  }, ms);
   return () => clearInterval(timer);
 }
 

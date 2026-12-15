@@ -118,7 +118,9 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
   // The initial collection is local. A subsequent scan has the same full body
   // in memory, plus explicit permission to send this particular version of the feed.
   async function observe(title = '한국은행 정례 회의 일정 공고', promote = true) {
-    const domain = randomUUID() + '.example.org';
+    // Numeric UUID segments can resemble a contact number in a URL.
+    // These fixtures exercise admission, not private-information rejection.
+    const domain = randomUUID().replace(/[0-9]/g, 'x') + '.example.org';
     const feedUrl = 'https://' + domain + '/feed';
     const url = 'https://' + domain + '/article';
     const [source] = await t.db
@@ -752,6 +754,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     const { observation } = await observe();
     vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId)));
     const first = await run(observation);
+    expect(first.status).toBe('succeeded');
     const [market] = await markets();
     const change = (action: 'discard' | 'request', lifecycleRevision: number) =>
       t.db.transaction((tx) =>

@@ -16,7 +16,7 @@ import type {
   UrgentIssueRequest,
   WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
@@ -84,15 +84,19 @@ async function history(
     .where(
       'adminId' in scope
         ? eq(requests.adminId, scope.adminId)
-        : or(
-            isNotNull(issueEvidence.issueId),
-            inArray(
-              requests.id,
-              tx
-                .select({ id: results.requestId })
-                .from(results)
-                .where(eq(results.issueId, scope.issueId)),
-            ),
+        : inArray(
+            requests.id,
+            tx
+              .select({ id: results.requestId })
+              .from(results)
+              .where(eq(results.issueId, scope.issueId))
+              .unionAll(
+                tx
+                  .select({ id: requests.id })
+                  .from(issueEvidence)
+                  .innerJoin(requests, eq(requests.deferredItemId, issueEvidence.itemId))
+                  .where(eq(issueEvidence.issueId, scope.issueId)),
+              ),
           ),
     )
     .orderBy(desc(requests.createdAt), desc(requests.id))

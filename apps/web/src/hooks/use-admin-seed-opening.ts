@@ -9,7 +9,7 @@ import {
   unwrap,
 } from '@/lib/api';
 import { MARKET_KEY, MARKETS_KEY } from '@/lib/market-keys';
-import { THEME_RESULTS_KEY } from '@/lib/themes';
+import { HOME_THEMES_KEY, THEME_DETAIL_KEY, THEME_RESULTS_KEY } from '@/lib/themes';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213). Under the `admin` root (`PRIVATE_QUERY_ROOTS`); the summary, the
@@ -141,5 +141,7 @@ export function invalidateAfterSeedOpening(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: MARKETS_KEY }),
     queryClient.invalidateQueries({ queryKey: MARKET_KEY }),
     queryClient.invalidateQueries({ queryKey: THEME_RESULTS_KEY }),
+    queryClient.invalidateQueries({ queryKey: THEME_DETAIL_KEY }),
+    queryClient.invalidateQueries({ queryKey: HOME_THEMES_KEY }),
   ]);
 }

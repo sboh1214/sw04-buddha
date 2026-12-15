@@ -50,8 +50,19 @@ const runPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 // Deliveries can stay pending across several shifts. Releasing or transferring
 // the marker does not reset the first start or reopen a reminder.
-export async function awaitingDraftReview(tx: Tx, runId: string | null | undefined) {
+export async function awaitingDraftReview(tx: Tx, runId: string | null | undefined, claim = false) {
   if (!runId || !runPattern.test(runId)) return false;
+  // Never keep a market waiting while acquiring the SMS budget lock.
+  // On the final check, serialize with start, transfer and discard through
+  // the pending -> sending transition. Release before any provider I/O.
+  if (claim) {
+    const [draft] = await tx
+      .select({ marketId: drafts.marketId })
+      .from(drafts)
+      .where(eq(drafts.runId, runId));
+    if (!draft?.marketId) return false;
+    await lockMarket(tx, draft.marketId);
+  }
   const [review] = await tx
     .select({ id: reviews.runId })
     .from(reviews)
