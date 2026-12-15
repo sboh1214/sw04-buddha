@@ -40,6 +40,9 @@ export async function readAdminMarketMakerOperation(
   const [evidence] = await tx
     .select({
       held: ledgerHeldMarketSql(key),
+      // The matcher's lock checks alone cannot detect a balance and its
+      // ledger cache drifting together. Use the control's immutable proof.
+      assetsValid: sql<boolean>`public.market_maker_control_assets_valid(${key})`,
       paused: sql<boolean>`exists(select 1 from ${marketPauses} p
       where p.market_id=${key} and p.reason='ledger_failure' and p.ended_at is null)`,
       ledgerIncident: sql<boolean>`exists(select 1 from ${marketPauses} p
@@ -60,7 +63,7 @@ export async function readAdminMarketMakerOperation(
   let fault: AdminMarketMakerOperation['fault'] = null;
   if (evidence.paused) fault = 'ledger_failure';
   else if (evidence.held) fault = 'ledger_hold';
-  else if (riskKind !== 'ready') fault = 'assets';
+  else if (riskKind !== 'ready' || !evidence.assetsValid) fault = 'assets';
   else if (!runtime.desiredEnabled && runtime.reason === 'retry_exhausted')
     fault = 'retry_exhausted';
   else if (runtime.state === 'error') fault = 'execution_failed';

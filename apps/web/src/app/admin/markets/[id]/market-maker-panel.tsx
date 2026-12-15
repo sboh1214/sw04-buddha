@@ -20,6 +20,7 @@ import { MakerOperation } from '../../market-makers/maker-operation';
 import { MarketMakerMetricsPanel } from './market-maker-metrics-panel';
 import { copy } from '@/copy';
 import { useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
+import { useMarketMakerMetrics } from '@/hooks/use-market-maker-metrics';
 import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_MAKER_RECALL_ANCHOR } from '@/lib/admin-operations';
 import type { AdminMarketMaker } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -135,10 +136,10 @@ function MarketMakerRecall({
 
 export function MarketMakerFacts({
   data,
-  showOperation = true,
+  operation = data.operation,
 }: {
   data: AdminMarketMaker;
-  showOperation?: boolean;
+  operation?: AdminMarketMaker['operation'];
 }) {
   const { runtime, lastOpenAttempt: opening } = data;
   const versions = [
@@ -153,8 +154,8 @@ export function MarketMakerFacts({
           <Text>{copy.marketMakerNoRuntime}</Text>
         ) : (
           <>
-            {data.operation ? (
-              showOperation && <MakerOperation operation={data.operation} runtime={runtime} />
+            {operation ? (
+              <MakerOperation operation={operation} runtime={runtime} />
             ) : (
               <>
                 <Badge
@@ -185,7 +186,7 @@ export function MarketMakerFacts({
         <Text fontWeight="medium">{copy.marketMakerCurrentConditions}</Text>
         {data.readiness.blockers.length === 0 ? (
           <Text fontSize="sm">
-            {data.operation?.state || data.operation?.trialRequired
+            {operation?.state || operation?.trialRequired
               ? copy.marketMakerNoOtherBlockers
               : copy.marketMakerNoBlockers}
           </Text>
@@ -288,8 +289,7 @@ export function MarketMakerFacts({
   );
 }
 
-/** A single operation display across the execution and metrics snapshots.
- * A failed execution refresh must not mask a fault reported by metrics. */
+/** A single operation display across independently refreshed snapshots. */
 export function MarketMakerPanel({
   marketId,
   children,
@@ -298,19 +298,35 @@ export function MarketMakerPanel({
   children?: ReactNode;
 }) {
   const query = useAdminMarketMaker(marketId);
+  const metrics = useMarketMakerMetrics(marketId);
+  // dataUpdatedAt advances on successful reads and confirmed control writes.
+  // A refetch error leaves that observation intact. On a tie prefer execution
+  // unless only that refresh failed. Missing operation is a legacy response.
+  const newerMetrics =
+    metrics.dataUpdatedAt > query.dataUpdatedAt ||
+    (metrics.dataUpdatedAt === query.dataUpdatedAt &&
+      query.isRefetchError &&
+      !metrics.isRefetchError);
+  const operation =
+    metrics.data?.operation && (!query.data?.operation || newerMetrics)
+      ? metrics.data.operation
+      : query.data?.operation;
   return (
     <>
-      <ExecutionPanel query={query} />
+      <ExecutionPanel query={query} operation={operation} />
       {children}
-      <MarketMakerMetricsPanel
-        marketId={marketId}
-        showOperation={!query.data?.operation || query.isRefetchError}
-      />
+      <MarketMakerMetricsPanel query={metrics} showOperation={!query.data?.runtime} />
     </>
   );
 }
 
-function ExecutionPanel({ query }: { query: ReturnType<typeof useAdminMarketMaker> }) {
+function ExecutionPanel({
+  query,
+  operation,
+}: {
+  query: ReturnType<typeof useAdminMarketMaker>;
+  operation: AdminMarketMaker['operation'];
+}) {
   return (
     <Card.Root data-testid="market-maker-panel">
       <Card.Body gap="4">
@@ -344,9 +360,7 @@ function ExecutionPanel({ query }: { query: ReturnType<typeof useAdminMarketMake
                 </Alert.Content>
               </Alert.Root>
             )}
-            {query.data && (
-              <MarketMakerFacts data={query.data} showOperation={!query.isRefetchError} />
-            )}
+            {query.data && <MarketMakerFacts data={query.data} operation={operation} />}
           </>
         )}
       </Card.Body>

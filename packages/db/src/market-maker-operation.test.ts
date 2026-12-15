@@ -19,7 +19,7 @@ import {
   resumeMarket,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { damageActualCoinForTest } from './test/ledger.js';
+import { damageActualCoinForTest, withLedgerGuardsOff } from './test/ledger.js';
 import { closeTestMarket, passMarketClose } from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
 
@@ -135,6 +135,18 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
     await resumeMarket(t.db, marketId);
     expect(await ledgerHeldMarketIds(t.db, [marketId])).toEqual(new Set());
     expect(await operation(marketId)).toEqual({ ...ordinary, trialRequired: true });
+  });
+
+  it('detects an internally balanced cache that disagrees with the immutable ledger', async () => {
+    const marketId = await opened();
+    const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
+    await withLedgerGuardsOff((client) =>
+      client.query(
+        'UPDATE balances SET available_coin=available_coin+1,ledger_coin=ledger_coin+1 WHERE account_id=$1',
+        [funds!.id],
+      ),
+    );
+    expect(await operation(marketId)).toEqual(fault('assets'));
   });
 
   it('reports an inconsistent balance before an audit, then prioritizes the end over pending ledger recovery', async () => {

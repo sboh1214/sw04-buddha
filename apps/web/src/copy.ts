@@ -807,6 +807,7 @@ export const copy = {
   marketMakerFaultAssets: '봇 자산을 확인할 수 없거나 장부와 일치하지 않습니다.',
   marketMakerFaultLedger: '장부 처리에 실패했습니다.',
   marketMakerFaultExecution: '봇 실행에 실패했습니다.',
+  marketMakerRunHistory: '실행 기록',
   marketMakerRecentSuccess: '최근 실행 성공',
   marketMakerNoOtherBlockers: '그 밖에 확인된 차단 사유는 없습니다.',
   marketMakerReady: '실행 가능',
