@@ -126,6 +126,39 @@ describe('the public theme reads', () => {
     }
   });
 
+  it('distinguishes a failed first read from an empty grid when the detail is unchanged', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    const row = { publicMarketCount: 0 };
+    const readGrid = vi
+      .fn(() => Promise.resolve({ pages: [{ items: [], nextCursor: null }] }))
+      .mockRejectedValueOnce(new Error('offline'));
+    const stops = [
+      new QueryObserver(client, {
+        queryKey: themeKey(ID),
+        initialData: row,
+        queryFn: () => row,
+      }).subscribe(() => undefined),
+      new QueryObserver(client, { queryKey: themeMarketsKey(ID), queryFn: readGrid }).subscribe(
+        () => undefined,
+      ),
+      scheduleThemeRefresh(client, ID),
+    ];
+    try {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(readGrid).toHaveBeenCalledTimes(2);
+      expect(client.getQueryState(themeMarketsKey(ID))?.status).toBe('success');
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(readGrid).toHaveBeenCalledTimes(2);
+    } finally {
+      for (const stop of stops) stop();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('retries a missing zero-count grid while a slow results replay is still pending', async () => {
     vi.useFakeTimers();
     const client = new QueryClient({
