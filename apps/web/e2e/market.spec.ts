@@ -1190,21 +1190,26 @@ test.describe('시장 상세 · 375px', () => {
     ).toBeChecked();
     await expect(book).toBeVisible();
     await expect(book.getByRole('heading', { level: 2 })).toHaveText(copy.marketOrderBook);
-    // The public book now (#122, ADR-0138): YES over NO at this width (ADR-0135 B1), each side
-    // '호가 없음' on a market nobody quotes — open, so no reason line. Measured once the contracts
-    // are drawn: the skeleton before them is a different height.
-    await expect(book.getByRole('heading', { level: 3 })).toHaveText([copy.yes, copy.no]);
-    for (const side of ['yes-asks', 'yes-bids', 'no-asks', 'no-bids']) {
-      await expect(book.getByTestId(`market-order-book-${side}-empty`), side).toHaveText(
-        copy.marketBookEmpty,
-      );
+    // Only the selected contract contributes levels. On mobile toggling
+    // contracts inside the book does not open the order-entry sheet.
+    for (const side of ['yes', 'no'] as const) {
+      const select = book.getByTestId('market-order-book-select-' + side);
+      if (side === 'no') await select.click();
+      await expect(select).toHaveAttribute('aria-pressed', 'true');
+      await expect(book.getByRole('heading', { level: 3 })).toHaveText([
+        side === 'yes' ? copy.yes : copy.no,
+      ]);
+      await expect(
+        book.getByTestId('market-order-book-' + (side === 'yes' ? 'no' : 'yes')),
+      ).toHaveCount(0);
+      for (const levels of ['asks', 'bids']) {
+        await expect(book.getByTestId(`market-order-book-${side}-${levels}-empty`)).toHaveText(
+          copy.marketBookEmpty,
+        );
+      }
     }
+    await expect(page.getByTestId('order-sheet')).toBeHidden();
     await expect(book.getByTestId('market-order-book-reason')).toHaveCount(0);
-    const [yesBox, noBox] = await Promise.all([
-      boxIn(book, 'market-order-book-yes'),
-      boxIn(book, 'market-order-book-no'),
-    ]);
-    expect(yesBox.y + yesBox.height).toBeLessThanOrEqual(noBox.y);
     await expect(fills).toBeHidden();
 
     await switcher.getByText(copy.marketTradeHistory).click();
@@ -1364,16 +1369,6 @@ test.describe('시장 상세 · 1280px', () => {
     await expect(page.getByTestId('market-order-book')).toBeVisible();
     await expect(page.getByTestId('market-fills')).toBeVisible();
     await expect(page.getByTestId('order-area').getByTestId('order-panel')).toBeVisible();
-    // 호가창 (#122, ADR-0138): YES and NO side by side at this width — level, YES on the left.
-    const bookCard = page.getByTestId('market-order-book');
-    await expect(bookCard.getByRole('heading', { level: 3 })).toHaveText([copy.yes, copy.no]);
-    const [yesBook, noBook] = await Promise.all([
-      boxIn(bookCard, 'market-order-book-yes'),
-      boxIn(bookCard, 'market-order-book-no'),
-    ]);
-    expect(Math.abs(yesBook.y - noBook.y)).toBeLessThanOrEqual(1);
-    expect(yesBook.x + yesBook.width).toBeLessThanOrEqual(noBook.x);
-
     const [sections, summary, panel] = await Promise.all([
       boxOf(page, 'market-detail-sections'),
       boxOf(page, 'market-summary'),
@@ -1400,6 +1395,19 @@ test.describe('시장 상세 · 1280px', () => {
     expect(panelThen.y).toBeGreaterThanOrEqual(0);
     expect(panelThen.y + panelThen.height).toBeLessThanOrEqual(viewport.height);
     expect(panelThen.x).toBeGreaterThanOrEqual(book.x + book.width);
+
+    // The desktop panel and order book share a single selection (#452).
+    const bookCard = page.getByTestId('market-order-book');
+    await expect(bookCard.getByRole('heading', { level: 3 })).toHaveText([copy.yes]);
+    await expect(bookCard.getByTestId('market-order-book-no')).toHaveCount(0);
+    await page.getByTestId('order-area').getByTestId('order-contract-no').click();
+    await expect(bookCard.getByRole('heading', { level: 3 })).toHaveText([copy.no]);
+    await expect(bookCard.getByTestId('market-order-book-yes')).toHaveCount(0);
+    await bookCard.getByTestId('market-order-book-select-yes').click();
+    await expect(page.getByTestId('order-area').getByTestId('order-contract-yes')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 });
 

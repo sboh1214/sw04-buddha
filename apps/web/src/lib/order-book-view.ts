@@ -6,11 +6,8 @@ import { type Market, type OrderBookContract, type OrderBookLevel } from './api'
  * 호가창 (#122, ADR-0138): what the detail's book section decides without React, so it can be
  * tested under node. No directive, like the other lib modules a component reads.
  *
- * It never makes a value. Every price and quantity the section draws is the public book's own
- * (`GET /markets/:id/book`, #179, ADR-0114): no ask made as `100 − bid` of the same contract, no
- * level taken from the other contract, no two contracts' quantities added, no running total and
- * no spread (N02 §5, ADR-0135 decision 1 item 17 and B6). The book already holds the converted
- * supply once per side (ADR-0114), so the screen draws it as it comes.
+ * #452 uses the selected contract's public levels in server order. The converted
+ * supply is already included (#179). Running quantities restart on each side.
  */
 
 /** The levels a side shows before 더 보기 (ADR-0135 B2; a code constant by P5). */
@@ -37,6 +34,15 @@ export function shownLevels(
   expanded: boolean,
 ): readonly OrderBookLevel[] {
   return expanded ? levels : levels.slice(0, ORDER_BOOK_SHOWN_LEVELS);
+}
+
+/** Cumulative quantity from the best price, within this side only (#452). */
+export function depthLevels(levels: readonly OrderBookLevel[], expanded: boolean) {
+  let cumulativeQty = 0;
+  return shownLevels(levels, expanded).map((level) => {
+    cumulativeQty += level.qty;
+    return { ...level, cumulativeQty };
+  });
 }
 
 /** How many levels a folded side leaves out: what 더 보기 opens. */

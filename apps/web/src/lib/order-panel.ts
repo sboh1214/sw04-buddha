@@ -439,6 +439,7 @@ export const INITIAL_ORDER_PANEL: OrderPanelState = {
 export type OrderAction =
   | { type: 'edit'; patch: Partial<OrderInput> }
   | { type: 'openSheet'; outcome: Outcome }
+  | { type: 'bookPrice'; outcome: Outcome; priceCoin: number; sheet: boolean }
   /**
    * The sell entry of a holding (#67, ADR-0142; ADR-0135 F6): the contract and 매도 chosen, below
    * md in the sheet (`sheet`), from md up in the column.
@@ -500,6 +501,25 @@ export function orderPanelReducer(state: OrderPanelState, action: OrderAction): 
         step: step.name === 'editing' ? step : { name: 'editing' },
         restored: false,
       };
+    case 'bookPrice': {
+      // A price is an edit only. Never replace a frozen request, undo a
+      // result or reuse a price after switching to the other contract.
+      if (
+        (step.name !== 'editing' && step.name !== 'signIn') ||
+        action.outcome !== state.input.outcome ||
+        !Number.isInteger(action.priceCoin) ||
+        action.priceCoin < PRICE_MIN ||
+        action.priceCoin > PRICE_MAX
+      )
+        return state;
+      return {
+        ...state,
+        input: { ...state.input, kind: 'gtc', limit: String(action.priceCoin) },
+        step: { name: 'editing' },
+        sheet: action.sheet ? openOrderSheet(action.outcome) : state.sheet,
+        restored: false,
+      };
+    }
     case 'openSheet': {
       // A press of 'YES 매수' or 'NO 매수': the sheet opens on that contract and buy (the bar's
       // two buttons are buys); a request in flight keeps its terms.

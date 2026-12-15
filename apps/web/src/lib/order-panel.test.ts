@@ -514,6 +514,64 @@ describe('orderPanelReducer: the steps (ADR-0140 결정 2-2)', () => {
 
   const sent = orderPanelReducer(confirm, { type: 'submit', request: pending() });
 
+  it('picks a limit only, retaining the contract, side and typed size without confirmation (#452)', () => {
+    for (const sheet of [false, true]) {
+      for (const side of ['buy', 'sell'] as const) {
+        const current = {
+          ...editing,
+          input: input({
+            outcome: 'NO',
+            kind: 'ioc',
+            side,
+            qty: '7',
+            budget: '400',
+            size: 'budget',
+          }),
+        };
+        const picked = orderPanelReducer(current, {
+          type: 'bookPrice',
+          outcome: 'NO',
+          priceCoin: 42,
+          sheet,
+        });
+        expect(picked.input).toEqual({ ...current.input, kind: 'gtc', limit: '42' });
+        expect(picked.step).toEqual({ name: 'editing' });
+        expect(picked.sheet.open).toBe(sheet);
+        expect(orderTermsOf(picked.input)).toEqual({
+          ok: true,
+          terms: { outcome: 'NO', side, timeInForce: 'gtc', qty: 7, limitPriceCoin: 42 },
+        });
+      }
+    }
+    const visitor = orderPanelReducer(editing, { type: 'signIn' });
+    const action = {
+      type: 'bookPrice',
+      outcome: editing.input.outcome,
+      priceCoin: 61,
+      sheet: true,
+    } as const;
+    const picked = orderPanelReducer(visitor, action);
+    expect(picked.step).toEqual({ name: 'editing' });
+    expect(picked.input.limit).toBe('61');
+    expect(orderPanelReducer(picked, { ...action, priceCoin: 62 }).input.limit).toBe('62');
+  });
+
+  it('ignores stale contract rows, invalid prices and picks during confirmation or submission', () => {
+    const action = {
+      type: 'bookPrice',
+      outcome: editing.input.outcome,
+      priceCoin: 41,
+      sheet: true,
+    } as const;
+    const other = editing.input.outcome === 'YES' ? 'NO' : 'YES';
+    expect(orderPanelReducer(editing, { ...action, outcome: other })).toBe(editing);
+    for (const priceCoin of [0, 100, 12.5, NaN]) {
+      expect(orderPanelReducer(editing, { ...action, priceCoin })).toBe(editing);
+    }
+    expect(orderPanelReducer(confirm, action)).toBe(confirm);
+    expect(orderPanelReducer(sent, action)).toBe(sent);
+  });
+
   it('shows the server’s order, a replay as an ordinary result', () => {
     const placed = orderPanelReducer(sent, {
       type: 'placed',
