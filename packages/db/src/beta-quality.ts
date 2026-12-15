@@ -101,7 +101,14 @@ export async function readBetaQuality(tx: Tx, from: Date, to: Date) {
         -- A TTL makes the remainder unavailable even before the cleanup
         -- worker releases locks. A market close alone is not a TTL expiry.
         count(*) FILTER(WHERE o.renewed_at IS NULL AND o.expires_at<w.ends
-          AND (o.ended_at IS NULL OR o.ended_at>=o.expires_at))::text AS "expiredWithoutRenewal"
+          AND (o.ended_at IS NULL OR o.ended_at>=o.expires_at)
+          -- Ledger holds can leave a quote locked while trading is paused.
+          -- Only the deadline is excluded, even after trading resumes.
+          AND NOT EXISTS (
+            SELECT 1 FROM market_pauses p
+            WHERE p.market_id=o.market_id AND p.paused_at<=o.expires_at
+              AND (p.ended_at IS NULL OR o.expires_at<p.ended_at)
+          ))::text AS "expiredWithoutRenewal"
       FROM windows w JOIN orders o ON o.market_id=w.id
       JOIN ${user} ON ${user.id}=o.user_id
       WHERE o.created_at>=w.starts AND o.created_at<w.ends AND ${postedMakerQuote}
