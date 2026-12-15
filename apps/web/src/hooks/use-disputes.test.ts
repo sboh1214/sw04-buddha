@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { MutationObserver, type QueryClient, QueryObserver } from '@tanstack/react-query';
+import {
+  InfiniteQueryObserver,
+  MutationObserver,
+  type QueryClient,
+  QueryObserver,
+} from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
@@ -20,6 +25,7 @@ import {
   myDisputesInfiniteQueryOptions,
   myMarketDisputeQueryOptions,
   refreshMyMarketDisputeOnStatus,
+  resetBlockedDisputeLists,
   resetBlockedDisputeStanding,
   retractDisputeOptions,
   retryDisputeIdentity,
@@ -163,6 +169,48 @@ describe('the member’s 판정 이의 reads', () => {
       }
     },
   );
+
+  it('drops the previous account’s in-flight pages during a temporary profile mismatch', async () => {
+    const client = getQueryClient();
+    const active = myDisputesInfiniteQueryOptions('user-1', session);
+    const pending = dispute();
+    const dismissed = dispute({ status: 'dismissed', retractable: false });
+    const page = (item: MyDispute) =>
+      ({
+        data: { data: [item], meta: { nextCursor: null, accountId: 'user-1' } },
+        response: new Response(null, { status: 200 }),
+      }) as never;
+    client.setQueryData(LIST, {
+      pages: [{ items: [pending], nextCursor: null }],
+      pageParams: [undefined],
+    });
+    const list = new InfiniteQueryObserver(client, active);
+    const stop = list.subscribe(() => undefined);
+    const late = Promise.withResolvers<never>();
+    const get = vi
+      .spyOn(api, 'GET')
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(page(dismissed));
+    try {
+      const started = list.refetch();
+      list.setOptions(myDisputesInfiniteQueryOptions('user-2', session));
+      await resetBlockedDisputeLists(client);
+      late.resolve(page(pending));
+      await started;
+      expect(client.getQueryData(LIST)).toBeUndefined();
+      expect(get).toHaveBeenCalledTimes(1);
+      list.setOptions(active);
+      await vi.waitFor(() =>
+        expect(list.getCurrentResult().data?.pages[0]?.items).toEqual([dismissed]),
+      );
+      expect(get).toHaveBeenCalledTimes(2);
+    } finally {
+      late.resolve(page(pending));
+      stop();
+      get.mockRestore();
+      client.clear();
+    }
+  });
 
   it.each([401, 403, 'mismatch'] as const)(
     're-reads both identities on manual retry after %s, then verifies a fresh standing',
