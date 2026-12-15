@@ -280,6 +280,8 @@ describe('OrderPanelProvider', () => {
     );
     expect(effect).toContain('if (!currentAddress()) return;');
     expect(effect).toContain('state.input === expectedInput');
+    expect(effect).toContain('marketPending,');
+    expect(effect).toContain("bookPending: bookQuery.fetchStatus !== 'idle'");
     expect(effect).toContain('bookQuery.isFetchedAfterMount');
     expect(effect).toContain('!bookQuery.isStale');
     expect(effect).toContain('withoutCardOrderIntent(');
