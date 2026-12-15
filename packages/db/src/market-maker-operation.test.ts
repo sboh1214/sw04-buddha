@@ -1,4 +1,5 @@
-import { MARKET_MAKER_CONTROL_KIND } from '@buddha/shared';
+import { MARKET_MAKER_CONTROL_KIND, type AdminMarketMakerOperation } from '@buddha/shared';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { findLedgerAccount } from './ledger.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
@@ -15,6 +16,7 @@ import {
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
 import { runMarketReconciliation } from './reconciliation-audit.js';
+import { positions } from './schema/index.js';
 import {
   createApprovalRequest,
   createMarketPause,
@@ -24,11 +26,15 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { damageActualCoinForTest, withLedgerGuardsOff } from './test/ledger.js';
-import { closeTestMarket, passMarketClose } from './test/orders.js';
+import { closeTestMarket, openOrderIntake, passMarketClose, tradeOnce } from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 const ordinary = { state: null, trialRequired: false, fault: null };
-const fault = (reason: string) => ({ state: 'fault', trialRequired: true, fault: reason });
+const fault = (reason: AdminMarketMakerOperation['fault']): AdminMarketMakerOperation => ({
+  state: 'fault',
+  trialRequired: true,
+  fault: reason,
+});
 
 describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
   let t: TestDb;
@@ -54,6 +60,38 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
   async function damage(marketId: string, delta: bigint) {
     const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
     await damageActualCoinForTest(funds!.id, delta);
+  }
+  async function driftTogether(marketId: string) {
+    const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
+    await withLedgerGuardsOff((client) =>
+      client.query(
+        'UPDATE balances SET available_coin=available_coin+1,ledger_coin=ledger_coin+1 WHERE account_id=$1',
+        [funds!.id],
+      ),
+    );
+  }
+  async function expectExcluded(
+    marketId: string,
+    reason: 'coin_gap' | 'asset_validation',
+    expected: AdminMarketMakerOperation,
+  ) {
+    const risk = { kind: 'inconsistent', reason };
+    const detail = await metrics(marketId);
+    expect(detail?.operation).toEqual(expected);
+    expect(detail?.risk).toEqual(risk);
+    const readOnly = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+    const { data } = await t.db.transaction((tx) => readMarketMakerMetricsPage(tx), readOnly);
+    expect(data[0]?.operation).toEqual(expected);
+    expect(data[0]?.risk).toEqual(risk);
+    expect(
+      await t.db.transaction((tx) => readMarketMakerMetricsOverview(tx), readOnly),
+    ).toMatchObject({
+      marketCount: '1',
+      readyCount: '0',
+      complete: false,
+      totals: { fundsCoin: '0', investedCoin: '0' },
+      missing: [{ marketId, ...risk }],
+    });
   }
   async function attempt(marketId: string) {
     const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
@@ -151,38 +189,44 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
           reason: reason === 'ledger_failure' ? 'ledger_failure' : 'basis_change',
         });
       }
-      const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
-      await withLedgerGuardsOff((client) =>
-        client.query(
-          'UPDATE balances SET available_coin=available_coin+1,ledger_coin=ledger_coin+1 WHERE account_id=$1',
-          [funds!.id],
-        ),
-      );
+      await driftTogether(marketId);
       if (reason === 'ledger_hold') {
         expect(await audit(marketId)).toMatchObject({
           result: { passed: false },
           statusEvent: null,
         });
       }
-      const risk = { kind: 'inconsistent', reason: 'coin_gap' };
-      const detail = await metrics(marketId);
-      expect(detail?.operation).toEqual(fault(reason));
-      expect(detail?.risk).toEqual(risk);
-      const readOnly = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
-      const { data } = await t.db.transaction((tx) => readMarketMakerMetricsPage(tx), readOnly);
-      expect(data[0]?.operation).toEqual(fault(reason));
-      expect(data[0]?.risk).toEqual(risk);
-      expect(
-        await t.db.transaction((tx) => readMarketMakerMetricsOverview(tx), readOnly),
-      ).toMatchObject({
-        marketCount: '1',
-        readyCount: '0',
-        complete: false,
-        totals: { fundsCoin: '0', investedCoin: '0' },
-        missing: [{ marketId, ...risk }],
-      });
+      await expectExcluded(marketId, 'coin_gap', fault(reason));
     },
   );
+
+  it.each(['closed', 'cancelled'] as const)(
+    'keeps a held immutable Coin discrepancy out of totals after the market becomes %s',
+    async (status) => {
+      const marketId = await opened();
+      if (status === 'closed') {
+        await openOrderIntake(t.db, {
+          adminId: (await createUser(t.db, { role: 'admin' })).user.id,
+        });
+        await tradeOnce(t.db, marketId);
+      }
+      await driftTogether(marketId);
+      expect((await audit(marketId)).result.passed).toBe(false);
+      await passMarketClose(t.db, marketId);
+      expect(await closeTestMarket(t.db, marketId)).toMatchObject({ closed: true, status });
+      expect(await ledgerHeldMarketIds(t.db, [marketId])).toEqual(new Set([marketId]));
+      await expectExcluded(marketId, 'coin_gap', { ...ordinary, state: 'ended' });
+    },
+  );
+
+  it('distinguishes a human sell-lock inconsistency from a maker Coin discrepancy', async () => {
+    const marketId = await opened();
+    await openOrderIntake(t.db, { adminId: (await createUser(t.db, { role: 'admin' })).user.id });
+    const { yes } = await tradeOnce(t.db, marketId);
+    expect((await metrics(marketId))?.risk.kind).toBe('ready');
+    await t.db.update(positions).set({ lockedQty: 1 }).where(eq(positions.userId, yes.userId));
+    await expectExcluded(marketId, 'asset_validation', fault('assets'));
+  });
 
   it('reports an inconsistent balance before an audit, then prioritizes the end over pending ledger recovery', async () => {
     const marketId = await opened();
@@ -237,9 +281,12 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
   it('keeps manual stop resumable and ignores stale retry evidence from before the approved controls', async () => {
     const marketId = await opened();
     const old = await attempt(marketId);
+    expect((await metrics(marketId))?.operationControlGeneration).toBe('1');
     await control(marketId, 'stop');
+    expect((await metrics(marketId))?.operationControlGeneration).toBe('2');
     expect(await operation(marketId)).toEqual({ ...ordinary, state: 'manual_stop' });
     await control(marketId, 'resume');
+    expect((await metrics(marketId))?.operationControlGeneration).toBe('3');
     const late = await t.db.transaction((tx) =>
       recordMarketMakerRun(tx, {
         ...old,

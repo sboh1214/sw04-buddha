@@ -11,6 +11,7 @@ describe('exact current-metrics presentation', () => {
   });
   it('explains known data failures and never passes through an unknown or inherited object key', () => {
     expect(metricsReason('coin_gap')).toBe(copy.makerMetricsCoinGap);
+    expect(metricsReason('asset_validation')).toBe(copy.makerMetricsAssetValidation);
     expect(metricsReason('settlement_books')).toBe(copy.makerMetricsSettlementBooks);
     expect(metricsReason('missing_funds')).toBe(copy.marketMakerNotAllocated);
     expect(metricsReason('SELECT txid FROM funds')).toBe(copy.makerMetricsUnknownReason);

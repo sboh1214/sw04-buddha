@@ -693,6 +693,8 @@ export const copy = {
   makerMetricsMissingBalance: '잔고 기록을 확인할 수 없습니다.',
   makerMetricsOwnerMismatch: '자금 계정의 소유 관계가 맞지 않습니다.',
   makerMetricsCoinGap: '실제 Coin과 원장 Coin이 맞지 않습니다.',
+  makerMetricsAssetValidation:
+    '시장 자산 검증에 실패했습니다. 잔고와 담보, 계약 보유·잠금 내역을 확인해 주세요.',
   makerMetricsCoinLock: 'Coin 잠금과 대기 주문이 맞지 않습니다.',
   makerMetricsContractLock: '계약 잠금과 대기 주문이 맞지 않습니다.',
   makerMetricsSettlementBooks: '지급 뒤 보유·담보·원장 상태를 확인해야 합니다.',

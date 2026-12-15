@@ -22,6 +22,8 @@ import {
   placeTestOrder,
   setReleaseSetting,
   setSupplyCapStandards,
+  tradeOnce,
+  withLedgerGuardsOff,
 } from '@buddha/db/test';
 import {
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
@@ -388,7 +390,7 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
     const response = await get(detailPath(market.id));
     expect(response.statusCode, response.body).toBe(200);
     const detail = adminMarketMakerMetricsSchema.parse(response.json<{ data: unknown }>().data);
-    expect(detail.risk.kind).toBe('inconsistent');
+    expect(detail.risk).toEqual({ kind: 'inconsistent', reason: 'coin_gap' });
     const overviewResponse = await get(`${base}/overview`);
     const overview = adminMarketMakerMetricsOverviewSchema.parse(
       overviewResponse.json<{ data: unknown }>().data,
@@ -399,6 +401,57 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
     ]);
     expect(await facts()).toEqual(before);
   });
+
+  it.each(['asset_validation', 'coin_gap'] as const)(
+    'keeps %s consistent across detail, list and excluded totals (#418)',
+    async (reason) => {
+      await openOrderIntake(t.db, { adminId: admin.id });
+      const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+      const marketId = market.id;
+      const { yes } = await tradeOnce(t.db, marketId);
+      if (reason === 'asset_validation') {
+        await t.db
+          .update(schema.positions)
+          .set({ lockedQty: 1 })
+          .where(eq(schema.positions.userId, yes.userId));
+      } else {
+        const account = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
+        await withLedgerGuardsOff((client) =>
+          client.query(
+            'UPDATE balances SET available_coin=available_coin+1,ledger_coin=ledger_coin+1 WHERE account_id=$1',
+            [account!.id],
+          ),
+        );
+        await passMarketClose(t.db, marketId);
+        expect(await closeTestMarket(t.db, marketId)).toMatchObject({
+          closed: true,
+          status: 'closed',
+        });
+      }
+      const before = await facts();
+      const detail = await get(detailPath(marketId));
+      const list = await get(base);
+      const overview = await get(`${base}/overview`);
+      for (const response of [detail, list, overview])
+        expect(response.statusCode, response.body).toBe(200);
+      const risk = { kind: 'inconsistent', reason };
+      const data = adminMarketMakerMetricsSchema.parse(detail.json<{ data: unknown }>().data);
+      expect(data.operation?.state).toBe(reason === 'coin_gap' ? 'ended' : 'fault');
+      expect(data.risk).toEqual(risk);
+      expect(
+        adminMarketMakerMetricsListItemSchema.parse(list.json<{ data: unknown[] }>().data[0]).risk,
+      ).toEqual(risk);
+      expect(
+        adminMarketMakerMetricsOverviewSchema.parse(overview.json<{ data: unknown }>().data),
+      ).toMatchObject({
+        complete: false,
+        readyCount: '0',
+        totals: { fundsCoin: '0', investedCoin: '0' },
+        missing: [{ marketId, ...risk }],
+      });
+      expect(await facts()).toEqual(before);
+    },
+  );
 
   it('returns cumulative posted facts only to admins and leaves the supply history unchanged on GET', async () => {
     await openOrderIntake(t.db, { adminId: admin.id });

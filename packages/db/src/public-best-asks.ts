@@ -1,9 +1,16 @@
-import { type MarketSummary, marketTradingRejectReason, executableRiskLine } from '@buddha/shared';
+import {
+  type MarketSummary,
+  marketTradingRejectReason,
+  executableRiskLine,
+  runsM15Rules,
+  supplyCapsOf,
+} from '@buddha/shared';
 import { and, asc, eq, inArray, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isMarketMakerRow } from './account-types.js';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
+import { currentMakerLossWindows } from './market-maker-protection-signals.js';
 import { makerCapital, marketMakerRiskOf } from './market-maker-risk.js';
 import {
   currentTrialPolicySql,
@@ -51,6 +58,7 @@ export async function readPublicBestAsks(
   const no = alias(positions, 'card_no');
   const config = marketLiquidityVersions;
   const funds = ledgerAccounts;
+  const timer = currentMakerLossWindows(reader, ids).as('card_loss_window');
   const rows = await reader
     .with(live)
     .select({
@@ -67,6 +75,14 @@ export async function readPublicBestAsks(
       humanNo: human.no,
       enabled: marketMakerRuntime.desiredEnabled,
       trialPolicy: sql<TrialPolicyRow | null>`CASE WHEN ${config.m15Rules} THEN ${currentTrialPolicySql(markets.id)} END`,
+      timer: {
+        marketId: timer.marketId,
+        since: timer.since,
+        lossStatus: timer.lossStatus,
+        lossValue: timer.lossValue,
+        holdStatus: timer.holdStatus,
+        holdValue: timer.holdValue,
+      },
       config: {
         version: config.version,
         maxLossCoin: config.maxLossCoin,
@@ -94,6 +110,7 @@ export async function readPublicBestAsks(
       config,
       and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
     )
+    .leftJoin(timer, eq(timer.marketId, config.marketId))
     .leftJoin(maker, isMarketMakerRow(maker))
     .leftJoin(funds, and(eq(funds.marketId, markets.id), eq(funds.kind, 'market_maker_funds')))
     .leftJoin(balances, eq(balances.accountId, funds.id))
@@ -149,6 +166,9 @@ export async function readPublicBestAsks(
       risk,
       assets.enabled ?? undefined,
       facts.now,
+      assets.timer?.since && assets.config && runsM15Rules(assets.config)
+        ? { window: assets.timer, supplyCaps: supplyCapsOf(assets.config) }
+        : null,
     );
     // A visitor's depth walk consumes every human order without changing the
     // bot projection. Its executable bot prices therefore stay identical

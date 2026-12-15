@@ -299,8 +299,9 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
       outcome: 'entered',
       cancelledOrderIds: [],
       bookChanged: true,
-      expiredOrderIds: expect.arrayContaining(quotes.map((o) => o.id)),
     });
+    if (result.outcome !== 'entered') throw new Error('expected protection entry');
+    expect([...result.expiredOrderIds].sort()).toEqual(quotes.map((o) => o.id).sort());
   });
 
   it('keeps the uncapped planner and standalone intake within the surviving imbalance across partial fills', async () => {

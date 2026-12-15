@@ -4,12 +4,15 @@ import {
   RELEASE_SETTINGS,
   hasMakerFlowBias,
   observeMakerLoss,
+  readReleaseSetting,
   resultPnl,
   runsM15Rules,
+  supplyCapsOf,
   worstLoss,
   type BotBook,
   type MakerFlowGroup,
   type ReleaseSettingsRegistry,
+  type ReleaseSettingState,
 } from '@buddha/shared';
 import { and, eq, gt, inArray, lte, or, sql } from 'drizzle-orm';
 import { isMarketMakerTypeSql } from './account-types.js';
@@ -18,11 +21,13 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { readReleaseSettingVersions } from './release-settings.js';
+import { readReleaseSettingVersions, storedReleaseSettingValue } from './release-settings.js';
 import {
   fills,
   marketMakerLossWindows as windows,
   marketMakerRuntime as runtime,
+  markets,
+  releaseSettings,
 } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
@@ -95,6 +100,57 @@ const samePolicy = (loss: Loss) =>
   and(eq(windows.lossSettingAt, loss.lossSettingAt), eq(windows.holdSettingAt, loss.holdSettingAt));
 const holdingLoss = (book: BotBook) => worstLoss(resultPnl(book, CONTRACT_TERMS));
 
+function lossDeadline(before: BotBook, since: Date, loss: Pick<Loss, 'threshold' | 'holdSeconds'>) {
+  return holdingLoss(before) >= loss.threshold ? since.getTime() + 1000 * loss.holdSeconds : null;
+}
+
+/** #419. Detail and card readers need only windows whose two setting
+ * versions are still current. Keep both values in the card batch's one
+ * statement. Each version join picks at most one row per market. */
+export function currentMakerLossWindows(reader: Reader, ids: readonly string[]) {
+  const setting = (key: string, name: string) =>
+    reader
+      .select({
+        updatedAt: releaseSettings.updatedAt,
+        status: sql<ReleaseSettingState['status']>`${releaseSettings.status}`.as(`${name}_status`),
+        value: storedReleaseSettingValue.as(`${name}_value`),
+      })
+      .from(releaseSettings)
+      .where(eq(releaseSettings.key, key))
+      .as(name);
+  const loss = setting(settings.lossCoin.key, 'loss_coin');
+  const hold = setting(settings.holdSeconds.key, 'hold_seconds');
+  return reader
+    .select({
+      marketId: windows.marketId,
+      since: windows.aboveSince,
+      lossStatus: loss.status,
+      lossValue: loss.value,
+      holdStatus: hold.status,
+      holdValue: hold.value,
+    })
+    .from(windows)
+    .innerJoin(loss, eq(loss.updatedAt, windows.lossSettingAt))
+    .innerJoin(hold, eq(hold.updatedAt, windows.holdSettingAt))
+    .where(inArray(windows.marketId, ids));
+}
+
+export type CurrentMakerLossWindow = Awaited<ReturnType<typeof currentMakerLossWindows>>[number];
+
+export function publicLossDeadline(before: BotBook, row: CurrentMakerLossWindow) {
+  const threshold = readReleaseSetting(RELEASE_SETTINGS, settings.lossCoin, {
+    status: row.lossStatus,
+    value: row.lossValue,
+  }).value;
+  const holdSeconds = readReleaseSetting(RELEASE_SETTINGS, settings.holdSeconds, {
+    status: row.holdStatus,
+    value: row.holdValue,
+  }).value;
+  return threshold && holdSeconds
+    ? lossDeadline(before, row.since, { threshold: BigInt(threshold), holdSeconds })
+    : null;
+}
+
 /** #419. Under the same market lock as the fills. Check the interval
  * preceding a drop as well: a delayed tick must not forget a completed
  * three seconds. An initial observation already above is not a crossing. */
@@ -137,6 +193,7 @@ async function observe(
 type Policy = Awaited<ReturnType<typeof policyOf>>;
 type Observation = {
   marketId: string;
+  discard?: ReadonlySet<string>;
   at: Date;
   before: BotBook;
   after: BotBook;
@@ -148,20 +205,69 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   const { marketId, at, before, after, liquidityVersion, controlGeneration } = input;
   const sustained = loss && (await observe(tx, marketId, at, before, after, loss));
   if (!sustained && (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)) return null;
-  const result = await enterMarketMakerProtection(tx, {
-    marketId,
-    controlGeneration,
-    liquidityVersion,
-    reason: sustained ? 'cumulative_risk' : 'directional_flow',
-  });
-  if (result.outcome !== 'entered') return null;
+  // A valid fill can precede close by less than the time needed to
+  // remove the remaining orders. Roll back just the attempted transition
+  // on 0117's last clock check. All other failures abort the intake.
+  const result = await tx
+    .transaction((savepoint) =>
+      enterMarketMakerProtection(
+        savepoint,
+        {
+          marketId,
+          controlGeneration,
+          liquidityVersion,
+          reason: sustained ? 'cumulative_risk' : 'directional_flow',
+        },
+        input.discard,
+      ),
+    )
+    .catch(async (error: unknown) => {
+      const cause = error instanceof Error ? error.cause : null;
+      if (
+        cause instanceof Error &&
+        'code' in cause &&
+        cause.code === '23514' &&
+        cause.message.startsWith('protection requires an open M15 market')
+      ) {
+        const [market] = await tx
+          .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
+          .from(markets)
+          .where(eq(markets.id, marketId));
+        if (market?.closed) return null;
+      }
+      throw error;
+    });
+  if (result?.outcome !== 'entered') return null;
   await tx.delete(windows).where(eq(windows.marketId, marketId));
   return result;
 }
 
-export async function observeMakerFill(tx: Tx, input: Observation, registry = RELEASE_SETTINGS) {
-  if (!runsM15Rules(await readMarketMakerConfig(tx, input.marketId))) return null;
-  return evaluate(tx, input, await policyOf(tx, registry));
+/** Pin the settings before assigning a fill time. An already running
+ * interval is another deadline that can pass while locking holders. */
+export async function prepareMakerProtection(
+  tx: Tx,
+  marketId: string,
+  before: BotBook,
+  config: Awaited<ReturnType<typeof readMarketMakerConfig>>,
+  registry = RELEASE_SETTINGS,
+) {
+  if (!config || !runsM15Rules(config)) return null;
+  const policy = await policyOf(tx, registry);
+  if (!policy.flow && !policy.loss) return null;
+  let deadline: number | null = null;
+  if (policy.loss && holdingLoss(before) >= policy.loss.threshold) {
+    const [row] = await tx
+      .select({ since: windows.aboveSince })
+      .from(windows)
+      .where(and(eq(windows.marketId, marketId), samePolicy(policy.loss)));
+    if (row) deadline = lossDeadline(before, row.since, policy.loss);
+  }
+  return {
+    deadline,
+    supplyCaps: supplyCapsOf(config),
+    observe: (input: Omit<Observation, 'before' | 'marketId'>) =>
+      evaluate(tx, { ...input, before, marketId }, policy),
+  };
 }
 
 /** A one-second tick may observe a maturing timer or a contrary fill

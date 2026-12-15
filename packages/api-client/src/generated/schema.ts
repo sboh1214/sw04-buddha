@@ -6687,6 +6687,7 @@ export type components = {
             marketId: string;
             openedVersion: number | null;
             operation?: components["schemas"]["AdminMarketMakerOperation"];
+            operationControlGeneration?: string;
             period: components["schemas"]["MarketMakerPeriodMetrics"];
             risk: {
                 assets: {
@@ -6752,6 +6753,7 @@ export type components = {
             marketId: string;
             openedVersion: number | null;
             operation?: components["schemas"]["AdminMarketMakerOperation"];
+            operationControlGeneration?: string;
             risk: {
                 assets: {
                     availableCoin: string;
