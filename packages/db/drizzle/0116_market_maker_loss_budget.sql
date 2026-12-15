@@ -31,7 +31,9 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'));
   SELECT * INTO prior FROM market_maker_loss_budget_events
     WHERE id <> NEW.id ORDER BY id DESC LIMIT 1;
-  IF prior.id >= NEW.id OR coalesce(prior.stopped, false) = NEW.stopped THEN
+  IF NEW.id < 1 OR NEW.id > coalesce(pg_sequence_last_value(
+      'public.market_maker_loss_budget_events_id_seq'::regclass), 0)
+    OR prior.id >= NEW.id OR coalesce(prior.stopped, false) = NEW.stopped THEN
     RAISE EXCEPTION 'invalid loss budget transition' USING ERRCODE = '23514';
   END IF;
   IF NEW.stopped THEN
@@ -43,7 +45,7 @@ BEGIN
     IF NOT EXISTS (
       SELECT 1 FROM admin_alerts a
       WHERE a.id = NEW.alert_id AND a.type = 'market_maker_loss_budget'
-        AND a.urgency = 'urgent' AND a.xmin = pg_current_xact_id()::xid
+        AND a.urgency = 'urgent' AND market_maker_control_current_write(a.xmin)
         AND a.params @> jsonb_build_object('budgetCoin', NEW.budget_coin::text,
           'realizedCoin', NEW.realized_coin::text, 'reservedCoin', NEW.reserved_coin::text)
     ) THEN
@@ -53,7 +55,7 @@ BEGIN
     SELECT 1 FROM admin_actions a JOIN release_settings s ON s.key = a.target_id
     WHERE a.id = NEW.change_id AND a.type = 'release_setting_change'
       AND a.target_type = 'release_setting' AND s.key = 'market_maker.loss_budget_coin'
-      AND a.xmin = pg_current_xact_id()::xid AND s.xmin = a.xmin
+      AND market_maker_control_current_write(a.xmin) AND market_maker_control_current_write(s.xmin)
       AND s.updated_by = a.admin_id AND a.created_at = s.updated_at
       AND s.value = to_jsonb(NEW.budget_coin) AND a.payload ->> 'key' = s.key
       AND a.payload -> 'after' = jsonb_build_object('status', s.status::text, 'value', s.value)

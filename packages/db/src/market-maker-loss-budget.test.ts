@@ -225,7 +225,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
   });
 
   it('refuses a matching alert for an undecided or different budget', async () => {
-    const incorrect = () =>
+    const incorrect = (id?: bigint) =>
       t.db.transaction(async (tx) => {
         const { alertId } = await enqueueAdminAlert(tx, {
           type: 'market_maker_loss_budget',
@@ -234,6 +234,7 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
           params: { budgetCoin: '100', realizedCoin: '0', reservedCoin: '100' },
         });
         await tx.insert(marketMakerLossBudgetEvents).values({
+          ...(id !== undefined ? { id } : {}),
           stopped: true,
           alertId,
           budgetCoin: 100n,
@@ -244,8 +245,21 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
     await expect(incorrect()).rejects.toMatchObject({ cause: { code: '23514' } });
     await budget(1200);
     await expect(incorrect()).rejects.toMatchObject({ cause: { code: '23514' } });
+    await budget(100);
+    await expect(incorrect(9_000_000_000_000_000n)).rejects.toMatchObject({
+      cause: { code: '23514' },
+    });
     expect(await events()).toEqual([]);
     expect(await alerts()).toEqual([]);
+  });
+
+  it('accepts stop evidence from the current transaction inside a savepoint', async () => {
+    await budget(960);
+    const marketId = await opened();
+    await t.db.transaction((tx) =>
+      tx.transaction((child) => runMarketMakerCycle(child, { marketId })),
+    );
+    await expectStop(960n, 0n, 960n);
   });
 
   it('stops in the correction transaction when repaired funds reveal a breach before recovery', async () => {
