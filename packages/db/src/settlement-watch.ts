@@ -3,8 +3,8 @@ import { sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 
 /** Read the same numeric variances as the pre-deployment baseline.
- * checkMarketSettlementBooks remains the authority for the hold, including
- * judgement and rule diagnostics with no corresponding asset discrepancy. */
+ * Before settlement the watch can block a fresh unmatched payout. During
+ * settlement checkMarketSettlementBooks remains authoritative for holds. */
 export async function readSettlementWatch(
   reader: Pick<Db, 'execute'>,
   marketId: string,

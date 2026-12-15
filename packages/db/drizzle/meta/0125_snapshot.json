@@ -4792,7 +4792,7 @@
         },
         "market_pauses_system_actor_check": {
           "name": "market_pauses_system_actor_check",
-          "value": "\"market_pauses\".\"paused_by\" IS NOT NULL OR (\"market_pauses\".\"reason\"='ledger_failure' AND \"market_pauses\".\"note\"='담보·원장 대사에서 불일치가 확인되어 거래를 일시 중단했습니다.')"
+          "value": "\"market_pauses\".\"paused_by\" IS NOT NULL OR (\"market_pauses\".\"reason\"='ledger_failure' AND \"market_pauses\".\"note\" IN ('담보·원장 대사에서 불일치가 확인되어 거래를 일시 중단했습니다.', '거래 기록에 확인이 필요한 사항이 있어 거래를 일시 중단했습니다.'))"
         },
         "market_pauses_note_check": {
           "name": "market_pauses_note_check",
@@ -13510,6 +13510,45 @@
           "value": "\"maker_watch_evidence\".\"kind\" IN ('postCloseFill','duplicatePayout','duplicateStrategy')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.maker_watch_position_revisions": {
+      "name": "maker_watch_position_revisions",
+      "schema": "",
+      "columns": {
+        "market_id": {
+          "name": "market_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "maker_watch_position_revisions_market_id_markets_id_fk": {
+          "name": "maker_watch_position_revisions_market_id_markets_id_fk",
+          "tableFrom": "maker_watch_position_revisions",
+          "tableTo": "markets",
+          "columnsFrom": [
+            "market_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.reconciliation_corrections": {

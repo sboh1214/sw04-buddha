@@ -205,6 +205,55 @@ describe('preset management writes', () => {
     ).not.toBeNull();
     expect(presetChangeDraft({ ...input, text, reason: ' ' }).body).toBeNull();
   });
+  it('keeps custom creation independent of a refreshed standard while checking the new names', () => {
+    const updated = {
+      ...standard,
+      version: standard.version + 1,
+      settings: { ...standard.settings, budgetCoin: '50000' },
+    };
+    const create = { ...input, action: 'create' as const, base: standard, heads: [updated, base] };
+    const draft = presetChangeDraft(create);
+    expect(draft.stale).toBe(false);
+    expect(draft.body).toEqual({
+      action: 'create',
+      expectedAccountId: input.operator,
+      name: input.name,
+      reason: input.reason.trim(),
+      settings: base.settings,
+    });
+    expect(presetChangeDraft({ ...create, name: base.name }).body).toBeNull();
+    for (const action of ['revise', 'archive'] as const) {
+      expect(
+        presetChangeDraft({
+          ...input,
+          action,
+          heads: [updated, { ...base, version: base.version + 1 }],
+        }).stale,
+      ).toBe(true);
+    }
+  });
+
+  it.each(['새  프리셋', '새\u00a0프리셋', '새\u200b프리셋'])(
+    'explains disallowed spacing and invisible characters in %j until the name is corrected',
+    (name) => {
+      const create = { ...input, action: 'create' as const };
+      const invalid = presetChangeDraft({ ...create, name });
+      expect(invalid.body).toBeNull();
+      expect(invalid.nameError).toContain('일반 공백 한 칸');
+      const corrected = presetChangeDraft(create);
+      expect(corrected.nameError).toBeNull();
+      expect(corrected.body).toMatchObject({ name: '새 프리셋' });
+    },
+  );
+
+  it('distinguishes reserved or canonically equivalent duplicate names from formatting errors', () => {
+    for (const name of [standard.name, base.name.normalize('NFD')]) {
+      const draft = presetChangeDraft({ ...input, action: 'create', name });
+      expect(draft.nameError).toBe(copy.liquidityPresetNameDuplicate);
+      expect(draft.body).toBeNull();
+    }
+  });
+
   it('rejects standard edits, duplicate names and stale targets and sends no settings for archive', () => {
     expect(presetChangeDraft({ ...input, action: 'archive' }).body).toEqual({
       action: 'archive',

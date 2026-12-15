@@ -64,6 +64,19 @@ export function approvalNotAllowed(reason: ApprovalRefusal): AppError {
   });
 }
 
+/** A known requester or terminal status cannot become eligible while a
+ * decision waits for other locks. A null result must be rechecked under
+ * the request lock, together with the decision maker's current role. */
+export function approvalDecisionRefusal(
+  request: Pick<ApprovalRequest, 'kind' | 'requestedBy' | 'status'>,
+  deciderId: string,
+): ApprovalRefusal | null {
+  if (request.requestedBy === deciderId && !requesterMayDecide(request.kind)) return 'requester';
+  if (request.status === 'retracted') return 'retracted';
+  if (request.status !== 'pending') return 'decided';
+  return null;
+}
+
 /** VALIDATION_ERROR naming `reason`, as the validation pipe would. */
 function parseReason(reason: string): string {
   const parsed = approvalReasonSchema.safeParse(reason);
@@ -254,13 +267,7 @@ export class ApprovalService {
   ): Promise<ApprovalRequest> {
     const decisionReason = parseReason(reason);
     return executor.transaction(async (tx) => {
-      await this.assertAdmin(tx, deciderId);
-      const request = await this.lockRequest(tx, id);
-      if (request.requestedBy === deciderId && !requesterMayDecide(request.kind)) {
-        throw approvalNotAllowed('requester');
-      }
-      if (request.status === 'retracted') throw approvalNotAllowed('retracted');
-      if (request.status !== 'pending') throw approvalNotAllowed('decided');
+      const request = await this.lockForDecision(tx, id, deciderId);
 
       // Strictly after the request, even should the clock have stepped back since it was made.
       const decidedAt = strictlyAfter(await clockTimestamp(tx), request.requestedAt);
@@ -286,6 +293,16 @@ export class ApprovalService {
       .where(eq(schema.profiles.userId, accountId))
       .limit(1);
     if (account?.role !== 'admin') throw new AppError('FORBIDDEN', { message: 'Admin only' });
+  }
+
+  /** Recheck actor and request together before reporting a domain
+   * refusal. A concurrent decision or retraction takes precedence. */
+  async lockForDecision(tx: Tx, id: string, deciderId: string) {
+    await this.assertAdmin(tx, deciderId);
+    const request = await this.lockRequest(tx, id);
+    const refusal = approvalDecisionRefusal(request, deciderId);
+    if (refusal) throw approvalNotAllowed(refusal);
+    return request;
   }
 
   /** The request, locked FOR UPDATE, or NOT_FOUND. */

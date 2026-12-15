@@ -30,6 +30,7 @@ import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
+import { ADMIN_LIST_KEY, useAdmins } from '@/hooks/use-admin-accounts';
 import {
   ADMIN_MARKETS_KEY,
   refreshAfterMarketFormRefusal,
@@ -75,7 +76,11 @@ export function AdminMarkets() {
   const me = useMe();
   const client = useQueryClient();
   const [refused, hold] = useHeldForOperator<true>();
-  const canRead = me.data?.profile?.role === 'admin';
+  const signedOut = !me.isPending && !me.isLoggedIn;
+  const canRead = !signedOut && me.data?.profile?.role === 'admin';
+  // Observe the creation form’s selector for refusals without starting
+  // another request or depending on the form staying mounted.
+  const admins = useAdmins(false);
   const openings = useMarketOpenings(canRead ? operatorId : undefined);
   const listKey = [...ADMIN_MARKETS_KEY, status] as const;
 
@@ -113,11 +118,25 @@ export function AdminMarkets() {
     [
       me.error,
       markets.error,
+      admins.error,
       openings.error,
       readRefusal(client, ME_QUERY_KEY),
       readRefusal(client, listKey),
+      readRefusal(client, ADMIN_LIST_KEY),
       readRefusal(client, marketOpeningsKey(operatorId)),
     ].some(isAccessRefusal);
+  if (signedOut) {
+    return (
+      <Stack align="start">
+        <Text role="alert">{copy.errUnauthenticated}</Text>
+        <Button asChild variant="outline">
+          <NextLink href={{ pathname: '/login', query: { next: '/admin/markets' } }}>
+            {copy.login}
+          </NextLink>
+        </Button>
+      </Stack>
+    );
+  }
   if (denied) {
     return (
       <Stack>
@@ -128,7 +147,17 @@ export function AdminMarkets() {
       </Stack>
     );
   }
-  if (!operatorId) return <Skeleton height="24" />;
+  if (!operatorId) {
+    if (me.isPending || me.isFetching) return <Skeleton height="24" />;
+    return (
+      <Stack align="start">
+        <Text role="alert">{copy.errProfileLoad}</Text>
+        <Button type="button" variant="outline" onClick={() => void me.refetch()}>
+          {copy.retry}
+        </Button>
+      </Stack>
+    );
+  }
 
   return (
     <Stack gap="4">

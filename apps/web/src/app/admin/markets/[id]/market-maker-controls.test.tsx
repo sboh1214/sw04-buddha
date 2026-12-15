@@ -36,6 +36,7 @@ vi.mock('./market-review-dialogs', async (importOriginal) => {
     ...original,
     ReviewDialogShell: (props: ComponentProps<typeof Dialogs.ReviewDialogShell>) => (
       <section>
+        <p>{props.body}</p>
         {props.children}
         {props.refusal && <p>{props.refusal}</p>}
         <button data-testid="confirm" disabled={props.confirmDisabled}>
@@ -477,6 +478,102 @@ describe('control dialog read and stale boundaries', () => {
         client.clear();
       }
     });
+  });
+  it.each(['settings', 'increase'] as const)(
+    'discloses cancellation and FIFO loss when requesting and approving %s',
+    (action) => {
+      const request = renderWithQueries(
+        <RequestDialog
+          target={{ kind: 'request', action, maker: marketMaker }}
+          status="open"
+          onClose={() => undefined}
+        />,
+        [
+          [['me'], { id: 'admin-a' }],
+          [adminMarketMakerKey(marketMaker.marketId), marketMaker],
+        ],
+      );
+      const client = new QueryClient();
+      try {
+        client.setQueryData(['me'], { id: 'admin-b' });
+        const change =
+          action === 'settings'
+            ? {
+                action,
+                settings: { maxLossCoin: '450', levels: 3, quantity: 10, safetyTicks: 1 },
+              }
+            : {
+                action,
+                additionalCoin: '100',
+                demand: {
+                  from: '2026-11-01T01:00:00.000Z',
+                  to: '2026-11-02T01:00:00.000Z',
+                  independentParticipants: '독립',
+                  bidirectionalTrading: '양방향',
+                  actualDemand: '수요',
+                },
+              };
+        client.setQueryData(
+          controlDetailKey('admin-b', marketMaker.marketId, makerControlRequest.id),
+          {
+            request: {
+              ...makerControlRequest,
+              payload: { ...makerControlRequest.payload, change },
+            },
+            marketMaker,
+          },
+        );
+        for (const html of [request, draw(client)]) {
+          expect(html).toContain('봇 미체결 주문을 모두 취소');
+          expect(html).toContain('대기 순서를 잃고');
+          expect(html).toContain('다시 게시할 때까지');
+          expect(html).not.toContain(copy.makerControlsUnsupported);
+        }
+        expect(draw(client, 'reject')).not.toContain('대기 순서를 잃고');
+      } finally {
+        client.clear();
+      }
+    },
+  );
+
+  it('keeps pending extended settings readable for rejection or retraction only', () => {
+    const request = {
+      ...makerControlRequest,
+      payload: {
+        ...makerControlRequest.payload,
+        change: {
+          action: 'settings' as const,
+          settings: { maxLossCoin: '500', levels: 3, quantity: 10, safetyTicks: 1, trialCap: 7 },
+        },
+      },
+    };
+    const page = { pages: [{ items: [request], nextCursor: null }], pageParams: [undefined] };
+    for (const operator of ['admin-a', 'admin-b']) {
+      const html = renderWithQueries(<MarketMakerControlInbox />, [
+        [['me'], { id: operator }],
+        [[...CONTROL_KEY, operator, undefined, 'list', false], page],
+      ]);
+      expect(html).toContain(copy.makerControlsUnsupported);
+      expect(html).toContain(`${copy.marketLiquidityTrialCap} 7`);
+      expect(html).not.toContain(copy.makerControlsApprove);
+      expect(html).toContain(
+        `>${operator === 'admin-a' ? copy.makerControlsRetract : copy.makerControlsReject}</button>`,
+      );
+    }
+    const client = new QueryClient();
+    try {
+      client.setQueryData(['me'], { id: 'admin-b' });
+      client.setQueryData(controlDetailKey('admin-b', marketMaker.marketId, request.id), {
+        request,
+        marketMaker,
+      });
+      const dialog = draw(client);
+      expect(dialog).toContain(copy.makerControlsUnsupported);
+      expect(byTestId(dialog, 'confirm')?.attributes).toHaveProperty('disabled');
+      expect(dialog).not.toContain(copy.makerControlsEffectSettings);
+    } finally {
+      client.clear();
+    }
   });
   it.each(['market', 'history', 'inbox'] as const)(
     'keeps the %s rows and a retryable notice at the failed next-page button',

@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AdminMarketMaker, MarketMakerControlWrite } from '@/lib/api';
 import { marketMaker } from '@/test/market-maker';
 import { makerControlApproved, makerControlRequest } from '@/test/market-maker-control';
-import { adminMarketMakerKey } from './use-admin-market-maker';
+import {
+  adminMarketMakerKey,
+  consoleGenerationKey,
+  consoleMakerKey,
+} from './use-admin-market-maker';
 import { adminMarketKey } from './use-admin-markets';
 import { makerMetricsKey, makerMetricsListKey, makerOverviewKey } from './use-market-maker-metrics';
 import { treasuryBalanceKey } from './use-treasury';
@@ -49,6 +53,59 @@ function deferred<T>() {
   return { promise, resolve };
 }
 describe('committed maker control cache', () => {
+  it('keeps the acknowledged generation across older console responses and out-of-order acknowledgements', async () => {
+    const client = new QueryClient();
+    const operator = 'admin-b';
+    const key = consoleGenerationKey(operator, marketMaker.marketId);
+    const detail = deferred<AdminMarketMaker>();
+    try {
+      client.setQueryData(['me'], { id: operator });
+      const pending = client.fetchQuery({
+        queryKey: consoleMakerKey(marketMaker.marketId, operator),
+        queryFn: () => detail.promise,
+      });
+      await applyControlWrite(client, operator, executed('stop'));
+      detail.resolve(marketMaker);
+      await expect(pending).resolves.toEqual(marketMaker);
+      await applyControlWrite(client, operator, marketMaker);
+      expect(client.getQueryData(key)).toBe('2');
+      expect(
+        client.getQueryData(consoleGenerationKey('other', marketMaker.marketId)),
+      ).toBeUndefined();
+      expect(client.getQueryData(consoleGenerationKey(operator, 'other-market'))).toBeUndefined();
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('does not abort a new dialog read on a delayed stop acknowledgment', async () => {
+    const client = new QueryClient();
+    const operator = 'admin-b';
+    const key = consoleMakerKey(marketMaker.marketId, operator);
+    const detail = deferred<AdminMarketMaker>();
+    let aborted = false;
+    try {
+      client.setQueryData(['me'], { id: operator });
+      const pending = client.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => {
+          signal.addEventListener('abort', () => {
+            aborted = true;
+          });
+          return detail.promise;
+        },
+      });
+      expect(await applyControlWrite(client, operator, executed('stop'))).toBe(true);
+      expect(aborted).toBe(false);
+      expect(client.getQueryState(key)?.fetchStatus).toBe('fetching');
+      detail.resolve(fresh.marketMaker);
+      await expect(pending).resolves.toEqual(fresh.marketMaker);
+      expect(client.getQueryData(key)).toEqual(fresh.marketMaker);
+    } finally {
+      client.clear();
+    }
+  });
+
   it('applies the trial snapshot without inventing a request, invalidating only this operator’s metrics', async () => {
     const client = new QueryClient();
     try {

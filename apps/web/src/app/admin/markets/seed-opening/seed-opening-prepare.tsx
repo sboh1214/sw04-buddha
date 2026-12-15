@@ -19,7 +19,7 @@ import {
 } from '@/hooks/use-admin-seed-opening';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
-import { liquidityPresetsKey, usePresetSelection } from '@/hooks/use-liquidity-presets';
+import { usePresetSelection } from '@/hooks/use-liquidity-presets';
 import { presetRef, presetForm, presetDifferences } from '@/lib/liquidity-presets';
 import { PresetDefaultsRecovery, PresetRecord, PresetSelector } from '../liquidity-preset';
 import { useSessionChanged } from '@/hooks/use-session-changed';
@@ -219,11 +219,9 @@ function PrepareForm({
       stopped,
     });
     // Markets left 개장 예정 or a draft for 검수 중 whether or not the card is still drawn.
+    // The admin root already refreshes the selected presets, including stale versions.
     const refreshed = invalidateAfterSeedOpening(queryClient);
     if (gone.current) return;
-    if (results.some((row) => row.error?.field === 'preset')) {
-      void queryClient.invalidateQueries({ queryKey: liquidityPresetsKey(by) });
-    }
     if (end.kind === 'failed' && sessionChanged(end.error)) {
       // Another account's cookie: the reset drops this card, so the refusal is a toast that
       // outlives it, as the other admin writes do.
