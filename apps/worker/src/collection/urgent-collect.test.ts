@@ -142,7 +142,7 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
 
   async function enable(dailyUsd = 10) {
     const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
-    await createCategory(t.db, { slug: 'science', autoGenerationAllowed: true });
+    await createCategory(t.db, { slug: 'science', nameKo: '과학', autoGenerationAllowed: true });
     await ensureAutomationAccount(t.db);
     const set = (key: string, value: string | number | boolean) =>
       setReleaseSetting(t.db, { adminId, key, value, status: 'approved' });

@@ -37,6 +37,10 @@ export const THEME_RESULTS_KEY = [...THEMES_KEY, 'results'] as const;
 /** The themes one market is in, for its detail's links. */
 export const MARKET_THEMES_KEY = [...THEMES_KEY, 'market'] as const;
 
+// An admin can replace a member without changing the count or the representative.
+// Replay loaded pages periodically even when the cheaper 30-second reads agree.
+export const THEME_RECONCILE_MS = 2 * 60_000;
+
 /**
  * A theme's page (`GET /themes/:idOrSlug`), on its lower-cased uuid like every market key
  * (A-M3-29): the server page reads it by the slug of the address and seeds it under the row's id.
