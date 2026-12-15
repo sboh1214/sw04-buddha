@@ -11,7 +11,7 @@ import {
   type IssueDraftCandidate,
   type OpenItemsInput,
 } from '@buddha/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, exists, isNotNull, sql } from 'drizzle-orm';
 import { enqueueAdminAlert } from './admin-alerts.js';
 import { readCategorySelectability } from './category-selectability.js';
 import type { Db } from './client.js';
@@ -30,6 +30,7 @@ import {
   markets,
   marketEvents,
   marketSources,
+  urgentIssueRequests,
 } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -229,8 +230,8 @@ export async function finishIssueDraft(
   return true;
 }
 
-// #450. The version distinguishes an urgent dispatch from a scheduled one
-// even when both are manual replacements. Both use the same draft template.
+// #450. Both explicit requests and scheduled drafts of urgent issues retain
+// their priority through recovery. Both use the same draft template.
 export const URGENT_DRAFT_VERSION_SUFFIX = '-urgent';
 
 // Called once when a real run settles, including the recovery path. Urgent
@@ -250,6 +251,20 @@ export async function enqueueGenerationFailure(
           status: claudeRuns.status,
           promptVersion: claudeRuns.promptVersion,
           issueId: attempts.issueId,
+          // A deferred archive is classified under the canonical item ID
+          // before any issue is attached. Only a completed link qualifies.
+          deferred: exists(
+            savepoint
+              .select({ id: urgentIssueRequests.id })
+              .from(urgentIssueRequests)
+              .where(
+                and(
+                  eq(urgentIssueRequests.deferredItemId, claudeRuns.id),
+                  isNotNull(urgentIssueRequests.finishedAt),
+                  eq(urgentIssueRequests.reason, 'archive_pending'),
+                ),
+              ),
+          ),
         })
         .from(claudeRuns)
         .leftJoin(attempts, eq(attempts.runId, claudeRuns.id))
@@ -259,6 +274,7 @@ export async function enqueueGenerationFailure(
       if (status !== 'provider_error' && status !== 'invalid_response') return;
       const urgent =
         urgentRequest ||
+        (kind === 'classification' && receipt.deferred === true) ||
         (kind === 'draft' && receipt.promptVersion.endsWith(URGENT_DRAFT_VERSION_SUFFIX)) ||
         (issueId !== null && (await readIssueQueue(savepoint, issueId))[0]?.urgent === true);
       const reason = status === 'invalid_response' ? (failureReason ?? status) : status;
