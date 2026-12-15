@@ -1,6 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   applyMarketMakerLossBudgetChange,
+  lockMakerTimingMarkets,
+  reconcileMakerTimingMarkets,
+  MarketMakerControlError,
   getReleaseSetting,
   lockAdminRoles,
   lockMarket,
@@ -23,6 +26,7 @@ import {
   MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
   BOT_ORDER_TTL_SECONDS_SETTING,
   ORDER_ACCEPTING_SETTING,
   RECALC_BATCH_MS_SETTING,
@@ -67,6 +71,7 @@ import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { RELEASE_SETTINGS_REGISTRY } from './release-settings.registry.js';
+import { MarketPublisher } from '../realtime/market-publisher.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 
 // Only inputs to live plans. Standard values copied on a new version,
@@ -85,6 +90,13 @@ const makerInputs = new Set<string>(
   ].map((d) => d.key),
 );
 
+const makerTimingKeys = new Set<string>([
+  BOT_ORDER_TTL_SECONDS_SETTING.key,
+  BOT_ORDER_RENEW_SECONDS_SETTING.key,
+  RECALC_BATCH_MS_SETTING.key,
+]);
+type TimingLock = Awaited<ReturnType<typeof lockMakerTimingMarkets>>;
+type TimingChange = { rows: Awaited<ReturnType<typeof reconcileMakerTimingMarkets>>; at: Date };
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Db | Tx;
 
@@ -140,6 +152,8 @@ export function releaseSettingNotAllowed(
     request_pending: 'A change request of this release setting waits for its decision already',
     stale: 'The release setting changed since the request; reject or retract it',
     requester_ineligible: 'The requester is no longer an admin; reject the request',
+    maker_timing_unavailable:
+      'Unable to cancel and reconcile the affected market maker orders. The timing setting is unchanged.',
     loss_budget_unavailable:
       'The loss assessment is incomplete. The budget is unchanged and the stop remains in effect.',
   } as const satisfies Record<ReleaseSettingNotAllowedDetails['reason'], string>;
@@ -164,7 +178,7 @@ export function releaseSettingNotAllowed(
  * transaction, by the approver) or rejects, or its requester retracts: one waits per key, it is
  * refused when no other admin could decide it (`no_decider`), and its approval is refused when the
  * item changed since (`stale`) or its requester is no longer an open admin (`requester_ineligible`).
- * Every write re-reads the actor's role under the admin-roles lock first, then takes the key's
+ * After any required market locks, every write re-reads the actor's role under the admin-roles lock first, then takes the key's
  * lock — the three risk stages' together, whose combination one change is judged by.
  */
 @Injectable()
@@ -177,6 +191,7 @@ export class ReleaseSettingsService {
     @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
     private readonly approvals: ApprovalService,
     private readonly jobs: MarketJobs,
+    private readonly publisher: MarketPublisher,
   ) {
     this.stageKeys = {};
     for (const definition of registry.values()) {
@@ -251,6 +266,7 @@ export class ReleaseSettingsService {
     after: ReleaseSettingState & { value: ReleaseSettingValue | null },
     reason: string,
   ) {
+    const locked = makerTimingKeys.has(definition.key) ? await lockMakerTimingMarkets(tx) : null;
     await this.currentAdmin(tx, adminId);
     const states = await this.lockAndRead(tx, definition);
     const current = states.get(definition.key);
@@ -260,10 +276,12 @@ export class ReleaseSettingsService {
       after,
       this.stages(definition, states),
     );
+    let timing: TimingChange | null = null;
     if (classification.path === 'one_admin') {
+      timing = await this.prepareTiming(tx, locked, adminId, current, after);
       await this.write(tx, adminId, definition.key, current, after, { reason, ...classification });
     }
-    return { current, classification };
+    return { current, classification, timing };
   }
 
   /**
@@ -293,8 +311,8 @@ export class ReleaseSettingsService {
     }
     const after = parsed.state;
 
-    const requestId = await this.db.transaction(async (tx) => {
-      const { current, classification } = await this.applyDirectChange(
+    const { requestId, timing } = await this.db.transaction(async (tx) => {
+      const { current, classification, timing } = await this.applyDirectChange(
         tx,
         adminId,
         definition,
@@ -307,7 +325,7 @@ export class ReleaseSettingsService {
           details: [{ path: [], message: RELEASE_SETTING_UNCHANGED_MESSAGE }],
         });
       }
-      if (classification.path === 'one_admin') return null;
+      if (classification.path === 'one_admin') return { requestId: null, timing };
       const { basis } = classification;
       if ((await this.pendingRow(tx, key)) !== undefined) {
         throw releaseSettingNotAllowed('request_pending');
@@ -335,10 +353,10 @@ export class ReleaseSettingsService {
         approvalId: request.id,
         ...payload,
       });
-      return request.id;
+      return { requestId: request.id, timing: null };
     });
 
-    if (requestId === null) await this.refreshMakers(definition.key);
+    if (requestId === null) await this.refreshMakers(definition.key, timing);
     const setting = await this.setting(this.db, definition);
     if (requestId === null) return { outcome: 'applied', setting, request: null };
     return { outcome: 'requested', setting, request: await this.requestById(this.db, requestId) };
@@ -357,10 +375,13 @@ export class ReleaseSettingsService {
     id: string,
     reason: string,
   ): Promise<ReleaseSettingChangeRequestWrite> {
-    const definition = await this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
+    const { definition, timing } = await this.db.transaction(async (tx) => {
+      // The immutable request identifies the lock set. As for the global
+      // stop, take the supply and market locks before role and setting locks.
       const { payload } = await this.ownRequest(tx, id);
       const definition = this.definition(payload.key);
+      const locked = makerTimingKeys.has(payload.key) ? await lockMakerTimingMarkets(tx) : null;
+      await this.currentAdmin(tx, adminId);
       const states = await this.lockAndRead(tx, definition);
       const approved = await this.approvals.approve(adminId, id, reason, tx);
       if (!(await this.isOpenAdmin(tx, approved.requestedBy))) {
@@ -372,6 +393,7 @@ export class ReleaseSettingsService {
       if (!parsed.success) {
         throw new AppError('INTERNAL', { message: `Change request ${id} no longer fits its item` });
       }
+      const timing = await this.prepareTiming(tx, locked, adminId, current, parsed.state);
       await this.write(tx, adminId, payload.key, current, parsed.state, {
         reason: payload.reason,
         path: 'two_admin',
@@ -383,16 +405,46 @@ export class ReleaseSettingsService {
           decisionReason: approved.decisionReason!,
         },
       });
-      return definition;
+      return { definition, timing };
     });
-    await this.refreshMakers(definition.key);
+    await this.refreshMakers(definition.key, timing);
     return this.requestWrite(id, definition);
+  }
+
+  /** #426. Only approved timing affects orders. Candidate edits do not
+   * invalidate a book. Withdrawing approval does, even at the same value. */
+  private async prepareTiming(
+    tx: Tx,
+    locked: TimingLock | null,
+    adminId: string,
+    current: StoredState | undefined,
+    after: ReleaseSettingState,
+  ): Promise<TimingChange | null> {
+    if (!locked) return null;
+    try {
+      const rows =
+        after.status === 'approved' || current?.status === 'approved'
+          ? await reconcileMakerTimingMarkets(tx, locked, adminId)
+          : [];
+      return { rows, at: await clockTimestamp(tx) };
+    } catch (error) {
+      if (error instanceof MarketMakerControlError)
+        throw releaseSettingNotAllowed('maker_timing_unavailable');
+      throw error;
+    }
   }
 
   /** #425. Never wait for a market while holding a setting lock. Re-read
    * eligibility after commit. A stale plan or unavailable queue is also
    * covered by the regular settings scan. An applied change stays applied. */
-  private async refreshMakers(key: string): Promise<void> {
+  private async refreshMakers(key: string, timing: TimingChange | null): Promise<void> {
+    if (timing) {
+      const changed = timing.rows.filter((row) => row.bookChanged).map((row) => row.marketId);
+      if (changed.length) await this.publisher.publishBook(changed, timing.at);
+      for (const row of timing.rows)
+        await this.jobs.refreshMarketMaker(row.marketId, row.generation);
+      return;
+    }
     if (!makerInputs.has(key) || !this.registry.has(RECALC_BATCH_MS_SETTING.key)) return;
     const runtime = schema.marketMakerRuntime,
       versions = schema.marketLiquidityVersions;

@@ -443,6 +443,7 @@ export * from './market-maker-recall-attempts.js';
 export * from './market-maker-metrics.js';
 
 export * from './market-maker-control.js';
+export * from './market-maker-timing.js';
 export { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-trial.js';
 export {
   marketMakerTrialCandidates,

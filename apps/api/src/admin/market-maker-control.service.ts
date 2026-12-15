@@ -30,6 +30,7 @@ import {
   type MarketMakerControlRequestsQuery,
   type MarketMakerControlWrite,
   type RequestMarketMakerControlBody,
+  type ApplyMarketMakerSettingsBody,
   type SwitchMarketMakerBody,
 } from '@buddha/shared';
 import { and, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
@@ -224,9 +225,13 @@ export class MarketMakerControlService {
     await this.audit(tx, adminId, 'market_maker_control_request', request, request.requestedAt);
     return request;
   }
-  /** #422. This request never exists pending outside its transaction.
+  /** #422, #426. This request never exists pending outside its transaction.
    * Keep the same market, role, assets, approval lock order as ordinary approval. */
-  switchMaker(adminId: string, marketId: string, body: SwitchMarketMakerBody) {
+  applyImmediate(
+    adminId: string,
+    marketId: string,
+    body: SwitchMarketMakerBody | ApplyMarketMakerSettingsBody,
+  ) {
     return this.execute(adminId, marketId, body.reason, async (tx) => {
       const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, body);
       await lockMarketMakerControl(tx, marketId, payload);

@@ -1959,6 +1959,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/markets/{marketId}/market-maker/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply one group of market maker settings with a recorded reason
+         * @description Cancels existing maker orders and requires a passing market reconciliation before saving a new liquidity version. Change b alone on a paused market. Omitted limits are retained. Funding and protection settings use separate actions.
+         */
+        post: operations["adminApplyMarketMakerSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/markets/{marketId}/market-maker/switch": {
         parameters: {
             query?: never;
@@ -7695,7 +7715,7 @@ export type components = {
                 reason: string;
                 safetyTicks: number;
                 supplyCaps: components["schemas"]["MarketSupplyCaps"];
-                /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 저장 당시 표준값이 미정이거나 0119 이전 버전이면 null. */
+                /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
                 trialCap: number | null;
                 version: number;
             } | null;
@@ -7913,6 +7933,26 @@ export type components = {
         AnswerInterestsStepBody: {
             categoryIds: number[];
             expectedAccountId: string;
+        };
+        ApplyMarketMakerSettingsBody: {
+            baseControlGeneration: string;
+            baseVersion: number;
+            change: {
+                /** @enum {string} */
+                action: "settings";
+                settings: {
+                    b?: number;
+                    levels: number;
+                    maxLossCoin: string;
+                    quantity: number;
+                    safetyTicks: number;
+                    supplyDecreaseCap?: number;
+                    supplyIncreaseCap?: number;
+                    trialCap?: number;
+                };
+            };
+            expectedAccountId: string;
+            reason: string;
         };
         ApplyRegrantResult: {
             regrant: components["schemas"]["Regrant"];
@@ -9031,7 +9071,7 @@ export type components = {
             reason: string;
             safetyTicks: number;
             supplyCaps: components["schemas"]["MarketSupplyCaps"];
-            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 저장 당시 표준값이 미정이거나 0119 이전 버전이면 null. */
+            /** @description 시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426). */
             trialCap: number | null;
             version: number;
         };
@@ -9076,15 +9116,6 @@ export type components = {
                     action: "resume";
                 } | {
                     /** @enum {string} */
-                    action: "settings";
-                    settings: {
-                        levels: number;
-                        maxLossCoin: string;
-                        quantity: number;
-                        safetyTicks: number;
-                    };
-                } | {
-                    /** @enum {string} */
                     action: "increase";
                     additionalCoin: string;
                     demand: {
@@ -9095,6 +9126,19 @@ export type components = {
                         independentParticipants: string;
                         /** Format: date-time */
                         to: string;
+                    };
+                } | {
+                    /** @enum {string} */
+                    action: "settings";
+                    settings: {
+                        b?: number;
+                        levels: number;
+                        maxLossCoin: string;
+                        quantity: number;
+                        safetyTicks: number;
+                        supplyDecreaseCap?: number;
+                        supplyIncreaseCap?: number;
+                        trialCap?: number;
                     };
                 };
                 demandSnapshot: {
@@ -9415,7 +9459,7 @@ export type components = {
         };
         /** @enum {string} */
         MarketSupplementRejectReason: "meaning_change" | "other";
-        /** @description 공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Recorded from the two standard values when an admin saved the version, and kept by a control version. Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099. */
+        /** @description 공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Copied from the two standard values before opening. A subsequent settings version may explicitly replace the pair (#426). Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099. */
         MarketSupplyCaps: {
             decreaseQty: number;
             increaseQty: number;
@@ -10898,15 +10942,6 @@ export type components = {
                 action: "resume";
             } | {
                 /** @enum {string} */
-                action: "settings";
-                settings: {
-                    levels: number;
-                    maxLossCoin: string;
-                    quantity: number;
-                    safetyTicks: number;
-                };
-            } | {
-                /** @enum {string} */
                 action: "increase";
                 additionalCoin: string;
                 demand: {
@@ -10917,6 +10952,15 @@ export type components = {
                     independentParticipants: string;
                     /** Format: date-time */
                     to: string;
+                };
+            } | {
+                /** @enum {string} */
+                action: "settings";
+                settings: {
+                    levels: number;
+                    maxLossCoin: string;
+                    quantity: number;
+                    safetyTicks: number;
                 };
             };
             expectedAccountId: string;
@@ -22187,6 +22231,78 @@ export interface operations {
             };
             /** @description NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminApplyMarketMakerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                marketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyMarketMakerSettingsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MarketMakerControlWrite"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

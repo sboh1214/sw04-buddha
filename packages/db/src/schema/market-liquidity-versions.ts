@@ -15,7 +15,7 @@ import { user } from './auth.js';
 import { timestampTz } from './columns.js';
 import { markets } from './markets.js';
 
-/** Permanent explicit configuration. The current pointer may advance only in DRAFT. */
+/** Immutable versions. After opening, only an approved control advances the current pointer. */
 export const marketLiquidityVersions = pgTable(
   'market_liquidity_versions',
   {
@@ -32,8 +32,8 @@ export const marketLiquidityVersions = pgTable(
     /**
      * 'M15 운영 규칙' 표시 (#410, ADR-0232): the market runs the per-market and per-quote market
      * maker and realtime rules of M15 (N07 — `runsM15Rules` of @buddha/shared asks). An admin
-     * chooses it with a new version on a draft or in review, as every other value here; an OPEN
-     * market's control version (ADR-0127) carries the current one's (migration 0097). False on
+     * chooses it with a new version on a draft or in review. Every subsequent control keeps the
+     * current marker, including settings changes during a trading pause (#426). False on
      * every version before 0097 — production's 547 demo markets' among them (M15-Q6) — with no
      * backfill.
      */
@@ -42,14 +42,14 @@ export const marketLiquidityVersions = pgTable(
      * 공급 상한 (#411, ADR-0235; M15-D19·D20): risk-increasing and risk-decreasing contracts per
      * side (`planCappedBotQuotes` of @buddha/shared), both or neither, only on a marked version.
      * `setMarketLiquidity` writes the two standard values (`MARKET_MAKER_SUPPLY_CAP_SETTINGS`) as
-     * they stand when an admin saves a marked version, and none while either is 미정 (M15-D6); a
-     * control version carries the current one's (migration 0099). Null on every version before
-     * 0099, with no backfill: those markets plan as today.
+     * they stand when an admin saves a marked version, and none while either is 미정 (M15-D6).
+     * After opening, only an explicit settings approval can replace the pair (#426, 0123).
+     * No backfill for versions before 0099.
      */
     supplyIncreaseCap: integer(),
     supplyDecreaseCap: integer(),
     /** #420. One trial approval's total increasing supply, independent of the
-     * two directional caps. Frozen on a marked version, null on legacy versions. */
+     * two directional caps. Null on legacy versions. An active trial keeps its approved limit. */
     trialCap: integer(),
     reason: text().notNull(),
     createdBy: text()

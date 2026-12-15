@@ -155,12 +155,19 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
     expect(await t.db.select().from(marketMakerControls)).toEqual([]);
     expect((await readMarketMakerRuntime(t.db, marketId))?.controlGeneration).toBe(1n);
   });
-  it('does not accept an approval without execution or allow a one-admin change to financial terms', async () => {
+  it('does not accept an approval without execution or allow a one-admin treasury increase', async () => {
     const id = await opened();
     await expect(execute(id, { action: 'stop' }, false)).rejects.toThrow();
     const change = {
-      action: 'settings',
-      settings: { levels: 2, quantity: 7, safetyTicks: 1, maxLossCoin: '50' },
+      action: 'increase',
+      additionalCoin: '50',
+      demand: {
+        from: '2020-01-01T00:00:00.000Z',
+        to: '2020-01-02T00:00:00.000Z',
+        independentParticipants: '독립 참여 근거',
+        bidirectionalTrading: '양방향 거래 근거',
+        actualDemand: '실제 수요 근거',
+      },
     } as const;
     await expect(execute(id, change)).rejects.toMatchObject({ code: 'approval' });
     expect(await t.db.select().from(marketMakerControls)).toEqual([]);

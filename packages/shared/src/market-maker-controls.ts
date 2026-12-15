@@ -57,22 +57,64 @@ export const marketMakerDemandSnapshotSchema = z
   })
   .strict();
 export type MarketMakerDemandSnapshot = z.infer<typeof marketMakerDemandSnapshotSchema>;
-export const marketMakerControlChangeSchema = z.discriminatedUnion('action', [
+const volumeSettings = z
+  .object({
+    maxLossCoin: positiveCoin,
+    levels: marketLiquiditySettingsSchema.shape.levels,
+    quantity: marketLiquiditySettingsSchema.shape.quantity,
+    safetyTicks: marketLiquiditySettingsSchema.shape.safetyTicks,
+  })
+  .strict();
+const cap = z.number().int().min(1).max(ORDER_QTY_MAX);
+const legacySettings = z
+  .object({ action: z.literal('settings'), settings: volumeSettings })
+  .strict();
+/** #426. Optional limits retain the current value if absent. The supply pair is atomic.
+ * Only a distinct treasury request can add Coin. Protection settings are global. */
+export const marketMakerSettingsChangeSchema = legacySettings
+  .extend({
+    settings: volumeSettings
+      .extend({
+        b: marketLiquiditySettingsSchema.shape.b.optional(),
+        supplyIncreaseCap: cap.optional(),
+        supplyDecreaseCap: cap.optional(),
+        trialCap: cap.optional(),
+      })
+      .strict()
+      .refine((v) => (v.supplyIncreaseCap === undefined) === (v.supplyDecreaseCap === undefined), {
+        message: 'both supply caps are required together',
+      }),
+  })
+  .strict();
+type Settings = {
+  b: number;
+  maxLossCoin: bigint;
+  levels: number;
+  quantity: number;
+  safetyTicks: number;
+  supplyIncreaseCap: number | null;
+  supplyDecreaseCap: number | null;
+  trialCap: number | null;
+};
+/** Compare the actual deltas after resolving omitted fields from the locked version. */
+export function marketMakerSettingsGroup(before: Settings, after: Settings) {
+  const sensitivity = before.b !== after.b;
+  const volume = (
+    [
+      'maxLossCoin',
+      'levels',
+      'quantity',
+      'safetyTicks',
+      'supplyIncreaseCap',
+      'supplyDecreaseCap',
+      'trialCap',
+    ] as const
+  ).some((key) => before[key] !== after[key]);
+  return sensitivity ? (volume ? 'mixed' : 'sensitivity') : volume ? 'volume' : 'unchanged';
+}
+const otherChanges = [
   z.object({ action: z.literal('stop') }).strict(),
   z.object({ action: z.literal('resume') }).strict(),
-  z
-    .object({
-      action: z.literal('settings'),
-      settings: z
-        .object({
-          maxLossCoin: positiveCoin,
-          levels: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-          quantity: z.number().int().min(1).max(ORDER_QTY_MAX),
-          safetyTicks: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-        })
-        .strict(),
-    })
-    .strict(),
   z
     .object({
       action: z.literal('increase'),
@@ -80,7 +122,12 @@ export const marketMakerControlChangeSchema = z.discriminatedUnion('action', [
       demand: marketMakerDemandSchema,
     })
     .strict(),
+] as const;
+export const marketMakerControlChangeSchema = z.discriminatedUnion('action', [
+  ...otherChanges,
+  legacySettings,
 ]);
+
 export type MarketMakerControlChange = z.infer<typeof marketMakerControlChangeSchema>;
 export const requestMarketMakerControlBodySchema = expectedAccountBodySchema
   .extend({
@@ -92,8 +139,12 @@ export const requestMarketMakerControlBodySchema = expectedAccountBodySchema
   .strict()
   .meta({ id: 'RequestMarketMakerControlBody' });
 export type RequestMarketMakerControlBody = z.infer<typeof requestMarketMakerControlBodySchema>;
-/** #422. Only a fixed stop or resume can be requested and executed by
- * one administrator. Settings and funding use the independent review path. */
+export const applyMarketMakerSettingsBodySchema = requestMarketMakerControlBodySchema
+  .extend({ change: marketMakerSettingsChangeSchema })
+  .strict()
+  .meta({ id: 'ApplyMarketMakerSettingsBody' });
+export type ApplyMarketMakerSettingsBody = z.infer<typeof applyMarketMakerSettingsBodySchema>;
+/** #422. This route is exclusively for the immediate stop and resume switch. */
 export const switchMarketMakerBodySchema = requestMarketMakerControlBodySchema
   .extend({ change: z.object({ action: z.enum(['stop', 'resume']) }).strict() })
   .strict()
@@ -122,6 +173,7 @@ export type DecideMarketMakerControlBody = z.infer<typeof decideMarketMakerContr
 export const marketMakerControlPayloadSchema = requestMarketMakerControlBodySchema
   .omit({ expectedAccountId: true, reason: true })
   .extend({
+    change: z.discriminatedUnion('action', [...otherChanges, marketMakerSettingsChangeSchema]),
     beforeConfig: marketLiquiditySettingsSchema,
     beforeDesiredEnabled: z.boolean(),
     demandSnapshot: marketMakerDemandSnapshotSchema.nullable(),
@@ -136,6 +188,10 @@ export const MARKET_MAKER_CONTROL_REFUSALS = [
   'held',
   'stale',
   'unchanged',
+  'mixed_settings',
+  'pause_required',
+  'reconciliation',
+  'trial_locked',
   'requester',
   'settings',
   'assets',

@@ -26,6 +26,7 @@ import {
   notifications,
   orders,
   profiles,
+  reconciliationResults,
 } from './schema/index.js';
 import {
   createApprovalRequest,
@@ -241,7 +242,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     expect(await ledgerSupply(t.db)).toEqual(before);
   });
 
-  it('keeps the M15 운영 규칙 표시 and the supply caps of the version the market opened with through every control version (#410, #411, #420)', async () => {
+  it('preserves the M15 marker and existing caps on independent two-admin controls (#410, #411, #420)', async () => {
     // An unmarked market — production's 547 are (M15-Q6) — stays unmarked, a marked one marked;
     // the caps' standard values set before a marked market's version, it keeps those caps.
     const standard = (value: number) =>
@@ -294,7 +295,7 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     }
   });
 
-  it('refuses, in the database, a control version that adds or drops the marker or changes the caps (#410, #411, migrations 0097 and 0099)', async () => {
+  it('rejects a changed marker or an unapproved change to the caps in the database (#410, #411, #426)', async () => {
     type Row = typeof marketLiquidityVersions.$inferInsert;
     for (const [m15Rules, change, refusal] of [
       [false, (row: Row) => ({ ...row, m15Rules: true }), /keeps the market's M15 rules marker/],
@@ -362,7 +363,20 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
       marketId: market.id,
     });
     const r = await request(market.id, increase());
+    await run(market.id);
+    const live = await t.db.select().from(orders).where(eq(orders.status, 'open'));
+    expect(live.length).toBeGreaterThan(0);
     const result = await approve(r.id);
+    expect(result.bookChanged).toBe(true);
+    expect(result.cancelledOrderIds.sort()).toEqual(live.map((order) => order.id).sort());
+    expect(await t.db.select().from(reconciliationResults)).toMatchObject([
+      {
+        marketId: market.id,
+        actorId: decider,
+        source: 'manual',
+        passed: true,
+      },
+    ]);
     expect(result.execution).toMatchObject({
       action: 'increase',
       additionalCoin: 1000n,

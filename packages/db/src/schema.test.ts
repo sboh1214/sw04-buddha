@@ -9833,10 +9833,10 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
 
     /**
      * The decision CHECK requires a second admin for each kind below. The only exceptions
-     * are market review (0088, ADR-0219) and immediate maker stop or resume (0121, ADR-0271).
+     * are market review (0088, ADR-0219) and immediate maker operations (0121, 0123).
      * Keep ONE_ADMIN_APPROVAL_KINDS, the CHECK and each consumer's own guards in sync.
      * In particular, `market_maker_control` still requires two admins for all actions.
-     * Migration 0121 introduced a separate `market_maker_operation` for immediate switches.
+     * The separate `market_maker_operation` covers stop, resume and settings changes.
      */
     const TWO_ADMIN_KINDS = [
       'test_kind',
@@ -9858,7 +9858,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
 
     it('limits requester decisions to reviews and immediate bot operations (0088, 0121)', async () => {
       const { user: requester } = await createUser(t.db, { role: 'admin' });
-      // A review submitter may approve or reject. An immediate bot switch also needs
+      // A review submitter may approve or reject. An immediate bot operation also needs
       // the execution row in the same transaction, covered by the maker control tests.
       expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([
         MARKET_REVIEW_APPROVAL_KIND,

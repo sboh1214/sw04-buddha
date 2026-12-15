@@ -1,5 +1,16 @@
 'use client';
-import { Alert, Button, Card, Field, HStack, Input, Skeleton, Stack, Text } from '@chakra-ui/react';
+import {
+  Alert,
+  Button,
+  Card,
+  Field,
+  HStack,
+  Input,
+  SimpleGrid,
+  Skeleton,
+  Stack,
+  Text,
+} from '@chakra-ui/react';
 import {
   type MutationOptions,
   type QueryClient,
@@ -10,6 +21,7 @@ import { useContext, useState } from 'react';
 import NextLink from 'next/link';
 import {
   approveMarketMakerTrialBodySchema,
+  applyMarketMakerSettingsBodySchema,
   expandMarketMakerTrialBodySchema,
   switchMarketMakerBodySchema,
   type MarketMakerControlChange,
@@ -50,6 +62,7 @@ import {
   CONTROL_STATUS,
   controlForm,
   controlDraft,
+  reviewMakerSettings,
   controlStanding,
   controlBaseChanged,
   controlFailure,
@@ -65,6 +78,7 @@ import {
 type Decision = 'approve' | 'reject' | 'retract';
 type TrialAction = 'trial' | 'expand';
 type SwitchAction = 'stop' | 'resume';
+type ImmediateAction = SwitchAction | 'settings';
 type Target =
   | { kind: TrialAction; maker: AdminMarketMaker }
   | { kind: 'request'; action: MarketMakerControlChange['action']; maker: AdminMarketMaker }
@@ -117,6 +131,25 @@ export function ControlRequestFacts({ request }: { request: MarketMakerControlRe
           {copy.makerControlsMaxLoss}: {change.settings.maxLossCoin} · {copy.makerControlsLevels}:{' '}
           {change.settings.levels} · {copy.makerControlsQuantity}: {change.settings.quantity} ·{' '}
           {copy.makerControlsSafety}: {change.settings.safetyTicks}
+          {change.settings.b !== undefined && (
+            <>
+              {' '}
+              · {copy.makerControlsCurve} {change.settings.b}
+            </>
+          )}
+          {change.settings.supplyIncreaseCap !== undefined && (
+            <>
+              {' '}
+              · {copy.makerSettingsIncreaseCap} {change.settings.supplyIncreaseCap} ·{' '}
+              {copy.makerSettingsDecreaseCap} {change.settings.supplyDecreaseCap}
+            </>
+          )}
+          {change.settings.trialCap !== undefined && (
+            <>
+              {' '}
+              · {copy.marketLiquidityTrialCap} {change.settings.trialCap}
+            </>
+          )}
         </Text>
       )}
       {change.action === 'increase' && (
@@ -179,10 +212,10 @@ export function controlWriteOptions<T extends ControlResult>(
   sessionChanged: (error: unknown) => boolean,
   setRefusal: (message: string | null) => void,
   refreshMarketId?: string,
-  directAction?: TrialAction | SwitchAction,
+  directAction?: TrialAction | ImmediateAction,
 ): MutationOptions<T, unknown, string> {
   return {
-    ...(directAction === 'stop' || directAction === 'resume'
+    ...(directAction === 'stop' || directAction === 'resume' || directAction === 'settings'
       ? immediateMakerWrite(send)
       : { mutationFn: send, retry: false }),
     onMutate: () => setRefusal(null),
@@ -194,6 +227,7 @@ export function controlWriteOptions<T extends ControlResult>(
       const titles = {
         stop: copy.makerStopped,
         resume: copy.makerResumed,
+        settings: copy.makerSettingsSaved,
         trial: copy.makerTrialSaved,
         expand: copy.makerTrialExpandSaved,
       };
@@ -220,7 +254,7 @@ export function controlWriteOptions<T extends ControlResult>(
               failure.message === copy.makerControlsInvalid)
             ? copy.makerTrialExpandChanged
             : refreshMarketId && failure.message === copy.makerControlsChanged
-              ? directAction === 'stop' || directAction === 'resume'
+              ? directAction === 'stop' || directAction === 'resume' || directAction === 'settings'
                 ? copy.makerSwitchChanged
                 : copy.makerTrialChanged
               : failure.message,
@@ -239,7 +273,7 @@ function useWrite<T extends ControlResult>(
   send: (by: string) => Promise<T>,
   close: () => void,
   refreshMarketId?: string,
-  directAction?: TrialAction | SwitchAction,
+  directAction?: TrialAction | ImmediateAction,
 ) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
@@ -456,6 +490,11 @@ function canSwitch(
     !maker.operation?.trialRequired
   );
 }
+function canChangeSettings(maker: AdminMarketMaker, status: AdminMarket['status']) {
+  return (
+    (status === 'open' || status === 'paused') && !maker.readiness.blockers.includes('ledger_hold')
+  );
+}
 function RequestDialog({
   target,
   status,
@@ -471,21 +510,35 @@ function RequestDialog({
   const current = useAdminMarketMaker(base.marketId);
   const operation = useContext(CurrentMakerOperation) ?? current.data?.operation;
   const action = target.action;
-  const immediate = action === 'stop' || action === 'resume';
-  const draft = controlDraft(base, action, form, operator);
+  const switching = action === 'stop' || action === 'resume';
+  const immediate = switching || action === 'settings';
+  const trialLocked =
+    !!operation?.trial || operation?.state === 'trial' || !!current.data?.operation?.trial;
+  const review =
+    action === 'settings' ? reviewMakerSettings(base, form, status, trialLocked) : undefined;
+  const draft = controlDraft(base, action, form, operator, review);
   const changed =
     !current.data ||
-    (immediate && !canSwitch(current.data, action, status, operation)) ||
+    (switching && !canSwitch(current.data, action, status, operation)) ||
+    (action === 'settings' && !canChangeSettings(current.data, status)) ||
     controlBaseChanged(current.data, {
       baseVersion: base.config!.version,
       baseControlGeneration: base.runtime!.controlGeneration,
     });
   const { mutation, refusal } = useWrite(
     async (by) => {
-      const body = controlDraft(base, action, form, by);
+      const body = controlDraft(base, action, form, by, review);
       if (!body) throw new Error('invalid control');
       const params = { path: { marketId: base.marketId } };
-      if (immediate) {
+      if (action === 'settings') {
+        return unwrap(
+          await api.POST('/api/v1/admin/markets/{marketId}/market-maker/settings', {
+            params,
+            body: applyMarketMakerSettingsBodySchema.parse(body),
+          }),
+        ).data;
+      }
+      if (switching) {
         return unwrap(
           await api.POST('/api/v1/admin/markets/{marketId}/market-maker/switch', {
             params,
@@ -504,14 +557,15 @@ function RequestDialog({
     immediate ? base.marketId : undefined,
     immediate ? action : undefined,
   );
-  const field = (key: keyof ControlForm, label: string, type = 'text') => (
+  const field = (key: keyof ControlForm, label: string, type = 'text', disabled = false) => (
     <Field.Root key={key}>
       <Field.Label>{label}</Field.Label>
       <Input
         data-testid={`maker-control-${key}`}
         type={type}
         value={form[key]}
-        disabled={mutation.isPending}
+        inputMode={type === 'text' ? (key === 'b' ? 'decimal' : 'numeric') : undefined}
+        disabled={disabled || mutation.isPending}
         onChange={(e) => setForm({ ...form, [key]: e.target.value })}
       />
     </Field.Root>
@@ -521,7 +575,13 @@ function RequestDialog({
       testId="maker-control-request-dialog"
       title={CONTROL_LABEL[action]}
       body={CONTROL_EFFECT[action]}
-      confirmLabel={immediate ? CONTROL_LABEL[action] : copy.makerControlsRequest}
+      confirmLabel={
+        action === 'settings'
+          ? copy.makerSettingsApply
+          : switching
+            ? CONTROL_LABEL[action]
+            : copy.makerControlsRequest
+      }
       pending={mutation.isPending}
       confirmDisabled={!draft || changed || current.isError || mutation.isPending}
       refusal={
@@ -541,10 +601,46 @@ function RequestDialog({
         )}
         {action === 'settings' && (
           <>
-            {field('maxLossCoin', copy.makerControlsMaxLoss)}
-            {field('levels', copy.makerControlsLevels)}
-            {field('quantity', copy.makerControlsQuantity)}
-            {field('safetyTicks', copy.makerControlsSafety)}
+            <Stack gap="2">
+              <Text fontWeight="semibold">{copy.makerSettingsVolume}</Text>
+              <Text fontSize="sm">
+                {copy.makerControlsBudget} {base.config!.budgetCoin} ·{' '}
+                {copy.marketLiquidityMaxLossHint}
+              </Text>
+              <SimpleGrid columns={{ base: 1, sm: 2 }} gap="3">
+                {field('maxLossCoin', copy.makerControlsMaxLoss)}
+                {field('levels', copy.makerControlsLevels)}
+                {field('quantity', copy.makerControlsQuantity)}
+                {field('safetyTicks', copy.makerControlsSafety)}
+              </SimpleGrid>
+              {base.config?.m15Rules && (
+                <>
+                  <Text fontSize="sm">{copy.makerSettingsCapsHint}</Text>
+                  <SimpleGrid columns={{ base: 1, sm: 2 }} gap="3">
+                    {field('supplyIncreaseCap', copy.makerSettingsIncreaseCap)}
+                    {field('supplyDecreaseCap', copy.makerSettingsDecreaseCap)}
+                  </SimpleGrid>
+                  {field('trialCap', copy.marketLiquidityTrialCap, 'text', trialLocked)}
+                  {trialLocked && <Text fontSize="sm">{copy.makerSettingsTrialLocked}</Text>}
+                </>
+              )}
+            </Stack>
+            <Stack borderTopWidth="1px" pt="3" gap="2">
+              <Text fontWeight="semibold">{copy.makerSettingsSensitivity}</Text>
+              {field('b', copy.makerControlsCurve, 'text', status !== 'paused')}
+              <Text fontSize="sm">{copy.makerSettingsSensitivityHint}</Text>
+            </Stack>
+            {review?.issue && (
+              <Text
+                role="status"
+                fontSize="sm"
+                fontWeight="medium"
+                color={review.issue === copy.makerSettingsUnchanged ? 'fg.muted' : 'fg.error'}
+                data-testid="maker-settings-validation"
+              >
+                {review.issue}
+              </Text>
+            )}
           </>
         )}
         {action === 'increase' && (
@@ -708,6 +804,12 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
           )}
           {!allocated && <Text>{copy.makerControlsUnavailable}</Text>}
           <HStack flexWrap="wrap">
+            <Text fontSize="sm">{copy.makerSettingsGlobal}</Text>
+            <Button asChild size="xs" variant="outline">
+              <NextLink href="/admin/settings">{copy.makerSettingsGlobalLink}</NextLink>
+            </Button>
+          </HStack>
+          <HStack flexWrap="wrap">
             {trial && (
               <Button
                 type="button"
@@ -739,7 +841,9 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                   !!held ||
                   (action === 'stop' || action === 'resume'
                     ? !canSwitch(maker.data, action, market.status, operation)
-                    : market.status !== 'open')
+                    : action === 'settings'
+                      ? !maker.data || !canChangeSettings(maker.data, market.status)
+                      : market.status !== 'open')
                 }
                 onClick={() => {
                   if (maker.data) hold({ kind: 'request', action, maker: maker.data });

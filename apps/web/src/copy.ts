@@ -17,7 +17,7 @@ export const copy = {
   makerControlsCurve: '곡선 b',
   makerControlsTitle: '마켓메이커 운영',
   makerControlsHelp:
-    '관리자 한 명이 사유를 적고 봇을 정지하거나 재개할 수 있습니다. 시험 공급과 관측 통과 후 정상 확대도 각각 관리자 한 명이 사유를 적고 승인합니다. 설정 변경과 예산 증액은 다른 관리자의 승인이 필요합니다. 시장 거래는 그대로 유지됩니다.',
+    '관리자 한 명이 사유를 적고 봇 정지·재개, 시험 공급, 관측 통과 후 정상 확대와 설정 변경을 실행합니다. 예산 A를 늘리려면 다른 관리자의 승인이 필요합니다.',
   makerSwitchImmediate: '확인하면 다른 관리자의 승인 없이 이 시장의 봇에 즉시 적용됩니다.',
   makerSwitchReason: '실행 사유',
   makerControlOffline:
@@ -77,6 +77,29 @@ export const copy = {
   makerControlsResume: '봇 재개',
   makerControlsSettings: '설정 변경',
   makerControlsIncrease: '예산 증액',
+  makerSettingsApply: '설정 즉시 적용',
+  makerSettingsSaved: '새 설정을 적용했습니다. 실제 게시 여부는 실행 상태에서 확인해 주세요.',
+  makerSettingsGlobal: '전체 시장의 보호 기준과 처리 시간은 출시 설정에서 변경합니다.',
+  makerSettingsGlobalLink: '출시 설정 보기',
+  makerSettingsVolume: '공급량과 손실 한도',
+  makerSettingsSensitivity: '가격 민감도',
+  makerSettingsSensitivityHint:
+    '거래를 일시 중지한 시장에서 b만 따로 변경할 수 있습니다. 설정을 적용해도 거래는 자동으로 재개되지 않습니다.',
+  makerSettingsIncreaseCap: '위험 증가 상한 (계약)',
+  makerSettingsDecreaseCap: '위험 감소 상한 (계약)',
+  makerSettingsCapsHint:
+    '증가·감소 상한을 함께 정하면 호가 단계 제한이 사라지고 기본 물량은 위험 증가 쪽에만 적용됩니다. 시험 공급 상한은 별도입니다. 각 상한은 1~1,000,000계약이며 정한 뒤에는 지울 수 없습니다.',
+  makerSettingsPair: '위험 증가·감소 상한을 모두 입력해 주세요.',
+  makerSettingsNoClear: '기존 상한을 지울 수 없습니다. 현재 값이나 새 값을 입력해 주세요.',
+  makerSettingsInvalidCap: '상한은 1~1,000,000 사이의 정수로 입력해 주세요.',
+  makerSettingsUnchanged: '변경할 값을 입력해 주세요.',
+  makerSettingsMixed:
+    '가격 민감도 b와 공급량·손실 한도는 한 번에 변경할 수 없습니다. 한쪽을 원래 값으로 되돌려 주세요.',
+  makerSettingsPauseRequired: '가격 민감도 b를 변경하려면 먼저 시장 거래를 일시 중지해 주세요.',
+  makerSettingsTrialLocked:
+    '시험 공급 승인 후 정상 확대 전까지는 보호로 돌아가더라도 시험 공급 상한을 변경할 수 없습니다.',
+  makerSettingsReconciliation:
+    '대사에 실패해 변경을 적용하지 않았습니다. 원장과 보유량을 확인해 주세요.',
   makerControlsRequest: '요청 등록',
   makerControlsApprove: '승인·실행',
   makerControlsReject: '반려',
@@ -101,12 +124,12 @@ export const copy = {
   makerControlsEffectResume:
     '자동 게시를 다시 요청합니다. 실제 게시 여부와 실패 관측은 실행 상태에서 확인하세요.',
   makerControlsEffectSettings:
-    '손실 한도와 호가 설정만 새 버전으로 저장합니다. 최초 곡선과 기준 가격은 바꾸지 않습니다.',
+    '이 시장의 봇 미체결 주문을 취소하고 자금과 계약 보유량을 대사한 뒤 새 설정을 적용합니다. 대사에 실패하면 주문과 설정은 그대로입니다.',
   makerControlsEffectIncrease:
-    '입력한 추가 Coin만 금고에서 시장 봇 자금으로 옮깁니다. 금고가 부족하면 승인되지 않고 요청은 대기합니다.',
+    '다른 관리자가 승인하면 봇 미체결 주문을 취소하고 대사를 거쳐 입력한 Coin을 금고에서 시장 봇 자금으로 옮깁니다. 금고가 부족하면 요청은 대기합니다.',
   makerControlsMaxLoss: '최대 손실 한도 L (Coin)',
   makerControlsLevels: '호가 단계 수',
-  makerControlsQuantity: '단계별 수량',
+  makerControlsQuantity: '기본 물량 (계약)',
   makerControlsSafety: '안전 틱',
   makerControlsAdditional: '추가 예산 (Coin)',
   makerControlsFrom: '근거 기간 시작 (KST)',
@@ -1143,7 +1166,7 @@ export const copy = {
   errMarketAssignedAdminUnchanged: '지금의 담당 관리자와 같습니다. 다른 관리자를 고르세요.',
   marketLiquidityTitle: '운영 유동성 설정',
   marketLiquidityIntro:
-    '이 시장의 예산과 호가 설정입니다. 검수 제출부터 고정되며 검수하는 관리자가 함께 검토합니다.',
+    '이 시장의 예산과 호가 설정입니다. 검수자는 개장에 사용할 설정 버전을 함께 확인합니다.',
   marketLiquidityEmpty: '아직 등록하지 않았습니다. 유동성 설정을 등록해야 검수 제출할 수 있습니다.',
   marketLiquidityMissing: '등록된 유동성 설정이 없습니다.',
   marketLiquidityEdit: '설정 등록·변경',
@@ -1185,7 +1208,8 @@ export const copy = {
   // 개장 예정 시장의 유동성 설정 저장(#404, M15-D10): 봇 설정·배정 예산이 바뀌면 승인이 해제된다.
   marketLiquidityScheduledNote:
     '승인된 시장입니다. 설정을 저장하면 승인이 해제되어 검수 중으로 돌아가고, 다시 승인받아야 열립니다.',
-  marketLiquidityOpenedLocked: '이 상태에서는 유동성 설정을 바꿀 수 없습니다.',
+  marketLiquidityOpenedLocked:
+    '이 카드는 조회 전용입니다. 거래 중이거나 일시 중지된 시장의 설정은 마켓메이커 운영에서 변경할 수 있습니다.',
   marketLiquidityStale:
     '설정 버전이나 시장 상태가 바뀌었습니다. 창을 닫고 최신 내용을 확인한 뒤 다시 열어 주세요.',
   marketLiquidityUnchanged: '지금의 설정과 같습니다.',
@@ -1195,7 +1219,7 @@ export const copy = {
   marketLiquidityM15RulesOff: '적용 안 함',
   marketLiquidityM15RulesChoice: 'M15 운영 규칙 적용',
   marketLiquidityM15RulesHint:
-    '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 개장한 뒤에는 이 선택과 상한을 바꿀 수 없습니다.',
+    '고르면 이 설정 버전으로 여는 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 개장한 뒤에는 이 선택이 유지됩니다. 상한은 마켓메이커 운영에서 변경할 수 있습니다.',
   // #411 (ADR-0235): the version's 공급 상한, recorded from the two standard values at the save.
   marketLiquiditySupplyCaps: '공급 상한',
   marketLiquiditySupplyCapsValue:
@@ -3657,6 +3681,8 @@ export const copy = {
     '요청 뒤 항목의 값(위험 단계면 다른 단계의 값)이 바뀌어 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
   errReleaseSettingRequesterIneligible:
     '요청한 관리자가 더는 관리자가 아니어서 승인할 수 없습니다. 반려해 주세요.',
+  errMakerTimingUnavailable:
+    '일부 시장에서 봇 주문 취소와 대사를 마치지 못해 시간 설정을 바꾸지 않았습니다. 대사 결과와 보류 상태를 확인해 주세요.',
   errReleaseSettingLossBudgetUnavailable:
     '일부 시장의 손실을 계산할 수 없어 예산을 변경하지 못했습니다. 신규 배정은 계속 중단됩니다. 봇 자산과 장부를 대사한 뒤 다시 시도해 주세요.',
   errReleaseSettingNoDecider:

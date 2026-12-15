@@ -63,14 +63,14 @@ export const marketSupplyCapsSchema = z
   .meta({
     id: 'MarketSupplyCaps',
     description:
-      "공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Recorded from the two standard values when an admin saved the version, and kept by a control version. Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099.",
+      "공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Copied from the two standard values before opening. A subsequent settings version may explicitly replace the pair (#426). Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099.",
   });
 export type MarketSupplyCaps = z.infer<typeof marketSupplyCapsSchema>;
 
 /** 시험 공급 상한 (#420, ADR-0269). Frozen independently of the directional pair. */
 export const marketTrialCapSchema = z.number().int().min(1).max(ORDER_QTY_MAX).nullable().meta({
   description:
-    '시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 저장 당시 표준값이 미정이거나 0119 이전 버전이면 null.',
+    '시험 공급 승인 1회당 위험 증가 방향 누적 체결량과 살아 있는 주문 잔량의 합계 상한(계약). M15 표시가 없거나 상한을 정하지 않은 버전이면 null. 정상 확대 전에는 승인한 상한을 바꿀 수 없다(#426).',
 });
 
 export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema

@@ -574,6 +574,7 @@ describe('the change-request contract (#331)', () => {
       'stale',
       'requester_ineligible',
       'loss_budget_unavailable',
+      'maker_timing_unavailable',
     ]);
     for (const reason of RELEASE_SETTING_REFUSALS)
       expect(releaseSettingNotAllowedDetailsSchema.parse({ reason })).toEqual({ reason });

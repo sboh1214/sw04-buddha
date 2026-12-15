@@ -3,6 +3,8 @@ import { adminMarketMakerOperationSchema } from './admin-market-maker.js';
 import {
   MARKET_MAKER_CONTROL_REFUSALS,
   approveMarketMakerTrialBodySchema,
+  applyMarketMakerSettingsBodySchema,
+  marketMakerSettingsGroup,
   expandMarketMakerTrialBodySchema,
   requestMarketMakerControlBodySchema,
   switchMarketMakerBodySchema,
@@ -15,6 +17,42 @@ const body = {
   change: { action: 'stop' },
 };
 describe('private fixed maker controls wire', () => {
+  it('admits only a complete version delta, never funding or global risk in the settings action (#426)', () => {
+    const volume = { quantity: 1, levels: 2, safetyTicks: 1, maxLossCoin: '80' };
+    const input = (patch: Record<string, unknown>) => ({
+      ...body,
+      change: { action: 'settings', settings: { ...volume, ...patch } },
+    });
+    const caps = { supplyIncreaseCap: 1, supplyDecreaseCap: 2, trialCap: 3 };
+    expect(applyMarketMakerSettingsBodySchema.parse(input(caps))).toEqual(input(caps));
+    expect(requestMarketMakerControlBodySchema.safeParse(input(caps)).success).toBe(false);
+    for (const patch of [
+      { supplyIncreaseCap: 1 },
+      { supplyDecreaseCap: 2 },
+      { trialCap: null },
+      { trialCap: 0 },
+      { b: 0 },
+      { haltAtBp: 8000 },
+      { budgetCoin: '500' },
+    ]) {
+      expect(applyMarketMakerSettingsBodySchema.safeParse(input(patch)).success).toBe(false);
+    }
+    const before = { ...volume, ...caps, b: 100, maxLossCoin: 80n };
+    expect(marketMakerSettingsGroup(before, { ...before })).toBe('unchanged');
+    expect(marketMakerSettingsGroup(before, { ...before, b: 101 })).toBe('sensitivity');
+    for (const change of [
+      { maxLossCoin: 81n },
+      { quantity: 2 },
+      { levels: 1 },
+      { safetyTicks: 2 },
+      { supplyIncreaseCap: 2 },
+      { supplyDecreaseCap: 1 },
+      { trialCap: 1 },
+    ]) {
+      expect(marketMakerSettingsGroup(before, { ...before, ...change })).toBe('volume');
+      expect(marketMakerSettingsGroup(before, { ...before, ...change, b: 101 })).toBe('mixed');
+    }
+  });
   it('restricts immediate operation to a reviewed stop or resume (#422)', () => {
     for (const action of ['stop', 'resume']) {
       const input = { ...body, change: { action } };

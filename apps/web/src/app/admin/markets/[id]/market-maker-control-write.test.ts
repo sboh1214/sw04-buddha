@@ -6,6 +6,7 @@ import {
   controlDetailKey,
   MakerControlOffline,
 } from '@/hooks/use-market-maker-controls';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
 import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
 import {
@@ -44,7 +45,7 @@ const fresh: MarketMakerControlWrite = {
 const balanceKey = adminMarketMakerKey(marketMaker.marketId);
 const requestKey = controlDetailKey('admin-a', marketMaker.marketId, makerControlRequest.id);
 
-function setup(action?: 'stop' | 'resume') {
+function setup(action?: 'stop' | 'resume' | 'settings') {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const by = 'admin-a';
   client.setQueryData(['me'], { id: by });
@@ -129,8 +130,8 @@ function expectNoForeignEffects(
 }
 
 describe('market-maker control mutation completion belongs to its submitting operator', () => {
-  it.each(['stop', 'resume'] as const)(
-    'does not queue an offline %s for reconnect (#422)',
+  it.each(['stop', 'resume', 'settings'] as const)(
+    'does not queue an offline %s for reconnect (#422, #426)',
     async (action) => {
       const h = setup(action);
       const connected = onlineManager.isOnline();
@@ -196,25 +197,73 @@ describe('market-maker control mutation completion belongs to its submitting ope
       }
     },
   );
-  it('refreshes a stale switch without suggesting a new approval request (#422)', async () => {
-    const h = setup('stop');
+  it('updates the approved settings snapshot and refreshes configuration and risk views (#426)', async () => {
+    const h = setup('settings');
     try {
       const { settled } = await h.start();
-      h.fail(
-        new ApiError(409, {
-          code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
-          message: 'Changed',
-          details: { reason: 'stale' },
-        }),
-      );
+      const snapshot = {
+        ...marketMaker,
+        config: { ...marketMaker.config!, version: 2, quantity: 15 },
+        runtime: { ...marketMaker.runtime!, controlGeneration: '2' },
+      };
+      h.done({
+        marketMaker: snapshot,
+        request: {
+          ...makerControlApproved,
+          decidedBy: makerControlApproved.requestedBy,
+          payload: {
+            ...makerControlApproved.payload,
+            change: {
+              action: 'settings',
+              settings: { quantity: 15, maxLossCoin: '500', levels: 3, safetyTicks: 1 },
+            },
+          },
+          execution: {
+            ...makerControlApproved.execution!,
+            action: 'settings',
+            afterVersion: 2,
+            afterDesiredEnabled: true,
+          },
+        },
+      });
       await settled;
-      expect(h.setRefusal).toHaveBeenCalledWith(copy.makerSwitchChanged);
-      expect(h.invalidate).toHaveBeenCalledWith({ queryKey: balanceKey });
-      expect(h.close).not.toHaveBeenCalled();
+      expect(h.client.getQueryData(balanceKey)).toEqual(snapshot);
+      for (const queryKey of [
+        adminMarketKey(marketMaker.marketId),
+        makerMetricsKey(h.by, marketMaker.marketId),
+      ])
+        expect(h.invalidate).toHaveBeenCalledWith({ queryKey, exact: true });
+      expect(h.close).toHaveBeenCalledOnce();
+      expect(toaster.create).toHaveBeenCalledWith({
+        type: 'success',
+        title: copy.makerSettingsSaved,
+      });
     } finally {
       h.client.clear();
     }
   });
+  it.each(['stop', 'settings'] as const)(
+    'refreshes a stale %s without suggesting a new approval request (#422, #426)',
+    async (action) => {
+      const h = setup(action);
+      try {
+        const { settled } = await h.start();
+        h.fail(
+          new ApiError(409, {
+            code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+            message: 'Changed',
+            details: { reason: 'stale' },
+          }),
+        );
+        await settled;
+        expect(h.setRefusal).toHaveBeenCalledWith(copy.makerSwitchChanged);
+        expect(h.invalidate).toHaveBeenCalledWith({ queryKey: balanceKey });
+        expect(h.close).not.toHaveBeenCalled();
+      } finally {
+        h.client.clear();
+      }
+    },
+  );
   it.each(['trial', 'expand'] as const)(
     'refreshes a refused %s and ignores the prior operator’s late approval (#420, #421)',
     async (action) => {

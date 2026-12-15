@@ -236,6 +236,7 @@ const REFUSAL_MESSAGE: Readonly<Record<ReleaseSettingRefusal, string>> = {
   request_pending: copy.errReleaseSettingRequestPending,
   stale: copy.errReleaseSettingStale,
   requester_ineligible: copy.errReleaseSettingRequesterIneligible,
+  maker_timing_unavailable: copy.errMakerTimingUnavailable,
   loss_budget_unavailable: copy.errReleaseSettingLossBudgetUnavailable,
 };
 

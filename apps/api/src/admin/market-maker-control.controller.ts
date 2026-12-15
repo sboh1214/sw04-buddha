@@ -12,6 +12,7 @@ import {
   marketMakerControlRequestsQuerySchema,
   marketMakerControlWriteSchema,
   requestMarketMakerControlBodySchema,
+  applyMarketMakerSettingsBodySchema,
   switchMarketMakerBodySchema,
   uuidParamSchema,
   type ApproveMarketMakerTrialBody,
@@ -21,6 +22,7 @@ import {
   type ExpectedAccountBody,
   type MarketMakerControlRequestsQuery,
   type RequestMarketMakerControlBody,
+  type ApplyMarketMakerSettingsBody,
   type SwitchMarketMakerBody,
 } from '@buddha/shared';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -156,7 +158,33 @@ export class MarketMakerControlController {
     @Body({ schema: switchMarketMakerBodySchema }) body: SwitchMarketMakerBody,
   ) {
     assertExpectedAccount(admin.id, body.expectedAccountId);
-    return this.controls.switchMaker(admin.id, marketId, body);
+    return this.controls.applyImmediate(admin.id, marketId, body);
+  }
+  @Post('settings')
+  @HttpCode(200)
+  @ApiOperation({
+    operationId: 'adminApplyMarketMakerSettings',
+    summary: 'Apply one group of market maker settings with a recorded reason',
+    description:
+      'Cancels existing maker orders and requires a passing market reconciliation before saving a new liquidity version. Change b alone on a paused market. Omitted limits are retained. Funding and protection settings use separate actions.',
+  })
+  @ApiData(marketMakerControlWriteSchema)
+  @ApiErrors(
+    'UNAUTHENTICATED',
+    'FORBIDDEN',
+    'ONBOARDING_REQUIRED',
+    'VALIDATION_ERROR',
+    'APPROVAL_NOT_ALLOWED',
+    'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+    'TRANSACTION_BUSY',
+  )
+  applySettings(
+    @CurrentUser() admin: SessionUser,
+    @Param('marketId', { schema: uuidParamSchema }) marketId: string,
+    @Body({ schema: applyMarketMakerSettingsBodySchema }) body: ApplyMarketMakerSettingsBody,
+  ) {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.controls.applyImmediate(admin.id, marketId, body);
   }
   @Post('control-requests')
   @HttpCode(200)

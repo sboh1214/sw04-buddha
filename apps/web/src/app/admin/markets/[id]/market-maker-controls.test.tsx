@@ -22,6 +22,7 @@ import type * as Dialogs from './market-review-dialogs';
 import { MarketMakerPanel } from './market-maker-panel';
 import {
   ControlDecisionDialog,
+  ControlRequestFacts,
   MarketMakerControlInbox,
   MarketMakerControlsPanel,
   expansionBaseChanged,
@@ -96,6 +97,69 @@ describe('control dialog read and stale boundaries', () => {
         neither,
       );
     }
+  });
+  it('permits settings on paused markets, separates funding and links to global settings (#426)', () => {
+    const panel = (status: AdminMarket['status'], data = marketMaker, operator = true) => {
+      const html = renderWithQueries(
+        <MarketMakerControlsPanel market={{ id: marketMaker.marketId, status } as AdminMarket} />,
+        [
+          [['me'], operator ? { id: 'admin-b' } : null],
+          [adminMarketMakerKey(marketMaker.marketId), data],
+        ],
+      );
+      expect(html).toContain('href="/admin/settings"');
+      const enabled = (action: 'settings' | 'increase') =>
+        !Object.hasOwn(byTestId(html, `maker-control-open-${action}`)!.attributes, 'disabled');
+      return { settings: enabled('settings'), increase: enabled('increase') };
+    };
+    expect(panel('open')).toEqual({ settings: true, increase: true });
+    expect(panel('paused')).toEqual({ settings: true, increase: false });
+    const neither = { settings: false, increase: false };
+    expect(panel('closed')).toEqual(neither);
+    expect(panel('open', marketMaker, false)).toEqual(neither);
+    expect(panel('paused', { ...marketMaker, readiness: { blockers: ['ledger_hold'] } })).toEqual(
+      neither,
+    );
+  });
+  it('renders recorded settings without inferring new optional fields on legacy pending requests (#426)', () => {
+    const facts = (
+      request: typeof makerControlRequest,
+      extra: {
+        b?: number;
+        supplyIncreaseCap?: number;
+        supplyDecreaseCap?: number;
+        trialCap?: number;
+      },
+    ) =>
+      renderWithQueries(
+        <ControlRequestFacts
+          request={{
+            ...request,
+            payload: {
+              ...request.payload,
+              change: {
+                action: 'settings',
+                settings: { maxLossCoin: '450', levels: 3, quantity: 10, safetyTicks: 1, ...extra },
+              },
+            },
+          }}
+        />,
+        [],
+      );
+    const pending = facts(makerControlRequest, {});
+    expect(pending).toContain(copy.makerControlsPending);
+    expect(pending).toContain('450');
+    expect(pending).not.toContain(copy.makerSettingsIncreaseCap);
+    expect(pending).not.toContain(copy.marketLiquidityTrialCap);
+    const applied = facts(makerControlApproved, {
+      supplyIncreaseCap: 36,
+      supplyDecreaseCap: 21,
+      trialCap: 8,
+    });
+    expect(applied).toContain(`${copy.makerSettingsIncreaseCap} 36`);
+    expect(applied).toContain(`${copy.makerSettingsDecreaseCap} 21`);
+    expect(applied).toContain(`${copy.marketLiquidityTrialCap} 8`);
+    expect(facts(makerControlApproved, { b: 127 })).toContain(`${copy.makerControlsCurve} 127`);
   });
   describe('single-administrator trial (#420)', () => {
     const operation = {

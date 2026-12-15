@@ -1673,6 +1673,7 @@ export type ReleaseSettingChangeRequestListQuery = z.infer<
  * - `stale`: an approval of a request whose item no longer holds the state the request saw, or
  *   (a risk stage) whose change the other stages now make do something else — another basis;
  * - `requester_ineligible`: an approval of a request whose requester is no longer an open admin;
+ * - `maker_timing_unavailable`: an affected maker cannot be cancelled and reconciled.
  * - `loss_budget_unavailable`: an incomplete loss assessment prevents releasing a budget stop.
  */
 export const RELEASE_SETTING_REFUSALS = [
@@ -1680,6 +1681,7 @@ export const RELEASE_SETTING_REFUSALS = [
   'stale',
   'requester_ineligible',
   'loss_budget_unavailable',
+  'maker_timing_unavailable',
 ] as const;
 export type ReleaseSettingRefusal = (typeof RELEASE_SETTING_REFUSALS)[number];
 export const releaseSettingNotAllowedDetailsSchema = z.object({

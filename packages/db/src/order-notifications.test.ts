@@ -531,6 +531,7 @@ describe('who notifies of an order’s fill or end (#134, static)', () => {
         'packages/db/src/market-maker-cycle.ts',
         'packages/db/src/market-maker-protection.ts',
         'packages/db/src/market-maker-trial.ts',
+        'packages/db/src/market-maker-timing.ts',
         'packages/db/src/orders.ts',
       ].sort(),
     );

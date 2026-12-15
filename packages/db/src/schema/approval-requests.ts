@@ -13,8 +13,8 @@ import { approvalStatusEnum } from './enums.js';
  * columns. Every UPDATE takes the shared admin-roles lock before locking the row, as
  * ApprovalService does. Triggers check the decider's current admin role and prevent
  * changing a decided row. The CHECKs tie the decision columns to the status. Only
- * market review and immediate maker stop or resume permit a requester decision
- * (ADR-0219 and ADR-0271). buddha_app cannot DELETE a row, so the table records
+ * market review and immediate maker operations permit a requester decision
+ * (ADR-0219, ADR-0271, #426). buddha_app cannot DELETE a row, so the table records
  * who requested, who decided, when and why. Only the API's ApprovalService writes it.
  *
  * A request may instead be retracted by its requester before any decision, where its consumer
@@ -76,7 +76,7 @@ import { approvalStatusEnum } from './enums.js';
  * — or rejects it, and its requester may retract it, in any status; once the market left that
  * SCHEDULED state (opened, or sent back to a draft and approved again) its approval is refused.
  *
- * A market maker stop or resume (#422, ADR-0271) uses `market_maker_operation`. The same
+ * An immediate maker stop, resume (#422) or settings change (#426) uses `market_maker_operation`. The same
  * admin requests and approves it with the same reason in one transaction. The older
  * `market_maker_control` requests still need a second admin, including for settings and
  * funding changes. The execution in market_maker_controls references its approval.
