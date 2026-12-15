@@ -2,6 +2,7 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { StopAllMarketMakersBody, StopAllMarketMakersResult } from '@buddha/shared';
 import { api, isApiError, unwrap } from '@/lib/api';
+import { isAccessRefusal } from '@/lib/query-client';
 import { ADMIN_MARKET_MAKER_KEY } from './use-admin-market-maker';
 import { ADMIN_RELEASE_SETTINGS_KEY } from './use-admin-release-settings';
 import { CONTROL_KEY, immediateMakerWrite, MakerControlOffline } from './use-market-maker-controls';
@@ -14,6 +15,7 @@ export function stopAllOptions(
   done: (result: StopAllMarketMakersResult) => void,
   sessionChanged: (error: unknown) => boolean,
   mismatch: () => void,
+  onAccessDenied?: () => void,
 ) {
   const current = (operator: string) =>
     client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id === operator;
@@ -43,6 +45,7 @@ export function stopAllOptions(
       if ((await refresh(operator)) && current(operator)) done(result);
     },
     onError: async (error: unknown, { expectedAccountId }: StopAllMarketMakersBody) => {
+      if (isAccessRefusal(error)) onAccessDenied?.();
       if (!current(expectedAccountId) || error instanceof MakerControlOffline) return;
       if (sessionChanged(error)) return mismatch();
       if (!isApiError(error) || !error.enveloped || error.status >= 500)
@@ -53,8 +56,9 @@ export function stopAllOptions(
 export function useStopAllMarketMakers(
   done: (result: StopAllMarketMakersResult) => void,
   mismatch: () => void,
+  onAccessDenied?: () => void,
 ) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
-  return useMutation(stopAllOptions(client, done, sessionChanged, mismatch));
+  return useMutation(stopAllOptions(client, done, sessionChanged, mismatch, onAccessDenied));
 }

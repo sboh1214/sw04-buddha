@@ -636,7 +636,7 @@ describe('the change-request contract (#331)', () => {
     expect(releaseSettingChangeRequestPayloadSchema.safeParse(old).success).toBe(false);
   });
 
-  it('only accepts the reviewed revision in maker timing request payloads (#426)', () => {
+  it('accepts a revision only for maker timing and intake requests (#426, #429)', () => {
     const request = {
       before: UNDECIDED,
       after: state('approved', 10),
@@ -650,6 +650,7 @@ describe('the change-request contract (#331)', () => {
       for (const expectedUpdatedAt of [null, '2026-12-16T01:02:03.456Z']) {
         const reviewed = { ...old, expectedUpdatedAt };
         expect(schema.parse(reviewed)).toEqual(reviewed);
+        expect(schema.safeParse({ ...reviewed, key: 'order.accepting' }).success).toBe(true);
         expect(schema.safeParse({ ...reviewed, key: 'grant.start_coin' }).success).toBe(false);
         expect(schema.safeParse({ ...reviewed, extra: true }).success).toBe(false);
       }
