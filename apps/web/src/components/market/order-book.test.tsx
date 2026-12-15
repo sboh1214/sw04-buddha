@@ -150,6 +150,8 @@ describe('호가창 (#122)', () => {
       expect(picks(disabled).every((button) => button.attributes.disabled !== undefined)).toBe(
         true,
       );
+      for (const side of ['yes', 'no'])
+        expect(byTestId(disabled, `${BOOK_ID}-select-${side}`)?.attributes.disabled).toBeDefined();
       expect(disabled).not.toContain(copy.marketBookLimitHint);
     }
   });
@@ -271,6 +273,7 @@ describe('book and panel controls (#452)', () => {
     state: INITIAL_ORDER_PANEL,
     viewer: 'visitor',
     accountKnown: true,
+    accountFailed: false,
     account: null,
     orderArea: true,
     inputClosed: null,
@@ -307,6 +310,20 @@ describe('book and panel controls (#452)', () => {
     }
   });
 
+  it('keeps a separate read-only selection when a member profile read fails', () => {
+    const onSelect = vi.fn();
+    const edit = vi.fn();
+    const controls = bookPanelControls(
+      { ...visitor, viewer: 'member', accountKnown: false, accountFailed: true, edit },
+      { outcome: 'NO', onSelect },
+    );
+    expect(controls.outcome).toBe('NO');
+    expect(controls.onPrice).toBeUndefined();
+    controls.onSelect?.('YES');
+    expect(onSelect).toHaveBeenCalledWith('YES');
+    expect(edit).not.toHaveBeenCalled();
+  });
+
   it('withholds edits while the panel is unavailable or a confirmation is opening', () => {
     for (const unavailable of [
       { viewer: 'unknown' },
@@ -331,18 +348,25 @@ describe('OrderBookSection', () => {
 
   it('reads the public book through the one hook and its four states', () => {
     expect(section).toContain('const query = useOrderBook(marketId);');
-    expect(section).toContain('view={listView(query)}');
+    expect(section).toContain(
+      "view={staleDepth ? (query.isFetching ? 'pending' : 'failed') : listView(query)}",
+    );
     expect(section).toContain('book={query.data}');
   });
 
   it('reads the book again a second past an open market’s close, from the server’s anchor', () => {
     expect(section).toContain('useInstantReached(bookRereadAt(market), now, () => {');
+    expect(section).toContain('if (market) noteBookClose(queryClient, marketId, market.closeAt);');
+    expect(section).toContain('query.data?.marketRejectReason === null');
+    expect(section).toContain('!isPreCloseMarketStatus(market.status)');
     expect(section).toContain('void restartQueries(queryClient, marketBookKey(marketId));');
   });
 
   it('keeps one 더 보기 state per side, which its button flips', () => {
-    expect(section.match(/useState\(false\)/g)).toHaveLength(4);
-    expect(section).toContain('setters[key](!expanded[key]);');
+    for (const side of Object.keys(FOLDED)) expect(section).toContain(`'${side}': false`);
+    expect(section).toContain('[key]: !previous[key]');
+    expect(section).toContain('onToggle={toggleSide}');
+    expect(source).toContain('memo(function BookContract(');
   });
 
   // The static HTML drops the styles, so which header row shows is pinned in the source: one per
@@ -364,7 +388,9 @@ describe('OrderBookSection', () => {
 
   it('shares the order panel selection and only fills an editable limit', () => {
     expect(section).toContain('const panel = useOrderPanel();');
-    expect(section).toContain('{...bookPanelControls(panel)}');
+    expect(section).toContain(
+      '{...bookPanelControls(panel, { outcome: inspected, onSelect: inspect })}',
+    );
     expect(source).not.toMatch(/\.submit\(|\.openConfirm\(/);
   });
 });

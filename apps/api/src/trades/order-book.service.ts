@@ -63,7 +63,11 @@ export class OrderBookService {
     return this.snapshot(async (tx) => {
       const market = await this.facts(tx, marketId);
       const { book, risk } = await this.liveBook(tx, marketId, market);
-      return orderBookOf(marketId, market, book, risk);
+      return {
+        ...orderBookOf(marketId, market, book, risk),
+        readStartedAt: market.readStartedAt.toISOString(),
+        asOf: market.now.toISOString(),
+      };
     });
   }
 
@@ -98,7 +102,7 @@ export class OrderBookService {
   }
 
   /** The market's status and width; NOT_FOUND for an unknown, DRAFT or REVIEW market. */
-  private async facts(tx: Tx, marketId: string): Promise<MarketTradingFacts> {
+  private async facts(tx: Tx, marketId: string) {
     const market = await readMarketTradingFacts(tx, marketId);
     if (!market) throw marketNotFound();
     return market;

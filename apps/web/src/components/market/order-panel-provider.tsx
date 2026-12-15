@@ -788,10 +788,16 @@ export function OrderPanelProvider({
   const sheetOrigin = useRef<HTMLElement | null>(null);
   // A live update can remove the pressed price while the sheet is open.
   // In that case let the drawer restore focus to its own contract trigger.
-  const sheetFinalFocus = useCallback(
-    () => (sheetOrigin.current?.isConnected ? sheetOrigin.current : null),
-    [],
-  );
+  const sheetFinalFocus = useCallback(() => {
+    const origin = sheetOrigin.current;
+    if (origin?.isConnected && !origin.matches(':disabled, [aria-disabled="true"]')) {
+      // Live levels can shift the original row behind a sticky bar while
+      // the drawer is open. Its focus restoration suppresses native scrolling.
+      origin.scrollIntoView({ block: 'center', inline: 'nearest' });
+      return origin;
+    }
+    return null;
+  }, []);
   const openSheet = useCallback((contract: Outcome) => {
     sheetOrigin.current = null;
     dispatch({ type: 'openSheet', outcome: contract });

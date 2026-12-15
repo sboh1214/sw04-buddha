@@ -264,6 +264,10 @@ describe('OrderPanelProvider', () => {
     );
     expect(focus).toContain('[data-testid="order-limit"]');
     expect(focus).toContain('limit?.focus(');
+    expect(source).toContain(
+      `origin?.isConnected && !origin.matches(':disabled, [aria-disabled="true"]')`,
+    );
+    expect(source).toContain("origin.scrollIntoView({ block: 'center', inline: 'nearest' })");
     expect(pick).not.toMatch(/openConfirm|submit|placeOrder/);
   });
 

@@ -221,6 +221,22 @@ describe.skipIf(!hasTestInfra)('admin series plans (#449)', () => {
     expect((await list()).inputs.find((item) => item.targetId === row.id)?.approvalId).toBeNull();
   });
 
+  it('stops offering retries on the Korean date of the exclusive plan end', async () => {
+    const until = new Date(
+      new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10) + 'T23:59:59.999+09:00',
+    );
+    await t.db.insert(seriesPlans).values({
+      ...fields,
+      id: randomUUID(),
+      themeName,
+      requestedBy: actor.id,
+      createdAt: new Date(until.getTime() - duration),
+      until,
+    });
+    expect((await plan(request())).status).toBe('unavailable');
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
   it('retires expired queued plans and stale reservations without recharging them', async () => {
     const prior = new Date(Date.now() - 2 * duration);
     const expired = randomUUID();
