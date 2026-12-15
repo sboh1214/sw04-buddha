@@ -56,6 +56,7 @@ import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
+import { pendingProtection } from './market-maker-protection.js';
 import { prepareMakerProtection } from './market-maker-protection-signals.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
 import { cancelOrder } from './order-cancel.js';
@@ -160,6 +161,8 @@ export type PlaceOrderResult =
       touched: PlaceOrderTouched;
       /** Internal MM remainder cancellations; a zero-fill cancellation still changes the book. */
       cancelledBotOrderIds: string[];
+      /** #419. Protection can expire a bot quote without any fill or cancellation. */
+      protectionChangedBook?: boolean;
       /** Internal durable refresh trigger, only when this intake changed the MM's fills/reservations. */
       marketMakerGeneration?: bigint;
       /**
@@ -698,11 +701,13 @@ export async function placeOrder(
       );
     lockedAt = await clockTimestamp(tx);
   }
-  const book = lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
-  const matured =
-    protectionCheck?.deadline != null &&
-    lockedAt !== undefined &&
-    lockedAt.getTime() >= protectionCheck.deadline;
+  const executable =
+    lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
+  const pending =
+    snapshot?.kind === 'ready'
+      ? pendingProtection(executable, snapshot, protectionCheck, lockedAt)
+      : null;
+  const book = pending?.book ?? executable;
   const risk =
     snapshot?.kind === 'ready' && !stopped
       ? planRiskIntakeMatch(
@@ -710,9 +715,7 @@ export async function placeOrder(
           input,
           market.widthTicks,
           incomingOwner,
-          matured
-            ? { ...snapshot, decreaseOnly: true, supplyCaps: protectionCheck.supplyCaps }
-            : snapshot,
+          pending?.risk ?? snapshot,
         )
       : null;
   if (risk?.kind === 'bot_risk_rejected') return { kind: 'bot_risk_rejected', reason: risk.reason };
@@ -908,7 +911,7 @@ export async function placeOrder(
   // #419. A batch shares one execution timestamp and a final projection.
   // Releasing any new unsafe remainder must precede the next intake.
   const entry =
-    (makerFilled || matured) &&
+    (makerFilled || pending) &&
     runtime &&
     protectionCheck &&
     snapshot?.kind === 'ready' &&
@@ -917,6 +920,7 @@ export async function placeOrder(
       ? await protectionCheck.observe({
           at,
           after: risk.projectedBook,
+          ...(pending ? { discard: pending.discard } : {}),
           liquidityVersion: snapshot.configVersion,
           controlGeneration: runtime.controlGeneration,
         })
@@ -961,6 +965,7 @@ export async function placeOrder(
     stats,
     touched: await touchedOf(tx, marketId, lastEntry, touchedPositions),
     cancelledBotOrderIds,
+    ...(entry?.bookChanged ? { protectionChangedBook: true } : {}),
     ...(refresh === null ? {} : { marketMakerGeneration: refresh.generation }),
     notifications: [
       ...restingFillNotificationInputs({ marketTitle: row.title, at, fills: restingFills }),
@@ -973,7 +978,7 @@ export async function placeOrder(
  * Whether an intake changed the market's live book, so its public book changed (#179: the caller
  * publishes `market:book` after COMMIT): a new order that rests, or any fill (a resting order
  * filled or partly filled), or an MM remainder cancelled by #128. Even an immediate order that
- * filled nothing may cancel an unsafe MM remainder. Every answer that writes nothing leaves
+ * filled nothing may cancel or expire an unsafe MM remainder. Every answer that writes nothing leaves
  * the book unchanged.
  * `market:trade` and `market:tick` follow the result's `fills` and `stats` (#121).
  */
@@ -982,6 +987,7 @@ export function placeOrderChangedBook(result: PlaceOrderResult): boolean {
     result.kind === 'placed' &&
     (result.fills.length > 0 ||
       isLiveOrderStatus(result.order.status) ||
+      result.protectionChangedBook === true ||
       result.cancelledBotOrderIds.length > 0)
   );
 }

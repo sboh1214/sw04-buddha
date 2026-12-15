@@ -1,14 +1,26 @@
 import {
   OUTCOMES,
+  runsM15Rules,
+  supplyCapsOf,
   type BookOrder,
   type BotMatchSnapshot,
   type HoldingFacts,
   type MarketTradingFacts,
+  type SupplyCaps,
 } from '@buddha/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
-import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { pendingProtection } from './market-maker-protection.js';
+import {
+  currentMakerLossWindows,
+  publicLossDeadline,
+  type CurrentMakerLossWindow,
+} from './market-maker-protection-signals.js';
+import {
+  readMarketMakerRiskWithConfig,
+  type MarketMakerRiskSnapshot,
+} from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js';
 import { markets, positions } from './schema/index.js';
@@ -109,13 +121,27 @@ export async function readPublicBookSnapshot(
     return { book: await publicOrders(executor, raw, asOf), risk: null };
   // Pending expiry still locks Coin or contracts. Validate every lock before removing elapsed
   // bot orders from depth and price protection, just as the intake does.
-  const snapshot = await readMarketMakerRiskSnapshot(executor, marketId, raw);
+  const { snapshot, config } = await readMarketMakerRiskWithConfig(executor, marketId, raw);
   if (snapshot.kind === 'inconsistent')
     throw new Error('Market maker risk snapshot is inconsistent');
   // An exhausted bot stops participating before its separate cancellation can finish. Keep
   // the same ordering as intake: damaged assets still fail closed, then omit stopped liquidity.
   const runtime = await readMarketMakerRuntime(executor, marketId);
-  return publicBookFromRows(executor, raw, snapshot, runtime?.desiredEnabled, asOf);
+  const [window] =
+    runtime?.desiredEnabled &&
+    runsM15Rules(config) &&
+    snapshot.kind === 'ready' &&
+    !snapshot.decreaseOnly
+      ? await currentMakerLossWindows(executor, [marketId])
+      : [];
+  return publicBookFromRows(
+    executor,
+    raw,
+    snapshot,
+    runtime?.desiredEnabled,
+    asOf,
+    window && config ? { window, supplyCaps: supplyCapsOf(config) } : null,
+  );
 }
 
 /** Both the detail and a page of cards validate all locks before expiry,
@@ -126,8 +152,24 @@ export async function publicBookFromRows(
   snapshot: MarketMakerRiskSnapshot | null,
   desiredEnabled: boolean | undefined,
   asOf?: Date,
+  timer: { window: CurrentMakerLossWindow; supplyCaps: SupplyCaps | null } | null = null,
 ): Promise<{ book: BookOrder[]; risk: BotMatchSnapshot | null }> {
-  const book = await publicOrders(executor, raw, asOf);
+  const at = asOf ?? (timer ? await clockTimestamp(executor) : undefined);
+  const book = await publicOrders(executor, raw, at);
+  if (snapshot?.kind === 'ready' && desiredEnabled && !snapshot.decreaseOnly && timer) {
+    const projected = pendingProtection(
+      book,
+      snapshot,
+      { deadline: publicLossDeadline(snapshot.book, timer.window), supplyCaps: timer.supplyCaps },
+      at,
+    );
+    if (projected) {
+      return {
+        book: projected.book,
+        risk: projected.book.some((order) => !order.owner.human) ? projected.risk : null,
+      };
+    }
+  }
   return snapshot?.kind === 'ready' &&
     desiredEnabled !== false &&
     book.some((order) => !order.owner.human)
