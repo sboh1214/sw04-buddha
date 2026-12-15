@@ -9,7 +9,7 @@
  * treasury (`fundMarketMakerFunds`).
  */
 import { randomUUID } from 'node:crypto';
-import { pairPrices, type Outcome } from '@buddha/shared';
+import { MARKET_MAKER_HALT_AT_BP_SETTING, pairPrices, type Outcome } from '@buddha/shared';
 import { asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -170,6 +170,17 @@ export async function fundMarketMakerFunds(
 ): Promise<string> {
   const owner = await createMarketMakerAccount(db);
   await fundTestTreasury(db, amountCoin);
+  // Pre-0069 tests place standalone maker orders without a worker. Give them
+  // the supply prerequisite only, preserving any explicit stop or test value.
+  const key = MARKET_MAKER_HALT_AT_BP_SETTING.key;
+  const [stage] = await db
+    .select({ key: schema.releaseSettings.key })
+    .from(schema.releaseSettings)
+    .where(eq(schema.releaseSettings.key, key));
+  if (!stage) {
+    const adminId = (await createUser(db, { role: 'admin' })).user.id;
+    await setReleaseSetting(db, { key, value: 9000, status: 'test', adminId });
+  }
   const requestId = randomUUID();
   await recordLegacyMarketMakerCapitalForTest({
     type: 'BOT_ALLOCATION',

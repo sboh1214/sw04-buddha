@@ -11,7 +11,7 @@ import {
   type Outcome,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
@@ -109,6 +109,9 @@ export async function runMarketMakerCycle(
     registry = RELEASE_SETTINGS,
   }: { marketId: string; registry?: ReleaseSettingsRegistry },
 ): Promise<MarketMakerCycleResult> {
+  // #422. Concurrent cycles share this lock. A global stop drains all
+  // successful posts before taking the affected market locks.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('buddha:bot_supply'), 1)`);
   await lockMarket(tx, marketId);
   const runtime = await readMarketMakerRuntime(tx, marketId);
   if (!runtime) return { outcome: 'skipped', marketId, reason: 'no_runtime' };

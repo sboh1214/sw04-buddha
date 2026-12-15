@@ -12,6 +12,7 @@ import {
   decodeKeyset,
   encodeKeyset,
   isReleaseSettingUnchanged,
+  MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   parseReleaseSettingChange,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
@@ -195,6 +196,45 @@ export class ReleaseSettingsService {
       .filter((item) => status === undefined || item.status === status);
   }
 
+  /** #422. After the market locks, keep the stop and cancellations in one
+   * transaction. A repeat still cleans up orders, without a fictitious setting change. */
+  async stopMarketMakerSupply(tx: Tx, adminId: string, reason: string): Promise<void> {
+    const definition = this.definition(MARKET_MAKER_HALT_AT_BP_SETTING.key);
+    const { classification } = await this.applyDirectChange(
+      tx,
+      adminId,
+      definition,
+      { status: 'undecided', value: null },
+      reason,
+    );
+    if (classification.path === 'two_admin') {
+      throw new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason: 'settings' } });
+    }
+  }
+
+  /** Classify against the locked state. Only the direct path writes a value here. */
+  private async applyDirectChange(
+    tx: Tx,
+    adminId: string,
+    definition: ReleaseSettingDefinition,
+    after: ReleaseSettingState & { value: ReleaseSettingValue | null },
+    reason: string,
+  ) {
+    await this.currentAdmin(tx, adminId);
+    const states = await this.lockAndRead(tx, definition);
+    const current = states.get(definition.key);
+    const classification = classifyReleaseSettingChange(
+      definition.approval,
+      current,
+      after,
+      this.stages(definition, states),
+    );
+    if (classification.path === 'one_admin') {
+      await this.write(tx, adminId, definition.key, current, after, { reason, ...classification });
+    }
+    return { current, classification };
+  }
+
   /**
    * A change of one item: the status/value rule and the item's schema first (VALIDATION_ERROR
    * naming `value`), then, under the key's lock, its path (`classifyReleaseSettingChange`). A change
@@ -223,14 +263,12 @@ export class ReleaseSettingsService {
     const after = parsed.state;
 
     const requestId = await this.db.transaction(async (tx) => {
-      await this.currentAdmin(tx, adminId);
-      const states = await this.lockAndRead(tx, definition);
-      const current = states.get(key);
-      const classification = classifyReleaseSettingChange(
-        definition.approval,
-        current,
+      const { current, classification } = await this.applyDirectChange(
+        tx,
+        adminId,
+        definition,
         after,
-        this.stages(definition, states),
+        body.reason,
       );
       if (classification.path === 'unchanged') {
         throw new AppError('VALIDATION_ERROR', {
@@ -238,15 +276,8 @@ export class ReleaseSettingsService {
           details: [{ path: [], message: RELEASE_SETTING_UNCHANGED_MESSAGE }],
         });
       }
+      if (classification.path === 'one_admin') return null;
       const { basis } = classification;
-      if (classification.path === 'one_admin') {
-        await this.write(tx, adminId, key, current, after, {
-          reason: body.reason,
-          path: 'one_admin',
-          basis,
-        });
-        return null;
-      }
       if ((await this.pendingRow(tx, key)) !== undefined) {
         throw releaseSettingNotAllowed('request_pending');
       }

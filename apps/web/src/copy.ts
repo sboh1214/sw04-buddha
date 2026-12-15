@@ -15,9 +15,29 @@ export const copy = {
   makerControlsBefore: '요청 당시 설정',
   makerControlsBudget: '예산 A (Coin)',
   makerControlsCurve: '곡선 b',
-  makerControlsTitle: '마켓메이커 운영 요청',
+  makerControlsTitle: '마켓메이커 운영',
   makerControlsHelp:
-    '정지·재개·설정 변경·예산 증액은 다른 관리자가 승인합니다. 시험 공급과 관측 통과 후 정상 확대는 관리자 한 명이 각각 사유를 적고 승인합니다. 시장 거래는 그대로 유지됩니다.',
+    '관리자 한 명이 사유를 적고 봇을 정지하거나 재개할 수 있습니다. 시험 공급과 관측 통과 후 정상 확대도 각각 관리자 한 명이 사유를 적고 승인합니다. 설정 변경과 예산 증액은 다른 관리자의 승인이 필요합니다. 시장 거래는 그대로 유지됩니다.',
+  makerSwitchImmediate: '확인하면 다른 관리자의 승인 없이 이 시장의 봇에 즉시 적용됩니다.',
+  makerSwitchReason: '실행 사유',
+  makerActionReasonHint: '관리자와 사유가 기록됩니다. 500자 이내로 적어 주세요.',
+  makerSwitchChanged: '설정 또는 운영 상태가 바뀌었습니다. 이 창을 닫고 최신 상태를 확인해 주세요.',
+  makerStopped: '이 시장의 봇을 정지했습니다.',
+  makerResumed: '이 시장의 봇을 재개했습니다. 실제 게시 여부는 실행 상태에서 확인해 주세요.',
+  makerStopAll: '전체 봇 끄기',
+  makerStopAllConfirm: '전체 봇을 끄시겠습니까?',
+  makerStopAllEffect:
+    '모든 시장에서 새 봇 호가 게시를 즉시 중단하고 봇의 미체결 주문을 취소합니다. 원장 보류 중인 시장에는 주문이 남을 수 있습니다. 회원 주문과 시장 거래는 그대로 유지됩니다.',
+  makerStopAllPolicy:
+    '관리자 한 명이 실행하면 출시 설정의 ‘마켓메이커 중단 시작 비율’이 미정으로 바뀝니다. 시장별 정지·재개 상태는 유지됩니다. 다시 게시하려면 출시 설정에서 비율을 정하고 다른 관리자의 승인을 받아야 합니다.',
+  makerStopAllReason: '전체 봇 정지 사유',
+  makerStopAllDone: '모든 시장에서 새 봇 호가 게시를 중단했습니다.',
+  makerStopAllCounts:
+    '주문을 정리한 시장 {stopped}개 · 취소·만료된 봇 주문 {cancelled}건 · 원장 보류로 주문이 남은 시장 {held}개',
+  makerStopAllHeld:
+    '원장 대사와 복구를 마친 뒤 전체 봇 끄기를 다시 실행해 남은 주문을 취소해 주세요.',
+  makerStopAllFailed:
+    '전체 봇 정지 결과를 확인하지 못했습니다. 출시 설정과 시장별 주문을 확인해 주세요.',
   makerTrialApprove: '시험 공급 승인',
   makerTrialReason: '시험 공급 승인 사유',
   makerTrialEffect:
@@ -865,7 +885,7 @@ export const copy = {
   marketMakerPaused: '시장이 일시 중단되어 있습니다.',
   marketMakerExecutionStopped: '운영 마켓메이커가 중단된 상태입니다.',
   marketMakerRetryExhausted:
-    '반복 실행 실패로 이 시장의 봇이 정지됐습니다. 원인을 해결한 뒤 다른 관리자의 승인을 받아 재개하세요.',
+    '반복 실행 실패로 이 시장의 봇이 정지됐습니다. 원인을 해결한 뒤 관리자 한 명이 사유를 적고 재개하세요. 시험 공급이 필요한 시장은 먼저 시험 공급을 승인하세요.',
   marketMakerNoQuotes: '현재 조건에서 게시할 호가가 없습니다.',
   marketMakerLossBudgetLimit: '누적 운영 손실 예산의 남은 금액에 맞춰 호가를 줄였습니다.',
   marketMakerReservationUnavailable:

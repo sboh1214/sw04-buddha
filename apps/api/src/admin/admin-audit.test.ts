@@ -55,6 +55,11 @@ import { discoverRoutes, isAdminPath } from '../test/routes.js';
  * (#331, ADR-0175).
  */
 const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionType[]>> = {
+  'POST /admin/market-makers/stop-all': ['market_maker_stop_all', 'release_setting_change'],
+  'POST /admin/markets/:marketId/market-maker/switch': [
+    'market_maker_control_request',
+    'market_maker_control_approve',
+  ],
   'POST /admin/markets/:marketId/market-maker/trial': 'market_maker_trial_approve',
   'POST /admin/markets/:marketId/market-maker/trial/expand': 'market_maker_trial_expand',
   'POST /admin/markets/:marketId/market-maker/control-requests': 'market_maker_control_request',
@@ -387,6 +392,14 @@ describe('admin audit log completeness', () => {
     ]);
     // Series drafts share the market and theme paths. Bulk opening shares the review writes.
     const shared: Partial<Record<AdminActionType, readonly string[]>> = {
+      market_maker_control_request: [
+        'POST /admin/markets/:marketId/market-maker/control-requests',
+        'POST /admin/markets/:marketId/market-maker/switch',
+      ],
+      market_maker_control_approve: [
+        'POST /admin/markets/:marketId/market-maker/control-requests/:requestId/approve',
+        'POST /admin/markets/:marketId/market-maker/switch',
+      ],
       series_occurrence: [
         'POST /admin/series/:id/occurrences',
         'PUT /admin/series/:id/occurrences/:occurrenceId',
@@ -417,6 +430,7 @@ describe('admin audit log completeness', () => {
     );
     expect(changes.map(([route]) => route).sort()).toEqual([
       'PATCH /admin/release-settings/:key',
+      'POST /admin/market-makers/stop-all',
       'POST /admin/release-settings/change-requests/:requestId/approve',
     ]);
     // A market's representative theme is set by its route and cleared by taking the market out of

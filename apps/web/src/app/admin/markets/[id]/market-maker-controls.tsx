@@ -11,6 +11,7 @@ import NextLink from 'next/link';
 import {
   approveMarketMakerTrialBodySchema,
   expandMarketMakerTrialBodySchema,
+  switchMarketMakerBodySchema,
   type MarketMakerControlChange,
 } from '@buddha/shared';
 import { copy } from '@/copy';
@@ -56,6 +57,7 @@ import { CurrentMakerOperation, TrialObservation } from '../../market-makers/mak
 
 type Decision = 'approve' | 'reject' | 'retract';
 type TrialAction = 'trial' | 'expand';
+type SwitchAction = 'stop' | 'resume';
 type Target =
   | { kind: TrialAction; maker: AdminMarketMaker }
   | { kind: 'request'; action: MarketMakerControlChange['action']; maker: AdminMarketMaker }
@@ -169,25 +171,27 @@ export function controlWriteOptions<T extends ControlResult>(
   close: () => void,
   sessionChanged: (error: unknown) => boolean,
   setRefusal: (message: string | null) => void,
-  trialMarketId?: string,
-  trialAction: TrialAction = 'trial',
+  refreshMarketId?: string,
+  directAction?: TrialAction | SwitchAction,
 ): MutationOptions<T, unknown, string> {
   return {
     mutationFn: send,
+    retry: false,
     onMutate: () => setRefusal(null),
     onSuccess: async (fresh, by) => {
       // A late response belonging to the old screen never enters the next operator's cache.
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
       if (!(await applyControlWrite(client, by, fresh))) return;
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
+      const titles = {
+        stop: copy.makerStopped,
+        resume: copy.makerResumed,
+        trial: copy.makerTrialSaved,
+        expand: copy.makerTrialExpandSaved,
+      };
       toaster.create({
         type: 'success',
-        title:
-          'request' in fresh
-            ? copy.makerControlsSaved
-            : trialAction === 'expand'
-              ? copy.makerTrialExpandSaved
-              : copy.makerTrialSaved,
+        title: directAction ? titles[directAction] : copy.makerControlsSaved,
       });
       close();
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
@@ -201,18 +205,20 @@ export function controlWriteOptions<T extends ControlResult>(
         close();
       } else {
         setRefusal(
-          trialAction === 'expand' &&
+          directAction === 'expand' &&
             isApiError(error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED') &&
             (failure.message === copy.makerControlsChanged ||
               failure.message === copy.makerControlsInvalid)
             ? copy.makerTrialExpandChanged
-            : trialMarketId && failure.message === copy.makerControlsChanged
-              ? copy.makerTrialChanged
+            : refreshMarketId && failure.message === copy.makerControlsChanged
+              ? directAction === 'stop' || directAction === 'resume'
+                ? copy.makerSwitchChanged
+                : copy.makerTrialChanged
               : failure.message,
         );
-        if (trialMarketId) {
-          void client.invalidateQueries({ queryKey: adminMarketMakerKey(trialMarketId) });
-          void client.invalidateQueries({ queryKey: makerMetricsKey(by, trialMarketId) });
+        if (refreshMarketId) {
+          void client.invalidateQueries({ queryKey: adminMarketMakerKey(refreshMarketId) });
+          void client.invalidateQueries({ queryKey: makerMetricsKey(by, refreshMarketId) });
         }
       }
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
@@ -223,8 +229,8 @@ export function controlWriteOptions<T extends ControlResult>(
 function useWrite<T extends ControlResult>(
   send: (by: string) => Promise<T>,
   close: () => void,
-  trialMarketId?: string,
-  trialAction?: TrialAction,
+  refreshMarketId?: string,
+  directAction?: TrialAction | SwitchAction,
 ) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
@@ -236,8 +242,8 @@ function useWrite<T extends ControlResult>(
       close,
       sessionChanged,
       setRefusal,
-      trialMarketId,
-      trialAction,
+      refreshMarketId,
+      directAction,
     ),
   );
   return { mutation, refusal };
@@ -384,11 +390,31 @@ function TrialDialog({
     </ReviewDialogShell>
   );
 }
+function canSwitch(
+  maker: AdminMarketMaker | undefined,
+  action: SwitchAction,
+  status: AdminMarket['status'],
+  operation: AdminMarketMaker['operation'],
+) {
+  if (!maker?.config || !maker.runtime || maker.readiness.blockers.includes('ledger_hold'))
+    return false;
+  if (action === 'stop')
+    return (status === 'open' || status === 'paused') && maker.runtime.desiredEnabled;
+  return (
+    status === 'open' &&
+    !maker.runtime.desiredEnabled &&
+    maker.stageSettings.status === 'ready' &&
+    !operation?.trialRequired &&
+    !maker.operation?.trialRequired
+  );
+}
 function RequestDialog({
   target,
+  status,
   onClose,
 }: {
   target: Extract<Target, { kind: 'request' }>;
+  status: AdminMarket['status'];
   onClose: () => void;
 }) {
   const operator = useOperatorId();
@@ -397,24 +423,39 @@ function RequestDialog({
   const current = useAdminMarketMaker(base.marketId);
   const operation = useContext(CurrentMakerOperation) ?? current.data?.operation;
   const action = target.action;
+  const immediate = action === 'stop' || action === 'resume';
   const draft = controlDraft(base, action, form, operator);
   const changed =
     !current.data ||
-    (action === 'resume' && !!operation?.trialRequired) ||
+    (immediate && !canSwitch(current.data, action, status, operation)) ||
     controlBaseChanged(current.data, {
       baseVersion: base.config!.version,
       baseControlGeneration: base.runtime!.controlGeneration,
     });
-  const { mutation, refusal } = useWrite(async (by) => {
-    const body = controlDraft(base, action, form, by);
-    if (!body) throw new Error('invalid control');
-    return unwrap(
-      await api.POST('/api/v1/admin/markets/{marketId}/market-maker/control-requests', {
-        params: { path: { marketId: base.marketId } },
-        body,
-      }),
-    ).data;
-  }, onClose);
+  const { mutation, refusal } = useWrite(
+    async (by) => {
+      const body = controlDraft(base, action, form, by);
+      if (!body) throw new Error('invalid control');
+      const params = { path: { marketId: base.marketId } };
+      if (immediate) {
+        return unwrap(
+          await api.POST('/api/v1/admin/markets/{marketId}/market-maker/switch', {
+            params,
+            body: switchMarketMakerBodySchema.parse(body),
+          }),
+        ).data;
+      }
+      return unwrap(
+        await api.POST('/api/v1/admin/markets/{marketId}/market-maker/control-requests', {
+          params,
+          body,
+        }),
+      ).data;
+    },
+    onClose,
+    immediate ? base.marketId : undefined,
+    immediate ? action : undefined,
+  );
   const field = (key: keyof ControlForm, label: string, type = 'text') => (
     <Field.Root key={key}>
       <Field.Label>{label}</Field.Label>
@@ -432,10 +473,13 @@ function RequestDialog({
       testId="maker-control-request-dialog"
       title={CONTROL_LABEL[action]}
       body={CONTROL_EFFECT[action]}
-      confirmLabel={copy.makerControlsRequest}
+      confirmLabel={immediate ? CONTROL_LABEL[action] : copy.makerControlsRequest}
       pending={mutation.isPending}
       confirmDisabled={!draft || changed || current.isError || mutation.isPending}
-      refusal={refusal ?? (changed ? copy.makerControlsChanged : null)}
+      refusal={
+        refusal ??
+        (changed ? (immediate ? copy.makerSwitchChanged : copy.makerControlsChanged) : null)
+      }
       onClose={onClose}
       onConfirm={() => {
         if (operator && draft && !changed && !current.isError && !mutation.isPending)
@@ -443,7 +487,7 @@ function RequestDialog({
       }}
     >
       <Stack>
-        <Text>{copy.makerControlsFixed}</Text>
+        <Text>{immediate ? copy.makerSwitchImmediate : copy.makerControlsFixed}</Text>
         {current.isError && (
           <ReadFailure retry={() => void current.refetch()} busy={current.isFetching} />
         )}
@@ -484,7 +528,8 @@ function RequestDialog({
         <ReasonField
           error={null}
           testId="maker-control-reason"
-          label={copy.makerControlsReason}
+          label={immediate ? copy.makerSwitchReason : copy.makerControlsReason}
+          hint={copy.makerActionReasonHint}
           value={form.reason}
           onChange={(reason) => setForm({ ...form, reason })}
           disabled={mutation.isPending}
@@ -659,13 +704,9 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
                   !allocated ||
                   maker.isError ||
                   !!held ||
-                  (action === 'stop'
-                    ? !['open', 'paused'].includes(market.status) ||
-                      !maker.data?.runtime?.desiredEnabled
-                    : market.status !== 'open' ||
-                      (action === 'resume' &&
-                        (!!operation?.trialRequired ||
-                          maker.data?.runtime?.desiredEnabled === true)))
+                  (action === 'stop' || action === 'resume'
+                    ? !canSwitch(maker.data, action, market.status, operation)
+                    : market.status !== 'open')
                 }
                 onClick={() => {
                   if (maker.data) hold({ kind: 'request', action, maker: maker.data });
@@ -783,7 +824,7 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
             />
           )}
           {target?.kind === 'request' && (
-            <RequestDialog target={target} onClose={() => hold(null)} />
+            <RequestDialog status={market.status} target={target} onClose={() => hold(null)} />
           )}
           {target?.kind === 'decision' && (
             <ControlDecisionDialog {...target} onClose={() => hold(null)} />

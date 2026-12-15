@@ -864,6 +864,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/market-makers/stop-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop all market makers and cancel outstanding bot orders outside ledger holds */
+        post: operations["adminStopAllMarketMakers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/market-pause-decisions": {
         parameters: {
             query?: never;
@@ -1936,6 +1953,26 @@ export type paths = {
         put?: never;
         /** Retract the current administrator’s pending control */
         post: operations["adminRetractMarketMakerControl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{marketId}/market-maker/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop or resume market maker quoting with one administrator’s confirmation
+         * @description Records and applies a single stop or resume against the reviewed liquidity version and control generation. A required trial still needs a separate approval. The market trading status stays unchanged.
+         */
+        post: operations["adminSwitchMarketMaker"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11441,6 +11478,15 @@ export type components = {
             /** @enum {string} */
             status: "pending" | "granted" | "number_used";
         };
+        StopAllMarketMakersBody: {
+            expectedAccountId: string;
+            reason: string;
+        };
+        StopAllMarketMakersResult: {
+            cancelledOrders: number;
+            heldMarkets: number;
+            stoppedMarkets: number;
+        };
         SubmitDisputeBody: {
             expectedAccountId: string;
             judgementVersion: number;
@@ -11449,6 +11495,16 @@ export type components = {
         };
         /** @enum {string} */
         SupplementItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "closeAt" | "scheduledAnnouncementAt" | "judgementTimeZone";
+        SwitchMarketMakerBody: {
+            baseControlGeneration: string;
+            baseVersion: number;
+            change: {
+                /** @enum {string} */
+                action: "stop" | "resume";
+            };
+            expectedAccountId: string;
+            reason: string;
+        };
         Theme: {
             /** Format: date */
             endDate: string | null;
@@ -16460,6 +16516,76 @@ export interface operations {
                 };
             };
             /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminStopAllMarketMakers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopAllMarketMakersBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["StopAllMarketMakersResult"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22061,6 +22187,78 @@ export interface operations {
             };
             /** @description NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | APPROVAL_NOT_ALLOWED | MARKET_MAKER_CONTROL_NOT_ALLOWED | TRANSACTION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminSwitchMarketMaker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                marketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchMarketMakerBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MarketMakerControlWrite"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

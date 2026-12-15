@@ -51,6 +51,39 @@ function draw(client: QueryClient, action: 'approve' | 'reject' | 'retract' = 'a
   );
 }
 describe('control dialog read and stale boundaries', () => {
+  it('only allows immediate switches in an eligible market and direction (#422)', () => {
+    const switches = (data: AdminMarketMaker, status: AdminMarket['status'], operator = true) => {
+      const html = renderWithQueries(
+        <MarketMakerControlsPanel market={{ id: marketMaker.marketId, status } as AdminMarket} />,
+        [
+          [['me'], operator ? { id: 'admin-b' } : null],
+          [adminMarketMakerKey(marketMaker.marketId), data],
+        ],
+      );
+      const enabled = (action: 'stop' | 'resume') =>
+        !Object.hasOwn(byTestId(html, `maker-control-open-${action}`)!.attributes, 'disabled');
+      return { stop: enabled('stop'), resume: enabled('resume') };
+    };
+    const stopped = { ...marketMaker, runtime: { ...marketMaker.runtime!, desiredEnabled: false } };
+    const neither = { stop: false, resume: false };
+    expect(switches(marketMaker, 'open')).toEqual({ stop: true, resume: false });
+    expect(switches(marketMaker, 'paused')).toEqual({ stop: true, resume: false });
+    expect(switches(stopped, 'open')).toEqual({ stop: false, resume: true });
+    expect(switches(stopped, 'paused')).toEqual(neither);
+    expect(
+      switches(
+        { ...stopped, stageSettings: { ...stopped.stageSettings, status: 'undecided' } },
+        'open',
+      ),
+    ).toEqual(neither);
+    for (const maker of [marketMaker, stopped]) {
+      expect(switches(maker, 'open', false)).toEqual(neither);
+      expect(switches(maker, 'closed')).toEqual(neither);
+      expect(switches({ ...maker, readiness: { blockers: ['ledger_hold'] } }, 'open')).toEqual(
+        neither,
+      );
+    }
+  });
   describe('single-administrator trial (#420)', () => {
     const operation = {
       state: 'fault',
@@ -96,6 +129,12 @@ describe('control dialog read and stale boundaries', () => {
         ...maker,
         operation: { state: 'manual_stop', fault: null, trialRequired: false },
       });
+      expect(
+        byTestId(
+          controls(maker, { state: 'manual_stop', fault: null, trialRequired: false }),
+          'maker-control-open-resume',
+        )?.attributes,
+      ).toHaveProperty('disabled');
       expect(byTestId(stopped, 'maker-trial-open')).toBeUndefined();
       expect(byTestId(stopped, 'maker-control-open-resume')?.attributes).not.toHaveProperty(
         'disabled',

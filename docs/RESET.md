@@ -47,7 +47,9 @@
 
 마이그레이션 0087(#397, ADR-0218)도 DB를 초기화하지 않는다. 관리자 알림의 표 둘 `admin_alerts`(종류·사건 키·긴급도·값)와 `admin_alert_deliveries`(알림·관리자마다 경로·결과·시도 — 번호·주소는 없다)와 그 CHECK·외래 키·인덱스, 그리고 권한(`buddha_app`은 알림을 넣고 읽기만 하고, 전달 기록을 지우지 못한다)을 더한다. 기존 행을 채우거나 바꾸지 않고, 시드는 알림을 넣지 않는다. 재초기화는 다른 표처럼 둘을 비운다.
 
-마이그레이션 0088(#398, ADR-0219)도 DB를 초기화하지 않는다. `approval_requests`의 CHECK `approval_requests_decider_not_requester_check`를 같은 이름으로 좁혀 시장 공개 검수(`market_review`)만 요청한 관리자의 결정을 받고, 최초 봇 배정의 트리거 함수(`market_maker_allocations_check_insert`, 0069)에서 '승인자 = 요청자' 거절을 뺀다. 저장된 행은 모두 더 엄격한 옛 CHECK를 지났으므로 새 CHECK도 지나고, 행을 채우거나 바꾸지 않는다. 시드와 재초기화는 그대로다.
+마이그레이션 0088(#398, ADR-0219)도 DB를 초기화하지 않는다. `approval_requests`의 CHECK `approval_requests_decider_not_requester_check`를 같은 이름으로 좁혀 시장 공개 검수(`market_review`)에서 요청자도 결정할 수 있게 하고, 최초 봇 배정의 트리거 함수(`market_maker_allocations_check_insert`, 0069)에서 '승인자 = 요청자' 거절을 뺀다. 저장된 행은 모두 더 엄격한 옛 CHECK를 지났으므로 새 CHECK도 지나고, 행을 채우거나 바꾸지 않는다. 시드와 재초기화는 그대로다.
+
+마이그레이션 0121(#422, ADR-0271)은 같은 CHECK에 시장별 봇 즉시 정지·재개(`market_maker_operation`)를 추가한다. `market_maker_controls`의 제약과 트리거가 한 관리자의 요청과 승인, 같은 사유, 실행 기록의 연결을 검사한다. 기존 `market_maker_control`은 정지·재개를 포함해 다른 관리자의 승인을 계속 요구한다. 배포가 대기 요청을 승인하거나 봇을 정지·재개하지 않는다. 전체 봇 끄기는 관리자가 직접 실행할 때만 `market_maker.halt_at_bp`를 미정으로 바꾸고 원장 보류가 없는 시장의 봇 미체결분을 취소한다. 시드와 재초기화 절차는 유지한다.
 
 마이그레이션 0089(#399, ADR-0220)도 DB를 초기화하지 않는다. `markets`에 검수의 내용 버전 `content_version`(정수, 기본값 1, NOT NULL)과 그 CHECK(1 이상), 그 열을 초안에서 하나씩만 올리게 하는 트리거 `markets_keep_content_version`을 더한다. 상수 기본값의 열 더하기라 행을 다시 쓰거나 UPDATE하지 않고 어떤 행 트리거도 돌지 않는다 — 모든 시장의 지금 내용이 버전 1이다. #399 전의 검수 제출과 승인은 앱이 버전 1로 읽고(검수 요청과 시장 사건은 고치지 않는다), 시드와 재초기화는 그대로다(재초기화 뒤의 시장은 만들 때 버전 1이다).
 

@@ -5,19 +5,17 @@ import { timestampTz } from './columns.js';
 import { approvalStatusEnum } from './enums.js';
 
 /**
- * Two-person rule requests (#171; approvals.ts in @buddha/shared): one row per piece of work that
- * waits for another admin's decision. `kind` names the work (APPROVAL_KIND_PATTERN) and the
+ * Approval requests (#171, approvals.ts in @buddha/shared). One row records the request and
+ * its decision. `kind` names the work (APPROVAL_KIND_PATTERN) and the
  * consumer that registers it owns `target_*` and `payload`.
  *
- * The request columns never change after the INSERT, and a decision is written once, by an
- * admin: triggers (migration 0021) refuse an INSERT that is not pending with no decision, any
- * UPDATE of a decided row, any change of a request column and a decision naming an account that
- * does not hold the admin role as it decides (read under the shared admin-roles lock, which every
- * UPDATE takes before locking a row, as ApprovalService does), and the CHECKs below tie the
- * decision columns to the status and refuse a decision by the requester of any kind but the
- * one-admin ones (ONE_ADMIN_APPROVAL_KINDS, ADR-0219: the market review) — whatever the writer,
- * in every environment. buddha_app cannot DELETE a row, so the table is the record of who
- * requested, who decided, when and why. Only the API's ApprovalService writes it.
+ * Migration 0021 requires a pending INSERT without a decision and freezes the request
+ * columns. Every UPDATE takes the shared admin-roles lock before locking the row, as
+ * ApprovalService does. Triggers check the decider's current admin role and prevent
+ * changing a decided row. The CHECKs tie the decision columns to the status. Only
+ * market review and immediate maker stop or resume permit a requester decision
+ * (ADR-0219 and ADR-0271). buddha_app cannot DELETE a row, so the table records
+ * who requested, who decided, when and why. Only the API's ApprovalService writes it.
  *
  * A request may instead be retracted by its requester before any decision, where its consumer
  * allows that (#139, migration 0042): `retracted`, with its instant (`retracted_at`) and no
@@ -78,6 +76,11 @@ import { approvalStatusEnum } from './enums.js';
  * — or rejects it, and its requester may retract it, in any status; once the market left that
  * SCHEDULED state (opened, or sent back to a draft and approved again) its approval is refused.
  *
+ * A market maker stop or resume (#422, ADR-0271) uses `market_maker_operation`. The same
+ * admin requests and approves it with the same reason in one transaction. The older
+ * `market_maker_control` requests still need a second admin, including for settings and
+ * funding changes. The execution in market_maker_controls references its approval.
+ *
  * #184's retention deletes none of the market kinds (migration 0044 names the account
  * restriction's kinds alone).
  */
@@ -124,15 +127,13 @@ export const approvalRequests = pgTable(
       sql`(${t.status}::text IN ('pending', 'retracted')) = (${t.decidedAt} IS NULL) AND (${t.decidedAt} IS NULL) = (${t.decisionReason} IS NULL) AND (${t.decidedBy} IS NULL OR ${t.decidedAt} IS NOT NULL) AND (${t.decidedBy} IS NOT NULL OR ${t.status}::text <> 'approved') AND (${t.status}::text = 'retracted') = (${t.retractedAt} IS NOT NULL)`,
     ),
     /**
-     * The two-person rule's own CHECK (migration 0021), narrowed by migration 0088 (ADR-0219) to
-     * the kinds that still need another admin: every kind but ONE_ADMIN_APPROVAL_KINDS (@buddha/
-     * shared, approvals.ts — the market review), which the schema test holds equal to the list
-     * here. A kind not named is two-person, a new one included. `kind` never changes after the
-     * INSERT (0021's trigger).
+     * Migrations 0088 and 0121 allow the two entries in ONE_ADMIN_APPROVAL_KINDS
+     * (market review and immediate maker stop or resume). Every other kind needs
+     * a different admin, including new kinds. Migration 0021 fixes `kind` at INSERT.
      */
     check(
       'approval_requests_decider_not_requester_check',
-      sql`${t.kind} = 'market_review' OR ${t.decidedBy} IS DISTINCT FROM ${t.requestedBy}`,
+      sql`${t.kind} IN ('market_review','market_maker_operation') OR ${t.decidedBy} IS DISTINCT FROM ${t.requestedBy}`,
     ),
     check(
       'approval_requests_reasons_check',

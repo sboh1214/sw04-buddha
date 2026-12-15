@@ -11,6 +11,7 @@ import { expectedAccountBodySchema } from './expected-account.js';
 import { marketLiquiditySettingsSchema } from './market-liquidity.js';
 
 export const MARKET_MAKER_CONTROL_KIND = 'market_maker_control';
+export const MARKET_MAKER_OPERATION_KIND = 'market_maker_operation';
 const positiveCoin = z
   .string()
   .regex(/^[1-9]\d{0,15}$/)
@@ -91,6 +92,13 @@ export const requestMarketMakerControlBodySchema = expectedAccountBodySchema
   .strict()
   .meta({ id: 'RequestMarketMakerControlBody' });
 export type RequestMarketMakerControlBody = z.infer<typeof requestMarketMakerControlBodySchema>;
+/** #422. Only a fixed stop or resume can be requested and executed by
+ * one administrator. Settings and funding use the independent review path. */
+export const switchMarketMakerBodySchema = requestMarketMakerControlBodySchema
+  .extend({ change: z.object({ action: z.enum(['stop', 'resume']) }).strict() })
+  .strict()
+  .meta({ id: 'SwitchMarketMakerBody' });
+export type SwitchMarketMakerBody = z.infer<typeof switchMarketMakerBodySchema>;
 /** #420. One administrator approves a specific incident on its observed
  * liquidity and control versions. Only the server determines the trial size. */
 export const approveMarketMakerTrialBodySchema = requestMarketMakerControlBodySchema

@@ -43,7 +43,7 @@ export const APPROVAL_KIND_MAX_LENGTH = 40;
 
 /**
  * The kinds one admin decides alone, their requester included (ADR-0219, #398 — N07 §4.3 '관리자 3인
- * 중 1인 승인'): the market review (`market_review`, market-review.ts). Every other kind is
+ * 중 1인 승인'): the market review and the immediate bot stop/resume (#422). Every other kind is
  * two-person — ApprovalService refuses its requester (`requester`), and the CHECK
  * `approval_requests_decider_not_requester_check` (migration 0088) refuses a decision by it
  * whatever the writer — so a kind not listed here, a new one included, needs another admin. The
@@ -53,7 +53,7 @@ export const APPROVAL_KIND_MAX_LENGTH = 40;
  * reconciliation tables), that table's own two-admin CHECK, trigger and app check too (ADR-0219
  * decision 1).
  */
-export const ONE_ADMIN_APPROVAL_KINDS = ['market_review'] as const;
+export const ONE_ADMIN_APPROVAL_KINDS = ['market_review', 'market_maker_operation'] as const;
 
 /** Whether `kind`'s requester may decide it: one of ONE_ADMIN_APPROVAL_KINDS. */
 export function requesterMayDecide(kind: string): boolean {

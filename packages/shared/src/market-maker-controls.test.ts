@@ -5,6 +5,7 @@ import {
   approveMarketMakerTrialBodySchema,
   expandMarketMakerTrialBodySchema,
   requestMarketMakerControlBodySchema,
+  switchMarketMakerBodySchema,
 } from './market-maker-controls.js';
 const body = {
   expectedAccountId: 'admin',
@@ -14,6 +15,31 @@ const body = {
   change: { action: 'stop' },
 };
 describe('private fixed maker controls wire', () => {
+  it('restricts immediate operation to a reviewed stop or resume (#422)', () => {
+    for (const action of ['stop', 'resume']) {
+      const input = { ...body, change: { action } };
+      expect(switchMarketMakerBodySchema.parse({ ...input, reason: ' 근거 ' })).toEqual(input);
+    }
+    for (const patch of [
+      { expectedAccountId: undefined },
+      { reason: '   ' },
+      { reason: 'x'.repeat(501) },
+      { baseVersion: 0 },
+      { baseControlGeneration: '9223372036854775807' },
+      { change: { action: 'stop', additionalCoin: '1000' } },
+      { change: { action: 'resume', trialCap: 10 } },
+      {
+        change: {
+          action: 'settings',
+          settings: { maxLossCoin: '100', quantity: 2, levels: 1, safetyTicks: 1 },
+        },
+      },
+      { change: { action: 'increase', additionalCoin: '1000' } },
+      { requestId: 'other' },
+    ]) {
+      expect(switchMarketMakerBodySchema.safeParse({ ...body, ...patch }).success).toBe(false);
+    }
+  });
   it('accepts only the admin, pinned trial version and expansion reason (#421)', () => {
     const expansion = {
       expectedAccountId: body.expectedAccountId,

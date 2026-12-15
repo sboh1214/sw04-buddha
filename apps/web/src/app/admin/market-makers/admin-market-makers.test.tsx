@@ -10,9 +10,10 @@ import {
   makerOverviewKey,
 } from '@/hooks/use-market-maker-metrics';
 import { makerMetrics, makerMetricsRow, makerOverview } from '@/test/market-maker-metrics';
-import { byTestId } from '@/test/render';
+import { byTestId, renderWithQueries } from '@/test/render';
 import { system } from '@/theme/system';
 import { AdminMarketMakersScreen } from './admin-market-makers';
+import { StopAllReceipt, StopAllMarketMakers } from './stop-all-market-makers';
 import { MarketMakerPanel } from '../markets/[id]/market-maker-panel';
 
 function render(client: QueryClient, node: ReactNode) {
@@ -30,6 +31,23 @@ function makeClient() {
   return client;
 }
 describe('metrics query screen states', () => {
+  it('disables global stop while no operator is known and reports actual cleanup counts, including holds (#422)', () => {
+    const button = byTestId(renderWithQueries(<StopAllMarketMakers />), 'maker-stop-all-open');
+    expect(button?.attributes).toHaveProperty('disabled');
+    const counts = { stoppedMarkets: 0, cancelledOrders: 0, heldMarkets: 0 };
+    const clean = renderWithQueries(<StopAllReceipt result={counts} />);
+    expect(clean).toContain(copy.makerStopAllDone);
+    expect(clean).not.toContain(copy.makerStopAllHeld);
+    expect(clean).toContain('href="/admin/settings"');
+    const held = renderWithQueries(
+      <StopAllReceipt result={{ stoppedMarkets: 3, cancelledOrders: 1200, heldMarkets: 2 }} />,
+    );
+    expect(held).toContain(
+      '주문을 정리한 시장 3개 · 취소·만료된 봇 주문 1,200건 · 원장 보류로 주문이 남은 시장 2개',
+    );
+    expect(held).toContain(copy.makerStopAllHeld);
+    expect(held).toContain('href="/admin/audit-failures"');
+  });
   it('shows initial 503 with a retry and no invented empty list or healthy summary', async () => {
     const client = makeClient();
     try {
@@ -51,6 +69,8 @@ describe('metrics query screen states', () => {
       );
       expect(html).toContain(copy.errUnknown);
       expect(html).toContain(copy.retry);
+      expect(byTestId(html, 'maker-stop-all-open')?.text).toBe(copy.makerStopAll);
+      expect(byTestId(html, 'maker-stop-all-open')?.attributes).not.toHaveProperty('disabled');
       expect(html).not.toContain(copy.makerMetricsEmpty);
       expect(byTestId(html, 'maker-metrics-overview')).toBeUndefined();
       expect(byTestId(html, 'market-maker-current-metrics')).toBeUndefined();

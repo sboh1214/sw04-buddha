@@ -75,20 +75,18 @@ function parseReason(reason: string): string {
 }
 
 /**
- * The two-person rule (#171; approvals.ts in @buddha/shared): a request, then exactly one decision
- * by an admin who is not its requester. Refused always and everywhere — no environment, flag or
- * role lets the requester decide (owner decision 2026-10-13), and migration 0021 refuses it again
- * at the database. The one-admin kinds alone (ONE_ADMIN_APPROVAL_KINDS — the market review,
- * ADR-0219) take their requester's decision too, by its kind, as migration 0088's CHECK does;
- * the decider is an admin now all the same. Every step keeps who, when (the database clock) and
- * why.
+ * The two-person rule (#171, ADR-0056) requires a different admin to decide a request.
+ * ONE_ADMIN_APPROVAL_KINDS and the database CHECK allow the requester to decide only a
+ * market review (0088, ADR-0219) or an immediate maker stop or resume (0121, ADR-0271).
+ * The latter records both steps in one transaction with the same admin and reason.
+ * Legacy maker requests still require independent approval. Each decision rechecks the
+ * admin role and records the actor, time (database clock) and reason.
  *
- * What the shared rule leaves to each consumer (#78, #152, #144, #130, #139, …): the kinds, what
- * runs on approval, and the rest of a request's life — expiry, retraction, a requester who lost
- * the admin role. A consumer that lets its requests be retracted calls `retract` (#139 does,
- * ADR-0085; #78's market review does on its submitter's own 되돌리기, ADR-0099); the others never
- * do. A consumer passes its own transaction (`executor`) so the approved work and the decision
- * commit together; the methods then run in a savepoint of it.
+ * Each consumer defines its kinds, work on approval, expiry, retraction and handling
+ * of a requester who lost the admin role. Consumers call `retract` for pending requests
+ * that the requester can withdraw, including legacy maker requests (#130). Consumers
+ * pass their transaction (`executor`) to commit the approved work with the decision.
+ * These methods then run in a savepoint of that transaction.
  */
 @Injectable()
 export class ApprovalService {
@@ -242,7 +240,7 @@ export class ApprovalService {
    * The decision, under the shared admin-roles lock so the decider's role cannot be revoked
    * between the check and the commit: FORBIDDEN unless the decider holds the admin role NOW,
    * NOT_FOUND for no such request, APPROVAL_NOT_ALLOWED `requester` when the decider requested it
-   * and its kind is two-person (not `requesterMayDecide`, ADR-0219),
+   * and its kind is two-person (`requesterMayDecide` is false, ADR-0219 and ADR-0271),
    * `retracted` when its requester retracted it and `decided` when it was decided (the row is
    * locked, so of two decisions at once the second finds the first). The decision is timed
    * strictly after its request.

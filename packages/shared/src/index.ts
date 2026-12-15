@@ -127,6 +127,7 @@ export * from './admin-market-maker-metrics.js';
 export * from './market-maker-period-metrics.js';
 
 export * from './market-maker-controls.js';
+export * from './market-maker-stop-all.js';
 
 export * from './trading-anomalies.js';
 

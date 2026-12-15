@@ -355,8 +355,8 @@ export async function lockMarketOrders(
  * `lockMarkets` (ascending lock key), its live orders again under them, which are held, then the
  * person's Coin account in each market not held (`lockOrderHolders` per market, every one before
  * the first release: the ADR-0110 10-28 exception in its strict form). A held market takes no
- * balance-row lock: its orders are skipped. A person's only: the 운영 마켓메이커 is never the
- * subject of an account's processing.
+ * balance-row lock: its orders are skipped. #422 also uses this batch for the market maker,
+ * with the exclusive supply lock in place of a person's profile lock.
  *
  * Precondition: the caller holds the person's profile row FOR UPDATE. An intake takes it FOR KEY
  * SHARE before its market lock (ADR-0112 10-16), so the set of markets with a live order can only

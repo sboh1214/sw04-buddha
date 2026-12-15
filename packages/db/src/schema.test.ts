@@ -20,6 +20,7 @@ import {
   MARKET_JUDGEMENT_COMPENSATION_APPROVAL_KIND,
   MARKET_JUDGEMENT_INCIDENT_APPROVAL_KIND,
   MARKET_MAKER_CONTROL_KIND,
+  MARKET_MAKER_OPERATION_KIND,
   MARKET_PAUSE_DECISION_APPROVAL_KIND,
   MARKET_RESULTS,
   MARKET_REVIEW_APPROVAL_KIND,
@@ -9831,14 +9832,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
     });
 
     /**
-     * Every kind the code writes today but the market review: two-person, the requester's decision
-     * refused by the CHECK whatever the writer (ADR-0219 kept them). An issue that makes one of
-     * them one admin's (M15-Q7's bot operations, #420·#422 …) moves it to ONE_ADMIN_APPROVAL_KINDS
-     * and the CHECK, and out of this list, with its ADR. A kind with a record table of its own has
-     * its own two-admin rules there too, which that issue relaxes as well or the kind stays
-     * two-person: `market_maker_control` (market_maker_controls' CHECK and INSERT triggers, 0073,
-     * and market-maker-control.ts), the treasury issue (0069), the fill classification (0075) and
-     * the reconciliation recovery and correction (0065).
+     * The decision CHECK requires a second admin for each kind below. The only exceptions
+     * are market review (0088, ADR-0219) and immediate maker stop or resume (0121, ADR-0271).
+     * Keep ONE_ADMIN_APPROVAL_KINDS, the CHECK and each consumer's own guards in sync.
+     * In particular, `market_maker_control` still requires two admins for all actions.
+     * Migration 0121 introduced a separate `market_maker_operation` for immediate switches.
      */
     const TWO_ADMIN_KINDS = [
       'test_kind',
@@ -9858,10 +9856,14 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       SIGNUP_ALLOWLIST_CLEAR_APPROVAL_KIND,
     ];
 
-    it('lets the requester decide a market review alone, and no other kind (migration 0088, ADR-0219)', async () => {
+    it('limits requester decisions to reviews and immediate bot operations (0088, 0121)', async () => {
       const { user: requester } = await createUser(t.db, { role: 'admin' });
-      // The market review is one admin's: its submitter approves or rejects it.
-      expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([MARKET_REVIEW_APPROVAL_KIND]);
+      // A review submitter may approve or reject. An immediate bot switch also needs
+      // the execution row in the same transaction, covered by the maker control tests.
+      expect(ONE_ADMIN_APPROVAL_KINDS).toEqual([
+        MARKET_REVIEW_APPROVAL_KIND,
+        MARKET_MAKER_OPERATION_KIND,
+      ]);
       for (const status of ['approved', 'rejected'] as const) {
         const row = await request(requester.id, MARKET_REVIEW_APPROVAL_KIND);
         const [decided] = await t.db
@@ -9875,7 +9877,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           decidedBy: requester.id,
         });
       }
-      // Every other kind stays two-person, approve and reject alike.
+      // Every listed two-person kind rejects a requester's approval or rejection.
       expect(TWO_ADMIN_KINDS).not.toContain(MARKET_REVIEW_APPROVAL_KIND);
       for (const kind of TWO_ADMIN_KINDS) {
         const row = await request(requester.id, kind);
@@ -9897,10 +9899,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       const { rows } = await t.db.execute<{ def: string }>(sql`
         SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
         WHERE conname = 'approval_requests_decider_not_requester_check'`);
-      expect(rows.map((row) => row.def)).toEqual([
-        `CHECK ((((kind)::text = '${ONE_ADMIN_APPROVAL_KINDS.join("'")}'::text) OR ` +
-          '(decided_by IS DISTINCT FROM requested_by)))',
-      ]);
+      const names = [...rows[0]!.def.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+      expect(names).toEqual(ONE_ADMIN_APPROVAL_KINDS);
+      expect(rows[0]!.def).toContain('decided_by IS DISTINCT FROM requested_by');
     });
 
     it('inserts a request pending with no decision only, whoever writes it', async () => {

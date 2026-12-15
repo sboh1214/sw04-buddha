@@ -780,6 +780,33 @@ describe('the public API document (static)', () => {
     expect(found).toEqual([]);
   });
 
+  it('keeps immediate maker operations admin-only and limits single-market writes to stop and resume (#422)', () => {
+    const admin = new Set(byClass('admin').map((route) => route.key));
+    for (const [key, body, result] of [
+      [
+        'POST /admin/markets/:marketId/market-maker/switch',
+        'SwitchMarketMakerBody',
+        'MarketMakerControlWrite',
+      ],
+      [
+        'POST /admin/market-makers/stop-all',
+        'StopAllMarketMakersBody',
+        'StopAllMarketMakersResult',
+      ],
+    ] as const) {
+      expect(admin.has(key), key).toBe(true);
+      const routes = operations.filter(({ operation }) =>
+        referencedSchemas(operation.requestBody).has(body),
+      );
+      expect(
+        routes.map((route) => route.key),
+        body,
+      ).toEqual([key]);
+      expect(referencedSchemas(routes[0]!.operation.responses), key).toContain(result);
+    }
+    expect(enumValues(schemas.SwitchMarketMakerBody).sort()).toEqual(['resume', 'stop']);
+  });
+
   it('keeps market maker operation, trial and observation out of non-admin paths and schemas (#418, #420, #421)', () => {
     const trialUsage = ['filledQty', 'limitQty', 'liveQty', 'observation', 'remainingQty'];
     const observation = [
