@@ -221,7 +221,7 @@ test.describe('판정 이의', () => {
       const email = freshEmail();
       await signUp(memberPage, email);
       // Read once now, so no submission in the minute below waits for `GET /me`.
-      await accountIdOf(memberPage.request);
+      const memberId = await accountIdOf(memberPage.request);
       const adminPage = await adminContext.newPage();
       await signIn(adminPage, adminAccount.email, adminAccount.password);
       const market = await createOpenMarket(admin);
@@ -358,6 +358,7 @@ test.describe('판정 이의', () => {
         ),
       ).toBe('no_fill');
       expect(await standingOf(memberPage.request, market.id)).toEqual({
+        accountId: memberId,
         eligibility: 'no_fill',
         judgementVersion: 1,
         dispute: null,

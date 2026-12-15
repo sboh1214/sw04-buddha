@@ -211,6 +211,7 @@ describe('the 이의 기한 on screen (#173 item 5)', () => {
 
 describe('the submission screen (disputeScreenView)', () => {
   const standing = (fields: Partial<MyMarketDispute> = {}): MyMarketDispute => ({
+    accountId: 'user-1',
     eligibility: 'eligible',
     judgementVersion: 2,
     dispute: null,
