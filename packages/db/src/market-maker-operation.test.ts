@@ -290,6 +290,24 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
     expect(await operation(marketId)).toEqual(fault('retry_exhausted'));
   });
 
+  it('pins every control change in the legacy runtime even after returning to the same desired state (#428)', async () => {
+    const marketId = await opened(false);
+    const row = async () => {
+      const { data } = await t.db.transaction((tx) => readMarketMakerMetricsPage(tx), {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      });
+      expect(data[0]).not.toHaveProperty('operation');
+      expect(data[0]).not.toHaveProperty('operationControlGeneration');
+      return data[0]?.runtime;
+    };
+    expect(await row()).toMatchObject({ controlGeneration: '1', desiredEnabled: true });
+    await control(marketId, 'stop');
+    expect(await row()).toMatchObject({ controlGeneration: '2', desiredEnabled: false });
+    await control(marketId, 'resume');
+    expect(await row()).toMatchObject({ controlGeneration: '3', desiredEnabled: true });
+  });
+
   it('keeps manual stop resumable and ignores stale retry evidence from before the approved controls', async () => {
     const marketId = await opened();
     const old = await attempt(marketId);

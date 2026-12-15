@@ -38,26 +38,71 @@ ALTER TABLE "market_liquidity_versions" ADD CONSTRAINT "market_liquidity_version
 -- time. Missing and undecided values are both NULL. The pair is effective together.
 -- No release decision, market version or live setting is changed by this migration.
 CREATE FUNCTION liquidity_standard_values() RETURNS liquidity_preset_versions
-LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
-  WITH settings AS (
-    SELECT jsonb_object_agg(key, value) AS s
-    FROM release_settings
-    WHERE key LIKE 'market_maker.default_%' AND status <> 'undecided'
-  )
-  SELECT '00000000-0000-4000-8000-000000000427'::uuid, NULL::integer, '표준'::text, false,
-      (s->>'market_maker.default_budget_coin')::bigint,
-      (s->>'market_maker.default_max_loss_coin')::bigint,
-      (s->>'market_maker.default_b')::double precision,
-      (s->>'market_maker.default_levels')::bigint,
-      (s->>'market_maker.default_quantity')::integer,
-      (s->>'market_maker.default_safety_ticks')::bigint,
-      CASE WHEN s ? 'market_maker.default_supply_decrease_cap' THEN
-        (s->>'market_maker.default_supply_increase_cap')::integer END,
-      CASE WHEN s ? 'market_maker.default_supply_increase_cap' THEN
-        (s->>'market_maker.default_supply_decrease_cap')::integer END,
-      (s->>'market_maker.default_trial_cap')::integer,
-      '출시 설정 표준값'::text, NULL::text, NULL::timestamptz
-  FROM settings;
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  standard liquidity_preset_versions;
+  k text;
+  v jsonb;
+  n numeric;
+BEGIN
+  standard.id := '00000000-0000-4000-8000-000000000427';
+  standard.name := '표준';
+  standard.archived := false;
+  standard.reason := '출시 설정 표준값';
+  -- Validate each original scalar before casting or dropping a lone supply
+  -- cap. Coin is a canonical decimal JSON string. All other fields are JSON
+  -- numbers, and only b can be fractional (release-settings.ts, #170).
+  FOR k,v IN SELECT key,value FROM release_settings
+    WHERE status<>'undecided' AND key IN (
+      'market_maker.default_budget_coin','market_maker.default_max_loss_coin','market_maker.default_b',
+      'market_maker.default_levels','market_maker.default_quantity','market_maker.default_safety_ticks',
+      'market_maker.default_supply_increase_cap','market_maker.default_supply_decrease_cap',
+      'market_maker.default_trial_cap'
+    )
+  LOOP
+    IF k IN ('market_maker.default_budget_coin','market_maker.default_max_loss_coin') THEN
+      IF jsonb_typeof(v)<>'string' OR (v#>>'{}') !~ '^[1-9][0-9]{0,15}$' THEN
+        RAISE EXCEPTION 'invalid liquidity default: %', k USING ERRCODE='check_violation';
+      END IF;
+      n := (v#>>'{}')::numeric;
+      IF n>1000000000000000 THEN
+        RAISE EXCEPTION 'invalid liquidity default: %', k USING ERRCODE='check_violation';
+      END IF;
+    ELSIF jsonb_typeof(v)<>'number' THEN
+      RAISE EXCEPTION 'invalid liquidity default: %', k USING ERRCODE='check_violation';
+    ELSIF k='market_maker.default_b' THEN
+      standard.b := v::double precision;
+      IF standard.b<=0 OR 1.0/standard.b>='Infinity'::float8 OR 100.0*standard.b>='Infinity'::float8 THEN
+        RAISE EXCEPTION 'invalid liquidity default: %', k USING ERRCODE='check_violation';
+      END IF;
+      CONTINUE;
+    ELSE
+      n := v::numeric;
+      IF n<>trunc(n) OR n<(CASE WHEN k='market_maker.default_safety_ticks' THEN 0 ELSE 1 END)
+         OR n>(CASE WHEN k IN ('market_maker.default_levels','market_maker.default_safety_ticks')
+                    THEN 9007199254740991 ELSE 1000000 END) THEN
+        RAISE EXCEPTION 'invalid liquidity default: %', k USING ERRCODE='check_violation';
+      END IF;
+    END IF;
+    CASE k
+      WHEN 'market_maker.default_budget_coin' THEN standard.budget_coin := n;
+      WHEN 'market_maker.default_max_loss_coin' THEN standard.max_loss_coin := n;
+      WHEN 'market_maker.default_levels' THEN standard.levels := n;
+      WHEN 'market_maker.default_quantity' THEN standard.quantity := n;
+      WHEN 'market_maker.default_safety_ticks' THEN standard.safety_ticks := n;
+      WHEN 'market_maker.default_supply_increase_cap' THEN standard.supply_increase_cap := n;
+      WHEN 'market_maker.default_supply_decrease_cap' THEN standard.supply_decrease_cap := n;
+      WHEN 'market_maker.default_trial_cap' THEN standard.trial_cap := n;
+    END CASE;
+  END LOOP;
+  IF standard.supply_increase_cap IS NULL OR standard.supply_decrease_cap IS NULL THEN
+    standard.supply_increase_cap := NULL;
+    standard.supply_decrease_cap := NULL;
+  END IF;
+  RETURN standard;
+EXCEPTION WHEN numeric_value_out_of_range OR division_by_zero THEN
+  RAISE EXCEPTION 'invalid liquidity default: %', k USING ERRCODE='check_violation';
+END;
 $$;
 --> statement-breakpoint
 -- Match JavaScript trim() independently of LC_CTYPE, including U+FEFF.
@@ -259,17 +304,20 @@ BEGIN
     IF cur.preset_id <> '00000000-0000-4000-8000-000000000427' THEN
       NEW.preset_id := cur.preset_id;
       NEW.preset_version := cur.preset_version;
-      IF NEW.m15_rules AND NEW.supply_increase_cap IS NULL
-          AND NEW.supply_decrease_cap IS NULL AND NEW.trial_cap IS NULL THEN
-        SELECT * INTO STRICT selected FROM liquidity_preset_versions
-          WHERE id=cur.preset_id AND version=cur.preset_version;
-        NEW.supply_increase_cap := selected.supply_increase_cap;
-        NEW.supply_decrease_cap := selected.supply_decrease_cap;
-        NEW.trial_cap := selected.trial_cap;
-      END IF;
     ELSE
       NEW.preset_id := '00000000-0000-4000-8000-000000000427';
       NEW.preset_version := sync_liquidity_standard();
+    END IF;
+    -- A legacy marked draft names neither a preset nor any cap. Inherit
+    -- exactly the resolved version, whether standard or custom. Any explicit
+    -- values are left untouched for the equality check after insertion.
+    IF NEW.m15_rules AND NEW.supply_increase_cap IS NULL
+        AND NEW.supply_decrease_cap IS NULL AND NEW.trial_cap IS NULL THEN
+      SELECT * INTO STRICT selected FROM liquidity_preset_versions
+        WHERE id=NEW.preset_id AND version=NEW.preset_version;
+      NEW.supply_increase_cap := selected.supply_increase_cap;
+      NEW.supply_decrease_cap := selected.supply_decrease_cap;
+      NEW.trial_cap := selected.trial_cap;
     END IF;
   END IF;
   RETURN NEW;

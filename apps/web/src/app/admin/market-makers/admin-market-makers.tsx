@@ -14,7 +14,7 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { formatCoin } from '@buddha/shared';
 import NextLink from 'next/link';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
@@ -161,6 +161,15 @@ export function AdminMarketMakersScreen() {
   // successful retry of the console requires the operator to choose afresh.
   const [selection, hold] = useHeldForOperator<ConsoleTarget | 'denied'>();
   const target = selection === 'denied' ? null : selection;
+  // A poll can replace an in-flight confirmation before its POST resolves.
+  // Even choosing the same action again creates a distinct target object.
+  const active = useRef<ConsoleTarget | null>(null);
+  useLayoutEffect(() => {
+    active.current = target;
+    return () => {
+      active.current = null;
+    };
+  }, [target]);
   const overview = useMarketMakerOverview();
   const list = useMarketMakerMetricsList();
   const detail = useAdminMarketMaker(target?.row.marketId ?? '', operator);
@@ -285,9 +294,14 @@ export function AdminMarketMakersScreen() {
               query={detail}
               target={target}
               current={
-                failed ? undefined : items.find((item) => item.marketId === target.row.marketId)
+                failed
+                  ? undefined
+                  : (items.find((item) => item.marketId === target.row.marketId) ?? null)
               }
-              close={() => hold(null)}
+              close={() => {
+                if (active.current === target) hold(null);
+              }}
+              deny={() => hold('denied')}
               refresh={() => void list.refetch()}
             />
           )}

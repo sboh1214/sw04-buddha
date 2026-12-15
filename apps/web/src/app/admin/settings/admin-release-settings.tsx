@@ -47,7 +47,7 @@ import {
   type ReleaseSettingChangeRequest,
 } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
-import { readFailed } from '@/lib/query-client';
+import { isAccessRefusal, readFailed } from '@/lib/query-client';
 import {
   NO_VALUE,
   RELEASE_SETTING_BASIS_TEXT,
@@ -294,11 +294,13 @@ export function ChangeDialog({
   items,
   onClose,
   closeIntake = false,
+  onAccessDenied,
 }: {
   item: ReleaseSetting;
   items: readonly ReleaseSetting[];
   onClose: () => void;
   closeIntake?: boolean;
+  onAccessDenied?: () => void;
 }) {
   const target = closeIntake ? intakeCloseForm(item) : null;
   const change = useChangeReleaseSetting(closeIntake);
@@ -347,6 +349,7 @@ export function ChangeDialog({
           onClose();
         },
         onError: (error) => {
+          if (isAccessRefusal(error)) onAccessDenied?.();
           if (error instanceof MakerControlOffline) {
             toaster.create({ type: 'error', title: copy.makerControlOffline });
             return;

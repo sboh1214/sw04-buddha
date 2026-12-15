@@ -239,7 +239,7 @@ describe('releaseSettingFormSchema', () => {
 
 describe('toReleaseSettingChangeBody', () => {
   it.each(MARKET_MAKER_TIMING_SETTINGS)(
-    'pins the displayed revision only for timing edits ($key)',
+    'pins the displayed revision for timing edits ($key)',
     ({ key }) => {
       for (const updatedAt of [null, '2026-12-16T01:02:03.456Z']) {
         const snapshot = item({ key, updatedAt });

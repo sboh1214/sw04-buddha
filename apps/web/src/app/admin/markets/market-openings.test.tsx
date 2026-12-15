@@ -1,7 +1,10 @@
 import { type AdminMarketOpenings, ORDER_ACCEPTING_SETTING, openHoldOf } from '@buddha/shared';
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ADMIN_MARKETS_KEY } from '@/hooks/use-admin-markets';
+import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
+import { useOperatorId } from '@/hooks/use-operator';
 import { ApiError, type ReleaseSetting } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
@@ -11,8 +14,16 @@ import {
   toReleaseSettingChangeBody,
 } from '@/lib/release-settings';
 import { byTagName, byTestId, renderWithQueries } from '@/test/render';
-import { MarketEmergency } from './market-emergency';
-import { MarketOpenings, marketOpeningsKey, openingPage } from './market-openings';
+import { AdminMarkets } from './admin-markets';
+import { checkIntake, MarketEmergency } from './market-emergency';
+import {
+  MarketOpenings,
+  marketOpeningsKey,
+  openingPage,
+  useMarketOpenings,
+} from './market-openings';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 
 const operator = 'admin-a';
 const now = '2026-12-12T00:05:00.000Z';
@@ -27,10 +38,15 @@ const row: Row = {
 };
 const seed = (markets: Row[]) =>
   [
-    [['me'], { id: operator }],
+    [['me'], { id: operator, profile: { role: 'admin' } }],
     [marketOpeningsKey(operator), { asOf: now, markets }],
   ] as const;
-const draw = (markets: Row[]) => renderWithQueries(<MarketOpenings />, seed(markets));
+function Openings() {
+  const id = useOperatorId();
+  const openings = useMarketOpenings(id);
+  return <MarketOpenings operator={id} openings={openings} />;
+}
+const draw = (markets: Row[]) => renderWithQueries(<Openings />, seed(markets));
 const pending = (at: Date) =>
   openHoldOf(
     {
@@ -152,7 +168,7 @@ describe('scheduled markets (#429)', () => {
   });
   it('keeps the list in the shared admin invalidation scope and hides previous results on a failed refetch or operator switch', () => {
     expect(marketOpeningsKey(operator)).toEqual([...ADMIN_MARKETS_KEY, 'openings', operator]);
-    const html = renderWithQueries(<MarketOpenings />, seed([row]), (client) => {
+    const html = renderWithQueries(<Openings />, seed([row]), (client) => {
       client
         .getQueryCache()
         .find({ queryKey: marketOpeningsKey(operator) })!
@@ -164,10 +180,7 @@ describe('scheduled markets (#429)', () => {
     expect(html).toContain(copy.adminOpeningsError);
     expect(byTestId(html, 'admin-openings-refresh')).toBeDefined();
     expect(html).not.toContain(row.title);
-    const changed = renderWithQueries(<MarketOpenings />, [
-      ...seed([row]),
-      [['me'], { id: 'admin-b' }],
-    ]);
+    const changed = renderWithQueries(<Openings />, [...seed([row]), [['me'], { id: 'admin-b' }]]);
     expect(changed).not.toContain(row.title);
   });
 });
@@ -181,15 +194,15 @@ const intake: ReleaseSetting = {
   value: true,
   unit: null,
   status: 'approved',
-  updatedAt: null,
+  updatedAt: now,
   updatedBy: null,
   pendingRequest: null,
 };
 
 describe('market emergency controls (#429)', () => {
   it('requires a known operator and keeps both confirmations closed until requested', () => {
-    const none = renderWithQueries(<MarketEmergency />);
-    const html = renderWithQueries(<MarketEmergency />, [[['me'], { id: operator }]]);
+    const none = renderWithQueries(<MarketEmergency onAccessDenied={vi.fn()} />);
+    const html = renderWithQueries(<AdminMarkets />, seed([row]));
     for (const button of ['admin-market-intake-close', 'maker-stop-all-open']) {
       expect(byTestId(none, button)?.attributes).toHaveProperty('disabled');
       expect(byTestId(html, button)?.attributes).not.toHaveProperty('disabled');
@@ -198,6 +211,50 @@ describe('market emergency controls (#429)', () => {
     expect(html).toContain(copy.adminBotStopEffect);
     expect(html).not.toContain('release-setting-submit');
     expect(html).not.toContain('maker-stop-all-dialog-confirm');
+  });
+  it('unmounts both emergency actions and the private schedule if the same account loses access', () => {
+    const revoked = renderWithQueries(<AdminMarkets />, [
+      ...seed([row]),
+      [['me'], { id: operator, profile: { role: 'user' } }],
+    ]);
+    const refused = (key: readonly unknown[]) =>
+      renderWithQueries(<AdminMarkets />, seed([row]), (client) => {
+        client
+          .getQueryCache()
+          .find({ queryKey: key })!
+          .setState({
+            status: 'error',
+            error: new ApiError(403, { code: 'FORBIDDEN', message: 'denied' }),
+          });
+      });
+    for (const html of [revoked, refused(['me']), refused(marketOpeningsKey(operator))]) {
+      expect(html).toContain(copy.adminOnly);
+      expect(html).not.toContain('admin-market-intake-close');
+      expect(html).not.toContain('maker-stop-all-open');
+      expect(html).not.toContain('admin-market-openings');
+      expect(html).not.toContain(row.title);
+    }
+  });
+  it('does not confirm a cached open intake after a bot stop cancels the latest check', async () => {
+    const client = new QueryClient();
+    const read = vi.fn<() => Promise<ReleaseSetting>>().mockResolvedValue(intake);
+    const observer = new QueryObserver(client, {
+      queryKey: [...ADMIN_RELEASE_SETTINGS_KEY, 'emergency', operator],
+      queryFn: read,
+      enabled: false,
+      retry: false,
+    });
+    const check = () => checkIntake(client, operator, () => observer.refetch());
+    expect(await check()).toEqual({ item: intake, denied: false });
+    read.mockImplementationOnce(() => new Promise(() => {}));
+    const checking = check();
+    await client.cancelQueries({ queryKey: ADMIN_RELEASE_SETTINGS_KEY });
+    expect((await checking).item).toBeNull();
+    expect(observer.getCurrentResult()).toMatchObject({ isSuccess: true, data: intake });
+    expect(await check()).toEqual({ item: intake, denied: false });
+    read.mockRejectedValueOnce(new ApiError(403, { code: 'FORBIDDEN', message: 'denied' }));
+    expect(await check()).toEqual({ item: null, denied: true });
+    client.clear();
   });
   it.each([
     ['approved', 'test'],
@@ -216,8 +273,9 @@ describe('market emergency controls (#429)', () => {
         basis: 'intake_close',
         blocked: false,
       });
-      expect(toReleaseSettingChangeBody(values, item.valueSchema, operator)).toEqual({
+      expect(toReleaseSettingChangeBody(values, item, operator)).toEqual({
         expectedAccountId: operator,
+        expectedUpdatedAt: now,
         status: next,
         value: false,
         reason: '긴급 중단',

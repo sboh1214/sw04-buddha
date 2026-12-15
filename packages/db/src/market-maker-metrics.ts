@@ -539,7 +539,12 @@ export async function readMarketMakerMetricsPage(
       openedVersion: market.openedLiquidityVersion,
       risk,
       runtime: runtime
-        ? { desiredEnabled: runtime.desiredEnabled, state: runtime.state, reason: runtime.reason }
+        ? {
+            controlGeneration: runtime.controlGeneration.toString(),
+            desiredEnabled: runtime.desiredEnabled,
+            state: runtime.state,
+            reason: runtime.reason,
+          }
         : null,
     });
   }

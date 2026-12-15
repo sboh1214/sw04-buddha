@@ -106,6 +106,8 @@ export const adminMarketMakerMetricsListItemSchema = adminMarketMakerMetricsSche
     botOrders: z.object({ count, remainingQty: count }),
     runtime: z
       .object({
+        /** Every console action pins this generation, including unmarked markets. */
+        controlGeneration: count,
         desiredEnabled: z.boolean(),
         state: z.enum(['ready', 'waiting', 'stopped', 'error']),
         reason: z.string().nullable(),

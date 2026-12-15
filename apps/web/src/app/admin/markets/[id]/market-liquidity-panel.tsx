@@ -35,7 +35,7 @@ import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { liquidityPresetsKey, usePresetSelection } from '@/hooks/use-liquidity-presets';
 import { presetForm, presetRef } from '@/lib/liquidity-presets';
-import { PresetRecord, PresetSelector } from '../liquidity-preset';
+import { PresetDefaultsRecovery, PresetRecord, PresetSelector } from '../liquidity-preset';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { nicknameShown } from '@/lib/account-closure';
 import { type AdminMarket, api, unwrap, isApiError, validationField } from '@/lib/api';
@@ -522,29 +522,17 @@ function LiquidityEditor({
             setForm(presetForm(row, labels));
           }}
         />
-        {base === null && form !== null && selected?.standard !== false && (
+        {base === null && form !== null && selected?.standard && (
           <LiquidityDefaultNotice sources={form.sources} />
         )}
-        {form === null && (
-          <Stack gap="2" data-testid="market-liquidity-defaults-loading">
-            <Text role={defaults.isError ? 'alert' : undefined}>
-              {defaults.isError
-                ? copy.marketLiquidityDefaultsFailed
-                : copy.marketLiquidityDefaultsLoading}
-            </Text>
-            {defaults.isError && (
-              <Button
-                variant="outline"
-                onClick={() => void defaults.refetch()}
-                disabled={defaults.isFetching}
-              >
-                {copy.retry}
-              </Button>
-            )}
-            <Button variant="outline" onClick={() => setForm(liquidityInitialForm(null, []))}>
-              {copy.marketLiquidityDefaultsManual}
-            </Button>
-          </Stack>
+        {base === null && (defaults.isError || (form === null && !defaults.isSuccess)) && (
+          <PresetDefaultsRecovery
+            defaults={defaults}
+            selection={selection}
+            hasForm={form !== null}
+            setForm={setForm}
+            disabled={mutation.isPending || changed || operatorId === undefined}
+          />
         )}
         <LiquidityFields
           text={text}
