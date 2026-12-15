@@ -55,8 +55,16 @@ export function trialConstraints(
   };
 }
 export type TrialFacts = { total: bigint; start: number; limit: number; deadline: number | null };
-export function trialRoom(book: BotBook, trial: TrialFacts) {
-  const used = trialFilledQty(trial.total, trial.start, book.noQty - book.yesQty);
+/** Zero is a valid exhausted trial. Null means the fill history cannot
+ * explain this inventory or exceeds the quantity approved for this trial. */
+export function trialRoom(book: BotBook, trial: TrialFacts): number | null {
+  let used: bigint;
+  try {
+    used = trialFilledQty(trial.total, trial.start, book.noQty - book.yesQty);
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
   const left = BigInt(trial.limit) - used;
-  return left > 0n ? Number(left) : 0;
+  return left < 0n ? null : Number(left);
 }

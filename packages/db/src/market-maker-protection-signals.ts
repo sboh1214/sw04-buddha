@@ -24,6 +24,7 @@ import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readReleaseSettingVersions, storedReleaseSettingValue } from './release-settings.js';
 import {
   fills,
+  marketLiquidityVersions,
   marketMakerLossWindows as windows,
   marketMakerRuntime as runtime,
   markets,
@@ -33,6 +34,7 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Pick<Tx, 'select'>;
+type WindowReader = Pick<Tx, 'select' | 'selectDistinctOn'>;
 type Flow = { windowSeconds: number; minQty: number; biasBp: number };
 type Loss = { threshold: bigint; holdSeconds: number; lossSettingAt: Date; holdSettingAt: Date };
 
@@ -107,7 +109,7 @@ function lossDeadline(before: BotBook, since: Date, loss: Pick<Loss, 'threshold'
 /** #419. Detail and card readers need only windows whose two setting
  * versions are still current. Keep both values in the card batch's one
  * statement. Each version join picks at most one row per market. */
-export function currentMakerLossWindows(reader: Reader, ids: readonly string[]) {
+export function currentMakerLossWindows(reader: WindowReader, ids: readonly string[], asOf?: Date) {
   const setting = (key: string, name: string) =>
     reader
       .select({
@@ -120,24 +122,79 @@ export function currentMakerLossWindows(reader: Reader, ids: readonly string[]) 
       .as(name);
   const loss = setting(settings.lossCoin.key, 'loss_coin');
   const hold = setting(settings.holdSeconds.key, 'hold_seconds');
-  return reader
+  const seconds = setting(settings.windowSeconds.key, 'flow_seconds');
+  const minimum = setting(settings.minQty.key, 'flow_min');
+  const bias = setting(settings.biasBp.key, 'flow_bias');
+  const clock = reader
     .select({
-      marketId: windows.marketId,
+      ms: (asOf
+        ? sql<string>`${asOf.getTime()}::bigint`
+        : sql<string>`(extract(epoch from clock_timestamp())*1000)::bigint`
+      ).as('ms'),
+    })
+    .from(sql`(values (1)) as anchor(n)`)
+    .as('signal_clock');
+  // Use the exact card clock and the same groups as the locked read. This
+  // folds the active flow into the existing one-statement book projection.
+  const incoming = isMarketMakerTypeSql(fills.incomingAccountType);
+  const flow = sql<{
+    seconds: number;
+    minQty: number;
+    biasBp: number;
+    groups: Array<Omit<MakerFlowGroup, 'qty'> & { qty: string }>;
+  } | null>`CASE WHEN
+       ${marketLiquidityVersions.m15Rules} AND ${seconds.value} IS NOT NULL AND ${minimum.value} IS NOT NULL AND ${bias.value} IS NOT NULL
+    THEN jsonb_build_object('seconds',${seconds.value}::jsonb,'minQty',${minimum.value}::jsonb,'biasBp',${bias.value}::jsonb,
+    'groups',(SELECT jsonb_agg(g) FROM (SELECT ${fills.outcome} AS outcome, ${fills.side} AS side,
+        ${incoming} AS "makerIncoming",sum(${fills.qty})::text AS qty
+      FROM ${fills} WHERE ${fills.marketId}=${markets.id} AND ${fills.createdAt}<=to_timestamp(${clock.ms}/1000.0)
+        AND ${fills.createdAt}>to_timestamp(${clock.ms}/1000.0)-${seconds.value}::int*interval '1 second'
+        AND (${incoming} OR ${isMarketMakerTypeSql(fills.restingAccountType)})
+      GROUP BY ${fills.outcome},${fills.side},${fills.incomingAccountType}) g)) END`.as(
+    'signal_flow',
+  );
+  return reader
+    .selectDistinctOn([markets.id], {
+      marketId: markets.id,
+      ms: clock.ms,
+      flow,
       since: windows.aboveSince,
       lossStatus: loss.status,
       lossValue: loss.value,
       holdStatus: hold.status,
       holdValue: hold.value,
     })
-    .from(windows)
-    .innerJoin(loss, eq(loss.updatedAt, windows.lossSettingAt))
-    .innerJoin(hold, eq(hold.updatedAt, windows.holdSettingAt))
-    .where(inArray(windows.marketId, ids));
+    .from(markets)
+    .crossJoin(clock)
+    .leftJoin(
+      marketLiquidityVersions,
+      and(
+        eq(marketLiquidityVersions.marketId, markets.id),
+        eq(marketLiquidityVersions.version, markets.currentLiquidityVersion),
+      ),
+    )
+    .leftJoin(windows, eq(windows.marketId, markets.id))
+    .leftJoin(loss, eq(loss.updatedAt, windows.lossSettingAt))
+    .leftJoin(hold, eq(hold.updatedAt, windows.holdSettingAt))
+    .leftJoin(seconds, sql`true`)
+    .leftJoin(minimum, sql`true`)
+    .leftJoin(bias, sql`true`)
+    .where(inArray(markets.id, ids));
 }
 
 export type CurrentMakerLossWindow = Awaited<ReturnType<typeof currentMakerLossWindows>>[number];
 
 export function publicLossDeadline(before: BotBook, row: CurrentMakerLossWindow) {
+  if (
+    row.flow?.groups &&
+    hasMakerFlowBias(
+      row.flow.groups.map((g) => ({ ...g, qty: BigInt(g.qty) })),
+      row.flow.minQty,
+      row.flow.biasBp,
+    )
+  )
+    return 0;
+  if (!row.since || !row.lossStatus || !row.holdStatus) return null;
   const threshold = readReleaseSetting(RELEASE_SETTINGS, settings.lossCoin, {
     status: row.lossStatus,
     value: row.lossValue,
@@ -195,6 +252,7 @@ type Observation = {
   marketId: string;
   discard?: ReadonlySet<string>;
   trialExpired?: boolean;
+  biasedAtEntry?: boolean;
   at: Date;
   before: BotBook;
   after: BotBook;
@@ -207,6 +265,7 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   const sustained = loss && (await observe(tx, marketId, at, before, after, loss));
   if (
     !input.trialExpired &&
+    !input.biasedAtEntry &&
     !sustained &&
     (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)
   )
@@ -214,42 +273,51 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
-  const result = await tx
-    .transaction((savepoint) =>
-      enterMarketMakerProtection(
-        savepoint,
-        {
-          marketId,
-          controlGeneration,
-          liquidityVersion,
-          reason: sustained
-            ? 'cumulative_risk'
-            : input.trialExpired
-              ? 'trial_timeout'
-              : 'directional_flow',
-        },
-        input.discard,
-      ),
-    )
-    .catch(async (error: unknown) => {
-      const cause = error instanceof Error ? error.cause : null;
-      if (
-        cause instanceof Error &&
-        'code' in cause &&
-        cause.code === '23514' &&
-        cause.message.startsWith('protection requires an open M15 market')
-      ) {
-        const [market] = await tx
-          .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
-          .from(markets)
-          .where(eq(markets.id, marketId));
-        if (market?.closed) return null;
-      }
-      throw error;
-    });
+  const result = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+    enterMarketMakerProtection(
+      savepoint,
+      {
+        marketId,
+        controlGeneration,
+        liquidityVersion,
+        reason: sustained
+          ? 'cumulative_risk'
+          : input.trialExpired
+            ? 'trial_timeout'
+            : 'directional_flow',
+      },
+      input.discard,
+    ),
+  );
   if (result?.outcome !== 'entered') return null;
   await tx.delete(windows).where(eq(windows.marketId, marketId));
   return result;
+}
+
+/** The event trigger checks the database clock again after any waits.
+ * Only translate that rejection, and only after confirming close outside the savepoint. */
+export async function writeProtectionBeforeClose<T>(
+  tx: Tx,
+  marketId: string,
+  write: (savepoint: Tx) => Promise<T>,
+): Promise<T | null> {
+  return tx.transaction(write).catch(async (error: unknown) => {
+    const cause = error instanceof Error ? error.cause : null;
+    if (
+      cause instanceof Error &&
+      'code' in cause &&
+      cause.code === '23514' &&
+      cause.message ===
+        'protection requires an open M15 market at the current version and control generation'
+    ) {
+      const [market] = await tx
+        .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
+        .from(markets)
+        .where(eq(markets.id, marketId));
+      if (market?.closed) return null;
+    }
+    throw error;
+  });
 }
 
 /** Pin the settings before assigning a fill time. An already running
@@ -276,6 +344,9 @@ export async function prepareMakerProtection(
   return {
     deadline:
       trialDeadline === undefined ? deadline : Math.min(deadline ?? Infinity, trialDeadline),
+    biasedAt: policy.flow
+      ? async (at: Date) => (await biasedMarkets(tx, [marketId], at, policy.flow!)).length > 0
+      : null,
     supplyCaps: supplyCapsOf(config),
     observe: (input: Omit<Observation, 'before' | 'marketId'>) =>
       evaluate(

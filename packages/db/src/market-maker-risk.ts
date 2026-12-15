@@ -33,7 +33,8 @@ export type MarketMakerRiskInconsistency =
   | 'owner_mismatch'
   | 'coin_gap'
   | 'coin_lock'
-  | 'contract_lock';
+  | 'contract_lock'
+  | 'asset_validation';
 
 /** Internal facts only. Neither this snapshot nor its failure reasons belong in a public DTO. */
 export type MarketMakerRiskSnapshot =
@@ -138,19 +139,18 @@ export async function marketMakerRiskOf(input: {
     return { kind: 'unavailable', marketId: input.marketId, reason: 'missing_config' };
   if (assets.kind === 'unavailable') return assets;
   const book = assets.book(await input.capital());
+  const trialRemainingQty = input.trial ? trialRoom(book, input.trial) : undefined;
+  if (trialRemainingQty === null)
+    return { kind: 'inconsistent', marketId: input.marketId, reason: 'asset_validation' };
   return {
     ...assets,
     configVersion: input.config.version,
     ...(input.decreaseOnly ? { decreaseOnly: true, supplyCaps: input.supplyCaps ?? null } : {}),
     limits: { maxLoss: input.config.maxLossCoin },
     book,
-    ...(input.trial
-      ? {
-          trialRemainingQty: trialRoom(book, input.trial),
-          ...(input.trial.deadline != null
-            ? { trialDeadline: input.trial.deadline, supplyCaps: input.supplyCaps ?? null }
-            : {}),
-        }
+    ...(trialRemainingQty !== undefined ? { trialRemainingQty } : {}),
+    ...(input.trial?.deadline != null
+      ? { trialDeadline: input.trial.deadline, supplyCaps: input.supplyCaps ?? null }
       : {}),
   };
 }
