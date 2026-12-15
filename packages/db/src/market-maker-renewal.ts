@@ -200,15 +200,15 @@ export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<
           trialLiveQty(risk.book, risk.liveOrders) > risk.trialRemainingQty)
       )
         return 0;
-      // The first observed quote must be a new intake. Let older,
-      // unobserved trial orders expire so a quiet trial can start its clock.
-      if (
-        risk.trialRemainingQty !== undefined &&
-        risk.trialDeadline === undefined &&
-        !(await latestTrial(tx, marketId))?.window &&
-        (await pinTrialCriteria(tx))
-      )
-        return 0;
+      // Only a new intake can start observation. Even after it starts,
+      // let older quotes expire. PostgreSQL compares exact FIFO positions
+      // (including same-ms arrivals) in the one market-wide update.
+      const trial = risk.trialRemainingQty !== undefined ? await latestTrial(tx, marketId) : null;
+      const firstOrderId = trial?.window?.firstOrderId;
+      if (trial && !firstOrderId && (await pinTrialCriteria(tx))) return 0;
+      const observed = firstOrderId
+        ? sql`${orders.arrivalSeq} >= (SELECT arrival_seq FROM orders WHERE id=${firstOrderId})`
+        : undefined;
       const plan = await currentMakerPlan(tx, RELEASE_SETTINGS, config, risk);
       if (
         !plan ||
@@ -226,7 +226,7 @@ export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<
         return 0;
       const result = await tx.execute(sql`UPDATE ${orders}
       SET renewed_at=${at.toISOString()}::timestamptz,expires_at=${new Date(at.getTime() + policy.ttl * 1000).toISOString()}::timestamptz
-      WHERE ${orders.marketId}=${marketId} AND ${due(ownerId, at, policy)}`);
+      WHERE ${orders.marketId}=${marketId} AND ${and(due(ownerId, at, policy), observed)}`);
       return result.rowCount ?? 0;
     })
     .catch((error: unknown) => {

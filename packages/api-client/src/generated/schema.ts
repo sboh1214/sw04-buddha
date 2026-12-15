@@ -3120,7 +3120,7 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. */
+        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. Maker timing changes require expectedUpdatedAt from the displayed setting, null if never set. */
         patch: operations["adminChangeReleaseSetting"];
         trace?: never;
     };
@@ -10964,6 +10964,8 @@ export type components = {
         ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "claude" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
         ReleaseSettingChangeBody: {
             expectedAccountId: string;
+            /** Format: date-time */
+            expectedUpdatedAt?: string | null;
             reason: string;
             status: components["schemas"]["ReleaseSettingStatus"];
             value?: unknown;

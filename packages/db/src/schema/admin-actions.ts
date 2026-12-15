@@ -58,5 +58,8 @@ export const adminActions = pgTable(
       .where(
         sql`${t.type} = 'release_setting_change' AND ${t.targetType} = 'release_setting' AND ${t.targetId} = 'market_maker.loss_budget_coin'`,
       ),
+    uniqueIndex('admin_actions_liquidity_preset_version_idx')
+      .on(t.targetId, sql`(${t.payload}->>'version')`)
+      .where(sql`${t.type} = 'liquidity_preset_change'`),
   ],
 );

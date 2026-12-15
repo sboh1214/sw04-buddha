@@ -68,6 +68,9 @@ import { MarketJobs } from '../jobs/market-jobs.service.js';
 const makerInputs = new Set<string>(MARKET_MAKER_PLAN_SETTINGS.map((d) => d.key));
 
 const makerTimingKeys = new Set<string>(MARKET_MAKER_TIMING_SETTINGS.map((d) => d.key));
+/** Retry the withdrawal in a fresh transaction, before taking role or setting locks. */
+class MakerTimingWithdrawal extends Error {}
+
 type TimingLock = Awaited<ReturnType<typeof lockMakerTimingMarkets>>;
 type TimingChange = { rows: Awaited<ReturnType<typeof reconcileMakerTimingMarkets>>; at: Date };
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -123,7 +126,7 @@ export function releaseSettingNotAllowed(
 ): AppError {
   const messages = {
     request_pending: 'A change request of this release setting waits for its decision already',
-    stale: 'The release setting changed since the request; reject or retract it',
+    stale: 'The release setting does not match the revision under review',
     requester_ineligible: 'The requester is no longer an admin; reject the request',
     maker_timing_unavailable:
       'Unable to cancel and reconcile the affected market maker orders. The timing setting is unchanged.',
@@ -238,15 +241,17 @@ export class ReleaseSettingsService {
     definition: ReleaseSettingDefinition,
     after: ReleaseSettingState & { value: ReleaseSettingValue | null },
     reason: string,
+    expectedUpdatedAt?: string | null,
+    locked: TimingLock | null = null,
   ) {
-    // Only final approval can apply a change targeting approved.
-    const locked =
-      after.status !== 'approved' && makerTimingKeys.has(definition.key)
-        ? await lockMakerTimingMarkets(tx)
-        : null;
     await this.currentAdmin(tx, adminId);
     const states = await this.lockAndRead(tx, definition);
     const current = states.get(definition.key);
+    const timed = makerTimingKeys.has(definition.key);
+    // An edit of an inactive value must never become a withdrawal because
+    // someone else approved it. Missing and explicitly never set are distinct.
+    if (timed && expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null))
+      throw releaseSettingNotAllowed('stale');
     const classification = classifyReleaseSettingChange(
       definition.approval,
       current,
@@ -255,6 +260,7 @@ export class ReleaseSettingsService {
     );
     let timing: TimingChange | null = null;
     if (classification.path === 'one_admin') {
+      if (timed && current?.status === 'approved' && !locked) throw new MakerTimingWithdrawal();
       timing = await this.prepareTiming(tx, locked, adminId, current, after);
       await this.write(tx, adminId, definition.key, current, after, { reason, ...classification });
     }
@@ -288,51 +294,62 @@ export class ReleaseSettingsService {
     }
     const after = parsed.state;
 
-    const { requestId, timing } = await this.db.transaction(async (tx) => {
-      const { current, classification, timing } = await this.applyDirectChange(
-        tx,
-        adminId,
-        definition,
-        after,
-        body.reason,
-      );
-      if (classification.path === 'unchanged') {
-        throw new AppError('VALIDATION_ERROR', {
-          message: 'The status and value are already the current ones',
-          details: [{ path: [], message: RELEASE_SETTING_UNCHANGED_MESSAGE }],
-        });
-      }
-      if (classification.path === 'one_admin') return { requestId: null, timing };
-      const { basis } = classification;
-      if ((await this.pendingRow(tx, key)) !== undefined) {
-        throw releaseSettingNotAllowed('request_pending');
-      }
-      if (!(await this.approvals.hasDecider([adminId], tx))) throw approvalNotAllowed('no_decider');
-      const payload: ReleaseSettingChangeRequestPayload = {
-        key,
-        before: stateOf(current),
-        after,
-        reason: body.reason,
-        basis,
-      };
-      const request = await this.approvals.request(
-        {
-          kind: RELEASE_SETTING_CHANGE_APPROVAL_KIND,
-          targetType: TARGET_TYPE,
-          targetId: key,
-          requestedBy: adminId,
+    // A proposal or candidate edit never locks supply. If the locked
+    // revision is approved, drop all locks and re-check it supply-first.
+    const attempt = (withdraw: boolean) =>
+      this.db.transaction(async (tx) => {
+        const locked = withdraw ? await lockMakerTimingMarkets(tx) : null;
+        const { current, classification, timing } = await this.applyDirectChange(
+          tx,
+          adminId,
+          definition,
+          after,
+          body.reason,
+          body.expectedUpdatedAt,
+          locked,
+        );
+        if (classification.path === 'unchanged') {
+          throw new AppError('VALIDATION_ERROR', {
+            message: 'The status and value are already the current ones',
+            details: [{ path: [], message: RELEASE_SETTING_UNCHANGED_MESSAGE }],
+          });
+        }
+        if (classification.path === 'one_admin') return { requestId: null, timing };
+        const { basis } = classification;
+        if ((await this.pendingRow(tx, key)) !== undefined) {
+          throw releaseSettingNotAllowed('request_pending');
+        }
+        if (!(await this.approvals.hasDecider([adminId], tx)))
+          throw approvalNotAllowed('no_decider');
+        const payload: ReleaseSettingChangeRequestPayload = {
+          key,
+          before: stateOf(current),
+          after,
           reason: body.reason,
-          payload,
-        },
-        tx,
-      );
-      await this.audit(tx, adminId, 'release_setting_change_request', key, request.requestedAt, {
-        approvalId: request.id,
-        ...payload,
+          basis,
+        };
+        const request = await this.approvals.request(
+          {
+            kind: RELEASE_SETTING_CHANGE_APPROVAL_KIND,
+            targetType: TARGET_TYPE,
+            targetId: key,
+            requestedBy: adminId,
+            reason: body.reason,
+            payload,
+          },
+          tx,
+        );
+        await this.audit(tx, adminId, 'release_setting_change_request', key, request.requestedAt, {
+          approvalId: request.id,
+          ...payload,
+        });
+        return { requestId: request.id, timing: null };
       });
-      return { requestId: request.id, timing: null };
-    });
 
+    const { requestId, timing } = await attempt(false).catch((error: unknown) => {
+      if (error instanceof MakerTimingWithdrawal) return attempt(true);
+      throw error;
+    });
     if (requestId === null) await this.refreshMakers(definition.key, timing);
     const setting = await this.setting(this.db, definition);
     if (requestId === null) return { outcome: 'applied', setting, request: null };
@@ -423,7 +440,12 @@ export class ReleaseSettingsService {
       ]);
       return;
     }
-    if (!makerInputs.has(key) || !this.registry.has(RECALC_BATCH_MS_SETTING.key)) return;
+    if (
+      makerTimingKeys.has(key) ||
+      !makerInputs.has(key) ||
+      !this.registry.has(RECALC_BATCH_MS_SETTING.key)
+    )
+      return;
     const retry = () =>
       Logger.warn('Maker refresh deferred to the settings scan', ReleaseSettingsService.name);
     try {
@@ -431,11 +453,8 @@ export class ReleaseSettingsService {
       const renewal = this.registry.has(BOT_ORDER_RENEW_SECONDS_SETTING.key)
         ? await getReleaseSetting(this.db, this.registry, BOT_ORDER_RENEW_SECONDS_SETTING)
         : null;
-      const enabled =
-        batching.status === 'approved' ||
-        (key !== RECALC_BATCH_MS_SETTING.key && renewal?.status === 'approved');
-      if (!enabled && key !== RECALC_BATCH_MS_SETTING.key) return;
-      const work = await invalidateMakerPlans(this.db, !enabled);
+      if (batching.status !== 'approved' && renewal?.status !== 'approved') return;
+      const work = await invalidateMakerPlans(this.db, false);
       await this.jobs.refreshMarketMakers(work);
     } catch {
       retry();

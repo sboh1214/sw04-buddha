@@ -118,22 +118,36 @@ export function SeedOpeningPrepare(props: PrepareProps) {
  * in flight, its 이어서 보내기 gone with it. Ended, the admin lists and the public lists are read
  * again once.
  */
-function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareProps) {
+function PrepareCard(props: PrepareProps) {
+  const selection = usePresetSelection();
+  // Destroy the draft and stop the batch on a role revocation even when
+  // the administrator's account id (the outer key) did not change.
+  if (selection.denied) return <Text role="alert">{copy.adminOnly}</Text>;
+  return <PrepareForm {...props} selection={selection} />;
+}
+
+function PrepareForm({
+  categoryId,
+  eligible,
+  settled,
+  onActiveChange,
+  selection,
+}: PrepareProps & {
+  selection: ReturnType<typeof usePresetSelection>;
+}) {
   const operatorId = useOperatorId();
   const sessionChanged = useSessionChanged();
   const queryClient = useQueryClient();
   const defaults = useReleaseSettings();
-  const selection = usePresetSelection();
   const { selected } = selection;
   const treasury = useTreasury();
   const [confirming, setConfirming] = useHeldForOperator<true>();
   const [local, setLocal] = useState(() => defaultOpenAtLocal(Date.now()));
   const [form, setForm] = useState<LiquidityInitialForm | null>(null);
-  // The first answer of the settings pins the form; a later read never replaces what was typed. A
-  // failed read leaves every field blank to type in.
-  if (form === null && (defaults.isSuccess || defaults.isError)) {
-    setForm(liquidityInitialForm(null, defaults.data ?? []));
-  }
+  // Only the selected revision can supply a value. Later reads never replace edits.
+  const labels = defaults.isSuccess ? defaults.data : undefined;
+  if (form === null && selected && (!selected.standard || defaults.isSuccess))
+    setForm(presetForm(selected, labels));
   // #410 (ADR-0232; ADR-0215 I-13 2): unchecked unless the admin checks it.
   const [m15Rules, setM15Rules] = useState(false);
   const [reasonText, setReasonText] = useState('');
@@ -322,9 +336,32 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
                 settings={draft.liquidity.settings}
                 m15Rules={m15Rules}
                 disabled={running || confirming !== null}
+                standardDisabled={!defaults.isSuccess}
                 testId="seed-opening-preset"
-                apply={(row) => setForm(presetForm(row, defaults.data))}
+                apply={(row) => setForm(presetForm(row, labels))}
               />
+              {selected?.standard && defaults.isError && (
+                <Stack gap="1">
+                  <Text role="alert">{copy.marketLiquidityDefaultsFailed}</Text>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={defaults.isFetching}
+                    onClick={() => void defaults.refetch()}
+                  >
+                    {copy.retry}
+                  </Button>
+                  {form === null && (
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() => setForm(liquidityInitialForm(null, []))}
+                    >
+                      {copy.marketLiquidityDefaultsManual}
+                    </Button>
+                  )}
+                </Stack>
+              )}
               {form !== null && selected?.standard !== false && (
                 <LiquidityDefaultNotice sources={form.sources} />
               )}

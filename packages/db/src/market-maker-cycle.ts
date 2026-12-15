@@ -3,6 +3,7 @@ import {
   BOT_ORDER_RENEW_SECONDS_SETTING,
   CONTRACT_TERMS,
   MARKET_MAKER_PLAN_SETTINGS,
+  MARKET_MAKER_TIMING_SETTINGS,
   RECALC_BATCH_MS_SETTING,
   ORDER_ACCEPTING_SETTING,
   ORDER_FILLED_NOTIFICATION,
@@ -49,8 +50,9 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /**
- * #425. A setting's updated_at strictly advances per key (0020), even
- * when it is withdrawn. Compare the entire version vector: a write can
+ * #425. A setting's updated_at strictly advances per key (0020). #426:
+ * omit unapproved timing settings, just like absent keys. Withdrawal
+ * removes a previously approved entry. Comparing timestamps matters: a write can
  * commit after our read with a timestamp before this run's finished_at,
  * or even before a different key's timestamp. Keep only a digest, never
  * any setting value or admin identity. No query round trip for the cycle.
@@ -61,7 +63,10 @@ const planStamp = sql<
   FROM release_settings WHERE key IN (${sql.join(
     MARKET_MAKER_PLAN_SETTINGS.map(({ key }) => sql`${key}`),
     sql`,`,
-  )}))`;
+  )}) AND (status='approved' OR key NOT IN (${sql.join(
+    MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => sql`${key}`),
+    sql`,`,
+  )})))`;
 
 // Renewal without batching also needs to see a change hidden by a run's
 // finish timestamp. The renewal cadence itself is not an input to the plan.
@@ -85,41 +90,49 @@ export function makerPlanChangedSql() {
     LEFT JOIN market_maker_runs prior ON prior.market_id=${r.marketId}
       AND prior.finished_at=${r.lastAttemptAt}
       AND prior.control_generation=${r.controlGeneration}
-      AND prior.outcome=${r.state} AND prior.outcome IN ('ready','waiting')
-      AND (prior.outcome='waiting' OR prior.generation=${r.completedGeneration})
+      AND prior.outcome=${r.state} AND prior.outcome IN ('ready','waiting','error')
+      AND (prior.outcome<>'ready' OR prior.generation=${r.completedGeneration})
     WHERE (prior.detail->>'planStamp') IS DISTINCT FROM current_plan.stamp
        OR (${r.normalDueAt} IS NOT NULL AND prior.detail->>'planStamp' IS NULL)
   )`;
 }
 
-/** A waiting batch consumes its deadline without completing the generation.
- * Only the minute scan may retry it, naming the exact attempt it observed
- * under lock. The market/finished-at index bounds the lookup. */
-export async function waitingMakerBatchRun(tx: Tx, runtime: MarketMakerRuntimeRow) {
+// A waiting attempt consumes its timer. A failed attempt does not: keep
+// the BullMQ key of the delivery that failed, including during backoff.
+// Only the minute scan initiates retries of committed waiting attempts.
+export async function makerBatchRetry(tx: Tx, runtime: MarketMakerRuntimeRow) {
   if (
-    runtime.state !== 'waiting' ||
+    (runtime.state !== 'waiting' && runtime.state !== 'error') ||
     !runtime.lastAttemptAt ||
-    runtime.normalDueAt ||
+    (runtime.state === 'waiting' && runtime.normalDueAt) ||
     runtime.generation <= runtime.completedGeneration
   )
     return undefined;
   const [run] = await tx
-    .select({ id: marketMakerRuns.id })
+    .select({ id: marketMakerRuns.id, detail: marketMakerRuns.detail })
     .from(marketMakerRuns)
     .where(
       and(
         eq(marketMakerRuns.marketId, runtime.marketId),
         eq(marketMakerRuns.generation, runtime.generation),
+        eq(marketMakerRuns.controlGeneration, runtime.controlGeneration),
         eq(marketMakerRuns.finishedAt, runtime.lastAttemptAt),
-        eq(marketMakerRuns.outcome, 'waiting'),
-        sql`${marketMakerRuns.detail}->>'normalBatch' = 'true'`,
+        eq(marketMakerRuns.outcome, runtime.state),
       ),
     )
     .limit(1);
-  return run?.id;
+  if (!run) return undefined;
+  if (runtime.state === 'waiting')
+    return run.detail.normalBatch === true ? { retryRunId: run.id } : undefined;
+  if (runtime.normalDueAt && runtime.normalDueAt.getTime() === run.detail.batchDueAt)
+    return { dueAt: runtime.normalDueAt };
+  if (!runtime.normalDueAt && typeof run.detail.retryRunId === 'string')
+    return { retryRunId: run.detail.retryRunId };
+  return undefined;
 }
 
 export interface MarketMakerCycleContext {
+  planStamp?: string;
   marketId: string;
   generation: bigint;
   controlGeneration: bigint;
@@ -220,11 +233,10 @@ export async function runMarketMakerCycle(
   // does not complete the generation, but has still consumed that window.
   if (batchDueAt !== undefined && runtime.normalDueAt?.getTime() !== batchDueAt)
     return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
-  const waiting = await waitingMakerBatchRun(tx, runtime);
-  // A retried transaction that rolled back still needs its bounded attempts.
-  if (waiting !== retryRunId && runtime.state !== 'error')
+  const retry = await makerBatchRetry(tx, runtime);
+  if (retry?.retryRunId !== retryRunId || (retry?.dueAt && retry.dueAt.getTime() !== batchDueAt))
     return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
-  const context = {
+  const context: MarketMakerCycleContext = {
     marketId,
     generation: runtime.generation,
     controlGeneration: runtime.controlGeneration,
@@ -238,7 +250,6 @@ export async function runMarketMakerCycle(
     let checkedBudget: bigint | null = null;
     let initialReservation: bigint | null = null;
     let configVersion = runtime.lastConfigVersion;
-    let observedPlan: string | null = null;
     // Every exit awaits this promise inside the try: a failed run-record INSERT must retain
     // the captured context for rollback/error recording and the worker's final-attempt stop.
     const finish = async (
@@ -263,7 +274,7 @@ export async function runMarketMakerCycle(
         reason,
         ...(configVersion === null ? {} : { configVersion }),
         detail: {
-          ...(observedPlan ? { planStamp: observedPlan } : {}),
+          ...(context.planStamp ? { planStamp: context.planStamp } : {}),
           ...(outcome === 'waiting' && (runtime.normalDueAt || retryRunId)
             ? { normalBatch: true }
             : {}),
@@ -309,7 +320,7 @@ export async function runMarketMakerCycle(
       .for('update');
     if (!locked) throw new Error('Allocated market disappeared');
     const { market } = locked;
-    observedPlan = locked.stamp;
+    if (locked.stamp) context.planStamp = locked.stamp;
     if (market.status !== 'open' && market.status !== 'paused')
       return await finish('waiting', 'not_trading');
     if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId))

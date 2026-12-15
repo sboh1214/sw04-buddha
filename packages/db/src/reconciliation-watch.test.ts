@@ -19,8 +19,9 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { damageActualCoinForTest, mintTestPairs } from './test/ledger.js';
+import { damageActualCoinForTest, mintTestPairs, withLedgerGuardsOff } from './test/ledger.js';
 import { createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
 import { lockMarket } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (#423)', () => {
@@ -105,6 +106,40 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     },
   );
 
+  it.each([false, true])(
+    'keeps the initial auto-pause policy (%s) while waiting for a balance lock',
+    async (enabled) => {
+      const m = await market();
+      await setting(enabled);
+      await late(m);
+      const client = await t.db.$client.connect();
+      let waiting: ReturnType<typeof audit> | undefined;
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `SELECT b.account_id FROM balances b JOIN ledger_accounts a ON a.id=b.account_id
+        WHERE a.market_id=$1 FOR UPDATE OF b`,
+          [m.id],
+        );
+        waiting = audit(m.id);
+        await waitForLockWaiter(client, 'reconciliation blocked after policy snapshot');
+        await setting(!enabled);
+        await client.query('COMMIT');
+        const observed = await waiting;
+        expect(observed.result.passed).toBe(!enabled);
+        expect(!!observed.systemPause).toBe(enabled);
+        expect(await alerts()).toMatchObject([
+          { params: { automaticPause: enabled, cause: 'post_close_fill' } },
+        ]);
+        expect((await deliveries()).length > 0).toBe(enabled);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+        await waiting?.catch(() => undefined);
+      }
+    },
+  );
+
   it('rolls back alerts with the pause, then holds only the affected market and its bot', async () => {
     const m = await market();
     const other = await market();
@@ -182,6 +217,51 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
   });
 
+  it('schedules a balance restored with its stale ledger copy and older timestamp', async () => {
+    const m = await market();
+    const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: m.id });
+    const first = await audit(m.id);
+    expect(first.result.passed).toBe(true);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+    await withLedgerGuardsOff(async (client) => {
+      await client.query(
+        `UPDATE balances SET available_coin=available_coin-1, ledger_coin=ledger_coin-1,
+        updated_at=updated_at-interval '1 day' WHERE account_id=$1`,
+        [funds!.id],
+      );
+    });
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([m.id]);
+    const next = await audit(m.id);
+    expect(next.result.ledgerCursor).toBe(first.result.ledgerCursor);
+    expect(next.result.findings.map((f) => f.code)).toEqual([
+      'account_balance',
+      'account_ledger_copy',
+    ]);
+    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
+  it('schedules collateral locked without a new ledger entry or balance timestamp', async () => {
+    const { id } = await createMarket(t.db);
+    await mintTestPairs(t.db, {
+      marketId: id,
+      yesHolderId: await person(),
+      noHolderId: await person(),
+      qty: 1,
+    });
+    expect((await audit(id)).result.passed).toBe(true);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+    await t.asOwner(
+      `UPDATE balances SET locked_coin=1,available_coin=available_coin-1
+      WHERE account_id=(SELECT id FROM ledger_accounts WHERE market_id=$1 AND kind='market_collateral')`,
+      [id],
+    );
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([id]);
+    expect((await audit(id)).result.findings).toMatchObject([
+      { code: 'coin_lock', expected: '0', actual: '1' },
+    ]);
+    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
   it('selects a deleted unlocked position even when no surviving row has changed', async () => {
     const { id } = await createMarket(t.db);
     await mintTestPairs(t.db, {
@@ -214,6 +294,45 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     await late(m);
     expect((await audit(m.id)).systemPause).not.toBeNull();
   });
+
+  it.each([false, true])(
+    'recognizes recurrence after an older worker records a repair (partial %s) without replaying immutable events',
+    async (partial) => {
+      const m = await market();
+      await late(m);
+      const maker = (await findLedgerAccount(t.db, {
+        kind: 'market_maker_funds',
+        marketId: m.id,
+      }))!;
+      await damageActualCoinForTest(maker.id, -1n);
+      if (partial)
+        await createOrder(t.db, {
+          marketId: m.id,
+          userId: maker.ownerId!,
+          qty: 1,
+          limitPriceCoin: 1,
+        });
+      const first = await audit(m.id);
+      expect(await alerts()).toHaveLength(2);
+      // The old worker records a repair of the account balance only.
+      // Its immutable result has no watch cursor, even for a passing audit.
+      await damageActualCoinForTest(maker.id, 1n);
+      const remaining = first.result.findings.filter((f) => f.code !== 'account_balance');
+      expect(remaining).toHaveLength(partial ? 1 : 0);
+      await t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      SELECT scope,target_key,market_id,source,${!partial},clock_timestamp(),ledger_cursor,${JSON.stringify(remaining)}::jsonb,facts-'watch'
+      FROM reconciliation_results WHERE id=${first.result.id}`);
+      await damageActualCoinForTest(maker.id, -1n);
+      await setting(true);
+      await audit(m.id);
+      await audit(m.id);
+      const found = await alerts();
+      expect(found.filter((a) => a.params.cause === 'asset_mismatch')).toHaveLength(2);
+      expect(found.filter((a) => a.params.cause === 'post_close_fill')).toHaveLength(1);
+      expect((await deliveries()).length).toBeGreaterThan(0);
+    },
+  );
 
   it('never re-alerts a remaining gap after a partial repair but catches a recurrence', async () => {
     const m = await market();

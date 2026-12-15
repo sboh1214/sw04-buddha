@@ -30,6 +30,7 @@ ALTER TABLE "market_liquidity_versions" ADD COLUMN "preset_id" uuid;--> statemen
 ALTER TABLE "market_liquidity_versions" ADD COLUMN "preset_version" integer;--> statement-breakpoint
 ALTER TABLE "liquidity_preset_versions" ADD CONSTRAINT "liquidity_preset_versions_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "liquidity_preset_name_unique" ON "liquidity_preset_versions" USING btree (lower("name")) WHERE "liquidity_preset_versions"."version" = 1;--> statement-breakpoint
+CREATE UNIQUE INDEX "admin_actions_liquidity_preset_version_idx" ON "admin_actions" USING btree ("target_id",("payload"->>'version')) WHERE "admin_actions"."type" = 'liquidity_preset_change';--> statement-breakpoint
 ALTER TABLE "market_liquidity_versions" ADD CONSTRAINT "market_liquidity_versions_preset_fk" FOREIGN KEY ("preset_id","preset_version") REFERENCES "public"."liquidity_preset_versions"("id","version") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "market_liquidity_versions" ADD CONSTRAINT "market_liquidity_versions_preset_check" CHECK (("market_liquidity_versions"."preset_id" IS NULL) = ("market_liquidity_versions"."preset_version" IS NULL));
 --> statement-breakpoint
@@ -59,6 +60,12 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
   FROM settings;
 $$;
 --> statement-breakpoint
+-- Match JavaScript trim() independently of LC_CTYPE, including U+FEFF.
+CREATE FUNCTION liquidity_preset_trim(text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog,public,pg_temp AS $$
+  SELECT btrim($1, U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')
+$$;
+--> statement-breakpoint
 -- One serialized stream per preset. Direct writers must follow the same role
 -- lock and revision order as the service. Archive is an immutable last revision.
 CREATE FUNCTION liquidity_preset_guard() RETURNS trigger
@@ -69,12 +76,11 @@ DECLARE
   standard boolean := NEW.id='00000000-0000-4000-8000-000000000427';
   volume boolean;
   sensitivity boolean;
-  whitespace text := U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF';
 BEGIN
   IF NOT standard THEN
     PERFORM pg_advisory_xact_lock_shared(hashtext('buddha:admin_roles'));
     IF NEW.name='표준' OR NOT EXISTS (
-      SELECT 1 FROM profiles WHERE user_id=NEW.created_by AND role='admin' AND closed_at IS NULL
+      SELECT 1 FROM profiles WHERE user_id=NEW.created_by AND role='admin' AND closed_at IS NULL FOR SHARE
     ) THEN
       RAISE EXCEPTION 'a custom preset requires a current admin and a custom name' USING ERRCODE='check_violation';
     END IF;
@@ -86,9 +92,12 @@ BEGIN
      OR (prev.id IS NULL AND NEW.archived) THEN
     RAISE EXCEPTION 'a preset requires the next active revision of the same name' USING ERRCODE='check_violation';
   END IF;
-  IF NEW.name<>btrim(NEW.name, whitespace)
-     OR NEW.name ~ U&'[\007F-\009F\061C\200E\200F\2028-\202E\2066-\2069]'
-     OR btrim(NEW.reason, whitespace)='' THEN
+  -- liquidityPresetNameSchema normalizes before the reserved-name and uniqueness
+  -- checks. Direct writers must supply NFC. PostgreSQL regular expressions lack
+  -- Unicode property escapes, so spell out the same non-display character set.
+  IF NEW.name IS NOT NFC NORMALIZED OR NEW.name<>liquidity_preset_trim(NEW.name)
+     OR NEW.name COLLATE "C" ~ U&'[\0001-\001F\007F-\009F\00AD\034F\0600-\0605\061C\06DD\070F\0890-\0891\08E2\115F-\1160\17B4-\17B5\180B-\180F\200B-\200F\2028-\202E\2060-\206F\2800\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFFB\+0110BD\+0110CD\+013430-\+01343F\+01BCA0-\+01BCA3\+01D159\+01D173-\+01D17A\+0E0000-\+0E0FFF]'
+     OR liquidity_preset_trim(NEW.reason)='' THEN
     RAISE EXCEPTION 'a preset requires a valid name and reason' USING ERRCODE='check_violation';
   END IF;
   sensitivity := prev.b IS DISTINCT FROM NEW.b;
@@ -126,6 +135,54 @@ CREATE TRIGGER liquidity_preset_immutable BEFORE UPDATE OR DELETE ON liquidity_p
 --> statement-breakpoint
 REVOKE UPDATE, DELETE ON liquidity_preset_versions FROM buddha_app;
 --> statement-breakpoint
+-- Both versions remain immutable, so these references identify the exact before/after settings.
+CREATE FUNCTION liquidity_preset_audit_payload(v liquidity_preset_versions) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
+  SELECT jsonb_build_object(
+    'action', CASE WHEN v.archived THEN 'archive' WHEN v.version=1 THEN 'create' ELSE 'revise' END,
+    'name', v.name, 'previousVersion', nullif(v.version-1,0), 'version', v.version, 'reason', v.reason
+  )
+$$;
+--> statement-breakpoint
+CREATE FUNCTION liquidity_preset_audit_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF NEW.target_type IS DISTINCT FROM 'liquidity_preset' OR NOT EXISTS (
+    SELECT 1 FROM liquidity_preset_versions v
+    WHERE v.id=NEW.target_id::uuid AND v.id::text=NEW.target_id
+      AND v.version::text=NEW.payload->>'version' AND v.created_by=NEW.admin_id
+      AND v.created_at=NEW.created_at AND market_maker_control_current_write(v.xmin)
+      AND NEW.payload=liquidity_preset_audit_payload(v)
+  ) THEN
+    RAISE EXCEPTION 'a preset audit requires the matching new revision' USING ERRCODE='check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER liquidity_preset_audit_guard BEFORE INSERT ON admin_actions
+  FOR EACH ROW WHEN (NEW.type='liquidity_preset_change') EXECUTE FUNCTION liquidity_preset_audit_guard();
+--> statement-breakpoint
+-- AFTER INSERT excludes conflicted writes. Standard snapshots have no creator and their
+-- source changes already have release_setting_change records.
+CREATE FUNCTION record_liquidity_preset_change() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  INSERT INTO admin_actions(admin_id,type,target_type,target_id,payload,created_at)
+  VALUES(NEW.created_by,'liquidity_preset_change','liquidity_preset',NEW.id::text,
+         liquidity_preset_audit_payload(NEW),NEW.created_at);
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER liquidity_preset_audit AFTER INSERT ON liquidity_preset_versions
+  FOR EACH ROW WHEN (NEW.created_by IS NOT NULL) EXECUTE FUNCTION record_liquidity_preset_change();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION liquidity_preset_audit_payload(liquidity_preset_versions),
+  liquidity_preset_audit_guard(),record_liquidity_preset_change() FROM PUBLIC, buddha_app;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION liquidity_preset_audit_payload(liquidity_preset_versions) TO buddha_app;
+--> statement-breakpoint
 -- Also used after a test/dev TRUNCATE. Only the first save in an empty
 -- database materializes the virtual standard if there has been no decision.
 CREATE FUNCTION sync_liquidity_standard() RETURNS integer
@@ -134,6 +191,11 @@ DECLARE
   next_row liquidity_preset_versions;
   prev liquidity_preset_versions;
 BEGIN
+  -- A lock cannot refresh a fixed snapshot. Two writers of opposite supply
+  -- caps must see each other's decisions, even when neither alone changes the standard.
+  IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
+    RAISE EXCEPTION 'standard preset synchronization requires a fresh snapshot' USING ERRCODE='40001';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtext('buddha:liquidity_presets'),hashtext('00000000-0000-4000-8000-000000000427'));
   next_row := liquidity_standard_values();
   SELECT * INTO prev FROM liquidity_preset_versions WHERE id=next_row.id ORDER BY version DESC LIMIT 1;
@@ -173,22 +235,42 @@ CREATE TRIGGER liquidity_standard_after AFTER INSERT OR UPDATE ON release_settin
 SELECT sync_liquidity_standard();
 --> statement-breakpoint
 -- Runs after market_liquidity_versions_check_insert acquired the market
--- and role locks. A direct legacy draft INSERT also receives the standard.
+-- and role locks. Legacy draft writers inherit the exact custom pin or
+-- use the current standard. Stale custom revisions still fail below.
 -- A live control, including one on a legacy market, cannot change the pin.
 CREATE FUNCTION market_liquidity_preset_pin() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
-DECLARE m markets; cur market_liquidity_versions;
+DECLARE m markets; cur market_liquidity_versions; selected liquidity_preset_versions;
 BEGIN
   SELECT * INTO STRICT m FROM markets WHERE id=NEW.market_id;
-  IF m.opened_liquidity_version IS NOT NULL OR m.status IN ('open','paused') THEN
+  IF m.current_liquidity_version IS NOT NULL THEN
     SELECT * INTO STRICT cur FROM market_liquidity_versions
       WHERE market_id=m.id AND version=m.current_liquidity_version;
+  END IF;
+  IF m.opened_liquidity_version IS NOT NULL OR m.status IN ('open','paused') THEN
+    IF NEW.preset_id IS NULL AND NEW.preset_version IS NULL THEN
+      NEW.preset_id := cur.preset_id;
+      NEW.preset_version := cur.preset_version;
+    END IF;
     IF (NEW.preset_id,NEW.preset_version) IS DISTINCT FROM (cur.preset_id,cur.preset_version) THEN
       RAISE EXCEPTION 'a live control keeps its original preset version' USING ERRCODE='check_violation';
     END IF;
   ELSIF NEW.preset_id IS NULL AND NEW.preset_version IS NULL THEN
-    NEW.preset_id := '00000000-0000-4000-8000-000000000427';
-    NEW.preset_version := sync_liquidity_standard();
+    IF cur.preset_id <> '00000000-0000-4000-8000-000000000427' THEN
+      NEW.preset_id := cur.preset_id;
+      NEW.preset_version := cur.preset_version;
+      IF NEW.m15_rules AND NEW.supply_increase_cap IS NULL
+          AND NEW.supply_decrease_cap IS NULL AND NEW.trial_cap IS NULL THEN
+        SELECT * INTO STRICT selected FROM liquidity_preset_versions
+          WHERE id=cur.preset_id AND version=cur.preset_version;
+        NEW.supply_increase_cap := selected.supply_increase_cap;
+        NEW.supply_decrease_cap := selected.supply_decrease_cap;
+        NEW.trial_cap := selected.trial_cap;
+      END IF;
+    ELSE
+      NEW.preset_id := '00000000-0000-4000-8000-000000000427';
+      NEW.preset_version := sync_liquidity_standard();
+    END IF;
   END IF;
   RETURN NEW;
 END;
@@ -205,6 +287,11 @@ LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE latest liquidity_preset_versions;
 BEGIN
   IF EXISTS(SELECT 1 FROM markets WHERE id=NEW.market_id AND status IN ('draft','review')) THEN
+    -- The advisory lock cannot refresh a fixed transaction snapshot. It
+    -- must be possible to see an archive committed while we were waiting.
+    IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
+      RAISE EXCEPTION 'draft preset selection requires a fresh snapshot' USING ERRCODE='40001';
+    END IF;
     PERFORM pg_advisory_xact_lock_shared(hashtext('buddha:liquidity_presets'),hashtext(NEW.preset_id::text));
     SELECT * INTO latest FROM liquidity_preset_versions WHERE id=NEW.preset_id ORDER BY version DESC LIMIT 1;
     IF NOT FOUND OR latest.archived OR NEW.preset_version<>latest.version THEN
@@ -214,7 +301,7 @@ BEGIN
           IS DISTINCT FROM (latest.supply_increase_cap,latest.supply_decrease_cap,latest.trial_cap) THEN
       RAISE EXCEPTION 'marked versions copy the selected preset caps' USING ERRCODE='check_violation';
     END IF;
-    IF NEW.reason !~ '[^[:space:]]' THEN
+    IF liquidity_preset_trim(NEW.reason)='' THEN
       RAISE EXCEPTION 'liquidity version requires a reason' USING ERRCODE='check_violation';
     END IF;
   END IF;
@@ -225,7 +312,7 @@ $$;
 CREATE TRIGGER market_liquidity_versions_check_preset AFTER INSERT ON market_liquidity_versions
   FOR EACH ROW EXECUTE FUNCTION market_liquidity_preset_check();
 --> statement-breakpoint
-REVOKE EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard(),liquidity_preset_guard(),
+REVOKE EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard(),liquidity_preset_trim(text),liquidity_preset_guard(),
   record_liquidity_standard(),market_liquidity_preset_pin(),market_liquidity_preset_check() FROM PUBLIC;
 --> statement-breakpoint
-GRANT EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard() TO buddha_app;
+GRANT EXECUTE ON FUNCTION liquidity_standard_values(),sync_liquidity_standard(),liquidity_preset_trim(text) TO buddha_app;

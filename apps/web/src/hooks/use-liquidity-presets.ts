@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '@/lib/api';
 import { presetHeads, presetRef } from '@/lib/liquidity-presets';
-import { readRefusal } from '@/lib/query-client';
+import { isAccessRefusal, readRefusal } from '@/lib/query-client';
 import { ADMIN_RELEASE_SETTINGS_KEY } from './use-admin-release-settings';
 import { immediateMakerWrite } from './use-market-maker-controls';
 import { ME_QUERY_KEY } from './use-me';
@@ -31,8 +31,10 @@ export function useLiquidityPresets() {
       unwrap(await api.GET('/api/v1/admin/liquidity-presets', { signal })).data.items,
   });
   // Refetch errors keep old query data. Never show private rows after access was denied.
-  const items = query.isSuccess && !readRefusal(client, queryKey) ? query.data : [];
+  const denied = isAccessRefusal(query.error) || !!readRefusal(client, queryKey);
+  const items = query.isSuccess && !denied ? query.data : [];
   return {
+    denied,
     items,
     heads: presetHeads(items),
     pending: query.isPending,
@@ -44,15 +46,17 @@ export function useLiquidityPresets() {
 /** Keep the exact version the operator saw. No automatic switch if a newer
  * release, revision or archive arrives while the form is open. */
 export function usePresetSelection(current?: LiquidityPresetRef) {
-  const { heads, pending, retry, refreshing } = useLiquidityPresets();
+  const { heads, pending, retry, refreshing, denied } = useLiquidityPresets();
   const choices = heads.filter((row) => !row.archived);
   const [pin, setPin] = useState<LiquidityPresetRef | undefined>(
     () => current && presetRef(current),
   );
   const standard = choices.find((row) => row.standard);
+  if (denied && pin) setPin(undefined);
   if (!pin && standard) setPin(presetRef(standard));
   const selected = choices.find((row) => row.id === pin?.id && row.version === pin.version);
   return {
+    denied,
     choices,
     selected,
     pending,
@@ -62,7 +66,11 @@ export function usePresetSelection(current?: LiquidityPresetRef) {
   };
 }
 
-export function usePresetChange(done: () => void, mismatch: () => void) {
+export function usePresetChange(
+  done: () => void,
+  mismatch: () => void,
+  denied: (error: unknown) => void,
+) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
   return useMutation({
@@ -80,6 +88,7 @@ export function usePresetChange(done: () => void, mismatch: () => void) {
       await client.cancelQueries({ queryKey });
       if (!current()) return;
       if (!error) done();
+      else if (isAccessRefusal(error)) denied(error);
       void client.invalidateQueries({ queryKey });
     },
   });

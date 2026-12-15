@@ -15,7 +15,7 @@ import {
   type AdminMarket,
   type LiquidityPreset,
 } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
@@ -168,7 +168,8 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
 
   it('pins an exact version, requires a reason for deviations and preserves the original through edits and archive (#427)', async () => {
     const market = await draft();
-    const { id, version } = savedPreset(await post(presetsUrl, editor, create));
+    const initial = savedPreset(await post(presetsUrl, editor, create));
+    const { id, version } = initial;
     const preset = { id, version };
     const changed = { ...settings, quantity: 8 };
     const bad = await save(market.id, { settings: changed, preset, reason: ' ' });
@@ -206,6 +207,39 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       reason: '새 시장에 적용 중지',
     });
     expect(savedPreset(end)).toMatchObject({ id, archived: true });
+    const { adminActions } = schema;
+    const events = await t.db
+      .select({
+        adminId: adminActions.adminId,
+        targetType: adminActions.targetType,
+        targetId: adminActions.targetId,
+        payload: adminActions.payload,
+        createdAt: adminActions.createdAt,
+      })
+      .from(adminActions)
+      .where(eq(adminActions.type, 'liquidity_preset_change'))
+      .orderBy(sql`(${adminActions.payload}->>'version')::integer`);
+    expect(events).toEqual(
+      (
+        [
+          [initial, editor, 'create', create.reason],
+          [savedPreset(next), creator, 'revise', revise.reason],
+          [savedPreset(end), editor, 'archive', '새 시장에 적용 중지'],
+        ] as const
+      ).map(([row, user, action, reason], index) => ({
+        adminId: user.id,
+        targetType: 'liquidity_preset',
+        targetId: id,
+        payload: {
+          action,
+          name: create.name,
+          previousVersion: index || null,
+          version: index + 1,
+          reason,
+        },
+        createdAt: new Date(row.createdAt!),
+      })),
+    );
     expect(
       (await save(other.id, { preset: { id, version: savedPreset(end).version } })).statusCode,
     ).toBe(400);
