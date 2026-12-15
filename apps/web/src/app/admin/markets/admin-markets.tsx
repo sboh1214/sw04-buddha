@@ -18,6 +18,8 @@ import { MARKET_STATUSES, type MarketStatus, formatCoin, parseCoinAmount } from 
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   keepPreviousData,
+  skipToken,
+  useQuery,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
@@ -37,7 +39,7 @@ import {
   useCategories,
 } from '@/hooks/use-admin-markets';
 import { ME_QUERY_KEY, useMe } from '@/hooks/use-me';
-import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type CreateMarketBody, api, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -69,15 +71,24 @@ const createSchema = marketFormSchema();
  * PLAN 12 시장 목록 + 생성 폼. The status filter is every status in lifecycle order, drafts and
  * reviews included, which the public list hides (ADR-0093 decision 1, item 12).
  */
+export const marketAccessRefusalKey = (operator: string | undefined) =>
+  ['admin', 'market-access-refusal', operator] as const;
+
 export function AdminMarkets() {
   const [status, setStatus] = useState<MarketStatus | ''>('');
   // The admin on screen: 시장 만들기 is drawn again for each (ADR-0092 answer 1, `OperatorFieldset`).
   const operatorId = useOperatorId();
   const me = useMe();
   const client = useQueryClient();
-  const [refused, hold] = useHeldForOperator<true>();
+  // A stale profile can outlive this route. A failed emergency check or
+  // write must outlive it too, scoped to the operator that initiated it.
+  const key = marketAccessRefusalKey(operatorId);
+  const refused = useQuery<true>({ queryKey: key, queryFn: skipToken, gcTime: Infinity }).data;
+  const denyAccess = () => {
+    if (operatorId) client.setQueryData(key, true);
+  };
   const signedOut = !me.isPending && !me.isLoggedIn;
-  const canRead = !signedOut && me.data?.profile?.role === 'admin';
+  const canRead = !refused && !signedOut && me.data?.profile?.role === 'admin';
   // Observe the creation form’s selector for refusals without starting
   // another request or depending on the form staying mounted.
   const admins = useAdmins(false);
@@ -163,7 +174,7 @@ export function AdminMarkets() {
     <Stack gap="4">
       {/* The creation form also belongs to this operator. Distinct sibling keys
           ensure a refusal unmounts both the panel and its portal. */}
-      <MarketEmergency key={`emergency-${operatorId}`} onAccessDenied={() => hold(true)} />
+      <MarketEmergency key={`emergency-${operatorId}`} onAccessDenied={denyAccess} />
       <HStack gap="4" flexWrap="wrap" fontSize="sm" fontWeight="medium">
         <ChakraLink href="#admin-market-list">{copy.adminOpeningsList}</ChakraLink>
         <ChakraLink href="#admin-market-create">{copy.adminMarketCreate}</ChakraLink>
@@ -174,7 +185,7 @@ export function AdminMarkets() {
         </ChakraLink>
       </HStack>
       <MarketOpenings operator={operatorId} openings={openings} />
-      <CreateMarketCard key={operatorId ?? ''} />
+      <CreateMarketCard key={operatorId} onAccessDenied={denyAccess} />
 
       {/* A Field, not a Text beside the select: only the label's `htmlFor` gives the select an
           accessible name. Horizontal and shrink-wrapped, so it reads as the one-line filter it
@@ -330,7 +341,7 @@ export function AdminMarkets() {
  * (`OperatorFieldset`): `['me']` turning from A to B in place drops what A typed (ADR-0092, owner
  * decision 2026-10-26 17:21 answer 1).
  */
-function CreateMarketCard() {
+function CreateMarketCard({ onAccessDenied }: { onAccessDenied: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const categories = useCategories();
@@ -361,6 +372,7 @@ function CreateMarketCard() {
     },
     onError: (error) => {
       sessionChanged(error);
+      if (isAccessRefusal(error)) return onAccessDenied();
       // A taken slug, a category a market may not be filed under, a refused tag or rule item (a
       // source's name or address on its own input) lands on its field (design §4, #17, #23); the
       // rest — and a VALIDATION_ERROR naming nothing the form has — is the toast. A refused

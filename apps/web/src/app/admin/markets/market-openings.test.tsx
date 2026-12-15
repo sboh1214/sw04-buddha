@@ -15,7 +15,7 @@ import {
   toReleaseSettingChangeBody,
 } from '@/lib/release-settings';
 import { byTagName, byTestId, renderWithQueries } from '@/test/render';
-import { AdminMarkets } from './admin-markets';
+import { AdminMarkets, marketAccessRefusalKey } from './admin-markets';
 import { checkIntake, MarketEmergency } from './market-emergency';
 import {
   MarketOpenings,
@@ -252,6 +252,11 @@ describe('market emergency controls (#429)', () => {
     }
   });
   it('unmounts both emergency actions and the private schedule if the same account loses access', () => {
+    const previous = renderWithQueries(<AdminMarkets />, [
+      ...seed([row]),
+      [marketAccessRefusalKey('other'), true],
+    ]);
+    expect(previous).toContain('admin-market-openings');
     const revoked = renderWithQueries(<AdminMarkets />, [
       ...seed([row]),
       [['me'], { id: operator, profile: { role: 'user' } }],
@@ -268,6 +273,10 @@ describe('market emergency controls (#429)', () => {
       });
     for (const html of [
       revoked,
+      renderWithQueries(<AdminMarkets />, [
+        ...seed([row]),
+        [marketAccessRefusalKey(operator), true],
+      ]),
       refused(['me']),
       refused(marketOpeningsKey(operator)),
       refused(ADMIN_LIST_KEY),
