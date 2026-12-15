@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
-import { type Market, type Me, type MyDispute, type MyMarketDispute } from '@/lib/api';
+import { ApiError, type Market, type Me, type MyDispute, type MyMarketDispute } from '@/lib/api';
 import { DISPUTE_REFUSAL_TEXT, myMarketDisputeKey } from '@/lib/disputes';
 import { marketKey } from '@/lib/market-keys';
 import { byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
@@ -72,11 +72,16 @@ const provisional: Market = {
 };
 
 const ACCOUNT = { id: 'b7c9a1d2-6f34-4e58-9b0a-2d1e5f8c7a46' } as Me;
-const session = { id: ACCOUNT.id as string | null };
+const session = {
+  id: ACCOUNT.id as string | null,
+  pending: false,
+  error: null as { status?: number } | Error | null,
+};
 vi.mock('@/lib/use-session', () => ({
   useSession: () => ({
     data: session.id ? { user: { id: session.id } } : null,
-    isPending: false,
+    isPending: session.pending,
+    error: session.error,
   }),
 }));
 
@@ -137,6 +142,35 @@ const expectNoMarketSignal = (html: string) => {
  * lib/disputes.ts' (disputes.test.ts); the e2e (dispute.spec.ts) drives the screen.
  */
 describe('DisputeScreen', () => {
+  it('offers a retry without showing cached private details after a profile refusal', () => {
+    const html = renderWithQueries(
+      <DisputeScreen marketId={MARKET_ID} />,
+      [
+        [marketKey(MARKET_ID), provisional],
+        [ME_QUERY_KEY, ACCOUNT],
+        [
+          myMarketDisputeKey(MARKET_ID, ACCOUNT.id),
+          {
+            accountId: ACCOUNT.id,
+            eligibility: 'duplicate',
+            judgementVersion: 1,
+            dispute: own,
+          },
+        ],
+      ],
+      (client) =>
+        client
+          .getQueryCache()
+          .find({ queryKey: ME_QUERY_KEY })
+          ?.setState({
+            status: 'error',
+            error: new ApiError(403, { code: 'FORBIDDEN', message: 'Forbidden' }),
+          }),
+    );
+    expect(html).not.toContain(own.reason);
+    expect(byTestId(html, 'dispute-standing-failed')?.text).toContain(copy.retry);
+  });
+
   it('hides the dispute and its actions when the session, profile or standing no longer agree', () => {
     const standing = { eligibility: 'duplicate', judgementVersion: 1, dispute: own } as const;
     const wrong = drawn(provisional, standing, 'another');
@@ -147,7 +181,13 @@ describe('DisputeScreen', () => {
         session.id = id;
         const html = drawn(provisional, standing);
         expect(html).not.toContain(own.reason);
-        expect(byTestId(html, 'dispute-standing-pending')).toBeDefined();
+        if (id === null) {
+          expect(byTestId(html, 'dispute-login-link')?.text).toBe(copy.login);
+          expect(byTestId(html, 'dispute-standing-pending')).toBeUndefined();
+        } else {
+          expect(byTestId(html, 'dispute-standing-failed')?.text).toContain(copy.retry);
+          expect(byTestId(html, 'dispute-standing-pending')).toBeUndefined();
+        }
         expect(
           byTestId(
             drawn(provisional, { ...standing, eligibility: 'eligible', dispute: null }),
@@ -303,6 +343,86 @@ describe('DisputeScreen', () => {
     );
     expect(byTestId(moved, 'dispute-standing')?.attributes['data-view']).toBe('pending');
     expect(byTestId(moved, 'dispute-closed')).toBeUndefined();
+  });
+
+  it.each([new Error('offline'), { status: 503 }])(
+    'offers a session retry instead of login when the lookup fails with %s',
+    (error) => {
+      try {
+        session.id = null;
+        session.error = error;
+        const initial = renderWithQueries(<DisputeScreen marketId={MARKET_ID} />, [
+          [marketKey(MARKET_ID), provisional],
+        ]);
+        const cached = drawn(provisional, {
+          eligibility: 'duplicate',
+          judgementVersion: 1,
+          dispute: own,
+        });
+        for (const html of [initial, cached]) {
+          expect(byTestId(html, 'dispute-session-failed')?.text).toContain(copy.retry);
+          expect(byTestId(html, 'dispute-login-link')).toBeUndefined();
+          expect(byTestId(html, 'dispute-form')).toBeUndefined();
+          expect(html).not.toContain(own.reason);
+        }
+      } finally {
+        session.id = ACCOUNT.id;
+        session.error = null;
+      }
+    },
+  );
+
+  it('links back through login after the session expires and the guard clears the profile', () => {
+    const screen = () =>
+      renderWithQueries(<DisputeScreen marketId={MARKET_ID} />, [
+        [marketKey(MARKET_ID), provisional],
+      ]);
+    try {
+      session.id = null;
+      session.pending = true;
+      session.error = { status: 503 };
+      const pending = screen();
+      expect(byTestId(pending, 'dispute-session-failed')).toBeUndefined();
+      expect(byTestId(pending, 'dispute-standing-pending')).toBeDefined();
+      expect(byTestId(pending, 'dispute-login-link')).toBeUndefined();
+
+      session.pending = false;
+      session.error = { status: 401 };
+      const expired = screen();
+      expect(byTestId(expired, 'dispute-session-failed')).toBeUndefined();
+      expect(byTestId(expired, 'dispute-login-link')?.attributes.href).toBe(
+        `/login?next=${encodeURIComponent('/markets/first-snow/dispute')}`,
+      );
+      expect(byTestId(expired, 'dispute-standing-pending')).toBeUndefined();
+      expect(byTestId(expired, 'dispute-form')).toBeUndefined();
+    } finally {
+      session.id = ACCOUNT.id;
+      session.pending = false;
+      session.error = null;
+    }
+  });
+
+  it('offers a retry after the first profile read fails following a cache reset', () => {
+    const html = renderWithQueries(
+      <DisputeScreen marketId={MARKET_ID} />,
+      [
+        [marketKey(MARKET_ID), provisional],
+        [ME_QUERY_KEY, ACCOUNT],
+      ],
+      (client) => {
+        client.setQueryDefaults(ME_QUERY_KEY, { retryOnMount: false });
+        client
+          .getQueryCache()
+          .find({ queryKey: ME_QUERY_KEY })
+          ?.setState({
+            status: 'error',
+            data: undefined,
+            error: new ApiError(401, undefined),
+          });
+      },
+    );
+    expect(byTestId(html, 'dispute-profile-failed')?.text).toContain(copy.retry);
+    expect(byTestId(html, 'dispute-form')).toBeUndefined();
   });
 
   it('waits for the standing, and for `GET /me`', () => {
