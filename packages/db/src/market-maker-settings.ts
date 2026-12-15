@@ -94,8 +94,7 @@ export async function readQuoteStagePolicy(
   };
 }
 
-/** Reuse the cycle's unreduced stage calculation before delaying a fill or
- * extending a quote. A settings write can commit before its refresh arrives. */
+/** Recheck the cycle's plan before extending a quote. A settings write can commit before its refresh arrives. */
 export async function currentMakerPlan(
   tx: Tx,
   registry: ReleaseSettingsRegistry,

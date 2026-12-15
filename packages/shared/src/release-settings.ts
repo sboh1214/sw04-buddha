@@ -1718,3 +1718,17 @@ export const releaseSettingChangeListQuerySchema = cursorQuerySchema.extend({
   key: releaseSettingKeySchema.optional(),
 });
 export type ReleaseSettingChangeListQuery = z.infer<typeof releaseSettingChangeListQuerySchema>;
+
+// Only inputs to live plans. Standard values copied on a new version,
+// concentration reports, and the renewal clock have no effect on a plan.
+export const MARKET_MAKER_PLAN_SETTINGS = [
+  ...MARKET_MAKER_STAGE_SETTINGS,
+  ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS),
+  ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS),
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  ORDER_ACCEPTING_SETTING,
+  RECALC_BATCH_MS_SETTING,
+] as const;

@@ -168,6 +168,24 @@ export const marketMakerRuntime = pgTable(
   ],
 );
 
+/** #425. Only the renewal triggers maintain this marker. The next transaction replaces it.
+ * An explicit constraint flush drains pending work but keeps the earliest original deadline. */
+export const marketMakerRenewalChecks = pgTable(
+  'market_maker_renewal_checks',
+  {
+    marketId: uuid()
+      .primaryKey()
+      .references(() => markets.id, { onDelete: 'restrict' }),
+    appliedTxid: text().notNull(),
+    deadline: timestampTz().notNull(),
+    pending: integer().notNull(),
+  },
+  (t) => [
+    index('market_maker_renewal_checks_txid_idx').on(t.appliedTxid),
+    check('market_maker_renewal_checks_pending_check', sql`${t.pending} >= 0`),
+  ],
+);
+
 export const marketMakerRuns = pgTable(
   'market_maker_runs',
   {

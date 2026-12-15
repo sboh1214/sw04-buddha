@@ -7,7 +7,13 @@
  * included), the refusal of a change to the current state, the undecided filter, the admin-only
  * surface and that a change and its record commit together. Skips when TEST_* are unset.
  */
-import { findLedgerAccount, readMarketMakerRuntime, runMarketMakerCycle, schema } from '@buddha/db';
+import {
+  findLedgerAccount,
+  lockMarket,
+  readMarketMakerRuntime,
+  runMarketMakerCycle,
+  schema,
+} from '@buddha/db';
 import {
   completeOnboarding,
   createMarket,
@@ -802,6 +808,37 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       expect(renewed.statusCode).toBe(200);
       expect(deliveries.at(-1)).toEqual([marked, original + 2n, original + 2n]);
       expect(await generation(legacy)).toEqual(old);
+    } finally {
+      enqueue.mockRestore();
+    }
+  });
+
+  it('does not queue behind a busy market when applying a risk setting (#425)', async () => {
+    const busy = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    const available = (await createOpenedMarket(t.db, { m15Rules: true })).market.id;
+    const enqueue = vi.spyOn(t.app.get(MarketJobs), 'refreshMarketMakers').mockResolvedValue();
+    try {
+      const enabled = await changeThrough(RECALC_BATCH_MS_SETTING.key, {
+        status: 'approved',
+        value: 250,
+        reason: '묶음 활성화',
+      });
+      expect(enabled.statusCode, enabled.body).toBe(200);
+      const original = (await readMarketMakerRuntime(t.db, busy))!.generation;
+      enqueue.mockClear();
+      await t.db.transaction(async (tx) => {
+        await lockMarket(tx, busy);
+        const changed = await changeThrough(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key, {
+          status: 'test',
+          value: true,
+          reason: '위험 단계 설정 변경',
+        });
+        expect(changed.statusCode, changed.body).toBe(200);
+        expect(enqueue).toHaveBeenCalledExactlyOnceWith([
+          { marketId: available, generation: original + 1n },
+        ]);
+      });
+      expect((await readMarketMakerRuntime(t.db, busy))!.generation).toBe(original);
     } finally {
       enqueue.mockRestore();
     }

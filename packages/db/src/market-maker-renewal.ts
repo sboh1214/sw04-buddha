@@ -15,6 +15,7 @@ import { marketMakerAccountId } from './account-types.js';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
+import { latestTrial, pinTrialCriteria } from './market-maker-trial-observation.js';
 import { trialExpansionSignal } from './market-maker-protection-signals.js';
 import { currentMakerPlan } from './market-maker-settings.js';
 import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
@@ -197,6 +198,15 @@ export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<
         risk.decreaseOnly ||
         (risk.trialRemainingQty !== undefined &&
           trialLiveQty(risk.book, risk.liveOrders) > risk.trialRemainingQty)
+      )
+        return 0;
+      // The first observed quote must be a new intake. Let older,
+      // unobserved trial orders expire so a quiet trial can start its clock.
+      if (
+        risk.trialRemainingQty !== undefined &&
+        risk.trialDeadline === undefined &&
+        !(await latestTrial(tx, marketId))?.window &&
+        (await pinTrialCriteria(tx))
       )
         return 0;
       const plan = await currentMakerPlan(tx, RELEASE_SETTINGS, config, risk);

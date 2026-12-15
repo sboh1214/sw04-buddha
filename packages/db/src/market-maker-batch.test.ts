@@ -130,6 +130,36 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     expect(await run(id)).toMatchObject({ outcome: 'ready' });
     expect((await readLiveBook(t.db, id)).filter((row) => row.outcome === 'NO')).toEqual([]);
   });
+  it.each([0, 1])('does not defer reduction to zero increasing orders at %i bp', async (value) => {
+    await setting();
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, {
+      m15Rules: true,
+      liquiditySettings: { ...liquiditySettings, maxLossCoin: 500n },
+    });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.reduce_ratio_bp',
+      status: 'test',
+      value,
+    });
+    await run(id);
+    await freeze();
+    expect(
+      await placeTestOrder(t.db, {
+        marketId: id,
+        ownerId: member,
+        timeInForce: 'ioc',
+        outcome: 'YES',
+        limitPriceCoin: 99,
+        qty: 8,
+      }),
+    ).toMatchObject({ kind: 'placed', fills: [{ qty: 8 }] });
+    expect((await current(id)).normalDueAt).toBeNull();
+    expect(await run(id)).toMatchObject({ outcome: 'ready' });
+    expect((await readLiveBook(t.db, id)).filter((o) => o.outcome === 'NO')).toEqual([]);
+  });
   it('coalesces five real fills without sliding, tolerates early timers and duplicate workers', async () => {
     await setting();
     const id = await open();

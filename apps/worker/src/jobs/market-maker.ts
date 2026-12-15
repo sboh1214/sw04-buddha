@@ -2,6 +2,7 @@ import {
   clockTimestamp,
   lockMarket,
   MarketMakerCycleError,
+  pendingMakerPlanChanged,
   readMarketMakerRuntime,
   recordMarketMakerRun,
   requestMarketMakerRefresh,
@@ -256,11 +257,20 @@ export async function scanMarketMakers(
           .leftJoin(marketEvents, eq(marketEvents.id, markets.statusEventId))
           .where(eq(markets.id, marketId));
         if (!current || !market || !['open', 'paused'].includes(market.status)) return null;
-        if (current.generation > current.completedGeneration)
+        if (current.generation > current.completedGeneration) {
+          if (await pendingMakerPlanChanged(tx, current)) {
+            // A settings write committed but its API wake-up was lost. Keep
+            // this urgent generation durable even if the queue is unavailable.
+            return {
+              generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
+              retryRunId: undefined,
+            };
+          }
           return {
             generation: current.generation,
             retryRunId: await waitingMakerBatchRun(tx, current),
           };
+        }
         if (!current.desiredEnabled) return null;
         // After the lock: a run that completed meanwhile has just attempted.
         const [settings] = await tx

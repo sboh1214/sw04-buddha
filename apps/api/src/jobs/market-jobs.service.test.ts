@@ -121,6 +121,32 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  it('registers all affected makers in one bulk request and preserves per-market deduplication', async () => {
+    const maker = new Queue('maker', { connection: inspector });
+    const work = [
+      { marketId: randomUUID(), generation: 3n },
+      { marketId: randomUUID(), generation: 4n },
+    ];
+    const bulk = vi.spyOn(Queue.prototype, 'addBulk');
+    try {
+      await jobs.refreshMarketMakers(work);
+      expect(bulk).toHaveBeenCalledOnce();
+      await jobs.refreshMarketMakers(work);
+      for (const { marketId, generation } of work) {
+        const pending = (await maker.getWaiting()).filter((j) => j.data.marketId === marketId);
+        expect(pending).toHaveLength(1);
+        expect(pending[0]).toMatchObject({
+          name: JOB_NAMES.marketMakerRefresh,
+          data: { marketId, generation: String(generation) },
+          opts: { deduplication: { id: marketId, keepLastIfActive: true } },
+        });
+        await pending[0]!.remove();
+      }
+    } finally {
+      await maker.close();
+    }
+  });
+
   it('registers a separate immediate recall and deduplicates pending terminal triggers', async () => {
     await jobs.recallMarketMaker(MARKET_ID);
     await jobs.recallMarketMaker(MARKET_ID);

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   CONTRACT_TERMS,
+  MARKET_MAKER_PLAN_SETTINGS,
+  RECALC_BATCH_MS_SETTING,
   ORDER_ACCEPTING_SETTING,
   ORDER_FILLED_NOTIFICATION,
   RELEASE_SETTINGS,
@@ -44,6 +46,54 @@ import { marketMakerRuns, markets } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/**
+ * #425. A setting's updated_at strictly advances per key (0020), even
+ * when it is withdrawn. Compare the entire version vector: a write can
+ * commit after our read with a timestamp before this run's finished_at,
+ * or even before a different key's timestamp. Keep only a digest, never
+ * any setting value or admin identity. No query round trip for the cycle.
+ */
+const planStamp = sql<
+  string | null
+>`(SELECT md5(jsonb_object_agg(key,extract(epoch FROM updated_at))::text)
+  FROM release_settings WHERE key IN (${sql.join(
+    MARKET_MAKER_PLAN_SETTINGS.map(({ key }) => sql`${key}`),
+    sql`,`,
+  )}))`;
+
+const batchPlanStamp = sql<string | null>`CASE WHEN EXISTS (
+  SELECT 1 FROM release_settings WHERE key=${RECALC_BATCH_MS_SETTING.key} AND status='approved'
+) AND EXISTS (
+  SELECT 1 FROM market_liquidity_versions v WHERE v.market_id=markets.id
+    AND v.version=markets.current_liquidity_version AND v.m15_rules
+) THEN ${planStamp} END`;
+
+/** A missed post-commit settings wake-up must not leave a stale batch
+ * sleeping. Only the locked scan of a pending window needs this read. */
+export async function pendingMakerPlanChanged(tx: Tx, runtime: MarketMakerRuntimeRow) {
+  if (!runtime.normalDueAt) return false;
+  if (!runtime.lastAttemptAt || (runtime.state !== 'ready' && runtime.state !== 'waiting'))
+    return true;
+  const versions = await tx
+    .select({
+      previous: sql<string | null>`${marketMakerRuns.detail}->>'planStamp'`,
+      current: planStamp,
+    })
+    .from(marketMakerRuns)
+    .where(
+      and(
+        eq(marketMakerRuns.marketId, runtime.marketId),
+        eq(marketMakerRuns.finishedAt, runtime.lastAttemptAt),
+        eq(marketMakerRuns.controlGeneration, runtime.controlGeneration),
+        eq(marketMakerRuns.outcome, runtime.state),
+      ),
+    );
+  return (
+    versions.length === 0 ||
+    versions.some(({ previous, current }) => !previous || previous !== current)
+  );
+}
 
 /** A waiting batch consumes its deadline without completing the generation.
  * Only the minute scan may retry it, naming the exact attempt it observed
@@ -191,6 +241,7 @@ export async function runMarketMakerCycle(
     let checkedBudget: bigint | null = null;
     let initialReservation: bigint | null = null;
     let configVersion = runtime.lastConfigVersion;
+    let observedPlan: string | null = null;
     // Every exit awaits this promise inside the try: a failed run-record INSERT must retain
     // the captured context for rollback/error recording and the worker's final-attempt stop.
     const finish = async (
@@ -215,6 +266,7 @@ export async function runMarketMakerCycle(
         reason,
         ...(configVersion === null ? {} : { configVersion }),
         detail: {
+          ...(observedPlan ? { planStamp: observedPlan } : {}),
           ...(outcome === 'waiting' && (runtime.normalDueAt || retryRunId)
             ? { normalBatch: true }
             : {}),
@@ -253,8 +305,14 @@ export async function runMarketMakerCycle(
         fillNotified: notifiedUserIds(fillNotices).length,
       };
     };
-    const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
-    if (!market) throw new Error('Allocated market disappeared');
+    const [locked] = await tx
+      .select({ market: markets, stamp: batchPlanStamp })
+      .from(markets)
+      .where(eq(markets.id, marketId))
+      .for('update');
+    if (!locked) throw new Error('Allocated market disappeared');
+    const { market } = locked;
+    observedPlan = locked.stamp;
     if (market.status !== 'open' && market.status !== 'paused')
       return await finish('waiting', 'not_trading');
     if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId))

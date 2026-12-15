@@ -14255,6 +14255,78 @@
       },
       "isRLSEnabled": false
     },
+    "public.market_maker_renewal_checks": {
+      "name": "market_maker_renewal_checks",
+      "schema": "",
+      "columns": {
+        "market_id": {
+          "name": "market_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "applied_txid": {
+          "name": "applied_txid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pending": {
+          "name": "pending",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "market_maker_renewal_checks_txid_idx": {
+          "name": "market_maker_renewal_checks_txid_idx",
+          "columns": [
+            {
+              "expression": "applied_txid",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "market_maker_renewal_checks_market_id_markets_id_fk": {
+          "name": "market_maker_renewal_checks_market_id_markets_id_fk",
+          "tableFrom": "market_maker_renewal_checks",
+          "tableTo": "markets",
+          "columnsFrom": [
+            "market_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "market_maker_renewal_checks_pending_check": {
+          "name": "market_maker_renewal_checks_pending_check",
+          "value": "\"market_maker_renewal_checks\".\"pending\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.market_maker_runs": {
       "name": "market_maker_runs",
       "schema": "",
