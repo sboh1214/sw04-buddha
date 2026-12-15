@@ -478,7 +478,8 @@ describe('summarize', () => {
       report({
         tests: [
           ...PROJECTS.map((p) => t(p, '주문 네 경로', 'expected', { tags: ['ac189-1'] })),
-          t('mobile-375', '모바일 확인', 'flaky', { tags: ['ac189-5', 'mobile'] }),
+          t('mobile-375', '모바일 확인', 'flaky', { tags: ['ac189-5', 'mobile', 'acM15-11'] }),
+          t('desktop-1280', '동시 승인', 'expected', { tags: ['acM15-2', 'acM15-2'] }),
           t('desktop-1280', '태그 둘', 'unexpected', { tags: ['ac189-10', 'ac189-2'] }),
           t('desktop-1280', '태그 없음'),
         ],
@@ -490,6 +491,8 @@ describe('summarize', () => {
       { tag: 'ac189-2', tests: 1, counts: { ...zero, failed: 1 } },
       { tag: 'ac189-5', tests: 1, counts: { ...zero, flaky: 1 } },
       { tag: 'ac189-10', tests: 1, counts: { ...zero, failed: 1 } },
+      { tag: 'acM15-2', tests: 1, counts: { ...zero, passed: 1 } },
+      { tag: 'acM15-11', tests: 1, counts: { ...zero, flaky: 1 } },
     ]);
     expect(summarize([tagged], { tagPrefix: 'mobile' }).tags).toEqual([
       { tag: 'mobile', tests: 1, counts: { ...zero, flaky: 1 } },

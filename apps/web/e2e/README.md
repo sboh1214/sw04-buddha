@@ -1,12 +1,12 @@
 # E2E 실행 구성
 
-#129부터 전체 검증은 다음 세 구성을 **모두** 실행한다. 기본 3샤드 통과만으로 전체 E2E를 통과했다고 기록하지 않는다. 각 구성은 별도의 fresh Postgres 시험 DB와 Redis DB를 쓰며, API·web·worker 포트는 한 구성씩만 소유한다. 서버는 해당 구성의 DB/Redis 환경으로 시작해야 한다.
+#129부터 전체 검증은 다음 세 구성을 **모두** 실행한다. 기본 7샤드 통과만으로 전체 E2E를 통과했다고 기록하지 않는다. 각 구성은 별도의 fresh Postgres 시험 DB와 Redis DB를 쓰며, API·web·worker 포트는 한 구성씩만 소유한다. 서버는 해당 구성의 DB/Redis 환경으로 시작해야 한다.
 
-| 구성                | 명령 (저장소 루트)                                          | 단계 시험값: reduce / halt / ratio | 금고 준비                                                      |
-| ------------------- | ----------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------- |
-| 일반 회귀 3샤드     | `pnpm --filter web test:e2e --shard=1/3`, 이어 `2/3`, `3/3` | 0 / 0 / 0                          | 실제 두 관리자 승인으로 시험용 가용 재원 100,000,000 Coin 준비 |
-| 실제 봇 호가, 두 폭 | `pnpm --filter web test:e2e:market-maker`                   | 7000 / 9000 / 5000                 | 같은 승인 절차로 시험용 재원 준비                              |
-| 부족 금고, 두 폭    | `pnpm --filter web test:e2e:treasury`                       | 0 / 0 / 0                          | 선발행 없음; 해당 시험의 재원 보충만 실행                      |
+| 구성                | 명령 (저장소 루트)                                                 | 단계 시험값: reduce / halt / ratio | 금고 준비                                                      |
+| ------------------- | ------------------------------------------------------------------ | ---------------------------------- | -------------------------------------------------------------- |
+| 일반 회귀 7샤드     | `pnpm --filter web test:e2e --shard=1/7`, 이어 `2/7`부터 `7/7`까지 | 0 / 0 / 0                          | 실제 두 관리자 승인으로 시험용 가용 재원 100,000,000 Coin 준비 |
+| 실제 봇 호가, 두 폭 | `pnpm --filter web test:e2e:market-maker`                          | 7000 / 9000 / 5000                 | 같은 승인 절차로 시험용 재원 준비                              |
+| 부족 금고, 두 폭    | `pnpm --filter web test:e2e:treasury`                              | 0 / 0 / 0                          | 선발행 없음; 해당 시험의 재원 보충만 실행                      |
 
 **화면 반영 지연 측정(#431)** 은 위 세 구성과 별개로 실행하며 병합을 막지 않는다. 일반 회귀와 같은 설정의 새 시험 DB와 Redis를 준비하고 같은 컴퓨터에서 빌드한 API·worker·web과 Mailpit을 실행한 뒤 `pnpm --filter web test:e2e:latency`를 실행한다. 전용 구성만 `latency.e2e.ts`를 읽는다.
 
@@ -47,8 +47,29 @@
 - 시드 카테고리 트리(#408, ADR-0231): `helpers.ts`에 `E2E_TREE`와 `ensureCategoryTree`를 더했다 — 시드 트리에 하위가 없어(N07 §2.1의 다섯) `global-setup.ts`가 e2e의 상위 'E2E 분류'와 그 하위 'E2E 하위'를 관리자 API로 만들고(없을 때만, 숨겨져 있으면 다시 보인다) 상위 가운데 맨 뒤에 두어, 하위를 고르는 `proposals.spec.ts`(바라는 카테고리)·`onboarding.spec.ts`·`profile.spec.ts`(관심 카테고리)가 그것을 쓴다. `topLevelCategory`로 시장을 두는 시험은 이제 하위 없는 다섯에 바로 둔다(`marketCategoryOf`의 `leaf`가 상위 자신). 하위 카테고리에 시장을 두어야 하는 두 시험 — `home.spec.ts`의 개장 예정 칸(상위와 하위의 두 보기)과 `seed-categories.spec.ts`의 '상위 › 하위' 경로 표시(운영의 옛 트리의 꼴) — 은 새 도우미 `e2eTreePosition`으로 `E2E_TREE`의 자리를 읽어 그 하위에 둔다. 그래서 `E2E_TREE` 아래에는 실행마다 그 두 시장(개장 예정은 끝에 초안으로 되돌림)만 생긴다. 새 `seed-categories.spec.ts`는 시드가 만든 새 DB의 다섯(공개 목록·헤더 줄), 시드의 날씨 초안(관리자 목록에서 찾아 관리자 상세의 카테고리와 태그), 사회·교육 시장의 경로 표시(시드의 셋째인 사회·교육이 `topLevelCategory` 2라 `home.spec.ts`의 관심 시장 시험과 그 자리를 함께 쓴다 — 실행·폭마다 한 시장이라 그 시험의 신규 첫 페이지를 넘치게 하지 않는다), 하위에 둔 시장의 '상위 › 하위' 경로 표시와 두 목록, 옛 주소(`weather`·`sports`·`entertainment`·`temperature`)의 빈 목록을 본다. `categories.spec.ts`의 자동 생성 시험은 시드의 다섯이 켬과 §2.1의 범위 설명인지 보고, 스포츠 제외는 그 실행의 상위 아래 주소 `sports`의 하위를 만들어 곧바로 숨긴 뒤 본다(이미 있으면 그것을 쓴다). 옛 트리의 개발 DB에서는 이 둘이 실패한다 — 새 DB에 돌린다. 함께 다시 돌릴 스펙: 전역 준비가 바뀌어 기본 회귀 전체.
 - `--list`는 서버·global setup·DB 연결 없이 각 구성의 시험 목록을 확인한다. 실 실행의 통과를 대신하지 않는다.
 
-완료 보고에는 일반 3샤드 및 전용 두 구성의 passed / failed / flaky / skipped를 각각 기록하고 중복 없는 합계를 낸다. 이 수는 실행이 남긴 결과 파일에서 요약 스크립트로 낸다(#189, ADR-0178).
+완료 보고에는 일반 7샤드 및 전용 두 구성의 passed / failed / flaky / skipped를 각각 기록하고 중복 없는 합계를 낸다. 이 수는 실행이 남긴 결과 파일에서 요약 스크립트로 낸다(#189, ADR-0178).
 
-- **결과 파일.** 실행마다 Playwright의 JSON 리포트가 `apps/web/e2e-results/<구성>[-shard-<i>-of-<n>].json`에 남는다(`playwright.config.ts`의 `e2eReporters`). 구성 이름은 `general`(일반 회귀)·`market-maker`(실제 봇 호가)·`treasury`(부족 금고)다. 실행마다 비워지는 `playwright-report/`·`test-results/` 밖에 두므로 로컬 3샤드는 파일을 하나씩 남기고, 같은 구성·샤드를 다시 돌리면 HTML 리포트처럼 그 파일을 덮는다. 리포터의 다른 출력(콘솔·HTML·`github`)은 그대로다. `--list`는 결과 파일을 쓰지 않는다. 다른 경로는 `PLAYWRIGHT_JSON_OUTPUT_FILE`로 준다(프로젝트마다 따로 돌 때, 루트 README).
-- **로컬 요약.** 세 구성을 모두 돈 뒤 저장소 루트에서 `node apps/web/scripts/e2e-summary.mjs --sha "$(git rev-parse HEAD)" --expect general --expect market-maker --expect treasury apps/web/e2e-results`를 돌리면 `e2e-summary/`에 `e2e-summary.md`와 `e2e-summary.json`을 쓴다. 구성별·결과 파일별 passed / failed / flaky / skipped / did not run / interrupted, 같은 시험을 한 번만 센 합계, `@ac189-N` 태그 표, 통과하지 못한 시험이 들어간다. 빠진 구성·샤드·프로젝트, 시험 밖 오류(global setup·서버 기동), 중단되거나 돌지 않은 시험, 두 파일에 함께 있는 시험이 있으면 '불완전'과 그 까닭을 적는다. 앞 실행의 파일이 섞이지 않게 새로 돌기 전에 `apps/web/e2e-results/`를 비운다.
+- **결과 파일.** 실행마다 Playwright의 JSON 리포트가 `apps/web/e2e-results/<구성>[-shard-<i>-of-<n>].json`에 남는다(`playwright.config.ts`의 `e2eReporters`). 구성 이름은 `general`(일반 회귀)·`market-maker`(실제 봇 호가)·`treasury`(부족 금고)다. 실행마다 비워지는 `playwright-report/`·`test-results/` 밖에 두므로 로컬 7샤드는 파일을 하나씩 남기고, 같은 구성·샤드를 다시 돌리면 HTML 리포트처럼 그 파일을 덮는다. 리포터의 다른 출력(콘솔·HTML·`github`)은 그대로다. `--list`는 결과 파일을 쓰지 않는다. 다른 경로는 `PLAYWRIGHT_JSON_OUTPUT_FILE`로 준다(프로젝트마다 따로 돌 때, 루트 README).
+- **로컬 요약.** 세 구성을 모두 돈 뒤 저장소 루트에서 `node apps/web/scripts/e2e-summary.mjs --sha "$(git rev-parse HEAD)" --expect general --expect market-maker --expect treasury apps/web/e2e-results`를 돌리면 `e2e-summary/`에 `e2e-summary.md`와 `e2e-summary.json`을 쓴다. 구성별·결과 파일별 passed / failed / flaky / skipped / did not run / interrupted, 같은 시험을 한 번만 센 합계, `@ac189-N`·`@acM15-N` 태그 표, 통과하지 못한 시험이 들어간다. 빠진 구성·샤드·프로젝트, 시험 밖 오류(global setup·서버 기동), 중단되거나 돌지 않은 시험, 두 파일에 함께 있는 시험이 있으면 '불완전'과 그 까닭을 적는다. 앞 실행의 파일이 섞이지 않게 새로 돌기 전에 `apps/web/e2e-results/`를 비운다.
 - **CI.** e2e job마다 통과한 실행에도 결과 파일을 artifact `e2e-results-<job id>`로 90일 남긴다. 실패한 job의 HTML 리포트·trace·서버 로그(`playwright-report-<job id>`)는 그대로 실패할 때만 7일이다. `E2E Results Summary` job이 모든 결과를 모아 같은 요약을 job 요약 화면과 artifact `e2e-summary-<sha>`(90일)로 남긴다. 실패한 시험은 이 job을 실패시키지 않는다(그 e2e job이 이미 실패한다). e2e job이 모두 통과했는데 요약이 불완전할 때(결과가 빠짐, 시험 밖 오류, 중단되거나 돌지 않은 시험, 두 파일에 함께 있는 시험, 읽을 수 없는 파일 따위)만 실패하고, 취소된 실행에서는 돌지 않는다. 출시 점검(#149)은 배포한 sha의 main CI 요약만 인정한다(149-2a, ADR-0178).
+
+## M15 베타 운영안 §10.3 인수 시험
+
+격리한 시험 DB와 Redis, 시험용 출시 설정에서만 실행한다. 운영 데이터나 실제 Claude 응답이 필요하지 않다. 제목 끝의 `@acM15-번호`가 CI 결과의 수용 기준 태그 표에 들어간다. 한 시험이 서로 다른 기준을 확인해도 전체 시험 수에는 한 번만 들어간다. DB·워커 통합 시험은 별도 결과로 보고한다.
+
+| 번호 | 확인할 동작                                               | 관련 시험                                                                                |
+| ---- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 1    | 같은 시리즈 작업을 둘이 실행해도 한 회차의 초안은 하나    | `series-idempotence.spec.ts`                                                             |
+| 2    | 관리자 세 명 중 둘이 동시에 승인해도 승인과 개장이 한 번  | `approval-release.spec.ts`                                                               |
+| 3    | 승인 뒤 YES 조건을 고치면 새 버전의 재승인 전까지 비공개  | `approval-release.spec.ts`                                                               |
+| 4    | 예산 부족과 유동성 설정 누락은 서로 다른 공개 보류로 남음 | `open-hold.spec.ts`                                                                      |
+| 5    | 시장별 단일 전략                                          | `market-maker-runtime.spec.ts`, DB `market-maker-cycle.test.ts`                          |
+| 6    | 회원의 매수·일부 체결·중도 매도·잔량 취소와 대사          | `order-panel.spec.ts`, DB `orders.spec.ts`                                               |
+| 7    | 같은 방향의 두 가격에 걸친 수량·예약 위험 합산            | 공유 `supply-caps.test.ts`, 워커 `market-maker-m15-scenarios.test.ts`                    |
+| 8    | 보호·시험 공급·재개 승인 뒤 누적 한도 유지                | 워커 `market-maker-m15-scenarios.test.ts`, API `market-maker-control.controller.test.ts` |
+| 9    | 연결·서비스 복구 뒤 주문과 보유 복원                      | `order-panel.spec.ts`, 워커 `market-maker-delivery.test.ts`                              |
+| 10   | 호가만 바뀌면 체결 차트·거래량·참여자 수 유지             | `market-maker-runtime.spec.ts`, DB `market-stats.test.ts`                                |
+| 11   | 마감·잠정 결과·이의·지급 보류·정산 순서                   | `judgement-notifications.spec.ts`                                                        |
+| 12   | 세 시장이 동시에 주문해도 전체 예산과 위험 한도 준수      | DB `market-maker-global-reservation.test.ts`, `market-maker-loss-budget.test.ts`         |
+
+#471은 1–4와 11을 태그로 연결한다. 나머지 항목의 전체 스택 검증과 재시작 전용 구성은 #472에서 보완한다.

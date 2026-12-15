@@ -233,8 +233,9 @@ jobs:
     # Includes the build, Chromium, seed and both projects. Shared-setting scenarios use one
     # worker per DB, so a shard runs its tests one after another: with three shards each took
     # 50 minutes by #144 (2026-11-24) and one hit this limit on main. With five, main's slowest
-    # shard took 39.5 minutes (ADR-0168); six take about 30 each. Per-test timeouts, retries and
-    # failure handling remain unchanged.
+    # shard took 39.5 minutes (ADR-0168). With six, one took 36m54s, leaving less
+    # than 40% headroom (#471, ADR-0292). Split seven ways with the same timeout,
+    # retries, required checks and isolated services.
     timeout-minutes: 60
 
     # The specs are split across the shards by test (fullyParallel), mobile-375 and
@@ -248,23 +249,26 @@ jobs:
       matrix:
         include:
           - id: shard-1
-            label: Playwright 1/6
-            command: pnpm --filter web test:e2e --shard=1/6
+            label: Playwright 1/7
+            command: pnpm --filter web test:e2e --shard=1/7
           - id: shard-2
-            label: Playwright 2/6
-            command: pnpm --filter web test:e2e --shard=2/6
+            label: Playwright 2/7
+            command: pnpm --filter web test:e2e --shard=2/7
           - id: shard-3
-            label: Playwright 3/6
-            command: pnpm --filter web test:e2e --shard=3/6
+            label: Playwright 3/7
+            command: pnpm --filter web test:e2e --shard=3/7
           - id: shard-4
-            label: Playwright 4/6
-            command: pnpm --filter web test:e2e --shard=4/6
+            label: Playwright 4/7
+            command: pnpm --filter web test:e2e --shard=4/7
           - id: shard-5
-            label: Playwright 5/6
-            command: pnpm --filter web test:e2e --shard=5/6
+            label: Playwright 5/7
+            command: pnpm --filter web test:e2e --shard=5/7
           - id: shard-6
-            label: Playwright 6/6
-            command: pnpm --filter web test:e2e --shard=6/6
+            label: Playwright 6/7
+            command: pnpm --filter web test:e2e --shard=6/7
+          - id: shard-7
+            label: Playwright 7/7
+            command: pnpm --filter web test:e2e --shard=7/7
           # Both dedicated profiles have their own service DB/Redis and run both viewports.
           # Their tests are excluded from the general profile, never skipped from CI.
           - id: market-maker
