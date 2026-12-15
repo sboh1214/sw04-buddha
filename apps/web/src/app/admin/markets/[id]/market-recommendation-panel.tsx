@@ -23,7 +23,6 @@ import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { ADMIN_MARKET_WORK_KEY } from '@/hooks/use-admin-market-work';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
-import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, api, isApiError, unwrap, validationPath } from '@/lib/api';
@@ -35,7 +34,6 @@ const keyOf = (marketId: string) => [...root, marketId] as const;
 
 export function MarketRecommendationPanel({ market }: { market: AdminMarket }) {
   const operator = useOperatorId();
-  const closed = useInstantReached(market.closeAt);
   const query = useQuery({
     queryKey: keyOf(market.id),
     queryFn: async ({ signal }) =>
@@ -45,14 +43,25 @@ export function MarketRecommendationPanel({ market }: { market: AdminMarket }) {
           signal,
         }),
       ).data,
-    enabled: !closed && operator !== undefined,
+    enabled: operator !== undefined,
     staleTime: 0,
-    refetchInterval: 60_000,
+    // Use elapsed time to the next DB deadline. A fast device clock must
+    // never hide a placement that the server still lets an admin change.
+    refetchInterval: ({ state }) => {
+      const data = state.data;
+      if (!data) return 60_000;
+      const at = Date.parse(data.asOf);
+      if (at >= Date.parse(market.closeAt)) return false;
+      const deadline = Math.min(
+        Date.parse(market.closeAt),
+        data.selected ? Date.parse(data.selected.expiresAt) : Infinity,
+        ...data.slots.map(({ expiresAt }) => Date.parse(expiresAt)),
+      );
+      return Math.max(1_000, Math.min(60_000, deadline - at));
+    },
   });
   const current = query.data;
-  const expired = useInstantReached(current?.selected?.expiresAt ?? null, undefined, () => {
-    if (!closed) void query.refetch();
-  });
+  const closed = current && Date.parse(current.asOf) >= Date.parse(market.closeAt);
 
   return (
     <Card.Root data-testid="admin-market-recommendation">
@@ -64,7 +73,7 @@ export function MarketRecommendationPanel({ market }: { market: AdminMarket }) {
           <Button variant="outline" onClick={() => void query.refetch()}>
             {copy.retry}
           </Button>
-        ) : !current || !operator || expired ? (
+        ) : !current || !operator ? (
           <Text>{copy.loading}</Text>
         ) : (
           <RecommendationForm
@@ -124,7 +133,10 @@ function RecommendationForm({
       );
     },
     onError: (error) => {
-      if (sessionChanged(error)) return;
+      if (sessionChanged(error)) {
+        toaster.create({ type: 'error', title: copy.sessionChanged });
+        return;
+      }
       const field = isApiError(error, 'VALIDATION_ERROR')
         ? validationPath(error)?.join('.')
         : undefined;

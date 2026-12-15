@@ -14,3 +14,7 @@ CREATE TABLE "market_recommendations" (
 --> statement-breakpoint
 ALTER TABLE "market_recommendations" ADD CONSTRAINT "market_recommendations_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "market_recommendations" ADD CONSTRAINT "market_recommendations_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+-- The draft-only account cannot author a public recommendation (ADR-0241).
+CREATE TRIGGER automation_actor_guard BEFORE INSERT OR UPDATE OF created_by ON market_recommendations
+  FOR EACH ROW EXECUTE FUNCTION refuse_automation_holder('created_by');

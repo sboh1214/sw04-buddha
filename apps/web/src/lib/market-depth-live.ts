@@ -122,24 +122,27 @@ export function noteCardPageRead(query: object) {
   missedBooks.delete(query);
 }
 
-/** A scheduled card can open in place. Only the public market row tells us
- * the true opening, since a later edit or resume also publishes status=open. */
-function applyCardOpening(client: QueryClient, roots: readonly QueryKey[], opened: MarketSummary) {
-  if (opened.status !== 'open' || opened.openAt === null) return;
+/** Opening, resuming and extending the deadline all publish status=open.
+ * Only the public row has the actual times. A supplement may extend a close
+ * without changing the status revision, but cannot shorten it while open. */
+function applyCardTimes(client: QueryClient, roots: readonly QueryKey[], opened: MarketSummary) {
+  if (opened.status !== 'open') return;
   for (const queryKey of roots) {
     for (const query of client.getQueryCache().findAll({ queryKey })) {
       const data = applyToPages(query.state.data as MarketPages | undefined, (row) => {
         if (
           row.id !== opened.id ||
           row.status !== 'open' ||
-          row.openAt !== null ||
           row.statusEventId !== opened.statusEventId
         )
           return;
+        const opening = row.openAt === null && opened.openAt !== null;
+        const extended = Date.parse(opened.closeAt) > Date.parse(row.closeAt);
+        if (!opening && !extended) return;
         return {
           ...row,
-          openAt: opened.openAt,
-          closeAt: opened.closeAt,
+          openAt: row.openAt ?? opened.openAt,
+          closeAt: extended ? opened.closeAt : row.closeAt,
           operatorRecommendation: opened.operatorRecommendation,
         };
       });
@@ -148,11 +151,11 @@ function applyCardOpening(client: QueryClient, roots: readonly QueryKey[], opene
   }
 }
 
-/** Coalesce throttled book recoveries and newly opened cards into public
+/** Coalesce throttled book recoveries and open-status events into public
  * reads. No private list, cursor chain or MY holdings request is needed. */
 export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]) {
   const pending = new Set<string>();
-  const openings = new Set<string>();
+  const openStatuses = new Set<string>();
   const reading = new Map<string, symbol>();
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -172,7 +175,7 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
     if (started !== generation) return;
     for (const id of ids) {
       const row = rows.get(id);
-      if (row) applyCardOpening(client, roots, row);
+      if (row) applyCardTimes(client, roots, row);
       if (reading.get(id) !== token) continue;
       reading.delete(id);
       writeCardBook(client, roots, id, {
@@ -194,7 +197,7 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
         for (const page of pages.pages) {
           for (const row of page.items) {
             if (row.status !== 'open') continue;
-            if (!pending.has(row.id) && !(row.openAt === null && openings.has(row.id))) continue;
+            if (!pending.has(row.id) && !openStatuses.has(row.id)) continue;
             if (active) wanted.add(row.id);
             else {
               missedBooks.add(query);
@@ -209,7 +212,7 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
       void read(ids.slice(i, i + MARKET_IDS_MAX));
     }
     pending.clear();
-    openings.clear();
+    openStatuses.clear();
   }
 
   return {
@@ -218,7 +221,7 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
       timer ??= setTimeout(flush, 0);
     },
     opened(id: string) {
-      openings.add(id);
+      openStatuses.add(id);
       timer ??= setTimeout(flush, 0);
     },
     // A complete socket snapshot supersedes only the ask read.
@@ -231,7 +234,7 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
       clearTimeout(timer);
       timer = undefined;
       pending.clear();
-      openings.clear();
+      openStatuses.clear();
       reading.clear();
     },
   };

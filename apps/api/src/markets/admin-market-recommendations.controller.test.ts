@@ -72,19 +72,24 @@ describe.skipIf(!hasTestInfra)('admin market recommendations (#455)', () => {
     statusCode: number;
     body: string;
     json: () => unknown;
-  }): AdminMarketRecommendations {
+  }): Omit<AdminMarketRecommendations, 'asOf'> {
     expect(res.statusCode, res.body).toBe(200);
     const body = res.json() as { data: unknown };
     const data = adminMarketRecommendationsSchema.parse(body.data);
     expect(body).toEqual({ data });
-    return data;
+    const { asOf, ...result } = data;
+    if (result.selected) {
+      expect(Date.parse(result.selected.startsAt)).toBeLessThanOrEqual(Date.parse(asOf));
+      expect(Date.parse(asOf)).toBeLessThan(Date.parse(result.selected.expiresAt));
+    }
+    return result;
   }
   const audit = () =>
     t.db
       .select()
       .from(adminActions)
       .where(eq(adminActions.type, 'market_recommendation_change'))
-      .orderBy(asc(adminActions.id));
+      .orderBy(asc(adminActions.createdAt), asc(adminActions.id));
 
   it('assigns a card recommendation, renews into a slot and clears with an audit trail', async () => {
     const { id, title } = await market();
@@ -107,9 +112,9 @@ describe.skipIf(!hasTestInfra)('admin market recommendations (#455)', () => {
     expect(state(await put(id, null))).toEqual(empty);
     const changes = await audit();
     expect(changes.map((r) => r.payload)).toEqual([
-      { before: null, after: current },
-      { before: current, after: next },
-      { before: next, after: null },
+      { previous: null, next: current },
+      { previous: current, next: next },
+      { previous: next, next: null },
     ]);
     for (const row of changes)
       expect(row).toMatchObject({ adminId: admin.id, targetType: 'market', targetId: id });
