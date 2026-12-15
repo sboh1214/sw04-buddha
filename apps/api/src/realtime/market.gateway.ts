@@ -24,6 +24,7 @@ import {
   userChannel,
   userRealtimeEventSchema,
   type MarketBookEvent,
+  type RealtimeEvent,
   type SubscribeBody,
 } from '@buddha/shared';
 import { fromNodeHeaders } from 'better-auth/node';
@@ -128,8 +129,8 @@ type RealtimeNamespace = Namespace<
 
 /** One in-flight read and at most one trailing signal per watched room. */
 interface BookRead {
-  readonly room: Set<string>;
-  pending: MarketBookEvent | undefined;
+  current: MarketBookEvent | undefined;
+  pending: { signal: MarketBookEvent; room: Set<string> } | undefined;
 }
 
 /**
@@ -409,7 +410,7 @@ export class MarketGateway
     }
     // A status change forces a REST resync. An older in-flight read must
     // never restore executable depth after a pause or a close.
-    if (event.type === 'market:status') this.bookReads.delete(channel);
+    if (event.type === 'market:status') this.discardBookRead(channel);
     // `.local`: see the invariant at the top of this file. Every event goes out reliably, the
     // tick included (#121, ADR-0116 10-6; A-M4-7 sent it volatile). Socket.IO drops a volatile
     // packet whenever the transport is not writable: over websocket while the packet before it is
@@ -420,12 +421,26 @@ export class MarketGateway
     // transports (on polling every time once it was deferred behind the book signal) — and the
     // tick is the one event that refreshes the statistics.
     // It is absolute and keyed by `tradeCount`, so a late or repeated one changes nothing.
-    namespace.local.to(channel).emit(event.type, event);
-    if (event.type === 'market:trade') this.latency.record('trade', event.confirmedAt);
+    this.emitRoom(namespace, channel, event);
   };
 
+  private emitRoom(namespace: RealtimeNamespace, channel: string, event: RealtimeEvent): void {
+    namespace.local.to(channel).emit(event.type, event);
+    if (event.type === 'market:trade') this.latency.record('trade', event.confirmedAt);
+    if (event.type === 'market:book') this.latency.record('book', event.confirmedAt);
+  }
+
+  // Invalidate a stale result without releasing its in-flight slot. Even
+  // across reconnects and replacement rooms, only one query can be running.
+  private discardBookRead(channel: string): void {
+    const read = this.bookReads.get(channel);
+    if (!read) return;
+    read.current = undefined;
+    read.pending = undefined;
+  }
+
   private readonly discardBookReads = (): void => {
-    this.bookReads.clear();
+    for (const channel of this.bookReads.keys()) this.discardBookRead(channel);
   };
 
   /**
@@ -441,11 +456,11 @@ export class MarketGateway
     signal: MarketBookEvent,
   ): void {
     const active = this.bookReads.get(channel);
-    if (active?.room === room) {
-      active.pending = signal;
+    if (active) {
+      active.pending = { signal, room };
       return;
     }
-    const read: BookRead = { room, pending: signal };
+    const read: BookRead = { current: undefined, pending: { signal, room } };
     this.bookReads.set(channel, read);
     void this.sendBooks(namespace, channel, read).catch(() => {
       this.logger.warn(`book delivery failed on ${channel}`);
@@ -459,7 +474,8 @@ export class MarketGateway
   ): Promise<void> {
     try {
       while (read.pending) {
-        const signal = read.pending;
+        const { signal, room } = read.pending;
+        read.current = signal;
         read.pending = undefined;
         let event = signal;
         try {
@@ -472,13 +488,8 @@ export class MarketGateway
         }
         // A gap, status change or shutdown invalidates the read. A room
         // emptied and rejoined under the same name has a different Set.
-        if (
-          this.bookReads.get(channel) !== read ||
-          namespace.adapter.rooms.get(channel) !== read.room
-        )
-          return;
-        namespace.local.to(channel).emit(event.type, event);
-        this.latency.record('book', event.confirmedAt);
+        if (read.current !== signal || namespace.adapter.rooms.get(channel) !== room) continue;
+        this.emitRoom(namespace, channel, event);
       }
     } finally {
       if (this.bookReads.get(channel) === read) this.bookReads.delete(channel);

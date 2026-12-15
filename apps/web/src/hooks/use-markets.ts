@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-query';
 import { FILLS_RECENT_LIMIT, MARKET_IDS_MAX } from '@buddha/shared';
 import { useEffect, useRef } from 'react';
-import { type Fill, type Market, type OrderBook, api, unwrap } from '@/lib/api';
+import { type Fill, type Market, type OrderBook, api, isApiError, unwrap } from '@/lib/api';
 import { settlementPollInterval } from '@/lib/market-admin';
 import {
   type MarketFilters,
@@ -465,8 +465,21 @@ export function scheduleRecentFillsCheck(client: QueryClient, marketId: string) 
     const query = fills();
     const rows = query?.state.data;
     const row = market();
-    if (!row || !rows || !query?.isActive() || query.state.fetchStatus !== 'idle') return;
+    if (!query?.isActive() || query.state.fetchStatus !== 'idle') return;
     const total = deliveredFills(query);
+    if (!rows) {
+      // An individual trade cannot seed a complete page. Retry transient
+      // initial failures on this bounded visible cadence, never per trade.
+      const { status, error } = query.state;
+      if (status !== 'error' || (isApiError(error) && error.status < 500 && error.status !== 429))
+        return;
+      if (await read(key)) {
+        count = row?.tradeCount;
+        delivered = total;
+      }
+      return;
+    }
+    if (!row) return;
     const short = rows.length < Math.min(row.tradeCount, FILLS_RECENT_LIMIT);
     const behind =
       row.lastFillAt && rows[0] && Date.parse(rows[0].createdAt) < Date.parse(row.lastFillAt);

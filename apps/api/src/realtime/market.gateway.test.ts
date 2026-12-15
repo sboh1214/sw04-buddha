@@ -706,6 +706,7 @@ describe('MarketGateway public order books (#431)', () => {
       }
       if (transition === 'rejoin') namespace.adapter.rooms.set(marketChannel(id), new Set(['new']));
       send(id, signal(id));
+      expect(book).toHaveBeenCalledTimes(1);
       held.resolve(publicBook(id, 1));
       await held.promise;
       await Promise.resolve();
