@@ -35,7 +35,8 @@ import {
   refreshAfterMarketFormRefusal,
   useCategories,
 } from '@/hooks/use-admin-markets';
-import { useOperatorId } from '@/hooks/use-operator';
+import { ME_QUERY_KEY, useMe } from '@/hooks/use-me';
+import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type CreateMarketBody, api, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -56,10 +57,10 @@ import {
   toCreateMarketBody,
 } from '@/lib/market-form';
 import { openHoldText } from '@/lib/market-open-hold';
-import { readFailed } from '@/lib/query-client';
+import { isAccessRefusal, readFailed, readRefusal } from '@/lib/query-client';
 import { MarketFormFields } from './market-form-fields';
 import { MarketEmergency } from './market-emergency';
-import { MarketOpenings } from './market-openings';
+import { MarketOpenings, marketOpeningsKey, useMarketOpenings } from './market-openings';
 
 const createSchema = marketFormSchema();
 
@@ -71,13 +72,20 @@ export function AdminMarkets() {
   const [status, setStatus] = useState<MarketStatus | ''>('');
   // The admin on screen: 시장 만들기 is drawn again for each (ADR-0092 answer 1, `OperatorFieldset`).
   const operatorId = useOperatorId();
+  const me = useMe();
+  const client = useQueryClient();
+  const [refused, hold] = useHeldForOperator<true>();
+  const canRead = me.data?.profile?.role === 'admin';
+  const openings = useMarketOpenings(canRead ? operatorId : undefined);
+  const listKey = [...ADMIN_MARKETS_KEY, status] as const;
 
   // Cursor-paginated, 20 per page (PLAN 7), newest first; the same 더 보기 idiom as the coupon
   // screen. Keyed by filter under the shared prefix so a write invalidates every filter; the
   // previous filter's rows stay up while the next loads (as the user search does), so
   // changing the filter does not flash the skeleton.
   const markets = useInfiniteQuery({
-    queryKey: [...ADMIN_MARKETS_KEY, status],
+    queryKey: listKey,
+    enabled: canRead,
     queryFn: async ({ pageParam }: { pageParam: string | undefined }) => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/admin/markets', {
@@ -97,9 +105,36 @@ export function AdminMarkets() {
   });
   const rows = markets.data?.pages.flatMap((page) => page.items) ?? [];
 
+  // A role change can keep the same account ID. Unmount private rows and
+  // both dialogs together on an access refusal, including a failed poll.
+  const denied =
+    refused ||
+    (me.data && !canRead) ||
+    [
+      me.error,
+      markets.error,
+      openings.error,
+      readRefusal(client, ME_QUERY_KEY),
+      readRefusal(client, listKey),
+      readRefusal(client, marketOpeningsKey(operatorId)),
+    ].some(isAccessRefusal);
+  if (denied) {
+    return (
+      <Stack>
+        <Text role="alert">{copy.adminOnly}</Text>
+        <Button type="button" variant="outline" onClick={() => window.location.reload()}>
+          {copy.retry}
+        </Button>
+      </Stack>
+    );
+  }
+  if (!operatorId) return <Skeleton height="24" />;
+
   return (
     <Stack gap="4">
-      <MarketEmergency />
+      {/* The creation form also belongs to this operator. Distinct sibling keys
+          ensure a refusal unmounts both the panel and its portal. */}
+      <MarketEmergency key={`emergency-${operatorId}`} onAccessDenied={() => hold(true)} />
       <HStack gap="4" flexWrap="wrap" fontSize="sm" fontWeight="medium">
         <ChakraLink href="#admin-market-list">{copy.adminOpeningsList}</ChakraLink>
         <ChakraLink href="#admin-market-create">{copy.adminMarketCreate}</ChakraLink>
@@ -109,7 +144,7 @@ export function AdminMarkets() {
           </NextLink>
         </ChakraLink>
       </HStack>
-      <MarketOpenings />
+      <MarketOpenings operator={operatorId} openings={openings} />
       <CreateMarketCard key={operatorId ?? ''} />
 
       {/* A Field, not a Text beside the select: only the label's `htmlFor` gives the select an

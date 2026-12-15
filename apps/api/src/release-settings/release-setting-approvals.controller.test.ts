@@ -209,6 +209,50 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
     expect(await rowOf(ACCEPTING)).toBeUndefined();
   });
 
+  it('requires a fresh intake confirmation after a concurrent close, even if the same state returns (#429)', async () => {
+    await setReleaseSetting(t.db, {
+      adminId: a.id,
+      key: ACCEPTING,
+      value: true,
+      status: 'approved',
+    });
+    const reviewed = (await itemOf(ACCEPTING)).updatedAt;
+    expect(reviewed).not.toBeNull();
+    const close = (expectedUpdatedAt: string | null) =>
+      patch(ACCEPTING, {
+        expectedUpdatedAt,
+        status: 'test',
+        value: false,
+        reason: '신규 주문 중단',
+      });
+    // An existing caller without the revision can still close intake.
+    const withdrawn = await patch(ACCEPTING, { status: 'undecided', reason: '주문 접수 중단' }, b);
+    expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+    const afterWithdraw = await rowOf(ACCEPTING);
+    const audit = await actions('release_setting_change');
+    for (const revision of [reviewed, null]) {
+      expectNotAllowed(await close(revision), 'RELEASE_SETTING_NOT_ALLOWED', 'stale');
+    }
+    expect(await rowOf(ACCEPTING)).toEqual(afterWithdraw);
+    expect(await actions('release_setting_change')).toEqual(audit);
+    expect(await requestRows()).toEqual([]);
+    const reopen = await request(ACCEPTING, {
+      status: 'approved',
+      value: true,
+      reason: '접수 재개',
+    });
+    expect((await decide(reopen.id, 'approve', b)).statusCode).toBe(200);
+    expectNotAllowed(await close(reviewed), 'RELEASE_SETTING_NOT_ALLOWED', 'stale');
+    const current = await itemOf(ACCEPTING);
+    expect(current).toMatchObject({ status: 'approved', value: true });
+    const closed = await close(current.updatedAt);
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect(data<ReleaseSettingChangeResult>(closed)).toMatchObject({
+      outcome: 'applied',
+      setting: { status: 'test', value: false, updatedBy: { id: a.id } },
+    });
+  });
+
   describe('one admin, at once', () => {
     it('applies an observation value, a lowering, closing intake and a status-only move, recording the path', async () => {
       const observed = await patch(TOP_N, { status: 'test', value: 5, reason: '관측 시험' });

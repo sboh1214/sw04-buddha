@@ -20,7 +20,6 @@ import NextLink from 'next/link';
 import { useState } from 'react';
 import { copy } from '@/copy';
 import { ADMIN_MARKETS_KEY } from '@/hooks/use-admin-markets';
-import { useOperatorId } from '@/hooks/use-operator';
 import { api, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { OPEN_HOLD_REASON_LABEL, OPEN_WARNING_LABEL, openHoldText } from '@/lib/market-open-hold';
@@ -246,19 +245,26 @@ function Schedule({ data }: { data: AdminMarketOpenings }) {
   );
 }
 
-export function MarketOpenings() {
-  const operator = useOperatorId();
-  const client = useQueryClient();
-  const queryKey = marketOpeningsKey(operator);
-  const openings = useQuery({
-    queryKey,
+export function useMarketOpenings(operator: string | undefined) {
+  return useQuery({
+    queryKey: marketOpeningsKey(operator),
     enabled: !!operator,
     queryFn: async ({ signal }) =>
       unwrap(await api.GET('/api/v1/admin/market-openings', { signal })).data,
     refetchInterval: 30_000,
     refetchOnMount: 'always',
   });
-  const failed = openings.isError || readRefusal(client, queryKey);
+}
+
+export function MarketOpenings({
+  operator,
+  openings,
+}: {
+  operator: string | undefined;
+  openings: ReturnType<typeof useMarketOpenings>;
+}) {
+  const client = useQueryClient();
+  const failed = openings.isError || readRefusal(client, marketOpeningsKey(operator));
   return (
     <Card.Root data-testid="admin-market-openings">
       <Card.Body gap="3" minW="0">

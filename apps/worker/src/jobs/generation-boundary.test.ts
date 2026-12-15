@@ -14,6 +14,7 @@ const allowedImports = new Map([
       'clockTimestamp',
       'enqueueAdminAlert',
       'enqueueGenerationFailure',
+      'URGENT_DRAFT_VERSION_SUFFIX',
       'getReleaseSettings',
       'loadSemanticInput',
       'loadSeriesPlanInput',
@@ -267,7 +268,8 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         node.getSourceFile().fileName !== sourceName(entryPoint) ||
         !ts.isCallExpression(call) ||
         call.expression !== node ||
-        call.arguments.map((arg) => arg.getText()).join(',') !== 'tx,runId,refused,urgentRequest' ||
+        call.arguments.map((arg) => arg.getText()).join(',') !==
+          'tx,runId,failureReason,urgentRequest' ||
         !ts.isAwaitExpression(call.parent) ||
         !ts.isExpressionStatement(call.parent.parent) ||
         ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== 'run'
@@ -507,8 +509,8 @@ describe('generation authority (#433)', () => {
     'const write = finishIssueDraft',
     'const write = enqueueGenerationFailure',
     'async function run() { await enqueueGenerationFailure(tx, runId, reply, urgentRequest) }',
-    'async function run() { return await enqueueGenerationFailure(tx, runId, refused, urgentRequest) }',
-    'async function admit() { await enqueueGenerationFailure(tx, runId, refused, urgentRequest) }',
+    'async function run() { return await enqueueGenerationFailure(tx, runId, failureReason, urgentRequest) }',
+    'async function admit() { await enqueueGenerationFailure(tx, runId, failureReason, urgentRequest) }',
     'async function run() { await finishIssueDraft(tx, runId, input) }',
     'async function admit() { await reserveIssueDraft(tx, input.runId, input) }',
     'async function admit() { await planIssueDraft(tx, input.observation, options.fake) }',

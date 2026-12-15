@@ -6,22 +6,22 @@ const { adminAlerts, approvalRequests, draftReviews, issueDraftRuns, markets } =
 const type = 'operations_digest';
 const hourMs = 3_600_000;
 
-/** The scheduled KST slot owns the receipt, even on a delayed retry. Once a
- * newer slot is due, never backfill old counts with today's queue state. */
+/** BullMQ produces the next cron job when the current one starts. On
+ * recovery it can skip several slots. Record only the latest one due. */
 export async function recordOperationsDigest(db: Db, scheduledAt: Date) {
   const ms = scheduledAt.getTime();
-  const hour = scheduledAt.getUTCHours() + 9;
-  if ((hour !== 9 && hour !== 18) || ms % hourMs !== 0) throw new Error('Invalid digest slot');
-  const day = scheduledAt.toISOString().slice(0, 10);
-  const slot = `${day} ${hour === 9 ? '09' : '18'}:00`;
-  const eventKey = `digest:${day}:${hour}`;
-  const end = ms + (hour === 9 ? 9 : 15) * hourMs;
+  if (![0, 9].includes(scheduledAt.getUTCHours()) || ms % hourMs !== 0)
+    throw new Error('Invalid digest slot');
   return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext('buddha:operations_digest'),hashtext(${eventKey}))`,
-    );
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:operations_digest'),1)`);
     const now = Date.now();
-    if (now < ms || now >= end) return false;
+    if (now < ms) return false;
+    // Seoul 09:00 and 18:00 are 00:00 and 09:00 UTC respectively.
+    const current = new Date(now);
+    const hour = current.getUTCHours() < 9 ? 9 : 18;
+    const day = current.toISOString().slice(0, 10);
+    const slot = `${day} ${hour === 9 ? '09' : '18'}:00`;
+    const eventKey = `digest:${day}:${hour}`;
     // An already delivered slot must not acquire new recipients on retry.
     const [prior] = await tx
       .select({ id: adminAlerts.id })

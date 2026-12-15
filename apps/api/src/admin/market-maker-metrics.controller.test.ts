@@ -96,8 +96,12 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       .json<{ data: { marketId: string }[] }>()
       .data.find((row) => row.marketId === marketId);
     expect(item).toBeDefined();
+    const snapshot = adminMarketMakerSchema.parse(control.json<{ data: unknown }>().data);
+    expect(adminMarketMakerMetricsListItemSchema.parse(item).runtime?.controlGeneration).toBe(
+      snapshot.runtime?.controlGeneration,
+    );
     for (const row of [
-      adminMarketMakerSchema.parse(control.json<{ data: unknown }>().data),
+      snapshot,
       adminMarketMakerMetricsSchema.parse(metrics.json<{ data: unknown }>().data),
       adminMarketMakerMetricsListItemSchema.parse(item),
     ]) {
@@ -114,7 +118,7 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       expect(response.statusCode, response.body).toBe(200);
       expect(response.body).toContain(marketId);
       expect(response.body).not.toMatch(
-        /"(operation|trialRequired|incidentKey|trial|trialCap|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
+        /"(operation|controlGeneration|trialRequired|incidentKey|trial|trialCap|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
       );
     }
   }
@@ -122,6 +126,7 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
   it('omits operation for an unmarked runtime and for a marked market with no runtime (#418)', async () => {
     const unmarked = await createOpenedMarket(t.db, { m15Rules: false });
     await expectOperation(unmarked.market.id);
+    await expectPublicOnly(unmarked.market.id);
     const { market } = await createScheduledMarket(t.db, { m15Rules: true });
     for (const url of [`/api/v1/admin/markets/${market.id}/market-maker`, detailPath(market.id)]) {
       const response = await get(url);

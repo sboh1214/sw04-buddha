@@ -427,6 +427,65 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     ]);
   });
 
+  test('표준값 조회 실패 중에 프리셋 목록을 다시 읽어도 입력값과 직접 선택을 유지한다 (#427)', async ({
+    page,
+    admin,
+  }) => {
+    const market = await createDraftMarket(admin, { liquidity: false });
+    const { items } = await dataOf<{ items: LiquidityPreset[] }>(await admin.get(presetsPath));
+    const standard = items.find((row) => row.standard)!;
+    const custom: LiquidityPreset = {
+      ...standard,
+      id: market.id,
+      name: '별도 기준',
+      standard: false,
+      version: 1,
+      createdBy: await accountIdOf(admin),
+      createdAt: '2026-12-01T00:00:00.000Z',
+      settings: { ...TEST_MARKET_LIQUIDITY, supplyCaps: null, trialCap: null },
+    };
+    await signIn(page, adminAccount.email, adminAccount.password);
+    // Simulate an edit from a different tab without writing global presets.
+    let version = 1;
+    await page.route(
+      (url) => url.pathname === presetsPath,
+      (route) =>
+        route.fulfill({
+          json: { data: { items: [standard, { ...custom, version }] } },
+        }),
+    );
+    await page.goto(`/admin/markets/${market.id}`);
+    await page.route(
+      (url) => url.pathname === '/api/v1/admin/release-settings',
+      (route) =>
+        route.fulfill({
+          status: 429,
+          json: { error: { code: 'RATE_LIMITED', message: 'busy' } },
+        }),
+      { times: 1 },
+    );
+    await page.getByTestId('market-liquidity-edit').click();
+    const picker = page.getByTestId('market-liquidity-preset');
+    const retry = page.getByTestId('market-liquidity-defaults-retry');
+    const manual = page.getByTestId('market-liquidity-defaults-manual');
+    const quantity = page.getByTestId('market-liquidity-input-quantity');
+    await picker.selectOption(custom.id);
+    await quantity.fill('17');
+    await expect(retry).toBeEnabled();
+    await expect(manual).toHaveText(copy.liquidityPresetKeepValues);
+    version = 2;
+    await page.getByTestId('market-liquidity-preset-refresh').click();
+    await expect(picker).toHaveValue('');
+    await expect(quantity).toHaveValue('17');
+    await manual.click();
+    await expect(picker).toHaveValue(standard.id);
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(quantity).toHaveValue('17');
+    await page.getByTestId('market-liquidity-dialog-cancel').click();
+    expect((await read(admin, market.id)).liquidity.current).toBeNull();
+  });
+
   test('프리셋으로 저장한 설정은 새 버전과 보관 뒤에도 변경 사유와 검수 경고를 유지한다 (#427)', async ({
     page,
     admin,
@@ -562,6 +621,7 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await row.locator('summary').click();
     await expect(row.getByTestId(`liquidity-preset-${id}-v1`)).toContainText(first.reason);
     await expect(row.getByTestId(`liquidity-preset-${id}-v2`)).toContainText(second.reason);
+    await expect(row.getByTestId(`liquidity-preset-${id}-v2`)).toContainText(operator);
     expect((await read(admin, market.id)).liquidity).toEqual(pinned);
 
     await row.getByTestId(`liquidity-preset-archive-${id}`).click();

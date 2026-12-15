@@ -136,6 +136,9 @@ describe('operations alerts (#450)', () => {
 
   it('does not infer refusal from a malformed provider response or accept raw errors', () => {
     expect(
+      inbox('generation_failed', { kind: 'draft', urgent: true, reason: 'draft_rejected' }).details,
+    ).toContain(copy.adminAlertsDraftRejected);
+    expect(
       inbox('generation_failed', {
         kind: 'draft',
         urgent: false,

@@ -187,6 +187,68 @@ test('봇 운영 목록에서 합계·위험과 선택한 시장의 정지·재�
   await expect(page).toHaveURL('/admin/market-makers');
 });
 
+test('앞선 정지 응답이 늦어도 새 재개 사유를 유지하고 권한 거절 시에는 폐기한다 (#428) @market-maker-quotes', async ({
+  page,
+  admin,
+}) => {
+  const market = await createDraftMarket(admin);
+  await openThroughReview(admin, market.id);
+  const root = `/api/v1/admin/markets/${market.id}/market-maker`;
+  const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
+  expect(opened.operation).toBeUndefined();
+  await signIn(page, adminAccount.email, adminAccount.password);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let sent = false;
+  await page.route(
+    (url) => url.pathname === `${root}/switch`,
+    async (route) => {
+      if (sent)
+        return route.fulfill({
+          status: 403,
+          json: { error: { code: 'FORBIDDEN', message: 'role revoked' } },
+        });
+      sent = true;
+      const response = await route.fetch();
+      await gate;
+      return route.fulfill({ response });
+    },
+  );
+  await page.goto('/admin/market-makers');
+  const row = page.getByTestId(`maker-metrics-market-${market.id}`);
+  const confirm = page.getByTestId('maker-control-request-dialog-confirm');
+  const reason = page.getByTestId('maker-control-reason');
+  const resume = row.getByTestId('maker-console-resume');
+  try {
+    await row.getByTestId('maker-console-stop').click();
+    await reason.fill('목록이 먼저 정지를 확인합니다.');
+    await confirm.click();
+    // The regular console polls see the committed stop while the POST is held.
+    await expect(resume).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('maker-console-check-cancel').click();
+    await resume.click();
+    const draft = '새 확인창에 입력한 사유입니다.';
+    await reason.fill(draft);
+    const refreshed = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === '/api/v1/admin/market-makers/overview',
+    );
+    release();
+    await refreshed;
+    await expect(reason).toHaveValue(draft);
+    await confirm.click();
+    await expect(page.getByText(copy.adminOnly, { exact: true })).toBeVisible();
+    await expect(reason).toHaveCount(0);
+    await page.getByRole('button', { name: copy.retry, exact: true }).click();
+    await resume.click();
+    await expect(reason).toHaveValue('');
+    await expect(confirm).toBeDisabled();
+  } finally {
+    release();
+  }
+});
+
 test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한다 (#428) @market-maker-quotes', async ({
   page,
   admin,
@@ -214,6 +276,7 @@ test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한�
       const item = body.data.find((r) => r.marketId === market.id)!;
       item.operation = maker.operation;
       item.operationControlGeneration = maker.runtime!.controlGeneration;
+      item.runtime!.controlGeneration = maker.runtime!.controlGeneration;
       item.asOf = maker.operationAsOf!;
       await route.fulfill({ response, json: body });
     },

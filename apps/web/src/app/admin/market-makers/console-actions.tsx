@@ -31,7 +31,7 @@ const stageReady = (row: Row) => row.risk.kind === 'ready' && row.risk.stageStat
 export function consoleActions(row: Row): { action: Action; eligible: boolean }[] {
   const { status, runtime, operation } = row;
   if (
-    !runtime ||
+    !runtime?.controlGeneration ||
     row.configVersion === null ||
     (status !== 'open' && status !== 'paused') ||
     operation?.state === 'ended'
@@ -127,8 +127,12 @@ export function consoleSnapshot(
     current.marketId !== row.marketId ||
     maker.marketId !== row.marketId ||
     row.status !== current.status ||
+    maker.readiness.blockers.includes('market_not_open') !== (row.status !== 'open') ||
     row.configVersion !== current.configVersion ||
     row.configVersion !== maker.config.version ||
+    !row.runtime?.controlGeneration ||
+    row.runtime.controlGeneration !== current.runtime?.controlGeneration ||
+    row.runtime.controlGeneration !== maker.runtime.controlGeneration ||
     row.operationControlGeneration !== current.operationControlGeneration ||
     (row.operationControlGeneration !== undefined &&
       row.operationControlGeneration !== maker.runtime.controlGeneration) ||
@@ -158,28 +162,48 @@ export function consoleSnapshot(
   return read(row) && read(current);
 }
 
+/** A failed read is undefined. A successful list without the selected
+ * market is null. Check each available response against the original
+ * pair even while the other read is down. Only two good reads can enable
+ * confirmation, but either one can discard an obsolete draft. */
+export function consoleDialogState(
+  target: ConsoleTarget,
+  current: Row | null | undefined,
+  detail: AdminMarketMaker | undefined,
+  base: AdminMarketMaker | undefined,
+) {
+  const checked =
+    current === null ? undefined : consoleSnapshot(target, current ?? target.row, detail ?? base);
+  const snapshot = current && detail ? checked : undefined;
+  return { snapshot, base: checked ? (base ?? snapshot) : undefined };
+}
+
 export function ConsoleActionDialog({
   target,
   current,
   query,
   close,
+  deny,
   refresh,
 }: {
   target: ConsoleTarget;
-  current: Row | undefined;
+  current: Row | null | undefined;
   query: ReturnType<typeof useAdminMarketMaker>;
   close: () => void;
+  deny: () => void;
   refresh: () => void;
 }) {
   const { row, action } = target;
   const failed = query.isError;
   const ready = query.isFetchedAfterMount && !failed;
-  const snapshot = consoleSnapshot(target, current, ready ? query.data : undefined);
-  const [base, setBase] = useState<AdminMarketMaker>();
-  if (!base && snapshot) setBase(snapshot);
-  // Positive evidence of a changed target also discards the old reason if
-  // the operation later returns to the same state. Network failures only block.
-  if (base && ready && current && !snapshot) setBase(undefined);
+  const [held, setHeld] = useState<AdminMarketMaker>();
+  const { snapshot, base } = consoleDialogState(
+    target,
+    current,
+    ready ? query.data : undefined,
+    held,
+  );
+  if (base !== held) setHeld(base);
   const retry = () => {
     refresh();
     void query.refetch();
@@ -234,10 +258,11 @@ export function ConsoleActionDialog({
     );
   }
   return (
-    <CurrentMakerOperation.Provider value={current && observed(current)}>
+    <CurrentMakerOperation.Provider value={current ? observed(current) : undefined}>
       {action === 'trial' || action === 'expand' ? (
         <TrialDialog
           notice={notice}
+          onDenied={deny}
           base={base}
           current={snapshot}
           action={action}
@@ -246,6 +271,7 @@ export function ConsoleActionDialog({
       ) : (
         <RequestDialogBody
           notice={notice}
+          onDenied={deny}
           current={query}
           target={{ kind: 'request', action, maker: base }}
           blocked={!snapshot}

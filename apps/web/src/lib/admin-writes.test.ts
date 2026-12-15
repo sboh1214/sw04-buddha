@@ -296,8 +296,8 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       '../app/admin/calendar/admin-calendar.tsx': 5,
       '../app/admin/treasury/treasury-dialogs.tsx': 2,
       '../app/admin/treasury/admin-treasury.tsx': 1,
-      // 저장, the button opening the dialog, the fields and the 'M15 운영 규칙' checkbox (#410)
-      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 5,
+      // 저장, opening the dialog, fields, M15 checkbox, preset and manual recovery (#427)
+      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 6,
       '../app/admin/audit-failures/reconciliation-correction-dialogs.tsx': 3,
       // 확인함, and the button that opens its dialog
       '../app/admin/moderation/link-flags/admin-link-flags.tsx': 2,
@@ -570,7 +570,10 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       fieldsets: 1,
     },
     '../app/admin/markets/admin-markets.tsx': {
-      keys: ["<CreateMarketCard key={operatorId ?? ''} />"],
+      keys: [
+        '<MarketEmergency key={`emergency-${operatorId}`}',
+        "<CreateMarketCard key={operatorId ?? ''} />",
+      ],
       fieldsets: 1,
     },
     // The edit form, and with it the open market's confirmation

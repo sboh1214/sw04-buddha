@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import * as db from '@buddha/db';
 import {
   attachIssue,
   changeDraftGeneration,
@@ -282,9 +283,10 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
         .set({ startedAt: new Date(), reviewerId: adminId })
         .where(eq(schema.draftReviews.runId, runId));
       expect(await digest(morning)).toBe(false);
-      clock.mockReturnValue(evening.getTime());
-      expect(await digest(morning)).toBe(false);
-      expect(await digest(evening)).toBe(true);
+      clock.mockReturnValue(evening.getTime() + 5 * 60000);
+      // A delayed morning iteration runs at 18:05 after a worker outage.
+      expect(await digest(morning)).toBe(true);
+      expect(await digest(evening)).toBe(false);
       const receipts = await t.db
         .select()
         .from(schema.adminAlerts)
@@ -592,6 +594,67 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     });
     expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
       { alertId: alerts[0]!.id, recipientId: adminId, channel: 'sms', status: 'pending' },
+    ]);
+  });
+
+  it('keeps urgent dispatch provenance across recovery before the request attaches its results', async () => {
+    const { observation } = await observe();
+    expect((await readIssueQueue(t.db, observation.issueId))[0]?.urgent).toBe(false);
+    const id = randomUUID();
+    const late = Promise.withResolvers<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(late.promise);
+    // Age the reservation before insert, since the receipt is immutable.
+    const admission = vi
+      .spyOn(db, 'clockTimestamp')
+      .mockResolvedValue(new Date(Date.now() - 16 * 60_000));
+    const pending = runIssueDraft(t.db, id, mocked, observation, active, true);
+    try {
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      expect(await receipts()).toMatchObject([
+        { id, promptVersion: 'draft-v2-urgent', status: 'running' },
+      ]);
+      expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
+      await recoverAbandonedDrafts(t.db);
+      await recoverAbandonedDrafts(t.db);
+    } finally {
+      admission.mockRestore();
+      late.resolve(reply(candidate(categoryId)));
+      await pending;
+    }
+    expect(await pending).toEqual({ runId: id, status: 'provider_error' });
+    expect(await run(observation, id)).toEqual({ runId: id, status: 'provider_error' });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await markets()).toEqual([]);
+    expect(await receipts()).toMatchObject([
+      { id, status: 'provider_error', costUsdE7: null, reservedUsdE7: 40_204_800n },
+    ]);
+    const alerts = await t.db.select().from(schema.adminAlerts);
+    expect(alerts).toMatchObject([
+      {
+        type: 'generation_failed',
+        eventKey: 'claude:' + id,
+        urgency: 'urgent',
+        params: { kind: 'draft', urgent: true, reason: 'provider_error' },
+      },
+    ]);
+    expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+      { alertId: alerts[0]!.id, recipientId: adminId, channel: 'sms', status: 'pending' },
+    ]);
+  });
+
+  it('identifies malformed provider output separately from rejection at local settlement', async () => {
+    const { observation } = await observe();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      reply({ ...candidate(categoryId), tags: ['a', 'b', 'c', 'd', 'e', 'f'] }),
+    );
+    const { runId, status } = await run(observation);
+    expect(status).toBe('invalid_response');
+    expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+      {
+        type: 'generation_failed',
+        eventKey: 'claude:' + runId,
+        params: { kind: 'draft', urgent: false, reason: 'invalid_response' },
+      },
     ]);
   });
 
@@ -936,6 +999,13 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
       });
       const result = await run(observation);
       expect(result.status).toBe('invalid_response');
+      expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+        {
+          type: 'generation_failed',
+          eventKey: 'claude:' + result.runId,
+          params: { kind: 'draft', urgent: false, reason: 'draft_rejected' },
+        },
+      ]);
       expect(await receipts()).toMatchObject([
         { status: 'invalid_response', result: null, costUsdE7: claudeCostUsdE7(opus, 300, 150) },
       ]);

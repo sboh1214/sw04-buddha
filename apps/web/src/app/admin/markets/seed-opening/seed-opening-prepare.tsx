@@ -21,7 +21,7 @@ import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { liquidityPresetsKey, usePresetSelection } from '@/hooks/use-liquidity-presets';
 import { presetRef, presetForm, presetDifferences } from '@/lib/liquidity-presets';
-import { PresetRecord, PresetSelector } from '../liquidity-preset';
+import { PresetDefaultsRecovery, PresetRecord, PresetSelector } from '../liquidity-preset';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { useTreasury } from '@/hooks/use-treasury';
 import { type SeedOpeningPrepareResult, api, unwrap } from '@/lib/api';
@@ -340,29 +340,16 @@ function PrepareForm({
                 testId="seed-opening-preset"
                 apply={(row) => setForm(presetForm(row, labels))}
               />
-              {selected?.standard && defaults.isError && (
-                <Stack gap="1">
-                  <Text role="alert">{copy.marketLiquidityDefaultsFailed}</Text>
-                  <Button
-                    variant="outline"
-                    type="button"
-                    disabled={defaults.isFetching}
-                    onClick={() => void defaults.refetch()}
-                  >
-                    {copy.retry}
-                  </Button>
-                  {form === null && (
-                    <Button
-                      variant="outline"
-                      type="button"
-                      onClick={() => setForm(liquidityInitialForm(null, []))}
-                    >
-                      {copy.marketLiquidityDefaultsManual}
-                    </Button>
-                  )}
-                </Stack>
+              {defaults.isError && (
+                <PresetDefaultsRecovery
+                  defaults={defaults}
+                  selection={selection}
+                  hasForm={form !== null}
+                  setForm={setForm}
+                  disabled={running || confirming !== null}
+                />
               )}
-              {form !== null && selected?.standard !== false && (
+              {form !== null && selected?.standard && (
                 <LiquidityDefaultNotice sources={form.sources} />
               )}
             </Stack>

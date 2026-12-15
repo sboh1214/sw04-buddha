@@ -94,6 +94,8 @@ export function operationsAlert({
       if (type === 'generation_failed') {
         if (reason === 'provider_error') lines.push(copy.adminAlertsProviderError);
         if (reason === 'invalid_response') lines.push(copy.adminAlertsInvalidResponse);
+        if (reason === 'draft_rejected' && params.kind === 'draft')
+          lines.push(copy.adminAlertsDraftRejected);
       }
       return {
         title:

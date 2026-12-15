@@ -26,6 +26,9 @@ it('keeps historical research and the unmarked-market trace byte-identical (#430
   const expected = JSON.parse(
     readFileSync(join(root, 'docs/research/430-market-maker-policy/history-sha256.json'), 'utf8'),
   ) as Record<string, string>;
+  expect(Object.keys(expected).filter((path) => path.startsWith('docs/research/'))).toHaveLength(
+    35,
+  );
   const actual = folders.flatMap((name) => files(`docs/research/${name}`));
   actual.push('apps/worker/src/jobs/market-maker-same-behaviour.golden.json');
   expect(actual.sort()).toEqual(Object.keys(expected).sort());

@@ -77,7 +77,7 @@ function clientFor(operator = 'admin-a') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryOnMount: false } },
   });
-  client.setQueryData(['me'], { id: operator });
+  client.setQueryData(['me'], { id: operator, profile: { role: 'admin' } });
   client.setQueryData(liquidityPresetsKey(operator), [standard]);
   return client;
 }
@@ -198,6 +198,21 @@ describe('first liquidity form suggestions', () => {
       client.clear();
     }
   });
+  it('drops the editor on a same-account demotion even when the preset read succeeded', () => {
+    const client = clientFor();
+    try {
+      client.setQueryData(liquidityDefaultsKey('admin-a'), defaults);
+      expect(byTestId(draw(client), 'market-liquidity-preset-refresh')?.text).toBe(
+        copy.liquidityPresetRefresh,
+      );
+      client.setQueryData(['me'], { id: 'admin-a', profile: { role: 'user' } });
+      const html = draw(client);
+      expect(byTestId(html, 'market-liquidity-preset')).toBeUndefined();
+      expect(byTestId(html, 'market-liquidity-input-budgetCoin')).toBeUndefined();
+    } finally {
+      client.clear();
+    }
+  });
   it('drops the editor when a refetch revokes access for the current account', () => {
     const client = clientFor();
     try {
@@ -241,7 +256,7 @@ describe('first liquidity form suggestions', () => {
       ).rejects.toBe(error);
       const html = draw(client);
       expect(html).toContain(copy.marketLiquidityDefaultsFailed);
-      expect(html).toContain(copy.retry);
+      expect(byTestId(html, 'market-liquidity-defaults-retry')?.text).toBe(copy.retry);
       expect(html).toContain(copy.marketLiquidityDefaultsManual);
       expect(byTestId(html, 'market-liquidity-defaults')).toBeUndefined();
       expect(byTestId(html, 'confirm')?.attributes).toHaveProperty('disabled');

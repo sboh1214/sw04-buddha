@@ -1226,6 +1226,8 @@ export const copy = {
   liquidityPresets: '유동성 프리셋',
   liquidityPreset: '프리셋',
   liquidityPresetManage: '프리셋 관리 열기 (새 창)',
+  liquidityPresetRefresh: '프리셋 목록 새로고침',
+  liquidityPresetKeepValues: '입력값을 유지하고 표준 프리셋 선택',
   liquidityPresetHint:
     '프리셋을 고르면 여섯 값이 바뀝니다. 빈칸은 직접 입력해 주세요. M15 운영 규칙은 별도로 선택합니다.',
   liquidityPresetApply: '선택한 값 다시 채우기',
@@ -3890,6 +3892,7 @@ export const copy = {
   adminAlertsWeeklyPlans: '주간 편성안',
   adminAlertsProviderError: 'Claude 요청을 완료하지 못했습니다.',
   adminAlertsInvalidResponse: 'Claude 응답이 예상한 형식과 맞지 않습니다.',
+  adminAlertsDraftRejected: '응답을 받은 뒤 초안 저장 조건을 충족하지 못했습니다.',
   adminAlertsClaudeBudget: 'Claude 비용 상한',
   adminAlertsClaudeDaily: '하루 비용 상한',
   adminAlertsClaudeMonthly: '월 비용 상한',
