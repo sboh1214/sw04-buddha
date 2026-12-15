@@ -10951,14 +10951,14 @@ export type components = {
             /** @enum {string} */
             kind: "link" | "keyword";
             /** @enum {string|null} */
-            reason: "no_match" | "collection_failed" | "unavailable" | "draft_failed" | "budget_blocked" | "not_approved" | "expired" | "outside_hours" | "review_required" | "same_question" | "result_known" | "insufficient" | "queue_failed" | "not_authorized" | "no_draft" | null;
+            reason: "no_match" | "collection_failed" | "archive_pending" | "unavailable" | "draft_failed" | "budget_blocked" | "not_approved" | "expired" | "outside_hours" | "review_required" | "same_question" | "result_known" | "insufficient" | "queue_failed" | "not_authorized" | "no_draft" | null;
             results: {
                 /** Format: uuid */
                 generatedMarketId: string | null;
                 /** Format: uuid */
                 issueId: string;
                 /** @enum {string|null} */
-                reason: "no_match" | "collection_failed" | "unavailable" | "draft_failed" | "budget_blocked" | "not_approved" | "expired" | "outside_hours" | "review_required" | "same_question" | "result_known" | "insufficient" | "queue_failed" | "not_authorized" | "no_draft" | null;
+                reason: "no_match" | "collection_failed" | "archive_pending" | "unavailable" | "draft_failed" | "budget_blocked" | "not_approved" | "expired" | "outside_hours" | "review_required" | "same_question" | "result_known" | "insufficient" | "queue_failed" | "not_authorized" | "no_draft" | null;
                 title: string;
             }[];
             /** @enum {string} */

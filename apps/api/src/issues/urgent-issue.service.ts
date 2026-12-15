@@ -16,7 +16,7 @@ import type {
   UrgentIssueRequest,
   WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
@@ -28,6 +28,8 @@ const {
   urgentIssueResults: results,
   issueQuestionDismissals: dismissals,
   issueGroups,
+  issueEvidence,
+  issueDraftRuns,
   markets,
   collectedItems,
   adminActions,
@@ -51,17 +53,46 @@ async function history(
       finishedAt: requests.finishedAt,
       reason: requests.reason,
       expired: sql<boolean>`${staleUrgentRequest}`,
+      matchedIssue: issueEvidence.issueId,
+      matchedTitle: collectedItems.title,
+      activeDraft: markets.id,
     })
     .from(requests)
+    // An archived link can become evidence on a later feed pass. Resolve by
+    // exact item only, before limiting history. One membership per item and
+    // one active draft per issue keep this at one row per immutable receipt.
+    .leftJoin(
+      issueEvidence,
+      and(
+        eq(issueEvidence.itemId, requests.deferredItemId),
+        issueId ? eq(issueEvidence.issueId, issueId) : undefined,
+      ),
+    )
+    .leftJoin(issueGroups, eq(issueGroups.id, issueEvidence.issueId))
+    .leftJoin(collectedItems, eq(collectedItems.id, issueGroups.leadItemId))
+    .leftJoin(
+      issueDraftRuns,
+      and(
+        eq(issueDraftRuns.issueId, issueEvidence.issueId),
+        eq(issueDraftRuns.lifecycle, 'active'),
+      ),
+    )
+    .leftJoin(
+      markets,
+      and(eq(markets.id, issueDraftRuns.marketId), inArray(markets.status, ['draft', 'review'])),
+    )
     .where(
       'adminId' in scope
         ? eq(requests.adminId, scope.adminId)
-        : inArray(
-            requests.id,
-            tx
-              .select({ id: results.requestId })
-              .from(results)
-              .where(eq(results.issueId, scope.issueId)),
+        : or(
+            isNotNull(issueEvidence.issueId),
+            inArray(
+              requests.id,
+              tx
+                .select({ id: results.requestId })
+                .from(results)
+                .where(eq(results.issueId, scope.issueId)),
+            ),
           ),
     )
     .orderBy(desc(requests.createdAt), desc(requests.id))
@@ -89,27 +120,39 @@ async function history(
     )
     .orderBy(results.issueId);
   return rows.map((row) => {
-    const reason = row.finishedAt ? row.reason : row.expired ? 'expired' : null;
+    const match =
+      row.matchedIssue && row.matchedTitle
+        ? {
+            issueId: row.matchedIssue,
+            title: row.matchedTitle,
+            generatedMarketId: row.activeDraft,
+            reason: row.activeDraft ? null : ('no_draft' as const),
+          }
+        : null;
+    const reason = match ? null : row.finishedAt ? row.reason : row.expired ? 'expired' : null;
     return {
       id: row.id,
       kind: row.kind,
       createdAt: row.createdAt.toISOString(),
       reason,
-      status: reason
-        ? 'failed'
-        : row.finishedAt
-          ? 'finished'
-          : row.claimedAt
-            ? 'running'
-            : 'queued',
-      results: outcomes
-        .filter((result) => result.requestId === row.id)
-        .map(({ issueId, title, generatedMarketId, reason }) => ({
-          issueId,
-          title,
-          generatedMarketId,
-          reason,
-        })),
+      status:
+        reason && reason !== 'archive_pending'
+          ? 'failed'
+          : row.finishedAt
+            ? 'finished'
+            : row.claimedAt
+              ? 'running'
+              : 'queued',
+      results: match
+        ? [match]
+        : outcomes
+            .filter((result) => result.requestId === row.id)
+            .map(({ issueId, title, generatedMarketId, reason }) => ({
+              issueId,
+              title,
+              generatedMarketId,
+              reason,
+            })),
     };
   });
 }

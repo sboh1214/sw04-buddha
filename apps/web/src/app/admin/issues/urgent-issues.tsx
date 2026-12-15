@@ -44,6 +44,23 @@ import { api, isApiError, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { marketReviewScreenPath } from '@/lib/market-review';
 
+function partialCollection(request: UrgentIssueRequest) {
+  return request.reason === 'collection_failed' && request.results.length > 0;
+}
+
+function receiptReason(request: UrgentIssueRequest) {
+  if (partialCollection(request)) return copy.adminIssueCollectionPartial;
+  return request.reason && URGENT_REASON_LABEL[request.reason];
+}
+
+function RequestStatus({ request }: { request: UrgentIssueRequest }) {
+  if (partialCollection(request))
+    return <Badge colorPalette="orange">{copy.adminIssuePartlyFinished}</Badge>;
+  const color =
+    request.status === 'failed' ? 'red' : request.status === 'finished' ? 'green' : 'orange';
+  return <Badge colorPalette={color}>{URGENT_STATUS_LABEL[request.status]}</Badge>;
+}
+
 function UrgentHistory({
   requests,
   issueId,
@@ -68,21 +85,11 @@ function UrgentHistory({
           data-testid={`urgent-request-${request.id}`}
         >
           <HStack flexWrap="wrap" gap="2">
-            <Badge
-              colorPalette={
-                request.status === 'failed'
-                  ? 'red'
-                  : request.status === 'finished'
-                    ? 'green'
-                    : 'orange'
-              }
-            >
-              {URGENT_STATUS_LABEL[request.status]}
-            </Badge>
+            <RequestStatus request={request} />
             <Text>{request.kind === 'link' ? copy.adminIssueLink : copy.adminIssueKeyword}</Text>
             <Text color="fg.muted">{formatKst(request.createdAt)}</Text>
           </HStack>
-          {request.reason && <Text>{URGENT_REASON_LABEL[request.reason]}</Text>}
+          {request.reason && <Text>{receiptReason(request)}</Text>}
           {request.results
             .filter((row) => !issueId || row.issueId === issueId)
             .map((row) => (
@@ -110,11 +117,10 @@ function UrgentHistory({
 
 // Only the operator's receipt list exposes queued/running work. The issue
 // history gets its first row when a worker commits the result and finishes.
-function useUrgentReceipts(operatorId: string, offset: number, detail?: AdminIssueDetail) {
-  const client = useQueryClient();
-  const key = urgentIssuesKey(operatorId);
-  const recent = useQuery({
-    queryKey: key,
+export function useUrgentReceipts(operatorId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: urgentIssuesKey(operatorId),
+    enabled,
     queryFn: async ({ signal }) =>
       unwrap(await api.GET('/api/v1/admin/issues/urgent', { signal })).data,
     gcTime: 0,
@@ -122,56 +128,97 @@ function useUrgentReceipts(operatorId: string, offset: number, detail?: AdminIss
     refetchInterval: ({ state }) =>
       state.status === 'error' ? false : urgentPollDelay(state.data?.requests),
   });
+}
+
+type Receipts = ReturnType<typeof useUrgentReceipts>;
+
+export function accessDenied(error: unknown) {
+  return (
+    isApiError(error) &&
+    (error.status === 401 || error.status === 403 || error.code === 'ONBOARDING_REQUIRED')
+  );
+}
+
+// Start tracking with the loaded detail as the baseline. A failed read keeps the
+// previous baseline so a manual retry can still notice the completion.
+function useUrgentRefresh(
+  recent: Receipts,
+  operatorId: string,
+  offset: number,
+  detail?: AdminIssueDetail,
+) {
+  const client = useQueryClient();
   // Refresh the visible screen without replacing an open decision's evidence.
   const issueId = detail?.issue.id;
   const tracker = useRef(urgentCompletionTracker(detail));
   const submitting = () => tracker.current.submitting();
   useEffect(() => {
-    if (recent.data && tracker.current.hasNewCompletion(recent.data.requests)) {
+    if (recent.isSuccess && tracker.current.hasNewCompletion(recent.data.requests)) {
       const queryKey = issueId
         ? issueDetailKey(operatorId, issueId)
         : issueQueueKey(operatorId, offset);
       void client.invalidateQueries({ queryKey, exact: true });
     }
-  }, [client, recent.data, offset, operatorId, issueId]);
-  const denied =
-    (isApiError(recent.error) && [401, 403].includes(recent.error.status)) ||
-    isApiError(recent.error, 'ONBOARDING_REQUIRED');
-  useEffect(() => {
-    if (denied) void refreshOwnMe(client, operatorId);
-  }, [client, denied, operatorId]);
-  return { recent, denied, submitting };
+  }, [client, recent.data, recent.isSuccess, offset, operatorId, issueId]);
+  return submitting;
 }
 
 export function IssueRequestHistory({
+  recent,
   operatorId,
   detail,
 }: {
+  recent: Receipts;
   operatorId: string;
   detail: AdminIssueDetail;
 }) {
-  useUrgentReceipts(operatorId, 0, detail);
-  // Watch even when this is the first ever collection for this issue.
-  if (!detail.requests.length) return null;
+  useUrgentRefresh(recent, operatorId, 0, detail);
+  // A first collection can still be running before the issue has any history.
+  if (!detail.requests.length && !recent.isError) return null;
   return (
     <Stack gap="2">
       <Heading as="h4" size="md">
         {copy.adminIssueRequests}
       </Heading>
-      <UrgentHistory requests={detail.requests} issueId={detail.issue.id} />
+      {recent.isError && (
+        <Alert.Root role="alert" status="error">
+          <Alert.Indicator />
+          <Alert.Content>{issueFailure(recent.error)}</Alert.Content>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="issue-receipts-retry"
+            onClick={() => void recent.refetch()}
+            loading={recent.isFetching}
+          >
+            {copy.adminIssueRequestsReload}
+          </Button>
+        </Alert.Root>
+      )}
+      {detail.requests.length > 0 && (
+        <UrgentHistory requests={detail.requests} issueId={detail.issue.id} />
+      )}
     </Stack>
   );
 }
 
-export function UrgentIssues({ operatorId, offset }: { operatorId: string; offset: number }) {
-  const { recent, denied, submitting } = useUrgentReceipts(operatorId, offset);
+export function UrgentIssues({
+  recent,
+  operatorId,
+  offset,
+}: {
+  recent: Receipts;
+  operatorId: string;
+  offset: number;
+}) {
+  const submitting = useUrgentRefresh(recent, operatorId, offset);
   return (
     <Card.Root data-testid="urgent-issues">
       <Card.Body gap="3" minW="0">
         <Heading as="h4" size="md">
           {copy.adminIssueIntake}
         </Heading>
-        {!denied && <UrgentInput key={operatorId} submitting={submitting} />}
+        <UrgentInput key={operatorId} submitting={submitting} />
         <HStack flexWrap="wrap" justify="space-between">
           <Heading as="h4" size="sm">
             {copy.adminIssueMyRequests}
@@ -237,10 +284,8 @@ function UrgentInput({ submitting }: { submitting: () => void }) {
       setInput('');
       if (request.status === 'failed') {
         toaster.create({
-          type: 'error',
-          title: request.reason
-            ? URGENT_REASON_LABEL[request.reason]
-            : copy.adminIssueRequestFailed,
+          type: partialCollection(request) ? 'warning' : 'error',
+          title: receiptReason(request) ?? copy.adminIssueRequestFailed,
         });
       } else {
         toaster.create({ type: 'success', title: copy.adminIssueCollectedRequest });
@@ -253,8 +298,7 @@ function UrgentInput({ submitting }: { submitting: () => void }) {
         title: isApiError(error, 'VALIDATION_ERROR') ? invalid : issueFailure(error),
       });
       if (!operatorId || sessionChanged(error)) return;
-      if (isApiError(error) && (error.status === 403 || error.code === 'ONBOARDING_REQUIRED'))
-        await refreshOwnMe(client, operatorId);
+      if (accessDenied(error)) await refreshOwnMe(client, operatorId);
       // Re-read a possible receipt before the operator retries an ambiguous write.
       await refreshReceipts();
     },

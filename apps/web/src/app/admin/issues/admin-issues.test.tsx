@@ -377,6 +377,89 @@ describe('urgent requests and issue details (#443)', () => {
     expect(byTestId(html, 'urgent-result-' + id)?.text).toContain(copy.adminGeneratedIssueLink);
   });
 
+  const receiptFailure = (error: ApiError, data: AdminIssueDetail | AdminIssueQueue) =>
+    renderWithQueries(
+      'issue' in data ? <AdminIssues id={id} /> : <AdminIssues />,
+      [
+        [ME_QUERY_KEY, me],
+        ['issue' in data ? detailKey : key, data],
+        [recentKey, { requests: [pending] }],
+      ],
+      (client) =>
+        client
+          .getQueryCache()
+          .find({ queryKey: recentKey, exact: true })
+          ?.setState({ status: 'error', error }),
+    );
+
+  it('offers receipt retry after a failed poll even before the first issue result', () => {
+    const failure = new ApiError(503, { code: 'INTERNAL', message: 'raw upstream failure' });
+    const empty = { ...detail, requests: [] };
+    for (const data of [empty, detail]) {
+      const html = receiptFailure(failure, data);
+      expect(byTestId(html, 'issue-receipts-retry')?.text).toBe(copy.adminIssueRequestsReload);
+      expect(html).toContain(copy.errUnknown);
+      expect(html).not.toContain('raw upstream failure');
+      expect(html).not.toContain(copy.adminIssueRequestsEmpty);
+      expect(html).toContain(item.title);
+      expect(Boolean(byTestId(html, 'urgent-result-' + id))).toBe(data.requests.length > 0);
+    }
+    const watcher = urgentCompletionTracker(empty);
+    expect(watcher.hasNewCompletion([pending])).toBe(false);
+    expect(watcher.hasNewCompletion([complete])).toBe(true);
+    expect(watcher.hasNewCompletion([complete])).toBe(false);
+    expect(byTestId(drawDetail(), 'issue-receipts-retry')).toBeUndefined();
+  });
+
+  it('hides evidence, history and actions on a denied receipt read on either screen', () => {
+    for (const error of [
+      new ApiError(401, undefined),
+      new ApiError(403, undefined),
+      new ApiError(409, { code: 'ONBOARDING_REQUIRED', message: 'consent' }),
+    ]) {
+      for (const data of [detail, queue]) {
+        const html = receiptFailure(error, data);
+        expect(html).toContain(issueFailure(error));
+        expect(html).not.toContain(item.title);
+        expect(html).not.toContain(candidate.title);
+        expect(byTestId(html, 'urgent-send')).toBeUndefined();
+        expect(byTestId(html, 'urgent-request-' + complete.id)).toBeUndefined();
+        expect(byTestId(html, 'issue-receipts-retry')).toBeUndefined();
+      }
+    }
+  });
+
+  it('distinguishes partial collection from total failure and keeps each result visible', () => {
+    const partial: UrgentIssueRequest = {
+      ...complete,
+      status: 'failed',
+      reason: 'collection_failed',
+    };
+    for (const html of [
+      drawDetail({ ...detail, requests: [partial] }),
+      renderWithQueries(<AdminIssues />, [
+        [ME_QUERY_KEY, me],
+        [key, queue],
+        [recentKey, { requests: [partial] }],
+      ]),
+    ]) {
+      const row = byTestId(html, 'urgent-request-' + partial.id)?.text;
+      expect(row).toContain(copy.adminIssuePartlyFinished);
+      expect(row).toContain(copy.adminIssueCollectionPartial);
+      expect(row).not.toContain(copy.adminIssueRequestFailed);
+      expect(row).not.toContain(copy.adminIssueCollectionFailed);
+      expect(byTestId(html, 'urgent-result-' + id)?.text).toContain(copy.adminIssueSameQuestion);
+    }
+    const failed = renderWithQueries(<AdminIssues />, [
+      [ME_QUERY_KEY, me],
+      [key, queue],
+      [recentKey, { requests: [{ ...partial, results: [] }] }],
+    ]);
+    expect(failed).toContain(copy.adminIssueRequestFailed);
+    expect(failed).toContain(copy.adminIssueCollectionFailed);
+    expect(failed).not.toContain(copy.adminIssueCollectionPartial);
+  });
+
   it('shows result links, fixed reasons and no raw input on the work list', () => {
     const completed = {
       ...complete,

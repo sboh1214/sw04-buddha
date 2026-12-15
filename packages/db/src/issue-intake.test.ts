@@ -22,6 +22,8 @@ import {
   issueStageDecisions,
   markets,
   sourceArticleApprovals,
+  urgentIssueRequests,
+  urgentIssueResults,
 } from './schema/index.js';
 import { createCategory, createMarket, createUser } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
@@ -768,6 +770,21 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     expect(await readIssueQueue(t.db, id)).toMatchObject([{ urgent: false }]);
     await observe('admin', 2);
     await observe('admin', 3);
+    // A raw observation may precede expiry. Only a committed match is urgent.
+    expect(await readIssueQueue(t.db, id)).toMatchObject([{ urgent: false }]);
+    const { user } = await createUser(t.db, { role: 'admin' });
+    const [request] = await t.db
+      .insert(urgentIssueRequests)
+      .values({
+        adminId: user.id,
+        kind: 'link',
+        claimedAt: minutesLater(2),
+        finishedAt: minutesLater(3),
+      })
+      .returning();
+    await t.db
+      .insert(urgentIssueResults)
+      .values({ requestId: request!.id, issueId: id, reason: 'not_approved' });
     expect(await readIssueQueue(t.db)).toMatchObject([
       {
         id,

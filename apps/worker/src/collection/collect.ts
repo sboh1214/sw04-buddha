@@ -189,8 +189,7 @@ async function collect(
   // No connection is held over the network. Recheck after I/O, before retaining data.
   const saved = await db
     .transaction(async (tx) => {
-      // A successful manual observation marks even a previously archived URL
-      // urgent. A downstream evidence callback would be too late to cancel it.
+      // Do not persist a manual observation if its request already expired.
       if ('link' in input && input.active && !input.active()) {
         return { result: await record(tx, target, 'disabled'), items: [] };
       }

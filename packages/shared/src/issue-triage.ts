@@ -200,6 +200,7 @@ export type CreateUrgentIssueBody = z.infer<typeof createUrgentIssueBodySchema>;
 export const URGENT_ISSUE_REASONS = [
   'no_match',
   'collection_failed',
+  'archive_pending',
   'unavailable',
   'draft_failed',
   'budget_blocked',

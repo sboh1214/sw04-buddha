@@ -9,8 +9,7 @@ import {
   calendarEventSources,
   collectedItems,
   claudeRuns,
-  collectionObservations,
-  collectionRuns,
+  urgentIssueRequests,
   issueEvidence,
   issueDraftRuns,
   issueGroups,
@@ -90,20 +89,13 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
           and ${issueDraftRuns.lifecycle} <> 'replaced')`,
       lead: issueGroups.leadItemId,
       item: collectedItems,
-      // The first observation owns the stored article. An emergency submission of
-      // that URL later changes urgency, never the publisher or number of reports.
+      // Urgency requires a completed request. A successful HTTP observation
+      // may belong to a request that expired before the worker could finish.
       emergency: exists(
         db
-          .select({ id: collectionRuns.id })
-          .from(collectionObservations)
-          .innerJoin(collectionRuns, eq(collectionRuns.id, collectionObservations.runId))
-          .where(
-            and(
-              eq(collectionObservations.itemId, collectedItems.id),
-              eq(collectionRuns.origin, 'admin'),
-              eq(collectionRuns.status, 'succeeded'),
-            ),
-          ),
+          .select({ id: urgentIssueRequests.id })
+          .from(urgentIssueRequests)
+          .where(eq(urgentIssueRequests.deferredItemId, collectedItems.id)),
       ),
       wire: issueEvidence.wire,
       marketId: markets.id,
@@ -215,10 +207,7 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
       stageReview: stageReview(issueId, reports),
       promoted,
       eligible: grade < 4 || promoted,
-      urgent:
-        grade <= 2 ||
-        reports.some(({ item, emergency }) => item.sourceKind === 'admin' || emergency) ||
-        requested.has(issueId),
+      urgent: grade <= 2 || reports.some(({ emergency }) => emergency) || requested.has(issueId),
       marketId,
       calendarEventId,
       latestAt: first.item.collectedAt.toISOString(),

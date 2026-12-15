@@ -1,15 +1,22 @@
-import { ensureAutomationAccount, readIssueQueue, schema } from '@buddha/db';
+import {
+  clockTimestamp,
+  ensureAutomationAccount,
+  readIssueQueue,
+  schema,
+  URGENT_ISSUE_WINDOW_MS,
+} from '@buddha/db';
 import {
   connectTestDb,
   createCategory,
   createUser,
   hasTestDb,
   setReleaseSetting,
+  waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
 import { CLAUDE_DAILY_DRAFT_LIMIT, CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
 import { CollectionError, fetchPublicDocument } from '@buddha/shared/public-http';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as generation from '../jobs/claude-generation.js';
 import { runScheduledCollection } from './scheduled.js';
@@ -89,7 +96,23 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
   const collect = (kind: 'keyword' | 'link', input: string, active = () => true) =>
     collectUrgentIssue(t.db, { kind, input }, active, { fake: true });
 
-  async function add(domain: string, adminId?: string, path = 'feed') {
+  async function enqueueLink(adminId: string, input: string, age = 0) {
+    const createdAt = new Date((await clockTimestamp(t.db)).getTime() - age);
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({ adminId, kind: 'link', input, createdAt })
+      .returning();
+    // 02:00 KST before the database deadline. The simulated clock keeps
+    // advancing for waitForLockWaiter; completion uses PostgreSQL's clock.
+    const night = createdAt.setUTCHours(17, 0, 0, 0) - 86_400_000;
+    const start = performance.now();
+    vi.mocked(Date.now).mockImplementation(() => night + Math.floor(performance.now() - start));
+    return request!.id;
+  }
+
+  const run = (id: string) => runUrgentIssue(t.db, id, undefined, { fake: true });
+
+  async function add(domain: string, adminId?: string, path = 'feed', nightCollection = false) {
     const feedUrl = 'https://' + domain + '/' + path;
     const updatedAt = new Date();
     const [source] = await t.db
@@ -101,6 +124,7 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
         kind: 'official',
         method: 'api',
         enabled: true,
+        nightCollection,
         expectedIntervalMinutes: 60,
         updatedAt,
       })
@@ -249,13 +273,20 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
   });
 
   it('links an existing issue overnight when the HTML body differs from the stored feed excerpt', async () => {
-    await add('first.go.kr', await enable());
+    const admin = await enable();
+    await add('first.go.kr', admin);
     const before = await collect('keyword', 'HBM');
     const [issue] = await readIssueQueue(t.db);
     const [report] = issue!.evidence;
     vi.mocked(Date.now).mockReturnValue(at('23:01'));
     const current = await collect('link', report!.url);
     expect(current).toEqual({ issueIds: before.issueIds, reason: 'not_approved' });
+    expect(await readIssueQueue(t.db)).toMatchObject([{ urgent: false }]);
+    const requestId = await enqueueLink(admin, report!.url);
+    await run(requestId);
+    expect(await t.db.select().from(schema.urgentIssueResults)).toMatchObject([
+      { requestId, issueId: issue!.id, reason: 'not_approved' },
+    ]);
     expect(plain).toHaveBeenLastCalledWith(report!.url);
     expect(await readIssueQueue(t.db)).toMatchObject([
       { reports: 1, urgent: true, evidence: [report] },
@@ -282,34 +313,65 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
   });
 
-  it('attaches an unassigned overnight archive locally without borrowing the admin page body', async () => {
-    const source = await add('first.go.kr', await enable());
-    await t.db
-      .update(schema.allowedSources)
-      .set({ nightCollection: true })
-      .where(eq(schema.allowedSources.id, source.id));
+  it('defers a link to an overnight archive for classification from the next approved feed', async () => {
+    const admin = await enable();
+    const source = await add('first.go.kr', admin, 'feed', true);
+    const classify = vi.spyOn(generation, 'runArticleClassification');
+    plain.mockImplementation((address) =>
+      Promise.resolve(address === source.feedUrl ? feed(address, 1, false) : page(address)),
+    );
     vi.mocked(Date.now).mockReturnValue(at('02:00'));
     const tick = await runScheduledCollection(t.db, new Date(at('02:00')));
     expect(tick).toMatchObject({ mode: 'archive', succeeded: 1 });
     expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
     const link = 'https://first.go.kr/release/0';
+    const [item] = await t.db.select().from(schema.collectedItems);
+    expect(item).toMatchObject({ canonicalUrl: link, sourceId: source.id });
     const result = await collect('link', link);
-    expect(result.issueIds).toHaveLength(1);
-    expect(result.reason).toBe('not_approved');
+    expect(result).toEqual({ issueIds: [], reason: 'archive_pending', deferredItemId: item!.id });
+    const requestId = await enqueueLink(admin, link);
+    await run(requestId);
     expect(plain).toHaveBeenLastCalledWith(link);
-    expect(await readIssueQueue(t.db)).toMatchObject([
+    const receipts = await t.db.select().from(schema.urgentIssueRequests);
+    expect(receipts).toMatchObject([
       {
-        id: result.issueIds[0],
-        urgent: true,
-        reports: 1,
-        independent: 1,
-        evidence: [{ sourceName: source.name, classification: 'skipped_no_body' }],
+        id: requestId,
+        input: null,
+        reason: 'archive_pending',
+        deferredItemId: item!.id,
       },
     ]);
-    expect(await t.db.select().from(schema.issueEvidence)).toMatchObject([
-      { approvalId: null, runId: null },
-    ]);
+    expect(receipts[0]?.finishedAt).toBeInstanceOf(Date);
+    expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
+    expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
     expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+    expect(classify).not.toHaveBeenCalled();
+
+    vi.mocked(Date.now).mockReturnValue(at('12:00'));
+    const next = await runScheduledCollection(t.db, new Date(at('12:00')), undefined, {
+      fake: true,
+    });
+    expect(next).toMatchObject({ mode: 'general', succeeded: 1 });
+    expect(plain).toHaveBeenLastCalledWith(source.feedUrl, source.domain);
+    expect(classify).toHaveBeenCalledOnce();
+    const article = classify.mock.calls[0]![3];
+    expect(article).toMatchObject({ url: link, title: item!.title });
+    expect(article.body).toContain('HBM technology');
+    expect(article.body).not.toContain('외부 기사 본문');
+    expect(await readIssueQueue(t.db)).toMatchObject([
+      {
+        urgent: true,
+        grade: 4,
+        reports: 1,
+        independent: 1,
+        evidence: [{ sourceName: source.name, classification: 'classified' }],
+      },
+    ]);
+    const [approval] = await t.db.select().from(schema.sourceArticleApprovals);
+    expect(await t.db.select().from(schema.issueEvidence)).toMatchObject([
+      { itemId: item!.id, approvalId: approval!.id, runId: item!.id },
+    ]);
+    expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
   });
 
   it('does not mark an existing issue urgent if the manual fetch outlives the request', async () => {
@@ -329,6 +391,60 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(await readIssueQueue(t.db)).toMatchObject([{ urgent: false }]);
     expect(await t.db.select().from(schema.collectionObservations)).toHaveLength(2);
   });
+
+  it.each(['admin', 'official'] as const)(
+    'keeps a successful manual observation of a %s item non-urgent if completion waits past expiry',
+    async (owner) => {
+      const { urgentIssueRequests: requests, collectionRuns, collectionObservations } = schema;
+      const admin = await enable();
+      const link = owner === 'admin' ? url : 'https://first.go.kr/release/0';
+      if (owner === 'official') {
+        await add('first.go.kr', admin);
+        await collect('link', link);
+      }
+      const fetching = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      plain.mockClear().mockImplementationOnce(async (address) => {
+        fetching.resolve();
+        await release.promise;
+        return page(address);
+      });
+      const id = await enqueueLink(admin, link, URGENT_ISSUE_WINDOW_MS - 2_000);
+      const pending = run(id);
+      try {
+        await Promise.race([fetching.promise, pending]);
+        expect(plain).toHaveBeenCalledExactlyOnceWith(link);
+        await t.db.transaction(async (tx) => {
+          await tx.select().from(requests).where(eq(requests.id, id)).for('update');
+          release.resolve();
+          await waitForLockWaiter(t.db.$client, 'manual collection waits for completion');
+          // Actual collection and attachment have already committed. Hold
+          // only the request row until the database's deadline passes.
+          const observations = await tx
+            .select({ status: collectionRuns.status, owner: schema.collectedItems.sourceKind })
+            .from(collectionObservations)
+            .innerJoin(collectionRuns, eq(collectionObservations.runId, collectionRuns.id))
+            .innerJoin(
+              schema.collectedItems,
+              eq(collectionObservations.itemId, schema.collectedItems.id),
+            )
+            .where(eq(collectionRuns.origin, 'admin'));
+          expect(observations).toEqual([{ status: 'succeeded', owner }]);
+          await tx.execute(sql`select pg_sleep_until(
+            ${requests.createdAt} + ${URGENT_ISSUE_WINDOW_MS + 1} * interval '1 millisecond'
+          ) from ${requests} where ${requests.id} = ${id}`);
+        });
+      } finally {
+        release.resolve();
+        await pending;
+      }
+      expect(await t.db.select().from(requests)).toMatchObject([
+        { id, reason: 'expired', input: null, deferredItemId: null },
+      ]);
+      expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
+      expect(await readIssueQueue(t.db)).toMatchObject([{ grade: 4, reports: 1, urgent: false }]);
+    },
+  );
 
   it('retains the first issue and its reason if a later triage throws', async () => {
     await add('first.go.kr');
@@ -397,7 +513,12 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     const result = await collect('link', url);
     expect(result.reason).toBe('not_approved');
     expect(plain).toHaveBeenCalledExactlyOnceWith(url);
-    expect(await collect('link', url)).toEqual(result);
+    expect(await readIssueQueue(t.db)).toMatchObject([{ urgent: false }]);
+    const requestId = await enqueueLink(admin, url);
+    await run(requestId);
+    expect(await t.db.select().from(schema.urgentIssueResults)).toMatchObject([
+      { requestId, issueId: result.issueIds[0], reason: 'not_approved' },
+    ]);
     expect(await readIssueQueue(t.db)).toMatchObject([
       {
         id: result.issueIds[0],
@@ -408,6 +529,7 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
       },
     ]);
     expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+    vi.mocked(Date.now).mockReturnValue(at('12:00'));
     await collect('keyword', 'HBM');
     expect(classify).toHaveBeenCalledOnce();
     expect(classify.mock.calls[0]![3].candidates).toEqual([]);
