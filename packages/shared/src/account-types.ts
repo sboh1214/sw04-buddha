@@ -31,3 +31,6 @@ export function isHumanAccountType(type: AccountType): boolean {
  * (`{provider}_{id}`) or a closed account's (`closedAccountEmail`).
  */
 export const MARKET_MAKER_ACCOUNT_EMAIL = `market-maker@${NO_EMAIL_DOMAIN}`;
+
+/** Internal draft author (#433). The reserved domain never accepts sign-in or delivery. */
+export const AUTOMATION_ACCOUNT_EMAIL = `draft-author@${NO_EMAIL_DOMAIN}`;

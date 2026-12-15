@@ -1355,10 +1355,10 @@ export const copy = {
   adminMarketReviewReschedule: '예정 개장 시각 변경',
   // 만든·수정한·제출한 관리자의 기록(ADR-0219: 승인·반려를 막지 않는다): 계정마다 한 줄, 해당하는 자리를
   // ' · '로 잇는다. 화면을 보는 관리자는 뒤에 '(나)'가 붙는다.
-  adminMarketReviewParties: '만든·수정한·제출한 관리자',
+  adminMarketReviewParties: '작성자와 검수 참여자',
   adminMarketReviewPartiesHint:
-    '누가 이 시장을 만들고 고치고 제출했는지 남긴 기록입니다. 이 관리자들도 승인하거나 반려할 수 있습니다.',
-  adminMarketReviewRoleCreator: '만든 관리자',
+    '시장 작성과 수정, 검수 제출 기록입니다. 작성·수정·제출에 참여한 관리자도 승인하거나 반려할 수 있습니다.',
+  adminMarketReviewRoleCreator: '작성자',
   adminMarketReviewRoleEditor: '수정한 관리자',
   adminMarketReviewRoleRequester: '제출한 관리자',
   adminMarketReviewViewer: '(나)',
@@ -1468,7 +1468,7 @@ export const copy = {
   adminMarketReviewOpenAt: '예약 시각 (KST)',
   adminMarketReviewRejectTitle: '검수를 반려합니다',
   adminMarketReviewRejectBody:
-    '반려하면 시장이 초안으로 돌아갑니다. 고른 사유와 설명이 검수 기록에 남고, 만든 관리자가 이 화면에서 읽습니다.',
+    '반려하면 시장이 초안으로 돌아갑니다. 관리자는 이 화면의 검수 기록에서 고른 사유와 설명을 확인할 수 있습니다.',
   adminMarketReviewRejectReason: '반려 사유',
   adminMarketReviewRejectReasonPlaceholder: '사유 고르기',
   adminMarketReviewRejectDescription: '설명',
@@ -1549,7 +1549,7 @@ export const copy = {
   adminMarketReviewsColCategory: '카테고리',
   adminMarketReviewsColRequestedBy: '제출한 관리자',
   adminMarketReviewsColRequestedAt: '제출 시각',
-  adminMarketReviewsColCreatedBy: '만든 관리자',
+  adminMarketReviewsColCreatedBy: '작성자',
   adminMarketReviewsColScheduledOpenAt: '예정 개장',
   adminMarketReviewsColCloseAt: '거래 마감',
   // 검수 중·개장 예정인 시장의 수정 칸 안내(#404, M15-D10): 검수 중에는 고칠 때마다 새 버전이 되고,

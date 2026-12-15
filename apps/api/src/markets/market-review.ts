@@ -1,4 +1,4 @@
-import { schema, type Db } from '@buddha/db';
+import { automationAccountId, schema, type Db } from '@buddha/db';
 import {
   CONTENT_VERSION_ITEMS,
   MARKET_REJECT_REASONS,
@@ -41,7 +41,8 @@ import { type MarketRow } from './market.service.js';
  *
  * An account is named as every admin record names one (`AdminAccountActor`): its id and its
  * current nickname, read from `profiles` — null once its member closed it (#140). The joins are
- * LEFT, as the proposals' (proposal-rows.ts), so a missing profile hides no row.
+ * LEFT, as the proposals' (proposal-rows.ts), so a missing profile hides no row. The automation
+ * account has no profile, so the review supplies its author label here (#433, M15-D39).
  */
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -59,6 +60,8 @@ const MARKET_EDIT_ACTIONS: AdminActionType[] = ['market_update', 'market_resched
 /** The submitter and the creator in the queue: two joins of `profiles`, so two names. */
 const requesterProfile = alias(profiles, 'review_requester');
 const creatorProfile = alias(profiles, 'review_creator');
+
+const AUTOMATION_AUTHOR = '자동 생성';
 
 /** An account as the admin screen names it (see the module doc). */
 const actor = (id: string, nickname: string | null): AdminAccountActor => ({ id, nickname });
@@ -297,8 +300,13 @@ export async function approvedContentChanges(
 async function readContentVersion(
   executor: Executor,
   row: MarketRow,
+  automatedAuthor: AdminAccountActor | null,
 ): Promise<AdminMarketContentVersion> {
   const version = row.contentVersion;
+  // An automated draft records its creation on the market itself, with no admin action.
+  if (version === 1 && automatedAuthor !== null) {
+    return { version, changedItems: [], by: automatedAuthor, at: row.createdAt.toISOString() };
+  }
   const [record] = await contentVersionRecords(executor, row.id, version - 1, version);
   return {
     version,
@@ -443,14 +451,14 @@ function toLogEntry(
   };
 }
 
-/** The admins an approval's record names (`authorId`, `editorIds`), whose nicknames it shows. */
-function recordedAdminIds(type: string, payload: Record<string, unknown> | null): string[] {
+/** The author and editors an approval's record names, whose nicknames it shows. */
+function recordedAccountIds(type: string, payload: Record<string, unknown> | null): string[] {
   if (type !== 'approved' || payload === null) return [];
   const editors = Array.isArray(payload['editorIds']) ? (payload['editorIds'] as unknown[]) : [];
   return [payload['authorId'], ...editors].filter((id): id is string => typeof id === 'string');
 }
 
-/** The nicknames of the admins `ids` (null once closed, absent for an id no profile has). */
+/** Profile nicknames by account (null once closed, absent for an id no profile has). */
 async function nicknamesOf(
   executor: Executor,
   ids: readonly string[],
@@ -476,11 +484,6 @@ export async function readMarketReview(
   row: MarketRow,
 ): Promise<Omit<AdminMarketReview, 'validation'>> {
   const [pending] = await pendingReviewRequests(executor, row.id);
-  const [creator] = await executor
-    .select({ nickname: profiles.nickname })
-    .from(profiles)
-    .where(eq(profiles.userId, row.createdBy))
-    .limit(1);
   const editors = await marketEditors(executor, row.id);
   const sameCondition = await sameConditionMarkets(executor, row);
   const log = await executor
@@ -504,10 +507,15 @@ export async function readMarketReview(
     )
     .orderBy(desc(marketEvents.id))
     .limit(REVIEW_LOG_LIMIT);
-  const names = await nicknamesOf(
-    executor,
-    log.flatMap((entry) => recordedAdminIds(entry.type, entry.payload)),
-  );
+  const names = await nicknamesOf(executor, [
+    row.createdBy,
+    ...log.flatMap((entry) => recordedAccountIds(entry.type, entry.payload)),
+  ]);
+  // The creator is also the author named by approvals. A closed account retains its profile.
+  const automated =
+    !names.has(row.createdBy) && row.createdBy === (await automationAccountId(executor));
+  if (automated) names.set(row.createdBy, AUTOMATION_AUTHOR);
+  const createdBy = actor(row.createdBy, names.get(row.createdBy) ?? null);
   return {
     pending:
       pending === undefined
@@ -517,8 +525,8 @@ export async function readMarketReview(
             requestedBy: pending.requestedBy,
             requestedAt: pending.requestedAt.toISOString(),
           },
-    contentVersion: await readContentVersion(executor, row),
-    createdBy: actor(row.createdBy, creator?.nickname ?? null),
+    contentVersion: await readContentVersion(executor, row, automated ? createdBy : null),
+    createdBy,
     editors,
     sameCondition,
     log: log.map((entry) => toLogEntry(entry, names)),
@@ -584,6 +592,9 @@ export async function listMarketReviews(
   const hasMore = rows.length > limit;
   const kept = hasMore ? rows.slice(0, limit) : rows;
   const last = kept.at(-1);
+  const automationId = kept.some((row) => row.creatorNickname === null)
+    ? await automationAccountId(db)
+    : null;
   return {
     items: kept.map((row) => ({
       marketId: row.marketId,
@@ -594,7 +605,10 @@ export async function listMarketReviews(
       closeAt: row.closeAt.toISOString(),
       requestedBy: actor(row.requestedBy, row.requesterNickname),
       requestedAt: row.requestedAt.toISOString(),
-      createdBy: actor(row.createdBy, row.creatorNickname),
+      createdBy: actor(
+        row.createdBy,
+        row.createdBy === automationId ? AUTOMATION_AUTHOR : row.creatorNickname,
+      ),
     })),
     nextCursor:
       hasMore && last ? encodeKeyset({ createdAt: last.requestedAt, id: last.requestId }) : null,

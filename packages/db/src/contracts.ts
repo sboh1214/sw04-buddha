@@ -17,7 +17,7 @@ import type { Db } from './client.js';
 import {
   findLedgerAccount,
   findLedgerEntry,
-  holderLedgerAccount,
+  findHolderLedgerAccount,
   LedgerEntryError,
   ledgerKeys,
   lockCoin,
@@ -147,13 +147,12 @@ async function lockPosition(
 }
 
 /**
- * The Coin account of `ownerId` in `marketId` (`holderLedgerAccount`): a person's own, or the
- * market's 마켓메이커 자금 for the 운영 마켓메이커 (#73 11항) — and `refused` for an id that is
- * neither, which `holderLedgerAccount` alone would take for the 운영 마켓메이커.
+ * A person's own account or the market's 마켓메이커 자금 for the 운영 마켓메이커 (#73 11항).
+ * Every other owner, including the draft author, is refused.
  */
 async function resolveHolder(tx: Tx, ownerId: string, marketId: string): Promise<LedgerAccountRef> {
-  const ref = await holderLedgerAccount(tx, ownerId, marketId);
-  if (ref.kind === 'market_maker_funds' && ownerId !== (await marketMakerAccountId(tx))) {
+  const ref = await findHolderLedgerAccount(tx, ownerId, marketId);
+  if (!ref) {
     throw new ContractError(
       'refused',
       `account ${ownerId} is neither a person's nor the 운영 마켓메이커`,

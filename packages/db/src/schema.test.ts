@@ -4544,7 +4544,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(admin.accountType).toBe('member');
       await t.db.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, admin.id));
       expect(await typeOf(admin.id)).toBe('member');
-      // Two types only (no test-account, no system type), and never none.
+      // Only the registered types (no test-account, no system type), and never none.
       expect(
         (
           await guarded(
@@ -11641,6 +11641,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(triggers).toEqual([
         { table: 'approval_requests', name: 'approval_requests_incident_record' },
         { table: 'approval_requests', name: 'approval_requests_incident_registrant' },
+        { table: 'market_judgement_incidents', name: 'automation_actor_guard' },
         { table: 'market_judgement_incidents', name: 'market_judgement_incidents_check' },
         { table: 'market_judgement_incidents', name: 'market_judgement_incidents_keep_record' },
       ]);
@@ -11744,6 +11745,11 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         {
           table: 'approval_requests',
           name: 'approval_requests_compensation_registrant',
+          deferred: false,
+        },
+        {
+          table: 'judgement_compensations',
+          name: 'automation_actor_guard',
           deferred: false,
         },
         {

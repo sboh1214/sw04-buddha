@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { AUTH_USER_NAME, MARKET_MAKER_ACCOUNT_EMAIL } from '@buddha/shared';
+import {
+  AUTH_USER_NAME,
+  AUTOMATION_ACCOUNT_EMAIL,
+  MARKET_MAKER_ACCOUNT_EMAIL,
+} from '@buddha/shared';
 import { and, eq, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type * as schema from './schema/index.js';
@@ -38,6 +42,11 @@ export function isHumanAccountTypeSql(accountType: SQLWrapper): SQL<boolean> {
   return sql<boolean>`is_human_account_type(${accountType})`;
 }
 
+/** Only people and the operating market maker may own orders or positions (#433). */
+export function isTradingAccountTypeSql(accountType: SQLWrapper): SQL<boolean> {
+  return sql<boolean>`${accountType} IN ('member', 'market_maker')`;
+}
+
 /** Whether `accountId` is a person's account: false for an operating one and for no account. */
 export async function isHumanAccount(executor: Reader, accountId: string): Promise<boolean> {
   const [human] = await executor
@@ -60,6 +69,37 @@ export async function marketMakerAccountId(executor: Reader): Promise<string | n
     .where(eq(user.accountType, 'market_maker'))
     .limit(1);
   return row?.id ?? null;
+}
+
+/** Only this id can be labelled 자동 생성. A missing profile does not identify an author. */
+export async function automationAccountId(executor: Reader): Promise<string | null> {
+  const [row] = await executor
+    .select({ id: user.id })
+    .from(user)
+    .where(eq(user.accountType, 'automation'))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** Idempotent on a fresh seed, a reset and concurrent draft writers. */
+export async function ensureAutomationAccount(
+  executor: Executor,
+): Promise<{ id: string; created: boolean }> {
+  const [made] = await executor
+    .insert(user)
+    .values({
+      id: randomUUID(),
+      name: AUTH_USER_NAME,
+      email: AUTOMATION_ACCOUNT_EMAIL,
+      emailVerified: false,
+      accountType: 'automation',
+    })
+    .onConflictDoNothing()
+    .returning({ id: user.id });
+  if (made) return { id: made.id, created: true };
+  const id = await automationAccountId(executor);
+  if (id === null) throw new Error('the automatic draft author address is unavailable');
+  return { id, created: false };
 }
 
 /**

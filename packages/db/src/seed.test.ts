@@ -8,6 +8,7 @@ import {
   AUTO_NICKNAME_PATTERN,
   CATEGORY_SLUGS,
   LEGACY_CATEGORY_SLUGS,
+  AUTOMATION_ACCOUNT_EMAIL,
   MARKET_MAKER_ACCOUNT_EMAIL,
   NO_EMAIL_DOMAIN,
   SEED_ADMIN_GRANT_REASON,
@@ -457,6 +458,14 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     });
     expect(marketMaker.balances).toEqual([]);
     expect(marketMaker.held).toEqual([]);
+    const authors = await t.db.select().from(user).where(eq(user.email, AUTOMATION_ACCOUNT_EMAIL));
+    expect(authors).toEqual([
+      expect.objectContaining({
+        accountType: 'automation',
+        emailVerified: false,
+        name: AUTH_USER_NAME,
+      }),
+    ]);
     expect(await t.db.select().from(ledgerEntries)).toEqual([]);
   });
 
@@ -570,11 +579,16 @@ describe.skipIf(!hasTestDb())('db:seed (integration, docker test profile)', () =
     // The second is then granted on the admin screen instead.
     expect(runSeed({ second: false })).toContain('[db:seed] market maker account: created');
     const { row: marketMaker } = await marketMakerState();
+    const authors = await t.db.select().from(user).where(eq(user.email, AUTOMATION_ACCOUNT_EMAIL));
+    expect(authors).toHaveLength(1);
     const output = runSeed();
     expect(output).toContain('nobody created or promoted');
     // The 운영 마켓메이커 account too is made once and kept (시드가 없을 때만 만든다, #115).
     expect(output).toContain('[db:seed] market maker account: exists');
     expect((await marketMakerState()).row.id).toBe(marketMaker.id);
+    expect(await t.db.select().from(user).where(eq(user.email, AUTOMATION_ACCOUNT_EMAIL))).toEqual(
+      authors,
+    );
     expect(await t.db.select().from(user).where(eq(user.email, SECOND_EMAIL))).toEqual([]);
     expect(await roleRecords()).toHaveLength(1);
   });

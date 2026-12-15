@@ -155,25 +155,36 @@ describe('the review checklist and its 반려 사유 (#78, #172 item 4)', () => 
 });
 
 describe('who made, edited and submitted a review (#78; a record since ADR-0219)', () => {
+  it('names the automated author without attributing an admin role', () => {
+    expect(
+      reviewParties(
+        {
+          createdBy: { id: 'automatic', nickname: '자동 생성' },
+          editors: [],
+          pending: null,
+        },
+        'admin',
+      ),
+    ).toEqual([{ id: 'automatic', name: '자동 생성', roles: '작성자', viewer: false }]);
+    expect(copy.adminMarketReviewsColCreatedBy).toBe('작성자');
+  });
   it('lists every account once, its places joined, the admin on screen marked', () => {
     expect(reviewParties(inReview, EDITOR.id)).toEqual([
-      { id: CREATOR.id, name: '만든이', roles: '만든 관리자 · 수정한 관리자', viewer: false },
+      { id: CREATOR.id, name: '만든이', roles: '작성자 · 수정한 관리자', viewer: false },
       { id: EDITOR.id, name: '고친이', roles: '수정한 관리자', viewer: true },
       { id: SUBMITTER.id, name: '낸이', roles: '제출한 관리자', viewer: false },
     ]);
     // A draft: no submitter yet. A closed account: '탈퇴한 사용자'.
     expect(
       reviewParties({ createdBy: { id: 'gone', nickname: null }, editors: [], pending: null }, 'x'),
-    ).toEqual([{ id: 'gone', name: copy.postAuthorFormer, roles: '만든 관리자', viewer: false }]);
+    ).toEqual([{ id: 'gone', name: copy.postAuthorFormer, roles: '작성자', viewer: false }]);
     // The creator who also submitted: one row.
     expect(
       reviewParties(
         { ...inReview, editors: [], pending: { ...inReview.pending!, requestedBy: CREATOR } },
         undefined,
       ),
-    ).toEqual([
-      { id: CREATOR.id, name: '만든이', roles: '만든 관리자 · 제출한 관리자', viewer: false },
-    ]);
+    ).toEqual([{ id: CREATOR.id, name: '만든이', roles: '작성자 · 제출한 관리자', viewer: false }]);
     // The list says they decide too: no word of a refusal.
     expect(copy.adminMarketReviewPartiesHint).toContain('승인하거나 반려할 수 있습니다');
     expect(copy.adminMarketReviewSubmitted).not.toContain('다른 관리자');

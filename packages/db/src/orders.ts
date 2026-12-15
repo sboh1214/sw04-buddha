@@ -34,7 +34,7 @@ import {
   type TimeInForce,
 } from '@buddha/shared';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
-import { isHumanAccountTypeSql } from './account-types.js';
+import { isHumanAccountTypeSql, isTradingAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import {
   applyPairMintFill,
@@ -318,7 +318,7 @@ async function botOrderTtl(
 
 /**
  * An order's owner as the matcher reads it — its id and the rule's answer (`OrderOwner`) — and its
- * type, or null when unknown: the intake's incoming owner, and the holder whose sellable figures
+ * type, or null when unknown or barred from trading: the intake's incoming owner and the holder whose sellable figures
  * (#179) walk like their own immediate sell.
  */
 export async function ownerOf(
@@ -332,7 +332,7 @@ export async function ownerOf(
       accountType: user.accountType,
     })
     .from(user)
-    .where(eq(user.id, ownerId));
+    .where(and(eq(user.id, ownerId), isTradingAccountTypeSql(user.accountType)));
   return row ?? null;
 }
 
