@@ -1,6 +1,7 @@
 'use client';
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MARKET_MAKER_TIMING_SETTINGS } from '@buddha/shared';
 import {
   api,
   isApiError,
@@ -14,6 +15,7 @@ import {
 } from '@/lib/api';
 import { replaceReleaseSetting } from '@/lib/release-settings';
 import { useSession } from '@/lib/use-session';
+import { immediateMakerWrite } from './use-market-maker-controls';
 
 /**
  * 출시 설정 (#170). Under the `admin` root (`PRIVATE_QUERY_ROOTS`); the list, the change requests
@@ -63,9 +65,29 @@ export function useReleaseSettingChanges() {
   });
 }
 
+// #426. Timing approvals and withdrawals can cancel all current maker
+// quotes. Never defer the confirmation to a later set of orders.
+function settingWrite<T, R>(key: string | undefined, send: (input: T) => Promise<R>) {
+  return key === undefined || MARKET_MAKER_TIMING_SETTINGS.some((setting) => setting.key === key)
+    ? immediateMakerWrite(send)
+    : { mutationFn: send };
+}
+
 export interface ChangeReleaseSettingVariables {
   key: string;
   body: ReleaseSettingChangeBody;
+}
+
+export function releaseSettingChangeOptions(settingKey?: string) {
+  return settingWrite(settingKey, async ({ key, body }: ChangeReleaseSettingVariables) => {
+    if (settingKey !== undefined && key !== settingKey) throw new Error('Setting changed');
+    return unwrap(
+      await api.PATCH('/api/v1/admin/release-settings/{key}', {
+        params: { path: { key } },
+        body,
+      }),
+    ).data;
+  });
 }
 
 /**
@@ -79,18 +101,12 @@ export interface ChangeReleaseSettingVariables {
  * SessionCacheGuard empties the cache and the screen shows who is really signed in. The toast and
  * the dialog are the caller's, per `mutate`.
  */
-export function useChangeReleaseSetting() {
+export function useChangeReleaseSetting(key?: string) {
   const queryClient = useQueryClient();
   const { refetch: refetchSession } = useSession();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ADMIN_RELEASE_SETTINGS_KEY });
   return useMutation({
-    mutationFn: async ({ key, body }: ChangeReleaseSettingVariables) =>
-      unwrap(
-        await api.PATCH('/api/v1/admin/release-settings/{key}', {
-          params: { path: { key } },
-          body,
-        }),
-      ).data,
+    ...releaseSettingChangeOptions(key),
     onSuccess: (result: ReleaseSettingChangeResult) => {
       queryClient.setQueryData<readonly ReleaseSetting[]>(LIST_KEY, (list) =>
         replaceReleaseSetting(list, result.setting),
@@ -170,16 +186,10 @@ export interface ReleaseSettingDecisionVariables {
   expectedAccountId: string;
 }
 
-/** Another admin's approval (the change is written then) or 반려 of a request. */
-export function useDecideReleaseSettingChange() {
-  const write = useRequestWrite();
-  return useMutation({
-    mutationFn: async ({
-      requestId,
-      decision,
-      reason,
-      expectedAccountId,
-    }: ReleaseSettingDecisionVariables) =>
+export function releaseSettingDecisionOptions(key?: string) {
+  return settingWrite(
+    key,
+    async ({ requestId, decision, reason, expectedAccountId }: ReleaseSettingDecisionVariables) =>
       unwrap(
         decision === 'approve'
           ? await api.POST('/api/v1/admin/release-settings/change-requests/{requestId}/approve', {
@@ -191,8 +201,13 @@ export function useDecideReleaseSettingChange() {
               body: { reason, expectedAccountId },
             }),
       ).data,
-    ...write,
-  });
+  );
+}
+
+/** Another admin's approval (the change is written then) or 반려 of a request. */
+export function useDecideReleaseSettingChange(key?: string) {
+  const write = useRequestWrite();
+  return useMutation({ ...releaseSettingDecisionOptions(key), ...write });
 }
 
 /** Its requester's retraction of a waiting request. */

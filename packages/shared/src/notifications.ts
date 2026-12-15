@@ -424,6 +424,7 @@ export const MARKET_CLOSED_NOTIFICATION = defineNotification({
 export const marketPausedParamsSchema = z.object({
   marketTitle: noticeTitleSchema,
   reason: noticePauseReasonSchema,
+  tradeCheck: z.literal(true).optional(),
 });
 export type MarketPausedParams = z.infer<typeof marketPausedParamsSchema>;
 
@@ -442,6 +443,7 @@ export const MARKET_PAUSED_NOTIFICATION = defineNotification({
 export const marketResumedParamsSchema = z.object({
   marketTitle: noticeTitleSchema,
   reason: noticePauseReasonSchema,
+  tradeCheck: z.literal(true).optional(),
 });
 export type MarketResumedParams = z.infer<typeof marketResumedParamsSchema>;
 

@@ -10499,6 +10499,8 @@ export type components = {
             /** Format: date-time */
             resultPublishedAt: string | null;
             reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
+            /** @enum {boolean} */
+            tradeCheck?: true;
         };
         PublicProfile: {
             bio: string | null;

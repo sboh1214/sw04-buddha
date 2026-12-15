@@ -230,6 +230,7 @@ export const NOTIFICATION_RENDERERS = {
       // PAUSE_REASON_LABEL's words, which fill {reason} (the 공개 판정 기록's, 52-9).
       copy.pauseReasonEarlyResult,
       copy.pauseReasonLedgerFailure,
+      copy.pauseReasonTradeCheck,
       copy.pauseReasonBasisChange,
     ],
     marketPausedTitle,
@@ -240,6 +241,7 @@ export const NOTIFICATION_RENDERERS = {
       copy.notificationMarketResumed,
       copy.pauseReasonEarlyResult,
       copy.pauseReasonLedgerFailure,
+      copy.pauseReasonTradeCheck,
       copy.pauseReasonBasisChange,
     ],
     marketResumedTitle,

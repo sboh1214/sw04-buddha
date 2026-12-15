@@ -49054,6 +49054,12 @@
       "PublicMarketPause": {
         "type": "object",
         "properties": {
+          "tradeCheck": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
           "reason": {
             "$ref": "#/components/schemas/MarketPauseReason"
           },

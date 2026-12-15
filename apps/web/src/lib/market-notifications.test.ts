@@ -83,6 +83,13 @@ describe('the six sentences (54-1)', () => {
 });
 
 describe('market_paused and market_resumed (52-9, 54-2, 54-5)', () => {
+  it('uses the public trading-record explanation for both ends of a watch-only pause', () => {
+    const params = { marketTitle: TITLE, reason: 'ledger_failure', tradeCheck: true } as const;
+    for (const title of [marketPausedTitle, marketResumedTitle]) {
+      expect(title(params)).toContain(copy.pauseReasonTradeCheck);
+      expect(title(params)).not.toContain(copy.pauseReasonLedgerFailure);
+    }
+  });
   it('name each of the three reasons by the 공개 판정 기록’s label', () => {
     expect(MARKET_PAUSE_REASONS).toEqual(Object.keys(LABELS));
     for (const reason of MARKET_PAUSE_REASONS) {
@@ -188,7 +195,12 @@ describe('the templates (ADR-0158 구현의 선택: single-brace placeholders)',
       copy.notificationMarketClosedEarly,
     ]);
     for (const type of ['market_paused', 'market_resumed'] as const) {
-      expect(NOTIFICATION_RENDERERS[type].copy.slice(1), type).toEqual(Object.values(LABELS));
+      expect(NOTIFICATION_RENDERERS[type].copy.slice(1), type).toEqual([
+        LABELS.early_result,
+        LABELS.ledger_failure,
+        copy.pauseReasonTradeCheck,
+        LABELS.basis_change,
+      ]);
     }
     expect(NOTIFICATION_RENDERERS.market_paused.copy[0]).toBe(copy.notificationMarketPaused);
     expect(NOTIFICATION_RENDERERS.market_resumed.copy[0]).toBe(copy.notificationMarketResumed);
