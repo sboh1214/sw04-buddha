@@ -83,6 +83,12 @@ function paymentLabel({ status, judgingRecord }: TimelineMarket): string {
   }
 }
 
+// Only these markets can close on the clock while the worker catches up.
+// An expired schedule may never have opened for trading.
+export function closesOnSchedule(status: TimelineMarket['status']): boolean {
+  return status === 'open' || status === 'paused';
+}
+
 /** The public milestones (#460). Only published events establish completion.
  * The clock changes the deadline labels, never the judgement or payment. */
 export function marketTimeline(market: TimelineMarket, now?: number): Milestone[] {
@@ -106,11 +112,11 @@ export function marketTimeline(market: TimelineMarket, now?: number): Milestone[
   // before opening has no trading milestones, even if the rules had dates.
   if (earlyClose) add('close', copy.judgingEarlyClosedAt, earlyClose);
   else if (!cancelled || market.openAt) {
+    const closed =
+      !isPreCloseMarketStatus(status) || (closesOnSchedule(status) && passed(market.closeAt));
     add(
       'close',
-      isPreCloseMarketStatus(status) && !passed(market.closeAt)
-        ? copy.marketTimelineScheduledClose
-        : copy.marketTradingClose,
+      closed ? copy.marketTradingClose : copy.marketTimelineScheduledClose,
       market.closeAt,
     );
   }

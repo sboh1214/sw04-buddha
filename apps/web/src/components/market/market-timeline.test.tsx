@@ -102,6 +102,22 @@ describe('public timeline (#460)', () => {
       expect(legacy.find((r) => r.id === id)?.at).toBeNull();
   });
 
+  it('keeps both dates scheduled when the market never opened, even after closeAt', () => {
+    const scheduled: TimelineMarket = { ...open, status: 'scheduled', openAt: null };
+    const close = Date.parse(scheduled.closeAt);
+    const timer = vi.spyOn(instant, 'useInstantReached');
+    try {
+      for (const now of [close - 1, close, close + 1]) {
+        const html = render(scheduled, now);
+        expect(row(html, 'open')).toContain(copy.marketTimelineScheduledOpen);
+        expect(row(html, 'close')).toContain(copy.marketTimelineScheduledClose);
+        expect(timer).toHaveBeenCalledWith(null, now);
+      }
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
   it.each(['open', 'paused'] as const)(
     'marks the close as elapsed while the close worker still reports %s',
     (status) => {

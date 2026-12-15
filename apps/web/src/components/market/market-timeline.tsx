@@ -1,13 +1,12 @@
 'use client';
 
-import { isPreCloseMarketStatus } from '@buddha/shared';
 import { Badge, Box, Card, Heading, HStack, Stack, Text, Timeline } from '@chakra-ui/react';
 import { DateTimeText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { nextReviewWaitAt, shownJudgementDelay } from '@/lib/market-detail';
 import { marketStatusLabel } from '@/lib/market-status';
-import { marketTimeline, type TimelineMarket } from '@/lib/market-timeline';
+import { closesOnSchedule, marketTimeline, type TimelineMarket } from '@/lib/market-timeline';
 import { MarketJudgingRecord } from './market-judging-record';
 
 export function MarketTimeline({
@@ -23,7 +22,7 @@ export function MarketTimeline({
   const at =
     !market || snapshot?.judgingRecordStale
       ? null
-      : isPreCloseMarketStatus(market.status)
+      : closesOnSchedule(market.status)
         ? market.closeAt
         : market.status === 'provisional' && market.disputeOpen
           ? market.disputeDeadline
