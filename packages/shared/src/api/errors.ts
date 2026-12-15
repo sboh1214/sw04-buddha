@@ -142,6 +142,7 @@ export const ERROR_CODES = [
   'CALENDAR_EDIT_CONFLICT',
   /** The issue is no longer promotable or the feed review is stale or ineligible. */
   'ISSUE_TRIAGE_CONFLICT',
+  'SERIES_CONFLICT',
   /**
    * Nothing was reported: the reporter wrote the target or owns the profile, the same person has
    * a report on it that is still waiting, or the target shows only its placeholder, deleted or

@@ -222,6 +222,20 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/calendar': 'calendar_event_create',
   'PUT /admin/calendar/:id': 'calendar_event_update',
   'DELETE /admin/calendar/:id': 'calendar_event_cancel',
+  'POST /admin/series': 'series_create',
+  'POST /admin/series/:id/state': 'series_state',
+  'PUT /admin/series/:id/rule': 'series_rule',
+  'POST /admin/series/:id/occurrences': 'series_occurrence',
+  'PUT /admin/series/:id/occurrences/:occurrenceId': 'series_occurrence',
+  'POST /admin/series/:id/occurrences/:occurrenceId/draft': [
+    'series_draft',
+    'market_create',
+    'theme_market_link',
+  ],
+  'POST /admin/series/:id/occurrences/:occurrenceId/review': [
+    'series_change_review',
+    'market_update',
+  ],
   'POST /admin/issues/:id/promote': 'issue_promote',
   'PUT /admin/draft-reviews/:id': 'draft_reviewer_change',
   'PUT /admin/issues/:id/stage': 'issue_stage_set',
@@ -341,7 +355,7 @@ describe('admin audit log completeness', () => {
     expect(audited).toEqual([]);
   });
 
-  it('uses every active audit type, sharing market_update only for the draft editing routes, the review records only with the bulk opening and release_setting_change only for a release setting change and its approval', () => {
+  it('uses every active audit type, sharing records only across the declared routes', () => {
     const used = Object.values(AUDITED).flat();
     const retired = Object.keys(RETIRED) as AdminActionType[];
     // Every type is produced by some route: a value nothing writes is a value a reader of the
@@ -362,9 +376,22 @@ describe('admin audit log completeness', () => {
       'PATCH /admin/markets/:id',
       'POST /admin/markets/:id/liquidity-settings',
       'POST /admin/seed-opening/prepare',
+      'POST /admin/series/:id/occurrences/:occurrenceId/review',
     ]);
-    // The bulk opening's other records are the single review's, each shared with its one route.
-    const bulk: Partial<Record<AdminActionType, readonly string[]>> = {
+    // Series drafts share the market and theme paths. Bulk opening shares the review writes.
+    const shared: Partial<Record<AdminActionType, readonly string[]>> = {
+      series_occurrence: [
+        'POST /admin/series/:id/occurrences',
+        'PUT /admin/series/:id/occurrences/:occurrenceId',
+      ],
+      market_create: [
+        'POST /admin/markets',
+        'POST /admin/series/:id/occurrences/:occurrenceId/draft',
+      ],
+      theme_market_link: [
+        'POST /admin/themes/:id/markets',
+        'POST /admin/series/:id/occurrences/:occurrenceId/draft',
+      ],
       market_revert: ['POST /admin/markets/:id/revert', 'POST /admin/seed-opening/prepare'],
       market_submit: ['POST /admin/markets/:id/submit', 'POST /admin/seed-opening/prepare'],
       market_approve: [
@@ -372,7 +399,7 @@ describe('admin audit log completeness', () => {
         'POST /admin/seed-opening/batches/:batchId/approve',
       ],
     };
-    for (const [type, routes] of Object.entries(bulk) as [AdminActionType, string[]][]) {
+    for (const [type, routes] of Object.entries(shared) as [AdminActionType, string[]][]) {
       expect(routesOf(type)).toEqual([...routes].sort());
     }
     // A one-admin release setting change and an approved two-admin one write the same record —
@@ -402,7 +429,7 @@ describe('admin audit log completeness', () => {
         type !== 'market_update' &&
         type !== 'release_setting_change' &&
         type !== 'theme_market_representative' &&
-        bulk[type] === undefined,
+        shared[type] === undefined,
     );
     expect(new Set(others).size).toBe(others.length);
     expect(used.filter((type) => retired.includes(type))).toEqual([]);

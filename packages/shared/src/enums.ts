@@ -964,6 +964,13 @@ export const ADMIN_ACTION_TYPES = [
   'issue_urgent_request',
   'issue_question_dismiss',
   'draft_reviewer_change',
+  /** #446. Series work is separate from the review of each individual market. */
+  'series_create',
+  'series_state',
+  'series_rule',
+  'series_occurrence',
+  'series_draft',
+  'series_change_review',
   'source_article_approve',
   'source_article_revoke',
   'payment_refund',
