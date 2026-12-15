@@ -466,10 +466,11 @@ describe('releaseSettingApprovalSummary (#331)', () => {
       'claude.daily_draft_limit',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleClaude);
-    // 봇 운영 (#411, #424, M15-Q7): one admin with a reason, either way.
+    // 봇 운영 (#411, #412, #424, M15-Q7): one admin with a reason, either way.
     for (const key of [
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
+      'market_maker.use_planned_risk',
       'realtime.bot_order_ttl_seconds',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
@@ -538,6 +539,27 @@ describe('releaseSettingChangePreview (#331)', () => {
     }
     expect(
       releaseSettingChangePreview({ status: 'approved', value: '20' }, cap, [cap]),
+    ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
+  });
+
+  it('previews the planned-risk switch and keeps false distinct from undecided (#412)', () => {
+    const flag = shipped('market_maker.use_planned_risk', {
+      valueSchema: { type: 'boolean' },
+      status: 'test',
+      value: false,
+    });
+    expect(releaseSettingFormDefaults(flag).value).toBe('false');
+    for (const draft of [
+      { status: 'test', value: 'true' },
+      { status: 'undecided', value: '' },
+    ] as const) {
+      expect(releaseSettingChangePreview(draft, flag, [flag])).toMatchObject({
+        path: 'one_admin',
+        basis: 'bot_operation',
+      });
+    }
+    expect(
+      releaseSettingChangePreview({ status: 'approved', value: 'false' }, flag, [flag]),
     ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
   });
 

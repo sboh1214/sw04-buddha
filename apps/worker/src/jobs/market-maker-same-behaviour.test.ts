@@ -69,15 +69,17 @@ type KeyValue = {
   value: unknown;
   status?: Exclude<ReleaseSettingStatus, 'undecided'>;
 };
-const SUPPLY_CAP_VALUES: readonly KeyValue[] = [
+const SUPPLY_CAP_VALUES: readonly Required<KeyValue>[] = [
   // #411 (ADR-0235): the supply caps' standard values, N07 §5.3's 20 and 100. A marked version
   // records them at any status but 미정, so the weakest one is set.
   { key: 'market_maker.default_supply_increase_cap', value: 20, status: 'test' },
   { key: 'market_maker.default_supply_decrease_cap', value: 100, status: 'test' },
 ];
 const BOT_TTL = { key: 'realtime.bot_order_ttl_seconds', value: 10, status: 'approved' } as const;
+const PLANNED_RISK = { key: 'market_maker.use_planned_risk', value: true, status: 'test' } as const;
 const M15_KEY_VALUES: readonly KeyValue[] = [
   ...SUPPLY_CAP_VALUES,
+  PLANNED_RISK,
   // #424 (ADR-0215 I-6): an unmarked market ignores even an approved order lifetime.
   BOT_TTL,
 ];
@@ -349,6 +351,46 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
     }
     expect(steps).toEqual(golden!.scenarios[name]);
   });
+
+  // With a neutral position the first 20 bids on each side cost 960 Coin.
+  // Replanning from the reduced resting orders alone would alternate the
+  // effective limit every cycle. The unchanged projection remains binding.
+  it.each([
+    { enabled: undefined, maxLossCoin: 1200n, quantity: 20 },
+    { enabled: false, maxLossCoin: 1200n, quantity: 20 },
+    { enabled: true, maxLossCoin: 1200n, quantity: 10 },
+    { enabled: true, maxLossCoin: 1000n, quantity: 0 },
+  ])(
+    'holds the planned stage across idle cycles, switch $enabled and L $maxLossCoin (#412)',
+    async ({ enabled, maxLossCoin, quantity }) => {
+      for (const setting of SUPPLY_CAP_VALUES)
+        await setReleaseSetting(t.db, { ...setting, adminId });
+      if (enabled !== undefined)
+        await setReleaseSetting(t.db, { ...PLANNED_RISK, value: enabled, adminId });
+      const { market } = await createOpenedMarket(t.db, {
+        liquiditySettings: { ...SETTINGS, b: 10_000, quantity: 20, safetyTicks: 1, maxLossCoin },
+        priceProtectionTicks: PROTECTION_TICKS,
+        m15Rules: true,
+      });
+      let ids: string[] | undefined;
+      for (let n = 0; n < 4; n++) {
+        if (n > 0)
+          await t.db.transaction(async (tx) => {
+            await lockMarket(tx, market.id);
+            await requestMarketMakerRefresh(tx, market.id);
+          });
+        await refreshMarketMaker(t.db, market.id, publish, enqueue, logger);
+        const orders = await readLiveBook(t.db, market.id);
+        for (const outcome of ['YES', 'NO'] as const) {
+          const side = orders.filter((o) => o.outcome === outcome);
+          expect(side.reduce((total, o) => total + o.remainingQty, 0)).toBe(quantity);
+        }
+        const current = orders.map((o) => o.id).sort();
+        expect(current).toEqual(ids ?? current);
+        ids = current;
+      }
+    },
+  );
 
   // A short golden trace alone cannot tell whether a resting quote has an expiry. Check the
   // stored times after the opening cycle, without sleeping or comparing clocks (#424).

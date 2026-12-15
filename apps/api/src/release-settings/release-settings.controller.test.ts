@@ -24,6 +24,7 @@ import {
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -760,6 +761,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       PRICE_PROTECTION_TICKS_SETTING.key,
       ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map(({ key }) => key),
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map(({ key }) => key),
+      MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
       MARKET_MAKER_REDUCE_AT_BP_SETTING.key,
       MARKET_MAKER_HALT_AT_BP_SETTING.key,
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
@@ -775,8 +777,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       'claude.daily_draft_limit',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price alerts, two supply caps, bot order TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(47);
+    // 37 at launch + two price alerts, two supply caps, stage basis, TTL and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(48);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -962,6 +964,17 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         updatedAt: null,
         updatedBy: null,
       })),
+      {
+        key: 'market_maker.use_planned_risk',
+        label: '예약 위험 단계의 기준',
+        unit: null,
+        description: MARKET_MAKER_USE_PLANNED_RISK_SETTING.description,
+        valueSchema: expect.objectContaining({ type: 'boolean' }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      },
       ...[
         MARKET_MAKER_REDUCE_AT_BP_SETTING,
         MARKET_MAKER_HALT_AT_BP_SETTING,

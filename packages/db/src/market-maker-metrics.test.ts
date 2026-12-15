@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  adminMarketMakerMetricsListItemSchema,
   adminMarketMakerMetricsSchema,
   adminMarketMakerMetricsOverviewSchema,
 } from '@buddha/shared';
@@ -7,6 +10,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { lockForOrder } from './contracts.js';
 import { ensureLedgerAccount, findLedgerAccount } from './ledger.js';
+import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { setMarketLiquidity } from './market-liquidity.js';
 import {
   readMarketMakerMetrics,
@@ -25,10 +29,12 @@ import {
 } from './schema/index.js';
 import {
   createMarket,
+  createOpenedMarket,
   createMarketMakerAccount,
   createPosition,
   createUser,
   setReleaseSetting,
+  setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
@@ -37,7 +43,7 @@ import {
   mintTestPairs,
   recordLegacyMarketMakerCapitalForTest,
 } from './test/ledger.js';
-import { createOrder } from './test/orders.js';
+import { createOrder, openOrderIntake } from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 const SETTINGS = {
@@ -253,6 +259,148 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
       stage: null,
       stageStatus: 'invalid',
       worstLossCoin: '20',
+    });
+  });
+
+  describe('reservation-based stage (#412)', () => {
+    // 20 × 48 per direction → 960 Coin worst loss before any reduction, or 80% of L.
+    const settings = { ...SETTINGS, quantity: 20, b: 100_000, maxLossCoin: 1_200n };
+    const open = async (m15Rules = true, budgetCoin = settings.budgetCoin) =>
+      (await createOpenedMarket(t.db, { liquiditySettings: { ...settings, budgetCoin }, m15Rules }))
+        .market.id;
+    const caps = async (adminId: string) =>
+      setSupplyCapStandards(t.db, { adminId, increase: 20, decrease: 100 });
+    const enable = async (adminId: string, value = true) =>
+      setReleaseSetting(t.db, {
+        adminId,
+        key: MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
+        status: 'test',
+        value,
+      });
+
+    it('uses the unreduced ladder even after a real cycle while totals and utilization track the actual book', async () => {
+      const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+      await caps(adminId);
+      await openOrderIntake(t.db, { adminId });
+      const id = await open();
+      const unchanged = (await ready(id)).risk;
+      expect(unchanged.stage).toBe('normal');
+      expect(unchanged).not.toHaveProperty('plannedWorstLossCoin');
+      await enable(adminId);
+      const before = await economicRows();
+      const projected = (await ready(id)).risk;
+      expect(projected).toEqual({ ...unchanged, stage: 'reduce', plannedWorstLossCoin: '960' });
+      const first = (await page()).data[0]!;
+      expect(adminMarketMakerMetricsListItemSchema.parse(first).risk).toEqual(projected);
+      expect((await overview()).totals.reservedWorstLossCoin).toBe('0');
+      expect(await economicRows()).toEqual(before);
+      const run = await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: id }));
+      expect(run.outcome).toBe('ready');
+      const after = await ready(id);
+      expect(after.depth.bot.YES.bids).toEqual([{ priceCoin: 48, qty: '10' }]);
+      expect(after.risk).toMatchObject({
+        worstLossCoin: '0',
+        reservedWorstLossCoin: '480',
+        utilizationBp: '0',
+        plannedWorstLossCoin: '960',
+        stage: 'reduce',
+      });
+      expect((await overview()).totals.reservedWorstLossCoin).toBe('480');
+      await enable(adminId, false);
+      const fallback = (await ready(id)).risk;
+      expect(fallback.stage).toBe('normal');
+      expect(fallback).not.toHaveProperty('plannedWorstLossCoin');
+    });
+    it('requires the marker, captured caps, a trading market and valid stages', async () => {
+      const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+      await enable(adminId);
+      const uncapped = await open();
+      await caps(adminId);
+      const unmarked = await open(false);
+      const paused = await open();
+      await t.db.update(markets).set({ status: 'paused' }).where(eq(markets.id, paused));
+      for (const id of [uncapped, unmarked, paused]) {
+        const risk = (await ready(id)).risk;
+        expect(risk.stage).toBe('normal');
+        expect(risk).not.toHaveProperty('plannedWorstLossCoin');
+      }
+      const id = await open();
+      await setReleaseSetting(t.db, {
+        adminId,
+        key: 'market_maker.reduce_at_bp',
+        value: 9500,
+        status: 'test',
+      });
+      const invalid = (await ready(id)).risk;
+      expect(invalid).toMatchObject({ stage: null, stageStatus: 'invalid' });
+      expect(invalid).not.toHaveProperty('plannedWorstLossCoin');
+    });
+    it('projects only unlocked pair burns and leaves the original assets and reservations unchanged', async () => {
+      const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+      await enable(adminId);
+      await caps(adminId);
+      const marketId = await open(true, 1_200n);
+      const owner = await createMarketMakerAccount(t.db);
+      const human = (await createUser(t.db, { balanceCoin: 1_200n })).user.id;
+      await mintTestPairs(t.db, { marketId, yesHolderId: owner, noHolderId: human, qty: 12 });
+      await mintTestPairs(t.db, { marketId, yesHolderId: human, noHolderId: owner, qty: 12 });
+      expect((await ready(marketId)).risk).toMatchObject({
+        plannedWorstLossCoin: '960',
+        stage: 'reduce',
+        assets: { coin: '0', yesQty: '12', noQty: '12' },
+      });
+      await createOrder(t.db, {
+        marketId,
+        userId: owner,
+        outcome: 'YES',
+        side: 'sell',
+        qty: 6,
+        limitPriceCoin: 50,
+      });
+      await t.db.transaction((tx) =>
+        lockForOrder(tx, {
+          marketId,
+          ownerId: owner,
+          lock: { kind: 'contracts', outcome: 'YES', qty: 6 },
+        }),
+      );
+      const before = await economicRows();
+      expect((await ready(marketId)).risk).toMatchObject({
+        plannedWorstLossCoin: '576',
+        stage: 'normal',
+        reservedWorstLossCoin: '300',
+        assets: { coin: '0', yesQty: '12', noQty: '12', yesLockedQty: '6' },
+      });
+      expect(await economicRows()).toEqual(before);
+    });
+    it('projects removal of untimed orders only after TTL activation and keeps actual reservations in the metrics', async () => {
+      const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+      await enable(adminId);
+      await caps(adminId);
+      const marketId = await open();
+      const owner = await createMarketMakerAccount(t.db);
+      await createOrder(t.db, { marketId, userId: owner, qty: 20, limitPriceCoin: 70 });
+      await t.db.transaction((tx) =>
+        lockForOrder(tx, { marketId, ownerId: owner, lock: { kind: 'coin', amountCoin: 1400n } }),
+      );
+      const before = await economicRows();
+      expect((await ready(marketId)).risk).toMatchObject({
+        plannedWorstLossCoin: '0',
+        reservedWorstLossCoin: '1400',
+      });
+      await setReleaseSetting(t.db, {
+        adminId,
+        key: BOT_ORDER_TTL_SECONDS_SETTING.key,
+        status: 'approved',
+        value: 1,
+      });
+      expect((await ready(marketId)).risk).toMatchObject({
+        plannedWorstLossCoin: '960',
+        stage: 'reduce',
+        reservedWorstLossCoin: '1400',
+        assets: { lockedCoin: '1400' },
+      });
+      expect(await economicRows()).toEqual(before);
     });
   });
 

@@ -2,6 +2,7 @@ import {
   BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   RELEASE_SETTINGS,
   marketMakerStageSettings,
   type ReleaseSettingsRegistry,
@@ -27,9 +28,9 @@ export async function readMarketMakerStageSettings(
     MARKET_MAKER_STAGE_SETTINGS,
   );
   return marketMakerStageSettings({
-    reduceAtBp: reduceAtBp!,
-    haltAtBp: haltAtBp!,
-    reduceRatioBp: reduceRatioBp!,
+    reduceAtBp: reduceAtBp,
+    haltAtBp: haltAtBp,
+    reduceRatioBp: reduceRatioBp,
   });
 }
 
@@ -47,8 +48,8 @@ export async function readSupplyCapStandards(
     MARKET_MAKER_SUPPLY_CAP_SETTINGS.increase,
     MARKET_MAKER_SUPPLY_CAP_SETTINGS.decrease,
   ]);
-  if (increase!.status === 'undecided' || decrease!.status === 'undecided') return null;
-  return { increaseQty: increase!.value, decreaseQty: decrease!.value };
+  if (increase.status === 'undecided' || decrease.status === 'undecided') return null;
+  return { increaseQty: increase.value, decreaseQty: decrease.value };
 }
 
 /** #424: only a marked market's bot GTC orders take an approved lifetime (ADR-0215 I-6).
@@ -60,4 +61,23 @@ export async function readBotOrderTtlSeconds(
   if (!registry.has(BOT_ORDER_TTL_SECONDS_SETTING.key)) return null;
   const ttl = await getReleaseSetting(tx, registry, BOT_ORDER_TTL_SECONDS_SETTING);
   return ttl.status === 'approved' ? ttl.value : null;
+}
+
+/** A worker at READ COMMITTED must not combine the old thresholds with a
+ * separately read new basis. Only the three thresholds can block a cycle. */
+export async function readQuoteStagePolicy(
+  tx: Db | Tx,
+  registry: ReleaseSettingsRegistry,
+  eligible: boolean,
+) {
+  if (!eligible || !registry.has(MARKET_MAKER_USE_PLANNED_RISK_SETTING.key))
+    return { stage: await readMarketMakerStageSettings(tx, registry), usePlannedRisk: false };
+  const [reduceAtBp, haltAtBp, reduceRatioBp, basis] = await getReleaseSettings(tx, registry, [
+    ...MARKET_MAKER_STAGE_SETTINGS,
+    MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  ]);
+  return {
+    stage: marketMakerStageSettings({ reduceAtBp, haltAtBp, reduceRatioBp }),
+    usePlannedRisk: basis.value === true,
+  };
 }

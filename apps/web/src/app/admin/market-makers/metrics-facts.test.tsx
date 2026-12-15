@@ -13,12 +13,58 @@ describe('current private MM observations', () => {
     const risk = byTestId(html, 'maker-metrics-risk')!.text;
     expect(risk).toContain(copy.marketMakerStageUndecided);
     expect(risk).not.toContain(copy.makerMetricsNormal);
+    expect(risk).not.toContain(copy.makerMetricsStageBasis);
     expect(risk).toContain('20.00%');
     expect(risk).toContain('200 Coin');
     expect(byTestId(html, 'maker-metrics-scenario-pnl')?.text).toContain('−200 Coin');
     expect(byTestId(html, 'maker-metrics-scenario-pnl')?.text).toContain('−75 Coin');
     expect(byTestId(html, 'maker-metrics-scenario-pnl')?.text).toContain('VOID');
     expect(byTestId(html, 'maker-metrics-actual-pnl')).toBeUndefined();
+  });
+  it('labels the projected stage on both list and detail, keeping holdings and open-order loss separate', () => {
+    if (makerMetrics.risk.kind !== 'ready') throw new Error('Expected ready fixture');
+    const risk = {
+      ...makerMetrics.risk,
+      stage: 'reduce' as const,
+      stageStatus: 'ready' as const,
+      plannedWorstLossCoin: '350',
+    };
+    for (const panel of [
+      <MakerMetricsRow key="list" data={{ ...makerMetricsRow, status: 'open', risk }} />,
+      <MarketMakerMetricsFacts key="detail" data={{ ...makerMetrics, status: 'open', risk }} />,
+    ]) {
+      const html = renderWithQueries(panel);
+      const text = byTestId(html, 'maker-metrics-risk')!.text;
+      expect(text).toContain(`${copy.makerMetricsWorstLoss}100 Coin`);
+      expect(text).toContain(`${copy.makerMetricsReservedLoss}200 Coin`);
+      expect(text).toContain(`${copy.makerMetricsUtilization}20.00%`);
+      expect(text).toContain(`${copy.makerMetricsPlannedLoss}350 Coin (70.00%)`);
+      expect(text).toContain(`${copy.makerMetricsStageBasis}${copy.makerMetricsPlannedBasis}`);
+      expect(text).toContain(`${copy.makerMetricsStage}${copy.makerMetricsReduce}`);
+      expect(byTestId(html, 'maker-metrics-planned-hint')?.text).toBe(copy.makerMetricsPlannedHint);
+    }
+  });
+  it('distinguishes zero planned loss from a holdings-only stage on a legacy answer', () => {
+    if (makerMetrics.risk.kind !== 'ready') throw new Error('Expected ready fixture');
+    const risk = {
+      ...makerMetrics.risk,
+      stage: 'normal' as const,
+      stageStatus: 'ready' as const,
+      worstLossCoin: '0',
+      utilizationBp: '0',
+    };
+    const legacy = renderWithQueries(<MakerRiskFacts risk={risk} compact />);
+    expect(byTestId(legacy, 'maker-metrics-risk')?.text).toContain(
+      `${copy.makerMetricsStageBasis}${copy.makerMetricsHoldingsPnl}`,
+    );
+    expect(legacy).not.toContain(copy.makerMetricsPlannedLoss);
+    expect(byTestId(legacy, 'maker-metrics-planned-hint')).toBeUndefined();
+    const zero = renderWithQueries(
+      <MakerRiskFacts risk={{ ...risk, plannedWorstLossCoin: '0' }} compact />,
+    );
+    expect(byTestId(zero, 'maker-metrics-risk')?.text).toContain(
+      `${copy.makerMetricsPlannedLoss}0 Coin (0.00%)`,
+    );
   });
   it('shows every bot/human level and exact large quantities without a fixed best-price truncation', () => {
     const html = renderWithQueries(<MarketMakerMetricsFacts data={makerMetrics} />);

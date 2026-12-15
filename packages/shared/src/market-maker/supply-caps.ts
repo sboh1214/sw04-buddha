@@ -1,26 +1,30 @@
 import type { ContractTerms } from '../contract.js';
-import type { LadderSettings, QuoteLadder } from './ladder.js';
+import { quoteLadder, type LadderSettings, type QuoteLadder, type QuoteLevel } from './ladder.js';
+import type { MarketMakerPlanInput } from './m15-rules.js';
 import {
   DIRECTION_OUTCOME,
   addResultPnl,
   adverseResultPnl,
   assertBotBook,
-  botRisk,
+  assertRiskLimits,
   orderPnlDelta,
   pendingCancelPath,
-  quoteLevelsOf,
-  quoteUnits,
+  maxBotFillQtyFromReservedPnl,
+  quoteDirectionOf,
+  reconcileBotQuotes,
   reservedPnl,
   resultPnl,
-  withinLossLimit,
+  riskStage,
   worstLoss,
   type BotBook,
   type BotOrder,
+  type BotRisk,
   type ByResult,
   type PlanBotOrder,
   type PlannedQuotes,
   type QuoteDirection,
   type RiskLimits,
+  type RiskStage,
 } from './risk.js';
 import { assertContractTerms } from './terms.js';
 import { assertWhole } from './validate.js';
@@ -156,6 +160,10 @@ export function cappedLadderSettings(settings: LadderSettings, caps: SupplyCaps)
  * - The ladder comes without a 호가 단계 limit (`cappedLadderSettings`).
  *
  * A side ends at the first new contract it may not post.
+ *
+ * #412 (M15-D24): when enabled, stage once from the normal plan with all other bounds in
+ * force. Only pending cancels survive alongside that target. Other resting orders are
+ * replaced by the target, including quantities retained at their current price.
  */
 export function planCappedBotQuotes(
   ladder: QuoteLadder,
@@ -165,12 +173,101 @@ export function planCappedBotQuotes(
   caps: SupplyCaps,
   limits: RiskLimits,
   terms: ContractTerms,
-): PlannedQuotes {
+  usePlannedRisk = false,
+): PlannedQuotes & { readonly plannedWorstLoss?: bigint } {
+  const { heldLoss, planAt, project } = cappedPlanner(
+    ladder,
+    book,
+    liveOrders,
+    quantity,
+    caps,
+    limits,
+    terms,
+  );
+  if (!usePlannedRisk) return planAt(riskStage(heldLoss, limits));
+  const { full, stage, plannedWorstLoss } = project();
+  const plan = stage === 'normal' ? full : planAt(stage);
+  return { ...plan, plannedWorstLoss };
+}
+
+/** Read-only stage for admin metrics (#412). Use the worker's normal target, then stop
+ * before the reduced or halted placement pass. No projection for the holdings policy. */
+export function projectMarketMakerStage(
+  input: MarketMakerPlanInput,
+): { stage: RiskStage; plannedWorstLoss: bigint } | undefined {
+  const { settings, book, liveOrders, limits, terms, supplyCaps } = input;
+  if (!input.m15Rules || !supplyCaps || input.usePlannedRisk !== true) return undefined;
+  const ladder = quoteLadder(
+    book.noQty - book.yesQty,
+    cappedLadderSettings(settings, supplyCaps),
+    terms,
+  );
+  const { stage, plannedWorstLoss } = cappedPlanner(
+    ladder,
+    book,
+    liveOrders,
+    settings.quantity,
+    supplyCaps,
+    limits,
+    terms,
+  ).project();
+  return { stage, plannedWorstLoss };
+}
+
+function cappedPlanner(
+  ladder: QuoteLadder,
+  book: BotBook,
+  liveOrders: readonly PlanBotOrder[],
+  quantity: number,
+  caps: SupplyCaps,
+  limits: RiskLimits,
+  terms: ContractTerms,
+) {
   assertWhole('quantity', quantity, 1);
   assertSupplyCaps(caps);
-  const pendingCancelOrders = liveOrders.filter((o) => o.cancelPending === true);
-  const risk = botRisk(book, pendingCancelOrders, limits, terms);
-  const overLimit = worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss;
+  assertRiskLimits(limits);
+  const pending = liveOrders.filter((o) => o.cancelPending === true);
+  const pnl = resultPnl(book, terms);
+  const risk = {
+    pnl,
+    worstLoss: worstLoss(pnl),
+    reservedPnl: reservedPnl(book, pending, terms),
+    overLimit: worstLoss(reservedPnl(book, liveOrders, terms)) > limits.maxLoss,
+  };
+  const planAt = (stage: RiskStage) =>
+    walkCappedLadder(ladder, book, pending, quantity, caps, limits, terms, { ...risk, stage });
+  const project = () => {
+    const full = planAt('normal');
+    // Use the final target. The walk's running reservation may include a trimmed tail.
+    const target = reconcileBotQuotes(full, []).place;
+    const plannedWorstLoss = worstLoss(reservedPnl(book, [...pending, ...target], terms));
+    return { full, plannedWorstLoss, stage: riskStage(plannedWorstLoss, limits) };
+  };
+  return { planAt, project, heldLoss: risk.worstLoss };
+}
+
+function takeLevels(levels: readonly QuoteLevel[], limit: number): QuoteLevel[] {
+  const kept: QuoteLevel[] = [];
+  for (const level of levels) {
+    if (limit <= 0) break;
+    const qty = Math.min(limit, level.qty);
+    kept.push({ priceCoin: level.priceCoin, qty });
+    limit -= qty;
+  }
+  return kept;
+}
+
+function walkCappedLadder(
+  ladder: QuoteLadder,
+  book: BotBook,
+  pendingCancelOrders: readonly BotOrder[],
+  quantity: number,
+  caps: SupplyCaps,
+  limits: RiskLimits,
+  terms: ContractTerms,
+  risk: Pick<BotRisk, 'pnl' | 'worstLoss' | 'reservedPnl' | 'stage'> & { overLimit: boolean },
+): PlannedQuotes {
+  const { overLimit } = risk;
   const normal = Math.min(caps.increaseQty, quantity);
   const budget: Record<'decreasing' | 'increasing', number> = {
     increasing: overLimit
@@ -198,51 +295,61 @@ export function planCappedBotQuotes(
   const [first, second]: [QuoteDirection, QuoteDirection] =
     firstRise('noBids') < firstRise('yesBids') ? ['noBids', 'yesBids'] : ['yesBids', 'noBids'];
 
-  const planned: Record<QuoteDirection, number[]> = { yesBids: [], noBids: [] };
+  const planned: Record<QuoteDirection, QuoteLevel[]> = { yesBids: [], noBids: [] };
+  const size = { yesBids: 0, noBids: 0 };
   const pending = { yesBids: 0, noBids: 0 };
+  const waiting: Record<QuoteDirection, QuoteLevel[]> = { yesBids: [], noBids: [] };
+  for (const order of pendingCancelOrders) {
+    const side = quoteDirectionOf(order);
+    pending[side] += order.qty;
+    const priceCoin = order.side === 'buy' ? order.priceCoin : terms.payoutCoin - order.priceCoin;
+    waiting[side].push({ priceCoin, qty: order.qty });
+  }
+  for (const line of Object.values(waiting)) line.sort((a, b) => b.priceCoin - a.priceCoin);
   let reserved = risk.reservedPnl;
   let freeCoin = available;
   const walk = (side: QuoteDirection, maxNew = Infinity) => {
     planned[side] = [];
-    const curve = quoteUnits(ladder[side]);
-    const waiting = pendingCancelPath(side, pendingCancelOrders, terms);
-    pending[side] = waiting.length;
-    const step = (from: SupplyPosition, delta: ByResult<bigint>): SupplyPosition => ({
-      pnl: addResultPnl(from.pnl, delta),
-      d: from.d + SIDE_D_STEP[side],
-    });
-    const counts = { decreasing: 0, increasing: 0 };
-    let position: SupplyPosition = { pnl: risk.pnl, d: book.noQty - book.yesQty };
-    let next = 0; // the next pending contract on the path
-    /** Whether the side stays within both caps with a new contract of `delta` next. */
-    const fits = (delta: ByResult<bigint>): boolean => {
-      const after = { ...counts };
-      let at = position;
-      for (const unit of [delta, ...waiting.slice(next).map((pending) => pending.delta)]) {
-        after[classifySupplyUnit(at, side, unit)] += 1;
-        at = step(at, unit);
-      }
-      return after.increasing <= budget.increasing && after.decreasing <= budget.decreasing;
-    };
-    for (let at = 0; planned[side].length < maxNew; at++) {
-      const priceCoin = curve[at];
-      const ahead = waiting[next];
-      if (ahead !== undefined && (priceCoin === undefined || ahead.bidCoin >= priceCoin)) {
-        counts[classifySupplyUnit(position, side, ahead.delta)] += 1;
-        position = step(position, ahead.delta);
-        next += 1;
-        continue;
-      }
-      if (priceCoin === undefined) break;
-      const delta = unitDelta(side, priceCoin);
-      if (!fits(delta)) break;
-      if (!withinLossLimit(reserved, delta, limits.maxLoss)) break;
-      if (BigInt(priceCoin) > freeCoin) break;
-      planned[side].push(priceCoin);
-      counts[classifySupplyUnit(position, side, delta)] += 1;
-      position = step(position, delta);
-      reserved = addResultPnl(reserved, adverseResultPnl(delta));
-      freeCoin -= BigInt(priceCoin);
+    size[side] = 0;
+    // For a real book, VOID lies between YES and NO (its two payouts sum to P).
+    // Toward neutral the worse of YES and NO improves: the other starts at least
+    // P ahead, and a bid costs strictly less than P. Thus exactly the first
+    // |d| units toward neutral pass classifySupplyUnit at ANY valid prices.
+    // Apply BOTH caps to the whole path, including pending orders behind us.
+    const toward = Math.max(0, -SIDE_D_STEP[side] * (book.noQty - book.yesQty));
+    const total = toward > budget.decreasing ? budget.decreasing : toward + budget.increasing;
+    let room = Math.min(maxNew, total - pending[side]);
+    const line = waiting[side];
+    let next = 0;
+    let ahead = 0;
+    for (const level of ladder[side]) {
+      if (room <= 0 || freeCoin <= 0n) break;
+      const { priceCoin } = level;
+      // Pending orders take curve positions first on a tie. A large pending
+      // order can span several levels. Its cost and risk were reserved once above.
+      while (next < line.length && line[next]!.priceCoin >= priceCoin) ahead += line[next++]!.qty;
+      const skip = Math.min(ahead, level.qty);
+      ahead -= skip;
+      if (skip === level.qty) continue;
+      const wanted = Math.min(room, level.qty - skip);
+      const price = BigInt(priceCoin);
+      const affordable = freeCoin / price;
+      const request = affordable < BigInt(wanted) ? Number(affordable) : wanted;
+      if (!request) break;
+      const order = {
+        outcome: DIRECTION_OUTCOME[side],
+        side: 'buy' as const,
+        priceCoin,
+        qty: request,
+      };
+      const qty = maxBotFillQtyFromReservedPnl(reserved, order, request, limits, terms);
+      if (qty === 0) break;
+      planned[side].push({ priceCoin, qty });
+      size[side] += qty;
+      room -= qty;
+      reserved = addResultPnl(reserved, adverseResultPnl(orderPnlDelta({ ...order, qty }, terms)));
+      freeCoin -= price * BigInt(qty);
+      if (qty < wanted) break;
     }
   };
 
@@ -255,11 +362,11 @@ export function planCappedBotQuotes(
     const cap = caps.decreaseQty;
     const room = cap - towardNeutral - pending[opposite];
     if (pending[side] > cap) {
-      planned[opposite].length = Math.max(0, Math.min(planned[opposite].length, room));
+      size[opposite] = Math.max(0, Math.min(size[opposite], room));
       // Neither pending side can be shortened. Do not add to a pre-existing breach.
-      if (room < 0) planned[side].length = 0;
-    } else if (planned[opposite].length > room) {
-      planned[side].length = Math.min(planned[side].length, cap - pending[side]);
+      if (room < 0) size[side] = 0;
+    } else if (size[opposite] > room) {
+      size[side] = Math.min(size[side], cap - pending[side]);
     }
   };
   const trim = () => {
@@ -274,14 +381,14 @@ export function planCappedBotQuotes(
   };
   walk(first);
   walk(second);
-  const before = planned[first].length;
+  const before = size[first];
   trim();
-  if (planned[first].length < before) {
+  if (size[first] < before) {
     // Re-spend the released Coin and loss allowance on the second side. The first is now
     // bounded either by the decrease cap itself or by untrimmable opposite pending orders.
     reserved = risk.reservedPnl;
     freeCoin = available;
-    walk(first, planned[first].length);
+    walk(first, size[first]);
     walk(second);
     trim();
   }
@@ -289,8 +396,8 @@ export function planCappedBotQuotes(
     stage: risk.stage,
     overLimit,
     first,
-    yesBids: quoteLevelsOf(planned.yesBids),
-    noBids: quoteLevelsOf(planned.noBids),
+    yesBids: takeLevels(planned.yesBids, size.yesBids),
+    noBids: takeLevels(planned.noBids, size.noBids),
   };
 }
 

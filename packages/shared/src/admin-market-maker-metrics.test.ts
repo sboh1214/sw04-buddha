@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adminMarketMakerMetricsListItemSchema,
   adminMarketMakerMetricsOverviewSchema,
+  adminMarketMakerMetricsSchema,
   listMarketMakerMetricsQuerySchema,
 } from './admin-market-maker-metrics.js';
 import {
@@ -52,6 +54,44 @@ describe('current market maker metric contracts', () => {
     expect(
       adminMarketMakerMetricsOverviewSchema.safeParse({ ...data, marketCount: '-1' }).success,
     ).toBe(false);
+  });
+  it('keeps a projected stage additive and exact on both risk surfaces (#412)', () => {
+    const risk = {
+      kind: 'ready',
+      assets: {
+        coin: '1000',
+        availableCoin: '1000',
+        lockedCoin: '0',
+        yesQty: '0',
+        noQty: '0',
+        yesLockedQty: '0',
+        noLockedQty: '0',
+      },
+      capital: { investedCoin: '1000', recoveredCoin: '0' },
+      maxLossCoin: '10000000000000000',
+      worstLossCoin: '0',
+      reservedWorstLossCoin: '0',
+      utilizationBp: '0',
+      stage: 'normal',
+      stageStatus: 'ready',
+      pnl: {
+        kind: 'scenarios',
+        holdings: { YES: '0', NO: '0', VOID: '0' },
+        reserved: { YES: '0', NO: '0', VOID: '0' },
+        provisionalResult: null,
+      },
+    };
+    for (const schema of [
+      adminMarketMakerMetricsSchema.shape.risk,
+      adminMarketMakerMetricsListItemSchema.shape.risk,
+    ]) {
+      expect(schema.parse(risk)).toEqual(risk);
+      const plan = { ...risk, stage: 'halt', plannedWorstLossCoin: '9007199254740993' };
+      expect(schema.parse(plan)).toEqual(plan);
+      for (const plannedWorstLossCoin of [0, '-1', '0.1', null]) {
+        expect(schema.safeParse({ ...risk, plannedWorstLossCoin }).success).toBe(false);
+      }
+    }
   });
   it('uses the existing bounded page convention without a metric time window', () => {
     expect(listMarketMakerMetricsQuerySchema.parse({})).toEqual({ limit: 20 });

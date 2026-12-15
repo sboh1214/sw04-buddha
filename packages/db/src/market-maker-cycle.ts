@@ -20,7 +20,7 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
-import { readBotOrderTtlSeconds, readMarketMakerStageSettings } from './market-maker-settings.js';
+import { readBotOrderTtlSeconds, readQuoteStagePolicy } from './market-maker-settings.js';
 import { createNotifications, notifiedUserIds } from './notifications.js';
 import { cancelOrder, expireDueBotOrders } from './order-cancel.js';
 import {
@@ -185,7 +185,13 @@ export async function runMarketMakerCycle(
     const config = await readMarketMakerConfig(tx, marketId);
     if (!config) return await finish('waiting', 'missing_config');
     configVersion = config.version;
-    const stages = await readMarketMakerStageSettings(tx, registry);
+    const m15Rules = runsM15Rules(config);
+    const supplyCaps = supplyCapsOf(config);
+    const { stage: stages, usePlannedRisk } = await readQuoteStagePolicy(
+      tx,
+      registry,
+      m15Rules && supplyCaps !== null,
+    );
     const accepting = await getReleaseSetting(tx, registry, ORDER_ACCEPTING_SETTING);
     await lockOrderHolders(tx, marketId, [ownerId, ...book.map((o) => o.owner.id)]);
     const at = await clockTimestamp(tx);
@@ -243,8 +249,9 @@ export async function runMarketMakerCycle(
       liveOrders: snapshot.liveOrders,
       limits: { ...snapshot.limits, ...stages.settings },
       terms: CONTRACT_TERMS,
-      m15Rules: runsM15Rules(config),
-      supplyCaps: supplyCapsOf(config),
+      m15Rules,
+      supplyCaps,
+      usePlannedRisk,
     });
     const changes = reconcileBotQuotes(target, snapshot.liveOrders);
     // The pure diff can trim a partial remainder; storage only cancels whole orders. Cancel

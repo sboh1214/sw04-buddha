@@ -66,7 +66,7 @@ export async function readPriceAlertRule(
     PRICE_ALERT_SETTINGS.thresholdPp,
     PRICE_ALERT_SETTINGS.intervalHours,
   ]);
-  return priceAlertRule(threshold!, interval!);
+  return priceAlertRule(threshold, interval);
 }
 
 /**

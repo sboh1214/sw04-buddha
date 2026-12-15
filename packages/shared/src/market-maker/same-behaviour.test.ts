@@ -9,7 +9,6 @@ import {
   reconcileBotQuotes,
   type BotBook,
   type BotQuoteChanges,
-  type LiveBotOrder,
   type PlannedQuotes,
   type RiskLimits,
 } from './risk.js';
@@ -37,7 +36,8 @@ const SUPPLY_CAPS: SupplyCaps = { increaseQty: 20, decreaseQty: 100 };
  * #411 (ADR-0235) gives the seam the supply caps a marked version carries (`supplyCaps`, from the
  * two 공급 상한 표준값 keys): 미정 on a marked market is `null`, and an unmarked market never
  * gets them, so its plan is today's whatever the caps would be. Its own plans are tested in
- * `supply-caps.test.ts`; here a marked market with the caps only has to plan differently somewhere.
+ * `supply-caps.test.ts`. For #412 the same 36 inputs with caps have a second set of outputs,
+ * captured with planMarketMakerQuotes and reconcileBotQuotes at 9004d9703 before the rewrite.
  */
 
 interface GoldenOutput {
@@ -77,6 +77,10 @@ interface Golden {
 const golden = JSON.parse(
   readFileSync(new URL('./same-behaviour.golden.json', import.meta.url), 'utf8'),
 ) as Golden;
+
+const capped = JSON.parse(
+  readFileSync(new URL('./same-behaviour.capped.golden.json', import.meta.url), 'utf8'),
+) as { capturedAt: string; supplyCaps: SupplyCaps; outputs: Record<string, GoldenOutput> };
 
 const limitsOf = (limits: CoinText<RiskLimits>): RiskLimits => ({
   ...limits,
@@ -118,6 +122,7 @@ function outputOf(
 describe('the bot order plan equals the pre-#410 plan (ADR-0232)', () => {
   it('was captured with the contract terms and C5 the market maker uses', () => {
     expect(golden.terms).toEqual(CONTRACT_TERMS);
+    expect(capped.supplyCaps).toEqual(SUPPLY_CAPS);
     expect(golden.settings).toEqual({ b: 100, levels: 5, quantity: 20, safetyTicks: 1 });
     expect(golden.entries.length).toBeGreaterThanOrEqual(36);
   });
@@ -128,18 +133,19 @@ describe('the bot order plan equals the pre-#410 plan (ADR-0232)', () => {
     { name: '표시 없음 · 공급 상한 값 있음', m15Rules: false, supplyCaps: SUPPLY_CAPS },
   ] as const;
 
+  const inputFor = (entry: GoldenEntry, m15Rules: boolean, supplyCaps: SupplyCaps | null) => ({
+    settings: golden.settings,
+    book: bookOf(entry.input.book),
+    liveOrders: entry.input.liveOrders,
+    limits: limitsOf(entry.input.limits ?? golden.limits),
+    terms: CONTRACT_TERMS,
+    m15Rules,
+    supplyCaps,
+  });
   const planOf = (entry: GoldenEntry, m15Rules: boolean, supplyCaps: SupplyCaps | null) => {
-    const liveOrders: LiveBotOrder[] = entry.input.liveOrders;
-    const { ladder, plan } = planMarketMakerQuotes({
-      settings: golden.settings,
-      book: bookOf(entry.input.book),
-      liveOrders,
-      limits: limitsOf(entry.input.limits ?? golden.limits),
-      terms: CONTRACT_TERMS,
-      m15Rules,
-      supplyCaps,
-    });
-    return outputOf(ladder, plan, reconcileBotQuotes(plan, liveOrders));
+    const input = inputFor(entry, m15Rules, supplyCaps);
+    const { ladder, plan } = planMarketMakerQuotes(input);
+    return outputOf(ladder, plan, reconcileBotQuotes(plan, input.liveOrders));
   };
 
   it.each(
@@ -151,6 +157,23 @@ describe('the bot order plan equals the pre-#410 plan (ADR-0232)', () => {
     ),
   )('%s — %s', (_, __, entry, m15Rules, supplyCaps) => {
     expect(planOf(entry, m15Rules, supplyCaps)).toEqual(entry.output);
+    // The stage basis alone cannot opt an uncapped or unmarked market into #412.
+    const input = inputFor(entry, m15Rules, supplyCaps);
+    const original = planMarketMakerQuotes(input);
+    expect(original).not.toHaveProperty('plannedWorstLoss');
+    expect(planMarketMakerQuotes({ ...input, usePlannedRisk: true })).toStrictEqual(original);
+  });
+
+  it.each(golden.entries)('keeps the #411 plan with planned risk off (#412) — $name', (entry) => {
+    const input = inputFor(entry, true, SUPPLY_CAPS);
+    for (const request of [input, { ...input, usePlannedRisk: false }]) {
+      const result = planMarketMakerQuotes(request);
+      expect(result).not.toHaveProperty('plannedWorstLoss');
+      const { ladder, plan } = result;
+      expect(outputOf(ladder, plan, reconcileBotQuotes(plan, input.liveOrders))).toStrictEqual(
+        capped.outputs[entry.name],
+      );
+    }
   });
 
   it('plans differently on a marked market with the supply caps (#411)', () => {

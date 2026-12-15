@@ -15,6 +15,7 @@ import {
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   type ReleaseSetting,
   type ReleaseSettingChange,
@@ -317,6 +318,39 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
   });
 
   describe('봇 운영 values (M15-Q7, ADR-0235 결정 5)', () => {
+    it('lets one admin change the stage basis with a reason and requires two to approve it (#412)', async () => {
+      const { key } = MARKET_MAKER_USE_PLANNED_RISK_SETTING;
+      expect((await patch(key, { status: 'test', value: true })).statusCode).toBe(400);
+      expect((await patch(key, { status: 'test', value: 'true', reason: '켜기' })).statusCode).toBe(
+        400,
+      );
+      expect(await rowOf(key)).toBeUndefined();
+      for (const step of [
+        { status: 'proposal', value: true, reason: '계획한 예약 위험 적용' },
+        { status: 'test', value: false, reason: '보유 위험으로 복귀' },
+        { status: 'test', value: true, reason: '계획한 예약 위험 재시험' },
+        { status: 'undecided', reason: '미정으로' },
+      ] as const) {
+        const res = await patch(key, step);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(data<ReleaseSettingChangeResult>(res)).toMatchObject({
+          outcome: 'applied',
+          setting: { key, status: step.status, value: 'value' in step ? step.value : null },
+        });
+        expect((await actions('release_setting_change')).at(-1)?.payload).toMatchObject({
+          key,
+          reason: step.reason,
+          path: 'one_admin',
+          basis: 'bot_operation',
+        });
+      }
+      const pending = await request(key, { status: 'approved', value: true, reason: '출시 기준' });
+      expect(pending.basis).toBe('approved_target');
+      expect(await itemOf(key)).toMatchObject({ status: 'undecided', value: null });
+      expect((await decide(pending.id, 'approve', b)).statusCode).toBe(200);
+      expect(await rowOf(key)).toMatchObject({ status: 'approved', value: true, updatedBy: b.id });
+    });
+
     it('uses the bot order lifetime only while two admins have approved it (#424, ADR-0215 I-6)', async () => {
       const { key } = BOT_ORDER_TTL_SECONDS_SETTING;
       expect(await readBotOrderTtlSeconds(t.db)).toBeNull();

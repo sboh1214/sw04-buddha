@@ -86,18 +86,22 @@ export function yesBidPriceCoin(
 }
 
 function bidLadder(d: number, settings: LadderSettings, terms: ContractTerms): QuoteLevel[] {
-  const levels: { priceCoin: number; qty: number }[] = [];
-  for (let k = 1; k <= settings.quantity; k++) {
-    const priceCoin = yesBidPriceCoin(d, k, settings, terms);
-    // Written so that a NaN price, which no accepted input yields, would also end the ladder.
+  const levels: QuoteLevel[] = [];
+  // The LMSR unit cost falls along the bid direction. Rounding keeps that order, so
+  // each price occupies a single run. Find its end with the same unit cost and tick
+  // rounding, without walking a million contracts at an unchanged price (#412).
+  for (let first = 1; first <= settings.quantity && levels.length < settings.levels;) {
+    const priceCoin = yesBidPriceCoin(d, first, settings, terms);
     if (!(priceCoin >= terms.priceMinCoin && priceCoin <= terms.priceMaxCoin)) break;
-    const last = levels.at(-1);
-    if (last?.priceCoin === priceCoin) {
-      last.qty += 1;
-      continue;
+    let last = first;
+    let high = settings.quantity;
+    while (last < high) {
+      const mid = last + Math.ceil((high - last) / 2);
+      if (yesBidPriceCoin(d, mid, settings, terms) === priceCoin) last = mid;
+      else high = mid - 1;
     }
-    if (levels.length === settings.levels) break;
-    levels.push({ priceCoin, qty: 1 });
+    levels.push({ priceCoin, qty: last - first + 1 });
+    first = last + 1;
   }
   return levels;
 }

@@ -106,6 +106,7 @@ const SUPPLY_CAP_ITEMS = [
   ['market_maker.default_supply_increase_cap', '위험 증가 공급 상한 표준값'],
   ['market_maker.default_supply_decrease_cap', '위험 감소 공급 상한 표준값'],
 ] as const;
+const PLANNED_RISK_KEY = 'market_maker.use_planned_risk';
 const CONCENTRATION_ITEM = [
   'market_maker.concentration_top_n',
   '마켓메이커 보유 집중도 상위 인원',
@@ -168,6 +169,7 @@ const SHIPPED_KEYS = [
   ...ORDER_ITEMS.map(([key]) => key),
   ...LIQUIDITY_ITEMS.map(([key]) => key),
   ...SUPPLY_CAP_ITEMS.map(([key]) => key),
+  PLANNED_RISK_KEY,
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
   BOT_ORDER_TTL_KEY,
@@ -211,7 +213,14 @@ test.describe('출시 설정 (#170)', () => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(47);
+    expect(SHIPPED_KEYS).toHaveLength(48);
+    const plannedRisk = items.find((item) => item.key === PLANNED_RISK_KEY);
+    expect(plannedRisk).toMatchObject({
+      label: '예약 위험 단계의 기준',
+      unit: null,
+      valueSchema: { type: 'boolean' },
+      approval: { group: 'bot_operation', reduce: 'higher' },
+    });
     for (const key of CLAUDE_KEYS) {
       expect(items.find((item) => item.key === key)).toMatchObject({
         approval: { group: 'claude' },
@@ -422,6 +431,22 @@ test.describe('출시 설정 (#170)', () => {
     await expect(
       flagDialog.getByText(copy.adminReleaseSettingValue, { exact: true }),
     ).toBeVisible();
+    await flagDialog.getByTestId('release-setting-cancel').click();
+    await expect(flagDialog).toHaveCount(0);
+    // #412: try the other basis, preview both paths, and leave the setting untouched.
+    await page.getByTestId(`release-setting-edit-${PLANNED_RISK_KEY}`).click();
+    await expect(flagDialog).toContainText('예약 위험 단계의 기준');
+    await flagDialog.getByTestId('release-setting-status-test').click();
+    await flagInput.fill(String(plannedRisk?.value !== true));
+    await expect(flagDialog.getByTestId('release-setting-path')).toHaveAttribute(
+      'data-path',
+      'one_admin',
+    );
+    await flagDialog.getByTestId('release-setting-status-approved').click();
+    await expect(flagDialog.getByTestId('release-setting-path')).toHaveAttribute(
+      'data-path',
+      'two_admin',
+    );
     await flagDialog.getByTestId('release-setting-cancel').click();
     await expect(flagDialog).toHaveCount(0);
     expect(await dataOf<ReleaseSetting[]>(await admin.get(LIST))).toEqual(items);
