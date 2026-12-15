@@ -96,18 +96,27 @@ export async function restartTtl(admin: APIRequestContext, reviewer: APIRequestC
     }
     if (item.pendingRequest && owns(item.pendingRequest)) requestId = item.pendingRequest.id;
     if (!requestId) throw new Error('Cannot establish the outcome of the restart TTL request');
-    if (!revision) {
+    if (!revision && (item.status !== 'approved' || item.pendingRequest?.id === requestId)) {
       await ensureApi();
       // The settings and pending requests are two reads. Approval can commit
       // between them, leaving a stale undecided row with no pending request.
       // Use the known ID to serialize with the approval (409 if it won).
-      const response = await admin.post(`${REQUESTS}/${requestId}/retract`, {
-        timeout,
-        data: { expectedAccountId: requester },
-      });
-      if (!response.ok() && response.status() !== 409)
-        throw new Error('Cannot confirm restart TTL retraction');
+      let retractionError: Error | undefined;
+      try {
+        const response = await admin.post(`${REQUESTS}/${requestId}/retract`, {
+          timeout,
+          data: { expectedAccountId: requester },
+        });
+        if (!response.ok() && response.status() !== 409)
+          throw new Error('Cannot confirm restart TTL retraction');
+      } catch (error) {
+        retractionError =
+          error instanceof Error ? error : new Error('Restart TTL retraction failed');
+      }
       item = await read();
+      // A failed retraction cannot prove rollback. An approval that raced it
+      // can still be verified against the change history below.
+      if (retractionError && item.status !== 'approved') throw retractionError;
       if (item.pendingRequest?.id === requestId) throw new Error('Restart TTL is still pending');
     }
     if (item.status === 'undecided') return;

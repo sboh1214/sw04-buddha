@@ -90,3 +90,80 @@ describe('restart TTL cleanup after a lost PATCH response (#472)', () => {
     await expect(ttl.restore(() => Promise.resolve())).rejects.toThrow('retraction timed out');
   });
 });
+
+describe('restart TTL cleanup after a lost approval response (#472)', () => {
+  it.each([
+    { stale: false, replaced: false },
+    { stale: true, replaced: false },
+    { stale: true, replaced: true },
+  ])(
+    'checks history before restoring (stale=$stale, replaced=$replaced)',
+    async ({ stale, replaced }) => {
+      const key = 'realtime.bot_order_ttl_seconds';
+      const original = { key, status: 'undecided', pendingRequest: null, updatedAt: null };
+      const requestedBy = { id: 'requester' };
+      const actor = { id: 'reviewer' };
+      const approved = {
+        ...original,
+        status: 'approved',
+        value: 12,
+        updatedBy: actor,
+        updatedAt: 'v1',
+      };
+      let reason = '';
+      const patch = vi.fn(
+        (_url: string, { data }: { data: { reason: string; status: string } }) => {
+          if (data.status === 'undecided')
+            return Promise.resolve({ outcome: 'applied', setting: { ...original, value: null } });
+          reason = data.reason;
+          return Promise.resolve({
+            outcome: 'requested',
+            request: {
+              id: 'ours',
+              key,
+              requestedBy,
+              after: { status: 'approved', value: 12 },
+              reason,
+            },
+          });
+        },
+      );
+      const get = vi.fn().mockResolvedValueOnce([original]);
+      if (stale) get.mockResolvedValueOnce([original]);
+      get.mockResolvedValueOnce([approved]).mockImplementationOnce(() =>
+        Promise.resolve([
+          {
+            key,
+            requestedBy,
+            actor,
+            reason,
+            approvalId: replaced ? 'other' : 'ours',
+            createdAt: 'v1',
+          },
+        ]),
+      );
+      const retract = vi.fn().mockRejectedValue(new Error('retraction timed out'));
+      const ttl = await restartTtl(
+        { ...requestedBy, get, patch, post: retract } as unknown as APIRequestContext,
+        {
+          ...actor,
+          post: vi.fn().mockRejectedValue(new Error('lost approval')),
+        } as unknown as APIRequestContext,
+      );
+      await expect(ttl.activate()).rejects.toThrow('lost approval');
+      const cleanup = ttl.restore(() => Promise.resolve());
+      if (replaced) {
+        await expect(cleanup).rejects.toThrow('Refusing to overwrite');
+        expect(patch).toHaveBeenCalledOnce();
+      } else {
+        await cleanup;
+        expect(patch).toHaveBeenCalledTimes(2);
+        expect(patch.mock.calls[1]![1].data).toMatchObject({
+          status: 'undecided',
+          expectedUpdatedAt: 'v1',
+        });
+      }
+      expect(retract).toHaveBeenCalledTimes(stale ? 1 : 0);
+    },
+  );
+});
