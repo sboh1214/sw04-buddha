@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING as lossBudget,
+  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING as allocationLimit,
+  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING as fundingLimit,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING as reservationLimit,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   adminMarketMakerMetricsListItemSchema,
   adminMarketMakerMetricsSchema,
@@ -10,7 +14,11 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lockForOrder } from './contracts.js';
 import { ensureLedgerAccount, findLedgerAccount } from './ledger.js';
+import { checkMarketMakerBudget } from './market-maker-budget.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { reassessMarketMakerLossBudget } from './market-maker-loss-budget.js';
+import { recallMarketMakerFunds } from './market-maker-recall.js';
+import { marketMakerLossAssessment, otherReservedLoss } from './market-maker-reservation-total.js';
 import * as liquidity from './market-liquidity.js';
 import {
   readMarketMakerMetrics,
@@ -18,10 +26,15 @@ import {
   readMarketMakerMetricsPage,
 } from './market-maker-metrics.js';
 import { settleMarketPositions } from './market-settlement.js';
+import { transitionMarket } from './market-transitions.js';
+import { cancelOrder } from './order-cancel.js';
+import { readLiveBook } from './orders.js';
 import {
+  adminAlerts,
   balances,
   ledgerAccounts,
   ledgerEntries,
+  marketMakerLossBudgetEvents,
   markets,
   marketSettlementSteps,
   positions,
@@ -149,12 +162,25 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
         YES: { totalQty: '0', topQty: null, topShareBp: null, holders: null },
       },
     });
+    const amount = { used: '0', complete: true, cap: null, status: 'undecided' };
     expect(await overview()).toMatchObject({
       marketCount: '0',
       readyCount: '0',
       complete: true,
       treasury: { status: 'uninitialized' },
       totals: { investedCoin: '0', fundsCoin: '0' },
+      limits: {
+        fundedMarkets: amount,
+        allocatedCoin: amount,
+        reservedLossCoin: amount,
+        lossBudgetCoin: {
+          ...amount,
+          realizedCoin: '0',
+          reservedCoin: '0',
+          stopped: false,
+          stoppedBudgetCoin: null,
+        },
+      },
     });
     expect(await economicRows()).toEqual(before);
   });
@@ -234,6 +260,9 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
     });
     expect(current.depth.bot.YES.asks).toEqual([{ priceCoin: 80, qty: '5' }]);
     expect(current.depth.bot.NO.bids).toEqual([{ priceCoin: 20, qty: '3' }]);
+    // Count the two real bot remainders once. Other owners, fills and
+    // the counter-contract representation cannot add a second order.
+    expect((await page()).data[0]?.botOrders).toEqual({ count: '2', remainingQty: '5' });
     expect(current.depth.human.YES.bids).toEqual([
       { priceCoin: 50, qty: '100' },
       { priceCoin: 1, qty: '11' },
@@ -300,11 +329,21 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
         const { data } = await page(undefined, 100);
         expect(data).toHaveLength(3);
         expect(data.find((row) => row.marketId === legacy)).not.toHaveProperty('operation');
+        expect(data.find((row) => row.marketId === legacy)).not.toHaveProperty(
+          'operationControlGeneration',
+        );
+        expect(data.find((row) => row.marketId === marked)).toMatchObject({
+          operationControlGeneration: one.operationControlGeneration,
+          botOrders: { count: '0', remainingQty: '0' },
+        });
         expect(data.find((row) => row.marketId === manual.id)).toMatchObject({
           runtime: null,
           risk: { kind: 'ready' },
         });
         expect(data.find((row) => row.marketId === manual.id)).not.toHaveProperty('operation');
+        expect(data.find((row) => row.marketId === manual.id)).not.toHaveProperty(
+          'operationControlGeneration',
+        );
         expect(config.mock.calls.map(([, id]) => id).sort()).toEqual(
           [marked, legacy, manual.id].sort(),
         );
@@ -608,6 +647,127 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
     });
   });
 
+  it('uses admission scopes across legacy, paused and recalled markets without changing exposure or stopping funding (#428)', async () => {
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    const member = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
+    await openOrderIntake(t.db, { adminId });
+    await setSupplyCapStandards(t.db, { adminId, increase: 20, decrease: 100 });
+    // A paid loss of 120 still occupies a slot until the recall commits.
+    const { id: terminal } = await createMarket(t.db, { status: 'settling', resolvedResult: 'NO' });
+    const ownerId = await fundMarketMakerFunds(t.db, terminal, 200n);
+    await mintTestPairs(t.db, {
+      marketId: terminal,
+      yesHolderId: ownerId,
+      noHolderId: member,
+      qty: 2,
+      yesPriceCoin: 60,
+    });
+    await t.db.transaction(async (tx) => {
+      await settleMarketPositions(tx, terminal);
+      const at = await clockTimestamp(tx);
+      await tx
+        .update(marketSettlementSteps)
+        .set({ status: 'done', attempts: 1, completedAt: at })
+        .where(eq(marketSettlementSteps.marketId, terminal));
+      await transitionMarket(tx, {
+        marketId: terminal,
+        from: 'settling',
+        to: 'settled',
+        type: 'finalized',
+        actorId: null,
+        at,
+        set: { settledAt: at },
+      });
+    });
+    // A legacy book with no config or reservation cache. The second
+    // transfer adds capital, never another slot. The held YES risks 80.
+    const { id: paused } = await createMarket(t.db, { status: 'paused' });
+    await fundMarketMakerFunds(t.db, paused, 200n);
+    await fundMarketMakerFunds(t.db, paused, 100n);
+    await mintTestPairs(t.db, {
+      marketId: paused,
+      yesHolderId: ownerId,
+      noHolderId: member,
+      qty: 2,
+      yesPriceCoin: 40,
+    });
+    // Actual outstanding bids reserve 20 × 48 = 960 in the marked market.
+    const { market } = await createOpenedMarket(t.db, {
+      m15Rules: true,
+      liquiditySettings: { ...SETTINGS, b: 10_000, quantity: 20, maxLossCoin: 5000n },
+    });
+    await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: market.id }));
+    expect((await overview()).limits).toMatchObject({
+      fundedMarkets: { used: '3' },
+      allocatedCoin: { used: '10500' },
+      reservedLossCoin: { used: '1160', complete: true },
+      lossBudgetCoin: { used: '1160', realizedCoin: '120', reservedCoin: '1040', complete: true },
+    });
+    await t.db.transaction((tx) => recallMarketMakerFunds(tx, { marketId: terminal }));
+    for (const [key, value, status] of [
+      [fundingLimit.key, 2, 'proposal'],
+      [allocationLimit.key, 10_300, 'test'],
+      [reservationLimit.key, 1_040, 'approved'],
+      [lossBudget.key, 1_160, 'test'],
+    ] as const)
+      await setReleaseSetting(t.db, { adminId, key, value, status });
+    const before = await economicRows();
+    const all = await overview();
+    expect(all.marketCount).toBe('3');
+    expect(all.limits).toEqual({
+      fundedMarkets: { used: '2', cap: '2', complete: true, status: 'proposal' },
+      allocatedCoin: { used: '10300', cap: '10300', complete: true, status: 'test' },
+      reservedLossCoin: { used: '1040', cap: '1040', complete: true, status: 'approved' },
+      lossBudgetCoin: {
+        used: '1160',
+        cap: '1160',
+        complete: true,
+        status: 'test',
+        realizedCoin: '120',
+        reservedCoin: '1040',
+        stopped: false,
+        stoppedBudgetCoin: null,
+      },
+    });
+    expect(await economicRows()).toEqual(before);
+    expect(await t.db.select().from(marketMakerLossBudgetEvents)).toEqual([]);
+    expect(await t.db.select().from(adminAlerts)).toEqual([]);
+    await t.db.transaction(async (tx) => {
+      expect(await checkMarketMakerBudget(tx, 'initial', 1n)).toBe('market_count_limit');
+      expect(await checkMarketMakerBudget(tx, 'increase', 1n)).toBe('allocation_limit');
+      expect(await otherReservedLoss(tx, market.id, ownerId)).toBe(80n);
+      expect(await marketMakerLossAssessment(tx)).toEqual({
+        complete: true,
+        realized: 120n,
+        reserved: 1040n,
+      });
+    });
+    // Only the writer latches the stop. A subsequent decrease and
+    // unsetting the key must leave the stopped amount visible.
+    expect(await t.db.transaction((tx) => reassessMarketMakerLossBudget(tx))).toBe(0n);
+    await t.db.transaction(async (tx) => {
+      for (const order of await readLiveBook(tx, market.id))
+        await cancelOrder(tx, { ownerId, orderId: order.id, reason: 'by_owner' });
+    });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: lossBudget.key,
+      status: 'undecided',
+      value: null,
+    });
+    expect((await overview()).limits.lossBudgetCoin).toEqual({
+      used: '200',
+      cap: null,
+      status: 'undecided',
+      complete: true,
+      realizedCoin: '120',
+      reservedCoin: '80',
+      stopped: true,
+      stoppedBudgetCoin: '1160',
+    });
+    expect(await t.db.select().from(marketMakerLossBudgetEvents)).toHaveLength(1);
+  });
+
   it('keeps unavailable assets separate from damaged assets and never hides a bad market in a full total', async () => {
     const { market } = await configured();
     await fundMarketMakerFunds(t.db, market.id, 100n);
@@ -619,6 +779,12 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
       readyCount: '0',
       complete: false,
       totals: { worstLossCoin: '0', fundsCoin: '0' },
+      limits: {
+        fundedMarkets: { used: '1', complete: true },
+        allocatedCoin: { used: '100', complete: true },
+        reservedLossCoin: { used: '0', complete: false },
+        lossBudgetCoin: { used: '0', complete: false },
+      },
       missing: [{ marketId: market.id, kind: 'inconsistent', reason: 'coin_gap' }],
     });
   });
@@ -630,9 +796,13 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
     try {
       await holder.query('BEGIN');
       await holder.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text))', [market.id]);
+      await holder.query(
+        "SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))",
+      );
       await t.db.transaction(async (tx) => {
         await tx.execute(sql`SET LOCAL statement_timeout = '1000ms'`);
         expect((await readMarketMakerMetrics(tx, market.id))!.risk.kind).toBe('ready');
+        expect((await readMarketMakerMetricsOverview(tx)).limits.allocatedCoin.used).toBe('100');
       }, READ_ONLY);
     } finally {
       await holder.query('ROLLBACK');
@@ -640,10 +810,13 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
     }
     const [first, second] = await t.db.transaction(async (tx) => {
       const first = await readMarketMakerMetrics(tx, market.id);
+      const limits = (await readMarketMakerMetricsOverview(tx)).limits;
       await fundMarketMakerFunds(t.db, market.id, 25n);
+      expect((await readMarketMakerMetricsOverview(tx)).limits).toEqual(limits);
       return [first, await readMarketMakerMetrics(tx, market.id)];
     }, READ_ONLY);
     expect(second!.risk).toEqual(first!.risk);
+    expect((await overview()).limits.allocatedCoin.used).toBe('125');
     expect((await ready(market.id)).risk).toMatchObject({
       assets: { coin: '125' },
       capital: { investedCoin: '125' },
@@ -662,7 +835,9 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
       investedCoin: String(part * 10n),
       recoveredCoin: String(part * 10n),
     });
-    expect((await overview()).totals).toMatchObject({
+    const all = await overview();
+    expect(all.limits.allocatedCoin.used).toBe(String(part * 10n));
+    expect(all.totals).toMatchObject({
       investedCoin: String(part * 10n),
       recoveredCoin: String(part * 10n),
       fundsCoin: '0',

@@ -9,17 +9,25 @@ import {
   HStack,
   Link,
   Skeleton,
+  SimpleGrid,
   Stack,
   Text,
 } from '@chakra-ui/react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { formatCoin } from '@buddha/shared';
 import NextLink from 'next/link';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
 import {
+  makerMetricsListKey,
+  makerOverviewKey,
   useMarketMakerMetricsList,
   useMarketMakerOverview,
 } from '@/hooks/use-market-maker-metrics';
+import { useOperatorId, useHeldForOperator } from '@/hooks/use-operator';
+import { isApiError } from '@/lib/api';
+import { readRefusal } from '@/lib/query-client';
 import type { AdminMarketMakerMetricsListItem, AdminMarketMakerMetricsOverview } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { MARKET_STATUS_LABEL } from '@/lib/market-admin';
@@ -30,17 +38,20 @@ import { MarketMakerControlInbox } from '../markets/[id]/market-maker-controls';
 import { MakerRiskFacts, MetricsFields } from './metrics-facts';
 import { MakerOperation } from './maker-operation';
 import { StopAllMarketMakers } from './stop-all-market-makers';
+import { MakerLimits, ReservedLossMeter, ConsoleInventory } from './console-metrics';
+import { type ConsoleTarget, ConsoleActions, ConsoleActionDialog } from './console-actions';
 import { LiquidityPresets } from './liquidity-presets';
 
 export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview }) {
   return (
     <Stack gap="4" data-testid="maker-metrics-overview">
-      <Heading as="h3" size="lg">
-        {copy.makerMetricsAllFunded}
-      </Heading>
       <Text fontSize="sm">
         {copy.makerMetricsAsOf}: {formatKst(data.asOf)}
       </Text>
+      <MakerLimits limits={data.limits} />
+      <Heading as="h3" size="lg">
+        {copy.makerMetricsAllFunded}
+      </Heading>
       <Text fontWeight="medium" data-testid="maker-overview-completeness">
         {data.complete ? copy.makerMetricsComplete : copy.makerMetricsPartial}
       </Text>
@@ -95,11 +106,17 @@ export function MakerOverview({ data }: { data: AdminMarketMakerMetricsOverview 
   );
 }
 
-export function MakerMetricsRow({ data }: { data: AdminMarketMakerMetricsListItem }) {
+export function MakerMetricsRow({
+  data,
+  children,
+}: {
+  data: AdminMarketMakerMetricsListItem;
+  children?: ReactNode;
+}) {
   return (
     <Card.Root data-testid={`maker-metrics-market-${data.marketId}`}>
       <Card.Body gap="3">
-        <Link asChild fontWeight="semibold">
+        <Link asChild fontWeight="semibold" overflowWrap="anywhere">
           <NextLink href={`/admin/markets/${data.marketId}`}>{data.title}</NextLink>
         </Link>
         <HStack flexWrap="wrap">
@@ -122,15 +139,54 @@ export function MakerMetricsRow({ data }: { data: AdminMarketMakerMetricsListIte
             )}
           </>
         )}
-        <MakerRiskFacts risk={data.risk} compact />
+        {children}
+        <SimpleGrid columns={{ base: 1, lg: 2 }} gap="4">
+          <ConsoleInventory data={data} />
+          <Stack gap="3" minW="0">
+            {data.risk.kind === 'ready' && <ReservedLossMeter risk={data.risk} />}
+            <MakerRiskFacts risk={data.risk} compact />
+          </Stack>
+        </SimpleGrid>
       </Card.Body>
     </Card.Root>
   );
 }
 
 export function AdminMarketMakersScreen() {
+  const operator = useOperatorId();
+  const client = useQueryClient();
+  const [target, hold] = useHeldForOperator<ConsoleTarget>();
   const overview = useMarketMakerOverview();
   const list = useMarketMakerMetricsList();
+  const denied = [
+    overview.error,
+    list.error,
+    readRefusal(client, makerOverviewKey(operator)),
+    readRefusal(client, makerMetricsListKey(operator)),
+  ].some(
+    (error) =>
+      isApiError(error) &&
+      (error.status === 401 || error.status === 403 || error.code === 'ONBOARDING_REQUIRED'),
+  );
+  if (denied) {
+    if (target) hold(null);
+    return (
+      <Stack>
+        <Text role="alert">{copy.adminOnly}</Text>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={overview.isFetching || list.isFetching}
+          onClick={() => {
+            void overview.refetch();
+            void list.refetch();
+          }}
+        >
+          {copy.retry}
+        </Button>
+      </Stack>
+    );
+  }
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <Stack gap="6" data-testid="admin-market-makers">
@@ -139,7 +195,6 @@ export function AdminMarketMakersScreen() {
       </Heading>
       <Text color="fg.muted">{copy.makerMetricsIntro}</Text>
       <StopAllMarketMakers />
-      <LiquidityPresets />
       <Card.Root>
         <Card.Body gap="4">
           <Button
@@ -170,6 +225,7 @@ export function AdminMarketMakersScreen() {
           )}
         </Card.Body>
       </Card.Root>
+      <LiquidityPresets />
       <HStack justify="space-between" flexWrap="wrap">
         <Heading as="h3" size="lg">
           {copy.makerMetricsMarkets}
@@ -204,8 +260,28 @@ export function AdminMarketMakersScreen() {
           )}
           {items.length === 0 && <Text>{copy.makerMetricsEmpty}</Text>}
           {items.map((item) => (
-            <MakerMetricsRow key={item.marketId} data={item} />
+            <MakerMetricsRow key={item.marketId} data={item}>
+              <ConsoleActions
+                row={item}
+                disabled={!operator || list.isError || !!target}
+                onPick={hold}
+              />
+            </MakerMetricsRow>
           ))}
+          {operator && target && (
+            <ConsoleActionDialog
+              key={operator}
+              operator={operator}
+              target={target}
+              current={
+                list.isError
+                  ? undefined
+                  : items.find((item) => item.marketId === target.row.marketId)
+              }
+              close={() => hold(null)}
+              refresh={() => void list.refetch()}
+            />
+          )}
           {list.hasNextPage && (
             <>
               <LoadMoreFailed

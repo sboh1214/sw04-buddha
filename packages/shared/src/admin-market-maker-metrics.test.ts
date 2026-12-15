@@ -23,6 +23,7 @@ describe('current market maker metric contracts', () => {
   });
   it('carries exact aggregate amounts and counts beyond Number.MAX_SAFE_INTEGER', () => {
     const big = '90071992547409930000';
+    const decision = { used: big, cap: null, status: 'undecided', complete: true };
     const data = {
       asOf: '2026-11-10T00:00:00.000Z',
       scope: 'funded_markets',
@@ -36,6 +37,18 @@ describe('current market maker metric contracts', () => {
         lockedCoin: null,
         ledgerCoin: null,
         issuedCoin: '0',
+      },
+      limits: {
+        fundedMarkets: decision,
+        allocatedCoin: { ...decision, status: 'test', cap: '120000' },
+        reservedLossCoin: { ...decision, complete: false },
+        lossBudgetCoin: {
+          ...decision,
+          realizedCoin: big,
+          reservedCoin: '0',
+          stopped: true,
+          stoppedBudgetCoin: '30000',
+        },
       },
       totals: {
         worstLossCoin: big,
@@ -54,6 +67,29 @@ describe('current market maker metric contracts', () => {
     expect(
       adminMarketMakerMetricsOverviewSchema.safeParse({ ...data, marketCount: '-1' }).success,
     ).toBe(false);
+    const { lossBudgetCoin } = adminMarketMakerMetricsOverviewSchema.shape.limits.shape;
+    for (const patch of [
+      { used: 10 },
+      { cap: '0' },
+      { cap: '01' },
+      { complete: undefined },
+      { stopped: null },
+      { stoppedBudgetCoin: 30000 },
+      { realizedCoin: '-1' },
+    ]) {
+      expect(lossBudgetCoin.safeParse({ ...data.limits.lossBudgetCoin, ...patch }).success).toBe(
+        false,
+      );
+    }
+    const orders = adminMarketMakerMetricsListItemSchema.shape.botOrders;
+    expect(orders.parse({ count: '1', remainingQty: big })).toEqual({
+      count: '1',
+      remainingQty: big,
+    });
+    for (const value of [-1, 0, '01', '0.5', null]) {
+      expect(orders.safeParse({ count: value, remainingQty: '1' }).success).toBe(false);
+      expect(orders.safeParse({ count: '1', remainingQty: value }).success).toBe(false);
+    }
   });
   it('keeps a projected stage additive and exact on both risk surfaces (#412)', () => {
     const risk = {

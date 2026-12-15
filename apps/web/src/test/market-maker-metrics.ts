@@ -85,6 +85,7 @@ export const makerMetricsRow: AdminMarketMakerMetricsListItem = {
   configVersion: 2,
   openedVersion: 1,
   risk: makerMetrics.risk,
+  botOrders: { count: '3', remainingQty: '23' },
   runtime: { desiredEnabled: true, state: 'error', reason: 'private SQL trace' },
 };
 export const makerOverview: AdminMarketMakerMetricsOverview = {
@@ -94,6 +95,21 @@ export const makerOverview: AdminMarketMakerMetricsOverview = {
   readyCount: '1',
   complete: false,
   treasury,
+  limits: {
+    fundedMarkets: { used: '1', cap: '3', status: 'approved', complete: true },
+    allocatedCoin: { used: '1000', cap: '2000', status: 'proposal', complete: true },
+    reservedLossCoin: { used: '200', cap: null, status: 'undecided', complete: false },
+    lossBudgetCoin: {
+      used: '300',
+      cap: '3000',
+      status: 'test',
+      complete: false,
+      realizedCoin: '100',
+      reservedCoin: '200',
+      stopped: false,
+      stoppedBudgetCoin: null,
+    },
+  },
   totals: {
     worstLossCoin: '100',
     reservedWorstLossCoin: '200',

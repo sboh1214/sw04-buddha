@@ -1,7 +1,7 @@
 import { CONTRACT_TERMS, reservedPnl, worstLoss, type BookOrder } from '@buddha/shared';
 import { and, eq, isNotNull, isNull, ne, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { isHumanAccountSql } from './account-types.js';
+import { isHumanAccountSql, marketMakerAccountId } from './account-types.js';
 import type { Db } from './client.js';
 import { makerCapitalWhere, marketMakerAssetsOf } from './market-maker-risk.js';
 import {
@@ -19,7 +19,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type LossTotal = { realized: bigint; reserved: bigint };
 type Replacement = { marketId: string; before: bigint };
 type Scope =
-  | { kind: 'reservations'; excludeMarketId: string; ownerId: string }
+  | { kind: 'reservations'; excludeMarketId?: string; ownerId: string | null }
   | { kind: 'budget'; replacing: Replacement | undefined };
 
 /**
@@ -36,6 +36,12 @@ export async function otherReservedLoss(
 ): Promise<bigint | null> {
   const total = await readLosses(tx, { kind: 'reservations', excludeMarketId: marketId, ownerId });
   return total.complete ? total.reserved : null;
+}
+
+/** #428. The dashboard has no local replacement to exclude. Use the same
+ * unrecalled accounts and cache fallback as quote admission (#414). */
+export async function marketMakerReservationAssessment(tx: Tx) {
+  return readLosses(tx, { kind: 'reservations', ownerId: await marketMakerAccountId(tx) });
 }
 
 /**
@@ -190,7 +196,9 @@ async function readLosses(tx: Tx, scope: Scope) {
     .where(
       and(
         eq(funds.kind, 'market_maker_funds'),
-        scope.kind === 'reservations' ? ne(funds.marketId, scope.excludeMarketId) : undefined,
+        scope.kind === 'reservations' && scope.excludeMarketId !== undefined
+          ? ne(funds.marketId, scope.excludeMarketId)
+          : undefined,
         scope.kind === 'reservations' ? isNull(marketMakerRecalls.marketId) : undefined,
       ),
     );

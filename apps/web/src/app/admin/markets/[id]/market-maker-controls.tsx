@@ -17,7 +17,7 @@ import {
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useContext, useState } from 'react';
+import { type ReactNode, useContext, useState } from 'react';
 import NextLink from 'next/link';
 import {
   approveMarketMakerTrialBodySchema,
@@ -221,9 +221,7 @@ export function controlWriteOptions<T extends ControlResult>(
   directAction?: TrialAction | ImmediateAction,
 ): MutationOptions<T, unknown, string> {
   return {
-    ...(directAction === 'stop' || directAction === 'resume' || directAction === 'settings'
-      ? immediateMakerWrite(send)
-      : { mutationFn: send, retry: false }),
+    ...(directAction ? immediateMakerWrite(send) : { mutationFn: send, retry: false }),
     onMutate: () => setRefusal(null),
     onSuccess: async (fresh, by) => {
       // A late response belonging to the old screen never enters the next operator's cache.
@@ -398,12 +396,14 @@ export function expansionBaseChanged(
   );
 }
 
-function TrialDialog({
+export function TrialDialog({
+  notice,
   base,
   action,
   current,
   onClose,
 }: {
+  notice?: ReactNode;
   base: AdminMarketMaker;
   action: TrialAction;
   current: AdminMarketMaker | undefined;
@@ -470,6 +470,7 @@ function TrialDialog({
       }}
     >
       <Stack>
+        {notice}
         {expand && <TrialObservation reading={base.operation?.trial?.observation} />}
         <Text>
           {copy.makerTrialLimit} {base.config?.trialCap}
@@ -487,7 +488,7 @@ function TrialDialog({
     </ReviewDialogShell>
   );
 }
-function canSwitch(
+export function canSwitch(
   maker: AdminMarketMaker | undefined,
   action: SwitchAction,
   status: AdminMarket['status'],
@@ -520,19 +521,32 @@ function canChangeSettings(maker: AdminMarketMaker, status: AdminMarket['status'
     (status === 'open' || status === 'paused') && !maker.readiness.blockers.includes('ledger_hold')
   );
 }
-function RequestDialog({
-  target,
-  status,
-  onClose,
-}: {
+interface RequestDialogProps {
   target: Extract<Target, { kind: 'request' }>;
   status: AdminMarket['status'];
   onClose: () => void;
+}
+
+function RequestDialog(props: RequestDialogProps) {
+  const current = useAdminMarketMaker(props.target.maker.marketId);
+  return <RequestDialogBody {...props} current={current} />;
+}
+
+export function RequestDialogBody({
+  target,
+  status,
+  onClose,
+  current,
+  notice,
+  blocked = false,
+}: RequestDialogProps & {
+  current: ReturnType<typeof useAdminMarketMaker>;
+  notice?: ReactNode;
+  blocked?: boolean;
 }) {
   const operator = useOperatorId();
   const [base] = useState(target.maker);
   const [form, setForm] = useState(() => controlForm(base));
-  const current = useAdminMarketMaker(base.marketId);
   const operation = useContext(CurrentMakerOperation) ?? current.data?.operation;
   const action = target.action;
   const switching = action === 'stop' || action === 'resume';
@@ -542,6 +556,7 @@ function RequestDialog({
     action === 'settings' ? reviewMakerSettings(base, form, status, trialLocked) : undefined;
   const draft = controlDraft(base, action, form, operator, review);
   const changed =
+    blocked ||
     !current.data ||
     (immediate && current.isError) ||
     (switching && !canSwitch(current.data, action, status, operation)) ||
@@ -620,6 +635,7 @@ function RequestDialog({
       }}
     >
       <Stack>
+        {notice}
         <Text>{immediate ? copy.makerSwitchImmediate : copy.makerControlsFixed}</Text>
         {current.isError && (
           <ReadFailure retry={() => void current.refetch()} busy={current.isFetching} />

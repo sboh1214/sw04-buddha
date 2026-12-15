@@ -46290,6 +46290,24 @@
               }
             ]
           },
+          "botOrders": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "string",
+                "pattern": "^(0|[1-9]\\d*)$"
+              },
+              "remainingQty": {
+                "type": "string",
+                "pattern": "^(0|[1-9]\\d*)$"
+              }
+            },
+            "required": [
+              "count",
+              "remainingQty"
+            ],
+            "additionalProperties": false
+          },
           "runtime": {
             "nullable": true,
             "type": "object",
@@ -46327,6 +46345,7 @@
           "configVersion",
           "openedVersion",
           "risk",
+          "botOrders",
           "runtime"
         ],
         "additionalProperties": false
@@ -46366,6 +46385,146 @@
           },
           "treasury": {
             "$ref": "#/components/schemas/AdminTreasury"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "fundedMarkets": {
+                "type": "object",
+                "properties": {
+                  "used": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "cap": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9]\\d*$"
+                  },
+                  "status": {
+                    "$ref": "#/components/schemas/ReleaseSettingStatus"
+                  }
+                },
+                "required": [
+                  "used",
+                  "complete",
+                  "cap",
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              "allocatedCoin": {
+                "type": "object",
+                "properties": {
+                  "used": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "cap": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9]\\d*$"
+                  },
+                  "status": {
+                    "$ref": "#/components/schemas/ReleaseSettingStatus"
+                  }
+                },
+                "required": [
+                  "used",
+                  "complete",
+                  "cap",
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              "reservedLossCoin": {
+                "type": "object",
+                "properties": {
+                  "used": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "cap": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9]\\d*$"
+                  },
+                  "status": {
+                    "$ref": "#/components/schemas/ReleaseSettingStatus"
+                  }
+                },
+                "required": [
+                  "used",
+                  "complete",
+                  "cap",
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              "lossBudgetCoin": {
+                "type": "object",
+                "properties": {
+                  "used": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "cap": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9]\\d*$"
+                  },
+                  "status": {
+                    "$ref": "#/components/schemas/ReleaseSettingStatus"
+                  },
+                  "realizedCoin": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
+                  "reservedCoin": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)$"
+                  },
+                  "stopped": {
+                    "type": "boolean"
+                  },
+                  "stoppedBudgetCoin": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9]\\d*$"
+                  }
+                },
+                "required": [
+                  "used",
+                  "complete",
+                  "cap",
+                  "status",
+                  "realizedCoin",
+                  "reservedCoin",
+                  "stopped",
+                  "stoppedBudgetCoin"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "fundedMarkets",
+              "allocatedCoin",
+              "reservedLossCoin",
+              "lossBudgetCoin"
+            ],
+            "additionalProperties": false
           },
           "totals": {
             "type": "object",
@@ -46442,6 +46601,7 @@
           "readyCount",
           "complete",
           "treasury",
+          "limits",
           "totals",
           "missing"
         ],

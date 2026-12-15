@@ -102,6 +102,8 @@ export type AdminMarketMakerMetrics = z.infer<typeof adminMarketMakerMetricsSche
 export const adminMarketMakerMetricsListItemSchema = adminMarketMakerMetricsSchema
   .omit({ depth: true, concentration: true, period: true })
   .extend({
+    /** Each live maker order counted once, even if it also quotes the opposite contract. */
+    botOrders: z.object({ count, remainingQty: count }),
     runtime: z
       .object({
         desiredEnabled: z.boolean(),
@@ -117,6 +119,18 @@ export const listMarketMakerMetricsQuerySchema = cursorQuerySchema
   .meta({ id: 'ListMarketMakerMetricsQuery' });
 export type ListMarketMakerMetricsQuery = z.infer<typeof listMarketMakerMetricsQuerySchema>;
 
+const cap = z
+  .string()
+  .regex(/^[1-9]\d*$/)
+  .nullable();
+const limitReading = z.object({
+  /** A lower bound while an account cannot be valued. */
+  used: count,
+  complete: z.boolean(),
+  cap,
+  status: releaseSettingStatusSchema,
+});
+
 /** All actually funded markets, including legacy/terminal ones; never a page subtotal. */
 export const adminMarketMakerMetricsOverviewSchema = z
   .object({
@@ -126,6 +140,19 @@ export const adminMarketMakerMetricsOverviewSchema = z
     readyCount: count,
     complete: z.boolean(),
     treasury: adminTreasurySchema,
+    /** #428. Current admission scopes differ from the historical metrics below. */
+    limits: z.object({
+      fundedMarkets: limitReading,
+      allocatedCoin: limitReading,
+      reservedLossCoin: limitReading,
+      lossBudgetCoin: limitReading.extend({
+        realizedCoin: count,
+        reservedCoin: count,
+        /** The stop survives unsetting a limit, even though an unset limit is inactive. */
+        stopped: z.boolean(),
+        stoppedBudgetCoin: cap,
+      }),
+    }),
     totals: z.object({
       worstLossCoin: count,
       reservedWorstLossCoin: count,

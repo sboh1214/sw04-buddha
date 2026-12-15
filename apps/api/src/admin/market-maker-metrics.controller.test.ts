@@ -246,6 +246,9 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       complete: true,
       treasury: { status: 'uninitialized' },
     });
+    for (const limit of Object.values(overview.limits)) {
+      expect(limit).toMatchObject({ used: '0', cap: null, status: 'undecided', complete: true });
+    }
     expect(await facts()).toEqual(before);
   });
 
@@ -267,6 +270,9 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
     const next = nextResponse.json<{ data: unknown[]; meta: { nextCursor: string | null } }>();
     expect(next.data).toHaveLength(1);
     const nextItem = adminMarketMakerMetricsListItemSchema.parse(next.data[0]);
+    for (const row of [item, nextItem]) {
+      expect(row.botOrders).toEqual({ count: '0', remainingQty: '0' });
+    }
     expect([item.marketId, nextItem.marketId].sort()).toEqual(
       [first.market.id, second.market.id].sort(),
     );
@@ -278,6 +284,11 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
     expect(overview).toMatchObject({
       marketCount: '2',
       readyCount: '2',
+      limits: {
+        fundedMarkets: { used: '2', complete: true },
+        reservedLossCoin: { used: '0', complete: true },
+        lossBudgetCoin: { realizedCoin: '0', reservedCoin: '0', stopped: false },
+      },
       complete: true,
       missing: [],
     });
@@ -396,6 +407,7 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       overviewResponse.json<{ data: unknown }>().data,
     );
     expect(overview.complete).toBe(false);
+    expect(overview.limits.reservedLossCoin.complete).toBe(false);
     expect(overview.missing).toEqual([
       expect.objectContaining({ marketId: market.id, kind: 'inconsistent' }),
     ]);

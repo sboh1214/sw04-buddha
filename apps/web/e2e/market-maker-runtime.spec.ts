@@ -2,6 +2,7 @@ import type { APIRequestContext, APIResponse } from '@playwright/test';
 import type {
   AdminMarketMaker,
   AdminMarketMakerMetrics,
+  AdminMarketMakerMetricsListItem,
   Market,
   MarketMakerControlWrite,
   OrderBook,
@@ -130,6 +131,160 @@ async function openMarkedMarket(admin: APIRequestContext) {
   const opened = await dataOf<AdminMarketMaker>(await admin.get(root));
   return { market, root, expectedAccountId, opened };
 }
+
+test('봇 운영 목록에서 합계·위험과 선택한 시장의 정지·재개를 확인한다 (#428) @market-maker-quotes', async ({
+  page,
+  admin,
+}) => {
+  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  await signIn(page, adminAccount.email, adminAccount.password);
+  const reads: string[] = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (req.method() === 'GET' && path.endsWith('/market-maker')) reads.push(path);
+  });
+  await page.goto('/admin/market-makers');
+  const limits = page.getByTestId('maker-console-limits');
+  for (const key of ['fundedMarkets', 'allocatedCoin', 'reservedLossCoin', 'lossBudgetCoin']) {
+    await expect(limits.getByTestId(`maker-limit-${key}`)).toBeVisible();
+  }
+  const row = page.getByTestId(`maker-metrics-market-${market.id}`);
+  const meter = row.getByTestId('maker-console-meter');
+  await expect(meter.getByRole('meter')).toBeVisible();
+  for (const tick of ['70%', '90%']) await expect(meter).toContainText(tick);
+  await expect(row.getByTestId('maker-console-orders')).toBeVisible();
+  await expect(row.getByTestId('maker-console-inventory')).toBeVisible();
+  expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  expect(reads).toEqual([]);
+  let generation = opened.runtime!.controlGeneration;
+  for (const action of ['stop', 'resume']) {
+    await row.getByTestId(`maker-console-${action}`).click();
+    await expect(page.getByTestId('maker-console-target')).toContainText(market.title);
+    const confirm = page.getByTestId('maker-control-request-dialog-confirm');
+    await expect(confirm).toBeDisabled();
+    const reason = `목록에서 선택한 봇의 상태 확인 ${action}`;
+    await page.getByTestId('maker-control-reason').fill(reason);
+    const write = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `${root}/switch`,
+    );
+    await confirm.click();
+    const response = await write;
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toEqual({
+      expectedAccountId,
+      baseVersion: opened.config!.version,
+      baseControlGeneration: generation,
+      change: { action },
+      reason,
+    });
+    generation = String(BigInt(generation) + 1n);
+    await expect(page.getByTestId('maker-control-request-dialog')).toBeHidden();
+    if (action === 'stop')
+      await expect(row.getByTestId('market-maker-state')).toHaveText('수동 중지');
+  }
+  await expect(row.getByTestId('maker-console-stop')).toBeEnabled();
+  expect(new Set(reads)).toEqual(new Set([root]));
+  await expect(page).toHaveURL('/admin/market-makers');
+});
+
+test('보호 중인 시장에서 시험을 승인하고 통과한 뒤 확대한다 (#428) @market-maker-quotes', async ({
+  page,
+  admin,
+}) => {
+  const { market, root, expectedAccountId, opened } = await openMarkedMarket(admin);
+  const { config, runtime } = opened;
+  if (!config || !runtime) throw new Error('Expected an allocated M15 market');
+  const incidentKey = 'd'.repeat(64);
+  const now = Date.now();
+  const maker: AdminMarketMaker = {
+    ...opened,
+    config: { ...config, trialCap: 5 },
+    runtime: { ...runtime },
+    operation: { state: 'protected', fault: null, trialRequired: true, incidentKey },
+    operationAsOf: new Date(now).toISOString(),
+  };
+  const posts: unknown[] = [];
+  await signIn(page, adminAccount.email, adminAccount.password);
+  // Only simulate the protected incident and its successful observation on this page.
+  await page.route(
+    (url) => url.pathname === '/api/v1/admin/market-makers',
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { data: AdminMarketMakerMetricsListItem[] };
+      const item = body.data.find((r) => r.marketId === market.id)!;
+      item.operation = maker.operation;
+      item.operationControlGeneration = maker.runtime!.controlGeneration;
+      item.asOf = maker.operationAsOf!;
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === root,
+    (route) => route.fulfill({ json: { data: maker } }),
+  );
+  for (const action of ['trial', 'trial/expand']) {
+    await page.route(
+      (url) => url.pathname === `${root}/${action}`,
+      (route) => {
+        posts.push(route.request().postDataJSON());
+        maker.runtime!.controlGeneration = String(BigInt(maker.runtime!.controlGeneration) + 1n);
+        maker.operationAsOf = new Date(now + posts.length).toISOString();
+        maker.operation =
+          action === 'trial'
+            ? {
+                state: 'trial',
+                fault: null,
+                trialRequired: false,
+                trial: {
+                  limitQty: 5,
+                  filledQty: 5,
+                  liveQty: 0,
+                  remainingQty: 0,
+                  observation: {
+                    status: 'passed',
+                    startedAt: new Date(now).toISOString(),
+                    deadline: new Date(now + 60_000).toISOString(),
+                    minQty: 10,
+                    biasBp: 4000,
+                    totalQty: '10',
+                    netQty: '0',
+                    windowSeconds: 60,
+                  },
+                },
+              }
+            : { state: null, fault: null, trialRequired: false };
+        return route.fulfill({ json: { data: maker } });
+      },
+    );
+  }
+  await page.goto('/admin/market-makers');
+  const row = page.getByTestId(`maker-metrics-market-${market.id}`);
+  for (const action of ['trial', 'expand']) {
+    const id = action === 'trial' ? 'maker-trial' : 'maker-trial-expand';
+    await row.getByTestId(`maker-console-${action}`).click();
+    await expect(page.getByTestId('maker-console-target')).toContainText(market.title);
+    const confirm = page.getByTestId(`${id}-dialog-confirm`);
+    await expect(confirm).toBeDisabled();
+    await page.getByTestId(`${id}-reason`).fill(`선택한 시장의 시험 확인 ${action}`);
+    await confirm.click();
+    await expect(page.getByTestId(`${id}-dialog`)).toBeHidden();
+  }
+  const base = { expectedAccountId, baseVersion: config.version };
+  expect(posts).toEqual([
+    {
+      ...base,
+      baseControlGeneration: runtime.controlGeneration,
+      incidentKey,
+      reason: '선택한 시장의 시험 확인 trial',
+    },
+    {
+      ...base,
+      baseControlGeneration: String(BigInt(runtime.controlGeneration) + 1n),
+      reason: '선택한 시장의 시험 확인 expand',
+    },
+  ]);
+  await expect(row.getByTestId('maker-console-expand')).toHaveCount(0);
+});
 
 test('M15 봇의 수동 중지와 장애, 시험 공급 필요 여부는 관리자만 확인한다 (#418) @market-maker-quotes', async ({
   page,

@@ -42,6 +42,15 @@ export async function checkMarketMakerBudget(
   const maxCoin = settings.find((setting) => setting.key === amount.key)?.value;
   if (maxMarkets == null && maxCoin == null) return null;
 
+  const total = await readMarketMakerFunding(tx);
+  if (maxMarkets != null && BigInt(total.funded) >= BigInt(maxMarkets)) return 'market_count_limit';
+  if (maxCoin != null && BigInt(total.allocated) + additionalCoin > BigInt(maxCoin))
+    return 'allocation_limit';
+  return null;
+}
+
+/** Approved capital still occupying a slot, shared by admission and the private overview. */
+export async function readMarketMakerFunding(tx: Tx) {
   const { rows } = await tx.execute<{ funded: string; allocated: string }>(sql`
     SELECT count(DISTINCT e.market_id)::text AS funded,
            coalesce(sum(e.amount_coin), 0)::text AS allocated
@@ -52,9 +61,5 @@ export async function checkMarketMakerBudget(
     WHERE e.type = 'BOT_ALLOCATION'
       AND NOT EXISTS (SELECT 1 FROM market_maker_recalls r WHERE r.market_id = e.market_id)
   `);
-  const total = rows[0]!;
-  if (maxMarkets != null && BigInt(total.funded) >= BigInt(maxMarkets)) return 'market_count_limit';
-  if (maxCoin != null && BigInt(total.allocated) + additionalCoin > BigInt(maxCoin))
-    return 'allocation_limit';
-  return null;
+  return rows[0]!;
 }

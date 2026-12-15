@@ -7,9 +7,14 @@ export const ADMIN_MARKET_MAKER_KEY = ['admin', 'market-maker'] as const;
 export const adminMarketMakerKey = (id: string) => [...ADMIN_MARKET_MAKER_KEY, id] as const;
 
 /** Private observations only, with visible-page polling for worker progress. */
-export function useAdminMarketMaker(id: string) {
+export const consoleMakerKey = (id: string, operator: string) =>
+  [...adminMarketMakerKey(id), 'console', operator] as const;
+
+export function useAdminMarketMaker(id: string, consoleOperator?: string) {
   return useQuery({
-    queryKey: adminMarketMakerKey(id),
+    queryKey: consoleOperator ? consoleMakerKey(id, consoleOperator) : adminMarketMakerKey(id),
+    // Inline controls require a fresh operator-specific read after every click.
+    ...(consoleOperator && { refetchOnMount: 'always' as const, gcTime: 0 }),
     queryFn: async ({ signal }) =>
       unwrap(
         await api.GET('/api/v1/admin/markets/{id}/market-maker', {
