@@ -221,7 +221,9 @@ interface Readout {
   spoken: boolean;
 }
 
-interface ExecutionPlotProps {
+/** Render one side of a prepared chartLayout. The live wrapper owns
+ * range selection and tick reads. The plot only moves its local readout. */
+export interface ExecutionPlotProps {
   layout: ChartLayout;
   label: string;
   status: MarketStatus;
@@ -230,7 +232,7 @@ interface ExecutionPlotProps {
 
 /** The right column fits the widest Coin label. Positions for the tooltip,
  * crosshair and fill marker refer only to the remaining plot width. */
-function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
+export function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
   const { points, geometry, lastFill } = layout;
   const interactive = points.length > 0;
   const [held, setHeld] = useState<Readout | null>(null);

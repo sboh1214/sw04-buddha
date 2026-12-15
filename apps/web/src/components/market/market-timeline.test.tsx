@@ -6,6 +6,7 @@ import { formatInTimeZone, SEOUL_TIME_ZONE } from '@/lib/datetime';
 import { marketTimeline, type TimelineMarket } from '@/lib/market-timeline';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { MarketTimeline } from './market-timeline';
+import { MarketTimelineCard } from './market-timeline-card';
 
 const original: TimelineMarket['judgingRecord']['versions'][number] = {
   version: 1,
@@ -69,6 +70,32 @@ const before = Date.parse(corrected.disputeDeadline) - 1;
 const render = (market: TimelineMarket, now = before) =>
   renderWithQueries(<MarketTimeline market={market} now={now} />);
 const row = (html: string, name: string) => byTestId(html, `market-timeline-${name}`)?.text;
+
+describe('timeline card (#468)', () => {
+  it('draws the supplied schedule in the same order and zone without the live clock or record', () => {
+    const timer = vi.spyOn(instant, 'useInstantReached');
+    try {
+      const html = renderWithQueries(
+        <MarketTimelineCard
+          statusLabel="개장 예정"
+          judgementTimeZone="Asia/Seoul"
+          rows={[
+            { id: 'open', label: '공개 예정', at: open.scheduledOpenAt },
+            { id: 'settled', label: '지급', at: null, note: '예정 시각 미정' },
+          ]}
+        />,
+      );
+      expect(timer).not.toHaveBeenCalled();
+      expect(row(html, 'status')).toBe('개장 예정');
+      expect(row(html, 'open')).toContain(formatInTimeZone(open.scheduledOpenAt!, SEOUL_TIME_ZONE));
+      expect(row(html, 'settled')).toBe('지급예정 시각 미정');
+      expect(html.indexOf('공개 예정')).toBeLessThan(html.indexOf('예정 시각 미정'));
+      expect(byTestId(html, 'market-judging-record')).toBeUndefined();
+    } finally {
+      timer.mockRestore();
+    }
+  });
+});
 
 describe('public timeline (#460)', () => {
   it('uses actual opening rather than the plan, and separates judgement dates from any payment', () => {

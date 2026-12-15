@@ -1,3 +1,5 @@
+import { ChakraProvider } from '@chakra-ui/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TimeZoneScope } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
@@ -6,7 +8,8 @@ import { type Category, type MarketSummary } from '@/lib/api';
 import { formatKst, formatRemaining } from '@/lib/datetime';
 import { CATEGORIES_QUERY_KEY, cardWatchKey } from '@/lib/market-keys';
 import { byId, byTagName, byTestId, renderWithQueries } from '@/test/render';
-import { MarketCard } from './market-card';
+import { system } from '@/theme/system';
+import { MarketCard, MarketCardView } from './market-card';
 import { CountdownBadge } from './countdown-badge';
 
 const CLOSED: MarketSummary = {
@@ -39,6 +42,27 @@ const CLOSED: MarketSummary = {
 
 const draw = (market: MarketSummary) =>
   renderWithQueries(<MarketCard market={market} data-testid="card" />);
+
+describe('MarketCardView (#468)', () => {
+  it('renders fixed asks and a countdown without queries, account, clock or links', () => {
+    const html = renderToStaticMarkup(
+      <ChakraProvider value={system}>
+        <MarketCardView
+          market={{ ...CLOSED, status: 'open', bestAsks: { yes: 61, no: null } }}
+          iconSlug="economy"
+          clock={Date.parse(CLOSED.openAt!)}
+          formatDateTime={formatKst}
+          countdown="남은 시간 1일"
+          showQuotes
+        />
+      </ChakraProvider>,
+    );
+    expect(html).toContain('남은 시간 1일');
+    expect(html).toContain('YES 매수 61 Coin');
+    expect(html).toContain('NO 호가 없음');
+    for (const tag of ['a', 'button', 'input']) expect(byTagName(html, tag)).toHaveLength(0);
+  });
+});
 
 describe('MarketCard watch privacy (#454)', () => {
   it('keeps the first paint identical even with private state, with no star in admin previews', () => {

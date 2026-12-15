@@ -1,27 +1,7 @@
 'use client';
 
-import {
-  Alert,
-  Box,
-  Button,
-  DataList,
-  Field,
-  HStack,
-  Input,
-  Skeleton,
-  Stack,
-  Text,
-} from '@chakra-ui/react';
-import {
-  type MarketStatusRejectReason,
-  type OrderSide,
-  type Outcome,
-  ORDER_BUDGET_MAX_COIN,
-  ORDER_QTY_MAX,
-  PRICE_MAX,
-  PRICE_MIN,
-  formatCoin,
-} from '@buddha/shared';
+import { Alert, Box, Button, DataList, HStack, Skeleton, Stack, Text } from '@chakra-ui/react';
+import { type MarketStatusRejectReason, type OrderSide, type Outcome } from '@buddha/shared';
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { SignInPrompt } from '@/components/market/sign-in-prompt';
 import { AccountBlockLine } from '@/components/position/account-block-line';
@@ -31,8 +11,6 @@ import { orderEntryPrice } from '@/lib/market-detail';
 import { immediateFillNotice, quoteRows } from '@/lib/order-confirm';
 import { bookReasonMessage } from '@/lib/order-book-view';
 import {
-  type FieldProblem,
-  type OrderField,
   type OrderInput,
   bestPriceOf,
   blockOffersGtc,
@@ -48,6 +26,7 @@ import {
 import { OrderSheetLiquidityHint } from './order-book';
 import { OrderConfirm } from './order-confirm';
 import { OrderConnectionWarning } from './order-connection-warning';
+import { OrderNumberField } from './order-number-field';
 import { useOrderPanel } from './order-panel-provider';
 import { OrderOutcome } from './order-result';
 
@@ -234,67 +213,6 @@ function Choice<T extends string>({
         </Button>
       ))}
     </HStack>
-  );
-}
-
-/** The range line of a field: '1계약부터 1,000,000계약까지 입력할 수 있습니다.' */
-function rangeText(field: OrderField): string {
-  switch (field) {
-    case 'qty':
-      return `${formatContracts(1)}${copy.orderRangeFrom} ${formatContracts(ORDER_QTY_MAX)}${copy.orderRangeTo}`;
-    case 'budget':
-      return `${formatCoin(1)}${copy.orderRangeFrom} ${formatCoin(ORDER_BUDGET_MAX_COIN)}${copy.orderRangeTo}`;
-    case 'limit':
-      return `${formatCoin(PRICE_MIN)}${copy.orderRangeFrom} ${formatCoin(PRICE_MAX)}${copy.orderRangeTo}`;
-  }
-}
-
-function problemText(field: OrderField, problem: FieldProblem | undefined): string | null {
-  if (problem === undefined || problem === 'empty') return null;
-  return problem === 'digits' ? copy.orderDigitsOnly : rangeText(field);
-}
-
-/** A number field: text with the numeric keyboard, never `type=number` (it eats '1,000'). */
-function NumberField({
-  field,
-  label,
-  unit,
-  value,
-  problem,
-  disabled,
-  onChange,
-  testId,
-}: {
-  field: OrderField;
-  label: string;
-  unit: string;
-  value: string;
-  problem: FieldProblem | undefined;
-  disabled: boolean;
-  onChange: (text: string) => void;
-  testId: string;
-}) {
-  const message = problemText(field, problem);
-  return (
-    <Field.Root invalid={message !== null} disabled={disabled}>
-      <Field.Label>{label}</Field.Label>
-      <HStack gap="2" w="full">
-        <Input
-          inputMode="numeric"
-          enterKeyHint="done"
-          autoComplete="off"
-          value={value}
-          onChange={(event) => {
-            onChange(event.target.value);
-          }}
-          data-testid={testId}
-        />
-        <Text flexShrink={0} color="fg.muted" fontSize="sm">
-          {unit}
-        </Text>
-      </HStack>
-      {message !== null && <Field.ErrorText>{message}</Field.ErrorText>}
-    </Field.Root>
   );
 }
 
@@ -493,23 +411,18 @@ function OrderForm({
         </Text>
       )}
       {budget ? (
-        <NumberField
+        <OrderNumberField
           field="budget"
-          label={copy.orderBudgetInput}
-          unit="Coin"
           value={input.budget}
           problem={problems.budget}
           disabled={off}
           onChange={(budgetText) => {
             set({ budget: budgetText });
           }}
-          testId="order-budget"
         />
       ) : (
-        <NumberField
+        <OrderNumberField
           field="qty"
-          label={copy.orderQty}
-          unit={copy.unitContracts}
           value={input.qty}
           problem={problems.qty}
           // 매도 가능 0: nothing to type a quantity of (D11).
@@ -517,21 +430,17 @@ function OrderForm({
           onChange={(qty) => {
             set({ qty });
           }}
-          testId="order-qty"
         />
       )}
       {input.kind === 'gtc' && (
-        <NumberField
+        <OrderNumberField
           field="limit"
-          label={copy.orderLimit}
-          unit="Coin"
           value={input.limit}
           problem={problems.limit}
           disabled={off}
           onChange={(limit) => {
             set({ limit });
           }}
-          testId="order-limit"
         />
       )}
       {place === 'sheet' && !off && <OrderSheetLiquidityHint />}
