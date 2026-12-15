@@ -881,6 +881,40 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/market-recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a market’s active operator recommendation and occupied home slots in order. */
+        get: operations["adminGetMarketRecommendations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/market-recommendations/{marketId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Assign an open market for 1–72 hours (default 24), optionally to a free slot 1–3. A null recommendation clears it. The current placement ID must match the one read. */
+        put: operations["adminUpdateMarketRecommendation"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/market-reviews": {
         parameters: {
             query?: never;
@@ -4078,6 +4112,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/featured-markets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Up to three open, operator-selected markets in assigned slot order */
+        get: operations["listFeaturedMarkets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/featured-themes": {
         parameters: {
             query?: never;
@@ -6815,6 +6866,29 @@ export type components = {
             log: components["schemas"]["MarketPauseDecisionLogEntry"][];
             pending: components["schemas"]["MarketPauseDecisionPending"] | null;
         };
+        AdminMarketRecommendations: {
+            /** Format: date-time */
+            asOf: string;
+            /** Format: uuid */
+            marketId: string;
+            selected: {
+                /** Format: date-time */
+                expiresAt: string;
+                /** Format: uuid */
+                id: string;
+                slot: number | null;
+                /** Format: date-time */
+                startsAt: string;
+            } | null;
+            slots: {
+                /** Format: date-time */
+                expiresAt: string;
+                /** Format: uuid */
+                marketId: string;
+                slot: number;
+                title: string;
+            }[];
+        };
         AdminMarketReview: {
             contentVersion: components["schemas"]["AdminMarketContentVersion"];
             createdBy: components["schemas"]["AdminAccountActor"];
@@ -6868,6 +6942,11 @@ export type components = {
             /** Format: date-time */
             openAt: string | null;
             openReadiness: components["schemas"]["AdminMarketOpenReadiness"];
+            operatorRecommendation?: {
+                /** Format: date-time */
+                expiresAt: string;
+                slot: number | null;
+            };
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
@@ -6931,7 +7010,7 @@ export type components = {
             /** @enum {string} */
             source: "market_event" | "admin_action" | "settlement_step";
             /** @enum {string} */
-            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_semantic_review" | "market_draft_discard" | "market_draft_request" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_known_result_hold_set" | "market_known_result_hold_release" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released" | "settlement_step";
+            type: "fill_classification_request" | "fill_classification_approve" | "fill_classification_reject" | "fill_classification_retract" | "market_conflict_declare" | "reconciliation_run" | "reconciliation_recovery_request" | "reconciliation_recovery_approve" | "reconciliation_recovery_reject" | "reconciliation_recovery_retract" | "market_create" | "market_update" | "market_submit" | "market_approve" | "market_semantic_review" | "market_draft_discard" | "market_draft_request" | "market_reject" | "market_revert" | "market_reschedule" | "market_supplement_request" | "market_supplement_approve" | "market_supplement_reject" | "market_supplement_retract" | "market_pause" | "market_pause_decision_request" | "market_pause_decision_approve" | "market_pause_decision_reject" | "market_pause_decision_retract" | "market_judgement_request" | "market_judgement_approve" | "market_judgement_reject" | "market_judgement_retract" | "market_dispute_dismiss" | "market_dispute_accept" | "market_delay_record" | "market_open" | "market_close" | "market_resolve" | "market_link" | "market_unlink" | "market_news_create" | "market_news_update" | "market_news_delete" | "market_recommendation_change" | "proposal_adopt" | "proposal_link" | "market_price_protection_change" | "market_assigned_admin_change" | "market_known_result_hold_set" | "market_known_result_hold_release" | "market_cancel_request" | "market_cancel_approve" | "market_cancel_reject" | "market_cancel_retract" | "market_settlement_retry" | "market_judgement_incident_register" | "market_judgement_incident_confirm" | "market_judgement_incident_dismiss" | "market_judgement_incident_retract" | "market_judgement_compensation_request" | "market_judgement_compensation_approve" | "market_judgement_compensation_reject" | "market_judgement_compensation_retract" | "created" | "submitted" | "approved" | "rejected" | "reverted" | "open_rescheduled" | "opened" | "closed" | "finalized" | "rules_edited" | "resolved" | "settling" | "rules_supplemented" | "paused" | "resumed" | "provisional" | "judgement_corrected" | "judgement_delay_recorded" | "price_protection_changed" | "cancelled" | "seed_withdrawn" | "seed_scheduled" | "approval_released" | "known_result_hold_set" | "known_result_hold_released" | "settlement_step";
         };
         AdminMarketWorkRelatedMarket: {
             /** Format: uuid */
@@ -7328,6 +7407,11 @@ export type components = {
             linkedBy: components["schemas"]["AdminAccountActor"];
             /** Format: date-time */
             openAt: string | null;
+            operatorRecommendation?: {
+                /** Format: date-time */
+                expiresAt: string;
+                slot: number | null;
+            };
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
@@ -7595,6 +7679,11 @@ export type components = {
             linkedBy: components["schemas"]["AdminAccountActor"];
             /** Format: date-time */
             openAt: string | null;
+            operatorRecommendation?: {
+                /** Format: date-time */
+                expiresAt: string;
+                slot: number | null;
+            };
             representative: {
                 /** Format: date-time */
                 setAt: string;
@@ -8281,6 +8370,9 @@ export type components = {
         };
         ExpectedAccountBody: {
             expectedAccountId: string;
+        };
+        FeaturedMarkets: {
+            items: components["schemas"]["MarketSummary"][];
         };
         FeedReview: {
             /** Format: uuid */
@@ -9100,6 +9192,11 @@ export type components = {
             lastPrice: number | null;
             /** Format: date-time */
             openAt: string | null;
+            operatorRecommendation?: {
+                /** Format: date-time */
+                expiresAt: string;
+                slot: number | null;
+            };
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
@@ -11543,6 +11640,16 @@ export type components = {
             /** @description One line, not blank, at most 100 characters (code points), no D21/D22 word */
             title?: string;
         };
+        UpdateMarketRecommendationBody: {
+            expectedAccountId: string;
+            /** Format: uuid */
+            expectedPlacementId: string | null;
+            recommendation: {
+                /** @default 24 */
+                durationHours: number;
+                slot: number | null;
+            } | null;
+        };
         UpdateMeBody: {
             expectedAccountId: string;
             nickname: components["schemas"]["Nickname"];
@@ -11687,6 +11794,11 @@ export type components = {
             lastPrice: number | null;
             /** Format: date-time */
             openAt: string | null;
+            operatorRecommendation?: {
+                /** Format: date-time */
+                expiresAt: string;
+                slot: number | null;
+            };
             priceAlert: boolean;
             representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
@@ -16302,6 +16414,164 @@ export interface operations {
             };
             /** @description FORBIDDEN */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetMarketRecommendations: {
+        parameters: {
+            query: {
+                marketId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketRecommendations"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminUpdateMarketRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                marketId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMarketRecommendationBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminMarketRecommendations"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -32175,6 +32445,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listFeaturedMarkets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["FeaturedMarkets"];
+                    };
                 };
             };
             /** @description RATE_LIMITED */

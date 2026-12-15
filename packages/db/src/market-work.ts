@@ -143,6 +143,7 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_cancel_retract: 'market',
   market_link: 'link',
   market_unlink: 'link',
+  market_recommendation_change: 'market',
   // #82 (ADR-0184): one market's item — target `market`, never the other end of anything.
   market_news_create: 'market',
   market_news_update: 'market',

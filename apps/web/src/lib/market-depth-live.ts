@@ -471,8 +471,9 @@ export function noteCardPageRead(client: QueryClient, query: Query<unknown, unkn
   });
 }
 
-/** A complete socket snapshot can supersede the ask read, but it does
- * not contain the deadline changed by a same-revision supplement. */
+/** Opening, resuming and extending the deadline all publish status=open.
+ * Only the public row has the actual times. A supplement may extend a close
+ * without changing the status revision, but cannot shorten it while open. */
 function applyCardTimes(client: QueryClient, roots: readonly QueryKey[], opened: MarketSummary) {
   if (opened.status !== 'open') return;
   for (const queryKey of roots) {
@@ -484,19 +485,23 @@ function applyCardTimes(client: QueryClient, roots: readonly QueryKey[], opened:
           row.statusEventId !== opened.statusEventId
         )
           return;
-        if (row.openAt === null && opened.openAt !== null)
-          return { ...row, openAt: opened.openAt, closeAt: opened.closeAt };
-        if (Date.parse(opened.closeAt) > Date.parse(row.closeAt))
-          return { ...row, closeAt: opened.closeAt };
+        const opening = row.openAt === null && opened.openAt !== null;
+        const extended = Date.parse(opened.closeAt) > Date.parse(row.closeAt);
+        if (!opening && !extended) return;
+        return {
+          ...row,
+          openAt: row.openAt ?? opened.openAt,
+          closeAt: opened.closeAt,
+          operatorRecommendation: opened.operatorRecommendation,
+        };
       });
       if (data) query.setState({ data });
     }
   }
 }
 
-/** Called within the existing per-market book throttle only when no snapshot
- * arrived. Coalesce all visible markets into public price reads. No private
- * list, cursor chain or MY holdings request is needed for this recovery. */
+/** Coalesce throttled book recoveries and open-status events into public
+ * reads. No private list, cursor chain or MY holdings request is needed. */
 export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]) {
   const pending = new Set<string>();
   const openStatuses = new Set<string>();
@@ -541,8 +546,8 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
         const active = query.isActive();
         for (const page of pages.pages) {
           for (const row of page.items) {
-            if (row.status !== 'open' || (!pending.has(row.id) && !openStatuses.has(row.id)))
-              continue;
+            if (row.status !== 'open') continue;
+            if (!pending.has(row.id) && !openStatuses.has(row.id)) continue;
             if (active) wanted.add(row.id);
             else {
               missCardBook(query);

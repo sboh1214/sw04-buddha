@@ -299,6 +299,26 @@ describe('applyTick', () => {
 });
 
 describe('applyStatus', () => {
+  it('retires a recommendation across pause and resume and accepts an ordinary removal (#455)', () => {
+    const selected: MarketSummary = {
+      ...card,
+      operatorRecommendation: { expiresAt: card.closeAt, slot: 1 },
+    };
+    expect(joinMarket(selected, card).operatorRecommendation).toBeUndefined();
+    const missedPause = applyStatus(selected, statusEvent({ status: 'open', statusEventId: '4' }));
+    expect(missedPause?.operatorRecommendation).toBeUndefined();
+    const paused = applyStatus(selected, statusEvent({ status: 'paused' }))!;
+    expect(paused.operatorRecommendation).toBeUndefined();
+    const resumed = applyStatus(paused, statusEvent({ status: 'open', statusEventId: '4' }))!;
+    expect(resumed.openAt).toBe(card.openAt);
+    expect(joinMarket(resumed, selected).operatorRecommendation).toBeUndefined();
+    const late: MarketSummary = { ...card, status: 'scheduled', openAt: null, statusEventId: '1' };
+    expect(joinMarket(selected, late).openAt).toBe(card.openAt);
+    expect(joinMarket(selected, late).operatorRecommendation).toEqual(
+      selected.operatorRecommendation,
+    );
+  });
+
   it('never revives a pre-pause ask on reopen or an older list answer (#453)', () => {
     const quoted: MarketSummary = { ...card, bestAsks: { yes: 64, no: 42 } };
     const paused = applyStatus(quoted, statusEvent({ status: 'paused' }))!;

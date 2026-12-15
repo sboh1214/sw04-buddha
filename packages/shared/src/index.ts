@@ -53,6 +53,7 @@ export * from './market-news.js';
 export * from './market-open-hold.js';
 export * from './market-open-items.js';
 export * from './market-pause.js';
+export * from './market-recommendations.js';
 export * from './market-review.js';
 export * from './semantic-review.js';
 export * from './market-validation.js';

@@ -1,6 +1,45 @@
 import { copy } from '@/copy';
 import { type MarketSummary } from './api';
-import { formatNoPrice, formatYesPrice } from './market-admin';
+import { CLOSING_SOON_MS, formatNoPrice, formatYesPrice } from './market-admin';
+
+/** M15-D11, D28: exactly 24 elapsed hours from the actual opening. */
+const NEW_MARKET_MS = 24 * 60 * 60 * 1000;
+export type CardLabelsInput = Pick<
+  MarketSummary,
+  'status' | 'openAt' | 'closeAt' | 'operatorRecommendation'
+>;
+
+export function cardLabels(market: CardLabelsInput, now: number | undefined) {
+  const labels: ('recommendation' | 'new' | 'closing')[] = [];
+  if (market.status !== 'open' || now === undefined) return labels;
+  const remaining = Date.parse(market.closeAt) - now;
+  const open = market.openAt === null ? null : Date.parse(market.openAt);
+  if (!(remaining > 0) || (open !== null && now < open)) return labels;
+  const recommendation = market.operatorRecommendation;
+  if (recommendation && now < Date.parse(recommendation.expiresAt)) labels.push('recommendation');
+  if (open !== null && now < open + NEW_MARKET_MS) labels.push('new');
+  if (remaining <= CLOSING_SOON_MS) labels.push('closing');
+  return labels;
+}
+
+/** One timer for all label changes and closing the card's buy links. */
+export function cardChangeWait(
+  openAt: string | null,
+  closeAt: string,
+  expiresAt: string | undefined,
+  now: number,
+): number | null {
+  const close = Date.parse(closeAt);
+  if (!(close > now)) return null;
+  const changes = [close - CLOSING_SOON_MS, close];
+  if (openAt !== null) {
+    const open = Date.parse(openAt);
+    changes.push(open, open + NEW_MARKET_MS);
+  }
+  if (expiresAt) changes.push(Date.parse(expiresAt));
+  // Keep even a distant close within the timeout range. Recheck on wakeup.
+  return Math.min(86_400_000, Math.min(...changes.filter((at) => at > now)) - now);
+}
 
 /**
  * The arithmetic behind the card's two outcome rows (ADR-0041's Kalshi tile, PLAN 11.1-1): the

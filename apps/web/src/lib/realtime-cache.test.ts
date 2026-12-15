@@ -51,6 +51,7 @@ import {
   sameChunk,
 } from './market-live';
 import { chartLayout } from './chart';
+import { cardLabels } from './market-card';
 import { applyCardBookSnapshot, cardBookRecovery, noteCardRoomGap } from './market-depth-live';
 import { getQueryClient, restartQueries } from './query-client';
 
@@ -458,6 +459,86 @@ describe('live card asks (#453)', () => {
 
   const cardAnswer = (...rows: MarketSummary[]) =>
     ({ data: { data: rows, meta: { nextCursor: null } }, response: new Response() }) as never;
+
+  it('recovers the true opening time after a scheduled card opens even if the book arrives first (#455)', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const justOpened = { ...card, openAt: null, scheduledOpenAt: '2026-08-16T00:00:00Z' };
+    const pages = pagesOf([justOpened, otherCard]);
+    client.setQueryData(home, pages);
+    const opened = { ...latest, operatorRecommendation: { slot: null, expiresAt: card.closeAt } };
+    const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(opened));
+    const stop = new QueryObserver(client, {
+      queryKey: home,
+      queryFn: () => Promise.resolve(pages),
+    }).subscribe(() => undefined);
+    try {
+      refresh.request(ID);
+      refresh.opened(ID);
+      refresh.opened(OTHER_ID); // a repeat can announce a deadline extension
+      refresh.cancel(ID);
+      applyCardBookSnapshot(client, quotes(70, null), roots);
+      const current = () => client.getQueryData<MarketPages>(home)?.pages[0]?.items[0];
+      await vi.waitFor(() => expect(current()?.openAt).toBe(opened.openAt));
+      expect(current()?.operatorRecommendation).toEqual(opened.operatorRecommendation);
+      expect(current()?.bestAsks).toEqual({ yes: 70, no: null });
+      expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/markets', {
+        params: { query: { ids: [ID, OTHER_ID] } },
+      });
+    } finally {
+      get.mockRestore();
+      stop();
+      refresh.clear();
+      client.clear();
+    }
+  });
+
+  it('updates a known open deadline on a repeated revision, even after the complete book supersedes the ask read', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const selected = {
+      ...latest,
+      operatorRecommendation: { slot: 1, expiresAt: '2026-10-02T12:00:00.000Z' },
+    };
+    const extended = { ...selected, closeAt: '2026-10-02T12:00:00.000Z' };
+    const resumed = { ...otherCard, statusEventId: '5' };
+    const pages = pagesOf([selected, resumed]);
+    const late = { ...otherCard, closeAt: extended.closeAt };
+    client.setQueryData(home, pages);
+    client.setQueryData(watch, pages);
+    const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(extended, late));
+    const stop = new QueryObserver(client, {
+      queryKey: home,
+      queryFn: () => Promise.resolve(pages),
+    }).subscribe(() => undefined);
+    try {
+      const before = Date.parse('2026-09-30T12:00:00Z');
+      expect(cardLabels(selected, before)).toContain('closing');
+      refresh.request(ID);
+      refresh.opened(ID);
+      refresh.opened(OTHER_ID);
+      refresh.cancel(ID);
+      applyCardBookSnapshot(client, quotes(70, null), roots);
+      const expected = pagesOf([{ ...extended, bestAsks: { yes: 70, no: null } }, resumed]);
+      await vi.waitFor(() => expect(client.getQueryData(home)).toEqual(expected));
+      expect(client.getQueryData(watch)).toEqual(expected);
+      expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/markets', {
+        params: { query: { ids: [ID, OTHER_ID] } },
+      });
+      // A concurrent page snapshot taken before approval cannot wind the
+      // deadline back or remove an active recommendation from the new row.
+      client.setQueryData(watch, pagesOf([latest]));
+      const current = client.getQueryData<MarketPages>(watch)?.pages[0]?.items[0];
+      expect(current).toEqual(extended);
+      expect(cardLabels(current!, before)).toEqual(['recommendation']);
+      expect(cardLabels(current!, Date.parse(latest.closeAt))).toEqual(['recommendation']);
+    } finally {
+      get.mockRestore();
+      stop();
+      refresh.clear();
+      client.clear();
+    }
+  });
 
   it('recovers cancelled and resumed market asks in one bounded public read across screens', async () => {
     const client = getQueryClient();

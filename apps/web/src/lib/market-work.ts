@@ -132,6 +132,7 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   market_cancel_retract: copy.adminMarketWorkCancelRetract,
   market_link: copy.adminMarketWorkLink,
   market_unlink: copy.adminMarketWorkUnlink,
+  market_recommendation_change: copy.adminMarketWorkRecommendation,
   market_news_create: copy.adminMarketWorkNewsCreate,
   market_news_update: copy.adminMarketWorkNewsUpdate,
   market_news_delete: copy.adminMarketWorkNewsDelete,

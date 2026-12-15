@@ -8,6 +8,8 @@ import { SRC, copyRefsOf, literalsOf, localImportsOf } from '../test/screen-text
 import { formatNoPrice, formatYesPrice } from './market-admin';
 import {
   type OutcomeReading,
+  cardChangeWait,
+  cardLabels,
   closeLineKind,
   lastFillLine,
   noPrice,
@@ -15,6 +17,57 @@ import {
   outcomeRows,
   participantsText,
 } from './market-card';
+
+describe('card labels (#455)', () => {
+  const hour = 60 * 60 * 1000;
+  const day = 24 * hour;
+  const open = Date.parse('2026-11-30T23:00:00Z');
+  const iso = (after: number) => new Date(open + after).toISOString();
+  const market = {
+    status: 'open' as const,
+    openAt: iso(0),
+    closeAt: iso(day + hour),
+    operatorRecommendation: { slot: null, expiresAt: iso(2 * hour) },
+  };
+
+  it('measures new from actual open and closing from the deadline, with exact boundaries', () => {
+    expect(cardLabels(market, undefined)).toEqual([]);
+    expect(cardLabels(market, open - 1)).toEqual([]);
+    expect(cardLabels(market, open)).toEqual(['recommendation', 'new']);
+    expect(cardLabels(market, open + hour - 1)).toEqual(['recommendation', 'new']);
+    expect(cardLabels(market, open + hour)).toEqual(['recommendation', 'new', 'closing']);
+    expect(cardLabels(market, open + 2 * hour)).toEqual(['new', 'closing']);
+    expect(cardLabels(market, open + day - 1)).toEqual(['new', 'closing']);
+    expect(cardLabels(market, open + day)).toEqual(['closing']);
+    expect(cardLabels(market, open + day + hour - 1)).toEqual(['closing']);
+    expect(cardLabels(market, open + day + hour)).toEqual([]);
+    expect(cardLabels({ ...market, openAt: null }, open)).toEqual(['recommendation']);
+    expect(cardLabels({ ...market, closeAt: iso(day * 3) }, open + 25 * hour)).toEqual([]);
+  });
+
+  it('never presents a label on a paused, scheduled or ended market', () => {
+    for (const status of ['scheduled', 'paused', 'closed', 'resolved', 'cancelled'] as const) {
+      expect(cardLabels({ ...market, status }, open + hour)).toEqual([]);
+    }
+  });
+
+  it('wakes only at the next boundary, rechecking fractional and distant waits', () => {
+    const wait = (after: number) =>
+      cardChangeWait(
+        market.openAt,
+        market.closeAt,
+        market.operatorRecommendation.expiresAt,
+        open + after,
+      );
+    expect(wait(-0.5)).toBe(0.5);
+    expect(wait(0)).toBe(hour);
+    expect(wait(hour)).toBe(hour);
+    expect(wait(2 * hour)).toBe(day - 2 * hour);
+    expect(wait(day)).toBe(hour);
+    expect(wait(day + hour)).toBeNull();
+    expect(cardChangeWait(null, iso(day * 100), undefined, open)).toBe(day);
+  });
+});
 
 /** The two readings of a market that HAS a fill; a missing one here is a failure, not a value. */
 function readings(lastPrice: number): [OutcomeReading, OutcomeReading] {

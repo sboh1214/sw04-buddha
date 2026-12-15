@@ -2,6 +2,7 @@ import { MarketRankingCursors } from './market-ranking-cursor.js';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   DAY_AGO,
+  activeMarketRecommendationSql,
   isPublicMarketStatusSql,
   marketPriceAt,
   marketTradingEndedAt,
@@ -25,6 +26,7 @@ import {
   tickBucketSeconds,
   uuidParamSchema,
   type Category,
+  type FeaturedMarkets,
   type Fill,
   type JudgementDelayRecord,
   type Market,
@@ -52,6 +54,7 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   lte,
   or,
   sql,
@@ -190,17 +193,46 @@ export function toMarketSummary(
   };
 }
 
-/** One book read for the retained public cards. Admin summaries and
- * full details do not use this projection. Keep ordering and watch flags. */
+/** Only the active label and its public slot. Never project staff or assignment ids. */
+async function cardRecommendations(reader: Db | Tx, ids: string[]) {
+  if (!ids.length) return [];
+  const { markets, marketRecommendations: r } = schema;
+  return reader
+    .select({
+      marketId: r.marketId,
+      statusEventId: sql<string | null>`${r.statusEventId}::text`,
+      expiresAt: r.expiresAt,
+      slot: r.slot,
+    })
+    .from(r)
+    .innerJoin(markets, eq(markets.id, r.marketId))
+    .where(and(inArray(r.marketId, ids), activeMarketRecommendationSql()));
+}
+
+/** Batched reads for retained public cards. Admin summaries and full details
+ * do not use this projection. Keep ordering and watch flags. */
 export async function withCardAsks<T extends MarketSummary>(
   reader: Db | Tx,
   items: T[],
 ): Promise<T[]> {
   const open = items.filter((item) => item.status === 'open').map((item) => item.id);
-  const prices = await readPublicBestAsks(reader, open);
+  const [prices, placements] = await Promise.all([
+    readPublicBestAsks(reader, open),
+    cardRecommendations(reader, open),
+  ]);
+  const byMarket = new Map(placements.map((row) => [row.marketId, row]));
   return items.map((item) => {
     const bestAsks = prices.get(item.id);
-    return bestAsks ? { ...item, bestAsks } : item;
+    const placement = byMarket.get(item.id);
+    const card = bestAsks ? { ...item, bestAsks } : item;
+    if (!placement || placement.statusEventId !== item.statusEventId) return card;
+    return {
+      ...card,
+      operatorRecommendation: {
+        expiresAt: placement.expiresAt.toISOString(),
+        slot: placement.slot,
+      },
+    };
   });
 }
 
@@ -459,6 +491,31 @@ export class MarketService {
         return row === undefined ? [] : [toMarketSummary(row.market, row.category, nowMs)];
       }),
     );
+  }
+
+  /** Select assignments and their public contents in the same statement. */
+  async featured(): Promise<FeaturedMarkets> {
+    const { markets, categories, marketRecommendations: r } = schema;
+    const rows = await this.db
+      .select({ ...marketWithCategory, slot: r.slot, expiresAt: r.expiresAt })
+      .from(r)
+      .innerJoin(markets, eq(markets.id, r.marketId))
+      .innerJoin(categories, eq(categories.id, markets.categoryId))
+      .where(and(isNotNull(r.slot), activeMarketRecommendationSql()))
+      .orderBy(asc(r.slot))
+      .limit(3);
+    const nowMs = Date.now();
+    const prices = await readPublicBestAsks(
+      this.db,
+      rows.map(({ market }) => market.id),
+    );
+    return {
+      items: rows.map(({ market, category, expiresAt, slot }) => ({
+        ...toMarketSummary(market, category, nowMs),
+        operatorRecommendation: { slot, expiresAt: expiresAt.toISOString() },
+        bestAsks: prices.get(market.id),
+      })),
+    };
   }
 
   /**

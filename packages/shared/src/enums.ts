@@ -846,6 +846,8 @@ export const ADMIN_ACTION_TYPES = [
    * the deleted values, which this record alone keeps.
    */
   'market_news_delete',
+  /** One admin changes a market’s recommendation or lead slot (#455). */
+  'market_recommendation_change',
   /**
    * 테마 (#81): an admin made a theme — target `theme` / its id, payload `{slug, name, intro,
    * startDate, endDate}`, the dates as stored (Korean dates, `YYYY-MM-DD`) — in the transaction

@@ -11934,7 +11934,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
             'themes', 'theme_markets', 'theme_notices', 'tags', 'market_tags', 'categories',
             'market_sources', 'market_rule_versions', 'market_judgement_delays', 'orders',
             'fills', 'fill_realizations', 'regrants', 'market_judgement_incidents',
-            'judgement_compensations', 'signup_allowlist', 'market_news',
+            'judgement_compensations', 'signup_allowlist', 'market_news', 'market_recommendations',
             'market_validation_runs', 'allowed_sources', 'interest_keywords')
         ORDER BY 1, 2`);
       const grants = Object.groupBy(rows, (r) => r.table);
@@ -11991,6 +11991,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       // Migration 0086 (#82): a news item is edited in place and a delete removes
       // the row; the history is admin_actions (82-6).
       expect(privs('market_news')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
+      // Migration 0114 (#455): the current placement can change or be removed.
+      // Its history stays in the append-only admin_actions table.
+      expect(privs('market_recommendations')).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
       // Migration 0092 (#402): a stored validation run is a fact of the review, as its event.
       expect(privs('market_validation_runs')).toEqual(['INSERT', 'SELECT']);
       // Migration 0098 (#434): an allowed source or keyword is turned off, never removed, and

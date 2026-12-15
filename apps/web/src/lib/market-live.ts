@@ -65,10 +65,12 @@ import {
  */
 export interface LiveMarket {
   id: string;
-  closeAt?: MarketSummary['closeAt'];
-  openAt?: MarketSummary['openAt'];
   /** Card asks apply only to the open status in which the book was read. */
   bestAsks?: MarketSummary['bestAsks'];
+  /** A recommendation ends permanently on a pause. Newness follows the first actual open. */
+  operatorRecommendation?: MarketSummary['operatorRecommendation'];
+  openAt?: MarketSummary['openAt'];
+  closeAt?: MarketSummary['closeAt'];
   status: MarketStatus;
   /** The last fill's price, 1..99, or `null` before the first fill (N02 §5's 체결 없음). */
   lastPrice: number | null;
@@ -465,6 +467,8 @@ export function applyStatus<T extends LiveMarket>(
     statusEventId: event.statusEventId,
     // In particular reopening must never bring the pre-pause prices back.
     ...(held.bestAsks && event.status !== held.status ? { bestAsks: undefined } : {}),
+    // A newer OPEN transition can be a resume whose intervening pause was missed.
+    ...(held.operatorRecommendation ? { operatorRecommendation: undefined } : {}),
     ...NO_STATUS_DISPLAY,
     // A card has none to reset, and gains none.
     ...(held.judgementDelay === undefined ? {} : { judgementDelay: null }),
@@ -519,8 +523,8 @@ export function applyToPages(
 export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: T): T {
   if (held === undefined || held.id !== incoming.id) return incoming;
   let next = incoming;
-  // An open-market supplement can extend the deadline on the same
-  // status revision. A page read started before it cannot shorten it.
+  // Supplement approval can only extend an open deadline. An overlapping
+  // list read from before the extension must not undo a recovered close.
   if (
     held.status === 'open' &&
     incoming.status === 'open' &&
@@ -532,8 +536,15 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
     incoming.closeAt &&
     held.closeAt !== incoming.closeAt &&
     Date.parse(held.closeAt) > Date.parse(incoming.closeAt)
-  )
-    next = { ...next, closeAt: held.closeAt };
+  ) {
+    next = {
+      ...next,
+      closeAt: held.closeAt,
+      ...(held.operatorRecommendation || incoming.operatorRecommendation
+        ? { operatorRecommendation: held.operatorRecommendation }
+        : {}),
+    };
+  }
   if (supersedes(held.tradeCount, incoming.tradeCount)) {
     next = {
       ...next,
@@ -565,6 +576,9 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
       statusEventId: held.statusEventId,
       ...(held.openAt ? { openAt: held.openAt, closeAt: held.closeAt } : {}),
       ...(held.bestAsks || incoming.bestAsks ? { bestAsks: held.bestAsks } : {}),
+      ...(held.operatorRecommendation || incoming.operatorRecommendation
+        ? { operatorRecommendation: held.operatorRecommendation }
+        : {}),
       judgementDelayed: held.judgementDelayed,
       disputeUnderReview: held.disputeUnderReview,
       disputeOpen: held.disputeOpen,

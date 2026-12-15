@@ -22,13 +22,14 @@ import { useId, useState } from 'react';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { useCategories } from '@/hooks/use-categories';
-import { useInstantReached } from '@/hooks/use-instant-reached';
+import { useCardClock } from '@/hooks/use-card-clock';
 import { type MarketSummary } from '@/lib/api';
 import { cardOrderHref } from '@/lib/card-order-intent';
 import { cardIconSlug } from '@/lib/category-tree';
 import { MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import {
   type OutcomeRow,
+  cardLabels,
   closeLineKind,
   lastFillLine,
   opensAtLine,
@@ -224,6 +225,12 @@ export interface MarketCardProps {
   'data-testid'?: string;
 }
 
+const LABELS = {
+  recommendation: { text: copy.marketCardRecommended, color: 'brand' },
+  new: { text: copy.marketCardNew, color: 'gray' },
+  closing: { text: copy.marketClosingSoon, color: 'orange' },
+} as const;
+
 export function MarketCard({
   market,
   now,
@@ -242,9 +249,10 @@ export function MarketCard({
   // The close job can run later than the trading deadline. Use the same time
   // anchor as the countdown, including when a scheduled market opens in place.
   const open = interactive && market.status === 'open';
-  const reached = useInstantReached(open ? market.closeAt : null, now);
+  const clock = useCardClock(market, now);
+  const labels = cardLabels(market, clock);
   const asks =
-    open && !reached && (now === undefined || Date.parse(market.closeAt) > now)
+    open && (clock === undefined || Date.parse(market.closeAt) > clock)
       ? market.bestAsks
       : undefined;
   const imageUrl = market.imageUrl;
@@ -365,6 +373,22 @@ export function MarketCard({
           )}
           {interactive && <CardWatchButton marketId={market.id} title={market.title} />}
         </HStack>
+
+        {labels.length > 0 && (
+          <Flex wrap="wrap" gap="1.5" data-testid="market-card-labels">
+            {labels.map((key) => (
+              <Badge
+                key={key}
+                colorPalette={LABELS[key].color}
+                variant="subtle"
+                size="sm"
+                data-testid={`market-card-label-${key}`}
+              >
+                {LABELS[key].text}
+              </Badge>
+            ))}
+          </Flex>
+        )}
 
         <Stack gap="2px">
           {interactive ? (

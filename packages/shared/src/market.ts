@@ -258,9 +258,18 @@ export const marketSummarySchema = z
     /** Public cards only (#453). Null means this side has no executable ask.
      * An absent pair means there was no actionable public book at the read. */
     bestAsks: z.object({ yes: priceSchema.nullable(), no: priceSchema.nullable() }).optional(),
+    /** Active operator selection only. Neither a rank nor a measure of trading activity. */
+    operatorRecommendation: z
+      .object({ expiresAt: z.iso.datetime(), slot: z.int().min(1).max(3).nullable() })
+      .optional(),
   })
   .meta({ id: 'MarketSummary' });
 export type MarketSummary = z.infer<typeof marketSummarySchema>;
+
+export const featuredMarketsSchema = z
+  .object({ items: z.array(marketSummarySchema).max(3) })
+  .meta({ id: 'FeaturedMarkets' });
+export type FeaturedMarkets = z.infer<typeof featuredMarketsSchema>;
 
 /** One detail section. The operator's paged market links remain available separately. */
 export const MARKET_SUGGESTIONS_LIMIT = 3;

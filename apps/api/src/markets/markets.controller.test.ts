@@ -196,6 +196,57 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     }
   });
 
+  it('shows only current, trading placements by slot and omits staff and audit fields (#455)', async () => {
+    const a = await market();
+    const b = await market();
+    const regular = await market();
+    const stale = await market();
+    const now = (await clockTimestamp(t.db)).getTime();
+    const expiresAt = new Date(now + HOUR_MS);
+    const place = (row: typeof a, slot: number | null) => ({
+      marketId: row.id,
+      statusEventId: row.statusEventId,
+      slot,
+      startsAt: new Date(now - HOUR_MS),
+      expiresAt,
+      createdBy: creatorId,
+    });
+    await t.db
+      .insert(schema.marketRecommendations)
+      .values([
+        place(a, 3),
+        place(b, 1),
+        place(regular, null),
+        { ...place(stale, 2), expiresAt: new Date(now) },
+      ]);
+    const featured = async () => {
+      const result = await get('/api/v1/featured-markets');
+      expect(result.statusCode).toBe(200);
+      return result.json<{ data: { items: MarketSummary[] } }>().data.items;
+    };
+    const leads = await featured();
+    expect(leads.map((item) => item.id)).toEqual([b.id, a.id]);
+    expect(leads.map((item) => item.operatorRecommendation)).toEqual(
+      [1, 3].map((slot) => ({ slot, expiresAt: expiresAt.toISOString() })),
+    );
+    for (const row of leads) expect(row).toEqual(marketSummarySchema.parse(row));
+    const cards = (await get('/api/v1/markets')).json<ListPage>().data;
+    expect(cards.find((row) => row.id === regular.id)?.operatorRecommendation).toEqual({
+      slot: null,
+      expiresAt: expiresAt.toISOString(),
+    });
+    expect(cards.find((row) => row.id === stale.id)).not.toHaveProperty('operatorRecommendation');
+    await t.db.update(schema.markets).set({ status: 'paused' }).where(eq(schema.markets.id, a.id));
+    expect((await featured()).map((item) => item.id)).toEqual([b.id]);
+    // Returning to open under a new status event must not revive yesterday's placement.
+    await t.db
+      .update(schema.marketRecommendations)
+      .set({ statusEventId: 123 })
+      .where(eq(schema.marketRecommendations.marketId, a.id));
+    await t.db.update(schema.markets).set({ status: 'open' }).where(eq(schema.markets.id, a.id));
+    expect((await featured()).map((item) => item.id)).toEqual([b.id]);
+  });
+
   it('lists only executable ask prices on open cards, independent of the last trade (#453)', async () => {
     await openOrderIntake(t.db, { adminId: creatorId });
     const live = await market({ lastPrice: 52 });
@@ -269,7 +320,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       const all = (await get('/api/v1/markets?status=all&limit=100')).json<ListPage>().data;
       for (const row of page.data) {
         const keys = Object.keys(marketSummarySchema.shape).filter(
-          (key) => row.status === 'open' || key !== 'bestAsks',
+          (key) =>
+            key !== 'operatorRecommendation' && (row.status === 'open' || key !== 'bestAsks'),
         );
         expect(Object.keys(row).sort()).toEqual(keys.sort());
         expect(row).toEqual(all.find((listed) => listed.id === row.id));
@@ -2303,7 +2355,11 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     const byId = new Map(page.data.map((row): [string, MarketSummary] => [row.id, row]));
     expect(byId.size).toBe(2);
     for (const row of page.data) {
-      expect(Object.keys(row).sort()).toEqual(Object.keys(marketSummarySchema.shape).sort());
+      expect(Object.keys(row).sort()).toEqual(
+        Object.keys(marketSummarySchema.shape)
+          .filter((key) => key !== 'operatorRecommendation')
+          .sort(),
+      );
     }
     // The 참여자 the card shows: the stored count, and 0 written as 0 (ADR-0061 decision 1, item 4).
     expect(byId.get(traded.id)?.traderCount).toBe(3);

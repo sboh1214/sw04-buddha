@@ -177,6 +177,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/markets/:id/settlement-retries': 'market_settlement_retry',
   'POST /admin/markets/:id/related': 'market_link',
   'DELETE /admin/markets/:id/related/:relatedMarketId': 'market_unlink',
+  'PUT /admin/market-recommendations/:marketId': 'market_recommendation_change',
   // #82 (ADR-0184; 82-6): one admin's 관련 소식 add, edit and delete — the actor and the time, no
   // reason or approval. An edit that changes nothing, and every refusal, write no row.
   'POST /admin/markets/:id/news': 'market_news_create',
