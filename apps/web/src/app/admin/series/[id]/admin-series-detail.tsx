@@ -7,14 +7,19 @@ import { useState } from 'react';
 import { copy } from '@/copy';
 import { useAdminCalendar } from '@/hooks/use-admin-calendar';
 import { useAdminSources } from '@/hooks/use-admin-collection';
-import { useAdminSeriesDetail, useSeriesWrite, useSeriesMarket } from '@/hooks/use-admin-series';
+import {
+  useAdminSeriesDetail,
+  useSeriesWrite,
+  useSeriesMarket,
+  type SeriesWrite,
+} from '@/hooks/use-admin-series';
 import { calendarAccessError, calendarSourceLabel } from '@/lib/admin-calendar';
 import { adminMarketPath } from '@/lib/admin-operations';
 import { isApiError, type AdminAllowedSource, type AdminCalendarEvent } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { MARKET_STATUS_LABEL } from '@/lib/market-admin';
 import { marketReviewScreenPath } from '@/lib/market-review';
-import { SeriesAccess, SeriesAlert, SeriesReads, writeError } from '../access';
+import { SeriesAccess, SeriesAlert, SeriesReads, useSeriesDenial, writeError } from '../access';
 import { RuleForm, RuleSummary } from '../rule';
 import { labels } from '../series-copy';
 import { CalendarChange, CalendarReview } from './calendar-review';
@@ -41,6 +46,11 @@ function Detail({ account, id }: { account: string; id: string }) {
   const read = useAdminSeriesDetail(account, id);
   const calendar = useAdminCalendar({ staleTime: 0 });
   const sources = useAdminSources();
+  // A conflict can refresh the detail to a newer revision before the rejection is
+  // displayed. Keep its mutation outside the revision-keyed editor until dismissed.
+  const save = useSeriesWrite();
+  if (calendarAccessError(save.error))
+    return <SeriesAlert message={writeError(save.error)} retry={() => window.location.reload()} />;
   if (isApiError(read.error, 'NOT_FOUND')) return <SeriesAlert message={labels.missing} />;
   return (
     <SeriesReads account={account} queries={[read, calendar, sources]}>
@@ -50,6 +60,7 @@ function Detail({ account, id }: { account: string; id: string }) {
           key={read.data.series.revision}
           account={account}
           detail={read.data}
+          save={save}
           events={calendar.data.filter((event) => calendarMatches(read.data.series, event))}
           sources={sources.data}
         />
@@ -66,29 +77,24 @@ type Editor =
 function Workspace({
   account,
   detail,
+  save,
   sources,
   events,
 }: {
   account: string;
   detail: SeriesDetail;
+  save: SeriesWrite;
   sources: AdminAllowedSource[];
   events: AdminCalendarEvent[];
 }) {
   const { series, occurrences, versions } = detail;
   const [editor, setEditor] = useState<Editor | null>(null);
   const [action, setAction] = useState<Transition | null>(null);
-  const save = useSeriesWrite();
   const review = editor?.kind === 'review' ? occurrences.find((row) => row.id === editor.id) : null;
   // A refusal on the review read also hides the cached series and all other controls.
   const market = useSeriesMarket(review?.marketId);
-  if (review && calendarAccessError(market.error))
-    return (
-      <SeriesReads account={account} queries={[market]}>
-        {null}
-      </SeriesReads>
-    );
-  if (calendarAccessError(save.error))
-    return <SeriesAlert message={writeError(save.error)} retry={() => window.location.reload()} />;
+  const denied = useSeriesDenial(account, review ? [market] : []);
+  if (denied) return denied;
   const version = versions.find((entry) => entry.version === series.ruleVersion);
   if (!version) return <SeriesAlert message={copy.errUnknown} />;
   const source = sources.find(({ id }) => id === series.sourceId);

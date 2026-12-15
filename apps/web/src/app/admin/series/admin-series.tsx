@@ -26,8 +26,8 @@ function List({ account }: { account: string }) {
   if (calendarAccessError(save.error))
     return <SeriesAlert message={writeError(save.error)} retry={() => window.location.reload()} />;
   return (
-    <SeriesReads account={account} queries={[list, categories, themes, sources]}>
-      {list.data && categories.data && themes.data && sources.data && (
+    <SeriesReads account={account} queries={[list, categories, sources]} otherReads={[themes]}>
+      {list.data && categories.data && sources.data && (
         <Stack gap="4" minW="0">
           <Heading size="lg" as="h3">
             {copy.adminNavSeries}
@@ -47,10 +47,7 @@ function List({ account }: { account: string }) {
                 options={{
                   kind: 'create',
                   categories: categories.data,
-                  themes: themes.data.pages.flatMap((page) => page.items),
-                  more: themes.hasNextPage,
-                  loading: themes.isFetchingNextPage,
-                  load: () => void themes.fetchNextPage(),
+                  themes,
                 }}
               />
             </Card.Body>

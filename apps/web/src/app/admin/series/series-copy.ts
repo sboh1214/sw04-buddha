@@ -68,6 +68,7 @@ export const labels = {
   add: '회차 추가',
   edit: '회차 수정',
   event: '운영 캘린더 일정',
+  unrestrictedSources: '지정한 출처 없음 (출처 제한 없음)',
   missingEvent: '같은 카테고리에서 이 출처를 쓸 수 있는 일정을 운영 캘린더에 등록하세요.',
   staleEvent: '캘린더 일정이 바뀌었습니다. 일정을 다시 확인하세요.',
   targetStart: '대상 기간 시작일',
