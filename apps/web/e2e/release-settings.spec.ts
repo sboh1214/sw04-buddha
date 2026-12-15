@@ -112,6 +112,7 @@ const CONCENTRATION_ITEM = [
   '명',
 ] as const;
 const BOT_ORDER_TTL_KEY = 'realtime.bot_order_ttl_seconds';
+const CLAUDE_KEYS = ['claude.enabled', 'claude.model', 'claude.daily_usd', 'claude.monthly_usd'];
 
 const TRADING_ANOMALY_KEYS = [
   'trading_anomaly.pair_min_fills',
@@ -171,6 +172,7 @@ const SHIPPED_KEYS = [
   BOT_ORDER_TTL_KEY,
   ...TRADING_ANOMALY_KEYS,
   ...PRICE_ALERT_ITEMS.map(([key]) => key),
+  ...CLAUDE_KEYS,
   ...RETENTION_ITEMS.map(([key]) => key),
 ];
 
@@ -207,7 +209,14 @@ test.describe('출시 설정 (#170)', () => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(42);
+    expect(SHIPPED_KEYS).toHaveLength(46);
+    for (const key of CLAUDE_KEYS) {
+      expect(items.find((item) => item.key === key)).toMatchObject({
+        approval: { group: 'claude' },
+        pendingRequest: null,
+        unit: key.endsWith('_usd') ? 'USD' : null,
+      });
+    }
     const ttl = items.find((entry) => entry.key === BOT_ORDER_TTL_KEY);
     expect(ttl).toMatchObject({
       label: '봇 주문 유효기간',
@@ -288,7 +297,7 @@ test.describe('출시 설정 (#170)', () => {
     // waiting: the global setup's requests were all approved.
     for (const item of items) {
       expect(item.approval.group, item.key).toMatch(
-        /^(economic|observation|retention|order_intake|bot_operation)$/,
+        /^(economic|observation|retention|order_intake|bot_operation|claude)$/,
       );
       expect(item.pendingRequest, item.key).toBeNull();
     }

@@ -742,7 +742,7 @@ ORDER BY o.market_id, o.arrival_seq;
 
   본문의 `checkTick`이 틱이다 — `running`(도는지), `checks`(등록된 점검의 이름 — `bot-order-expiry` 포함), `leader`(이 워커가 임대를 쥐었는지 — 점검이 없으면 `null`. 거짓은 다른 워커가 쥐었거나 Redis가 답하지 않은 것이고, 뒤의 것이면 `failures`도 는다), `ticks`(시작 뒤 틱 수 — 1초에 하나씩 는다. 두 번 불러 늘었으면 돈다), `overruns`(제 초가 지난 뒤에 끝난 틱 — 오래 걸렸거나 타이머가 늦게 울린 것), `skippedTicks`(그 때문에 건너뛴 초), `failures`(실패한 집합 읽기, 임대의 Redis 오류, 실패·시간 초과한 점검), `busy`(5초를 넘긴 호출이 아직 도는 점검의 이름 — 그 호출이 끝날 때까지 틱마다 건너뛰므로 그 점검은 돌지 않는다. 비어 있어야 정상이다), `busySkips`(그렇게 건너뛴 호출의 수), `lastTickAt`·`lastDurationMs`(마지막 틱의 초와 걸린 밀리초). 셈은 워커가 시작한 뒤의 것이다. `checkTick`은 설명일 뿐 200/503을 바꾸지 않는다 — 틱이 멈추거나 실패해도 컨테이너 헬스체크는 통과하고 재시작하지 않는다(ADR-0234 I-6).
 
-- **로그.** 시작에 'check tick started'와 점검 이름, 멈출 때 'check tick stopped'. 60틱마다 'check tick summary'(넘침·건너뜀·실패의 수 — 건너뜀은 같은 줄의 넘침이 건너뛴 초다, 가장 긴 틱 `maxMs`, 가장 늦게 시작한 틱의 늦음 `maxLateMs`) — 그 1분이 깨끗하면 debug라 보이지 않고, 넘침·건너뜀·실패가 있었거나 바쁜 점검(5초를 넘긴 호출이 아직 도는 것)이 있었으면 warn이다 — 멈춘 점검은 풀릴 때까지 1분마다 warn 요약의 `busy`·`busySkips`로 보인다. 실패는 종류마다 1분에 많아야 한 줄(error)이고 그 사이의 것은 `suppressedSinceLast`로 센다 — 'check tick market set read failed'(집합 읽기 — 그 틱의 점검은 부르지 않는다), 'check tick check failed'(점검 하나 — 다른 점검은 그대로 불린다), 'check tick check timed out; skipped until it finishes'(점검 하나가 5초를 넘겼다 — 끝날 때까지 그 점검만 건너뛰고, 그동안 `/health`의 `busy`와 1분마다의 warn 요약에 남는다), 'check tick lease unavailable'(Redis가 답하지 않는다 — 그동안 틱은 일하지 않고 실패로 센다). 멈출 때 시간 초과 뒤에도 도는 점검이 있으면 'check tick waiting for checks still running'(warn) — 그 점검이 끝나야 임대를 놓고(기다리는 동안 1초마다 갱신해 다른 워커가 넘겨받지 않는다), 끝나지 않으면 종료 감시(10초)가 워커를 끝낸다. 경고·오류만 보려면:
+- **로그.** 시작에 'check tick started'와 점검 이름, 멈출 때 'check tick stopped'. 60틱마다 'check tick summary'(넘침·건너뜀·실패의 수 — 건너뜀은 같은 줄의 넘침이 건너뛴 초다, 가장 긴 틱 `maxMs`, 가장 늦게 시작한 틱의 늦음 `maxLateMs`) — 그 1분이 깨끗하면 debug라 보이지 않고, 넘침·건너뜀·실패가 있었거나 바쁜 점검(5초를 넘긴 호출이 아직 도는 것)이 있었으면 warn이다 — 멈춘 점검은 풀릴 때까지 1분마다 warn 요약의 `busy`·`busySkips`로 보인다. 실패는 종류마다 1분에 많아야 한 줄(error)이고 그 사이의 것은 `suppressedSinceLast`로 센다 — 'check tick market set read failed'(집합 읽기 — 그 틱의 점검은 부르지 않는다), 'check tick check failed'(점검 하나 — 다른 점검은 그대로 불린다), 'check tick check timed out; skipped until it finishes'(점검 하나가 5초를 넘겼다 — 끝날 때까지 그 점검만 건너뛰고, 그동안 `/health`의 `busy`와 1분마다의 warn 요약에 남는다), 'check tick lease unavailable'(Redis가 답하지 않는다 — 그동안 틱은 일하지 않고 실패로 센다). 멈출 때 시간 초과 뒤에도 도는 점검이 있으면 'check tick waiting for checks still running'(warn) — 그 점검이 끝나야 임대를 놓고(기다리는 동안 1초마다 갱신해 다른 워커가 넘겨받지 않는다), 끝나지 않으면 종료 감시(45초, ADR-0237)가 워커를 끝낸다. 틱 임대는 그대로 10초다. 경고·오류만 보려면:
 
   ```sh
   sudo docker compose -f /data/buddha/compose.yaml logs --since 15m worker | grep 'check tick' | grep -E '"level":(40|50)' | tail -n 20
@@ -1643,6 +1643,15 @@ ROLLBACK;
 ```
 
 `hold_reasons`가 NULL인 행은 0094 전의 시도(사유는 `reason` 하나)다. 유동성 설정이 없는 시장은 스캔이 고르지 않아 행이 없을 수 있다 — 화면은 그것을 지금 읽어 '유동성 설정 없음'으로 보인다.
+
+## Claude 생성 워커 (#432, ADR-0237)
+
+1. **배포 직후.** 워커가 거래 봇과 분리된 `generation` 큐를 받는다. 이번 배포에서 호출 일정을 등록하지 않는다. 키·결제 계정·출시 설정을 넣지 않아도 배포된다. 재초기화 전의 데모에서는 생성 설정과 수집을 켜지 않는다.
+2. **실제 사용 전.** 오너가 계정·결제와 하루 및 한 달의 USD 상한을 정한다. [공급자 인증 안내](https://platform.claude.com/docs/en/api/overview)에 따라 해당 워크스페이스 전용 키를 쓴다. 조직 범위 키에 필요한 워크스페이스 헤더는 보내지 않는다. [비밀값 절차](../terraform/README.md)에 따라 `anthropic_api_key`를 SSM에 반영하고 워커를 재배포한다. 키를 이슈·기록·로그에 적지 않는다. `/admin/settings`에서 관리자 한 명이 사유를 적고 모델과 두 상한을 각각 승인한 뒤 'Claude 생성 켜기'를 마지막에 참으로 승인한다. 표시가 '승인됨'인 값만 쓴다. 중단할 때는 켜기를 거짓 또는 미정으로 바꾼다. 이미 시작한 요청은 취소되지 않는다.
+3. **실행 확인.** `claude_runs`에서 실행 ID·종류·계기·모델·프롬프트 버전·상태·토큰 수와 비용을 확인한다. `disabled`면 네 설정과 키 유무를, `no_categories`면 자동 생성 허용 카테고리를, `invalid_input`이면 입력 길이와 형식을 확인한다. `invalid_response`는 응답 검증 실패로 비용은 발생할 수 있다. `provider_error`나 오래 남은 `running`은 과금이 불확실하므로 같은 일을 새 ID로 다시 보내기 전에 공급자 사용량과 대조한다. 응답 원문을 남기지 않는다.
+4. **비용 확인.** 실행을 시작한 한국 날짜와 달을 기준으로 계산한다. `cost_usd_e_7`이 없으면 `reserved_usd_e_7`를 대신 더하고, 합을 10,000,000으로 나누면 USD다. 한도를 바꾼 뒤에는 새 한도로 알림을 판단한다. 다음 한 건의 최대 예상액까지 담을 수 없으면 `budget_blocked`로 남기고 관리자 → 알림에 `claude_budget_limit`을 남긴다. 잔여 한도가 Haiku 0.50256 USD 또는 Opus 4.02048 USD보다 작으면 해당 모델을 부르지 않는다. 가격·문맥 길이·출력 한도가 바뀌면 켜기 전에 계산과 시험을 갱신한다.
+5. **개발과 CI.** 로컬에서 키가 필요하면 워커만 읽는 `apps/worker/.env`에 `ANTHROPIC_API_KEY`를 둔다. 공용 `.env`에는 넣지 않는다. 가짜 응답 모드(`CLAUDE_FAKE_RESPONSES=true`)는 키 없이 같은 검증을 거친다. 운영 환경에서는 가짜 모드로 시작할 수 없다. 가짜 실행은 `fake=true`로 분리하고 실제 한도에 더하지 않는다. 외부에 알림을 보내지 않는다.
+6. **되돌리기.** 먼저 생성을 끈다. 이미 시작한 실행과 큐의 대기 작업을 확인한다. 이전 워커는 이 큐를 소비하지 않으므로 같은 ID로 중복 등록하지 않는다. 마이그레이션 0101의 실행 기록은 유지한다. 배포 시 워커는 종료 요청부터 최대 45초, Compose는 최대 50초를 기다린다. 처리 중이던 요청이 끊기면 위 3에 따라 확인한다.
 
 ## 카테고리 자동 생성 허용과 범위 설명 (#407, ADR-0229)
 

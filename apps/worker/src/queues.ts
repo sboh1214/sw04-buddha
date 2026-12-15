@@ -1,4 +1,11 @@
-import { JOB_NAMES, QUEUE_NAMES, type JobName, type QueueName } from '@buddha/shared';
+import {
+  JOB_NAMES,
+  QUEUE_NAMES,
+  claudeGenerationJobDataSchema,
+  type ClaudeGenerationJobData,
+  type JobName,
+  type QueueName,
+} from '@buddha/shared';
 import {
   Queue,
   Worker,
@@ -8,6 +15,7 @@ import {
   type WorkerOptions,
 } from 'bullmq';
 import { type RedisOptions } from 'ioredis';
+import { ENQUEUE_TIMEOUT_MS } from './market-jobs.js';
 
 /**
  * Queue and job names live in @buddha/shared (jobs.ts) since M5: the API is the producer of
@@ -56,10 +64,11 @@ export const QUEUE_JOBS: Record<QueueName, readonly JobName[]> = {
   media: [JOB_NAMES.mediaOrphanCleanup],
   community: [JOB_NAMES.communityRecordsPurge],
   retention: [JOB_NAMES.retentionPurge],
+  generation: [JOB_NAMES.claudeGenerate],
 };
 
 /**
- * PLAN 9: every job is idempotent and retried 3 times with exponential
+ * PLAN 9: jobs other than paid generation get 3 attempts with exponential
  * backoff. Failed jobs are kept (bounded) so they can be inspected; completed
  * jobs are trimmed to keep Redis small.
  */
@@ -69,6 +78,38 @@ export const DEFAULT_JOB_OPTIONS = {
   removeOnComplete: { count: 1_000 },
   removeOnFail: { count: 5_000 },
 } as const satisfies JobsOptions;
+
+const GENERATION_JOB_OPTIONS = { ...DEFAULT_JOB_OPTIONS, attempts: 1 } as const;
+
+/**
+ * A caller can repeat an uncertain add with the same run id. BullMQ coalesces duplicates
+ * while the job is retained, then the database run id still guards against a second charge.
+ */
+export async function enqueueClaudeGeneration(
+  queue: Pick<Queue<ClaudeGenerationJobData>, 'add' | 'name'>,
+  input: ClaudeGenerationJobData,
+  timeoutMs = ENQUEUE_TIMEOUT_MS,
+): Promise<void> {
+  if (queue.name !== 'generation') throw new Error('Invalid generation queue');
+  const parsed = claudeGenerationJobDataSchema.safeParse(input);
+  if (!parsed.success) throw new Error('Invalid claude.generate payload');
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      queue.add(JOB_NAMES.claudeGenerate, parsed.data, {
+        jobId: `${JOB_NAMES.claudeGenerate}.${parsed.data.runId}`,
+        attempts: GENERATION_JOB_OPTIONS.attempts,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Generation enqueue timed out')), timeoutMs);
+      }),
+    ]);
+  } catch {
+    throw new Error('Could not enqueue claude.generate');
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * The per-minute safety-net scans of PLAN 5.5, #21 and #152: the job registered per market
@@ -174,7 +215,8 @@ export const JOB_SCHEDULES = [
 }[];
 
 export function createQueue(name: QueueName, connection: ConnectionOptions): Queue {
-  return new Queue(name, { connection, defaultJobOptions: DEFAULT_JOB_OPTIONS });
+  const defaultJobOptions = name === 'generation' ? GENERATION_JOB_OPTIONS : DEFAULT_JOB_OPTIONS;
+  return new Queue(name, { connection, defaultJobOptions });
 }
 
 export function createQueues(connection: ConnectionOptions): Record<QueueName, Queue> {
@@ -193,6 +235,8 @@ export function createWorker(
   // serialised by its database lock, including a scheduler retry that overlaps an earlier run.
   return new Worker(name, processor, {
     concurrency: name === 'audit' ? 2 : 1,
+    // A paid job may start only after main has installed its drain handlers (ADR-0237).
+    autorun: name !== 'generation',
     ...opts,
     connection,
   });

@@ -87,6 +87,10 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   // `market.lead_close_gap` row.
   ['price_alert.threshold_pp', economic(null)],
   ['price_alert.interval_hours', economic(null)],
+  ['claude.enabled', { group: 'claude' }],
+  ['claude.model', { group: 'claude' }],
+  ['claude.daily_usd', { group: 'claude' }],
+  ['claude.monthly_usd', { group: 'claude' }],
   ['retention.consent_records', RETENTION],
   ['retention.phone_verification_records', RETENTION],
   ['retention.deleted_posts', RETENTION],
@@ -108,6 +112,9 @@ const state = (status: ReleaseSettingState['status'], value: unknown): ReleaseSe
 /** A valid value of `definition` and another one, both from its own schema. */
 function twoValues(definition: ReleaseSettingDefinition): [unknown, unknown] {
   switch (definition.key) {
+    case 'claude.model':
+      return ['claude-haiku-5-5', 'claude-opus-5-5'];
+    case 'claude.enabled':
     case 'order.accepting':
       return [true, false];
     case 'market_maker.default_budget_coin':
@@ -155,14 +162,14 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 42 to the owner answers, in registry order', () => {
+  it('pins each of the 46 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
     }
   });
 
-  it('counts the groups of ADR-0171 결정 10의 1, 339-2, 146-14 and M15-Q7: economic 22, observation 7, retention 9, order intake 1, bot operation 3', () => {
+  it('counts the groups of ADR-0171 결정 10의 1, 339-2, 146-14, M15-Q7 and ADR-0237', () => {
     const count = (group: string) =>
       [...RELEASE_SETTINGS.values()].filter((d) => d.approval.group === group).length;
     expect([
@@ -171,7 +178,8 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('retention'),
       count('order_intake'),
       count('bot_operation'),
-    ]).toEqual([22, 7, 9, 1, 3]);
+      count('claude'),
+    ]).toEqual([22, 7, 9, 1, 3, 4]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {
@@ -218,6 +226,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       'status_only',
       'observation',
       'bot_operation',
+      'claude',
       'intake_close',
       'undecided_stop',
       'enter_tightens',
@@ -238,7 +247,25 @@ describe('classifyReleaseSettingChange, item by item (331-1…331-6)', () => {
     expect(classify(definition, state('test', a), state('test', a))).toEqual({
       path: 'unchanged',
     });
-    // 2. To 승인됨 — from any status, the value kept or not — is two admins (133-23, 331-6).
+    // #432 (ADR-0237): all Claude changes, including direct approval and approved edits.
+    if (approval.group === 'claude') {
+      const states = [
+        UNDECIDED,
+        ...(['proposal', 'test', 'approved'] as const).flatMap((status) => [
+          state(status, a),
+          state(status, b),
+        ]),
+      ];
+      for (const before of states) {
+        for (const after of states) {
+          expect(classify(definition, before, after)).toEqual(
+            before === after ? { path: 'unchanged' } : { path: 'one_admin', basis: 'claude' },
+          );
+        }
+      }
+      return;
+    }
+    // 2. Other groups: to 승인됨, with or without a value change, is two admins (133-23, 331-6).
     for (const from of [undefined, state('test', a), state('proposal', a)]) {
       for (const value of [a, b]) {
         expect(classify(definition, from, state('approved', value))).toEqual({

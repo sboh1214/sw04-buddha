@@ -178,6 +178,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       WORKER_HOST: 127.0.0.1
       WORKER_HEALTH_PORT: '4100'
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # The api's media store (#46): the worker removes the uploads no post took.
       MEDIA_STORAGE: s3
       MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:-}
@@ -206,8 +207,8 @@ services:
       resources:
         limits:
           memory: 256m
-    # The worker's own shutdown watchdog is 10 s (apps/worker/src/main.ts); give it room.
-    stop_grace_period: 15s
+    # The 45 s watchdog includes in-flight generation and usage settlement (#432).
+    stop_grace_period: 50s
 
   # One-shot: `docker compose run --rm migrate` (the profile keeps `up` from starting it). Runs the
   # committed drizzle migrations as buddha_migrate, then the idempotent seed as buddha_app

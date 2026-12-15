@@ -20,8 +20,8 @@ import {
  * One change is one item's status and value. When either part needs two admins the whole change
  * does (I5): the checks below run in this order and the first that applies wins.
  * 1. No change: `unchanged` (refused, as before #331).
- * 2. The change ends at 승인됨: two admins, every item (133-23; 331-6 — a one-admin change is never
- *    승인됨).
+ * 2. Claude: every change by one admin, even to 승인됨 (#432, ADR-0237). For all other groups
+ *    approval takes two admins (133-23; 331-6).
  * 3. The value stays and only the status moves (away from 승인됨, or between 설계 제안 and 시험값):
  *    one admin (331-5 '값은 그대로 승인됨에서 내리기는 1인'; I-c — no runtime effect otherwise).
  * 4. The item's rule (`ReleaseSettingApprovalRule`): observation and 봇 운영 (M15-Q7) one admin;
@@ -77,6 +77,7 @@ export function classifyReleaseSettingChange(
   stages?: ReleaseSettingStageStates,
 ): ReleaseSettingChangeClassification {
   if (isReleaseSettingUnchanged(before, after)) return { path: 'unchanged' };
+  if (rule.group === 'claude') return classified('claude');
   const from = before ?? UNDECIDED;
   if (after.status === 'approved') return classified('approved_target');
   if (

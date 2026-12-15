@@ -16,10 +16,12 @@ export const QUEUE_NAMES = [
   'media',
   'community',
   'retention',
+  'generation',
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
 export const JOB_NAMES = {
+  claudeGenerate: 'claude.generate',
   marketMakerRecall: 'market_maker.recall',
   marketMakerRefresh: 'market_maker.refresh',
   marketMakerScan: 'market_maker.scan',
@@ -88,6 +90,14 @@ export const JOB_NAMES = {
   retentionPurge: 'retention.purge',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
+
+/** The worker constructs the provider input itself. No prompt, member data or key in Redis. */
+export const claudeGenerationJobDataSchema = z.strictObject({
+  runId: uuidSchema,
+  kind: z.enum(['classification', 'draft', 'validation', 'weekly']),
+  trigger: z.enum(['scheduled', 'manual']),
+});
+export type ClaudeGenerationJobData = z.infer<typeof claudeGenerationJobDataSchema>;
 
 /**
  * Payload of `market.open`, `market.close`, `market.resolve` and `market.finalize`. With a

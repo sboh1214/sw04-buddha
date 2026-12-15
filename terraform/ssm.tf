@@ -52,7 +52,7 @@ resource "aws_ssm_parameter" "env" {
   name        = local.ssm_env_parameter
   description = "Complete production .env for the tf-buddha compose stack; read by deploy/deploy.sh"
   type        = "SecureString"
-  # Standard tier: free, 4 KB limit (the rendered file is ~3.2 KB with every optional key set).
+  # Standard tier: the complete rendered file, including comments, must fit in 4 KB.
   tier = "Standard"
 
   value = templatefile("${path.module}/templates/env.tftpl", {
@@ -78,6 +78,7 @@ resource "aws_ssm_parameter" "env" {
     aligo_user_id              = var.aligo_user_id
     aligo_sender               = var.aligo_sender
     aligo_test_mode            = var.aligo_test_mode
+    anthropic_api_key          = var.anthropic_api_key
     media_s3_bucket            = aws_s3_bucket.media.bucket
     media_s3_access_key_id     = aws_iam_access_key.media.id
     media_s3_secret_access_key = aws_iam_access_key.media.secret

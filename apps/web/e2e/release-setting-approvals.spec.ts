@@ -25,7 +25,7 @@ import {
  * - one admin: lowering the re-grant's total cap (331-1) is applied at once and logged 1인 즉시;
  *   the global setup's value is put back by request and approval (a raise).
  *
- * A shard runs its tests one after another (`workers: 1`), so no other spec reads these two items
+ * A shard runs its tests one after another (`workers: 1`), so no other spec reads these items
  * while they move, and each is put back whatever happens (`finally`).
  */
 
@@ -62,6 +62,59 @@ async function fillChange(
 }
 
 test.describe('출시 설정 변경의 묶음별 승인 (#331)', () => {
+  test('Claude 하루 비용 상한은 관리자 한 명이 바로 승인·인상하고 미정으로 돌린다 (#432)', async ({
+    page,
+    admin,
+  }) => {
+    const key = 'claude.daily_usd';
+    expect((await releaseSettingItem(admin, key)).status).toBe('undecided');
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await openSettings(page);
+    const row = page.getByTestId(`release-setting-${key}`);
+    await expect(row.getByTestId('release-setting-approval')).toContainText(
+      copy.adminReleaseSettingRuleClaude,
+    );
+    try {
+      for (const value of [1.25, 2.5, null]) {
+        const change =
+          value === null
+            ? { status: 'undecided' as const, reason: 'e2e: 미정으로 되돌림 ADR-0237' }
+            : {
+                status: 'approved' as const,
+                value: String(value),
+                reason: 'e2e: 하루 상한 승인 ADR-0237',
+              };
+        const dialog = await fillChange(page, key, change);
+        await expect(dialog.getByTestId('release-setting-path')).toHaveAttribute(
+          'data-path',
+          'one_admin',
+        );
+        await dialog.getByTestId('release-setting-submit').click();
+        await expect(dialog).toBeHidden();
+        await expect(row.getByTestId('release-setting-status')).toHaveText(
+          value === null ? '미정' : '승인됨',
+        );
+        expect(await releaseSettingItem(admin, key)).toMatchObject({
+          status: change.status,
+          value,
+          pendingRequest: null,
+        });
+      }
+    } finally {
+      if ((await releaseSettingItem(admin, key)).status !== 'undecided') {
+        await dataOf(
+          await admin.patch(`/api/v1/admin/release-settings/${key}`, {
+            data: {
+              status: 'undecided',
+              reason: 'e2e: 미정으로 되돌림 ADR-0237',
+              expectedAccountId: await accountIdOf(admin),
+            },
+          }),
+        );
+      }
+    }
+  });
+
   test('미정에서 값을 넣는 것은 한 관리자가 요청하고 다른 관리자가 반려·승인하며, 미정으로 돌리기는 한 명이 바로 한다', async ({
     page,
     browser,

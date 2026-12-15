@@ -125,6 +125,19 @@ variable "log_level" {
   default     = "info"
 }
 
+variable "anthropic_api_key" {
+  description = "Optional worker-only Anthropic API key. Empty disables live generation."
+  type        = string
+  sensitive   = true
+  default     = ""
+
+  # The unquoted dotenv line must not admit extra variables or Compose interpolation.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._+/=-]*$", var.anthropic_api_key))
+    error_message = "anthropic_api_key must be empty or a dotenv-safe token."
+  }
+}
+
 variable "seed_admin_email" {
   description = <<-EOT
     E-mail of the first admin account. packages/db seed creates it on the first deploy (more

@@ -12,6 +12,7 @@ import { readBotOrderTtlSeconds, schema } from '@buddha/db';
 import { completeOnboarding, setReleaseSetting } from '@buddha/db/test';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  CLAUDE_GENERATION_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   type ReleaseSetting,
@@ -243,6 +244,73 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       );
       expect(await requestRows()).toEqual([]);
       expect(await rowOf(REDUCE_AT)).toMatchObject({ value: 9500 });
+    });
+  });
+
+  describe('Claude generation (#432, ADR-0237)', () => {
+    it('lets the only admin approve, edit and clear each value with a reason and audit trail', async () => {
+      await revoke(b);
+      await revoke(c);
+      const { enabled, model, dailyUsd, monthlyUsd } = CLAUDE_GENERATION_SETTINGS;
+      for (const [key, first, next] of [
+        [enabled.key, false, true],
+        [model.key, 'claude-haiku-5-5', 'claude-opus-5-5'],
+        [dailyUsd.key, 0.29, 1.15],
+        [monthlyUsd.key, 100, 120.05],
+      ] as const) {
+        const missingReason = await patch(key, { status: 'approved', value: first, reason: '  ' });
+        expect(missingReason.statusCode).toBe(400);
+        expect(await rowOf(key)).toBeUndefined();
+        const changes = [
+          { status: 'approved', value: first, reason: '최초 승인' },
+          { status: 'approved', value: next, reason: '승인값 변경' },
+          { status: 'undecided', reason: '생성 중지' },
+        ] as const;
+        for (const change of changes) {
+          const res = await patch(key, change);
+          expect(res.statusCode, res.body).toBe(200);
+          expect(data<ReleaseSettingChangeResult>(res)).toMatchObject({
+            outcome: 'applied',
+            request: null,
+            setting: {
+              key,
+              status: change.status,
+              value: 'value' in change ? change.value : null,
+              pendingRequest: null,
+              updatedBy: { id: a.id },
+            },
+          });
+        }
+        const log = (await get(`${BASE}/changes?key=${key}`)).json<Page<ReleaseSettingChange>>();
+        expect(log.data.map((change) => change.reason)).toEqual([
+          '생성 중지',
+          '승인값 변경',
+          '최초 승인',
+        ]);
+        expect(log.data[1]).toMatchObject({
+          before: { status: 'approved', value: first },
+          after: { status: 'approved', value: next },
+        });
+        for (const change of log.data) {
+          expect(change).toMatchObject({
+            key,
+            path: 'one_admin',
+            basis: 'claude',
+            actor: { id: a.id },
+            requestedBy: null,
+            approvalId: null,
+          });
+        }
+      }
+      expect(await requestRows()).toEqual([]);
+      expect(await actions('release_setting_change_request')).toEqual([]);
+      const records = await actions('release_setting_change');
+      expect(records).toHaveLength(12);
+      for (const record of records) {
+        // A rolled-back API accepts the existing path and an absent optional basis.
+        expect(record.payload).toMatchObject({ path: 'one_admin' });
+        expect(record.payload).not.toHaveProperty('basis');
+      }
     });
   });
 

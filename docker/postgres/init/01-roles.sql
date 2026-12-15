@@ -39,12 +39,13 @@
 --                   price_alert column; admin_alerts: INSERT/SELECT only;
 --                   admin_alert_deliveries: no DELETE, no UPDATE but of its progress columns;
 --                   allowed_sources, interest_keywords: no DELETE, no UPDATE but of the
---                   columns an edit or a switch writes)
+--                   columns an edit or a switch writes;
+--                   claude_runs: no DELETE, no UPDATE but of its completion columns)
 --                   are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -171,4 +172,6 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- interest_keywords: DELETE, UPDATE but of category_id, enabled, updated_by and updated_at): an
 -- allowed source or an interest keyword is turned off, never removed, and its domain or text never
 -- changes — its admin records name it (ADR-0233).
+-- 0101 (#432: claude_runs: DELETE, UPDATE but of status, token counts, cost, result and
+-- finished_at). Only a running call may finish, once (ADR-0237).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.
