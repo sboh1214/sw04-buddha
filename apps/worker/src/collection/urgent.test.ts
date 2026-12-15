@@ -288,7 +288,7 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
     const { source, ...observation } = await article('공공기관 발표 일정');
     const { issueId, feedUrl } = observation;
     await ensureAutomationAccount(t.db);
-    await createCategory(t.db, { slug: 'science', autoGenerationAllowed: true });
+    await createCategory(t.db, { slug: 'science', nameKo: '과학', autoGenerationAllowed: true });
     const set = (key: string, value: boolean | number | string) =>
       setReleaseSetting(t.db, { adminId, key, value, status: 'approved' });
     await set(keys.enabled.key, true);
