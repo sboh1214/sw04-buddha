@@ -29,6 +29,35 @@ export async function readAutoPausePolicy(tx: Tx) {
   );
 }
 
+// Classify only the differences that actually triggered this audit's
+// alert. A previous watch alone cannot reveal an intervening repair by an
+// older worker. Keep category names, not holder IDs or balances, here.
+export function freshAssetCategories(
+  findings: readonly ReconciliationFinding[],
+  collateralId?: number,
+) {
+  const names = new Set<'asset' | 'settlement' | 'collateral'>();
+  for (const f of findings) {
+    if (
+      f.detail?.startsWith('settlement:') ||
+      [
+        'settlement_books',
+        'unexpected_settlement_records',
+        'settled_live_orders',
+        'duplicate_payout',
+      ].includes(f.code)
+    ) {
+      names.add('settlement');
+    } else if (
+      f.code.startsWith('pair_') ||
+      (collateralId !== undefined && f.detail?.split(':')[0] === String(collateralId))
+    ) {
+      names.add('collateral');
+    } else names.add('asset');
+  }
+  return [...names].sort();
+}
+
 /** #423. Called under the same market and asset locks as the audit.
  * The watch supplements the established ledger checks, which always block.
  * Persist observations even while disabled. Enabling cannot replay a
@@ -83,6 +112,7 @@ export async function marketWatch(
   }
   return {
     watch,
+    freshAssets,
     blocking: enabled ? extra : [],
     async notify(resultId: number, automaticPause: boolean) {
       for (const cause of fresh)
