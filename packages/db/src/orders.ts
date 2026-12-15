@@ -264,11 +264,18 @@ export async function readLiveBook(
   executor: Pick<Db, 'select'>,
   marketId: string,
 ): Promise<LiveBookOrder[]> {
-  const rows = await executor
+  const rows = await liveBookRows(executor, [marketId]).orderBy(asc(orders.arrivalSeq));
+  return rows.map(liveBookOrderOf);
+}
+
+/** The same raw order set feeds a single market and a page of public cards (#453). */
+export function liveBookRows(executor: Pick<Db, 'select'>, marketIds: readonly string[]) {
+  return executor
     .select({
+      marketId: orders.marketId,
       id: orders.id,
       ownerId: orders.userId,
-      human: isHumanAccountTypeSql(user.accountType),
+      human: isHumanAccountTypeSql(user.accountType).as('human'),
       accountType: user.accountType,
       outcome: orders.outcome,
       side: orders.side,
@@ -280,9 +287,18 @@ export async function readLiveBook(
     })
     .from(orders)
     .innerJoin(user, eq(user.id, orders.userId))
-    .where(and(eq(orders.marketId, marketId), inArray(orders.status, ['open', 'partially_filled'])))
-    .orderBy(asc(orders.arrivalSeq));
-  return rows.map((row) => ({
+    .where(
+      and(
+        inArray(orders.marketId, marketIds),
+        inArray(orders.status, ['open', 'partially_filled']),
+      ),
+    );
+}
+
+export function liveBookOrderOf(
+  row: Awaited<ReturnType<typeof liveBookRows>>[number],
+): LiveBookOrder {
+  return {
     id: row.id,
     owner: { id: row.ownerId, human: row.human },
     accountType: row.accountType,
@@ -293,7 +309,7 @@ export async function readLiveBook(
     remainingQty: row.qty! - row.filledQty,
     arrival: row.arrival,
     ...(row.expiresAt === null ? {} : { expiresAt: row.expiresAt }),
-  }));
+  };
 }
 
 /**

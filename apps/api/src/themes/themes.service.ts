@@ -37,6 +37,7 @@ import {
   isPublicMarket,
   marketWithCategory,
   toMarketSummary,
+  withCardAsks,
 } from '../markets/market.service.js';
 import { type Page } from '../wallet/wallet.service.js';
 import {
@@ -221,7 +222,10 @@ export class ThemesService {
     const kept = hasMore ? rows.slice(0, limit) : rows;
     const last = kept.at(-1);
     return {
-      items: kept.map((row) => toMarketSummary(row.market, row.category)),
+      items: await withCardAsks(
+        this.db,
+        kept.map((row) => toMarketSummary(row.market, row.category)),
+      ),
       nextCursor: hasMore && last ? order.cursorOf(last) : null,
     };
   }

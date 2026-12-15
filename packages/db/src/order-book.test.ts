@@ -12,7 +12,8 @@ import {
   type TimeInForce,
 } from '@buddha/shared';
 import { count, eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readPublicBestAsks } from './public-best-asks.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { cancelledMarketIds } from './order-cancel.js';
 import {
@@ -212,6 +213,36 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
   }
 
   describe('the book', () => {
+    it('reads an entire page of executable best asks in one statement (#453)', async () => {
+      const { m } = await seededBook();
+      const empty = await market();
+      const converted = await market();
+      await rest(await member(), converted, 'NO', 'buy', 37, 3);
+      const bot = await riskMarket();
+      await rest(await fundMarketMakerFunds(t.db, bot, 5_000n), bot, 'YES', 'buy', 39, 3);
+      const other = await market();
+      await rest(await member(), other, 'YES', 'buy', 42, 3);
+      const before = await written();
+      const query = vi.spyOn(t.db.$client, 'query');
+      try {
+        expect(await readPublicBestAsks(t.db, [])).toEqual(new Map());
+        expect(query).not.toHaveBeenCalled();
+        const prices = await readPublicBestAsks(t.db, [m, empty, converted, bot, m]);
+        expect(query).toHaveBeenCalledTimes(1);
+        expect(prices).toEqual(
+          new Map([
+            [m, { yes: 58, no: 55 }],
+            [empty, { yes: null, no: null }],
+            [converted, { yes: 63, no: null }],
+            [bot, { yes: null, no: 61 }],
+          ]),
+        );
+      } finally {
+        query.mockRestore();
+      }
+      expect(await written()).toEqual(before);
+    });
+
     it('merges converted supply into the asks, keeps the bids direct, and counts each order once', async () => {
       const { m } = await seededBook();
       const book = await bookNow(m);
@@ -297,6 +328,9 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
         .from(orders)
         .where(sql`${orders.status} IN ('open', 'partially_filled')`);
       expect(live[0]!.n).toBe(3);
+      expect(await readPublicBestAsks(t.db, [held, closed, pastClose, scheduled])).toEqual(
+        new Map(),
+      );
       for (const [m, reason] of [
         [held, 'paused'],
         [closed, 'closed'],

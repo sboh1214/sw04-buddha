@@ -4,7 +4,7 @@ import { copy } from '@/copy';
 import { type Category, type MarketSummary } from '@/lib/api';
 import { formatKst, formatRemaining } from '@/lib/datetime';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
-import { byTagName, byTestId, renderWithQueries } from '@/test/render';
+import { byId, byTagName, byTestId, renderWithQueries } from '@/test/render';
 import { MarketCard } from './market-card';
 
 const CLOSED: MarketSummary = {
@@ -123,13 +123,83 @@ const NOW_ISO = new Date(NOW).toISOString();
 
 const text = (html: string, testId: string) => byTestId(html, testId)?.text;
 
+describe('MarketCard buy links (#453)', () => {
+  const market = { ...TRADED, bestAsks: { yes: 65, no: 39 } };
+
+  it('keeps the last fill and time separate from both actual buy prices', () => {
+    const html = draw(market);
+    expect(text(html, 'market-card-probability')).toBe('63%');
+    expect(text(html, 'market-card-probability-no')).toBe('37%');
+    expect(text(html, 'market-card-last-fill')).toBe(
+      `${copy.marketLastFillAt} ${formatKst(market.lastFillAt!)}`,
+    );
+    expect(byTagName(html, 'a').map((a) => a.attributes.href)).toEqual([
+      '/?category=economy',
+      '/markets/rate-cut-2026',
+      '/markets/rate-cut-2026?contract=YES&side=buy&kind=gtc&price=65',
+      '/markets/rate-cut-2026?contract=NO&side=buy&kind=gtc&price=39',
+    ]);
+    expect(text(html, 'market-card-buy-yes')).toBe('YES 매수 65 Coin');
+    expect(text(html, 'market-card-buy-no')).toBe('NO 매수 39 Coin');
+    expect(html).not.toContain('구매');
+    expect(byTagName(html, 'button')).toEqual([]);
+    expect(byTagName(html, 'form')).toEqual([]);
+    for (const key of ['yes', 'no']) {
+      const refs = byTestId(html, `market-card-buy-${key}`)?.attributes['aria-describedby']?.split(
+        ' ',
+      );
+      expect(refs?.map((id) => byId(html, id)?.text)).toEqual([
+        market.title,
+        copy.marketCardBuyHint,
+      ]);
+    }
+  });
+
+  it('leaves an empty side unpriced before the first fill and after an ask disappears', () => {
+    const html = draw({
+      ...market,
+      lastPrice: null,
+      lastFillAt: null,
+      bestAsks: { yes: null, no: 41 },
+    });
+    expect(text(html, 'market-card-no-fills')).toBe(copy.noFills);
+    expect(text(html, 'market-card-last-fill')).toBeUndefined();
+    expect(byTestId(html, 'market-card-buy-yes')).toMatchObject({
+      text: 'YES 호가 없음',
+      attributes: { href: '/markets/rate-cut-2026?contract=YES&side=buy&kind=gtc' },
+    });
+    expect(text(html, 'market-card-buy-no')).toBe('NO 매수 41 Coin');
+    const empty = draw({ ...market, bestAsks: { yes: null, no: null } });
+    expect(text(empty, 'market-card-buy-yes')).toBe('YES 호가 없음');
+    expect(text(empty, 'market-card-buy-no')).toBe('NO 호가 없음');
+    expect(empty).not.toContain('price=');
+  });
+
+  it('never links to orders in previews, omitted books, inactive markets or past the close', () => {
+    for (const html of [
+      draw(TRADED),
+      draw({ ...market, status: 'paused' }),
+      draw({ ...market, status: 'closed' }),
+      draw({ ...market, status: 'scheduled' }),
+      renderWithQueries(<MarketCard market={market} now={Date.parse(market.closeAt)} />),
+      renderWithQueries(<MarketCard market={market} interactive={false} />),
+    ]) {
+      expect(html).not.toContain('market-card-buy-');
+      expect(html).not.toContain('side=buy');
+    }
+    expect(
+      byTagName(renderWithQueries(<MarketCard market={market} interactive={false} />), 'a'),
+    ).toEqual([]);
+  });
+});
+
 /**
  * The card's items (#61, ADR-0136; ADR-0135 decision 1 items 1·2·4·5·20, decision 2 A1–A3, 결과
  * 4). A static render is the first paint: the countdown reads the `now` given, and every absolute
  * time is KST, unmarked, until the viewer's zone has settled (ADR-0063).
  */
 describe('MarketCard items (#61)', () => {
-  it("shows the price with its fill's time, both rows, the participants, and no control", () => {
+  it('shows the readings but no order links when the server omits bestAsks', () => {
     const html = draw(TRADED);
     // The question, its category, and the close line (items 1·2·5).
     expect(html).toContain(TRADED.title);
@@ -147,7 +217,7 @@ describe('MarketCard items (#61)', () => {
     // A traded card still draws no payout multiple and no 거래량 (ADR-0061 decision 1, item 4).
     expect(html).not.toMatch(/\d\.\d{2}x/);
     expect(html).not.toContain(copy.marketVolume);
-    // No order button (A1): the category and the question are the card's two links.
+    // A missing book is distinct from one with no quotes.
     expect(byTagName(html, 'button')).toHaveLength(0);
     expect(byTagName(html, 'a')).toHaveLength(2);
   });

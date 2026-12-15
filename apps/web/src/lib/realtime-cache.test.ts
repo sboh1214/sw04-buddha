@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   TICKS_MAX_POINTS,
+  type MarketBookEvent,
   type MarketTickEvent,
   type MarketTradeEvent,
   type UserBalanceEvent,
@@ -20,6 +21,9 @@ import { type Market, type MarketSummary, type Me, type Position, type PriceSeri
 import {
   DEFAULT_MARKET_FILTERS,
   MARKETS_KEY,
+  WATCHLIST_PAGES_KEY,
+  watchlistPagesKey,
+  watchStateKey,
   POSITIONS_KEY,
   dehydratePublic,
   holdingMarketsKey,
@@ -40,6 +44,7 @@ import {
   sameChunk,
 } from './market-live';
 import { chartLayout } from './chart';
+import { applyCardBookSnapshot } from './market-depth-live';
 import { getQueryClient, restartQueries } from './query-client';
 
 /** The account a positions list is keyed by (#67, ADR-0142). */
@@ -370,6 +375,129 @@ describe('the market list caches', () => {
     expect(queryClient.getQueryData<MarketPages>(recommended)).toBe(held);
     queryClient.clear();
   });
+});
+
+describe('live card asks (#453)', () => {
+  const roots = [MARKETS_KEY, WATCHLIST_PAGES_KEY] as const;
+  const home = marketsKey(DEFAULT_MARKET_FILTERS);
+  const watch = watchlistPagesKey({});
+  const latest = { ...card, bestAsks: { yes: 61, no: 47 } };
+  const quotes = (yes: number | null, no: number | null): MarketBookEvent => ({
+    type: 'market:book',
+    marketId: ID,
+    ts: '2026-09-07T00:01:00.000Z',
+    snapshot: {
+      marketId: ID,
+      marketRejectReason: null,
+      contracts: (['YES', 'NO'] as const).map((outcome) => {
+        const price = outcome === 'YES' ? yes : no;
+        return {
+          outcome,
+          asks: price === null ? [] : [{ priceCoin: price, qty: 2 }],
+          bids: [],
+          bestAskCoin: price,
+          bestBidCoin: null,
+        };
+      }),
+    },
+  });
+
+  it('updates only active public rows and watchlist pages without reading or changing list freshness', () => {
+    const client = getQueryClient();
+    const pages = pagesOf([latest], [otherCard]);
+    const offscreen = marketsKey({ sort: 'newest' });
+    const state = watchStateKey(ID, TEST_ACCOUNT);
+    client.setQueryData(state, { watched: true });
+    for (const key of [home, watch, offscreen]) client.setQueryData(key, pages);
+    const fetch = vi.fn(() => Promise.resolve(pages));
+    const observers = [home, watch].map(
+      (queryKey) => new QueryObserver(client, { queryKey, queryFn: fetch }),
+    );
+    const unsub = observers.map((observer) => observer.subscribe(() => undefined));
+    try {
+      const updatedAt = client.getQueryState(home)?.dataUpdatedAt;
+      const send = (event: MarketBookEvent) => applyCardBookSnapshot(client, event, roots);
+      send(quotes(66, null));
+      for (const observer of observers) {
+        const data = observer.getCurrentResult().data;
+        expect(data?.pages[0]?.items[0]).toEqual({ ...latest, bestAsks: { yes: 66, no: null } });
+        expect(data?.pages[1]).toBe(pages.pages[1]);
+      }
+      expect(client.getQueryState(home)?.dataUpdatedAt).toBe(updatedAt);
+      const held = client.getQueryData(home);
+      send(quotes(66, null));
+      send({ ...quotes(62, 39), snapshot: undefined });
+      send({ ...quotes(60, 44), marketId: OTHER_ID });
+      expect(client.getQueryData(home)).toBe(held);
+      send(quotes(null, null));
+      const first = () => client.getQueryData<MarketPages>(home)?.pages[0]?.items[0];
+      expect(first()?.bestAsks).toEqual({ yes: null, no: null });
+      const closed = quotes(null, null);
+      closed.snapshot!.marketRejectReason = 'closed';
+      send(closed);
+      expect(first()?.bestAsks).toBeUndefined();
+      expect(client.getQueryData(offscreen)).toBe(pages);
+      expect(client.getQueryData(state)).toEqual({ watched: true });
+      expect(client.getQueryCache().getAll()).toHaveLength(4);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      unsub.forEach((stop) => stop());
+      client.clear();
+    }
+  });
+
+  it.each([false, true])(
+    'keeps newer asks across a delayed list response without losing its page shape (seeded=%s)',
+    async (seeded) => {
+      const client = getQueryClient();
+      const request = Promise.withResolvers<MarketPages>();
+      if (seeded) client.setQueryData(home, pagesOf([latest]));
+      const read = vi.fn(() => request.promise);
+      const observer = new QueryObserver(client, { queryKey: home, queryFn: read });
+      const unsubscribe = observer.subscribe(() => undefined);
+      try {
+        const fetching = observer.refetch({ cancelRefetch: false });
+        applyCardBookSnapshot(client, quotes(65, 42), roots);
+        applyCardBookSnapshot(client, quotes(null, 43), roots);
+        const newer = { ...latest, title: '금리가 내릴까?' };
+        request.resolve(pagesOf([otherCard], [newer]));
+        await fetching;
+        expect(observer.getCurrentResult().data).toEqual(
+          pagesOf([otherCard], [{ ...newer, bestAsks: { yes: null, no: 43 } }]),
+        );
+        expect(read).toHaveBeenCalledTimes(1);
+        // A later list read can quote new prices independently.
+        await observer.refetch();
+        expect(observer.getCurrentResult().data).toEqual(pagesOf([otherCard], [newer]));
+      } finally {
+        unsubscribe();
+        client.clear();
+      }
+    },
+  );
+  it.each([card, { ...latest, statusEventId: '4' }])(
+    'does not replay asks over a withheld or newly reopened book (status=$statusEventId)',
+    async (row) => {
+      const client = getQueryClient();
+      const request = Promise.withResolvers<MarketPages>();
+      client.setQueryData(home, pagesOf([latest]));
+      const observer = new QueryObserver(client, {
+        queryKey: home,
+        queryFn: () => request.promise,
+      });
+      const unsubscribe = observer.subscribe(() => undefined);
+      try {
+        const fetching = observer.refetch();
+        applyCardBookSnapshot(client, quotes(65, 42), roots);
+        request.resolve(pagesOf([row]));
+        await fetching;
+        expect(observer.getCurrentResult().data).toEqual(pagesOf([row]));
+      } finally {
+        unsubscribe();
+        client.clear();
+      }
+    },
+  );
 });
 
 describe('the me cache', () => {
@@ -1105,6 +1233,7 @@ describe('the realtime provider’s re-reads for the 호가창 (#122)', () => {
   it('applies snapshots, keeps private effects and refetches on status or a legacy signal', () => {
     const book = handler('market:book', 'user:balance');
     expect(book).toContain('applyBookSnapshot(queryClient, parsed.data);');
+    expect(book).toContain('applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS);');
     expect(book).toContain('refreshBook(parsed.data.marketId);');
     expect(book).toContain('bookRestartsOwnOrders(queryClient, parsed.data.marketId');
     expect(book).toContain('bookRestartsSellable(queryClient, parsed.data.marketId');

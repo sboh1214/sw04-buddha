@@ -4,6 +4,7 @@ import {
   Badge,
   Box,
   type BoxProps,
+  Button,
   Flex,
   Grid,
   HStack,
@@ -12,14 +13,18 @@ import {
   LinkOverlay,
   Stack,
   Text,
+  VisuallyHidden,
 } from '@chakra-ui/react';
+import { formatCoin } from '@buddha/shared';
 import type { Route } from 'next';
 import NextLink from 'next/link';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
 import { useCategories } from '@/hooks/use-categories';
+import { useInstantReached } from '@/hooks/use-instant-reached';
 import { type MarketSummary } from '@/lib/api';
+import { cardOrderHref } from '@/lib/card-order-intent';
 import { cardIconSlug } from '@/lib/category-tree';
 import { MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import {
@@ -39,8 +44,8 @@ import { MarketSeriesOrTheme } from './market-series-or-theme';
  * One market in the home grid (PLAN 11.4 MarketCard, PLAN 11.1's Polymarket note), drawn as
  * Kalshi's tile (ADR-0041, measured off kalshi.com): a header — the category's icon and name
  * over the question and its countdown — then one row per outcome, YES and NO, each a label
- * over a hairline bar and its percentage as plain text, and a footer with the 참여자 count. The
- * whole card is a link to the detail. A market with no fill yet has no price (N02 §5): the two
+ * over a hairline bar and its percentage as plain text. Independent buy links use the actual
+ * asks (#453). A market with no fill yet has no last price (N02 §5): the two
  * rows stay, with no bar and '—' in each reading, and 체결 없음 once beside them (owner decision
  * #125, ADR-0048). No initial setting is drawn as a price, and the tile keeps its shape at the
  * first fill.
@@ -76,9 +81,8 @@ import { MarketSeriesOrTheme } from './market-series-or-theme';
  * The category and representative theme links work independently of the question because
  * Chakra's `LinkBox` raises every nested `a[href]` that is
  * not the overlay to `position: relative; z-index: 1`, above the overlay's `::before` that covers
- * the card. The readings are NOT links: they used to open the detail's trade panel on their
- * outcome (`?outcome=`), and with no panel to open (#125) such a link would be a third tab stop to
- * the same URL. A click on a reading falls through to the overlay. `interactive` below drops every link
+ * the card. Only the explicit buy links select an outcome. A click on a percentage falls
+ * through to the overlay. `interactive` below drops every link
  * for the admin 미리보기 — a card that is not a link must not RENDER one, however thoroughly its
  * clicks are cancelled.
  *
@@ -232,6 +236,16 @@ export function MarketCard({
    * broken, and no effect is needed to reset it.
    */
   const [failedImage, setFailedImage] = useState<string | null>(null);
+  const titleId = useId();
+  const buyHintId = useId();
+  // The close job can run later than the trading deadline. Use the same time
+  // anchor as the countdown, including when a scheduled market opens in place.
+  const open = interactive && market.status === 'open';
+  const reached = useInstantReached(open ? market.closeAt : null, now);
+  const asks =
+    open && !reached && (now === undefined || Date.parse(market.closeAt) > now)
+      ? market.bestAsks
+      : undefined;
   const imageUrl = market.imageUrl;
   /**
    * `typedRoutes` only accepts an inline template literal once `/markets/[slug]` exists in the
@@ -248,7 +262,14 @@ export function MarketCard({
     // `title` on the heading is what the 미리보기 shows on hover; in the real card the overlay's
     // `::before` covers the tile and is the element the pointer is over, so the overlay anchor
     // below carries the same attribute — one string, two hosts, because the hit target differs.
-    <Heading as={titleAs} textStyle="title" lineClamp="1" color="fg" title={market.title}>
+    <Heading
+      id={titleId}
+      as={titleAs}
+      textStyle="title"
+      lineClamp="1"
+      color="fg"
+      title={market.title}
+    >
       {market.title}
     </Heading>
   );
@@ -421,6 +442,50 @@ export function MarketCard({
           </Text>
         )}
       </Grid>
+
+      {/* Missing bestAsks means the server didn't offer trading here. A null
+          side of a tradable book still opens a blank limit order for that side. */}
+      {asks && (
+        <Grid templateColumns="repeat(2, minmax(0, 1fr))" gap="2">
+          <VisuallyHidden id={buyHintId}>{copy.marketCardBuyHint}</VisuallyHidden>
+          {(['yes', 'no'] as const).map((key) => {
+            const outcome = key === 'yes' ? 'YES' : 'NO';
+            const side = key === 'yes' ? copy.yes : copy.no;
+            const price = asks[key];
+            const label =
+              price === null
+                ? `${side} ${copy.marketBookEmpty}`
+                : `${side} ${copy.buy} ${formatCoin(price)}`;
+            return (
+              <Button
+                key={key}
+                asChild
+                colorPalette={key}
+                variant="subtle"
+                minW="0"
+                minH="11"
+                h="auto"
+                px="1.5"
+                py="2"
+                whiteSpace="normal"
+                wordBreak="keep-all"
+                overflowWrap="anywhere"
+                textAlign="center"
+                textStyle="emphasisSm"
+              >
+                <NextLink
+                  href={cardOrderHref(market.slug, outcome, price)}
+                  prefetch={false}
+                  aria-describedby={`${titleId} ${buyHintId}`}
+                  data-testid={`market-card-buy-${key}`}
+                >
+                  {label}
+                </NextLink>
+              </Button>
+            );
+          })}
+        </Grid>
+      )}
 
       <Flex align="center" justify="space-between" wrap="wrap" columnGap="3" minH="28px">
         {/* `participantsText` writes it in the detail header's spelling. One line, so the label

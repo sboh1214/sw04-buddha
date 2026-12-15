@@ -100,7 +100,7 @@ import {
 } from '@/lib/themes';
 import { refreshRelatedMarketsOnStatus } from '@/lib/related-markets';
 import { applyLiveFill } from '@/lib/ticks';
-import { applyBookSnapshot, applyRecentFill } from '@/lib/market-depth-live';
+import { applyBookSnapshot, applyCardBookSnapshot, applyRecentFill } from '@/lib/market-depth-live';
 
 /**
  * The tab's ONE Socket.IO connection (PLAN 8, 11.5): the room registry every screen drives
@@ -969,6 +969,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           bookPending.get(parsed.data.marketId)?.();
           bookPending.delete(parsed.data.marketId);
           applyBookSnapshot(queryClient, parsed.data);
+          applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS);
         } else {
           refreshBook(parsed.data.marketId);
         }

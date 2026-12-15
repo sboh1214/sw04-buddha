@@ -200,6 +200,22 @@ const position = {
 };
 
 describe('read DTOs', () => {
+  it('keeps best asks optional on cards, with only two independent Coin prices (#453)', () => {
+    expect(marketSummarySchema.parse(summary)).not.toHaveProperty('bestAsks');
+    for (const bestAsks of [
+      { yes: null, no: null },
+      { yes: 1, no: 99 },
+      { yes: 64, no: null },
+    ]) {
+      const card = { ...summary, bestAsks: { ...bestAsks, orderId: marketId, expiresAt: at } };
+      expect(marketSummarySchema.parse(card)).toEqual({ ...summary, bestAsks });
+      expect(marketSchema.parse({ ...market, bestAsks })).not.toHaveProperty('bestAsks');
+    }
+    for (const bestAsks of [{ yes: 64 }, { yes: 100, no: null }, { yes: 33.5, no: 0 }]) {
+      expect(marketSummarySchema.safeParse({ ...summary, bestAsks }).success).toBe(false);
+    }
+  });
+
   it('keeps only the public series destination on summaries and details (#447)', () => {
     const visible = { id: marketId, name: '월간 물가', themeSlug: 'monthly-prices' };
     const series = { ...visible, sourceId: 9, ruleVersion: 2, occurrences: [] };

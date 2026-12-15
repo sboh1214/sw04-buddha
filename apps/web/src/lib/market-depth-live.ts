@@ -1,7 +1,13 @@
-import { FILLS_RECENT_LIMIT, type MarketBookEvent, type MarketTradeEvent } from '@buddha/shared';
-import { type QueryClient } from '@tanstack/react-query';
-import { type Fill, type OrderBook } from './api';
+import {
+  FILLS_RECENT_LIMIT,
+  REALTIME_ROOMS_MAX,
+  type MarketBookEvent,
+  type MarketTradeEvent,
+} from '@buddha/shared';
+import { type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { type Fill, type MarketSummary, type OrderBook } from './api';
 import { marketBookKey, marketFillsKey } from './market-keys';
+import { applyToPages, type MarketPages } from './market-live';
 
 /** Rejoining a room can miss changes, even inside staleTime. A second panel watching
  * the same live query shares its current read. TanStack adds the observer before this check. */
@@ -22,6 +28,80 @@ export function applyBookSnapshot(client: QueryClient, event: MarketBookEvent) {
   }
   if (query.state.fetchStatus !== 'idle') void client.cancelQueries({ queryKey, exact: true });
   client.setQueryData<OrderBook>(queryKey, event.snapshot);
+}
+
+type CardBook = Pick<MarketSummary, 'bestAsks'> & {
+  statusEventId?: MarketSummary['statusEventId'];
+};
+const pendingCardBooks = new WeakMap<Promise<unknown>, Map<string, CardBook>>();
+
+/** Only the two executable asks belong on a card. The last fill, participants,
+ * pagination, sort order and private queries have independent ownership. */
+function patchCard(row: MarketSummary, book?: CardBook): MarketSummary | undefined {
+  if (!book || row.status !== 'open') return;
+  if (book.statusEventId !== undefined && row.statusEventId !== book.statusEventId) return;
+  const asks = book.bestAsks;
+  if (row.bestAsks?.yes === asks?.yes && row.bestAsks?.no === asks?.no) return;
+  return { ...row, bestAsks: asks };
+}
+
+export function applyCardBookSnapshot(
+  client: QueryClient,
+  event: MarketBookEvent,
+  roots: readonly QueryKey[],
+) {
+  const { marketId, snapshot } = event;
+  if (!snapshot || snapshot.marketId !== marketId) return;
+  const yes = snapshot.contracts.find((c) => c.outcome === 'YES');
+  const no = snapshot.contracts.find((c) => c.outcome === 'NO');
+  if (!yes || !no) return;
+  const bestAsks =
+    snapshot.marketRejectReason === null ? { yes: yes.bestAskCoin, no: no.bestAskCoin } : undefined;
+  const cache = client.getQueryCache();
+  for (const queryKey of roots) {
+    for (const query of cache.findAll({ queryKey, type: 'active' })) {
+      const update: CardBook = { bestAsks };
+      const data = applyToPages(query.state.data as MarketPages | undefined, (row) => {
+        if (row.id !== marketId) return;
+        update.statusEventId = row.statusEventId;
+        return patchCard(row, update);
+      });
+      // A book cannot clear a failed page's warning or renew the whole list's staleTime.
+      if (data) query.setState({ data });
+
+      // An overlapping list GET must still deliver its membership, page cursors
+      // and other rows. Replay just the last asks per market when that read lands.
+      const read = query.promise;
+      if (!read || query.state.fetchStatus !== 'fetching') continue;
+      const pending = pendingCardBooks.get(read);
+      const batch = pending ?? new Map<string, CardBook>();
+      batch.delete(marketId);
+      batch.set(marketId, update);
+      if (batch.size > REALTIME_ROOMS_MAX) batch.delete(batch.keys().next().value!);
+      if (pending) continue;
+      pendingCardBooks.set(read, batch);
+      void read.then(
+        () => {
+          pendingCardBooks.delete(read);
+          // TanStack releases the settled promise. A different one belongs
+          // to a subsequent fetch, and a removed query must stay removed.
+          if (
+            (query.promise && query.promise !== read) ||
+            cache.get(query.queryHash) !== query ||
+            !query.isActive()
+          )
+            return;
+          // A page that withholds trading (e.g. a ledger hold) takes priority
+          // over a concurrent snapshot with no comparable read watermark.
+          const next = applyToPages(query.state.data as MarketPages | undefined, (row) =>
+            row.bestAsks ? patchCard(row, batch.get(row.id)) : undefined,
+          );
+          if (next) query.setState({ data: next });
+        },
+        () => pendingCardBooks.delete(read),
+      );
+    }
+  }
 }
 
 // GET /markets/:id/fills orders by createdAt DESC, numeric id DESC. IDs are

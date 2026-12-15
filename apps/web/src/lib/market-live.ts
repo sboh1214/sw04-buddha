@@ -65,6 +65,8 @@ import {
  */
 export interface LiveMarket {
   id: string;
+  /** Card asks apply only to the open status in which the book was read. */
+  bestAsks?: MarketSummary['bestAsks'];
   status: MarketStatus;
   /** The last fill's price, 1..99, or `null` before the first fill (N02 §5's 체결 없음). */
   lastPrice: number | null;
@@ -459,6 +461,8 @@ export function applyStatus<T extends LiveMarket>(
     status: event.status,
     resolvedResult: event.resolvedResult ?? null,
     statusEventId: event.statusEventId,
+    // In particular reopening must never bring the pre-pause prices back.
+    ...(held.bestAsks && event.status !== held.status ? { bestAsks: undefined } : {}),
     ...NO_STATUS_DISPLAY,
     // A card has none to reset, and gains none.
     ...(held.judgementDelay === undefined ? {} : { judgementDelay: null }),
@@ -542,6 +546,7 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
       status: held.status,
       resolvedResult: held.resolvedResult,
       statusEventId: held.statusEventId,
+      ...(held.bestAsks || incoming.bestAsks ? { bestAsks: held.bestAsks } : {}),
       judgementDelayed: held.judgementDelayed,
       disputeUnderReview: held.disputeUnderReview,
       disputeOpen: held.disputeOpen,

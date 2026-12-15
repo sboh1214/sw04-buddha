@@ -252,7 +252,14 @@ const marketSummaryFields = {
  * participants, the close and, while SCHEDULED, `scheduledOpenAt`. `volumeCoin` stays although
  * the card no longer shows it: the detail header and the admin screens do.
  */
-export const marketSummarySchema = z.object(marketSummaryFields).meta({ id: 'MarketSummary' });
+export const marketSummarySchema = z
+  .object({
+    ...marketSummaryFields,
+    /** Public cards only (#453). Null means this side has no executable ask.
+     * An absent pair means there was no actionable public book at the read. */
+    bestAsks: z.object({ yes: priceSchema.nullable(), no: priceSchema.nullable() }).optional(),
+  })
+  .meta({ id: 'MarketSummary' });
 export type MarketSummary = z.infer<typeof marketSummarySchema>;
 
 /** One detail section. The operator's paged market links remain available separately. */

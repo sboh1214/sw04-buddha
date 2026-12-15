@@ -6824,6 +6824,10 @@ export type components = {
             title: string;
         };
         AdminMarketSummary: {
+            bestAsks?: {
+                no: number | null;
+                yes: number | null;
+            };
             category: {
                 nameKo: string;
                 slug: string;
@@ -7278,6 +7282,10 @@ export type components = {
             id: string;
         };
         AdminRelatedMarket: {
+            bestAsks?: {
+                no: number | null;
+                yes: number | null;
+            };
             category: {
                 nameKo: string;
                 slug: string;
@@ -7541,6 +7549,10 @@ export type components = {
             updatedAt: string;
         };
         AdminThemeMarket: {
+            bestAsks?: {
+                no: number | null;
+                yes: number | null;
+            };
             category: {
                 nameKo: string;
                 slug: string;
@@ -9045,6 +9057,10 @@ export type components = {
             items: components["schemas"]["MarketSummary"][];
         };
         MarketSummary: {
+            bestAsks?: {
+                no: number | null;
+                yes: number | null;
+            };
             category: {
                 nameKo: string;
                 slug: string;
@@ -11624,6 +11640,10 @@ export type components = {
             type: "profile";
         };
         WatchlistItem: {
+            bestAsks?: {
+                no: number | null;
+                yes: number | null;
+            };
             category: {
                 nameKo: string;
                 slug: string;

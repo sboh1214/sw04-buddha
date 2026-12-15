@@ -378,7 +378,7 @@ export function MarketDetail({
   };
 
   return (
-    <OrderPanelProvider marketId={marketId} market={data} now={now} viewer={viewer}>
+    <OrderPanelProvider key={marketId} marketId={marketId} market={data} now={now} viewer={viewer}>
       <Box data-testid="market-detail">
         <Grid templateColumns={DETAIL_COLUMNS} gap={{ base: '6', md: '8' }}>
           {/* One flex column, in DOM order (`DETAIL_SLOTS`): each width draws its own copies

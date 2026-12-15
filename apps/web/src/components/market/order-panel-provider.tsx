@@ -7,7 +7,7 @@ import {
   type RestrictionKind,
 } from '@buddha/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
   type ReactNode,
   createContext,
@@ -41,6 +41,11 @@ import {
   type OrderQuote,
   type SellableContract,
 } from '@/lib/api';
+import {
+  cardOrderEntry,
+  parseCardOrderIntent,
+  withoutCardOrderIntent,
+} from '@/lib/card-order-intent';
 import { tickingNow } from '@/lib/datetime';
 import {
   MD_UP_MEDIA_QUERY,
@@ -221,6 +226,16 @@ function focusColumnSell(contract: Outcome): void {
             `[data-testid="order-contract-${contract === 'YES' ? 'yes' : 'no'}"]`,
           );
     target?.focus({ preventScroll: true });
+  });
+}
+
+function focusColumnLimit() {
+  requestAnimationFrame(() => {
+    const limit = document.querySelector<HTMLInputElement>(
+      '[data-testid="order-panel"][data-place="column"] [data-testid="order-limit"]',
+    );
+    limit?.scrollIntoView({ block: 'center' });
+    limit?.focus({ preventScroll: true });
   });
 }
 
@@ -564,15 +579,19 @@ export function OrderPanelProvider({
   // Whether this sign-in cycle's draft was looked for (로그인 뒤 복원, below): once per cycle.
   const restoreChecked = useRef(false);
 
-  // A holding's '매도' from MY (#67, ADR-0142; F6): `?order=sell&contract=yes|no`, read once at the
-  // mount. The page never reads it, so the server's HTML is the same with it or without.
+  // #67 and #453. A client navigation can change only the query. Consume the
+  // current URL once, even if the account or the book takes time to answer.
+  const pathname = usePathname();
   const searchParams = useSearchParams();
-  const [sellIntent] = useState(() => parseSellIntent(searchParams));
-  const sellIntentDone = useRef(false);
-  // That entry is the reader's new choice, not the return after a sign-in that D4 brings a draft
-  // back for (ADR-0135 D4): a draft left from before is dropped, as `fate === 'drop'` is, and not
-  // brought back on a later mount either.
-  const skipRestore = useRef(sellIntent !== null);
+  const sellIntent = parseSellIntent(searchParams);
+  const cardIntent = useMemo(() => parseCardOrderIntent(searchParams), [searchParams]);
+  const pendingCard = useRef<{ key: string; input: OrderInput } | null>(null);
+  const currentAddress = useCallback(
+    () =>
+      window.location.pathname === pathname &&
+      new URLSearchParams(window.location.search).toString() === searchParams.toString(),
+    [pathname, searchParams],
+  );
 
   // The session and `me` a refusal says are out of date (`authRefreshOf`), read again.
   const refetchSession = session.refetch;
@@ -747,8 +766,8 @@ export function OrderPanelProvider({
     });
     if (fate === 'wait') return;
     restoreChecked.current = true;
-    if (skipRestore.current) {
-      skipRestore.current = false;
+    if (sellIntent !== null || cardIntent !== null) {
+      // An explicit selection supersedes a previous sign-in draft.
       clearSessionOrderDraft(marketId);
       return;
     }
@@ -758,7 +777,7 @@ export function OrderPanelProvider({
     if (fate === 'drop' || stepBusy(stateRef.current.step)) return;
     // Below md the sheet opens on the restored contract, so its 'YES 매수' takes the focus back.
     dispatch({ type: 'restore', input, openSheet: mdUp === false });
-  }, [viewer, accountKnown, market?.status, account, marketId, mdUp]);
+  }, [viewer, accountKnown, market?.status, account, marketId, mdUp, sellIntent, cardIntent]);
 
   // ---- actions ----
   const edit = useCallback((patch: Partial<OrderInput>) => {
@@ -789,15 +808,7 @@ export function OrderPanelProvider({
       const wide = mdUpNow();
       sheetOrigin.current = wide ? null : origin;
       dispatch({ type: 'bookPrice', outcome, priceCoin, sheet: !wide });
-      if (wide) {
-        requestAnimationFrame(() => {
-          const limit = document.querySelector<HTMLInputElement>(
-            '[data-testid="order-panel"][data-place="column"] [data-testid="order-limit"]',
-          );
-          limit?.scrollIntoView({ block: 'center' });
-          limit?.focus({ preventScroll: true });
-        });
-      }
+      if (wide) focusColumnLimit();
     },
     [],
   );
@@ -811,9 +822,9 @@ export function OrderPanelProvider({
   // router's replace, which would read the page's RSC again — so a reload or a back does not open
   // it again.
   useEffect(() => {
-    if (sellIntent === null || sellIntentDone.current || viewer === 'unknown') return;
+    if (sellIntent === null || viewer === 'unknown' || !currentAddress()) return;
     if (viewer === 'member' && (!accountKnown || mdUp === null || market === undefined)) return;
-    sellIntentDone.current = true;
+    if (viewer === 'visitor') clearSessionOrderDraft(marketId);
     window.history.replaceState(
       null,
       '',
@@ -821,7 +832,70 @@ export function OrderPanelProvider({
     );
     if (viewer !== 'member' || market?.status !== 'open') return;
     openSell(sellIntent);
-  }, [sellIntent, viewer, accountKnown, mdUp, market, openSell]);
+  }, [sellIntent, viewer, accountKnown, mdUp, market, openSell, currentAddress, marketId]);
+
+  // ---- 매수 from a card (#453) ----
+  // The first live book can arrive after the reader starts typing. Capture
+  // the input at navigation and discard this choice if the reader edits it.
+  useEffect(() => {
+    if (!cardIntent) {
+      pendingCard.current = null;
+      return;
+    }
+    if (!currentAddress()) return;
+    const key = `${marketId}:${cardIntent.outcome}:${String(cardIntent.price)}`;
+    if (pendingCard.current?.key !== key) pendingCard.current = { key, input: state.input };
+    const expectedInput = pendingCard.current.input;
+    const entry = cardOrderEntry(cardIntent, {
+      marketId,
+      status: market?.status,
+      viewer,
+      accountKnown,
+      accountFailed,
+      blocked: account !== null,
+      closed: inputClosed !== null,
+      untouched: state.step.name === 'editing' && state.input === expectedInput,
+      bookPending: bookQuery.isFetching,
+      freshBook:
+        bookQuery.isSuccess && bookQuery.isFetchedAfterMount && !bookQuery.isStale
+          ? book
+          : undefined,
+    });
+    if (entry === 'wait' || mdUp === null) return;
+    pendingCard.current = null;
+    window.history.replaceState(
+      null,
+      '',
+      withoutCardOrderIntent(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+      ),
+    );
+    if (entry === 'drop') return;
+    if (viewer === 'visitor') clearSessionOrderDraft(marketId);
+    sheetOrigin.current = null;
+    dispatch({ type: 'cardBuy', ...entry, sheet: !mdUp, expectedInput });
+    if (mdUp) focusColumnLimit();
+  }, [
+    cardIntent,
+    currentAddress,
+    marketId,
+    market?.status,
+    viewer,
+    accountKnown,
+    accountFailed,
+    account,
+    inputClosed,
+    state.input,
+    state.step.name,
+    mdUp,
+    book,
+    bookQuery.isFetching,
+    bookQuery.isSuccess,
+    bookQuery.isFetchedAfterMount,
+    bookQuery.isStale,
+  ]);
   const closeSheet = useCallback(() => {
     dispatch({ type: 'closeSheet' });
   }, []);
