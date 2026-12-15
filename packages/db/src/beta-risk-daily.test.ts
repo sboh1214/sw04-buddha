@@ -79,6 +79,26 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
     });
   });
 
+  it('preserves both failures if the missed count cannot be written either', async () => {
+    const scanError = new Error('failed to read positions');
+    const writeError = new Error('failed to save missed count');
+    const transaction = vi.spyOn(t.db, 'transaction');
+    const scan = vi.spyOn(risk, 'observedMakerLosses').mockImplementationOnce(() => {
+      transaction.mockRejectedValueOnce(writeError);
+      throw scanError;
+    });
+    try {
+      await expect(recordBetaRisk(t.db)).rejects.toMatchObject({
+        name: 'AggregateError',
+        errors: [scanError, writeError],
+      });
+    } finally {
+      scan.mockRestore();
+      transaction.mockRestore();
+    }
+    expect(await read()).toMatchObject({ observations: '0', missed: '0' });
+  });
+
   it('takes independent peaks of simultaneous sums across a partially filled bid and a closed market', async () => {
     const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     await openOrderIntake(t.db, { adminId });

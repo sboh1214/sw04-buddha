@@ -359,6 +359,7 @@ export class MarketDisputeService {
         const now = await clockTimestamp(tx);
         const read = await readMyMarketDispute(tx, { market, userId, now });
         return {
+          accountId: userId,
           eligibility: read.eligibility,
           judgementVersion: read.judgementVersion,
           dispute: read.dispute === null ? null : toMyDispute(read.dispute, now.getTime()),
