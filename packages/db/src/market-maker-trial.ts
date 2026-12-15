@@ -173,9 +173,6 @@ export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
     risk.trialRemainingQty === undefined
   )
     throw new MarketMakerControlError('state');
-  const { performedAt, pending } = await trialExpansionSignal(tx, marketId, risk.book);
-  if (market.closeAt <= performedAt) throw new MarketMakerControlError('close_passed');
-  if (pending) throw new MarketMakerControlError('state');
   const generation = runtime.generation + 1n,
     controlGeneration = runtime.controlGeneration + 1n;
   const [action] = await tx
@@ -186,9 +183,14 @@ export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
       targetType: 'market',
       targetId: marketId,
       payload: { baseVersion, baseControlGeneration, trialId: String(trial.id), reason },
-      createdAt: performedAt,
     })
-    .returning({ id: adminActions.id });
+    .returning({ id: adminActions.id, performedAt: adminActions.createdAt });
+  // 0120 stamps the decision after locking all signal inputs. A refusal
+  // rolls back this audit insert along with the rest of the decision.
+  const { performedAt } = action!;
+  if (market.closeAt <= performedAt) throw new MarketMakerControlError('close_passed');
+  if (await trialExpansionSignal(tx, marketId, risk.book, performedAt))
+    throw new MarketMakerControlError('state');
   const expanded = await writeProtectionBeforeClose(tx, marketId, 'expansion', (savepoint) =>
     savepoint
       .update(marketMakerTrialObservations)
