@@ -424,6 +424,8 @@ export type MyDispute = z.infer<typeof myDisputeSchema>;
  */
 export const myMarketDisputeSchema = z
   .object({
+    // Bind the private response to the displayed account before caching.
+    accountId: expectedAccountIdSchema,
     eligibility: disputeEligibilitySchema,
     judgementVersion: judgementVersionSchema.nullable(),
     dispute: myDisputeSchema.nullable(),

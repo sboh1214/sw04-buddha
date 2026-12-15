@@ -569,25 +569,32 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
     // Open: not provisional, no version.
     const open = await createMarket(t.db, { status: 'open' });
     expect(await standingOf(open.id)).toEqual({
+      accountId: member.id,
       eligibility: 'not_provisional',
       judgementVersion: null,
       dispute: null,
     });
     const market = await provisional();
     expect(await standingOf(market.id)).toEqual({
+      accountId: member.id,
       eligibility: 'no_fill',
       judgementVersion: 1,
       dispute: null,
     });
-    expect(await standingOf(market.id, third)).toMatchObject({ eligibility: 'admin' });
+    expect(await standingOf(market.id, third)).toMatchObject({
+      accountId: third.id,
+      eligibility: 'admin',
+    });
     await fillOn(market.id, member);
     expect(await standingOf(market.id)).toEqual({
+      accountId: member.id,
       eligibility: 'eligible',
       judgementVersion: 1,
       dispute: null,
     });
     const submitted = data<MyDispute>(await submit(market.id), 201);
     expect(await standingOf(market.id)).toEqual({
+      accountId: member.id,
       eligibility: 'duplicate',
       judgementVersion: 1,
       dispute: submitted,
@@ -603,6 +610,7 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
       decisionReason: DECISION,
     });
     expect(await standingOf(late.id)).toMatchObject({
+      accountId: member.id,
       eligibility: 'deadline_passed',
       dispute: {
         id: dispute.id,
@@ -613,6 +621,7 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
     });
     await resolveMarketNow(t.db, late.id);
     expect(await standingOf(late.id)).toMatchObject({
+      accountId: member.id,
       eligibility: 'not_provisional',
       judgementVersion: 1,
       dispute: { id: dispute.id, status: 'dismissed', market: { status: 'resolved' } },

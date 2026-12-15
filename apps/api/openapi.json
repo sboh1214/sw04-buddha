@@ -55663,6 +55663,11 @@
       "MyMarketDispute": {
         "type": "object",
         "properties": {
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
           "eligibility": {
             "$ref": "#/components/schemas/DisputeEligibility"
           },
@@ -55682,6 +55687,7 @@
           }
         },
         "required": [
+          "accountId",
           "eligibility",
           "judgementVersion",
           "dispute"
