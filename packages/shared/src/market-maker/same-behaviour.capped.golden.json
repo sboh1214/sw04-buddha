@@ -1,0 +1,621 @@
+{
+  "capturedAt": "9004d9703cdcd97ee7b648275cbd25c15747402e",
+  "supplyCaps": {
+    "increaseQty": 20,
+    "decreaseQty": 100
+  },
+  "outputs": {
+    "opening: even book, no orders": {
+      "ladder": {
+        "yesBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5",
+        "noBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "48×4 47×4 46×4 45×4 44×4",
+        "noBids": "48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      }
+    },
+    "opening: its own ladder already posted": {
+      "ladder": {
+        "yesBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5",
+        "noBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "48×4 47×4 46×4 45×4 44×4",
+        "noBids": "48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": ""
+      }
+    },
+    "bot holds 3 NO bought at 50 (YES result loses 150)": {
+      "ladder": {
+        "yesBids": "49×3 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×2",
+        "noBids": "48×1 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×2"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "49×3 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "48×1 47×4 46×4 45×4 44×4 43×3"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 49×3, YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×1, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, NO buy 43×3"
+      }
+    },
+    "bot holds 3 YES bought at 50 (NO result loses 150)": {
+      "ladder": {
+        "yesBids": "48×1 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×2",
+        "noBids": "49×3 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×2"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "48×1 47×4 46×4 45×4 44×4 43×3",
+        "noBids": "49×3 48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 49×3, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 48×1, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, YES buy 43×3"
+      }
+    },
+    "bot holds 10 NO bought at 50 (YES result loses 500)": {
+      "ladder": {
+        "yesBids": "51×2 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5",
+        "noBids": "46×2 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×3"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "51×2 50×4 49×4 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "46×2 45×4 44×4 43×4 42×4 41×2"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 51×2, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 46×2, NO buy 45×4, NO buy 44×4, NO buy 43×4, NO buy 42×4, NO buy 41×2"
+      }
+    },
+    "bot holds 10 YES bought at 50 (NO result loses 500)": {
+      "ladder": {
+        "yesBids": "46×2 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×3",
+        "noBids": "51×2 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "46×2 45×4 44×4 43×4 42×4 41×2",
+        "noBids": "51×2 50×4 49×4 48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 51×2, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 46×2, YES buy 45×4, YES buy 44×4, YES buy 43×4, YES buy 42×4, YES buy 41×2"
+      }
+    },
+    "bot holds 25 NO bought at 50 (YES result loses 1250)": {
+      "ladder": {
+        "yesBids": "55×1 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×1",
+        "noBids": "42×3 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "55×1 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "42×3 41×4 40×4 39×5 38×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 55×1, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 42×3, NO buy 41×4, NO buy 40×4, NO buy 39×5, NO buy 38×4"
+      }
+    },
+    "bot holds 25 YES bought at 50 (NO result loses 1250)": {
+      "ladder": {
+        "yesBids": "42×3 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6",
+        "noBids": "55×1 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×1"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "42×3 41×4 40×4 39×5 38×4",
+        "noBids": "55×1 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 55×1, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 42×3, YES buy 41×4, YES buy 40×4, YES buy 39×5, YES buy 38×4"
+      }
+    },
+    "bot holds 40 NO bought at 50 (YES result loses 2000)": {
+      "ladder": {
+        "yesBids": "58×4 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5",
+        "noBids": "39×1 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×1"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "58×4 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "39×1 38×4 37×4 36×4 35×5 34×2"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 58×4, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 39×1, NO buy 38×4, NO buy 37×4, NO buy 36×4, NO buy 35×5, NO buy 34×2"
+      }
+    },
+    "bot holds 40 YES bought at 50 (NO result loses 2000)": {
+      "ladder": {
+        "yesBids": "39×1 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×1",
+        "noBids": "58×4 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "39×1 38×4 37×4 36×4 35×5 34×2",
+        "noBids": "58×4 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 58×4, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 39×1, YES buy 38×4, YES buy 37×4, YES buy 36×4, YES buy 35×5, YES buy 34×2"
+      }
+    },
+    "bot holds 55 NO bought at 50 (YES result loses 2750)": {
+      "ladder": {
+        "yesBids": "62×2 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×3",
+        "noBids": "35×3 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×2"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "62×2 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "35×3 34×4 33×4 32×5 31×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 62×2, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 35×3, NO buy 34×4, NO buy 33×4, NO buy 32×5, NO buy 31×4"
+      }
+    },
+    "bot holds 55 YES bought at 50 (NO result loses 2750)": {
+      "ladder": {
+        "yesBids": "35×3 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×2",
+        "noBids": "62×2 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×3"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "35×3 34×4 33×4 32×5 31×4",
+        "noBids": "62×2 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 62×2, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 35×3, YES buy 34×4, YES buy 33×4, YES buy 32×5, YES buy 31×4"
+      }
+    },
+    "bot holds 56 NO bought at 50 (YES result loses 2800)": {
+      "ladder": {
+        "yesBids": "62×3 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×2",
+        "noBids": "35×2 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×3"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "62×3 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2",
+        "noBids": "35×2 34×4 33×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 62×3, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×2, NO buy 35×2, NO buy 34×4, NO buy 33×4"
+      }
+    },
+    "bot holds 56 YES bought at 50 (NO result loses 2800)": {
+      "ladder": {
+        "yesBids": "35×2 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×3",
+        "noBids": "62×3 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×2"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "35×2 34×4 33×4",
+        "noBids": "62×3 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 62×3, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×2, YES buy 35×2, YES buy 34×4, YES buy 33×4"
+      }
+    },
+    "bot holds 60 NO bought at 50 (YES result loses 3000)": {
+      "ladder": {
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×2",
+        "noBids": "34×2 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×7"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2",
+        "noBids": "34×2 33×4 32×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 63×2, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×2, NO buy 34×2, NO buy 33×4, NO buy 32×4"
+      }
+    },
+    "bot holds 60 YES bought at 50 (NO result loses 3000)": {
+      "ladder": {
+        "yesBids": "34×2 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×7",
+        "noBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×2"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "34×2 33×4 32×4",
+        "noBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 63×2, NO buy 62×5, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×2, YES buy 34×2, YES buy 33×4, YES buy 32×4"
+      }
+    },
+    "bot holds 71 NO bought at 50 (YES result loses 3550)": {
+      "ladder": {
+        "yesBids": "65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4",
+        "noBids": "31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×1"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2",
+        "noBids": "31×4 30×5 29×1"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 65×5, YES buy 64×4, YES buy 63×4, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×2, NO buy 31×4, NO buy 30×5, NO buy 29×1"
+      }
+    },
+    "bot holds 71 YES bought at 50 (NO result loses 3550)": {
+      "ladder": {
+        "yesBids": "31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×1",
+        "noBids": "65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "31×4 30×5 29×1",
+        "noBids": "65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 65×5, NO buy 64×4, NO buy 63×4, NO buy 62×5, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×2, YES buy 31×4, YES buy 30×5, YES buy 29×1"
+      }
+    },
+    "bot holds 72 NO bought at 50 (YES result loses 3600)": {
+      "ladder": {
+        "yesBids": "66×1 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×3",
+        "noBids": "31×3 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×2"
+      },
+      "plan": {
+        "stage": "halt",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "66×1 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4",
+        "noBids": ""
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 66×1, YES buy 65×5, YES buy 64×4, YES buy 63×4, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4"
+      }
+    },
+    "bot holds 72 YES bought at 50 (NO result loses 3600)": {
+      "ladder": {
+        "yesBids": "31×3 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×2",
+        "noBids": "66×1 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×3"
+      },
+      "plan": {
+        "stage": "halt",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "",
+        "noBids": "66×1 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 66×1, NO buy 65×5, NO buy 64×4, NO buy 63×4, NO buy 62×5, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4"
+      }
+    },
+    "bot holds 75 NO bought at 50 (YES result loses 3750)": {
+      "ladder": {
+        "yesBids": "66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4",
+        "noBids": "30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×5"
+      },
+      "plan": {
+        "stage": "halt",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4",
+        "noBids": ""
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 66×4, YES buy 65×5, YES buy 64×4, YES buy 63×4, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4"
+      }
+    },
+    "bot holds 75 YES bought at 50 (NO result loses 3750)": {
+      "ladder": {
+        "yesBids": "30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×5",
+        "noBids": "66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4"
+      },
+      "plan": {
+        "stage": "halt",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "",
+        "noBids": "66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 66×4, NO buy 65×5, NO buy 64×4, NO buy 63×4, NO buy 62×5, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4"
+      }
+    },
+    "bot holds 80 NO bought at 50 (YES result loses 4000)": {
+      "ladder": {
+        "yesBids": "67×5 66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×4",
+        "noBids": "29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×9 10×1"
+      },
+      "plan": {
+        "stage": "halt",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "67×5 66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4",
+        "noBids": ""
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 67×5, YES buy 66×4, YES buy 65×5, YES buy 64×4, YES buy 63×4, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4"
+      }
+    },
+    "bot holds 80 YES bought at 50 (NO result loses 4000)": {
+      "ladder": {
+        "yesBids": "29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×9 12×8 11×9 10×1",
+        "noBids": "67×5 66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×4"
+      },
+      "plan": {
+        "stage": "halt",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "",
+        "noBids": "67×5 66×4 65×5 64×4 63×4 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "NO buy 67×5, NO buy 66×4, NO buy 65×5, NO buy 64×4, NO buy 63×4, NO buy 62×5, NO buy 61×4, NO buy 60×4, NO buy 59×4, NO buy 58×5, NO buy 57×4, NO buy 56×4, NO buy 55×4, NO buy 54×4, NO buy 53×4, NO buy 52×4, NO buy 51×4, NO buy 50×4, NO buy 49×4"
+      }
+    },
+    "bot holds 3 NO, the opening ladder still posted": {
+      "ladder": {
+        "yesBids": "49×3 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×2",
+        "noBids": "48×1 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×2"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "49×3 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "48×1 47×4 46×4 45×4 44×4 43×3"
+      },
+      "changes": {
+        "cancel": "o6×3",
+        "place": "YES buy 49×3, NO buy 43×3"
+      }
+    },
+    "bot holds 25 NO, the opening ladder still posted": {
+      "ladder": {
+        "yesBids": "55×1 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×1",
+        "noBids": "42×3 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "55×1 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "42×3 41×4 40×4 39×5 38×4"
+      },
+      "changes": {
+        "cancel": "o6×4 o7×4 o8×4 o9×4 o10×4",
+        "place": "YES buy 55×1, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, NO buy 42×3, NO buy 41×4, NO buy 40×4, NO buy 39×5, NO buy 38×4"
+      }
+    },
+    "bot holds 60 NO, the opening ladder still posted": {
+      "ladder": {
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×2",
+        "noBids": "34×2 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×7"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2",
+        "noBids": "34×2 33×4 32×4"
+      },
+      "changes": {
+        "cancel": "o3×2 o4×4 o5×4 o6×4 o7×4 o8×4 o9×4 o10×4",
+        "place": "YES buy 63×2, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, NO buy 34×2, NO buy 33×4, NO buy 32×4"
+      }
+    },
+    "reduce stage (60 NO): its own ladder already posted": {
+      "ladder": {
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×2",
+        "noBids": "34×2 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×7"
+      },
+      "plan": {
+        "stage": "reduce",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×2",
+        "noBids": "34×2 33×4 32×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×2"
+      }
+    },
+    "opening ladder with its first two orders pending a cancel": {
+      "ladder": {
+        "yesBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5",
+        "noBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "46×4 45×4 44×4",
+        "noBids": "48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": ""
+      }
+    },
+    "bot holds 10 NO, every opening order pending a cancel": {
+      "ladder": {
+        "yesBids": "51×2 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5",
+        "noBids": "46×2 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×3"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "51×2 50×4 49×4",
+        "noBids": ""
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 51×2, YES buy 50×4, YES buy 49×4"
+      }
+    },
+    "little Coin left (300) at an even book": {
+      "ladder": {
+        "yesBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5",
+        "noBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "48×4 47×2",
+        "noBids": ""
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 48×4, YES buy 47×2"
+      }
+    },
+    "little Coin left (300) holding 30 NO": {
+      "ladder": {
+        "yesBids": "56×2 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5",
+        "noBids": "41×2 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "56×2 55×3",
+        "noBids": ""
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 56×2, YES buy 55×3"
+      }
+    },
+    "both sides held (5 YES, 5 NO) at an even d": {
+      "ladder": {
+        "yesBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5",
+        "noBids": "48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×5"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "48×4 47×4 46×4 45×4 44×4",
+        "noBids": "48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4"
+      }
+    },
+    "a sell order and an off-grid price among the live orders": {
+      "ladder": {
+        "yesBids": "47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×3",
+        "noBids": "49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×1"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "noBids",
+        "yesBids": "47×4 46×4 45×4 44×4 43×4",
+        "noBids": "49×4 48×4 47×4 46×4 45×4 44×4"
+      },
+      "changes": {
+        "cancel": "x1×1 s1×2 ko1×4",
+        "place": "NO buy 49×4, NO buy 48×4, NO buy 47×4, NO buy 46×4, NO buy 45×4, NO buy 44×4, YES buy 45×4, YES buy 44×4, YES buy 43×4"
+      }
+    },
+    "past L with a lowered L (2000) holding 60 NO": {
+      "ladder": {
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×2",
+        "noBids": "34×2 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×6 17×7 16×7 15×7 14×7 13×7"
+      },
+      "plan": {
+        "stage": "halt",
+        "overLimit": true,
+        "first": "yesBids",
+        "yesBids": "63×2 62×5 61×4 60×4 59×4 58×5 57×4 56×4 55×4 54×4 53×4 52×4 51×4 50×4 49×4",
+        "noBids": ""
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 63×2, YES buy 62×5, YES buy 61×4, YES buy 60×4, YES buy 59×4, YES buy 58×5, YES buy 57×4, YES buy 56×4, YES buy 55×4, YES buy 54×4, YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4"
+      }
+    },
+    "some Coin already recovered to the vault": {
+      "ladder": {
+        "yesBids": "53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4 43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×1",
+        "noBids": "43×4 42×4 41×4 40×4 39×5 38×4 37×4 36×4 35×5 34×4 33×4 32×5 31×4 30×5 29×5 28×5 27×4 26×5 25×6 24×5 23×5 22×6 21×6 20×5 19×7 18×1"
+      },
+      "plan": {
+        "stage": "normal",
+        "overLimit": false,
+        "first": "yesBids",
+        "yesBids": "53×4 52×4 51×4 50×4 49×4 48×4 47×4 46×4 45×4 44×4",
+        "noBids": "43×4 42×4 41×4 40×4 39×4"
+      },
+      "changes": {
+        "cancel": "",
+        "place": "YES buy 53×4, YES buy 52×4, YES buy 51×4, YES buy 50×4, YES buy 49×4, YES buy 48×4, YES buy 47×4, YES buy 46×4, YES buy 45×4, YES buy 44×4, NO buy 43×4, NO buy 42×4, NO buy 41×4, NO buy 40×4, NO buy 39×4"
+      }
+    }
+  }
+}
