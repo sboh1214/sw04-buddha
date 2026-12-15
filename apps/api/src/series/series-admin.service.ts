@@ -392,7 +392,9 @@ export class SeriesAdminService {
       const original = replacing ? events.get(flagged.eventId) : undefined;
       if (
         replacing &&
-        (!original || original.updatedAt.toISOString() !== body.expectedReplacedEventUpdatedAt)
+        (!original ||
+          !body.expectedReplacedEventUpdatedAt ||
+          original.updatedAt.getTime() !== Date.parse(body.expectedReplacedEventUpdatedAt))
       )
         throw conflict('The replaced event changed. Review both schedules again');
       if (!replacing && body.expectedReplacedEventUpdatedAt !== undefined)

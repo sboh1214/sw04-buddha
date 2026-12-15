@@ -536,13 +536,16 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
       .update(calendarEvents)
       .set({
         cancelledAt: new Date(),
-        updatedAt: sql`${calendarEvents.updatedAt}+interval '1 second'`,
+        updatedAt: sql`date_trunc('second',${calendarEvents.updatedAt})+interval '2 seconds'`,
       })
       .where(eq(calendarEvents.id, original.id))
       .returning();
     event = await calendar();
     await conflict(confirm(stale));
-    await detail(confirm(await read(active)), 200);
+    const fresh = await read(active);
+    const change = fresh.occurrences[0]!.calendarChange!;
+    change.eventUpdatedAt = change.eventUpdatedAt.replace('.000Z', 'Z');
+    await detail(confirm(fresh), 200);
     expect((await logs()).at(-1)).toMatchObject({
       type: 'series_occurrence',
       payload: {

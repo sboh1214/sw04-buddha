@@ -142,6 +142,10 @@ export function ScheduleForm({
     },
   });
   // Keep the event version the operator selected even across a focus refetch.
+  const [original] = useState(() => period?.calendarChange);
+  const revised =
+    original?.eventId !== period?.calendarChange?.eventId ||
+    original?.eventUpdatedAt !== period?.calendarChange?.eventUpdatedAt;
   const [picked, setPicked] = useState(() =>
     events.find((event) => event.id === period?.calendarEventId),
   );
@@ -149,7 +153,8 @@ export function ScheduleForm({
     (event) => event.id === picked?.id && event.updatedAt === picked.updatedAt,
   );
   const submit = handleSubmit((values) => {
-    const result = scheduleBody(values, selected, series, account, period?.calendarChange);
+    if (revised) return;
+    const result = scheduleBody(values, selected, series, account, original);
     if (!result.success) {
       for (const key of fields)
         if (result.error.issues.some(({ path }) => path[0] === key))
@@ -170,6 +175,7 @@ export function ScheduleForm({
       <OperatorFieldset disabled={save.isPending}>
         <Stack gap="3">
           <Text fontSize="sm">{labels.timing}</Text>
+          {revised && <SeriesAlert message={labels.conflict} />}
           <Field.Root required invalid={!!picked && !selected}>
             <Field.Label>{labels.event}</Field.Label>
             <NativeSelect.Root>
@@ -237,7 +243,7 @@ export function ScheduleForm({
             <Button
               type="submit"
               size="sm"
-              disabled={!selected}
+              disabled={revised || !selected}
               loading={save.isPending}
               data-testid="series-save"
             >
