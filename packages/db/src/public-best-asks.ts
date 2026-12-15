@@ -5,7 +5,7 @@ import {
   runsM15Rules,
   supplyCapsOf,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, not, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, not } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isMarketMakerRow } from './account-types.js';
 import type { Db } from './client.js';
@@ -68,7 +68,7 @@ export async function readPublicBestAsks(
     )
     .where(and(inArray(markets.id, ids), eq(config.m15Rules, true)))
     .as('card_trials');
-  const timer = currentMakerLossWindows(reader, ids).as('card_loss_window');
+  const timer = currentMakerLossWindows(reader, ids, asOf).as('card_loss_window');
   const rows = await reader
     .with(live)
     .select({
@@ -77,9 +77,7 @@ export async function readPublicBestAsks(
       closeAt: markets.closeAt,
       widthTicks: markets.priceProtectionTicks,
       ledgerHeld: ledgerHeldMarketSql(markets.id),
-      ms: asOf
-        ? sql<string>`${asOf.getTime()}::text`
-        : sql<string>`(select (extract(epoch from clock_timestamp()) * 1000)::bigint::text)`,
+      ms: timer.ms,
       order,
       humanYes: human.yes,
       humanNo: human.no,
@@ -87,6 +85,8 @@ export async function readPublicBestAsks(
       trialPolicy: trials.policy,
       timer: {
         marketId: timer.marketId,
+        ms: timer.ms,
+        flow: timer.flow,
         since: timer.since,
         lossStatus: timer.lossStatus,
         lossValue: timer.lossValue,
@@ -121,7 +121,7 @@ export async function readPublicBestAsks(
       config,
       and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
     )
-    .leftJoin(timer, eq(timer.marketId, config.marketId))
+    .innerJoin(timer, eq(timer.marketId, markets.id))
     .leftJoin(maker, isMarketMakerRow(maker))
     .leftJoin(funds, and(eq(funds.marketId, markets.id), eq(funds.kind, 'market_maker_funds')))
     .leftJoin(balances, eq(balances.accountId, funds.id))
@@ -177,7 +177,7 @@ export async function readPublicBestAsks(
       risk,
       assets.enabled ?? undefined,
       facts.now,
-      assets.timer?.since && assets.config && runsM15Rules(assets.config)
+      assets.timer && assets.config && runsM15Rules(assets.config)
         ? { window: assets.timer, supplyCaps: supplyCapsOf(assets.config) }
         : null,
     );

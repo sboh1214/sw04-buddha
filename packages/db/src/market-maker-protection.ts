@@ -9,6 +9,7 @@ import {
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import type { Db } from './client.js';
+import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
@@ -146,14 +147,19 @@ export async function enterMarketMakerProtection(
     if (result.order.status === 'expired') expiredOrderIds.push(order.id);
     else cancelledOrderIds.push(order.id);
   }
-  await tx.insert(events).values({
-    marketId,
-    reason: input.reason,
-    liquidityVersion: config.version,
-    controlGeneration: runtime.controlGeneration,
-    state: 'protected',
-    createdAt: at,
-  });
+  const [event] = await tx
+    .insert(events)
+    .values({
+      marketId,
+      reason: input.reason,
+      liquidityVersion: config.version,
+      controlGeneration: runtime.controlGeneration,
+      state: 'protected',
+      createdAt: at,
+    })
+    .returning({ id: events.id });
+  if (cancelledOrderIds.length + expiredOrderIds.length > 0)
+    await burnAvailableMarketMakerPairs(tx, marketId, `protection:${event!.id}`);
   const refresh = await requestMarketMakerRefresh(tx, marketId);
   if (!refresh) throw new Error('MM protection lost its runtime');
   return {
