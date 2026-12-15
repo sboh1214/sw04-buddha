@@ -83,7 +83,7 @@ export function MarketPayout({
             {voidExample}
           </Text>
         </Stack>
-        {info.kind === 'pending' && <Skeleton height="12" />}
+        {info.kind === 'pending' && <Skeleton height="12" data-testid={`${testId}-pending`} />}
         {info.kind === 'guidance' && (
           <Text fontSize="sm" color="fg.muted" data-testid={`${testId}-guidance`}>
             {info.text}

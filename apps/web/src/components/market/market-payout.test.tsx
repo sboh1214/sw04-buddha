@@ -269,6 +269,52 @@ describe('market payout read failures (#459)', () => {
     expect(profile.refetch).toHaveBeenCalledTimes(3);
   });
 
+  it('waits for the current settlement retry even when a cached refresh error is still present', () => {
+    session.id = 'a';
+    const marketId = yes.marketId;
+    const recordsKey = mySettlementsKey(historyListFilters({ market: marketId }), 'a');
+    function Retry() {
+      const reading = useMarketPosition(marketId, 'settled', 'a');
+      return (
+        <div data-testid="retry" data-view={reading.view} data-stale={reading.stale}>
+          <MarketPayout testId="p" viewer="member" reading={reading} />
+        </div>
+      );
+    }
+    const html = renderWithQueries(
+      <Retry />,
+      [
+        [ME_QUERY_KEY, { id: 'a' }],
+        [positionsKey('settled', 'a'), []],
+      ],
+      (client) => {
+        client.setQueryData(
+          recordsKey,
+          {
+            pageParams: [undefined],
+            pages: [{ items: [{ marketId, payoutCoin: '500' }], nextCursor: null }],
+          },
+          { updatedAt: 1 },
+        );
+        client
+          .getQueryCache()
+          .find({ queryKey: recordsKey })
+          ?.setState({
+            status: 'error',
+            error: new Error('offline'),
+            fetchStatus: 'fetching',
+          });
+      },
+    );
+    expect(byTestId(html, 'retry')?.attributes).toMatchObject({
+      'data-view': 'pending',
+      'data-stale': 'true',
+    });
+    expect(byTestId(html, 'p-pending')).toBeDefined();
+    expect(byTestId(html, 'p-guidance')).toBeUndefined();
+    expect(byTestId(html, 'p-paid')).toBeUndefined();
+  });
+
   it('holds back examples after a failed membership read through a row patch and retry', async () => {
     const { client, render } = panel();
     try {
