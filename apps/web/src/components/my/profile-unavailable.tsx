@@ -3,6 +3,17 @@
 import { Alert, Button, Skeleton, Stack } from '@chakra-ui/react';
 import { copy } from '@/copy';
 import { useMe } from '@/hooks/use-me';
+import { useSession } from '@/lib/use-session';
+
+// Another tab may change the cookie before better-auth observes the new
+// account. A second GET /me alone would keep naming the same other person.
+export function retryMissingProfile(
+  profile: { data?: { id: string }; refetch: () => unknown },
+  session: { data?: { user: { id: string } } | null; refetch: () => unknown },
+) {
+  if (profile.data && profile.data.id !== session.data?.user.id) void session.refetch();
+  void profile.refetch();
+}
 
 /**
  * What a settings card shows while `GET /me` has not produced a profile: the skeleton until
@@ -23,8 +34,10 @@ import { useMe } from '@/hooks/use-me';
  * once for each.
  */
 export function ProfileUnavailable({ height = '10' }: { height?: string }) {
-  const { isPending, isFetching, isLoggedIn, refetch } = useMe();
-  if (isPending || isFetching || !isLoggedIn) return <Skeleton height={height} />;
+  const profile = useMe();
+  const session = useSession();
+  if (profile.isPending || profile.isFetching || !profile.isLoggedIn)
+    return <Skeleton height={height} />;
   return (
     <Stack gap="3" align="flex-start">
       <Alert.Root status="error">
@@ -33,7 +46,7 @@ export function ProfileUnavailable({ height = '10' }: { height?: string }) {
           <Alert.Description>{copy.errProfileLoad}</Alert.Description>
         </Alert.Content>
       </Alert.Root>
-      <Button size="sm" variant="outline" onClick={() => void refetch()}>
+      <Button size="sm" variant="outline" onClick={() => retryMissingProfile(profile, session)}>
         {copy.retry}
       </Button>
     </Stack>

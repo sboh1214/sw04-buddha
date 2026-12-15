@@ -37,10 +37,13 @@ export function personalPayout(viewer: PersonalAreaView, reading?: PayoutReading
   if (viewer === 'visitor') {
     return { kind: 'guidance', text: paid ? copy.marketPayoutPaidLogin : copy.marketPayoutLogin };
   }
-  if (!reading?.accountId || reading.view === 'pending') return { kind: 'pending' };
+  // A retry can still carry the previous settlement read's error. Follow the
+  // recap's pending state until this read returns, even over cached records.
+  if (!reading || reading.view === 'pending') return { kind: 'pending' };
   if (reading.stale || reading.view === 'failed' || reading.view === 'recordsFailed') {
     return { kind: 'guidance', text: copy.marketPayoutUnavailable };
   }
+  if (!reading.accountId) return { kind: 'pending' };
   if (paid) {
     if (reading.view !== 'recap' || !reading.recordRows.length)
       return { kind: 'guidance', text: copy.marketPayoutPaidEmpty };

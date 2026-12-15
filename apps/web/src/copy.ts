@@ -2884,9 +2884,9 @@ export const copy = {
   marketPayoutPerContract: '결과별 1계약 지급액',
   marketPayoutVoid: '무효(VOID)',
   marketPayoutVoidExample:
-    '예를 들어 YES 1계약을 {{price}}에 샀다면 무효일 때 {{amount}}을 받아 {{loss}}의 손실이 생깁니다.',
+    '예를 들어 YES 1계약을 {price}에 샀다면 무효일 때 {amount}을 받아 {loss}의 손실이 생깁니다.',
   marketPayoutExampleTitle: '내 보유량 기준 지급 예시',
-  marketPayoutIf: '{{result}}면 {{amount}}',
+  marketPayoutIf: '{result}면 {amount}',
   marketPayoutLogin:
     '로그인하면 이 시장에서 보유한 계약 수에 따라 결과별 지급 예시를 볼 수 있습니다.',
   marketPayoutEmpty:
@@ -3930,6 +3930,7 @@ export const copy = {
   adminAlertsDigest: '운영 요약',
   adminAlertsDigestSlot: '정기 요약 시각',
   adminAlertsDrafts: '미검토 초안 {count}건',
+  adminAlertsSeriesDrafts: '시리즈 초안이 포함된 시장 목록',
   adminAlertsPendingReviews: '검수 대기 {count}건',
   adminAlertsReconciliation: '시장 대사 이상 감지',
   adminAlertsAssetMismatch: '자산·담보 불일치',
