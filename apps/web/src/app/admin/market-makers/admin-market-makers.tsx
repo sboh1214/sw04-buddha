@@ -283,6 +283,8 @@ export function AdminMarketMakersScreen() {
           size="sm"
           variant="outline"
           loading={list.isRefetching}
+          disabled={list.fetchStatus !== 'idle'}
+          data-testid="maker-metrics-refresh"
           onClick={() => void list.refetch({ cancelRefetch: false })}
         >
           {copy.retry}

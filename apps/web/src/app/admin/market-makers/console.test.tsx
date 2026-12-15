@@ -233,6 +233,7 @@ describe('bot console (#428)', () => {
           });
       });
       expect(html.includes(copy.adminMarketRefreshFailed)).toBe(!append);
+      expect(byTestId(html, 'maker-metrics-refresh')?.attributes).toHaveProperty('disabled');
       expect(Object.hasOwn(byTestId(html, 'maker-console-stop')!.attributes, 'disabled')).toBe(
         !append,
       );
@@ -357,6 +358,7 @@ describe('bot console (#428)', () => {
     // A successful page append could mask a failed refresh without ever
     // re-reading the held rows. Require a successful refresh first.
     expect(byTestId(retryable, 'maker-metrics-more')?.attributes).toHaveProperty('disabled');
+    expect(byTestId(retryable, 'maker-metrics-refresh')?.attributes).not.toHaveProperty('disabled');
     const refused = draw(new ApiError(403, { code: 'FORBIDDEN', message: 'No access' }));
     expect(refused).toContain(copy.adminOnly);
     expect(refused).not.toContain(row.title);
