@@ -82,7 +82,10 @@ export function urgentCompletionTracker(detail?: AdminIssueDetail) {
     hasNewCompletion(requests: UrgentIssueRequest[]) {
       const previous = seen;
       const completed = requests
-        .filter(({ status }) => status === 'finished' || status === 'failed')
+        .filter(
+          ({ status, reason }) =>
+            (status === 'finished' || status === 'failed') && reason !== 'archive_pending',
+        )
         .filter(({ results }) => !issueId || results.some((row) => row.issueId === issueId))
         .map(({ id }) => id);
       seen = new Set(completed);
