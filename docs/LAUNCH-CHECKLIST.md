@@ -167,7 +167,8 @@
   - 시뮬레이션: C5는 #71 모형(ADR-0129, #333 재실행 252회), R2는 #332 216회와 #333 재실행 36회(ADR-0172·0173). 영수증은 [#333 README](research/333-launch-value-rerun/README.md)와 [RESULTS](research/333-launch-value-rerun/RESULTS.md).
 - **운영 승인.** ADR-0180(133-9). 오너가 직접 정한 열일곱(133-21)은 아홉이 ADR-0180(133-40\~133-45 — 주문 속도 제한 20회/분, 선행 마감 60분, N 5명, 거래 패턴 여섯)이고 보존기간 여덟이 ADR-0176(#137 오너 답 2)이다. 37번째 만료 세션 보존기간 30일은 ADR-0181(#339 오너 답 339-1)이다 — 오너가 그 ADR을 승인한 것이 그 값의 승인이다 — 2026-11-29 승인([#339 댓글](https://github.com/sboh1214/sw04-buddha/issues/339#issuecomment-7252002241)).
 - **빈칸(시험 통과).** 대상 배포 sha의 main CI.
-- **빈칸(운영 확인).** 재초기화 뒤 37개가 모두 '승인됨'이고 표의 값과 같다. `/admin/settings`의 '미정만 보기'에 #146의 두 항목(`price_alert.*` — 점검 밖, ADR-0183 146-18)만 남고 설계 제안·시험값 배지가 없다. API로는 `GET /api/v1/admin/release-settings?status=approved`가 37행이다. 값은 표와 눈으로 대조한다.
+- **빈칸(운영 확인).** 재초기화 뒤 37개가 모두 '승인됨'이고 표의 값과 같다. 아래 M15 키까지 넣은 뒤 `/admin/settings`의 '미정만 보기'에 #146의 두 항목(`price_alert.*` — 점검 밖, ADR-0183 146-18)만 남고 설계 제안·시험값 배지가 없다. API로는 `GET /api/v1/admin/release-settings?status=approved`가 37개에 아래 M15 키를 더한 39행이다(M15 키를 넣기 전에는 37행이고 '미정만 보기'에 M15 키도 보인다). 값은 표와 눈으로 대조한다.
+  - M15 키의 입력(ADR-0215 I-12 — 표 밖, 7행 안). 공급 상한 표준값 둘(`market_maker.default_supply_increase_cap` 20·`market_maker.default_supply_decrease_cap` 100계약, ADR-0235)이 첫 시장의 유동성 버전을 저장하기 전에 그 값으로 '승인됨'이다 — 그러면 `?status=approved`는 39행이다. 첫 시장의 유동성 카드에 '공급 상한: YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약'이 보인다(기본 물량이 20보다 작으면 위험 증가는 기본 물량의 수와 '적힌 상한 20계약'이 보인다).
 
 ### 8. 고지
 

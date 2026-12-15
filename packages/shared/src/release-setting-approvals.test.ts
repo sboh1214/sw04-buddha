@@ -38,6 +38,11 @@ const economic = (
     ? { group: 'economic', reduce, undecided }
     : { group: 'economic', reduce, undecided, stage };
 const OBSERVATION: ReleaseSettingApprovalRule = { group: 'observation' };
+/** M15-Q7 (ADR-0215 결정 7·I-4·I-6): one admin; `reduce` records the table's '줄이는 방향'. */
+const BOT_OPERATION = (reduce: 'lower' | 'higher' | null): ReleaseSettingApprovalRule => ({
+  group: 'bot_operation',
+  reduce,
+});
 const RETENTION: ReleaseSettingApprovalRule = {
   group: 'retention',
   reduce: null,
@@ -64,6 +69,9 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   ['market_maker.default_levels', economic(null)],
   ['market_maker.default_quantity', economic(null)],
   ['market_maker.default_safety_ticks', economic(null)],
+  // #411 (ADR-0235): 봇 운영 — 1인 + 사유 (M15-Q7), '줄이는 방향' 낮추기 / 없음 as a record.
+  ['market_maker.default_supply_increase_cap', BOT_OPERATION('lower')],
+  ['market_maker.default_supply_decrease_cap', BOT_OPERATION(null)],
   ['market_maker.reduce_at_bp', economic('lower', 'stop', 'reduceAtBp')],
   ['market_maker.halt_at_bp', economic('lower', 'stop', 'haltAtBp')],
   ['market_maker.reduce_ratio_bp', economic('lower', 'stop', 'reduceRatioBp')],
@@ -146,14 +154,14 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 39 to the owner answers, in registry order', () => {
+  it('pins each of the 41 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
     }
   });
 
-  it('counts the groups of ADR-0171 결정 10의 1, 339-2 and 146-14: economic 22, observation 7, retention 9, order intake 1', () => {
+  it('counts the groups of ADR-0171 결정 10의 1, 339-2, 146-14 and M15-Q7: economic 22, observation 7, retention 9, order intake 1, bot operation 2', () => {
     const count = (group: string) =>
       [...RELEASE_SETTINGS.values()].filter((d) => d.approval.group === group).length;
     expect([
@@ -161,12 +169,16 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('observation'),
       count('retention'),
       count('order_intake'),
-    ]).toEqual([22, 7, 9, 1]);
+      count('bot_operation'),
+    ]).toEqual([22, 7, 9, 1, 2]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {
+    // A 봇 운영 item's `reduce` is a record and moves no path (M15-Q7).
     const directed = [...RELEASE_SETTINGS.values()].flatMap((d) =>
-      'reduce' in d.approval && d.approval.reduce !== null ? [[d.key, d.approval.reduce]] : [],
+      'reduce' in d.approval && d.approval.group !== 'bot_operation' && d.approval.reduce !== null
+        ? [[d.key, d.approval.reduce]]
+        : [],
     );
     expect(directed).toEqual([
       ['grant.start_coin', 'lower'],
@@ -204,6 +216,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
     ).toEqual([
       'status_only',
       'observation',
+      'bot_operation',
       'intake_close',
       'undecided_stop',
       'enter_tightens',
@@ -253,9 +266,10 @@ describe('classifyReleaseSettingChange, item by item (331-1…331-6)', () => {
     const fromUndecided = classify(definition, undefined, state('test', a));
     const raise = classify(definition, state('test', a), state('test', b));
     const lower = classify(definition, state('test', b), state('test', a));
-    if (approval.group === 'observation') {
+    if (approval.group === 'observation' || approval.group === 'bot_operation') {
+      // M15-Q7: a 봇 운영 value enters, changes either way and goes back to 미정 with one admin.
       for (const result of [toUndecided, fromUndecided, raise, lower]) {
-        expect(result).toEqual({ path: 'one_admin', basis: 'observation' });
+        expect(result).toEqual({ path: 'one_admin', basis: approval.group });
       }
       return;
     }

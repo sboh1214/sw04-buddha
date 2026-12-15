@@ -34,7 +34,7 @@ import {
   unwrap,
 } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
-import { LIQUIDITY_LABEL, m15RulesText } from '@/lib/market-liquidity';
+import { LIQUIDITY_LABEL, m15RulesText, supplyCapsText } from '@/lib/market-liquidity';
 import { approveDraft, reviewReasonDraft } from '@/lib/market-review';
 import {
   SEED_OPENING_WAIT_PENDING,
@@ -625,6 +625,12 @@ function LiquidityCell({
       <Text whiteSpace="nowrap" data-testid={`seed-opening-review-${marketId}-m15-rules`}>
         {copy.marketLiquidityM15Rules}: {m15RulesText(liquidity.m15Rules)}
       </Text>
+      {liquidity.m15Rules && (
+        <Text wordBreak="break-word" data-testid={`seed-opening-review-${marketId}-supply-caps`}>
+          {copy.marketLiquiditySupplyCaps}:{' '}
+          {supplyCapsText(liquidity.supplyCaps, liquidity.quantity)}
+        </Text>
+      )}
       <Text color="fg.muted" wordBreak="break-word">
         {fillText(copy.adminSeedOpeningLiquidityReason, { reason: liquidity.reason })}
       </Text>

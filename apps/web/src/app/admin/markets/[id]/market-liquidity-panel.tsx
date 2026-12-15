@@ -14,6 +14,7 @@ import {
 } from '@chakra-ui/react';
 import {
   type MarketLiquiditySettings,
+  type MarketSupplyCaps,
   RELEASE_SETTING_STATUS_LABELS,
   formatCoin,
 } from '@buddha/shared';
@@ -49,6 +50,8 @@ import {
   liquidityReleasesApproval,
   liquidityVersionChanged,
   m15RulesText,
+  standardSupplyCaps,
+  supplyCapsText,
 } from '@/lib/market-liquidity';
 import { isSeedScheduled } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
@@ -76,11 +79,14 @@ export function LiquidityValues({
   settings,
   prefix,
   m15Rules,
+  supplyCaps,
 }: {
   settings: MarketLiquiditySettings;
   prefix: string;
   /** The version's 'M15 운영 규칙' 표시 (#410, ADR-0232), read-only; a row when given. */
   m15Rules?: boolean;
+  /** The version's 공급 상한 (#411, ADR-0235), read-only; a row on a marked version. */
+  supplyCaps?: MarketSupplyCaps;
 }) {
   return (
     <DataList.Root orientation={{ base: 'vertical', md: 'horizontal' }} size="sm">
@@ -105,6 +111,17 @@ export function LiquidityValues({
         >
           <DataList.ItemLabel>{copy.marketLiquidityM15Rules}</DataList.ItemLabel>
           <DataList.ItemValue>{m15RulesText(m15Rules)}</DataList.ItemValue>
+        </DataList.Item>
+      )}
+      {m15Rules === true && supplyCaps !== undefined && (
+        <DataList.Item
+          flexDirection={{ base: 'column', md: 'row' }}
+          data-testid={`${prefix}-supplyCaps`}
+        >
+          <DataList.ItemLabel>{copy.marketLiquiditySupplyCaps}</DataList.ItemLabel>
+          <DataList.ItemValue overflowWrap="anywhere">
+            {supplyCapsText(supplyCaps, settings.quantity)}
+          </DataList.ItemValue>
         </DataList.Item>
       )}
     </DataList.Root>
@@ -168,6 +185,7 @@ export function LiquidityPanelBody({
               settings={current}
               prefix="liquidity-current"
               m15Rules={current.m15Rules}
+              supplyCaps={current.supplyCaps}
             />
           </Stack>
         )}
@@ -215,6 +233,7 @@ export function LiquidityPanelBody({
                   settings={version}
                   prefix={`liquidity-history-${version.version}`}
                   m15Rules={version.m15Rules}
+                  supplyCaps={version.supplyCaps}
                 />
               </Stack>
             ))}
@@ -319,9 +338,11 @@ export function LiquidityDialog({
   // approval (`releaseApproval`), and any later status is stale.
   const [openedStatus] = useState(() => market.status);
   const releases = liquidityReleasesApproval(openedStatus);
+  // The release settings: a first version's suggestions, and for a marked version the supply
+  // caps a save would record now (#411, ADR-0235) — a save recording others is not 'unchanged'.
   const defaults = useQuery({
     queryKey: liquidityDefaultsKey(operatorId),
-    enabled: base === null && operatorId !== undefined,
+    enabled: (base === null || base.m15Rules) && operatorId !== undefined,
     queryFn: async ({ signal }) =>
       unwrap(await api.GET('/api/v1/admin/release-settings', { signal })).data,
   });
@@ -352,7 +373,13 @@ export function LiquidityDialog({
     market.liquidity.current?.version ?? null,
     baseVersion,
   );
-  const draft = liquidityDraft(text, reason, base, m15Rules);
+  const draft = liquidityDraft(
+    text,
+    reason,
+    base,
+    m15Rules,
+    base?.m15Rules === true ? standardSupplyCaps(defaults.data) : undefined,
+  );
   const mutation = useMutation(
     liquidityWriteOptions({
       client: queryClient,
@@ -461,6 +488,11 @@ export function LiquidityDialog({
           onChange={setM15Rules}
           disabled={form === null || mutation.isPending || changed || operatorId === undefined}
         />
+        {m15Rules && (
+          <Text fontSize="sm" color="fg.muted" data-testid="market-liquidity-supply-caps-hint">
+            {copy.marketLiquiditySupplyCapsHint}
+          </Text>
+        )}
         <ReasonField
           testId="market-liquidity-reason"
           label={copy.marketLiquidityReason}

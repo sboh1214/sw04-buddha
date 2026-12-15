@@ -324,6 +324,15 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
               testId="seed-opening-prepare-m15-rules"
               hint={copy.adminSeedOpeningM15RulesHint}
             />
+            {m15Rules && (
+              <Text
+                fontSize="sm"
+                color="fg.muted"
+                data-testid="seed-opening-prepare-supply-caps-hint"
+              >
+                {copy.marketLiquiditySupplyCapsHint}
+              </Text>
+            )}
             <ReasonField
               testId="seed-opening-prepare-reason"
               label={copy.adminMarketReviewReason}

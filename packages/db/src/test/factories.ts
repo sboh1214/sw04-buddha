@@ -1386,6 +1386,22 @@ export async function setReleaseSetting(db: Db, input: SetReleaseSettingInput) {
   });
 }
 
+/**
+ * The two supply caps' standard values (#411, ADR-0235) as 시험값: a marked liquidity version
+ * saved after this records them (`setMarketLiquidity`).
+ */
+export async function setSupplyCapStandards(
+  db: Db,
+  input: { adminId: string; increase: number; decrease: number },
+) {
+  for (const [key, value] of [
+    ['market_maker.default_supply_increase_cap', input.increase],
+    ['market_maker.default_supply_decrease_cap', input.decrease],
+  ] as const) {
+    await setReleaseSetting(db, { adminId: input.adminId, key, value, status: 'test' });
+  }
+}
+
 export interface CreateMediaInput {
   ownerId: string;
   /** Default: image/webp. */

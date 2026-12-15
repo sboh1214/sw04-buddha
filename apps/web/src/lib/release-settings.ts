@@ -363,6 +363,7 @@ export function releaseSettingSchemaHint(valueSchema: ValueSchema): string {
  */
 export function releaseSettingApprovalSummary(rule: ReleaseSettingApprovalRule): string {
   if (rule.group === 'observation') return copy.adminReleaseSettingRuleObservation;
+  if (rule.group === 'bot_operation') return copy.adminReleaseSettingRuleBotOperation;
   if (rule.group === 'order_intake') return copy.adminReleaseSettingRuleIntake;
   if (rule.group === 'retention') return copy.adminReleaseSettingRuleRetention;
   if (rule.stage !== undefined) return copy.adminReleaseSettingRuleStage;
@@ -378,6 +379,7 @@ export const RELEASE_SETTING_BASIS_TEXT: Readonly<Record<ReleaseSettingChangeBas
   approved_target: copy.adminReleaseSettingBasisApprovedTarget,
   status_only: copy.adminReleaseSettingBasisStatusOnly,
   observation: copy.adminReleaseSettingBasisObservation,
+  bot_operation: copy.adminReleaseSettingBasisBotOperation,
   intake_open: copy.adminReleaseSettingBasisIntakeOpen,
   intake_close: copy.adminReleaseSettingBasisIntakeClose,
   undecided_stop: copy.adminReleaseSettingBasisUndecidedStop,

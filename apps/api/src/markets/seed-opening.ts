@@ -17,6 +17,7 @@ import {
   missingOpenItems,
   seedOpeningCloseLeadOk,
   serializeCoinAmount,
+  supplyCapsOf,
   validateMarket,
   type AdminAccountActor,
   type AdminSeedOpeningBatch,
@@ -679,6 +680,25 @@ const requesterProfile = alias(profiles, 'seed_opening_requester');
 const creatorProfile = alias(profiles, 'seed_opening_creator');
 const sameCondition = alias(markets, 'seed_opening_same_condition');
 
+/** A review row's liquidity version as the API shows it: Coin as strings, the caps a pair. */
+function liquidityOf<
+  T extends {
+    budgetCoin: bigint;
+    maxLossCoin: bigint;
+    supplyIncreaseCap: number | null;
+    supplyDecreaseCap: number | null;
+  },
+>(liquidity: T | null) {
+  if (liquidity === null) return null;
+  const { supplyIncreaseCap, supplyDecreaseCap, ...rest } = liquidity;
+  return {
+    ...rest,
+    budgetCoin: serializeCoinAmount(liquidity.budgetCoin),
+    maxLossCoin: serializeCoinAmount(liquidity.maxLossCoin),
+    supplyCaps: supplyCapsOf({ supplyIncreaseCap, supplyDecreaseCap }),
+  };
+}
+
 /**
  * `GET /admin/seed-opening/batches/:batchId/reviews`: the batch's pending reviews of markets in
  * REVIEW, the oldest submission first over `(requested_at, id)` ascending, as the 검수 대기 queue
@@ -732,6 +752,8 @@ export async function listSeedOpeningReviews(
         quantity: marketLiquidityVersions.quantity,
         safetyTicks: marketLiquidityVersions.safetyTicks,
         m15Rules: marketLiquidityVersions.m15Rules,
+        supplyIncreaseCap: marketLiquidityVersions.supplyIncreaseCap,
+        supplyDecreaseCap: marketLiquidityVersions.supplyDecreaseCap,
         reason: marketLiquidityVersions.reason,
       },
       sameConditionCount: sql<number>`(${sameConditionCount})`.mapWith(Number),
@@ -787,14 +809,7 @@ export async function listSeedOpeningReviews(
       createdBy: actor(row.createdBy, row.creatorNickname),
       requestedBy: actor(row.requestedBy, row.requesterNickname),
       requestedAt: row.requestedAt.toISOString(),
-      liquidity:
-        row.liquidity === null
-          ? null
-          : {
-              ...row.liquidity,
-              budgetCoin: serializeCoinAmount(row.liquidity.budgetCoin),
-              maxLossCoin: serializeCoinAmount(row.liquidity.maxLossCoin),
-            },
+      liquidity: liquidityOf(row.liquidity),
       sameConditionCount: row.sameConditionCount,
     })),
     nextCursor:

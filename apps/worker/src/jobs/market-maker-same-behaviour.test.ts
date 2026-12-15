@@ -20,7 +20,13 @@ import {
   setReleaseSetting,
   type TestDb,
 } from '@buddha/db/test';
-import { botRisk, CONTRACT_TERMS, type Outcome, type ReleaseSettingStatus } from '@buddha/shared';
+import {
+  botRisk,
+  CONTRACT_TERMS,
+  sideSupply,
+  type Outcome,
+  type ReleaseSettingStatus,
+} from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { z } from 'zod';
@@ -55,14 +61,19 @@ import { refreshMarketMaker } from './market-maker.js';
 
 /**
  * Per-market and per-quote M15 keys the third variant sets, each with a representative value and
- * the status at which its rule takes effect (승인됨 unless the rule applies at any status): none is
- * registered yet (#410). Each PR that registers one adds it here.
+ * the status at which its rule takes effect (승인됨 unless the rule applies at any status). Each PR
+ * that registers one adds it here.
  */
 const M15_KEY_VALUES: readonly {
   key: string;
   value: unknown;
   status?: Exclude<ReleaseSettingStatus, 'undecided'>;
-}[] = [];
+}[] = [
+  // #411 (ADR-0235): the supply caps' standard values, N07 §5.3's 20 and 100. A marked version
+  // records them at any status but 미정, so the weakest one is set.
+  { key: 'market_maker.default_supply_increase_cap', value: 20, status: 'test' },
+  { key: 'market_maker.default_supply_decrease_cap', value: 100, status: 'test' },
+];
 
 /** The market and settings of each variant; every one must replay the golden trace. */
 const VARIANTS = [
@@ -70,7 +81,7 @@ const VARIANTS = [
   { name: 'M15 표시 · M15 키 미정', m15Rules: true, setKeys: false },
   { name: '표시 없음 · M15 키 값 있음', m15Rules: false, setKeys: true },
 ] as const;
-type Variant = (typeof VARIANTS)[number];
+type Variant = { readonly name: string; readonly m15Rules: boolean; readonly setKeys: boolean };
 
 const GOLDEN_URL = new URL('./market-maker-same-behaviour.golden.json', import.meta.url);
 /**
@@ -156,6 +167,7 @@ interface Step {
   book: string;
 }
 type Trace = Step[];
+type Snapshot = Extract<Awaited<ReturnType<typeof readMarketMakerRiskSnapshot>>, { kind: 'ready' }>;
 
 interface Run {
   /** A member buys `qty` of `outcome` IOC at 99 (가격 보호 caps it), then the bot refreshes. */
@@ -227,7 +239,11 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
       await setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
   });
 
-  async function trace(scenario: (run: Run) => Promise<void>, variant: Variant): Promise<Trace> {
+  async function trace(
+    scenario: (run: Run) => Promise<void>,
+    variant: Variant,
+    onStep?: (snapshot: Snapshot) => void,
+  ): Promise<Trace> {
     if (variant.setKeys) {
       for (const { key, value, status = 'approved' } of M15_KEY_VALUES)
         await setReleaseSetting(t.db, { adminId, key, value, status });
@@ -249,6 +265,7 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
     const record = async (step: string, cycle: string, member?: string) => {
       const snapshot = await readMarketMakerRiskSnapshot(t.db, market.id);
       if (snapshot.kind !== 'ready') throw new Error(`MM snapshot ${snapshot.kind}`);
+      onStep?.(snapshot);
       const risk = botRisk(snapshot.book, snapshot.liveOrders, LIMITS, CONTRACT_TERMS);
       const book = (await readLiveBook(t.db, market.id))
         .filter((order) => order.owner.id === snapshot.ownerId)
@@ -327,4 +344,44 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
     }
     expect(steps).toEqual(golden!.scenarios[name]);
   });
+
+  /*
+   * #411 (ADR-0235): the caps' own behaviour on a marked market whose version took the standard
+   * values (M15_KEY_VALUES' 20 and 100) — not the golden. Through the same members' buys, at every
+   * step each side of the bot's live book holds at most 20 risk-increasing and 100 risk-decreasing
+   * contracts (`sideSupply`; the cycle leaves no cancel pending), and the plan leaves the version's
+   * 호가 단계 (5) and 기본 물량 (20) behind somewhere: a side past 20 contracts or 5 prices.
+   */
+  it.each([
+    'members buy YES until the bot halts on that side, then NO back',
+    'members buy NO until the bot halts on that side, then YES back',
+  ])(
+    'caps a marked market’s supply per side at 20 risk-increasing and 100 risk-decreasing — %s',
+    async (name) => {
+      let widest = { contracts: 0, prices: 0 };
+      const steps = await trace(
+        SCENARIOS[name]!,
+        { name: 'M15 표시 · 공급 상한', m15Rules: true, setKeys: true },
+        (snapshot) => {
+          const supply = sideSupply(snapshot.book, snapshot.liveOrders, CONTRACT_TERMS);
+          for (const side of ['yesBids', 'noBids'] as const) {
+            expect(supply[side].increasing).toBeLessThanOrEqual(20);
+            expect(supply[side].decreasing).toBeLessThanOrEqual(100);
+          }
+          for (const outcome of ['YES', 'NO'] as const) {
+            const orders = snapshot.liveOrders.filter((order) => order.outcome === outcome);
+            widest = {
+              contracts: Math.max(
+                widest.contracts,
+                orders.reduce((sum, o) => sum + o.qty, 0),
+              ),
+              prices: Math.max(widest.prices, new Set(orders.map((o) => o.priceCoin)).size),
+            };
+          }
+        },
+      );
+      expect(steps).not.toEqual(golden?.scenarios[name]);
+      expect(widest.contracts > SETTINGS.quantity || widest.prices > SETTINGS.levels).toBe(true);
+    },
+  );
 });

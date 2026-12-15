@@ -458,6 +458,12 @@ describe('releaseSettingApprovalSummary (#331)', () => {
     expect(summary('market.dispute_window')).toBe(copy.adminReleaseSettingRuleDisputeWindow);
     expect(summary('market.lead_close_gap')).toBe(copy.adminReleaseSettingRuleNoDirection);
     expect(summary('market_maker.halt_at_bp')).toBe(copy.adminReleaseSettingRuleStage);
+    // 봇 운영 (#411, M15-Q7): one admin with a reason, either way, whatever its '줄이는 방향'.
+    for (const key of [
+      'market_maker.default_supply_increase_cap',
+      'market_maker.default_supply_decrease_cap',
+    ])
+      expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
     // Every basis has its sentence.
     expect(Object.keys(RELEASE_SETTING_BASIS_TEXT)).toEqual([...RELEASE_SETTING_CHANGE_BASES]);
     expect(releaseSettingPathBadge('one_admin')).toBe(copy.adminReleaseSettingPathOneBadge);
@@ -479,6 +485,19 @@ describe('releaseSettingChangePreview (#331)', () => {
     expect(
       releaseSettingChangePreview({ status: 'test', value: '1000' }, start, [start]),
     ).toBeNull();
+  });
+
+  it('previews one admin for a 봇 운영 value raised, lowered or cleared (#411, M15-Q7)', () => {
+    const cap = shipped('market_maker.default_supply_increase_cap', { status: 'test', value: 20 });
+    for (const value of ['10', '30']) {
+      expect(releaseSettingChangePreview({ status: 'test', value }, cap, [cap])).toMatchObject({
+        path: 'one_admin',
+        basis: 'bot_operation',
+      });
+    }
+    expect(
+      releaseSettingChangePreview({ status: 'approved', value: '20' }, cap, [cap]),
+    ).toMatchObject({ path: 'two_admin', basis: 'approved_target' });
   });
 
   it('blocks a two-admin change while the item has a waiting request', () => {

@@ -101,6 +101,7 @@ const review = (
     quantity: 10,
     safetyTicks: 1,
     m15Rules: false,
+    supplyCaps: null,
     reason: LIQUIDITY_REASON,
     ...liquidity,
   },
@@ -317,6 +318,8 @@ describe('AdminSeedOpening', () => {
       copy.adminSeedOpeningM15RulesHint,
     );
     expect(html).not.toContain(copy.marketLiquidityM15RulesHint);
+    // #411 (ADR-0235): the 공급 상한 hint only once the 표시 is checked (e2e seed-opening checks it).
+    expect(byTestId(html, 'seed-opening-prepare-supply-caps-hint')).toBeUndefined();
   });
 
   it('waits for `GET /me` before anything can be pressed', () => {
@@ -394,6 +397,31 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, `seed-opening-review-${MARKET_B}-off-default`)?.text).toBe(
       fillText(copy.adminSeedOpeningLiquidityOffDefault, { fields: LIQUIDITY_LABEL.budgetCoin }),
     );
+  });
+
+  it('shows each marked review’s 공급 상한 as the bot uses it, and no row on an unmarked one (#411)', () => {
+    const UNMARKED = 'dddddddd-0000-4000-8000-000000000004';
+    const caps = { increaseQty: 20, decreaseQty: 100 };
+    const html = drawn(OTHER.id, summary(), [
+      review(MARKET_A, OTHER, { m15Rules: true, quantity: 20, supplyCaps: caps }),
+      review(MARKET_B, PREPARER, { m15Rules: true, quantity: 10, supplyCaps: caps }),
+      review(SOON, OTHER, { m15Rules: true }),
+      review(UNMARKED),
+    ]);
+    const row = (id: string) => byTestId(html, `seed-opening-review-${id}-supply-caps`)?.text;
+    expect(row(MARKET_A)).toBe(
+      `${copy.marketLiquiditySupplyCaps}: YES·NO 쪽마다 위험 증가 20계약 · 위험 감소 100계약, 호가 단계 제한 없음`,
+    );
+    // 기본 물량 10 below the recorded 20: the bot posts at most 10 (ADR-0215 I-4 4).
+    expect(row(MARKET_B)).toBe(
+      `${copy.marketLiquiditySupplyCaps}: YES·NO 쪽마다 위험 증가 10계약 · 위험 감소 100계약, 호가 단계 제한 없음 (위험 증가는 기본 물량까지 — 적힌 상한 20계약)`,
+    );
+    // Marked while either standard value was 미정: none, today's plan.
+    expect(row(SOON)).toBe(
+      `${copy.marketLiquiditySupplyCaps}: ${copy.marketLiquiditySupplyCapsNone}`,
+    );
+    expect(byTestId(html, `seed-opening-review-${UNMARKED}-m15-rules`)).toBeDefined();
+    expect(row(UNMARKED)).toBeUndefined();
   });
 
   it('keeps the reviews drawn under a notice when their read again fails', () => {

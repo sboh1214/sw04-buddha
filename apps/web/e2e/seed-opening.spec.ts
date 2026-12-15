@@ -414,8 +414,12 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       // checks it, for every version 1 of the chunk.
       const m15Rules = prepare.getByTestId('seed-opening-prepare-m15-rules');
       await expect(m15Rules).toHaveAttribute('data-state', 'unchecked');
+      const capsHint = prepare.getByTestId('seed-opening-prepare-supply-caps-hint');
+      await expect(capsHint).toHaveCount(0);
       await m15Rules.click();
       await expect(m15Rules).toHaveAttribute('data-state', 'checked');
+      // #411 (ADR-0235): a marked version records the supply caps' standard values when prepared.
+      await expect(capsHint).toHaveText(copy.marketLiquiditySupplyCapsHint);
       await prepare
         .getByTestId('seed-opening-prepare-reason')
         .fill(`시드 초안을 일괄 개장합니다 ${tag}`);
@@ -452,6 +456,10 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       for (const id of ids) {
         await expect(card.getByTestId(`seed-opening-review-${id}-m15-rules`)).toHaveText(
           `${copy.marketLiquidityM15Rules}: ${copy.marketLiquidityM15RulesOn}`,
+        );
+        // The suite leaves both standard values 미정 (release-settings.spec.ts): no caps.
+        await expect(card.getByTestId(`seed-opening-review-${id}-supply-caps`)).toHaveText(
+          `${copy.marketLiquiditySupplyCaps}: ${copy.marketLiquiditySupplyCapsNone}`,
         );
       }
       const approveSubmit = card.getByTestId('seed-opening-approve-submit');

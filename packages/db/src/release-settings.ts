@@ -51,7 +51,7 @@ export async function getReleaseSetting<T extends ReleaseSettingValue>(
  * Preserve the same registered-definition and value validation as the individual reader.
  */
 export async function getReleaseSettings<T extends ReleaseSettingValue>(
-  executor: Db | Tx,
+  executor: Pick<Db | Tx, 'select'>,
   registry: ReleaseSettingsRegistry,
   definitions: readonly ReleaseSettingDefinition<T>[],
 ): Promise<ReleaseSettingReading<T>[]> {

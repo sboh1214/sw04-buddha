@@ -33,6 +33,7 @@ import {
   createSeedScheduledMarket,
   prepareMarketMakerOpening,
   setReleaseSetting,
+  setSupplyCapStandards,
   TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
@@ -550,7 +551,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       requestedAt: (await requestsFor(market.id))[0]!.requestedAt.toISOString(),
       // The version the request pins, with the reason the prepare recorded it with.
       // Unmarked: the prepare sent no 'M15 운영 규칙' 표시 (#410, ADR-0232).
-      liquidity: { version: 1, ...SETTINGS, m15Rules: false, reason: REASON },
+      liquidity: { version: 1, ...SETTINGS, m15Rules: false, supplyCaps: null, reason: REASON },
       sameConditionCount: 0,
     });
     const paged = (await reviews(third, batchId, '?limit=1')).json<Page<AdminSeedOpeningReview>>();
@@ -630,13 +631,76 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       expect((await snapshot(market.id)).actions.map((action) => action.payload)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            liquidity: { beforeVersion: null, afterVersion: 1, settings: SETTINGS, m15Rules: true },
+            liquidity: {
+              beforeVersion: null,
+              afterVersion: 1,
+              settings: SETTINGS,
+              m15Rules: true,
+              supplyCaps: null,
+            },
           }),
         ]),
       );
     }
     const page = (await reviews(third, batchId)).json<Page<AdminSeedOpeningReview>>();
     expect(page.data.map((review) => review.liquidity?.m15Rules)).toEqual([true, true]);
+  });
+
+  it('records the supply caps’ standard values on each market of a marked chunk only, and its review shows them (#411, ADR-0235)', async () => {
+    // RESET·LAUNCH-CHECKLIST: the two standard values go in before the bulk prepare.
+    await setSupplyCapStandards(t.db, { adminId: second.id, increase: 20, decrease: 100 });
+    const caps = { increaseQty: 20, decreaseQty: 100 };
+    const chunks = [
+      { batchId: randomUUID(), markets: [await seedMarket(), await seedDraft()], m15Rules: true },
+      { batchId: randomUUID(), markets: [await seedMarket()], m15Rules: false },
+    ];
+    for (const { batchId, markets, m15Rules } of chunks) {
+      const res = await prepare(
+        second,
+        batchId,
+        markets.map((market) => market.id),
+        { m15Rules },
+      );
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+      expect(
+        data<SeedOpeningPrepareAnswer>(res).results.every(({ outcome }) => outcome === 'prepared'),
+      ).toBe(true);
+      const supplyCaps = m15Rules ? caps : null;
+      for (const market of markets) {
+        const versions = await t.db
+          .select({
+            version: schema.marketLiquidityVersions.version,
+            increase: schema.marketLiquidityVersions.supplyIncreaseCap,
+            decrease: schema.marketLiquidityVersions.supplyDecreaseCap,
+          })
+          .from(schema.marketLiquidityVersions)
+          .where(eq(schema.marketLiquidityVersions.marketId, market.id));
+        expect(versions).toEqual([
+          {
+            version: 1,
+            increase: supplyCaps?.increaseQty ?? null,
+            decrease: supplyCaps?.decreaseQty ?? null,
+          },
+        ]);
+        expect((await snapshot(market.id)).actions.map((action) => action.payload)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              liquidity: {
+                beforeVersion: null,
+                afterVersion: 1,
+                settings: SETTINGS,
+                m15Rules,
+                supplyCaps,
+              },
+            }),
+          ]),
+        );
+      }
+      const page = (await reviews(third, batchId)).json<Page<AdminSeedOpeningReview>>();
+      expect(page.data.map((review) => review.liquidity?.supplyCaps)).toEqual(
+        markets.map(() => supplyCaps),
+      );
+    }
   });
 
   it('skips, writing nothing, a market it may not take, and says why', async () => {

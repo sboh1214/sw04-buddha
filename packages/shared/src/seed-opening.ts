@@ -7,7 +7,7 @@ import { uuidSchema } from './api/uuid.js';
 import { approvalReasonSchema } from './approvals.js';
 import { INT4_MAX } from './constants.js';
 import { expectedAccountIdSchema } from './expected-account.js';
-import { marketLiquiditySettingsInputSchema } from './market-liquidity.js';
+import { marketLiquiditySettingsInputSchema, marketSupplyCapsSchema } from './market-liquidity.js';
 import { openItemSchema } from './market-open-items.js';
 import {
   isCompleteReviewChecklist,
@@ -382,6 +382,8 @@ export const adminSeedOpeningReviewSchema = z
         safetyTicks: z.number().int(),
         /** Its 'M15 운영 규칙' 표시 (#410, ADR-0232). */
         m15Rules: z.boolean(),
+        /** Its 공급 상한 (#411, ADR-0235). */
+        supplyCaps: marketSupplyCapsSchema,
         reason: z.string(),
       })
       .nullable(),

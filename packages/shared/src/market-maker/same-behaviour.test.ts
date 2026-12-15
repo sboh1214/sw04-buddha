@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { CONTRACT_TERMS } from '../contract.js';
 import type { Outcome, OrderSide } from '../enums.js';
@@ -12,6 +13,10 @@ import {
   type PlannedQuotes,
   type RiskLimits,
 } from './risk.js';
+import type { SupplyCaps } from './supply-caps.js';
+
+/** The N07 §5.3 caps (M15-Q9) the two 공급 상한 표준값 keys would carry. */
+const SUPPLY_CAPS: SupplyCaps = { increaseQty: 20, decreaseQty: 100 };
 
 /*
  * #410 (ADR-0232): the same-behaviour test of the order plan itself. Each golden entry is a bot's
@@ -28,6 +33,11 @@ import {
  * and with a value on an unmarked one — and tests the rule's own plans beside them. A new state
  * is added to the golden from the plan of an unmarked market with every M15 key 미정, which this
  * test holds to the code before #410.
+ *
+ * #411 (ADR-0235) gives the seam the supply caps a marked version carries (`supplyCaps`, from the
+ * two 공급 상한 표준값 keys): 미정 on a marked market is `null`, and an unmarked market never
+ * gets them, so its plan is today's whatever the caps would be. Its own plans are tested in
+ * `supply-caps.test.ts`; here a marked market with the caps only has to plan differently somewhere.
  */
 
 interface GoldenOutput {
@@ -112,23 +122,41 @@ describe('the bot order plan equals the pre-#410 plan (ADR-0232)', () => {
     expect(golden.entries.length).toBeGreaterThanOrEqual(36);
   });
 
-  it.each(
-    golden.entries.flatMap((entry) =>
-      [false, true].map(
-        (m15Rules) => [entry.name, m15Rules ? 'M15 표시' : '표시 없음', entry, m15Rules] as const,
-      ),
-    ),
-  )('%s — %s', (_, __, entry, m15Rules) => {
-    const book = bookOf(entry.input.book);
+  const CASES = [
+    { name: '표시 없음', m15Rules: false, supplyCaps: null },
+    { name: 'M15 표시 · 공급 상한 미정', m15Rules: true, supplyCaps: null },
+    { name: '표시 없음 · 공급 상한 값 있음', m15Rules: false, supplyCaps: SUPPLY_CAPS },
+  ] as const;
+
+  const planOf = (entry: GoldenEntry, m15Rules: boolean, supplyCaps: SupplyCaps | null) => {
     const liveOrders: LiveBotOrder[] = entry.input.liveOrders;
     const { ladder, plan } = planMarketMakerQuotes({
       settings: golden.settings,
-      book,
+      book: bookOf(entry.input.book),
       liveOrders,
       limits: limitsOf(entry.input.limits ?? golden.limits),
       terms: CONTRACT_TERMS,
       m15Rules,
+      supplyCaps,
     });
-    expect(outputOf(ladder, plan, reconcileBotQuotes(plan, liveOrders))).toEqual(entry.output);
+    return outputOf(ladder, plan, reconcileBotQuotes(plan, liveOrders));
+  };
+
+  it.each(
+    golden.entries.flatMap((entry) =>
+      CASES.map(
+        ({ name, m15Rules, supplyCaps }) =>
+          [entry.name, name, entry, m15Rules, supplyCaps] as const,
+      ),
+    ),
+  )('%s — %s', (_, __, entry, m15Rules, supplyCaps) => {
+    expect(planOf(entry, m15Rules, supplyCaps)).toEqual(entry.output);
+  });
+
+  it('plans differently on a marked market with the supply caps (#411)', () => {
+    const differ = golden.entries.filter(
+      (entry) => !isDeepStrictEqual(planOf(entry, true, SUPPLY_CAPS), entry.output),
+    );
+    expect(differ.length).toBeGreaterThan(0);
   });
 });

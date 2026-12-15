@@ -49,6 +49,24 @@ export const marketLiquiditySettingsInputSchema = z
   });
 export type MarketLiquiditySettingsInput = z.infer<typeof marketLiquiditySettingsInputSchema>;
 
+/**
+ * 공급 상한 (#411, ADR-0235; M15-D19): a marked version's caps on each side's risk-increasing and
+ * risk-decreasing bot supply, in contracts. Null when the version has none.
+ */
+export const marketSupplyCapsSchema = z
+  .object({
+    increaseQty: z.number().int().min(1).max(ORDER_QTY_MAX),
+    decreaseQty: z.number().int().min(1).max(ORDER_QTY_MAX),
+  })
+  .strict()
+  .nullable()
+  .meta({
+    id: 'MarketSupplyCaps',
+    description:
+      "공급 상한 (#411, ADR-0235): on a version with the 'M15 운영 규칙' 표시, the most risk-decreasing (`decreaseQty`, ending at neutral) and risk-increasing (`increaseQty` — the bot uses at most `quantity` of it, times the ratio at the reduce stage) contracts the bot keeps on each of YES and NO, every price and pending cancel counted, with no 호가 단계 limit. Recorded from the two standard values when an admin saved the version, and kept by a control version. Null — today's quote plan — on an unmarked version, one saved while either standard value was 미정, and every version before migration 0099.",
+  });
+export type MarketSupplyCaps = z.infer<typeof marketSupplyCapsSchema>;
+
 export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema
   .extend({
     marketId: uuidSchema,
@@ -57,6 +75,7 @@ export const marketLiquidityVersionSchema = marketLiquiditySettingsSchema
       description:
         "'M15 운영 규칙' 표시 (#410, ADR-0232): the version runs M15's per-market and per-quote market maker and realtime rules (`runsM15Rules`). Chosen by an admin with a new version of a draft or a market in review; an OPEN market's control version carries it unchanged. False on every version before migration 0097.",
     }),
+    supplyCaps: marketSupplyCapsSchema,
     reason: z.string(),
     createdAt: z.iso.datetime(),
     createdBy: adminAccountActorSchema,

@@ -8,6 +8,7 @@ import {
   planMarketMakerQuotes,
   reconcileBotQuotes,
   runsM15Rules,
+  supplyCapsOf,
   type Outcome,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
@@ -215,7 +216,7 @@ export async function runMarketMakerCycle(
     snapshot = await readMarketMakerRiskSnapshot(tx, marketId);
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
     // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
-    // liquidity version carries the M15 운영 규칙 표시, and none is built yet.
+    // liquidity version carries the M15 운영 규칙 표시 — the version's supply caps (#411, ADR-0235).
     const { plan: target } = planMarketMakerQuotes({
       settings: config,
       book: snapshot.book,
@@ -223,6 +224,7 @@ export async function runMarketMakerCycle(
       limits: { ...snapshot.limits, ...stages.settings },
       terms: CONTRACT_TERMS,
       m15Rules: runsM15Rules(config),
+      supplyCaps: supplyCapsOf(config),
     });
     const changes = reconcileBotQuotes(target, snapshot.liveOrders);
     // The pure diff can trim a partial remainder; storage only cancels whole orders. Cancel

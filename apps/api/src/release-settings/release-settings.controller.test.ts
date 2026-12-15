@@ -20,6 +20,7 @@ import {
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
+  MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -755,6 +756,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       ORDER_RATE_LIMIT_SETTING.key,
       PRICE_PROTECTION_TICKS_SETTING.key,
       ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map(({ key }) => key),
+      ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map(({ key }) => key),
       MARKET_MAKER_REDUCE_AT_BP_SETTING.key,
       MARKET_MAKER_HALT_AT_BP_SETTING.key,
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
@@ -764,8 +766,9 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       PRICE_ALERT_SETTINGS.intervalHours.key,
       ...retention.map((definition) => definition.key),
     ]);
-    // 39 items (#146, ADR-0183: the two price-alert settings after the launch's 37).
-    expect(RELEASE_SETTINGS.size).toBe(39);
+    // 41 items (#146, ADR-0183: the two price-alert settings after the launch's 37; #411,
+    // ADR-0235: the two supply caps' standard values).
+    expect(RELEASE_SETTINGS.size).toBe(41);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -929,6 +932,22 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
               : field === 'b'
                 ? 'number'
                 : 'integer',
+        }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      })),
+      // #411 (ADR-0235): whole contracts within one order's size, undecided (M15-D6).
+      ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((definition) => ({
+        key: definition.key,
+        label: definition.label,
+        unit: '계약',
+        description: definition.description,
+        valueSchema: expect.objectContaining({
+          type: 'integer',
+          minimum: 1,
+          maximum: 1_000_000,
         }) as unknown,
         status: 'undecided',
         value: null,
