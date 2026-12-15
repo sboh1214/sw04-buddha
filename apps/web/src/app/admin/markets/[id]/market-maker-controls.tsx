@@ -33,6 +33,7 @@ import {
 } from '@/lib/api';
 import { nicknameShown } from '@/lib/account-closure';
 import { formatKst } from '@/lib/datetime';
+import { operationTimeDelta } from '@/lib/market-maker';
 import { readFailed } from '@/lib/query-client';
 import {
   CONTROL_LABEL,
@@ -46,7 +47,10 @@ import {
   type ControlForm,
 } from '@/lib/market-maker-controls';
 import { ReviewDialogShell, ReasonField } from './market-review-dialogs';
-import { CurrentMakerOperation } from '../../market-makers/maker-operation';
+import {
+  CurrentMakerOperation,
+  type ObservedMakerOperation,
+} from '../../market-makers/maker-operation';
 
 type Decision = 'approve' | 'reject' | 'retract';
 type Target =
@@ -212,6 +216,33 @@ function useWrite<T extends ControlResult>(
     controlWriteOptions(client, send, close, sessionChanged, setRefusal, trialMarketId),
   );
   return { mutation, refusal };
+}
+
+/** The maker read checks the market and incident together. A recovered
+ * market may still be paused in the parent detail until its close-time poll.
+ * Trust a newer eligible reading, never an older reading over a fresh pause.
+ * Retry exhaustion itself disables quoting until trial approval. */
+export function trialApprovalSnapshot(
+  market: Pick<AdminMarket, 'status' | 'updatedAt'>,
+  maker: AdminMarketMaker | undefined,
+  observed: ObservedMakerOperation | undefined,
+) {
+  const operation = observed ?? maker?.operation;
+  const open =
+    market.status === 'open' ||
+    (market.status === 'paused' && operationTimeDelta(maker?.operationAsOf, market.updatedAt) > 0);
+  return open &&
+    maker?.runtime &&
+    maker.config?.trialCap &&
+    maker.stageSettings.status === 'ready' &&
+    !maker.readiness.blockers.includes('ledger_hold') &&
+    !maker.readiness.blockers.includes('market_not_open') &&
+    operation?.trialRequired &&
+    operation.incidentKey &&
+    maker.operation?.incidentKey === operation.incidentKey &&
+    (!observed?.controlGeneration || observed.controlGeneration === maker.runtime.controlGeneration)
+    ? maker
+    : undefined;
 }
 
 /** A later poll may withdraw an incident without changing the control generation. */
@@ -507,20 +538,11 @@ export function MarketMakerControlsPanel({ market }: { market: AdminMarket }) {
   const [target, hold] = useHeldForOperator<Target>();
   const allocated = !!maker.data?.runtime && !!maker.data.config;
   const held = maker.data?.readiness.blockers.includes('ledger_hold');
-  const operation = useContext(CurrentMakerOperation) ?? maker.data?.operation;
+  const observed = useContext(CurrentMakerOperation);
+  const operation = observed ?? maker.data?.operation;
+  // Withdrawing the current snapshot also disables confirmation of an open dialog.
   const trial =
-    operator &&
-    allocated &&
-    !maker.isError &&
-    !held &&
-    market.status === 'open' &&
-    maker.data?.stageSettings.status === 'ready' &&
-    operation?.trialRequired &&
-    operation.incidentKey &&
-    maker.data?.operation?.incidentKey === operation.incidentKey &&
-    maker.data.config?.trialCap
-      ? maker.data
-      : undefined;
+    operator && !maker.isError ? trialApprovalSnapshot(market, maker.data, observed) : undefined;
   return (
     <Card.Root data-testid="maker-controls">
       <Card.Header>

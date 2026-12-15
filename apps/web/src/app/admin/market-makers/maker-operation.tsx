@@ -7,8 +7,10 @@ import type { AdminMarketMaker, AdminMarketMakerMetricsListItem } from '@/lib/ap
 import { MARKET_MAKER_STATE_LABEL, marketMakerReason } from '@/lib/market-maker';
 
 type Operation = NonNullable<AdminMarketMaker['operation']>;
-/** Share the operation selected by server observation time with control dialogs. */
-export const CurrentMakerOperation = createContext<Operation | undefined>(undefined);
+/** A newer control may keep the same incident key. Carry the selected
+ * observation's generation so a dialog can reject a stale control snapshot. */
+export type ObservedMakerOperation = Operation & { controlGeneration?: string };
+export const CurrentMakerOperation = createContext<ObservedMakerOperation | undefined>(undefined);
 const states = {
   protected: { label: copy.marketMakerProtected, color: 'orange' },
   trial: { label: copy.marketMakerTrial, color: 'blue' },

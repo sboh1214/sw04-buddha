@@ -6,18 +6,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { CONTROL_KEY, controlDetailKey } from '@/hooks/use-market-maker-controls';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
+import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
 import { ApiError, type AdminMarket, type AdminMarketMaker } from '@/lib/api';
 import { getQueryClient } from '@/lib/query-client';
 import { marketMaker } from '@/test/market-maker';
+import { makerMetrics } from '@/test/market-maker-metrics';
 import { makerControlApproved, makerControlRequest } from '@/test/market-maker-control';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { system } from '@/theme/system';
 import { CurrentMakerOperation } from '../../market-makers/maker-operation';
 import type * as Dialogs from './market-review-dialogs';
+import { MarketMakerPanel } from './market-maker-panel';
 import {
   ControlDecisionDialog,
   MarketMakerControlInbox,
   MarketMakerControlsPanel,
+  trialApprovalSnapshot,
   trialBaseChanged,
 } from './market-maker-controls';
 vi.mock('./market-review-dialogs', async (importOriginal) => {
@@ -105,6 +109,78 @@ describe('control dialog read and stale boundaries', () => {
       expect(byTestId(stopped, 'maker-control-open-resume')?.attributes).not.toHaveProperty(
         'disabled',
       );
+    });
+    it('trusts recovered maker eligibility over a cached pause but never over a newer pause or an active hold', () => {
+      const at = (seconds: number) => new Date(1000 * seconds).toISOString();
+      const paused = { id: maker.marketId, status: 'paused', updatedAt: at(10) } as AdminMarket;
+      const recovered = {
+        ...maker,
+        operationAsOf: at(11),
+        runtime: { ...maker.runtime, desiredEnabled: true },
+        operation: { ...operation, state: null, fault: null },
+      };
+      const approve = (data: AdminMarketMaker) =>
+        byTestId(
+          renderWithQueries(<MarketMakerControlsPanel market={paused} />, [
+            [['me'], { id: 'admin-b' }],
+            [adminMarketMakerKey(maker.marketId), data],
+          ]),
+          'maker-trial-open',
+        );
+      expect(approve(recovered)?.text).toBe(copy.makerTrialApprove);
+      expect(approve({ ...recovered, operationAsOf: at(9) })).toBeUndefined();
+      expect(approve({ ...recovered, operationAsOf: at(10) })).toBeUndefined();
+      for (const blocker of ['market_not_open', 'ledger_hold'] as const) {
+        const unavailable = { ...recovered, readiness: { blockers: [blocker] } };
+        expect(approve(unavailable)).toBeUndefined();
+        expect(byTestId(controls(unavailable), 'maker-trial-open')).toBeUndefined();
+      }
+      // Exhausting retries disables ordinary quoting. The trial is how the maker recovers.
+      expect(
+        byTestId(controls({ ...maker, readiness: { blockers: ['disabled'] } }), 'maker-trial-open')
+          ?.text,
+      ).toBe(copy.makerTrialApprove);
+    });
+    it('withdraws the dialog snapshot when metrics see the same incident in a later control generation', () => {
+      const market = {
+        id: maker.marketId,
+        status: 'open',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+      } as AdminMarket;
+      const drawPanel = (controlGeneration: string) =>
+        renderWithQueries(
+          <MarketMakerPanel marketId={maker.marketId}>
+            <MarketMakerControlsPanel market={market} />
+          </MarketMakerPanel>,
+          [
+            [['me'], { id: 'admin-b' }],
+            [
+              adminMarketMakerKey(maker.marketId),
+              {
+                ...maker,
+                runtime: { ...maker.runtime, controlGeneration },
+                operationAsOf: '2026-12-10T00:00:02.000Z',
+              },
+            ],
+            [
+              makerMetricsKey('admin-b', maker.marketId),
+              {
+                ...makerMetrics,
+                status: 'open',
+                operation,
+                operationControlGeneration: '2',
+                asOf: '2026-12-10T00:00:01.000Z',
+              },
+            ],
+          ],
+        );
+      expect(byTestId(drawPanel('1'), 'maker-trial-open')).toBeUndefined();
+      expect(byTestId(drawPanel('2'), 'maker-trial-open')?.text).toBe(copy.makerTrialApprove);
+      const current = trialApprovalSnapshot(market, maker, {
+        ...operation,
+        controlGeneration: '2',
+      });
+      expect(trialBaseChanged(maker, current)).toBe(true);
     });
     it('pins the reviewed incident even without a new control generation', () => {
       expect(trialBaseChanged(maker, maker)).toBe(false);
