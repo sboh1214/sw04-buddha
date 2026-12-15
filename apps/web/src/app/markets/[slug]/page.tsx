@@ -13,7 +13,7 @@ import {
   fetchRelatedMarketsPageServer,
   fetchTicksServer,
 } from '@/lib/api.server';
-import { dehydratePublic, relatedMarketsKey } from '@/lib/market-keys';
+import { dehydratePublic, marketKey, relatedMarketsKey } from '@/lib/market-keys';
 import { detailWindowEnd, prefetchRelatedMarkets, seedMarketDetail } from '@/lib/market-ssr';
 import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
@@ -153,6 +153,7 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
             which fails to load in a server component. */}
         <MarketDetail
           marketId={market.id}
+          marketSeedUpdatedAt={queryClient.getQueryState(marketKey(market.id))?.dataUpdatedAt ?? 0}
           now={detailWindowEnd(series)}
           // h2, not h1: `Nav` renders the site name as this document's only h1 on every screen
           // (nav.tsx, since M1), and MY and / both title themselves h2 under it. A second h1
