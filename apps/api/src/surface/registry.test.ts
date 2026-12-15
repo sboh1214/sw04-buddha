@@ -835,6 +835,7 @@ describe('the public API document (static)', () => {
         'incidentKey',
         'state',
         'trial',
+        'trialCapLocked',
         'trialRequired',
       ]);
       expect(objectShapes(schemas[name]), name).toContainEqual(trialUsage);
@@ -874,6 +875,7 @@ describe('the public API document (static)', () => {
               'operation',
               'operationasof',
               'operationcontrolgeneration',
+              'trialcaplocked',
               'trialrequired',
               'trial',
               'trialcap',

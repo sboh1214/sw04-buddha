@@ -87,6 +87,7 @@ export async function refreshMarketMaker(
             outcome: 'error',
             reason: 'runtime_error',
             retryExhausted: retry.attempt >= retry.maxAttempts,
+            ...(retry.retryRunId ? { detail: { retryRunId: retry.retryRunId } } : {}),
             error: messageOf(error instanceof MarketMakerCycleError ? error.cause : error).slice(
               0,
               2_000,
@@ -118,7 +119,10 @@ export async function refreshMarketMaker(
   }
   if (result.outcome === 'skipped') {
     if (result.reason !== 'batch_pending') return result;
-    const { generation, dueAt, delayMs } = result;
+    const { generation, dueAt } = result;
+    // BullMQ applies a relative delay when we enqueue. The commit reply
+    // may have consumed all of the remaining window.
+    const delayMs = Math.max(0, dueAt.getTime() - (await clockTimestamp(db)).getTime());
     // No sleep while holding a market, a DB connection or the active
     // registration. A late or early job always rechecks under lock.
     await enqueue(marketId, generation, { dueAt, delayMs });

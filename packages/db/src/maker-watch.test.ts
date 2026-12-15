@@ -761,6 +761,26 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
     expect(audit.result.facts.watch).toMatchObject({ assets: [] });
   });
 
+  it('uses the deployment result boundary to ignore an earlier pass but recognize a later repair by the old worker', async () => {
+    const oldPass = async (id: string) =>
+      t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      VALUES('market','market:'||${id}::text,${id},'scheduled',true,clock_timestamp(),0,'[]','{}')`);
+    const { id } = await createMarket(t.db);
+    await oldPass(id);
+    const holder = await person();
+    await createPosition(t.db, { marketId: id, userId: holder, outcome: 'YES', qty: 1 });
+    await applyBaseline();
+    const gap: ReconciliationFinding = { code: 'pair_supply', expected: '1', actual: '0' };
+    expect(await filterMakerWatchFindings(t.db, id, [gap])).toEqual([]);
+    await t.db.update(positions).set({ qty: 0 }).where(eq(positions.marketId, id));
+    await oldPass(id);
+    await t.db.update(positions).set({ qty: 1 }).where(eq(positions.marketId, id));
+    const result = await reconcile(id);
+    expect(result.result.facts.watch).toMatchObject({ baseline: [] });
+    expect(await watchAlerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
   it('suppresses only an uninterrupted exact deployment variance, independent of later balanced transfers', async () => {
     const { id: marketId } = await createMarket(t.db);
     const userId = await person();
