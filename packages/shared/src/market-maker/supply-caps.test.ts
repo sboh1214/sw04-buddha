@@ -249,6 +249,27 @@ describe('planCappedBotQuotes (M15-D19, ADR-0235)', () => {
     expect(total(plan(holding(80, 0), [], { settings }).noBids)).toBe(100);
   });
 
+  it('spends Coin released by shortening the first side on the other side', () => {
+    const book = { ...holding(100, 0, 6_450n), invested: 10_680n };
+    const result = plan(book, [], {
+      settings: { b: 200, safetyTicks: 1 },
+      limits: { maxLoss: 10_000n },
+    });
+    expect([total(result.noBids), total(result.yesBids)]).toEqual([100, 20]);
+  });
+
+  it('mirrors the shorter side for a decrease cap below the increase cap', () => {
+    const options = {
+      settings: { b: 200, safetyTicks: 1 },
+      caps: { increaseQty: 20, decreaseQty: 10 },
+    };
+    const yes = plan(holding(1, 0), [], options);
+    const no = plan(holding(0, 1), [], options);
+    expect([total(yes.yesBids), total(yes.noBids)]).toEqual([20, 10]);
+    expect(yes.yesBids).toEqual(no.noBids);
+    expect(yes.noBids).toEqual(no.yesBids);
+  });
+
   it('keeps the risk-increasing ones under the 기본 물량 when the cap is above it (I-4 4)', () => {
     const book = holding(0, 0);
     const capped = plan(book, [], { caps: { increaseQty: 50, decreaseQty: 100 } });

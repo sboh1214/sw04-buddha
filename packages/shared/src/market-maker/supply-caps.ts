@@ -182,8 +182,7 @@ export function planCappedBotQuotes(
         }[risk.stage],
     decreasing: caps.decreaseQty,
   };
-  let reserved = risk.reservedPnl;
-  let freeCoin =
+  const available =
     book.coin -
     pendingCancelOrders
       .filter((o) => o.side === 'buy')
@@ -196,12 +195,15 @@ export function planCappedBotQuotes(
     if (first === undefined) return 0n;
     return worstLoss(addResultPnl(risk.pnl, unitDelta(side, first.priceCoin))) - risk.worstLoss;
   };
-  const order: QuoteDirection[] =
+  const [first, second]: [QuoteDirection, QuoteDirection] =
     firstRise('noBids') < firstRise('yesBids') ? ['noBids', 'yesBids'] : ['yesBids', 'noBids'];
 
   const planned: Record<QuoteDirection, number[]> = { yesBids: [], noBids: [] };
   const pending = { yesBids: 0, noBids: 0 };
-  for (const side of order) {
+  let reserved = risk.reservedPnl;
+  let freeCoin = available;
+  const walk = (side: QuoteDirection, maxNew = Infinity) => {
+    planned[side] = [];
     const curve = quoteUnits(ladder[side]);
     const waiting = pendingCancelPath(side, pendingCancelOrders, terms);
     pending[side] = waiting.length;
@@ -222,7 +224,7 @@ export function planCappedBotQuotes(
       }
       return after.increasing <= budget.increasing && after.decreasing <= budget.decreasing;
     };
-    for (let at = 0; ; at++) {
+    for (let at = 0; planned[side].length < maxNew; at++) {
       const priceCoin = curve[at];
       const ahead = waiting[next];
       if (ahead !== undefined && (priceCoin === undefined || ahead.bidCoin >= priceCoin)) {
@@ -242,7 +244,7 @@ export function planCappedBotQuotes(
       reserved = addResultPnl(reserved, adverseResultPnl(delta));
       freeCoin -= BigInt(priceCoin);
     }
-  }
+  };
 
   // A fill on the opposite side can turn increasing contracts into decreasing ones before the
   // next refresh. With Y YES bids and N NO bids (pending cancels included), at most
@@ -260,13 +262,33 @@ export function planCappedBotQuotes(
       planned[side].length = Math.min(planned[side].length, cap - pending[side]);
     }
   };
-  const d = book.noQty - book.yesQty;
-  guard('yesBids', 'noBids', d);
-  guard('noBids', 'yesBids', -d);
+  const trim = () => {
+    const d = book.noQty - book.yesQty;
+    if (d < 0) {
+      guard('noBids', 'yesBids', -d);
+      guard('yesBids', 'noBids', d);
+    } else {
+      guard('yesBids', 'noBids', d);
+      guard('noBids', 'yesBids', -d);
+    }
+  };
+  walk(first);
+  walk(second);
+  const before = planned[first].length;
+  trim();
+  if (planned[first].length < before) {
+    // Re-spend the released Coin and loss allowance on the second side. The first is now
+    // bounded either by the decrease cap itself or by untrimmable opposite pending orders.
+    reserved = risk.reservedPnl;
+    freeCoin = available;
+    walk(first, planned[first].length);
+    walk(second);
+    trim();
+  }
   return {
     stage: risk.stage,
     overLimit,
-    first: order[0]!,
+    first,
     yesBids: quoteLevelsOf(planned.yesBids),
     noBids: quoteLevelsOf(planned.noBids),
   };
