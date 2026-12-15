@@ -14,7 +14,7 @@ import { makerMetricsRow, makerOverview } from '@/test/market-maker-metrics';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { AdminMarketMakersScreen, MakerMetricsRow } from './admin-market-makers';
 import { MakerLimits, ReservedLossMeter } from './console-metrics';
-import { consoleActions, consoleSnapshot } from './console-actions';
+import { consoleActions, consoleDialogState, consoleSnapshot } from './console-actions';
 
 if (makerMetricsRow.risk.kind !== 'ready') throw new Error('Expected ready risk');
 const risk = { ...makerMetricsRow.risk, stage: 'normal' as const, stageStatus: 'ready' as const };
@@ -31,7 +31,7 @@ const row: Row = {
   risk,
   operation: protectedBot,
   operationControlGeneration: '1',
-  runtime: { state: 'ready', desiredEnabled: true, reason: null },
+  runtime: { controlGeneration: '1', state: 'ready', desiredEnabled: true, reason: null },
 };
 const maker: AdminMarketMaker = {
   ...marketMaker,
@@ -41,12 +41,17 @@ const maker: AdminMarketMaker = {
 const stopped: Row = {
   ...row,
   operation: { state: 'manual_stop', trialRequired: false, fault: null },
-  runtime: { desiredEnabled: false, state: 'stopped', reason: 'operator_stopped' },
+  runtime: {
+    controlGeneration: '1',
+    desiredEnabled: false,
+    state: 'stopped',
+    reason: 'operator_stopped',
+  },
 };
 const operator = 'admin';
 const seed = (rows: Row[]) =>
   [
-    [['me'], { id: operator }],
+    [['me'], { id: operator, profile: { role: 'admin' } }],
     [makerOverviewKey(operator), makerOverview],
     [
       makerMetricsListKey(operator),
@@ -282,6 +287,60 @@ describe('bot console (#428)', () => {
     const legacy = { ...row, operation: undefined, operationControlGeneration: undefined };
     expect(consoleSnapshot({ row: legacy, action: 'stop' }, legacy, marketMaker)).toBeDefined();
   });
+
+  it('pins the legacy generation even after a stop/resume restores the same state', () => {
+    const legacy = { ...row, operation: undefined, operationControlGeneration: undefined };
+    const target = { row: legacy, action: 'stop' as const };
+    const later = { ...marketMaker, runtime: { ...marketMaker.runtime!, controlGeneration: '3' } };
+    expect(consoleSnapshot(target, legacy, marketMaker)).toBe(marketMaker);
+    expect(consoleSnapshot(target, legacy, later)).toBeUndefined();
+    expect(
+      consoleSnapshot(target, { ...legacy, runtime: later.runtime }, marketMaker),
+    ).toBeUndefined();
+    const unpinned = { ...legacy, runtime: { ...legacy.runtime!, controlGeneration: '' } };
+    expect(consoleActions(unpinned)).toEqual([]);
+    expect(
+      consoleSnapshot({ row: unpinned, action: 'stop' }, unpinned, marketMaker),
+    ).toBeUndefined();
+  });
+  it('accepts stopping a paused bot only when both market readings still indicate paused', () => {
+    const paused = { ...row, status: 'paused' as const };
+    const blocked: AdminMarketMaker = { ...maker, readiness: { blockers: ['market_not_open'] } };
+    expect(consoleSnapshot({ row, action: 'stop' }, row, blocked)).toBeUndefined();
+    expect(consoleSnapshot({ row: paused, action: 'stop' }, paused, maker)).toBeUndefined();
+    expect(consoleSnapshot({ row: paused, action: 'stop' }, paused, blocked)).toBe(blocked);
+  });
+
+  it.each(['trial', 'stop'] as const)(
+    'drops the %s reason on a changed reading even if the other query failed',
+    (action) => {
+      const target = { row, action };
+      const fault = { ...protectedBot, state: 'fault' as const, fault: 'assets' as const };
+      const initial = consoleDialogState(target, row, maker, undefined);
+      expect(initial).toEqual({ base: maker, snapshot: maker });
+      const blocked = { base: maker, snapshot: undefined };
+      expect(consoleDialogState(target, undefined, maker, initial.base)).toEqual(blocked);
+      expect(consoleDialogState(target, row, undefined, initial.base)).toEqual(blocked);
+      expect(consoleDialogState(target, undefined, undefined, initial.base)).toEqual(blocked);
+      const discarded = { base: undefined, snapshot: undefined };
+      expect(
+        consoleDialogState(target, { ...row, operation: fault }, undefined, initial.base),
+      ).toEqual(discarded);
+      expect(
+        consoleDialogState(target, undefined, { ...maker, operation: fault }, initial.base),
+      ).toEqual(discarded);
+      expect(consoleDialogState(target, null, maker, initial.base)).toEqual(discarded);
+      expect(
+        consoleDialogState(
+          target,
+          undefined,
+          { ...maker, readiness: { blockers: ['market_not_open'] } },
+          initial.base,
+        ),
+      ).toEqual(discarded);
+      expect(consoleDialogState(target, row, undefined, discarded.base)).toEqual(discarded);
+    },
+  );
 
   it('requires healthy assets for stop, but does not require stage settings to stop', () => {
     const assets = {

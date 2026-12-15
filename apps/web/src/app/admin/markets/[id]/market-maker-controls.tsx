@@ -60,7 +60,7 @@ import {
 import { nicknameShown } from '@/lib/account-closure';
 import { formatKst } from '@/lib/datetime';
 import { operationTimeDelta } from '@/lib/market-maker';
-import { readFailed } from '@/lib/query-client';
+import { isAccessRefusal, readFailed } from '@/lib/query-client';
 import {
   CONTROL_LABEL,
   CONTROL_EFFECT,
@@ -219,6 +219,7 @@ export function controlWriteOptions<T extends ControlResult>(
   setRefusal: (message: string | null) => void,
   refreshMarketId?: string,
   directAction?: TrialAction | ImmediateAction,
+  onDenied?: () => void,
 ): MutationOptions<T, unknown, string> {
   return {
     ...(directAction ? immediateMakerWrite(send) : { mutationFn: send, retry: false }),
@@ -246,6 +247,9 @@ export function controlWriteOptions<T extends ControlResult>(
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
       if (error instanceof MakerControlOffline) return setRefusal(copy.makerControlOffline);
       sessionChanged(error);
+      // Console approvals must be chosen afresh after an access refusal,
+      // even if all following reads fail or the role is restored immediately.
+      if (onDenied && isAccessRefusal(error)) return onDenied();
       const failure = controlFailure(error);
       if (failure.close) {
         toaster.create({ type: 'error', title: failure.message });
@@ -287,6 +291,7 @@ function useWrite<T extends ControlResult>(
   close: () => void,
   refreshMarketId?: string,
   directAction?: TrialAction | ImmediateAction,
+  onDenied?: () => void,
 ) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
@@ -300,6 +305,7 @@ function useWrite<T extends ControlResult>(
       setRefusal,
       refreshMarketId,
       directAction,
+      onDenied,
     ),
   );
   return { mutation, refusal };
@@ -398,12 +404,14 @@ export function expansionBaseChanged(
 
 export function TrialDialog({
   notice,
+  onDenied,
   base,
   action,
   current,
   onClose,
 }: {
   notice?: ReactNode;
+  onDenied?: () => void;
   base: AdminMarketMaker;
   action: TrialAction;
   current: AdminMarketMaker | undefined;
@@ -450,6 +458,7 @@ export function TrialDialog({
     onClose,
     base.marketId,
     action,
+    onDenied,
   );
   const stale =
     changed || (expand && isApiError(mutation.error, 'MARKET_MAKER_CONTROL_NOT_ALLOWED'));
@@ -547,10 +556,12 @@ export function RequestDialogBody({
   onClose,
   current,
   notice,
+  onDenied,
   blocked = false,
 }: RequestDialogProps & {
   current: ReturnType<typeof useAdminMarketMaker>;
   notice?: ReactNode;
+  onDenied?: () => void;
   blocked?: boolean;
 }) {
   const operator = useOperatorId();
@@ -605,6 +616,7 @@ export function RequestDialogBody({
     onClose,
     immediate ? base.marketId : undefined,
     immediate ? action : undefined,
+    onDenied,
   );
   const field = (key: keyof ControlForm, label: string, type = 'text', disabled = false) => (
     <Field.Root key={key}>
