@@ -456,6 +456,18 @@ export async function trialExpansionSignal(
   book: BotBook,
   performedAt: Date,
 ) {
+  return (await pendingTrialSignal(tx, marketId, book, performedAt)) !== null;
+}
+
+/** Trial decisions share the intake's priority, without consuming the
+ * loss timer before protection is actually entered. The caller pins the
+ * policy under the market lock before reading the database clock. */
+export async function pendingTrialSignal(
+  tx: Tx,
+  marketId: string,
+  book: BotBook,
+  performedAt: Date,
+): Promise<'cumulative_risk' | 'directional_flow' | null> {
   const { flow, loss } = await policyOf(tx, RELEASE_SETTINGS);
   const [row] = loss
     ? await tx
@@ -464,8 +476,8 @@ export async function trialExpansionSignal(
         .where(and(eq(windows.marketId, marketId), samePolicy(loss)))
     : [];
   const deadline = row && loss ? lossDeadline(book, row.since, loss) : null;
-  return (
-    (deadline != null && performedAt.getTime() >= deadline) ||
-    (!!flow && (await biasedMarkets(tx, [marketId], performedAt, flow)).length > 0)
-  );
+  if (deadline != null && performedAt.getTime() >= deadline) return 'cumulative_risk';
+  if (flow && (await biasedMarkets(tx, [marketId], performedAt, flow)).length > 0)
+    return 'directional_flow';
+  return null;
 }

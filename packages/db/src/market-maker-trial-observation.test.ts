@@ -25,6 +25,7 @@ import { readPublicBookSnapshot } from './order-book.js';
 import { readPublicBestAsks } from './public-best-asks.js';
 import { placeOrder } from './orders.js';
 import {
+  marketMakerLossWindows as lossWindows,
   marketMakerProtectionEvents as events,
   marketMakerTrialObservations as windows,
 } from './schema/index.js';
@@ -36,7 +37,8 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { checkOrderInvariants, openOrderIntake, placeTestOrder, tradeOnce } from './test/orders.js';
-import { clockTimestamp } from './tx-helpers.js';
+import { waitForLockWaiter } from './test/wait.js';
+import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())(
   'trial observation starts when the first quote is posted (#421)',
@@ -353,6 +355,74 @@ describe.skipIf(!hasTestDb())(
       expect(await t.db.select().from(windows)).toMatchObject([{ totalQty: 0n, passedAt: null }]);
       expect(await checkOrderInvariants(t.db)).toEqual([]);
     });
+
+    it('rechecks directional flow on a timed-out trial even when the protection tick was skipped', async () => {
+      await set(observation.windowSeconds.key, 1);
+      await approve();
+      await trade('YES', 2);
+      await set(signal.windowSeconds.key, 60);
+      await set(signal.minQty.key, 2);
+      await set(signal.biasBp.key, 10_000);
+      await t.db.execute(sql`SELECT pg_sleep_until(deadline) FROM market_maker_trial_observations`);
+      expect(await checkMarketMakerTrial(t.db, marketId)).not.toBeNull();
+      expect(await t.db.select().from(events).orderBy(desc(events.id)).limit(1)).toMatchObject([
+        { state: 'protected', reason: 'directional_flow' },
+      ]);
+      expect(await checkMarketMakerTrial(t.db, marketId)).toBeNull();
+    });
+
+    it.each(['expired', 'exhausted'])(
+      'a loss signal maturing behind the market lock takes priority over an %s trial',
+      async (when) => {
+        await set(observation.windowSeconds.key, 1);
+        if (when === 'exhausted') await set(observation.biasBp.key, null);
+        await approve();
+        await set(signal.lossCoin.key, 25);
+        await set(signal.holdSeconds.key, 60);
+        await trade('YES', 5);
+        if (when === 'exhausted') {
+          // Neutral after spending 50 + 60 on each pair. The loss remains
+          // above threshold but the trial has no increasing allowance left.
+          await tradeOnce(t.db, marketId, {
+            yesOwner: member,
+            noOwner: bot,
+            qty: 5,
+            priceCoin: 40,
+          });
+          await set(observation.biasBp.key, 4000);
+        } else {
+          // Both signals hold. Cumulative risk takes precedence over flow.
+          await set(signal.windowSeconds.key, 60);
+          await set(signal.minQty.key, 5);
+          await set(signal.biasBp.key, 10_000);
+          await t.db.execute(
+            sql`SELECT pg_sleep_until(deadline) FROM market_maker_trial_observations`,
+          );
+        }
+        expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+        expect(
+          await marketMakerTrialCandidates(t.db, [marketId], await clockTimestamp(t.db)),
+        ).toEqual([marketId]);
+        const { pending } = await t.db.transaction(async (tx) => {
+          await lockMarket(tx, marketId);
+          const pending = checkMarketMakerTrial(t.db, marketId);
+          await waitForLockWaiter(t.db.$client, 'trial tick waiting for the market');
+          await tx
+            .update(lossWindows)
+            .set({ aboveSince: sql`clock_timestamp()-interval '59.990 seconds'` });
+          await tx.execute(
+            sql`SELECT pg_sleep_until(${lossWindows.aboveSince}+interval '60 seconds') FROM ${lossWindows}`,
+          );
+          return { pending };
+        });
+        expect(await pending).not.toBeNull();
+        expect(await t.db.select().from(events).orderBy(desc(events.id)).limit(1)).toMatchObject([
+          { state: 'protected', reason: 'cumulative_risk' },
+        ]);
+        expect(await t.db.select().from(lossWindows)).toEqual([]);
+        expect(await checkOrderInvariants(t.db)).toEqual([]);
+      },
+    );
 
     it('does not credit fills while one criterion is undecided', async () => {
       await set(observation.biasBp.key, null);
