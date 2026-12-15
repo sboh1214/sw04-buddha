@@ -463,7 +463,7 @@ function applyCardTimes(client: QueryClient, roots: readonly QueryKey[], opened:
         return {
           ...row,
           openAt: row.openAt ?? opened.openAt,
-          closeAt: extended ? opened.closeAt : row.closeAt,
+          closeAt: opened.closeAt,
           operatorRecommendation: opened.operatorRecommendation,
         };
       });

@@ -721,6 +721,33 @@ describe('live card asks (#453)', () => {
     },
   );
 
+  it('takes a shorter actual deadline after a status-only promotion from scheduled', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const promoted = { ...latest, openAt: null, closeAt: '2026-10-03T00:00:00.000Z' };
+    const pages = pagesOf([promoted]);
+    client.setQueryData(home, pages);
+    const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(latest));
+    const stop = new QueryObserver(client, {
+      queryKey: home,
+      queryFn: () => Promise.resolve(pages),
+    }).subscribe(() => undefined);
+    try {
+      refresh.opened(ID);
+      await vi.waitFor(() => expect(client.getQueryData(home)).toEqual(pagesOf([latest])));
+      // A normal list refetch is authoritative too, even without a room.
+      client.removeQueries({ queryKey: home });
+      client.setQueryData(home, pages);
+      client.setQueryData(home, pagesOf([latest]));
+      expect(client.getQueryData(home)).toEqual(pagesOf([latest]));
+    } finally {
+      get.mockRestore();
+      stop();
+      refresh.clear();
+      client.clear();
+    }
+  });
+
   it('keeps restored asks on carried pages while respecting an actual omission on the appended page', async () => {
     const client = getQueryClient();
     const initial = pagesOf([card]);
