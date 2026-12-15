@@ -16,13 +16,14 @@ import {
   type RequestMarketMakerControlBody,
   type MARKET_MAKER_CONTROL_REFUSALS,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { findLedgerAccount, lockLedgerAccounts, recordLedgerEntry } from './ledger.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
+import { trialCapLockedSql } from './market-maker-trial-risk.js';
 import { lockMarketMakerStageSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
 import { cancelOrder, prepareMakerOrderStop } from './order-cancel.js';
@@ -35,9 +36,7 @@ import {
   balances,
   marketLiquidityVersions,
   marketMakerControls,
-  marketMakerProtectionEvents,
   marketMakerRuntime,
-  marketMakerTrialObservations,
   markets,
   profiles,
 } from './schema/index.js';
@@ -152,18 +151,10 @@ async function context(
     if (group === 'mixed') refuse('mixed_settings');
     if (group === 'sensitivity' && market.status !== 'paused') refuse('pause_required');
     if (next.trialCap !== config.trialCap) {
-      // Keep the latest trial's signed fill history tied to the approved cap
-      // through a manual stop, observation pass or return to protection.
-      const event = marketMakerProtectionEvents;
-      const observation = marketMakerTrialObservations;
-      const [latest] = await tx
-        .select({ expansion: observation.expansionActionId })
-        .from(event)
-        .leftJoin(observation, eq(observation.trialId, event.id))
-        .where(and(eq(event.marketId, marketId), eq(event.state, 'trial')))
-        .orderBy(desc(event.id))
-        .limit(1);
-      if (latest?.expansion === null) refuse('trial_locked');
+      const { rows } = await tx.execute<{ locked: boolean }>(
+        sql`SELECT ${trialCapLockedSql(marketId)} AS locked`,
+      );
+      if (rows[0]!.locked) refuse('trial_locked');
     }
   }
   return { market, config, runtime, next };
@@ -344,7 +335,8 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       source: 'manual',
       actorId: approval.decidedBy,
     });
-    if (!checked.result.passed || checked.hold) refuse('reconciliation');
+    if (!checked.result.passed || checked.hold || checked.systemPause !== null)
+      refuse('reconciliation');
   }
   const at = await clockTimestamp(tx);
   if (at >= current.market.closeAt) refuse('close_passed');

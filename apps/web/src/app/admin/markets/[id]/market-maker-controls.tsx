@@ -68,6 +68,7 @@ import {
   controlForm,
   controlDraft,
   reviewMakerSettings,
+  trialCapLocked,
   controlStanding,
   controlBaseChanged,
   controlFailure,
@@ -536,8 +537,7 @@ function RequestDialog({
   const action = target.action;
   const switching = action === 'stop' || action === 'resume';
   const immediate = switching || action === 'settings';
-  const trialLocked =
-    !!operation?.trial || operation?.state === 'trial' || !!current.data?.operation?.trial;
+  const trialLocked = trialCapLocked(base.operation, operation, current.data?.operation);
   const review =
     action === 'settings' ? reviewMakerSettings(base, form, status, trialLocked) : undefined;
   const draft = controlDraft(base, action, form, operator, review);

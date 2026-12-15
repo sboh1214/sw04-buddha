@@ -645,6 +645,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       );
       expect(maker.operation).toEqual({
         state: 'trial',
+        trialCapLocked: true,
         trialRequired: false,
         fault: null,
         trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
@@ -682,7 +683,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         expect(read.body).toContain(marketId);
         expect(read.body).not.toContain(body.incidentKey);
         expect(read.body).not.toMatch(
-          /"(operation|trialRequired|incidentKey|trial|trialCap)"|PRIVATE_TRIAL_APPROVAL/,
+          /"(operation|trialRequired|incidentKey|trial|trialCap|trialCapLocked)"|PRIVATE_TRIAL_APPROVAL/,
         );
       }
     });

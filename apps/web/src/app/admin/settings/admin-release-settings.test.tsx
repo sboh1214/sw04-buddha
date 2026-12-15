@@ -8,7 +8,7 @@ import {
   type ReleaseSettingChangeRequest,
 } from '@/lib/api';
 import { byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { AdminReleaseSettings } from './admin-release-settings';
+import { AdminReleaseSettings, SettingApplyNotice } from './admin-release-settings';
 
 /**
  * 출시 설정 screen, 묶음별 승인 (#331, ADR-0175): the rule line of each item, the waiting-request
@@ -106,6 +106,43 @@ const draw = (
   ]);
 
 describe('출시 설정 screen, 묶음별 승인 (#331, ADR-0175)', () => {
+  it.each([
+    'realtime.bot_order_ttl_seconds',
+    'realtime.bot_order_renew_seconds',
+    'realtime.recalc_batch_ms',
+  ])('warns before editing and approving %s even at the same numeric value (#426)', (key) => {
+    const approval = {
+      ...request,
+      key,
+      before: { status: 'test', value: 10 },
+      after: { status: 'approved', value: 10 },
+    } as const;
+    const item = shipped(key, { ...approval.before, pendingRequest: approval });
+    expect(item.description).toContain('기존 봇 주문은 취소');
+    const edit = renderWithQueries(<SettingApplyNotice settingKey={key} />);
+    const decision = draw([item], [approval], 'admin-b');
+    for (const html of [edit, decision]) {
+      const warning = byTestId(html, 'release-setting-timing-warning')?.text;
+      expect(warning).toContain('기존 봇 주문이 취소');
+      expect(warning).toContain('대기 순서를 잃습니다');
+      expect(warning).toContain('승인된 값을 변경·해제');
+      expect(html).not.toContain(copy.adminReleaseSettingApplyNotice);
+    }
+    expect(decision.indexOf('release-setting-timing-warning')).toBeLessThan(
+      decision.indexOf('release-setting-request-approve'),
+    );
+  });
+
+  it('keeps the ordinary notice for unrelated changes and omits timing warnings at approval', () => {
+    const { key } = request;
+    expect(renderWithQueries(<SettingApplyNotice settingKey={key} />)).toContain(
+      copy.adminReleaseSettingApplyNotice,
+    );
+    expect(draw([shipped(key)], [request], 'admin-b')).not.toContain(
+      'release-setting-timing-warning',
+    );
+  });
+
   it('shows the Claude exception, the other approval rules and each waiting request', () => {
     const html = draw(
       [

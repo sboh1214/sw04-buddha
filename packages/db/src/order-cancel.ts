@@ -382,21 +382,22 @@ async function lockOwnerOrders(
   ownerId: string,
   options: { wait?: 'wait' | 'nowait' },
   makerStop: boolean,
+  makerMarkets?: readonly string[],
 ): Promise<LockedOrders> {
+  // Both reads must use the same scope. A timing change must never acquire
+  // another market key (in particular an unmarked one) after its first scan.
+  const liveOrders = and(
+    eq(orders.userId, ownerId),
+    LIVE,
+    makerMarkets && inArray(orders.marketId, [...makerMarkets]),
+  );
   const marketIds = (
-    await tx
-      .selectDistinct({ marketId: orders.marketId })
-      .from(orders)
-      .where(and(eq(orders.userId, ownerId), LIVE))
+    await tx.selectDistinct({ marketId: orders.marketId }).from(orders).where(liveOrders)
   )
     .map((row) => row.marketId)
     .sort();
   await lockMarkets(tx, marketIds, { ...options, batch: makerStop });
-  const rows = await tx
-    .select()
-    .from(orders)
-    .where(and(eq(orders.userId, ownerId), LIVE))
-    .orderBy(asc(orders.arrivalSeq));
+  const rows = await tx.select().from(orders).where(liveOrders).orderBy(asc(orders.arrivalSeq));
   const locked = new Set(marketIds);
   const stray = rows.find((row) => !locked.has(row.marketId));
   if (stray !== undefined) {
@@ -480,12 +481,13 @@ async function lockOwnerOrders(
   return { [LOCKED]: true, scope: { kind: 'account', ownerId }, markets };
 }
 
-/** #422. Called under the exclusive supply lock. No new maker order can
- * arrive while we take all market keys, then holder locks. The closure runs
- * in this transaction after the setting has been changed and verified. */
-export async function prepareMakerOrderStop(tx: Tx) {
+/** #422, #426. The exclusive supply lock fences new maker orders while we
+ * take market keys, then holder locks. A global stop covers every market.
+ * A timing change supplies its already locked subset of marked markets.
+ * Run the closure within this transaction, using the clock after locking. */
+export async function prepareMakerOrderStop(tx: Tx, marketIds?: readonly string[]) {
   const owner = await marketMakerAccountId(tx);
-  const locked = owner ? (await lockOwnerOrders(tx, owner, {}, true)).markets : [];
+  const locked = owner ? (await lockOwnerOrders(tx, owner, {}, true, marketIds)).markets : [];
   const active = locked.filter((entry) => !entry.held);
   const ids = active.map((entry) => entry.marketId);
   const heldMarkets = locked.length - active.length;

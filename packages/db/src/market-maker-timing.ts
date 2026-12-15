@@ -5,7 +5,7 @@ import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { assertMarketMakerControlAdmin, MarketMakerControlError } from './market-maker-control.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { requestMarketMakerRefresh } from './market-maker-runtime.js';
-import { cancelOrder } from './order-cancel.js';
+import { prepareMakerOrderStop } from './order-cancel.js';
 import { runMarketReconciliation } from './reconciliation-audit.js';
 import {
   marketLiquidityVersions as versions,
@@ -66,7 +66,7 @@ export async function reconcileMakerTimingMarkets(
   if (!locked.marketIds.length) return [];
   const owner = await marketMakerAccountId(tx);
   // Re-read both membership and live orders after all lock waits. An order
-  // already past its expiry still has a lock until cancelOrder expires it.
+  // already past its expiry still has a lock until the batch expires it.
   const rows = await tx
     .select({
       marketId: markets.id,
@@ -82,7 +82,8 @@ export async function reconcileMakerTimingMarkets(
     .leftJoin(runtime, eq(runtime.marketId, markets.id))
     .where(and(markedTrading, inArray(markets.id, [...locked.marketIds])))
     .orderBy(markets.id);
-  const updates: MakerTimingRefresh[] = [];
+  const targets: string[] = [];
+  let expectedOrders = 0;
   const now = await clockTimestamp(tx);
   for (const row of rows) {
     const { marketId } = row;
@@ -101,25 +102,32 @@ export async function reconcileMakerTimingMarkets(
       sql`SELECT public.market_maker_control_assets_valid(${marketId}::uuid) AS valid`,
     );
     if (!evidence[0]?.valid) throw new MarketMakerControlError('assets');
-    for (const order of risk.liveOrders) {
-      const result = await cancelOrder(tx, {
-        ownerId: risk.ownerId,
-        orderId: order.id,
-        reason: 'by_owner',
-      });
-      if (result.kind !== 'cancelled') throw new MarketMakerControlError('assets');
-    }
+    targets.push(marketId);
+    expectedOrders += risk.liveOrders.length;
+  }
+  if (!targets.length) return [];
+
+  // Release every remaining bid and ask in one batch before any market
+  // audit. An incomplete release or newly held book aborts the whole change.
+  const endOrders = await prepareMakerOrderStop(tx, targets);
+  const released = await endOrders(await clockTimestamp(tx));
+  if (released.heldMarkets) throw new MarketMakerControlError('held');
+  if (released.cancelledOrders !== expectedOrders) throw new MarketMakerControlError('assets');
+  const changed = new Set(released.changedMarketIds);
+  const updates: MakerTimingRefresh[] = [];
+  for (const marketId of targets) {
     const checked = await runMarketReconciliation(tx, marketId, {
       source: 'manual',
       actorId: adminId,
     });
-    if (!checked.result.passed || checked.hold) throw new MarketMakerControlError('reconciliation');
+    if (!checked.result.passed || checked.hold || checked.systemPause !== null)
+      throw new MarketMakerControlError('reconciliation');
     const refresh = await requestMarketMakerRefresh(tx, marketId);
     if (!refresh) throw new MarketMakerControlError('assets');
     updates.push({
       marketId,
       generation: refresh.generation,
-      bookChanged: risk.liveOrders.length > 0,
+      bookChanged: changed.has(marketId),
     });
   }
   return updates;

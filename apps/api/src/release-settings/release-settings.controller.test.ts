@@ -857,6 +857,16 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       return pending.request!.id;
     }
 
+    it('submits a timing proposal without locking live markets until approval (#426)', async () => {
+      const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+      await t.db.transaction(async (tx) => {
+        await lockMarket(tx, market.id);
+        await propose(ttl, 120);
+        expect(await setting(ttl)).toBeUndefined();
+        expect(await checks()).toEqual([]);
+      });
+    });
+
     it.each([
       { key: ttl, value: 120 },
       { key: renewal, value: 8 },

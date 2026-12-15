@@ -9,6 +9,18 @@ import { sql, type SQLWrapper } from 'drizzle-orm';
 import { isMarketMakerTypeSql } from './account-types.js';
 import { fills } from './schema/index.js';
 
+/** #426. A later incident hides active-trial metrics but does not retire
+ * the approved cap. Only expansion of the latest trial releases it. A
+ * trial without its first observation is also locked. */
+export function trialCapLockedSql(marketId: string) {
+  return sql<boolean>`coalesce((
+    SELECT o.expansion_action_id IS NULL FROM market_maker_protection_events e
+    LEFT JOIN market_maker_trial_observations o ON o.trial_id=e.id
+    WHERE e.market_id=${marketId}::uuid AND e.state='trial'
+    ORDER BY e.id DESC LIMIT 1
+  ),false)`;
+}
+
 /** Only the latest immutable approval can spend capacity. The stored fill
  * cursor is a market-local cut under lockMarket, not a timestamp or the id
  * of a person's order. The public card batch reads these same facts. */
