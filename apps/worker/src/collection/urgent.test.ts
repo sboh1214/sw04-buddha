@@ -356,11 +356,15 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
     const { issueId, market } = await existingDraft();
     const blocked = await article('연구비 지원 사업');
     const interrupted = await article('가을 축제 참가 신청');
+    const completed = await article('도서관 개관 일정');
     const requestId = await enqueue('keyword');
     collect.mockResolvedValueOnce({
-      issueIds: [issueId, blocked.issueId, interrupted.issueId],
+      issueIds: [issueId, blocked.issueId, interrupted.issueId, completed.issueId],
       reason: 'collection_failed',
-      reasons: new Map([[blocked.issueId, 'budget_blocked']]),
+      reasons: new Map([
+        [blocked.issueId, 'budget_blocked'],
+        [completed.issueId, null],
+      ]),
     });
     await run(requestId);
     expect(await receipt(requestId)).toMatchObject({
@@ -369,7 +373,13 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
       reason: 'collection_failed',
     });
     const rows = await t.db.select().from(results);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
+    expect(rows).toContainEqual({
+      requestId,
+      issueId: completed.issueId,
+      generatedMarketId: null,
+      reason: 'insufficient',
+    });
     expect(rows).toContainEqual({ requestId, issueId, generatedMarketId: market.id, reason: null });
     expect(rows).toContainEqual({
       requestId,
@@ -384,7 +394,7 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
       reason: 'collection_failed',
     });
     const queue = await readIssueQueue(t.db);
-    expect(queue.filter((item) => item.urgent)).toHaveLength(3);
+    expect(queue.filter((item) => item.urgent)).toHaveLength(4);
   });
 
   it.each(['rejected', 'discarded', 'requested'] as const)(
