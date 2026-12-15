@@ -33,12 +33,11 @@ export function readOnFirstMount(query: { getObserversCount(): number }) {
 // Per query, so a remount, another panel and a retry share the same
 // ordering decisions. Eviction also forgets every outstanding obligation.
 interface BookState {
-  reading?: { version: number; closeAt: string | undefined };
+  reading?: { version: number; closeAt: string | undefined; equalDelivery?: OrderBook };
   live?: boolean;
   publishing?: OrderBook;
   closingAt?: string;
   waitingForOpen?: boolean;
-  queued?: boolean;
 }
 const books = new WeakMap<object, BookState>();
 function stateFor(query: object) {
@@ -59,26 +58,53 @@ export function noteBookClose(client: QueryClient, marketId: string, closeAt: st
   if (query) stateFor(query).closingAt = closeAt;
 }
 
-// A GET started before the conflict cannot settle it. Let it finish and
-// queue at most one replacement. An intervening resync already does this.
-function reconcile(client: QueryClient, query: Query<OrderBook>) {
-  const state = stateFor(query);
-  if (state.queued) return;
-  state.queued = true;
+// A GET in flight when the conflict occurred cannot settle it. Keep one
+// trailing recovery per query, with the same minimum interval as book signals.
+// Never read on behalf of an evicted query or an inactive panel.
+const recoveries = new WeakMap<
+  object,
+  { queued: boolean; next: number; pending?: Promise<unknown> }
+>();
+const RECOVERY_INTERVAL_MS = 3_000;
+function reconcile<T>(client: QueryClient, query: Query<T>, needed?: () => boolean) {
+  const cadence = recoveries.get(query) ?? { queued: false, next: 0 };
+  // Remember which read predates the *latest* request, including one that
+  // arrived after the timer was armed. A different, later GET covers it.
+  if (query.state.fetchStatus !== 'idle' && query.promise) cadence.pending = query.promise;
+  else delete cadence.pending;
+  if (cadence.queued) return;
+  recoveries.set(query, cadence);
+  cadence.queued = true;
   const read = () => {
-    state.queued = false;
+    cadence.queued = false;
     if (
-      client.getQueryCache().get(query.queryHash) === query &&
-      query.isActive() &&
-      query.state.fetchStatus === 'idle'
+      client.getQueryCache().get(query.queryHash) !== query ||
+      !query.isActive() ||
+      (needed && !needed())
     )
-      void client.refetchQueries(
-        { queryKey: query.queryKey, exact: true },
-        { cancelRefetch: false },
-      );
+      return;
+    // A reconnect may have started while the timer was running. It may
+    // predate the last coalesced conflict. Keep the trailing obligation.
+    if (query.state.fetchStatus !== 'idle') {
+      const pending = query.promise;
+      if (pending && pending === cadence.pending) {
+        cadence.queued = true;
+        void pending.then(read, read);
+      }
+      return;
+    }
+    const now = performance.now();
+    if (now < cadence.next) {
+      cadence.queued = true;
+      setTimeout(read, Math.ceil(cadence.next - now));
+      return;
+    }
+    cadence.next = now + RECOVERY_INTERVAL_MS;
+    void client.refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false });
   };
   const prior = query.state.fetchStatus === 'fetching' && query.promise;
   if (prior) void prior.then(read, read);
+  else if (needed) read();
   else queueMicrotask(read);
 }
 
@@ -135,26 +161,45 @@ export function joinBook(
   const market = client.getQueryData<Market>(marketKey(incoming.marketId));
   const reading = !live && query.state.fetchStatus === 'fetching' ? state.reading : undefined;
   if (held) {
-    const freshRead = reading?.version === query.state.dataUpdateCount;
+    const unchanged = reading?.version === query.state.dataUpdateCount;
+    const delivery = unchanged ? reading?.equalDelivery : undefined;
+    const bound = delivery || held;
+    if (
+      delivery?.readStartedAt &&
+      incoming.asOf &&
+      Date.parse(incoming.asOf) < Date.parse(delivery.readStartedAt)
+    )
+      return held;
+    const freshRead = unchanged && !delivery;
     const newer =
-      held.asOf &&
+      bound.asOf &&
       incoming.readStartedAt &&
-      Date.parse(incoming.readStartedAt) > Date.parse(held.asOf);
+      Date.parse(incoming.readStartedAt) > Date.parse(bound.asOf);
     if (!freshRead && !newer) {
-      if (incoming.readStartedAt && held.readStartedAt) {
+      const crossSource = Boolean(state.live || delivery) !== live;
+      const complete = incoming.readStartedAt && bound.readStartedAt;
+      if (crossSource) {
+        // Identical levels do not prove order. Keep the original window and
+        // source so a later delivery cannot use this tie as an ordering bound.
         if (
-          Boolean(state.live) !== live &&
-          (held.marketRejectReason !== incoming.marketRejectReason ||
-            replaceEqualDeep(held.contracts, incoming.contracts) !== held.contracts)
+          held.marketRejectReason === incoming.marketRejectReason &&
+          replaceEqualDeep(held.contracts, incoming.contracts) === held.contracts
         ) {
-          reconcile(client, query);
-          if (incoming.marketRejectReason !== 'closed') return held;
+          // The levels stayed equal, but a pending GET must still be ordered
+          // against this delivery, independently of the held REST window.
+          if (live && query.state.fetchStatus === 'fetching' && state.reading)
+            state.reading.equalDelivery = incoming;
+          return held;
         }
-      } else {
-        // Mixed deployments may return an undated REST book. A read
-        // overtaken by a delivery cannot undo it even with a later asOf.
-        if (reading && state.live) return held;
-        if (held.asOf && (!incoming.asOf || Date.parse(incoming.asOf) < Date.parse(held.asOf)))
+        reconcile(client, query);
+        // A legacy REST server might be missing one or both bounds. A
+        // subsequent read can settle that race, just like a complete tie.
+        if (
+          incoming.marketRejectReason !== 'closed' &&
+          (complete ||
+            !live ||
+            (held.asOf && (!incoming.asOf || Date.parse(incoming.asOf) < Date.parse(held.asOf))))
+        )
           return held;
       }
     }
@@ -195,12 +240,18 @@ export function applyBookSnapshot(client: QueryClient, event: MarketBookEvent) {
     ((market && market.status !== 'open') ||
       (state.closingAt && (!market || state.closingAt === market.closeAt)))
   ) {
-    if (!state.waitingForOpen && market && isPreCloseMarketStatus(market.status)) {
+    if (market && isPreCloseMarketStatus(market.status)) {
       state.waitingForOpen = true;
-      void client.refetchQueries(
-        { queryKey: marketKey(event.marketId), exact: true, type: 'active' },
-        { cancelRefetch: false },
-      );
+      const detail = client.getQueryCache().get<Market>(hashKey(marketKey(event.marketId)));
+      if (detail)
+        reconcile(
+          client,
+          detail,
+          () =>
+            state.waitingForOpen === true &&
+            query.isActive() &&
+            isPreCloseMarketStatus(detail.state.data?.status ?? 'closed'),
+        );
     }
     return;
   }
