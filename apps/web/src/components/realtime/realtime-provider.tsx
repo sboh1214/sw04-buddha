@@ -37,6 +37,7 @@ import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
 import { BALANCE_HISTORY_KEYS, balanceHistoryRound } from '@/hooks/use-wallet';
 import { listStatusOf } from '@/hooks/use-portfolio';
 import { type Market, type Position } from '@/lib/api';
+import { MY_MARKET_DISPUTE_KEY } from '@/lib/disputes';
 import { useSession } from '@/lib/use-session';
 import {
   MARKETS_KEY,
@@ -224,6 +225,9 @@ const PRIVATE_SNAPSHOT_KEYS = [
   // 알림함 (#53, ADR-0157): a missed `user:notification` is a count and a list nothing else reads
   // again — the count's `staleTime` is infinite (53-1 '폴링 없음').
   NOTIFICATIONS_KEY,
+  // A dismissal or withdrawal can leave the public judgement version unchanged.
+  // Recover the private standing on open dispute screens once the account matches.
+  MY_MARKET_DISPUTE_KEY,
 ] as const;
 
 /**
@@ -1040,7 +1044,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         suggestionRefresh.arm(() => {
           void refreshRelatedMarketsOnStatus(queryClient);
         });
-        if (!handshake?.isVerified()) return;
+        // A status may also precede the first verification reply, when there is
+        // no reconnect snapshot yet. Owe one private refresh in that gap too.
+        if (!handshake?.acceptEvent()) return;
         // The first kind once more: the member's own 판정 이의 on this market (#175, ADR-0104) — a
         // 기각 or 수용 republishes this event unchanged, and no event carries the decision or its
         // reason. Only an open submission screen asks again (`refreshMyMarketDisputeOnStatus`).
