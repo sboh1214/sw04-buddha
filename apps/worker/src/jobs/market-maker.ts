@@ -7,7 +7,7 @@ import {
   requestMarketMakerRefresh,
   runMarketMakerCycle,
   schema,
-  waitingMakerBatchRun,
+  makerBatchRetry,
   type Db,
   type MarketMakerCycleResult,
   type MarketMakerCycleContext,
@@ -67,6 +67,7 @@ export async function refreshMarketMaker(
           controlGeneration: cycle.controlGeneration,
           startedAt: cycle.startedAt,
           returnedRunId: cycle.runId,
+          ...(cycle.planStamp ? { planStamp: cycle.planStamp } : {}),
         };
       }
       return cycle;
@@ -87,7 +88,11 @@ export async function refreshMarketMaker(
             outcome: 'error',
             reason: 'runtime_error',
             retryExhausted: retry.attempt >= retry.maxAttempts,
-            ...(retry.retryRunId ? { detail: { retryRunId: retry.retryRunId } } : {}),
+            detail: {
+              ...(context.planStamp ? { planStamp: context.planStamp } : {}),
+              ...(retry.retryRunId ? { retryRunId: retry.retryRunId } : {}),
+              ...(retry.batchDueAt !== undefined ? { batchDueAt: retry.batchDueAt } : {}),
+            },
             error: messageOf(error instanceof MarketMakerCycleError ? error.cause : error).slice(
               0,
               2_000,
@@ -283,12 +288,12 @@ export async function scanMarketMakers(
             // this urgent generation durable even if the queue is unavailable.
             return {
               generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
-              retryRunId: undefined,
+              retry: undefined,
             };
           }
           return {
             generation: current.generation,
-            retryRunId: await waitingMakerBatchRun(tx, current),
+            retry: await makerBatchRetry(tx, current),
           };
         }
         if (!current.desiredEnabled) return null;
@@ -304,12 +309,14 @@ export async function scanMarketMakers(
         if (!wake && !market.planChanged) return null;
         return {
           generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
-          retryRunId: undefined,
+          retry: undefined,
         };
       });
       if (!work) return false;
-      if (work.retryRunId)
-        await enqueue(marketId, work.generation, { retryRunId: work.retryRunId });
+      if (work.retry?.retryRunId)
+        await enqueue(marketId, work.generation, { retryRunId: work.retry.retryRunId });
+      else if (work.retry?.dueAt)
+        await enqueue(marketId, work.generation, { dueAt: work.retry.dueAt, delayMs: 0 });
       else await enqueue(marketId, work.generation);
       return true;
     },
