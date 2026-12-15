@@ -267,10 +267,7 @@ export class ApprovalService {
   ): Promise<ApprovalRequest> {
     const decisionReason = parseReason(reason);
     return executor.transaction(async (tx) => {
-      await this.assertAdmin(tx, deciderId);
-      const request = await this.lockRequest(tx, id);
-      const refusal = approvalDecisionRefusal(request, deciderId);
-      if (refusal) throw approvalNotAllowed(refusal);
+      const request = await this.lockForDecision(tx, id, deciderId);
 
       // Strictly after the request, even should the clock have stepped back since it was made.
       const decidedAt = strictlyAfter(await clockTimestamp(tx), request.requestedAt);
@@ -296,6 +293,16 @@ export class ApprovalService {
       .where(eq(schema.profiles.userId, accountId))
       .limit(1);
     if (account?.role !== 'admin') throw new AppError('FORBIDDEN', { message: 'Admin only' });
+  }
+
+  /** Recheck actor and request together before reporting a domain
+   * refusal. A concurrent decision or retraction takes precedence. */
+  async lockForDecision(tx: Tx, id: string, deciderId: string) {
+    await this.assertAdmin(tx, deciderId);
+    const request = await this.lockRequest(tx, id);
+    const refusal = approvalDecisionRefusal(request, deciderId);
+    if (refusal) throw approvalNotAllowed(refusal);
+    return request;
   }
 
   /** The request, locked FOR UPDATE, or NOT_FOUND. */

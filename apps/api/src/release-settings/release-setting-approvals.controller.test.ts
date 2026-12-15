@@ -40,6 +40,7 @@ import {
 } from '@buddha/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ApprovalService } from '../approvals/approval.service.js';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
@@ -292,6 +293,18 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         expect((await decide(next.id, 'reject', b)).statusCode).toBe(200);
         expectNotAllowed(await decide(next.id, 'approve', c), 'APPROVAL_NOT_ALLOWED', 'decided');
       });
+    });
+
+    it('reports a concurrent decision before a stale timing revision', async () => {
+      const pending = await submit(ttl);
+      await setReleaseSetting(t.db, { adminId: c.id, key: ttl, status: 'test', value: 40 });
+      let deciding!: Promise<Awaited<ReturnType<typeof decide>>>;
+      await t.db.transaction(async (tx) => {
+        await t.app.get(ApprovalService).reject(c.id, pending.id, '기준 재검토', tx);
+        deciding = Promise.resolve(decide(pending.id, 'approve', b));
+        await waitForLockWaiter(t.db.$client, 'stale approval waits for an uncommitted decision');
+      });
+      expectNotAllowed(await deciding, 'APPROVAL_NOT_ALLOWED', 'decided');
     });
 
     it('rechecks decisions when a requester retracts during the supply lock wait', async () => {

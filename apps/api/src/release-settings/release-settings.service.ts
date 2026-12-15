@@ -394,7 +394,8 @@ export class ReleaseSettingsService {
           this.isStale(definition, payload, await this.rows(tx, [payload.key])))
       ) {
         await this.currentAdmin(tx, adminId);
-        if (!(await this.isOpenAdmin(tx, request.requestedBy)))
+        const pending = await this.approvals.lockForDecision(tx, id, adminId);
+        if (!(await this.isOpenAdmin(tx, pending.requestedBy)))
           throw releaseSettingNotAllowed('requester_ineligible');
         throw releaseSettingNotAllowed('stale');
       }
