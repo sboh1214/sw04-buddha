@@ -55,6 +55,7 @@ import {
   controlForm,
   controlDraft,
   controlStanding,
+  unsupportedControlRequest,
   controlBaseChanged,
   controlFailure,
   type ControlForm,
@@ -121,7 +122,29 @@ export function ControlRequestFacts({ request }: { request: MarketMakerControlRe
           {copy.makerControlsMaxLoss}: {change.settings.maxLossCoin} · {copy.makerControlsLevels}:{' '}
           {change.settings.levels} · {copy.makerControlsQuantity}: {change.settings.quantity} ·{' '}
           {copy.makerControlsSafety}: {change.settings.safetyTicks}
+          {change.settings.b !== undefined && (
+            <>
+              {' '}
+              · {copy.makerControlsCurve} {change.settings.b}
+            </>
+          )}
+          {change.settings.supplyIncreaseCap !== undefined && (
+            <>
+              {' '}
+              · {copy.makerSettingsIncreaseCap} {change.settings.supplyIncreaseCap} ·{' '}
+              {copy.makerSettingsDecreaseCap} {change.settings.supplyDecreaseCap}
+            </>
+          )}
+          {change.settings.trialCap !== undefined && (
+            <>
+              {' '}
+              · {copy.marketLiquidityTrialCap} {change.settings.trialCap}
+            </>
+          )}
         </Text>
+      )}
+      {unsupportedControlRequest(request) && (
+        <Text role="note">{copy.makerControlsUnsupported}</Text>
       )}
       {change.action === 'increase' && (
         <>
@@ -478,7 +501,7 @@ function canSwitch(
     !maker.operation?.trialRequired
   );
 }
-function RequestDialog({
+export function RequestDialog({
   target,
   status,
   onClose,
@@ -671,7 +694,11 @@ export function ControlDecisionDialog({
     <ReviewDialogShell
       testId={`maker-control-${action}-dialog`}
       title={decisionLabel(action)}
-      body={request ? CONTROL_EFFECT[request.payload.change.action] : copy.makerControlsFixed}
+      body={
+        request && action === 'approve' && !unsupportedControlRequest(request)
+          ? CONTROL_EFFECT[request.payload.change.action]
+          : copy.makerControlsFixed
+      }
       confirmLabel={decisionLabel(action)}
       pending={mutation.isPending}
       confirmDisabled={!ready || mutation.isPending}

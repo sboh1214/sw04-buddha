@@ -77,6 +77,8 @@ export const copy = {
   makerControlsResume: '봇 재개',
   makerControlsSettings: '설정 변경',
   makerControlsIncrease: '예산 증액',
+  makerSettingsIncreaseCap: '위험 증가 상한 (계약)',
+  makerSettingsDecreaseCap: '위험 감소 상한 (계약)',
   makerControlsRequest: '요청 등록',
   makerControlsApprove: '승인·실행',
   makerControlsReject: '반려',
@@ -101,9 +103,11 @@ export const copy = {
   makerControlsEffectResume:
     '자동 게시를 다시 요청합니다. 실제 게시 여부와 실패 관측은 실행 상태에서 확인하세요.',
   makerControlsEffectSettings:
-    '손실 한도와 호가 설정만 새 버전으로 저장합니다. 최초 곡선과 기준 가격은 바꾸지 않습니다.',
+    '승인하면 이 시장의 봇 미체결 주문을 모두 취소하고 자금과 계약 보유량을 대사한 뒤 새 설정을 적용합니다. 기존 주문은 대기 순서를 잃고 봇이 다시 게시할 때까지 호가가 비어 있을 수 있습니다. 대사에 실패하면 주문과 설정은 그대로입니다.',
   makerControlsEffectIncrease:
-    '입력한 추가 Coin만 금고에서 시장 봇 자금으로 옮깁니다. 금고가 부족하면 승인되지 않고 요청은 대기합니다.',
+    '승인하면 이 시장의 봇 미체결 주문을 모두 취소하고 대사를 거쳐 입력한 Coin을 금고에서 시장 봇 자금으로 옮깁니다. 기존 주문은 대기 순서를 잃고 봇이 다시 게시할 때까지 호가가 비어 있을 수 있습니다. 금고가 부족하면 요청은 대기합니다.',
+  makerControlsUnsupported:
+    '이 버전에서는 이 설정 변경 요청을 승인할 수 없습니다. 요청자는 철회할 수 있고 다른 관리자는 반려할 수 있습니다.',
   makerControlsMaxLoss: '최대 손실 한도 L (Coin)',
   makerControlsLevels: '호가 단계 수',
   makerControlsQuantity: '단계별 수량',

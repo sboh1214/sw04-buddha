@@ -622,6 +622,8 @@ const RECONCILIATION_CALLERS: Record<string, 'owner' | 'never_pauses' | 'core'> 
   'apps/api/src/admin/reconciliation.service.ts': 'owner',
   'apps/api/src/admin/reconciliation-corrections.service.ts': 'owner',
   'packages/db/src/reconciliation-recovery.ts': 'never_pauses',
+  // #426 rolls back the change and its entire audit on any pause.
+  'packages/db/src/market-maker-control.ts': 'never_pauses',
   'apps/api/src/markets/market-pause.service.ts': 'never_pauses',
   // Its account run hands a market account's run — `systemPause` included — to the owner.
   'packages/db/src/reconciliation-audit.ts': 'core',
