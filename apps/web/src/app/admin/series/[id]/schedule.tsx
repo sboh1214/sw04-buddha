@@ -175,7 +175,6 @@ export function ScheduleForm({
       <OperatorFieldset disabled={save.isPending}>
         <Stack gap="3">
           <Text fontSize="sm">{labels.timing}</Text>
-          {revised && <SeriesAlert message={labels.conflict} />}
           <Field.Root required invalid={!!picked && !selected}>
             <Field.Label>{labels.event}</Field.Label>
             <NativeSelect.Root>
@@ -234,7 +233,9 @@ export function ScheduleForm({
               </Field.Root>
             ))}
           </SimpleGrid>
-          {errors.root?.message ? (
+          {revised ? (
+            <SeriesAlert message={labels.conflict} />
+          ) : errors.root?.message ? (
             <SeriesAlert message={errors.root.message} />
           ) : (
             save.isError && <SeriesAlert message={writeError(save.error)} />
