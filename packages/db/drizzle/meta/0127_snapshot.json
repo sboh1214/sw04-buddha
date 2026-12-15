@@ -15557,6 +15557,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "unposted_order_id": {
+          "name": "unposted_order_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp (3) with time zone",
@@ -15601,6 +15607,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "market_maker_protection_unposted_unique": {
+          "name": "market_maker_protection_unposted_unique",
+          "columns": [
+            {
+              "expression": "unposted_order_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"market_maker_protection_events\".\"unposted_order_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -15610,6 +15632,19 @@
           "tableTo": "admin_actions",
           "columnsFrom": [
             "trial_action_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "market_maker_protection_events_unposted_order_id_orders_id_fk": {
+          "name": "market_maker_protection_events_unposted_order_id_orders_id_fk",
+          "tableFrom": "market_maker_protection_events",
+          "tableTo": "orders",
+          "columnsFrom": [
+            "unposted_order_id"
           ],
           "columnsTo": [
             "id"

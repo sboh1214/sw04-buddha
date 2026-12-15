@@ -110,7 +110,17 @@ describe.skipIf(!hasTestDb())('beta operating activity (#466)', () => {
       createdAt: at(6),
       rejectReason: 'insufficient_contracts',
     });
-    await createOrder(t.db, { ...buy, qty: 4, status: 'cancelled', createdAt: at(7) });
+    // The remaining four rested before a later withdrawal. Neither the partial
+    // incoming fill nor a same-millisecond end establishes intake suppression.
+    const oldAsk = await createOrder(t.db, { ...sell, qty: 2, createdAt: at(-1) });
+    const withdrawn = await createOrder(t.db, {
+      ...buy,
+      qty: 6,
+      filledQty: 2,
+      status: 'cancelled',
+      createdAt: at(7),
+    });
+    await trade(withdrawn, oldAsk, 2);
     await createOrder(t.db, {
       ...buy,
       qty: 10,
@@ -249,7 +259,7 @@ describe.skipIf(!hasTestDb())('beta operating activity (#466)', () => {
       findings: Finding[],
       causes: string[],
       concrete?: Finding[],
-      legacy = false,
+      newMismatchCategories: string[] = [],
     ) => {
       const checkedAt = at(ms);
       const assets = [
@@ -268,7 +278,8 @@ describe.skipIf(!hasTestDb())('beta operating activity (#466)', () => {
           findings,
           passed: findings.length === 0,
           facts: {
-            watch: { assets, settlement: legacy ? undefined : concrete },
+            newMismatchCategories,
+            watch: { assets, settlement: concrete },
             accounts: [{ kind: 'market_collateral', accountId: '17' }],
           },
         })
@@ -286,7 +297,7 @@ describe.skipIf(!hasTestDb())('beta operating activity (#466)', () => {
     };
     const changed = ['asset_mismatch'];
     await audit(-1, [asset], changed);
-    await audit(0, [asset, collateral, pair], changed);
+    await audit(0, [asset, collateral, pair], changed, [], ['collateral']);
     await audit(1, [asset, collateral, pair], []);
     expect(await read()).toMatchObject({
       assetMismatches: '0',
@@ -298,15 +309,32 @@ describe.skipIf(!hasTestDb())('beta operating activity (#466)', () => {
       [asset, collateral, pair, loss('empty_position_cost', 'holder:NO'), settlement],
       both,
       [payout],
+      ['settlement', 'asset'],
     );
     await audit(3, [], []);
     await audit(4, [], ['duplicate_payout']);
-    await audit(5, [settlement], changed, [payout], true);
-    await audit(6, [collateral, settlement], changed, [payout]);
+    await audit(5, [settlement], changed, [payout], ['settlement']);
+    await audit(6, [collateral, settlement], changed, [payout], ['collateral']);
     await audit(7, [], ['post_close_fill', 'duplicate_active_strategy']);
+    // An old worker observed a repair while a different category persisted.
+    // The next audit can have identical signatures, but only one new category.
+    await audit(8, [asset, collateral], [], []);
+    await audit(9, [asset, collateral], changed, [], ['asset']);
+    await audit(
+      10,
+      [settlement, loss('market_maker_recall', 'recall:remaining')],
+      changed,
+      [payout],
+      ['asset'],
+    );
+    expect(await read(8, 11)).toMatchObject({
+      assetMismatches: '2',
+      collateralMismatches: '0',
+      settlementMismatches: '0',
+    });
     await audit(10_000, [asset], both);
     expect(await read()).toMatchObject({
-      assetMismatches: '1',
+      assetMismatches: '3',
       collateralMismatches: '2',
       settlementMismatches: '3',
     });

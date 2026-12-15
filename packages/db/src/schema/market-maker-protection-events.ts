@@ -15,6 +15,7 @@ import { adminActions } from './admin-actions.js';
 import { createdAt } from './columns.js';
 import { marketLiquidityVersions } from './market-liquidity-versions.js';
 import { marketMakerRuntime } from './market-maker-runtime.js';
+import { orders } from './orders.js';
 
 /** #417, #420. A trial supersedes only the approved protection/fault
  * episode. Its immutable fill cursor survives every subsequent refresh. */
@@ -40,11 +41,16 @@ export const marketMakerProtectionEvents = pgTable(
     trialStartImbalance: integer(),
     trialFaultCount: bigint({ mode: 'bigint' }),
     trialGeneration: bigint({ mode: 'bigint' }),
+    /** #466. Only the incoming remainder withdrawn before its first publication. */
+    unpostedOrderId: uuid().references(() => orders.id, { onDelete: 'restrict' }),
     createdAt: createdAt(),
   },
   (t) => [
     index('market_maker_protection_market_idx').on(t.marketId, desc(t.id)),
     uniqueIndex('market_maker_protection_trial_action_unique').on(t.trialActionId),
+    uniqueIndex('market_maker_protection_unposted_unique')
+      .on(t.unpostedOrderId)
+      .where(sql`${t.unpostedOrderId} IS NOT NULL`),
     foreignKey({
       name: 'market_maker_protection_events_runtime_fk',
       columns: [t.marketId],

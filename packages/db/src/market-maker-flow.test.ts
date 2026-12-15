@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { MARKET_MAKER_PROTECTION_SETTINGS as settings } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { readBetaActivity } from './beta-activity.js';
 import {
   checkMarketMakerProtection,
   marketMakerProtectionCandidates,
@@ -83,7 +84,7 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
   it('enters at 27:3, returns the cancelled incoming remainder and requests one refresh', async () => {
     const bot = await open();
     const { marketId, ownerId } = bot;
-    await tradeOnce(t.db, marketId, { yesOwner: member, noOwner: ownerId, qty: 3 });
+    const first = await tradeOnce(t.db, marketId, { yesOwner: member, noOwner: ownerId, qty: 3 });
     const unsafe = await placed({ ...bot, limitPriceCoin: 40 });
     const safe = await placed({ ...bot, outcome: 'NO', limitPriceCoin: 40 });
     // Two rows at the same timestamp are separate fills of a single request.
@@ -103,8 +104,14 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
     );
     expect(result.marketMakerGeneration).toBe(before + 1n);
     expect(await history(marketId)).toMatchObject([
-      { reason: 'directional_flow', state: 'protected' },
+      { reason: 'directional_flow', state: 'protected', unpostedOrderId: result.order.id },
     ]);
+    // The original three and both old quotes rested. The new four never did,
+    // even though both withdrawals have the same reason and protection event.
+    const to = new Date(result.order.endedAt!.getTime() + 1);
+    expect(
+      await t.db.transaction((tx) => readBetaActivity(tx, first.no.createdAt, to)),
+    ).toMatchObject({ botPostedQty: '5', botFilledQty: '3' });
     expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
       kind: 'ready',
       decreaseOnly: true,
