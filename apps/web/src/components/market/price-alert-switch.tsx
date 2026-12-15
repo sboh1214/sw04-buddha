@@ -140,7 +140,7 @@ export function MarketPriceAlert({ market, now }: { market: Market; now?: number
   const { data: session } = useSession();
   const state = useQuery(watchStateQueryOptions(market.id, accountId));
   const closeReached = useInstantReached(market.closeAt, now);
-  const watchPending = useWatchPressPending(market.id);
+  const watchPending = useWatchPressPending(market.id, accountId);
   const priceAlert = usePriceAlert();
   const view = priceAlertView({
     signedIn: session != null,
