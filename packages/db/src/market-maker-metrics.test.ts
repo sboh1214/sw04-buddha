@@ -7,11 +7,11 @@ import {
   adminMarketMakerMetricsOverviewSchema,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lockForOrder } from './contracts.js';
 import { ensureLedgerAccount, findLedgerAccount } from './ledger.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
-import { setMarketLiquidity } from './market-liquidity.js';
+import * as liquidity from './market-liquidity.js';
 import {
   readMarketMakerMetrics,
   readMarketMakerMetricsOverview,
@@ -28,6 +28,7 @@ import {
   profiles,
 } from './schema/index.js';
 import {
+  createConfiguredOpenMarket,
   createMarket,
   createOpenedMarket,
   createMarketMakerAccount,
@@ -77,7 +78,7 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
     const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     const market = await createMarket(t.db, { createdBy: adminId, status: 'draft' });
     await t.db.transaction((tx) =>
-      setMarketLiquidity(tx, {
+      liquidity.setMarketLiquidity(tx, {
         marketId: market.id,
         actorId: adminId,
         baseVersion: null,
@@ -277,6 +278,40 @@ describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
         status: 'test',
         value,
       });
+
+    it('shares one liquidity read between risk, stage and operation per market', async () => {
+      const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+      await caps(adminId);
+      await enable(adminId);
+      const marked = await open();
+      const legacy = await open(false);
+      const manual = await createConfiguredOpenMarket(t.db, {
+        m15Rules: true,
+        liquiditySettings: settings,
+      });
+      await fundMarketMakerFunds(t.db, manual.id, settings.budgetCoin);
+      const config = vi.spyOn(liquidity, 'readMarketMakerConfig');
+      try {
+        const one = await ready(marked);
+        expect(one.risk.plannedWorstLossCoin).toBe('960');
+        expect(one.operation).toBeDefined();
+        expect(config).toHaveBeenCalledTimes(1);
+        config.mockClear();
+        const { data } = await page(undefined, 100);
+        expect(data).toHaveLength(3);
+        expect(data.find((row) => row.marketId === legacy)).not.toHaveProperty('operation');
+        expect(data.find((row) => row.marketId === manual.id)).toMatchObject({
+          runtime: null,
+          risk: { kind: 'ready' },
+        });
+        expect(data.find((row) => row.marketId === manual.id)).not.toHaveProperty('operation');
+        expect(config.mock.calls.map(([, id]) => id).sort()).toEqual(
+          [marked, legacy, manual.id].sort(),
+        );
+      } finally {
+        config.mockRestore();
+      }
+    });
 
     it('uses the unreduced ladder even after a real cycle while totals and utilization track the actual book', async () => {
       const adminId = (await createUser(t.db, { role: 'admin' })).user.id;

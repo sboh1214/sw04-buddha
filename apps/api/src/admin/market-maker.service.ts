@@ -42,6 +42,8 @@ export class AdminMarketMakerService {
     tx: Parameters<Parameters<Db['transaction']>[0]>[0],
     marketId: string,
   ): Promise<AdminMarketMaker> {
+    // The first DB read dates the snapshot, independent of HTTP completion.
+    const asOf = await clockTimestamp(tx);
     const [market] = await tx.select().from(schema.markets).where(eq(schema.markets.id, marketId));
     if (!market) throw new AppError('NOT_FOUND', { message: 'Market not found' });
     const liquidity = await readAdminMarketLiquidity(tx, market);
@@ -83,11 +85,12 @@ export class AdminMarketMakerService {
     if (!isOrderIntakeOpen(intake)) blockers.push('intake_closed');
     if (!runtime) blockers.push('not_allocated');
     else if (!runtime.desiredEnabled) blockers.push('disabled');
+    const { operation } = await readAdminMarketMakerOperation(tx, market, runtime, asOf, {
+      marked: runsM15Rules(liquidity.current),
+    });
     return {
       marketId,
-      ...(await readAdminMarketMakerOperation(tx, market, runtime, await clockTimestamp(tx), {
-        marked: runsM15Rules(liquidity.current),
-      })),
+      ...(operation && { operation, operationAsOf: asOf.toISOString() }),
       config: liquidity.current,
       openedVersion: liquidity.openedVersion,
       runtime:

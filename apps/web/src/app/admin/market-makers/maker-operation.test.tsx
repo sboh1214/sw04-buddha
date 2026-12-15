@@ -186,7 +186,7 @@ describe('admin-only bot operation (#418)', () => {
       const stopped = {
         ...maker,
         operation: { state: 'manual_stop', fault: null, trialRequired: false },
-        runtime: { ...ready, state: 'stopped', reason: 'stopped', desiredEnabled: false },
+        runtime: { ...ready, state: 'stopped', reason: 'operator_stopped', desiredEnabled: false },
       };
       const html = renderWithQueries(
         <MarketMakerPanel marketId={id} />,
@@ -225,6 +225,46 @@ describe('admin-only bot operation (#418)', () => {
       expect(
         byTestId(html, 'market-maker-metrics-panel')?.text.includes(copy.adminMarketRefreshFailed),
       ).toBe(metricsFailed);
+    },
+  );
+
+  it.each([
+    [10, 11, 2, 1, copy.marketMakerFault],
+    [11, 10, 1, 2, copy.marketMakerManualStop],
+    [10, 10, 1, 2, copy.marketMakerFault],
+    [10, 10, 2, 1, copy.marketMakerManualStop],
+  ] as const)(
+    'compares execution and metrics server times (%i and %i) before delivery order (%i and %i)',
+    (executionAt, metricsAt, executionReceived, metricsReceived, label) => {
+      const id = maker.marketId;
+      const html = renderWithQueries(
+        <MarketMakerPanel marketId={id} />,
+        [[['me'], { id: 'admin-a' }]],
+        (client) => {
+          client.setQueryData(
+            adminMarketMakerKey(id),
+            {
+              ...maker,
+              operation: { state: 'manual_stop', trialRequired: false, fault: null },
+              operationAsOf: new Date(executionAt).toISOString(),
+            },
+            { updatedAt: executionReceived },
+          );
+          client.setQueryData(
+            makerMetricsKey('admin-a', id),
+            {
+              ...makerMetrics,
+              operation: retry,
+              asOf: new Date(metricsAt).toISOString(),
+            },
+            { updatedAt: metricsReceived },
+          );
+        },
+      );
+      expect(byTestId(html, 'market-maker-state')?.text).toBe(label);
+      expect(Boolean(byTestId(html, 'market-maker-trial-required'))).toBe(
+        label === copy.marketMakerFault,
+      );
     },
   );
 

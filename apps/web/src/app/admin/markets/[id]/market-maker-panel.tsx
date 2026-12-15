@@ -30,6 +30,7 @@ import {
   MARKET_MAKER_STAGE_LABEL,
   MARKET_MAKER_STATE_LABEL,
   marketMakerReason,
+  operationTimeDelta,
 } from '@/lib/market-maker';
 
 /**
@@ -299,14 +300,13 @@ export function MarketMakerPanel({
 }) {
   const query = useAdminMarketMaker(marketId);
   const metrics = useMarketMakerMetrics(marketId);
-  // dataUpdatedAt advances on successful reads and confirmed control writes.
-  // A refetch error leaves that observation intact. On a tie prefer execution
-  // unless only that refresh failed. Missing operation is a legacy response.
+  // Responses may arrive out of order. Only fall back to successful cache
+  // updates for identical server times or an older response without a clock.
+  const delta =
+    operationTimeDelta(metrics.data?.asOf, query.data?.operationAsOf) ||
+    metrics.dataUpdatedAt - query.dataUpdatedAt;
   const newerMetrics =
-    metrics.dataUpdatedAt > query.dataUpdatedAt ||
-    (metrics.dataUpdatedAt === query.dataUpdatedAt &&
-      query.isRefetchError &&
-      !metrics.isRefetchError);
+    delta > 0 || (delta === 0 && query.isRefetchError && !metrics.isRefetchError);
   const operation =
     metrics.data?.operation && (!query.data?.operation || newerMetrics)
       ? metrics.data.operation

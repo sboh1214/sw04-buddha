@@ -17,6 +17,12 @@ import {
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Market = Pick<typeof markets.$inferSelect, 'id' | 'status' | 'closeAt'>;
 
+/** The matching checks alone cannot detect the two mutable balances
+ * drifting together. Use the control's immutable proof on both admin reads. */
+export function adminMakerAssetsValidSql(marketId: string) {
+  return sql<boolean>`public.market_maker_control_assets_valid(${marketId}::uuid)`;
+}
+
 /** #418. The three admin reads share one interpretation. Never expose this
  * through the public price/depth readers. An ordinary wait is a runtime
  * observation, not a manual stop or a protection transition. */
@@ -25,7 +31,7 @@ export async function readAdminMarketMakerOperation(
   market: Market,
   runtime: MarketMakerRuntimeRow | null,
   asOf: Date,
-  observed: { marked?: boolean; riskKind?: MarketMakerRiskSnapshot['kind'] } = {},
+  observed: { marked?: boolean; validatedRiskKind?: MarketMakerRiskSnapshot['kind'] } = {},
 ): Promise<{ operation?: AdminMarketMakerOperation }> {
   if (!runtime) return {};
   const marked = observed.marked ?? runsM15Rules(await readMarketMakerConfig(tx, market.id));
@@ -40,9 +46,11 @@ export async function readAdminMarketMakerOperation(
   const [evidence] = await tx
     .select({
       held: ledgerHeldMarketSql(key),
-      // The matcher's lock checks alone cannot detect a balance and its
-      // ledger cache drifting together. Use the control's immutable proof.
-      assetsValid: sql<boolean>`public.market_maker_control_assets_valid(${key})`,
+      // The metrics read already checked the ledger before returning ready.
+      assetsValid:
+        observed.validatedRiskKind === undefined
+          ? adminMakerAssetsValidSql(market.id)
+          : sql<boolean>`${observed.validatedRiskKind === 'ready'}::boolean`,
       paused: sql<boolean>`exists(select 1 from ${marketPauses} p
       where p.market_id=${key} and p.reason='ledger_failure' and p.ended_at is null)`,
       ledgerIncident: sql<boolean>`exists(select 1 from ${marketPauses} p
@@ -59,7 +67,8 @@ export async function readAdminMarketMakerOperation(
     .from(markets)
     .where(eq(markets.id, market.id));
   if (!evidence) throw new Error('Market disappeared from the admin snapshot');
-  const riskKind = observed.riskKind ?? (await readMarketMakerRiskSnapshot(tx, market.id)).kind;
+  const riskKind =
+    observed.validatedRiskKind ?? (await readMarketMakerRiskSnapshot(tx, market.id)).kind;
   let fault: AdminMarketMakerOperation['fault'] = null;
   if (evidence.paused) fault = 'ledger_failure';
   else if (evidence.held) fault = 'ledger_hold';

@@ -31,6 +31,13 @@ export const MARKET_MAKER_STAGE_LABEL: Record<AdminMarketMaker['stageSettings'][
     invalid: copy.marketMakerStageInvalid,
   };
 
+/** Compare the server snapshots. A missing legacy timestamp gives no ordering. */
+export function operationTimeDelta(left: string | undefined, right: string | undefined): number {
+  if (!left || !right) return 0;
+  const delta = Date.parse(left) - Date.parse(right);
+  return Number.isFinite(delta) ? delta : 0;
+}
+
 /** Last-attempt reasons are historical strings, never a claim about current readiness. */
 export function marketMakerReason(
   reason: string,
@@ -42,6 +49,7 @@ export function marketMakerReason(
     close_passed: copy.marketMakerClosePassed,
     paused: copy.marketMakerPaused,
     stopped: copy.marketMakerExecutionStopped,
+    operator_stopped: copy.marketMakerExecutionStopped,
     retry_exhausted: copy.marketMakerRetryExhausted,
     execution_failed: copy.marketMakerError,
     no_quotes: copy.marketMakerNoQuotes,

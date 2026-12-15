@@ -13,6 +13,7 @@ import {
   type MarketMakerControlRequest,
   type MarketMakerControlWrite,
 } from '@/lib/api';
+import { operationTimeDelta } from '@/lib/market-maker';
 import { adminMarketMakerKey } from './use-admin-market-maker';
 import { adminMarketKey } from './use-admin-markets';
 import { makerMetricsKey, makerMetricsListKey, makerOverviewKey } from './use-market-maker-metrics';
@@ -29,11 +30,16 @@ export function currentMaker(old: AdminMarketMaker | undefined, fresh: AdminMark
   const a = old.runtime;
   const b = fresh.runtime;
   if (BigInt(a.controlGeneration) > BigInt(b.controlGeneration)) return old;
-  if (
-    a.controlGeneration === b.controlGeneration &&
-    (BigInt(a.generation) > BigInt(b.generation) || a.updatedAt > b.updatedAt)
-  )
-    return old;
+  if (a.controlGeneration === b.controlGeneration) {
+    if (BigInt(a.generation) > BigInt(b.generation) || a.updatedAt > b.updatedAt) return old;
+    // A hold can change the operation without any change to the worker row.
+    if (
+      a.generation === b.generation &&
+      a.updatedAt === b.updatedAt &&
+      operationTimeDelta(old.operationAsOf, fresh.operationAsOf) > 0
+    )
+      return old;
+  }
   return fresh;
 }
 export async function applyControlWrite(
