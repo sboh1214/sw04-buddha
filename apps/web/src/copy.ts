@@ -3629,8 +3629,6 @@ export const copy = {
   adminReleaseSettingBasisObservation: '관측 값',
   adminReleaseSettingBasisBotOperation: '봇 운영 값',
   adminReleaseSettingBasisClaude: 'Claude 생성 설정',
-  adminReleaseSettingBasisAutoPauseEnable: '해당 시장과 봇의 즉시 중단 자동화 켜기',
-  adminReleaseSettingBasisAutoPauseDisable: '즉시 중단 자동화를 거짓 또는 미정으로 설정',
   adminReleaseSettingBasisIntakeOpen: '주문 접수 열기',
   adminReleaseSettingBasisIntakeClose: '주문 접수 닫기',
   adminReleaseSettingBasisUndecidedStop: '미정으로 돌려 멈추기',

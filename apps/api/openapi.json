@@ -47483,8 +47483,6 @@
           "claude",
           "intake_open",
           "intake_close",
-          "auto_pause_enable",
-          "auto_pause_disable",
           "undecided_stop",
           "undecided_loosens",
           "undecided_blocks",

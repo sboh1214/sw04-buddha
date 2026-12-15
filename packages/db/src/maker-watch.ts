@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ReconciliationFinding } from '@buddha/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Db } from './client.js';
@@ -50,33 +51,51 @@ export function makerWatchDelta({ expected, actual }: ReconciliationFinding): st
     : actual;
 }
 
-/** #423 only. A pre-upgrade discrepancy is suppressed only while that exact
- * item and signed delta have persisted. Once a later audit observed a repair
- * or change, a recurrence is new. The existing ledger hold logic is separate.
- * Settlement and recall diagnostics are free-form messages, not asset deltas. */
-export async function filterMakerWatchFindings(
+type WatchState = Partial<MakerWatch> & { assets?: string[]; baseline?: string[] };
+
+/** A rolled-back worker can append a result without a watch. Skip it
+ * instead of treating previously handled events as new on redeployment. */
+export async function readPriorMakerWatch(reader: Reader, marketId: string) {
+  const { rows } = await reader.execute<{ watch: WatchState }>(sql`
+    SELECT facts->'watch' AS watch FROM reconciliation_results
+    WHERE target_key='market:'||${marketId}::text AND facts ? 'watch'
+    ORDER BY id DESC LIMIT 1`);
+  return rows[0]?.watch;
+}
+
+function assetKey(code: string, detail: string, delta: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([code, detail, delta]))
+    .digest('hex');
+}
+export function watchSignature(f: ReconciliationFinding) {
+  return assetKey(f.code, f.detail ?? '', makerWatchDelta(f));
+}
+
+/** Store only uninterrupted legacy discrepancies in each new result.
+ * A repair removes its signature. The next audit never scans the history
+ * of a long-lived hold, and a partial repair is not a new incident. */
+export async function watchAssets(
   reader: Reader,
   marketId: string,
   findings: readonly ReconciliationFinding[],
-): Promise<ReconciliationFinding[]> {
+  prior?: WatchState,
+) {
   const assets = findings.filter(
     (f) => f.code !== 'settlement_books' && f.code !== 'market_maker_recall',
   );
-  if (!assets.length) return [];
-  const { rows } = await reader.execute<{ code: string; detail: string; delta: string }>(sql`
-    SELECT b.code,b.detail,b.delta FROM maker_watch_baseline b
-    WHERE b.market_id=${marketId} AND NOT EXISTS (
-      SELECT 1 FROM reconciliation_results r
-      WHERE r.target_key='market:'||b.market_id::text AND r.id>b.last_result_id
-        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.findings) f
-          WHERE f->>'code'=b.code AND coalesce(f->>'detail','')=b.detail
-            AND b.delta=CASE WHEN f->>'expected' ~ '^-?[0-9]+$' AND f->>'actual' ~ '^-?[0-9]+$'
-              THEN ((f->>'actual')::numeric-(f->>'expected')::numeric)::text ELSE f->>'actual' END)
-    )`);
-  return assets.filter(
-    (f) =>
-      !rows.some(
-        (b) => b.code === f.code && b.detail === (f.detail ?? '') && b.delta === makerWatchDelta(f),
-      ),
-  );
+  const baseline = new Set(prior?.baseline);
+  if (assets.length && !prior) {
+    const { rows } = await reader.execute<{ code: string; detail: string; delta: string }>(sql`
+      SELECT code,detail,delta FROM maker_watch_baseline WHERE market_id=${marketId}`);
+    for (const b of rows) baseline.add(assetKey(b.code, b.detail, b.delta));
+  }
+  const remaining = new Set<string>();
+  const active = assets.filter((f) => {
+    const key = watchSignature(f);
+    if (!baseline.has(key)) return true;
+    remaining.add(key);
+    return false;
+  });
+  return { active, baseline: [...remaining].sort() };
 }

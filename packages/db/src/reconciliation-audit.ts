@@ -359,7 +359,7 @@ export async function runMarketReconciliation(
         code: 'retired_position',
         expected: '0',
         actual: String(p.qty),
-        detail: p.userId,
+        detail: `${p.userId}:${p.outcome}`,
       });
   }
   const collateral = books.find((b) => b.kind === 'market_collateral');
@@ -409,8 +409,7 @@ export async function runMarketReconciliation(
     sql`SELECT coalesce(max(id),0)::text AS cursor FROM ledger_entries WHERE market_id=${marketId}`,
   );
   const at = await clockTimestamp(tx);
-  const latest = await latestReconciliationResult(tx, reconciliationMarketKey(marketId));
-  const observation = await marketWatch(tx, marketId, at, findings, latest?.facts.watch);
+  const observation = await marketWatch(tx, marketId, at, findings);
   findings.push(...observation.blocking);
   const result = await saveResult(tx, {
     scope: 'market',
@@ -641,7 +640,15 @@ export async function selectDueMarketReconciliationIds(
             SELECT coalesce(sum(o.protected_limit_price::bigint*(o.qty-o.filled_qty)),0)
             FROM orders o WHERE o.market_id=m.id AND o.user_id=a.owner_id AND o.side='buy'
               AND o.status IN ('open','partially_filled')))))
+      OR EXISTS(SELECT 1 FROM orders o JOIN "user" u ON u.id=o.user_id
+        WHERE o.market_id=m.id AND o.status IN ('open','partially_filled') AND u.account_type='market_maker'
+          AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))
       OR EXISTS(SELECT 1 FROM positions p WHERE p.market_id=m.id AND p.updated_at>r.checked_at)
+      -- A deletion leaves no row to timestamp. Compare both sides against
+      -- the last audit, including a zero when the final holding disappeared.
+      OR EXISTS(SELECT 1 FROM positions p WHERE p.market_id=m.id
+        HAVING coalesce(sum(p.qty) FILTER(WHERE p.outcome='YES'),0)::text IS DISTINCT FROM r.facts->>'yesQty'
+          OR coalesce(sum(p.qty) FILTER(WHERE p.outcome='NO'),0)::text IS DISTINCT FROM r.facts->>'noQty')
       OR EXISTS(SELECT 1 FROM (
           SELECT user_id,outcome,sum(qty-filled_qty) AS expected FROM orders
           WHERE market_id=m.id AND status IN ('open','partially_filled') AND side='sell'

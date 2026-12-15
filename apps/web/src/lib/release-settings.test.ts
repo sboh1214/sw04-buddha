@@ -607,19 +607,19 @@ describe('releaseSettingChangePreview (#331)', () => {
       releaseSettingChangePreview({ status: 'test', value: 'true' }, flag, [flag]),
     ).toMatchObject({
       path: 'one_admin',
-      basis: 'auto_pause_enable',
+      basis: 'enter_tightens',
     });
     for (const item of [flag, on])
       expect(
         releaseSettingChangePreview({ status: 'test', value: 'false' }, item, [item]),
       ).toMatchObject({
         path: 'two_admin',
-        basis: 'auto_pause_disable',
+        basis: item === flag ? 'enter_value' : 'increase',
       });
     expect(releaseSettingChangePreview({ status: 'undecided', value: '' }, on, [on])).toMatchObject(
       {
         path: 'two_admin',
-        basis: 'auto_pause_disable',
+        basis: 'undecided_loosens',
       },
     );
     expect(

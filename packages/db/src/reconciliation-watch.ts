@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   RECONCILIATION_AUTO_PAUSE_SETTING,
   RELEASE_SETTINGS,
@@ -6,7 +5,8 @@ import {
 } from '@buddha/shared';
 import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
-import { filterMakerWatchFindings, makerWatchDelta, readMakerWatch } from './maker-watch.js';
+import { watchAssets, watchSignature, readPriorMakerWatch, readMakerWatch } from './maker-watch.js';
+import { readSettlementWatch } from './settlement-watch.js';
 import { getReleaseSetting } from './release-settings.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -17,17 +17,6 @@ const causes = {
 } as const;
 type Cause = (typeof causes)[keyof typeof causes] | 'asset_mismatch';
 
-/** Keep the same incident when an unrelated balanced transfer changes the
- * totals without changing their discrepancy. Never expose a person's id,
- * balances or strategy identifiers in the alert or its deduplication key. */
-function fingerprint(active: readonly ReconciliationFinding[]) {
-  if (!active.length) return null;
-  const signatures = active
-    .map((f) => JSON.stringify([f.code, f.detail, makerWatchDelta(f)]))
-    .sort();
-  return createHash('sha256').update(JSON.stringify(signatures)).digest('hex');
-}
-
 /** #423. Called under the same market and asset locks as the audit.
  * The watch supplements the established ledger checks, which always block.
  * Persist observations even while disabled. Enabling cannot replay a
@@ -37,21 +26,22 @@ export async function marketWatch(
   marketId: string,
   at: Date,
   existing: readonly ReconciliationFinding[],
-  previous: unknown,
 ) {
   const current = await readMakerWatch(tx, marketId, at);
-  const assetMismatch = existing.length
-    ? fingerprint(await filterMakerWatchFindings(tx, marketId, existing))
-    : null;
-  const watch = { ...current, assetMismatch };
-  const prior =
-    typeof previous === 'object' && previous !== null ? (previous as Record<string, unknown>) : {};
+  const prior = await readPriorMakerWatch(tx, marketId);
+  const settlement = existing.some((f) => f.code === 'settlement_books')
+    ? await readSettlementWatch(tx, marketId)
+    : [];
+  const { active, baseline } = await watchAssets(tx, marketId, [...existing, ...settlement], prior);
+  const assets = [...new Set(active.map(watchSignature))].sort();
+  const watch = { ...current, assets, baseline };
   const fresh: Cause[] = [];
   const extra: ReconciliationFinding[] = [];
-  if (assetMismatch && assetMismatch !== prior.assetMismatch) fresh.push('asset_mismatch');
+  const known = new Set(prior?.assets);
+  if (assets.some((key) => !known.has(key))) fresh.push('asset_mismatch');
   for (const key of Object.keys(causes) as (keyof typeof causes)[]) {
     const evidence = current[key];
-    if (evidence === null || evidence === prior[key]) continue;
+    if (evidence === null || evidence === prior?.[key]) continue;
     const code = causes[key];
     fresh.push(code);
     extra.push({ code, expected: '0', actual: '1' });

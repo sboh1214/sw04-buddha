@@ -231,7 +231,6 @@ export const releaseSettingChangePathSchema = z
  * - `observation` (one): an observation value (ADR-0171 결정 6);
  * - `bot_operation` (one): a 봇 운영 value, any change but to 승인됨 (M15-Q7, ADR-0215 I-6);
  * - `intake_open` (two) / `intake_close` (one): order intake to true / to false or 미정;
- * - `auto_pause_enable` (one) / `auto_pause_disable` (two): automatic pause to true / to false or 미정;
  * - `undecided_stop` (one), `undecided_loosens` (two), `undecided_blocks` (two): a value to 미정
  *   (331-5);
  * - `enter_value` (two) / `enter_tightens` (one): 미정 to a value (331-5);
@@ -248,8 +247,6 @@ export const RELEASE_SETTING_CHANGE_BASES = [
   'claude',
   'intake_open',
   'intake_close',
-  'auto_pause_enable',
-  'auto_pause_disable',
   'undecided_stop',
   'undecided_loosens',
   'undecided_blocks',
@@ -277,8 +274,6 @@ export const RELEASE_SETTING_BASIS_PATH: Readonly<
   claude: 'one_admin',
   intake_open: 'two_admin',
   intake_close: 'one_admin',
-  auto_pause_enable: 'one_admin',
-  auto_pause_disable: 'two_admin',
   undecided_stop: 'one_admin',
   undecided_loosens: 'two_admin',
   undecided_blocks: 'two_admin',

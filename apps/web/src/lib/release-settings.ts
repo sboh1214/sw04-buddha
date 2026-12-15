@@ -387,8 +387,6 @@ export const RELEASE_SETTING_BASIS_TEXT: Readonly<Record<ReleaseSettingChangeBas
   claude: copy.adminReleaseSettingBasisClaude,
   intake_open: copy.adminReleaseSettingBasisIntakeOpen,
   intake_close: copy.adminReleaseSettingBasisIntakeClose,
-  auto_pause_enable: copy.adminReleaseSettingBasisAutoPauseEnable,
-  auto_pause_disable: copy.adminReleaseSettingBasisAutoPauseDisable,
   undecided_stop: copy.adminReleaseSettingBasisUndecidedStop,
   undecided_loosens: copy.adminReleaseSettingBasisUndecidedLoosens,
   undecided_blocks: copy.adminReleaseSettingBasisUndecidedBlocks,
