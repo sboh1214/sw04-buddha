@@ -15,7 +15,8 @@ describe('OrderPanelProvider', () => {
 
   it("turns the input off at the close instant on the server's clock (결정 2-16)", () => {
     // The close's own timer, from the server's `now`, ahead of the book read a second later.
-    expect(source).toMatch(/useInstantReached\(closeAt, now\)/);
+    expect(source).toContain('const clock = bookClockCorrection(queryClient, marketId) ?? now;');
+    expect(source).toMatch(/useInstantReached\(closeAt, clock\)/);
     expect(source).toContain(
       'const gap = orderInputClosedReason(market?.status, book, closeReached);',
     );

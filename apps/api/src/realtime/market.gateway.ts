@@ -18,10 +18,13 @@ import {
   REALTIME_EXCEPTION_EVENT,
   errorEnvelope,
   marketChannel,
+  marketBookEventSchema,
   marketRealtimeEventSchema,
   subscribeBodySchema,
   userChannel,
   userRealtimeEventSchema,
+  type MarketBookEvent,
+  type RealtimeEvent,
   type SubscribeBody,
 } from '@buddha/shared';
 import { fromNodeHeaders } from 'better-auth/node';
@@ -30,7 +33,9 @@ import { type DefaultEventsMap, type Namespace, type Socket } from 'socket.io';
 import { AUTH, type Auth } from '../auth/auth.js';
 import { AppError } from '../common/errors/app-error.js';
 import { REDIS_SUBSCRIBER } from '../infra/redis/redis.provider.js';
+import { OrderBookService } from '../trades/order-book.service.js';
 import { RealtimeExceptionFilter } from './realtime-exception.filter.js';
+import { RealtimeLatencyService } from './realtime-latency.service.js';
 
 /** Keep-alive on the subscriber connection; unref'd so it never holds the process open. */
 const PING_INTERVAL_MS = 30_000;
@@ -122,6 +127,12 @@ type RealtimeNamespace = Namespace<
   RealtimeSocketData
 >;
 
+/** One in-flight read and at most one trailing signal per watched room. */
+interface BookRead {
+  current: MarketBookEvent | undefined;
+  pending: { signal: MarketBookEvent; room: Set<string> } | undefined;
+}
+
 /**
  * PLAN 8's consumer side: the API publishes an event to Redis after a status or balance change
  * commits (MarketPublisher, M3), and this gateway forwards it to the Socket.IO rooms of the
@@ -139,7 +150,7 @@ type RealtimeNamespace = Namespace<
  * in-process operation, so a `subscribe` never waits on a Redis round trip that could reject on
  * `commandTimeout`, and the reconnect re-arm of Q-M3-7 is two idempotent commands instead of a
  * rebuilt subscription set. The cost — every instance receives every market's events — is paid
- * back by the `adapter.rooms.has(channel)` check below, which drops a message for a market
+ * back by the `adapter.rooms.get(channel)` check below, which drops a message for a market
  * nobody here watches for one Map lookup, before JSON.parse.
  */
 @UseFilters(RealtimeExceptionFilter)
@@ -162,10 +173,14 @@ export class MarketGateway
   private gap = false;
   /** Shutdown has run; no further psubscribe and no further retry. */
   private stopped = false;
+  private readonly bookReads = new Map<string, BookRead>();
 
   constructor(
     @Inject(AUTH) private readonly auth: Auth,
     @Inject(REDIS_SUBSCRIBER) private readonly subscriber: Redis,
+    @Inject(OrderBookService) private readonly books: Pick<OrderBookService, 'book'>,
+    @Inject(RealtimeLatencyService)
+    private readonly latency: Pick<RealtimeLatencyService, 'record'>,
   ) {}
 
   afterInit(namespace: RealtimeNamespace): void {
@@ -184,6 +199,7 @@ export class MarketGateway
     });
 
     this.subscriber.on('pmessage', this.onChannelMessage);
+    this.subscriber.on('close', this.discardBookReads);
     // ioredis re-issues CONFIRMED subscriptions on reconnect, but a psubscribe lost in flight
     // is dropped rather than resent (autoResendUnfulfilledCommands: false). Re-arming on every
     // `ready` is idempotent and covers exactly that gap (Q-M3-7).
@@ -205,11 +221,13 @@ export class MarketGateway
     // is `end` — which ioredis rejects synchronously, scheduling another: one psubscribe and one
     // warning per ARM_RETRY_MS for the life of the process.
     this.stopped = true;
+    this.discardBookReads();
     if (this.ping) clearInterval(this.ping);
     this.clearRetry();
     // RedisModule quits the connection itself; drop the listeners so a message arriving during
     // shutdown cannot emit into a namespace that is already closing.
     this.subscriber.off('pmessage', this.onChannelMessage);
+    this.subscriber.off('close', this.discardBookReads);
     this.subscriber.off('ready', this.arm);
   }
 
@@ -241,6 +259,7 @@ export class MarketGateway
       .psubscribe(MARKET_CHANNEL_PATTERN, USER_CHANNEL_PATTERN)
       .then(() => {
         this.arming = false;
+        if (this.stopped) return;
         // The patterns are live again, so a retry queued by an earlier rejection has nothing
         // left to repair. Left pending it would psubscribe a second time and announce a gap
         // this arm has already closed — a duplicate resync storm from every client at once.
@@ -252,7 +271,10 @@ export class MarketGateway
         // whether or not the eager arm succeeded and `app.listen()` follows immediately, so
         // sockets connect and take their snapshots during the retry window; those are exactly
         // the clients that missed events, and `armed` alone would suppress their resync.
-        if (this.armed || this.gap) this.namespace?.local.emit(RESYNC_EVENT);
+        if (this.armed || this.gap) {
+          this.discardBookReads();
+          this.namespace?.local.emit(RESYNC_EVENT);
+        }
         this.gap = false;
         this.armed = true;
       })
@@ -264,6 +286,7 @@ export class MarketGateway
         // Whatever is published between here and the next successful arm is lost; that arm is
         // the only place that can say so.
         this.gap = true;
+        this.discardBookReads();
         this.logger.warn(`psubscribe failed, retrying: ${String(error)}`);
         this.retry = setTimeout(this.arm, ARM_RETRY_MS);
         this.retry.unref();
@@ -341,10 +364,11 @@ export class MarketGateway
 
   private readonly onChannelMessage = (pattern: string, channel: string, message: string): void => {
     const namespace = this.namespace;
-    if (!namespace) return;
+    if (!namespace || this.stopped) return;
     // marketChannel()/userChannel() produce the Redis channel AND the room name, so the room is
     // known before the parse. `adapter.rooms` is the local room map even under the Redis adapter.
-    if (!namespace.adapter.rooms.has(channel)) return;
+    const room = namespace.adapter.rooms.get(channel);
+    if (!room) return;
 
     let payload: unknown;
     try {
@@ -353,6 +377,10 @@ export class MarketGateway
       this.logger.warn(`dropped a non-JSON message on ${channel}`);
       return;
     }
+
+    // Only this gateway may supply a book snapshot. Discard even a malformed
+    // one before parsing the Redis signal, so it cannot suppress a fresh read.
+    if (payload && typeof payload === 'object' && 'snapshot' in payload) delete payload.snapshot;
 
     // Parsing per family IS the authorization check: a `user:balance` published on a market
     // channel would otherwise be broadcast to every subscriber of that public room, and an
@@ -368,6 +396,21 @@ export class MarketGateway
     }
 
     const event = parsed.data;
+    if (
+      pattern === MARKET_CHANNEL_PATTERN &&
+      'marketId' in event &&
+      marketChannel(event.marketId) !== channel
+    ) {
+      this.logger.warn(`dropped a mismatched market event on ${channel}`);
+      return;
+    }
+    if (event.type === 'market:book') {
+      this.queueBook(namespace, channel, room, event);
+      return;
+    }
+    // A status change forces a REST resync. An older in-flight read must
+    // never restore executable depth after a pause or a close.
+    if (event.type === 'market:status') this.discardBookRead(channel);
     // `.local`: see the invariant at the top of this file. Every event goes out reliably, the
     // tick included (#121, ADR-0116 10-6; A-M4-7 sent it volatile). Socket.IO drops a volatile
     // packet whenever the transport is not writable: over websocket while the packet before it is
@@ -378,8 +421,81 @@ export class MarketGateway
     // transports (on polling every time once it was deferred behind the book signal) — and the
     // tick is the one event that refreshes the statistics.
     // It is absolute and keyed by `tradeCount`, so a late or repeated one changes nothing.
-    namespace.local.to(channel).emit(event.type, event);
+    this.emitRoom(namespace, channel, event);
   };
+
+  private emitRoom(namespace: RealtimeNamespace, channel: string, event: RealtimeEvent): void {
+    namespace.local.to(channel).emit(event.type, event);
+    if (event.type === 'market:trade') this.latency.record('trade', event.confirmedAt);
+    if (event.type === 'market:book') this.latency.record('book', event.confirmedAt);
+  }
+
+  // Invalidate a stale result without releasing its in-flight slot. Even
+  // across reconnects and replacement rooms, only one query can be running.
+  private discardBookRead(channel: string): void {
+    const read = this.bookReads.get(channel);
+    if (!read) return;
+    read.current = undefined;
+    read.pending = undefined;
+  }
+
+  private readonly discardBookReads = (): void => {
+    for (const channel of this.bookReads.keys()) this.discardBookRead(channel);
+  };
+
+  /**
+   * #431. Read once for all local watchers. Signals can arrive late and
+   * timestamps can tie. Serialize the actual reads and collapse signals
+   * during each read into a single follow-up, so a burst stays bounded
+   * and continuous trading still delivers updates.
+   */
+  private queueBook(
+    namespace: RealtimeNamespace,
+    channel: string,
+    room: Set<string>,
+    signal: MarketBookEvent,
+  ): void {
+    const active = this.bookReads.get(channel);
+    if (active) {
+      active.pending = { signal, room };
+      return;
+    }
+    const read: BookRead = { current: undefined, pending: { signal, room } };
+    this.bookReads.set(channel, read);
+    void this.sendBooks(namespace, channel, read).catch(() => {
+      this.logger.warn(`book delivery failed on ${channel}`);
+    });
+  }
+
+  private async sendBooks(
+    namespace: RealtimeNamespace,
+    channel: string,
+    read: BookRead,
+  ): Promise<void> {
+    try {
+      while (read.pending) {
+        const { signal, room } = read.pending;
+        read.current = signal;
+        read.pending = undefined;
+        if (namespace.adapter.rooms.get(channel) !== room) continue;
+        let event = signal;
+        try {
+          const snapshot = await this.books.book(signal.marketId);
+          event = marketBookEventSchema.parse({ ...signal, snapshot });
+        } catch {
+          // Legacy signal-only fallback asks clients to resync. Never forward
+          // database errors or internal order data through a public room.
+          this.logger.warn(`book snapshot unavailable on ${channel}`);
+        }
+        // A gap, status change or shutdown invalidates the read. A room
+        // emptied and rejoined under the same name has a different Set.
+        if (read.current !== signal || namespace.adapter.rooms.get(channel) !== room) continue;
+        this.emitRoom(namespace, channel, event);
+      }
+    } finally {
+      if (this.bookReads.get(channel) === read) this.bookReads.delete(channel);
+    }
+  }
 
   /**
    * Joins the `market:<id>` rooms of the payload. No ack and no return value: the handler

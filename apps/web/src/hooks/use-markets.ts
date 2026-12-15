@@ -8,9 +8,9 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { MARKET_IDS_MAX } from '@buddha/shared';
+import { FILLS_RECENT_LIMIT, MARKET_IDS_MAX } from '@buddha/shared';
 import { useEffect, useRef } from 'react';
-import { type Market, type OrderBook, api, unwrap } from '@/lib/api';
+import { type Fill, type Market, type OrderBook, api, isApiError, unwrap } from '@/lib/api';
 import { settlementPollInterval } from '@/lib/market-admin';
 import {
   type MarketFilters,
@@ -18,6 +18,7 @@ import {
   type ScheduledListFilters,
   holdingMarketsKey,
   marketBookKey,
+  marketFillsKey,
   marketKey,
   marketSearchKey,
   marketsKey,
@@ -36,6 +37,7 @@ import {
   noteHoldingRead,
 } from '@/lib/market-live';
 import { scheduleActiveRefresh } from '@/lib/query-client';
+import { deliveredFills, readOnFirstMount } from '@/lib/market-depth-live';
 import { THEME_RECONCILE_MS, marketThemesKey } from '@/lib/themes';
 import {
   type CachedSeries,
@@ -431,7 +433,13 @@ export function scheduleTickRefresh(
  * caller still gates its own (`isPublicMarketStatus`).
  */
 export function usePublicMarketFills(marketId: string, enabled = true) {
-  return useMarketFillsQuery(marketId, enabled);
+  const queryClient = useQueryClient();
+  const fills = useMarketFillsQuery(marketId, enabled);
+  useEffect(
+    () => (enabled ? scheduleRecentFillsCheck(queryClient, marketId) : undefined),
+    [queryClient, marketId, enabled],
+  );
+  return fills;
 }
 
 /**
@@ -441,28 +449,59 @@ export function usePublicMarketFills(marketId: string, enabled = true) {
 export { usePublicMarketFills as useMarketFills };
 
 /**
- * One market's public book (`GET /markets/:id/book`, #179, ADR-0114), the detail's 호가창 (#122,
- * ADR-0138) and the order panel's (#66), keyed and requested by the canonical lower-cased uuid:
- * the `market:book` signal names the row's own id, and the realtime provider restarts this key
- * on it, on `market:status` and on a resnapshot. One declaration of the key, so one queryFn.
- *
- * Not seeded on the server: the book is read in the browser, at hydration, and the window
- * before the tab joins the market's room is the one the provider accepts for ticks and statuses
- * (ADR-0138). The default `staleTime` keeps a focus re-read behind that.
- *
- * Read again on every mount, fresh or not: a tab that left the detail left the market's room, so
- * a `market:book`·`market:status` sent while it was away never reached this key, and a return
- * inside the `staleTime` would otherwise draw the book from before it left — under a status the
- * server has seeded anew (ADR-0138 decision 2-1). A first mount has no data to keep, so only a
- * return costs one more GET.
+ * A gap can leave a hole even when later fills have pushed the list back to
+ * twenty. Compare the market's cumulative count to distinct deliveries on a
+ * fixed cadence. Live writes reset TanStack's observer interval. A healthy
+ * stream and a quiet market both cost zero extra requests.
+ */
+export function scheduleRecentFillsCheck(client: QueryClient, marketId: string) {
+  const key = marketFillsKey(marketId);
+  const market = () => client.getQueryData<Market>(marketKey(marketId));
+  const fills = () => client.getQueryCache().find<Fill[]>({ queryKey: key, exact: true });
+  let count = market()?.tradeCount;
+  const initial = fills();
+  let delivered = initial ? deliveredFills(initial) : 0;
+  return scheduleActiveRefresh(client, async (read) => {
+    const query = fills();
+    const rows = query?.state.data;
+    const row = market();
+    if (!query?.isActive() || query.state.fetchStatus !== 'idle') return;
+    const total = deliveredFills(query);
+    if (!rows) {
+      // An individual trade cannot seed a complete page. Retry transient
+      // initial failures on this bounded visible cadence, never per trade.
+      const { status, error } = query.state;
+      if (status !== 'error' || (isApiError(error) && error.status < 500 && error.status !== 429))
+        return;
+      if (await read(key)) {
+        count = row?.tradeCount;
+        delivered = total;
+      }
+      return;
+    }
+    if (!row) return;
+    const short = rows.length < Math.min(row.tradeCount, FILLS_RECENT_LIMIT);
+    const behind =
+      row.lastFillAt && rows[0] && Date.parse(rows[0].createdAt) < Date.parse(row.lastFillAt);
+    const gap = count !== undefined && row.tradeCount - count > total - delivered;
+    if ((short || behind || gap) && !(await read(key))) return;
+    count = row.tradeCount;
+    delivered = total;
+  });
+}
+
+/**
+ * One public book (#179) shared by the detail and order panel. Re-read after
+ * leaving the room, even inside staleTime. Complete socket snapshots (#431)
+ * update it directly between reads. Status and resync still use REST.
  */
 export function orderBookQueryOptions(marketId: string) {
   const id = marketId.toLowerCase();
   return {
     queryKey: marketBookKey(id),
-    queryFn: async (): Promise<OrderBook> =>
-      unwrap(await api.GET('/api/v1/markets/{id}/book', { params: { path: { id } } })).data,
-    refetchOnMount: 'always' as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<OrderBook> =>
+      unwrap(await api.GET('/api/v1/markets/{id}/book', { params: { path: { id } }, signal })).data,
+    refetchOnMount: readOnFirstMount,
   };
 }
 

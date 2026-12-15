@@ -39,7 +39,7 @@ export const REALTIME_EVENT_REGISTRY = {
   'market:book': {
     channel: 'market',
     reason:
-      "공개 호가가 바뀌었다는 신호뿐(N02 §5): 시장 id·시각만 — 호가·주문·계정·계정 유형·봇 구분 없음(ADR-0107 결정 5 '#179·#119')",
+      '시장과 시각, REST와 같은 공개 호가의 가격별 합산 수량만 전송한다. 주문·계정·계정 유형·봇 구분은 제외한다(#431).',
   },
   'user:balance': {
     channel: 'user',

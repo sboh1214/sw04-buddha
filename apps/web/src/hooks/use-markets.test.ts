@@ -1069,16 +1069,19 @@ describe('a detail’s 호가창 (#122, ADR-0138)', () => {
     const options = orderBookQueryOptions(ID.toUpperCase());
     expect(options.queryKey).toEqual(marketBookKey(ID));
     expect(options.queryKey).toEqual(['market-book', ID]);
-    await expect(options.queryFn()).resolves.toEqual(book);
+    const { signal } = new AbortController();
+    await expect(options.queryFn({ signal })).resolves.toEqual(book);
+    expect(spy.mock.calls[0]?.[1]).toMatchObject({ signal });
     const calls = spy.mock.calls as unknown as [string, { params: { path: unknown } }][];
     expect(calls.map(([route, init]) => ({ route, path: init.params.path }))).toEqual([
       { route: '/api/v1/markets/{id}/book', path: { id: ID } },
     ]);
   });
 
-  it('reads the book again on every mount, so a return to the detail misses no signal', () => {
+  it('resyncs a returning detail and shares its live book with a second panel', () => {
     // The room is left with the detail, and nothing restarts the key on a re-join (ADR-0138 2-1).
-    expect(orderBookQueryOptions(ID).refetchOnMount).toBe('always');
+    expect(orderBookQueryOptions(ID).refetchOnMount({ getObserversCount: () => 1 })).toBe('always');
+    expect(orderBookQueryOptions(ID).refetchOnMount({ getObserversCount: () => 2 })).toBe(false);
   });
 });
 

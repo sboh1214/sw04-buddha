@@ -14,6 +14,8 @@ import {
   notificationEvent,
   userChannel,
   type MarketStatusEvent,
+  type MarketTradeEvent,
+  marketBookEvent,
 } from '@buddha/shared';
 import { type Redis } from 'ioredis';
 import { pino, type Logger } from 'pino';
@@ -163,6 +165,50 @@ describe('createPublisherRedis', () => {
 });
 
 describe('createPublisher', () => {
+  it('adds a separate ISO confirmation only to the public book and trade wire payloads', async () => {
+    const received: unknown[] = [];
+    const redis = {
+      publish: (_channel: string, message: string) => {
+        received.push(JSON.parse(message) as unknown);
+        return Promise.resolve(1);
+      },
+    } as unknown as Redis;
+    const publish = createPublisher(redis, silent());
+    const book = marketBookEvent(MARKET_ID, new Date(statusEvent.ts));
+    const trade: MarketTradeEvent = {
+      type: 'market:trade',
+      marketId: MARKET_ID,
+      fillId: '8',
+      outcome: 'YES',
+      priceCoin: 42,
+      yesPriceCoin: 42,
+      qty: 3,
+      amountCoin: '126',
+      ts: statusEvent.ts,
+    };
+    const notice = notificationEvent(new Date(statusEvent.ts));
+    const before = Date.now();
+    await publish(marketChannel(MARKET_ID), book);
+    await publish(marketChannel(MARKET_ID), trade);
+    const after = Date.now();
+    await publish(marketChannel(MARKET_ID), statusEvent);
+    await publish(userChannel('member'), notice);
+    const stamp = (value: unknown) => {
+      const at = Date.parse((value as { confirmedAt: string }).confirmedAt);
+      expect(at).toBeGreaterThanOrEqual(before);
+      expect(at).toBeLessThanOrEqual(after);
+      return new Date(at).toISOString();
+    };
+    expect(received).toEqual([
+      { ...book, confirmedAt: stamp(received[0]) },
+      { ...trade, confirmedAt: stamp(received[1]) },
+      statusEvent,
+      notice,
+    ]);
+    expect(book).not.toHaveProperty('confirmedAt');
+    expect(trade).not.toHaveProperty('confirmedAt');
+  });
+
   it('bounds a publish parked in the offline queue (Redis accepts TCP and never answers)', async () => {
     // THE REGRESSION. On the shared BullMQ connection this publish never settles: ioredis pushes
     // a non-blocking command onto the offline queue with no timer of its own, and flushes that

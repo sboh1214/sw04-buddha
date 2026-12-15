@@ -208,9 +208,11 @@ describe.skipIf(!hasTestInfra)('MarketPublisher (integration)', () => {
     subscriber.on('message', listener);
     try {
       const publisher = t.app.get(MarketPublisher);
-      const at = new Date();
+      const at = new Date('2026-05-01T00:00:00.000Z');
       await publisher.publishBook([], at);
+      const before = Date.now();
       await publisher.publishBook([MARKET_ID, other, MARKET_ID], at);
+      const after = Date.now();
       await waitForMessages(received, 2, 'market:book');
       await sleep(100);
       expect(
@@ -218,15 +220,58 @@ describe.skipIf(!hasTestInfra)('MarketPublisher (integration)', () => {
       ).toEqual(
         [MARKET_ID, other].map((marketId) => [
           marketChannel(marketId),
-          { type: 'market:book', marketId, ts: at.toISOString() },
+          {
+            type: 'market:book',
+            marketId,
+            ts: at.toISOString(),
+            confirmedAt: expect.stringMatching(
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+            ) as string,
+          },
         ]),
       );
       for (const { message } of received) {
-        expect(realtimeEventSchema.safeParse(JSON.parse(message)).success).toBe(true);
+        const event = realtimeEventSchema.parse(JSON.parse(message));
+        if (event.type !== 'market:book') throw new Error('Expected book signal');
+        expect(Date.parse(event.confirmedAt!)).toBeGreaterThanOrEqual(before);
+        expect(Date.parse(event.confirmedAt!)).toBeLessThanOrEqual(after);
       }
     } finally {
       subscriber.off('message', listener);
       await subscriber.unsubscribe(marketChannel(other));
+    }
+  });
+
+  it('timestamps a public trade at publication without overwriting its execution time', async () => {
+    const received: string[] = [];
+    const listener = (_channel: string, message: string) => received.push(message);
+    subscriber.on('message', listener);
+    const trade = {
+      type: 'market:trade' as const,
+      marketId: MARKET_ID,
+      fillId: '21',
+      outcome: 'YES' as const,
+      priceCoin: 52,
+      yesPriceCoin: 52,
+      qty: 3,
+      amountCoin: '156',
+      ts: '2026-05-01T10:00:00.123Z',
+    };
+    try {
+      const before = Date.now();
+      await t.app.get(MarketPublisher).publishMarket(MARKET_ID, trade);
+      const after = Date.now();
+      await waitForMessages(received, 1, 'market:trade');
+      const message: unknown = JSON.parse(received[0]!);
+      const event = realtimeEventSchema.parse(message);
+      if (event.type !== 'market:trade') throw new Error('Expected trade signal');
+      const stamp = Date.parse(event.confirmedAt!);
+      expect(stamp).toBeGreaterThanOrEqual(before);
+      expect(stamp).toBeLessThanOrEqual(after);
+      expect(message).toEqual({ ...trade, confirmedAt: new Date(stamp).toISOString() });
+      expect(trade).not.toHaveProperty('confirmedAt');
+    } finally {
+      subscriber.off('message', listener);
     }
   });
 

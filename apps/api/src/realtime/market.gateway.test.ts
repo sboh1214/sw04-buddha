@@ -8,8 +8,10 @@
  * `exception` proves the gateway has already applied everything this socket sent before it.
  */
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { createServer, type AddressInfo, type Socket as NetSocket } from 'node:net';
 import {
+  MARKET_CHANNEL_PATTERN,
   REALTIME_MESSAGES_PER_WINDOW,
   REALTIME_NAMESPACE,
   REALTIME_ROOMS_MAX,
@@ -19,7 +21,9 @@ import {
   marketChannel,
   marketTickEventSchema,
   userBalanceEventSchema,
+  type MarketBookEvent,
   type MarketTickEvent,
+  type OrderBook,
   type UserBalanceEvent,
 } from '@buddha/shared';
 import { Redis } from 'ioredis';
@@ -29,7 +33,17 @@ import {
   type Socket as ClientSocket,
   type SocketOptions,
 } from 'socket.io-client';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { type Auth } from '../auth/auth.js';
 import { AppError } from '../common/errors/app-error.js';
 import {
@@ -530,6 +544,197 @@ function fakeNamespace(rooms: readonly string[]) {
   return { namespace: namespace as unknown as GatewayNamespace, emits, control, middlewares };
 }
 
+function publicBook(marketId: string, qty: number): OrderBook {
+  return {
+    marketId,
+    marketRejectReason: null,
+    contracts: [
+      {
+        outcome: 'YES',
+        asks: [],
+        bids: [{ priceCoin: 41, qty }],
+        bestAskCoin: null,
+        bestBidCoin: 41,
+      },
+      {
+        outcome: 'NO',
+        asks: [{ priceCoin: 59, qty }],
+        bids: [],
+        bestAskCoin: 59,
+        bestBidCoin: null,
+      },
+    ],
+  };
+}
+
+function bookGateway(...markets: string[]) {
+  const state = fakeNamespace(markets.map(marketChannel));
+  const subscriber = Object.assign(new EventEmitter(), {
+    psubscribe: vi.fn().mockResolvedValue(1),
+  });
+  const book = vi.fn<(id: string) => Promise<OrderBook>>();
+  const samples: { kind: string; confirmedAt?: string; sent: number }[] = [];
+  const gateway = new MarketGateway(
+    {} as unknown as Auth,
+    subscriber as unknown as Redis,
+    { book },
+    {
+      record: (kind, confirmedAt) => samples.push({ kind, confirmedAt, sent: state.emits.length }),
+    },
+  );
+  gateway.afterInit(state.namespace);
+  onTestFinished(() => gateway.onApplicationShutdown());
+  const send = (marketId: string, event: unknown) =>
+    subscriber.emit(
+      'pmessage',
+      MARKET_CHANNEL_PATTERN,
+      marketChannel(marketId),
+      JSON.stringify(event),
+    );
+  return { ...state, subscriber, gateway, book, samples, send };
+}
+
+describe('MarketGateway public order books (#431)', () => {
+  const ts = '2026-09-01T00:00:00.000Z';
+  const confirmedAt = '2026-09-01T00:00:00.012Z';
+  const signal = (marketId: string): MarketBookEvent => ({ type: 'market:book', marketId, ts });
+
+  it('reads only watched markets, ignores Redis snapshots and records once after local delivery', async () => {
+    const id = randomUUID();
+    const other = randomUUID();
+    const { send, book, samples, emits } = bookGateway(id);
+    send(other, signal(other));
+    send(id, signal(other));
+    expect(book).not.toHaveBeenCalled();
+    const snapshot = publicBook(id, 7);
+    book.mockResolvedValueOnce(snapshot);
+    send(id, { ...signal(id), confirmedAt, snapshot: publicBook(id, 99) });
+    expect(samples).toEqual([]);
+    await waitForMessages(emits, 1, 'book');
+    expect(book.mock.calls).toEqual([[id]]);
+    expect(emits).toEqual([
+      {
+        room: marketChannel(id),
+        event: 'market:book',
+        volatile: false,
+        payload: { ...signal(id), confirmedAt, snapshot },
+      },
+    ]);
+    expect(samples).toEqual([{ kind: 'book', confirmedAt, sent: 1 }]);
+  });
+
+  it('serializes reads per market, coalesces bursts and never queues trades or other markets behind a read', async () => {
+    const id = randomUUID();
+    const other = randomUUID();
+    const { send, book, emits, samples } = bookGateway(id, other);
+    const held = Promise.withResolvers<OrderBook>();
+    book
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(publicBook(other, 10))
+      .mockResolvedValueOnce(publicBook(id, 3));
+    send(id, signal(id));
+    for (let i = 0; i < 20; i += 1) send(id, signal(id));
+    send(id, { ...signal(id), confirmedAt });
+    send(other, signal(other));
+    const trade = {
+      type: 'market:trade',
+      marketId: id,
+      fillId: '7',
+      outcome: 'YES',
+      priceCoin: 41,
+      yesPriceCoin: 41,
+      amountCoin: '41',
+      qty: 1,
+      ts,
+      confirmedAt,
+    };
+    send(id, trade);
+    expect(emits.map((e) => e.payload)).toEqual([trade]);
+    expect(samples).toEqual([{ kind: 'trade', confirmedAt, sent: 1 }]);
+    await waitForMessages(emits, 2, 'independent room');
+    expect(book.mock.calls).toEqual([[id], [other]]);
+    held.resolve(publicBook(id, 1));
+    await waitForMessages(emits, 4, 'book reads');
+    expect(book.mock.calls).toEqual([[id], [other], [id]]);
+    expect(emits.map((e) => e.payload)).toEqual([
+      trade,
+      { ...signal(other), snapshot: publicBook(other, 10) },
+      { ...signal(id), snapshot: publicBook(id, 1) },
+      { ...signal(id), confirmedAt, snapshot: publicBook(id, 3) },
+    ]);
+    expect(samples.at(-1)).toEqual({ kind: 'book', confirmedAt, sent: 4 });
+  });
+
+  it('falls back to the original signal when a read fails or returns another market, then recovers', async () => {
+    const id = randomUUID();
+    const { send, book, emits } = bookGateway(id);
+    book
+      .mockRejectedValueOnce(new Error('private error details'))
+      .mockResolvedValueOnce(publicBook(randomUUID(), 2))
+      .mockResolvedValueOnce(publicBook(id, 3));
+    for (let i = 1; i <= 3; i += 1) {
+      send(id, { ...signal(id), snapshot: { orderId: 'never forward' } });
+      await waitForMessages(emits, i, 'market:book');
+    }
+    expect(emits.map((e) => e.payload)).toEqual([
+      signal(id),
+      signal(id),
+      { ...signal(id), snapshot: publicBook(id, 3) },
+    ]);
+  });
+
+  it('skips a queued read when the last observer has left', async () => {
+    const id = randomUUID();
+    const { namespace, send, book, emits } = bookGateway(id);
+    const held = Promise.withResolvers<OrderBook>();
+    book.mockReturnValueOnce(held.promise);
+    send(id, signal(id));
+    send(id, signal(id));
+    namespace.adapter.rooms.delete(marketChannel(id));
+    held.resolve(publicBook(id, 1));
+    await held.promise;
+    await Promise.resolve();
+    expect(book).toHaveBeenCalledTimes(1);
+    expect(emits).toHaveLength(0);
+  });
+
+  it.each(['status', 'reconnect', 'rejoin', 'shutdown'])(
+    'discards pending snapshots across %s',
+    async (transition) => {
+      const id = randomUUID();
+      const { subscriber, namespace, send, gateway, book, emits, samples, control } =
+        bookGateway(id);
+      const held = Promise.withResolvers<OrderBook>();
+      book.mockReturnValueOnce(held.promise).mockResolvedValueOnce(publicBook(id, 4));
+      send(id, signal(id));
+      send(id, signal(id));
+      if (transition === 'shutdown') gateway.onApplicationShutdown();
+      if (transition === 'status') {
+        send(id, { type: 'market:status', marketId: id, ts, status: 'paused', statusEventId: '1' });
+        expect(emits[0]?.event).toBe('market:status');
+      }
+      if (transition === 'reconnect') {
+        await Promise.resolve(); // settle the initial PSUBSCRIBE
+        subscriber.emit('close');
+        subscriber.emit('ready');
+        await waitForMessages(control, 1, RESYNC_EVENT);
+      }
+      if (transition === 'rejoin') namespace.adapter.rooms.set(marketChannel(id), new Set(['new']));
+      send(id, signal(id));
+      expect(book).toHaveBeenCalledTimes(1);
+      held.resolve(publicBook(id, 1));
+      await held.promise;
+      await Promise.resolve();
+      const sent = emits.filter((e) => e.event === 'market:book').map((e) => e.payload);
+      expect(sent).toEqual(
+        transition === 'shutdown' ? [] : [{ ...signal(id), snapshot: publicBook(id, 4) }],
+      );
+      expect(samples).toHaveLength(sent.length);
+      expect(book).toHaveBeenCalledTimes(transition === 'shutdown' ? 1 : 2);
+    },
+  );
+});
+
 /** Republishes until the gateway has forwarded one, so the test never guesses at the arm. */
 async function publishUntilForwarded(
   client: Redis,
@@ -640,6 +845,10 @@ function listenFakeRedis(answer: PsubscribeAnswer): Promise<{
   );
 }
 
+function lifecycleGateway(auth: Auth, subscriber: Redis) {
+  return new MarketGateway(auth, subscriber, { book: vi.fn() }, { record: vi.fn() });
+}
+
 describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
   it('re-arms after a reconnect and tells clients to re-snapshot (Q-M3-7)', async () => {
     const marketId = randomUUID();
@@ -648,7 +857,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
     const publisher = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: 1 });
     const { namespace, emits, control } = fakeNamespace([channel]);
     // Only the subscriber is exercised; the handshake session path is never reached.
-    const gateway = new MarketGateway({} as unknown as Auth, subscriber);
+    const gateway = lifecycleGateway({} as unknown as Auth, subscriber);
     try {
       gateway.afterInit(namespace);
       const message = JSON.stringify(tickEvent(marketId));
@@ -694,7 +903,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
         },
       },
     } as unknown as Auth;
-    const gateway = new MarketGateway(flaky, subscriber);
+    const gateway = lifecycleGateway(flaky, subscriber);
     try {
       gateway.afterInit(namespace);
       const socket = { handshake: { headers: {} }, data: {} } as unknown as GatewaySocket;
@@ -730,7 +939,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
         },
       },
     } as unknown as Auth;
-    const gateway = new MarketGateway(down, subscriber);
+    const gateway = lifecycleGateway(down, subscriber);
     try {
       gateway.afterInit(namespace);
       const socket = { handshake: { headers: {} }, data: {} } as unknown as GatewaySocket;
@@ -758,7 +967,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
       socketTimeoutMs: 5_000,
     });
     const { namespace } = fakeNamespace([]);
-    const gateway = new MarketGateway({} as unknown as Auth, subscriber);
+    const gateway = lifecycleGateway({} as unknown as Auth, subscriber);
     try {
       gateway.afterInit(namespace);
       await waitForMessages(server.psubscribes, 2, 'a retried PSUBSCRIBE');
@@ -779,7 +988,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
     const server = await listenFakeRedis(loadingThenReady);
     const subscriber = createRedisClient(`redis://127.0.0.1:${String(server.port)}`);
     const { namespace, control } = fakeNamespace([]);
-    const gateway = new MarketGateway({} as unknown as Auth, subscriber);
+    const gateway = lifecycleGateway({} as unknown as Auth, subscriber);
     try {
       gateway.afterInit(namespace);
       await waitForMessages(control, 1, RESYNC_EVENT);
@@ -800,7 +1009,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
     const server = await listenFakeRedis(loadingThenReady);
     const subscriber = createRedisClient(`redis://127.0.0.1:${String(server.port)}`);
     const { namespace, control } = fakeNamespace([]);
-    const gateway = new MarketGateway({} as unknown as Auth, subscriber);
+    const gateway = lifecycleGateway({} as unknown as Auth, subscriber);
     try {
       gateway.afterInit(namespace);
       await waitForMessages(server.psubscribes, 1, 'the first PSUBSCRIBE');
@@ -835,7 +1044,7 @@ describe.skipIf(!hasTestInfra)('MarketGateway subscription lifecycle', () => {
       socketTimeoutMs: 5_000,
     });
     const { namespace } = fakeNamespace([]);
-    const gateway = new MarketGateway({} as unknown as Auth, subscriber);
+    const gateway = lifecycleGateway({} as unknown as Auth, subscriber);
     try {
       gateway.afterInit(namespace);
       await waitForMessages(server.psubscribes, 1, 'the first PSUBSCRIBE');

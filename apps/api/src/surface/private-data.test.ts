@@ -4328,8 +4328,8 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       });
       expect(delayLeaks(res.body)).toEqual([]);
     }
-    // And the public book's signal (#179): a member's order rests through the real intake — the
-    // market and the time alone, never the order, its owner or its account type.
+    // A member's order rests through the real intake. Both watchers get public
+    // aggregates, never the order, its owner or its account type (#431).
     const trader = await signUpTestUser(t);
     await completeOnboarding(t.db, { userId: trader.id });
     await createStartGrant(t.db, { userId: trader.id, amountCoin: 1_000n });
@@ -4354,6 +4354,14 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     });
     expect(ordered.statusCode, ordered.body).toBe(200);
     const restingId = ordered.json<{ data: { order: { id: string } } }>().data.order.id;
+    // Wait for both initial snapshots before changing the book. A burst of
+    // signals can share a single read of the already updated depth.
+    const count = (event: string) => received.filter((entry) => entry.event === event).length;
+    const placedAt = Date.now();
+    while (count('market:book') < 2) {
+      if (Date.now() - placedAt > 5_000) throw new Error('missing initial book snapshots');
+      await sleep(20);
+    }
     // And a fill (#121): a second member's IOC NO buy meets that YES bid at 41 as NO at 59 — one
     // pair mint, published as one anonymous `market:trade` and one `market:tick` beside the book's
     // signal. Neither member's id, either order, a taker direction or an account type in them.
@@ -4381,7 +4389,6 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     expect(taken.statusCode, taken.body).toBe(200);
     const takenId = taken.json<{ data: { order: { id: string } } }>().data.order.id;
     const started = Date.now();
-    const count = (event: string) => received.filter((entry) => entry.event === event).length;
     while (
       count('market:status') < 12 ||
       count('market:book') < 4 ||
@@ -4392,8 +4399,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       await sleep(20);
     }
 
-    // Delivered in publish order on one subscriber connection, so everything A's events could
-    // have caused has arrived by now.
+    // All the synchronous events and both asynchronously read books have arrived.
     expect(received.map(({ watcher, event }) => `${watcher} ${event}`).sort()).toEqual([
       'B market:book',
       'B market:book',
@@ -4415,11 +4421,40 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         });
       }
     }
-    for (const { event, payload } of received.filter((entry) => entry.event === 'market:book')) {
-      expect({ event, payload }).toEqual({
-        event,
-        payload: { type: 'market:book', marketId: booked.id, ts: expect.any(String) as string },
-      });
+    for (const watcher of Object.keys(watchers)) {
+      const books = received.filter(
+        (entry) => entry.watcher === watcher && entry.event === 'market:book',
+      );
+      expect(books.map((entry) => entry.payload)).toEqual(
+        [2, 1].map((qty) => ({
+          type: 'market:book',
+          marketId: booked.id,
+          ts: expect.any(String) as string,
+          confirmedAt: expect.any(String) as string,
+          snapshot: {
+            readStartedAt: expect.any(String) as string,
+            asOf: expect.any(String) as string,
+            marketId: booked.id,
+            marketRejectReason: null,
+            contracts: [
+              {
+                outcome: 'YES',
+                bids: [{ priceCoin: 41, qty }],
+                asks: [],
+                bestBidCoin: 41,
+                bestAskCoin: null,
+              },
+              {
+                outcome: 'NO',
+                bids: [],
+                asks: [{ priceCoin: 59, qty }],
+                bestBidCoin: null,
+                bestAskCoin: 59,
+              },
+            ],
+          },
+        })),
+      );
     }
     for (const { event, payload } of received.filter((entry) => entry.event === 'market:trade')) {
       expect({ event, payload }).toEqual({
@@ -4427,6 +4462,7 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         payload: {
           type: 'market:trade',
           marketId: booked.id,
+          confirmedAt: expect.any(String) as string,
           fillId: expect.any(String) as string,
           outcome: 'NO',
           priceCoin: 59,

@@ -216,16 +216,56 @@ describe('ordering keys', () => {
     expect(realtimeEventSchema.parse(notification).type).toBe('user:notification');
   });
 
-  it('leaves the book signal keyless: it carries no state, so the receiver re-reads the book', () => {
-    // #179 (ADR-0114): a late or duplicate signal costs one read and never takes anything back.
+  it('still accepts signal-only book publishers, stripping unrecognized fields', () => {
     expect(marketBookEvent(marketId, new Date(ts))).toEqual(book);
-    expect(Object.keys(marketBookEventSchema.shape).sort()).toEqual(['marketId', 'ts', 'type']);
+    expect(Object.keys(marketBookEventSchema.shape).sort()).toEqual([
+      'confirmedAt',
+      'marketId',
+      'snapshot',
+      'ts',
+      'type',
+    ]);
     // Strip, not pass: a level or an order smuggled into the signal never reaches the room.
     expect(marketBookEventSchema.parse({ ...book, asks: [{ priceCoin: 60, qty: 1 }] })).toEqual(
       book,
     );
     expect(marketBookEventSchema.safeParse({ ...book, marketId: 'm' }).success).toBe(false);
     expect(marketBookEventSchema.safeParse({ ...book, ts: undefined }).success).toBe(false);
+  });
+
+  it('allows a public snapshot only for the signalled market (#431)', () => {
+    const level = { priceCoin: 52, qty: 7 };
+    const yes = { outcome: 'YES', asks: [], bids: [level], bestAskCoin: null, bestBidCoin: 52 };
+    const no = { outcome: 'NO', asks: [], bids: [], bestAskCoin: null, bestBidCoin: null };
+    const snapshot = { marketId, marketRejectReason: null, contracts: [yes, no] };
+    const event = { ...book, snapshot, confirmedAt: ts };
+    expect(marketRealtimeEventSchema.parse(event)).toEqual(event);
+    expect(
+      realtimeEventSchema.parse({
+        ...event,
+        snapshot: {
+          ...snapshot,
+          contracts: [
+            { ...yes, bids: [{ ...level, accountType: 'human', orderId: marketId }] },
+            no,
+          ],
+        },
+      }),
+    ).toEqual(event);
+    for (const invalid of [
+      { ...snapshot, marketId: '3f2504e0-4f89-41d3-9a0c-0305e82c3302' },
+      { ...snapshot, contracts: [yes] },
+      { ...snapshot, contracts: [{ ...yes, bids: [{ ...level, qty: 0 }] }, no] },
+    ]) {
+      expect(marketRealtimeEventSchema.safeParse({ ...event, snapshot: invalid }).success).toBe(
+        false,
+      );
+    }
+    for (const signal of [book, trade]) {
+      const timed = { ...signal, confirmedAt: '2026-09-05T00:00:00.123Z' };
+      expect(marketRealtimeEventSchema.parse(timed)).toEqual(timed);
+      expect(realtimeEventSchema.safeParse({ ...signal, confirmedAt: 'soon' }).success).toBe(false);
+    }
   });
 
   it('builds the tick and the trade of an intake that filled (#121)', () => {
@@ -272,6 +312,7 @@ describe('ordering keys', () => {
     expect(Object.keys(marketTradeEventSchema.shape).sort()).toEqual(
       [
         'amountCoin',
+        'confirmedAt',
         'fillId',
         'marketId',
         'outcome',

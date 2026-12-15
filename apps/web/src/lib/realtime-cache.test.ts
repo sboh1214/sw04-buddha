@@ -1102,11 +1102,24 @@ describe('the realtime provider’s re-reads for the 호가창 (#122)', () => {
     expect(snapshot).toContain('MARKET_FILLS_KEY');
   });
 
-  it('asks for the book again on market:book and on market:status', () => {
-    expect(handler('market:book', 'user:balance')).toContain('refreshBook(parsed.data.marketId);');
+  it('applies snapshots, keeps private effects and refetches on status or a legacy signal', () => {
+    const book = handler('market:book', 'user:balance');
+    expect(book).toContain('applyBookSnapshot(queryClient, parsed.data);');
+    expect(book).not.toContain('bookPending.delete(');
+    expect(book).toContain('refreshBook(parsed.data.marketId);');
+    expect(book).toContain('bookRestartsOwnOrders(queryClient, parsed.data.marketId');
+    expect(book).toContain('bookRestartsSellable(queryClient, parsed.data.marketId');
     expect(handler('market:status', 'market:trade')).toContain('refreshBook(event.marketId);');
     // …through `restartQueries` on the book's own key, which `useOrderBook` reads.
     expect(source).toContain('void restartQueries(queryClient, marketBookKey(marketId));');
+  });
+
+  it('delivers trades to both history and chart without a per-trade read', () => {
+    const trade = handler('market:trade', 'market:book');
+    expect(trade).toContain('applyRecentFill(queryClient, parsed.data);');
+    expect(trade).toContain('applyLiveFill(queryClient, parsed.data);');
+    expect(trade).not.toContain('restartQueries');
+    expect(trade).not.toContain('refreshFills');
   });
 
   it("re-reads the order panel's 매도 가능액 on user:position and a signed-in reconnect (#66)", () => {

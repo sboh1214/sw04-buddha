@@ -12,6 +12,7 @@ import {
   Table,
   Text,
 } from '@chakra-ui/react';
+import { isPreCloseMarketStatus } from '@buddha/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { copy } from '@/copy';
@@ -25,6 +26,7 @@ import {
 } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 import { marketBookKey } from '@/lib/market-keys';
+import { bookClockCorrection, noteBookClose } from '@/lib/market-depth-live';
 import {
   BOOK_SIDES,
   type BookOutcome,
@@ -80,9 +82,16 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
   const [noBids, setNoBids] = useState(false);
   // Nothing is published at the close itself, so an open market's book is read once more a
   // second past it (`bookRereadAt`); the worker's `market:status` follows when it closes.
-  useInstantReached(bookRereadAt(market), now, () => {
+  const clock = bookClockCorrection(queryClient, marketId) ?? now;
+  const closing = useInstantReached(bookRereadAt(market), clock, () => {
+    if (market) noteBookClose(queryClient, marketId, market.closeAt);
     void restartQueries(queryClient, marketBookKey(marketId));
   });
+  // An old executable book is no longer usable after the close, including
+  // while the final read is pending or if that read needs a retry.
+  const staleDepth =
+    query.data?.marketRejectReason === null &&
+    (closing || (market && !isPreCloseMarketStatus(market.status)));
   const expanded: Record<BookSideKey, boolean> = {
     'yes-asks': yesAsks,
     'yes-bids': yesBids,
@@ -97,7 +106,7 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
   };
   return (
     <OrderBookView
-      view={listView(query)}
+      view={staleDepth ? (query.isFetching ? 'pending' : 'failed') : listView(query)}
       book={query.data}
       expanded={expanded}
       onToggle={(key) => {

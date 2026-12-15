@@ -46,7 +46,6 @@ import {
   TICKS_KEY,
   WATCHLIST_PAGES_KEY,
   marketBookKey,
-  marketFillsKey,
   marketKey,
   marketSellableKey,
   sellableKey,
@@ -101,6 +100,7 @@ import {
 } from '@/lib/themes';
 import { refreshRelatedMarketsOnStatus } from '@/lib/related-markets';
 import { applyLiveFill } from '@/lib/ticks';
+import { applyBookSnapshot, applyRecentFill } from '@/lib/market-depth-live';
 
 /**
  * The tab's ONE Socket.IO connection (PLAN 8, 11.5): the room registry every screen drives
@@ -120,15 +120,12 @@ import { applyLiveFill } from '@/lib/ticks';
  * ADR-0114): one `market:trade` per fill (the public 최근 체결 row, anonymous) and one
  * `market:tick` with the market's figures after the intake (`ts` = the last fill's time).
  *
- * `market:book` (#179, ADR-0114) is a signal with no state: the public book changed, so its
- * `['market-book', id]` is asked again (`refreshBook`) — the detail's 호가창 reads that key (#122,
- * ADR-0138), and where no 호가창 is mounted the entry only goes stale (`refetchType: 'active'`),
- * so there it costs nothing. The close sends one after `market:status` when it expired the
- * market's remaining orders (#120, ADR-0115); nothing comes at `close_at` itself, so the open
- * 호가창 reads its book once more a second past it on a timer of its own (`bookRereadAt`,
- * order-book.tsx), not from here.
+ * #431 delivers the public aggregate book on `market:book` and each anonymous
+ * fill directly on `market:trade`. Both still use REST on first load and resync.
+ * A status change or a legacy book signal also asks for the book through
+ * `refreshBook`. The open book retains its close timer (`bookRereadAt`).
  *
- * `user:notification` (#53, ADR-0157, owner answer 53-1) is the other signal with no state: the
+ * `user:notification` (#53, ADR-0157, owner answer 53-1) is a signal with no state: the
  * member's inbox changed — a notification made or merged, one or all read in another tab — so the
  * unread count beside MY and the inbox, where it is on screen, are read again
  * (`refreshNotifications`), through one window per connection (owner answer 53-9: 30 s). Nothing
@@ -153,18 +150,8 @@ import { applyLiveFill } from '@/lib/ticks';
  */
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
 
-/** At most one fills refetch per market per second — a busy market publishes a fill per trade. */
-const FILLS_INVALIDATE_MS = 1_000;
-
-/**
- * At most one book refetch per market every 3 s, leading and trailing like the fills: every
- * order that rests, fills or is cancelled publishes `market:book` (the close's expiry one per
- * market), and a bot market (#129) moves its book many times a second. 3 s, not the fills' 1 s
- * (#122, ADR-0138): measured with a book moving every second and a trade every 10 s, one tab
- * read `/book` 51 and `/fills` 6 times a minute at 1 s — over the 50 a minute ADR-0138 allows a
- * tab under the address bucket's 100 (rate-limit.ts), which a second tab or a shared address
- * would pass and which counts the order POSTs too.
- */
+/** Status changes and payload-free legacy book signals keep the previous
+ * three-second per-market budget (#122, ADR-0138). Snapshots spend none. */
 const BOOK_INVALIDATE_MS = 3_000;
 
 /**
@@ -178,7 +165,7 @@ const SELLABLE_ROTATION_MS = 6_000;
 /**
  * At most one first-fetch restart per market per second (`tickRestartsMarket`).
  *
- * LEADING EDGE ONLY, unlike `refreshFills` below — do NOT copy its trailing timer in here. A
+ * LEADING EDGE ONLY, unlike `refreshBook` below — do NOT copy its trailing timer in here. A
  * refused window loses nothing on this path: the request this declines to restart is still
  * running, and the moment any answer lands the row exists and every later tick is a free cache
  * write. Fills needs the trailing edge because `['market-fills', id]` has no other writer for
@@ -413,17 +400,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // Both are per connection: the events they order belong to the socket that delivered them,
     // so a rebuilt socket starts from nothing seen and nothing spent.
     const balanceOrder = new BalanceOrder();
-    const fills = new Throttle(FILLS_INVALIDATE_MS);
-    // Per connection like the two above: a rebuilt socket starts with nothing spent, because the
-    // window bounds requests made ON BEHALF of this connection's events.
     const marketRestart = new Throttle(MARKET_RESTART_MS);
-    /**
-     * The fills throttle's trailing-edge timers, one per market, cancelled with the socket.
-     * The value is the canceller rather than the handle so nothing here has to name the type
-     * of a timer: `lib.dom` and `@types/node` are both in scope and disagree about it.
-     */
-    const fillsPending = new Map<string, () => void>();
-    // The book's pair of the two above (`refreshBook`), per connection for the same reasons.
     const book = new Throttle(BOOK_INVALIDATE_MS);
     const bookPending = new Map<string, () => void>();
     // The account's live orders on `market:book` (`refreshOwnOrders`): one window for every market,
@@ -508,6 +485,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       // is only marked stale, and a neighbour's next tick would clear that mark — so every
       // chunk's read time is forgotten too and its next observer reads it (`holdingReads`).
       forgetHoldingReads();
+      for (const cancel of bookPending.values()) cancel();
+      bookPending.clear();
       for (const queryKey of snapshotKeys) {
         void restartQueries(queryClient, queryKey);
       }
@@ -521,58 +500,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       sellableRotation.clear();
     };
 
-    /**
-     * One fills refetch per market per window, LEADING and trailing.
-     *
-     * The trailing edge is not an optimisation: `['market-fills', id]` has no other writer —
-     * `useMarketFills` carries no `refetchInterval` — so a refused invalidation that is simply
-     * dropped leaves the 체결 내역 list one row short until an unrelated trigger happens by.
-     * A refusal therefore schedules itself for the rest of the window and every event inside
-     * it coalesces into that one late refetch; re-entering rather than invalidating from the
-     * timer keeps a single statement of when a refetch is allowed.
-     *
-     * `restartQueries` and not a bare invalidation, for the same reason the position and the
-     * balance handlers cancel first. The fills list is never seeded (`seedMarketDetail` carries
-     * the market and the ticks, not this), so its FIRST fetch is the ordinary path on every
-     * visit to a market — and a trade landing in that window is exactly what this handler is
-     * for. A bare invalidation there subscribes to the request already running, which left
-     * before the fill; and because `take` SUCCEEDED, the trailing edge that rescues a refused
-     * window is never armed either, so that event buys nothing at all.
-     *
-     * Self-healing, not permanent: once the first answer has landed the query holds data, so
-     * the NEXT trade in this market refetches normally (that is the `cancelRefetch` gate) and
-     * the missing row appears. Which is the whole shape of it — the busy markets where the race
-     * is likely repair themselves within a second, and it is the quiet market, where one trade
-     * an hour arrives just as somebody opens the page, that shows 체결 없음 under a probability
-     * that plainly just moved.
-     */
-    const refreshFills = (marketId: string) => {
-      const now = Date.now();
-      if (fills.take(marketId, now)) {
-        void restartQueries(queryClient, marketFillsKey(marketId));
-        return;
-      }
-      if (fillsPending.has(marketId)) return;
-      const timer = setTimeout(
-        () => {
-          fillsPending.delete(marketId);
-          refreshFills(marketId);
-        },
-        fills.retryDelay(marketId, now),
-      );
-      fillsPending.set(marketId, () => {
-        clearTimeout(timer);
-      });
-    };
-
-    /**
-     * One book refetch per market per window, leading and trailing — `refreshFills`' shape, for
-     * its reasons: `['market-book', id]` has no other writer (the signal carries no level), so a
-     * refused restart that is dropped leaves the 호가 behind until an unrelated trigger, and
-     * `restartQueries` because a first fetch in flight left before the change. Kept apart from
-     * `refreshFills` rather than folded into one helper: two short copies read plainer than a
-     * shared one parameterised over its key, throttle and timers.
-     */
+    /** Legacy signals and status can arrive in a burst. Recover the final
+     * change once. A delayed snapshot may predate this transition. */
     const refreshBook = (marketId: string) => {
       const now = Date.now();
       if (book.take(marketId, now)) {
@@ -831,9 +760,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * `satisfies Record<RealtimeEventType, …>` below turns a new event type into a compile
      * error here instead of an event nobody listens for.
      *
-     * Every updater answers `undefined` when nothing moved and `setQueryData` returns early on
-     * that, so a late or duplicate event costs no cache write, leaves `dataUpdatedAt` where it
-     * was and restarts no `staleTime`.
+     * Incremental updates skip duplicate rows. A complete book is itself a
+     * fresh read, even when the aggregate levels happen to be unchanged.
      */
     const handlers = {
       'market:stats': (raw: unknown) => handleMarketStats(queryClient, marketRestart, raw),
@@ -850,7 +778,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
          * and after are the same reading, and before is the clearer one), and the throttle is the
          * socket's, so a rebuilt connection starts with nothing spent.
          *
-         * `restartQueries`, not a bare invalidation, for the reason `refreshFills` gives above: a
+         * `restartQueries`, because a bare invalidation of a
          * query that has answered nothing hands back the request already running, which is
          * precisely the pre-trade one. Self-limiting — once the restarted answer lands the row
          * exists and every later tick is a free cache write.
@@ -930,7 +858,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // end up right without one, and it falls into exactly two kinds.
         //
         //  - the event cannot BUILD the row it is about: this one (a transition carries no
-        //    price) and its theme results line below, `market:trade` → `refreshFills`,
+        //    price) and its theme results line below,
         //    `user:position` → `['orders']`, `user:balance` → `['me']` while the account's start
         //    Coin waits (#70).
         //  - the cache could not TAKE the event, so the answer already on the wire is the stale
@@ -1031,21 +959,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // The tick names only the final fill. Earlier fills can set the
         // bucket's high or low, including at the exact same millisecond.
         applyLiveFill(queryClient, parsed.data);
-        // Invalidate, never prepend a row: the event carries the public row since #121 (ADR-0116),
-        // but `['market-fills', id]` is SHARED with the admin detail, and merging the row would
-        // need its own ordering and the trim to twenty. #122 kept the re-read (ADR-0138).
-        refreshFills(parsed.data.marketId);
+        applyRecentFill(queryClient, parsed.data);
       },
 
       'market:book': (raw: unknown) => {
         const parsed = marketBookEventSchema.safeParse(raw);
         if (!parsed.success) return;
-        // The first kind of the RULE: the signal carries no level, so the book is asked again.
-        // No ordering key is needed — the newest read wins (`restartQueries`).
-        refreshBook(parsed.data.marketId);
+        if (parsed.data.snapshot) {
+          applyBookSnapshot(queryClient, parsed.data);
+        } else {
+          refreshBook(parsed.data.marketId);
+        }
         // And the account's live orders there, where no screen reads that book (#123, ADR-0141):
         // a cancel by an account restriction, the admin role or another tab publishes this alone.
-        // The detail reads the book, and its budget (ADR-0138) leaves nothing for this.
+        // Keep the detail's existing private-read budget (ADR-0141).
         if (bookRestartsOwnOrders(queryClient, parsed.data.marketId, identity ?? undefined)) {
           refreshOwnOrders(parsed.data.marketId);
         }
@@ -1224,10 +1151,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       socket.disconnect();
       // No socket of this effect will resnapshot now; a rebuilt one sets its own debt.
       setResnapshotOwed(queryClient, null);
-      // A trailing fills refetch belongs to the socket that earned it: firing it after the
-      // teardown would invalidate on behalf of a connection this tab no longer has.
-      for (const cancel of fillsPending.values()) cancel();
-      fillsPending.clear();
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
       ownOrdersPending?.();
