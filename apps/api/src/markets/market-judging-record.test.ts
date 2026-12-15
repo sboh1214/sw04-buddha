@@ -14,7 +14,12 @@ import {
   createUser,
   resumeMarket,
 } from '@buddha/db/test';
-import { marketSchema, PUBLIC_MARKET_STATUSES, type Market } from '@buddha/shared';
+import {
+  marketSchema,
+  PUBLIC_MARKET_STATUSES,
+  RECONCILIATION_WATCH_PAUSE_NOTE,
+  type Market,
+} from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '../test/app.js';
@@ -132,6 +137,38 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       expect(json).not.toContain(secret);
     }
   });
+
+  it.each([true, false])(
+    'identifies a watch-only notice by system provenance, not text alone (%s)',
+    async (system) => {
+      const { id: marketId } = await createMarket(t.db, { status: 'paused' });
+      const actorId = system ? null : (await createUser(t.db, { role: 'admin' })).user.id;
+      const pauseId = randomUUID();
+      const pausedAt = new Date();
+      const [event] = await t.db
+        .insert(schema.marketEvents)
+        .values({
+          marketId,
+          type: 'paused',
+          actorId,
+          payload: { pauseId, reason: 'ledger_failure', resultPublishedAt: null, notePublic: true },
+          createdAt: pausedAt,
+        })
+        .returning();
+      await t.db.insert(schema.marketPauses).values({
+        id: pauseId,
+        marketId,
+        reason: 'ledger_failure',
+        note: RECONCILIATION_WATCH_PAUSE_NOTE,
+        pausedAt,
+        pausedBy: actorId,
+        pauseEventId: event!.id,
+      });
+      const [pause] = (await detail(marketId)).judgingRecord.pauses;
+      expect(pause?.note).toBe(RECONCILIATION_WATCH_PAUSE_NOTE);
+      expect(pause?.tradeCheck).toBe(system ? true : undefined);
+    },
+  );
 
   it('publishes legacy pause facts and previous delay reasons while retaining private notes and identities', async () => {
     const open = await createMarket(t.db, { status: 'open' });

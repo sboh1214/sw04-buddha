@@ -1,7 +1,13 @@
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { makerMetrics, makerMetricsRow, makerOverview } from '@/test/market-maker-metrics';
+import {
+  consoleAccessKey,
+  denyConsoleAccess,
+  freshConsoleRead,
+  restoreConsoleAccess,
+} from './use-admin-market-maker';
 import {
   makerMetricsKey,
   makerMetricsListKey,
@@ -25,6 +31,66 @@ const client = () =>
 afterEach(() => vi.restoreAllMocks());
 
 describe('private current metrics reads', () => {
+  it('requires a completed access read, including when cancelling reverts to successful cached data', async () => {
+    const cache = client();
+    const key = makerOverviewKey('a');
+    cache.setQueryData(key, makerOverview);
+    denyConsoleAccess(cache, 'a');
+    const cancelled = deferred<never>();
+    const get = vi.spyOn(api, 'GET').mockReturnValueOnce(cancelled.promise);
+    const observer = new QueryObserver(cache, makerOverviewOptions('a'));
+    const unsubscribe = observer.subscribe(() => undefined);
+    const refetch = observer.refetch.bind(observer);
+    try {
+      const check = freshConsoleRead(cache, key, refetch);
+      const rejected = expect(check).rejects.toThrow();
+      unsubscribe();
+      await rejected;
+      expect(get).toHaveBeenCalledOnce();
+      expect(cache.getQueryState(key)).toMatchObject({ status: 'success', data: makerOverview });
+      expect(cache.getQueryData(consoleAccessKey('a'))).toMatchObject({ denied: true });
+      // An actual response, even one identical to the old snapshot, counts.
+      get.mockResolvedValueOnce(answer(makerOverview));
+      await expect(freshConsoleRead(cache, key, refetch)).resolves.toMatchObject({
+        isSuccess: true,
+        data: makerOverview,
+      });
+    } finally {
+      cancelled.resolve(answer(makerOverview));
+      cache.clear();
+    }
+  });
+
+  it.each(['list', 'overview'])(
+    'persists a newer %s refusal despite a later successful poll',
+    async (source) => {
+      const cache = client();
+      const key = consoleAccessKey('a');
+      const denied = new ApiError(403, { code: 'FORBIDDEN', message: 'Revoked' });
+      const get = vi.spyOn(api, 'GET').mockRejectedValueOnce(denied);
+      const read = () =>
+        source === 'list'
+          ? cache.fetchInfiniteQuery({ ...makerMetricsListOptions('a'), staleTime: 0 })
+          : cache.fetchQuery({ ...makerOverviewOptions('a'), staleTime: 0 });
+      try {
+        denyConsoleAccess(cache, 'a');
+        const initial = cache.getQueryData<{ denied: boolean; revision: number }>(key);
+        await expect(read()).rejects.toBe(denied);
+        get.mockResolvedValueOnce(
+          source === 'list'
+            ? answer([makerMetricsRow], { nextCursor: null })
+            : answer(makerOverview),
+        );
+        await read();
+        expect(restoreConsoleAccess(cache, 'a', initial)).toBe(false);
+        expect(cache.getQueryData(key)).toEqual({ denied: true, revision: 2 });
+        expect(cache.getQueryData(consoleAccessKey('b'))).toBeUndefined();
+      } finally {
+        cache.clear();
+      }
+    },
+  );
+
   it('disables every read until an operator is known and uses separate account scopes', () => {
     expect(makerMetricsOptions(undefined, makerMetrics.marketId).enabled).toBe(false);
     expect(makerOverviewOptions(undefined).enabled).toBe(false);

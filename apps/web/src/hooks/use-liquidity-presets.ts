@@ -45,8 +45,8 @@ export function useLiquidityPresets() {
     items,
     heads: presetHeads(items),
     pending: query.isPending,
-    retry: query.refetch,
-    refreshing: query.isFetching,
+    retry: accountDenied ? me.refetch : query.refetch,
+    refreshing: accountDenied ? me.isFetching : query.isFetching,
   };
 }
 
@@ -60,7 +60,8 @@ export function usePresetSelection(current?: LiquidityPresetRef) {
   );
   const standard = choices.find((row) => row.standard);
   if (denied && pin) setPin(undefined);
-  if (!pin && standard) setPin(presetRef(standard));
+  // After a denied read destroys an editor, restart from the market's saved pin.
+  if (!pin && standard) setPin(presetRef(current ?? standard));
   const selected = choices.find((row) => row.id === pin?.id && row.version === pin.version);
   return {
     denied,
