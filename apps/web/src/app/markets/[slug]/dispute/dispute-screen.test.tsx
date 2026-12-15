@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
-import { type Market, type Me, type MyDispute, type MyMarketDispute } from '@/lib/api';
+import { ApiError, type Market, type Me, type MyDispute, type MyMarketDispute } from '@/lib/api';
 import { DISPUTE_REFUSAL_TEXT, myMarketDisputeKey } from '@/lib/disputes';
 import { marketKey } from '@/lib/market-keys';
 import { byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
@@ -137,6 +137,35 @@ const expectNoMarketSignal = (html: string) => {
  * lib/disputes.ts' (disputes.test.ts); the e2e (dispute.spec.ts) drives the screen.
  */
 describe('DisputeScreen', () => {
+  it('offers a retry without showing cached private details after a profile refusal', () => {
+    const html = renderWithQueries(
+      <DisputeScreen marketId={MARKET_ID} />,
+      [
+        [marketKey(MARKET_ID), provisional],
+        [ME_QUERY_KEY, ACCOUNT],
+        [
+          myMarketDisputeKey(MARKET_ID, ACCOUNT.id),
+          {
+            accountId: ACCOUNT.id,
+            eligibility: 'duplicate',
+            judgementVersion: 1,
+            dispute: own,
+          },
+        ],
+      ],
+      (client) =>
+        client
+          .getQueryCache()
+          .find({ queryKey: ME_QUERY_KEY })
+          ?.setState({
+            status: 'error',
+            error: new ApiError(403, { code: 'FORBIDDEN', message: 'Forbidden' }),
+          }),
+    );
+    expect(html).not.toContain(own.reason);
+    expect(byTestId(html, 'dispute-standing-failed')?.text).toContain(copy.retry);
+  });
+
   it('hides the dispute and its actions when the session, profile or standing no longer agree', () => {
     const standing = { eligibility: 'duplicate', judgementVersion: 1, dispute: own } as const;
     const wrong = drawn(provisional, standing, 'another');
@@ -147,7 +176,12 @@ describe('DisputeScreen', () => {
         session.id = id;
         const html = drawn(provisional, standing);
         expect(html).not.toContain(own.reason);
-        expect(byTestId(html, 'dispute-standing-pending')).toBeDefined();
+        if (id === null) {
+          expect(byTestId(html, 'dispute-standing-pending')).toBeDefined();
+        } else {
+          expect(byTestId(html, 'dispute-standing-failed')?.text).toContain(copy.retry);
+          expect(byTestId(html, 'dispute-standing-pending')).toBeUndefined();
+        }
         expect(
           byTestId(
             drawn(provisional, { ...standing, eligibility: 'eligible', dispute: null }),
