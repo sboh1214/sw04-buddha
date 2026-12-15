@@ -26,6 +26,7 @@ import {
   marketMakerProtectionEvents as events,
   marketMakerRuntime as runtime,
   marketMakerTrialObservations as windows,
+  orders,
 } from './schema/index.js';
 import {
   createApprovalRequest,
@@ -150,6 +151,7 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
       writePass?: boolean;
       omitRuntime?: boolean;
       clearTimer?: boolean;
+      clearBefore?: boolean;
       skipGeneration?: boolean;
       skipControl?: boolean;
     } = {},
@@ -178,6 +180,7 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
             })
             .returning({ id: adminActions.id })
         )[0]!.id;
+      if (patch.clearBefore) await tx.delete(lossWindows).where(eq(lossWindows.marketId, marketId));
       const generation = r.generation + (patch.skipGeneration ? 0n : 1n);
       const controlGeneration = r.controlGeneration + (patch.skipControl ? 0n : 1n);
       await tx
@@ -264,6 +267,54 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     if (next.kind !== 'placed') throw new Error(next.kind);
     expect(next.order.trialInsertTxid).toMatch(/^\d+$/);
     expect(await observation()).toMatchObject({ firstOrderId: next.order.id, totalQty: 0n });
+  });
+
+  it('rejects skipping an earlier eligible intake even when both orders share the insertion transaction', async () => {
+    await expect(
+      t.db.transaction(async (tx) => {
+        const quote = async () => {
+          const at = await clockTimestamp(tx);
+          const [order] = await tx
+            .insert(orders)
+            .values({
+              marketId,
+              userId: bot,
+              outcome: 'YES',
+              side: 'buy',
+              timeInForce: 'gtc',
+              qty: 1,
+              limitPrice: 40,
+              protectedLimitPrice: 40,
+              status: 'open',
+              idempotencyKey: randomUUID(),
+              createdAt: at,
+              updatedAt: at,
+            })
+            .returning();
+          return order!;
+        };
+        const first = await quote();
+        const second = await quote();
+        expect(first.arrivalSeq).toBeLessThan(second.arrivalSeq);
+        await tx.insert(windows).values({
+          trialId,
+          firstOrderId: second.id,
+          startedAt: second.createdAt,
+          deadline: new Date(second.createdAt.getTime() + 60_000),
+          ...limits,
+          totalQty: 0n,
+          netQty: 0n,
+        });
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        throw simulated;
+      }),
+    ).rejects.toMatchObject({
+      cause: {
+        code: '23514',
+        message: 'first eligible maker order requires its own trial observation',
+      },
+    });
+    expect(await observation()).toBeUndefined();
   });
 
   it('rejects a fresh human order as the first trial quote', async () => {
@@ -421,20 +472,23 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     const body = await decision();
     const before = await readMarketMakerRiskSnapshot(t.db, marketId);
     if (before.kind !== 'ready') throw new Error(before.reason);
-    const at = await clockTimestamp(t.db);
-    // The timer matures one millisecond after this decision. A second clock
-    // read for the audit would grant expansion at the forbidden instant.
-    await t.db.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 59_999) });
-    const clock = vi
-      .spyOn(txClock, 'clockTimestamp')
-      .mockResolvedValueOnce(at)
-      .mockResolvedValueOnce(new Date(at.getTime() + 1));
-    try {
-      expect((await expand(body)).performedAt).toEqual(at);
-      expect(clock).toHaveBeenCalledTimes(1);
-    } finally {
-      clock.mockRestore();
-    }
+    const at = await t.db.transaction(async (tx) => {
+      const at = await clockTimestamp(tx);
+      // The timer matures one millisecond after this decision. A second clock
+      // read for the audit would grant expansion at the forbidden instant.
+      await tx.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 59_999) });
+      const clock = vi
+        .spyOn(txClock, 'clockTimestamp')
+        .mockResolvedValueOnce(at)
+        .mockResolvedValueOnce(new Date(at.getTime() + 1));
+      try {
+        expect((await expandMarketMakerTrial(tx, body)).performedAt).toEqual(at);
+        expect(clock).toHaveBeenCalledTimes(1);
+      } finally {
+        clock.mockRestore();
+      }
+      return at;
+    });
     expect(await actions()).toMatchObject([{ createdAt: at }]);
     expect(await t.db.select().from(lossWindows)).toEqual([]);
     expect(await checkMarketMakerProtection(t.db, marketId)).toBeNull();
@@ -481,10 +535,35 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     await crossLoss();
     const at = await clockTimestamp(t.db);
     await t.db.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 60_000) });
-    await expect(directExpansion({ at, clearTimer: true })).rejects.toMatchObject(checkViolation);
+    await expect(directExpansion({ clearTimer: true })).rejects.toMatchObject(checkViolation);
+    await expect(directExpansion({ clearBefore: true })).rejects.toMatchObject({
+      cause: { code: '23514', message: 'loss timer must survive until the expansion decision' },
+    });
+    await expect(t.db.update(lossWindows).set({ aboveSince: at })).rejects.toMatchObject(
+      checkViolation,
+    );
     expect(await t.db.select().from(lossWindows)).toHaveLength(1);
     await set(signal.holdSeconds.key, 30);
     await expect(directExpansion({ clearTimer: true })).rejects.toBe(simulated);
+  });
+
+  it('rejects an expansion timestamp before this transaction even if it follows the last fill and predates maturity', async () => {
+    await crossLoss();
+    const at = await clockTimestamp(t.db);
+    await t.db.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 59_999) });
+    await t.db.execute(
+      sql`SELECT pg_sleep_until(${new Date(at.getTime() + 2).toISOString()}::timestamptz)`,
+    );
+    await expect(directExpansion({ at, clearTimer: true })).rejects.toMatchObject(checkViolation);
+    expect(await actions()).toEqual([]);
+    expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+  });
+
+  it('keeps the ordinary below-threshold reset available after a pass', async () => {
+    await crossLoss();
+    await fill('NO');
+    expect(await t.db.select().from(lossWindows)).toEqual([]);
+    await expect(directExpansion()).rejects.toBe(simulated);
   });
 
   it('waits for a first policy decision before evaluating the rolling flow', async () => {

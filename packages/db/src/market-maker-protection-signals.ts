@@ -281,13 +281,12 @@ type Observation = {
 async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   const { marketId, at, before, after, liquidityVersion, controlGeneration } = input;
   const sustained = loss && (await observe(tx, marketId, at, before, after, loss));
-  if (
-    !input.trialExpired &&
-    !input.biasedAtEntry &&
-    !sustained &&
-    (!flow || !(await biasedMarkets(tx, [marketId], at, flow)).length)
-  )
-    return null;
+  // Expiry is the fallback even when the last reducing fill itself
+  // crosses the rolling flow threshold (ADR-0270 decision 3).
+  const biased =
+    input.biasedAtEntry ||
+    (!sustained && flow && (await biasedMarkets(tx, [marketId], at, flow)).length > 0);
+  if (!sustained && !biased && !input.trialExpired) return null;
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
@@ -298,11 +297,7 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
         marketId,
         controlGeneration,
         liquidityVersion,
-        reason: sustained
-          ? 'cumulative_risk'
-          : input.trialExpired
-            ? 'trial_timeout'
-            : 'directional_flow',
+        reason: sustained ? 'cumulative_risk' : biased ? 'directional_flow' : 'trial_timeout',
       },
       input.discard,
     ),

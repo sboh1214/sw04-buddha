@@ -14,6 +14,7 @@ import { fills } from './schema/index.js';
  * of a person's order. The public card batch reads these same facts. */
 export type TrialPolicyRow = {
   required: boolean;
+  passed: boolean;
   start: number | null;
   deadline: number | null;
   history: { total: string; net: string } | null;
@@ -27,6 +28,7 @@ export function currentTrialPolicySql(mid: SQLWrapper) {
   return sql<TrialPolicyRow>`(SELECT jsonb_build_object(
     'required', public.market_maker_trial_incident(${mid}) IS NOT NULL,
     'start', t.trial_start_imbalance,
+    'passed', o.passed_at IS NOT NULL,
     'deadline', CASE WHEN o.passed_at IS NULL THEN extract(epoch from o.deadline)*1000 END,
     'history', CASE WHEN o.expansion_action_id IS NULL AND t.trial_after_fill_id IS NOT NULL THEN (
       SELECT jsonb_build_object('total',coalesce(sum(${fills.qty}),0)::text,
@@ -58,6 +60,7 @@ export function trialConstraints(
       start: policy.start,
       limit: row.trialCap,
       deadline: policy.required ? null : policy.deadline,
+      passed: policy.passed,
     },
     supplyCaps: supplyCapsOf(row),
   };
@@ -68,6 +71,7 @@ export type TrialFacts = {
   start: number;
   limit: number;
   deadline: number | null;
+  passed: boolean;
 };
 /** Zero is a valid exhausted trial. Null means the fill history cannot
  * explain this inventory or exceeds the quantity approved for this trial. */
