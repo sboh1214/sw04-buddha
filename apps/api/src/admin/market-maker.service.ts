@@ -87,6 +87,7 @@ export class AdminMarketMakerService {
     else if (!runtime.desiredEnabled) blockers.push('disabled');
     const { operation } = await readAdminMarketMakerOperation(tx, market, runtime, asOf, {
       marked: runsM15Rules(liquidity.current),
+      cap: liquidity.current?.trialCap ?? null,
     });
     return {
       marketId,

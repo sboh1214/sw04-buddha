@@ -1,10 +1,11 @@
-import { runsM15Rules } from '@buddha/shared';
-import { eq, sql } from 'drizzle-orm';
+import { MARKET_MAKER_STAGE_SETTINGS, runsM15Rules } from '@buddha/shared';
+import { eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { assertMarketMakerControlAdmin, MarketMakerControlError } from './market-maker-control.js';
+import { writeProtectionBeforeClose } from './market-maker-protection-signals.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerStageSettings } from './market-maker-settings.js';
@@ -16,10 +17,24 @@ import {
   marketMakerProtectionEvents,
   marketMakerRuntime,
   markets,
+  releaseSettings,
 } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** Keep all three required settings stable through commit. Missing rows cannot
+ * authorize a trial even if a concurrent first decision inserts them later. */
+async function trialStageReady(tx: Tx) {
+  const keys = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => key);
+  const locked = await tx
+    .select({ key: releaseSettings.key })
+    .from(releaseSettings)
+    .where(inArray(releaseSettings.key, keys))
+    .orderBy(releaseSettings.key)
+    .for('share');
+  return locked.length === keys.length && (await readMarketMakerStageSettings(tx)).kind === 'ready';
+}
 
 /** #420. One current administrator approves one incident. No control
  * request is manufactured and no treasury or inventory value is reset. */
@@ -52,11 +67,9 @@ export async function approveMarketMakerTrial(
     runtime.controlGeneration.toString() !== baseControlGeneration
   )
     throw new MarketMakerControlError('stale');
-  if (
-    !runsM15Rules(config) ||
-    config.trialCap === null ||
-    (await readMarketMakerStageSettings(tx)).kind !== 'ready'
-  )
+  // A failure before retry exhaustion hides the incident key but does not advance its generation.
+  if (runtime.state === 'error') throw new MarketMakerControlError('state');
+  if (!runsM15Rules(config) || config.trialCap === null || !(await trialStageReady(tx)))
     throw new MarketMakerControlError('settings');
   const risk = await readMarketMakerRiskSnapshot(tx, marketId);
   if (risk.kind !== 'ready') throw new MarketMakerControlError('assets');
@@ -103,19 +116,22 @@ export async function approveMarketMakerTrial(
       createdAt: performedAt,
     })
     .returning({ id: adminActions.id });
-  await tx.insert(marketMakerProtectionEvents).values({
-    marketId,
-    state: 'trial',
-    reason: 'trial_approved',
-    liquidityVersion: baseVersion,
-    controlGeneration,
-    trialActionId: action!.id,
-    trialAfterFillId: BigInt(evidence.cursor),
-    trialStartImbalance: risk.book.noQty - risk.book.yesQty,
-    trialFaultCount: BigInt(evidence.count),
-    trialGeneration: generation,
-    createdAt: performedAt,
-  });
+  const inserted = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+    savepoint.insert(marketMakerProtectionEvents).values({
+      marketId,
+      state: 'trial',
+      reason: 'trial_approved',
+      liquidityVersion: baseVersion,
+      controlGeneration,
+      trialActionId: action!.id,
+      trialAfterFillId: BigInt(evidence.cursor),
+      trialStartImbalance: risk.book.noQty - risk.book.yesQty,
+      trialFaultCount: BigInt(evidence.count),
+      trialGeneration: generation,
+      createdAt: performedAt,
+    }),
+  );
+  if (inserted === null) throw new MarketMakerControlError('close_passed');
   await tx.delete(marketMakerLossWindows).where(eq(marketMakerLossWindows.marketId, marketId));
   await tx
     .update(marketMakerRuntime)

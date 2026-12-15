@@ -1,16 +1,19 @@
 import { MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, bookDepth, quoteOrder } from '@buddha/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { readMarketMakerMetricsOverview } from './market-maker-metrics.js';
 import { readAdminMarketMakerOperation } from './market-maker-operation.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { approveMarketMakerTrial } from './market-maker-trial.js';
+import { trialRoom } from './market-maker-trial-risk.js';
 import { readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
 import { readLiveBook } from './orders.js';
 import { readPublicBestAsks } from './public-best-asks.js';
 import {
   createOpenedMarket,
+  createPosition,
   createUser,
   setReleaseSetting,
   setSupplyCapStandards,
@@ -41,6 +44,14 @@ const immediate = {
   limitPriceCoin: 99,
   budgetCoin: null,
 } as const;
+
+it('distinguishes exhaustion from impossible or over-limit trial totals', () => {
+  const book = { coin: 1_000n, invested: 1_000n, recovered: 0n, yesQty: 0, noQty: 0 };
+  const room = (total: bigint) => trialRoom(book, { total, start: 0, limit: 5 });
+  expect(room(10n)).toBe(0);
+  expect(room(9n)).toBeNull();
+  expect(room(12n)).toBeNull();
+});
 
 describe.skipIf(!hasTestDb())('trial supply across fills and live orders (#420)', () => {
   let t: TestDb;
@@ -167,6 +178,42 @@ describe.skipIf(!hasTestDb())('trial supply across fills and live orders (#420)'
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
     await invariants();
+  });
+
+  it('isolates impossible trial inventory in batch reads and blocks matching against it', async () => {
+    const { marketId, bot } = await startTrial();
+    const healthy = await startTrial();
+    for (const id of [marketId, healthy.marketId]) {
+      expect(await cycle(id)).toMatchObject({ outcome: 'ready' });
+    }
+    const ids = [marketId, healthy.marketId];
+    const before = await readPublicBestAsks(t.db, ids);
+    expect(before.size).toBe(2);
+    const quotes = await readLiveBook(t.db, marketId);
+    expect(quotes).toHaveLength(2);
+    // Both trials began at neutral and no order has filled. A stray YES
+    // passes the lock checks, but cannot be explained by the trial history.
+    await createPosition(t.db, { marketId, userId: bot.ownerId, outcome: 'YES', qty: 1 });
+    const damaged = { kind: 'inconsistent', marketId, reason: 'asset_validation' };
+    expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toEqual(damaged);
+    expect(await readPublicBestAsks(t.db, ids)).toEqual(
+      new Map([[healthy.marketId, before.get(healthy.marketId)]]),
+    );
+    const overview = await t.db.transaction((tx) => readMarketMakerMetricsOverview(tx), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+    expect(overview).toMatchObject({
+      marketCount: '2',
+      readyCount: '1',
+      complete: false,
+      missing: [damaged],
+      totals: { investedCoin: String(liquiditySettings.budgetCoin) },
+    });
+    await expect(
+      placeTestOrder(t.db, { ...immediate, marketId, ownerId: member, qty: 1 }),
+    ).rejects.toThrow('Market maker risk snapshot is inconsistent: asset_validation');
+    expect(await readLiveBook(t.db, marketId)).toEqual(quotes);
   });
 
   it('serializes competing maker placements and excludes unrelated human fills', async () => {

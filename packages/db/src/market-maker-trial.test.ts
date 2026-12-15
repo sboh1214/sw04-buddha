@@ -1,8 +1,9 @@
 import {
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING as cap,
   MARKET_MAKER_PROTECTION_SETTINGS as settings,
+  MARKET_MAKER_STAGE_SETTINGS,
 } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { prepareMarketMakerControlRequest } from './market-maker-control.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
@@ -23,7 +24,8 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { openOrderIntake, tradeOnce } from './test/orders.js';
+import { openOrderIntake, passMarketClose, tradeOnce } from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () => {
@@ -131,6 +133,88 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
     if (marked) await enter(marketId);
     expect((await operation(marketId))?.incidentKey).toBeUndefined();
     await expect(approve(await input(marketId))).rejects.toMatchObject({ code: 'settings' });
+  });
+  it('rejects a previously fetched incident while a worker failure is unresolved', async () => {
+    const marketId = await open();
+    await enter(marketId);
+    const request = await input(marketId);
+    expect(request.incidentKey).not.toBe('0'.repeat(64));
+    const r = (await readMarketMakerRuntime(t.db, marketId))!;
+    await t.db.transaction((tx) =>
+      recordMarketMakerRun(tx, {
+        marketId,
+        generation: r.generation,
+        controlGeneration: r.controlGeneration,
+        startedAt: r.createdAt,
+        outcome: 'error',
+        reason: 'runtime_error',
+        error: 'failed',
+      }),
+    );
+    const failed = await readMarketMakerRuntime(t.db, marketId);
+    expect(failed).toMatchObject({
+      state: 'error',
+      desiredEnabled: true,
+      controlGeneration: r.controlGeneration,
+    });
+    const current = await operation(marketId);
+    expect(current).toMatchObject({ state: 'fault', fault: 'execution_failed' });
+    expect(current?.incidentKey).toBeUndefined();
+    await expect(approve(request)).rejects.toMatchObject({ code: 'state' });
+    expect(await readMarketMakerRuntime(t.db, marketId)).toEqual(failed);
+    expect(await t.db.select().from(events)).toMatchObject([{ state: 'protected' }]);
+  });
+  it('serializes withdrawal of every required stage setting through approval commit', async () => {
+    const marketId = await open();
+    await enter(marketId);
+    const request = await input(marketId);
+    const unset = (key: string) =>
+      setReleaseSetting(t.db, { adminId, key, status: 'undecided', value: null });
+    const reduce = MARKET_MAKER_STAGE_SETTINGS[0].key;
+    await unset(reduce);
+    await expect(approve(request)).rejects.toMatchObject({ code: 'settings' });
+    await set(reduce, 7000);
+    let pending: Promise<void>[] = [];
+    try {
+      await t.db.transaction(async (tx) => {
+        await approveMarketMakerTrial(tx, request);
+        pending = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => unset(key));
+        await waitForLockWaiter(t.db.$client, 'stage changes behind approval', pending.length);
+      });
+    } finally {
+      await Promise.all(pending);
+    }
+    expect(await t.db.select().from(events).orderBy(events.id)).toMatchObject([
+      { state: 'protected' },
+      { state: 'trial' },
+    ]);
+  });
+  it('refuses and rolls back the audit if the trial event insert waits past close', async () => {
+    const marketId = await open();
+    await enter(marketId);
+    const request = await input(marketId);
+    const before = await readMarketMakerRuntime(t.db, marketId);
+    const closeAt = new Date((await clockTimestamp(t.db)).getTime() + 1800);
+    await passMarketClose(t.db, marketId, closeAt);
+    await t.asOwner('BEGIN');
+    let pending!: Promise<unknown>;
+    try {
+      await t.asOwner('LOCK TABLE market_maker_protection_events IN SHARE MODE');
+      pending = approve(request).catch((error: unknown) => error);
+      await waitForLockWaiter(t.db.$client, 'trial event insert after audit');
+      await t.db.execute(sql`SELECT pg_sleep_until(${closeAt.toISOString()}::timestamptz)`);
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await pending).toMatchObject({ code: 'close_passed' });
+    expect(await readMarketMakerRuntime(t.db, marketId)).toEqual(before);
+    expect(await t.db.select().from(events)).toMatchObject([{ state: 'protected' }]);
+    expect(
+      await t.db
+        .select()
+        .from(adminActions)
+        .where(eq(adminActions.type, 'market_maker_trial_approve')),
+    ).toEqual([]);
   });
   it('requires a new decision after each actual retry stop or resolved ledger failure', async () => {
     const marketId = await open();

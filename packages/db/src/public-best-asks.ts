@@ -12,11 +12,7 @@ import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { currentMakerLossWindows } from './market-maker-protection-signals.js';
 import { makerCapital, marketMakerRiskOf } from './market-maker-risk.js';
-import {
-  currentTrialPolicySql,
-  trialConstraints,
-  type TrialPolicyRow,
-} from './market-maker-trial-risk.js';
+import { currentTrialPolicySql, trialConstraints } from './market-maker-trial-risk.js';
 import { publicBookFromRows } from './order-book.js';
 import { cardOrderRows, liveBookOrderOf, type LiveBookOrder } from './orders.js';
 import {
@@ -58,6 +54,20 @@ export async function readPublicBestAsks(
   const no = alias(positions, 'card_no');
   const config = marketLiquidityVersions;
   const funds = ledgerAccounts;
+  // This projection must stay above the one-to-many quote join. DISTINCT ON
+  // gives the planner one incident lookup and one fill sum per marked market.
+  const trials = reader
+    .selectDistinctOn([markets.id], {
+      marketId: markets.id,
+      policy: currentTrialPolicySql(markets.id).as('trial_policy'),
+    })
+    .from(markets)
+    .innerJoin(
+      config,
+      and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
+    )
+    .where(and(inArray(markets.id, ids), eq(config.m15Rules, true)))
+    .as('card_trials');
   const timer = currentMakerLossWindows(reader, ids).as('card_loss_window');
   const rows = await reader
     .with(live)
@@ -74,7 +84,7 @@ export async function readPublicBestAsks(
       humanYes: human.yes,
       humanNo: human.no,
       enabled: marketMakerRuntime.desiredEnabled,
-      trialPolicy: sql<TrialPolicyRow | null>`CASE WHEN ${config.m15Rules} THEN ${currentTrialPolicySql(markets.id)} END`,
+      trialPolicy: trials.policy,
       timer: {
         marketId: timer.marketId,
         since: timer.since,
@@ -103,6 +113,7 @@ export async function readPublicBestAsks(
       capital: { invested: capital.invested, recovered: capital.recovered },
     })
     .from(markets)
+    .leftJoin(trials, eq(trials.marketId, markets.id))
     .leftJoin(human, eq(human.marketId, markets.id))
     .leftJoin(live, and(eq(live.marketId, markets.id), not(live.human)))
     .leftJoin(marketMakerRuntime, eq(marketMakerRuntime.marketId, markets.id))
