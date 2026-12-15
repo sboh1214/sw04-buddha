@@ -338,6 +338,41 @@ describe('daily operations filters (#465)', () => {
     }
   });
 
+  it('revalidates an empty daily list on returning within 30 seconds without refreshing the unfiltered inbox', async () => {
+    const filter = { group: 'urgent', day } as const;
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 30_000, retry: false } },
+    });
+    const empty = { pages: [{ items: [], nextCursor: null }], pageParams: [undefined] };
+    const options = adminAlertsOptions(filter);
+    client.setQueryData([...options.queryKey], empty);
+    client.setQueryData(ADMIN_ALERTS_KEY, empty);
+    const get = vi.spyOn(api, 'GET').mockResolvedValue({
+      data: { data: [watch], meta: { nextCursor: null } },
+      response: new Response(),
+    } as never);
+    const inbox = new InfiniteQueryObserver(client, adminAlertsOptions());
+    const filtered = new InfiniteQueryObserver(client, options);
+    const stopInbox = inbox.subscribe(() => undefined);
+    const stopFiltered = filtered.subscribe(() => undefined);
+    try {
+      await vi.waitFor(() =>
+        expect(filtered.getCurrentResult().data?.pages[0]?.items).toEqual([watch]),
+      );
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledWith('/api/v1/admin/alerts', {
+        params: { query: filter },
+        signal: expect.any(AbortSignal) as unknown,
+      });
+      expect(inbox.getCurrentResult().data).toEqual(empty);
+    } finally {
+      stopFiltered();
+      stopInbox();
+      client.clear();
+      get.mockRestore();
+    }
+  });
+
   it('sends both filters on every page and keeps the filtered cursor out of other groups', async () => {
     const filter = { group: 'urgent', day } as const;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -1,4 +1,4 @@
-import { isSameOriginPath } from '@buddha/shared';
+import { ADMIN_ALERTS_PATH, adminAlertsFilterSchema, isSameOriginPath } from '@buddha/shared';
 
 /**
  * Post-authentication destinations. No dependency on the better-auth browser client on purpose: a
@@ -27,14 +27,27 @@ export function safeNextPath(next: string | string[] | null | undefined, fallbac
  * The login URL an unauthenticated admin visit redirects to, carrying where they were going
  * so the sign-in returns them there. `pathname` comes from the header `proxy.ts` stamps on
  * every /admin request; it is refused unless it is an /admin path, so a client-supplied
- * value cannot steer the redirect (`safeNextPath` also refuses anything off-origin), and it
- * carries no query string — Next's own `_rsc` cache-buster would otherwise end up in the
- * destination.
+ * value cannot steer the redirect (`safeNextPath` also refuses anything off-origin). Rebuild
+ * only the daily alert filter from the proxy's search header. Next's `_rsc` and all other
+ * parameters stay out of the destination.
  */
-export function adminLoginPath(pathname: string | null | undefined): string {
+export function adminLoginPath(
+  pathname: string | null | undefined,
+  search?: string | null,
+): string {
   const next = typeof pathname === 'string' ? pathname.split('?')[0] : undefined;
   const safe = safeNextPath(next, ADMIN_LOGIN_FALLBACK);
-  return `/login?next=${encodeURIComponent(safe.startsWith('/admin/') ? safe : ADMIN_LOGIN_FALLBACK)}`;
+  let destination = safe.startsWith('/admin/') ? safe : ADMIN_LOGIN_FALLBACK;
+  if (destination === ADMIN_ALERTS_PATH && search) {
+    const params = new URLSearchParams(search);
+    const groups = params.getAll('group');
+    const days = params.getAll('day');
+    if (groups.length === 1 && days.length === 1) {
+      const filter = adminAlertsFilterSchema.safeParse({ group: groups[0], day: days[0] });
+      if (filter.success) destination += `?${new URLSearchParams(filter.data).toString()}`;
+    }
+  }
+  return `/login?next=${encodeURIComponent(destination)}`;
 }
 
 /**

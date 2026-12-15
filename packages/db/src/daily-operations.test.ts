@@ -175,6 +175,23 @@ describe.skipIf(!hasTestDb())('daily operations (#465)', () => {
     });
   });
 
+  it('counts an active known-result hold before the opening time', async () => {
+    const upcoming = await createMarket(t.db, {
+      status: 'scheduled',
+      scheduledOpenAt: at(600_000),
+      closeAt: at(3_600_000),
+    });
+    const event = { marketId: upcoming.id, actorId: upcoming.createdBy };
+    await t.db
+      .insert(marketEvents)
+      .values({ ...event, type: 'known_result_hold_set', createdAt: at(-1) });
+    expect((await counts(0)).openingHolds).toBe(1);
+    await t.db
+      .insert(marketEvents)
+      .values({ ...event, type: 'known_result_hold_released', createdAt: at(1) });
+    expect((await counts(2)).openingHolds).toBe(0);
+  });
+
   it('uses the current approval and latest attempt for the five minute grace, and checks live holds', async () => {
     const schedule = {
       scheduledOpenAt: at(-60_000),
