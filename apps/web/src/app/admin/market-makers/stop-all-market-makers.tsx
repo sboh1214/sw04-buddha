@@ -10,7 +10,6 @@ import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useStopAllMarketMakers } from '@/hooks/use-stop-all-market-makers';
 import { isApiError } from '@/lib/api';
 import { controlFailure } from '@/lib/market-maker-controls';
-import { isAccessRefusal } from '@/lib/query-client';
 import { ReasonField, ReviewDialogShell } from '../markets/[id]/market-review-dialogs';
 
 function StopAllDialog({
@@ -24,10 +23,14 @@ function StopAllDialog({
 }) {
   const [reason, setReason] = useState('');
   const draft = stopAllMarketMakersBodySchema.safeParse({ expectedAccountId: operator, reason });
-  const mutation = useStopAllMarketMakers(close, () => {
-    close(null);
-    toaster.create({ type: 'error', title: copy.sessionChanged });
-  });
+  const mutation = useStopAllMarketMakers(
+    close,
+    () => {
+      close(null);
+      toaster.create({ type: 'error', title: copy.sessionChanged });
+    },
+    onAccessDenied,
+  );
   const error = mutation.error;
   const refusal = !error
     ? null
@@ -50,12 +53,7 @@ function StopAllDialog({
       refusal={refusal}
       onClose={() => close(null)}
       onConfirm={() => {
-        if (draft.success && !mutation.isPending)
-          mutation.mutate(draft.data, {
-            onError: (error) => {
-              if (isAccessRefusal(error)) onAccessDenied?.();
-            },
-          });
+        if (draft.success && !mutation.isPending) mutation.mutate(draft.data);
       }}
     >
       <Text>{copy.makerStopAllPolicy}</Text>
