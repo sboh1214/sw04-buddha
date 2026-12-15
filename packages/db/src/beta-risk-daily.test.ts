@@ -1,7 +1,8 @@
 import { kstDateOf } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readBetaRisk, recordBetaRisk } from './beta-risk-daily.js';
+import { findLedgerAccount } from './ledger.js';
 import { recallMarketMakerFunds } from './market-maker-recall.js';
 import { settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
@@ -10,11 +11,13 @@ import {
   createMarket,
   createMarketMakerAccount,
   createOpenedMarket,
+  createPosition,
   createUser,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { fundMarketMakerFunds, mintTestPairs } from './test/ledger.js';
+import { fundMarketMakerFunds, mintTestPairs, withLedgerGuardsOff } from './test/ledger.js';
 import { cancelTestOrder, createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
@@ -129,6 +132,95 @@ describe.skipIf(!hasTestDb())('observed beta risk peaks (#466)', () => {
       missed: '1',
       maxHeldLossCoin: null,
       maxReservedLossCoin: null,
+    });
+  });
+
+  async function heldMarket() {
+    const { id: marketId } = await createMarket(t.db);
+    const userId = await fundMarketMakerFunds(t.db, marketId, 1_000n);
+    const member = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+    await mintTestPairs(t.db, {
+      marketId,
+      yesHolderId: userId,
+      noHolderId: member,
+      qty: 2,
+      yesPriceCoin: 60,
+    });
+    return { marketId, userId };
+  }
+
+  const missed = {
+    observations: '0',
+    missed: '1',
+    maxHeldLossCoin: null,
+    maxReservedLossCoin: null,
+  };
+
+  it.each(['position', 'order'])(
+    'rejects the entire observation for a maker %s without funds',
+    async (kind) => {
+      const { userId } = await heldMarket();
+      const { id: marketId } = await createMarket(t.db);
+      if (kind === 'order') await createOrder(t.db, { marketId, userId });
+      else await createPosition(t.db, { marketId, userId, outcome: 'YES', qty: 1 });
+      await recordBetaRisk(t.db);
+      expect(await read()).toEqual(missed);
+    },
+  );
+
+  it('ignores human exposure and retired maker positions on markets without maker funds', async () => {
+    const { userId } = await heldMarket();
+    const other = await createMarket(t.db);
+    const member = (await createUser(t.db)).user.id;
+    await createOrder(t.db, { marketId: other.id, userId: member });
+    await createPosition(t.db, {
+      marketId: other.id,
+      userId,
+      outcome: 'NO',
+      qty: 0,
+      settled: true,
+    });
+    await recordBetaRisk(t.db);
+    expect(await read()).toEqual({
+      observations: '1',
+      missed: '0',
+      maxHeldLossCoin: '120',
+      maxReservedLossCoin: '120',
+    });
+  });
+
+  it('checks the immutable last entry even when both mutable balances agree', async () => {
+    const { marketId } = await heldMarket();
+    const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
+    await withLedgerGuardsOff((client) =>
+      client.query(
+        'UPDATE balances SET available_coin=available_coin+120, ledger_coin=ledger_coin+120 WHERE account_id=$1',
+        [funds!.id],
+      ),
+    );
+    await recordBetaRisk(t.db);
+    expect(await read()).toEqual(missed);
+  });
+
+  it('merges overlapping audit snapshots once each, retaining a peak even if the next read fails', async () => {
+    const exposure = await heldMarket();
+    const writes: Promise<void>[] = [];
+    await t.db.transaction(async (gate) => {
+      // Both scans must reach their inserts before either can change the row.
+      await gate.execute(sql`LOCK TABLE beta_risk_daily IN SHARE MODE`);
+      writes.push(recordBetaRisk(t.db));
+      await waitForLockWaiter(t.db.$client, 'first risk sample');
+      // A second reading sees a live maker bid without the required Coin lock.
+      await createOrder(t.db, exposure);
+      writes.push(recordBetaRisk(t.db));
+      await waitForLockWaiter(t.db.$client, 'overlapping risk samples', 2);
+    });
+    await Promise.all(writes);
+    expect(await read()).toEqual({
+      observations: '1',
+      missed: '1',
+      maxHeldLossCoin: '120',
+      maxReservedLossCoin: '120',
     });
   });
 

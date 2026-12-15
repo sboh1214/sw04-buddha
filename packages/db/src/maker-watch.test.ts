@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ledgerKeys, lockCoin, recordLedgerEntry } from './ledger.js';
 import {
   watchAssets,
+  watchSignature,
   readPriorMakerWatch,
   makerWatchDelta,
   makerWatchDueSql,
@@ -19,7 +20,7 @@ import {
 } from './maker-watch.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { renewMarketMakerOrders } from './market-maker-renewal.js';
-import { settleMarketPositions } from './market-settlement.js';
+import { checkMarketSettlementBooks, settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
 import {
   runMarketReconciliation,
@@ -863,6 +864,93 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
       ]);
     },
   );
+
+  it('rearms a restored paid holding after a rollback audit proved retirement despite a separate supply gap', async () => {
+    const { marketId, a, b } = await partialVoidSettlement();
+    const setHolding = (qty: number) =>
+      t.db
+        .update(positions)
+        .set({ qty, settled: qty === 0 })
+        .where(
+          and(
+            eq(positions.marketId, marketId),
+            eq(positions.userId, a),
+            eq(positions.outcome, 'YES'),
+          ),
+        );
+    await setHolding(1);
+    await t.asOwner("DELETE FROM positions WHERE market_id=$1 AND user_id=$2 AND outcome='YES'", [
+      marketId,
+      b,
+    ]);
+    await applyBaseline();
+    expect((await reconcile(marketId)).result.facts.watch).toMatchObject({ assets: [] });
+
+    // A was repaired while the old worker still saw B's missing claim.
+    await setHolding(0);
+    const actual = `Market ${marketId} settlement: contract supply does not match pair collateral`;
+    await expect(
+      t.db.transaction(async (tx) => {
+        const [market] = await tx.select().from(markets).where(eq(markets.id, marketId));
+        const holdings = await tx.select().from(positions).where(eq(positions.marketId, marketId));
+        const records = await tx
+          .select()
+          .from(positionSettlements)
+          .where(eq(positionSettlements.marketId, marketId));
+        await checkMarketSettlementBooks(tx, market!, holdings, records, false, true);
+      }),
+    ).rejects.toThrow(actual);
+    const findings = [{ code: 'settlement_books', expected: 'reconciled', actual }];
+    await t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      VALUES('market','market:'||${marketId}::text,${marketId},'scheduled',false,clock_timestamp(),0,${JSON.stringify(findings)}::jsonb,'{"status":"settling"}')`);
+    await setHolding(1);
+    const repeated = await reconcile(marketId);
+    expect(repeated.result.facts.newMismatchCategories).toEqual(['asset']);
+    expect(repeated.result.facts.watch).toMatchObject({
+      assets: [
+        watchSignature({
+          code: 'retired_position',
+          detail: a + ':YES',
+          expected: '0',
+          actual: '1',
+        }),
+      ],
+    });
+    await reconcile(marketId);
+    expect(await watchAlerts()).toMatchObject([{ params: { marketId, cause: 'asset_mismatch' } }]);
+  });
+
+  it('preserves a restored paid holding through an old resolved audit that only counted permanent records', async () => {
+    const { marketId, a } = await partialVoidSettlement();
+    await t.db.update(markets).set({ status: 'resolved' }).where(eq(markets.id, marketId));
+    const holding = and(
+      eq(positions.marketId, marketId),
+      eq(positions.userId, a),
+      eq(positions.outcome, 'YES'),
+    );
+    await t.db
+      .update(positions)
+      .set({ qty: 2, settled: false, costBasisCoin: 100n })
+      .where(holding);
+    await applyBaseline();
+    const findings = [
+      { code: 'unexpected_settlement_records', expected: '0', actual: '1' },
+      { code: 'pair_collateral', expected: '300', actual: '200' },
+    ];
+    await t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      VALUES('market','market:'||${marketId}::text,${marketId},'scheduled',false,clock_timestamp(),0,${JSON.stringify(findings)}::jsonb,'{"status":"resolved"}')`);
+    const unchanged = await reconcile(marketId);
+    expect(unchanged.result.findings).toContainEqual({
+      code: 'retired_position',
+      detail: a + ':YES',
+      expected: '0',
+      actual: '2',
+    });
+    expect(unchanged.result.facts.watch).toMatchObject({ assets: [] });
+    expect(await watchAlerts()).toEqual([]);
+  });
 
   it('alerts once for a paid claim restored from an unsettled snapshot after deployment', async () => {
     const { marketId, a } = await partialVoidSettlement();

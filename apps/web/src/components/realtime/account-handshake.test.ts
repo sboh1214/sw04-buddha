@@ -5,10 +5,12 @@ import type { LiveConnection } from './connection';
 function setup() {
   const publish = vi.fn<(connection: LiveConnection | null) => void>();
   const socket = { connected: true, id: 'first', disconnect: vi.fn(), connect: vi.fn() };
-  const guard = createAccountHandshake(socket, 'buyer', publish);
+  const recover = vi.fn();
+  const mismatch = vi.fn<(retry: (() => void) | null) => void>();
+  const guard = createAccountHandshake(socket, 'buyer', publish, { recover, mismatch });
   socket.disconnect.mockImplementation(guard.reset);
   const reply = (matched: boolean) => guard.onReply({ socketId: socket.id, matched });
-  return { socket, guard, publish, reply };
+  return { socket, guard, publish, reply, recover, mismatch };
 }
 
 describe('order account handshake (#463)', () => {
@@ -38,6 +40,86 @@ describe('order account handshake (#463)', () => {
     expect(live?.isConnected()).toBe(true);
     socket.id = 'other';
     expect(live?.isConnected()).toBe(false);
+  });
+
+  it('defers private snapshots and user events until the exact socket is verified', () => {
+    const { guard, reply, recover, mismatch, socket } = setup();
+    expect(guard.isVerified()).toBe(false);
+    reply(true);
+    expect(guard.isVerified()).toBe(true);
+    expect(recover).not.toHaveBeenCalled(); // ordinary bootstrap
+    guard.reset();
+    for (const id of ['two', 'three', 'four']) {
+      socket.id = id;
+      guard.requestRecovery(); // reconnect
+      reply(false);
+      reply(false);
+      guard.requestRecovery(); // missed events signal
+      guard.onReply({ socketId: 'first', matched: true });
+      expect(guard.isVerified()).toBe(false);
+      expect(recover).not.toHaveBeenCalled();
+      vi.runAllTimers();
+    }
+    expect(mismatch).toHaveBeenCalledTimes(3);
+    reply(true);
+    expect(guard.isVerified()).toBe(true);
+    expect(recover).toHaveBeenCalledTimes(1);
+    guard.requestRecovery();
+    expect(recover).toHaveBeenCalledTimes(2);
+    socket.id = 'replacement';
+    expect(guard.isVerified()).toBe(false);
+  });
+
+  it('drops early user payloads, replacing them with a fresh read only on a match', () => {
+    const { guard, reply, recover } = setup();
+    expect(guard.acceptEvent()).toBe(false);
+    expect(guard.acceptEvent()).toBe(false);
+    expect(recover).not.toHaveBeenCalled();
+    reply(true);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(guard.acceptEvent()).toBe(true);
+    reply(false);
+    expect(guard.acceptEvent()).toBe(false);
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers one manual verification per failure after the automatic retries', () => {
+    const { guard, socket, reply, mismatch, recover } = setup();
+    for (const id of ['one', 'two']) {
+      socket.id = id;
+      reply(false);
+      expect(mismatch).toHaveBeenLastCalledWith(null);
+      vi.runAllTimers();
+    }
+    socket.id = 'third';
+    reply(false);
+    const manual = mismatch.mock.calls.at(-1)![0]!;
+    manual();
+    manual();
+    expect(socket.connect).toHaveBeenCalledTimes(3);
+    expect(guard.isVerified()).toBe(false);
+    expect(recover).not.toHaveBeenCalled();
+    socket.id = 'fourth';
+    reply(false);
+    vi.runAllTimers();
+    const stale = mismatch.mock.calls.at(-1)![0]!;
+    reply(true);
+    stale();
+    expect(socket.connect).toHaveBeenCalledTimes(3);
+    expect(guard.isVerified()).toBe(true);
+  });
+
+  it('revokes a manual retry on session change even if the socket id has not changed yet', () => {
+    const { guard, socket, reply, mismatch } = setup();
+    for (const id of ['one', 'two', 'three']) {
+      socket.id = id;
+      reply(false);
+      vi.runAllTimers();
+    }
+    const retry = mismatch.mock.calls.at(-1)![0]!;
+    guard.reset();
+    retry();
+    expect(socket.connect).toHaveBeenCalledTimes(2);
   });
 
   it('bounds retries across disconnects and only restores them after verification', () => {

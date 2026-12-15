@@ -204,7 +204,12 @@ describe('/my/wallet in budget (#69, ADR-0144 결정 6)', () => {
     const resnapshot = provider.slice(resnapshotAt, provider.indexOf('\n    };', resnapshotAt));
     expect(resnapshot).toContain('cancelBalanceHistory();');
     const teardown = provider.slice(provider.lastIndexOf('    return () => {'));
-    expect(teardown).toMatch(/cancelBalanceHistory\(\);\s*balanceHistoryReads\.abort\(\);/);
+    expect(teardown).toContain('cancelPrivateRounds();');
+    const rounds = provider.slice(
+      provider.indexOf('const cancelPrivateRounds = () => {'),
+      resnapshotAt,
+    );
+    expect(rounds).toMatch(/cancelBalanceHistory\(\);\s*balanceHistoryReads\.abort\(\);/);
     // Nothing else touches the timer slot: no path arms or clears it beside these.
     expect(provider.match(/balanceHistoryPending = /g)).toHaveLength(3);
     // The watch reads its own entry, not `/my/orders`' one, and compares buy ids alone.
@@ -226,7 +231,7 @@ describe('/my/wallet in budget (#69, ADR-0144 결정 6)', () => {
     expect(positionAt).toBeGreaterThan(0);
     expect(positionAt < handlerAt && handlerAt < endAt).toBe(true);
     const handler = code(provider.slice(handlerAt, endAt));
-    expect(handler).toContain('if (identity === null) return;');
+    expect(handler).toContain('if (identity === null || !handshake?.acceptEvent()) return;');
     expect(handler).toContain('if (!userNotificationEventSchema.safeParse(raw).success) return;');
     expect(handler).toContain('refreshNotifications();');
     expect(reads(handler)).toEqual([]);
@@ -267,7 +272,12 @@ describe('/my/wallet in budget (#69, ADR-0144 결정 6)', () => {
     const resnapshot = provider.slice(resnapshotAt, provider.indexOf('\n    };', resnapshotAt));
     expect(resnapshot).toContain('cancelNotifications();');
     const teardown = provider.slice(provider.lastIndexOf('    return () => {'));
-    expect(teardown).toContain('cancelNotifications();');
+    expect(teardown).toContain('cancelPrivateRounds();');
+    const rounds = provider.slice(
+      provider.indexOf('const cancelPrivateRounds = () => {'),
+      resnapshotAt,
+    );
+    expect(rounds).toContain('cancelNotifications();');
     expect(provider.match(/notificationsPending = /g)).toHaveLength(3);
     // Nothing else in the provider names the inbox's keys: no other event reads them.
     expect(provider.match(/notificationUnreadKey\(/g)).toHaveLength(1);

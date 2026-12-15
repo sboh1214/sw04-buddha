@@ -10,11 +10,20 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 // Compute each market's worst result first. Adding market peaks taken
 // at different times would overstate the observed portfolio maximum.
 export async function recordBetaRisk(db: Db) {
-  return db.transaction(
+  const { day, losses } = await db.transaction(
     async (tx) => {
       await tx.execute(sql`SET LOCAL statement_timeout = '5s'`);
       const day = kstDateOf(await clockTimestamp(tx));
-      const losses = await observedMakerLosses(tx);
+      return { day, losses: await observedMakerLosses(tx) };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+
+  // A concurrent scan may already have changed this day since our snapshot.
+  // Merge the captured amounts into the latest row without repeating the scan.
+  return db.transaction(
+    async (tx) => {
+      await tx.execute(sql`SET LOCAL statement_timeout = '5s'`);
       const t = betaRiskDaily;
       await tx
         .insert(t)
@@ -35,7 +44,7 @@ export async function recordBetaRisk(db: Db) {
           },
         });
     },
-    { isolationLevel: 'repeatable read' },
+    { isolationLevel: 'read committed' },
   );
 }
 
