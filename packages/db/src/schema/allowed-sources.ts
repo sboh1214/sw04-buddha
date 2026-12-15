@@ -40,10 +40,10 @@ import { createdAt, timestampTz } from './columns.js';
  *   writes and no other (`domain`, `suggested`, `created_at` and the id stay as inserted).
  * - M15-Q3 '통신사 1곳' (ADR-0233 I-16): at most one wire source — one feed — is on at a time
  *   (`allowed_sources_one_wire_on`); the API answers a second as VALIDATION_ERROR naming `kind`.
- * - The collector (#438) and the classifier (#441) read it through `readCollectionSources`
+ * - The collector (#436, schedule #438) and the classifier (#441) read it through `readCollectionSources`
  *   (collection-targets.ts): enabled, within M15-Q3, with an address the API would store (on the
  *   host, no credential — checked again on every read, whatever wrote the row), and with no
- *   category or one the generator may use. Nothing reads it yet, and nothing here fetches
+ *   category or one the generator may use. Nothing here fetches
  *   `feed_url`.
  */
 export const allowedSources = pgTable(

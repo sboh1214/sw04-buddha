@@ -118,6 +118,10 @@ catalog:
   drizzle-kit: 0.31.10
   pg: 8.23.0
   "@types/pg": 8.23.1
+  # Evidence collection (#436). Address ranges, HTML fragments and strict XML feeds.
+  ipaddr.js: 2.5.0
+  parse5: 8.1.1
+  saxes: 6.0.0
   # media (#46, ADR-0073): the post images. sharp decodes, checks, re-encodes and strips the
   # metadata of an upload in the API (prebuilt libvips binaries per platform as optional
   # dependencies, no install script); the S3 client is @buddha/storage's driver for the private

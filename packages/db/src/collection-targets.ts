@@ -106,8 +106,8 @@ export async function readCollectionCategories(
  * their host or carries a credential (`bad_feed_url`: checked here again, not only by the API,
  * so a row written around the API is never read; I-8) are left out; at most one wire source is
  * on (`allowed_sources_one_wire_on`). Several may share a host, each with its own address (I-4).
- * The collector still checks where an address leads before it reads it (#436). Nothing calls this
- * yet; the collector is to read its sources through it and nothing else, and to treat an empty list
+ * The collector checks where an address leads before it reads it (#436). It reads its sources
+ * only through this function. The scheduler should treat an empty list
  * as nothing to collect (#438 '켜진 출처가 없으면 실행이 꺼짐'). A plain read of two statements, as
  * readAutoGenerationCategories is.
  */

@@ -204,6 +204,10 @@ const VARCHAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   // #434 (ADR-0233): an allowed source's kind and how it is read, each held by a CHECK.
   'allowed_sources.kind': ALLOWED_SOURCE_KINDS,
   'allowed_sources.method': ALLOWED_SOURCE_METHODS,
+  'collected_items.source_kind': schema.collectedItems.sourceKind.enumValues,
+  'collection_runs.origin': schema.collectionRuns.origin.enumValues,
+  'collection_runs.status': schema.collectionRuns.status.enumValues,
+  'collection_runs.failure': schema.COLLECTION_FAILURES,
 };
 
 /**

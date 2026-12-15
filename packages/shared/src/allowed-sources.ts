@@ -26,7 +26,7 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * press outlet or a wire service read otherwise is listed but never collected (`outside_q3`), and
  * only one wire source — one feed — is on at a time (`allowed_sources_one_wire_on`).
  *
- * Nothing collects yet: the collector (#438) and the classifier (#441) read the enabled ones
+ * The collector (#436, schedule #438) and the classifier (#441) read the enabled ones
  * through `readCollectionSources` and `readCollectionKeywords` in @buddha/db — enabled, within
  * M15-Q3, and with no category or one the generator may use (`readAutoGenerationCategories`,
  * ADR-0229).
@@ -153,7 +153,7 @@ export const FEED_URL_KEY_SLOT = '{key}';
 export const FEED_URL_CREDENTIAL_REFUSAL = 'must carry no credential';
 
 /** Whether a query parameter's name, as written, names a credential. */
-function isCredentialParam(name: string): boolean {
+export function isFeedCredentialParam(name: string): boolean {
   const word = name.toLowerCase().replace(/[_-]/g, '');
   return (
     FEED_URL_CREDENTIAL_PARAMS.includes(word) ||
@@ -164,7 +164,7 @@ function isCredentialParam(name: string): boolean {
 
 /**
  * Whether an http(s) address carries a credential this can see: a user or password part, or a
- * credential parameter (isCredentialParam) whose value, as written, is anything but
+ * credential parameter (isFeedCredentialParam) whose value, as written, is anything but
  * FEED_URL_KEY_SLOT. A key written into the path (ECOS, Seoul's open data) is no part this can
  * tell from a word, so the field's hint asks for `{key}` there.
  */
@@ -185,7 +185,7 @@ export function feedUrlCarriesCredential(text: string): boolean {
       const [name = ''] = new URLSearchParams(pair).keys();
       const equals = pair.indexOf('=');
       const value = equals < 0 ? '' : pair.slice(equals + 1);
-      return isCredentialParam(name) && value !== FEED_URL_KEY_SLOT;
+      return isFeedCredentialParam(name) && value !== FEED_URL_KEY_SLOT;
     });
 }
 
