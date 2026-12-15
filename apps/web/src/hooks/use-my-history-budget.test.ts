@@ -256,7 +256,12 @@ describe('/my/history in budget on fills (#301, ADR-0148)', () => {
       'cancelOrderHistory();',
     );
     const teardown = provider.slice(provider.lastIndexOf('    return () => {'));
-    expect(teardown).toContain('cancelOrderHistory();');
+    expect(teardown).toContain('cancelPrivateRounds();');
+    const rounds = provider.slice(
+      provider.indexOf('const cancelPrivateRounds = () => {'),
+      resnapshotAt,
+    );
+    expect(rounds).toContain('cancelOrderHistory();');
     expect(provider.match(/orderHistoryPending = /g)).toHaveLength(3);
     // The detail of an order a fill wrote is still read at once (not a history list).
     expect(

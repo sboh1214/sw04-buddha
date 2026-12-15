@@ -169,9 +169,18 @@ test.describe('주문 패널 (#66)', () => {
     await expect(submit).toBeEnabled({ timeout: 20_000 });
     await expect(warning).toBeHidden();
     expect(sent.keys).toEqual([]);
+    // Scroll a long review until the top is outside the sheet/column.
+    await review.getByTestId('first-order-guide-toggle').click();
+    await review
+      .getByTestId('order-review-payout-note')
+      .evaluate((note) => note.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await expect(review.getByRole('heading', { name: copy.orderReviewTitle })).not.toBeInViewport();
     await realtime.cut();
     await expect(submit).toBeDisabled();
-    await expect(warning).toBeVisible();
+    const actions = review.getByTestId('order-review-actions');
+    await expect(actions.getByTestId('order-disconnected')).toBeInViewport({ ratio: 0.95 });
+    await expect(actions.getByTestId('order-last-update')).toBeInViewport({ ratio: 0.95 });
+    await expect(submit).toBeInViewport({ ratio: 0.95 });
     await review.getByTestId('order-review-edit').click();
     await fillOrder(panel, { kind: 'gtc', qty: 3, limit: 24 });
     await expect((await openReview(panel)).getByTestId('order-submit')).toBeDisabled();
