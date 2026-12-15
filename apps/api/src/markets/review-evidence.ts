@@ -20,7 +20,7 @@ export const SOURCE_PROBE = Symbol('SOURCE_PROBE');
 // connecting to third parties. Test applications can replace this single boundary.
 function permittedUrl(url: string): boolean {
   try {
-    const host = publicUrl(url).hostname;
+    const host = publicUrl(url).hostname.replace(/\.$/, '');
     return !host.endsWith('.invalid');
   } catch {
     return false;

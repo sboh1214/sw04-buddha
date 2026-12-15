@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import { probeUrls } from './review-evidence.js';
+import { blockedSources, offlineProbe, probeUrls } from './review-evidence.js';
 
 describe('source checks for a bulk chunk', () => {
+  it('treats both spellings of a reserved .invalid hostname as unavailable', async () => {
+    const backgroundLinks = ['https://news.invalid./release', 'https://news.invalid/release'];
+    expect(await Promise.all(backgroundLinks.map(offlineProbe))).toEqual([false, false]);
+    expect(blockedSources({ primarySource: null, fallbackSources: [], backgroundLinks })).toEqual([
+      'backgroundLinks.0',
+      'backgroundLinks.1',
+    ]);
+  });
+
   it('shares one request across normalized spellings and fragments but preserves each result', async () => {
     const aliases = ['https://EXAMPLE.com', 'https://example.com/', 'https://example.com/#report'];
     const blocked = 'https://example.com/#token=secret';

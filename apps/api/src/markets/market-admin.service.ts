@@ -569,6 +569,35 @@ function validationFailed(checks: readonly MarketValidationCheck[]): AppError {
 }
 
 /**
+ * A bulk reviewer may have no submission run. Keep every failed check as structured data
+ * for that caller. The individual HTTP response keeps its field error and live findings,
+ * since its dialog reads the text checks from the reviewed version.
+ */
+export class ApprovalWarningRefusal extends AppError {
+  constructor(readonly warnings: MarketValidationCheck[]) {
+    super('VALIDATION_ERROR', {
+      message: `The version has warnings: ${warnings.map((c) => c.check).join(', ')}`,
+      details: [
+        { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+        ...warnings
+          .filter(({ check }) =>
+            [
+              'sourceUnreachable',
+              'evidenceTimeMissing',
+              'similarMarkets',
+              'scheduleConflict',
+            ].includes(check),
+          )
+          .map(({ check, details }) => ({
+            path: ['validation', check],
+            message: details.join(', '),
+          })),
+      ],
+    });
+  }
+}
+
+/**
  * `AdminMarket.review.validation` (#402, ADR-0224): the run of the current 내용 버전 of a draft or a
  * market in REVIEW at `ranAt` — a read's own instant on the server's clock, or the instant of the
  * draft write that answers it — what the approval runs again at its decision instant; null in any
@@ -1799,13 +1828,11 @@ export class MarketAdminService {
         await reviewFindings(tx, current, sources, probed),
       );
       if (validationResult(checks) === 'errors') throw validationFailed(checks);
-      const warnings = failedChecks(checks, 'warning').map(
-        (check) => check.check as MarketValidationWarningCheck,
-      );
-      const warningReason = warnings.length === 0 ? null : (body.warningReason ?? null);
+      const failedWarnings = failedChecks(checks, 'warning');
+      const warningReason = failedWarnings.length === 0 ? null : (body.warningReason ?? null);
       // These findings can change without a version bump. A reason written
       // before a link broke or another draft appeared cannot cover it silently.
-      const unseen = failedChecks(checks, 'warning').some(
+      const unseen = failedWarnings.some(
         ({ check, details }) =>
           (check === 'sourceUnreachable' ||
             check === 'similarMarkets' ||
@@ -1814,25 +1841,8 @@ export class MarketAdminService {
             (seen) => seen.check === check && details.every((item) => seen.details.includes(item)),
           ),
       );
-      if (warnings.length > 0 && (warningReason === null || unseen)) {
-        // The decision rolls back. The prior stored run may have passed, so the
-        // dialog needs the live warning codes as well as the normal field error.
-        throw new AppError('VALIDATION_ERROR', {
-          message: `The version has warnings: ${warnings.join(', ')}`,
-          details: [
-            { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
-            ...failedChecks(checks, 'warning')
-              .filter((c) =>
-                [
-                  'sourceUnreachable',
-                  'evidenceTimeMissing',
-                  'similarMarkets',
-                  'scheduleConflict',
-                ].includes(c.check),
-              )
-              .map((c) => ({ path: ['validation', c.check], message: c.details.join(', ') })),
-          ],
-        });
+      if (failedWarnings.length > 0 && (warningReason === null || unseen)) {
+        throw new ApprovalWarningRefusal(failedWarnings);
       }
       const validationRunId = await recordValidationRun(tx, current, {
         occasion: 'approval',
@@ -1861,7 +1871,7 @@ export class MarketAdminService {
         editorIds: changes.editorIds,
         ...(namedAdmin === null ? {} : { assignedAdminId: namedAdmin }),
         validationRunId,
-        warnings,
+        warnings: failedWarnings.map(({ check }) => check as MarketValidationWarningCheck),
         warningReason,
         ...(body.openTiming === undefined || scheduledOpenAt === null
           ? {}

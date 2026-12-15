@@ -11,10 +11,11 @@ const MIN_SIMILARITY = 0.75;
 const fields = sql`${markets.id}, ${markets.title}, ${markets.categoryId}, ${markets.eventDeadline}`;
 
 // A Korean multiplier can itself span several characters (3천만), followed by a
-// currency or counter. Keep the full suffix after NFKC and lowercasing (%p, mm, °c).
+// currency or counter. Keep the sign and full suffix (%p, mm, °c) separate
+// while normalizing only the magnitude as an exact decimal, including -.5%.
 const NUMBER_WITH_UNIT =
-  '[-+]?(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)[십백천만억조경]*' +
-  '(?:%p|(?:%|퍼센트)(?:포인트)?|‰|°[cf]|[a-z]+|달러|유로|위안|분기|마리|[원엔년월일시분초명호개건장회곳대톤도])?';
+  '([-+]?)([0-9]+(?:[.][0-9]+)?|[.][0-9]+)([십백천만억조경]*' +
+  '(?:%p|(?:%|퍼센트)(?:포인트)?|‰|°[cf]|[a-z]+|달러|유로|위안|분기|마리|[원엔년월일시분초명호개건장회곳대톤도])?)';
 
 /**
  * Both sides use PostgreSQL's Unicode normalization. Keep decimal points and signs; spaces,
@@ -25,7 +26,8 @@ function titleKeys(rows: SQL) {
   return sql`
     select id, category_id, (event_deadline at time zone 'Asia/Seoul')::date as deadline_day,
            compact,
-           array(select token[1] from regexp_matches(compact, ${NUMBER_WITH_UNIT}, 'g') as n(token)) as numbers
+           array(select token[1] || trim_scale(token[2]::numeric)::text || token[3]
+                 from regexp_matches(compact, ${NUMBER_WITH_UNIT}, 'g') as n(token)) as numbers
     from (
       select id, category_id, event_deadline,
              lower(regexp_replace(translate(normalize(title, NFKC), '−', '-'), '[[:space:],?!]+', '', 'g')) as compact

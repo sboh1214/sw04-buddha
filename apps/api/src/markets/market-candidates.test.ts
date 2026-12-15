@@ -98,8 +98,14 @@ describe.skipIf(!hasTestInfra)('market duplicate candidates (#437)', () => {
     {
       template: '2027년 2월 한국은행이 기준금리를 전월보다 -.5% 조정할까?',
       unit: '-.5%',
-      equivalent: '−.5％',
+      equivalent: '−0.5％',
       different: ['+.5%', '5%', '-5%'],
+    },
+    {
+      template: title,
+      unit: '3.5%',
+      equivalent: '3.50%',
+      different: ['3.51%', '3.50000000000000000001%', '3.50%p'],
     },
     {
       template: '2027년 2월 마지막 거래일 회사채와 국고채 3년물 금리차가 0.65%p 이상일까?',

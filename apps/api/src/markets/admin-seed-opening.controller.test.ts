@@ -58,6 +58,7 @@ import {
   type AdminSeedOpening,
   type AdminSeedOpeningCandidate,
   type AdminSeedOpeningReview,
+  type MarketValidationCheck,
   type SeedOpeningApproveAnswer,
   type SeedOpeningPrepareAnswer,
 } from '@buddha/shared';
@@ -70,7 +71,7 @@ import { ApprovalService } from '../approvals/approval.service.js';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { AppError } from '../common/errors/app-error.js';
 import { MARKETS_QUEUE } from '../jobs/market-jobs.service.js';
-import { MarketAdminService } from './market-admin.service.js';
+import { ApprovalWarningRefusal, MarketAdminService } from './market-admin.service.js';
 import { offlineProbe } from './review-evidence.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
@@ -416,6 +417,24 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       },
     ]);
     expect((await requestsFor(draft.id)).map((row) => row.status)).toEqual(['pending']);
+  });
+
+  it('keeps a failed check even if it has no detail identifiers', async () => {
+    const draft = await seedDraft();
+    const batch = randomUUID();
+    const items = await prepared(batch, [draft.id]);
+    const warning: MarketValidationCheck = {
+      check: 'exceptionCases',
+      severity: 'warning',
+      passed: false,
+      details: [],
+    };
+    vi.spyOn(t.app.get(MarketAdminService), 'approve').mockRejectedValueOnce(
+      new ApprovalWarningRefusal([warning]),
+    );
+
+    const refused = data<SeedOpeningApproveAnswer>(await approve(third, batch, items));
+    expect(refused.results[0]).toMatchObject({ outcome: 'refused', warnings: [warning] });
   });
 
   // --- the reads ------------------------------------------------------------------------------
@@ -1821,13 +1840,18 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       [clean.id]: 'passed',
     });
     // Since then the event deadline passed, and — as for a batch prepared before #402, whose
-    // prepare checked nothing of this — the 예외 칸 says nothing of postponement or missing data:
+    // prepare checked nothing of this — the version under review fails all three text checks:
     // set by hand, at the version the request names (an admin's edit in review would make the next
     // one since #404, which the bulk approval refuses on `version`). A stored run is a record,
     // never a gate (ADR-0224 결정 2): the approval checks the version it approves again.
     await t.db
       .update(schema.markets)
-      .set({ delayHandling: '경기가 취소되면 무효로 판정한다.' })
+      .set({
+        title: '기준금리가 3%를 넘을까?',
+        yesCondition: '사건 기한까지 기준금리가 3% 이상이면 YES.',
+        description: '한국은행이 기준금리를 정한다.',
+        delayHandling: '회의가 취소되면 무효로 판정한다.',
+      })
       .where(eq(schema.markets.id, warned.id));
     await t.db
       .update(schema.markets)
@@ -1861,6 +1885,21 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       ],
       [clean.id, expect.stringMatching(/^(opened|scheduled)$/), null],
     ]);
+    expect(answer[0]?.warnings).toEqual([
+      {
+        check: 'titleComparison',
+        severity: 'warning',
+        passed: false,
+        details: ['title:over', 'yesCondition:atLeast'],
+      },
+      {
+        check: 'exceptionCases',
+        severity: 'warning',
+        passed: false,
+        details: ['postpone', 'unpublished'],
+      },
+      { check: 'backgroundSentences', severity: 'warning', passed: false, details: ['1'] },
+    ]);
     for (const id of [warned.id, known.id]) {
       expect((await requestsFor(id)).map((row) => row.status)).toEqual(['pending']);
     }
@@ -1872,7 +1911,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       )[0]!.contentVersion,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '하나씩 검수 통과',
-      warningReason: '연기된 경기는 취소와 같이 본다',
+      warningReason: '이전 작성 기준으로 만든 문안을 검토했습니다.',
     });
     expect(single.statusCode, single.body).toBe(200);
   });
