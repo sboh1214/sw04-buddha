@@ -1534,14 +1534,15 @@ export const releaseSettingChangeRequestPayloadSchema = z
     after: releaseSettingStateSchema,
     reason: z.string(),
     basis: releaseSettingChangeBasisSchema,
-    /** #426. Only timing approvals pin a revision. Missing on old requests
-     * (readable but stale), null only when the item was never set. */
+    /** #426, #429. Required for new timing approvals and optional on
+     * order intake. Null means the item was never set. */
     expectedUpdatedAt: z.iso.datetime().nullable().optional(),
   })
   .strict()
   .refine(
     (payload) =>
       !('expectedUpdatedAt' in payload) ||
+      payload.key === ORDER_ACCEPTING_SETTING.key ||
       MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === payload.key),
   );
 export type ReleaseSettingChangeRequestPayload = z.infer<
