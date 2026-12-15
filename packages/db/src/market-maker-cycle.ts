@@ -3,6 +3,7 @@ import {
   BOT_ORDER_RENEW_SECONDS_SETTING,
   CONTRACT_TERMS,
   MARKET_MAKER_PLAN_SETTINGS,
+  MARKET_MAKER_TIMING_SETTINGS,
   RECALC_BATCH_MS_SETTING,
   ORDER_ACCEPTING_SETTING,
   ORDER_FILLED_NOTIFICATION,
@@ -49,8 +50,9 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /**
- * #425. A setting's updated_at strictly advances per key (0020), even
- * when it is withdrawn. Compare the entire version vector: a write can
+ * #425. A setting's updated_at strictly advances per key (0020). #426:
+ * omit unapproved timing settings, just like absent keys. Withdrawal
+ * removes a previously approved entry. Comparing timestamps matters: a write can
  * commit after our read with a timestamp before this run's finished_at,
  * or even before a different key's timestamp. Keep only a digest, never
  * any setting value or admin identity. No query round trip for the cycle.
@@ -61,7 +63,10 @@ const planStamp = sql<
   FROM release_settings WHERE key IN (${sql.join(
     MARKET_MAKER_PLAN_SETTINGS.map(({ key }) => sql`${key}`),
     sql`,`,
-  )}))`;
+  )}) AND (status='approved' OR key NOT IN (${sql.join(
+    MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => sql`${key}`),
+    sql`,`,
+  )})))`;
 
 // Renewal without batching also needs to see a change hidden by a run's
 // finish timestamp. The renewal cadence itself is not an input to the plan.

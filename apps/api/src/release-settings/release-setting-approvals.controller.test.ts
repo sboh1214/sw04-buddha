@@ -415,19 +415,30 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
     it('uses the bot order lifetime only while two admins have approved it (#424, ADR-0215 I-6)', async () => {
       const { key } = BOT_ORDER_TTL_SECONDS_SETTING;
       expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
-      const change = await patch(key, { status: 'test', value: 10, reason: '유효기간 시험' });
+      const change = await patch(key, {
+        status: 'test',
+        value: 10,
+        reason: '유효기간 시험',
+        expectedUpdatedAt: null,
+      });
       expect(data<ReleaseSettingChangeResult>(change).outcome).toBe('applied');
       expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
       const pending = await request(key, {
         status: 'approved',
         value: 10,
         reason: '경합 시험 통과',
+        expectedUpdatedAt: (await itemOf(key)).updatedAt,
       });
       expect(pending.basis).toBe('approved_target');
       expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
       expect((await decide(pending.id, 'approve', b)).statusCode).toBe(200);
       expect(await readBotOrderTtlSeconds(t.db)).toBe(10);
-      const downgraded = await patch(key, { status: 'proposal', value: 10, reason: '재검토' });
+      const downgraded = await patch(key, {
+        status: 'proposal',
+        value: 10,
+        reason: '재검토',
+        expectedUpdatedAt: (await itemOf(key)).updatedAt,
+      });
       expect(data<ReleaseSettingChangeResult>(downgraded).outcome).toBe('applied');
       expect(await readBotOrderTtlSeconds(t.db)).toBeNull();
     });

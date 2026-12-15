@@ -1601,6 +1601,8 @@ export const releaseSettingChangeBodySchema = z
         if (problem !== null) ctx.addIssue({ code: 'custom', message: problem });
       }),
     expectedAccountId: expectedAccountIdSchema,
+    /** Required for maker timing keys. Null means the key had never been set. */
+    expectedUpdatedAt: z.iso.datetime().nullable().optional(),
   })
   .meta({ id: 'ReleaseSettingChangeBody' });
 export type ReleaseSettingChangeBody = z.infer<typeof releaseSettingChangeBodySchema>;
@@ -1675,7 +1677,8 @@ export type ReleaseSettingChangeRequestListQuery = z.infer<
  * Why a release setting write is refused (RELEASE_SETTING_NOT_ALLOWED, 409, `details.reason`;
  * #331, ADR-0175):
  * - `request_pending`: a two-admin change of a key whose request waits already (one at a time);
- * - `stale`: an approval of a request whose item no longer holds the state the request saw, or
+ * - `stale`: a missing or outdated maker timing revision on an edit, an approval of a
+ *   request whose item no longer holds the state the request saw, or
  *   (a risk stage) whose change the other stages now make do something else — another basis;
  * - `requester_ineligible`: an approval of a request whose requester is no longer an open admin;
  * - `maker_timing_unavailable`: an affected maker cannot be cancelled and reconciled.

@@ -322,7 +322,7 @@ function ChangeDialog({
   const submit = handleSubmit((values) => {
     if (operatorId === undefined) return;
     change.mutate(
-      { key: item.key, body: toReleaseSettingChangeBody(values, item.valueSchema, operatorId) },
+      { key: item.key, body: toReleaseSettingChangeBody(values, item, operatorId) },
       {
         onSuccess: (result) => {
           toaster.create({

@@ -121,7 +121,7 @@ export class AdminReleaseSettingsController {
   @ApiOperation({
     operationId: 'adminChangeReleaseSetting',
     summary:
-      "Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused.",
+      "Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. Maker timing changes require expectedUpdatedAt from the displayed setting, null if never set.",
   })
   @ApiData(releaseSettingChangeResultSchema)
   // NOT_FOUND: no registered item has this key. VALIDATION_ERROR: also a value that breaks the
@@ -129,7 +129,7 @@ export class AdminReleaseSettingsController {
   // current status and value (path `[]`, RELEASE_SETTING_UNCHANGED_MESSAGE). FORBIDDEN: also a
   // body whose `expectedAccountId` is not the cookie's account (details name the field) — refused
   // before the key is looked up or locked (ADR-0092). RELEASE_SETTING_NOT_ALLOWED:
-  // `request_pending` (a two-admin change of a key whose request waits). APPROVAL_NOT_ALLOWED:
+  // `stale` (missing or outdated maker timing revision) or `request_pending` (a two-admin change of a key whose request waits). APPROVAL_NOT_ALLOWED:
   // `no_decider` (a two-admin change no other admin could decide).
   @ApiErrors(
     'UNAUTHENTICATED',

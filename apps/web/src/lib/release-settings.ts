@@ -1,5 +1,6 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
+  MARKET_MAKER_TIMING_SETTINGS,
   RELEASE_SETTING_REASON_MAX_LENGTH,
   RELEASE_SETTING_STAGE_SLOTS,
   RELEASE_SETTING_STATUS_LABELS,
@@ -193,20 +194,23 @@ export function releaseSettingFormDefaults(item: ReleaseSetting): ReleaseSetting
  */
 export function toReleaseSettingChangeBody(
   values: ReleaseSettingFormValues,
-  valueSchema: ValueSchema,
+  item: Pick<ReleaseSetting, 'key' | 'valueSchema' | 'updatedAt'>,
   operatorId: string,
 ): ReleaseSettingChangeBody {
-  if (values.status === 'undecided') {
-    return { status: values.status, reason: values.reason, expectedAccountId: operatorId };
-  }
-  const parsed = parseReleaseSettingValueText(values.value, valueSchema);
-  if (!parsed.ok) throw new Error('the release setting form was sent with an unreadable value');
-  return {
+  // The dialog keeps the item it opened on, even if the list refetches.
+  const revision = MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === item.key)
+    ? { expectedUpdatedAt: item.updatedAt }
+    : {};
+  const body = {
     status: values.status,
-    value: parsed.value,
     reason: values.reason,
     expectedAccountId: operatorId,
+    ...revision,
   };
+  if (values.status === 'undecided') return body;
+  const parsed = parseReleaseSettingValueText(values.value, item.valueSchema);
+  if (!parsed.ok) throw new Error('the release setting form was sent with an unreadable value');
+  return { ...body, value: parsed.value };
 }
 
 /**
@@ -286,7 +290,11 @@ export function releaseSettingChangeRefusal(error: unknown): ReleaseSettingChang
   if (isApiError(error, 'RELEASE_SETTING_NOT_ALLOWED')) {
     const details = releaseSettingNotAllowedDetailsSchema.safeParse(errorDetails);
     return {
-      toast: details.success ? REFUSAL_MESSAGE[details.data.reason] : copy.errUnknown,
+      toast: !details.success
+        ? copy.errUnknown
+        : details.data.reason === 'stale'
+          ? copy.errReleaseSettingEditStale
+          : REFUSAL_MESSAGE[details.data.reason],
       tone: 'error',
       keepDialog: false,
     };
