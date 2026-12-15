@@ -3,10 +3,12 @@ import {
   QUEUE_NAMES as SHARED_QUEUE_NAMES,
   type ClaudeGenerationJobData,
 } from '@buddha/shared';
-import { type Queue } from 'bullmq';
+import { getNextMillis, Queue, Worker } from 'bullmq';
 import { describe, expect, it, vi } from 'vitest';
 import {
   BULLMQ_REDIS_OPTIONS,
+  createQueue,
+  createWorker,
   DEFAULT_JOB_OPTIONS,
   enqueueClaudeGeneration,
   JOB_NAMES,
@@ -15,8 +17,15 @@ import {
   QUEUE_NAMES,
 } from './queues.js';
 
+// Exercise the real cron calculation, without constructing Redis connections.
+vi.mock('bullmq', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  Queue: vi.fn(),
+  Worker: vi.fn(),
+}));
+
 describe('queues', () => {
-  it('declares all worker queues, including a separate generation queue (#432)', () => {
+  it('declares all worker queues, including separate generation and collection queues', () => {
     expect(QUEUE_NAMES).toEqual([
       'markets',
       'maker',
@@ -27,6 +36,7 @@ describe('queues', () => {
       'community',
       'retention',
       'generation',
+      'collection',
     ]);
   });
 
@@ -49,6 +59,7 @@ describe('queues', () => {
     ]);
     expect(QUEUE_JOBS.audit).toEqual([JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit]);
     expect(QUEUE_JOBS.generation).toEqual([JOB_NAMES.claudeGenerate]);
+    expect(QUEUE_JOBS.collection).toEqual([JOB_NAMES.collectionScan]);
     const assigned = Object.values(QUEUE_JOBS).flat();
     expect([...assigned].sort()).toEqual([...Object.values(JOB_NAMES)].sort());
     expect(new Set(assigned).size).toBe(assigned.length);
@@ -114,7 +125,27 @@ describe('queues', () => {
     );
   });
 
-  it('schedules the daily audit, the per-minute scans and payment, the hourly clean-ups and the daily retention purge', () => {
+  it('gives each collection slot a single attempt without stall replay or parallel scans', () => {
+    const processor = vi.fn();
+    createQueue('collection', {});
+    createWorker('collection', processor, {});
+    expect(Queue).toHaveBeenCalledWith('collection', {
+      connection: {},
+      defaultJobOptions: { ...DEFAULT_JOB_OPTIONS, attempts: 1 },
+    });
+    expect(Worker).toHaveBeenCalledWith(
+      'collection',
+      processor,
+      expect.objectContaining({
+        concurrency: 1,
+        maxStartedAttempts: 1,
+        maxStalledCount: 0,
+        autorun: false,
+      }),
+    );
+  });
+
+  it('keeps scheduler ids stable and assigns only jobs registered on that queue', () => {
     expect(JOB_SCHEDULES.map((schedule) => schedule.id)).toEqual([
       'market-maker-recall-scan',
       'market-maker-scan',
@@ -128,6 +159,8 @@ describe('queues', () => {
       'media-orphan-cleanup',
       'community-records-purge',
       'retention-purge-daily',
+      'collection-scan-day',
+      'collection-scan-night',
     ]);
     const byId = Object.fromEntries(JOB_SCHEDULES.map((schedule) => [schedule.id, schedule]));
     expect(byId['market-maker-scan']).toEqual({
@@ -202,5 +235,28 @@ describe('queues', () => {
       expect(QUEUE_JOBS[schedule.queue]).toContain(schedule.name);
     }
     expect(new Set(JOB_SCHEDULES.map((schedule) => schedule.id)).size).toBe(JOB_SCHEDULES.length);
+  });
+
+  it('runs exactly 61 general and eight overnight slots per Seoul day, with no overlap', () => {
+    const scans = JOB_SCHEDULES.filter((s) => s.queue === 'collection');
+    expect(scans.map((s) => s.repeat)).toEqual([
+      { pattern: '*/15 8-22 * * *', tz: 'Asia/Seoul' },
+      { pattern: '0 0-7,23 * * *', tz: 'Asia/Seoul' },
+    ]);
+    const midnight = Date.parse('2026-12-15T00:00:00+09:00');
+    const minutes: number[] = [];
+    for (const { repeat } of scans) {
+      let cursor = midnight - 1;
+      for (;;) {
+        const next = getNextMillis(cursor, repeat);
+        if (next === undefined || next >= midnight + 86_400_000) break;
+        minutes.push((next - midnight) / 60_000);
+        cursor = next;
+      }
+    }
+    expect(minutes.sort((a, b) => a - b)).toEqual([
+      ...Array.from({ length: 8 }, (_, hour) => hour * 60),
+      ...Array.from({ length: 61 }, (_, i) => 8 * 60 + i * 15),
+    ]);
   });
 });

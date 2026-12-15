@@ -48,14 +48,8 @@ resource "random_password" "db_migrate" {
   special = false
 }
 
-resource "aws_ssm_parameter" "env" {
-  name        = local.ssm_env_parameter
-  description = "Complete production .env for the tf-buddha compose stack; read by deploy/deploy.sh"
-  type        = "SecureString"
-  # Standard tier: the complete rendered file, including comments, must fit in 4 KB.
-  tier = "Standard"
-
-  value = templatefile("${path.module}/templates/env.tftpl", {
+locals {
+  production_env = templatefile("${path.module}/templates/env.tftpl", {
     ecr_registry               = local.ecr_registry
     domain                     = var.domain_name
     acme_email                 = var.acme_email
@@ -79,6 +73,7 @@ resource "aws_ssm_parameter" "env" {
     aligo_sender               = var.aligo_sender
     aligo_test_mode            = var.aligo_test_mode
     anthropic_api_key          = var.anthropic_api_key
+    collection_keys_base64     = base64encode(jsonencode(var.collection_keys))
     media_s3_bucket            = aws_s3_bucket.media.bucket
     media_s3_access_key_id     = aws_iam_access_key.media.id
     media_s3_secret_access_key = aws_iam_access_key.media.secret
@@ -88,6 +83,25 @@ resource "aws_ssm_parameter" "env" {
     seed_second_admin_email    = var.seed_second_admin_email
     seed_second_admin_password = var.seed_second_admin_password
   })
+  # The unpadded Base64 length gives the UTF-8 byte count even for non-ASCII values.
+  production_env_bytes = floor(length(replace(base64encode(local.production_env), "=", "")) * 3 / 4)
+}
+
+resource "aws_ssm_parameter" "env" {
+  name        = local.ssm_env_parameter
+  description = "Complete production .env for the tf-buddha compose stack; read by deploy/deploy.sh"
+  type        = "SecureString"
+  # Standard tier: the complete rendered file, including comments, must fit in 4 KB.
+  tier = "Standard"
+
+  value = local.production_env
+
+  lifecycle {
+    precondition {
+      condition     = local.production_env_bytes <= 4096
+      error_message = "The rendered worker and app environment exceeds the Standard parameter limit. Reduce the configured values before applying."
+    }
+  }
 
   tags = {
     Name = "${local.name_prefix}-env"

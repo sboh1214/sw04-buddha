@@ -3,9 +3,11 @@ import { lookup } from 'node:dns/promises';
 import { get as httpGet, type IncomingMessage } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { isIP } from 'node:net';
+import { unescape as decodePercent } from 'node:querystring';
 import ipaddr from 'ipaddr.js';
 import {
   FEED_URL_KEY_SLOT,
+  feedUrlAllowed,
   feedUrlCarriesCredential,
   feedUrlOnDomain,
   isFeedCredentialParam,
@@ -101,6 +103,72 @@ export function publicUrl(input: string, domain?: string): URL {
   return url;
 }
 
+// Decode percent escapes without interpreting literal '+' as space or failing on an
+// unrelated '%' elsewhere in a document.
+export function containsFeedKey(value: string, key: string): boolean {
+  // API responses can embed percent-encoded URLs inside another encoded value.
+  // Bound the work even on a deeply wrapped value and refuse unresolved nesting.
+  for (let depth = 0; depth <= 3; depth++) {
+    if (value.includes(key)) return true;
+    if (!/%[0-9a-f]{2}/i.test(value)) return false;
+    // Decode only percent runs. If an unrelated literal '%' is present,
+    // querystring's byte-oriented fallback corrupts adjacent Unicode.
+    value = value.replaceAll(/(?:%[0-9a-f]{2})+/gi, (encoded) => decodePercent(encoded));
+  }
+  return true;
+}
+
+// The worker has already matched the source and exact template to its allowlist. Validate
+// the public part independently, before putting any secret into a URL. In particular, look
+// for dot segments before the URL constructor has a chance to silently remove them.
+function keyedUrl(template: string, domain: string, key: string): URL {
+  try {
+    const match = /^(https:\/\/[^/?#@\\\s]+)(\/[^?#\\\s]*)?(?:\?([^#\\\s]*))?$/i.exec(template);
+    if (
+      !match ||
+      !feedUrlAllowed(template, domain) ||
+      template.split(FEED_URL_KEY_SLOT).length !== 2 ||
+      !key.trim() ||
+      /\p{Cc}/u.test(key) ||
+      containsFeedKey(template, key)
+    ) {
+      throw new CollectionError('unsafe_url');
+    }
+    const [, origin, path = '', query = ''] = match;
+    const dotSegment = /(?:^|[/\\])\.{1,2}(?:[/\\]|$)/;
+    if (dotSegment.test(decodeURIComponent(path)) || dotSegment.test(decodePercent(key))) {
+      throw new CollectionError('unsafe_url');
+    }
+
+    let publicPart: string;
+    if (path.split('/').includes(FEED_URL_KEY_SLOT)) {
+      publicPart = template.replace(FEED_URL_KEY_SLOT, 'placeholder');
+    } else {
+      const fields = query.split('&');
+      const slot = fields.findIndex((field) => field.includes(FEED_URL_KEY_SLOT));
+      const [name, value, ...rest] = (fields[slot] ?? '').split('=');
+      if (
+        !name ||
+        !/^[a-z0-9_-]+$/i.test(name) ||
+        !isFeedCredentialParam(name) ||
+        value !== FEED_URL_KEY_SLOT ||
+        rest.length
+      ) {
+        throw new CollectionError('unsafe_url');
+      }
+      fields.splice(slot, 1);
+      publicPart = origin + path + '?' + fields.join('&');
+    }
+    const checked = publicUrl(publicPart, domain);
+    const request = new URL(template.replace(FEED_URL_KEY_SLOT, encodeURIComponent(key)));
+    if (request.origin !== checked.origin) throw new CollectionError('unsafe_url');
+    return request;
+  } catch {
+    // URL and encoding exceptions may contain the input.
+    throw new CollectionError('unsafe_url');
+  }
+}
+
 // The OS lookup cannot be cancelled. Stop waiting when the caller aborts and never use a late reply.
 async function resolvePublic(url: URL, signal: AbortSignal): Promise<LookupAddress> {
   if (signal.aborted) throw new CollectionError('timeout');
@@ -140,6 +208,7 @@ function get(url: URL, pinned: LookupAddress, signal: AbortSignal): Promise<Inco
       url,
       {
         agent: false,
+        rejectUnauthorized: true,
         signal,
         family: pinned.family,
         lookup: (_host, options, callback) => {
@@ -158,7 +227,8 @@ function get(url: URL, pinned: LookupAddress, signal: AbortSignal): Promise<Inco
   });
 }
 
-async function readDocument(response: IncomingMessage) {
+async function readDocument(response: IncomingMessage, url: string, redirectedFrom: string[]) {
+  if (response.statusCode !== 200) throw new CollectionError('unavailable');
   const { headers } = response;
   const contentType = headers['content-type'];
   // Node normally discards duplicate Content-Type and Location fields in response.headers.
@@ -192,7 +262,7 @@ async function readDocument(response: IncomingMessage) {
   if (!response.complete) throw new CollectionError('unavailable');
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size));
-    return { contentType, text };
+    return { url, redirectedFrom, contentType, text };
   } catch {
     throw new CollectionError('invalid_content');
   }
@@ -200,15 +270,19 @@ async function readDocument(response: IncomingMessage) {
 
 /** One bounded GET chain. Each redirect and the final response are closed here. */
 async function visitPublicUrl<T>(
-  url: string,
-  domain: string | undefined,
+  request:
+    | { url: string; domain?: string | undefined }
+    | { template: string; domain: string; key: string },
   onSuccess: (
     response: IncomingMessage,
     finalUrl: string,
     redirectedFrom: string[],
   ) => T | Promise<T>,
 ): Promise<T> {
-  let current = publicUrl(url, domain);
+  let current =
+    'template' in request
+      ? keyedUrl(request.template, request.domain, request.key)
+      : publicUrl(request.url, request.domain);
   const redirectedFrom: string[] = [];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DEADLINE_MS);
@@ -220,7 +294,15 @@ async function visitPublicUrl<T>(
         const { statusCode, headers } = response;
         if (statusCode !== undefined && statusCode >= 200 && statusCode < 300) {
           // The collector finishes reading before the finally block destroys the stream.
-          return await onSuccess(response, current.href, redirectedFrom);
+          return await onSuccess(
+            response,
+            'template' in request ? request.template : current.href,
+            redirectedFrom,
+          );
+        }
+        // Never parse or follow a Location for a request containing a key, even on the same host.
+        if ('template' in request && statusCode && statusCode >= 300 && statusCode < 400) {
+          throw new CollectionError('unsafe_url');
         }
         if (!statusCode || ![301, 302, 303, 307, 308].includes(statusCode) || !headers.location) {
           throw new CollectionError('unavailable');
@@ -235,7 +317,7 @@ async function visitPublicUrl<T>(
           throw new CollectionError('unsafe_url');
         }
         redirectedFrom.push(current.href);
-        current = publicUrl(next.href, domain);
+        current = publicUrl(next.href, request.domain);
       } finally {
         response.destroy();
       }
@@ -254,10 +336,20 @@ export async function fetchPublicDocument(
   url: string,
   domain?: string,
 ): Promise<{ url: string; redirectedFrom: string[]; contentType: string; text: string }> {
-  return visitPublicUrl(url, domain, async (response, finalUrl, redirectedFrom) => {
-    if (response.statusCode !== 200) throw new CollectionError('unavailable');
-    return { url: finalUrl, redirectedFrom, ...(await readDocument(response)) };
-  });
+  return visitPublicUrl({ url, domain }, readDocument);
+}
+
+/** A single HTTPS request (#438). Only the unexpanded template may leave this boundary. */
+export async function fetchKeyedDocument(
+  template: string,
+  domain: string,
+  key: string,
+): Promise<{ url: string; redirectedFrom: string[]; contentType: string; text: string }> {
+  const document = await visitPublicUrl({ template, domain, key }, readDocument);
+  if (containsFeedKey(document.text, key) || containsFeedKey(document.contentType, key)) {
+    throw new CollectionError('invalid_content');
+  }
+  return document;
 }
 
 /**
@@ -267,7 +359,7 @@ export async function fetchPublicDocument(
  */
 export async function probePublicUrl(url: string): Promise<boolean> {
   try {
-    return await visitPublicUrl(url, undefined, () => true);
+    return await visitPublicUrl({ url }, () => true);
   } catch {
     return false;
   }

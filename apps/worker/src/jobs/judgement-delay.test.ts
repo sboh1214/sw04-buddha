@@ -287,6 +287,7 @@ describe.skipIf(!hasTestDb())('the time passing creates nothing (#142, integrati
     // a market, added to `runEveryScan` or to the per-market job checks above.
     expect(Object.values(JOB_NAMES)).toEqual([
       'claude.generate', // #432 selects categories only. No market write or schedule.
+      'collection.scan', // #438 collects sources only. No market or judgement access.
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',

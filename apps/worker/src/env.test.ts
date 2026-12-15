@@ -17,6 +17,9 @@ describe('parseEnv', () => {
     const worker = compose.split('\n  worker:')[1]!.split('\n  migrate:')[0]!;
     expect(worker).toContain('ANTHROPIC_API_KEY:');
     expect(compose.replace(worker, '')).not.toContain('ANTHROPIC_API_KEY');
+    expect(read('.env.example')).not.toMatch(/^\s*COLLECTION_KEYS_BASE64=/m);
+    expect(worker).toContain('COLLECTION_KEYS_BASE64:');
+    expect(compose.replace(worker, '')).not.toContain('COLLECTION_KEYS_BASE64');
     const seconds = Number(worker.match(/stop_grace_period: (\d+)s/)?.[1]);
     expect(seconds * 1000).toBeGreaterThan(CLAUDE_TIMEOUT_MS + 15_000);
   });
