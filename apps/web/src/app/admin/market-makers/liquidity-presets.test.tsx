@@ -12,7 +12,7 @@ import {
 } from '@/lib/liquidity-presets';
 import { liquidityDraft } from '@/lib/market-liquidity';
 import { byTestId, renderWithQueries } from '@/test/render';
-import { PresetSelector } from '../markets/liquidity-preset';
+import { PresetDefaultsRecovery, PresetSelector } from '../markets/liquidity-preset';
 import { LiquidityPresets } from './liquidity-presets';
 
 const fields = {
@@ -44,12 +44,12 @@ const standard: LiquidityPreset = {
   createdBy: null,
   createdAt: null,
 };
-const old = { ...custom, version: 1, reason: '최초 설정' };
+const old = { ...custom, version: 1, reason: '최초 설정', createdBy: 'creator' };
 const archived = { ...custom, id: 'archived', name: '단기', archived: true };
 const rows = [standard, custom, old, archived];
 const forAdmin = (id = 'alice') =>
   [
-    [['me'], { id }],
+    [['me'], { id, profile: { role: 'admin' } }],
     [liquidityPresetsKey('alice'), rows],
   ] as const;
 function Selector({ current, marked = true }: { current?: LiquidityPreset; marked?: boolean }) {
@@ -75,12 +75,24 @@ describe('preset selectors and admin history', () => {
     expect(byTestId(html, 'liquidity-preset-revise-custom')).toBeDefined();
     expect(byTestId(html, 'liquidity-preset-custom-v1')?.text).toContain(old.reason);
     expect(byTestId(html, 'liquidity-preset-custom-v2')?.text).toContain(custom.reason);
+    for (const row of [old, custom, archived]) {
+      expect(byTestId(html, `liquidity-preset-${row.id}-v${row.version}`)?.text).toContain(
+        `${copy.adminReleaseSettingChangeActor} · ${row.createdBy}`,
+      );
+    }
+    expect(byTestId(html, 'liquidity-preset-standard-v2')?.text).not.toContain(
+      copy.adminReleaseSettingChangeActor,
+    );
     expect(byTestId(html, 'liquidity-preset-archived')?.text).toContain(
       copy.liquidityPresetArchived,
     );
     expect(byTestId(html, 'liquidity-preset-revise-archived')).toBeUndefined();
-    const initial = renderWithQueries(<Selector />, forAdmin());
+    const initial = renderWithQueries(<Selector />, forAdmin(), (client) =>
+      client.setQueryDefaults(liquidityPresetsKey('alice'), { staleTime: 30_000 }),
+    );
     expect(byTestId(initial, 'selection')?.text).toContain(standard.name);
+    expect(byTestId(initial, 'selection-refresh')?.text).toBe(copy.liquidityPresetRefresh);
+    expect(byTestId(initial, 'selection-refresh')?.attributes).not.toHaveProperty('disabled');
     expect(byTestId(initial, 'selection')?.text).not.toContain(archived.name);
     expect(byTestId(initial, 'selection')?.text).not.toContain(`${copy.marketLiquidityVersion} 1`);
     expect(byTestId(initial, 'selection-warning')).toBeUndefined();
@@ -91,12 +103,36 @@ describe('preset selectors and admin history', () => {
     for (const current of [old, archived]) {
       const html = renderWithQueries(<Selector current={current} />, forAdmin());
       expect(html).toContain(copy.liquidityPresetStale);
+      expect(byTestId(html, 'selection-refresh')?.text).toBe(copy.liquidityPresetRefresh);
       expect(byTestId(html, 'selection-caps')).toBeUndefined();
     }
     const other = renderWithQueries(<LiquidityPresets />, forAdmin('bob'));
     expect(other).not.toContain(custom.reason);
     expect(byTestId(other, 'liquidity-preset-create')?.attributes).toHaveProperty('disabled');
   });
+
+  it.each([custom, old, { ...standard, version: 1 }])(
+    'offers status retry and manual standard selection while editing $id v$version',
+    (current) => {
+      function Recovery() {
+        const selection = usePresetSelection(current);
+        return (
+          <PresetDefaultsRecovery
+            selection={selection}
+            hasForm
+            disabled={false}
+            setForm={() => {}}
+            defaults={{ isError: true, isFetching: false, refetch: async () => {} }}
+          />
+        );
+      }
+      const html = renderWithQueries(<Recovery />, forAdmin());
+      expect(byTestId(html, 'market-liquidity-defaults-retry')?.text).toBe(copy.retry);
+      expect(byTestId(html, 'market-liquidity-defaults-manual')?.text).toBe(
+        copy.liquidityPresetKeepValues,
+      );
+    },
+  );
 
   it('warns only for differing explicit values and exposes inherited caps only on marked forms', () => {
     const html = renderWithQueries(<Selector current={custom} />, forAdmin());
