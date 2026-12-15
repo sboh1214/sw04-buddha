@@ -287,13 +287,22 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
   it('answers the public book to anyone alike: every level, converted supply merged, each order once, no source or account', async () => {
     const market = await stocked();
     const book = await bookOf(market.id);
+    expect(Date.parse(book.readStartedAt!)).toBeLessThanOrEqual(Date.parse(book.asOf!));
     expect(book).toEqual({
+      readStartedAt: book.readStartedAt,
+      asOf: book.asOf,
       marketId: market.id,
       marketRejectReason: null,
       contracts: STOCKED_BOOK,
     });
     // Allow-listed keys only: no order, owner, account type, bot flag, source or order count.
-    expect(Object.keys(book).sort()).toEqual(['contracts', 'marketId', 'marketRejectReason']);
+    expect(Object.keys(book).sort()).toEqual([
+      'asOf',
+      'contracts',
+      'marketId',
+      'marketRejectReason',
+      'readStartedAt',
+    ]);
     for (const contract of book.contracts) {
       expect(Object.keys(contract).sort()).toEqual(
         ['asks', 'bestAskCoin', 'bestBidCoin', 'bids', 'outcome'].sort(),
@@ -302,10 +311,15 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
         expect(Object.keys(level).sort()).toEqual(['priceCoin', 'qty']);
       }
     }
-    // The same body for an anonymous visitor, a member with orders in it and one without.
-    const raw = (await read(`/markets/${market.id}/book`)).body;
-    for (const who of [a, b, c])
-      expect((await read(`/markets/${market.id}/book`, who)).body).toBe(raw);
+    // Only the read instant varies across the public and authenticated responses.
+    const comparable = async (who: TestUser | null = null) => {
+      const body = dataOf<OrderBook>(await read(`/markets/${market.id}/book`, who));
+      expect(orderBookSchema.parse(body).asOf).toBeDefined();
+      expect(body.readStartedAt).toBeDefined();
+      return JSON.stringify({ ...body, asOf: undefined, readStartedAt: undefined });
+    };
+    const raw = await comparable();
+    for (const who of [a, b, c]) expect(await comparable(who)).toBe(raw);
     // Nothing that names an order or an owner: the 운영 마켓메이커 is in the levels alone.
     const ids = (await t.db.select({ id: schema.orders.id }).from(schema.orders)).map((r) => r.id);
     for (const value of [...ids, marketMaker, a.id, b.id, 'market_maker', 'human']) {
@@ -318,12 +332,14 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
       status: 'test',
       value: false,
     });
-    expect((await read(`/markets/${market.id}/book`)).body).toBe(raw);
+    expect(await comparable()).toBe(raw);
   });
 
   it('answers 호가 없음 on an empty side, and NOT_FOUND for an unknown, draft or review market', async () => {
     const empty = await createMarket(t.db, { createdBy: admin.id });
     expect(await bookOf(empty.id)).toEqual({
+      readStartedAt: expect.any(String) as unknown,
+      asOf: expect.any(String) as unknown,
       marketId: empty.id,
       marketRejectReason: null,
       contracts: EMPTY_BOOK,
@@ -355,6 +371,8 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
       reason: 'not_open_yet' | 'paused' | 'closed',
     ) => {
       expect(await bookOf(marketId)).toEqual({
+        readStartedAt: expect.any(String) as unknown,
+        asOf: expect.any(String) as unknown,
         marketId,
         marketRejectReason: reason,
         contracts: EMPTY_BOOK,
@@ -416,6 +434,8 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
     const toMarket = vi.spyOn(publisher, 'publishMarket');
     const before = await ledgerState();
     expect(await bookOf(market.id)).toEqual({
+      readStartedAt: expect.any(String) as unknown,
+      asOf: expect.any(String) as unknown,
       marketId: market.id,
       marketRejectReason: 'closed',
       contracts: EMPTY_BOOK,

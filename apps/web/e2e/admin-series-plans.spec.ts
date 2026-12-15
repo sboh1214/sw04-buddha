@@ -42,7 +42,7 @@ test('주간 편성안에서 항목별로 전송을 승인하고 생성 꺼짐�
       data: {
         expectedAccountId,
         slug: 'weekly-' + tag,
-        name: '월별소비자물가지수와지역별품목별가격동향 ' + tag,
+        name: '월별소비자물가지수와지역별품목별가격동향',
         intro: '편성 검토용 내부 설명',
         startDate: null,
         endDate: null,
@@ -56,7 +56,7 @@ test('주간 편성안에서 항목별로 전송을 승인하고 생성 꺼짐�
       data: {
         expectedAccountId,
         categoryId: economy.id,
-        title: '소비자물가 발표 ' + tag,
+        title: '소비자물가 발표',
         startsAt: at(48),
         endsAt: at(49),
         sourceIds: [],

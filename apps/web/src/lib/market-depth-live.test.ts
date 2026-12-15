@@ -8,8 +8,13 @@ import {
 import { QueryObserver, focusManager } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { orderBookQueryOptions, scheduleRecentFillsCheck } from '@/hooks/use-markets';
-import { type Fill, type OrderBook } from './api';
-import { applyBookSnapshot, applyRecentFill, joinRecentFills } from './market-depth-live';
+import { ApiError, type Fill, type OrderBook } from './api';
+import {
+  applyBookSnapshot,
+  applyRecentFill,
+  joinRecentFills,
+  noteBookClose,
+} from './market-depth-live';
 import { marketBookKey, marketFillsKey, marketKey } from './market-keys';
 import { getQueryClient, restartQueries } from './query-client';
 
@@ -19,8 +24,9 @@ const ts = '2026-09-07T00:00:00.000Z';
 const later = '2026-09-07T00:00:00.001Z';
 const bookKey = marketBookKey(id);
 const fillsKey = marketFillsKey(id);
-const book = (qty: number): OrderBook => ({
+const book = (qty: number, asOf = ts): OrderBook => ({
   marketId: id,
+  asOf,
   marketRejectReason: qty ? null : 'closed',
   contracts: (['YES', 'NO'] as const).map((outcome) => ({
     outcome,
@@ -30,8 +36,15 @@ const book = (qty: number): OrderBook => ({
     bids: [],
   })),
 });
-function snapshot(qty: number, at = ts): MarketBookEvent {
-  return { type: 'market:book', marketId: id, snapshot: book(qty), ts: at, confirmedAt: at };
+function snapshot(qty: number, at = ts, asOf = ts): MarketBookEvent {
+  return { type: 'market:book', marketId: id, snapshot: book(qty, asOf), ts: at, confirmedAt: at };
+}
+const at = (ms: number) => new Date(Date.parse(ts) + ms).toISOString();
+function windowBook(qty: number, from: number, to: number): OrderBook {
+  return { ...book(qty, at(to)), readStartedAt: at(from) };
+}
+function timed(qty: number, from: number, to: number): MarketBookEvent {
+  return { ...snapshot(qty), snapshot: windowBook(qty, from, to) };
 }
 function fill(n: number | string, createdAt = ts): Fill {
   return {
@@ -85,7 +98,7 @@ describe('live public books and fills (#431)', () => {
     expect(marketTradeEventSchema.parse({ ...trade(9), orderId: 'private' })).toEqual(trade(9));
   });
 
-  it('takes complete books in delivery order and discards late first and reconnect reads', async () => {
+  it('joins first and reconnect reads by snapshot time, independently of delivery or trigger time', async () => {
     const first = pending<OrderBook>();
     const reconnect = pending<OrderBook>();
     const queryFn = vi
@@ -95,24 +108,349 @@ describe('live public books and fills (#431)', () => {
     const options = { ...orderBookQueryOptions(id.toUpperCase()), queryFn };
     const a = new QueryObserver(client, options);
     cleanups.push(a.subscribe(() => undefined));
-    applyBookSnapshot(client, snapshot(4, later));
+    const loading = a.refetch({ cancelRefetch: false });
+    applyBookSnapshot(client, timed(4, 2, 3));
     const b = new QueryObserver(client, options);
     cleanups.push(b.subscribe(() => undefined));
-    applyBookSnapshot(client, snapshot(2));
+    applyBookSnapshot(client, timed(2, 3, 4));
+    expect(a.getCurrentResult().data).toEqual(windowBook(2, 3, 4));
+    expect(a.getCurrentResult().fetchStatus).toBe('fetching');
     first.resolve(book(1));
-    await first.promise;
-    expect(a.getCurrentResult().data).toEqual(book(2));
-    expect(b.getCurrentResult().data).toEqual(book(2));
+    await loading;
+    expect(a.getCurrentResult().data).toEqual(windowBook(2, 3, 4));
+    expect(b.getCurrentResult().data).toEqual(windowBook(2, 3, 4));
     expect(a.getCurrentResult().fetchStatus).toBe('idle');
     expect(queryFn).toHaveBeenCalledTimes(1);
     const reading = restartQueries(client, bookKey);
     expect(queryFn).toHaveBeenCalledTimes(2);
-    applyBookSnapshot(client, snapshot(7));
-    applyBookSnapshot(client, snapshot(0));
-    reconnect.resolve(book(6));
+    applyBookSnapshot(client, timed(7, 6, 7));
+    applyBookSnapshot(client, timed(0, 7, 8));
+    reconnect.resolve(windowBook(6, 4, 5));
     await reading;
-    expect(client.getQueryData(bookKey)).toEqual(book(0));
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(0, 7, 8));
     expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a newer REST book and refuses executable snapshots during a post-close read', async () => {
+    client.setQueryData(bookKey, book(5, later));
+    client.setQueryData(marketKey(id), { id, status: 'open', closeAt: later });
+    const closing = pending<OrderBook>();
+    const queryFn = vi.fn(() => closing.promise);
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    const previous = client.getQueryState(bookKey)?.dataUpdateCount;
+    applyBookSnapshot(client, snapshot(6, later, ts));
+    expect(client.getQueryState(bookKey)?.dataUpdateCount).toBe(previous);
+    expect(observer.getCurrentResult().data).toEqual(book(5, later));
+
+    noteBookClose(client, id, later);
+    const reading = restartQueries(client, bookKey);
+    applyBookSnapshot(client, snapshot(7, ts, later));
+    expect(observer.getCurrentResult().data).toEqual(book(5, later));
+    expect(observer.getCurrentResult().fetchStatus).toBe('fetching');
+    closing.resolve(book(0, later));
+    await reading;
+    expect(observer.getCurrentResult().data).toEqual(book(0, later));
+    applyBookSnapshot(client, snapshot(8, later, ts));
+    expect(observer.getCurrentResult().data).toEqual(book(0, later));
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a fresh legacy resync but rejects a legacy response overtaken by a socket', async () => {
+    const first = pending<OrderBook>();
+    const recovery = pending<OrderBook>();
+    const old = book(1);
+    delete old.asOf;
+    const paused = { ...old, marketRejectReason: 'paused' as const, contracts: book(0).contracts };
+    const queryFn = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(recovery.promise)
+      .mockResolvedValueOnce(old);
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    const reading = observer.refetch({ cancelRefetch: false });
+    applyBookSnapshot(client, timed(4, 2, 3));
+    first.resolve(old);
+    await reading;
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(4, 2, 3));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    recovery.resolve(paused);
+    await observer.refetch({ cancelRefetch: false });
+    expect(client.getQueryData(bookKey)).toEqual(paused);
+    await restartQueries(client, bookKey);
+    expect(client.getQueryData(bookKey)).toEqual(old);
+    expect(queryFn).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['paused', 'scheduled'] as const)(
+    'recovers the latest book when a delayed %s row finally opens',
+    async (status) => {
+      const initial = { id, status, closeAt: at(99), statusEventId: '1' };
+      client.setQueryData(marketKey(id), initial);
+      const market = pending<
+        typeof initial | { status: 'open'; id: string; closeAt: string; statusEventId: string }
+      >();
+      const marketFn = vi.fn(() => market.promise);
+      const details = new QueryObserver(client, { queryKey: marketKey(id), queryFn: marketFn });
+      const queryFn = vi
+        .fn()
+        .mockResolvedValueOnce(windowBook(1, 1, 2))
+        .mockResolvedValue(windowBook(8, 8, 9));
+      const depth = new QueryObserver(client, { queryKey: bookKey, queryFn });
+      cleanups.push(
+        details.subscribe(() => undefined),
+        depth.subscribe(() => undefined),
+      );
+      const reconnect = status === 'paused' ? details.refetch() : null;
+      await depth.refetch({ cancelRefetch: false });
+      applyBookSnapshot(client, timed(3, 3, 4));
+      applyBookSnapshot(client, timed(5, 5, 6));
+      expect(depth.getCurrentResult().data).toEqual(windowBook(1, 1, 2));
+      expect(marketFn).toHaveBeenCalledTimes(1);
+      market.resolve({ ...initial, status: 'open', statusEventId: '2' });
+      await (reconnect ?? details.refetch({ cancelRefetch: false }));
+      await Promise.resolve();
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(depth.getCurrentResult().data).toEqual(windowBook(8, 8, 9));
+    },
+  );
+
+  it('pins a close to that deadline, then accepts executable books after an approved extension', async () => {
+    const market = { id, status: 'open', closeAt: at(1) };
+    client.setQueryData(marketKey(id), market);
+    client.setQueryData(bookKey, windowBook(0, 2, 3));
+    const queryFn = vi
+      .fn()
+      .mockResolvedValueOnce(windowBook(2, 4, 5))
+      .mockResolvedValue(windowBook(6, 8, 9));
+    const depth = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(depth.subscribe(() => undefined));
+    noteBookClose(client, id, market.closeAt);
+    await depth.refetch();
+    expect(depth.getCurrentResult().data).toEqual(windowBook(0, 2, 3));
+    applyBookSnapshot(client, timed(3, 6, 7));
+    expect(depth.getCurrentResult().data).toEqual(windowBook(0, 2, 3));
+    client.setQueryData(marketKey(id), { ...market, closeAt: at(99) });
+    await Promise.resolve();
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    await depth.refetch({ cancelRefetch: false });
+    expect(depth.getCurrentResult().data).toEqual(windowBook(6, 8, 9));
+    applyBookSnapshot(client, timed(9, 10, 11));
+    expect(depth.getCurrentResult().data).toEqual(windowBook(9, 10, 11));
+  });
+
+  it('keeps a real terminal status closed across newer REST reads and socket deliveries', async () => {
+    client.setQueryData(marketKey(id), { id, status: 'closed', closeAt: at(9) });
+    client.setQueryData(bookKey, windowBook(0, 1, 2));
+    const queryFn = vi.fn().mockResolvedValue(windowBook(3, 5, 6));
+    const depth = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(depth.subscribe(() => undefined));
+    applyBookSnapshot(client, timed(1, 3, 4));
+    await depth.refetch();
+    expect(depth.getCurrentResult().data).toEqual(windowBook(0, 1, 2));
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not attach an old deadline’s late closing read to the extension already in cache', async () => {
+    const market = { id, status: 'open', closeAt: at(2) };
+    client.setQueryData(marketKey(id), market);
+    const first = pending<OrderBook>();
+    const fresh = pending<OrderBook>();
+    const queryFn = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(fresh.promise);
+    const depth = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(depth.subscribe(() => undefined));
+    const reading = depth.refetch({ cancelRefetch: false });
+    client.setQueryData(marketKey(id), { ...market, closeAt: at(99) });
+    first.resolve(windowBook(0, 3, 4));
+    await reading;
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    fresh.resolve(windowBook(5, 6, 7));
+    await depth.refetch({ cancelRefetch: false });
+    expect(depth.getCurrentResult().data).toEqual(windowBook(5, 6, 7));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('reconciles a slow REST read whose later DB clock sample hides an older snapshot', async () => {
+    const first = pending<OrderBook>();
+    const fresh = pending<OrderBook>();
+    const queryFn = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(fresh.promise);
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    const reading = observer.refetch({ cancelRefetch: false });
+    applyBookSnapshot(client, timed(3, 2, 3));
+    applyBookSnapshot(client, timed(4, 4, 5));
+    first.resolve(windowBook(1, 1, 6));
+    await reading;
+    expect(observer.getCurrentResult().data).toEqual(windowBook(4, 4, 5));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    fresh.resolve(windowBook(7, 7, 8));
+    await observer.refetch({ cancelRefetch: false });
+    expect(observer.getCurrentResult().data).toEqual(windowBook(7, 7, 8));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces tied or overlapping socket conflicts with REST and never loops on a tied reread', async () => {
+    client.setQueryData(bookKey, windowBook(2, 2, 4));
+    const queryFn = vi.fn().mockResolvedValue(windowBook(7, 4, 4));
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    applyBookSnapshot(client, timed(2, 2, 4)); // equal content
+    await Promise.resolve();
+    expect(queryFn).not.toHaveBeenCalled();
+    // Take a definitive sequential REST read before the conflict.
+    await observer.refetch();
+    for (let i = 0; i < 10; i++) applyBookSnapshot(client, timed(8 + i, 4, 4));
+    await Promise.resolve();
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    await Promise.resolve();
+    expect(observer.getCurrentResult().data).toEqual(windowBook(7, 4, 4));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('orders a pending read against an equal socket delivery even with no cached timestamp', async () => {
+    const legacy = book(1);
+    delete legacy.asOf;
+    client.setQueryData(bookKey, legacy);
+    const first = pending<OrderBook>();
+    const queryFn = vi.fn(() => first.promise);
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    const started = observer.refetch();
+    applyBookSnapshot(client, timed(1, 4, 5));
+    first.resolve(windowBook(2, 2, 3));
+    await started;
+    expect(client.getQueryData(bookKey)).toEqual(legacy);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a trailing recovery when a reconnect outlasts its timer', async () => {
+    vi.useFakeTimers();
+    client.setQueryData(bookKey, windowBook(2, 1, 10));
+    const reconnect = pending<OrderBook>();
+    const queryFn = vi
+      .fn()
+      .mockResolvedValueOnce(windowBook(3, 4, 8))
+      .mockReturnValueOnce(reconnect.promise)
+      .mockResolvedValue(windowBook(7, 16, 17));
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    applyBookSnapshot(client, timed(4, 2, 3));
+    await vi.advanceTimersByTimeAsync(0);
+    applyBookSnapshot(client, timed(5, 5, 7));
+    await vi.advanceTimersByTimeAsync(1);
+    const started = observer.refetch();
+    applyBookSnapshot(client, timed(6, 6, 7));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    reconnect.resolve(windowBook(3, 6, 10));
+    await started;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryFn).toHaveBeenCalledTimes(3);
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(7, 16, 17));
+  });
+
+  it('retains the full REST bound across a shorter equal delivery', async () => {
+    client.setQueryData(bookKey, windowBook(2, 1, 10));
+    const queryFn = vi.fn().mockResolvedValue(windowBook(9, 11, 12));
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    applyBookSnapshot(client, timed(2, 2, 3));
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(2, 1, 10));
+    applyBookSnapshot(client, timed(5, 4, 5));
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(2, 1, 10));
+    await Promise.resolve();
+    await observer.refetch({ cancelRefetch: false });
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(9, 11, 12));
+  });
+
+  it('limits continuous overlapping reads to one trailing recovery per three seconds', async () => {
+    vi.useFakeTimers();
+    client.setQueryData(bookKey, windowBook(2, 1, 12));
+    const read = pending<OrderBook>();
+    const queryFn = vi
+      .fn()
+      .mockReturnValueOnce(read.promise)
+      .mockResolvedValue(windowBook(10, 20, 21));
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    applyBookSnapshot(client, timed(3, 2, 3));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 20; i++) applyBookSnapshot(client, timed(i + 4, 5, 6));
+    read.resolve(windowBook(7, 4, 8));
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(10, 20, 21));
+  });
+
+  it('retries a joined pre-open detail read and bounds retries until opening', async () => {
+    vi.useFakeTimers();
+    const paused = { id, status: 'paused', closeAt: at(99), statusEventId: '1' };
+    client.setQueryData(marketKey(id), paused);
+    client.setQueryData(bookKey, windowBook(0, 1, 2));
+    const first = pending<typeof paused>();
+    const marketFn = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(paused)
+      .mockResolvedValue({ ...paused, status: 'open', statusEventId: '2' });
+    const bookFn = vi.fn().mockResolvedValue(windowBook(6, 10, 11));
+    const details = new QueryObserver(client, { queryKey: marketKey(id), queryFn: marketFn });
+    const depth = new QueryObserver(client, { queryKey: bookKey, queryFn: bookFn });
+    cleanups.push(
+      details.subscribe(() => undefined),
+      depth.subscribe(() => undefined),
+    );
+    const stale = details.refetch();
+    applyBookSnapshot(client, timed(3, 2, 3));
+    first.resolve(paused);
+    await stale;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(marketFn).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 20; i++) applyBookSnapshot(client, timed(i + 4, 5, 6));
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(marketFn).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(marketFn).toHaveBeenCalledTimes(3);
+    expect(bookFn).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(6, 10, 11));
+  });
+
+  it('orders disjoint windows and serial gateway snapshots without another GET', async () => {
+    client.setQueryData(bookKey, windowBook(5, 4, 6));
+    const queryFn = vi.fn().mockResolvedValue(windowBook(12, 9, 9));
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    applyBookSnapshot(client, timed(3, 2, 3));
+    expect(observer.getCurrentResult().data).toEqual(windowBook(5, 4, 6));
+    for (let i = 0; i < 100; i++) applyBookSnapshot(client, timed(10 + i, 7, 7));
+    expect(observer.getCurrentResult().data).toEqual(windowBook(109, 7, 7));
+    await Promise.resolve();
+    expect(queryFn).not.toHaveBeenCalled();
+    await observer.refetch();
+    expect(observer.getCurrentResult().data).toEqual(windowBook(12, 9, 9));
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a disjoint newer GET overtake socket data, and drops queued work after unmount', async () => {
+    const first = pending<OrderBook>();
+    const queryFn = vi.fn().mockReturnValueOnce(first.promise);
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    const stop = observer.subscribe(() => undefined);
+    const reading = observer.refetch({ cancelRefetch: false });
+    applyBookSnapshot(client, timed(2, 2, 3));
+    first.resolve(windowBook(4, 4, 5));
+    await reading;
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(4, 4, 5));
+    applyBookSnapshot(client, timed(8, 4, 6));
+    stop();
+    await Promise.resolve();
+    expect(client.getQueryData(bookKey)).toEqual(windowBook(4, 4, 5));
+    expect(queryFn).toHaveBeenCalledTimes(1);
   });
 
   it('keeps off-screen caches stale and never creates a query on behalf of a socket', async () => {
@@ -213,6 +551,51 @@ describe('live public books and fills (#431)', () => {
     expect(rows()).toEqual([fill(3), fill(1)]);
     expect(observer.getCurrentResult().isRefetchError).toBe(true);
     expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers an initial failed history on a bounded active cadence, even in a burst', async () => {
+    vi.useFakeTimers();
+    const queryFn = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue([fill(3), fill(2), fill(1)]);
+    const observer = new QueryObserver(client, { queryKey: fillsKey, queryFn, retry: false });
+    cleanups.push(
+      observer.subscribe(() => undefined),
+      scheduleRecentFillsCheck(client, id),
+    );
+    await observer.refetch({ cancelRefetch: false });
+    expect(observer.getCurrentResult().isLoadingError).toBe(true);
+    focusManager.setFocused(false);
+    for (let i = 0; i < 100; i++) applyRecentFill(client, trade(3));
+    await vi.advanceTimersByTimeAsync(60_000);
+    focusManager.setFocused(true);
+    applyRecentFill(client, trade(3));
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(rows()).toBeUndefined();
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rows()).toEqual([fill(3), fill(2), fill(1)]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves refused or inactive initial reads alone', async () => {
+    vi.useFakeTimers();
+    const queryFn = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(404, undefined))
+      .mockRejectedValue(new Error('offline'));
+    const observer = new QueryObserver(client, { queryKey: fillsKey, queryFn, retry: false });
+    const unsubscribe = observer.subscribe(() => undefined);
+    cleanups.push(scheduleRecentFillsCheck(client, id));
+    await observer.refetch({ cancelRefetch: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    await observer.refetch();
+    unsubscribe();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
   });
 
   it('detects a missed middle fill under continuous writes, skipping healthy or hidden reads', async () => {

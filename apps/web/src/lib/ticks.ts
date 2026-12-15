@@ -120,6 +120,9 @@ export interface CachedSeries extends Omit<PriceSeries, 'points'> {
   points: CachedTick[];
   snapshot?: { tradeCount: number; lastFillId: string | null };
   needsBoundaryRead?: true;
+  // Public fill IDs received since the REST watermark, before sampling.
+  received?: string[];
+  latestTickId?: string;
 }
 
 export function ticksQueryOptions(marketId: string, range: TickRange) {
@@ -142,20 +145,20 @@ export function tickRefreshInterval(
   range: TickRange,
   currentTradeCount?: number,
 ): number | false {
-  if (!series || isClosedWindow(series)) return false;
+  if (!series) return false;
+  // A transaction begun before close can commit after an initial
+  // post-close read. A higher committed counter still warrants recovery.
   if (currentTradeCount !== undefined && currentTradeCount > series.tradeCount) return 3_000;
+  if (isClosedWindow(series)) return false;
   if (series.needsBoundaryRead) return 3_000;
-  if (series.snapshot) {
-    // A summary may jump several fills. The count alone cannot prove every
-    // interior execution reached us. Sampling can also drop a received fill,
-    // in which case the same bounded reconciliation is conservative.
-    const announced = series.tradeCount - series.snapshot.tradeCount;
-    let received = 0;
-    for (const point of series.points) {
-      if (point.fromTrade || point.tradeCount !== undefined) received++;
-    }
-    if (received !== announced) return 3_000;
-  }
+  if (
+    series.snapshot &&
+    ((series.received?.length ?? 0) !== series.tradeCount - series.snapshot.tradeCount ||
+      // A newer trade without its summary cannot stand in for a missing
+      // execution at or before the most recently announced count.
+      series.received?.some((id) => supersedes(id, series.latestTickId)))
+  )
+    return 3_000;
   return range === '1H' ? 60_000 : LIVE_REFRESH_MS;
 }
 
@@ -267,7 +270,11 @@ export function appendTickToSeries(
   } else {
     // Comparing against the LIVE last fill would discard every other fill
     // in an intake when the summary arrives first.
-    if (!supersedes(fillId, edge.lastFillId) || held.points.some((p) => p.fillId === fillId))
+    if (
+      !supersedes(fillId, edge.lastFillId) ||
+      held.received?.includes(fillId) ||
+      held.points.some((p) => p.fillId === fillId)
+    )
       return undefined;
   }
   const point: CachedTick = {
@@ -282,8 +289,13 @@ export function appendTickToSeries(
   const cutoff = range === 'all' ? -Infinity : Date.parse(to) - RANGE_MS[range];
   const from = cutoff > Date.parse(held.from) ? new Date(cutoff).toISOString() : held.from;
   const next = mergeFills(held, [point], point.tradeCount ?? held.tradeCount, from, to);
-  // A delayed interior fill that cannot change a bucket needs no write.
-  if (event.type === 'market:trade' && !next.points.some((p) => p === point)) return undefined;
+  // Remember even an interior execution which does not alter the plot.
+  // A summary and its trade share one identity. Bound the live tail and
+  // let the next active reconciliation checkpoint very busy markets.
+  const received = new Set(held.received);
+  received.add(fillId);
+  next.received = [...received].slice(-TICKS_MAX_POINTS);
+  if (event.type === 'market:tick') next.latestTickId = fillId;
   return next;
 }
 
@@ -315,6 +327,14 @@ export function joinSeries(held: CachedSeries | undefined, incoming: CachedSerie
   // own tick arrives. Keep the known count while the live edge survives.
   const count = keep.length ? Math.max(incoming.tradeCount, held.tradeCount) : incoming.tradeCount;
   const merged = mergeFills(incoming, keep, count, from, to);
+  // An empty rolling window has no last ID to filter against. Only
+  // executions still inside the joined window can then count as live.
+  merged.received =
+    lastId && held.received
+      ? held.received.filter((id) => supersedes(id, lastId))
+      : keep.map((p) => p.fillId);
+  if (held.latestTickId && held.tradeCount > incoming.tradeCount)
+    merged.latestTickId = held.latestTickId;
   return held.needsBoundaryRead && cutoff < Date.parse(held.to)
     ? { ...merged, needsBoundaryRead: true }
     : merged;

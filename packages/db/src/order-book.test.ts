@@ -698,7 +698,9 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       const before = await clockTimestamp(t.db);
       const facts = await readMarketTradingFacts(t.db, noWidth);
       const after = await clockTimestamp(t.db);
+      expect(facts!.readStartedAt.getTime()).toBeLessThanOrEqual(facts!.now.getTime());
       expect(facts).toEqual({
+        readStartedAt: expect.any(Date) as unknown,
         status: 'open',
         ledgerHeld: false,
         widthTicks: null,
