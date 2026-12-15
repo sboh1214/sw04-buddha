@@ -215,13 +215,13 @@ describe('control dialog read and stale boundaries', () => {
           ?.text,
       ).toBe(copy.makerTrialApprove);
     });
-    it('withdraws the dialog snapshot when metrics see the same incident in a later control generation', () => {
-      const market = {
-        id: maker.marketId,
-        status: 'open',
-        updatedAt: '2026-12-10T00:00:00.000Z',
-      } as AdminMarket;
-      const drawPanel = (controlGeneration: string) =>
+    const market = { id: maker.marketId, status: 'open' } as AdminMarket;
+    const trialButton = (
+      controlGeneration: string,
+      stageStatus: AdminMarketMaker['stageSettings']['status'] | 'unavailable',
+      asOf: string,
+    ) =>
+      byTestId(
         renderWithQueries(
           <MarketMakerPanel marketId={maker.marketId}>
             <MarketMakerControlsPanel market={market} />
@@ -243,16 +243,38 @@ describe('control dialog read and stale boundaries', () => {
                 status: 'open',
                 operation,
                 operationControlGeneration: '2',
-                asOf: '2026-12-10T00:00:01.000Z',
+                asOf,
+                risk:
+                  stageStatus === 'unavailable'
+                    ? { kind: 'unavailable', reason: 'no_config' }
+                    : { ...makerMetrics.risk, stageStatus },
               },
             ],
           ],
-        );
-      expect(byTestId(drawPanel('1'), 'maker-trial-open')).toBeUndefined();
-      expect(byTestId(drawPanel('2'), 'maker-trial-open')?.text).toBe(copy.makerTrialApprove);
+        ),
+        'maker-trial-open',
+      );
+    const earlier = '2026-12-10T00:00:01.000Z';
+    const later = '2026-12-10T00:00:03.000Z';
+    it('withdraws the dialog snapshot when metrics see the same incident in a later control generation', () => {
+      expect(trialButton('1', 'ready', earlier)).toBeUndefined();
+      expect(trialButton('2', 'ready', earlier)?.text).toBe(copy.makerTrialApprove);
       const current = trialApprovalSnapshot(market, maker, {
         ...operation,
         controlGeneration: '2',
+      });
+      expect(trialBaseChanged(maker, current)).toBe(true);
+    });
+    it('uses the newest risk stage for a trial even if the incident and generation stay unchanged', () => {
+      for (const status of ['undecided', 'invalid', 'unavailable'] as const) {
+        expect(trialButton('2', status, later)).toBeUndefined();
+        expect(trialButton('2', status, earlier)?.text).toBe(copy.makerTrialApprove);
+      }
+      expect(trialButton('2', 'ready', later)?.text).toBe(copy.makerTrialApprove);
+      const current = trialApprovalSnapshot(market, maker, {
+        ...operation,
+        controlGeneration: maker.runtime.controlGeneration,
+        stageReady: false,
       });
       expect(trialBaseChanged(maker, current)).toBe(true);
     });

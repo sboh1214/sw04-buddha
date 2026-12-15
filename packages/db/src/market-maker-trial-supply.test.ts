@@ -47,7 +47,8 @@ const immediate = {
 
 it('distinguishes exhaustion from impossible or over-limit trial totals', () => {
   const book = { coin: 1_000n, invested: 1_000n, recovered: 0n, yesQty: 0, noQty: 0 };
-  const room = (total: bigint) => trialRoom(book, { total, start: 0, limit: 5, deadline: null });
+  const room = (total: bigint) =>
+    trialRoom(book, { total, net: 0n, start: 0, limit: 5, deadline: null });
   expect(room(10n)).toBe(0);
   expect(room(9n)).toBeNull();
   expect(room(12n)).toBeNull();
@@ -134,7 +135,7 @@ describe.skipIf(!hasTestDb())('trial supply across fills and live orders (#420)'
       expect(await risk(marketId)).toMatchObject({ trialRemainingQty: 5 - filledQty });
     };
     await usage(0, 0);
-    return { marketId, bot: { ownerId, marketId }, usage };
+    return { marketId, bot: { ownerId, marketId }, usage, operation };
   }
   const cycle = (marketId: string) =>
     t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
@@ -215,6 +216,96 @@ describe.skipIf(!hasTestDb())('trial supply across fills and live orders (#420)'
     ).rejects.toThrow('Market maker risk snapshot is inconsistent: asset_validation');
     expect(await readLiveBook(t.db, marketId)).toEqual(quotes);
   });
+
+  it('rejects a same-parity loss of two contracts after five YES fills instead of reusing one unit of approval', async () => {
+    const { marketId, bot, usage } = await startTrial();
+    await tradeOnce(t.db, marketId, { yesOwner: bot.ownerId, noOwner: member, qty: 5 });
+    await usage(5, 0);
+    expect(
+      await placeTestOrder(t.db, { ...bot, outcome: 'NO', qty: 3, limitPriceCoin: 45 }),
+    ).toMatchObject({ order: { status: 'open' } });
+    expect((await readPublicBestAsks(t.db, [marketId])).has(marketId)).toBe(true);
+    await t.asOwner(
+      "UPDATE positions SET qty=3 WHERE market_id=$1 AND user_id=$2 AND outcome='YES'",
+      [marketId, bot.ownerId],
+    );
+    // The unsigned formula would allow (5 + 3) / 2 = 4 used, but the
+    // actual signed history is +5 YES, never +3.
+    expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toEqual({
+      kind: 'inconsistent',
+      marketId,
+      reason: 'asset_validation',
+    });
+    expect((await readPublicBestAsks(t.db, [marketId])).has(marketId)).toBe(false);
+    await expect(placeTestOrder(t.db, { ...bot, qty: 1, limitPriceCoin: 40 })).rejects.toThrow(
+      'asset_validation',
+    );
+  });
+
+  it.each(['YES', 'NO'] as const)(
+    'keeps checking signed %s inventory after re-entry, allowing genuine reducing sales',
+    async (outcome) => {
+      const { marketId, bot, usage, operation } = await startTrial();
+      await tradeOnce(t.db, marketId, {
+        yesOwner: outcome === 'YES' ? bot.ownerId : member,
+        noOwner: outcome === 'NO' ? bot.ownerId : member,
+        qty: 5,
+      });
+      await usage(5, 0);
+      const r = (await readMarketMakerRuntime(t.db, marketId))!;
+      await t.db.transaction((tx) =>
+        enterMarketMakerProtection(tx, {
+          marketId,
+          controlGeneration: r.controlGeneration,
+          liquidityVersion: r.lastConfigVersion,
+          reason: 'directional_flow',
+        }),
+      );
+      const incident = await operation();
+      expect(incident).toMatchObject({ state: 'protected', trialRequired: true });
+      expect((await risk(marketId)).trialRemainingQty).toBeUndefined();
+      const sale = { ...bot, outcome, side: 'sell' } as const;
+      const buyer = { marketId, ownerId: member, outcome, qty: 1 };
+      // One resting maker sale and one incoming maker sale. The remaining
+      // ask still reduces the imbalance, despite the exhausted trial.
+      await placeTestOrder(t.db, { ...sale, qty: 2, limitPriceCoin: 60 });
+      await placeTestOrder(t.db, { ...buyer, limitPriceCoin: 60 });
+      await placeTestOrder(t.db, { ...buyer, limitPriceCoin: 50 });
+      await placeTestOrder(t.db, { ...sale, qty: 1, limitPriceCoin: 50 });
+      expect(await risk(marketId)).toMatchObject({
+        decreaseOnly: true,
+        book: outcome === 'YES' ? { yesQty: 3 } : { noQty: 3 },
+        liveOrders: [{ side: 'sell', outcome, qty: 1 }],
+      });
+      expect((await readPublicBestAsks(t.db, [marketId])).has(marketId)).toBe(true);
+      await invariants();
+      // Keep aggregate quantities, collateral and live locks intact. Only
+      // the signed execution history exposes the unrecorded transfer.
+      await t.asOwner(
+        'UPDATE positions SET qty=qty+CASE WHEN user_id=$1 THEN -2 ELSE 2 END WHERE market_id=$2 AND outcome=$3 AND user_id IN ($1,$4)',
+        [bot.ownerId, marketId, outcome, member],
+      );
+      await invariants();
+      expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toEqual({
+        kind: 'inconsistent',
+        marketId,
+        reason: 'asset_validation',
+      });
+      expect((await readPublicBestAsks(t.db, [marketId])).has(marketId)).toBe(false);
+      await expect(
+        t.db.transaction((tx) =>
+          approveMarketMakerTrial(tx, {
+            marketId,
+            adminId,
+            baseVersion: r.lastConfigVersion,
+            baseControlGeneration: String(r.controlGeneration),
+            incidentKey: incident!.incidentKey!,
+            reason: '재고 재확인',
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'assets' });
+    },
+  );
 
   it('serializes competing maker placements and excludes unrelated human fills', async () => {
     const { marketId, bot, usage } = await startTrial();

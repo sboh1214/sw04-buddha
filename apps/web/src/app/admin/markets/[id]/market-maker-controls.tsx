@@ -266,7 +266,7 @@ export function trialApprovalSnapshot(
     !open ||
     !maker?.runtime ||
     !maker.config?.trialCap ||
-    maker.stageSettings.status !== 'ready' ||
+    !(observed?.stageReady ?? maker.stageSettings.status === 'ready') ||
     maker.readiness.blockers.includes('ledger_hold') ||
     maker.readiness.blockers.includes('market_not_open') ||
     (observed?.controlGeneration && observed.controlGeneration !== maker.runtime.controlGeneration)

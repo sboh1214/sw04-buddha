@@ -15,25 +15,29 @@ import { fills } from './schema/index.js';
 export type TrialPolicyRow = {
   required: boolean;
   start: number | null;
-  total: string | null;
   deadline: number | null;
+  history: { total: string; net: string } | null;
 };
-function trialPolicySql(mid: SQLWrapper) {
-  return sql<TrialPolicyRow>`jsonb_build_object(
+
+export function currentTrialPolicySql(mid: SQLWrapper) {
+  // As in #419, the incoming YES buy or NO sell adds one YES per
+  // contract. The resting participant moves in the opposite direction.
+  const incoming = isMarketMakerTypeSql(fills.incomingAccountType);
+  const yes = sql`((${fills.outcome}='YES')=(${fills.side}='buy'))=(${incoming})`;
+  return sql<TrialPolicyRow>`(SELECT jsonb_build_object(
     'required', public.market_maker_trial_incident(${mid}) IS NOT NULL,
     'start', t.trial_start_imbalance,
     'deadline', CASE WHEN o.passed_at IS NULL THEN extract(epoch from o.deadline)*1000 END,
-    'total', CASE WHEN t.state='trial' AND o.expansion_action_id IS NULL THEN (SELECT coalesce(sum(${fills.qty}),0)::text FROM ${fills}
-      WHERE ${fills.marketId}=${mid} AND ${fills.id}>t.trial_after_fill_id
-        AND (${isMarketMakerTypeSql(fills.incomingAccountType)} OR ${isMarketMakerTypeSql(fills.restingAccountType)}))
-      END)`;
-}
-
-export function currentTrialPolicySql(mid: SQLWrapper) {
-  return sql<TrialPolicyRow>`(SELECT ${trialPolicySql(mid)}
+    'history', CASE WHEN o.expansion_action_id IS NULL AND t.trial_after_fill_id IS NOT NULL THEN (
+      SELECT jsonb_build_object('total',coalesce(sum(${fills.qty}),0)::text,
+        'net',coalesce(sum(CASE WHEN ${yes} THEN ${fills.qty} ELSE -${fills.qty} END),0)::text)
+      FROM ${fills} WHERE ${fills.marketId}=${mid} AND ${fills.id}>t.trial_after_fill_id
+        AND (${incoming} OR ${isMarketMakerTypeSql(fills.restingAccountType)}))
+      END)
     FROM (VALUES(1)) AS anchor(n)
-    LEFT JOIN LATERAL (SELECT id,state, trial_start_imbalance, trial_after_fill_id
-      FROM market_maker_protection_events WHERE market_id=${mid} ORDER BY id DESC LIMIT 1) t ON true
+    LEFT JOIN LATERAL (SELECT id, trial_start_imbalance, trial_after_fill_id
+      FROM market_maker_protection_events WHERE market_id=${mid} AND state='trial'
+      ORDER BY id DESC LIMIT 1) t ON true
     LEFT JOIN market_maker_trial_observations o ON o.trial_id=t.id)`;
 }
 
@@ -45,25 +49,35 @@ export function trialConstraints(
   // A new incident restricts new orders. It does not erase the trial history
   // needed to detect inventory drift before approving another trial.
   const protection = policy.required ? { decreaseOnly: true, supplyCaps: supplyCapsOf(row) } : {};
-  if (policy.total === null || policy.start === null || row.trialCap === null) return protection;
+  if (policy.history === null || policy.start === null || row.trialCap === null) return protection;
   return {
     ...protection,
     trial: {
-      total: BigInt(policy.total),
+      total: BigInt(policy.history.total),
+      net: BigInt(policy.history.net),
       start: policy.start,
       limit: row.trialCap,
-      deadline: policy.deadline,
+      deadline: policy.required ? null : policy.deadline,
     },
     supplyCaps: supplyCapsOf(row),
   };
 }
-export type TrialFacts = { total: bigint; start: number; limit: number; deadline: number | null };
+export type TrialFacts = {
+  total: bigint;
+  net: bigint;
+  start: number;
+  limit: number;
+  deadline: number | null;
+};
 /** Zero is a valid exhausted trial. Null means the fill history cannot
  * explain this inventory or exceeds the quantity approved for this trial. */
 export function trialRoom(book: BotBook, trial: TrialFacts): number | null {
   let used: bigint;
   try {
-    used = trialFilledQty(trial.total, trial.start, book.noQty - book.yesQty);
+    const current = book.noQty - book.yesQty;
+    used = trialFilledQty(trial.total, trial.start, current);
+    // Inventory is NO minus YES. Burning a pair leaves it unchanged.
+    if (BigInt(trial.start) - trial.net !== BigInt(current)) return null;
   } catch (error) {
     if (error instanceof RangeError) return null;
     throw error;

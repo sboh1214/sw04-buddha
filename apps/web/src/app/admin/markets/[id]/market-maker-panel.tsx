@@ -311,9 +311,13 @@ export function MarketMakerPanel({
     delta > 0 || (delta === 0 && query.isRefetchError && !metrics.isRefetchError);
   const fromMetrics = !!metrics.data?.operation && (!query.data?.operation || newerMetrics);
   const operation = fromMetrics ? metrics.data?.operation : query.data?.operation;
-  const generation = fromMetrics ? metricsVersion : controlVersion;
-  const observed =
-    operation && generation ? { ...operation, controlGeneration: generation } : operation;
+  const observed = operation && {
+    ...operation,
+    controlGeneration: fromMetrics ? metricsVersion : controlVersion,
+    stageReady: fromMetrics
+      ? metrics.data?.risk.kind === 'ready' && metrics.data.risk.stageStatus === 'ready'
+      : query.data?.stageSettings.status === 'ready',
+  };
   return (
     <>
       <ExecutionPanel query={query} operation={operation} />
