@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { liquidityPresetsKey } from '@/hooks/use-liquidity-presets';
 import { ApiError, type ReleaseSetting } from '@/lib/api';
+import { getQueryClient } from '@/lib/query-client';
 import { byTestId } from '@/test/render';
 import { system } from '@/theme/system';
 import { LiquidityDialog, liquidityDefaultsKey } from './market-liquidity-panel';
@@ -16,9 +17,11 @@ import type * as ReviewDialogs from './market-review-dialogs';
 vi.mock('./market-review-dialogs', async (importOriginal) => ({
   ...(await importOriginal<typeof ReviewDialogs>()),
   ReviewDialogShell: (props: ComponentProps<typeof ReviewDialogs.ReviewDialogShell>) => (
-    <section>
+    <section data-testid={props.testId}>
       {props.children}
-      <button data-testid="confirm" disabled={props.confirmDisabled} />
+      <button data-testid="confirm" disabled={props.confirmDisabled}>
+        {props.confirmLabel}
+      </button>
     </section>
   ),
 }));
@@ -230,6 +233,55 @@ describe('first liquidity form suggestions', () => {
       client.clear();
     }
   });
+
+  it.each([401, 403])(
+    'offers a non-sensitive retry after %i and reopens only on a fresh preset response',
+    async (status) => {
+      const client = getQueryClient();
+      const key = liquidityPresetsKey('admin-a');
+      const forbidden = new ApiError(status, {
+        code: status === 401 ? 'UNAUTHENTICATED' : 'FORBIDDEN',
+        message: 'denied',
+      });
+      const refused = (error: Error) =>
+        client.fetchQuery({
+          queryKey: key,
+          queryFn: () => Promise.reject(error),
+          retry: false,
+          staleTime: 0,
+        });
+      try {
+        client.setQueryData(['me'], { id: 'admin-a', profile: { role: 'admin' } });
+        client.setQueryData(liquidityDefaultsKey('admin-a'), defaults);
+        client.setQueryData(key, [{ ...standard, name: '비공개 설정' }]);
+        for (const error of [forbidden, new Error('offline')]) {
+          await expect(refused(error)).rejects.toBe(error);
+          const retry = draw(client);
+          expect(byTestId(retry, 'market-liquidity-access')).toBeDefined();
+          expect(byTestId(retry, 'confirm')?.text).toBe(copy.retry);
+          expect(byTestId(retry, 'market-liquidity-dialog')).toBeUndefined();
+          expect(byTestId(retry, 'market-liquidity-preset')).toBeUndefined();
+          expect(byTestId(retry, 'market-liquidity-reason')).toBeUndefined();
+          expect(retry).not.toContain('비공개 설정');
+        }
+        await client.fetchQuery({
+          queryKey: key,
+          staleTime: 0,
+          queryFn: () =>
+            Promise.resolve([
+              { ...standard, settings: { ...standard.settings, budgetCoin: '76543' } },
+            ]),
+        });
+        const restored = draw(client);
+        expect(byTestId(restored, 'market-liquidity-access')).toBeUndefined();
+        expect(byTestId(restored, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe(
+          '76543',
+        );
+      } finally {
+        client.clear();
+      }
+    },
+  );
 
   it('does not copy another operator’s query and offers direct input while a read is pending', () => {
     const client = clientFor('admin-b');

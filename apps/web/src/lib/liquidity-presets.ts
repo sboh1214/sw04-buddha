@@ -121,11 +121,10 @@ export function presetChangeDraft({
   const group =
     action === 'revise' && settings && liquidityPresetChangedGroup(base.settings, settings);
   const head = heads.find((row) => row.id === base.id);
+  // Create copies initial values, then submits an independent draft with no base revision.
   const stale =
-    !head ||
-    head.version !== base.version ||
-    head.archived ||
-    (action !== 'create' && head.standard);
+    action !== 'create' &&
+    (!head || head.version !== base.version || head.archived || head.standard);
   const nameInvalid =
     action === 'create' &&
     (!liquidityPresetNameSchema.safeParse(name).success ||
