@@ -76,6 +76,7 @@ export * from './market-conflicts.js';
 export * from './market-liquidity-versions.js';
 export * from './market-maker-runtime.js';
 export * from './market-maker-reservations.js';
+export * from './market-maker-loss-budget-events.js';
 export * from './market-maker-recalls.js';
 export * from './market-maker-recall-attempts.js';
 

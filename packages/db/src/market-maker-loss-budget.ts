@@ -1,0 +1,108 @@
+import { randomUUID } from 'node:crypto';
+import {
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING as budget,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING as limit,
+  RELEASE_SETTINGS,
+  type ReleaseSettingsRegistry,
+} from '@buddha/shared';
+import { desc, sql } from 'drizzle-orm';
+import { enqueueAdminAlert } from './admin-alerts.js';
+import type { Db } from './client.js';
+import { marketMakerLossTotal } from './market-maker-reservation-total.js';
+import { getReleaseSettings } from './release-settings.js';
+import { marketMakerLossBudgetEvents as events } from './schema/index.js';
+
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+async function lockGrowth(tx: Tx) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))`);
+}
+
+/** Pin decisions in key order even for settings with no storage row. After
+ * local asset locks, all quote growth and new allocations that can compete
+ * for a decided limit use one transaction lock. Never lock another market. */
+export async function lockMarketMakerLimits(
+  tx: Tx,
+  registry: ReleaseSettingsRegistry,
+  forQuote: boolean,
+) {
+  const keys = (forQuote ? [budget, limit] : [budget]).filter(({ key }) => registry.has(key));
+  for (const { key } of keys) {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`release_setting:${key}`}::text))`,
+    );
+  }
+  const settings = await getReleaseSettings(tx, registry, keys);
+  const read = (key: string) => {
+    const value = settings.find((row) => row.key === key)?.value;
+    return value == null ? null : BigInt(value);
+  };
+  const lossBudget = read(budget.key);
+  const reservedLimit = read(limit.key);
+  if (lossBudget !== null || reservedLimit !== null) await lockGrowth(tx);
+  return { lossBudget, reservedLimit };
+}
+
+/** #415. Read the entire loss in a new statement after the growth lock.
+ * Before replacing quotes count the market's original reservation, even
+ * when some of its orders have since expired within this transaction.
+ * Return zero for a persistent stop or an inconsistent book, and otherwise
+ * the additional worst loss a marked market can take on. */
+export async function lossBudgetRoom(
+  tx: Tx,
+  budgetCoin: bigint,
+  replacing?: { marketId: string; before: bigint },
+  increaseId?: string,
+): Promise<bigint> {
+  const [last] = await tx.select().from(events).orderBy(desc(events.id)).limit(1);
+  if (last?.stopped && (!increaseId || budgetCoin <= last.budgetCoin)) return 0n;
+  const total = await marketMakerLossTotal(tx, replacing?.marketId);
+  if (!total) return 0n;
+  const realizedCoin = total.realized;
+  const reservedCoin = total.reserved + (replacing?.before ?? 0n);
+  const room = budgetCoin - realizedCoin - reservedCoin;
+  const amounts = { budgetCoin, realizedCoin, reservedCoin };
+  if (room <= 0n) {
+    if (!last?.stopped) {
+      const { alertId } = await enqueueAdminAlert(tx, {
+        type: 'market_maker_loss_budget',
+        eventKey: `loss:${randomUUID()}`,
+        urgency: 'urgent',
+        params: {
+          budgetCoin: budgetCoin.toString(),
+          realizedCoin: realizedCoin.toString(),
+          reservedCoin: reservedCoin.toString(),
+        },
+      });
+      await tx.insert(events).values({ ...amounts, stopped: true, alertId });
+    }
+    return 0n;
+  }
+  if (last?.stopped && increaseId) {
+    await tx.insert(events).values({ ...amounts, stopped: false, changeId: increaseId });
+  }
+  return room;
+}
+
+/** Every initial allocation counts, even if the market lacks the M15 mark.
+ * The treasury lock separately protects market count and capital (#413). */
+export async function lossBudgetBlocksFunding(tx: Tx, registry = RELEASE_SETTINGS) {
+  const { lossBudget } = await lockMarketMakerLimits(tx, registry, false);
+  return lossBudget !== null && (await lossBudgetRoom(tx, lossBudget)) === 0n;
+}
+
+/** Called in the setting writer's transaction, under the exclusive key
+ * lock. An initial decision or cut can stop funding immediately. Unsetting
+ * disables enforcement without erasing a stop. Merely deciding the same
+ * amount again or changing its approval status cannot release one. */
+export async function applyMarketMakerLossBudgetChange(
+  tx: Tx,
+  before: unknown,
+  after: unknown,
+  changeId: string,
+) {
+  if (typeof after !== 'number') return;
+  await lockGrowth(tx);
+  const increase = typeof before === 'number' && after > before;
+  await lossBudgetRoom(tx, BigInt(after), undefined, increase ? changeId : undefined);
+}

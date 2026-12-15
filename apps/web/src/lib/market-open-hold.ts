@@ -31,6 +31,7 @@ export const OPEN_HOLD_REASON_LABEL: Record<OpenHoldReason, string> = {
   market_maker_funds_inconsistent: copy.openHoldMarketMakerFundsInconsistent,
   market_count_limit: copy.openHoldMarketCountLimit,
   allocation_limit: copy.openHoldAllocationLimit,
+  loss_budget: copy.openHoldLossBudget,
   treasury_missing: copy.openHoldTreasuryMissing,
   treasury_insufficient: copy.openHoldTreasuryInsufficient,
   treasury_inconsistent: copy.openHoldTreasuryInconsistent,
@@ -64,6 +65,7 @@ export const OPEN_HOLD_REASONS_NEEDING_REVERT: ReadonlySet<OpenHoldReason> = new
  * - a reason OPEN_HOLD_REASONS_NEEDING_REVERT names: no scan opens it — send it back to a draft,
  *   fix it and submit it again (or cancel it);
  * - `issue_review_required`: check current evidence, stage, outcome and duplicate questions;
+ * - `loss_budget`: only review and a budget increase can resume new funding;
  * - else the reasons pass by themselves or by their own write (the treasury, the ledger hold, the
  *   risk settings, the '결과 선공개 의심' hold…) and the next scan opens it: that the open's
  *   re-check found them when an attempt since the market came due did (`checkedAt`), and no
@@ -75,6 +77,7 @@ export function openHoldNote(hold: Pick<AdminMarketOpenHold, 'reasons' | 'checke
     return copy.adminOpenHoldRevertNote;
   }
   if (hold.reasons.includes('issue_review_required')) return copy.adminOpenHoldIssueReviewNote;
+  if (hold.reasons.includes('loss_budget')) return copy.adminOpenHoldLossBudgetNote;
   return hold.checkedAt === null ? copy.adminOpenHoldUncheckedNote : copy.adminOpenHoldNote;
 }
 

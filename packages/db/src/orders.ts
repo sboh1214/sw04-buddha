@@ -55,6 +55,7 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { lossBudgetRoom } from './market-maker-loss-budget.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
 import { cancelOrder } from './order-cancel.js';
 import { lastFillOf, newHumanParticipants, recordFillStats } from './market-stats.js';
@@ -906,6 +907,9 @@ export async function placeOrder(
           registry: options.registry ?? RELEASE_SETTINGS,
         });
 
+  // Standalone bot orders have no cycle to finalize the reservation.
+  // Never latch on a projection, a rejected order or a partial cycle.
+  if (admission?.lossBudget != null) await lossBudgetRoom(tx, admission.lossBudget);
   return {
     kind: 'placed',
     order,

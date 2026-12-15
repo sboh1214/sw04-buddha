@@ -400,8 +400,8 @@ export type AdminSeedOpeningReview = z.infer<typeof adminSeedOpeningReviewSchema
 /**
  * One market of an approve chunk, in the order sent: `opened` (the approval opened it at once),
  * `scheduled` (approved, still SCHEDULED: `waitReason` says why — `not_due`, an open attempt's
- * reason such as `treasury_insufficient`, `market_count_limit` or `allocation_limit`, or `pending`
- * while the open job has not run; a string, as the open attempts record it), `already_approved`,
+ * reason such as `treasury_insufficient`, `market_count_limit`, `allocation_limit` or `loss_budget`,
+ * or `pending` while the open job has not run; a string, as the open attempts record it), `already_approved`,
  * or `refused` with the refusal.
  */
 export const seedOpeningApproveResultSchema = z

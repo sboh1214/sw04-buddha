@@ -16,6 +16,7 @@ import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
+import { lossBudgetRoom } from './market-maker-loss-budget.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import {
   admitMarketMakerPlan,
@@ -124,6 +125,7 @@ export async function runMarketMakerCycle(
     const cancelledOrderIds: string[] = [];
     let expired = false;
     let burnedQty = 0;
+    let checkedBudget: bigint | null = null;
     let initialReservation: bigint | null = null;
     let configVersion = runtime.lastConfigVersion;
     // Every exit awaits this promise inside the try: a failed run-record INSERT must retain
@@ -138,6 +140,8 @@ export async function runMarketMakerCycle(
         const actual = await readMarketMakerRiskSnapshot(tx, marketId);
         if (actual.kind !== 'ready') throw new Error('MM assets changed before reservation');
         await storeMarketMakerReservation(tx, actual);
+        // Only actual exposure at commit can trigger a new stop (#415).
+        if (checkedBudget !== null) await lossBudgetRoom(tx, checkedBudget);
       }
       const recorded = await recordMarketMakerRun(tx, {
         ...context,
@@ -256,7 +260,7 @@ export async function runMarketMakerCycle(
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
     // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
     // liquidity version carries the M15 운영 규칙 표시 — the version's supply caps (#411, ADR-0235).
-    const { target, reservation, constrained } = await admitMarketMakerPlan(
+    const { target, reservation, constrained, lossBudget } = await admitMarketMakerPlan(
       tx,
       registry,
       snapshot,
@@ -272,6 +276,7 @@ export async function runMarketMakerCycle(
         usePlannedRisk,
       },
     );
+    checkedBudget = lossBudget;
     // Another market's increase may have kept us waiting past the close.
     if (market.closeAt <= (await clockTimestamp(tx)))
       return await finish('waiting', 'close_passed');
@@ -325,7 +330,7 @@ export async function runMarketMakerCycle(
     if (refused.size > 0) return await finish('waiting', 'admission_refused');
     // Another market can release room without a fill on this one. Keep
     // this generation outstanding for the next regular worker scan.
-    if (constrained) return await finish('waiting', 'reservation_limit');
+    if (constrained) return await finish('waiting', constrained);
     return await finish(
       'ready',
       target.yesBids.length + target.noBids.length === 0 ? 'no_quotes' : null,

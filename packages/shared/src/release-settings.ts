@@ -144,7 +144,7 @@ export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 /**
  * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
  * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1) — and
- * 봇 운영 (7), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411–#414, #424),
+ * 봇 운영 (8), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411–#415, #424),
  * and Claude generation (5, #432 and #441, ADR-0237).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
@@ -717,6 +717,17 @@ export const MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING = defineReleaseSetting(
   approval: { group: 'bot_operation', reduce: 'lower' },
 });
 
+/** #415, ADR-0215 M15-D21. The initial budget can be raised after an explicit review. */
+export const MARKET_MAKER_LOSS_BUDGET_COIN_SETTING = defineReleaseSetting({
+  key: 'market_maker.loss_budget_coin',
+  label: '베타 누적 운영 손실 예산',
+  unit: 'Coin',
+  description:
+    '1 이상 안전한 정수로 입력한다. 출시 예산은 30,000 Coin이다. 종료 시장의 실현 손실만 더하고 이익으로 상쇄하지 않는다. 여기에 진행 시장의 예약 위험을 더한다. 예산에 닿으면 새 시장 지원과 M15 운영 규칙 표시가 있는 시장의 위험 증가 호가를 중단한다. 위험이 줄어도 자동 재개하지 않는다. 재개하려면 관리자가 검토 후 사유를 적고 중단 당시 예산과 현재 합계보다 큰 금액으로 증액해야 한다. 설계 제안·시험값도 적용하며 미정이면 예산을 검사하지 않는다.',
+  schema: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+
 /** Global risk stages (#129). No initial value or economic default is inferred. */
 export const MARKET_MAKER_REDUCE_AT_BP_SETTING = defineReleaseSetting({
   key: 'market_maker.reduce_at_bp',
@@ -1175,6 +1186,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_REDUCE_AT_BP_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,

@@ -207,4 +207,5 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- 0113 (#449: series_plans, series_ideas, series_plan_inputs, series_plan_approvals: DELETE, UPDATE except decisions or revocation). ADR-0254.
 -- 0115 (#414: market_maker_reservations: DELETE). The cycle upserts under the market lock.
 -- Only source changes discard a reservation, via the owner’s trigger.
+-- 0116 (#415: market_maker_loss_budget_events: UPDATE, DELETE). Stop and release history.
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

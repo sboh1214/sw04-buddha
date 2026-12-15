@@ -87,6 +87,7 @@ describe('공개 보류 labels (#406, ADR-0228)', () => {
       'issue_review_required',
       'market_count_limit',
       'allocation_limit',
+      'loss_budget',
     ] as const) {
       expect(marketMakerReason(reason)).toBe(OPEN_HOLD_REASON_LABEL[reason]);
     }
@@ -128,11 +129,27 @@ describe('공개 보류 note (#406 review)', () => {
     );
   });
 
+  it('requires review and an increase even if the reserved risk falls (#415)', () => {
+    const reasons = ['known_result_hold', 'loss_budget'] as const;
+    expect(openHoldText({ reasons: [...reasons] })).toBe(
+      '공개 보류: 결과 선공개 의심 · 누적 손실 예산에 따른 신규 배정 중단',
+    );
+    const note = openHoldNote({ reasons: [...reasons], checkedAt: at });
+    expect(note).toBe(copy.adminOpenHoldLossBudgetNote);
+    expect(note).toContain('자동으로 재개되지 않습니다');
+    expect(note).toContain('관리자가 검토한 뒤');
+    expect(note).toContain('예산을 늘려야 합니다');
+    expect(openHoldNote({ reasons: ['liquidity_missing', 'loss_budget'], checkedAt: at })).toBe(
+      copy.adminOpenHoldRevertNote,
+    );
+  });
+
   it('says the next scan opens it once the reasons pass, and a re-check only when one ran', () => {
     const passing = OPEN_HOLD_REASONS.filter(
       (reason) =>
         reason !== 'not_checked' &&
         reason !== 'issue_review_required' &&
+        reason !== 'loss_budget' &&
         !OPEN_HOLD_REASONS_NEEDING_REVERT.has(reason),
     );
     expect(passing).toEqual([
@@ -166,6 +183,7 @@ describe('공개 보류 note (#406 review)', () => {
       copy.adminOpenHoldUncheckedNote,
       copy.adminOpenHoldRevertNote,
       copy.adminOpenHoldIssueReviewNote,
+      copy.adminOpenHoldLossBudgetNote,
       copy.adminOpenHoldNotCheckedNote,
       copy.adminKnownResultHoldMoved,
       copy.errKnownResultHoldChanged,

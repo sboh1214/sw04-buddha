@@ -820,6 +820,8 @@ export const copy = {
   marketMakerRetryExhausted:
     '반복 실행 실패로 이 시장의 봇이 정지됐습니다. 원인을 해결한 뒤 다른 관리자의 승인을 받아 재개하세요.',
   marketMakerNoQuotes: '현재 조건에서 게시할 호가가 없습니다.',
+  marketMakerReservationLimit:
+    '전체 예약 위험 한도로 호가를 줄였습니다. 다음 점검 때 다시 시도합니다.',
   marketMakerAdmissionRefused: '주문 접수가 거절되어 호가 게시를 마치지 못했습니다.',
   marketMakerAccountMissing: '운영 마켓메이커 계정이 준비되지 않았습니다.',
   marketMakerTreasuryMissing: '금고가 아직 준비되지 않았습니다.',
@@ -1272,8 +1274,8 @@ export const copy = {
   // 의심' 하나이고 관리자 1인이 사유와 함께 걸고 1인이 사유와 함께 푼다(M15-D12).
   adminOpenHoldPrefix: '공개 보류:',
   // 안내는 사유에 따라 고른다(`openHoldNote`): 개장 예정인 채로는 풀리지 않는 사유(거래 마감 지남·승인
-  // 버전 불일치·날짜·선행 마감·유동성 설정 없음·봇 배정 승인 확인 안 됨)가 있으면 되돌리기 안내, 아니면
-  // 다음 스캔에 열린다는 안내 — 기한이 된 뒤 아직 시도가 없으면(기한 뒤에 건 결과 선공개 의심 보류)
+  // 버전 불일치·날짜·선행 마감·유동성 설정 없음·봇 배정 승인 확인 안 됨)가 있으면 되돌리기 안내,
+  // 이슈 재검토와 누적 손실 예산은 각각의 안내, 나머지는 다음 스캔 안내. 기한 뒤 아직 시도가 없으면
   // 재확인에서 열지 못했다고 하지 않는다.
   adminOpenHoldNote:
     '예정 개장 시각이 됐지만 공개 직전 재확인에서 열지 못했습니다. 회원에게는 개장 예정으로 보입니다. 사유가 풀리면 다음 개장 스캔(1분마다)에 자동으로 열립니다. 담보·예산 부족은 사유로 풀 수 없습니다.',
@@ -1283,6 +1285,8 @@ export const copy = {
     '예정 개장 시각이 됐지만 이 사유로 열리지 않습니다. 개장 예정인 채로는 풀리지 않으니 초안으로 되돌려 고친 뒤 다시 검수 제출하세요. 열지 않을 시장이면 취소합니다. 회원에게는 개장 예정으로 보입니다.',
   adminOpenHoldIssueReviewNote:
     '자동 생성한 질문의 최신 근거와 이슈 단계를 다시 확인하세요. 결과가 이미 알려졌거나 같은 질문이 거래 중이면 열 수 없습니다. 회원에게는 개장 예정으로 보입니다.',
+  adminOpenHoldLossBudgetNote:
+    '베타 누적 운영 손실이 예산에 도달해 새 시장의 봇 자금 배정을 중단했습니다. 예약 위험이 줄어도 자동으로 재개되지 않습니다. 관리자가 검토한 뒤 출시 설정에서 중단 당시 예산과 현재 손실 합계보다 큰 금액으로 예산을 늘려야 합니다. 회원에게는 개장 예정으로 보입니다.',
   // 확인 대기(`not_checked`, ADR-0228 I-12): 예정 개장 시각이 되고(또는 마지막 확인 뒤) 5분이 넘도록
   // 막는 사유도 없고 열리지도 않은 시장 — 워커가 닿지 않았다. 5분 안의 시장(즉시 승인, 보류를 푼 직후)은
   // 공개 보류가 아니다.
@@ -1311,6 +1315,7 @@ export const copy = {
   openHoldMarketMakerFundsInconsistent: '봇 자금 불일치',
   openHoldMarketCountLimit: '시장 수 한도',
   openHoldAllocationLimit: '배정 총액 한도',
+  openHoldLossBudget: '누적 손실 예산에 따른 신규 배정 중단',
   openHoldTreasuryMissing: '금고 준비 안 됨',
   openHoldTreasuryInsufficient: '담보·예산 부족',
   openHoldTreasuryInconsistent: '금고 불일치',
@@ -7122,7 +7127,7 @@ export const copy = {
   adminSeedOpeningOtherBudgets:
     '이미 승인한 다른 시장에 아직 배정하지 않은 예산도 더해 확인해 주세요. 재초기화 뒤 예비분은 10,000 Coin입니다.',
   adminSeedOpeningTreasuryShort:
-    '금고가 모자랍니다. 승인 전에 부족분을 확인하고 발행을 요청해 주세요. 금고를 채워도 시장 수나 배정 총액 한도에 걸리면 개장 예정으로 남습니다.',
+    '금고가 모자랍니다. 승인 전에 부족분을 확인하고 발행을 요청해 주세요. 금고를 채워도 시장 수나 배정 총액 한도에 걸리거나 누적 손실 예산으로 신규 배정이 중단되면 개장 예정으로 남습니다.',
   adminSeedOpeningPrepare: '{n}개 일괄 준비',
   adminSeedOpeningPrepareConfirmTitle: '시드 시장을 일괄 준비합니다',
   adminSeedOpeningPrepareConfirmBody:
@@ -7179,7 +7184,7 @@ export const copy = {
   // 담당 관리자가 없는 시장(시드 시장)은 승인한 관리자가 담당 관리자가 된다(M15-D40, ADR-0222).
   adminSeedOpeningApproveTitle: '2단계 일괄 승인',
   adminSeedOpeningApproveIntro:
-    '한 묶음의 검수를 한 번에 승인합니다. 확인한 체크리스트와 사유는 이 묶음의 모든 시장의 검수 기록에 남고, 승인 기록도 시장마다 따로 남습니다. 예정 개장 시각이 지났어도 개장 조건과 시장 수·배정 총액 한도를 통과해야 열립니다.',
+    '한 묶음의 검수를 한 번에 승인합니다. 확인한 체크리스트와 사유는 이 묶음의 모든 시장의 검수 기록에 남고, 승인 기록도 시장마다 따로 남습니다. 개장 조건과 시장 수·배정 총액 한도를 충족해야 열립니다. 누적 손실 예산에 도달해 신규 배정이 중단된 경우, 관리자가 검토하고 예산을 늘려야 배정을 재개합니다.',
   adminSeedOpeningBatch: '묶음',
   adminSeedOpeningBatchNone: '준비한 묶음이 없습니다.',
   adminSeedOpeningBatchOption: '{at} · {by} · 검수 대기 {pending}개',
@@ -7211,7 +7216,7 @@ export const copy = {
   adminSeedOpeningApprove: '{n}개 일괄 승인',
   adminSeedOpeningApproveConfirmTitle: '묶음을 일괄 승인합니다',
   adminSeedOpeningApproveConfirmBody:
-    '확인한 체크리스트와 사유가 이 묶음의 모든 시장의 검수 기록에 남습니다. 이미 승인한 시장의 미배정 예산과 이번 묶음의 예산, 예비분을 함께 확인해 주세요. 예정 시각이 지나도 개장 조건을 충족해야 열립니다. 금고가 충분해도 시장 수나 배정 총액 한도를 넘으면 개장 예정으로 남습니다.',
+    '확인한 체크리스트와 사유가 이 묶음의 모든 시장의 검수 기록에 남습니다. 이미 승인한 시장의 미배정 예산과 이번 묶음의 예산, 예비분을 함께 확인해 주세요. 예정 시각이 지나도 개장 조건을 충족해야 열립니다. 금고가 충분해도 시장 수나 배정 총액 한도를 넘거나 누적 손실 예산으로 신규 배정이 중단되면 개장 예정으로 남습니다.',
   adminSeedOpeningApproveRun: '승인하기',
   adminSeedOpeningOpened: '{n}개가 열렸습니다.',
   adminSeedOpeningApprovedCount: '{n}개를 승인했습니다.',

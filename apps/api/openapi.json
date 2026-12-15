@@ -48986,6 +48986,7 @@
           "market_maker_funds_inconsistent",
           "market_count_limit",
           "allocation_limit",
+          "loss_budget",
           "treasury_missing",
           "treasury_insufficient",
           "treasury_inconsistent",

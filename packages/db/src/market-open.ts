@@ -47,6 +47,7 @@ type Executor = Parameters<Parameters<Db['transaction']>[0]>[0];
  *   configure it and review it again. No budget is inferred and nothing is backfilled.
  * - `market_count_limit`, `allocation_limit`: the initial allocation would exceed the market
  *   maker's market count or total allocation limit (#413).
+ * - `loss_budget`: new funding is suspended by the cumulative loss budget (#415).
  */
 export type OpenSkipReason =
   | 'not_scheduled'
@@ -63,6 +64,7 @@ export type OpenSkipReason =
   | 'risk_settings_invalid'
   | 'market_count_limit'
   | 'allocation_limit'
+  | 'loss_budget'
   | 'treasury_missing'
   | 'treasury_insufficient'
   | 'treasury_inconsistent'

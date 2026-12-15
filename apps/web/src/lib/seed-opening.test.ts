@@ -728,6 +728,7 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       expect(seedOpeningWaitText('pending')).toBe(copy.adminSeedOpeningWaitPending);
       expect(seedOpeningWaitText('market_count_limit')).toBe('시장 수 한도');
       expect(seedOpeningWaitText('allocation_limit')).toBe('배정 총액 한도');
+      expect(seedOpeningWaitText('loss_budget')).toBe('누적 손실 예산에 따른 신규 배정 중단');
       expect(seedOpeningWaitText('treasury_insufficient')).toBe(
         copy.marketMakerTreasuryInsufficient,
       );

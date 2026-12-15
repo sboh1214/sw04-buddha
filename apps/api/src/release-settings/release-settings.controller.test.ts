@@ -7,8 +7,14 @@
  * included), the refusal of a change to the current state, the undecided filter, the admin-only
  * surface and that a change and its record commit together. Skips when TEST_* are unset.
  */
-import { schema } from '@buddha/db';
-import { completeOnboarding, createMarket } from '@buddha/db/test';
+import { runMarketMakerCycle, schema } from '@buddha/db';
+import {
+  completeOnboarding,
+  createMarket,
+  createMarketPause,
+  createOpenedMarket,
+  openOrderIntake,
+} from '@buddha/db/test';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
   CLAUDE_DAILY_DRAFT_LIMIT,
@@ -28,6 +34,7 @@ import {
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -730,27 +737,187 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
     await t.app.get(AdminGuard).invalidate(approver.id);
   });
 
-  /**
-   * A change by `admin` (#331): applied at once when the item's rule lets one admin, otherwise the
-   * request `approver` approves. Answers the last response (the PATCH's when it was refused).
-   */
-  async function changeThrough(key: string, payload: Record<string, unknown>) {
-    const res = await t.app.inject({
+  const patchShipped = (key: string, payload: Record<string, unknown>) =>
+    t.app.inject({
       method: 'PATCH',
       url: `${BASE}/${key}`,
       headers: { ...jsonHeaders, cookie: admin.cookie },
       payload: { expectedAccountId: admin.id, ...payload },
     });
-    if (res.statusCode !== 200) return res;
-    const result = res.json<{ data: ReleaseSettingChangeResult }>().data;
-    if (result.outcome === 'applied') return res;
-    return t.app.inject({
+
+  const approveShipped = (requestId: string) =>
+    t.app.inject({
       method: 'POST',
-      url: `${BASE}/change-requests/${result.request!.id}/approve`,
+      url: `${BASE}/change-requests/${requestId}/approve`,
       headers: { ...jsonHeaders, cookie: approver.cookie },
       payload: { reason: '승인 확인', expectedAccountId: approver.id },
     });
+
+  /**
+   * A change by `admin` (#331): applied at once when the item's rule lets one admin, otherwise the
+   * request `approver` approves. Answers the last response (the PATCH's when it was refused).
+   */
+  async function changeThrough(key: string, payload: Record<string, unknown>) {
+    const res = await patchShipped(key, payload);
+    if (res.statusCode !== 200) return res;
+    const result = res.json<{ data: ReleaseSettingChangeResult }>().data;
+    if (result.outcome === 'applied') return res;
+    return approveShipped(result.request!.id);
   }
+
+  describe('cumulative loss budget decisions (#415)', () => {
+    const { key } = MARKET_MAKER_LOSS_BUDGET_COIN_SETTING;
+    const events = () =>
+      t.db
+        .select()
+        .from(schema.marketMakerLossBudgetEvents)
+        .orderBy(asc(schema.marketMakerLossBudgetEvents.id));
+    const change = async (value: number | null, reason: string) => {
+      const payload =
+        value === null ? { status: 'undecided', reason } : { status: 'test', value, reason };
+      const res = await patchShipped(key, payload);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json<{ data: ReleaseSettingChangeResult }>().data).toMatchObject({
+        outcome: 'applied',
+        request: null,
+        setting: { key, status: payload.status, value },
+      });
+    };
+    async function reserve() {
+      await openOrderIntake(t.db, { adminId: admin.id });
+      // Each side bids 20 at 48, so the worst-case reservation is 960 Coin.
+      const { market } = await createOpenedMarket(t.db, {
+        m15Rules: true,
+        liquiditySettings: {
+          budgetCoin: 10_000n,
+          maxLossCoin: 5_000n,
+          b: 10_000,
+          levels: 3,
+          quantity: 20,
+          safetyTicks: 1,
+        },
+      });
+      const run = await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: market.id }));
+      expect(run).toMatchObject({ outcome: 'ready', bookChanged: true });
+      return market.id;
+    }
+    async function resumeRecord() {
+      const all = await events();
+      expect(all).toHaveLength(2);
+      const release = all[1]!;
+      expect(release).toMatchObject({ stopped: false, alertId: null });
+      const [action] = await t.db
+        .select()
+        .from(schema.adminActions)
+        .where(eq(schema.adminActions.id, release.changeId!));
+      expect(action).toMatchObject({
+        type: 'release_setting_change',
+        targetType: 'release_setting',
+        targetId: key,
+      });
+      return { release, action };
+    }
+
+    it('keeps a stop across risk reduction, approval, clearing, and restoring the stopped value until an explicit increase', async () => {
+      const marketId = await reserve();
+      await change(960, '현재 예약 위험과 같은 예산');
+      const stopped = await events();
+      expect(stopped).toMatchObject([
+        {
+          stopped: true,
+          budgetCoin: 960n,
+          realizedCoin: 0n,
+          reservedCoin: 960n,
+          changeId: null,
+        },
+      ]);
+      expect(stopped[0]!.alertId).not.toBeNull();
+
+      await createMarketPause(t.db, { marketId, by: admin.id });
+      const approved = await changeThrough(key, {
+        status: 'approved',
+        value: 960,
+        reason: '상태만 승인',
+      });
+      expect(approved.statusCode, approved.body).toBe(200);
+      await change(null, '예산 미정');
+      await change(960, '기존 예산 복원');
+      await change(null, '다시 미정');
+      // An initial decision after clearing has no previous amount to increase.
+      await change(30_001, '미정에서 새 예산 결정');
+      await change(959, '예산 축소');
+      await change(960, '중단 당시 예산으로만 복원');
+      const missingReason = await patchShipped(key, {
+        status: 'test',
+        value: 30_001,
+        reason: '   ',
+      });
+      expect(missingReason.statusCode).toBe(400);
+      expect(await events()).toEqual(stopped);
+      const alerts = await t.db
+        .select()
+        .from(schema.adminAlerts)
+        .where(eq(schema.adminAlerts.type, 'market_maker_loss_budget'));
+      expect(alerts).toMatchObject([
+        {
+          id: stopped[0]!.alertId,
+          urgency: 'urgent',
+          params: { budgetCoin: '960', realizedCoin: '0', reservedCoin: '960' },
+        },
+      ]);
+
+      const reason = '중단 원인과 잔여 위험 검토 후 예산 증액';
+      await change(30_001, reason);
+      const { release, action } = await resumeRecord();
+      expect(release).toMatchObject({ budgetCoin: 30_001n, realizedCoin: 0n, reservedCoin: 0n });
+      expect(action).toMatchObject({
+        adminId: admin.id,
+        payload: {
+          path: 'one_admin',
+          basis: 'bot_operation',
+          reason,
+          before: { status: 'test', value: 960 },
+          after: { status: 'test', value: 30_001 },
+        },
+      });
+    });
+
+    it('checks both current exposure and current budget before releasing and links approval to the deciding admin', async () => {
+      const marketId = await reserve();
+      await change(30_000, '출시 예산');
+      expect(await events()).toEqual([]);
+      await change(900, '기존 위험보다 낮은 예산');
+      const stopped = await events();
+      expect(stopped).toMatchObject([{ stopped: true, budgetCoin: 900n, reservedCoin: 960n }]);
+      await change(960, '증액해도 예산에 여유가 없음');
+      expect(await events()).toEqual(stopped);
+      await createMarketPause(t.db, { marketId, by: admin.id });
+      await change(950, '중단 예산보다 크지만 지금 예산보다 낮음');
+
+      const reason = '예산 재검토와 증액 요청';
+      const res = await patchShipped(key, { status: 'approved', value: 961, reason });
+      expect(res.statusCode, res.body).toBe(200);
+      const result = res.json<{ data: ReleaseSettingChangeResult }>().data;
+      expect(result).toMatchObject({ outcome: 'requested', request: { basis: 'approved_target' } });
+      expect(await events()).toEqual(stopped);
+      const requestId = result.request!.id;
+      const decided = await approveShipped(requestId);
+      expect(decided.statusCode, decided.body).toBe(200);
+      const { release, action } = await resumeRecord();
+      expect(release).toMatchObject({ budgetCoin: 961n, realizedCoin: 0n, reservedCoin: 0n });
+      expect(action).toMatchObject({
+        adminId: approver.id,
+        payload: {
+          path: 'two_admin',
+          basis: 'approved_target',
+          reason,
+          approval: { id: requestId, requestedBy: admin.id, decisionReason: '승인 확인' },
+          before: { status: 'test', value: 950 },
+          after: { status: 'approved', value: 961 },
+        },
+      });
+    });
+  });
 
   it('lists the start grant amount (#70), the re-grant numbers (#74), the lead-close gap (#22), the dispute window (#152), the order intake, rate limit and width (#119), the price-alert pair (#146) and the retention periods (#184), undecided until an admin enters a value', async () => {
     const retention = Object.values(RETENTION_PERIOD_SETTINGS);
@@ -768,6 +935,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
       MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
       MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
+      MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
       MARKET_MAKER_REDUCE_AT_BP_SETTING.key,
       MARKET_MAKER_HALT_AT_BP_SETTING.key,
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
@@ -783,8 +951,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       'claude.daily_draft_limit',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price alerts, two supply caps, stage basis, three global limits, TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(51);
+    // 37 at launch + two price alerts, two supply caps, stage basis, four global limits, TTL and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(52);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -986,6 +1154,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           [MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING, 3],
           [MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING, 120_000],
           [MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING, 30_000],
+          [MARKET_MAKER_LOSS_BUDGET_COIN_SETTING, Number.MAX_SAFE_INTEGER],
         ] as const
       ).map(([definition, maximum]) => ({
         key: definition.key,

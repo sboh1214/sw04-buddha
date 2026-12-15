@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  applyMarketMakerLossBudgetChange,
   getReleaseSetting,
   lockAdminRoles,
   schema,
@@ -11,6 +12,7 @@ import {
   decodeKeyset,
   encodeKeyset,
   isReleaseSettingUnchanged,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   parseReleaseSettingChange,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
   RELEASE_SETTING_STAGE_SLOTS,
@@ -632,14 +634,17 @@ export class ReleaseSettingsService {
     // ADR-0237: pre-#432 readers reject unknown bases for the entire history page. For
     // these one-admin keys, listChanges can recover the basis from the registry and path.
     if (payload.basis === 'claude' && payload.path === 'one_admin') delete payload.basis;
-    await tx.insert(schema.adminActions).values({
-      adminId: actorId,
-      type: 'release_setting_change',
-      targetType: TARGET_TYPE,
-      targetId: key,
-      payload,
-      createdAt: changedAt,
-    });
+    const [change] = await tx
+      .insert(schema.adminActions)
+      .values({
+        adminId: actorId,
+        type: 'release_setting_change',
+        targetType: TARGET_TYPE,
+        targetId: key,
+        payload,
+        createdAt: changedAt,
+      })
+      .returning({ id: schema.adminActions.id });
     const written = {
       status: after.status,
       value: after.value,
@@ -650,6 +655,9 @@ export class ReleaseSettingsService {
       .insert(schema.releaseSettings)
       .values({ key, ...written })
       .onConflictDoUpdate({ target: schema.releaseSettings.key, set: written });
+    if (key === MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key) {
+      await applyMarketMakerLossBudgetChange(tx, current?.value, after.value, change!.id);
+    }
   }
 
   /** `keys` with the keys each registered one is judged by, for `stale`. */

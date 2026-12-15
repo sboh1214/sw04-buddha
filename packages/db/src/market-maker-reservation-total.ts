@@ -1,5 +1,5 @@
 import { CONTRACT_TERMS, reservedPnl, worstLoss, type BookOrder } from '@buddha/shared';
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isHumanAccountSql } from './account-types.js';
 import type { Db } from './client.js';
@@ -10,10 +10,16 @@ import {
   ledgerEntries,
   marketMakerRecalls,
   marketMakerReservations,
+  markets,
+  marketSettlementSteps,
   positions,
 } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+type LossTotal = { realized: bigint; reserved: bigint };
+type Scope =
+  | { kind: 'reservations'; excludeMarketId: string; ownerId: string }
+  | { kind: 'budget'; excludeMarketId: string | undefined };
 
 /**
  * #414. The caller holds the local market and global growth locks. Use a
@@ -27,9 +33,32 @@ export async function otherReservedLoss(
   marketId: string,
   ownerId: string,
 ): Promise<bigint | null> {
+  const total = await readLosses(tx, { kind: 'reservations', excludeMarketId: marketId, ownerId });
+  return total?.reserved ?? null;
+}
+
+/**
+ * #415. Under the same growth lock, include every funded market, even after
+ * recall. A cycle projecting its own new reservation replaces just that row.
+ * Read both sides of the settlement boundary in ONE statement so a concurrent
+ * payout cannot move a market between two snapshots, skipping or counting it twice.
+ */
+export function marketMakerLossTotal(tx: Tx, excludeMarketId?: string): Promise<LossTotal | null> {
+  return readLosses(tx, { kind: 'budget', excludeMarketId });
+}
+
+async function readLosses(tx: Tx, scope: Scope): Promise<LossTotal | null> {
   const funds = alias(ledgerAccounts, 'other_funds');
   const cached = marketMakerReservations;
+  // A closed market still carries risk until the Coin step commits. #414
+  // keeps its previous reservation-only treatment through terminal recall.
+  const realized =
+    scope.kind === 'budget'
+      ? sql<boolean>`(${markets.status} IN ('settled', 'cancelled') OR
+        (${markets.status} = 'settling' AND ${marketSettlementSteps.status} IS NOT DISTINCT FROM 'done'))`
+      : sql<boolean>`false`;
   const missing = isNull(cached.marketId);
+  const needsBook = and(missing, not(realized))!;
   const yes = alias(positions, 'other_yes');
   const no = alias(positions, 'other_no');
   const capital = makerCapitalWhere(
@@ -54,7 +83,12 @@ export async function otherReservedLoss(
       no: { outcome: no.outcome, settled: no.settled, qty: no.qty, lockedQty: no.lockedQty },
       invested: capital.invested,
       recovered: capital.recovered,
-      orders: sql<BookOrder[] | null>`CASE WHEN ${missing} THEN (
+      // Immutable ledger, including sales down to zero holdings and VOID.
+      // A recall decreases the last Coin by exactly the increase in recovered.
+      realizedLoss: sql<string | null>`CASE WHEN ${realized} THEN greatest(0::numeric,
+        coalesce(${capital.invested}::numeric, 0) - coalesce(${capital.recovered}::numeric, 0)
+        - public.ledger_account_last_after(${funds.id}))::text END`,
+      orders: sql<BookOrder[] | null>`CASE WHEN ${needsBook} THEN (
         SELECT json_agg(json_build_object(
           'id', o.id, 'owner', json_build_object('id', o.user_id, 'human', ${isHumanAccountSql(sql`o.user_id`)}),
           'outcome', o.outcome, 'side', o.side, 'priceCoin', o.protected_limit_price,
@@ -67,35 +101,51 @@ export async function otherReservedLoss(
     })
     .from(funds)
     .leftJoin(marketMakerRecalls, eq(marketMakerRecalls.marketId, funds.marketId))
-    .leftJoin(cached, eq(cached.marketId, funds.marketId))
-    .leftJoin(balances, and(missing, eq(balances.accountId, funds.id)))
+    .leftJoin(markets, eq(markets.id, funds.marketId))
+    .leftJoin(
+      marketSettlementSteps,
+      and(eq(marketSettlementSteps.marketId, markets.id), eq(marketSettlementSteps.step, 'coin')),
+    )
+    .leftJoin(cached, and(not(realized), eq(cached.marketId, funds.marketId)))
+    .leftJoin(balances, and(needsBook, eq(balances.accountId, funds.id)))
     .leftJoin(
       yes,
       and(
-        missing,
+        needsBook,
         eq(yes.marketId, funds.marketId),
-        eq(yes.userId, ownerId),
+        eq(yes.userId, funds.ownerId),
         eq(yes.outcome, 'YES'),
       ),
     )
     .leftJoin(
       no,
-      and(missing, eq(no.marketId, funds.marketId), eq(no.userId, ownerId), eq(no.outcome, 'NO')),
+      and(
+        needsBook,
+        eq(no.marketId, funds.marketId),
+        eq(no.userId, funds.ownerId),
+        eq(no.outcome, 'NO'),
+      ),
     )
     .leftJoinLateral(capital, sql`true`)
     .where(
       and(
         eq(funds.kind, 'market_maker_funds'),
-        ne(funds.marketId, marketId),
-        isNull(marketMakerRecalls.marketId),
+        scope.excludeMarketId === undefined ? undefined : ne(funds.marketId, scope.excludeMarketId),
+        scope.kind === 'reservations' ? isNull(marketMakerRecalls.marketId) : undefined,
       ),
     );
 
-  let total = 0n;
+  const total = { realized: 0n, reserved: 0n };
   for (const row of rows) {
-    if (row.marketId === null || row.funds.ownerId !== ownerId) return null;
+    const ownerId = row.funds.ownerId;
+    if (row.marketId === null || ownerId === null) return null;
+    if (scope.kind === 'reservations' && scope.ownerId !== ownerId) return null;
+    if (row.realizedLoss !== null) {
+      total.realized += BigInt(row.realizedLoss);
+      continue;
+    }
     if (row.cached !== null) {
-      total += row.cached;
+      total.reserved += row.cached;
       continue;
     }
     const assets = await marketMakerAssetsOf({
@@ -108,7 +158,7 @@ export async function otherReservedLoss(
     });
     if (assets.kind !== 'ready') return null;
     const book = assets.book({ invested: row.invested ?? '0', recovered: row.recovered ?? '0' });
-    total += worstLoss(reservedPnl(book, assets.liveOrders, CONTRACT_TERMS));
+    total.reserved += worstLoss(reservedPnl(book, assets.liveOrders, CONTRACT_TERMS));
   }
   return total;
 }

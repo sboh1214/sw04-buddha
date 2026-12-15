@@ -813,6 +813,13 @@
       "when": 1797340459567,
       "tag": "0115_market_maker_reservations",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797341283329,
+      "tag": "0116_market_maker_loss_budget",
+      "breakpoints": true
     }
   ]
 }

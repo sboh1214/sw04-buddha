@@ -241,8 +241,8 @@ describe('the per-market refusal', () => {
     expect(seedOpeningApproveResultSchema.parse(result)).toEqual(result);
   });
 
-  it.each(['market_count_limit', 'allocation_limit'])(
-    'keeps %s as a wait after successful seed approval (#413)',
+  it.each(['market_count_limit', 'allocation_limit', 'loss_budget'])(
+    'keeps %s as a wait after successful seed approval (#413, #415)',
     (waitReason) => {
       const result = { marketId: uuid(1), outcome: 'scheduled', waitReason, error: null };
       expect(seedOpeningApproveResultSchema.parse(result)).toEqual(result);

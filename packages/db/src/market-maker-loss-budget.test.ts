@@ -1,0 +1,363 @@
+import { randomUUID } from 'node:crypto';
+import {
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+} from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { adminAlertRecipientIds } from './admin-alerts.js';
+import { findLedgerAccount } from './ledger.js';
+import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { recallMarketMakerFunds } from './market-maker-recall.js';
+import { marketMakerLossTotal } from './market-maker-reservation-total.js';
+import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import {
+  readMarketMakerOpenAttempt,
+  readMarketMakerRuntime,
+  requestMarketMakerRefresh,
+} from './market-maker-runtime.js';
+import { openScheduledMarket } from './market-open.js';
+import { settleMarketPositions } from './market-settlement.js';
+import { transitionMarket } from './market-transitions.js';
+import { placeOrder, readLiveBook } from './orders.js';
+import {
+  adminAlertDeliveries,
+  adminAlerts,
+  marketMakerLossBudgetEvents,
+  markets,
+  marketSettlementSteps,
+} from './schema/index.js';
+import {
+  createMarket,
+  createOpenedMarket,
+  createScheduledMarket,
+  createUser,
+  setReleaseSetting,
+  setSupplyCapStandards,
+} from './test/factories.js';
+import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
+import { fundMarketMakerFunds, mintTestPairs, prepareMarketMakerOpening } from './test/ledger.js';
+import { openOrderIntake, placeTestOrder } from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
+import { clockTimestamp, lockMarket } from './tx-helpers.js';
+
+// The neutral ladder bids 20 × 48 on each side. Its worst loss is 960 Coin.
+const liquiditySettings = {
+  budgetCoin: 10_000n,
+  maxLossCoin: 5_000n,
+  b: 10_000,
+  levels: 3,
+  quantity: 20,
+  safetyTicks: 1,
+};
+const growthLock = sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))`;
+const waiting = { outcome: 'waiting', reason: 'loss_budget' };
+
+describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () => {
+  let t: TestDb;
+  let adminId: string;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
+    adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    await openOrderIntake(t.db, { adminId });
+  });
+
+  const budget = (value: number, status: 'proposal' | 'test' | 'approved' = 'test') =>
+    setReleaseSetting(t.db, {
+      adminId,
+      key: MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
+      value,
+      status,
+    });
+  const opened = async (m15Rules = true) =>
+    (await createOpenedMarket(t.db, { m15Rules, liquiditySettings })).market.id;
+  const run = (marketId: string) => t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+  const dirty = (marketId: string) =>
+    t.db.transaction((tx) => requestMarketMakerRefresh(tx, marketId));
+  const total = () => t.db.transaction((tx) => marketMakerLossTotal(tx));
+  const events = () => t.db.select().from(marketMakerLossBudgetEvents);
+  const alerts = () =>
+    t.db.select().from(adminAlerts).where(eq(adminAlerts.type, 'market_maker_loss_budget'));
+
+  async function neutral(marketId: string, qty: number) {
+    const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (risk.kind !== 'ready') throw new Error(risk.reason);
+    for (const outcome of ['YES', 'NO']) {
+      const bids = risk.liveOrders.filter((order) => order.outcome === outcome);
+      for (const bid of bids) expect(bid).toMatchObject({ side: 'buy', priceCoin: 48 });
+      expect(bids.reduce((sum, bid) => sum + bid.qty, 0)).toBe(qty);
+    }
+    return risk;
+  }
+
+  async function expectStop(budgetCoin: bigint, realizedCoin: bigint, reservedCoin: bigint) {
+    const stopped = await events();
+    expect(stopped).toMatchObject([
+      { stopped: true, budgetCoin, realizedCoin, reservedCoin, changeId: null },
+    ]);
+    expect(await alerts()).toMatchObject([
+      {
+        id: stopped[0]!.alertId,
+        urgency: 'urgent',
+        params: {
+          budgetCoin: String(budgetCoin),
+          realizedCoin: String(realizedCoin),
+          reservedCoin: String(reservedCoin),
+        },
+      },
+    ]);
+  }
+
+  async function expectFundingBlocked(m15Rules: boolean) {
+    const { market } = await createScheduledMarket(t.db, { m15Rules, liquiditySettings });
+    await prepareMarketMakerOpening(t.db, market.id);
+    const result = await t.db.transaction(async (tx) => {
+      await lockMarket(tx, market.id);
+      const [row] = await tx.select().from(markets).where(eq(markets.id, market.id)).for('update');
+      return openScheduledMarket(tx, {
+        market: row!,
+        now: await clockTimestamp(tx),
+        source: 'job',
+        actorId: null,
+      });
+    });
+    expect(result).toEqual({ opened: false, reason: 'loss_budget', holdReasons: ['loss_budget'] });
+    expect(await readMarketMakerOpenAttempt(t.db, market.id)).toMatchObject({
+      reason: 'loss_budget',
+      holdReasons: ['loss_budget'],
+    });
+    expect(
+      await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: market.id }),
+    ).toBeNull();
+    expect(await readMarketMakerRuntime(t.db, market.id)).toBeNull();
+  }
+
+  it('funds a new marked market at 90% but trims its quotes to the remaining 10% and then blocks every opening', async () => {
+    // A legacy YES position lost 1,200. Recall the rest before deciding the budget.
+    const { id: marketId } = await createMarket(t.db, { status: 'settling', resolvedResult: 'NO' });
+    const owner = await fundMarketMakerFunds(t.db, marketId, 2_000n);
+    const member = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
+    await mintTestPairs(t.db, {
+      marketId,
+      yesHolderId: owner,
+      noHolderId: member,
+      qty: 20,
+      yesPriceCoin: 60,
+    });
+    await t.db.transaction(async (tx) => {
+      await settleMarketPositions(tx, marketId);
+      const at = await clockTimestamp(tx);
+      await tx
+        .update(marketSettlementSteps)
+        .set({ status: 'done', attempts: 1, completedAt: at })
+        .where(eq(marketSettlementSteps.marketId, marketId));
+      await transitionMarket(tx, {
+        marketId,
+        from: 'settling',
+        to: 'settled',
+        type: 'finalized',
+        actorId: null,
+        at,
+        set: { settledAt: at },
+      });
+    });
+    expect(await t.db.transaction((tx) => recallMarketMakerFunds(tx, { marketId }))).toMatchObject({
+      recall: { amountCoin: 800n },
+    });
+    await budget(2400, 'approved');
+    const old = await opened(false);
+    await run(old);
+    await neutral(old, 20);
+    expect(await total()).toEqual({ realized: 1200n, reserved: 960n });
+    await setSupplyCapStandards(t.db, { adminId, increase: 20, decrease: 100 });
+    const fresh = await opened();
+    expect(await events()).toEqual([]);
+    expect(await run(fresh)).toMatchObject(waiting);
+    await neutral(fresh, 5);
+    expect(await total()).toEqual({ realized: 1200n, reserved: 1200n });
+    await expectStop(2400n, 1200n, 1200n);
+    await expectFundingBlocked(false);
+    await expectFundingBlocked(true);
+    await expectStop(2400n, 1200n, 1200n);
+  });
+
+  it('keeps every stop and manual release append-only and checks the decision against its amounts', async () => {
+    const history = marketMakerLossBudgetEvents;
+    await expect(t.db.delete(history)).rejects.toMatchObject({ cause: { code: '42501' } });
+    await expect(t.db.update(history).set({ stopped: false })).rejects.toMatchObject({
+      cause: { code: '42501' },
+    });
+    const amounts = { budgetCoin: 100n, realizedCoin: 20n, reservedCoin: 80n };
+    // A stop must cite the administrator alert. A release must cite an
+    // audited decision and cannot be at or above the budget.
+    for (const invalid of [
+      { ...amounts, stopped: true },
+      { ...amounts, stopped: true, alertId: randomUUID(), reservedCoin: 79n },
+      { ...amounts, stopped: false, changeId: randomUUID() },
+      { ...amounts, stopped: false, reservedCoin: 79n },
+      { ...amounts, stopped: true, alertId: randomUUID(), realizedCoin: -1n, reservedCoin: 101n },
+    ]) {
+      await expect(t.db.insert(history).values(invalid)).rejects.toMatchObject({
+        cause: { code: '23514' },
+      });
+    }
+    expect(await events()).toEqual([]);
+  });
+
+  it('serializes competing marked increases and fans out a single urgent alert at exact exhaustion', async () => {
+    await budget(1200);
+    const ids = [await opened(), await opened()];
+    const recipients = await adminAlertRecipientIds(t.db);
+    let racing!: Promise<Awaited<ReturnType<typeof run>>[]>;
+    await t.db.transaction(async (gate) => {
+      await gate.execute(growthLock);
+      racing = Promise.all(ids.map(run));
+      await waitForLockWaiter(t.db.$client, 'both quote cycles wait for loss budget', 2);
+    });
+    const results = await racing;
+    expect(results.map((result) => result.outcome).sort()).toEqual(['ready', 'waiting']);
+    for (const result of results) {
+      await neutral(result.marketId, result.outcome === 'ready' ? 20 : 5);
+    }
+    expect(await total()).toEqual({ realized: 0n, reserved: 1200n });
+    await expectStop(1200n, 0n, 1200n);
+    await Promise.all(ids.map(dirty));
+    await Promise.all(ids.map(run));
+    await expectStop(1200n, 0n, 1200n);
+    const [alert] = await alerts();
+    const fanout = await t.db
+      .select({
+        recipientId: adminAlertDeliveries.recipientId,
+        channel: adminAlertDeliveries.channel,
+        status: adminAlertDeliveries.status,
+      })
+      .from(adminAlertDeliveries)
+      .where(eq(adminAlertDeliveries.alertId, alert!.id))
+      .orderBy(adminAlertDeliveries.recipientId);
+    expect(fanout).toEqual(
+      recipients.map((recipientId) => ({ recipientId, channel: 'sms', status: 'pending' })),
+    );
+  });
+
+  it('permits reductions without the growth lock and stays stopped after risk falls to zero', async () => {
+    await budget(960);
+    const marketId = await opened();
+    expect(await run(marketId)).toMatchObject({ outcome: 'ready' });
+    await expectStop(960n, 0n, 960n);
+    const stage = (key: string, value: number) =>
+      setReleaseSetting(t.db, { key, value, adminId, status: 'test' });
+    await t.db.transaction(async (gate) => {
+      await gate.execute(growthLock);
+      for (const [key, qty] of [
+        ['market_maker.reduce_at_bp', 10],
+        ['market_maker.halt_at_bp', 0],
+      ] as const) {
+        await stage(key, 0);
+        await dirty(marketId);
+        await t.db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`);
+          expect(await runMarketMakerCycle(tx, { marketId })).toMatchObject({ bookChanged: true });
+        });
+        await neutral(marketId, qty);
+      }
+    });
+    expect(await total()).toEqual({ realized: 0n, reserved: 0n });
+    await stage('market_maker.halt_at_bp', 9000);
+    await stage('market_maker.reduce_at_bp', 7000);
+    await dirty(marketId);
+    expect(await run(marketId)).toMatchObject({ ...waiting, bookChanged: false });
+    expect(await readMarketMakerRuntime(t.db, marketId)).toMatchObject({
+      state: 'waiting',
+      reason: 'loss_budget',
+    });
+    await neutral(marketId, 0);
+    await expectFundingBlocked(false);
+    await expectStop(960n, 0n, 960n);
+  });
+
+  it('holds standalone quantity and budget orders to the same room and commits the stop with the order', async () => {
+    await budget(240);
+    const marketId = await opened();
+    const { ownerId } = await neutral(marketId, 0);
+    const bid = { marketId, ownerId, outcome: 'YES', limitPriceCoin: 48 } as const;
+    const refusal = { kind: 'bot_risk_rejected', reason: 'loss_limit' };
+    expect(await placeTestOrder(t.db, { ...bid, qty: 6 })).toEqual(refusal);
+    expect(await placeTestOrder(t.db, { ...bid, budgetCoin: 241n })).toEqual(refusal);
+    expect(await readLiveBook(t.db, marketId)).toEqual([]);
+    expect(await events()).toEqual([]);
+    await expect(
+      t.db.transaction(async (tx) => {
+        expect(
+          await placeOrder(tx, {
+            ...bid,
+            requestId: randomUUID(),
+            side: 'buy',
+            timeInForce: 'gtc',
+            qty: 5,
+            budgetCoin: null,
+          }),
+        ).toMatchObject({ order: { status: 'open' } });
+        expect(await tx.select().from(marketMakerLossBudgetEvents)).toHaveLength(1);
+        throw new Error('roll back the order');
+      }),
+    ).rejects.toThrow('roll back the order');
+    expect(await events()).toEqual([]);
+    expect(await alerts()).toEqual([]);
+    expect(await total()).toEqual({ realized: 0n, reserved: 0n });
+    expect(await placeTestOrder(t.db, { ...bid, qty: 5 })).toMatchObject({
+      order: { status: 'open' },
+    });
+    await expectStop(240n, 0n, 240n);
+    expect(await placeTestOrder(t.db, { ...bid, qty: 1 })).toEqual(refusal);
+    // Risk does not increase when the same amount is bid on the other outcome.
+    expect(await placeTestOrder(t.db, { ...bid, outcome: 'NO', qty: 5 })).toMatchObject({
+      order: { status: 'open' },
+    });
+    await neutral(marketId, 5);
+    await expectStop(240n, 0n, 240n);
+  });
+
+  it('does not stop on a planned 960 when the first fill improves the price and commits only 900', async () => {
+    await budget(960);
+    const marketId = await opened();
+    const ownerId = (await createUser(t.db, { balanceCoin: 2_000n })).user.id;
+    await placeTestOrder(t.db, { marketId, ownerId, outcome: 'NO', limitPriceCoin: 55, qty: 20 });
+    expect(await run(marketId)).toMatchObject({
+      outcome: 'ready',
+      orders: [{ fills: [{ qty: 20 }] }],
+    });
+    expect(await total()).toEqual({ realized: 0n, reserved: 900n });
+    expect(await events()).toEqual([]);
+    const next = await opened();
+    expect(await run(next)).toMatchObject(waiting);
+    await neutral(next, 1);
+    expect(await total()).toEqual({ realized: 0n, reserved: 948n });
+    expect(await events()).toEqual([]);
+    expect(await alerts()).toEqual([]);
+  });
+
+  it('respects a tighter reservation cap and counts unmarked growth even when the budget cannot restrict it', async () => {
+    await budget(480, 'proposal');
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
+      value: 240,
+      status: 'test',
+    });
+    const marked = await opened();
+    const old = await opened(false);
+    await run(marked);
+    await neutral(marked, 5);
+    expect(await events()).toEqual([]);
+    expect(await run(old)).toMatchObject({ outcome: 'ready' });
+    await neutral(old, 20);
+    await expectStop(480n, 0n, 1200n);
+    await expectFundingBlocked(false);
+  });
+});

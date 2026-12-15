@@ -723,8 +723,9 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
     ],
     ['market_count_limit', 3, '시장 수 한도', copy.adminOpenHoldNote],
     ['allocation_limit', 3, '배정 총액 한도', copy.adminOpenHoldNote],
+    ['loss_budget', 4, copy.openHoldLossBudget, copy.adminOpenHoldLossBudgetNote],
   ] as const)(
-    'shows %s and its recorded check version on both admin screens (#442, #413)',
+    'shows %s and its recorded check version on both admin screens (#442, #413, #415)',
     (reason, version, label, note) => {
       const held = withReadiness(scheduled, {
         hold: {

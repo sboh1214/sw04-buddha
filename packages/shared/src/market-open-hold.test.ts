@@ -118,8 +118,10 @@ describe('openHoldOf (#406, ADR-0228)', () => {
   it.each(['market_count_limit', 'allocation_limit'])(
     'reports the v3 %s hold separately from a treasury shortfall (#413)',
     (reason) => {
-      expect(OPEN_RECHECK_VERSION).toBe(3);
-      const hold = openHoldOf({ ...DUE, attempt: attempt([reason]) }, NOW);
+      const hold = openHoldOf(
+        { ...DUE, attempt: attempt([reason], 0, { recheckVersion: 3 }) },
+        NOW,
+      );
       expect(adminMarketOpenHoldSchema.parse(hold)).toEqual({
         reasons: [reason],
         checkedAt: NOW.toISOString(),
@@ -129,6 +131,24 @@ describe('openHoldOf (#406, ADR-0228)', () => {
       });
     },
   );
+
+  it('reports a v4 loss-budget hold without treasury amounts or a manual release (#415)', () => {
+    expect(OPEN_RECHECK_VERSION).toBe(4);
+    const due = { ...DUE, attempt: attempt(['loss_budget', 'known_result_hold']) };
+    const hold = openHoldOf(due, NOW);
+    expect(adminMarketOpenHoldSchema.parse(hold)).toEqual({
+      reasons: ['loss_budget'],
+      checkedAt: NOW.toISOString(),
+      recheckVersion: 4,
+      requiredCoin: null,
+      availableCoin: null,
+    });
+    expect(openHoldOf({ ...due, knownResultHoldActive: true }, NOW)?.reasons).toEqual([
+      'known_result_hold',
+      'loss_budget',
+    ]);
+    expect(openHoldOf({ ...due, status: 'open' }, NOW)).toBeNull();
+  });
 
   it('names the Coin of a treasury reason (담보·예산 부족) and no other', () => {
     expect(openHoldOf({ ...DUE, attempt: attempt(['treasury_insufficient']) }, NOW)).toMatchObject({
