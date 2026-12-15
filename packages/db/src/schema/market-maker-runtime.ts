@@ -177,6 +177,7 @@ export const marketMakerRenewalChecks = pgTable(
       .primaryKey()
       .references(() => markets.id, { onDelete: 'restrict' }),
     appliedTxid: text().notNull(),
+    firstArrivalSeq: bigint({ mode: 'bigint' }).notNull(),
     deadline: timestampTz().notNull(),
     pending: integer().notNull(),
   },

@@ -26,7 +26,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { generatedDraftLocked } from '@/lib/generated-draft';
@@ -368,12 +368,32 @@ export function LiquidityDialog({
   const operatorId = useOperatorId();
   const [base] = useState(() => market.liquidity.current);
   const selection = usePresetSelection(base?.preset);
+  useEffect(() => {
+    if (selection.denied) onClose();
+  }, [selection.denied, onClose]);
+  if (selection.denied) return null;
+  return <LiquidityEditor {...{ market, onClose, operatorId, base, selection }} />;
+}
+
+function LiquidityEditor({
+  market,
+  onClose,
+  operatorId,
+  base,
+  selection,
+}: {
+  market: LiquidityMarket & { id: string };
+  onClose: () => void;
+  operatorId: ReturnType<typeof useOperatorId>;
+  base: LiquidityMarket['liquidity']['current'];
+  selection: ReturnType<typeof usePresetSelection>;
+}) {
   const { selected } = selection;
   // #404 (ADR-0226 I-10): the status the dialog read — its note, whether the save releases the
   // approval (`releaseApproval`), and any later status is stale.
   const [openedStatus] = useState(() => market.status);
   const releases = liquidityReleasesApproval(openedStatus);
-  // A first version suggests release defaults with their test/approval status.
+  // The selected preset supplies the values. This read provides matching status labels.
   const defaults = useQuery({
     queryKey: liquidityDefaultsKey(operatorId),
     enabled: base === null && operatorId !== undefined,
@@ -385,7 +405,8 @@ export function LiquidityDialog({
   );
   // Pin the first successful snapshot before drawing inputs. Later GETs never replace edits.
   // Keep this Shell mounted throughout loading, manual entry and save (focus restoration).
-  if (form === null && defaults.isSuccess) setForm(liquidityInitialForm(null, defaults.data));
+  const labels = defaults.isSuccess ? defaults.data : undefined;
+  if (form === null && selected && defaults.isSuccess) setForm(presetForm(selected, labels));
   const text = form?.text ?? liquidityTexts(null);
   // #410 (ADR-0232): the version's 'M15 운영 규칙' 표시 — the current version's, unmarked for the
   // first (an admin chooses it; ADR-0215 I-13).
@@ -495,9 +516,10 @@ export function LiquidityDialog({
           m15Rules={m15Rules}
           disabled={mutation.isPending || changed || operatorId === undefined}
           testId="market-liquidity-preset"
+          standardDisabled={base === null && !defaults.isSuccess}
           apply={(row) => {
             setRefusal(null);
-            setForm(presetForm(row, defaults.data));
+            setForm(presetForm(row, labels));
           }}
         />
         {base === null && form !== null && selected?.standard !== false && (

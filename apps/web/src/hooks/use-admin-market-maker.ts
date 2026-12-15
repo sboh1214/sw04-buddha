@@ -13,8 +13,9 @@ export const consoleMakerKey = (id: string, operator: string) =>
 export function useAdminMarketMaker(id: string, consoleOperator?: string) {
   return useQuery({
     queryKey: consoleOperator ? consoleMakerKey(id, consoleOperator) : adminMarketMakerKey(id),
+    enabled: !!id,
     // Inline controls require a fresh operator-specific read after every click.
-    ...(consoleOperator && { refetchOnMount: 'always' as const, gcTime: 0 }),
+    ...(consoleOperator && { refetchOnMount: 'always' as const, staleTime: 0, gcTime: 0 }),
     queryFn: async ({ signal }) =>
       unwrap(
         await api.GET('/api/v1/admin/markets/{id}/market-maker', {

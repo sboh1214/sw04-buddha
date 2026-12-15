@@ -1,7 +1,8 @@
 import { RELEASE_SETTING_STATUS_LABELS } from '@buddha/shared';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { copy } from '@/copy';
 import { consoleMakerKey } from '@/hooks/use-admin-market-maker';
+import * as operators from '@/hooks/use-operator';
 import { makerMetricsListKey, makerOverviewKey } from '@/hooks/use-market-maker-metrics';
 import {
   type AdminMarketMaker,
@@ -175,9 +176,30 @@ describe('bot console (#428)', () => {
     );
   });
 
+  it('lets operators retry a failed next page and act on already loaded rows', () => {
+    const html = renderWithQueries(<AdminMarketMakersScreen />, seed([row]), (client) => {
+      // Observe the failure at rest, before the next background read starts.
+      client.setQueryDefaults(makerMetricsListKey(operator), { refetchOnMount: false });
+      client
+        .getQueryCache()
+        .find({ queryKey: makerMetricsListKey(operator) })!
+        .setState({
+          status: 'error',
+          error: new Error('pagination'),
+          fetchMeta: { fetchMore: { direction: 'forward' } },
+        });
+    });
+    expect(byTestId(html, 'maker-metrics-more-failed')).toBeDefined();
+    expect(byTestId(html, 'maker-metrics-more')?.attributes).not.toHaveProperty('disabled');
+    expect(byTestId(html, 'maker-console-trial')?.attributes).not.toHaveProperty('disabled');
+    expect(byTestId(html, 'maker-console-stop')?.attributes).not.toHaveProperty('disabled');
+    expect(html).not.toContain(copy.adminMarketRefreshFailed);
+  });
+
   it('withdraws controls on a failed refresh and hides both cached reads after access denial', () => {
     const draw = (error: Error) =>
       renderWithQueries(<AdminMarketMakersScreen />, seed([row]), (client) => {
+        client.setQueryDefaults(makerMetricsListKey(operator), { refetchOnMount: false });
         client
           .getQueryCache()
           .find({ queryKey: makerMetricsListKey(operator) })
@@ -186,11 +208,106 @@ describe('bot console (#428)', () => {
     const retryable = draw(new Error('unavailable'));
     expect(retryable).toContain(copy.adminMarketRefreshFailed);
     expect(byTestId(retryable, 'maker-console-trial')?.attributes).toHaveProperty('disabled');
+    // A successful page append could mask a failed refresh without ever
+    // re-reading the held rows. Require a successful refresh first.
+    expect(byTestId(retryable, 'maker-metrics-more')?.attributes).toHaveProperty('disabled');
     const refused = draw(new ApiError(403, { code: 'FORBIDDEN', message: 'No access' }));
     expect(refused).toContain(copy.adminOnly);
     expect(refused).not.toContain(row.title);
     expect(byTestId(refused, 'maker-console-limits')).toBeUndefined();
     expect(byTestId(refused, 'maker-console-trial')).toBeUndefined();
+  });
+
+  it.each([
+    new ApiError(403, { code: 'FORBIDDEN', message: 'Role revoked' }),
+    new ApiError(401, { code: 'UNAUTHENTICATED', message: 'Session ended' }),
+  ])(
+    'discards the selected target on a refused detail read, even with a healthy list and overview',
+    (error) => {
+      const hold = vi.fn();
+      const selected = vi
+        .spyOn(operators, 'useHeldForOperator')
+        .mockReturnValueOnce([{ row, action: 'trial' }, hold]);
+      const key = consoleMakerKey(row.marketId, operator);
+      try {
+        const html = renderWithQueries(
+          <AdminMarketMakersScreen />,
+          [...seed([row]), [key, maker]],
+          (client) => {
+            client.getQueryCache().find({ queryKey: key })!.setState({ status: 'error', error });
+          },
+        );
+        expect(hold).toHaveBeenCalledWith('denied');
+        expect(html).toContain(copy.adminOnly);
+        expect(html).not.toContain(row.title);
+        expect(html).not.toContain(maker.config!.reason);
+        expect(byTestId(html, 'maker-console-target')).toBeUndefined();
+        expect(byTestId(html, 'maker-console-limits')).toBeUndefined();
+        // A good cached read alone must not undo the refusal or restore a dialog.
+        selected.mockReturnValueOnce(['denied', hold]);
+        const retry = renderWithQueries(<AdminMarketMakersScreen />, [
+          ...seed([row]),
+          [key, maker],
+        ]);
+        expect(retry).toContain(copy.adminOnly);
+        expect(retry).not.toContain(row.title);
+      } finally {
+        selected.mockRestore();
+      }
+    },
+  );
+
+  it('withdraws private readings as soon as this operator loses the admin role', () => {
+    const html = renderWithQueries(<AdminMarketMakersScreen />, [
+      ...seed([row]),
+      [['me'], { id: operator, profile: { role: 'user' } }],
+    ]);
+    expect(html).toContain(copy.adminOnly);
+    expect(html).not.toContain(row.title);
+    expect(byTestId(html, 'maker-stop-all-open')).toBeUndefined();
+  });
+
+  it('requires the detail operation and incident to match even when a stop keeps the same generation', () => {
+    const selected = { row, action: 'stop' as const };
+    expect(consoleSnapshot(selected, row, maker)).toEqual(maker);
+    const ordinary = { ...row, operation: { state: null, trialRequired: false, fault: null } };
+    expect(consoleSnapshot({ row: ordinary, action: 'stop' }, ordinary, maker)).toBeUndefined();
+    for (const operation of [
+      { ...protectedBot, incidentKey: 'd'.repeat(64) },
+      { ...protectedBot, state: 'fault' as const },
+    ]) {
+      expect(consoleSnapshot(selected, row, { ...maker, operation })).toBeUndefined();
+      expect(consoleSnapshot(selected, { ...row, operation }, maker)).toBeUndefined();
+    }
+    const legacy = { ...row, operation: undefined, operationControlGeneration: undefined };
+    expect(consoleSnapshot({ row: legacy, action: 'stop' }, legacy, marketMaker)).toBeDefined();
+  });
+
+  it('requires healthy assets for stop, but does not require stage settings to stop', () => {
+    const assets = {
+      ...row,
+      operation: { state: 'fault' as const, trialRequired: true, fault: 'assets' as const },
+    };
+    const inconsistent = { ...row, risk: { kind: 'inconsistent' as const, reason: 'coin_gap' } };
+    for (const item of [assets, inconsistent]) {
+      expect(consoleActions(item)).toContainEqual({ action: 'stop', eligible: false });
+      const html = renderWithQueries(<AdminMarketMakersScreen />, seed([item]));
+      expect(byTestId(html, 'maker-console-stop')?.attributes).toHaveProperty('disabled');
+      expect(
+        consoleSnapshot({ row: item, action: 'stop' }, item, {
+          ...maker,
+          operation: item.operation,
+        }),
+      ).toBeUndefined();
+    }
+    const off = { ...row, risk: { ...risk, stageStatus: 'undecided' as const } };
+    expect(consoleActions(off)).toContainEqual({ action: 'stop', eligible: true });
+    expect(
+      consoleSnapshot({ row: off, action: 'stop' }, off, {
+        ...maker,
+        stageSettings: { ...maker.stageSettings, status: 'undecided' },
+      }),
+    ).toBeDefined();
   });
 
   it('requires matching list, detail, policy and incident before approval and respects terminal states', () => {

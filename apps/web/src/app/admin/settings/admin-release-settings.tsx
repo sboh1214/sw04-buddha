@@ -332,7 +332,7 @@ export function ChangeDialog({
     )
       return;
     change.mutate(
-      { key: item.key, body: toReleaseSettingChangeBody(values, item.valueSchema, operatorId) },
+      { key: item.key, body: toReleaseSettingChangeBody(values, item, operatorId) },
       {
         onSuccess: (result) => {
           toaster.create({

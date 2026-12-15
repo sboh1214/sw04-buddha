@@ -494,13 +494,22 @@ export function canSwitch(
   status: AdminMarket['status'],
   operation: ObservedMakerOperation | undefined,
 ) {
-  if (!maker?.config || !maker.runtime || maker.readiness.blockers.includes('ledger_hold'))
+  if (
+    !maker?.config ||
+    !maker.runtime ||
+    maker.readiness.blockers.includes('ledger_hold') ||
+    maker.readiness.blockers.includes('not_allocated')
+  )
     return false;
   if (
     (operation?.controlGeneration &&
       operation.controlGeneration !== maker.runtime.controlGeneration) ||
     [operation, maker.operation].some(
-      (o) => o?.state === 'ended' || o?.fault === 'ledger_hold' || o?.fault === 'ledger_failure',
+      (o) =>
+        o?.state === 'ended' ||
+        o?.fault === 'assets' ||
+        o?.fault === 'ledger_hold' ||
+        o?.fault === 'ledger_failure',
     )
   )
     return false;
@@ -527,7 +536,7 @@ interface RequestDialogProps {
   onClose: () => void;
 }
 
-function RequestDialog(props: RequestDialogProps) {
+export function RequestDialog(props: RequestDialogProps) {
   const current = useAdminMarketMaker(props.target.maker.marketId);
   return <RequestDialogBody {...props} current={current} />;
 }
@@ -642,6 +651,10 @@ export function RequestDialogBody({
         )}
         {action === 'settings' && (
           <>
+            <Text data-testid="maker-settings-base" overflowWrap="anywhere">
+              {copy.makerControlsVersion}: {base.config!.version} · {copy.makerControlsGeneration}:{' '}
+              {base.runtime!.controlGeneration}
+            </Text>
             <Stack gap="2">
               <Text fontWeight="semibold">{copy.makerSettingsVolume}</Text>
               <Text fontSize="sm">

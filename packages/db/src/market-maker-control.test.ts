@@ -224,12 +224,18 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
 
   it('changes only approved settings through a new immutable version without resetting capital or open binding', async () => {
     const market = await opened();
+    await run(market.id);
     const before = await ledgerSupply(t.db);
     const r = await request(market.id, {
       action: 'settings',
       settings: { maxLossCoin: '4000', levels: 2, quantity: 4, safetyTicks: 2 },
     });
-    await approve(r.id);
+    const applied = await approve(r.id);
+    expect(applied.cancelledOrderIds.length).toBeGreaterThan(0);
+    const audit = await t.db.execute(sql`SELECT passed, facts->>'liveMakerOrders' AS live
+      FROM reconciliation_results WHERE target_key=${'market:' + market.id}
+      AND source='manual' ORDER BY id DESC LIMIT 1`);
+    expect(audit.rows).toMatchObject([{ passed: true, live: '0' }]);
     expect(await readMarketMakerConfig(t.db, market.id)).toMatchObject({
       version: 2,
       budgetCoin: 10_000n,

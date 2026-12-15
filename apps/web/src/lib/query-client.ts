@@ -103,6 +103,17 @@ export function setResnapshotOwed(
 // cannot reauthorize a read. Eviction drops the entry and its refusal together.
 const readRefusals = new WeakMap<object, ApiError>();
 
+export function isAccessRefusal(error: unknown): error is ApiError {
+  return (
+    isApiError(error) &&
+    (error.status === 401 ||
+      error.status === 403 ||
+      error.code === 'FORBIDDEN' ||
+      error.code === 'UNAUTHENTICATED' ||
+      error.code === 'ONBOARDING_REQUIRED')
+  );
+}
+
 export function readRefusal(client: QueryClient, queryKey: QueryKey) {
   const query = client.getQueryCache().get(hashKey(queryKey));
   return query && readRefusals.get(query);
@@ -118,15 +129,7 @@ function makeQueryClient() {
         noteCardPageRead(client, query);
       },
       onError: (error, query) => {
-        if (
-          isApiError(error) &&
-          (error.status === 401 ||
-            error.status === 403 ||
-            error.code === 'FORBIDDEN' ||
-            error.code === 'UNAUTHENTICATED' ||
-            error.code === 'ONBOARDING_REQUIRED')
-        )
-          readRefusals.set(query, error);
+        if (isAccessRefusal(error)) readRefusals.set(query, error);
         noteMoreFailure(error, query.state.fetchMeta);
         // A scheduled market may have returned to draft. Later network failures replace
         // the error, but only another public detail response can restore sharing. A socket

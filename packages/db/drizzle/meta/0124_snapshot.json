@@ -20643,6 +20643,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "observed_through_fill_id": {
+          "name": "observed_through_fill_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expansion_action_id": {
           "name": "expansion_action_id",
           "type": "uuid",
@@ -20760,6 +20766,12 @@
         "applied_txid": {
           "name": "applied_txid",
           "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "first_arrival_seq": {
+          "name": "first_arrival_seq",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         },
