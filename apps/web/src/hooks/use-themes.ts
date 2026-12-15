@@ -13,6 +13,7 @@ import { scheduleActiveRefresh } from '@/lib/query-client';
 import {
   HOME_THEMES_KEY,
   THEME_LIST_KEY,
+  THEME_RECONCILE_MS,
   type ThemeListPage,
   type ThemeResultPage,
   marketThemesKey,
@@ -92,27 +93,46 @@ export function useTheme(themeId: string) {
   return useQuery(themeQueryOptions(themeId));
 }
 
-// After the last card goes back to draft we leave its room, so its reapproval
-// cannot reach this tab. Poll the count independently. Avoid replaying every
-// loaded page unless the count changes or the grid disagrees with it.
+// Reapproval after leaving a room and membership edits elsewhere send no event here.
+// Reconcile both lists on detail changes and periodically for equal-count replacements.
+// Each may have many pages, so a slow or failed one must not force a replay of the other.
 export function scheduleThemeRefresh(client: QueryClient, themeId: string) {
   const key = themeKey(themeId);
   const gridKey = themeMarketsKey(themeId);
-  const count = () => client.getQueryData<Theme>(key)?.publicMarketCount;
-  let synced = count();
+  const detail = () => client.getQueryData<Theme>(key);
+  const lists = [gridKey, themeResultsKey(themeId)].map((queryKey) => ({
+    queryKey,
+    synced: detail(),
+    due: Date.now() + THEME_RECONCILE_MS,
+  }));
   return scheduleActiveRefresh(client, async (read) => {
     if (!(await read(key))) return;
-    const total = count();
-    const grid = client.getQueryState<MarketPages>(gridKey);
-    if (total === undefined || grid?.fetchStatus !== 'idle') return;
-    const pages = grid.data?.pages ?? [];
+    const current = detail();
+    if (!current) return;
+    const pages = client.getQueryData<MarketPages>(gridKey)?.pages ?? [];
     const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
-    const partial = pages.at(-1)?.nextCursor != null;
-    const mismatch = partial ? loaded >= total || synced !== total : loaded !== total;
-    if ((!grid.data || mismatch) && !(await read(gridKey))) return;
-    synced = total;
+    const total = current.publicMarketCount;
+    const mismatch = pages.at(-1)?.nextCursor != null ? loaded >= total : loaded !== total;
+    await Promise.all(
+      lists.map(async (list) => {
+        const { queryKey } = list;
+        const changed = list.synced !== current || (queryKey === gridKey && mismatch);
+        if (!changed && Date.now() < list.due) return;
+        list.synced = undefined;
+        if (client.getQueryState(queryKey)?.fetchStatus !== 'idle') return;
+        if (!(await read(queryKey))) return;
+        // fetchNextPage can supersede a replay and resolve its promise successfully
+        // with only the next page. Keep the earlier pages due for the next poll.
+        if (client.getQueryState(queryKey)?.fetchMeta?.fetchMore) return;
+        list.synced = current;
+        list.due = Date.now() + THEME_RECONCILE_MS;
+      }),
+    );
   });
 }
+
+// A superseded replay must stop requesting its remaining pages.
+type ThemePageRequest = { pageParam: string | undefined; signal?: AbortSignal };
 
 /**
  * A theme's markets (`GET /themes/:id/markets`) as the home's cards, 20 a page — under the public
@@ -123,10 +143,11 @@ export function themeMarketsInfiniteQueryOptions(themeId: string) {
   const id = themeId.toLowerCase();
   return {
     queryKey: themeMarketsKey(id),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<MarketPage> => {
+    queryFn: async ({ pageParam, signal }: ThemePageRequest): Promise<MarketPage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/themes/{id}/markets', {
           params: { path: { id }, query: themePageQuery(pageParam) },
+          signal,
         }),
       );
       return { items: data, nextCursor: meta.nextCursor };
@@ -145,10 +166,11 @@ export function themeResultsInfiniteQueryOptions(themeId: string) {
   const id = themeId.toLowerCase();
   return {
     queryKey: themeResultsKey(id),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<ThemeResultPage> => {
+    queryFn: async ({ pageParam, signal }: ThemePageRequest): Promise<ThemeResultPage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/themes/{id}/results', {
           params: { path: { id }, query: themePageQuery(pageParam) },
+          signal,
         }),
       );
       return { items: data, nextCursor: meta.nextCursor };

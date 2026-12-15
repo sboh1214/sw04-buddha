@@ -931,6 +931,47 @@ describe('a detail’s suggestions (#445)', () => {
     }
   });
 
+  it('reads links after a pre-reassignment response and reconciles secondary memberships', async () => {
+    vi.useFakeTimers();
+    const client = getQueryClient();
+    const first = { id: OTHER_ID, slug: 'first', name: '첫 주제' };
+    const second = { id: THIRD_ID, slug: 'next', name: '다음 주제' };
+    let memberships = [second];
+    const readLinks = vi
+      .fn(() => Promise.resolve(memberships))
+      .mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve([first]), 31_000)),
+      );
+    const stopDetail = new QueryObserver(client, {
+      queryKey: marketKey(ID),
+      initialData: { ...detail, representativeTheme: first },
+      queryFn: () => ({ ...detail, representativeTheme: second }),
+    }).subscribe(() => undefined);
+    const links = marketThemesKey(ID);
+    const stopLinks = new QueryObserver(client, {
+      queryKey: links,
+      initialData: [first],
+      queryFn: readLinks,
+    }).subscribe(() => undefined);
+    const stop = scheduleSuggestionRefresh(client, ID);
+    try {
+      const pending = client.refetchQueries({ queryKey: links });
+      await vi.advanceTimersByTimeAsync(31_000);
+      await pending;
+      expect(readLinks).toHaveBeenCalledTimes(2);
+      expect(client.getQueryData(links)).toEqual([second]);
+      memberships = [second, first];
+      await vi.advanceTimersByTimeAsync(150_000);
+      expect(client.getQueryData(links)).toEqual(memberships);
+    } finally {
+      stop();
+      stopLinks();
+      stopDetail();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('joins a slow detail read and shares the five-minute baseline refresh', async () => {
     vi.useFakeTimers();
     const client = getQueryClient();

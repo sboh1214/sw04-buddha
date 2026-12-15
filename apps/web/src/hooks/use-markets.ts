@@ -36,7 +36,7 @@ import {
   noteHoldingRead,
 } from '@/lib/market-live';
 import { scheduleActiveRefresh } from '@/lib/query-client';
-import { marketThemesKey } from '@/lib/themes';
+import { THEME_RECONCILE_MS, marketThemesKey } from '@/lib/themes';
 import {
   DEFAULT_TICK_RANGE,
   LIVE_REFRESH_MS,
@@ -194,16 +194,24 @@ export function useRelatedMarkets(marketId: string) {
 
 // Neither an omitted peer opening nor an admin changing the representative theme
 // delivers a socket event here. Read both sides of the recommendation together,
-// including on closed markets. Re-read the membership links only on a change.
+// including on closed markets. Periodically reconcile secondary memberships too.
 export function scheduleSuggestionRefresh(queryClient: QueryClient, marketId: string) {
   const key = marketKey(marketId);
+  const links = marketThemesKey(marketId);
   const representative = () =>
     hashKey([queryClient.getQueryData<Market>(key)?.representativeTheme]);
   let linked = representative();
+  let due = Date.now() + THEME_RECONCILE_MS;
   return scheduleActiveRefresh(queryClient, async (read) => {
     await Promise.all([read(key), read(relatedMarketsKey(marketId))]);
     const current = representative();
-    if (current !== linked && (await read(marketThemesKey(marketId)))) linked = current;
+    if (current === linked && Date.now() < due) return;
+    // Joining a request sent before reassignment cannot verify the new links.
+    if (queryClient.getQueryState(links)?.fetchStatus === 'fetching') await read(links);
+    if (await read(links)) {
+      linked = current;
+      due = Date.now() + THEME_RECONCILE_MS;
+    }
   });
 }
 

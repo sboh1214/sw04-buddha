@@ -1,4 +1,9 @@
-import { QueryClient, QueryObserver, focusManager } from '@tanstack/react-query';
+import {
+  InfiniteQueryObserver,
+  QueryClient,
+  QueryObserver,
+  focusManager,
+} from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AdminMarket, type AdminTheme, type AdminThemeMarket, api } from '@/lib/api';
 import { marketKey, relatedMarketsKey, watchlistPagesKey } from '@/lib/market-keys';
@@ -50,7 +55,7 @@ const ok = (data: unknown) => ({
   response: new Response(null, { status: 200 }),
 });
 
-type Call = [string, { params: { path?: unknown; query?: unknown } }?];
+type Call = [string, { params: { path?: unknown; query?: unknown }; signal?: AbortSignal }?];
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -121,7 +126,7 @@ describe('the public theme reads', () => {
     }
   });
 
-  it('only replays a partially loaded grid when its public count changes, retrying failures', async () => {
+  it('replays a partially loaded grid promptly on count changes, retrying failures', async () => {
     vi.useFakeTimers();
     const client = new QueryClient({
       defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -166,6 +171,109 @@ describe('the public theme reads', () => {
     }
   });
 
+  it.each([null, 'page-2'])(
+    'refreshes results and cards after an equal-count swap with cursor %s',
+    async (nextCursor) => {
+      vi.useFakeTimers();
+      const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+      let row = { publicMarketCount: nextCursor === null ? 1 : 2, name: '주제' };
+      const card = () => ({ id: OTHER_THEME_ID, representativeTheme: { name: row.name } });
+      const readGrid = vi.fn(() => ({
+        pages: [{ items: [card()], nextCursor }],
+        pageParams: [undefined],
+      }));
+      const stopTheme = new QueryObserver(client, {
+        queryKey: themeKey(ID),
+        initialData: row,
+        queryFn: () => ({ ...row }),
+      }).subscribe(() => undefined);
+      const stopGrid = new QueryObserver(client, {
+        queryKey: themeMarketsKey(ID),
+        initialData: {
+          pages: [{ items: [{ ...card(), id: MARKET_ID }], nextCursor }],
+          pageParams: [undefined],
+        },
+        queryFn: readGrid,
+      }).subscribe(() => undefined);
+      const stopResults = new QueryObserver(client, {
+        queryKey: themeResultsKey(ID),
+        initialData: [{ id: MARKET_ID }],
+        queryFn: (): { id: string }[] => [],
+      }).subscribe(() => undefined);
+      const stop = scheduleThemeRefresh(client, ID);
+      try {
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(readGrid).toHaveBeenCalledOnce();
+        expect(client.getQueryData(themeMarketsKey(ID))).toMatchObject({
+          pages: [{ items: [card()] }],
+        });
+        expect(client.getQueryData(themeResultsKey(ID))).toEqual([]);
+        row = { ...row, name: '새 이름' };
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(client.getQueryData(themeMarketsKey(ID))).toMatchObject({
+          pages: [{ items: [card()] }],
+        });
+      } finally {
+        stop();
+        stopResults();
+        stopGrid();
+        stopTheme();
+        client.clear();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('retries the first page when 더 보기 wins the race with a count-triggered replay', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const stopTheme = new QueryObserver(client, {
+      queryKey: themeKey(ID),
+      initialData: { publicMarketCount: 3 },
+      queryFn: () => ({ publicMarketCount: 4 }),
+    }).subscribe(() => undefined);
+    let slow = true;
+    const grid = new InfiniteQueryObserver(client, {
+      queryKey: themeMarketsKey(ID),
+      initialData: {
+        pages: [{ items: ['old'], nextCursor: 'second' }],
+        pageParams: [undefined],
+      },
+      initialPageParam: undefined as string | undefined,
+      getNextPageParam: (last) => last.nextCursor,
+      queryFn: async ({ pageParam }) => {
+        if (pageParam === 'second') return { items: ['next'], nextCursor: 'third' };
+        if (slow) {
+          slow = false;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        return { items: ['new'], nextCursor: 'second' };
+      },
+    });
+    const stopGrid = grid.subscribe(() => undefined);
+    const stop = scheduleThemeRefresh(client, ID);
+    try {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(grid.getCurrentResult().isRefetching).toBe(true);
+      await grid.fetchNextPage();
+      expect(grid.getCurrentResult().data?.pages.map((page) => page.items)).toEqual([
+        ['old'],
+        ['next'],
+      ]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(grid.getCurrentResult().data?.pages.map((page) => page.items)).toEqual([
+        ['new'],
+        ['next'],
+      ]);
+    } finally {
+      stop();
+      stopGrid();
+      stopTheme();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('keys each read on the lower-cased id and pages by the wire’s cursor', () => {
     expect(themeQueryOptions(ID.toUpperCase()).queryKey).toEqual(themeKey(ID));
     expect(themeMarketsInfiniteQueryOptions(ID.toUpperCase()).queryKey).toEqual(
@@ -196,10 +304,13 @@ describe('the public theme reads', () => {
     await themeListInfiniteQueryOptions().queryFn({ pageParam: 'c1' });
     await homeThemesQueryOptions().queryFn();
     await themeQueryOptions(ID.toUpperCase()).queryFn();
-    await themeMarketsInfiniteQueryOptions(ID).queryFn({ pageParam: undefined });
-    await themeResultsInfiniteQueryOptions(ID).queryFn({ pageParam: 'c2' });
+    const { signal } = new AbortController();
+    await themeMarketsInfiniteQueryOptions(ID).queryFn({ pageParam: undefined, signal });
+    await themeResultsInfiniteQueryOptions(ID).queryFn({ pageParam: 'c2', signal });
     await marketThemesQueryOptions(MARKET_ID).queryFn();
     const calls = spy.mock.calls as unknown as Call[];
+    expect(calls[3]?.[1]?.signal).toBe(signal);
+    expect(calls[4]?.[1]?.signal).toBe(signal);
     expect(calls.map(([route, init]) => ({ route, ...init?.params }))).toEqual([
       { route: '/api/v1/themes', query: { cursor: 'c1' } },
       { route: '/api/v1/featured-themes' },
