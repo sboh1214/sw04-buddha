@@ -780,6 +780,52 @@ describe('the public API document (static)', () => {
     expect(found).toEqual([]);
   });
 
+  it('keeps market maker operation fields and modes out of all non-admin paths and their schemas (#418)', () => {
+    for (const name of [
+      'AdminMarketMaker',
+      'AdminMarketMakerMetrics',
+      'AdminMarketMakerMetricsListItem',
+    ]) {
+      expect(fieldNames(schemas[name]), name).toContain('operation');
+      expect(objectShapes(schemas[name]), name).toContainEqual(['fault', 'state', 'trialRequired']);
+    }
+    // Public pause reasons, order refusals and theme statuses already have their own
+    // ledger_failure, ledger_hold and ended. They must never import the bot status object.
+    const modes = new Set([
+      'protected',
+      'trial',
+      'manual_stop',
+      'fault',
+      'retry_exhausted',
+      'assets',
+      'execution_failed',
+    ]);
+    expect(enumValues(schemas.AdminMarketMakerOperation)).toEqual(
+      expect.arrayContaining([...modes]),
+    );
+    const admin = new Set(byClass('admin').map((route) => route.key));
+    const leaks = operations
+      .filter(({ key }) => !admin.has(key))
+      .flatMap(({ key, url, operation }) => {
+        const names = [
+          ...url.split('/'),
+          ...(operation.parameters ?? []).map((p) => p.name),
+          ...referencedSchemas(operation),
+          ...fieldNames(operation),
+        ];
+        const privateNames = names.filter((name) => {
+          const normalized = name.replaceAll(/[-_{}]/g, '').toLowerCase();
+          return (
+            normalized.includes('marketmaker') ||
+            ['operation', 'trialrequired', 'fault', 'decreaseonly'].includes(normalized)
+          );
+        });
+        const privateValues = enumValues(operation).filter((value) => modes.has(value));
+        return [...new Set([...privateNames, ...privateValues])].map((hit) => `${key} ${hit}`);
+      });
+    expect(leaks).toEqual([]);
+  });
+
   it('finds the private data an owner-only answer carries: the check above is not blind', () => {
     const me = operations.find(({ key }) => key === 'GET /me')!;
     const items = new Set(

@@ -1,12 +1,24 @@
-import { findLedgerAccount, runMarketMakerCycle, schema } from '@buddha/db';
 import {
+  enterMarketMakerProtection,
+  findLedgerAccount,
+  readMarketMakerRuntime,
+  recordMarketMakerRun,
+  requestMarketMakerRefresh,
+  runMarketMakerCycle,
+  schema,
+} from '@buddha/db';
+import {
+  closeTestMarket,
   completeOnboarding,
   createMarket,
+  createMarketPause,
   createOpenedMarket,
+  createScheduledMarket,
   createUser,
   damageActualCoinForTest,
   mintTestPairs,
   openOrderIntake,
+  passMarketClose,
   placeTestOrder,
   setReleaseSetting,
   setSupplyCapStandards,
@@ -16,6 +28,8 @@ import {
   adminMarketMakerMetricsListItemSchema,
   adminMarketMakerMetricsOverviewSchema,
   adminMarketMakerMetricsSchema,
+  adminMarketMakerSchema,
+  type AdminMarketMakerOperation,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -53,6 +67,7 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
       ledger: await t.db.select().from(schema.ledgerEntries),
       allocations: await t.db.select().from(schema.marketMakerAllocations),
       runtime: await t.db.select().from(schema.marketMakerRuntime),
+      protection: await t.db.select().from(schema.marketMakerProtectionEvents),
       settings: await t.db.select().from(schema.releaseSettings),
       holds: await t.db.select().from(schema.reconciliationHolds),
       results: await t.db.select().from(schema.reconciliationResults),
@@ -67,6 +82,143 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
         .orderBy(schema.marketMakerSupplyIntervals.id),
     };
   }
+
+  async function expectOperation(marketId: string, expected?: AdminMarketMakerOperation) {
+    const before = await facts();
+    const control = await get(`/api/v1/admin/markets/${marketId}/market-maker`);
+    const metrics = await get(detailPath(marketId));
+    const page = await get(base);
+    for (const response of [control, metrics, page])
+      expect(response.statusCode, response.body).toBe(200);
+    const item = page
+      .json<{ data: { marketId: string }[] }>()
+      .data.find((row) => row.marketId === marketId);
+    expect(item).toBeDefined();
+    for (const row of [
+      adminMarketMakerSchema.parse(control.json<{ data: unknown }>().data),
+      adminMarketMakerMetricsSchema.parse(metrics.json<{ data: unknown }>().data),
+      adminMarketMakerMetricsListItemSchema.parse(item),
+    ]) {
+      expect(row.marketId).toBe(marketId);
+      if (expected === undefined) expect(row).not.toHaveProperty('operation');
+      else expect(row.operation).toEqual(expected);
+    }
+    expect(await facts()).toEqual(before);
+  }
+
+  async function expectPublicOnly(marketId: string) {
+    for (const url of [`/api/v1/markets/${marketId}`, `/api/v1/markets?ids=${marketId}`]) {
+      const response = await t.app.inject({ method: 'GET', url });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.body).toContain(marketId);
+      expect(response.body).not.toMatch(
+        /"(operation|trialRequired|fault|protected|manual_stop|retry_exhausted|directional_flow|decreaseOnly)"|PRIVATE_RUN_ERROR/,
+      );
+    }
+  }
+
+  it('omits operation for an unmarked runtime and for a marked market with no runtime (#418)', async () => {
+    const unmarked = await createOpenedMarket(t.db, { m15Rules: false });
+    await expectOperation(unmarked.market.id);
+    const { market } = await createScheduledMarket(t.db, { m15Rules: true });
+    for (const url of [`/api/v1/admin/markets/${market.id}/market-maker`, detailPath(market.id)]) {
+      const response = await get(url);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json<{ data: unknown }>().data).not.toHaveProperty('operation');
+    }
+  });
+
+  it('distinguishes a transient error from exhausted retries without exposing either to the public (#418)', async () => {
+    const {
+      market: { id: marketId },
+    } = await createOpenedMarket(t.db, { m15Rules: true });
+    await expectOperation(marketId, { state: null, fault: null, trialRequired: false });
+    for (const retryExhausted of [false, true]) {
+      await t.db.transaction(async (tx) => {
+        const pending = (await requestMarketMakerRefresh(tx, marketId))!;
+        await recordMarketMakerRun(tx, {
+          marketId,
+          generation: pending.generation,
+          controlGeneration: pending.controlGeneration,
+          startedAt: pending.updatedAt,
+          outcome: 'error',
+          error: 'PRIVATE_RUN_ERROR',
+          retryExhausted,
+        });
+      });
+      await expectOperation(marketId, {
+        state: 'fault',
+        fault: retryExhausted ? 'retry_exhausted' : 'execution_failed',
+        trialRequired: retryExhausted,
+      });
+      await expectPublicOnly(marketId);
+    }
+  });
+
+  it('reports a protected bot while the public market stays open, then ends at closure (#418)', async () => {
+    const {
+      market: { id: marketId },
+    } = await createOpenedMarket(t.db, { m15Rules: true });
+    const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
+    const entry = await t.db.transaction((tx) =>
+      enterMarketMakerProtection(tx, {
+        marketId,
+        controlGeneration: runtime.controlGeneration,
+        liquidityVersion: runtime.lastConfigVersion,
+        reason: 'directional_flow',
+      }),
+    );
+    expect(entry.outcome).toBe('entered');
+    await expectOperation(marketId, { state: 'protected', fault: null, trialRequired: true });
+    await expectPublicOnly(marketId);
+    await passMarketClose(t.db, marketId);
+    await closeTestMarket(t.db, marketId);
+    await expectOperation(marketId, { state: 'ended', fault: null, trialRequired: false });
+  });
+
+  it('distinguishes a ledger failure pause from a reconciliation hold (#418)', async () => {
+    const paused = await createOpenedMarket(t.db, { m15Rules: true });
+    await createMarketPause(t.db, {
+      marketId: paused.market.id,
+      by: admin.id,
+      reason: 'ledger_failure',
+    });
+    await expectOperation(paused.market.id, {
+      state: 'fault',
+      fault: 'ledger_failure',
+      trialRequired: true,
+    });
+    const {
+      market: { id: marketId },
+    } = await createOpenedMarket(t.db, { m15Rules: true });
+    const target = {
+      scope: 'market',
+      marketId,
+      targetKey: `market:${marketId}`,
+      userId: null,
+    } as const;
+    const at = new Date();
+    const [failure] = await t.db
+      .insert(schema.reconciliationResults)
+      .values({
+        ...target,
+        accountId: null,
+        source: 'manual',
+        actorId: null,
+        passed: false,
+        checkedAt: at,
+        ledgerCursor: 0,
+        findings: [{ code: 'account_balance', expected: '1', actual: '0' }],
+        facts: {},
+      })
+      .returning();
+    await t.db.insert(schema.reconciliationHolds).values({
+      ...target,
+      failureResultId: failure!.id,
+      startedAt: at,
+    });
+    await expectOperation(marketId, { state: 'fault', fault: 'ledger_hold', trialRequired: true });
+  });
 
   it('reads an unprepared market and empty overview without allocating, repairing or defaulting N', async () => {
     const market = await createMarket(t.db);
@@ -225,12 +377,13 @@ describe.skipIf(!hasTestInfra)('private current MM metrics (integration)', () =>
   });
 
   it('reports a damaged market as incomplete without writing an audit or hiding it as zero risk', async () => {
-    const { market } = await createOpenedMarket(t.db);
+    const { market } = await createOpenedMarket(t.db, { m15Rules: true });
     const funds = await findLedgerAccount(t.db, {
       kind: 'market_maker_funds',
       marketId: market.id,
     });
     await damageActualCoinForTest(funds!.id, 1n);
+    await expectOperation(market.id, { state: 'fault', fault: 'assets', trialRequired: true });
     const before = await facts();
     const response = await get(detailPath(market.id));
     expect(response.statusCode, response.body).toBe(200);

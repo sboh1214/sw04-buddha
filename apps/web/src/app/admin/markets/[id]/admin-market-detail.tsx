@@ -122,7 +122,6 @@ import { MarketConflictPanel } from './market-conflict-panel';
 import { MarketCancelPanel } from './market-cancel-panel';
 import { MarketLiquidityPanel } from './market-liquidity-panel';
 import { MarketMakerPanel } from './market-maker-panel';
-import { MarketMakerMetricsPanel } from './market-maker-metrics-panel';
 import { MarketNewsPanel } from './market-news-panel';
 import { MarketRecommendationPanel } from './market-recommendation-panel';
 import { MarketJudgementPanel } from './market-judgement-panel';
@@ -237,9 +236,9 @@ export function AdminMarketDetail({ id }: { id: string }) {
           and prefixed as the panels are — its dialog names the market it was opened on. */}
       <MarketOperationsSettings key={`operations-${data.id}`} market={data} />
       <MarketLiquidityPanel key={`liquidity-${data.id}`} market={data} />
-      <MarketMakerPanel key={`maker-${data.id}`} marketId={data.id} />
-      <MarketMakerControlsPanel key={`maker-controls-${data.id}`} market={data} />
-      <MarketMakerMetricsPanel key={`maker-metrics-${data.id}`} marketId={data.id} />
+      <MarketMakerPanel key={`maker-${data.id}`} marketId={data.id}>
+        <MarketMakerControlsPanel market={data} />
+      </MarketMakerPanel>
       {/* 판정 (#152, ADR-0103): keyed and prefixed as the 질문 검토 card is — its form and dialogs name
           the market and the registration they were opened on. First of the panels: from the close
           on, the judgement is what the market waits for. `readAt` judges 'before the scheduled

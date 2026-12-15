@@ -31,6 +31,7 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot, type MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerPeriodMetrics } from './market-maker-period-metrics.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
+import { readAdminMarketMakerOperation } from './market-maker-operation.js';
 import {
   readBotOrderTtlSeconds,
   readMarketMakerStageSettings,
@@ -312,7 +313,10 @@ export async function readMarketMakerMetrics(
   if (!market) return null;
   const asOf = await clockTimestamp(tx);
   const book = await readLiveBook(tx, marketId);
+  const risk = await riskOf(tx, market, await readStagePolicy(tx, registry, asOf), book);
+  const runtime = await readMarketMakerRuntime(tx, marketId);
   return {
+    ...(await readAdminMarketMakerOperation(tx, market, runtime, asOf, { riskKind: risk.kind })),
     marketId: market.id,
     title: market.title,
     status: market.status,
@@ -320,7 +324,7 @@ export async function readMarketMakerMetrics(
     period: await readMarketMakerPeriodMetrics(tx, market, asOf),
     configVersion: market.currentLiquidityVersion,
     openedVersion: market.openedLiquidityVersion,
-    risk: await riskOf(tx, market, await readStagePolicy(tx, registry, asOf), book),
+    risk,
     depth: {
       bot: depth(book.filter((o) => !o.owner.human)),
       human: depth(book.filter((o) => o.owner.human)),
@@ -407,14 +411,16 @@ export async function readMarketMakerMetricsPage(
   const data: AdminMarketMakerMetricsListItem[] = [];
   for (const market of rows.slice(0, query.limit)) {
     const runtime = await readMarketMakerRuntime(tx, market.id);
+    const risk = await riskOf(tx, market, policy, await readLiveBook(tx, market.id));
     data.push({
+      ...(await readAdminMarketMakerOperation(tx, market, runtime, asOf, { riskKind: risk.kind })),
       marketId: market.id,
       title: market.title,
       status: market.status,
       asOf: asOf.toISOString(),
       configVersion: market.currentLiquidityVersion,
       openedVersion: market.openedLiquidityVersion,
-      risk: await riskOf(tx, market, policy, await readLiveBook(tx, market.id)),
+      risk,
       runtime: runtime
         ? { desiredEnabled: runtime.desiredEnabled, state: runtime.state, reason: runtime.reason }
         : null,

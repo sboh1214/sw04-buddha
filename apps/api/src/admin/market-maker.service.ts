@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  clockTimestamp,
   ledgerHeldMarketIds,
+  readAdminMarketMakerOperation,
   readMarketMakerOpenAttempt,
   readMarketMakerRuntime,
   schema,
@@ -11,6 +13,7 @@ import {
   MARKET_MAKER_STAGE_SETTINGS,
   marketMakerStageSettings,
   ORDER_ACCEPTING_SETTING,
+  runsM15Rules,
   type AdminMarketMaker,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
@@ -82,6 +85,9 @@ export class AdminMarketMakerService {
     else if (!runtime.desiredEnabled) blockers.push('disabled');
     return {
       marketId,
+      ...(await readAdminMarketMakerOperation(tx, market, runtime, await clockTimestamp(tx), {
+        marked: runsM15Rules(liquidity.current),
+      })),
       config: liquidity.current,
       openedVersion: liquidity.openedVersion,
       runtime:

@@ -15,6 +15,9 @@ import {
 } from '@chakra-ui/react';
 import { formatCoin } from '@buddha/shared';
 import NextLink from 'next/link';
+import type { ReactNode } from 'react';
+import { MakerOperation } from '../../market-makers/maker-operation';
+import { MarketMakerMetricsPanel } from './market-maker-metrics-panel';
 import { copy } from '@/copy';
 import { useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
 import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_MAKER_RECALL_ANCHOR } from '@/lib/admin-operations';
@@ -130,7 +133,13 @@ function MarketMakerRecall({
   );
 }
 
-export function MarketMakerFacts({ data }: { data: AdminMarketMaker }) {
+export function MarketMakerFacts({
+  data,
+  showOperation = true,
+}: {
+  data: AdminMarketMaker;
+  showOperation?: boolean;
+}) {
   const { runtime, lastOpenAttempt: opening } = data;
   const versions = [
     [copy.marketMakerCurrentVersion, data.config?.version],
@@ -144,16 +153,26 @@ export function MarketMakerFacts({ data }: { data: AdminMarketMaker }) {
           <Text>{copy.marketMakerNoRuntime}</Text>
         ) : (
           <>
-            <Badge
-              alignSelf="start"
-              colorPalette={
-                runtime.state === 'error' ? 'red' : runtime.state === 'ready' ? 'green' : 'orange'
-              }
-              data-testid="market-maker-state"
-            >
-              {MARKET_MAKER_STATE_LABEL[runtime.state]}
-            </Badge>
-            {runtime.reason && <Text fontSize="sm">{marketMakerReason(runtime.reason)}</Text>}
+            {data.operation ? (
+              showOperation && <MakerOperation operation={data.operation} runtime={runtime} />
+            ) : (
+              <>
+                <Badge
+                  alignSelf="start"
+                  colorPalette={
+                    runtime.state === 'error'
+                      ? 'red'
+                      : runtime.state === 'ready'
+                        ? 'green'
+                        : 'orange'
+                  }
+                  data-testid="market-maker-state"
+                >
+                  {MARKET_MAKER_STATE_LABEL[runtime.state]}
+                </Badge>
+                {runtime.reason && <Text fontSize="sm">{marketMakerReason(runtime.reason)}</Text>}
+              </>
+            )}
             {BigInt(runtime.generation) > BigInt(runtime.completedGeneration) && (
               <Text fontSize="sm" data-testid="market-maker-pending">
                 {copy.marketMakerPending}
@@ -165,7 +184,11 @@ export function MarketMakerFacts({ data }: { data: AdminMarketMaker }) {
       <Stack gap="2" data-testid="market-maker-readiness">
         <Text fontWeight="medium">{copy.marketMakerCurrentConditions}</Text>
         {data.readiness.blockers.length === 0 ? (
-          <Text fontSize="sm">{copy.marketMakerNoBlockers}</Text>
+          <Text fontSize="sm">
+            {data.operation?.state || data.operation?.trialRequired
+              ? copy.marketMakerNoOtherBlockers
+              : copy.marketMakerNoBlockers}
+          </Text>
         ) : (
           data.readiness.blockers.map((blocker) => (
             <Text key={blocker} fontSize="sm">
@@ -265,8 +288,29 @@ export function MarketMakerFacts({ data }: { data: AdminMarketMaker }) {
   );
 }
 
-export function MarketMakerPanel({ marketId }: { marketId: string }) {
+/** A single operation display across the execution and metrics snapshots.
+ * A failed execution refresh must not mask a fault reported by metrics. */
+export function MarketMakerPanel({
+  marketId,
+  children,
+}: {
+  marketId: string;
+  children?: ReactNode;
+}) {
   const query = useAdminMarketMaker(marketId);
+  return (
+    <>
+      <ExecutionPanel query={query} />
+      {children}
+      <MarketMakerMetricsPanel
+        marketId={marketId}
+        showOperation={!query.data?.operation || query.isRefetchError}
+      />
+    </>
+  );
+}
+
+function ExecutionPanel({ query }: { query: ReturnType<typeof useAdminMarketMaker> }) {
   return (
     <Card.Root data-testid="market-maker-panel">
       <Card.Body gap="4">
@@ -300,7 +344,9 @@ export function MarketMakerPanel({ marketId }: { marketId: string }) {
                 </Alert.Content>
               </Alert.Root>
             )}
-            {query.data && <MarketMakerFacts data={query.data} />}
+            {query.data && (
+              <MarketMakerFacts data={query.data} showOperation={!query.isRefetchError} />
+            )}
           </>
         )}
       </Card.Body>

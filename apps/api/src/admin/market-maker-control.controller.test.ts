@@ -116,6 +116,45 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     },
   };
 
+  it('shows a manual stop without requiring trial supply on all marked admin views (#418)', async () => {
+    const legacyId = marketId;
+    marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
+      .market.id;
+    const stopped = await approve((await request()).request.id);
+    expect(stopped.statusCode, stopped.body).toBe(200);
+    const manual = { state: 'manual_stop', trialRequired: false, fault: null };
+    expect(data(stopped).marketMaker.operation).toEqual(manual);
+    const read = async (url: string) => {
+      const response = await t.app.inject({
+        method: 'GET',
+        url,
+        headers: { cookie: asker.cookie },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response;
+    };
+    const url = `/api/v1/admin/markets/${marketId}/market-maker`;
+    for (const route of [url, `${url}/metrics`]) {
+      expect((await read(route)).json<{ data: { operation: unknown } }>().data.operation).toEqual(
+        manual,
+      );
+    }
+    const rows = (await read('/api/v1/admin/market-makers')).json<{
+      data: { marketId: string; operation?: unknown }[];
+    }>().data;
+    expect(rows.find((row) => row.marketId === marketId)?.operation).toEqual(manual);
+    const legacy = rows.find((row) => row.marketId === legacyId);
+    expect(legacy).toBeDefined();
+    expect(legacy).not.toHaveProperty('operation');
+    const resumed = await approve((await request({ action: 'resume' })).request.id);
+    expect(resumed.statusCode, resumed.body).toBe(200);
+    expect(data(resumed).marketMaker.operation).toEqual({
+      state: null,
+      trialRequired: false,
+      fault: null,
+    });
+  });
+
   it('fixes inputs, applies once after independent approval and publishes only committed book changes', async () => {
     await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
     const before = await ledgerSupply(t.db);

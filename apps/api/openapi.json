@@ -41882,6 +41882,13 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "operation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminMarketMakerOperation"
+              }
+            ]
+          },
           "config": {
             "nullable": true,
             "allOf": [
@@ -42299,6 +42306,42 @@
           "recall",
           "recallAttempt",
           "lastOpenAttempt"
+        ],
+        "additionalProperties": false
+      },
+      "AdminMarketMakerOperation": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "protected",
+              "trial",
+              "manual_stop",
+              "fault",
+              "ended"
+            ]
+          },
+          "fault": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "retry_exhausted",
+              "assets",
+              "ledger_hold",
+              "ledger_failure",
+              "execution_failed"
+            ]
+          },
+          "trialRequired": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "fault",
+          "trialRequired"
         ],
         "additionalProperties": false
       },
@@ -44807,6 +44850,13 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "operation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminMarketMakerOperation"
+              }
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -45261,6 +45311,13 @@
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "operation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdminMarketMakerOperation"
+              }
+            ]
           },
           "title": {
             "type": "string"

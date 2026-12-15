@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { adminMarketMakerOperationSchema } from './admin-market-maker.js';
 import { coinAmountSchema } from './api/coin-amount.js';
 import { marketStatusSchema, releaseSettingStatusSchema, marketResultSchema } from './enums.js';
 import { cursorQuerySchema } from './api/pagination.js';
@@ -72,6 +73,7 @@ const concentrationSide = z.object({
 export const adminMarketMakerMetricsSchema = z
   .object({
     marketId: z.uuid(),
+    operation: adminMarketMakerOperationSchema.optional(),
     title: z.string(),
     status: marketStatusSchema,
     asOf: z.iso.datetime(),

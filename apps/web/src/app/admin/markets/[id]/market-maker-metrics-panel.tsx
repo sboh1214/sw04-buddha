@@ -23,10 +23,18 @@ import {
   MetricsFields,
 } from '../../market-makers/metrics-facts';
 import { MakerPeriodFacts } from '../../market-makers/period-facts';
+import { MakerOperation } from '../../market-makers/maker-operation';
 
-export function MarketMakerMetricsFacts({ data }: { data: AdminMarketMakerMetrics }) {
+export function MarketMakerMetricsFacts({
+  data,
+  showOperation = true,
+}: {
+  data: AdminMarketMakerMetrics;
+  showOperation?: boolean;
+}) {
   return (
     <Stack gap="5" data-testid="market-maker-current-metrics">
+      {showOperation && data.operation && <MakerOperation operation={data.operation} />}
       <Text fontSize="sm">
         {copy.makerMetricsAsOf}: {formatKst(data.asOf)}
       </Text>
@@ -44,7 +52,13 @@ export function MarketMakerMetricsFacts({ data }: { data: AdminMarketMakerMetric
   );
 }
 
-export function MarketMakerMetricsPanel({ marketId }: { marketId: string }) {
+export function MarketMakerMetricsPanel({
+  marketId,
+  showOperation = true,
+}: {
+  marketId: string;
+  showOperation?: boolean;
+}) {
   const query = useMarketMakerMetrics(marketId);
   return (
     <Card.Root data-testid="market-maker-metrics-panel">
@@ -79,7 +93,9 @@ export function MarketMakerMetricsPanel({ marketId }: { marketId: string }) {
                 </Alert.Content>
               </Alert.Root>
             )}
-            {query.data && <MarketMakerMetricsFacts data={query.data} />}
+            {query.data && (
+              <MarketMakerMetricsFacts data={query.data} showOperation={showOperation} />
+            )}
           </>
         )}
       </Card.Body>
