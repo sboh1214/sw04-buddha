@@ -408,7 +408,7 @@ export function scheduleTickRefresh(
     client,
     async (read) => {
       const state = client.getQueryState<CachedSeries>(key);
-      if (!state || state.status === 'error') return;
+      if (!state?.data) return;
       const interval = tickRefreshInterval(state.data, range, currentCount());
       if (!interval) return;
       elapsed += step;

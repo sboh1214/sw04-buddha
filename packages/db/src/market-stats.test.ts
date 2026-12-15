@@ -294,6 +294,11 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
         SELECT fill_id::text AS id FROM fill_realizations ORDER BY fill_id
       `);
       expect(realized.rows.map((row) => row.id)).toEqual(ids);
+      const keys = await t.db.execute<{ key: string }>(sql`
+        SELECT event_key AS key FROM notification_keys WHERE user_id=${seller}
+        AND event_key IN ('fill:9007199254740992', 'fill:9007199254740993') ORDER BY event_key
+      `);
+      expect(keys.rows.map((row) => row.key)).toEqual(ids.map((id) => 'fill:' + id));
       await expectSound(done);
     });
 
