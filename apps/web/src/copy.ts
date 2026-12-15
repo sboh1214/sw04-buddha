@@ -2767,7 +2767,8 @@ export const copy = {
   adminRelatedLinkedAt: '연결',
   adminRelatedUnlink: '연결 해제',
   adminRelatedUnlinkTitle: '관련 시장 연결을 해제합니다',
-  adminRelatedUnlinkBody: '해제하면 두 시장의 상세에서 서로 보이지 않습니다. 계속할까요?',
+  adminRelatedUnlinkBody:
+    '직접 연결을 해제해도 대표 주제가 같으면 관련 시장에 계속 보일 수 있습니다. 해제할까요?',
   adminRelatedUnlinked: '관련 시장 연결을 해제했습니다.',
   adminRelatedSearchLabel: '연결할 시장 찾기',
   adminRelatedSearchPlaceholder: '시장 제목의 일부',

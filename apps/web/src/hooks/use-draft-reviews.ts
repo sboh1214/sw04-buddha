@@ -73,7 +73,7 @@ export function refreshDraftReviewMarket(
     review.status === market.status
   )
     return;
-  return client.invalidateQueries({ queryKey, exact: true });
+  return client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
 }
 
 export function useDraftReviewer({ operator, runId, marketId }: ReviewerTarget) {

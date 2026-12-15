@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { lockMarket, readCategorySelectability, schema, type Db } from '@buddha/db';
 import {
-  feedUrlOnDomain,
   INT4_MAX,
   renderSeriesDraft,
   type AddSeriesOccurrenceBody,
@@ -17,6 +16,7 @@ import {
   type UpdateSeriesRuleBody,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
+import { publicUrl } from '@buddha/shared/public-http';
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { isDeepStrictEqual } from 'node:util';
 import { ZodError } from 'zod';
@@ -182,12 +182,15 @@ async function checkReferences(
   if (!source) throw missing('Source');
   if (source.categoryId !== null && source.categoryId !== row.categoryId)
     throw fieldError('sourceId', 'Source belongs to another category', 'category mismatch');
-  if (!feedUrlOnDomain(rule.primarySource.url, source.domain))
+  try {
+    publicUrl(rule.primarySource.url, source.domain);
+  } catch {
     throw fieldError(
       'rule',
-      'Primary source URL is outside the registered domain',
-      'domain mismatch',
+      'Use a public source URL on the registered domain',
+      'invalid source URL',
     );
+  }
 }
 
 // Calendar edits replace the source links under the event row lock and advance updatedAt.
@@ -448,7 +451,9 @@ export class SeriesAdminService {
       const rule = await ruleOf(tx, row, period.ruleVersion);
       await checkReferences(tx, row, rule);
       await checkSchedules(tx, row, [period]);
-      const draft = await this.marketAdmin.createIn(tx, adminId, render(rule, row, period));
+      // No fetch on a series write. An empty probe map flags every unverified URL.
+      const body = render(rule, row, period);
+      const draft = await this.marketAdmin.createIn(tx, adminId, body, new Map());
       const now = strictlyAfter(await clockTimestamp(tx), row.updatedAt);
       await tx
         .update(occurrences)
@@ -481,15 +486,21 @@ export class SeriesAdminService {
     return this.db.transaction(async (tx) => {
       const row = await lockSeries(tx, id, body.expectedRevision);
       await ensureReviewsComplete(tx, row);
-      // Pin only drafts and markets in review. Market edits and approvals must wait until
-      // their content versions have been captured. No market is edited by this write.
-      const drafts = await tx
-        .select({ id: markets.id })
+      // A scheduled market can return to draft while we wait for another row.
+      // Lock it too, then decide eligibility from the locked versions.
+      const candidates = await tx
+        .select({ id: markets.id, status: markets.status })
         .from(occurrences)
         .innerJoin(markets, eq(markets.id, occurrences.marketId))
-        .where(and(eq(occurrences.seriesId, row.id), inArray(markets.status, ['draft', 'review'])))
+        .where(
+          and(
+            eq(occurrences.seriesId, row.id),
+            inArray(markets.status, ['draft', 'review', 'scheduled']),
+          ),
+        )
         .orderBy(asc(markets.id))
         .for('share', { of: markets });
+      const drafts = candidates.filter(({ status }) => status === 'draft' || status === 'review');
       await requireAdmin(tx, adminId);
       await checkReferences(tx, row, body.rule);
       if (isDeepStrictEqual(await ruleOf(tx, row), body.rule))

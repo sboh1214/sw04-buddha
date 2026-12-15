@@ -2,16 +2,19 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AdminMarket, type AdminTheme, type AdminThemeMarket, api } from '@/lib/api';
 import { marketKey, relatedMarketsKey, watchlistPagesKey } from '@/lib/market-keys';
+import { TrailingGate } from '@/lib/market-live';
 import {
   HOME_THEMES_KEY,
   THEME_LIST_KEY,
   marketThemesKey,
+  refreshThemeCountsOnStatus,
   refreshThemeResultsOnStatus,
   themeKey,
   themeMarketsKey,
   themeResultsKey,
 } from '@/lib/themes';
-import { applyMarket } from './use-admin-markets';
+import { adminMarketKey, applyMarket } from './use-admin-markets';
+import { invalidateAfterSeedOpening } from './use-admin-seed-opening';
 import {
   ADMIN_FEATURED_THEMES_KEY,
   ADMIN_THEMES_KEY,
@@ -125,6 +128,7 @@ function heldClient() {
     marketThemesKey(MARKET_ID),
     themeMarketsKey(ID),
     marketKey(MARKET_ID),
+    adminMarketKey(MARKET_ID),
     relatedMarketsKey(MARKET_ID),
     watchlistPagesKey({}),
     ADMIN_THEMES_KEY,
@@ -165,6 +169,7 @@ describe('what an admin theme write marks', () => {
     for (const key of [
       themeMarketsKey(ID),
       marketKey(MARKET_ID),
+      adminMarketKey(MARKET_ID),
       relatedMarketsKey(MARKET_ID),
       watchlistPagesKey({}),
     ]) {
@@ -190,10 +195,19 @@ describe('what an admin theme write marks', () => {
       themeKey(ID),
       HOME_THEMES_KEY,
       marketKey(MARKET_ID),
+      adminMarketKey(MARKET_ID),
       relatedMarketsKey(MARKET_ID),
       watchlistPagesKey({}),
     ]) {
       expect(invalidated(key), JSON.stringify(key)).toBe(true);
+    }
+  });
+
+  it('refreshes theme counts, cards and home eligibility after bulk opening', async () => {
+    const { queryClient, invalidated } = heldClient();
+    await invalidateAfterSeedOpening(queryClient);
+    for (const key of [HOME_THEMES_KEY, themeKey(ID), themeMarketsKey(ID)]) {
+      expect(invalidated(key)).toBe(true);
     }
   });
 
@@ -218,6 +232,31 @@ describe('what an admin theme write marks', () => {
 
 describe('what a market status event marks (realtime-provider.tsx)', () => {
   const OTHER_ID = '5d2f2a38-91f3-4c3e-8a7e-1f1c0d6f0a11';
+
+  it.each(['draft', 'review', 'scheduled', 'open'] as const)(
+    'coalesces count, card and home reads when many markets become %s',
+    async (status) => {
+      vi.useFakeTimers();
+      const { queryClient, invalidated } = heldClient();
+      const gate = new TrailingGate(1000);
+      const calls = vi.spyOn(queryClient, 'invalidateQueries');
+      try {
+        refreshThemeCountsOnStatus(queryClient, 'closed', gate);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(calls).not.toHaveBeenCalled();
+        for (let i = 0; i < 25; i++) refreshThemeCountsOnStatus(queryClient, status, gate);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(calls).toHaveBeenCalledTimes(3);
+        for (const key of [HOME_THEMES_KEY, themeKey(ID), themeMarketsKey(ID)]) {
+          expect(invalidated(key)).toBe(true);
+        }
+      } finally {
+        gate.cancel();
+        queryClient.clear();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('marks every theme’s results when a market’s result is confirmed, paid or settled', async () => {
     // THEME_RESULT_STATUSES (ADR-0093 decision 3, the #174 row): 결과 확정·지급 중·지급 완료.

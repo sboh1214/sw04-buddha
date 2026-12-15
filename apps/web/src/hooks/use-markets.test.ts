@@ -62,6 +62,7 @@ import {
   orderBookQueryOptions,
   relatedMarketsInfiniteQueryOptions,
   scheduleMarketBaselineRefresh,
+  scheduleSuggestionRefresh,
   scheduledMarketsInfiniteQueryOptions,
 } from './use-markets';
 
@@ -846,6 +847,33 @@ describe('a detail’s suggestions (#445)', () => {
     expect(spy).toHaveBeenCalledExactlyOnceWith('/api/v1/markets/{id}/suggestions', {
       params: { path: { id: ID } },
     });
+  });
+
+  it('reads omitted peers even with frequent card writes, only while visible', async () => {
+    vi.useFakeTimers();
+    const client = getQueryClient();
+    const queryKey = relatedMarketsKey(ID);
+    const refetch = vi.spyOn(client, 'refetchQueries');
+    const stop = scheduleSuggestionRefresh(client, ID.toUpperCase());
+    try {
+      for (let i = 0; i < 6; i++) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        client.setQueryData(queryKey, { pages: [{ items: [{ ...otherCard, tradeCount: i }] }] });
+      }
+      expect(refetch).toHaveBeenCalledTimes(2);
+      expect(refetch).toHaveBeenCalledWith(
+        { queryKey, exact: true, type: 'active' },
+        { cancelRefetch: false },
+      );
+      focusManager.setFocused(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(refetch).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+      client.clear();
+    }
   });
 
   it('hands the section the page the detail read on the server, without a request', async () => {

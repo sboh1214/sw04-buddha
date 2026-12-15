@@ -10,13 +10,15 @@ import {
 import {
   seriesDetailSchema,
   seriesListSchema,
+  type AdminMarket,
   type CreateSeriesBody,
   type SeriesDetail,
   type SeriesRule,
+  type UpdateMarketBody,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
 import { asc, eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
@@ -61,9 +63,10 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
   let actor: TestUser;
   let fields: WithoutExpectedAccount<CreateSeriesBody>;
   let event: typeof calendarEvents.$inferSelect;
+  const sourceProbe = vi.fn((url: string) => Promise.resolve(url !== rule.primarySource.url));
 
   beforeAll(async () => {
-    t = await createTestApp();
+    t = await createTestApp({ sourceProbe });
   });
   afterAll(async () => {
     await t?.close();
@@ -96,6 +99,7 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
 
   beforeEach(async () => {
     await t.reset();
+    sourceProbe.mockClear();
     actor = await signUpTestUser(t);
     await grant(actor);
     await completeOnboarding(t.db, { userId: actor.id });
@@ -182,7 +186,7 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
       .where(eq(adminActions.targetType, 'series'))
       .orderBy(asc(adminActions.createdAt));
   const stored = async () => (await t.db.select().from(markets))[0]!;
-  async function patchDraft(value: SeriesDetail, patch: { title: string } | { tags: string[] }) {
+  async function patchDraft(value: SeriesDetail, patch: WithoutExpectedAccount<UpdateMarketBody>) {
     const res = await t.app.inject({
       method: 'PATCH',
       url: '/api/v1/admin/markets/' + value.occurrences[0]!.marketId!,
@@ -250,6 +254,27 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
     expect(await t.db.select().from(schema.seriesRuleVersions)).toEqual([]);
     expect(await logs()).toEqual([]);
+  });
+
+  it('refuses a private hostname even on the registered domain', async () => {
+    const [source] = await t.db
+      .insert(allowedSources)
+      .values({
+        name: '내부 공지',
+        domain: 'stats.internal',
+        kind: 'official',
+        method: 'rss',
+        expectedIntervalMinutes: 60,
+        enabled: false,
+      })
+      .returning();
+    const result = await send('POST', '', {
+      ...fields,
+      sourceId: source!.id,
+      rule: { ...rule, primarySource: { name: '내부 자료', url: 'https://stats.internal/report' } },
+    });
+    expect(result.statusCode, result.body).toBe(400);
+    expect(await t.db.select().from(schema.series)).toEqual([]);
   });
 
   it('activates only a confirmed schedule and records the three checks, pause, resume and terminal end', async () => {
@@ -411,6 +436,58 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     expect(await t.db.select().from(allowedSources)).toMatchObject([{ enabled: false }]);
   });
 
+  it('warns on every unverified source at creation and on a title-only revision without probing', async () => {
+    const original = await draft();
+    const id = original.occurrences[0]!.marketId!;
+    const warning = {
+      check: 'sourceUnreachable',
+      severity: 'warning',
+      passed: false,
+      details: ['primarySource'],
+    };
+    const runs = () =>
+      t.db
+        .select()
+        .from(schema.marketValidationRuns)
+        .where(eq(schema.marketValidationRuns.marketId, id))
+        .orderBy(asc(schema.marketValidationRuns.contentVersion));
+    expect((await runs())[0]!.checks).toContainEqual(warning);
+    expect(sourceProbe).not.toHaveBeenCalled();
+
+    // Only the ordinary PATCH probes. Its failed primary must stay flagged and the
+    // successful fallback and evidence cannot vouch for the next content version.
+    await patchDraft(original, {
+      fallbackSources: [{ name: '대체 출처', url: 'https://www.bok.or.kr/portal/statistics' }],
+      fallbackCondition: '주요 출처가 발표하지 않으면 전환한다.',
+      backgroundLinks: ['https://www.bok.or.kr/portal/news'],
+    });
+    expect(sourceProbe).toHaveBeenCalledTimes(3);
+    expect((await runs())[1]!.checks).toContainEqual(warning);
+    sourceProbe.mockClear();
+    const changed = await detail(
+      edit(original, '/rule', { rule: { ...rule, title: revised.title } }),
+      200,
+    );
+    await detail(review(changed, 'apply'));
+    const unverified = {
+      ...warning,
+      details: ['primarySource', 'fallbackSources.0', 'backgroundLinks.0'],
+    };
+    const storedRuns = await runs();
+    expect(storedRuns.map(({ contentVersion }) => contentVersion)).toEqual([1, 2, 3]);
+    expect(storedRuns[2]!.checks).toContainEqual(unverified);
+    const result = await t.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/markets/' + id,
+      headers: { cookie: actor.cookie },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json<{ data: AdminMarket }>().data.review.validation?.checks).toContainEqual(
+      unverified,
+    );
+    expect(sourceProbe).not.toHaveBeenCalled();
+  });
+
   it.each(['apply', 'reject'] as const)(
     'requires a decision to %s a pending change on the original draft',
     async (action) => {
@@ -520,6 +597,43 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
       yesCondition: '2030-06-01부터 2030-06-30까지 인하 결정이 한 건 이상이면 YES',
       noCondition: edited.noCondition,
     });
+  });
+
+  it('queues a rule change after a concurrent scheduled-to-draft transition commits', async () => {
+    const active = await activate();
+    const { market } = await createScheduledMarket(t.db, {
+      createdBy: actor.id,
+      categoryId: fields.categoryId,
+    });
+    await t.db
+      .update(schema.seriesOccurrences)
+      .set({ marketId: market.id })
+      .where(eq(schema.seriesOccurrences.id, active.occurrences[0]!.id));
+    const holder = await t.db.$client.connect();
+    let pending: Request;
+    try {
+      await holder.query('BEGIN');
+      await holder.query(
+        "UPDATE markets SET status = 'draft', lead_close_gap_minutes = NULL WHERE id = $1",
+        [market.id],
+      );
+      pending = edit(active, '/rule', { rule: revised });
+      await waitForLockWaiter(holder, 'rule change behind the reverting market');
+      await holder.query('COMMIT');
+    } catch (error) {
+      await holder.query('ROLLBACK');
+      throw error;
+    } finally {
+      holder.release();
+    }
+    const changed = await detail(pending, 200);
+    expect(changed.occurrences).toMatchObject([
+      {
+        marketStatus: 'draft',
+        pendingRuleVersion: 2,
+        pendingContentVersion: market.contentVersion,
+      },
+    ]);
   });
 
   it.each(['review', 'scheduled'] as const)(

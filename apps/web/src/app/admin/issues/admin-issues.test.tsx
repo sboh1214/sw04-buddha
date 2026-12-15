@@ -328,6 +328,14 @@ describe('urgent requests and issue details (#443)', () => {
     expect(byTestId(html, 'urgent-result-' + id)?.text).toContain(copy.adminIssueNoApprovedArticle);
   });
 
+  it('refreshes once when a later receipt read links an archived article', () => {
+    const tracker = urgentCompletionTracker();
+    const archived = { ...complete, reason: 'archive_pending' as const, results: [] };
+    expect(tracker.hasNewCompletion([archived])).toBe(false);
+    expect(tracker.hasNewCompletion([complete])).toBe(true);
+    expect(tracker.hasNewCompletion([complete])).toBe(false);
+  });
+
   it('ignores historical completions and refreshes once after an active request completes', () => {
     const tracker = urgentCompletionTracker();
     const old = { ...complete, id: item.id };

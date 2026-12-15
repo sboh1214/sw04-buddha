@@ -9,7 +9,7 @@ import {
   api,
   unwrap,
 } from '@/lib/api';
-import { MARKETS_KEY, MARKET_KEY, WATCHLIST_PAGES_KEY } from '@/lib/market-keys';
+import { ADMIN_MARKET_KEY, MARKETS_KEY, MARKET_KEY, WATCHLIST_PAGES_KEY } from '@/lib/market-keys';
 import { HOME_THEMES_KEY, THEMES_KEY } from '@/lib/themes';
 
 /**
@@ -103,6 +103,7 @@ function invalidatePublicThemes(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: THEMES_KEY }),
     queryClient.invalidateQueries({ queryKey: MARKETS_KEY }),
     queryClient.invalidateQueries({ queryKey: MARKET_KEY }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_MARKET_KEY }),
     queryClient.invalidateQueries({ queryKey: WATCHLIST_PAGES_KEY }),
   ]);
 }
