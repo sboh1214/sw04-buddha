@@ -26,7 +26,13 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { damageActualCoinForTest, withLedgerGuardsOff } from './test/ledger.js';
-import { closeTestMarket, openOrderIntake, passMarketClose, tradeOnce } from './test/orders.js';
+import {
+  closeTestMarket,
+  openOrderIntake,
+  passMarketClose,
+  placeTestOrder,
+  tradeOnce,
+} from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
 
 const ordinary = { state: null, trialRequired: false, fault: null };
@@ -204,11 +210,17 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
     'keeps a held immutable Coin discrepancy out of totals after the market becomes %s',
     async (status) => {
       const marketId = await opened();
+      await openOrderIntake(t.db, {
+        adminId: (await createUser(t.db, { role: 'admin' })).user.id,
+      });
       if (status === 'closed') {
-        await openOrderIntake(t.db, {
-          adminId: (await createUser(t.db, { role: 'admin' })).user.id,
-        });
         await tradeOnce(t.db, marketId);
+      } else {
+        // A ledger hold keeps the resting order even through cancellation.
+        const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
+        expect(await placeTestOrder(t.db, { marketId, ownerId, qty: 1 })).toMatchObject({
+          kind: 'placed',
+        });
       }
       await driftTogether(marketId);
       expect((await audit(marketId)).result.passed).toBe(false);
