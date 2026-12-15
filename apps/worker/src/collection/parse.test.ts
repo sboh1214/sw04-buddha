@@ -182,6 +182,37 @@ describe('feed extraction', () => {
     expect(() => rss(atom.replace('news/', 'x'.repeat(2049) + '/'))).toThrow(/^invalid_content$/);
   });
 
+  it('requires text outside bare links even when the adapter skips HTML parsing', () => {
+    const link = 'https://notice.example.org/full';
+    for (const body of [
+      link,
+      'HTTPS://example.org',
+      '//example.org/full',
+      'www.example.org',
+      `(${link}) · ${link}`,
+    ]) {
+      expect(() => api([{ ...item, body }])).toThrow(/^invalid_content$/);
+      expect(() =>
+        rss(`<rss><channel><item><title>발표</title><link>123</link>
+        <description>${body}</description><pubDate>${publishedAt}</pubDate></item></channel></rss>`),
+      ).toThrow(/^invalid_content$/);
+      expect(() =>
+        rss(`<feed><entry><title>발표</title><link href="123"/>
+        <published>${publishedAt}</published><content type="text">${body}</content></entry></feed>`),
+      ).toThrow(/^invalid_content$/);
+    }
+    expect(() => api([{ ...item, body: `<a href="/1">원문</a> ${link}` }])).toThrow(
+      /^invalid_content$/,
+    );
+    expect(() =>
+      emergency(
+        `<article><h1>발표</h1><time datetime="${publishedAt}"></time><p>${link}</p></article>`,
+      ),
+    ).toThrow(/^invalid_content$/);
+    const body = `원문 ${link} 에서 발표를 확인했습니다.`;
+    expect(api([{ ...item, body }])[0]?.body).toBe(body);
+  });
+
   it('rejects navigation as a feed body and preserves link text within article prose', () => {
     const link = '<a href="/full">원문</a>';
     const rssPage = (description: string) =>

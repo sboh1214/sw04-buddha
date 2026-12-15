@@ -180,6 +180,15 @@ function plain(value?: string): string {
   return required(value).replace(/\s+/g, ' ');
 }
 
+// We never follow article links. An unmarked URL is no more evidence than a link
+// label, including in Atom text content which never passes through an HTML parser.
+function prose(value?: string): string {
+  const body = plain(value);
+  const outsideLinks = body.replace(/(?:https?:\/\/|\/\/|www\.)\S+/giu, ' ');
+  if (!/[\p{L}\p{N}]/u.test(outsideLinks)) invalid();
+  return body;
+}
+
 // Decode only an HTML field. Text from an HTML or XHTML tree is already decoded.
 function htmlFragment(html: string | undefined, count: Count, field: 'title' | 'body'): string {
   const value = required(html);
@@ -189,7 +198,7 @@ function htmlFragment(html: string | undefined, count: Count, field: 'title' | '
   if (field === 'body') {
     // A feed never follows a link. Its label can be part of a sentence, but cannot be the body.
     const links = elements.filter((node) => node.tagName === 'a');
-    if (links.length) required(visible(root, new Set(links)).text);
+    if (links.length) prose(visible(root, new Set(links)).text);
   }
   return text;
 }
@@ -200,7 +209,7 @@ function article(fields: Fields, base: string): Article {
   return {
     url: new URL(required(fields.url), base).href,
     title: plain(fields.title),
-    body: plain(fields.body),
+    body: prose(fields.body),
     publishedAt: publication(fields.publishedAt),
   };
 }
@@ -308,7 +317,7 @@ function xmlText(
 }
 
 function xmlBody(node: Xml): string | undefined {
-  required(xmlText(node, 'prose'));
+  prose(xmlText(node, 'prose'));
   return xmlText(node, 'markup');
 }
 
@@ -538,7 +547,7 @@ export function parseEmergency(document: Document): Article {
       }
       if (['a', 'ul', 'ol', 'dl', 'header', 'time'].includes(node.tagName)) excluded.add(node);
     }
-    required(visible(main, excluded).text);
+    prose(visible(main, excluded).text);
     return {
       url: document.url,
       title: plain(title),
