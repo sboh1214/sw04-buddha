@@ -1534,7 +1534,7 @@ export const copy = {
   adminMarketReviewScreenDetail: '시장 상세 보기',
   adminMarketReviewPreview: '사용자 노출 미리보기',
   adminMarketReviewPreviewHint:
-    '회원 화면의 카드·배경·규칙을 그대로 보입니다. 개장 전 시장의 카드는 체결 없음으로 보입니다.',
+    '회원 화면의 카드와 YES·NO 설명, 배경, 규칙을 그대로 보입니다. 개장 전 시장의 카드는 체결 없음으로 보입니다.',
   // 근거 칸: 질문의 근거 자료가 들어올 자리다. 관리자가 배경에 적은 근거 링크는 미리보기의 배경에 있다.
   adminMarketReviewEvidence: '근거',
   adminMarketReviewEvidenceEmpty: '이 질문에 모은 근거 자료가 없습니다.',
@@ -2540,6 +2540,19 @@ export const copy = {
   marketTradeCount: '거래 수',
   marketTraderCount: '참여자 수',
   marketVolume: '거래량',
+  marketShare: '공유',
+  marketShareCopied: '시장 링크를 복사했습니다.',
+  marketShareFailed: '시장 링크를 공유하지 못했습니다. 주소창의 링크를 복사해 주세요.',
+  marketTradingClose: '거래 마감',
+  marketRuleClose: '규칙상 거래 마감',
+  marketJudgementAt: '판정 예정',
+  marketFinalCheckBy: '최종 확인 기한',
+  marketCoreRules: '핵심 규칙',
+  marketJudgementSource: '판정 출처',
+  marketPayoutCriteria: '지급·정산 기준',
+  marketCorrectContract: '정답 계약당',
+  marketIncorrectContract: '오답 계약당',
+  marketVoidContract: '무효(VOID) 시 YES·NO 계약당',
   marketOpenAt: '연 시각',
   marketResolvedResult: '결과',
   // 결과 확정 시각: 잠정 결과가 이의 기한을 지나 확정된 순간 — 판정 이의가 잡아 두었으면 마지막 기각 뒤(#175)

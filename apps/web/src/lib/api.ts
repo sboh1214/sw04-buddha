@@ -85,6 +85,8 @@ export type RedeemCouponBody = components['schemas']['RedeemCouponBody'];
 export type Market = components['schemas']['Market'] & {
   /** Client-only: a newer status event is waiting for its public history REST snapshot. */
   judgingRecordStale?: boolean;
+  /** Client-only: the public detail returned NOT_FOUND after this row was read. */
+  publicReadRejected?: boolean;
 };
 /** A list row — `GET /markets` and `GET /admin/markets` — and what a market card draws. */
 export type MarketSummary = components['schemas']['MarketSummary'];

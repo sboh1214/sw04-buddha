@@ -17,6 +17,7 @@ import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import { BackgroundSection } from '@/components/market/live-background-section';
 import { MarketCard } from '@/components/market/market-card';
+import { CoreRules, MarketExplanations } from '@/components/market/core-rules';
 import { RulesSection } from '@/components/market/rules-section';
 import { copy } from '@/copy';
 import { useAdminMarket } from '@/hooks/use-admin-markets';
@@ -83,9 +84,8 @@ export function MarketReviewScreen({ id }: { id: string }) {
  * The screen for a market in hand: its title, status and the way to its admin detail, then two
  * columns from `lg` on — one below the other on a narrower screen, the preview first (ADR-0225 I-2:
  * what the member will see is read before it is decided):
- * - 사용자 노출 미리보기 and the 내용 버전 it shows: the member screen's own `MarketCard`, 배경
- *   (`BackgroundSection`) and 규칙 (`RulesSection`), drawn from the stored row — the 규칙 area holds
- *   the rules a 핵심 규칙 card will sum up (P64) and the 전체 규칙 below them (ADR-0225 I-3).
+ * - 사용자 노출 미리보기 and the 내용 버전 it shows: the member screen's own `MarketCard`,
+ *   YES/NO explanations, 핵심 규칙, 배경 and 전체 규칙, drawn from the stored row (ADR-0225 I-3).
  * - 근거 (a place for the evidence a later issue collects), 자동 검증, 운영 설정 with the 예정 개장
  *   시각, 카테고리 and 태그, and the 승인 칸 (`MarketReviewPanel`, moved from the admin detail).
  * Each panel is keyed by the market, as on the detail, so a dialog never names the next market.
@@ -186,7 +186,7 @@ function BackLink() {
 /**
  * 사용자 노출 미리보기 (N07 §9): the member screen's components, never a copy of them — the card as
  * the home grid draws it but not a link (`interactive={false}`: a market not yet public has no
- * page), then 배경 and 규칙 as the member's detail draws them. The admin layout holds the screen at
+ * page), then explanations and rules as the member's detail draws them. The admin layout holds the screen at
  * KST, so no time shows a second 판정 기준 시간대 line, as in the edit form's preview.
  */
 function PreviewColumn({ market }: { market: AdminMarket }) {
@@ -209,8 +209,10 @@ function PreviewColumn({ market }: { market: AdminMarket }) {
         titleAs="h4"
         data-testid="market-review-preview-card"
       />
+      <MarketExplanations market={market} testId="market-review-preview-explanation" />
       {/* `h4` as the card's title: under the preview's `h3`, so the panels on the right stay
           the screen's and are never filed under 규칙 by a heading outline (A-M4-31). */}
+      <CoreRules market={market} testId="market-review-preview-core" headingAs="h4" />
       <BackgroundSection market={market} testId="market-review-preview-background" headingAs="h4" />
       {/* Its own id: a test reaching `market-rules` means the public detail's. */}
       <RulesSection market={market} data-testid="market-review-preview-rules" headingAs="h4" />

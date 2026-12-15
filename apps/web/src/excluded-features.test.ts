@@ -111,8 +111,16 @@ const COPY_ALLOWANCES: readonly {
   key: CopyKey;
   feature: ExcludedFeatureId;
   words: readonly string[];
+  exact?: string;
   reason: string;
 }[] = [
+  {
+    key: 'marketPayoutCriteria',
+    feature: 'replaced-term',
+    words: ['정산 기준'],
+    exact: '지급·정산 기준',
+    reason: 'Only the full payout heading for contract rules (M15-D16, ADR-0240).',
+  },
   ...(
     ['ledgerTypeDeposit', 'ledgerTypePaymentCancel', 'ledgerTypePaymentCancelReversal'] as const
   ).map((key) => ({
@@ -222,6 +230,7 @@ function copyHits(key: string, value: string) {
       !COPY_ALLOWANCES.some(
         (allowance) =>
           allowance.key === key &&
+          (allowance.exact === undefined || allowance.exact === value) &&
           allowance.feature === hit.feature &&
           allowance.words.includes(hit.match),
       ),
@@ -666,6 +675,24 @@ describe('excluded features on screens (#113)', () => {
       describeHits(`copy.${key}`, value, copyHits(key, value)),
     );
     expect(hits).toEqual([]);
+  });
+
+  it('allows only the exact payout heading in its dedicated key (#457)', () => {
+    expect(copy.marketPayoutCriteria).toBe('지급·정산 기준');
+    expect(copyHits('marketPayoutCriteria', copy.marketPayoutCriteria)).toEqual([]);
+    for (const text of [
+      '정산 기준',
+      '지급 및 정산 기준',
+      '지급·정산 기준 안내',
+      '새 지급·정산 기준',
+    ]) {
+      expect(copyHits('marketPayoutCriteria', text).map((hit) => hit.feature)).toContain(
+        'replaced-term',
+      );
+    }
+    expect(copyHits('marketVolume', copy.marketPayoutCriteria).map((hit) => hit.feature)).toContain(
+      'replaced-term',
+    );
   });
 
   it('allows copy only where an allowance is still needed', () => {

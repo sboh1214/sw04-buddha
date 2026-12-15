@@ -21,7 +21,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Route } from 'next';
 import NextLink from 'next/link';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
+import { SummaryFacts } from '@/components/market/core-rules';
 import { MarketJudgingRecord } from '@/components/market/market-judging-record';
+import { MarketShareButton } from '@/components/market/market-share-button';
 import { CountdownBadge } from '@/components/market/countdown-badge';
 import { MyPosition } from '@/components/market/my-position';
 import { OrderBookSection } from '@/components/market/order-book';
@@ -59,6 +61,7 @@ import {
   ORDER_COLUMN_TOP,
   type PersonalAreaView,
   type SharedSection,
+  canShareMarket,
   copyDisplay,
   copyTestId,
   delta24h,
@@ -176,6 +179,7 @@ export interface MarketDetailProps {
    * (`copyTestId`): the two widths draw them in different places (`DETAIL_SLOTS`).
    */
   question: ReactNode;
+  coreRules: ReactNode;
   background: Record<DetailWidth, ReactNode>;
   rules: Record<DetailWidth, ReactNode>;
   /**
@@ -196,6 +200,7 @@ export function MarketDetail({
   marketId,
   now,
   question,
+  coreRules,
   background,
   rules,
   related,
@@ -228,50 +233,59 @@ export function MarketDetail({
   // key, and the list alone decides where it goes.
   const sections: Record<SharedSection, ReactNode> = {
     summary: (
-      <Stack gap="4" data-testid="market-summary">
-        {/* A failed REFETCH keeps the row that is already drawn — the numbers on screen are
+      <>
+        <Stack gap="4" data-testid="market-summary">
+          {/* A failed REFETCH keeps the row that is already drawn — the numbers on screen are
             simply the last ones that arrived, which is what the notice says; a NOT_FOUND says the
             market is not public any more (#78: sent back to a draft). */}
-        <MarketRefreshAlert market={market} />
-        <Stack gap="3">
-          {data !== undefined && <MarketHeaderRow market={data} now={now} />}
-          {question}
-        </Stack>
-        {data === undefined ? (
-          market.isLoadingError ? (
-            <Stack gap="2" align="flex-start">
-              <Alert.Root status="error" role="alert">
-                <Alert.Indicator />
-                <Alert.Content>
-                  <Alert.Description>{copy.errUnknown}</Alert.Description>
-                </Alert.Content>
-              </Alert.Root>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  void market.refetch();
-                }}
-              >
-                {copy.retry}
-              </Button>
-            </Stack>
+          <MarketRefreshAlert market={market} />
+          <Stack gap="3">
+            {data !== undefined && (
+              <MarketHeaderRow
+                market={data}
+                now={now}
+                shareable={canShareMarket(data, market.error)}
+              />
+            )}
+            {question}
+          </Stack>
+          {data === undefined ? (
+            market.isLoadingError ? (
+              <Stack gap="2" align="flex-start">
+                <Alert.Root status="error" role="alert">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Description>{copy.errUnknown}</Alert.Description>
+                  </Alert.Content>
+                </Alert.Root>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void market.refetch();
+                  }}
+                >
+                  {copy.retry}
+                </Button>
+              </Stack>
+            ) : (
+              // A sibling skeleton, never a wrapper: `loading` defaults to true, so a Skeleton
+              // AROUND the header would hide it for good.
+              <Skeleton height="48" />
+            )
           ) : (
-            // A sibling skeleton, never a wrapper: `loading` defaults to true, so a Skeleton
-            // AROUND the header would hide it for good.
-            <Skeleton height="48" />
-          )
-        ) : (
-          <>
-            <MarketSummary market={data} />
-            <StatusNotice market={data} now={now} />
-            {/* The '#이름' chips (#17), each its tag's search: the first of the two lines of links
+            <>
+              <MarketSummary market={data} />
+              <StatusNotice market={data} now={now} />
+              {/* The '#이름' chips (#17), each its tag's search: the first of the two lines of links
                 out at the end of 요약, the themes' after it (market-tags.tsx). */}
-            <MarketTags tags={data.tags} />
-          </>
-        )}
-        {themes}
-      </Stack>
+              <MarketTags tags={data.tags} />
+            </>
+          )}
+          {themes}
+        </Stack>
+        {coreRules}
+      </>
     ),
     chart: (
       <Box minW="0">
@@ -542,7 +556,15 @@ function OrderColumnBody() {
  * of a market before its close the question moves down once when the watch state lands (accepted:
  * 146-12 puts it near the watch button).
  */
-function MarketHeaderRow({ market, now }: { market: Market; now?: number }) {
+function MarketHeaderRow({
+  market,
+  now,
+  shareable,
+}: {
+  market: Market;
+  now?: number;
+  shareable: boolean;
+}) {
   const categories = useCategories();
   const trail = categoryBreadcrumb(
     categories.data,
@@ -577,9 +599,10 @@ function MarketHeaderRow({ market, now }: { market: Market; now?: number }) {
           (ADR-0061 decision 3) — where ADR-0064 put it and the owner kept it from this PR's
           screenshots (owner decision 2026-10-17). Client-only state behind a placeholder, so this
           row's HTML is the same for every visitor (watch-button.tsx). */}
-        <Box ms="auto">
+        <HStack ms="auto" gap="1">
+          {shareable && <MarketShareButton slug={market.slug} title={market.title} />}
           <WatchButton marketId={market.id} />
-        </Box>
+        </HStack>
       </HStack>
       {/* 가격 변동 알림 (#146, ADR-0183 I-13): under the row, right-aligned under 관심 등록 (146-12
           '관심 버튼 가까이'), for a watcher of a market before its close — nothing for anybody else,
@@ -594,7 +617,7 @@ export function MarketRefreshAlert({
   market,
 }: {
   market: {
-    data: { judgingRecordStale?: boolean } | undefined;
+    data: Pick<Market, 'judgingRecordStale' | 'publicReadRejected'> | undefined;
     isRefetchError: boolean;
     error: unknown;
     isFetching: boolean;
@@ -602,15 +625,21 @@ export function MarketRefreshAlert({
   };
 }) {
   const data = market.data;
-  if (data === undefined || (!market.isRefetchError && !data.judgingRecordStale)) return null;
+  if (
+    data === undefined ||
+    (!market.isRefetchError && !data.judgingRecordStale && !data.publicReadRejected)
+  )
+    return null;
   return (
     <Alert.Root status="warning" role="status" data-testid="market-detail-refresh-failed">
       <Alert.Indicator />
       <Alert.Content>
         <Alert.Description>
-          {market.isRefetchError ? marketRefreshNotice(market.error) : copy.judgingRecordStale}
+          {market.isRefetchError || data.publicReadRejected
+            ? marketRefreshNotice(market.error, data)
+            : copy.judgingRecordStale}
         </Alert.Description>
-        {data.judgingRecordStale && (
+        {(data.judgingRecordStale || data.publicReadRejected) && (
           <Button
             size="sm"
             variant="outline"
@@ -646,6 +675,7 @@ function MarketSummary({ market }: { market: Market }) {
         delta24hPp={delta24h(market)}
         lastFillAt={market.lastFillAt}
       />
+      <SummaryFacts market={market} />
 
       <HStack gap="4" flexWrap="wrap" fontSize="sm" color="fg.muted">
         <Text whiteSpace="nowrap" data-testid="market-detail-volume">

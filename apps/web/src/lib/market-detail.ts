@@ -279,8 +279,19 @@ export function personalAreaView(session: {
  * `market:status` the screen does not apply (`applyStatus`) and which its refetch then meets — and
  * otherwise the row is simply the last one read.
  */
-export function marketRefreshNotice(error: unknown): string {
-  return isApiError(error, 'NOT_FOUND') ? copy.marketNoLongerPublic : copy.marketRefreshFailed;
+export function marketRefreshNotice(
+  error: unknown,
+  market: Pick<Market, 'publicReadRejected'> = {},
+): string {
+  return canShareMarket(market, error) ? copy.marketRefreshFailed : copy.marketNoLongerPublic;
+}
+
+/** Preserve a withdrawal across transient errors until the detail is public again. */
+export function canShareMarket(
+  market: Pick<Market, 'publicReadRejected'>,
+  error: unknown,
+): boolean {
+  return !market.publicReadRejected && !isApiError(error, 'NOT_FOUND');
 }
 
 /**
@@ -444,6 +455,10 @@ export const MD_UP_MEDIA_QUERY = system.breakpoints.up('md').replace(/^@media\s+
  */
 const FOCUS_RING_EXTENT_PX = 4;
 
+// Text and card heights can end on fractional pixels. A scroll rounded to a whole CSS
+// pixel must still leave the entire outside ring above the fixed purchase bar (#457).
+const SCROLL_ROUNDING_PX = 1;
+
 /**
  * The page's `scroll-padding-bottom` below md while an open market's 매수 bar is drawn: the band the
  * bar and the tab bar under it cover — their two heights and the home-indicator inset both stand
@@ -456,7 +471,7 @@ const FOCUS_RING_EXTENT_PX = 4;
  * the way the browser scrolls one that is off screen.
  */
 export const ORDER_ENTRY_SCROLL_PADDING = `calc(${String(
-  BOTTOM_TABS_HEIGHT_PX + ORDER_ENTRY_BAR_HEIGHT_PX + FOCUS_RING_EXTENT_PX,
+  BOTTOM_TABS_HEIGHT_PX + ORDER_ENTRY_BAR_HEIGHT_PX + FOCUS_RING_EXTENT_PX + SCROLL_ROUNDING_PX,
 )}px + env(safe-area-inset-bottom))`;
 
 /**

@@ -84,6 +84,14 @@ function makeQueryClient() {
     queryCache: new QueryCache({
       onError: (error, query) => {
         noteMoreFailure(error, query.state.fetchMeta);
+        // A scheduled market may have returned to draft. Later network failures replace
+        // the error, but only another public detail response can restore sharing. A socket
+        // patch spreads the held row, while a successful GET brings a new, unmarked row.
+        if (query.queryKey[0] === MARKET_KEY[0] && isApiError(error, 'NOT_FOUND')) {
+          const held = query.state.data as Market | undefined;
+          if (held && !held.publicReadRejected)
+            query.setState({ data: { ...held, publicReadRejected: true } });
+        }
       },
     }),
     mutationCache: new MutationCache({ onError: (error) => afterRestricted(client, error) }),
