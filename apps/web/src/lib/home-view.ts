@@ -122,16 +122,11 @@ export function watchlistViewFilters(filters: WatchlistViewFilters): WatchlistFi
   };
 }
 
-/**
- * The filters of the home's 개장 예정 section (ADR-0210, owner answer D-1 of 2026-12-05, amending
- * ADR-0061 decision 1 item 13 and ADR-0065), or `undefined` where the URL's view has none. Every
- * category view of the public list has one — 전체, a top-level category and a leaf alike — with the
- * view's category and never its order (`scheduledListFilters`); the 관심 시장 view has none: it is
- * the member's watched open markets, and its HTML carries nothing of anyone's (#37). The page's
- * prefetch and the section itself (app/scheduled-market-list.tsx) both ask here.
- */
+/** Scheduled markets follow settlements on the unfiltered public home only (#456). */
 export function scheduledSectionFilters(filters: HomeFilters): ScheduledListFilters | undefined {
-  return isWatchlistView(filters) ? undefined : scheduledListFilters(filters);
+  return isWatchlistView(filters) || filters.category !== undefined
+    ? undefined
+    : scheduledListFilters(filters);
 }
 
 /**

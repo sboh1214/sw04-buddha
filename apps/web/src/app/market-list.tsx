@@ -10,91 +10,18 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
 import { useMarketSocket } from '@/hooks/use-market-socket';
-import { useMarkets } from '@/hooks/use-markets';
 import { useWatchlist } from '@/hooks/use-watchlist';
 import { rowAnchor } from '@/lib/datetime';
-import {
-  isWatchlistView,
-  listEmptyMessage,
-  watchlistViewFilters,
-  watchlistViewLoginPath,
-} from '@/lib/home-view';
-import { type HomeFilters, type MarketFilters, type WatchlistViewFilters } from '@/lib/market-keys';
+import { listEmptyMessage, watchlistViewFilters, watchlistViewLoginPath } from '@/lib/home-view';
+import { type WatchlistViewFilters } from '@/lib/market-keys';
 import { type MarketPage } from '@/lib/market-live';
 import { refreshFailed, sessionListSection } from '@/lib/query-client';
-
-/**
- * The home grid (PLAN 11.3): one `MarketCard` per row, live. Two sources, one per view of the URL
- * (ADR-0065): the public open markets of `GET /markets` (`PublicMarketList`), or the caller's
- * watched open markets of `GET /me/watchlist` when 관심 시장 is on (`WatchlistViewList`). Both draw
- * the same grid (`MarketGrid`). The public list's 개장 예정 section below it, outside it, is
- * `ScheduledMarketList` (app/scheduled-market-list.tsx, ADR-0210).
- *
- * `filters` arrives as a prop and is passed to the hook untouched, so the public list reads the
- * very entry the server dehydrated — the first paint costs no request, which is half of AC 2. The
- * 관심 시장 view has no such entry and must not: the watchlist is nobody's but the member's (#37),
- * so it is never fetched on the server (`PRIVATE_QUERY_ROOTS`) and the HTML of `/?watchlist=1`
- * is the same placeholder grid for every visitor; the list loads once the session is known.
- *
- * `useMarketSocket(rows.map(...))` subscribes every card that is on screen, which is the other
- * half of AC 1: the provider writes `market:tick` into every `['markets', …]` and
- * `['watchlist', 'pages', …]` page with one `setQueriesData`, this component re-renders, and no
- * card ever issues a request for an event. The room set follows the rows, so 더 보기 extends the
- * subscription and a filter change drops the markets that left the screen (the provider
- * refcounts, so a market the detail screen also holds is not unsubscribed under it).
- *
- * A-M3-31: a market whose close time has passed but is still `open` is NOT filtered out here. It
- * keeps its place in the list and its `CountdownBadge` reads 마감됨 — hiding it would make a
- * market that a reader can still open in another tab vanish from the page it was on, and the
- * server is the one that decides the close. The server `now` is what lets that badge
- * say 마감됨 in the HTML rather than one frame after hydration.
- */
 
 /**
  * Six placeholders at a tile's height (~230px, spec: Kalshi's card): two full rows of the
  * three-across grid at the content width, three of two — enough to hold the fold's height.
  */
 const SKELETON_ROWS = [0, 1, 2, 3, 4, 5];
-
-export interface MarketListProps {
-  /** The SAME object the page put in the cache key; never re-derived from the URL here. */
-  filters: HomeFilters;
-  /**
-   * The instant the countdowns measure against — the server's own read time, carried down from
-   * the page. Absent (a prefetch that failed, or the 관심 시장 view, which the server never
-   * reads), each badge shows the absolute close time until it has mounted rather than inventing
-   * a clock of its own.
-   */
-  now?: number;
-  'data-testid'?: string;
-}
-
-export function MarketList({
-  filters,
-  now,
-  'data-testid': testId = 'market-list',
-}: MarketListProps) {
-  return isWatchlistView(filters) ? (
-    <WatchlistViewList filters={filters} testId={testId} />
-  ) : (
-    <PublicMarketList filters={filters} now={now} testId={testId} />
-  );
-}
-
-function PublicMarketList({
-  filters,
-  now,
-  testId,
-}: {
-  filters: MarketFilters;
-  now: number | undefined;
-  testId: string;
-}) {
-  const markets = useMarkets(filters);
-  return (
-    <MarketGrid list={markets} now={now} emptyMessage={listEmptyMessage(filters)} testId={testId} />
-  );
-}
 
 /**
  * 관심 시장 on: the caller's watched OPEN markets of the URL's category, in the URL's order
@@ -104,7 +31,13 @@ function PublicMarketList({
  * item 12) that comes back to this view. Its empty state is its own: watched markets may exist and
  * have ended, which MY still lists.
  */
-function WatchlistViewList({ filters, testId }: { filters: WatchlistViewFilters; testId: string }) {
+export function WatchlistViewList({
+  filters,
+  testId,
+}: {
+  filters: WatchlistViewFilters;
+  testId: string;
+}) {
   const watchlist = useWatchlist(watchlistViewFilters(filters));
   const rows = watchlist.data?.pages.flatMap((page) => page.items) ?? [];
   if (sessionListSection(watchlist, rows.length).body === 'signedOut') {
@@ -163,6 +96,7 @@ export interface CardList {
  */
 export function MarketGrid({
   list,
+  visibleRows,
   now,
   emptyMessage,
   errorMessage = copy.errUnknown,
@@ -172,6 +106,8 @@ export function MarketGrid({
   testId,
 }: {
   list: CardList;
+  /** Home sections can hide duplicates without dropping a subscription or skipping a cursor. */
+  visibleRows?: MarketPage['items'];
   now: number | undefined;
   /**
    * The empty rung's message. Absent only where the caller draws the grid with a card in it and
@@ -194,7 +130,8 @@ export function MarketGrid({
   idPrefix?: string;
   testId: string;
 }) {
-  const rows = list.data?.pages.flatMap((page) => page.items) ?? [];
+  const loaded = list.data?.pages.flatMap((page) => page.items) ?? [];
+  const rows = visibleRows ?? loaded;
   /**
    * Which rows may keep the server's `now` as their countdown anchor (`rowAnchor`): the ones the
    * SERVER rendered, and only while the list still holds its answer for them. A card 더 보기
@@ -203,7 +140,17 @@ export function MarketGrid({
    * before anchoring existed.
    */
   const serverRowCount = list.data?.pages[0]?.items.length ?? 0;
-  useMarketSocket(rows.map((row) => row.id));
+  useMarketSocket(loaded.map((row) => row.id));
+  if (
+    !rows.length &&
+    !list.hasNextPage &&
+    !list.isPending &&
+    !list.isLoadingError &&
+    !refreshFailed(list) &&
+    !emptyMessage &&
+    !emptyAction
+  )
+    return null;
 
   return (
     <Stack gap="4" data-testid={testId}>
@@ -238,7 +185,7 @@ export function MarketGrid({
             {copy.retry}
           </Button>
         </Stack>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !list.hasNextPage ? (
         <>
           {emptyMessage !== undefined && (
             <EmptyState message={emptyMessage} data-testid={`${idPrefix}-empty`} />
@@ -247,16 +194,18 @@ export function MarketGrid({
         </>
       ) : (
         <>
-          <Grid templateColumns={MARKET_GRID_COLUMNS} gap="4" data-testid={`${idPrefix}-grid`}>
-            {rows.map((row, index) => (
-              <MarketCard
-                key={row.id}
-                market={row}
-                now={rowAnchor(index, serverRowCount, list.dataUpdatedAt, now)}
-                titleAs={cardTitleAs}
-              />
-            ))}
-          </Grid>
+          {rows.length > 0 && (
+            <Grid templateColumns={MARKET_GRID_COLUMNS} gap="4" data-testid={`${idPrefix}-grid`}>
+              {rows.map((row, index) => (
+                <MarketCard
+                  key={row.id}
+                  market={row}
+                  now={rowAnchor(index, serverRowCount, list.dataUpdatedAt, now)}
+                  titleAs={cardTitleAs}
+                />
+              ))}
+            </Grid>
+          )}
           {list.hasNextPage && (
             <>
               <LoadMoreFailed

@@ -31,6 +31,8 @@ import {
   marketSchema,
   marketSlugSchema,
   marketSuggestionsSchema,
+  homeMarketsQuerySchema,
+  homeMarketsSchema,
   marketSummarySchema,
   myFillSchema,
   myFillsQuerySchema,
@@ -200,6 +202,36 @@ const position = {
 };
 
 describe('read DTOs', () => {
+  it('bounds each home section and exposes only the public market summary (#456)', () => {
+    const sections = { featured: [], closing: [], settled: [] };
+    expect(homeMarketsSchema.parse(sections)).toEqual(sections);
+    for (const [name, limit] of [
+      ['featured', 3],
+      ['closing', 6],
+      ['settled', 4],
+    ] as const) {
+      const cards = Array.from({ length: limit }, () => ({ ...summary, createdBy: 'private' }));
+      const parsed = homeMarketsSchema.parse({ ...sections, [name]: cards });
+      expect(parsed[name]).toEqual(cards.map(() => summary));
+      expect(
+        homeMarketsSchema.safeParse({ ...sections, [name]: [...cards, summary] }).success,
+      ).toBe(false);
+    }
+    expect(homeMarketsQuerySchema.parse({})).toEqual({});
+    expect(homeMarketsQuerySchema.parse({ category: 'stocks' })).toEqual({ category: 'stocks' });
+    expect(homeMarketsQuerySchema.safeParse({ category: '' }).success).toBe(false);
+    expect(marketListQuerySchema.parse({ tradableOnly: '1' })).toMatchObject({
+      status: 'open',
+      tradableOnly: '1',
+    });
+    for (const query of [
+      { tradableOnly: '0' },
+      { tradableOnly: '1', status: 'all' },
+      { tradableOnly: '1', ids: [marketId] },
+    ])
+      expect(marketListQuerySchema.safeParse(query).success).toBe(false);
+  });
+
   it('keeps best asks optional on cards, with only two independent Coin prices (#453)', () => {
     expect(marketSummarySchema.parse(summary)).not.toHaveProperty('bestAsks');
     for (const bestAsks of [

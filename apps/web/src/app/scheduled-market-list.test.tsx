@@ -59,7 +59,7 @@ const draw = (filters: HomeFilters, seed?: { category?: string; pages: MarketPag
 
 /**
  * The home's 개장 예정 section as drawn (ADR-0210, owner answer D-1 of 2026-12-05): below the open
- * grid and outside it, on every category view of the public list and never in the 관심 시장 view,
+ * grid and outside it, on the unfiltered public home and never in the 관심 시장 view,
  * by 마감 임박, with 더 보기 — and nothing at all while it holds no card. What it asks for and under
  * which key is market-keys.test.ts's and use-markets.test.ts's; the e2e (home.spec.ts) finds a
  * market it scheduled in it.
@@ -87,8 +87,8 @@ describe('ScheduledMarketList', () => {
 
   it('keeps the open grid’s test ids to the open grid: its own rungs carry their own', () => {
     const html = draw(
-      { sort: 'closing', category: 'economy' },
-      { category: 'economy', pages: pagesOf([scheduled(FIRST, '첫 시장')], 'cursor-0') },
+      { sort: 'closing' },
+      { pages: pagesOf([scheduled(FIRST, '첫 시장')], 'cursor-0') },
     );
     expect(byTestId(html, 'scheduled-markets-grid')).toBeDefined();
     // A cursor: 더 보기 is offered, under the section's own id.
@@ -98,16 +98,12 @@ describe('ScheduledMarketList', () => {
     }
   });
 
-  it('reads the category of the view, a leaf or a top-level slug, and never its order', () => {
-    const seed = { category: 'housing', pages: pagesOf([scheduled(FIRST, '첫 시장')]) };
+  it('never leaks a cached section into a category or a leaf (#456)', () => {
+    const pages = pagesOf([scheduled(FIRST, '첫 시장')]);
     for (const sort of ['recommended', 'volume', 'newest', 'closing'] as const) {
-      expect(
-        byTestId(draw({ sort, category: 'housing' }, seed), `market-card-${FIRST}`),
-        sort,
-      ).toBeDefined();
+      expect(draw({ sort, category: 'housing' }, { category: 'housing', pages })).toBe('');
+      expect(draw({ sort, category: 'economy' }, { pages })).toBe('');
     }
-    // Another category's entry is not this view's.
-    expect(draw({ sort: 'recommended', category: 'economy' }, seed)).toBe('');
   });
 
   it('draws nothing while it holds no card: none scheduled, or its read still out', () => {

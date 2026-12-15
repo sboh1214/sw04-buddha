@@ -16,6 +16,7 @@ import {
 import {
   CATEGORIES_QUERY_KEY,
   DEFAULT_MARKET_FILTERS,
+  homeMarketsKey,
   marketsKey,
   relatedMarketsKey,
 } from '@/lib/market-keys';
@@ -257,12 +258,19 @@ describe('applyMarket', () => {
     const { queryClient, unsubscribe } = await loadedDetail();
     try {
       queryClient.setQueryData(marketFillsKey(ID), []);
+      queryClient.setQueryData(homeMarketsKey(DEFAULT_MARKET_FILTERS), {
+        pages: [],
+        pageParams: [],
+      });
       queryClient.setQueryData([...ADMIN_MARKETS_KEY, 'draft'], []);
 
       await applyMarket(queryClient, ID, opened);
 
       expect(queryClient.getQueryData(marketFillsKey(ID))).toEqual([]);
       expect(queryClient.getQueryState(marketFillsKey(ID))?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(homeMarketsKey(DEFAULT_MARKET_FILTERS))?.isInvalidated).toBe(
+        true,
+      );
       expect(queryClient.getQueryState([...ADMIN_MARKETS_KEY, 'draft'])?.isInvalidated).toBe(true);
     } finally {
       unsubscribe();

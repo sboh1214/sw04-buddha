@@ -4146,6 +4146,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home-markets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public home sections in one snapshot. Up to three featured markets (all categories only), six others closing within 24 hours, and four settled within seven days. At most six tradable markets in scope leaves featured and closing empty. */
+        get: operations["listHomeMarkets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/markets": {
         parameters: {
             query?: never;
@@ -4153,7 +4170,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Markets by status (default open; all is every public status), never draft or in review, optionally by category and a search (q: a title partial match, case-insensitive, or a tag of exactly that name, case and spaces aside); sorted recommended (24-hour volume, then the latest opening; the default), volume (all-time volume, then the latest opening; both sort keys leave out fills approved as abnormal, while each row's volumeCoin still counts them), newest (latest opening) or closing (soonest close; with all or an ended status, the markets not closed yet (scheduled, open, paused) first and then the ended ones, latest close first). With ids (repeated, 1 to 50 uuids), those markets instead: every public status, in the order named, a repeated id once, one page with no cursor; a draft, in-review or unknown id is left out, never NOT_FOUND. status, sort and limit do not apply to ids; category, q and cursor beside it are a VALIDATION_ERROR */
+        /** Markets by status (default open; all is every public status), never draft or in review, optionally by category and a search (q: a title partial match, case-insensitive, or a tag of exactly that name, case and spaces aside); sorted recommended (24-hour volume, then the latest opening; the default), volume (all-time volume, then the latest opening; both sort keys leave out fills approved as abnormal, while each row's volumeCoin still counts them), newest (latest opening) or closing (soonest close; with all or an ended status, the markets not closed yet (scheduled, open, paused) first and then the ended ones, latest close first). With ids (repeated, 1 to 50 uuids), those markets instead: every public status, in the order named, a repeated id once, one page with no cursor; a draft, in-review or unknown id is left out, never NOT_FOUND. status, sort and limit do not apply to ids; category, q and cursor beside it are a VALIDATION_ERROR. tradableOnly=1 requires open status and no ids. It excludes markets at or past close. */
         get: operations["listMarkets"];
         put?: never;
         post?: never;
@@ -8482,6 +8499,11 @@ export type components = {
         HiddenReason: {
             code: components["schemas"]["ReportReason"];
             note: string | null;
+        };
+        HomeMarkets: {
+            closing: components["schemas"]["MarketSummary"][];
+            featured: components["schemas"]["MarketSummary"][];
+            settled: components["schemas"]["MarketSummary"][];
         };
         IssueStageReview: {
             confirmed: boolean;
@@ -32518,6 +32540,47 @@ export interface operations {
             };
         };
     };
+    listHomeMarkets: {
+        parameters: {
+            query?: {
+                category?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["HomeMarkets"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listMarkets: {
         parameters: {
             query?: {
@@ -32528,6 +32591,7 @@ export interface operations {
                 q?: string;
                 sort?: "recommended" | "volume" | "newest" | "closing";
                 status?: "scheduled" | "open" | "paused" | "closed" | "provisional" | "resolved" | "settling" | "settled" | "cancelled" | "all";
+                tradableOnly?: "1";
             };
             header?: never;
             path?: never;

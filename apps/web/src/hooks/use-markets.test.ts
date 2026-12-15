@@ -10,7 +10,9 @@ import {
   partialMatchKey,
 } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Market, type MarketSummary, api } from '@/lib/api';
+import { type HomeMarkets, type Market, type MarketSummary, api } from '@/lib/api';
+import { homeStatusRefresh } from '@/lib/home-markets';
+import { applyCardBookSnapshot } from '@/lib/market-depth-live';
 import {
   DEFAULT_MARKET_FILTERS,
   DEFAULT_SEARCH_FILTERS,
@@ -20,12 +22,14 @@ import {
   type MarketSearch,
   dehydratePublic,
   holdingMarketsKey,
+  homeMarketsKey,
   marketBookKey,
   marketKey,
   marketSearchKey,
   marketsKey,
   relatedMarketsKey,
   scheduledMarketsKey,
+  watchlistPagesKey,
 } from '@/lib/market-keys';
 import {
   type MarketPage,
@@ -47,7 +51,13 @@ import {
   seedHoldingChunk,
   tickRestartsMarket,
 } from '@/lib/market-live';
-import { prefetchRelatedMarkets, prefetchScheduledMarkets } from '@/lib/market-ssr';
+import {
+  homeMarketPages,
+  homeMarketSections,
+  prefetchHomeMarkets,
+  prefetchRelatedMarkets,
+  prefetchScheduledMarkets,
+} from '@/lib/market-ssr';
 import { getQueryClient, restartQueries } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
 import { marketThemesKey } from '@/lib/themes';
@@ -57,11 +67,13 @@ import {
   holdingMarketChunks,
   holdingMarketsQueryOptions,
   holdingMarketsRefetchOnFocus,
+  homeMarketsQueryOptions,
   marketQueryOptions,
   marketSearchInfiniteQueryOptions,
   marketsInfiniteQueryOptions,
   orderBookQueryOptions,
   relatedMarketsInfiniteQueryOptions,
+  scheduleHomeMarketsRefresh,
   scheduleMarketBaselineRefresh,
   scheduleTickRefresh,
   scheduleSuggestionRefresh,
@@ -279,10 +291,16 @@ describe('the request each list sends', () => {
     }
     expect(sent()).toEqual(
       MARKET_SORTS.flatMap((sort) => [
-        { path: '/api/v1/markets', query: { status: 'open', sort } },
+        { path: '/api/v1/markets', query: { status: 'open', tradableOnly: '1', sort } },
         {
           path: '/api/v1/markets',
-          query: { status: 'open', sort, category: 'economy', cursor: 'cursor-1' },
+          query: {
+            status: 'open',
+            tradableOnly: '1',
+            sort,
+            category: 'economy',
+            cursor: 'cursor-1',
+          },
         },
       ]),
     );
@@ -349,6 +367,256 @@ describe('the SSR-seeded list', () => {
       queryClient.clear();
       serverClient.clear();
     }
+  });
+});
+
+describe('compact public home sections (#456)', () => {
+  const sections: HomeMarkets = {
+    featured: [
+      {
+        ...card,
+        bestAsks: { yes: 51, no: 52 },
+        operatorRecommendation: { slot: 1, expiresAt: card.closeAt },
+      },
+    ],
+    closing: [otherCard],
+    settled: [{ ...card, id: THIRD_ID, status: 'settled', resolvedResult: 'YES' }],
+  };
+  const empty: HomeMarkets = { featured: [], closing: [], settled: [] };
+  const filters = DEFAULT_MARKET_FILTERS;
+  const key = homeMarketsKey(filters);
+  const client = getQueryClient();
+  const cleanups: (() => void)[] = [];
+  afterEach(() => {
+    for (const stop of cleanups.splice(0)) stop();
+    client.clear();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    focusManager.setFocused(undefined);
+  });
+
+  it('seeds all three sections once per category with no private data or hydration request', async () => {
+    const server = getQueryClient();
+    const read = vi.fn().mockResolvedValue(sections);
+    await prefetchHomeMarkets(server, { watchlist: true, sort: 'watched' }, read);
+    expect(read).not.toHaveBeenCalled();
+    await prefetchHomeMarkets(server, filters, read);
+    await prefetchHomeMarkets(server, { sort: 'volume' }, read);
+    expect(read).toHaveBeenCalledOnce();
+    server.setQueryData(watchlistPagesKey({}), pagesOf([card]));
+    hydrate(client, dehydratePublic(server));
+    server.clear();
+    expect(client.getQueryCache().getAll()).toHaveLength(1);
+    const observer = new QueryObserver(client, {
+      ...homeMarketsQueryOptions({ sort: 'newest' }),
+      queryFn: read,
+    });
+    cleanups.push(observer.subscribe(() => undefined));
+    expect(observer.getCurrentQuery().queryKey).toEqual(['markets', 'home', {}]);
+    expect(homeMarketSections(client.getQueryData<MarketPages>(key)!)).toEqual(sections);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('does not retry a failed optional SSR read or retain featured cards when moving to a category', async () => {
+    const filters = { sort: 'closing', category: 'economy' } as const;
+    const read = vi.fn().mockRejectedValue(new Error('offline'));
+    await prefetchHomeMarkets(client, filters, read);
+    expect(read).toHaveBeenCalledOnce();
+    expect(dehydratePublic(client).queries).toHaveLength(0);
+    const get = vi.spyOn(api, 'GET').mockResolvedValue({
+      data: { data: empty },
+      response: new Response(),
+    } as never);
+    client.setQueryData(key, homeMarketPages(sections));
+    const observer = new QueryObserver(client, homeMarketsQueryOptions(DEFAULT_MARKET_FILTERS));
+    cleanups.push(observer.subscribe(() => undefined));
+    observer.setOptions(homeMarketsQueryOptions(filters));
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    await observer.refetch({ cancelRefetch: false });
+    expect(get).toHaveBeenCalledOnce();
+    expect(get.mock.calls[0]).toMatchObject([
+      '/api/v1/home-markets',
+      { params: { query: { category: 'economy' } }, signal: expect.any(AbortSignal) as unknown },
+    ]);
+    expect(observer.getCurrentResult().data).toEqual(homeMarketPages(empty));
+    expect(homeMarketsKey(filters)).toEqual(['markets', 'home', { category: 'economy' }]);
+    expect(client.getQueryData(key)).toEqual(homeMarketPages(sections));
+  });
+
+  it('keeps trades and status and rechecks conflicting asks after an overlapping read', async () => {
+    const held = () => homeMarketSections(client.getQueryData<MarketPages>(key)!);
+    const recheck = vi.fn();
+    client.setQueryData(key, homeMarketPages(sections));
+    const first = Promise.withResolvers<MarketPages>();
+    const read = vi.fn(() => first.promise);
+    const observer = new QueryObserver(client, {
+      ...homeMarketsQueryOptions(filters),
+      queryFn: read,
+    });
+    cleanups.push(observer.subscribe(() => undefined));
+    const refreshing = observer.refetch();
+    client.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (pages) =>
+      applyToPages(pages, (row) => applyTick(row, tick())),
+    );
+    const contracts = (['YES', 'NO'] as const).map((outcome) => ({
+      outcome,
+      asks: [],
+      bids: [],
+      bestBidCoin: null,
+      bestAskCoin: outcome === 'YES' ? 65 : 36,
+    }));
+    applyCardBookSnapshot(
+      client,
+      {
+        type: 'market:book',
+        marketId: ID,
+        ts: tick().ts,
+        snapshot: { marketId: ID, marketRejectReason: null, contracts },
+      },
+      [MARKETS_KEY],
+      recheck,
+    );
+    expect(held().featured[0]).toMatchObject({ lastPrice: 63, bestAsks: { yes: 65, no: 36 } });
+    expect(recheck).not.toHaveBeenCalled();
+    client.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (pages) =>
+      applyToPages(pages, (row) => applyStatus(row, statusEvent({ marketId: OTHER_ID }))),
+    );
+    first.resolve(homeMarketPages(sections));
+    await refreshing;
+    // The overlapping section read might already exclude an expired ask (#453).
+    expect(held().featured[0]).toMatchObject({ lastPrice: 63, bestAsks: { yes: 51, no: 52 } });
+    expect(recheck).toHaveBeenCalledExactlyOnceWith(ID);
+    expect(held().closing[0]?.status).toBe('closed');
+    expect(held().settled).toEqual(sections.settled);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('recovers a stale category on return even when a tick renewed its inactive cache', async () => {
+    client.setQueryData(key, homeMarketPages(sections));
+    await client.invalidateQueries({ queryKey: key });
+    client.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (pages) =>
+      applyToPages(pages, (row) => applyTick(row, tick())),
+    );
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    const read = vi.fn(() => Promise.resolve(homeMarketPages(empty)));
+    const observer = new QueryObserver(client, {
+      ...homeMarketsQueryOptions(filters),
+      queryFn: read,
+    });
+    cleanups.push(observer.subscribe(() => undefined));
+    expect(read).toHaveBeenCalledOnce();
+    await observer.refetch({ cancelRefetch: false });
+    expect(observer.getCurrentResult().data).toEqual(homeMarketPages(empty));
+  });
+
+  it('coalesces status changes, refills active grids and marks other categories without reaching search or MY', async () => {
+    vi.useFakeTimers();
+    const gate = homeStatusRefresh(client, 1000);
+    cleanups.push(() => gate.cancel());
+    const inactive = homeMarketsKey({ category: 'other' });
+    client.setQueryData(inactive, homeMarketPages(empty));
+    const search = marketSearchKey({ ...DEFAULT_SEARCH_FILTERS, q: 'rain' });
+    const watch = watchlistPagesKey({});
+    const calls = [key, marketsKey(filters), scheduledMarketsKey({}), search, watch].map(
+      (queryKey) => {
+        client.setQueryData(queryKey, homeMarketPages(empty));
+        const fn = vi.fn(() => Promise.resolve(homeMarketPages(empty)));
+        cleanups.push(
+          new QueryObserver(client, { queryKey, queryFn: fn }).subscribe(() => undefined),
+        );
+        return fn;
+      },
+    );
+    const counts = () => calls.map((fn) => fn.mock.calls.length);
+    gate.arm('paused');
+    gate.arm('settled');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(counts()).toEqual([1, 1, 0, 0, 0]);
+    expect(client.getQueryState(inactive)?.isInvalidated).toBe(true);
+    gate.arm('closed');
+    gate.arm('open');
+    gate.arm('open');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(counts()).toEqual([2, 2, 1, 0, 0]);
+    gate.arm('draft');
+    gate.cancel();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(counts()).toEqual([2, 2, 1, 0, 0]);
+  });
+
+  it('rechecks time windows on a fixed visible cadence even through continuous price updates', async () => {
+    vi.useFakeTimers();
+    const read = vi.fn(() => Promise.resolve(homeMarketPages(empty)));
+    client.setQueryData(key, homeMarketPages(sections));
+    const observer = new QueryObserver(client, {
+      ...homeMarketsQueryOptions(filters),
+      queryFn: read,
+    });
+    cleanups.push(
+      observer.subscribe(() => undefined),
+      scheduleHomeMarketsRefresh(client, filters),
+    );
+    focusManager.setFocused(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).not.toHaveBeenCalled();
+    focusManager.setFocused(true);
+    for (let i = 0; i < 3; i++) {
+      client.setQueriesData<MarketPages>({ queryKey: MARKETS_KEY }, (pages) =>
+        applyToPages(pages, (row) => applyTick(row, tick({ tradeCount: 11 + i }))),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    expect(read).toHaveBeenCalledOnce();
+    expect(observer.getCurrentResult().data).toEqual(homeMarketPages(empty));
+    for (const stop of cleanups.splice(0)) stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('refills a category grid when its last closing card moves back into the combined list', async () => {
+    vi.useFakeTimers();
+    const category = { ...filters, category: 'economy' };
+    const sectionKey = homeMarketsKey(category);
+    const listKey = marketsKey(category);
+    client.setQueryData(sectionKey, homeMarketPages({ ...empty, closing: [otherCard] }));
+    client.setQueryData(listKey, pagesOf([card]));
+    const grid = vi.fn(() => Promise.resolve(pagesOf([card, otherCard])));
+    cleanups.push(
+      new QueryObserver(client, {
+        queryKey: sectionKey,
+        queryFn: () => Promise.resolve(homeMarketPages(empty)),
+      }).subscribe(() => undefined),
+      new QueryObserver(client, { queryKey: listKey, queryFn: grid }).subscribe(() => undefined),
+      scheduleHomeMarketsRefresh(client, category),
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(grid).toHaveBeenCalledOnce();
+    expect(client.getQueryData(listKey)).toEqual(pagesOf([card, otherCard]));
+  });
+
+  it('refreshes the exposed main card only when a poll vacates a slot, keeping valid combined labels', async () => {
+    vi.useFakeTimers();
+    const compact = vi
+      .fn()
+      .mockResolvedValueOnce(homeMarketPages(sections))
+      .mockResolvedValue(homeMarketPages(empty));
+    client.setQueryData(key, homeMarketPages(sections));
+    client.setQueryData(marketsKey(filters), pagesOf(sections.featured));
+    const grid = vi.fn(() => Promise.resolve(pagesOf([card])));
+    cleanups.push(
+      new QueryObserver(client, { queryKey: key, queryFn: compact }).subscribe(() => undefined),
+      new QueryObserver(client, { queryKey: marketsKey(filters), queryFn: grid }).subscribe(
+        () => undefined,
+      ),
+      scheduleHomeMarketsRefresh(client, filters),
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(grid).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(grid).toHaveBeenCalledOnce();
+    expect(client.getQueryData(marketsKey(filters))).toEqual(pagesOf([card]));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(grid).toHaveBeenCalledOnce();
   });
 });
 

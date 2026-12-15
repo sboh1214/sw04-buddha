@@ -157,6 +157,7 @@ describe('publicListQuery', () => {
     for (const sort of MARKET_SORTS) {
       expect(publicListQuery({ ...DEFAULT_MARKET_FILTERS, sort })).toEqual({
         status: HOME_MARKET_STATUS,
+        tradableOnly: '1',
         sort,
       });
     }
@@ -167,12 +168,14 @@ describe('publicListQuery', () => {
     // home does not search (ADR-0066): this PR took `q` out of its query.
     expect(publicListQuery({ sort: 'closing', category: 'economy' }, '1788408306789_abc')).toEqual({
       status: 'open',
+      tradableOnly: '1',
       sort: 'closing',
       category: 'economy',
       cursor: '1788408306789_abc',
     });
     expect(Object.keys(publicListQuery({ sort: 'newest', category: undefined }))).toEqual([
       'status',
+      'tradableOnly',
       'sort',
     ]);
   });

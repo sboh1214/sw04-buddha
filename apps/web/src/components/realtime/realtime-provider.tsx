@@ -92,6 +92,7 @@ import {
 } from '@/lib/notifications';
 import { restartQueries, setResnapshotOwed } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
+import { homeStatusRefresh } from '@/lib/home-markets';
 import {
   HOME_THEMES_KEY,
   THEME_DETAIL_KEY,
@@ -460,6 +461,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // connection like the windows above (`TrailingGate`, #34, ADR-0145 결정 3-10).
     const settlementRestart = new TrailingGate(SETTLEMENT_RESTART_MS);
     const themeRefresh = new TrailingGate(MARKET_RESTART_MS);
+    const homeRefresh = homeStatusRefresh(queryClient, MARKET_RESTART_MS);
     const suggestionRefresh = new TrailingGate(MARKET_RESTART_MS);
 
     /**
@@ -502,6 +504,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       for (const cancel of bookPending.values()) cancel();
       bookPending.clear();
       cardBooks.clear();
+      homeRefresh.cancel();
       for (const queryKey of snapshotKeys) {
         void restartQueries(queryClient, queryKey);
       }
@@ -945,6 +948,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // nowhere else.
         void refreshThemeResultsOnStatus(queryClient, event.status);
         refreshThemeCountsOnStatus(queryClient, event.status, themeRefresh);
+        homeRefresh.arm(event.status);
         // Suggestions rank open markets first and omit cancelled or void results.
         // A status change can bring a different card into the first three (#445).
         suggestionRefresh.arm(() => {
@@ -1187,6 +1191,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       sellableRotation.clear();
       settlementRestart.cancel();
       themeRefresh.cancel();
+      homeRefresh.cancel();
       suggestionRefresh.cancel();
       document.removeEventListener('visibilitychange', onVisibility);
     };

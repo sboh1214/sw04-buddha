@@ -245,14 +245,30 @@ export function marketOrder(
   cursor: string | undefined,
   status: MarketListStatus | undefined,
   rankingCursors?: RankingCursorCodec,
+  scope?: string,
+): MarketOrder {
+  // The legacy time sorts keep their plain cursors. A home-only cursor
+  // always authenticates its filters, including on time sorts (#456).
+  if (scope === undefined && sort !== 'recommended' && sort !== 'volume') {
+    return orderFromKeyset(db, sort, cursor, status);
+  }
+  if (!rankingCursors) throw new Error('Ranked and scoped market lists require private cursors');
+  const order = orderFromKeyset(db, sort, rankingCursors.open(sort, cursor, scope), status);
+  return { ...order, cursorOf: (row) => rankingCursors.seal(sort, order.cursorOf(row), scope) };
+}
+
+function orderFromKeyset(
+  db: SelectSource,
+  sort: MarketSort,
+  cursor: string | undefined,
+  status: MarketListStatus | undefined,
 ): MarketOrder {
   const { markets } = schema;
   switch (sort) {
     case 'recommended':
     case 'volume': {
-      if (!rankingCursors) throw new Error('Ranked market lists require private cursors');
       const decoded = decodeTupleCursor(
-        rankingCursors.open(sort, cursor),
+        cursor,
         ['group', 'millis', 'int', 'int', 'nullableMillis'],
         'uuid',
       );
@@ -279,18 +295,15 @@ export function marketOrder(
           : undefined,
         orderBy: [desc(recentVolumeCoin), desc(openedAt), desc(markets.id)],
         cursorOf: ({ market, order }) =>
-          rankingCursors.seal(
-            sort,
-            encodeTupleCursor(
-              [
-                sortKey,
-                order.asOfMs ?? '0',
-                order.classificationCutoff ?? '0',
-                order.recentVolume ?? '0',
-                openedAtPart(market),
-              ],
-              market.id,
-            ),
+          encodeTupleCursor(
+            [
+              sortKey,
+              order.asOfMs ?? '0',
+              order.classificationCutoff ?? '0',
+              order.recentVolume ?? '0',
+              openedAtPart(market),
+            ],
+            market.id,
           ),
       };
     }

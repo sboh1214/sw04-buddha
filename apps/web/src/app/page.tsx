@@ -5,23 +5,29 @@ import { ProposeMarketEntry } from '@/components/proposals/propose-market-entry'
 import { copy } from '@/copy';
 import {
   fetchCategoriesServer,
+  fetchHomeMarketsServer,
   fetchHomeThemesServer,
   fetchMarketsPageServer,
   fetchScheduledMarketsPageServer,
 } from '@/lib/api.server';
 import { isWatchlistView, scheduledSectionFilters } from '@/lib/home-view';
-import { dehydratePublic, marketsKey, scheduledMarketsKey } from '@/lib/market-keys';
+import {
+  dehydratePublic,
+  homeMarketsKey,
+  marketsKey,
+  scheduledMarketsKey,
+} from '@/lib/market-keys';
 import {
   type MarketSearchParams,
   filtersFromSearchParams,
+  prefetchHomeMarkets,
   prefetchScheduledMarkets,
 } from '@/lib/market-ssr';
 import { getQueryClient } from '@/lib/query-client';
 import { prefetchHomeThemes, showsHomeThemes } from '@/lib/themes';
+import { HomeMarketSections } from './home-markets';
 import { HomeThemes } from './home-themes';
 import { MarketFilters } from './market-filters';
-import { MarketList } from './market-list';
-import { ScheduledMarketList } from './scheduled-market-list';
 import { SubcategorySidebar } from './subcategory-sidebar';
 
 /**
@@ -70,16 +76,10 @@ export const metadata: Metadata = { title: `${copy.homeTitle} | ${copy.appName}`
  * 관심 시장 view (`?watchlist=1`, ADR-0065) included, whose list is drawn as placeholders here
  * and read by the browser after the session is known.
  *
- * The home has no status filter (ADR-0061 decision 1, item 13): every list here is of open
- * markets, and a bookmarked `?status=` is normalised away, not redirected. `?sort=volume`
- * remains a supported order (#132, ADR-0131); unknown sorts fall back to 추천. The one other list
- * is the 개장 예정 section below the open grid on every category view but the 관심 시장 view
- * (ADR-0210, owner answer D-1 of 2026-12-05): its first page is read here beside the open list's
- * (`prefetchScheduledMarkets`, with no retry — an optional section), so its cards are in the HTML
- * too, and its order is 마감 임박 whatever the open list's is.
- *
- * On 전체 only, read the recommended themes once beside the list for the home chips (#445).
- * The unfiltered /themes list stays a click away even when there are no chips.
+ * The public grid is paged and tradable only. The independent read beside it supplies
+ * the operator's lead slots, closing markets and recent settlements (ADR-0215 M15-D28).
+ * Only 전체 also gets recommended themes and the paged scheduled grid. Optional reads
+ * failing leave the public grid usable and do not take cards out of it.
  */
 export default async function HomePage({
   searchParams,
@@ -107,6 +107,7 @@ export default async function HomePage({
     // falls back to 예측시장, the sidebar renders nothing, and the list still works without
     // them. The prefetch above swallows its failure the same way.
     fetchCategoriesServer().catch(() => undefined),
+    publicFilters && prefetchHomeMarkets(queryClient, publicFilters, fetchHomeMarketsServer),
     withThemes && prefetchHomeThemes(queryClient, fetchHomeThemesServer),
     scheduledFilters &&
       prefetchScheduledMarkets(queryClient, scheduledFilters, fetchScheduledMarketsPageServer),
@@ -129,6 +130,8 @@ export default async function HomePage({
     publicFilters === undefined
       ? 0
       : (queryClient.getQueryState(marketsKey(publicFilters))?.dataUpdatedAt ?? 0);
+  const sectionsNow =
+    publicFilters && queryClient.getQueryState(homeMarketsKey(publicFilters))?.dataUpdatedAt;
   // The same instant for the 개장 예정 section: its own read's, which `rowAnchor` compares with the
   // section's own `dataUpdatedAt` (a different read from the open list's, a moment apart).
   const scheduledFetchedAt =
@@ -149,14 +152,13 @@ export default async function HomePage({
         <Flex align="flex-start" gap="6">
           <SubcategorySidebar filters={filters} categories={categories} />
           <Stack flex="1" minW="0" gap="4">
-            {withThemes && <HomeThemes />}
             <MarketFilters filters={filters} categories={categories} />
-            <MarketList filters={filters} now={fetchedAt === 0 ? undefined : fetchedAt} />
-            {/* 개장 예정 (ADR-0210): below the open grid and outside it; nothing in the 관심 시장
-                view, nor while no market is scheduled in the category. */}
-            <ScheduledMarketList
+            {withThemes && <HomeThemes />}
+            <HomeMarketSections
               filters={filters}
-              now={scheduledFetchedAt === 0 ? undefined : scheduledFetchedAt}
+              now={fetchedAt || undefined}
+              sectionsNow={sectionsNow || undefined}
+              scheduledNow={scheduledFetchedAt || undefined}
             />
             {/* 시장 제안하기 at the bottom of the explore home (ADR-0069 decision 4 #77 위치): a
                 link, the same for every visitor and every view, so this HTML stays one page. */}
