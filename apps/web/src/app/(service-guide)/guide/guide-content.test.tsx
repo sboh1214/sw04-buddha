@@ -113,6 +113,7 @@ describe('서비스 안내 (#136)', () => {
     }
     // The figures come from CONTRACT_TERMS through them.
     expect(TEXT).toContain(`계약마다 ${formatCoin(CONTRACT_TERMS.payoutCoin)}`);
+    expect(TEXT).toContain('비율을 퍼센트로 쓴 숫자와 한 계약의 Coin 가격은 같습니다.');
     expect(TEXT).toContain(
       `YES·NO 모두 계약마다 ${formatCoin(CONTRACT_TERMS.voidPayoutYesCoin)}을 받으며`,
     );
