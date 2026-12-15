@@ -8,7 +8,7 @@ import {
   URGENT_ISSUE_WINDOW_MS,
 } from '@buddha/db';
 import { type IssueSummary, type UrgentIssueReason } from '@buddha/shared';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { collectUrgentIssue } from './urgent-collect.js';
 import type { ClassifierConfig } from './triage.js';
 
@@ -130,23 +130,27 @@ export async function runUrgentIssue(
     // A match survives a later collection failure, but never an expired
     // request. Check the history/sweeper predicate under the completion
     // lock after resolving the matches, before recording any urgency.
-    const finishedAt = await clockTimestamp(tx);
-    const expired = finishedAt.getTime() >= request.expires;
-    const reason = expired
-      ? 'expired'
-      : outcome.reason === 'collection_failed'
+    // statement_timestamp() gives the assignment, reason and archive link
+    // the same instant on the server, including after a stalled client.
+    const stale = sql`${requests.createdAt} + ${URGENT_ISSUE_WINDOW_MS} * interval '1 millisecond' <= statement_timestamp()`;
+    const reason =
+      outcome.reason === 'collection_failed'
         ? 'collection_failed'
         : rows.length
           ? null
           : (outcome.reason ?? 'no_match');
-    await tx
+    const [saved] = await tx
       .update(requests)
       .set({
-        finishedAt,
-        reason,
-        deferredItemId: reason === 'archive_pending' ? outcome.deferredItemId : null,
+        finishedAt: sql`statement_timestamp()`,
+        reason: sql`case when ${stale} then 'expired' else ${reason} end`,
+        deferredItemId:
+          reason === 'archive_pending'
+            ? sql`case when ${stale} then null else ${outcome.deferredItemId ?? null}::uuid end`
+            : null,
       })
-      .where(eq(requests.id, requestId));
-    if (!expired && rows.length) await tx.insert(results).values(rows);
+      .where(eq(requests.id, requestId))
+      .returning({ reason: requests.reason });
+    if (saved && saved.reason !== 'expired' && rows.length) await tx.insert(results).values(rows);
   });
 }
