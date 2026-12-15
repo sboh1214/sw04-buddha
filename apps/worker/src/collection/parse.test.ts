@@ -91,6 +91,72 @@ describe('feed extraction', () => {
     expect(() => rss(feed.replace(/<published>.*?<\/published>/, ''))).toThrow(/^invalid_content$/);
   });
 
+  it('normalizes Atom link and field types with mixed case and parameters before decoding', () => {
+    const feed = `<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <title type="HTML">&lt;b&gt;새&lt;/b&gt; 소식</title>
+        <link type="application/json; charset=UTF-8" href="wrong"/>
+        <link type=" TEXT/HTML ; charset=UTF-8" href="123"/>
+        <published>${publishedAt}</published><summary>요약</summary>
+        <content type="Text/HTML; charset=UTF-8">&lt;p&gt;본문&lt;/p&gt;&lt;p&gt;둘째 단락&lt;/p&gt;</content>
+      </entry>
+      <entry>
+        <title>새 소식</title><link type="Application/XHTML+XML; profile=web" href="123"/>
+        <published>${publishedAt}</published><summary>요약</summary>
+        <content type="TEXT/PLAIN; charset=UTF-8">&lt;ABC&gt; 본문</content>
+      </entry>
+    </feed>`;
+    expect(rss(feed)).toEqual([article, { ...article, body: '<ABC> 본문' }]);
+  });
+
+  it('preserves decoded text and XHTML while parsing declared HTML exactly once', () => {
+    const plain = '&lt;ABC&gt; 관련 &amp;lt; 이슈';
+    const literal = '<ABC> 관련 &lt; 이슈';
+    const feed = `<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <title>${plain}</title><link href="123"/><published>${publishedAt}</published>
+        <content type="text">${plain}</content>
+      </entry>
+      <entry>
+        <title type="text">${plain}</title><link href="123"/><published>${publishedAt}</published>
+        <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>${plain}</p></div></content>
+      </entry>
+      <entry>
+        <title type="html">&lt;b&gt;화제&lt;/b&gt;</title><link href="123"/><published>${publishedAt}</published>
+        <summary type="html">&lt;p&gt;&amp;lt;ABC&amp;gt; 관련 이슈&lt;/p&gt;</summary>
+      </entry>
+    </feed>`;
+    const decoded = { ...article, title: literal, body: literal };
+    expect(rss(feed)).toEqual([
+      decoded,
+      decoded,
+      { ...article, title: '화제', body: '<ABC> 관련 이슈' },
+    ]);
+    expect(
+      rss(`<rss><channel><item><title>${plain}</title><link>123</link>
+      <description><p>${plain}</p></description><pubDate>${publishedAt}</pubDate>
+      </item></channel></rss>`),
+    ).toEqual([decoded]);
+  });
+
+  it.each([
+    ['UT', 4],
+    ['GMT', 4],
+    ['EDT', 8],
+    ['est', 9],
+    ['CDT', 9],
+    ['CST', 10],
+    ['MDT', 10],
+    ['MST', 11],
+    ['PDT', 11],
+    ['PST', 12],
+  ] as const)('applies the named RSS time zone %s', (zone, utcHour) => {
+    const feed = `<rss><channel><item><title>소식</title><link>123</link>
+      <description>본문</description><pubDate>Tue, 10 Jun 2003 04:00:00 ${zone}</pubDate>
+      </item></channel></rss>`;
+    expect(rss(feed)[0]?.publishedAt).toEqual(new Date(Date.UTC(2003, 5, 10, utcHour)));
+  });
+
   it('inherits xml:base at every level and preserves the resolved origin for collection checks', () => {
     const atom = `<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://elsewhere.example.org/news/">
       <entry xml:base="2026/">
@@ -114,6 +180,58 @@ describe('feed extraction', () => {
     expect(rss(feed)[0]?.url).toBe('https://notice.example.org/bulletins/official/2026/dec/123');
     expect(() => rss(feed.replace('dec/', 'https://['))).toThrow(/^invalid_content$/);
     expect(() => rss(atom.replace('news/', 'x'.repeat(2049) + '/'))).toThrow(/^invalid_content$/);
+  });
+
+  it('rejects navigation as a feed body and preserves link text within article prose', () => {
+    const link = '<a href="/full">원문</a>';
+    const rssPage = (description: string) =>
+      rss(`<rss><channel><item>
+      <title>소식</title><link>123</link><pubDate>${publishedAt}</pubDate>
+      <description>${description}</description></item></channel></rss>`);
+    const atomPage = (markup: string) =>
+      rss(`<feed><entry>
+      <title>소식</title><link href="123"/><published>${publishedAt}</published>
+      ${markup}</entry></feed>`);
+    for (const read of [
+      (text: string) => rssPage(`<![CDATA[<p>${text}</p>]]>`),
+      (text: string) => rssPage(`<p>${text}</p>`),
+      (text: string) => atomPage(`<summary type="html"><![CDATA[${text}]]></summary>`),
+      (text: string) => atomPage(`<content type="xhtml"><div>${text}</div></content>`),
+      (text: string) => api([{ ...item, body: text }]),
+    ]) {
+      expect(() => read(link)).toThrow(/^invalid_content$/);
+      expect(read(`기관이 ${link}을 발표했다.`)[0]?.body).toBe('기관이 원문을 발표했다.');
+    }
+  });
+
+  it('requires an article URL distinct from the feed after resolving and normalizing links', () => {
+    for (const href of ['#123', url, './latest/?utm_source=feed#top']) {
+      expect(() => api([{ ...item, url: href }])).toThrow(/^invalid_content$/);
+      expect(() =>
+        rss(`<feed><entry><title>소식</title><link href="${href}"/>
+        <published>${publishedAt}</published><summary>본문</summary></entry></feed>`),
+      ).toThrow(/^invalid_content$/);
+    }
+    expect(() =>
+      rss(`<rss xml:base="https://notice.example.org/"><channel><item>
+      <title>소식</title><link>news/latest</link><pubDate>${publishedAt}</pubDate>
+      <description>본문</description></item></channel></rss>`),
+    ).toThrow(/^invalid_content$/);
+    expect(api([{ ...item, url: '?article=123' }])[0]?.url).toBe(url + '?article=123');
+  });
+
+  it('bounds publication instants by the UTC value stored by the database', () => {
+    for (const date of [
+      '2026-12-20T10:00:00+24:00',
+      '0000-03-01T00:00:00Z',
+      '0099-12-31T23:59:59Z',
+      '0100-01-01T00:00:00+09:00',
+    ]) {
+      expect(() => api([{ ...item, publishedAt: date }])).toThrow(/^invalid_content$/);
+    }
+    expect(api([{ ...item, publishedAt: '0100-01-01T09:00:00+09:00' }])[0]?.publishedAt).toEqual(
+      new Date('0100-01-01T00:00:00Z'),
+    );
   });
 
   it('reads only the explicit JSON adapter and requires all fields for the entire response', () => {
@@ -153,6 +271,8 @@ describe('feed extraction', () => {
     '2026-02-29T09:01:02Z',
     '2026-12-15T25:01:02Z',
     '15 Dec 2026 09:01:02',
+    '15 Dec 2026 09:01:02 IST',
+    '15 Dec 2026 09:01:02 J',
     '30 Feb 2026 09:01:02 GMT',
     'not a date',
   ])('rejects ambiguous or invalid publication date %s', (date) => {
@@ -182,6 +302,98 @@ describe('manual single article', () => {
     expect(emergency(text)).toEqual({ ...article, title: '새 & 소식', url });
   });
 
+  it('keeps the story inside the main landmark separate from unrelated article cards', () => {
+    const head = `<meta property="article:published_time" content="${publishedAt}">`;
+    const card = '<article><h1>관련 뉴스</h1><p>다른 기사</p></article>';
+    const story = `<h1>새 소식</h1>${item.body}`;
+    for (const content of [story, `<article>${story}</article>`]) {
+      expect(emergency(`${head}${card}<main>${content}</main>`)).toEqual({ ...article, url });
+    }
+    for (const page of [
+      `<main>${story}</main><main>${card}</main>`,
+      `<main>${story}${card}</main>`,
+      `<main>${item.body}</main>${card}`,
+    ]) {
+      expect(() => emergency(head + page)).toThrow(/^invalid_content$/);
+    }
+  });
+
+  it('rejects event times in prose without publication markup and accepts a header byline', () => {
+    const clock = `<time datetime="${publishedAt}">12월 15일</time>`;
+    for (const text of [
+      `참석 일자는 ${clock}입니다.`,
+      `<p>참석 일자는 ${clock}입니다.</p>`,
+      `<header>행사 시작 ${clock}</header><p>안내문</p>`,
+      `<p>${clock}에 방문해 주세요.</p>`,
+    ]) {
+      expect(() => emergency(`<article><h1>행사</h1>${text}</article>`)).toThrow(
+        /^invalid_content$/,
+      );
+    }
+    expect(
+      emergency(`<article><h1>새 소식</h1><header>${clock}</header>${item.body}</article>`),
+    ).toEqual({ ...article, url });
+  });
+
+  it('selects the primary article microdata before excluding subordinate items', () => {
+    const head = `<meta property="article:published_time" content="${publishedAt}">
+      <meta property="og:title" content="새 소식">`;
+    const scope = `<div itemscope itemtype="https://schema.org/NewsArticle">
+      ${item.body}<section itemscope itemtype="https://schema.org/Comment">댓글</section></div>`;
+    expect(emergency(`${head}<main>${scope}<p>구독하세요</p></main>`)).toEqual({ ...article, url });
+    expect(() => emergency(`${head}<main>${scope}${scope}</main>`)).toThrow(/^invalid_content$/);
+  });
+
+  it('omits byline wrappers and navigation lists while keeping inline links and event dates', () => {
+    const page = (
+      label: string,
+    ) => `<meta property="article:published_time" content="${publishedAt}">
+      <article><header><h1>새 소식</h1><div><time datetime="${publishedAt}">${label}</time></div></header>
+      <p><a href="/info">행사</a>는 <time datetime="${publishedAt}">오늘</time>입니다.</p>
+      <ul><li><a href="/other">${label}</a></li></ul></article>`;
+    expect(emergency(page('한 시간 전')).body).toBe('행사는 오늘입니다.');
+    expect(emergency(page('두 시간 전'))).toEqual(emergency(page('한 시간 전')));
+  });
+
+  it('keeps nested microdata out of the article body and publication metadata', () => {
+    const nested = `<section itemscope itemtype="https://schema.org/Comment">
+      <meta itemprop="datePublished" content="2026-12-28T10:00:00Z">
+      <time itemprop="datePublished" datetime="2026-12-29T10:00:00Z">어제</time>
+      <p>의견입니다.</p></section>`;
+    const page = (byline: string) => `<article itemscope itemtype="https://schema.org/NewsArticle">
+      <h1>새 소식</h1>${byline}${item.body}${nested}</article>`;
+    expect(emergency(page(`<time datetime="${publishedAt}">오늘</time>`))).toEqual({
+      ...article,
+      url,
+    });
+    expect(() => emergency(page(''))).toThrow(/^invalid_content$/);
+  });
+
+  it('preserves an event at the publication instant and drops relative modification clocks', () => {
+    const text = (
+      label: string,
+    ) => `<meta property="article:published_time" content="${publishedAt}">
+      <article><header><h1>새 소식</h1><time datetime="${publishedAt}">오늘</time>
+        <time itemprop="dateModified" datetime="2026-12-20T10:00:00Z">${label}</time></header>
+        <p>행사는 <time datetime="${publishedAt}">오전 9시</time>에 시작합니다.</p></article>`;
+    expect(emergency(text('1시간 전')).body).toBe('행사는 오전 9시에 시작합니다.');
+    expect(emergency(text('2시간 전'))).toEqual(emergency(text('1시간 전')));
+    const direct = `<article><h1>새 소식</h1><time datetime="${publishedAt}">오늘</time>
+      행사는 <time datetime="${publishedAt}">오전 9시</time>에 시작합니다.</article>`;
+    expect(emergency(direct).body).toBe('행사는 오전 9시에 시작합니다.');
+  });
+
+  it('excludes duplicate publication clocks by instant and keeps unrelated event timestamps', () => {
+    const announcement = (label: string) =>
+      emergency(`
+      <meta property="article:published_time" content="${publishedAt}">
+      <article><h1>새 소식</h1><time datetime="2026-12-15T00:01:02Z">${label}</time>
+      <p>마감은 <time datetime="2026-12-20T10:00:00Z">12월 20일</time>입니다.</p></article>`);
+    const first = announcement('1시간 전');
+    expect(first.body).toBe('마감은 12월 20일입니다.');
+    expect(announcement('2시간 전')).toEqual(first);
+  });
+
   it('uses a heading and time inside a single main when Open Graph is absent', () => {
     const text = `<header><h1>Site</h1></header>
       <main><h1>새 소식</h1><time datetime="${publishedAt}">오늘</time>${item.body}</main>`;
@@ -199,6 +411,59 @@ describe('manual single article', () => {
       ...article,
       url,
     });
+  });
+
+  it('keeps event dates and decoded titles while excluding the publication time', () => {
+    const body = '<p>기한은 <time datetime="2026-12-20">12월 20일</time>입니다.</p>';
+    const title = '<h1>&lt;ABC&gt; 공지</h1>';
+    const expected = {
+      url,
+      title: '<ABC> 공지',
+      body: '기한은 12월 20일입니다.',
+      publishedAt: published,
+    };
+    expect(
+      emergency(`<meta property="article:published_time" content="${publishedAt}">
+      <article>${title}${body}</article>`),
+    ).toEqual(expected);
+    expect(
+      emergency(`<article>${title}
+      <time itemprop="datePublished" datetime="${publishedAt}">오늘</time>${body}</article>`),
+    ).toEqual(expected);
+    expect(
+      emergency(`<article>${title}
+      <time datetime="${publishedAt}">오늘</time>${body}</article>`),
+    ).toEqual(expected);
+  });
+
+  it('ignores unrelated datePublished microdata and accepts document-level publication metadata', () => {
+    const other = '2026-11-01T00:00:00Z';
+    const related = `<section><meta itemprop="datePublished" content="${other}">
+      <time itemprop="datePublished" datetime="${other}"></time></section>`;
+    const local = `<time datetime="${publishedAt}">오늘</time>`;
+    const story = `<article><h1>새 소식</h1>${local}${item.body}</article>`;
+    expect(emergency(related + story)).toEqual({ ...article, url });
+    expect(emergency(story + related + related)).toEqual({ ...article, url });
+    const undated = story.replace(local, '');
+    expect(() => emergency(related + undated)).toThrow(/^invalid_content$/);
+    expect(
+      emergency(`<head><meta itemprop="datePublished" content="${publishedAt}"></head>${undated}`),
+    ).toEqual({ ...article, url });
+  });
+
+  it('rejects article cards consisting of headers, lists or a link with no story text', () => {
+    const header = `<header><h1>새 소식</h1><time datetime="${publishedAt}">오늘</time>작성자</header>`;
+    const link = '<a href="/full">더 읽기</a>';
+    for (const body of ['', link, `<ul><li>${link}</li></ul>`, '<h2>헤드라인</h2>']) {
+      expect(() => emergency(`<article>${header}${body}</article>`)).toThrow(/^invalid_content$/);
+    }
+    expect(() =>
+      emergency(`<meta property="article:published_time" content="${publishedAt}">
+      <article><h1>새 소식</h1><time datetime="${publishedAt}">오늘</time>${link}</article>`),
+    ).toThrow(/^invalid_content$/);
+    expect(emergency(`<article>${header}<p>본문과 ${link}</p></article>`).body).toContain(
+      '본문과 더 읽기',
+    );
   });
 
   it('accepts explicit article metadata in place of a main heading', () => {
@@ -270,6 +535,23 @@ describe('untrusted response limits', () => {
       () => api([{ ...item, url: 'https://[secret]' }]),
     ];
     for (const parse of cases) expect(parse).toThrow(/^invalid_content$/);
+  });
+
+  it('charges HTML attributes to the response budget even when the element is hidden', () => {
+    const many = Array.from({ length: 20_001 }, (_, index) => 'a' + index).join(' ');
+    const story = `<article><h1>소식</h1><time datetime="${publishedAt}"></time>내용</article>`;
+    expect(() => emergency(`<aside ${many}></aside>${story}`)).toThrow(/^invalid_content$/);
+    expect(() => api([{ ...item, body: `<p ${many}>내용</p>` }])).toThrow(/^invalid_content$/);
+  });
+
+  it('counts text created inside hidden subtrees and embedded HTML fragments', () => {
+    const many = '<b>a</b>'.repeat(10_001);
+    const story = `<article><h1>소식</h1><time datetime="${publishedAt}"></time>내용</article>`;
+    expect(() => emergency(`<aside>${many}</aside>${story}`)).toThrow(/^invalid_content$/);
+    expect(() => api([{ ...item, body: `<div hidden>${many}</div>내용` }])).toThrow(
+      /^invalid_content$/,
+    );
+    expect(emergency(`<aside>${'<b>a</b>'.repeat(9000)}</aside>${story}`).body).toBe('내용');
   });
 
   it('counts depth and nodes even in ignored content, and limits entries and UTF-8 bytes', () => {

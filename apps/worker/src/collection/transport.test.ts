@@ -70,6 +70,22 @@ describe('public destinations (#436)', () => {
     'http://example.org:8080/',
     'https://user:pass@example.org',
     'https://example.org/?service%4Bey=value',
+    'https://example.org/?X-Amz-Credential=temporary',
+    'https://example.org/?X-Amz-%53ignature=temporary',
+    'https://example.org/?x-goog-signature=temporary',
+    'https://example.org/?sig=temporary',
+    'https://example.org/?Signature=temporary',
+    'https://example.org/?Key-Pair-Id=temporary',
+    'https://example.org/?sessionid=private',
+    'https://example.org/?page=2&PHPSESSID=private',
+    'https://example.org/?Asp.Net_SessionId=private',
+    'https://example.org/article;jsessionid=private?public=1',
+    'https://example.org/article%3Bj%73essionId%3Dprivate',
+    'https://example.org/?type=1;sess_id=private',
+    'https://example.org/article;access_token=temporary',
+    'https://example.org/item%3Baccess%5Ftoken%3Dtemporary',
+    'https://example.org/?item=1;serviceKey=temporary',
+    'https://example.org/article/clientSecret=temporary',
     'https://example.org/?key={key}',
     'https://example.org/{key}/list',
     'https://example.org/%7b%6Bey%7d/',
@@ -150,6 +166,7 @@ describe('one bounded document (#436)', () => {
     );
     await expect(fetchPublicDocument(feed, 'example.org')).resolves.toEqual({
       url: feed,
+      redirectedFrom: [],
       contentType: type,
       text: '발표',
     });
@@ -174,6 +191,7 @@ describe('one bounded document (#436)', () => {
       .mockImplementationOnce(reply().send);
     await expect(fetchPublicDocument('http://example.org/', 'example.org')).resolves.toEqual({
       url: 'https://cdn.example.org/final',
+      redirectedFrom: ['http://example.org/', feed, 'https://news.example.org/next'],
       text: 'ok',
       contentType: 'application/rss+xml',
     });
@@ -192,6 +210,8 @@ describe('one bounded document (#436)', () => {
     'http://news.example.org/',
     'https://127.0.0.1/',
     '/?authToken=test',
+    '/?PHPSESSID=private',
+    '/story;jsessionid=private',
     '/{key}/',
     'https://news.example.org:8080/',
     'https://[',

@@ -1,4 +1,4 @@
-import { POST_LINK_MAX_LENGTH } from '@buddha/shared';
+import { normaliseLink, POST_LINK_MAX_LENGTH, STORABLE_INSTANT_MIN } from '@buddha/shared';
 import {
   defaultTreeAdapter,
   ErrorCodes,
@@ -22,6 +22,10 @@ function invalid(): never {
   throw new Error('invalid_content');
 }
 
+function mediaType(value: string): string {
+  return value.split(';', 1)[0]!.trim().toLowerCase();
+}
+
 // One budget for the whole response, including HTML embedded in individual entries.
 type Count = (depth?: number) => void;
 
@@ -31,7 +35,7 @@ function read<T>(document: Document, extract: (mime: string, count: Count) => T)
     if (Buffer.byteLength(text) > 1024 * 1024 || text.includes('\0') || !text.isWellFormed())
       invalid();
     let nodes = 0;
-    return extract(contentType.split(';', 1)[0]!.trim().toLowerCase(), (depth = 0) => {
+    return extract(mediaType(contentType), (depth = 0) => {
       if (++nodes > MAX_NODES || depth > MAX_DEPTH) invalid();
     });
   } catch {
@@ -46,24 +50,46 @@ function required(value?: string): string {
 }
 
 const ISO = z.iso.datetime({ offset: true });
+const MIN_TIMESTAMP = Date.parse(STORABLE_INSTANT_MIN);
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+// Named RFC 822 zones have fixed offsets. Do not ask the host to infer one from a local date.
+const RSS_ZONES: Readonly<Record<string, string>> = {
+  UT: 'Z',
+  UTC: 'Z',
+  GMT: 'Z',
+  Z: 'Z',
+  EST: '-05:00',
+  EDT: '-04:00',
+  CST: '-06:00',
+  CDT: '-05:00',
+  MST: '-07:00',
+  MDT: '-06:00',
+  PST: '-08:00',
+  PDT: '-07:00',
+};
 const RSS_DATE =
-  /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+(\d\d:\d\d(?::\d\d)?)\s+(UT|UTC|GMT|[+-]\d\d:?\d\d)$/i;
+  /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+(\d\d:\d\d(?::\d\d)?)\s+([A-Z]{1,3}|[+-]\d\d:?\d\d)$/i;
 
 // Validate the calendar before constructing the Date. Date.parse alone rolls February 30
 // into March and accepts missing fields and implicit local time.
-function publication(value?: string): Date {
-  let date = required(value);
+function timestamp(value: string): Date | undefined {
+  let date = value.trim();
   const rss = RSS_DATE.exec(date);
   if (rss) {
     const [, day, month, year, time, zone] = rss;
     const mm = String(MONTHS.indexOf(month!.toLowerCase()) + 1).padStart(2, '0');
-    const offset = /^[A-Z]/i.test(zone!) ? 'Z' : zone;
+    const offset = /^[A-Z]/i.test(zone!) ? RSS_ZONES[zone!.toUpperCase()] : zone;
+    if (!offset) return undefined;
     date = `${year}-${mm}-${day!.padStart(2, '0')}T${time}${offset}`;
   }
   date = date.replace(/([+-]\d\d)(\d\d)$/, '$1:$2').replace(/(T\d\d:\d\d)(?=Z|[+-])/, '$1:00');
-  if (!ISO.safeParse(date).success) invalid();
-  return new Date(date);
+  if (!ISO.safeParse(date).success) return undefined;
+  const ms = Date.parse(date);
+  return Number.isFinite(ms) && ms >= MIN_TIMESTAMP ? new Date(ms) : undefined;
+}
+
+function publication(value?: string): Date {
+  return timestamp(required(value)) ?? invalid();
 }
 
 const SKIP = new Set(
@@ -82,13 +108,30 @@ function htmlOptions(count: Count) {
   let depth = 0;
   const treeAdapter: TreeAdapter<Html.DefaultTreeAdapterMap> = {
     ...defaultTreeAdapter,
-    createElement(...args) {
+    createElement(name, namespace, attrs) {
       count();
-      return defaultTreeAdapter.createElement(...args);
+      for (let i = 0; i < attrs.length; i++) count();
+      return defaultTreeAdapter.createElement(name, namespace, attrs);
+    },
+    adoptAttributes(node, attrs) {
+      for (let i = 0; i < attrs.length; i++) count();
+      defaultTreeAdapter.adoptAttributes(node, attrs);
     },
     createCommentNode(data) {
       count();
       return defaultTreeAdapter.createCommentNode(data);
+    },
+    // parse5 may append to an existing text node. Charge each new node once, including
+    // text in ignored subtrees and text moved before a table during HTML parsing.
+    insertText(parent, text) {
+      const before = parent.childNodes.length;
+      defaultTreeAdapter.insertText(parent, text);
+      if (parent.childNodes.length > before) count();
+    },
+    insertTextBefore(parent, text, reference) {
+      const before = parent.childNodes.length;
+      defaultTreeAdapter.insertTextBefore(parent, text, reference);
+      if (parent.childNodes.length > before) count();
     },
     onItemPush() {
       if (++depth > MAX_DEPTH) invalid();
@@ -107,15 +150,13 @@ function htmlOptions(count: Count) {
   };
 }
 
-// Only count text on the first walk. Smaller walks select the heading and article body.
-function visible(root: Html.ParentNode, count?: Count, exclude?: Set<Html.Element>) {
+function visible(root: Html.ParentNode, exclude?: Set<Html.Element>) {
   const elements: Html.Element[] = [];
   const text: string[] = [];
   function visit(parent: Html.ParentNode, depth: number) {
     if (depth > MAX_DEPTH) invalid();
     for (const node of parent.childNodes) {
       if ('value' in node) {
-        count?.();
         text.push(node.value);
       } else if (
         'tagName' in node &&
@@ -135,19 +176,31 @@ function visible(root: Html.ParentNode, count?: Count, exclude?: Set<Html.Elemen
   return { elements, text: text.join('').replace(/\s+/g, ' ').trim() };
 }
 
-function plain(html: string | undefined, count: Count): string {
+function plain(value?: string): string {
+  return required(value).replace(/\s+/g, ' ');
+}
+
+// Decode only an HTML field. Text from an HTML or XHTML tree is already decoded.
+function htmlFragment(html: string | undefined, count: Count, field: 'title' | 'body'): string {
   const value = required(html);
-  if (!/[<&]/.test(value)) return value.replace(/\s+/g, ' ');
-  return required(visible(parseFragment(value, htmlOptions(count)), count).text);
+  if (!/[<&]/.test(value)) return value;
+  const root = parseFragment(value, htmlOptions(count));
+  const { elements, text } = visible(root);
+  if (field === 'body') {
+    // A feed never follows a link. Its label can be part of a sentence, but cannot be the body.
+    const links = elements.filter((node) => node.tagName === 'a');
+    if (links.length) required(visible(root, new Set(links)).text);
+  }
+  return text;
 }
 
 type Fields = Partial<Record<keyof Article, string>>;
 
-function article(fields: Fields, base: string, count: Count): Article {
+function article(fields: Fields, base: string): Article {
   return {
     url: new URL(required(fields.url), base).href,
-    title: plain(fields.title, count),
-    body: plain(fields.body, count),
+    title: plain(fields.title),
+    body: plain(fields.body),
     publishedAt: publication(fields.publishedAt),
   };
 }
@@ -172,7 +225,17 @@ function parseApi(document: Document, count: Count): Article[] {
   }
   check(data, 1);
   const { items } = API.parse(data);
-  return items.map((item) => article(API_ITEM.parse(item), document.url, count));
+  return items.map((item) => {
+    const fields = API_ITEM.parse(item);
+    return article(
+      {
+        ...fields,
+        title: htmlFragment(fields.title, count, 'title'),
+        body: htmlFragment(fields.body, count, 'body'),
+      },
+      document.url,
+    );
+  });
 }
 
 type Xml = { tag: SaxesTagNS; children: (Xml | string)[] };
@@ -225,19 +288,44 @@ function one<T>(nodes: T[]): T | undefined {
   return nodes[0];
 }
 
-function xmlText(node: Xml | undefined, markup = false): string | undefined {
+function xmlText(
+  node: Xml | undefined,
+  mode: 'text' | 'markup' | 'prose' = 'text',
+): string | undefined {
   if (!node) return undefined;
   return node.children
     .map((child) => {
       if (typeof child === 'string') return child;
-      if (!markup) invalid();
+      if (mode === 'text') invalid();
       const tag = child.tag.local.toLowerCase();
       const attrs = child.tag.attributes;
       if (SKIP.has(tag) || attrs.hidden || attrs['aria-hidden']?.value === 'true') return '';
-      const text = xmlText(child, true);
+      if (mode === 'prose' && tag === 'a') return '';
+      const text = xmlText(child, mode);
       return BLOCK.has(tag) ? ' ' + text + ' ' : text;
     })
     .join('');
+}
+
+function xmlBody(node: Xml): string | undefined {
+  required(xmlText(node, 'prose'));
+  return xmlText(node, 'markup');
+}
+
+function atomType(node?: Xml): string | undefined {
+  const type = node?.tag.attributes.type;
+  return type && mediaType(type.value);
+}
+
+function atomText(node: Xml | undefined, count: Count): string | undefined {
+  if (!node) return undefined;
+  const type = atomType(node);
+  const field = node.tag.local === 'title' ? 'title' : 'body';
+  if (type === 'xhtml' || type === 'application/xhtml+xml') {
+    return field === 'title' ? xmlText(node, 'markup') : xmlBody(node);
+  }
+  const value = xmlText(node);
+  return type === 'html' || type === 'text/html' ? htmlFragment(value, count, field) : value;
 }
 
 // Resolve only the ancestors of the selected link. The collector checks the resulting origin.
@@ -267,51 +355,51 @@ function parseRss(document: Document, count: Count): Article[] {
   return entries.map((entry) => {
     const entryBase = xmlBase(containerBase, entry);
     const field = (name: string, ns?: string) => one(children(entry, name, ns));
-    const title = xmlText(field('title'), true);
+    const title = field('title');
     if (atom) {
       const link = children(entry, 'link').find(
-        ({ tag }) =>
-          (tag.attributes.rel?.value ?? 'alternate') === 'alternate' &&
-          ['text/html', 'application/xhtml+xml', undefined].includes(tag.attributes.type?.value),
+        (node) =>
+          (node.tag.attributes.rel?.value ?? 'alternate') === 'alternate' &&
+          ['text/html', 'application/xhtml+xml', undefined].includes(atomType(node)),
       );
       const content = field('content');
       const inline =
         content &&
         !content.tag.attributes.src &&
-        ['text', 'html', 'xhtml', 'text/plain', 'text/html'].includes(
-          content.tag.attributes.type?.value ?? 'text',
+        ['text', 'html', 'xhtml', 'text/plain', 'text/html', 'application/xhtml+xml'].includes(
+          atomType(content) ?? 'text',
         );
-      const body = xmlText(inline ? content : field('summary'), true);
+      const body = atomText(inline ? content : field('summary'), count);
       // updated is an edit timestamp, not evidence for the publication time.
       return article(
         {
-          title,
+          title: atomText(title, count),
           body,
           url: link?.tag.attributes.href?.value,
           publishedAt: xmlText(field('published')),
         },
         xmlBase(entryBase, link),
-        count,
       );
     }
-    const body = xmlText(
-      field('encoded', 'http://purl.org/rss/1.0/modules/content/') ?? field('description'),
-      true,
-    );
+    const description =
+      field('encoded', 'http://purl.org/rss/1.0/modules/content/') ?? field('description');
+    // RSS descriptions can contain escaped HTML or actual XML elements. Extract each once.
+    const body = description?.children.some((child) => typeof child !== 'string')
+      ? xmlBody(description)
+      : htmlFragment(xmlText(description), count, 'body');
     const publishedAt = xmlText(
       field('pubDate') ?? field('date', 'http://purl.org/dc/elements/1.1/'),
     );
     const link = field('link');
     return article(
-      { title, body, url: xmlText(link), publishedAt },
+      { title: xmlText(title, 'markup'), body, url: xmlText(link), publishedAt },
       xmlBase(entryBase, link),
-      count,
     );
   });
 }
 
 export function parseFeed(document: Document, method: 'rss' | 'api'): Article[] {
-  return read(document, (mime, count) => {
+  const items = read(document, (mime, count) => {
     if (method === 'api' && /^application\/(?:[\w.+-]+\+)?json$/.test(mime))
       return parseApi(document, count);
     if (
@@ -321,63 +409,141 @@ export function parseFeed(document: Document, method: 'rss' | 'api'): Article[] 
       return parseRss(document, count);
     return invalid();
   });
+  // Use the same canonical identity as persistence, including after an xml:base override.
+  const feed = normaliseLink(document.url) ?? invalid();
+  if (items.some((item) => normaliseLink(item.url) === feed)) invalid();
+  return items;
+}
+
+function articleScope(node: Html.Element): boolean {
+  if (attr(node, 'itemscope') === undefined) return false;
+  return (attr(node, 'itemtype') ?? '')
+    .split(/\s+/)
+    .some((type) => /^https?:\/\/schema\.org\/(?:Article|NewsArticle|BlogPosting)$/.test(type));
+}
+
+function selectStory(elements: Html.Element[]): Html.Element {
+  const main = one(elements.filter((e) => e.tagName === 'main'));
+  const scope = main ? [main, ...visible(main).elements] : elements;
+  const article = one(scope.filter((e) => e.tagName === 'article'));
+  const primary = one(scope.filter(articleScope));
+  if (primary) {
+    // A wrapper can hold the primary scope. A competing article is ambiguous.
+    if (article && article !== primary && !visible(article).elements.includes(primary)) invalid();
+    return primary;
+  }
+  if (main && article) {
+    // A separate headline or story in main could make this article a related-news card.
+    const other = visible(main, new Set([article]));
+    if (other.elements.some((e) => e.tagName === 'h1' || e.tagName === 'p')) invalid();
+  }
+  return article ?? main ?? invalid();
+}
+
+// Without an explicit publication marker, accept only a clock immediately following the
+// headline or at the start of the article's own header. A date in prose can describe an event.
+function bylineClock(times: Html.Element[], story: Html.Element, heading?: Html.Element) {
+  const clocks = new Set(times);
+  const candidates: Html.Element[] = [];
+  function scan(parent: Html.Element) {
+    let previous: Html.ChildNode | undefined;
+    for (const node of parent.childNodes) {
+      if (node.nodeName === '#comment' || ('value' in node && !node.value.trim())) continue;
+      const byline =
+        (heading && previous === heading) || (!previous && parent.tagName === 'header');
+      if (byline && 'tagName' in node && clocks.has(node)) candidates.push(node);
+      previous = node;
+    }
+  }
+  scan(story);
+  for (const node of story.childNodes) {
+    if ('tagName' in node && node.tagName === 'header') scan(node);
+  }
+  return one(candidates);
 }
 
 /** Admin input is a single article. Never follow links, canonical metadata, or embedded resources. */
 export function parseEmergency(document: Document): Article {
   return read(document, (mime, count) => {
     if (mime !== 'text/html') invalid();
-    const { elements } = visible(parse(document.text, htmlOptions(count)), count);
+    const { elements } = visible(parse(document.text, htmlOptions(count)));
     const tags = (name: string) => elements.filter((e) => e.tagName === name);
-    const main = one(tags('article')) ?? one(tags('main')) ?? invalid();
+    const main = selectStory(elements);
+    // Nested items (e.g. a comment with its own datePublished) do not describe this story.
+    const excluded = new Set(
+      elements.filter((e) => e !== main && attr(e, 'itemscope') !== undefined),
+    );
+    const story = visible(main, excluded).elements;
+    const head = one(tags('head'));
+    const metadata = [
+      ...tags('meta').filter((e) => e.parentNode === head),
+      ...story.filter((e) => e.tagName === 'meta'),
+    ];
     const meta = (key: string) => {
       const element = one(
-        tags('meta').filter(
+        metadata.filter(
           (e) => (attr(e, 'property') ?? attr(e, 'name') ?? attr(e, 'itemprop')) === key,
         ),
       );
       return element && attr(element, 'content');
     };
-    const inArticle = (node: Html.Element) => {
-      for (let p = node.parentNode; p; p = 'parentNode' in p ? p.parentNode : null) {
-        if (p === main) return true;
-      }
-      return false;
-    };
-    const times = tags('time').filter((e) => attr(e, 'datetime'));
-    const dateOf = (node?: Html.Element) => node && attr(node, 'datetime');
-    const declared =
-      meta('article:published_time') ??
-      meta('datePublished') ??
-      dateOf(one(times.filter((e) => attr(e, 'itemprop') === 'datePublished')));
-    // An unlabelled time outside the selected story may just be the site's clock.
-    const publishedAt =
-      declared ?? dateOf(one(times.filter((e) => inArticle(e) && !attr(e, 'itemprop'))));
-    const headings = tags('h1');
-    const heading = one(headings.filter(inArticle));
-    const titleElement = heading ?? one(tags('title')) ?? one(headings);
+    const heading = one(story.filter((e) => e.tagName === 'h1'));
+    const titleElement = heading ?? one(tags('title').filter((e) => e.parentNode === head));
     const title = meta('og:title') ?? (titleElement && visible(titleElement).text);
-    const excluded = new Set([...headings, ...times]);
-    const body = visible(main, undefined, excluded);
-    if (main.tagName === 'main') {
-      // A main landmark may be a news index. Without explicit publication metadata require
-      // one clear headline. In either case, links and lists alone do not constitute a story.
-      const explicit = declared !== undefined || meta('og:type') === 'article';
-      if (!explicit && (!heading || !visible(heading).text)) invalid();
-      for (const node of body.elements) {
-        if (/^h[2-6]$/.test(node.tagName)) {
-          if (!explicit) invalid();
-          excluded.add(node);
-        }
-        if (['a', 'ul', 'ol', 'dl', 'header'].includes(node.tagName)) excluded.add(node);
-      }
-      required(visible(main, undefined, excluded).text);
+    const times = story.filter((e) => e.tagName === 'time');
+    const marked = one(times.filter((e) => attr(e, 'itemprop') === 'datePublished'));
+    const declared = meta('article:published_time') ?? meta('datePublished');
+    const byline = bylineClock(
+      times.filter((e) => !attr(e, 'itemprop') && attr(e, 'datetime')),
+      main,
+      heading,
+    );
+    const stamp = marked ?? byline;
+    const publishedAt = publication(declared ?? (stamp && attr(stamp, 'datetime')));
+    if (heading) excluded.add(heading);
+    if (marked) excluded.add(marked);
+    for (const clock of times) {
+      if (attr(clock, 'itemprop') === 'dateModified') excluded.add(clock);
     }
+    // A relative byline changes as the page ages. Keep prose at the same instant intact.
+    if (byline && timestamp(attr(byline, 'datetime')!)?.getTime() === publishedAt.getTime()) {
+      excluded.add(byline);
+    }
+    // Remove the byline and link-only blocks from the returned text, not just the body check.
+    // A list or paragraph with independent prose keeps its inline links and event dates.
+    const links = new Set(story.filter((e) => e.tagName === 'a'));
+    for (const node of story) {
+      if (node.tagName === 'header') excluded.add(node);
+      if (
+        links.size &&
+        ['ul', 'ol', 'dl', 'p'].includes(node.tagName) &&
+        !visible(node, links).text
+      )
+        excluded.add(node);
+    }
+    const body = visible(main, excluded);
+    // A main landmark may be a news index. Without explicit article metadata require one
+    // clear headline. Neither a main nor an article made of links and headers is a story.
+    const explicit =
+      main.tagName === 'article' ||
+      articleScope(main) ||
+      declared !== undefined ||
+      marked !== undefined ||
+      meta('og:type') === 'article';
+    if (!explicit && (!heading || !visible(heading).text)) invalid();
+    for (const node of body.elements) {
+      if (/^h[2-6]$/.test(node.tagName)) {
+        if (!explicit) invalid();
+        excluded.add(node);
+      }
+      if (['a', 'ul', 'ol', 'dl', 'header', 'time'].includes(node.tagName)) excluded.add(node);
+    }
+    required(visible(main, excluded).text);
     return {
       url: document.url,
-      title: plain(title, count),
+      title: plain(title),
       body: required(body.text),
-      publishedAt: publication(publishedAt),
+      publishedAt,
     };
   });
 }

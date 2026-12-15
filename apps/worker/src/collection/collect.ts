@@ -10,12 +10,13 @@ import {
   publicUrl,
 } from './transport.js';
 
-const { allowedSources, collectedItems, collectionRuns, collectionObservations } = schema;
+const { allowedSources, categories, collectedItems, collectionRuns, collectionObservations } =
+  schema;
 type Item = typeof collectedItems.$inferSelect;
 type Run = typeof collectionRuns.$inferSelect;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Source = Pick<Run, 'origin' | 'sourceId' | 'id'>;
-type Outcome = Pick<Run, 'id' | 'status' | 'failure'> & { itemIds: string[] };
+type Outcome = Pick<Run, 'id' | 'status' | 'failure' | 'createdAt'> & { itemIds: string[] };
 
 // A later classifier may consume the body in memory. Never return it to a job or put it in a
 // log. An old URL that now has different contents must not acquire a mismatched evidence body.
@@ -69,10 +70,13 @@ async function read(input: { source: CollectionSource } | { link: string }) {
       ? await fetchPublicDocument(input.source.feedUrl, input.source.domain)
       : await fetchPublicDocument(input.link);
   const articles = source ? parseFeed(document, source.method) : [parseEmergency(document)];
+  const redirects = new Set(document.redirectedFrom.map(normaliseLink));
   const unique = new Map<string, Evidence>();
   const hosts = new Map<string, URL>();
   for (const article of articles) {
     const item = evidence(article, source);
+    if (source && redirects.has(item.row.canonicalUrl))
+      throw new CollectionError('invalid_content');
     if (!unique.has(item.row.canonicalUrl)) unique.set(item.row.canonicalUrl, item);
     if (source) hosts.set(item.location.hostname, item.location);
   }
@@ -91,16 +95,36 @@ async function record(
   itemIds: string[] = [],
 ): Promise<Outcome> {
   try {
-    await db.insert(collectionRuns).values({
-      ...source,
-      status,
-      failure,
-      itemCount: itemIds.length,
-    });
-    return { id: source.id, status, failure, itemIds };
+    const [run] = await db
+      .insert(collectionRuns)
+      .values({
+        ...source,
+        status,
+        failure,
+        itemCount: itemIds.length,
+      })
+      .returning({ createdAt: collectionRuns.createdAt });
+    return { id: source.id, status, failure, itemIds, createdAt: run!.createdAt };
   } catch {
     // A DB exception can contain bound values. Do not expose it to a queue or logger.
     throw new Error('collection_record_failed');
+  }
+}
+
+// Same order as CategoryAdminService. A category never moves. Writers lock the parent
+// before showing or adding a child, so a leaf stays a leaf until the insert commits.
+async function lockCategory(tx: Tx, id: number) {
+  const [row] = await tx
+    .select({ parent: categories.parentId })
+    .from(categories)
+    .where(eq(categories.id, id));
+  if (!row) return;
+  for (const key of row.parent === null ? [id] : [row.parent, id]) {
+    await tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.id, key))
+      .for('share');
   }
 }
 
@@ -131,9 +155,11 @@ async function collect(
           .from(allowedSources)
           .where(eq(allowedSources.id, original.id))
           .for('share');
+        if (original.category) await lockCategory(tx, original.category.id);
         const current = (await readCollectionSources(tx)).find((s) => s.id === original.id);
         if (
           !current ||
+          current.domain !== original.domain ||
           current.feedUrl !== original.feedUrl ||
           current.kind !== original.kind ||
           current.method !== original.method ||
@@ -185,16 +211,8 @@ async function collect(
       const found = batch.get(item.canonicalUrl)!;
       if (item.fingerprint !== found.row.fingerprint) continue;
       try {
-        // An emergency input stays 관리자 입력 even when a feed saw this URL first.
-        await use(
-          {
-            ...item,
-            sourceId: found.row.sourceId,
-            sourceName: found.row.sourceName,
-            sourceKind: found.row.sourceKind,
-          },
-          found.body,
-        );
+        // Use this response's metadata together. Only the canonical identity is shared.
+        await use({ ...found.row, id: item.id, collectedAt: saved.result.createdAt }, found.body);
       } catch {
         // Collection already committed. The downstream consumer may quote the entire body.
         throw new Error('evidence_consumer_failed');
@@ -206,17 +224,28 @@ async function collect(
 
 /** Read only a current collection target (#434). Never accept caller-supplied feed addresses. */
 export async function collectSource(db: Db, id: number, use?: UseEvidence): Promise<Outcome> {
-  const source = (await readCollectionSources(db)).find((s) => s.id === id);
-  if (!source) {
-    const [existing] = await db
-      .select({ id: allowedSources.id })
-      .from(allowedSources)
-      .where(eq(allowedSources.id, id));
-    return record(
-      db,
-      { id: randomUUID(), origin: 'source', sourceId: existing?.id ?? null },
-      'disabled',
-    );
+  let source: CollectionSource | undefined;
+  try {
+    // Categories and sources are separate statements. Use one snapshot and return the
+    // connection before fetching, so no request can combine two incompatible revisions.
+    const sources = await db.transaction((tx) => readCollectionSources(tx), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+    source = sources.find((s) => s.id === id);
+    if (!source) {
+      const [existing] = await db
+        .select({ id: allowedSources.id })
+        .from(allowedSources)
+        .where(eq(allowedSources.id, id));
+      return record(
+        db,
+        { id: randomUUID(), origin: 'source', sourceId: existing?.id ?? null },
+        'disabled',
+      );
+    }
+  } catch {
+    throw new Error('collection_lookup_failed');
   }
   // Credential substitution and scheduling belong to #438. Never send a literal placeholder.
   if (/\{key\}|%7bkey%7d/i.test(source.feedUrl)) {

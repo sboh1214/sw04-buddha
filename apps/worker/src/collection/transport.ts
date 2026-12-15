@@ -7,6 +7,7 @@ import {
   FEED_URL_KEY_SLOT,
   feedUrlCarriesCredential,
   feedUrlOnDomain,
+  isFeedCredentialParam,
   normalizeSourceDomain,
   postLinkHref,
 } from '@buddha/shared';
@@ -45,6 +46,25 @@ function assertUnicast({ address, family }: LookupAddress): void {
   }
 }
 
+// Reject temporary credentials instead of stripping them and recording a different resource.
+// Session ids also travel as path parameters (e.g. servlet URL rewriting). Inspect the
+// decoded separators as well as the decoded field names before the first request or insert.
+function hasAccessParameters(decoded: string): boolean {
+  for (const part of decoded.split(/[?&;/#]/)) {
+    const equals = part.indexOf('=');
+    if (equals < 1) continue;
+    const key = part.slice(0, equals).toLowerCase().replace(/[-_.]/g, '');
+    if (
+      isFeedCredentialParam(key) ||
+      /^(?:(?:xamz|xgoog)?(?:signature|credential)|sig|keypairid|googleaccessid|awsaccesskeyid|authorization|auth|(?:j|aspnet|aspnetcore)?session(?:id)?|(?:php)?sessid|sid)$/.test(
+        key,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
 /** The same checks apply to the original link, every redirect and every article in a feed. */
 export function publicUrl(input: string, domain?: string): URL {
   const href = postLinkHref(input);
@@ -62,6 +82,7 @@ export function publicUrl(input: string, domain?: string): URL {
     url.port ||
     decoded.toLowerCase().includes(FEED_URL_KEY_SLOT) ||
     feedUrlCarriesCredential(href) ||
+    hasAccessParameters(decoded) ||
     (domain !== undefined && !feedUrlOnDomain(href, domain))
   ) {
     throw new CollectionError('unsafe_url');
@@ -181,8 +202,9 @@ async function readDocument(response: IncomingMessage) {
 export async function fetchPublicDocument(
   url: string,
   domain?: string,
-): Promise<{ url: string; contentType: string; text: string }> {
+): Promise<{ url: string; redirectedFrom: string[]; contentType: string; text: string }> {
   let current = publicUrl(url, domain);
+  const redirectedFrom: string[] = [];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DEADLINE_MS);
   try {
@@ -192,7 +214,7 @@ export async function fetchPublicDocument(
       try {
         const { statusCode, headers } = response;
         if (statusCode === 200) {
-          return { url: current.href, ...(await readDocument(response)) };
+          return { url: current.href, redirectedFrom, ...(await readDocument(response)) };
         }
         if (!statusCode || ![301, 302, 303, 307, 308].includes(statusCode) || !headers.location) {
           throw new CollectionError('unavailable');
@@ -206,6 +228,7 @@ export async function fetchPublicDocument(
         ) {
           throw new CollectionError('unsafe_url');
         }
+        redirectedFrom.push(current.href);
         current = publicUrl(next.href, domain);
       } finally {
         response.destroy();

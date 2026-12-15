@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { schema } from '@buddha/db';
-import { connectTestDb, hasTestDb, type TestDb } from '@buddha/db/test';
-import { eq } from 'drizzle-orm';
+import { connectTestDb, createCategory, hasTestDb, type TestDb } from '@buddha/db/test';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { collectEmergencyLink, collectSource, type UseEvidence } from './collect.js';
 import {
@@ -27,6 +27,7 @@ const content = '기관의 공식 보도자료입니다. '.repeat(30) + '끝까�
 const article = { title: '발표 내용', url: link, publishedAt, body: content };
 const document = (items: unknown[] = [article]) => ({
   url: feed,
+  redirectedFrom: [],
   contentType: 'application/json',
   text: JSON.stringify({ items }),
 });
@@ -121,6 +122,7 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
     const url = 'https://outside.co.kr/article';
     fetch.mockResolvedValue({
       url,
+      redirectedFrom: [],
       contentType: 'text/html',
       text: `<title>속보</title>
       <meta property="article:published_time" content="${publishedAt}"><article>짧은 본문</article>`,
@@ -175,10 +177,11 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
           url === feed
             ? document()
             : {
-                url: link,
+                url: 'https://body.go.kr/release/1?id=55',
+                redirectedFrom: [],
                 contentType: 'text/html',
-                text: `<title>발표 내용</title>
-      <meta property="article:published_time" content="${publishedAt}"><article>${content}</article>`,
+                text: `<title>긴급 보도</title>
+      <meta property="article:published_time" content="2026-12-02T02:00:00Z"><article>${content}</article>`,
               },
         ),
       );
@@ -190,12 +193,19 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
       expect(second.itemIds).toEqual(first.itemIds);
       expect(await t.db.select().from(collectedItems)).toHaveLength(1);
       const items = use.mock.calls.map(([item]) => item);
+      expect(items.map((item) => item.collectedAt)).toEqual([first.createdAt, second.createdAt]);
       expect(items[adminFirst ? 0 : 1]).toMatchObject({
+        title: '긴급 보도',
+        url: 'https://body.go.kr/release/1?id=55',
+        publishedAt: new Date('2026-12-02T02:00:00Z'),
         sourceId: null,
         sourceKind: 'admin',
         sourceName: '관리자 입력',
       });
       expect(items[adminFirst ? 1 : 0]).toMatchObject({
+        title: article.title,
+        url: 'https://body.go.kr/release/1/?id=55',
+        publishedAt: new Date(publishedAt),
         sourceId: id,
         sourceKind: 'official',
         sourceName: '기관',
@@ -219,7 +229,11 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
 
   it('records a rollback without SQL values and keeps consumer errors out of collection logs', async () => {
     const id = await source();
-    const transaction = vi.spyOn(t.db, 'transaction').mockRejectedValueOnce(new Error(content));
+    const transaction = vi.spyOn(t.db, 'transaction');
+    fetch.mockImplementationOnce(() => {
+      transaction.mockRejectedValueOnce(new Error(content));
+      return Promise.resolve(document());
+    });
     try {
       const result = await collectSource(t.db, id);
       expect(result).toMatchObject({ status: 'failed', failure: 'persistence_error', itemIds: [] });
@@ -233,6 +247,83 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
     expect(JSON.stringify(runs)).not.toContain(content);
     expect(await t.db.select().from(collectedItems)).toHaveLength(1);
   });
+
+  it.each(['category', 'parent'])(
+    'waits for a concurrent %s change before saving',
+    async (which) => {
+      const parent = await createCategory(t.db);
+      const child = await createCategory(t.db, {
+        parentId: parent.id,
+        autoGenerationAllowed: true,
+      });
+      const id = await source({ categoryId: child.id });
+      let pending!: ReturnType<typeof collectSource>;
+      await t.db.transaction(async (tx) => {
+        await tx
+          .update(schema.categories)
+          .set(which === 'parent' ? { isActive: false } : { autoGenerationAllowed: false })
+          .where(eq(schema.categories.id, which === 'parent' ? parent.id : child.id));
+        pending = collectSource(t.db, id);
+        await vi.waitFor(
+          async () => {
+            // pg_stat_activity may cache a snapshot from before the collector connected.
+            const result = await tx.execute(sql`select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))`);
+            expect(result.rows.length).toBeGreaterThan(0);
+          },
+          { timeout: 3000 },
+        );
+      });
+      expect((await pending).status).toBe('disabled');
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(await t.db.select().from(collectedItems)).toEqual([]);
+    },
+  );
+
+  it('finishes one consistent read before contacting a source', async () => {
+    const id = await source();
+    const transaction = vi.spyOn(t.db, 'transaction');
+    try {
+      const result = await collectSource(t.db, id);
+      expect(result.status).toBe('succeeded');
+      expect(transaction).toHaveBeenNthCalledWith(1, expect.any(Function), {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      });
+      expect(transaction).toHaveBeenCalledBefore(fetch);
+    } finally {
+      transaction.mockRestore();
+    }
+  });
+
+  it('rejects canonical article links to any earlier address of the feed', async () => {
+    const id = await source();
+    const chain = [feed, feed + '/middle'];
+    for (const hop of chain) {
+      fetch.mockResolvedValueOnce({
+        ...document([{ ...article, url: hop + '/?utm_source=app#story' }]),
+        redirectedFrom: chain,
+        url: feed + '/latest',
+      });
+      expect((await collectSource(t.db, id)).failure).toBe('invalid_content');
+    }
+    expect(await t.db.select().from(collectedItems)).toEqual([]);
+  });
+
+  it.each(['transaction', 'select'] as const)(
+    'sanitizes a database failure during lookup %s',
+    async (method) => {
+      const spy = vi.spyOn(t.db, method).mockImplementationOnce(() => {
+        throw new Error(content);
+      });
+      try {
+        await expect(collectSource(t.db, 99999)).rejects.toThrow(/^collection_lookup_failed$/);
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   it('drops a response if an admin switched off the source during the read', async () => {
     const id = await source();
@@ -251,6 +342,8 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
       'http://127.0.0.1/',
       'https://outside.co.kr/x',
       feed + '?key=private-value',
+      link.replace('/release/', '/release;jsessionid=private-value/'),
+      feed + '?session_id=private-value',
     ]) {
       fetch.mockResolvedValueOnce(document([article, { ...article, url }]));
       expect(await collectSource(t.db, id, use)).toMatchObject({
@@ -274,7 +367,7 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
     expect(use).not.toHaveBeenCalled();
     expect(await t.db.select().from(collectedItems)).toEqual([]);
     const runs = await t.db.select().from(collectionRuns);
-    expect(runs).toHaveLength(7);
+    expect(runs).toHaveLength(9);
     expect(JSON.stringify(runs)).not.toContain('private-value');
   });
 });
