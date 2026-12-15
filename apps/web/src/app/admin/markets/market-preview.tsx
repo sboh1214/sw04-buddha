@@ -2,6 +2,7 @@
 
 import { SimpleGrid, Stack, Text } from '@chakra-ui/react';
 import { MarketCard } from '@/components/market/market-card';
+import { MarketPayout } from '@/components/market/market-payout';
 import { RulesSection } from '@/components/market/rules-section';
 import { copy } from '@/copy';
 import { type Category, type MarketSummary } from '@/lib/api';
@@ -71,6 +72,7 @@ export function MarketPreview({ values, categories, base }: MarketPreviewProps) 
             market={toPreviewRules(body, base?.status)}
             data-testid="market-preview-rules"
           />
+          <MarketPayout testId="market-preview-payout" />
         </Stack>
       </SimpleGrid>
     </Stack>

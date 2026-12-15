@@ -3,11 +3,10 @@ import { copy } from '@/copy';
 import { unbroken } from './order-confirm';
 
 /**
- * 첫 주문 안내 (#59, ADR-0154): what the guide on 확인 says, by the order the screen confirms. Only
- * the chosen way's topics (owner answer 2026-11-21 #59-3): 즉시 거래 — 계약 지급액, 부분 체결, 가격
- * 보호; 지정가 — 계약 지급액, 지정가 대기, 부분 체결. The payouts come from `CONTRACT_TERMS`, the
- * figures the confirm rows use, so the guide never says a number the rows do not; each keeps its
- * unit on its line (`unbroken`, ADR-0140 결정 2-24).
+ * The first-order guide (#59, ADR-0154) starts with the payout rules (M15-D16).
+ * 즉시 거래 then covers 부분 체결 and 가격 보호, 지정가 covers 지정가 대기 and 부분 체결 (#59-3).
+ * The guide and confirmation rows both use `CONTRACT_TERMS`. Each amount stays on the same
+ * line as its unit (`unbroken`, ADR-0140 결정 2-24).
  */
 
 export type FirstOrderTopicId = 'payout' | 'resting' | 'partial' | 'protection';
@@ -36,7 +35,7 @@ export function firstOrderTopics(
 ): FirstOrderTopic[] {
   const payout: FirstOrderTopic = {
     id: 'payout',
-    title: copy.firstOrderGuidePayout,
+    title: copy.marketPayoutCriteria,
     body: payoutText(),
   };
   if (timeInForce === 'gtc') {

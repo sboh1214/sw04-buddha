@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect } from './helpers';
 
-type DetailTab = 'rules' | 'timeline' | 'discussion';
+type DetailTab = 'rules' | 'payout' | 'timeline' | 'discussion';
 
 export async function expectDetailTab(page: Page, tab: DetailTab): Promise<void> {
   await expect(page.getByTestId(`market-detail-tab-${tab}`)).toHaveAttribute(

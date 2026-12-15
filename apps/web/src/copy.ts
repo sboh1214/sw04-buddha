@@ -2881,6 +2881,22 @@ export const copy = {
   marketCoreRules: '핵심 규칙',
   marketJudgementSource: '판정 출처',
   marketPayoutCriteria: '지급·정산 기준',
+  marketPayoutPerContract: '결과별 1계약 지급액',
+  marketPayoutVoid: '무효(VOID)',
+  marketPayoutVoidExample:
+    '예를 들어 YES 1계약을 {{price}}에 샀다면 무효일 때 {{amount}}을 받아 {{loss}}의 손실이 생깁니다.',
+  marketPayoutExampleTitle: '내 보유량 기준 지급 예시',
+  marketPayoutIf: '{{result}}면 {{amount}}',
+  marketPayoutLogin:
+    '로그인하면 이 시장에서 보유한 계약 수에 따라 결과별 지급 예시를 볼 수 있습니다.',
+  marketPayoutEmpty:
+    '현재 로그인한 계정에는 이 시장의 보유 계약이 없습니다. 위 표는 1계약 기준입니다.',
+  marketPayoutPaid: '내 지급액',
+  marketPayoutPaidLogin: '로그인하면 이 시장의 내 지급액을 확인할 수 있습니다.',
+  marketPayoutPaidEmpty: '이 시장의 내 지급액 기록이 없습니다.',
+  marketPayoutPaidNote: '계약별 지급 내역은 내 포지션에서 확인하세요.',
+  marketPayoutCancelled: '취소된 시장에는 지급액이 없습니다.',
+  marketPayoutUnavailable: '지급 정보를 확인할 수 없습니다. 내 포지션에서 다시 시도해 주세요.',
   marketCorrectContract: '정답 계약당',
   marketIncorrectContract: '오답 계약당',
   marketVoidContract: '무효(VOID) 시 YES·NO 계약당',
@@ -4393,13 +4409,12 @@ export const copy = {
   orderQuoteNotice: '현재 호가 기준 예상입니다.',
   // 첫 주문 안내(#59, ADR-0154): 주문 확인 화면에서 그 계정의 첫 주문이 접수될 때까지(거절로 끝난 주문은
   // 세지 않는다) 펼쳐 보이고, 그 뒤에는 '첫 주문 안내 다시 보기'로 연다(오너 답 2026-11-21 #59-1·2). 고른
-  // 주문 방식의 주제만 — 즉시 거래는 계약 지급액·부분 체결·가격 보호, 지정가는 계약 지급액·지정가 대기·부분
-  // 체결이다(#59-3). 지급액의 숫자는 CONTRACT_TERMS에서 붙인다(lib/first-order-guide.ts). 서비스 안내의 주문
+  // 주문 방식에 따라 지급 규칙(marketPayoutCriteria, M15-D16) 뒤에 즉시 거래는 부분 체결·가격 보호,
+  // 지정가는 지정가 대기·부분 체결을 보여 준다(#59-3). 숫자는 CONTRACT_TERMS에서 붙인다. 서비스 안내의 주문
   // 방식 절(/guide#orders)로 가는 링크를 끝에 새 탭으로 둔다(#59-4 '그 이슈에서 연결을 더한다', #136, ADR-0177).
   firstOrderGuideTitle: '첫 주문 안내',
   firstOrderGuideShow: '첫 주문 안내 다시 보기',
   firstOrderGuideHide: '첫 주문 안내 접기',
-  firstOrderGuidePayout: '계약 지급액',
   // '정답인 계약은 계약마다 100 Coin, 오답인 계약은 0 Coin을 받습니다.'의 조각. 거래를 맞히기로 말하지 않고
   // 확인 화면의 행(정답 시 총지급·오답 시 지급)과 같은 '정답·오답'을 쓴다(오너 결정 #14-5, ADR-0052).
   firstOrderGuidePayoutWinHead: '정답인 계약은 계약마다',
@@ -6000,7 +6015,6 @@ export const copy = {
   serviceGuideIntroSettings:
     '시작 지급액·재지급 조건·이의 기간·가격 보호 폭처럼 관리자가 정하는 값은 화면에 표시한 값을 따릅니다.',
   serviceGuideTermsLink: '이용약관 보기',
-  serviceGuideContractTitle: '계약과 지급',
   serviceGuideCollateralTitle: '완전 담보',
   serviceGuideBuyWithinBalance: "매수는 '가용 코인' 안에서만 합니다.",
   serviceGuidePairFill:
@@ -6050,7 +6064,9 @@ export const copy = {
   serviceGuidePriceAlertExcluded:
     '체결 없이 호가만 바뀐 것과 시장가격이 그대로인 체결로는 알리지 않고, 하루 전 그 시각까지 체결이 없던 시장도 알리지 않으며, 내 주문 요청으로 생긴 체결이 시장가격을 바꾼 때에는 나에게 알리지 않습니다.',
   serviceGuideLiquidityTitle: '운영 유동성',
-  // 시장마다의 참여 여부와 설정은 관리자만 본다(ADR-0058 1-20, ADR-0135 B4). 안내는 '거래 상대가 될 수 있다'만 적는다.
+  serviceGuideLiquidityPriceImpact:
+    '운영 유동성이 낸 주문이 체결되면 시장가격에 영향을 줄 수 있습니다.',
+  // 시장마다의 참여 여부와 설정은 관리자만 본다(ADR-0058 1-20, ADR-0135 B4).
   serviceGuideLiquidityHidden:
     '체결 목록은 상대가 운영 유동성인지 표시하지 않으며, 어느 시장에 참여하는지와 그 설정도 공개하지 않습니다.',
   serviceGuideLiquidityNotPerson:
