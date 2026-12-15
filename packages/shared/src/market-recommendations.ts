@@ -18,6 +18,7 @@ export type AdminMarketRecommendationsQuery = z.infer<typeof adminMarketRecommen
 export const adminMarketRecommendationsSchema = z
   .object({
     marketId: uuidSchema,
+    asOf: z.iso.datetime(),
     selected: z
       .object({
         id: uuidSchema,

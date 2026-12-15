@@ -70,6 +70,7 @@ export interface LiveMarket {
   /** A recommendation ends permanently on a pause. Newness follows the first actual open. */
   operatorRecommendation?: MarketSummary['operatorRecommendation'];
   openAt?: MarketSummary['openAt'];
+  closeAt?: MarketSummary['closeAt'];
   status: MarketStatus;
   /** The last fill's price, 1..99, or `null` before the first fill (N02 §5's 체결 없음). */
   lastPrice: number | null;
@@ -513,7 +514,7 @@ export function applyToPages(
 
 /**
  * Take the newer of two snapshots of the same market, per ordering group. Descriptive fields
- * (title, the rule items of #23, closeAt, category) always come from `incoming`: only a REST
+ * (title, the rule items of #23, category) always come from `incoming`: only a REST
  * answer has them, and only a REST answer can change them. `traderCount` is NOT one of them — a
  * trade moves it, so it rides with the price under `tradeCount`, or an older snapshot would drag
  * the participant count back while the probability beside it stayed new. Monotone, idempotent
@@ -522,6 +523,25 @@ export function applyToPages(
 export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: T): T {
   if (held === undefined || held.id !== incoming.id) return incoming;
   let next = incoming;
+  // Supplement approval can only extend an open deadline. An overlapping
+  // list read from before the extension must not undo a recovered close.
+  if (
+    held.status === 'open' &&
+    incoming.status === 'open' &&
+    held.statusEventId === incoming.statusEventId &&
+    held.closeAt &&
+    incoming.closeAt &&
+    held.closeAt !== incoming.closeAt &&
+    Date.parse(held.closeAt) > Date.parse(incoming.closeAt)
+  ) {
+    next = {
+      ...next,
+      closeAt: held.closeAt,
+      ...(held.operatorRecommendation || incoming.operatorRecommendation
+        ? { operatorRecommendation: held.operatorRecommendation }
+        : {}),
+    };
+  }
   if (supersedes(held.tradeCount, incoming.tradeCount)) {
     next = {
       ...next,

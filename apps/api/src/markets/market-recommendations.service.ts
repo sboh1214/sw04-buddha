@@ -30,7 +30,7 @@ const PLACEMENT_LOCK = sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-
 async function readState(
   db: Executor,
   marketId: string,
-  at?: Date,
+  at: Date,
 ): Promise<AdminMarketRecommendations> {
   const placed = db
     .select({ id: placements.marketId })
@@ -60,6 +60,7 @@ async function readState(
   const current = market.placement;
   return {
     marketId,
+    asOf: at.toISOString(),
     selected: current && {
       id: current.id,
       slot: current.slot,
@@ -85,8 +86,8 @@ async function readState(
 export class MarketRecommendationsService {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  get(marketId: string): Promise<AdminMarketRecommendations> {
-    return readState(this.db, marketId);
+  async get(marketId: string): Promise<AdminMarketRecommendations> {
+    return readState(this.db, marketId, await clockTimestamp(this.db));
   }
 
   async update(
@@ -156,7 +157,8 @@ export class MarketRecommendationsService {
         type: 'market_recommendation_change',
         targetType: 'market',
         targetId: marketId,
-        payload: { before: before.selected, after: after.selected },
+        // before/after objects are reserved for full market snapshots.
+        payload: { previous: before.selected, next: after.selected },
         createdAt: now,
       });
       return after;

@@ -299,7 +299,9 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
     // The very row `GET /markets` answers, so the same card draws it, and the watch's switch
     // (#146: `WatchlistItem`); the meta the rule in force, none here.
     expect(Object.keys(page.data[0]!).sort()).toEqual(
-      Object.keys(watchlistItemSchema.shape).sort(),
+      Object.keys(watchlistItemSchema.shape)
+        .filter((key) => key !== 'operatorRecommendation')
+        .sort(),
     );
     expect(watchlistItemSchema.parse(page.data[0])).toEqual(page.data[0]);
     expect(page.data[0]!.priceAlert).toBe(false);

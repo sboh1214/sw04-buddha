@@ -24,6 +24,7 @@ import {
   ledgerAccounts,
   marketJudgements,
   marketPauses,
+  marketRecommendations,
   marketRuleVersions,
   orders,
   positions,
@@ -235,6 +236,31 @@ describe.skipIf(!hasTestDb())('automation account (#433, ADR-0215 D39)', () => {
   // single actor changed, then try to change the original as its table owner. Only
   // the BEFORE guard counts, never a duplicate key or an ordinary immutability error.
   const actorGuard = { code: '23514', constraint: 'automation_actor_guard' };
+
+  it('cannot author a recommendation or take over an existing one (#455)', async () => {
+    const { id } = await ensureAutomationAccount(t.db);
+    const { id: marketId, createdBy } = await createMarket(t.db);
+    const startsAt = new Date();
+    const placement = {
+      marketId,
+      slot: 1,
+      startsAt,
+      expiresAt: new Date(startsAt.getTime() + 60 * 60 * 1000),
+    };
+    await expect(
+      t.db.insert(marketRecommendations).values({ ...placement, createdBy: id }),
+    ).rejects.toMatchObject({ cause: actorGuard });
+    await t.db.insert(marketRecommendations).values({ ...placement, createdBy });
+    await expect(
+      t.asOwner('UPDATE market_recommendations SET created_by = $1 WHERE market_id = $2', [
+        id,
+        marketId,
+      ]),
+    ).rejects.toMatchObject(actorGuard);
+    expect(await t.db.select().from(marketRecommendations)).toMatchObject([
+      { marketId, createdBy },
+    ]);
+  });
 
   it('cannot pause a market or end a pause', async () => {
     const { id } = await ensureAutomationAccount(t.db);

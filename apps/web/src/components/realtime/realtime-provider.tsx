@@ -926,8 +926,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // #179, ADR-0114) or fills it back, and a `market:status` is published without a
         // `market:book` when no order was cancelled — so a status also means "read the book".
         refreshBook(event.marketId);
-        // A scheduled card does not yet know its actual opening. A complete
-        // book can supersede the ask read but cannot supply that timestamp.
+        // A complete book can supersede the ask read but cannot supply the
+        // actual opening or an extended deadline from a rule supplement.
         if (event.status === 'open') cardBooks.opened(event.marketId);
         // The first kind of the RULE again: a theme page's results list (#81, ADR-0088) cannot
         // build the row of a market whose result has just been confirmed — the event carries no
