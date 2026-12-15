@@ -8,13 +8,25 @@
  * ADR-0235) is one admin's at once in any direction, 승인됨 two admins'. The rules key by key
  * are @buddha/shared's (release-setting-approvals.test.ts). Skips when TEST_* are unset.
  */
-import { readBotOrderTtlSeconds, schema } from '@buddha/db';
-import { completeOnboarding, setReleaseSetting } from '@buddha/db/test';
+import {
+  lockMarket,
+  readBotOrderTtlSeconds,
+  readMarketMakerRuntime,
+  runMarketMakerCycle,
+  schema,
+} from '@buddha/db';
+import {
+  completeOnboarding,
+  createOpenedMarket,
+  openOrderIntake,
+  setReleaseSetting,
+} from '@buddha/db/test';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
   CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
+  MARKET_MAKER_TIMING_SETTINGS,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_PROTECTION_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
@@ -26,11 +38,12 @@ import {
   type ReleaseSettingChangeRequestWrite,
   type ReleaseSettingChangeResult,
 } from '@buddha/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { waitForLockWaiter } from '../test/wait.js';
 
 const jsonHeaders = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
 const BASE = '/api/v1/admin/release-settings';
@@ -167,6 +180,136 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       expect(error.details).toEqual({ reason });
     }
   }
+
+  describe('maker timing approvals (#426)', () => {
+    const ttl = BOT_ORDER_TTL_SECONDS_SETTING.key;
+    const proposal = { status: 'approved', value: 30, reason: '적용 기준 확인' };
+    const submit = async (key: string) =>
+      request(key, { ...proposal, expectedUpdatedAt: (await itemOf(key)).updatedAt });
+
+    it.each(MARKET_MAKER_TIMING_SETTINGS.map(({ key }) => key))(
+      'keeps %s stale when an intervening writer restores the exact prior state',
+      async (key) => {
+        await openOrderIntake(t.db, { adminId: a.id });
+        const { market } = await createOpenedMarket(t.db, { m15Rules: true });
+        const { id } = market;
+        const cycle = await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId: id }));
+        expect(cycle).toMatchObject({ outcome: 'ready', bookChanged: true });
+        const snapshot = async () => ({
+          runtime: await readMarketMakerRuntime(t.db, id),
+          orders: await t.db.select().from(schema.orders).orderBy(schema.orders.arrivalSeq),
+          checks: await t.db.select().from(schema.reconciliationResults),
+        });
+        const original = await snapshot();
+        expect(original.orders.length).toBeGreaterThan(0);
+        const restore = key === ttl ? { status: 'undecided' } : { status: 'test', value: 10 };
+        if (key !== ttl)
+          await setReleaseSetting(t.db, { adminId: c.id, key, status: 'test', value: 10 });
+        const reviewed = (await itemOf(key)).updatedAt;
+        expect(reviewed === null).toBe(key === ttl);
+        const pending = await submit(key);
+        expect(pending.stale).toBe(false);
+        expect((await requestRows())[0]!.payload).toMatchObject({ expectedUpdatedAt: reviewed });
+        expect((await actions('release_setting_change_request'))[0]!.payload).toMatchObject({
+          approvalId: pending.id,
+          expectedUpdatedAt: reviewed,
+        });
+        // A valid request can already be waiting for a market when an
+        // inactive edit commits. Only the second check under locks is final.
+        let deciding!: Promise<Awaited<ReturnType<typeof decide>>>;
+        await t.db.transaction(async (tx) => {
+          await lockMarket(tx, id);
+          deciding = Promise.resolve(decide(pending.id, 'approve', b));
+          await waitForLockWaiter(t.db.$client, 'timing approval waits for market');
+          for (const change of [{ status: 'test', value: 20 }, restore]) {
+            const res = await patch(
+              key,
+              {
+                ...change,
+                reason: '시험값 변경',
+                expectedUpdatedAt: (await itemOf(key)).updatedAt,
+              },
+              c,
+            );
+            expect(res.statusCode, res.body).toBe(200);
+          }
+        });
+        expectNotAllowed(await deciding, 'RELEASE_SETTING_NOT_ALLOWED', 'stale');
+        const current = await itemOf(key);
+        expect(current.updatedAt).not.toBe(reviewed);
+        expect(current).toMatchObject({
+          ...pending.before,
+          pendingRequest: { id: pending.id, stale: true },
+        });
+        const listed = data<ReleaseSettingChangeRequest[]>(
+          await get(`${BASE}/change-requests?status=pending`),
+        );
+        expect(listed).toMatchObject([{ id: pending.id, stale: true }]);
+        expectNotAllowed(
+          await decide(pending.id, 'approve', b),
+          'RELEASE_SETTING_NOT_ALLOWED',
+          'stale',
+        );
+        expect((await requestRows())[0]!.status).toBe('pending');
+        expect(await snapshot()).toEqual(original);
+      },
+    );
+
+    it('keeps an unversioned legacy request visible and retractable but never approvable', async () => {
+      const [pending] = await t.db
+        .insert(schema.approvalRequests)
+        .values({
+          kind: RELEASE_SETTING_CHANGE_APPROVAL_KIND,
+          targetType: 'release_setting',
+          targetId: ttl,
+          payload: {
+            key: ttl,
+            before: { status: 'undecided', value: null },
+            after: { status: 'approved', value: proposal.value },
+            basis: 'approved_target',
+            reason: proposal.reason,
+          },
+          requestedBy: a.id,
+          requestReason: proposal.reason,
+          requestedAt: new Date(),
+        })
+        .returning();
+      expect((await itemOf(ttl)).pendingRequest).toMatchObject({ id: pending!.id, stale: true });
+      expectNotAllowed(
+        await decide(pending!.id, 'approve', b),
+        'RELEASE_SETTING_NOT_ALLOWED',
+        'stale',
+      );
+      expect((await decide(pending!.id, 'retract', a)).statusCode).toBe(200);
+      expect(await rowOf(ttl)).toBeUndefined();
+    });
+
+    it('refuses self-approval, retracted and decided requests while supply is busy', async () => {
+      const first = await submit(ttl);
+      await t.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('buddha:bot_supply'),1)`);
+        expectNotAllowed(await decide(first.id, 'approve', a), 'APPROVAL_NOT_ALLOWED', 'requester');
+        expect((await decide(first.id, 'retract', a)).statusCode).toBe(200);
+        expectNotAllowed(await decide(first.id, 'approve', b), 'APPROVAL_NOT_ALLOWED', 'retracted');
+        const next = await submit(ttl);
+        expect((await decide(next.id, 'reject', b)).statusCode).toBe(200);
+        expectNotAllowed(await decide(next.id, 'approve', c), 'APPROVAL_NOT_ALLOWED', 'decided');
+      });
+    });
+
+    it('rechecks decisions when a requester retracts during the supply lock wait', async () => {
+      const pending = await submit(ttl);
+      let deciding!: Promise<Awaited<ReturnType<typeof decide>>>;
+      await t.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('buddha:bot_supply'),1)`);
+        deciding = Promise.resolve(decide(pending.id, 'approve', b));
+        await waitForLockWaiter(t.db.$client, 'timing approval waits for supply');
+        expect((await decide(pending.id, 'retract', a)).statusCode).toBe(200);
+      });
+      expectNotAllowed(await deciding, 'APPROVAL_NOT_ALLOWED', 'retracted');
+      expect(await rowOf(ttl)).toBeUndefined();
+    });
+  });
 
   describe('one admin, at once', () => {
     it('applies an observation value, a lowering, closing intake and a status-only move, recording the path', async () => {
