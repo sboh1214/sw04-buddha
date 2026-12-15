@@ -132,14 +132,14 @@ export async function readPublicBookSnapshot(
     runsM15Rules(config) &&
     snapshot.kind === 'ready' &&
     !snapshot.decreaseOnly
-      ? await currentMakerLossWindows(executor, [marketId])
+      ? await currentMakerLossWindows(executor, [marketId], asOf)
       : [];
   return publicBookFromRows(
     executor,
     raw,
     snapshot,
     runtime?.desiredEnabled,
-    asOf,
+    window ? new Date(Number(window.ms)) : asOf,
     window && config ? { window, supplyCaps: supplyCapsOf(config) } : null,
   );
 }

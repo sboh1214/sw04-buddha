@@ -675,6 +675,7 @@ export async function placeOrder(
   let admission: Awaited<ReturnType<typeof prepareBotReservation>> | undefined;
   let lockedAt: Date | undefined;
   if (
+    protectionCheck?.biasedAt ||
     protectionCheck?.deadline != null ||
     participants.some((order) => order.expiresAt !== undefined)
   ) {
@@ -703,9 +704,19 @@ export async function placeOrder(
   }
   const executable =
     lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
+  const biasedAtEntry = !!(
+    lockedAt &&
+    protectionCheck?.biasedAt &&
+    (await protectionCheck.biasedAt(lockedAt))
+  );
   const pending =
     snapshot?.kind === 'ready'
-      ? pendingProtection(executable, snapshot, protectionCheck, lockedAt)
+      ? pendingProtection(
+          executable,
+          snapshot,
+          biasedAtEntry && protectionCheck ? { ...protectionCheck, deadline: 0 } : protectionCheck,
+          lockedAt,
+        )
       : null;
   const book = pending?.book ?? executable;
   const risk =
@@ -920,6 +931,7 @@ export async function placeOrder(
       ? await protectionCheck.observe({
           at,
           after: risk.projectedBook,
+          biasedAtEntry,
           ...(pending ? { discard: pending.discard } : {}),
           liquidityVersion: snapshot.configVersion,
           controlGeneration: runtime.controlGeneration,

@@ -8,6 +8,8 @@ import {
 } from './market-maker-protection-signals.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
+import { readPublicBookSnapshot } from './order-book.js';
+import { readPublicBestAsks } from './public-best-asks.js';
 import { fills, marketMakerProtectionEvents as events, orders } from './schema/index.js';
 import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
@@ -201,12 +203,56 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
       qty: 5,
     });
     const recent = await tradeOnce(t.db, marketId, { yesOwner: ownerId, noOwner: member, qty: 30 });
+    const increasing = await placed({
+      marketId,
+      ownerId,
+      outcome: 'YES',
+      limitPriceCoin: 40,
+      qty: 3,
+    });
     const expires = new Date(contrary.yes.createdAt.getTime() + 60_000);
+    expect(
+      (await readPublicBookSnapshot(t.db, marketId, new Date(expires.getTime() - 1))).book.map(
+        (o) => o.id,
+      ),
+    ).toContain(increasing.order.id);
+    expect((await readPublicBookSnapshot(t.db, marketId, expires)).book).toEqual([]);
+    expect((await readPublicBestAsks(t.db, [marketId], expires)).get(marketId)).toEqual({
+      yes: null,
+      no: null,
+    });
     expect(await candidates(marketId, recent.yes.createdAt)).toEqual([]);
     expect(await candidates(marketId, expires)).toEqual([marketId]);
     // The actual DB clock still includes all 35 contracts.
     expect(await check(marketId)).toBeNull();
     expect(await history(marketId)).toEqual([]);
+  });
+
+  it('counts the existing flow before an offsetting fill and burns pairs released by entry', async () => {
+    const bot = await open(true, 'biasBp');
+    const { marketId, ownerId } = bot;
+    await tradeOnce(t.db, marketId, { yesOwner: ownerId, noOwner: member, qty: 30 });
+    const ask = await placed({ ...bot, side: 'sell', outcome: 'YES', limitPriceCoin: 60, qty: 30 });
+    const bid = await placed({ ...bot, outcome: 'NO', limitPriceCoin: 50, qty: 30 });
+    const increase = await placed({ ...bot, outcome: 'YES', limitPriceCoin: 40, qty: 3 });
+    await set('biasBp');
+    const snapshot = await readPublicBookSnapshot(t.db, marketId);
+    expect(snapshot.book.map((o) => o.id)).toEqual([bid.order.id]);
+    expect((await readPublicBestAsks(t.db, [marketId])).get(marketId)).toEqual({
+      yes: 50,
+      no: null,
+    });
+    const fill = await placed({ marketId, ownerId: member, outcome: 'YES', qty: 30 });
+    expect(fill.fills.map((f) => f.qty)).toEqual([30]);
+    expect(fill.cancelledBotOrderIds.sort()).toEqual([ask.order.id, increase.order.id].sort());
+    expect(await history(marketId)).toMatchObject([{ reason: 'directional_flow' }]);
+    expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
+      kind: 'ready',
+      decreaseOnly: true,
+      book: { yesQty: 0, noQty: 0 },
+      liveOrders: [],
+    });
+    await invariants();
   });
 
   it('does not enter protection on an unmarked market', async () => {
