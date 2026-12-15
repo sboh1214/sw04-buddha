@@ -102,6 +102,7 @@ export function scheduleThemeRefresh(client: QueryClient, themeId: string) {
   const detail = () => client.getQueryData<Theme>(key);
   const lists = [gridKey, themeResultsKey(themeId)].map((queryKey) => ({
     queryKey,
+    pending: false,
     synced: detail(),
     due: Date.now() + THEME_RECONCILE_MS,
   }));
@@ -109,25 +110,31 @@ export function scheduleThemeRefresh(client: QueryClient, themeId: string) {
     if (!(await read(key))) return;
     const current = detail();
     if (!current) return;
-    const pages = client.getQueryData<MarketPages>(gridKey)?.pages ?? [];
-    const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
+    const pages = client.getQueryData<MarketPages>(gridKey)?.pages;
+    const loaded = pages?.reduce((sum, page) => sum + page.items.length, 0) ?? 0;
     const total = current.publicMarketCount;
-    const mismatch = pages.at(-1)?.nextCursor != null ? loaded >= total : loaded !== total;
-    await Promise.all(
-      lists.map(async (list) => {
-        const { queryKey } = list;
-        const changed = list.synced !== current || (queryKey === gridKey && mismatch);
-        if (!changed && Date.now() < list.due) return;
-        list.synced = undefined;
-        if (client.getQueryState(queryKey)?.fetchStatus !== 'idle') return;
-        if (!(await read(queryKey))) return;
-        // fetchNextPage can supersede a replay and resolve its promise successfully
-        // with only the next page. Keep the earlier pages due for the next poll.
-        if (client.getQueryState(queryKey)?.fetchMeta?.fetchMore) return;
-        list.synced = current;
-        list.due = Date.now() + THEME_RECONCILE_MS;
-      }),
-    );
+    const mismatch =
+      !pages || (pages.at(-1)?.nextCursor != null ? loaded >= total : loaded !== total);
+    // Replaying a long list can span several detail checks. Leave its own
+    // revision pending and let the other reads continue independently.
+    for (const list of lists) {
+      const { queryKey } = list;
+      const changed = list.synced !== current || (queryKey === gridKey && mismatch);
+      if (list.pending || (!changed && Date.now() < list.due)) continue;
+      list.synced = undefined;
+      if (client.getQueryState(queryKey)?.fetchStatus !== 'idle') continue;
+      list.pending = true;
+      void read(queryKey)
+        .then((ok) => {
+          // Pagination can resolve a cancelled replay with only the next page.
+          if (!ok || client.getQueryState(queryKey)?.fetchMeta?.fetchMore) return;
+          list.synced = current;
+          list.due = Date.now() + THEME_RECONCILE_MS;
+        })
+        .finally(() => {
+          list.pending = false;
+        });
+    }
   });
 }
 

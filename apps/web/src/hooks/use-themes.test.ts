@@ -126,6 +126,48 @@ describe('the public theme reads', () => {
     }
   });
 
+  it('retries a missing zero-count grid while a slow results replay is still pending', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    const pending = Promise.withResolvers<never[]>();
+    const readDetail = vi.fn(() => ({ publicMarketCount: 0, name: '바뀐 이름' }));
+    const readGrid = vi
+      .fn(() => Promise.resolve({ pages: [{ items: [], nextCursor: null }] }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline again'));
+    const results = vi.fn(() => pending.promise);
+    const stops = [
+      new QueryObserver(client, {
+        queryKey: themeKey(ID),
+        initialData: { publicMarketCount: 0, name: '이전 이름' },
+        queryFn: readDetail,
+      }).subscribe(() => undefined),
+      new QueryObserver(client, { queryKey: themeMarketsKey(ID), queryFn: readGrid }).subscribe(
+        () => undefined,
+      ),
+      new QueryObserver(client, {
+        queryKey: themeResultsKey(ID),
+        initialData: [],
+        queryFn: results,
+      }).subscribe(() => undefined),
+      scheduleThemeRefresh(client, ID),
+    ];
+    try {
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(readDetail).toHaveBeenCalledTimes(3);
+      expect(results).toHaveBeenCalledOnce();
+      expect(readGrid).toHaveBeenCalledTimes(3);
+      expect(client.getQueryState(themeMarketsKey(ID))?.status).toBe('success');
+    } finally {
+      pending.resolve([]);
+      for (const stop of stops) stop();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('replays a partially loaded grid promptly on count changes, retrying failures', async () => {
     vi.useFakeTimers();
     const client = new QueryClient({
