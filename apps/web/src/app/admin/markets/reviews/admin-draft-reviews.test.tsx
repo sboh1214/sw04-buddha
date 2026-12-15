@@ -1,6 +1,9 @@
 import { type DraftReview, type DraftReviews } from '@buddha/shared';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
+import { refreshDraftReviewMarket } from '@/hooks/use-draft-reviews';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { ApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -67,6 +70,75 @@ const marker = (review: DraftReview, role = 'admin', error?: ApiError) =>
           ?.setState({ status: 'error', error });
     },
   );
+
+describe('polled draft status (#444)', () => {
+  const target = { operator: me.id, marketId: entry.marketId, runId: entry.runId };
+  const detailKey = adminMarketKey(entry.marketId);
+  const otherKey = adminMarketKey(general.marketId);
+  const held = { status: 'draft', generatedDraft: { runId: entry.runId, state: 'draft' } };
+  const submitted: DraftReview = { ...entry, status: 'review' };
+  const gone = new ApiError(404, { code: 'NOT_FOUND', message: 'gone' });
+
+  it.each([
+    ['a status change', submitted, null, 'review', 'submitted'],
+    ['a missing first read', undefined, gone, 'open', 'approved'],
+    ['a removal after a successful read', entry, gone, 'draft', 'discarded'],
+  ] as const)('refreshes only the active market on %s', async (_, review, error, status, state) => {
+    const client = new QueryClient();
+    client.setQueryData(ME_QUERY_KEY, me);
+    client.setQueryData(detailKey, held);
+    client.setQueryData(otherKey, held);
+    if (review) client.setQueryData(markerKey, review);
+    let reads = 0;
+    const observer = new QueryObserver(client, {
+      queryKey: detailKey,
+      staleTime: Infinity,
+      queryFn: () => {
+        reads++;
+        return { status, generatedDraft: { runId: entry.runId, state } };
+      },
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      await refreshDraftReviewMarket(client, target, review, error);
+      expect(client.getQueryData(detailKey)).toMatchObject({ status, generatedDraft: { state } });
+      expect(client.getQueryState(markerKey)?.isInvalidated).toBe(review ? false : undefined);
+      expect(client.getQueryState(otherKey)?.isInvalidated).toBe(false);
+      await refreshDraftReviewMarket(client, target, review, error);
+      expect(reads).toBe(1);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it('ignores reviewer-only updates, other runs, transient failures and account switches', () => {
+    const client = new QueryClient();
+    client.setQueryData(ME_QUERY_KEY, me);
+    client.setQueryData(detailKey, held);
+    for (const review of [
+      undefined,
+      entry,
+      claimed,
+      general,
+      { ...submitted, runId: general.runId },
+    ]) {
+      expect(refreshDraftReviewMarket(client, target, review, null)).toBeUndefined();
+    }
+    for (const status of [401, 403, 503]) {
+      expect(
+        refreshDraftReviewMarket(client, target, submitted, new ApiError(status, undefined)),
+      ).toBeUndefined();
+    }
+    expect(
+      refreshDraftReviewMarket(client, { ...target, runId: general.runId }, undefined, gone),
+    ).toBeUndefined();
+    client.setQueryData(ME_QUERY_KEY, { ...me, id: other.id });
+    expect(refreshDraftReviewMarket(client, target, submitted, null)).toBeUndefined();
+    expect(client.getQueryState(detailKey)?.isInvalidated).toBe(false);
+    client.clear();
+  });
+});
 
 describe('검토 대기함과 담당 표시 (#444)', () => {
   it('keeps each queue, page and operator separate and links to the same admin review screen', () => {

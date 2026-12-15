@@ -3661,6 +3661,7 @@ export const copy = {
   adminAlertsReasonNoConsent: '필수 동의 없음',
   adminAlertsReasonNoContact: '확인된 연락처 없음',
   adminAlertsReasonSmsDailyLimit: '하루 SMS 한도',
+  adminAlertsReasonReviewClosed: '검토 시작 또는 대기 종료',
   // `시도 2회`
   adminAlertsAttempts: '시도',
   adminAlertsAttemptsUnit: '회',

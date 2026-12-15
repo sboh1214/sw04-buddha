@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import {
   hasStandingConsent,
+  awaitingDraftReview,
   nextAllowedReviewDelivery,
   processDraftReviewAlerts,
   schema,
@@ -274,18 +275,21 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       // A daytime alert or a refused attempt may only become due at night.
       // Leave the same row pending until opening, preserving the attempt count.
       const review = row.type === 'draft_review_ready' || row.type === 'draft_review_reminder';
-      const deferOffDuty = async () => {
+      const checkReview = async () => {
+        if (!review) return;
+        if (!(await awaitingDraftReview(tx, row.runId))) return refuse('review_closed');
         const next = await nextAllowedReviewDelivery(
           tx,
           row.runId,
           row.recipientId,
           await clockTimestamp(tx),
         );
-        if (!next) return false;
+        if (!next) return;
         await tx.update(deliveries).set({ nextAttemptAt: next }).where(eq(deliveries.id, id));
-        return true;
+        return 'deferred' as const;
       };
-      if (review && (await deferOffDuty())) return 'deferred';
+      const beforeContact = await checkReview();
+      if (beforeContact) return beforeContact;
       // The 개인정보 수집·이용 consent is what lets the number and the address be used at all
       // (ADR-0218 결정 7): no send to an admin whose consent step does not stand now.
       if (!(await hasStandingConsent(tx, row.recipientId))) return refuse('no_consent');
@@ -293,7 +297,8 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       if (contact === null || contact === '') return refuse('no_contact');
       const limitReached = channel === 'sms' && (await this.smsRoom(tx)) < 1;
       // The shared SMS lock can cross 23:00 or a change of duty.
-      if (review && (await deferOffDuty())) return 'deferred';
+      const beforeSend = await checkReview();
+      if (beforeSend) return beforeSend;
       if (limitReached) return refuse('sms_daily_limit');
 
       await tx

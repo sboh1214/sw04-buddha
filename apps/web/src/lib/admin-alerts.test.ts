@@ -48,6 +48,7 @@ describe('관리자 알림 in words (#397, ADR-0218)', () => {
       '보내지 않음 · 필수 동의 없음',
       '보내지 않음 · 확인된 연락처 없음',
       '보내지 않음 · 하루 SMS 한도',
+      '보내지 않음 · 검토 시작 또는 대기 종료',
     ]);
     expect(adminAlertStatusPalette('sent')).toBe('green');
     expect(adminAlertStatusPalette('failed')).toBe('red');

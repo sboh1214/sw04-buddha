@@ -3,7 +3,7 @@ import {
   clockTimestamp,
   lockAdminRoles,
   lockMarkets,
-  promoteUrgentReviews,
+  promoteLockedDraftReviews,
   readUrgentIssues,
   schema,
   URGENT_ISSUE_WINDOW_MS,
@@ -150,9 +150,9 @@ export async function runUrgentIssue(
       .where(eq(requests.id, requestId));
     if (!expired && rows.length) {
       await tx.insert(results).values(rows);
-      await promoteUrgentReviews(
+      await promoteLockedDraftReviews(
         tx,
-        activeDrafts.map((row) => row.issueId),
+        activeDrafts.map((row) => row.marketId),
       );
     }
   });

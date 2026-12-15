@@ -6,6 +6,7 @@ import {
   schema,
 } from '@buddha/db';
 import { connectTestDb, createCategory, createUser, hasTestDb, type TestDb } from '@buddha/db/test';
+import { ADMIN_ALERT_RECIPIENTS_MAX } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { generatedDraftFixture } from '../test/generated-draft.js';
@@ -54,7 +55,9 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
       .insert(urgentIssueResults)
       .values({ requestId: request!.id, issueId: draft.issueId, generatedMarketId: draft.id });
   }
-  async function duty() {
+  // The fixture's article was published on 2026-09-01. Its matching
+  // calendar window must also cover the simulated notification time.
+  async function duty(endsAt = kst(12, '07:00')) {
     return t.db.transaction(async (tx) => {
       const [event] = await tx
         .insert(calendarEvents)
@@ -62,8 +65,8 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
           title: '자료 발표 일정',
           keywords: ['자료 발표'],
           categoryId,
-          startsAt: new Date('2026-08-31T00:00:00Z'),
-          endsAt: new Date('2026-09-02T00:00:00Z'),
+          startsAt: new Date('2026-08-31T14:05:00Z'),
+          endsAt,
           updatedBy: first,
         })
         .returning();
@@ -139,6 +142,61 @@ describe.skipIf(!hasTestDb())('urgent draft review notifications (#444)', () => 
     expect(await recipients()).toEqual([first]);
     await tick(kst(12, '08:00'));
     expect(await recipients()).toEqual([first, first, second].sort());
+  });
+
+  it('does not page a past event’s admins at night for a historical article', async () => {
+    await duty(new Date('2026-09-02T00:00:00Z'));
+    await tick(kst(11, '23:11'));
+    expect(await readDraftReview(t.db, draft.runId)).toMatchObject({ urgent: true });
+    expect(await alerts()).toEqual([]);
+    expect(await delayed(first, kst(12, '01:00'))).toEqual(kst(12, '08:00'));
+    await tick(kst(12, '08:00'));
+    expect(await recipients()).toEqual([first, second].sort());
+  });
+
+  it('includes the start of duty and excludes the end at retry and reminder time', async () => {
+    const end = kst(11, '23:21');
+    await duty(end);
+    await tick(kst(11, '23:11'));
+    expect(await recipients()).toEqual([first]);
+    expect(await delayed(first, new Date('2026-08-31T14:04:59Z'))).toEqual(
+      new Date('2026-08-31T23:00:00Z'),
+    );
+    expect(await delayed(first, new Date('2026-08-31T14:05:00Z'))).toBeNull();
+    expect(await delayed(first, new Date(end.getTime() - 1))).toBeNull();
+    expect(await delayed(first, end)).toEqual(kst(12, '08:00'));
+    await tick(end);
+    expect(await alerts()).toHaveLength(1);
+    await tick(kst(12, '08:00'));
+    expect(await recipients()).toEqual([first, first, second].sort());
+  });
+
+  it('delivers one initial alert and one reminder to all 51 duty admins across batches', async () => {
+    const eventId = await duty();
+    const extra: string[] = [];
+    for (let i = 0; i < ADMIN_ALERT_RECIPIENTS_MAX; i++) {
+      extra.push((await createUser(t.db, { role: 'admin' })).user.id);
+    }
+    await t.db.insert(calendarEventAdmins).values(extra.map((adminId) => ({ eventId, adminId })));
+    const expected = [first, ...extra].sort();
+    await tick(kst(11, '23:11'));
+    expect(await recipients()).toEqual(expected);
+    await tick(kst(11, '23:21'));
+    await tick(kst(11, '23:31'));
+    const events = await alerts();
+    expect(events.map((row) => row.type).sort()).toEqual([
+      'draft_review_ready',
+      'draft_review_reminder',
+    ]);
+    const deliveries = await t.db.select().from(adminAlertDeliveries);
+    for (const event of events) {
+      expect(
+        deliveries
+          .filter((row) => row.alertId === event.id)
+          .map((row) => row.recipientId)
+          .sort(),
+      ).toEqual(expected);
+    }
   });
 
   it('carries only the remaining operating minutes across a night', async () => {

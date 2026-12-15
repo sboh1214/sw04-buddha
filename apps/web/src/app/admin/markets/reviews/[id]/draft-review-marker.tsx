@@ -64,7 +64,7 @@ function Reviewer({
   marketId: string;
   operator: string;
 }) {
-  const read = useDraftReviewer(operator, runId);
+  const read = useDraftReviewer({ operator, runId, marketId });
   const operatorId = useOperatorId();
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();

@@ -63119,7 +63119,8 @@
           "not_admin",
           "no_consent",
           "no_contact",
-          "sms_daily_limit"
+          "sms_daily_limit",
+          "review_closed"
         ]
       },
       "AdminAllowedSource": {

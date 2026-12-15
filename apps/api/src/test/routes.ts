@@ -26,6 +26,7 @@ import {
 } from '@nestjs/websockets/constants.js';
 import { WsParamtype } from '@nestjs/websockets/enums/ws-paramtype.enum.js';
 import { type Db } from '@buddha/db';
+import { ZodUnion } from 'zod';
 import { AppModule } from '../app.module.js';
 import { type Auth, createAuth } from '../auth/auth.js';
 import { envSchema } from '../config/env.js';
@@ -186,8 +187,15 @@ export function queryKeysOf(route: DiscoveredRoute): string[] {
   return [...new Set(keys)].sort();
 }
 
+/** A union names an account on every action only if every branch names it. */
+function commonBodyKeys(schema: unknown): string[] | undefined {
+  if (!(schema instanceof ZodUnion)) return schemaKeys(schema);
+  const [first, ...rest] = schema.options.map(commonBodyKeys);
+  return first?.filter((key) => rest.every((keys) => keys?.includes(key)));
+}
+
 /**
- * The body keys a route reads: the keys of its `@Body({ schema })` object (a refined object's
+ * The body keys a route reads: the common keys of its `@Body({ schema })` object or union (a refined object's
  * too — zod 4 keeps its shape), `*` when a `@Body()` takes the body with no object schema; none
  * when it takes no body.
  */
@@ -197,7 +205,7 @@ export function bodyKeysOf(route: DiscoveredRoute): string[] {
   const keys = Object.entries(args)
     .filter(([key]) => key.split(':')[0] === String(RouteParamtypes.BODY))
     .flatMap(([, arg]) =>
-      typeof arg.data === 'string' ? [arg.data] : (schemaKeys(arg.schema) ?? ['*']),
+      typeof arg.data === 'string' ? [arg.data] : (commonBodyKeys(arg.schema) ?? ['*']),
     );
   return [...new Set(keys)].sort();
 }

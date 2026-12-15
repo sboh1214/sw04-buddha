@@ -54,6 +54,7 @@ const REASON_LABELS: Readonly<Record<AdminAlertNotSentReason, string>> = {
   no_consent: copy.adminAlertsReasonNoConsent,
   no_contact: copy.adminAlertsReasonNoContact,
   sms_daily_limit: copy.adminAlertsReasonSmsDailyLimit,
+  review_closed: copy.adminAlertsReasonReviewClosed,
 };
 
 /** The badge colour of each result: done green, waiting blue, not sent grey, the rest warm. */

@@ -1,4 +1,4 @@
-import { DRAFT_REVIEW_TIMING, type IssueSummary } from '@buddha/shared';
+import { ADMIN_ALERT_RECIPIENTS_MAX, DRAFT_REVIEW_TIMING, type IssueSummary } from '@buddha/shared';
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
 import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
@@ -23,7 +23,7 @@ const active = and(
   inArray(markets.status, ['draft', 'review']),
 );
 
-async function duty(tx: Tx, calendarEventId: string | null) {
+async function duty(tx: Tx, calendarEventId: string | null, now: Date) {
   if (!calendarEventId) return [];
   const rows = await tx
     .select({ id: calendarEventAdmins.adminId })
@@ -34,11 +34,33 @@ async function duty(tx: Tx, calendarEventId: string | null) {
       and(
         eq(calendarEventAdmins.eventId, calendarEventId),
         isNull(calendarEvents.cancelledAt),
+        // An article can still match a historical event. Night duty is
+        // only for the current instant in the event's [start, end) window.
+        lte(calendarEvents.startsAt, now),
+        gt(calendarEvents.endsAt, now),
         eq(profiles.role, 'admin'),
         isNull(profiles.closedAt),
       ),
-    );
+    )
+    .orderBy(asc(calendarEventAdmins.adminId));
   return rows.map((row) => row.id);
+}
+
+const runPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+// Deliveries can stay pending across several shifts. Releasing or transferring
+// the marker does not reset the first start or reopen a reminder.
+export async function awaitingDraftReview(tx: Tx, runId: string | null | undefined) {
+  if (!runId || !runPattern.test(runId)) return false;
+  const [review] = await tx
+    .select({ id: reviews.runId })
+    .from(reviews)
+    .innerJoin(drafts, eq(drafts.runId, reviews.runId))
+    .innerJoin(markets, eq(markets.id, drafts.marketId))
+    .where(
+      and(active, eq(reviews.runId, runId), isNotNull(reviews.urgentAt), isNull(reviews.startedAt)),
+    );
+  return !!review;
 }
 
 // A daytime delivery can hit a retry or backpressure after 23:00.
@@ -50,14 +72,14 @@ export async function nextAllowedReviewDelivery(
   now: Date,
 ) {
   if (inReviewHours(now)) return null;
-  if (runId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(runId)) {
+  if (runId && runPattern.test(runId)) {
     const [draft] = await tx
       .select({ issueId: drafts.issueId })
       .from(drafts)
       .where(eq(drafts.runId, runId));
     if (draft) {
       const [issue] = await readIssueQueue(tx, draft.issueId);
-      if (issue && (await duty(tx, issue.calendarEventId)).includes(recipientId)) return null;
+      if (issue && (await duty(tx, issue.calendarEventId, now)).includes(recipientId)) return null;
     }
   }
   return nextReviewOpening(now);
@@ -69,7 +91,7 @@ export async function nextAllowedReviewDelivery(
 async function alert(tx: Tx, review: Review, issue: IssueSummary, marketId: string, now: Date) {
   const runId = review.runId;
   const reminder = review.initialAlertId !== null;
-  const recipients = inReviewHours(now) ? undefined : await duty(tx, issue.calendarEventId);
+  const recipients = inReviewHours(now) ? undefined : await duty(tx, issue.calendarEventId, now);
   if (recipients?.length === 0) {
     await tx
       .update(reviews)
@@ -77,13 +99,22 @@ async function alert(tx: Tx, review: Review, issue: IssueSummary, marketId: stri
       .where(eq(reviews.runId, runId));
     return;
   }
-  const { alertId } = await enqueueAdminAlert(tx, {
-    eventKey: 'draft:' + runId + (reminder ? ':reminder' : ':ready'),
-    type: reminder ? 'draft_review_reminder' : 'draft_review_ready',
-    urgency: 'urgent',
-    params: { marketId, issueId: issue.id, runId },
-    recipients,
-  });
+  // A calendar can name more admins than a single alert input accepts.
+  // Reusing the event key adds deliveries to the same outbox row. An
+  // omitted list still means all current administrators during the day.
+  const size = ADMIN_ALERT_RECIPIENTS_MAX;
+  const enqueue = (offset: number) =>
+    enqueueAdminAlert(tx, {
+      eventKey: 'draft:' + runId + (reminder ? ':reminder' : ':ready'),
+      type: reminder ? 'draft_review_reminder' : 'draft_review_ready',
+      urgency: 'urgent',
+      params: { marketId, issueId: issue.id, runId },
+      recipients: recipients?.slice(offset, offset + size),
+    });
+  const { alertId } = await enqueue(0);
+  for (let offset = size; offset < (recipients?.length ?? 0); offset += size) {
+    await enqueue(offset);
+  }
   await tx
     .update(reviews)
     .set(
@@ -137,6 +168,13 @@ export async function promoteUrgentReviews(tx: Tx, ids: string[], at?: Date) {
   if (!found.length) return;
   const marketIds = found.map((row) => row.id);
   await lockMarkets(tx, marketIds);
+  await promoteLockedDraftReviews(tx, marketIds, at);
+}
+
+// Called with the complete set of market locks acquired before any result
+// foreign keys. Never expand the set after taking those locks.
+export async function promoteLockedDraftReviews(tx: Tx, marketIds: string[], at?: Date) {
+  if (!marketIds.length) return;
   await lockAdminRoles(tx, 'shared');
   const rows = await tx
     .select({
