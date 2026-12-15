@@ -254,6 +254,10 @@ describe('OrderPanelProvider', () => {
     );
     expect(pick).toContain("dispatch({ type: 'bookPrice', outcome, priceCoin, sheet: !wide });");
     expect(pick).toContain('sheetOrigin.current = wide ? null : origin;');
+    expect(source).toContain(
+      `origin?.isConnected && !origin.matches(':disabled, [aria-disabled="true"]')`,
+    );
+    expect(source).toContain("origin.scrollIntoView({ block: 'center', inline: 'nearest' })");
     expect(pick).toContain('[data-testid="order-limit"]');
     expect(pick).toContain('limit?.focus(');
     expect(pick).not.toMatch(/openConfirm|submit|placeOrder/);
