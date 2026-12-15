@@ -1,11 +1,12 @@
-import { type MarketSummary, marketTradingRejectReason, orderBookOf } from '@buddha/shared';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { type MarketSummary, marketTradingRejectReason, executableRiskLine } from '@buddha/shared';
+import { and, asc, eq, inArray, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { isMarketMakerRow } from './account-types.js';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { makerCapital, marketMakerRiskOf } from './market-maker-risk.js';
 import { publicBookFromRows } from './order-book.js';
-import { liveBookOrderOf, liveBookRows, type LiveBookOrder } from './orders.js';
+import { cardOrderRows, liveBookOrderOf, type LiveBookOrder } from './orders.js';
 import {
   balances,
   ledgerAccounts,
@@ -22,7 +23,8 @@ type Reader = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 /**
  * One PostgreSQL snapshot for the open cards retained after pagination (#453).
  * No locks or writes. Each market has at most one row in each asset join and
- * one row per live order. The uncorrelated clock subquery runs once, so every
+ * one row per bot order (one total without bots). Human orders are grouped
+ * in SQL. The uncorrelated clock subquery runs once, so every
  * market's close and every order's expiry use the same database instant.
  *
  * Only the two executable prices leave this module. A rejected market or a
@@ -35,7 +37,7 @@ export async function readPublicBestAsks(
   const result = new Map<string, BestAsks>();
   if (marketIds.length === 0) return result;
   const ids = [...new Set(marketIds)];
-  const live = liveBookRows(reader, ids).as('card_orders');
+  const { live, human, order } = cardOrderRows(reader, ids);
   const capital = makerCapital(reader, ids).as('card_capital');
   const maker = alias(user, 'card_maker');
   const yes = alias(positions, 'card_yes');
@@ -44,6 +46,7 @@ export async function readPublicBestAsks(
   const funds = ledgerAccounts;
 
   const rows = await reader
+    .with(live)
     .select({
       marketId: markets.id,
       status: markets.status,
@@ -51,20 +54,9 @@ export async function readPublicBestAsks(
       widthTicks: markets.priceProtectionTicks,
       ledgerHeld: ledgerHeldMarketSql(markets.id),
       ms: sql<string>`(select (extract(epoch from clock_timestamp()) * 1000)::bigint::text)`,
-      order: {
-        marketId: live.marketId,
-        id: live.id,
-        ownerId: live.ownerId,
-        human: live.human,
-        accountType: live.accountType,
-        outcome: live.outcome,
-        side: live.side,
-        priceCoin: live.priceCoin,
-        qty: live.qty,
-        filledQty: live.filledQty,
-        arrival: live.arrival,
-        expiresAt: live.expiresAt,
-      },
+      order,
+      humanYes: human.yes,
+      humanNo: human.no,
       enabled: marketMakerRuntime.desiredEnabled,
       config: { version: config.version, maxLossCoin: config.maxLossCoin },
       ownerId: maker.id,
@@ -79,13 +71,14 @@ export async function readPublicBestAsks(
       capital: { invested: capital.invested, recovered: capital.recovered },
     })
     .from(markets)
-    .leftJoin(live, eq(live.marketId, markets.id))
+    .leftJoin(human, eq(human.marketId, markets.id))
+    .leftJoin(live, and(eq(live.marketId, markets.id), not(live.human)))
     .leftJoin(marketMakerRuntime, eq(marketMakerRuntime.marketId, markets.id))
     .leftJoin(
       config,
       and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
     )
-    .leftJoin(maker, eq(maker.accountType, 'market_maker'))
+    .leftJoin(maker, isMarketMakerRow(maker))
     .leftJoin(funds, and(eq(funds.marketId, markets.id), eq(funds.kind, 'market_maker_funds')))
     .leftJoin(balances, eq(balances.accountId, funds.id))
     .leftJoin(
@@ -117,19 +110,22 @@ export async function readPublicBestAsks(
       now: new Date(ms),
     };
     if (marketTradingRejectReason(facts) !== null) continue;
-    const risk = raw.some((order) => !order.owner.human)
-      ? await marketMakerRiskOf({
-          marketId,
-          book: raw,
-          config: assets.config,
-          ownerId: assets.ownerId,
-          funds: assets.funds,
-          holdings: () => [assets.yes, assets.no].filter((holding) => holding !== null),
-          balance: () => assets.balance ?? undefined,
-          capital: () => assets.capital ?? undefined,
-        })
-      : null;
-    if (risk?.kind === 'inconsistent') continue;
+    const humanAsks = { yes: assets.humanYes, no: assets.humanNo };
+    if (raw.length === 0) {
+      result.set(marketId, humanAsks);
+      continue;
+    }
+    const risk = await marketMakerRiskOf({
+      marketId,
+      book: raw,
+      config: assets.config,
+      ownerId: assets.ownerId,
+      funds: assets.funds,
+      holdings: () => [assets.yes, assets.no].filter((holding) => holding !== null),
+      balance: () => assets.balance ?? undefined,
+      capital: () => assets.capital ?? undefined,
+    });
+    if (risk.kind === 'inconsistent') continue;
     const snapshot = await publicBookFromRows(
       reader,
       raw,
@@ -137,10 +133,15 @@ export async function readPublicBestAsks(
       assets.enabled ?? undefined,
       facts.now,
     );
-    const book = orderBookOf(marketId, facts, snapshot.book, snapshot.risk);
-    const ask = (outcome: 'YES' | 'NO') =>
-      book.contracts.find((side) => side.outcome === outcome)?.bestAskCoin ?? null;
-    result.set(marketId, { yes: ask('YES'), no: ask('NO') });
+    // A visitor's depth walk consumes every human order without changing the
+    // bot projection. Its executable bot prices therefore stay identical
+    // with or without the human orders interleaved (including at a tie).
+    const ask = (outcome: 'YES' | 'NO', price: number | null) => {
+      if (!snapshot.risk) return price;
+      const bot = executableRiskLine(snapshot.book, outcome, 'buy', snapshot.risk)[0]?.priceCoin;
+      return bot === undefined ? price : price === null ? bot : Math.min(price, bot);
+    };
+    result.set(marketId, { yes: ask('YES', humanAsks.yes), no: ask('NO', humanAsks.no) });
   }
   return result;
 }

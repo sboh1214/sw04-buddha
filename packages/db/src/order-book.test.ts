@@ -220,6 +220,7 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
       await rest(await member(), converted, 'NO', 'buy', 37, 3);
       const bot = await riskMarket();
       await rest(await fundMarketMakerFunds(t.db, bot, 5_000n), bot, 'YES', 'buy', 39, 3);
+      await rest(await member(), bot, 'YES', 'buy', 37, 2);
       const other = await market();
       await rest(await member(), other, 'YES', 'buy', 42, 3);
       const before = await written();
@@ -229,6 +230,9 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
         expect(query).not.toHaveBeenCalled();
         const prices = await readPublicBestAsks(t.db, [m, empty, converted, bot, m]);
         expect(query).toHaveBeenCalledTimes(1);
+        // Two bot rows for m, one for bot, one each for converted and empty.
+        // No additional rows cross the wire for any person's live orders.
+        await expect(query.mock.results[0]?.value).resolves.toMatchObject({ rowCount: 5 });
         expect(prices).toEqual(
           new Map([
             [m, { yes: 58, no: 55 }],
@@ -241,6 +245,44 @@ describe.skipIf(!hasTestDb())('the public book and quotes (#179, docker test pro
         query.mockRestore();
       }
       expect(await written()).toEqual(before);
+    });
+
+    it('agrees with public depth through direct, converted and partly filled human asks (#453)', async () => {
+      const id = await market();
+      const yes = await holder(id, 'YES', 5);
+      const no = await holder(id, 'NO', 5);
+      const check = async (yesPrice: number, noPrice: number) => {
+        const [a, b] = (await bookNow(id)).contracts;
+        const asks = (await readPublicBestAsks(t.db, [id])).get(id);
+        expect(asks).toEqual({ yes: yesPrice, no: noPrice });
+        expect(asks).toEqual({ yes: a?.bestAskCoin, no: b?.bestAskCoin });
+      };
+      await rest(yes, id, 'YES', 'sell', 57, 3);
+      await rest(no, id, 'NO', 'sell', 62, 3);
+      await check(57, 62);
+      // A NO purchase at 41 offers YES at 59. A YES purchase at 39
+      // offers NO at 61. Only the latter beats its direct sale.
+      const bidder = await member();
+      await rest(bidder, id, 'NO', 'buy', 41, 2);
+      await rest(bidder, id, 'YES', 'buy', 39, 2);
+      await placed({
+        ownerId: await member(),
+        marketId: id,
+        outcome: 'YES',
+        side: 'buy',
+        limitPriceCoin: 57,
+        qty: 2,
+      });
+      await check(57, 61);
+      await placed({
+        ownerId: await member(),
+        marketId: id,
+        outcome: 'YES',
+        side: 'buy',
+        limitPriceCoin: 57,
+        qty: 1,
+      });
+      await check(59, 61);
     });
 
     it('merges converted supply into the asks, keeps the bids direct, and counts each order once', async () => {
