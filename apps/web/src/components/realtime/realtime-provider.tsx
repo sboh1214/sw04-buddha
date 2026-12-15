@@ -28,6 +28,7 @@ import {
 } from 'react';
 import { type Socket, io } from 'socket.io-client';
 import { type SessionIdentity } from '@/components/auth/session-cache-guard';
+import { ConnectionContext, type LiveConnection } from './connection';
 import { refreshMyMarketDisputeOnStatus } from '@/hooks/use-disputes';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
 import { BALANCE_HISTORY_KEYS, balanceHistoryRound } from '@/hooks/use-wallet';
@@ -90,7 +91,7 @@ import {
   notificationListKey,
   notificationUnreadKey,
 } from '@/lib/notifications';
-import { restartQueries, setResnapshotOwed } from '@/lib/query-client';
+import { recoverInitialBooks, restartQueries, setResnapshotOwed } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
 import { homeStatusRefresh } from '@/lib/home-markets';
 import {
@@ -367,6 +368,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    * does not have to wait a commit for an identity that is already known.
    */
   const [identity, setIdentity] = useState<SessionIdentity | undefined>(undefined);
+  const [connection, setConnection] = useState<LiveConnection | null>(null);
   if (answered !== undefined && answered !== identity) setIdentity(answered);
   // Built during render because a descendant's join effect runs BEFORE this component's effect
   // (effects fire child-first), so the registry has to exist by then. Never read here.
@@ -381,8 +383,14 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    * renders from it.
    */
   const bootstrapped = useRef(false);
+  const missedFirstConnect = useRef(false);
+  const firstConnectStartedAt = useRef<number | null>(null);
 
   useEffect(() => {
+    // Active books can already be loading while the session is unresolved.
+    // Include that wait even if the eventual socket handshake is quick.
+    firstConnectStartedAt.current ??= performance.now();
+    const startedAt = firstConnectStartedAt.current;
     // Never open an anonymous handshake first: the gateway reads the cookie ONCE, at the
     // handshake, so a socket opened before better-auth answered would never join `user:<id>`
     // and the balance chip would stay silent for the life of that connection. For the same
@@ -699,9 +707,22 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    socket.on('connect_error', () => {
+      if (!bootstrapped.current) missedFirstConnect.current = true;
+    });
+
     socket.on('connect', () => {
       rooms.resubscribe();
       if (bootstrapped.current) resnapshot();
+      else {
+        // Session resolution and the handshake can miss a whole book refresh window.
+        // Repair just active depth before enabling actionable guidance. No
+        // first-connect invalidation or extra read for a normal bootstrap.
+        const delayed =
+          missedFirstConnect.current || performance.now() - startedAt >= BOOK_INVALIDATE_MS;
+        void recoverInitialBooks(queryClient, delayed, Date.now() - BOOK_INVALIDATE_MS);
+      }
+      setConnection({ identity, isConnected: () => socket.connected });
       // The keys were just re-read: `online` reads them again from here on (ADR-0142 결정 2-21).
       // After `resnapshot()`, never before it: an `online` landing in between would read twice.
       setResnapshotOwed(queryClient, null);
@@ -735,6 +756,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * own `disconnect()`, which runs after `removeAllListeners()`.
      */
     socket.on('disconnect', () => {
+      setConnection(null);
       if (bootstrapped.current && socket.active) setResnapshotOwed(queryClient, snapshotKeys);
     });
 
@@ -1197,5 +1219,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
   }, [identity, queryClient]);
 
-  return <RealtimeContext value={registry}>{children}</RealtimeContext>;
+  return (
+    <RealtimeContext value={registry}>
+      <ConnectionContext value={connection?.identity === identity ? connection : null}>
+        {children}
+      </ConnectionContext>
+    </RealtimeContext>
+  );
 }

@@ -591,6 +591,35 @@ describe('the current result in the detail notice (#461)', () => {
     expect(byTestId(first, sourceId)?.text).toContain(primary.name);
   });
 
+  it('withholds the old judgement source until a newer navigation seed hydrates', () => {
+    const cachedAt = Date.now();
+    const rendered = (seed: number) =>
+      renderWithQueries(
+        <MarketDetail
+          marketId={provisional.id}
+          marketSeedUpdatedAt={seed}
+          now={Date.parse(provisional.createdAt)}
+          question={<h2>{provisional.title}</h2>}
+          coreRules={null}
+          background={null}
+          rules={null}
+          themes={null}
+          related={null}
+        />,
+        [],
+        (client) => {
+          // Match the live client's fresh window: no refetch during this render.
+          client.setQueryDefaults(marketKey(provisional.id), { staleTime: 30_000 });
+          client.setQueryData(marketKey(provisional.id), provisional, { updatedAt: cachedAt });
+        },
+      );
+    const id = 'market-detail-judgement-source';
+    expect(byTestId(rendered(cachedAt), id)?.text).toContain('대체 발표');
+    const pending = rendered(cachedAt + 1);
+    expect(byTestId(pending, 'market-detail-result')?.text).toBe('NO');
+    expect(byTestId(pending, id)).toBeUndefined();
+  });
+
   it('never borrows a source for VOID or from a stale, different or unavailable version', () => {
     const none = notice({
       ...provisional,
@@ -604,6 +633,7 @@ describe('the current result in the detail notice (#461)', () => {
     for (const html of [
       notice({ ...provisional, judgingRecordStale: true }),
       notice({ ...provisional, publicReadRejected: true }),
+      renderWithQueries(<StatusNotice market={provisional} sourcePending />),
       notice({ ...provisional, judgementVersion: 3 }),
       notice({ ...provisional, resolvedResult: 'YES' }),
       notice({ ...provisional, disputeDeadline: '2026-12-01T05:00:00.000Z' }),

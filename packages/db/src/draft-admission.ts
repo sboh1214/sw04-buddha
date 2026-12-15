@@ -15,7 +15,7 @@ import { readAutoGenerationCategories } from './category-auto-generation.js';
 import type { Db } from './client.js';
 import { currentIssueDraft } from './issue-drafts.js';
 import { lockApprovedFeeds } from './issue-intake.js';
-import { issueEligibleForDraft, lockIssue, readIssueQueue } from './issue-queue.js';
+import { lockIssue, readIssueQueue } from './issue-queue.js';
 import { rememberMatchingQuestions, stageAllowsDraft } from './issue-stages.js';
 import { getReleaseSetting } from './release-settings.js';
 import {
@@ -205,9 +205,13 @@ export async function planIssueDraft(tx: Tx, observation: DraftObservation, fake
     .for('share');
   if (locked.length !== keys.length) return 'scan' as const;
   // A market or calendar link can expire even while we own the issue lock.
-  if (!(await issueEligibleForDraft(tx, issueId))) return 'issue' as const;
+  const [issue] = await readIssueQueue(tx, issueId);
+  if (!issue?.eligible) return 'issue' as const;
   if (await rememberMatchingQuestions(tx, issueId, item)) return 'issue' as const;
   return {
+    // Snapshot urgency with eligibility. A linked market may close before
+    // the run settles or an abandoned reservation is recovered.
+    urgent: issue.urgent,
     reservation: { itemId, issueId, approvalId, observedAt, retryOf: opportunity.retryOf },
     categories,
     evidence: {

@@ -52,20 +52,26 @@ export function withoutCardOrderIntent(pathname: string, search: string, hash: s
   return `${pathname}${rest ? `?${rest}` : ''}${hash}`;
 }
 
-/** HydrationBoundary updates an existing entry in an effect. Wait for this page's
- * newer seed or for a detail read since mount, even if the book answered first. */
-export function cardMarketPending(
+/** HydrationBoundary updates a cached row in an effect, which can reset the query's
+ * update count. Once this navigation's seed has arrived, a later successful read
+ * on a slower browser clock must not put it back behind the hydration gate. */
+export function marketReadiness(
   market: {
     fetchStatus: 'idle' | 'fetching' | 'paused';
     dataUpdatedAt: number;
     isFetchedAfterMount: boolean;
   },
+  marketId: string,
   seedUpdatedAt: number,
-): boolean {
-  return (
-    market.fetchStatus !== 'idle' ||
-    (!market.isFetchedAfterMount && market.dataUpdatedAt < seedUpdatedAt)
-  );
+  acceptedSeed?: string,
+) {
+  const seed = `${marketId}:${String(seedUpdatedAt)}`;
+  const accepted =
+    acceptedSeed === seed || market.isFetchedAfterMount || market.dataUpdatedAt >= seedUpdatedAt;
+  return {
+    acceptedSeed: accepted ? seed : undefined,
+    pending: !accepted || market.fetchStatus !== 'idle',
+  };
 }
 
 /** An expired or moved ask cannot supply a limit, and a no-ask link stays

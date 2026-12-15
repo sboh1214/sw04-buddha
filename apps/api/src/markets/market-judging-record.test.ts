@@ -84,6 +84,12 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
     });
     expect((await detail(open.slug)).disputeWindowMinutes).toBe(73);
     expect((await detail(open.id)).disputeWindowMinutes).toBe(91);
+    const admin = t.app.get(MarketAdminService);
+    for (const status of ['draft', 'review'] as const) {
+      const draft = await createMarket(t.db, { status });
+      expect((await admin.get(draft.id)).disputeWindowMinutes).toBe(91);
+      expect((await response(draft.id)).statusCode).toBe(404);
+    }
     await set(113, 'approved');
     for (const status of ['scheduled', 'paused', 'closed'] as const) {
       const market = await createMarket(t.db, { status });
@@ -121,6 +127,14 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
       expect((await detail(legacy.id)).disputeWindowMinutes).toBeNull();
     }
     expect(setting).not.toHaveBeenCalledWith(DISPUTE_WINDOW_SETTING, expect.anything());
+    const admin = t.app.get(MarketAdminService);
+    expect(await admin.get(market.id)).toMatchObject({
+      judgementVersion: 2,
+      disputeWindowMinutes: 107,
+      judgement: { current: { version: 2, disputeWindowMinutes: 107 } },
+    });
+    const legacy = await createMarket(t.db, { status: 'provisional' });
+    expect((await admin.get(legacy.id)).disputeWindowMinutes).toBeNull();
   });
 
   it('includes an empty record for every public status without inventing a legacy judgement', async () => {

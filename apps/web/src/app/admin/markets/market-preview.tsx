@@ -34,9 +34,15 @@ export interface MarketPreviewProps {
    * actually see rather than the one it opened as. Absent on 시장 만들기, which has no history.
    */
   base?: MarketSummary;
+  disputeWindowMinutes?: number | null;
 }
 
-export function MarketPreview({ values, categories, base }: MarketPreviewProps) {
+export function MarketPreview({
+  values,
+  categories,
+  base,
+  disputeWindowMinutes,
+}: MarketPreviewProps) {
   const body = toCreateMarketBody(values);
   // Nothing worth previewing before the question is typed, and a card without one would put a
   // link with no accessible name on the page — an accessibility failure, not just noise.
@@ -69,7 +75,7 @@ export function MarketPreview({ values, categories, base }: MarketPreviewProps) 
               rules area draws them — the 예정 개장 시각 row only while the market has not opened.
               Its own id: a test reaching `market-rules` means the public detail's. */}
           <RulesSection
-            market={toPreviewRules(body, base?.status)}
+            market={toPreviewRules(body, base?.status, disputeWindowMinutes)}
             data-testid="market-preview-rules"
           />
           <MarketPayout testId="market-preview-payout" />

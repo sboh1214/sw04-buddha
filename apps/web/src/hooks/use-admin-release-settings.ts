@@ -30,9 +30,10 @@ const REQUESTS_KEY = [...ADMIN_RELEASE_SETTINGS_KEY, 'requests'] as const;
  * undecided-only view filters this list rather than asking `?status=undecided`, so the screen
  * still knows whether the registry is empty and how many items it holds.
  */
-export function useReleaseSettings() {
+export function useReleaseSettings(enabled = true) {
   return useQuery({
     queryKey: LIST_KEY,
+    enabled,
     queryFn: async (): Promise<readonly ReleaseSetting[]> =>
       unwrap(await api.GET('/api/v1/admin/release-settings')).data,
   });

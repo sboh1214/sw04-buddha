@@ -1,8 +1,7 @@
-import { enqueueAdminAlert, schema, type Db } from '@buddha/db';
-import { MARKET_REVIEW_APPROVAL_KIND } from '@buddha/shared';
+import { enqueueAdminAlert, readOperationsCounts, schema, type Db } from '@buddha/db';
 import { and, eq, sql } from 'drizzle-orm';
 
-const { adminAlerts, approvalRequests, draftReviews, issueDraftRuns, markets } = schema;
+const { adminAlerts } = schema;
 const type = 'operations_digest';
 const hourMs = 3_600_000;
 
@@ -28,21 +27,7 @@ export async function recordOperationsDigest(db: Db, scheduledAt: Date) {
       .from(adminAlerts)
       .where(and(eq(adminAlerts.type, type), eq(adminAlerts.eventKey, eventKey)));
     if (prior) return false;
-    // Count checked drafts even before the reminder scan creates their
-    // review row. A submitted draft belongs only to the approval queue.
-    const {
-      rows: [counts],
-    } = await tx.execute<{ drafts: number; reviews: number }>(sql`
-      SELECT (SELECT count(*)::int FROM ${issueDraftRuns} d
-        JOIN ${markets} m ON m.id=d.market_id
-        LEFT JOIN ${draftReviews} r ON r.run_id=d.run_id
-        WHERE d.lifecycle='active' AND d.draft_checks IS NOT NULL
-          AND m.status='draft' AND r.started_at IS NULL) AS drafts,
-        (SELECT count(*)::int FROM ${approvalRequests} a
-        JOIN ${markets} m ON m.id::text=a.target_id
-        WHERE a.status='pending' AND a.kind=${MARKET_REVIEW_APPROVAL_KIND}
-          AND a.target_type='market' AND m.status='review') AS reviews`);
-    if (!counts) throw new Error('Missing digest counts');
+    const counts = await readOperationsCounts(tx);
     const { created } = await enqueueAdminAlert(tx, {
       type,
       eventKey,

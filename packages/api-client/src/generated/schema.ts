@@ -6396,6 +6396,7 @@ export type components = {
             disputeOpen: boolean;
             disputes: components["schemas"]["AdminMarketDisputes"];
             disputeUnderReview: boolean;
+            disputeWindowMinutes?: number | null;
             /** Format: date-time */
             eventDeadline: string | null;
             events: components["schemas"]["MarketEvent"][];
