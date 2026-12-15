@@ -9,7 +9,7 @@ import { MARKET_BOOK_KEY } from '@/lib/market-keys';
 import { INITIAL_ORDER_PANEL, type OrderTerms } from '@/lib/order-panel';
 import { type ListView, observeResnapshot, setResnapshotOwed } from '@/lib/query-client';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { OrderBookView, bookHintActive, bookPanelControls } from './order-book';
+import { OrderBookView, bookHintActive, bookPanelControls, liquidityTerms } from './order-book';
 
 /**
  * 호가창 (#122, ADR-0138) as drawn: `OrderBookView` from props alone, rendered to HTML (no effects
@@ -318,6 +318,18 @@ describe('public liquidity guidance (#461)', () => {
     expect(hint({ ...buy, budgetCoin: '5000' })).toBeUndefined();
   });
 
+  it('skips partial-fill advice for quantity the member cannot sell', () => {
+    const terms = { outcome: 'YES', side: 'sell', timeInForce: 'ioc', qty: 10 } as const;
+    const panel = {
+      check: { ok: true, terms },
+      inputClosed: null,
+      block: null,
+      shortfall: null,
+    } as const;
+    expect(liquidityTerms(panel)).toEqual(terms);
+    expect(liquidityTerms({ ...panel, block: 'insufficient_contracts' })).toBeUndefined();
+  });
+
   it('omits guidance while inactive, unable to trade or holding a previous answer', () => {
     for (const html of [
       draw(EMPTY, { enabled: false }),
@@ -338,17 +350,18 @@ describe('public liquidity guidance (#461)', () => {
     try {
       onlineManager.setOnline(true);
       focusManager.setFocused(true);
-      expect(bookHintActive(client, ID)).toBe(true);
+      expect(bookHintActive(client, ID, false)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(true);
       onlineManager.setOnline(false);
-      expect(bookHintActive(client, ID)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(false);
       setResnapshotOwed(client, [MARKET_BOOK_KEY]);
       onlineManager.setOnline(true);
-      expect(bookHintActive(client, ID)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(false);
       setResnapshotOwed(client, null);
-      expect(bookHintActive(client, ID)).toBe(true);
+      expect(bookHintActive(client, ID, true)).toBe(true);
       expect(notify).toHaveBeenCalledTimes(2);
       focusManager.setFocused(false);
-      expect(bookHintActive(client, ID)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(false);
     } finally {
       unsubscribe();
       onlineManager.setOnline(online);

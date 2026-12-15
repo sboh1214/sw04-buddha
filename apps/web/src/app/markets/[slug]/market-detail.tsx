@@ -190,7 +190,14 @@ export function MarketDetail({
 
   const resultFirst = data?.status === 'provisional' || data?.status === 'settled';
   const notice = data && (
-    <StatusNotice market={data} now={now} viewer={viewer} reading={position} />
+    <StatusNotice
+      key={data.id}
+      market={data}
+      now={now}
+      viewer={viewer}
+      reading={position}
+      sourcePending={market.fetchStatus !== 'idle' || market.isRefetchError}
+    />
   );
   const summary = (
     <>
@@ -640,11 +647,13 @@ export function StatusNotice({
   now,
   viewer = 'unknown',
   reading,
+  sourcePending = false,
 }: {
   market: Market;
   now?: number;
   viewer?: PersonalAreaView;
   reading?: PayoutReading & { marketId: string };
+  sourcePending?: boolean;
 }) {
   const queryClient = useQueryClient();
   // At the deadline a held market publishes nothing: its label turns 판정 지연 on a fresh read. A
@@ -662,7 +671,7 @@ export function StatusNotice({
   const current = !market.judgingRecordStale && !market.publicReadRejected;
   const deadline = market.status === 'provisional' && current ? market.disputeDeadline : null;
   const publication =
-    deadline === null
+    deadline === null || sourcePending
       ? undefined
       : market.judgingRecord.versions.find(
           (item) =>

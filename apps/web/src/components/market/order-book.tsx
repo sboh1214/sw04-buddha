@@ -45,6 +45,7 @@ import {
   depthLevels,
   hiddenLevelCount,
 } from '@/lib/order-book-view';
+import { useLiveConnection } from '@/components/realtime/connection';
 import type { OrderTerms } from '@/lib/order-panel';
 import {
   type ListView,
@@ -112,10 +113,19 @@ export function bookPanelControls(
   };
 }
 
+export function liquidityTerms(
+  panel: Pick<OrderPanelContextValue, 'check' | 'block' | 'inputClosed' | 'shortfall'>,
+) {
+  return panel.check.ok && !panel.block && !panel.inputClosed && !panel.shortfall
+    ? panel.check.terms
+    : undefined;
+}
+
 /** Silence actionable guidance when the cached depth might have missed changes.
  * The table and its own reconnect/refresh behavior remain independent. */
-export function bookHintActive(client: QueryClient, marketId: string) {
+export function bookHintActive(client: QueryClient, marketId: string, connected: boolean) {
   return (
+    connected &&
     onlineManager.isOnline() &&
     focusManager.isFocused() &&
     !resnapshotPending(client, marketBookKey(marketId))
@@ -123,6 +133,7 @@ export function bookHintActive(client: QueryClient, marketId: string) {
 }
 
 function useBookHintActive(client: QueryClient, marketId: string) {
+  const connected = useLiveConnection() !== null;
   const subscribe = useCallback(
     (notify: () => void) => {
       const network = onlineManager.subscribe(notify);
@@ -138,7 +149,7 @@ function useBookHintActive(client: QueryClient, marketId: string) {
   );
   return useSyncExternalStore(
     subscribe,
-    () => bookHintActive(client, marketId),
+    () => bookHintActive(client, marketId, connected),
     () => false,
   );
 }
@@ -186,7 +197,7 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
         query.fetchStatus === 'idle' &&
         query.failureCount === 0
       }
-      terms={panel.check.ok ? panel.check.terms : undefined}
+      terms={liquidityTerms(panel)}
       expanded={expanded}
       onToggle={toggleSide}
       onRetry={() => {

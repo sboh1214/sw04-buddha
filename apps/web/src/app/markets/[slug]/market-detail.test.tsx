@@ -497,6 +497,7 @@ describe('the current result in the detail notice (#461)', () => {
     for (const html of [
       notice({ ...provisional, judgingRecordStale: true }),
       notice({ ...provisional, publicReadRejected: true }),
+      renderWithQueries(<StatusNotice market={provisional} sourcePending />),
       notice({ ...provisional, judgementVersion: 3 }),
       notice({ ...provisional, resolvedResult: 'YES' }),
       notice({ ...provisional, disputeDeadline: '2026-12-01T05:00:00.000Z' }),
