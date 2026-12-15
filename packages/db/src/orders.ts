@@ -56,6 +56,7 @@ import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
+import { observeMakerFill } from './market-maker-protection-signals.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
 import { cancelOrder } from './order-cancel.js';
 import { lastFillOf, newHumanParticipants, recordFillStats } from './market-stats.js';
@@ -885,10 +886,36 @@ export async function placeOrder(
       fill.incomingAccountType === 'market_maker' || fill.restingAccountType === 'market_maker',
   );
   if (makerFilled) await burnAvailableMarketMakerPairs(tx, marketId, `fill:${order.id}`);
-  const refresh =
-    makerFilled || cancelledBotOrderIds.length > 0
-      ? await requestMarketMakerRefresh(tx, marketId)
+  // #419. A batch shares one execution timestamp and a final projection.
+  // Releasing any new unsafe remainder must precede the next intake.
+  const entry =
+    makerFilled &&
+    runtime &&
+    snapshot?.kind === 'ready' &&
+    !snapshot.decreaseOnly &&
+    risk?.kind === 'planned'
+      ? await observeMakerFill(
+          tx,
+          {
+            marketId,
+            at,
+            before: snapshot.book,
+            after: risk.projectedBook,
+            liquidityVersion: snapshot.configVersion,
+            controlGeneration: runtime.controlGeneration,
+          },
+          options.registry,
+        )
       : null;
+  if (entry) cancelledBotOrderIds.push(...entry.cancelledOrderIds);
+  const refresh =
+    entry ??
+    (makerFilled || cancelledBotOrderIds.length > 0
+      ? await requestMarketMakerRefresh(tx, marketId)
+      : null);
+  const finalOrder = entry?.cancelledOrderIds.includes(order.id)
+    ? (await tx.select().from(orders).where(eq(orders.id, order.id)))[0]!
+    : order;
 
   const stats =
     made.length === 0
@@ -914,7 +941,7 @@ export async function placeOrder(
   if (admission?.lossBudget != null) await lossBudgetRoom(tx, admission.lossBudget);
   return {
     kind: 'placed',
-    order,
+    order: finalOrder,
     fills: made,
     stats,
     touched: await touchedOf(tx, marketId, lastEntry, touchedPositions),

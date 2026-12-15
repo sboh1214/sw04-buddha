@@ -17,7 +17,13 @@ export type MarketMakerProtectionInput = Pick<
   'marketId' | 'reason' | 'liquidityVersion' | 'controlGeneration'
 >;
 export type MarketMakerProtectionResult =
-  | { outcome: 'entered'; generation: bigint; bookChanged: boolean; cancelledOrderIds: string[] }
+  | {
+      outcome: 'entered';
+      generation: bigint;
+      bookChanged: boolean;
+      cancelledOrderIds: string[];
+      enteredAt: Date;
+    }
   | {
       outcome: 'unchanged';
       reason:
@@ -102,6 +108,7 @@ export async function enterMarketMakerProtection(
   if (!refresh) throw new Error('MM protection lost its runtime');
   return {
     outcome: 'entered',
+    enteredAt: at,
     generation: refresh.generation,
     bookChanged: cancelledOrderIds.length > 0,
     cancelledOrderIds,

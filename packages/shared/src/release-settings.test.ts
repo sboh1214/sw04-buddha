@@ -28,6 +28,7 @@ import {
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
+  MARKET_MAKER_PROTECTION_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_ALERT_INTERVAL_SETTING,
@@ -168,6 +169,11 @@ describe('release settings registry', () => {
       'market_maker.max_allocated_coin',
       'market_maker.max_reserved_loss_coin',
       'market_maker.loss_budget_coin',
+      'market_maker.protection_window_seconds',
+      'market_maker.protection_min_qty',
+      'market_maker.protection_bias_bp',
+      'market_maker.protection_loss_coin',
+      'market_maker.protection_hold_seconds',
       'market_maker.reduce_at_bp',
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
@@ -335,8 +341,25 @@ describe('release settings registry', () => {
       MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
       Number.MAX_SAFE_INTEGER,
     ],
+    [
+      'market_maker.protection_window_seconds',
+      MARKET_MAKER_PROTECTION_SETTINGS.windowSeconds,
+      INT4_MAX,
+    ],
+    ['market_maker.protection_min_qty', MARKET_MAKER_PROTECTION_SETTINGS.minQty, INT4_MAX],
+    ['market_maker.protection_bias_bp', MARKET_MAKER_PROTECTION_SETTINGS.biasBp, 10_000],
+    [
+      'market_maker.protection_loss_coin',
+      MARKET_MAKER_PROTECTION_SETTINGS.lossCoin,
+      Number.MAX_SAFE_INTEGER,
+    ],
+    [
+      'market_maker.protection_hold_seconds',
+      MARKET_MAKER_PROTECTION_SETTINGS.holdSeconds,
+      INT4_MAX,
+    ],
   ] as const)(
-    'registers %s as an independent, initially undecided global limit (#413–#415)',
+    'registers %s as an independent, initially undecided global limit or signal threshold (#413–#415, #419)',
     (key, definition, maximum) => {
       expect(RELEASE_SETTINGS.get(key)).toBe(definition);
       expect(releaseSettingValueJsonSchema(definition)).toMatchObject({
@@ -908,6 +931,11 @@ describe('release settings registry', () => {
       'market_maker.max_allocated_coin',
       'market_maker.max_reserved_loss_coin',
       'market_maker.loss_budget_coin',
+      'market_maker.protection_window_seconds',
+      'market_maker.protection_min_qty',
+      'market_maker.protection_bias_bp',
+      'market_maker.protection_loss_coin',
+      'market_maker.protection_hold_seconds',
       // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
       'realtime.bot_order_ttl_seconds',
       // #432: missing generation controls disable only Claude, never market maker quotes.
@@ -927,6 +955,7 @@ describe('release settings registry', () => {
       MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
       MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
       MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
+      ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS).map((d) => d.key),
       BOT_ORDER_TTL_SECONDS_SETTING.key,
       ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
       CLAUDE_DAILY_DRAFT_LIMIT.key,

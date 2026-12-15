@@ -59,7 +59,12 @@ export async function isHumanAccount(executor: Reader, accountId: string): Promi
 
 /** One maker lookup predicate, including when the user table is aliased for a join. */
 export function isMarketMakerRow(row: { accountType: SQLWrapper }): SQL<boolean> {
-  return sql<boolean>`${row.accountType} = 'market_maker'`;
+  return isMarketMakerTypeSql(row.accountType);
+}
+
+/** #419. A fill retains the two account types at execution. */
+export function isMarketMakerTypeSql(column: SQLWrapper): SQL<boolean> {
+  return sql<boolean>`${column} = 'market_maker'`;
 }
 
 /**

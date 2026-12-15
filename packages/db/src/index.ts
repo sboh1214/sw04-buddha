@@ -431,6 +431,10 @@ export * from './market-maker-recall.js';
 
 export * from './market-maker-cycle.js';
 export * from './market-maker-protection.js';
+export {
+  marketMakerProtectionCandidates,
+  checkMarketMakerProtection,
+} from './market-maker-protection-signals.js';
 export { readAdminMarketMakerOperation } from './market-maker-operation.js';
 export * from './market-maker-burn.js';
 export * from './market-maker-settings.js';

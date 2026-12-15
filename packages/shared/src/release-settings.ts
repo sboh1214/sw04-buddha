@@ -728,6 +728,61 @@ export const MARKET_MAKER_LOSS_BUDGET_COIN_SETTING = defineReleaseSetting({
   approval: { group: 'bot_operation', reduce: 'lower' },
 });
 
+/** #419, ADR-0268. Two independent signals. Launch values are guidance, never defaults. */
+const PROTECTION_SCOPE =
+  'M15 운영 규칙 표시가 있는 시장에만 적용한다. 설계 제안·시험값도 적용하며 미정으로 바꿔도 이미 시작한 보호는 풀리지 않는다.';
+const FLOW_RULES =
+  '관측 시간·최소 체결 수량·방향 편향 기준을 모두 정해야 단기 쏠림 신호를 검사한다.';
+const LOSS_RULES = '최악 손실 기준과 지속 시간을 모두 정해야 누적 위험 신호를 검사한다.';
+
+export const MARKET_MAKER_PROTECTION_WINDOW_SECONDS_SETTING = defineReleaseSetting({
+  key: 'market_maker.protection_window_seconds',
+  label: '단기 쏠림 관측 시간',
+  unit: '초',
+  description: `현재부터 이 시간만큼 거슬러 봇이 참여한 체결만 집계한다. 출시 기준은 60초다. ${FLOW_RULES} ${PROTECTION_SCOPE}`,
+  schema: z.number().int().min(1).max(INT4_MAX),
+  approval: { group: 'bot_operation', reduce: 'higher' },
+});
+export const MARKET_MAKER_PROTECTION_MIN_QTY_SETTING = defineReleaseSetting({
+  key: 'market_maker.protection_min_qty',
+  label: '단기 쏠림 최소 체결 수량',
+  unit: '계약',
+  description: `관측 시간 안에 봇이 체결한 계약 수가 이 값 이상이고 방향 편향도 기준 이상이면 보호를 시작한다. 출시 기준은 30계약이다. ${FLOW_RULES} ${PROTECTION_SCOPE}`,
+  schema: z.number().int().min(1).max(INT4_MAX),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+export const MARKET_MAKER_PROTECTION_BIAS_BP_SETTING = defineReleaseSetting({
+  key: 'market_maker.protection_bias_bp',
+  label: '단기 쏠림 방향 편향 기준',
+  unit: 'bp',
+  description: `두 방향의 봇 체결 수량 차이의 절댓값을 전체 봇 체결 수량으로 나눈 비율이다. YES 매도와 NO 매수는 같은 방향으로 센다. 출시 기준은 8,000bp(80%)다. ${FLOW_RULES} ${PROTECTION_SCOPE}`,
+  schema: z.number().int().min(1).max(10_000),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+export const MARKET_MAKER_PROTECTION_LOSS_COIN_SETTING = defineReleaseSetting({
+  key: 'market_maker.protection_loss_coin',
+  label: '누적 위험 최악 손실 기준',
+  unit: 'Coin',
+  description: `봇의 보유 자산으로 계산한 최악 손실이 기준 미만에서 기준 이상으로 올라간 때부터 지속 시간을 잰다. 미체결 주문은 제외한다. 출시 기준은 3,500 Coin이다. ${LOSS_RULES} ${PROTECTION_SCOPE}`,
+  schema: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+export const MARKET_MAKER_PROTECTION_HOLD_SECONDS_SETTING = defineReleaseSetting({
+  key: 'market_maker.protection_hold_seconds',
+  label: '누적 위험 지속 시간',
+  unit: '초',
+  description: `보유 자산의 최악 손실이 기준 이상인 상태가 이 시간 이상 이어지면 보호를 시작한다. 출시 기준은 3초다. ${LOSS_RULES} ${PROTECTION_SCOPE}`,
+  schema: z.number().int().min(1).max(INT4_MAX),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+export const MARKET_MAKER_PROTECTION_SETTINGS = {
+  windowSeconds: MARKET_MAKER_PROTECTION_WINDOW_SECONDS_SETTING,
+  minQty: MARKET_MAKER_PROTECTION_MIN_QTY_SETTING,
+  biasBp: MARKET_MAKER_PROTECTION_BIAS_BP_SETTING,
+  lossCoin: MARKET_MAKER_PROTECTION_LOSS_COIN_SETTING,
+  holdSeconds: MARKET_MAKER_PROTECTION_HOLD_SECONDS_SETTING,
+} as const;
+
 /** Global risk stages (#129). No initial value or economic default is inferred. */
 export const MARKET_MAKER_REDUCE_AT_BP_SETTING = defineReleaseSetting({
   key: 'market_maker.reduce_at_bp',
@@ -1187,6 +1242,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS),
   MARKET_MAKER_REDUCE_AT_BP_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,

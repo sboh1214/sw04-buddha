@@ -69,12 +69,25 @@ export async function getReleaseSettings(
   registry: ReleaseSettingsRegistry,
   definitions: readonly ReleaseSettingDefinition[],
 ): Promise<ReleaseSettingReading[]> {
+  return (await readReleaseSettingVersions(executor, registry, definitions)).map(
+    (row) => row.reading,
+  );
+}
+
+/** A running observation may span many transactions. Keep the setting's
+ * version and value in the same snapshot, even across an unset and reset. */
+export async function readReleaseSettingVersions(
+  executor: Pick<Db | Tx, 'select'>,
+  registry: ReleaseSettingsRegistry,
+  definitions: readonly ReleaseSettingDefinition[],
+) {
   if (definitions.length === 0) return [];
   const rows = await executor
     .select({
       key: releaseSettings.key,
       status: releaseSettings.status,
       value: storedReleaseSettingValue,
+      updatedAt: releaseSettings.updatedAt,
     })
     .from(releaseSettings)
     .where(
@@ -84,7 +97,8 @@ export async function getReleaseSettings(
       ),
     );
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  return definitions.map((definition) =>
-    readReleaseSetting(registry, definition, byKey.get(definition.key)),
-  );
+  return definitions.map((definition) => {
+    const row = byKey.get(definition.key);
+    return { reading: readReleaseSetting(registry, definition, row), updatedAt: row?.updatedAt };
+  });
 }

@@ -35,6 +35,7 @@ import {
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  MARKET_MAKER_PROTECTION_SETTINGS,
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -936,6 +937,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
       MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
       MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key,
+      ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS).map((d) => d.key),
       MARKET_MAKER_REDUCE_AT_BP_SETTING.key,
       MARKET_MAKER_HALT_AT_BP_SETTING.key,
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
@@ -951,8 +953,9 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       'claude.daily_draft_limit',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price alerts, two supply caps, stage basis, four global limits, TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(52);
+    // 37 at launch + two price alerts, two supply caps, stage basis, four global limits,
+    // five protection thresholds, TTL and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(57);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1155,6 +1158,11 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           [MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING, 120_000],
           [MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING, 30_000],
           [MARKET_MAKER_LOSS_BUDGET_COIN_SETTING, Number.MAX_SAFE_INTEGER],
+          [MARKET_MAKER_PROTECTION_SETTINGS.windowSeconds, 2_147_483_647],
+          [MARKET_MAKER_PROTECTION_SETTINGS.minQty, 2_147_483_647],
+          [MARKET_MAKER_PROTECTION_SETTINGS.biasBp, 10_000],
+          [MARKET_MAKER_PROTECTION_SETTINGS.lossCoin, Number.MAX_SAFE_INTEGER],
+          [MARKET_MAKER_PROTECTION_SETTINGS.holdSeconds, 2_147_483_647],
         ] as const
       ).map(([definition, maximum]) => ({
         key: definition.key,

@@ -329,6 +329,7 @@ export async function runMarketMakerCycle(
       if (result.kind !== 'placed')
         throw new Error(`New MM order was not recorded: ${result.kind}`);
       placed.push(result);
+      cancelledOrderIds.push(...result.cancelledBotOrderIds);
       if (result.order.status === 'rejected') {
         refused.add(order.outcome);
         continue;
