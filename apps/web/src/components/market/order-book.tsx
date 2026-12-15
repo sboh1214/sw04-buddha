@@ -26,7 +26,7 @@ import {
 } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 import { marketBookKey } from '@/lib/market-keys';
-import { noteBookClose } from '@/lib/market-depth-live';
+import { bookClockCorrection, noteBookClose } from '@/lib/market-depth-live';
 import {
   BOOK_SIDES,
   type BookOutcome,
@@ -82,7 +82,8 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
   const [noBids, setNoBids] = useState(false);
   // Nothing is published at the close itself, so an open market's book is read once more a
   // second past it (`bookRereadAt`); the worker's `market:status` follows when it closes.
-  const closing = useInstantReached(bookRereadAt(market), now, () => {
+  const clock = bookClockCorrection(queryClient, marketId) ?? now;
+  const closing = useInstantReached(bookRereadAt(market), clock, () => {
     if (market) noteBookClose(queryClient, marketId, market.closeAt);
     void restartQueries(queryClient, marketBookKey(marketId));
   });

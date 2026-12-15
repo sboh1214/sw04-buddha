@@ -251,7 +251,8 @@ describe('OrderBookSection', () => {
   });
 
   it('reads the book again a second past an open market’s close, from the server’s anchor', () => {
-    expect(section).toContain('useInstantReached(bookRereadAt(market), now, () => {');
+    expect(section).toContain('const clock = bookClockCorrection(queryClient, marketId) ?? now;');
+    expect(section).toContain('useInstantReached(bookRereadAt(market), clock, () => {');
     expect(section).toContain('if (market) noteBookClose(queryClient, marketId, market.closeAt);');
     expect(section).toContain('query.data?.marketRejectReason === null');
     expect(section).toContain('!isPreCloseMarketStatus(market.status)');
