@@ -482,6 +482,12 @@ test.describe('판정 오류 사건 (#144, ADR-0165)', () => {
       await expectDetailTab(page, 'timeline');
       await expect(page.getByTestId(`${recordId}-correction-result`)).toHaveText(copy.no);
       await expect(page.getByTestId('service-guide')).toHaveCount(0);
+      await page.goto(`/markets/${market.slug}#discussion`);
+      await page.reload();
+      await expectDetailTab(page, 'discussion');
+      await notice.getByTestId('market-detail-result-corrected').click();
+      await expect(page).toHaveURL(recordUrl);
+      await expectDetailTab(page, 'timeline');
 
       // --- 작업 이력 under 판정: the registration and the confirmation.
       const history = await dataOf<AdminMarketWorkEntry[]>(

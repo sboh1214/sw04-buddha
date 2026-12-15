@@ -42,12 +42,13 @@ function revealAnchor(target: HTMLElement, column: HTMLElement) {
     } else if (Math.abs(window.scrollY - placed.y) > 1) stop();
     else placed = align();
   });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   const frame = requestAnimationFrame(() => {
     target.focus({ preventScroll: true });
     placed = align();
     observer.observe(column);
+    timeout = setTimeout(stop, 10_000);
   });
-  const timeout = setTimeout(stop, 10_000);
   function stop() {
     cancelAnimationFrame(frame);
     observer.disconnect();
