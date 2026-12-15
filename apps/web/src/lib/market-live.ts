@@ -66,6 +66,7 @@ import {
 export interface LiveMarket {
   id: string;
   closeAt?: MarketSummary['closeAt'];
+  openAt?: MarketSummary['openAt'];
   /** Card asks apply only to the open status in which the book was read. */
   bestAsks?: MarketSummary['bestAsks'];
   status: MarketStatus;
@@ -523,6 +524,9 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
   if (
     held.status === 'open' &&
     incoming.status === 'open' &&
+    // A status-only promotion still carries a scheduled draft's deadline.
+    // It can have changed in either direction before the actual opening.
+    held.openAt != null &&
     held.statusEventId === incoming.statusEventId &&
     held.closeAt &&
     incoming.closeAt &&
@@ -559,6 +563,7 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
       status: held.status,
       resolvedResult: held.resolvedResult,
       statusEventId: held.statusEventId,
+      ...(held.openAt ? { openAt: held.openAt, closeAt: held.closeAt } : {}),
       ...(held.bestAsks || incoming.bestAsks ? { bestAsks: held.bestAsks } : {}),
       judgementDelayed: held.judgementDelayed,
       disputeUnderReview: held.disputeUnderReview,

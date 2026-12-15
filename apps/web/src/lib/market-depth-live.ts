@@ -456,6 +456,8 @@ function applyCardTimes(client: QueryClient, roots: readonly QueryKey[], opened:
           row.statusEventId !== opened.statusEventId
         )
           return;
+        if (row.openAt === null && opened.openAt !== null)
+          return { ...row, openAt: opened.openAt, closeAt: opened.closeAt };
         if (Date.parse(opened.closeAt) > Date.parse(row.closeAt))
           return { ...row, closeAt: opened.closeAt };
       });
