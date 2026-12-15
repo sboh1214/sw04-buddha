@@ -24,6 +24,7 @@ import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { type AccountBlock, useAccountBlock } from '@/hooks/use-account-block';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useOrderBook } from '@/hooks/use-markets';
+import { bookClockCorrection } from '@/lib/market-depth-live';
 import { ME_QUERY_KEY, refreshOwnMe, useMe } from '@/hooks/use-me';
 import {
   quoteKey,
@@ -369,7 +370,10 @@ export function OrderPanelProvider({
   // The close comes on the server's clock (`now`): input and 주문 제출 go off at that instant,
   // ahead of the book's own re-read a second later (ADR-0135 결과 4, ADR-0138).
   const closeAt = orderArea ? (market?.closeAt ?? null) : null;
-  const closeReached = useInstantReached(closeAt, now);
+  // A fresh book can disprove an early device-clock close. Keep the same
+  // monotonic server anchor here and in the book, including after remount.
+  const clock = bookClockCorrection(queryClient, marketId) ?? now;
+  const closeReached = useInstantReached(closeAt, clock);
   const gap = orderInputClosedReason(market?.status, book, closeReached);
   // 주문 제출 reads it at the press: past the close it sends nothing (결정 2-16).
   const gapRef = useRef(gap);
