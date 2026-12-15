@@ -18,6 +18,19 @@ import { BOTTOM_TABS_HEIGHT_PX, HEADER_HEIGHT_PX, ORDER_ENTRY_BAR_HEIGHT_PX } fr
 /** Common fragment links used by history, the result notice and the holder's correction recap. */
 export const JUDGING_RECORD_ANCHOR = 'judging-record';
 
+// NextLink keeps the app router's state on the history entry, but a
+// same-page pushState does not fire hashchange. Reveal the panel ourselves
+// on normal activations only. A modified click still opens the actual URL.
+export const REVEAL_JUDGING_RECORD = 'market:reveal-judging-record';
+export const judgingRecordFragment = {
+  href: `#${JUDGING_RECORD_ANCHOR}`,
+  scroll: false,
+  prefetch: false,
+  onNavigate: () => {
+    window.dispatchEvent(new Event(REVEAL_JUDGING_RECORD));
+  },
+} as const;
+
 export function judgingRecordPath(slug: string): string {
   return `/markets/${slug}#${JUDGING_RECORD_ANCHOR}`;
 }

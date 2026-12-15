@@ -1,5 +1,5 @@
 import { type Locator, type Page } from '@playwright/test';
-import type { Market } from '@buddha/shared';
+import type { Fill, Market } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import { expectNoExcludedText } from './acceptance';
@@ -1293,6 +1293,56 @@ async function expectVisitorLayout(page: Page, title: string) {
   ).toBeVisible();
   await expect(page.getByTestId('market-judging-record')).toBeHidden();
   await expect(page.getByTestId('market-discussion')).toBeHidden();
+}
+
+for (const readElsewhere of [false, true]) {
+  test(`체결 목록이 늦게 도착해도 ${readElsewhere ? '독자가 옮긴 위치를 유지한다' : '판정 기록의 위치를 유지한다'} (#458)`, async ({
+    admin,
+    page,
+  }) => {
+    const market = await createOpenMarket(admin);
+    const release = Promise.withResolvers<void>();
+    // Only this browser sees the delayed public fills. Turn off native
+    // scroll anchoring so the page must account for the change in height.
+    const data: Fill[] = Array.from({ length: 20 }, (_, i) => ({
+      id: String(20 - i),
+      outcome: 'YES',
+      qty: 1,
+      priceCoin: 50,
+      yesPriceCoin: 50,
+      amountCoin: '50',
+      createdAt: '2026-09-07T00:00:00.000Z',
+    }));
+    await page.route(`**/api/v1/markets/${market.id}/fills`, async (route) => {
+      await release.promise;
+      return route.fulfill({ json: { data } });
+    });
+    const anchor = readElsewhere ? 'discussion' : 'judging-record';
+    const target = page.getByTestId(
+      readElsewhere ? 'market-detail-tab-discussion' : 'market-judging-record',
+    );
+    try {
+      await page.goto(`/markets/${market.slug}#${anchor}`);
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport();
+      if (readElsewhere) {
+        await page.keyboard.press('PageUp');
+        await expect(target).not.toBeInViewport();
+      }
+    } finally {
+      release.resolve();
+    }
+    await expect(page.getByTestId('market-fill-1')).toBeVisible();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    if (readElsewhere) await expect(target).not.toBeInViewport();
+    else await expect(target.getByRole('heading', { level: 2 })).toBeInViewport();
+  });
 }
 
 test('상세 탭을 키보드로 이동해도 차트와 호가를 유지한다 (#458)', async ({ admin, page }) => {

@@ -51,7 +51,7 @@ import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-lab
 import { disputePath } from '@/lib/disputes';
 import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import {
-  JUDGING_RECORD_ANCHOR,
+  judgingRecordFragment,
   ORDER_COLUMN_MAX_H,
   ORDER_COLUMN_TOP,
   type PersonalAreaView,
@@ -666,13 +666,12 @@ export function StatusNotice({ market, now }: { market: Market; now?: number }) 
                       {MARKET_RESULT_LABEL[correction?.result ?? market.resolvedResult]}
                     </Text>
                     {correction !== null && (
-                      <ChakraLink
-                        href={`#${JUDGING_RECORD_ANCHOR}`}
-                        data-testid="market-detail-result-corrected"
-                      >
-                        <Badge colorPalette="orange" variant="subtle">
-                          {copy.marketResultCorrected}
-                        </Badge>
+                      <ChakraLink asChild data-testid="market-detail-result-corrected">
+                        <NextLink {...judgingRecordFragment}>
+                          <Badge colorPalette="orange" variant="subtle">
+                            {copy.marketResultCorrected}
+                          </Badge>
+                        </NextLink>
                       </ChakraLink>
                     )}
                   </HStack>

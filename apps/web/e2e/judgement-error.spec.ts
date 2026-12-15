@@ -471,6 +471,18 @@ test.describe('판정 오류 사건 (#144, ADR-0165)', () => {
       await expect(record).toBeInViewport();
       expect(await documentSurvived(page)).toBe(true);
 
+      // The fragment entry belongs to the app router too. Back must restore
+      // the market page itself, even though the guide is a separate route.
+      const recordUrl = `/markets/${market.slug}#judging-record`;
+      await expect(page).toHaveURL(recordUrl);
+      await page.getByTestId(`${recordId}-guide-link`).click();
+      await expect(page).toHaveURL('/guide#judgement');
+      await page.goBack();
+      await expect(page).toHaveURL(recordUrl);
+      await expectDetailTab(page, 'timeline');
+      await expect(page.getByTestId(`${recordId}-correction-result`)).toHaveText(copy.no);
+      await expect(page.getByTestId('service-guide')).toHaveCount(0);
+
       // --- 작업 이력 under 판정: the registration and the confirmation.
       const history = await dataOf<AdminMarketWorkEntry[]>(
         await admin.get(`/api/v1/admin/markets/${market.id}/work-history?kind=judgement&limit=100`),
@@ -788,6 +800,11 @@ test.describe('판정 오류 보상 (#144, ADR-0166)', () => {
       await expect(noPage.getByTestId(`${recordId}-correction-compensation`)).toHaveText(
         '지급 완료 · 대상 계정 1개 · 총 100 Coin',
       );
+      await selectDetailTab(noPage, 'rules');
+      await noPosition.getByTestId('market-settled-judging').click();
+      await expect(noPage).toHaveURL(`/markets/${market.slug}#judging-record`);
+      await expectDetailTab(noPage, 'timeline');
+      await expect(noPage.getByTestId(recordId)).toBeInViewport();
       await openCounted(noPage, '/my/notifications');
       if (notice === undefined) throw new Error('no compensation notice');
       await expect(
