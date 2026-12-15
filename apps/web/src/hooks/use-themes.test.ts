@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver, focusManager } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AdminMarket, type AdminTheme, type AdminThemeMarket, api } from '@/lib/api';
 import { marketKey, relatedMarketsKey, watchlistPagesKey } from '@/lib/market-keys';
@@ -27,6 +27,8 @@ import {
 import {
   homeThemesQueryOptions,
   marketThemesQueryOptions,
+  scheduleHomeThemesRefresh,
+  scheduleThemeRefresh,
   themeListInfiniteQueryOptions,
   themeMarketsInfiniteQueryOptions,
   themeQueryOptions,
@@ -55,6 +57,115 @@ afterEach(() => {
 });
 
 describe('the public theme reads', () => {
+  it('recovers a reapproved first public market and featured theme without a socket room', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    const row = { id: ID, publicMarketCount: 1 };
+    const card = { id: MARKET_ID };
+    const readHome = vi.fn(() => [row]);
+    const readTheme = vi.fn(() => row);
+    const readGrid = vi.fn(() => ({
+      pages: [{ items: [card], nextCursor: null }],
+      pageParams: [undefined],
+    }));
+    const stopHome = new QueryObserver(client, {
+      queryKey: HOME_THEMES_KEY,
+      initialData: [],
+      queryFn: readHome,
+    }).subscribe(() => undefined);
+    const stopTheme = new QueryObserver(client, {
+      queryKey: themeKey(ID),
+      initialData: { ...row, publicMarketCount: 0 },
+      queryFn: readTheme,
+    }).subscribe(() => undefined);
+    const stopGrid = new QueryObserver(client, {
+      queryKey: themeMarketsKey(ID),
+      initialData: { pages: [{ items: [], nextCursor: null }], pageParams: [undefined] },
+      queryFn: readGrid,
+    }).subscribe(() => undefined);
+    const stopHomeTimer = scheduleHomeThemesRefresh(client);
+    const stopTimer = scheduleThemeRefresh(client, ID.toUpperCase());
+    try {
+      focusManager.setFocused(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(readHome).not.toHaveBeenCalled();
+      expect(readTheme).not.toHaveBeenCalled();
+      expect(readGrid).not.toHaveBeenCalled();
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(client.getQueryData(HOME_THEMES_KEY)).toEqual([row]);
+      expect(client.getQueryData(themeKey(ID))).toEqual(row);
+      expect(client.getQueryData(themeMarketsKey(ID))).toMatchObject({
+        pages: [{ items: [card] }],
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(readTheme).toHaveBeenCalledTimes(2);
+      expect(readHome).toHaveBeenCalledTimes(2);
+      expect(readGrid).toHaveBeenCalledOnce();
+      stopHomeTimer();
+      stopTimer();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(readTheme).toHaveBeenCalledTimes(2);
+      expect(readHome).toHaveBeenCalledTimes(2);
+    } finally {
+      stopHomeTimer();
+      stopTimer();
+      stopGrid();
+      stopTheme();
+      stopHome();
+      client.clear();
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+    }
+  });
+
+  it('only replays a partially loaded grid when its public count changes, retrying failures', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    let total = 46;
+    const initialData = {
+      pages: [
+        { items: [{ id: MARKET_ID }], nextCursor: 'page-2' },
+        { items: [{ id: OTHER_THEME_ID }], nextCursor: 'page-3' },
+      ],
+      pageParams: [undefined, 'page-2'],
+    };
+    const readGrid = vi
+      .fn(() => Promise.resolve(initialData))
+      .mockRejectedValueOnce(new Error('offline'));
+    const stopTheme = new QueryObserver(client, {
+      queryKey: themeKey(ID),
+      initialData: { publicMarketCount: total },
+      queryFn: () => ({ publicMarketCount: total }),
+    }).subscribe(() => undefined);
+    const stopGrid = new QueryObserver(client, {
+      queryKey: themeMarketsKey(ID),
+      initialData,
+      queryFn: readGrid,
+    }).subscribe(() => undefined);
+    const stop = scheduleThemeRefresh(client, ID);
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readGrid).not.toHaveBeenCalled();
+      total++;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(client.getQueryState(themeMarketsKey(ID))?.status).toBe('error');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(client.getQueryState(themeMarketsKey(ID))?.status).toBe('success');
+      expect(readGrid).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      stopTheme();
+      stopGrid();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('keys each read on the lower-cased id and pages by the wire’s cursor', () => {
     expect(themeQueryOptions(ID.toUpperCase()).queryKey).toEqual(themeKey(ID));
     expect(themeMarketsInfiniteQueryOptions(ID.toUpperCase()).queryKey).toEqual(

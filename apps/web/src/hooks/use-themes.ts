@@ -1,8 +1,15 @@
 'use client';
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { type Theme, type ThemeSummary, api, unwrap } from '@/lib/api';
-import { type MarketPage } from '@/lib/market-live';
+import { type MarketPage, type MarketPages } from '@/lib/market-live';
+import { scheduleActiveRefresh } from '@/lib/query-client';
 import {
   HOME_THEMES_KEY,
   THEME_LIST_KEY,
@@ -54,7 +61,15 @@ export function homeThemesQueryOptions() {
 }
 
 export function useHomeThemes() {
+  const client = useQueryClient();
+  useEffect(() => scheduleHomeThemesRefresh(client), [client]);
   return useQuery(homeThemesQueryOptions());
+}
+
+export function scheduleHomeThemesRefresh(client: QueryClient) {
+  return scheduleActiveRefresh(client, async (read) => {
+    await read(HOME_THEMES_KEY);
+  });
 }
 
 /**
@@ -72,7 +87,31 @@ export function themeQueryOptions(themeId: string) {
 }
 
 export function useTheme(themeId: string) {
+  const client = useQueryClient();
+  useEffect(() => scheduleThemeRefresh(client, themeId), [client, themeId]);
   return useQuery(themeQueryOptions(themeId));
+}
+
+// After the last card goes back to draft we leave its room, so its reapproval
+// cannot reach this tab. Poll the count independently. Avoid replaying every
+// loaded page unless the count changes or the grid disagrees with it.
+export function scheduleThemeRefresh(client: QueryClient, themeId: string) {
+  const key = themeKey(themeId);
+  const gridKey = themeMarketsKey(themeId);
+  const count = () => client.getQueryData<Theme>(key)?.publicMarketCount;
+  let synced = count();
+  return scheduleActiveRefresh(client, async (read) => {
+    if (!(await read(key))) return;
+    const total = count();
+    const grid = client.getQueryState<MarketPages>(gridKey);
+    if (total === undefined || grid?.fetchStatus !== 'idle') return;
+    const pages = grid.data?.pages ?? [];
+    const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
+    const partial = pages.at(-1)?.nextCursor != null;
+    const mismatch = partial ? loaded >= total || synced !== total : loaded !== total;
+    if ((!grid.data || mismatch) && !(await read(gridKey))) return;
+    synced = total;
+  });
 }
 
 /**

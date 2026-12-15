@@ -3,6 +3,7 @@ import {
   type Query,
   QueryCache,
   QueryClient,
+  focusManager,
   hashKey,
   isServer,
   partialMatchKey,
@@ -309,6 +310,37 @@ export function getQueryClient(): QueryClient {
   if (isServer) return makeQueryClient();
   browserQueryClient ??= makeQueryClient();
   return browserQueryClient;
+}
+
+/** Fixed cadence even under continuous socket writes. Join any in-flight read, and keep a
+ * slow poll from accumulating callbacks. Follow-up reads also stop on hide or unmount. */
+export function scheduleActiveRefresh(
+  client: QueryClient,
+  poll: (read: (key: readonly unknown[]) => Promise<boolean>) => Promise<void>,
+  ms = 30_000,
+) {
+  let stopped = false;
+  let running = false;
+  const read = async (queryKey: readonly unknown[]) => {
+    if (stopped || !focusManager.isFocused()) return false;
+    await client.refetchQueries(
+      { queryKey, exact: true, type: 'active' },
+      { cancelRefetch: false },
+    );
+    const state = client.getQueryState(queryKey);
+    return state?.status === 'success' && state.fetchStatus === 'idle';
+  };
+  const timer = setInterval(() => {
+    if (running || !focusManager.isFocused()) return;
+    running = true;
+    void poll(read).finally(() => {
+      running = false;
+    });
+  }, ms);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
 }
 
 /**

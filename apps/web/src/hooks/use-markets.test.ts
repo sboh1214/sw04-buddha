@@ -50,6 +50,7 @@ import {
 import { prefetchRelatedMarkets, prefetchScheduledMarkets } from '@/lib/market-ssr';
 import { getQueryClient, restartQueries } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
+import { marketThemesKey } from '@/lib/themes';
 import { LIVE_REFRESH_MS } from '@/lib/ticks';
 import { priceIsStale } from './use-portfolio';
 import {
@@ -859,19 +860,115 @@ describe('a detail’s suggestions (#445)', () => {
         await vi.advanceTimersByTimeAsync(10_000);
         client.setQueryData(queryKey, { pages: [{ items: [{ ...otherCard, tradeCount: i }] }] });
       }
-      expect(refetch).toHaveBeenCalledTimes(2);
+      expect(refetch).toHaveBeenCalledTimes(4);
       expect(refetch).toHaveBeenCalledWith(
         { queryKey, exact: true, type: 'active' },
         { cancelRefetch: false },
       );
+      expect(refetch).toHaveBeenCalledWith(
+        { queryKey: marketKey(ID), exact: true, type: 'active' },
+        { cancelRefetch: false },
+      );
       focusManager.setFocused(false);
       await vi.advanceTimersByTimeAsync(30_000);
-      expect(refetch).toHaveBeenCalledTimes(2);
+      expect(refetch).toHaveBeenCalledTimes(4);
     } finally {
       stop();
       focusManager.setFocused(undefined);
       vi.useRealTimers();
       client.clear();
+    }
+  });
+
+  it('updates a closed market’s breadcrumb, links and peers on reassignment and unpublishing', async () => {
+    vi.useFakeTimers();
+    const client = getQueryClient();
+    const first = { id: OTHER_ID, slug: 'first', name: '첫 주제' };
+    const second = { id: THIRD_ID, slug: 'next', name: '다음 주제' };
+    const closed: Market = { ...detail, status: 'closed', representativeTheme: first };
+    let representative: Market['representativeTheme'] = second;
+    const readDetail = vi.fn(() => ({ ...closed, representativeTheme: representative }));
+    const readMembership = vi.fn(() => (representative === null ? [] : [representative]));
+    const readPeers = vi.fn(() => pagesOf(representative === null ? [] : [otherCard]));
+    const stopDetail = new QueryObserver(client, {
+      queryKey: marketKey(ID),
+      initialData: closed,
+      queryFn: readDetail,
+    }).subscribe(() => undefined);
+    const stopLinks = new QueryObserver(client, {
+      queryKey: marketThemesKey(ID),
+      initialData: [first],
+      queryFn: readMembership,
+    }).subscribe(() => undefined);
+    const stopPeers = new QueryObserver(client, {
+      queryKey: relatedMarketsKey(ID),
+      initialData: pagesOf([]),
+      queryFn: readPeers,
+    }).subscribe(() => undefined);
+    const stop = scheduleSuggestionRefresh(client, ID.toUpperCase());
+    try {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(client.getQueryData<Market>(marketKey(ID))?.representativeTheme).toEqual(second);
+      expect(client.getQueryData(marketThemesKey(ID))).toEqual([second]);
+      expect(client.getQueryData(relatedMarketsKey(ID))).toEqual(pagesOf([otherCard]));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(readMembership).toHaveBeenCalledOnce();
+      representative = null;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(client.getQueryData<Market>(marketKey(ID))?.representativeTheme).toBeNull();
+      expect(client.getQueryData(marketThemesKey(ID))).toEqual([]);
+      expect(client.getQueryData(relatedMarketsKey(ID))).toEqual(pagesOf([]));
+      expect(readMembership).toHaveBeenCalledTimes(2);
+      expect(readDetail).toHaveBeenCalledTimes(3);
+      expect(readPeers).toHaveBeenCalledTimes(3);
+    } finally {
+      stop();
+      stopPeers();
+      stopLinks();
+      stopDetail();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it('joins a slow detail read and shares the five-minute baseline refresh', async () => {
+    vi.useFakeTimers();
+    const client = getQueryClient();
+    const readDetail = vi
+      .fn(() => Promise.resolve(detail))
+      .mockImplementationOnce(
+        () => new Promise<Market>((resolve) => setTimeout(() => resolve(detail), 61_000)),
+      );
+    const readPeers = vi.fn(() => pagesOf([otherCard]));
+    const stopDetail = new QueryObserver(client, {
+      queryKey: marketKey(ID),
+      initialData: detail,
+      queryFn: readDetail,
+    }).subscribe(() => undefined);
+    const stopPeers = new QueryObserver(client, {
+      queryKey: relatedMarketsKey(ID),
+      initialData: pagesOf([]),
+      queryFn: readPeers,
+    }).subscribe(() => undefined);
+    const stopBaseline = scheduleMarketBaselineRefresh(client, ID);
+    const stop = scheduleSuggestionRefresh(client, ID);
+    try {
+      const pending = client.refetchQueries({ queryKey: marketKey(ID) });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readDetail).toHaveBeenCalledOnce();
+      expect(readPeers).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MS - 60_000);
+      await pending;
+      // The joined first read, then one read every 30 s from 90 through 300.
+      expect(readDetail).toHaveBeenCalledTimes(9);
+      expect(readPeers).toHaveBeenCalledTimes(9);
+    } finally {
+      stop();
+      stopBaseline();
+      stopPeers();
+      stopDetail();
+      client.clear();
+      vi.useRealTimers();
     }
   });
 
