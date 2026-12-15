@@ -501,7 +501,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
 
     /** Legacy signals and status can arrive in a burst. Recover the final
-     * change once, unless a complete snapshot has already superseded it. */
+     * change once. A delayed snapshot may predate this transition. */
     const refreshBook = (marketId: string) => {
       const now = Date.now();
       if (book.take(marketId, now)) {
@@ -966,8 +966,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         const parsed = marketBookEventSchema.safeParse(raw);
         if (!parsed.success) return;
         if (parsed.data.snapshot) {
-          bookPending.get(parsed.data.marketId)?.();
-          bookPending.delete(parsed.data.marketId);
           applyBookSnapshot(queryClient, parsed.data);
         } else {
           refreshBook(parsed.data.marketId);

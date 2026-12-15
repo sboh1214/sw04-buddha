@@ -477,6 +477,7 @@ export class MarketGateway
         const { signal, room } = read.pending;
         read.current = signal;
         read.pending = undefined;
+        if (namespace.adapter.rooms.get(channel) !== room) continue;
         let event = signal;
         try {
           const snapshot = await this.books.book(signal.marketId);

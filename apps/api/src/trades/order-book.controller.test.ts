@@ -287,8 +287,9 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
   it('answers the public book to anyone alike: every level, converted supply merged, each order once, no source or account', async () => {
     const market = await stocked();
     const book = await bookOf(market.id);
-    expect(book.asOf).toBeDefined();
+    expect(Date.parse(book.readStartedAt!)).toBeLessThanOrEqual(Date.parse(book.asOf!));
     expect(book).toEqual({
+      readStartedAt: book.readStartedAt,
       asOf: book.asOf,
       marketId: market.id,
       marketRejectReason: null,
@@ -300,6 +301,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
       'contracts',
       'marketId',
       'marketRejectReason',
+      'readStartedAt',
     ]);
     for (const contract of book.contracts) {
       expect(Object.keys(contract).sort()).toEqual(
@@ -313,7 +315,8 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
     const comparable = async (who: TestUser | null = null) => {
       const body = dataOf<OrderBook>(await read(`/markets/${market.id}/book`, who));
       expect(orderBookSchema.parse(body).asOf).toBeDefined();
-      return JSON.stringify({ ...body, asOf: undefined });
+      expect(body.readStartedAt).toBeDefined();
+      return JSON.stringify({ ...body, asOf: undefined, readStartedAt: undefined });
     };
     const raw = await comparable();
     for (const who of [a, b, c]) expect(await comparable(who)).toBe(raw);
@@ -335,6 +338,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
   it('answers 호가 없음 on an empty side, and NOT_FOUND for an unknown, draft or review market', async () => {
     const empty = await createMarket(t.db, { createdBy: admin.id });
     expect(await bookOf(empty.id)).toEqual({
+      readStartedAt: expect.any(String) as unknown,
       asOf: expect.any(String) as unknown,
       marketId: empty.id,
       marketRejectReason: null,
@@ -367,6 +371,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
       reason: 'not_open_yet' | 'paused' | 'closed',
     ) => {
       expect(await bookOf(marketId)).toEqual({
+        readStartedAt: expect.any(String) as unknown,
         asOf: expect.any(String) as unknown,
         marketId,
         marketRejectReason: reason,
@@ -429,6 +434,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
     const toMarket = vi.spyOn(publisher, 'publishMarket');
     const before = await ledgerState();
     expect(await bookOf(market.id)).toEqual({
+      readStartedAt: expect.any(String) as unknown,
       asOf: expect.any(String) as unknown,
       marketId: market.id,
       marketRejectReason: 'closed',

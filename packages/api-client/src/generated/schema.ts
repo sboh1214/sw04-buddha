@@ -9572,6 +9572,8 @@ export type components = {
             marketId: string;
             /** @enum {string|null} */
             marketRejectReason: "not_open_yet" | "paused" | "closed" | null;
+            /** Format: date-time */
+            readStartedAt?: string;
         };
         OrderBookContract: {
             asks: components["schemas"]["OrderBookLevel"][];

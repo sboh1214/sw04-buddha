@@ -683,6 +683,21 @@ describe('MarketGateway public order books (#431)', () => {
     ]);
   });
 
+  it('skips a queued read when the last observer has left', async () => {
+    const id = randomUUID();
+    const { namespace, send, book, emits } = bookGateway(id);
+    const held = Promise.withResolvers<OrderBook>();
+    book.mockReturnValueOnce(held.promise);
+    send(id, signal(id));
+    send(id, signal(id));
+    namespace.adapter.rooms.delete(marketChannel(id));
+    held.resolve(publicBook(id, 1));
+    await held.promise;
+    await Promise.resolve();
+    expect(book).toHaveBeenCalledTimes(1);
+    expect(emits).toHaveLength(0);
+  });
+
   it.each(['status', 'reconnect', 'rejoin', 'shutdown'])(
     'discards pending snapshots across %s',
     async (transition) => {
