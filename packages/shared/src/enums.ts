@@ -638,6 +638,7 @@ export const ADMIN_ACTION_TYPES = [
   'market_maker_trial_expand',
   // One immutable custom preset version, including archival (#427).
   'liquidity_preset_change',
+  'operations_daily_check',
   'market_maker_control_reject',
   'market_maker_control_retract',
   'fill_classification_request',

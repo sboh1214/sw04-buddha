@@ -406,6 +406,7 @@ export {
 export * from './market-settlement.js';
 export * from './market-finalize.js';
 export * from './operations-queues.js';
+export { readDailyOperationsCounts } from './daily-operations.js';
 export * from './market-work.js';
 export * from './category-changes.js';
 export * from './category-auto-generation.js';

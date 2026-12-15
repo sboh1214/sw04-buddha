@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { cursorQuerySchema } from './api/pagination.js';
 import {
   NOTIFICATION_EVENT_KEY_PATTERN,
   NOTIFICATION_TYPE_PATTERN,
@@ -105,6 +106,31 @@ export const ADMIN_ALERT_OUTBOUND_IN_PRODUCTION = false;
 
 /** The admin screen of the alerts (apps/web `/admin/alerts`): the link every alert mail carries. */
 export const ADMIN_ALERTS_PATH = '/admin/alerts';
+
+/** Daily operations (#465) counts alert records, including those without deliveries. */
+export const ADMIN_ALERT_GROUPS = ['generation', 'protection', 'fault', 'urgent'] as const;
+export type AdminAlertGroup = (typeof ADMIN_ALERT_GROUPS)[number];
+export const ADMIN_ALERT_GROUP_TYPES = {
+  generation: ['generation_failed', 'generation_refused'],
+  protection: ['market_maker_protection'],
+  fault: ['market_maker_fault'],
+  // The reconciliation watch uses this group even when no SMS is sent.
+  urgent: ['reconciliation_watch'],
+} as const satisfies Record<AdminAlertGroup, readonly string[]>;
+
+export const adminAlertsFilterSchema = z.object({
+  group: z.enum(ADMIN_ALERT_GROUPS),
+  // Midnight KST must still fall in a positive UTC year for the database.
+  day: z.iso.date().refine((day) => day > '0001-01-01'),
+});
+export type AdminAlertsFilter = z.infer<typeof adminAlertsFilterSchema>;
+
+export const adminAlertsQuerySchema = cursorQuerySchema
+  .extend(adminAlertsFilterSchema.partial().shape)
+  .refine(({ group, day }) => (group === undefined) === (day === undefined), {
+    message: 'group and day must be supplied together',
+  });
+export type AdminAlertsQuery = z.infer<typeof adminAlertsQuerySchema>;
 
 /** The dispatcher's timings: code constants, not release settings (M15-D6). */
 export const ADMIN_ALERT_TIMING = {

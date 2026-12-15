@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { InfiniteQueryObserver, QueryClient } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
-import { ADMIN_ALERTS_KEY } from '@/hooks/use-admin-alerts';
-import type { AdminAlert } from '@/lib/api';
+import { ADMIN_ALERTS_KEY, adminAlertsOptions } from '@/hooks/use-admin-alerts';
+import { api, type AdminAlert } from '@/lib/api';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { AdminAlerts } from './admin-alerts';
+import AdminAlertsPage from './page';
 
 const marketId = 'd0733888-f322-45a3-9ca0-4d8f0e16a58d';
 const watch: AdminAlert = {
@@ -284,4 +286,84 @@ describe('operations alerts (#450)', () => {
       ).toBeUndefined();
     },
   );
+});
+
+describe('daily operations filters (#465)', () => {
+  const day = '2026-12-16';
+  const seed = { pages: [{ items: [watch], nextCursor: 'next' }], pageParams: [undefined] };
+  it.each([
+    ['generation', copy.adminDailyGeneration],
+    ['protection', copy.adminDailyProtection],
+    ['fault', copy.adminDailyFault],
+    ['urgent', copy.adminDailyUrgent],
+  ] as const)(
+    'labels the KST day and %s, with a clear link and its own pages',
+    async (group, label) => {
+      const page = await AdminAlertsPage({ searchParams: Promise.resolve({ group, day }) });
+      const html = renderWithQueries(page, [
+        [ADMIN_ALERTS_KEY, seed],
+        [[...ADMIN_ALERTS_KEY, group, '2026-12-15'], seed],
+        [
+          [...ADMIN_ALERTS_KEY, group, day],
+          { pages: [{ items: [], nextCursor: null }], pageParams: [undefined] },
+        ],
+      ]);
+      expect(byTestId(html, 'admin-alerts-filter')?.text).toBe(`${day} (KST) · ${label}`);
+      expect(byTestId(html, 'admin-alerts-clear')?.attributes.href).toBe('/admin/alerts');
+      expect(byTestId(html, 'admin-alerts-empty')?.text).toBe(copy.adminAlertsFilterEmpty);
+      expect(byTestId(html, 'admin-alerts-list')).toBeUndefined();
+    },
+  );
+
+  it('shows the inbox only when unfiltered, with a way back from invalid links', async () => {
+    const inbox = renderWithQueries(await AdminAlertsPage({ searchParams: Promise.resolve({}) }), [
+      [ADMIN_ALERTS_KEY, seed],
+    ]);
+    expect(byTestId(inbox, 'admin-alerts-filter')).toBeUndefined();
+    expect(byTestId(inbox, 'admin-alerts-more')).toBeDefined();
+    for (const params of [
+      { group: 'urgent' },
+      { day },
+      { group: 'unknown', day },
+      { group: 'fault', day: '2026-02-29' },
+      { group: ['fault', 'urgent'], day },
+    ]) {
+      const html = renderWithQueries(
+        await AdminAlertsPage({ searchParams: Promise.resolve(params) }),
+        [[ADMIN_ALERTS_KEY, seed]],
+      );
+      expect(byTestId(html, 'admin-alerts-invalid')?.text).toBe(copy.adminAlertsFilterInvalid);
+      expect(byTestId(html, 'admin-alerts-clear')?.attributes.href).toBe('/admin/alerts');
+      expect(byTestId(html, 'admin-alerts-list')).toBeUndefined();
+    }
+  });
+
+  it('sends both filters on every page and keeps the filtered cursor out of other groups', async () => {
+    const filter = { group: 'urgent', day } as const;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const get = vi.spyOn(api, 'GET').mockResolvedValue({
+      data: { data: [watch], meta: { nextCursor: 'next' } },
+      response: new Response(),
+    } as never);
+    try {
+      const observer = new InfiniteQueryObserver(client, adminAlertsOptions(filter));
+      await observer.refetch();
+      await observer.fetchNextPage();
+      expect(get).toHaveBeenNthCalledWith(1, '/api/v1/admin/alerts', {
+        params: { query: filter },
+        signal: expect.any(AbortSignal) as unknown,
+      });
+      expect(get).toHaveBeenNthCalledWith(2, '/api/v1/admin/alerts', {
+        params: { query: { ...filter, cursor: 'next' } },
+        signal: expect.any(AbortSignal) as unknown,
+      });
+      expect(
+        client.getQueryData(adminAlertsOptions({ group: 'fault', day }).queryKey),
+      ).toBeUndefined();
+      expect(client.getQueryData(ADMIN_ALERTS_KEY)).toBeUndefined();
+    } finally {
+      client.clear();
+      get.mockRestore();
+    }
+  });
 });

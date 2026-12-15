@@ -2,6 +2,7 @@ import type { APIRequestContext, Locator, Page, Response } from '@playwright/tes
 import {
   type AdminAwaitingJudgementMarket,
   type AdminClosingMarket,
+  type AdminDailyOperations,
   type AdminMarket,
   type AdminMarketWorkEntry,
   type AdminOperationsFailure,
@@ -378,6 +379,45 @@ async function checkWorkHistory(
 }
 
 test.describe('운영 대기열 (#145)', () => {
+  test('오늘 점검 완료는 관리자가 남긴 시각과 함께 유지되고 당일 경보 목록으로 연결된다 (#465)', async ({
+    admin,
+    page,
+  }) => {
+    await signIn(page, adminAccount.email, adminAccount.password);
+    await page.goto('/admin/operations');
+    const summary = page.getByTestId('admin-daily');
+    const urgent = summary.getByTestId('admin-daily-urgentStops');
+    await expect(urgent).toBeVisible();
+    await expect(summary.locator('[data-testid^="admin-daily-count-"]')).toHaveCount(10);
+    const today = async () => {
+      const res = await admin.get('/api/v1/admin/operations/today');
+      expect(res.status()).toBe(200);
+      return ((await res.json()) as { data: AdminDailyOperations }).data;
+    };
+    const snapshot = await today();
+    await expect(urgent).toHaveAttribute('href', `/admin/alerts?group=urgent&day=${snapshot.day}`);
+    await expect(summary.getByTestId('admin-daily-unreviewedDrafts')).toHaveAttribute(
+      'href',
+      '/admin/markets?status=draft#admin-market-list',
+    );
+    if (!snapshot.check) {
+      await summary.getByTestId('admin-daily-check').click();
+    }
+    const checked = summary.getByTestId('admin-daily-checked');
+    await expect(checked).toBeVisible();
+    const check = (await today()).check;
+    if (!check) throw new Error('Missing daily check');
+    await expect(checked).toContainText(check.checkedBy);
+    await expectNoSideScroll(page);
+    await page.reload();
+    await expect(checked).toContainText(check.checkedBy);
+    await expect(summary.getByTestId('admin-daily-check')).toHaveCount(0);
+    await urgent.click();
+    await expect(page.getByTestId('admin-alerts-filter')).toBeVisible();
+    await expect(page.getByTestId('admin-alerts-clear')).toHaveAttribute('href', '/admin/alerts');
+    await expectNoSideScroll(page);
+  });
+
   test('마감 예정은 고른 범위 안에 마감되는 시장을 가까운 순으로 보이고 시장을 누르면 처리 화면으로 가며, 메뉴의 이의 접수 다음에 있고 검수 대기·이의 접수로 가는 줄이 있다', async ({
     admin,
     page,

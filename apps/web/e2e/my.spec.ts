@@ -168,6 +168,7 @@ test.describe('MY', () => {
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto('/my/settings');
     await page.getByTestId('my-admin').click();
-    await expect(page).toHaveURL('/admin/users');
+    await expect(page).toHaveURL('/admin/operations');
+    await expect(page.getByTestId('admin-daily')).toBeVisible();
   });
 });

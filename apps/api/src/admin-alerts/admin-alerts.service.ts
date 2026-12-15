@@ -1,12 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { adminAlertDeliveriesOf, schema, type Db } from '@buddha/db';
 import {
+  ADMIN_ALERT_GROUP_TYPES,
   type AdminAlert,
   type AdminAlertDelivery,
+  type AdminAlertsQuery,
   decodeKeyset,
   encodeKeyset,
+  kstStartOfDate,
 } from '@buddha/shared';
-import { desc } from 'drizzle-orm';
+import { and, desc, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import { keysetPredicate } from '../common/keyset.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type Page } from '../wallet/wallet.service.js';
@@ -20,14 +23,32 @@ export class AdminAlertsService {
    * each with its deliveries in account order: who, which channel, what became of it, attempts and
    * when it finished — no number, no address (ADR-0218).
    */
-  async list(cursor: string | undefined, limit: number): Promise<Page<AdminAlert>> {
+  async list({ cursor, limit, group, day }: AdminAlertsQuery): Promise<Page<AdminAlert>> {
     const { adminAlerts } = schema;
-    const keyset = decodeKeyset(cursor, 'uuid');
+    // Keep the original cursor for the unfiltered inbox. Switching days or groups starts over.
+    const scope = group && day ? `${group}:${day}:` : '';
+    const keyset = decodeKeyset(
+      cursor?.startsWith(scope) ? cursor.slice(scope.length) : undefined,
+      'uuid',
+    );
+    const start = day && kstStartOfDate(day);
     const rows = await this.db
       .select()
       .from(adminAlerts)
       .where(
-        keyset ? keysetPredicate(adminAlerts.createdAt, adminAlerts.id, keyset, 'uuid') : undefined,
+        and(
+          group && start
+            ? and(
+                inArray(adminAlerts.type, [...ADMIN_ALERT_GROUP_TYPES[group]]),
+                gte(adminAlerts.createdAt, start),
+                lt(adminAlerts.createdAt, new Date(start.getTime() + 86_400_000)),
+                lte(adminAlerts.createdAt, sql`statement_timestamp()`),
+              )
+            : undefined,
+          keyset
+            ? keysetPredicate(adminAlerts.createdAt, adminAlerts.id, keyset, 'uuid')
+            : undefined,
+        ),
       )
       .orderBy(desc(adminAlerts.createdAt), desc(adminAlerts.id))
       .limit(limit + 1);
@@ -60,7 +81,7 @@ export class AdminAlertsService {
         createdAt: alert.createdAt.toISOString(),
         deliveries: byAlert.get(alert.id) ?? [],
       })),
-      nextCursor: hasMore && last ? encodeKeyset({ createdAt: last.createdAt, id: last.id }) : null,
+      nextCursor: hasMore && last ? scope + encodeKeyset(last) : null,
     };
   }
 }

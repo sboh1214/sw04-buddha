@@ -4,7 +4,7 @@ import { isSameOriginPath } from '@buddha/shared';
  * Post-authentication destinations. No dependency on the better-auth browser client on purpose: a
  * server layout imports it (`app/admin/layout.tsx`) and must not pull that client in with it.
  */
-export const ADMIN_LOGIN_FALLBACK = '/admin/users';
+export const ADMIN_LOGIN_FALLBACK = '/admin/operations';
 
 /**
  * Only same-origin paths are accepted as a post-auth destination, so a crafted

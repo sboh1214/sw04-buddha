@@ -15,16 +15,18 @@ import {
   OPERATIONS_WINDOW_LABEL,
   adminOperationsPath,
 } from '@/lib/admin-operations';
+import { DailyOperations } from './daily-operations';
 import { OperationsClosing } from './operations-closing';
 import { OperationsFailures } from './operations-failures';
 import { OperationsJudgements } from './operations-judgements';
 
 /**
- * 운영 대기열 (#145 part 1, ADR-0163; N03 §8): the intro; on every tab, the fixed line leading to the
+ * 운영 대기열 (#145 part 1, ADR-0163; N03 §8): the shared daily checklist (#465),
+ * the intro and the fixed line leading to the
  * two lists #145 does not build (개설 검수 → 검수 대기, 이의 접수 — links only, no count and no
  * request); the three lists as tabs — 마감 예정, 판정 대기·지연, 정산 실패 — each a link with its own
  * address (`?list=`), and under 마감 예정 its window (24시간·3일·7일, 145-1) and under 판정 대기·지연
- * its filter (전체·지연만, 145-2), links as well. One list per screen, so one read per screen. Every
+ * its filter (전체·지연만, 145-2), links as well. One list read per screen, independent of the daily summary. Every
  * admin's (ADR-0056 1-2); access is checked in the admin layout and by the API on every call.
  */
 export function AdminOperations({ view }: { view: AdminOperationsView }) {
@@ -33,6 +35,7 @@ export function AdminOperations({ view }: { view: AdminOperationsView }) {
       <Heading as="h3" size="lg">
         {copy.adminOperations}
       </Heading>
+      <DailyOperations />
       <Text fontSize="sm" color="fg.muted">
         {copy.adminOperationsIntro}
       </Text>

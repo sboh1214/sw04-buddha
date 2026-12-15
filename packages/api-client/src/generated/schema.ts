@@ -79,7 +79,10 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** The admin alerts, newest first, each with its deliveries: the admin (id, nickname), the channel its urgency gives (urgent by SMS, regular by email), the result (`not_sent` with its reason — `channel_off` while outbound alerts are off), attempts and when it finished. No phone number or email address */
+        /**
+         * The admin alerts, newest first, each with its deliveries: the admin (id, nickname), the channel its urgency gives (urgent by SMS, regular by email), the result (`not_sent` with its reason — `channel_off` while outbound alerts are off), attempts and when it finished. No phone number or email address
+         * @description For daily operations, supply both group and day (alert creation date in Korea, YYYY-MM-DD).
+         */
         get: operations["adminListAlerts"];
         put?: never;
         post?: never;
@@ -2693,6 +2696,24 @@ export type paths = {
         get: operations["adminListOperationsAwaitingJudgements"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/operations/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 오늘의 점검 — current queues, KST day events and the first completion for this day */
+        get: operations["adminGetDailyOperations"];
+        put?: never;
+        /** 오늘 점검 완료 — record the first admin and time for this Seoul day, leaving all queues and alerts intact */
+        post: operations["adminCompleteDailyCheck"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6206,6 +6227,35 @@ export type components = {
             replacedAt: string;
             /** Format: date-time */
             writtenAt: string;
+        };
+        AdminDailyCheck: {
+            /** Format: date-time */
+            checkedAt: string;
+            checkedBy: string;
+            /** Format: date */
+            day: string;
+        };
+        AdminDailyCheckBody: {
+            expectedAccountId: string;
+            /** Format: date */
+            expectedDay: string;
+        };
+        AdminDailyOperations: {
+            /** Format: date-time */
+            asOf: string;
+            check: components["schemas"]["AdminDailyCheck"] | null;
+            /** Format: date */
+            day: string;
+            generationFailures: number;
+            makerFaults: number;
+            makerProtections: number;
+            openingHolds: number;
+            pendingReviews: number;
+            reconciliationFailures: number;
+            reconciliationHolds: number;
+            settlementRetries: number;
+            unreviewedDrafts: number;
+            urgentStops: number;
         };
         AdminDisputeQueueItem: {
             /** Format: date-time */
@@ -12649,8 +12699,9 @@ export interface operations {
     adminListAlerts: {
         parameters: {
             query?: {
-                /** @description Opaque; `meta.nextCursor` of the previous page. */
                 cursor?: string;
+                day?: string;
+                group?: "generation" | "protection" | "fault" | "urgent";
                 limit?: number;
             };
             header?: never;
@@ -25974,6 +26025,133 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["AdminAwaitingJudgementMarket"][];
                         meta: components["schemas"]["PageMeta"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetDailyOperations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminDailyOperations"];
+                    };
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCompleteDailyCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminDailyCheckBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminDailyCheck"];
                     };
                 };
             };

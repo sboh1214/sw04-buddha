@@ -22,7 +22,7 @@ export function AccountActions() {
     <HStack gap="2" data-testid="my-account-actions">
       {me?.profile.role === 'admin' && (
         <Button asChild size="sm" variant="outline" data-testid="my-admin">
-          <NextLink href="/admin/users">{copy.navAdmin}</NextLink>
+          <NextLink href="/admin/operations">{copy.navAdmin}</NextLink>
         </Button>
       )}
       <SignOutButton data-testid="my-logout" />
