@@ -45,6 +45,7 @@ export function marketMakerReason(
     retry_exhausted: copy.marketMakerRetryExhausted,
     execution_failed: copy.marketMakerError,
     no_quotes: copy.marketMakerNoQuotes,
+    loss_budget_limit: copy.marketMakerLossBudgetLimit,
     reservation_unavailable: copy.marketMakerReservationUnavailable,
     reservation_limit: copy.marketMakerReservationLimit,
     admission_refused: copy.marketMakerAdmissionRefused,
@@ -59,6 +60,7 @@ export function marketMakerReason(
     market_maker_funds_inconsistent: copy.marketMakerFundsInconsistent,
     market_count_limit: OPEN_HOLD_REASON_LABEL.market_count_limit,
     allocation_limit: OPEN_HOLD_REASON_LABEL.allocation_limit,
+    loss_budget: OPEN_HOLD_REASON_LABEL.loss_budget,
     // #406 (ADR-0228): the open's re-check before it — the 공개 보류 reasons it added.
     approved_version_mismatch: OPEN_HOLD_REASON_LABEL.approved_version_mismatch,
     known_result_by_date: OPEN_HOLD_REASON_LABEL.known_result_by_date,

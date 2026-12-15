@@ -11,9 +11,10 @@ const body = {
   change: { action: 'stop' },
 };
 describe('private fixed maker controls wire', () => {
-  it('an increase can hit the allocation limit but cannot add a market (#413)', () => {
+  it('only initial funding checks market count and the cumulative loss budget (#413, #415)', () => {
     expect(MARKET_MAKER_CONTROL_REFUSALS).toContain('allocation_limit');
     expect(MARKET_MAKER_CONTROL_REFUSALS).not.toContain('market_count_limit');
+    expect(MARKET_MAKER_CONTROL_REFUSALS).not.toContain('loss_budget');
   });
   it('requires explicit account, nonempty bounded reason and a fixed operation generation', () => {
     expect(requestMarketMakerControlBodySchema.safeParse(body).success).toBe(true);

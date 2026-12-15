@@ -1,5 +1,5 @@
 import { CONTRACT_TERMS, reservedPnl, worstLoss, type BookOrder } from '@buddha/shared';
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isHumanAccountSql } from './account-types.js';
 import type { Db } from './client.js';
@@ -10,10 +10,17 @@ import {
   ledgerEntries,
   marketMakerRecalls,
   marketMakerReservations,
+  markets,
+  marketSettlementSteps,
   positions,
 } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+type LossTotal = { realized: bigint; reserved: bigint };
+type Replacement = { marketId: string; before: bigint };
+type Scope =
+  | { kind: 'reservations'; excludeMarketId: string; ownerId: string }
+  | { kind: 'budget'; replacing: Replacement | undefined };
 
 /**
  * #414. The caller holds the local market and global growth locks. Use a
@@ -27,14 +34,75 @@ export async function otherReservedLoss(
   marketId: string,
   ownerId: string,
 ): Promise<bigint | null> {
+  const total = await readLosses(tx, { kind: 'reservations', excludeMarketId: marketId, ownerId });
+  return total.complete ? total.reserved : null;
+}
+
+/**
+ * #415. Under the same growth lock, include every funded market, even after
+ * recall. A cycle projecting its own new reservation replaces just that row.
+ * Read both sides of the settlement boundary in ONE statement so a concurrent
+ * payout cannot move a market between two snapshots, skipping or counting it twice.
+ */
+export async function marketMakerLossTotal(
+  tx: Tx,
+  excludeMarketId?: string,
+): Promise<LossTotal | null> {
+  const { complete, ...total } = await marketMakerLossAssessment(
+    tx,
+    excludeMarketId === undefined ? undefined : { marketId: excludeMarketId, before: 0n },
+  );
+  return complete ? total : null;
+}
+
+// A broken market must not conceal a breach already established by the
+// others. Partial amounts are lower bounds, never permission to add risk.
+export function marketMakerLossAssessment(tx: Tx, replacing?: Replacement) {
+  return readLosses(tx, { kind: 'budget', replacing });
+}
+
+async function readLosses(tx: Tx, scope: Scope) {
   const funds = alias(ledgerAccounts, 'other_funds');
   const cached = marketMakerReservations;
+  // A closed market still carries risk until the Coin step commits. #414
+  // keeps its previous reservation-only treatment through terminal recall.
+  const realized =
+    scope.kind === 'budget'
+      ? sql<boolean>`(${markets.status} IN ('settled', 'cancelled') OR
+        (${markets.status} = 'settling' AND ${marketSettlementSteps.status} IS NOT DISTINCT FROM 'done'))`
+      : sql<boolean>`false`;
   const missing = isNull(cached.marketId);
-  const yes = alias(positions, 'other_yes');
-  const no = alias(positions, 'other_no');
+  const recalled = isNotNull(marketMakerRecalls.marketId);
+  const replacing = scope.kind === 'budget' ? scope.replacing : undefined;
+  // The caller already valued this book under its market lock. Keep the
+  // funds row in the assessment to verify that valuation against the ledger.
+  const needsCapital = and(missing, replacing && ne(funds.marketId, replacing.marketId))!;
+  const needsBook = and(needsCapital, not(realized))!;
+  // Limit each lookup to the owner's unique position key, and only for an
+  // uncached live book. Do not join the historical positions into this scan.
+  const holding = (outcome: 'YES' | 'NO') =>
+    tx
+      .select({
+        outcome: positions.outcome,
+        settled: positions.settled,
+        qty: positions.qty,
+        lockedQty: positions.lockedQty,
+      })
+      .from(positions)
+      .where(
+        and(
+          needsBook,
+          eq(positions.marketId, funds.marketId),
+          eq(positions.userId, funds.ownerId),
+          eq(positions.outcome, outcome),
+        ),
+      )
+      .limit(1);
+  const yes = holding('YES').as('other_yes');
+  const no = holding('NO').as('other_no');
   const capital = makerCapitalWhere(
     tx,
-    sql`${missing} AND ${ledgerEntries.marketId} = ${funds.marketId}`,
+    sql`${needsCapital} AND ${ledgerEntries.marketId} = ${funds.marketId}`,
   ).as('other_capital');
 
   // At most one row per market. The partial live-order index includes timed
@@ -54,7 +122,46 @@ export async function otherReservedLoss(
       no: { outcome: no.outcome, settled: no.settled, qty: no.qty, lockedQty: no.lockedQty },
       invested: capital.invested,
       recovered: capital.recovered,
-      orders: sql<BookOrder[] | null>`CASE WHEN ${missing} THEN (
+      // #415. A cached or projected reservation could itself have been
+      // computed from two matching but corrupted mutable balance columns.
+      // Subtract non-negative amounts to avoid overflow on a damaged book.
+      invalidBalance:
+        scope.kind === 'budget'
+          ? sql<boolean>`(${balances.accountId} IS NULL
+            OR ${balances.availableCoin} <> ${balances.ledgerCoin} - ${balances.lockedCoin}
+            OR ${balances.ledgerCoin} <> public.ledger_account_last_after(${funds.id}))`
+          : sql<boolean>`false`,
+      // 0070 checks the complete settlement and zero remaining funds at both
+      // recall insertion and COMMIT. Recheck the immutable receipt's identity
+      // and current balances. Walk all claims only while awaiting recall.
+      // CASE keeps that work out of the history path even if SQL reorders OR.
+      invalidSettlement: sql<boolean>`CASE WHEN ${realized} THEN (
+          ${balances.lockedCoin} <> 0
+          OR (${markets.status} = 'cancelled') <> (${markets.resolvedResult} IS NULL)
+          OR EXISTS (SELECT 1 FROM orders o WHERE o.market_id=${funds.marketId}
+            AND o.status IN ('open','partially_filled'))
+          OR EXISTS (SELECT 1 FROM ledger_accounts a LEFT JOIN balances b ON b.account_id=a.id
+            WHERE a.market_id=${funds.marketId} AND a.kind='market_collateral'
+            AND (b.account_id IS NULL OR b.locked_coin<>0 OR b.available_coin<>0 OR b.ledger_coin<>0
+              OR public.ledger_account_last_after(a.id) IS DISTINCT FROM 0::bigint))
+          OR CASE WHEN ${recalled} THEN (
+            ${balances.ledgerCoin} <> 0 OR ${marketMakerRecalls.fundsAccountId} IS DISTINCT FROM ${funds.id}
+            OR ${marketMakerRecalls.terminalStatus} IS DISTINCT FROM ${markets.status}::text
+            OR ${marketMakerRecalls.statusEventId} IS DISTINCT FROM ${markets.statusEventId}
+            OR ${marketMakerRecalls.judgementVersion} IS DISTINCT FROM ${markets.judgementVersion}
+          ) ELSE (
+            public.reconciliation_correction_obligation(${funds.marketId}) IS DISTINCT FROM 0::bigint
+            OR EXISTS (SELECT 1 FROM positions p WHERE p.market_id=${funds.marketId}
+              AND (p.qty <> 0 OR p.locked_qty <> 0 OR p.cost_basis_coin <> 0
+                OR (${markets.status} <> 'cancelled' AND NOT p.settled)))
+          ) END
+        ) ELSE ${recalled} END`,
+      // Capital includes corrections (0068 partial index). Use the ledger
+      // amount verified above, including sales to zero holdings and VOID.
+      realizedLoss: sql<string | null>`CASE WHEN ${realized} THEN greatest(0::numeric,
+        coalesce(${capital.invested}::numeric, 0) - coalesce(${capital.recovered}::numeric, 0)
+        - ${balances.ledgerCoin})::text END`,
+      orders: sql<BookOrder[] | null>`CASE WHEN ${needsBook} THEN (
         SELECT json_agg(json_build_object(
           'id', o.id, 'owner', json_build_object('id', o.user_id, 'human', ${isHumanAccountSql(sql`o.user_id`)}),
           'outcome', o.outcome, 'side', o.side, 'priceCoin', o.protected_limit_price,
@@ -67,35 +174,52 @@ export async function otherReservedLoss(
     })
     .from(funds)
     .leftJoin(marketMakerRecalls, eq(marketMakerRecalls.marketId, funds.marketId))
-    .leftJoin(cached, eq(cached.marketId, funds.marketId))
-    .leftJoin(balances, and(missing, eq(balances.accountId, funds.id)))
+    .leftJoin(markets, eq(markets.id, funds.marketId))
     .leftJoin(
-      yes,
-      and(
-        missing,
-        eq(yes.marketId, funds.marketId),
-        eq(yes.userId, ownerId),
-        eq(yes.outcome, 'YES'),
-      ),
+      marketSettlementSteps,
+      and(eq(marketSettlementSteps.marketId, markets.id), eq(marketSettlementSteps.step, 'coin')),
     )
+    .leftJoin(cached, and(not(realized), eq(cached.marketId, funds.marketId)))
     .leftJoin(
-      no,
-      and(missing, eq(no.marketId, funds.marketId), eq(no.userId, ownerId), eq(no.outcome, 'NO')),
+      balances,
+      and(scope.kind === 'reservations' ? missing : undefined, eq(balances.accountId, funds.id)),
     )
+    .leftJoinLateral(yes, sql`true`)
+    .leftJoinLateral(no, sql`true`)
     .leftJoinLateral(capital, sql`true`)
     .where(
       and(
         eq(funds.kind, 'market_maker_funds'),
-        ne(funds.marketId, marketId),
-        isNull(marketMakerRecalls.marketId),
+        scope.kind === 'reservations' ? ne(funds.marketId, scope.excludeMarketId) : undefined,
+        scope.kind === 'reservations' ? isNull(marketMakerRecalls.marketId) : undefined,
       ),
     );
 
-  let total = 0n;
+  const total = { realized: 0n, reserved: 0n, complete: true };
+  let replacementChecked = replacing === undefined;
   for (const row of rows) {
-    if (row.marketId === null || row.funds.ownerId !== ownerId) return null;
+    const ownerId = row.funds.ownerId;
+    if (
+      row.marketId === null ||
+      ownerId === null ||
+      row.invalidBalance ||
+      row.invalidSettlement ||
+      (scope.kind === 'reservations' && scope.ownerId !== ownerId)
+    ) {
+      total.complete = false;
+      continue;
+    }
+    if (replacing && row.marketId === replacing.marketId) {
+      total.reserved += replacing.before;
+      replacementChecked = true;
+      continue;
+    }
+    if (row.realizedLoss !== null) {
+      total.realized += BigInt(row.realizedLoss);
+      continue;
+    }
     if (row.cached !== null) {
-      total += row.cached;
+      total.reserved += row.cached;
       continue;
     }
     const assets = await marketMakerAssetsOf({
@@ -106,9 +230,13 @@ export async function otherReservedLoss(
       holdings: () => [row.yes, row.no].filter((holding) => holding !== null),
       balance: () => row.balance ?? undefined,
     });
-    if (assets.kind !== 'ready') return null;
+    if (assets.kind !== 'ready') {
+      total.complete = false;
+      continue;
+    }
     const book = assets.book({ invested: row.invested ?? '0', recovered: row.recovered ?? '0' });
-    total += worstLoss(reservedPnl(book, assets.liveOrders, CONTRACT_TERMS));
+    total.reserved += worstLoss(reservedPnl(book, assets.liveOrders, CONTRACT_TERMS));
   }
+  if (!replacementChecked) total.complete = false;
   return total;
 }

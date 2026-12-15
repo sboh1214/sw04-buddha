@@ -203,6 +203,7 @@ describe('private market maker execution observations', () => {
     ['risk_settings_invalid', copy.marketMakerRiskSettingsInvalid],
     ['intake_closed', copy.marketMakerIntakeClosed],
     ['no_quotes', copy.marketMakerNoQuotes],
+    ['loss_budget_limit', copy.marketMakerLossBudgetLimit],
     ['reservation_unavailable', copy.marketMakerReservationUnavailable],
     ['reservation_limit', copy.marketMakerReservationLimit],
     ['admission_refused', copy.marketMakerAdmissionRefused],
@@ -214,6 +215,7 @@ describe('private market maker execution observations', () => {
     ['market_maker_funds_inconsistent', copy.marketMakerFundsInconsistent],
     ['market_count_limit', copy.openHoldMarketCountLimit],
     ['allocation_limit', copy.openHoldAllocationLimit],
+    ['loss_budget', copy.openHoldLossBudget],
   ])('explains the historical %s code without replacing current conditions', (reason, label) => {
     const html = renderWithQueries(
       <MarketMakerFacts

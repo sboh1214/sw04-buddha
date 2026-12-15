@@ -15,6 +15,7 @@ describe('fixed maker control drafts', () => {
     ['allocation_limit', copy.makerControlsAllocationLimit],
     ['insufficient_treasury', copy.makerControlsTreasuryWait],
     ['market_count_limit', copy.makerControlsInvalid],
+    ['loss_budget', copy.makerControlsInvalid],
     ['constructor', copy.makerControlsInvalid],
   ])('distinguishes the increase refusal %s without closing the dialog', (reason, message) => {
     const error = new ApiError(409, {

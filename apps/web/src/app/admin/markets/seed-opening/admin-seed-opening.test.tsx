@@ -498,6 +498,27 @@ describe('AdminSeedOpening', () => {
     expect(isOff(none, 'seed-opening-approve-submit')).toBe(true);
   });
 
+  it('names approved markets waiting for the loss budget in the batch and its results (#415)', () => {
+    const waiting = [{ reason: 'loss_budget', count: 3 }];
+    const html = drawn(OTHER.id, summary({ batches: [batch({ approved: 3, waiting })] }));
+    expect(byTestId(html, 'seed-opening-batch-waiting')?.text).toContain(
+      `${copy.openHoldLossBudget} 3`,
+    );
+    expect(html).toContain('관리자가 검토하고 예산을 늘려야');
+    expect(
+      renderWithQueries(
+        <SeedOpeningApproveReason
+          result={{
+            marketId: MARKET_A,
+            outcome: 'scheduled',
+            waitReason: 'loss_budget',
+            error: null,
+          }}
+        />,
+      ),
+    ).toContain(copy.openHoldLossBudget);
+  });
+
   it('shows the latest batch with a review waiting first, and says when there is none', () => {
     const html = drawn(
       OTHER.id,

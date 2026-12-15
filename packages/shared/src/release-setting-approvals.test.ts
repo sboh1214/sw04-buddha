@@ -76,6 +76,7 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   ['market_maker.max_funded_markets', BOT_OPERATION('lower')],
   ['market_maker.max_allocated_coin', BOT_OPERATION('lower')],
   ['market_maker.max_reserved_loss_coin', BOT_OPERATION('lower')],
+  ['market_maker.loss_budget_coin', BOT_OPERATION('lower')],
   ['market_maker.reduce_at_bp', economic('lower', 'stop', 'reduceAtBp')],
   ['market_maker.halt_at_bp', economic('lower', 'stop', 'haltAtBp')],
   ['market_maker.reduce_ratio_bp', economic('lower', 'stop', 'reduceRatioBp')],
@@ -168,7 +169,7 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 51 to the owner answers, in registry order', () => {
+  it('pins each of the 52 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
@@ -185,7 +186,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('order_intake'),
       count('bot_operation'),
       count('claude'),
-    ]).toEqual([22, 7, 9, 1, 7, 5]);
+    ]).toEqual([22, 7, 9, 1, 8, 5]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {
@@ -557,10 +558,14 @@ describe('classifyReleaseSettingChange, the special cases', () => {
 describe('the change-request contract (#331)', () => {
   it('names its approval kind, refusals and admin action types', () => {
     expect(RELEASE_SETTING_CHANGE_APPROVAL_KIND).toBe('release_setting_change');
-    expect(RELEASE_SETTING_REFUSALS).toEqual(['request_pending', 'stale', 'requester_ineligible']);
-    expect(releaseSettingNotAllowedDetailsSchema.parse({ reason: 'stale' })).toEqual({
-      reason: 'stale',
-    });
+    expect(RELEASE_SETTING_REFUSALS).toEqual([
+      'request_pending',
+      'stale',
+      'requester_ineligible',
+      'loss_budget_unavailable',
+    ]);
+    for (const reason of RELEASE_SETTING_REFUSALS)
+      expect(releaseSettingNotAllowedDetailsSchema.parse({ reason })).toEqual({ reason });
     expect(ADMIN_ACTION_TYPES.slice(-3)).toEqual([
       'release_setting_change_request',
       'release_setting_change_reject',

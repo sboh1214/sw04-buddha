@@ -1,6 +1,5 @@
 import {
   CONTRACT_TERMS,
-  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING as limit,
   RELEASE_SETTINGS,
   marketMakerPlanReservation,
   reservedPnl,
@@ -16,7 +15,7 @@ import type { Db } from './client.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import type { MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { otherReservedLoss } from './market-maker-reservation-total.js';
-import { getReleaseSetting } from './release-settings.js';
+import { lockMarketMakerLimits, lossBudgetRoom } from './market-maker-loss-budget.js';
 import { marketMakerReservations } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -63,26 +62,39 @@ async function allowance(
   before: bigint,
   requested: bigint,
   marked: boolean,
-): Promise<bigint | null> {
-  if (requested <= before) return before;
-  if (!registry.has(limit.key)) return requested;
-
-  // Pin the decision, even when no row exists yet, against settings changes.
-  await tx.execute(
-    sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`release_setting:${limit.key}`}::text))`,
-  );
-  const cap = await getReleaseSetting(tx, registry, limit);
-  if (cap.status === 'undecided') return requested;
-
-  // Serialize all growth, including the legacy quotes that a marked market
-  // counts but may not restrict (ADR-0215 I-13). Never take another market's
-  // lock. Read the total in a NEW statement after the preceding commit.
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'))`);
-  if (!marked) return requested;
-  const other = await otherReservedLoss(tx, snapshot.marketId, snapshot.ownerId);
-  if (other === null) return null;
-  const room = BigInt(cap.value) - other;
-  return room > before ? room : before;
+) {
+  if (requested <= before) return { ceiling: before, lossBudget: null, constrained: null };
+  const { lossBudget, reservedLimit } = await lockMarketMakerLimits(tx, registry, true);
+  // Legacy markets participate in both totals and can exhaust a budget,
+  // but only marked quotes are constrained (ADR-0215 I-13).
+  let ceiling = requested;
+  let constrained: 'loss_budget_limit' | 'reservation_limit' | 'reservation_unavailable' | null =
+    null;
+  if (marked && reservedLimit !== null) {
+    const other = await otherReservedLoss(tx, snapshot.marketId, snapshot.ownerId);
+    const room = other === null ? before : reservedLimit - other;
+    if (room < ceiling) {
+      ceiling = room > before ? room : before;
+      constrained = other === null ? 'reservation_unavailable' : 'reservation_limit';
+    }
+  }
+  if (lossBudget !== null) {
+    const room = await lossBudgetRoom(tx, lossBudget, { marketId: snapshot.marketId, before });
+    if (marked && room === null) {
+      ceiling = before;
+      constrained = 'reservation_unavailable';
+    } else if (
+      marked &&
+      room !== null &&
+      before + room < requested &&
+      before + room <= ceiling &&
+      constrained !== 'reservation_unavailable'
+    ) {
+      ceiling = before + room;
+      constrained = 'loss_budget_limit';
+    }
+  }
+  return { ceiling, lossBudget, constrained };
 }
 
 export async function admitMarketMakerPlan(
@@ -94,8 +106,14 @@ export async function admitMarketMakerPlan(
 ) {
   const { plan } = planMarketMakerQuotes(input);
   const requested = marketMakerPlanReservation(plan, snapshot.book, CONTRACT_TERMS);
-  const available = await allowance(tx, registry, snapshot, before, requested, input.m15Rules);
-  const ceiling = available ?? before;
+  const { ceiling, lossBudget, constrained } = await allowance(
+    tx,
+    registry,
+    snapshot,
+    before,
+    requested,
+    input.m15Rules,
+  );
   const target =
     requested <= ceiling
       ? plan
@@ -105,13 +123,7 @@ export async function admitMarketMakerPlan(
     marketId: snapshot.marketId,
     ceiling,
   };
-  const constrained =
-    available === null
-      ? 'reservation_unavailable'
-      : requested > ceiling
-        ? 'reservation_limit'
-        : null;
-  return { target, reservation, constrained };
+  return { target, reservation, constrained, lossBudget };
 }
 
 /** Standalone bot intake follows the same budget. A fill at the limit or
@@ -149,15 +161,17 @@ export async function prepareBotReservation(
   // admission at the protected price actually used for the asset lock.
   const requested = exposure(order.limitPriceCoin);
   let ceiling = before;
+  let lossBudget: bigint | null = null;
   if (cycle !== undefined) {
     if (cycle[authorization] !== tx || cycle.marketId !== snapshot.marketId)
       throw new Error('Different transaction or market for MM reservation');
     ceiling = cycle.ceiling;
   } else if (requested > before) {
     const marked = runsM15Rules(await readMarketMakerConfig(tx, snapshot.marketId));
-    ceiling = (await allowance(tx, registry, snapshot, before, requested, marked)) ?? before;
+    ({ ceiling, lossBudget } = await allowance(tx, registry, snapshot, before, requested, marked));
   }
   return {
+    lossBudget,
     accepts: (protectedPrice: number) =>
       (protectedPrice === order.limitPriceCoin ? requested : exposure(protectedPrice)) <= ceiling,
   };

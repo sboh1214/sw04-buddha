@@ -6,6 +6,7 @@ import { findLedgerAccount, ledgerKeys, lockLedgerAccounts, recordLedgerEntry } 
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { checkMarketMakerBudget, type BudgetHold } from './market-maker-budget.js';
+import { lossBudgetFundingHold } from './market-maker-loss-budget.js';
 import {
   approvalRequests,
   balances,
@@ -21,6 +22,7 @@ import { clockTimestamp, lockMarket } from './tx-helpers.js';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type InitialMarketMakerAllocationReason =
   | BudgetHold
+  | 'loss_budget'
   | 'not_scheduled'
   | 'not_due'
   | 'close_passed'
@@ -162,6 +164,7 @@ export async function allocateMarketMakerInitial(
     ...(funds ? [{ kind: 'market_maker_funds' as const, marketId: market.id }] : []),
   ]);
   const hold = await checkMarketMakerBudget(tx, 'initial', config.budgetCoin, input.registry);
+  const budgetHold = await lossBudgetFundingHold(tx, input.registry);
   const at = await clockTimestamp(tx);
   if (!market.scheduledOpenAt || market.scheduledOpenAt.getTime() > at.getTime())
     return unavailable('not_due');
@@ -192,6 +195,7 @@ export async function allocateMarketMakerInitial(
     balance.ledgerCoin !== BigInt(rows[0]!.sum)
   )
     return unavailable('treasury_inconsistent');
+  if (budgetHold) return unavailable(budgetHold);
   if (hold) return unavailable(hold);
   if (balance.availableCoin < config.budgetCoin) return unavailable('treasury_insufficient');
   if (funds) {

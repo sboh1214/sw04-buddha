@@ -1761,6 +1761,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       );
       const defs = Object.fromEntries(rows.map((row) => [row.indexname, row.indexdef]));
       expect(Object.keys(defs)).toEqual([
+        'admin_actions_loss_budget_change_idx', // #415: at most one budget change per instant
         'admin_actions_market_target_idx',
         'admin_actions_pkey',
         'admin_actions_revocation_target_idx', // #143: latest recorded revocation per account
@@ -8442,6 +8443,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'market_maker_allocations.amount_coin',
           'market_maker_recalls.amount_coin',
           'market_maker_reservations.reserved_worst_loss_coin',
+          'market_maker_loss_budget_events.budget_coin',
+          'market_maker_loss_budget_events.realized_coin',
+          'market_maker_loss_budget_events.reserved_coin',
           'market_maker_controls.additional_coin',
           'market_maker_controls_coin_check',
           'market_maker_open_attempts.required_coin',
