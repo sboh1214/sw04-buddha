@@ -3681,6 +3681,8 @@ export const copy = {
   // RELEASE_SETTING_NOT_ALLOWED(#331)의 까닭과 2인 요청의 no_decider.
   errReleaseSettingRequestPending:
     '이 항목에는 승인을 기다리는 요청이 이미 있습니다. 그 요청이 결정되거나 철회된 뒤 다시 요청해 주세요.',
+  errReleaseSettingEditStale:
+    '편집 중에 설정이 바뀌었습니다. 최신 상태와 값을 확인하고 다시 변경해 주세요.',
   errReleaseSettingStale:
     '요청 뒤 항목의 값(위험 단계면 다른 단계의 값)이 바뀌어 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
   errReleaseSettingRequesterIneligible:

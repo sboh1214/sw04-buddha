@@ -20594,6 +20594,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "first_arrival_seq": {
+          "name": "first_arrival_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
         "deadline": {
           "name": "deadline",
           "type": "timestamp (3) with time zone",

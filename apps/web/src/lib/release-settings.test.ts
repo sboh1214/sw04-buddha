@@ -1,4 +1,5 @@
 import {
+  MARKET_MAKER_TIMING_SETTINGS,
   RELEASE_SETTING_CHANGE_BASES,
   RELEASE_SETTINGS,
   RELEASE_SETTING_REASON_MAX_LENGTH,
@@ -192,9 +193,9 @@ describe('value input', () => {
     expect(
       releaseSettingFormSchema(STRING).safeParse({ ...values, status: 'approved' }).success,
     ).toBe(true);
-    expect(
-      toReleaseSettingChangeBody({ ...values, status: 'approved' }, STRING, 'admin-1'),
-    ).toEqual({ status: 'approved', value: '', reason: '승인', expectedAccountId: 'admin-1' });
+    expect(toReleaseSettingChangeBody({ ...values, status: 'approved' }, empty, 'admin-1')).toEqual(
+      { status: 'approved', value: '', reason: '승인', expectedAccountId: 'admin-1' },
+    );
     expect(releaseSettingFormUnchanged(values, empty)).toBe(true);
     expect(releaseSettingFormUnchanged({ status: 'test', value: ' ' }, empty)).toBe(false);
   });
@@ -237,27 +238,48 @@ describe('releaseSettingFormSchema', () => {
 });
 
 describe('toReleaseSettingChangeBody', () => {
+  it.each(MARKET_MAKER_TIMING_SETTINGS)(
+    'pins the displayed revision only for timing edits ($key)',
+    ({ key }) => {
+      for (const updatedAt of [null, '2026-12-16T01:02:03.456Z']) {
+        const snapshot = item({ key, updatedAt });
+        for (const status of ['test', 'approved', 'undecided'] as const)
+          expect(
+            toReleaseSettingChangeBody(
+              { status, value: '30', reason: '검토' },
+              snapshot,
+              'admin-1',
+            ),
+          ).toMatchObject({
+            status,
+            expectedUpdatedAt: updatedAt,
+            expectedAccountId: 'admin-1',
+          });
+      }
+    },
+  );
+
   it('sends no value while 미정, and the parsed value otherwise — as the admin on screen', () => {
     // ADR-0092: every change names the admin on screen, which the server checks.
     const account = { expectedAccountId: 'admin-1' };
     expect(
       toReleaseSettingChangeBody(
         { status: 'undecided', value: '24', reason: '보류' },
-        INTEGER,
+        item(),
         'admin-1',
       ),
     ).toEqual({ status: 'undecided', reason: '보류', ...account });
     expect(
       toReleaseSettingChangeBody(
         { status: 'test', value: '24', reason: '시험' },
-        INTEGER,
+        item(),
         'admin-1',
       ),
     ).toEqual({ status: 'test', value: 24, reason: '시험', ...account });
     expect(
       toReleaseSettingChangeBody(
         { status: 'approved', value: '24', reason: '승인' },
-        STRING,
+        item({ valueSchema: STRING }),
         'admin-1',
       ),
     ).toEqual({ status: 'approved', value: '24', reason: '승인', ...account });
@@ -318,6 +340,13 @@ describe('releaseSettingFormUnchanged (owner decision: a change to the current s
 });
 
 describe('releaseSettingChangeRefusal', () => {
+  it('asks to recheck a stale edit, without directing the editor to reject a request', () => {
+    expect(
+      releaseSettingChangeRefusal(
+        apiError(409, 'RELEASE_SETTING_NOT_ALLOWED', { reason: 'stale' }),
+      ),
+    ).toEqual({ toast: copy.errReleaseSettingEditStale, tone: 'error', keepDialog: false });
+  });
   it('puts a refused reason or value under its field', () => {
     expect(
       releaseSettingChangeRefusal(

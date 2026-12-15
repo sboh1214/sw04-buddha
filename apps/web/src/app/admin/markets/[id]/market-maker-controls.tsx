@@ -520,7 +520,7 @@ function canChangeSettings(maker: AdminMarketMaker, status: AdminMarket['status'
     (status === 'open' || status === 'paused') && !maker.readiness.blockers.includes('ledger_hold')
   );
 }
-function RequestDialog({
+export function RequestDialog({
   target,
   status,
   onClose,
@@ -626,6 +626,10 @@ function RequestDialog({
         )}
         {action === 'settings' && (
           <>
+            <Text data-testid="maker-settings-base" overflowWrap="anywhere">
+              {copy.makerControlsVersion}: {base.config!.version} · {copy.makerControlsGeneration}:{' '}
+              {base.runtime!.controlGeneration}
+            </Text>
             <Stack gap="2">
               <Text fontWeight="semibold">{copy.makerSettingsVolume}</Text>
               <Text fontSize="sm">
