@@ -197,6 +197,15 @@ async function metricsRisk(
     .where(eq(balances.accountId, snapshot.fundsAccountId));
   // The caller's repeatable snapshot guarantees the row read by #128 still exists here.
   if (!balance) return { kind: 'inconsistent', reason: 'missing_balance' };
+  if (!balance.assetsValid) {
+    // The proof also covers collateral, contract supply and human sell locks.
+    // Only diagnose a maker Coin gap if its own ledger confirms one.
+    const { rows } = await tx.execute<{ gap: boolean }>(sql`
+      SELECT b->>'ledger' IS DISTINCT FROM b->>'sum'
+          OR b->>'ledger' IS DISTINCT FROM b->>'last' AS gap
+      FROM public.reconciliation_correction_book(${snapshot.fundsAccountId}::bigint) AS maker(b)`);
+    if (rows[0]?.gap) return { kind: 'inconsistent', reason: 'coin_gap' };
+  }
   const holdings = await tx.select().from(positions).where(eq(positions.marketId, market.id));
   const botHoldings = holdings.filter((p) => p.userId === snapshot.ownerId && !p.settled);
   const [coinStep] = await tx
@@ -235,15 +244,7 @@ async function metricsRisk(
     )
       return { kind: 'inconsistent', reason: 'cancelled_books' };
   }
-  if (!balance.assetsValid) {
-    // The proof also covers collateral, contract supply and human sell locks.
-    // Only diagnose a maker Coin gap if its own ledger confirms one.
-    const { rows } = await tx.execute<{ gap: boolean }>(sql`
-      SELECT b->>'ledger' IS DISTINCT FROM b->>'sum'
-          OR b->>'ledger' IS DISTINCT FROM b->>'last' AS gap
-      FROM public.reconciliation_correction_book(${snapshot.fundsAccountId}::bigint) AS maker(b)`);
-    return { kind: 'inconsistent', reason: rows[0]?.gap ? 'coin_gap' : 'asset_validation' };
-  }
+  if (!balance.assetsValid) return { kind: 'inconsistent', reason: 'asset_validation' };
   const pnl = resultPnl(snapshot.book, CONTRACT_TERMS);
   const reserved = reservedPnl(snapshot.book, snapshot.liveOrders, CONTRACT_TERMS);
   const loss = worstLoss(pnl);
