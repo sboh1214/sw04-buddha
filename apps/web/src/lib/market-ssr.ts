@@ -55,12 +55,7 @@ export function seedMarketDetail(
 }
 
 /**
- * The detail's 관련 시장 (#65, ADR-0068), first page, read on the server under the key the
- * section's own query uses (`relatedMarketsKey`, hooks/use-markets.ts) so the page and its page
- * params dehydrate and the cards are in the HTML. `prefetchInfiniteQuery` for the reasons
- * app/page.tsx gives, and with the param the client's factory declares, so the seeded page is
- * picked up rather than fetched again. `readPage` is the page's server reader
- * (`fetchRelatedMarketsPageServer`), passed in so this can be tested without the server client.
+ * Seed the detail's suggestions in the same single-page shape as the grid (#445).
  *
  * `retry: false`, and that is the point of having it here: the server client keeps the app's
  * default `retry` (query-client.ts: a 5xx or a network failure twice more, 1 s and then 2 s
@@ -73,11 +68,11 @@ export function seedMarketDetail(
 export function prefetchRelatedMarkets(
   queryClient: QueryClient,
   marketId: string,
-  readPage: (marketId: string, cursor?: string) => Promise<MarketPage>,
+  readPage: (marketId: string) => Promise<MarketPage>,
 ): Promise<void> {
   return queryClient.prefetchInfiniteQuery({
     queryKey: relatedMarketsKey(marketId),
-    queryFn: ({ pageParam }: { pageParam: string | undefined }) => readPage(marketId, pageParam),
+    queryFn: () => readPage(marketId),
     initialPageParam: undefined as string | undefined,
     retry: false,
   });

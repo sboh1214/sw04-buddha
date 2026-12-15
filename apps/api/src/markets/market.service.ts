@@ -36,6 +36,7 @@ import {
   type MarketTimes,
   type PriceSeries,
   type PriceTick,
+  type RepresentativeTheme,
   type TickBucketSeconds,
   type TicksQuery,
 } from '@buddha/shared';
@@ -45,6 +46,7 @@ import {
   desc,
   eq,
   exists,
+  getTableColumns,
   gte,
   ilike,
   inArray,
@@ -57,6 +59,7 @@ import { AppError } from '../common/errors/app-error.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { marketOrder } from './market-order.js';
+import { publicRepresentativeTheme } from './market-theme.js';
 import { readMarketSources, type MarketSources } from './market-sources.js';
 import { readMarketJudgingRecord } from './market-judging-record.js';
 import { readPublicRuleVersions } from './market-supplement.js';
@@ -94,9 +97,14 @@ export interface CategoryRef {
   nameKo: string;
 }
 
-/** Columns every market query selects: the row plus its category (inner join). */
+type CardMarket = MarketRow & { representativeTheme: RepresentativeTheme | null };
+
+/** The market, its public representative, and its category (inner join). */
 export const marketWithCategory = {
-  market: schema.markets,
+  market: {
+    ...getTableColumns(schema.markets),
+    representativeTheme: publicRepresentativeTheme(schema.markets.id),
+  },
   category: { slug: schema.categories.slug, nameKo: schema.categories.nameKo },
 };
 
@@ -137,12 +145,13 @@ export function displayStateOf(
  *   items 6·13: the deadline and the submission link are shown to anonymous visitors).
  */
 export function toMarketSummary(
-  row: MarketRow,
+  row: CardMarket,
   category: CategoryRef,
   nowMs: number = Date.now(),
 ): MarketSummary {
   const display = displayStateOf(row);
   return {
+    representativeTheme: row.representativeTheme,
     id: row.id,
     slug: row.slug,
     title: row.title,
@@ -226,7 +235,7 @@ export function timesOf(row: MarketRow): MarketTimes {
  * row: the change badge's baseline, null when no fill came by then, whatever the status.
  */
 export function toMarket(
-  row: MarketRow,
+  row: CardMarket,
   category: CategoryRef,
   tags: string[],
   sources: MarketSources,

@@ -11,6 +11,7 @@ const SECOND = '9c858901-8a57-4791-81fe-4c455b099bc9';
 
 /** A seed's 개장 예정 market (ADR-0210): no open, no scheduled open, no fill. */
 const scheduled = (id: string, title: string): MarketSummary => ({
+  representativeTheme: null,
   id,
   slug: `scheduled-${id.slice(0, 8)}`,
   title,

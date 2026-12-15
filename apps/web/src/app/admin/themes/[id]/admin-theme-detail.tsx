@@ -81,7 +81,7 @@ import { RefreshFailedNotice, RelatedMarketLine } from '../../markets/[id]/admin
 import { ThemeFormFields } from '../theme-form-fields';
 
 /**
- * 테마 상세(관리) (#81, ADR-0088): one theme — its publication, the edit form, its markets and its
+ * 주제 상세(관리) (#81, ADR-0088): one theme — its publication, the edit form, its markets and its
  * notices. Owner decisions (ADR-0069 decision 4, the #81 rows, and of 2026-10-19): every admin may
  * do all of it at any time; a theme is unpublished and never deleted, and a notice hidden and
  * never deleted; publishing needs a market in the theme that is public — neither a draft nor in
@@ -471,7 +471,7 @@ function ThemeMarketsPanel({ themeId }: { themeId: string }) {
       ).data,
     onSuccess: async (fresh) => {
       toaster.create({ type: 'success', title: copy.adminThemeMarketRepresentativeDone });
-      await applyAdminThemeMarkets(queryClient, themeId, fresh, false);
+      await applyAdminThemeMarkets(queryClient, themeId, fresh);
     },
     onError: (error) => {
       sessionChanged(error);

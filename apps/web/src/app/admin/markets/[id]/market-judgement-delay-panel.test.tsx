@@ -32,6 +32,7 @@ const PAST_LONG_DELAY = Date.parse(SCHEDULED_JUDGEMENT_AT) + 14 * DAY_MS;
 
 /** A CLOSED market, never judged, past nothing on the server's read (`judgementDelayed` false). */
 const closed: AdminMarket = {
+  representativeTheme: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
   slug: 'first-snow',
   title: '첫눈이 올까?',

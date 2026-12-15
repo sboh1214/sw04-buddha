@@ -17,6 +17,7 @@ const body: CreateMarketFields = {
 
 /** An OPEN market that has traded. */
 const traded: MarketSummary = {
+  representativeTheme: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
   slug: 'first-snow',
   title: '첫눈이 올까?',
@@ -43,6 +44,14 @@ const traded: MarketSummary = {
 };
 
 describe('toPreviewMarket', () => {
+  it('keeps a public theme on edits and starts a new market without one (#445)', () => {
+    const representativeTheme = { id: traded.id, slug: 'weather', name: '날씨' };
+    expect(
+      toPreviewMarket(body, categories, { ...traded, representativeTheme }).representativeTheme,
+    ).toEqual(representativeTheme);
+    expect(toPreviewMarket(body, categories).representativeTheme).toBeNull();
+  });
+
   it('previews an already-traded market at the price it TRADES at', () => {
     // This same component draws 시장 만들기 and the detail screen's 수정 card, and its
     // placeholders were written for the first: on a traded market they would preview 체결 없음

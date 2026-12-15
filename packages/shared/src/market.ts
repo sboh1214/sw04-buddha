@@ -112,7 +112,15 @@ export const categorySchema = z
 export type Category = z.infer<typeof categorySchema>;
 
 // ---- public market shapes -----------------------------------------------------------
+// #445. Only the public destination is exposed. A hidden representative
+// and no representative both render without a theme link.
+export const representativeThemeSchema = z
+  .object({ id: z.uuid(), slug: z.string(), name: z.string() })
+  .meta({ id: 'RepresentativeTheme' });
+export type RepresentativeTheme = z.infer<typeof representativeThemeSchema>;
+
 const marketSummaryFields = {
+  representativeTheme: representativeThemeSchema.nullable(),
   id: z.uuid(),
   slug: z.string(),
   title: z.string(),
@@ -237,6 +245,13 @@ const marketSummaryFields = {
  */
 export const marketSummarySchema = z.object(marketSummaryFields).meta({ id: 'MarketSummary' });
 export type MarketSummary = z.infer<typeof marketSummarySchema>;
+
+/** One detail section. The operator's paged market links remain available separately. */
+export const MARKET_SUGGESTIONS_LIMIT = 3;
+export const marketSuggestionsSchema = z
+  .object({ items: z.array(marketSummarySchema).max(MARKET_SUGGESTIONS_LIMIT) })
+  .meta({ id: 'MarketSuggestions' });
+export type MarketSuggestions = z.infer<typeof marketSuggestionsSchema>;
 
 /**
  * `GET /admin/markets` item: the summary and the market's '공개 준비' (#406, ADR-0228) — its '공개

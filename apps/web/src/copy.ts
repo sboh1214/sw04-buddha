@@ -284,8 +284,7 @@ export const copy = {
   passwordChanged: '비밀번호를 변경했습니다.',
   passwordWrong: '현재 비밀번호가 올바르지 않습니다.',
   passwordNotSet: '아직 비밀번호가 없습니다. 설정하면 이메일로도 로그인할 수 있습니다.',
-  // 라이트/다크 전환 칸. 시장 묶음의 이름이 '테마'(#81)라 이 칸은 '화면 모드'다(오너 결정 2026-10-19
-  // 2차, ADR-0088).
+  // 라이트/다크 전환 칸.
   settingsTheme: '화면 모드',
   settingsThemeHint: '라이트/다크 모드를 전환합니다.',
   // 알림 수신 설정(#56, ADR-0162; 52-21·52-22·56-1~56-5): 분류(거래·시장·커뮤니티)마다 켜고 끈다. 처음엔 모두
@@ -895,7 +894,7 @@ export const copy = {
   marketStatusJudgementDelayed: '판정 지연',
   marketStatusDisputeUnderReview: '이의 검토 중',
   // 결과 유형 VOID의 라벨(ADR-0093 결정 1의 12 (b)). VOID는 상태가 아니라 결과라서, YES·NO가 copy.yes·
-  // copy.no인 자리(상세·내 포지션·MY·관리자 상세·테마 결과)에 이것이 선다.
+  // copy.no인 자리(상세·내 포지션·MY·관리자 상세·주제 결과)에 이것이 선다.
   marketResultVoid: '무효',
   adminMarketClosingSoon: '마감 임박',
   // 관리자 목록·상세의 보조 배지: 거래 마감은 판정(등록과 승인)을, 결과 확정·지급 중은 워커의 정산을
@@ -2440,7 +2439,7 @@ export const copy = {
   // 등록 창의 안내는 확인되면 공개되는 것을 미리 말한다(ADR-0121 결정 6, 체크 칸 없음).
   adminMarketJudgementIncident: '판정 오류 사건',
   adminMarketJudgementIncidentIntro:
-    '결과 확정 뒤에 드러난 판정 오류를 다룹니다. 한 관리자가 오류 내용·근거·올바른 결과로 사건을 등록하고, 등록하지 않았고 지급한 판정을 등록하지도 않은 다른 관리자가 사유와 함께 오류 확인하거나 기각합니다. 오류 확인은 지급이 끝난 뒤에 할 수 있고, 확인하면 공개 판정 기록에 판정 정정이 올라가며 시장 상세의 결과·테마 결과·관련 시장이 정정된 결과를 따릅니다. 원래 판정과 정산 기록, 지급한 Coin은 그대로입니다. 한 시장에 확인된 사건은 하나입니다.',
+    '결과 확정 뒤에 드러난 판정 오류를 다룹니다. 한 관리자가 오류 내용·근거·올바른 결과로 사건을 등록하고, 등록하지 않았고 지급한 판정을 등록하지도 않은 다른 관리자가 사유와 함께 오류 확인하거나 기각합니다. 오류 확인은 지급이 끝난 뒤에 할 수 있고, 확인하면 공개 판정 기록에 판정 정정이 올라가며 시장 상세의 결과·주제 결과·관련 시장이 정정된 결과를 따릅니다. 원래 판정과 정산 기록, 지급한 Coin은 그대로입니다. 한 시장에 확인된 사건은 하나입니다.',
   adminMarketJudgementIncidentRegister: '사건 등록',
   adminMarketJudgementIncidentRegisterTitle: '판정 오류 사건 등록',
   adminMarketJudgementIncidentRegisterBody:
@@ -2493,7 +2492,7 @@ export const copy = {
   adminMarketJudgementIncidentRetractedAt: '철회 시각',
   adminMarketJudgementIncidentConfirmTitle: '판정 오류 확인',
   adminMarketJudgementIncidentConfirmBody:
-    '오류 확인하면 공개 판정 기록에 판정 정정(정정된 결과·원래 결과·오류 내용·근거)이 바로 올라가고, 시장 상세의 결과·테마 결과·관련 시장이 정정된 결과를 따릅니다. 원래 판정과 정산 기록, 지급한 Coin은 그대로이고, 오류 확인은 되돌릴 수 없습니다. 검토 사유는 관리자에게만 보입니다.',
+    '오류 확인하면 공개 판정 기록에 판정 정정(정정된 결과·원래 결과·오류 내용·근거)이 바로 올라가고, 시장 상세의 결과·주제 결과·관련 시장이 정정된 결과를 따릅니다. 원래 판정과 정산 기록, 지급한 Coin은 그대로이고, 오류 확인은 되돌릴 수 없습니다. 검토 사유는 관리자에게만 보입니다.',
   adminMarketJudgementIncidentConfirmDone: '판정 오류를 확인했습니다.',
   adminMarketJudgementIncidentDismissTitle: '판정 오류 사건 기각',
   adminMarketJudgementIncidentDismissBody:
@@ -2673,7 +2672,7 @@ export const copy = {
   marketOpenAt: '연 시각',
   marketResolvedResult: '결과',
   // 결과 확정 시각: 잠정 결과가 이의 기한을 지나 확정된 순간 — 판정 이의가 잡아 두었으면 마지막 기각 뒤(#175)
-  // (테마 결과의 확정 시각과 같다, ADR-0095 결과 5).
+  // (주제 결과의 확정 시각과 같다, ADR-0095 결과 5).
   marketResolvedAt: '결과 확정 시각',
   marketSettledAt: '정산 시각',
   marketCreatedAt: '생성',
@@ -2760,7 +2759,7 @@ export const copy = {
   // 안내 한 줄은 세 문장을 잇는다(lib/related-markets.ts `relatedHint`). 둘째 문장은 상세에 보이지 않는
   // 시장(ADR-0093 결정 3의 #174 행: 취소와 무효 결과, 그리고 사용자에게 보이지 않는 초안·검수 중)을 화면의
   // 상태 라벨(MARKET_STATUS_LABEL)과 결과 라벨(marketResultVoid)로 적어 같은 카드의 배지와 같다.
-  adminRelatedHint: '연결한 두 시장은 서로의 상세에 관련 시장으로 보입니다.',
+  adminRelatedHint: '공개된 대표 주제가 없는 시장의 상세에만 연결한 시장이 보입니다.',
   adminRelatedHintHiddenStatusTail: '인 시장과 결과가',
   // 144-19 (다): 무효 결과에는 판정 정정으로 무효가 된 시장도 든다(정정된 결과를 따른다, 144-5).
   adminRelatedHintHiddenResultTail: '인 시장(정정된 결과 포함)은 상세에 보이지 않습니다.',
@@ -2827,9 +2826,8 @@ export const copy = {
   // 관리자 주제 (#81, ADR-0088; #409, ADR-0230): 만들기·고치기(주소·이름·소개·기간), 시장 넣기·빼기(제목으로
   // 찾기), 공지 쓰기·고치기·숨기기, 공개·비공개 전환. 지우는 기능은 없다(ADR-0069 결정 4의 #81 '공개 뒤',
   // 공지는 오너 결정 2026-10-19). 담당자와 시각만 기록에 남고 사유와 다른 운영자의 승인은 받지 않는다
-  // ('기록·승인'). 시각은 한국 시간으로 본다(ADR-0063). 관리자 화면의 이름은 '주제'다(M15-D3, #409) —
-  // 회원 화면은 주제 표시(#445)까지 '테마' 그대로라, 관리자 글이 회원 화면을 가리킬 때는 '공개 목록·공개
-  // 페이지'처럼 이름 없이 쓴다. 주소(/admin/themes, /themes/…)와 API 경로는 그대로다.
+  // ('기록·승인'). 시각은 한국 시간으로 본다(ADR-0063). 회원과 관리자 화면에 모두 '주제'를 쓴다(M15-D3, #445).
+  // 주소(/admin/themes, /themes/…)와 API 경로는 그대로다.
   adminThemes: '주제',
   adminThemeCreate: '주제 만들기',
   adminThemeCreated: '주제를 만들었습니다.',
@@ -2874,7 +2872,7 @@ export const copy = {
   // 규칙·거래·판정·정산을 바꾸지 않는다(N05 §7). 여러 주제에 든 시장은 대표 주제 하나를 둔다(M15-D3,
   // #409) — 주제 하나에만 든 시장은 그 주제가 대표다(ADR-0230 I-4).
   adminThemeMarketsHint:
-    '넣은 시장은 공개 페이지에 시장 카드로 보입니다. 초안·검수 중인 시장은 개장 예정이나 거래 중이 될 때까지 보이지 않고, 공개에 필요한 시장으로도 세지 않습니다. 넣고 빼도 시장의 규칙·거래·판정·정산은 바뀌지 않습니다. 여러 주제에 든 시장은 대표 주제를 하나 정합니다.',
+    '넣은 시장은 공개 페이지에 시장 카드로 보입니다. 초안·검수 중인 시장은 개장 예정이나 거래 중이 될 때까지 보이지 않고, 공개에 필요한 시장으로도 세지 않습니다. 넣고 빼도 시장의 규칙·거래·판정·정산은 바뀌지 않습니다. 여러 주제에 든 시장은 대표 주제를 하나 정합니다. 공개된 대표 주제만 시장 카드와 상세 경로에 보입니다.',
   adminThemeMarketsEmpty: '넣은 시장이 없습니다.',
   adminThemeMarketLinkedAt: '넣음',
   adminThemeMarketUnlink: '빼기',
@@ -2895,8 +2893,8 @@ export const copy = {
   adminThemeMarketLinked: '주제에 시장을 넣었습니다.',
   adminThemeMarketAlreadyLinked: '들어 있음',
   // 대표 주제 (#409, ADR-0230; M15-D3): 여러 주제에 든 시장마다 관리자 한 명이 사유 없이 정하고
-  // (ADR-0069 결정 4, ADR-0230 I-3), 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 회원 화면의
-  // 카드·경로 표시는 #445가 붙인다.
+  // (ADR-0069 결정 4, ADR-0230 I-3), 바꿀 때마다 담당자·시각·전후 값이 기록에 남는다. 공개된 대표 주제를 회원
+  // 화면의 카드와 경로에 표시한다(#445).
   adminThemeMarketThemeCountPrefix: '주제',
   adminThemeMarketThemeCountSuffix: '개에 들어 있음',
   adminThemeMarketRepresentative: '대표 주제',
@@ -2908,10 +2906,10 @@ export const copy = {
     '이 주제에 들어 있지 않은 시장입니다. 목록을 다시 읽었습니다.',
   // 추천 주제 순서 (#409, ADR-0230; M15-D3 '홈 추천 주제 순서는 관리자가 정함'): 관리자 한 명이 사유 없이
   // 정하고 바꿀 때마다 전후 순서가 기록에 남는다. 공개 읽기(GET /featured-themes)는 공개했고 공개 시장이
-  // 있는 주제만 이 순서로 돌려준다(I-5). 회원 화면(홈의 추천 주제)은 아직 읽지 않는다 — #445가 붙인다.
+  // 있는 주제만 이 순서로 돌려준다(I-5). 홈은 이 순서대로 추천 주제 칩을 보인다(#445).
   adminThemeFeatured: '추천 주제 순서',
   adminThemeFeaturedHint:
-    '홈의 추천 주제에 이 순서로 보일 주제입니다(회원 화면은 아직 이 순서를 쓰지 않습니다). 공개하고 공개 시장이 있는 주제만 보입니다.',
+    '홈의 추천 주제는 이 순서로 보입니다. 공개한 주제 중 공개 시장이 하나 이상 있는 주제만 보입니다.',
   adminThemeFeaturedEmpty: '추천 주제가 없습니다. 아래 목록에서 넣습니다.',
   adminThemeFeaturedAdd: '추천에 넣기',
   adminThemeFeaturedRemove: '추천에서 빼기',
@@ -3288,7 +3286,8 @@ export const copy = {
   adminIssueCollectionFailed: '기사를 수집하지 못했습니다. 링크나 출처를 확인해 주세요.',
   adminIssueCollectionPartial: '일부 기사만 수집했습니다. 수집한 기사의 결과를 확인해 주세요.',
   adminIssuePartlyFinished: '일부 완료',
-  adminIssueArchivePending: '보관한 기사입니다. 운영 시간에 출처에서 본문을 다시 확인한 뒤 분류합니다.',
+  adminIssueArchivePending:
+    '보관한 기사입니다. 운영 시간에 출처에서 본문을 다시 확인한 뒤 분류합니다.',
   adminIssueUnavailable: '수집 또는 초안 생성에 필요한 설정을 확인해 주세요.',
   adminIssueDraftFailed: '초안 생성에 실패했습니다.',
   adminIssueBudgetBlocked: '사용 한도에 도달했습니다.',
@@ -3991,10 +3990,8 @@ export const copy = {
   marketDiscussion: '토론',
   marketDiscussionCount: '글',
   marketDiscussionEmpty: '아직 이 시장의 글이 없습니다. 첫 글을 써 보세요.',
-  // 관련 시장 (#65, ADR-0068): 토론 뒤, 운영자가 이 시장과 연결한 시장의 카드(홈의 카드 그대로, 추천
-  // 순). 보일 시장이 없으면 섹션을 두고 이 안내를 보인다(ADR-0061 결정 1의 19). 연결은 있어도 보일
-  // 시장(취소와 무효 결과를 뺀 공개 상태, ADR-0093 결정 3의 #174 행)이 없을 때도 같은 글이라 '연결된'을
-  // 붙이지 않는다.
+  // 관련 시장 (#445, M15-D4): 같은 대표 주제의 시장, 공개된 대표 주제가 없으면 운영자가 연결한 시장.
+  // 보여 줄 시장이 없으면 영역을 숨긴다.
   marketRelated: '관련 시장',
   marketRelatedEmpty: '관련 시장이 없습니다.',
   // 관련 소식 (#82, ADR-0184; 오너 답 82-4·82-8): 운영자가 이 시장에 넣은 소식의 제목(원문 링크)·출처
@@ -4006,25 +4003,24 @@ export const copy = {
   marketNewsNotice:
     '소식은 참고용이며, 시장가격의 움직임이나 결과의 원인을 뜻하지 않습니다. 판정은 규칙의 출처로 합니다.',
   marketNewsEmpty: '관련 소식이 없습니다.',
-  // 테마 (#81, ADR-0088): 운영자가 이름·소개·기간으로 묶은 시장(N05 §7 '주제별 시장 묶음'). 화면 이름은
-  // '테마'이고 순위·보상이 없다는 안내는 두지 않는다(ADR-0069 결정 4의 #81 '이름', 서비스 안내 #136이
-  // 맡는다). 기간으로 예정·진행 중·종료를 나눠 보인다('진행 기간'). 공개 목록·테마 페이지·홈·시장 상세의
-  // 소속 테마 링크로 들어오고 비로그인도 본다('들어오는 길'). 결과는 결과 확정·지급 중·지급 완료 시장의
-  // 결과(YES·NO·무효)뿐이고 잠정 결과는 싣지 않으며(ADR-0093 결정 3의 #174 행), 사람마다의 성과는 없다
-  // ('결과 목록'). 무효는 copy.marketResultVoid다.
-  themesTitle: '테마',
-  themesEmpty: '공개된 테마가 없습니다.',
+  // 주제 (#81, ADR-0088, #409, ADR-0230, #445): 공개한 주제는 비로그인도 본다.
+  // 기간이 없으면 진행 중으로 표시한다. 결과는 결과 확정·지급 중·지급 완료 시장만 싣는다.
+  themesTitle: '주제',
+  themesEmpty: '공개된 주제가 없습니다.',
   themeStatusUpcoming: '예정',
   themeStatusOngoing: '진행 중',
   themeStatusEnded: '종료',
   themePeriod: '기간',
-  // 테마 기간의 날짜(오너 결정 2026-10-19 '10월 20일 ~ 11월 3일'): 올해가 아닌 날짜가 있으면 연도를
+  // 주제 기간의 날짜(오너 결정 2026-10-19 '10월 20일 ~ 11월 3일'): 올해가 아닌 날짜가 있으면 연도를
   // 붙인다('2025년 10월 20일 ~ 11월 3일', 같은 날 2차).
   dateYearSuffix: '년',
   dateMonthSuffix: '월',
   dateDaySuffix: '일',
-  themeNotFound: '테마를 찾을 수 없습니다.',
-  themeBackToList: '테마 목록',
+  themeNotFound: '주제를 찾을 수 없습니다.',
+  themeBackToList: '주제 목록',
+  themeMarketCount: '관련 시장 {n}개',
+  themeIndependentMarkets:
+    '각 시장은 독립적인 YES/NO 질문입니다. 시장별 YES 가격의 합이 100일 필요는 없습니다.',
   themeNotices: '공지',
   themeNoticesEmpty: '공지가 없습니다.',
   // 고친 공지의 표시(오너 결정 2026-10-19).
@@ -4033,20 +4029,13 @@ export const copy = {
   themeMarketsEmpty: '시장이 없습니다.',
   themeResults: '결과',
   themeResultsEmpty: '결과가 나온 시장이 없습니다.',
-  // 탐색 홈의 테마 줄(ADR-0069 결정 4의 #81 '탐색 홈 노출', 오너 결정 2026-10-19 2차): 진행 중인 테마,
-  // 없으면 예정된 테마의 카드와 '모든 테마'. 모두 종료면 카드 없이 제목·안내·'모든 테마'이고, 공개된
-  // 테마가 하나도 없을 때만 줄이 없다. 예정·종료 때의 제목과 안내 글은 이 PR이 골랐다(ADR-0088).
-  homeThemesOngoing: '진행 중인 테마',
-  homeThemesUpcoming: '예정된 테마',
-  homeThemesNone: '테마',
-  homeThemesNoneBody: '진행 중이거나 예정된 테마가 없습니다.',
-  homeThemesAll: '모든 테마',
-  // 시장 상세의 소속 테마 링크(ADR-0069 결정 4의 #81 '시장 상세의 소속 묶음 링크'). 공개된 테마만,
-  // 종료된 테마도, 링크마다 '이름 · 진행 중'처럼 상태를 붙인다(오너 결정 2026-10-19 2차).
-  marketThemes: '테마',
-  // 시장 상세의 태그 (#17, ADR-0093 결정 2 #172 2항): 요약 끝, 테마 링크 앞 한 줄에 넣은 순서대로
-  // '#이름' 칩을 보이고, 칩마다 그 태그의 검색(/search?q=이름)으로 간다. '#'은 그리기만 하고 태그에 저장하지
-  // 않는다. 태그가 없으면 줄도 없다. 이것은 칩 목록의 접근 이름이다.
+  // 탐색 홈의 추천 주제 칩은 관리자가 정한 순서다. 추천이 없어도 목록으로 갈 수 있다.
+  homeThemesFeatured: '추천 주제',
+  homeThemesAll: '모든 주제',
+  // 시장 상세는 경로에 대표 주제, 요약 끝에 공개된 모든 소속 주제를 상태와 함께 보인다.
+  marketRepresentativeTheme: '대표 주제',
+  marketThemes: '주제',
+  // 시장 상세의 태그 (#17): 소속 주제 링크 앞에 넣은 순서대로 '#이름' 칩을 보인다.
   marketTags: '태그',
   // 비로그인 방문자에게 개인 영역(내 포지션·내 대기 주문·내 거래) 대신 그 자리에 하나만 보이는
   // 로그인 안내(오너 결정 2026-10-17, '로그인 안내 하나'). 버튼은 copy.login이고 이 상세로 돌아온다.
@@ -5636,7 +5625,7 @@ export const copy = {
   // 지급 문장 대신 원래 결과로 지급했고 회수하지 않는다는 사실을 적는다({paid}는 원래 결과의 라벨).
   marketSettledCorrected:
     '원래 결과({paid})로 지급했고, 지급한 Coin은 회수하지 않습니다. 판정 정정은 판정 기록에서 볼 수 있습니다.',
-  // 상세 결과 줄과 테마 결과 목록의 표시(144-5, 144-19 (가)).
+  // 상세 결과 줄과 주제 결과 목록의 표시(144-5, 144-19 (가)).
   marketResultCorrected: '판정 정정',
   // 관리자 이벤트 로그의 정산 행: 정산 요약(worker market-finalize).
   eventSettledAccounts: '정산 계정 수',
@@ -5799,7 +5788,7 @@ export const copy = {
   serviceGuideScheduledCancel:
     '개장 예정인 시장은 관리자가 다른 관리자의 승인을 받아 취소할 수 있습니다.',
   serviceGuideCoinTitle: 'Coin',
-  serviceGuideNoScore: '점수·순위는 제공하지 않습니다. 테마에는 순위·보상·참가 등록이 없습니다.',
+  serviceGuideNoScore: '점수·순위는 제공하지 않습니다. 주제에는 순위·보상·참가 등록이 없습니다.',
   // 진입점(오너 답 2026-11-27, #136의 '이미 답이 있는 상자'): 판정 기록 머리 → #judgement(ADR-0107 결정 4 #24),
   // 시장 상세 차트 아래 안내 → #market-price(ADR-0135 '남은 것'), 첫 주문 안내 → #orders(ADR-0154 #59-4). 바닥글은
   // serviceGuideTitle을 쓴다. 온보딩 지급 뒤 안내에는 두지 않는다(ADR-0069 #57-10).

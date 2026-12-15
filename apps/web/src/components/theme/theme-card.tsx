@@ -26,10 +26,8 @@ export function ThemeStatusBadge({
 }
 
 /**
- * One theme in a list — the public list (`/themes`) and the explore home's theme row: its status,
- * its period in Korean dates and its name, the whole card a link to its page (`/themes/<slug>`).
- * Nothing else: who made it is not public, and a theme has no count, score or reward to show
- * (ADR-0069 decision 4, '이름').
+ * A card in the public /themes list. The home uses compact links in the recommended order (#445).
+ * A theme's full public market count is available on its detail page.
  */
 export function ThemeCard({
   theme,

@@ -18,6 +18,7 @@ import {
   createThemeNotice,
 } from '@buddha/db/test';
 import {
+  PAGE_LIMIT_DEFAULT,
   THEME_STATUSES,
   encodeTupleCursor,
   koreanDateAt,
@@ -355,6 +356,7 @@ describe.skipIf(!hasTestInfra)('themes in public (integration)', () => {
     const body = res.json<{ data: Theme }>().data;
     expect(body).toMatchObject({
       id: shown.id,
+      publicMarketCount: 0,
       name: shown.name,
       intro: '첫 줄\n둘째 줄',
       status: 'ongoing',
@@ -383,6 +385,28 @@ describe.skipIf(!hasTestInfra)('themes in public (integration)', () => {
     expect(nfd.json<{ data: Theme }>().data.id).toBe(shown.id);
     const byId = await get(`/themes/${shown.id.toUpperCase()}`);
     expect(byId.json<{ data: Theme }>().data.slug).toBe('2026-노벨상');
+  });
+
+  it('counts every public membership beyond the first page, including secondary themes', async () => {
+    const primary = await theme();
+    const hub = await theme();
+    for (let i = 0; i <= PAGE_LIMIT_DEFAULT; i++) {
+      const { id } = await market();
+      await put(hub.id, id);
+      if (i === 0) {
+        await createThemeMarket(t.db, {
+          themeId: primary.id,
+          marketId: id,
+          createdBy: admin,
+          representativeBy: admin,
+        });
+      }
+    }
+    const cards = await page<MarketSummary>(`/themes/${hub.id}/markets`);
+    expect(cards.data).toHaveLength(PAGE_LIMIT_DEFAULT);
+    expect(cards.meta.nextCursor).not.toBeNull();
+    const detail = await get(`/themes/${hub.id}`);
+    expect(detail.json<{ data: Theme }>().data.publicMarketCount).toBe(PAGE_LIMIT_DEFAULT + 1);
   });
 
   it('answers NOT_FOUND for an unpublished or unknown theme on every route, 400 for a malformed id', async () => {
@@ -464,6 +488,15 @@ describe.skipIf(!hasTestInfra)('themes in public (integration)', () => {
     ];
     const first = await page<MarketSummary>(`/themes/${hub.id}/markets`);
     expect(first.data.map((row) => row.id)).toEqual(expected);
+    // The detail counts all public memberships across pages, even VOID
+    // and cancelled markets, but excludes drafts, reviews and other themes.
+    const detail = await get(`/themes/${hub.slug}`);
+    expect(detail.json<{ data: Theme }>().data.publicMarketCount).toBe(expected.length);
+    expect(first.data[0]?.representativeTheme).toEqual({
+      id: hub.id,
+      slug: hub.slug,
+      name: hub.name,
+    });
     expect(await walk(`/themes/${hub.id}/markets?limit=2`)).toEqual(expected);
     expect(await walk(`/themes/${other.id}/markets`)).toEqual([othersOwn.id]);
     // The card is the list row, nothing about who put it in.

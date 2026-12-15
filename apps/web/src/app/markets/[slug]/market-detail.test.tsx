@@ -5,14 +5,15 @@ import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { copy } from '@/copy';
 import { ApiError, type Market, type MarketJudgementDelay, type MarketNewsItem } from '@/lib/api';
 import { canShareMarket, delta24h, marketRefreshNotice } from '@/lib/market-detail';
-import { dehydratePublic, marketKey } from '@/lib/market-keys';
+import { dehydratePublic, marketKey, relatedMarketsKey } from '@/lib/market-keys';
 import { applyStatus, applyTick } from '@/lib/market-live';
 import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
 import { serviceGuideHref } from '@/lib/service-guide';
-import { byTestId, renderWithQueries } from '@/test/render';
+import { byTagName, byTestId, renderWithQueries } from '@/test/render';
 import { MarketRefreshAlert, StatusNotice } from './market-detail';
 import { MarketNews } from './market-news';
+import { RelatedMarkets } from './related-markets';
 
 const SCHEDULED_JUDGEMENT_AT = '2026-12-01T01:00:00.000Z';
 
@@ -22,6 +23,7 @@ const delayed: Market = {
   slug: 'first-snow',
   title: '첫눈이 올까?',
   category: { slug: 'weather', nameKo: '날씨' },
+  representativeTheme: null,
   imageUrl: null,
   status: 'closed',
   judgementDelayed: true,
@@ -70,6 +72,39 @@ const delayed: Market = {
   },
   ruleVersions: [],
 };
+
+describe('RelatedMarkets (#445)', () => {
+  const queryKey = relatedMarketsKey(delayed.id);
+  const section = <RelatedMarkets marketId={delayed.id} />;
+  const seed = (items: Market[]) =>
+    [[queryKey, { pages: [{ items, nextCursor: null }], pageParams: [undefined] }]] as const;
+
+  it('omits an empty success but keeps pending and failed reads with a retry', () => {
+    expect(renderWithQueries(section, seed([]))).toBe('');
+    expect(byTestId(renderWithQueries(section), 'markets-skeleton')).toBeDefined();
+    const failed = renderWithQueries(section, [], (client) => {
+      client.setQueryDefaults(queryKey, { retryOnMount: false });
+      client
+        .getQueryCache()
+        .build(client, { queryKey })
+        .setState({ status: 'error', error: new Error('503'), fetchStatus: 'idle' });
+    });
+    expect(byTestId(failed, 'markets-error')?.text).toContain(copy.retry);
+  });
+
+  it('renders the single ranked page from SSR with a heading above the cards', () => {
+    const rows = ['둘째 질문', '첫째 질문', '셋째 질문'].map((title, i) => ({
+      ...delayed,
+      id: `other-${i}`,
+      slug: `question-${i}`,
+      title,
+    }));
+    const html = renderWithQueries(section, seed(rows));
+    expect(byTagName(html, 'h2').map(({ text }) => text)).toEqual([copy.marketRelated]);
+    expect(byTagName(html, 'h3').map(({ text }) => text)).toEqual(rows.map(({ title }) => title));
+    expect(byTestId(html, 'markets-more')).toBeUndefined();
+  });
+});
 
 const record: MarketJudgementDelay = {
   reason: '출처의 발표가 늦어지고 있습니다.\n다음 주에 다시 확인합니다.',

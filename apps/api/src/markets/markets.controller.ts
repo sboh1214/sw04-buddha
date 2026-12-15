@@ -11,6 +11,7 @@ import {
   marketListQuerySchema,
   marketNewsItemSchema,
   marketSchema,
+  marketSuggestionsSchema,
   marketSummarySchema,
   priceSeriesSchema,
   ticksQuerySchema,
@@ -21,6 +22,7 @@ import {
   type Market,
   type MarketListQuery,
   type MarketNewsItem,
+  type MarketSuggestions,
   type MarketSummary,
   type PriceSeries,
   type TicksQuery,
@@ -125,6 +127,22 @@ export class MarketsController {
   @ApiErrors('NOT_FOUND', 'VALIDATION_ERROR')
   listMarketFills(@Param('id', { schema: uuidParamSchema }) id: string): Promise<Fill[]> {
     return this.markets.listFills(id);
+  }
+
+  @Get(':id/suggestions')
+  @ApiOperation({
+    operationId: 'listMarketSuggestions',
+    summary:
+      'Up to three other markets with the same public representative theme, open first. ' +
+      'Uses manual links only when this market has no public representative theme. ' +
+      'Excludes cancelled markets and VOID results.',
+  })
+  @ApiData(marketSuggestionsSchema)
+  @ApiErrors('NOT_FOUND', 'VALIDATION_ERROR')
+  listMarketSuggestions(
+    @Param('id', { schema: uuidParamSchema }) id: string,
+  ): Promise<MarketSuggestions> {
+    return this.related.suggestions(id);
   }
 
   /**

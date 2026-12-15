@@ -2,18 +2,26 @@ import { MarketRankingCursors } from './market-ranking-cursor.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { effectiveResultSql, schema, type Db } from '@buddha/db';
 import {
+  MARKET_SUGGESTIONS_LIMIT,
   RELATED_MARKET_STATUSES,
   relatedMarketPair,
   type AdminRelatedMarket,
+  type MarketSuggestions,
   type MarketSummary,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { marketOrder } from './market-order.js';
-import { MarketService, marketWithCategory, toMarketSummary } from './market.service.js';
+import { publicRepresentativeTheme, representedBy } from './market-theme.js';
+import {
+  isPublicMarket,
+  MarketService,
+  marketWithCategory,
+  toMarketSummary,
+} from './market.service.js';
 
 /** The handle `db.transaction` hands its callback; @buddha/db exports no alias for it. */
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -102,9 +110,42 @@ export class RelatedMarketsService {
     limit: number,
   ): Promise<Page<MarketSummary>> {
     await this.markets.requirePublic(marketId);
+    return this.relatedRows(this.db, marketId, { cursor, limit });
+  }
+
+  /** #445. A short themed list stays short. Only a missing public
+   * representative falls back to the operator's two-way links. */
+  suggestions(marketId: string): Promise<MarketSuggestions> {
+    return this.db.transaction(
+      async (tx) => {
+        const { markets } = schema;
+        const [source] = await tx
+          .select({ theme: publicRepresentativeTheme(sql`${marketId}::uuid`) })
+          .from(markets)
+          .where(and(eq(markets.id, marketId), isPublicMarket()));
+        if (!source) throw new AppError('NOT_FOUND', { message: 'Market not found' });
+        // A change to publication or membership between these two reads
+        // must not expose peers of an unpublished theme.
+        const { items } = await this.relatedRows(tx, marketId, {
+          themeId: source.theme?.id ?? null,
+        });
+        return { items };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  }
+
+  private async relatedRows(
+    db: Executor,
+    marketId: string,
+    mode: { cursor: string | undefined; limit: number } | { themeId: string | null },
+  ): Promise<Page<MarketSummary>> {
     const { markets, categories, marketJudgementIncidents: incidents } = schema;
-    const order = marketOrder(this.db, 'recommended', cursor, undefined, this.rankingCursors.codec);
-    let select = this.db
+    const suggestions = 'themeId' in mode;
+    const limit = suggestions ? MARKET_SUGGESTIONS_LIMIT : mode.limit;
+    const cursor = suggestions ? undefined : mode.cursor;
+    const order = marketOrder(db, 'recommended', cursor, undefined, this.rankingCursors.codec);
+    let select = db
       .select({ ...marketWithCategory, order: order.fields })
       .from(markets)
       .innerJoin(categories, eq(categories.id, markets.categoryId))
@@ -116,14 +157,15 @@ export class RelatedMarketsService {
     const rows = await select
       .where(
         and(
-          linkedTo(this.db, marketId),
+          suggestions && mode.themeId ? representedBy(mode.themeId) : linkedTo(db, marketId),
+          ne(markets.id, marketId),
           inArray(markets.status, [...RELATED_MARKET_STATUSES]),
           sql`${effectiveResultSql(markets, incidents)} IS DISTINCT FROM 'VOID'`,
           order.after,
         ),
       )
-      .orderBy(...order.orderBy)
-      .limit(limit + 1);
+      .orderBy(...(suggestions ? [desc(eq(markets.status, 'open'))] : []), ...order.orderBy)
+      .limit(suggestions ? limit : limit + 1);
 
     const hasMore = rows.length > limit;
     const kept = hasMore ? rows.slice(0, limit) : rows;

@@ -104,11 +104,8 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
   // this screen and it reports its own failure, while the question and the 규칙 below are
   // already in hand. Only the row may 404 or 500 this route (api.server.ts).
   //
-  // 관련 시장 (#65) is read beside it, as the home reads its list (`prefetchRelatedMarkets`), so
-  // the section's first page is in the HTML. It is public (ADR-0061 decision 1, item 18), so this
-  // is the same page for every visitor. The two reads run together, so the page waits for the
-  // slower; the section's read is tried once, never retried here, and a failure is swallowed — the
-  // section then reads its page in the browser and shows its own failure (lib/market-ssr.ts).
+  // Public suggestions are read in parallel and rendered only when present (#445).
+  // A failed read falls back to the browser's retry path (lib/market-ssr.ts).
   // 토론 (#47) is NOT read here: it loads in the browser only (owner decision 2026-10-20 1, the
   // header comment above), its loading state in the HTML.
   const queryClient = getQueryClient();
@@ -180,10 +177,6 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
             md: <LiveRulesSection fallback={market} width="md" />,
             base: <LiveRulesSection fallback={market} width="base" />,
           }}
-          // 관련 시장 (#65, ADR-0068), the last section at both widths, so one node: the home's
-          // cards for the markets an admin linked to this one, first page read above. 토론 (#47)
-          // needs nothing from here: `MarketDetail` builds it from the id, and it reads its posts
-          // in the browser. Nor does 관련 소식 (#82): it reads the list seeded above by the id.
           // The themes this market is in (#81, ADR-0088): links at the end of 요약, public.
           themes={<MarketThemes marketId={market.id} />}
           related={

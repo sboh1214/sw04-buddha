@@ -68,15 +68,21 @@ export function ThemePage({
         </ChakraLink>
         <HStack gap="2" flexWrap="wrap">
           <ThemeStatusBadge theme={theme} testId="theme-status" />
+          <Text fontWeight="medium" data-testid="theme-market-count">
+            {copy.themeMarketCount.replace('{n}', String(theme.publicMarketCount))}
+          </Text>
           {period !== null && (
             <Text color="fg.muted" data-testid="theme-period">
               {period}
             </Text>
           )}
         </HStack>
-        <Heading as="h2" size="2xl" data-testid="theme-name">
+        <Heading as="h2" size="2xl" overflowWrap="anywhere" data-testid="theme-name">
           {theme.name}
         </Heading>
+        <Text color="fg.muted" data-testid="theme-independent-markets">
+          {copy.themeIndependentMarkets}
+        </Text>
         {/* Plain text with its line breaks, as the operator wrote it, its web addresses links as
             a notice's are (owner decision 2026-10-19, second round). */}
         <Text whiteSpace="pre-wrap" wordBreak="break-word" data-testid="theme-intro">

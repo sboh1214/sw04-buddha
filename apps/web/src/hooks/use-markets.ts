@@ -24,7 +24,6 @@ import {
   marketsKey,
   publicListQuery,
   relatedMarketsKey,
-  relatedMarketsQuery,
   scheduledListQuery,
   scheduledMarketsKey,
   searchListQuery,
@@ -168,27 +167,21 @@ export function useMarketSearch(search: MarketSearch) {
 }
 
 /**
- * A detail's 관련 시장 (#65, ADR-0068): `GET /markets/:id/related`, the markets an admin linked to
- * this one, in 추천 order, one page per 더 보기 — the home list's page shape, so the home's grid,
- * card and socket reducers serve it (`['markets', 'related', id]` sits under the home's root,
- * market-keys.ts). The detail page reads the first page on the server with the same request
- * (`fetchRelatedMarketsPageServer`) and dehydrates it, so the first paint costs no request; a
- * read that failed there is read here, and the section shows its own failure.
+ * One server-ranked set of at most three suggestions (#445, ADR-0215 D4).
+ * Keep the grid's page shape for SSR hydration and socket updates under ['markets'].
  */
 export function relatedMarketsInfiniteQueryOptions(marketId: string) {
   const id = marketId.toLowerCase();
   return {
     queryKey: relatedMarketsKey(id),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<MarketPage> => {
-      const { data, meta } = unwrap(
-        await api.GET('/api/v1/markets/{id}/related', {
-          params: { path: { id }, query: relatedMarketsQuery(pageParam) },
-        }),
+    queryFn: async (): Promise<MarketPage> => {
+      const { data } = unwrap(
+        await api.GET('/api/v1/markets/{id}/suggestions', { params: { path: { id } } }),
       );
-      return { items: data, nextCursor: meta.nextCursor };
+      return { items: data.items, nextCursor: null };
     },
     initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last: MarketPage) => last.nextCursor ?? undefined,
+    getNextPageParam: () => undefined,
   };
 }
 

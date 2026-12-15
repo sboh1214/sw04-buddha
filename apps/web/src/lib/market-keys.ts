@@ -370,7 +370,7 @@ export function searchListQuery(search: MarketSearch, cursor?: string): SearchLi
 }
 
 /**
- * 관련 시장 (#65, ADR-0068): a detail's related markets, `GET /markets/:id/related`, under the
+ * 관련 시장 (#445, ADR-0215 D4): `GET /markets/:id/suggestions`, under the
  * public list's root like the search's results — so every duty `['markets']` carries reaches them
  * by prefix: the card join of query-client.ts, the socket's `market:tick` and `market:status`
  * writes into the cards, and a reconnect's re-read (realtime-provider.tsx). Public (ADR-0061
@@ -382,15 +382,6 @@ export const MARKET_RELATED_KEY = [...MARKETS_KEY, 'related'] as const;
 
 export const relatedMarketsKey = (marketId: string) =>
   [...MARKET_RELATED_KEY, marketId.toLowerCase()] as const;
-
-/**
- * One page of a detail's related markets as `GET /markets/:id/related` is asked for it, by the
- * SSR prefetch (`fetchRelatedMarketsPageServer`) and the client's queryFn alike: the cursor only
- * when there is one, and no order — the owner fixed it to 추천 (ADR-0061 decision 1, item 19).
- */
-export function relatedMarketsQuery(cursor?: string): { cursor?: string } {
-  return cursor === undefined ? {} : { cursor };
-}
 
 /**
  * 최근 검색 (#15, ADR-0066): the caller's recent searches, the member's own (ADR-0061 decision 3:

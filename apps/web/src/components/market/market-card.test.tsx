@@ -12,6 +12,7 @@ const CLOSED: MarketSummary = {
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',
   category: { slug: 'economy', nameKo: '경제' },
+  representativeTheme: null,
   imageUrl: null,
   status: 'closed',
   judgementDelayed: false,
@@ -35,6 +36,36 @@ const CLOSED: MarketSummary = {
 
 const draw = (market: MarketSummary) =>
   renderWithQueries(<MarketCard market={market} data-testid="card" />);
+
+describe('representative theme (#445)', () => {
+  const theme = { id: '8a2017ab-1106-44a4-ac8e-69bd0183f251', slug: 'rates', name: '금리' };
+  const market = { ...CLOSED, representativeTheme: theme };
+
+  it('keeps the category, theme and question as three independent links in reading order', () => {
+    const html = draw(market);
+    const links = byTagName(html, 'a');
+    expect(links.map(({ attributes }) => attributes.href)).toEqual([
+      '/?category=economy',
+      '/themes/rates',
+      '/markets/rate-cut-2026',
+    ]);
+    expect(links.map(({ text }) => text)).toEqual([
+      market.category.nameKo,
+      theme.name,
+      market.title,
+    ]);
+    expect(links[1]?.attributes['aria-label']).toBe(
+      `${copy.marketRepresentativeTheme} ${theme.name}`,
+    );
+    expect(byTestId(draw(CLOSED), 'market-card-representative-theme')).toBeUndefined();
+  });
+
+  it('keeps the preview free of links, including its theme', () => {
+    const html = renderWithQueries(<MarketCard market={market} interactive={false} />);
+    expect(html).toContain(theme.name);
+    expect(byTagName(html, 'a')).toEqual([]);
+  });
+});
 
 /**
  * The card's status badge (ADR-0093 decision 1 #173 item 11; #22, ADR-0098): every list draws a

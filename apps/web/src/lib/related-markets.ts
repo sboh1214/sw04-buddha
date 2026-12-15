@@ -109,7 +109,7 @@ export function relatedSearchQuery(q: string, cursor?: string): { q: string; cur
 }
 
 /**
- * The panel's hint: the two markets see each other, which markets a detail does NOT show, and that
+ * The hint explains when operator links supply suggestions, which markets are hidden, and that
  * a link changes neither market. Since #174 the rule is two halves (ADR-0093 decision 3, the #174
  * row; `isRelatedMarketShown`): a status — every one `RELATED_MARKET_STATUSES` leaves out, the
  * admin's 초안·검수 중 and 취소 — and a result, 무효, in whatever status the market holds it: the
@@ -152,19 +152,10 @@ export function relatedLinkErrorMessage(error: unknown): string {
 }
 
 /**
- * What a market's `market:status` event does to the details' 관련 시장 lists (#144, ADR-0165 T12):
- * on 지급 완료 every related list is marked and the one on screen asks again. A confirmed 판정 오류
- * 사건 republishes the market's settled status under its unchanged key (the market row never
- * moves), and the lists leave out a market whose result — the corrected one since #144 (144-5,
- * `effectiveResultSql`) — is 무효: a YES→VOID correction takes it out of another market's list, a
- * VOID→YES one puts it in, and no event carries which. Which details list the market is the
- * server's to say, so the root is marked; `restartQueries` asks again only where a list is mounted
- * (PLAN 11.5), and every other status marks nothing.
+ * An event can promote an opening market, displace a paused one, remove a cancelled
+ * or void one, or restore one after a correction (ADR-0165 T12). Only the server
+ * can rank the replacements. Refetch mounted suggestions and invalidate the rest.
  */
-export function refreshRelatedMarketsOnStatus(
-  queryClient: QueryClient,
-  status: MarketStatus,
-): Promise<void> | undefined {
-  if (status !== 'settled') return undefined;
+export function refreshRelatedMarketsOnStatus(queryClient: QueryClient): Promise<void> {
   return restartQueries(queryClient, MARKET_RELATED_KEY);
 }

@@ -78,8 +78,8 @@ export function useFeaturedOrderWriting() {
  * with a public market — and why not (I-5); moved a place up or down, or taken out, each press
  * one write of the whole order, recorded with the admin and the order before and after, no reason
  * (ADR-0069 decision 4, ADR-0230 I-3). Themes go in from the list below (`추천에 넣기`). Every
- * button waits while any write of the order is in flight (`useFeaturedOrderWriting`). No member
- * screen reads the order yet: the home's 추천 주제 is #445's.
+ * button waits while any write of the order is in flight (`useFeaturedOrderWriting`). The public
+ * home shows the eligible themes in this order (#445).
  */
 export function FeaturedThemesCard() {
   const featured = useAdminFeaturedThemes();

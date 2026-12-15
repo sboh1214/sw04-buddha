@@ -4042,6 +4042,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/markets/{id}/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Up to three other markets with the same public representative theme, open first. Uses manual links only when this market has no public representative theme. Excludes cancelled markets and VOID results. */
+        get: operations["listMarketSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/markets/{id}/themes": {
         parameters: {
             query?: never;
@@ -5316,7 +5333,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** A published theme's page by slug or id: introduction, period and status, and its shown notices, newest first; an unpublished or unknown theme is NOT_FOUND */
+        /** A published theme's page by slug or id: introduction, period, status, public market count and its shown notices, newest first; an unpublished or unknown theme is NOT_FOUND */
         get: operations["getTheme"];
         put?: never;
         post?: never;
@@ -5959,6 +5976,7 @@ export type components = {
             pause: components["schemas"]["AdminMarketPauseState"];
             priceProtectionTicks: number | null;
             primarySource: components["schemas"]["MarketSource"] | null;
+            representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             /** Format: date-time */
             resolvedAt: string | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
@@ -6598,6 +6616,7 @@ export type components = {
             /** Format: date-time */
             openAt: string | null;
             openReadiness: components["schemas"]["AdminMarketOpenReadiness"];
+            representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
@@ -7052,6 +7071,7 @@ export type components = {
             linkedBy: components["schemas"]["AdminAccountActor"];
             /** Format: date-time */
             openAt: string | null;
+            representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
@@ -7321,6 +7341,7 @@ export type components = {
                 themeId: string;
                 themeName: string;
             } | null;
+            representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
@@ -8194,6 +8215,7 @@ export type components = {
             /** Format: date-time */
             openAt: string | null;
             primarySource: components["schemas"]["MarketSource"] | null;
+            representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             /** Format: date-time */
             resolvedAt: string | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
@@ -8724,6 +8746,9 @@ export type components = {
             name: string;
             url: string;
         };
+        MarketSuggestions: {
+            items: components["schemas"]["MarketSummary"][];
+        };
         MarketSummary: {
             category: {
                 nameKo: string;
@@ -8747,6 +8772,7 @@ export type components = {
             lastPrice: number | null;
             /** Format: date-time */
             openAt: string | null;
+            representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
@@ -10253,6 +10279,12 @@ export type components = {
         /** @enum {string} */
         ReportStatus: "pending" | "actioned" | "dismissed";
         ReportTarget: components["schemas"]["ReportedPostTarget"] | components["schemas"]["ReportedCommentTarget"] | components["schemas"]["ReportedProfileTarget"];
+        RepresentativeTheme: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            slug: string;
+        };
         RequestFillClassificationBody: {
             /** @enum {string} */
             action: "mark" | "clear";
@@ -10676,6 +10708,7 @@ export type components = {
             intro: string;
             name: string;
             notices: components["schemas"]["ThemeNotice"][];
+            publicMarketCount: number;
             slug: string;
             /** Format: date */
             startDate: string | null;
@@ -11097,6 +11130,7 @@ export type components = {
             /** Format: date-time */
             openAt: string | null;
             priceAlert: boolean;
+            representativeTheme: components["schemas"]["RepresentativeTheme"] | null;
             resolvedResult: components["schemas"]["MarketResult"] | null;
             /** Format: date-time */
             scheduledOpenAt: string | null;
@@ -31033,6 +31067,56 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["MarketSummary"][];
                         meta: components["schemas"]["PageMeta"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listMarketSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MarketSuggestions"];
                     };
                 };
             };

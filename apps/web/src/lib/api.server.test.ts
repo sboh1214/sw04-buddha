@@ -1,6 +1,7 @@
 import { MARKET_LIST_STATUSES, MARKET_SORTS } from '@buddha/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type {
+  fetchHomeThemesServer as FetchHomeThemes,
   fetchMarketSearchPageServer as FetchMarketSearchPage,
   fetchMarketsPageServer as FetchMarketsPage,
   fetchNoticeServer as FetchNotice,
@@ -41,8 +42,9 @@ const fakeFetch = vi.fn((input: Request) => {
       }),
     );
   }
+  const data = new URL(input.url).pathname.endsWith('/suggestions') ? { items: [] } : [];
   return Promise.resolve(
-    new Response(JSON.stringify({ data: [], meta: { nextCursor: null } }), {
+    new Response(JSON.stringify({ data, meta: { nextCursor: null } }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     }),
@@ -50,6 +52,7 @@ const fakeFetch = vi.fn((input: Request) => {
 });
 
 // A type-only import above (erased): the module itself is imported after the stub, below.
+let fetchHomeThemesServer: typeof FetchHomeThemes;
 let fetchMarketsPageServer: typeof FetchMarketsPage;
 let fetchMarketSearchPageServer: typeof FetchMarketSearchPage;
 let fetchRelatedMarketsPageServer: typeof FetchRelatedMarketsPage;
@@ -63,6 +66,7 @@ let fetchProfileServer: typeof FetchProfile;
 beforeAll(async () => {
   vi.stubGlobal('fetch', fakeFetch);
   ({
+    fetchHomeThemesServer,
     fetchMarketsPageServer,
     fetchMarketSearchPageServer,
     fetchRelatedMarketsPageServer,
@@ -145,21 +149,25 @@ describe('fetchMarketSearchPageServer', () => {
   });
 });
 
+describe('fetchHomeThemesServer', () => {
+  it('reads the full featured order, without a page limit or period filter', async () => {
+    requests.length = 0;
+    await expect(fetchHomeThemesServer()).resolves.toEqual([]);
+    expect(requests.map((url) => url.pathname + url.search)).toEqual(['/api/v1/featured-themes']);
+  });
+});
+
 describe('fetchRelatedMarketsPageServer', () => {
-  it('asks the market’s related route, by its id, with the cursor only when there is one', async () => {
+  it('reads the market’s suggestions as a single grid page', async () => {
     requests.length = 0;
     const id = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
     await expect(fetchRelatedMarketsPageServer(id)).resolves.toEqual({
       items: [],
       nextCursor: null,
     });
-    await fetchRelatedMarketsPageServer(id, 'cursor-1');
-    expect(requests.map((url) => url.pathname)).toEqual([
-      `/api/v1/markets/${id}/related`,
-      `/api/v1/markets/${id}/related`,
+    expect(requests.map((url) => url.pathname + url.search)).toEqual([
+      `/api/v1/markets/${id}/suggestions`,
     ]);
-    // No order and no status: the owner fixed both (ADR-0061 decision 1, item 19).
-    expect(requests.map(queryOf)).toEqual([{}, { cursor: 'cursor-1' }]);
   });
 });
 

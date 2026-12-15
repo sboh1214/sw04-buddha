@@ -167,7 +167,7 @@ describe('relatedHint (the admin panel, #65)', () => {
     );
     // 144-19 (다): the 무효 result includes one a 판정 정정 made (#144, the effective result).
     expect(hint).toBe(
-      '연결한 두 시장은 서로의 상세에 관련 시장으로 보입니다. 초안·검수 중·취소인 시장과 결과가 ' +
+      '공개된 대표 주제가 없는 시장의 상세에만 연결한 시장이 보입니다. 초안·검수 중·취소인 시장과 결과가 ' +
         '무효인 시장(정정된 결과 포함)은 상세에 보이지 않습니다. 연결은 두 시장의 규칙·거래·판정·정산을 ' +
         '바꾸지 않습니다.',
     );
@@ -211,33 +211,18 @@ describe('relatedLinkErrorMessage', () => {
   });
 });
 
-describe('refreshRelatedMarketsOnStatus (#144, ADR-0165 T12)', () => {
-  const held = () => {
+describe('refreshRelatedMarketsOnStatus (#445, ADR-0165 T12)', () => {
+  it('marks every suggestion list on each status event, including a correction’s same-key repeat', async () => {
     const queryClient = new QueryClient();
     for (const key of [relatedMarketsKey(HUB), relatedMarketsKey(OTHER), marketKey(HUB)]) {
       queryClient.setQueryData(key, { held: true });
     }
     const invalidated = (key: readonly unknown[]) =>
       queryClient.getQueryState(key)?.isInvalidated === true;
-    return { queryClient, invalidated };
-  };
-
-  it('marks every detail’s related list on 지급 완료 — a correction’s same-key repeat included', async () => {
-    // A confirmed 판정 오류 사건 republishes the settled status unchanged; the lists leave out a
-    // market whose (corrected) result is 무효, and which details list it is the server's to say.
-    const { queryClient, invalidated } = held();
-    await refreshRelatedMarketsOnStatus(queryClient, 'settled');
+    await refreshRelatedMarketsOnStatus(queryClient);
     expect(invalidated(relatedMarketsKey(HUB))).toBe(true);
     expect(invalidated(relatedMarketsKey(OTHER))).toBe(true);
-    // Nothing else: the market's own read is the status handler's.
     expect(invalidated(marketKey(HUB))).toBe(false);
-  });
-
-  it('marks nothing for any other status', () => {
-    for (const status of MARKET_STATUSES.filter((status) => status !== 'settled')) {
-      const { queryClient, invalidated } = held();
-      expect(refreshRelatedMarketsOnStatus(queryClient, status), status).toBeUndefined();
-      expect(invalidated(relatedMarketsKey(HUB)), status).toBe(false);
-    }
+    queryClient.clear();
   });
 });

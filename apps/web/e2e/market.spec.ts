@@ -205,15 +205,8 @@ test.describe('시장 상세', () => {
     expect(html).toMatch(/data-testid="order-entry-yes"[^>]*>YES 매수</);
     expect(html).toMatch(/data-testid="order-entry-no"[^>]*>NO 매수</);
     expect(html).not.toMatch(/<[a-z]+ [^<>]*data-testid="order-sheet/);
-    // …and 관련 소식 (#82, ADR-0184) and 관련 시장 (#65) after them, public too and one shared
-    // section each at both widths: 관련 소식 with 82-8's line and its empty line for a market no
-    // operator added news to, 관련 시장 with its notice for a market nothing is linked to.
-    for (const slot of [
-      'market-order-book',
-      'market-discussion',
-      'market-news',
-      'market-related',
-    ]) {
+    // Related news keeps its empty notice. An empty suggestions section is absent (#445).
+    for (const slot of ['market-order-book', 'market-discussion', 'market-news']) {
       expect(html, slot).toContain(`data-testid="${slot}"`);
     }
     expect(html).toContain(copy.marketNewsNotice);
@@ -222,7 +215,8 @@ test.describe('시장 상세', () => {
     expect(html).not.toContain(copy.marketDiscussionEmpty);
     expect(html).not.toContain('data-testid="market-discussion-count"');
     expect(html).not.toContain('data-testid="market-discussion-coming-soon"');
-    expect(html).toContain(copy.marketRelatedEmpty);
+    expect(html).not.toContain('data-testid="market-related"');
+    expect(html).not.toContain(copy.marketRelatedEmpty);
     for (const width of ['md', 'base']) {
       for (const section of ['market-background', 'market-rules', 'market-judging-record']) {
         expect(html, `${section}-${width}`).toContain(`data-testid="${section}-${width}"`);
@@ -916,18 +910,15 @@ test.describe('시장 상세 · 375px', () => {
     await expect(page.getByTestId('watch-button')).toBeVisible();
     await expect(page.getByTestId('order-entry-bar')).toBeVisible();
 
-    // One position, the end of the document, where a sticky bar and a `fixed` one part: the
-    // first screen (AC 5 above) has both meeting the tab bar. Here the last section (관련 시장,
-    // #65 — it took 토론's place as the last, ADR-0068; whichever section `DETAIL_SLOTS` puts last,
-    // so a P3 관련 소식 would be this box, ADR-0184 결정 7) ends above the bar, and the bar has come off
-    // the tab bar with the detail — it is the detail's last box, above the footer — instead of
-    // staying over the footer as a fixed bar would (ADR-0067).
+    // With no suggestions the news section is last. Its bottom must clear the
+    // sticky bar as the detail leaves the screen, above the footer (ADR-0067).
+    await expect(page.getByTestId('market-related')).toHaveCount(0);
     await page.evaluate(() => {
       window.scrollTo(0, document.documentElement.scrollHeight);
     });
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     const [last, bar, detail, footer, tabs] = await Promise.all([
-      boxOf(page, 'market-related'),
+      boxOf(page, 'market-news'),
       boxOf(page, 'order-entry-bar'),
       boxOf(page, 'market-detail'),
       boxOf(page, 'site-footer'),
@@ -1170,7 +1161,6 @@ test.describe('시장 상세 · 375px', () => {
       'market-personal-signed-out',
       'market-discussion',
       'market-news',
-      'market-related',
     ]);
     await expectSummaryOrder(page);
     await expectReadingOrder(page, [
@@ -1183,7 +1173,6 @@ test.describe('시장 상세 · 375px', () => {
       copy.marketJudgingRecord,
       copy.marketDiscussion,
       copy.marketNewsHeading,
-      copy.marketRelated,
     ]);
 
     // It opens on 호가 — N02 §4's short name on the switch, the slot under it titled 호가창 (owner
@@ -1342,7 +1331,6 @@ test.describe('시장 상세 · 1280px', () => {
       'market-personal-signed-out',
       'market-discussion',
       'market-news',
-      'market-related',
     ]);
     await expect(
       page.getByTestId('market-order-book').getByRole('heading', { level: 2 }),
@@ -1362,7 +1350,6 @@ test.describe('시장 상세 · 1280px', () => {
       copy.marketRecentFills,
       copy.marketDiscussion,
       copy.marketNewsHeading,
-      copy.marketRelated,
     ]);
 
     // No switch and no 매수 bar at this width: 호가 and 최근 체결 stand one under the other, and the
@@ -1449,10 +1436,10 @@ test.describe('시장 상세 · 상태와 로그인', () => {
       detailCopyTestId(page, 'market-judging-record'),
       'market-discussion',
       'market-news',
-      'market-related',
     ]) {
       await expect(page.getByTestId(slot), slot).toHaveCount(1);
     }
+    await expect(page.getByTestId('market-related')).toHaveCount(0);
     // The price place after the close (#64, ADR-0135 C5·C4): the last price and its fill's time
     // stay, with no 24시간 badge; the chart opens on 전체 and ends at the end of trading — the
     // helper's one fill a dot and a dotted hold, no solid line — and the notice is under it.

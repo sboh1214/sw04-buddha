@@ -1,10 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AdminMarket, type AdminTheme, type AdminThemeMarket, api } from '@/lib/api';
+import { marketKey, relatedMarketsKey, watchlistPagesKey } from '@/lib/market-keys';
 import {
   HOME_THEMES_KEY,
   THEME_LIST_KEY,
-  homeThemesQuery,
   marketThemesKey,
   refreshThemeResultsOnStatus,
   themeKey,
@@ -19,6 +19,7 @@ import {
   adminThemeMarketsKey,
   applyAdminTheme,
   applyAdminThemeMarkets,
+  applyAdminFeaturedThemes,
 } from './use-admin-themes';
 import {
   homeThemesQueryOptions,
@@ -30,7 +31,7 @@ import {
 } from './use-themes';
 
 /**
- * 테마 (#81, ADR-0088): the public option factories — keys, requests, page params — and what an
+ * 주제 (#81, ADR-0088): the public option factories — keys, requests, page params — and what an
  * admin write marks, through a real QueryClient. Nothing renders (vitest runs with no DOM here).
  */
 
@@ -44,7 +45,7 @@ const ok = (data: unknown) => ({
   response: new Response(null, { status: 200 }),
 });
 
-type Call = [string, { params: { path?: unknown; query?: unknown } }];
+type Call = [string, { params: { path?: unknown; query?: unknown } }?];
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -85,9 +86,9 @@ describe('the public theme reads', () => {
     await themeResultsInfiniteQueryOptions(ID).queryFn({ pageParam: 'c2' });
     await marketThemesQueryOptions(MARKET_ID).queryFn();
     const calls = spy.mock.calls as unknown as Call[];
-    expect(calls.map(([route, init]) => ({ route, ...init.params }))).toEqual([
+    expect(calls.map(([route, init]) => ({ route, ...init?.params }))).toEqual([
       { route: '/api/v1/themes', query: { cursor: 'c1' } },
-      { route: '/api/v1/themes', query: homeThemesQuery() },
+      { route: '/api/v1/featured-themes' },
       { route: '/api/v1/themes/{idOrSlug}', path: { idOrSlug: ID } },
       { route: '/api/v1/themes/{id}/markets', path: { id: ID }, query: {} },
       { route: '/api/v1/themes/{id}/results', path: { id: ID }, query: { cursor: 'c2' } },
@@ -123,6 +124,9 @@ function heldClient() {
     themeResultsKey(ID),
     marketThemesKey(MARKET_ID),
     themeMarketsKey(ID),
+    marketKey(MARKET_ID),
+    relatedMarketsKey(MARKET_ID),
+    watchlistPagesKey({}),
     ADMIN_THEMES_KEY,
     adminThemeMarketsKey(ID),
     ADMIN_FEATURED_THEMES_KEY,
@@ -135,7 +139,15 @@ function heldClient() {
 }
 
 describe('what an admin theme write marks', () => {
-  it('seeds the theme and marks the admin list and every public theme read, not the cards', async () => {
+  it('refreshes the home after a reorder without writing admin-only rows into the public cache', async () => {
+    const { queryClient, invalidated } = heldClient();
+    await applyAdminFeaturedThemes(queryClient, []);
+    expect(invalidated(HOME_THEMES_KEY)).toBe(true);
+    expect(queryClient.getQueryData(HOME_THEMES_KEY)).toEqual({ held: true });
+    expect(invalidated(THEME_LIST_KEY)).toBe(false);
+  });
+
+  it('marks every public theme read, card and breadcrumb after renaming or unpublishing', async () => {
     const { queryClient, invalidated } = heldClient();
     queryClient.setQueryData(adminThemeMarketsKey(OTHER_THEME_ID), { held: true });
     await applyAdminTheme(queryClient, theme);
@@ -150,8 +162,14 @@ describe('what an admin theme write marks', () => {
     ]) {
       expect(invalidated(key), JSON.stringify(key)).toBe(true);
     }
-    // A name, a period, a notice or the publication moves no card.
-    expect(invalidated(themeMarketsKey(ID))).toBe(false);
+    for (const key of [
+      themeMarketsKey(ID),
+      marketKey(MARKET_ID),
+      relatedMarketsKey(MARKET_ID),
+      watchlistPagesKey({}),
+    ]) {
+      expect(invalidated(key), JSON.stringify(key)).toBe(true);
+    }
     // The admin's market rows name each market's representative theme (#409): a rename moves
     // them, in this theme's list and in the market's other themes'.
     expect(invalidated(adminThemeMarketsKey(ID))).toBe(true);
@@ -160,12 +178,21 @@ describe('what an admin theme write marks', () => {
     expect(queryClient.getQueryData(themeKey(ID))).toEqual({ held: true });
   });
 
-  it('puts the answer of a link on screen and marks the cards, the results and the links', async () => {
+  it('refreshes cards, suggestions, links and public counts after membership or representative changes', async () => {
     const { queryClient, invalidated } = heldClient();
     const fresh: AdminThemeMarket[] = [];
     await applyAdminThemeMarkets(queryClient, ID, fresh);
     expect(queryClient.getQueryData(adminThemeMarketsKey(ID))).toBe(fresh);
-    for (const key of [themeMarketsKey(ID), themeResultsKey(ID), marketThemesKey(MARKET_ID)]) {
+    for (const key of [
+      themeMarketsKey(ID),
+      themeResultsKey(ID),
+      marketThemesKey(MARKET_ID),
+      themeKey(ID),
+      HOME_THEMES_KEY,
+      marketKey(MARKET_ID),
+      relatedMarketsKey(MARKET_ID),
+      watchlistPagesKey({}),
+    ]) {
       expect(invalidated(key), JSON.stringify(key)).toBe(true);
     }
   });
@@ -183,9 +210,9 @@ describe('what an admin theme write marks', () => {
     // 추천 주제 순서 (#409): whether the public read shows a theme hangs on its public markets,
     // which a market's status decides — a draft approved, or a market reverted to one.
     expect(invalidated(ADMIN_FEATURED_THEMES_KEY)).toBe(true);
-    // The list, the page and the links hold nothing of a market's own.
+    expect(invalidated(HOME_THEMES_KEY)).toBe(true);
+    expect(invalidated(themeKey(ID))).toBe(true);
     expect(invalidated(THEME_LIST_KEY)).toBe(false);
-    expect(invalidated(themeKey(ID))).toBe(false);
   });
 });
 

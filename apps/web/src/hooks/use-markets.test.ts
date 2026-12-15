@@ -81,6 +81,7 @@ const OTHER_ID = '9c858901-8a57-4791-81fe-4c455b099bc9';
 const THIRD_ID = 'b7c9a1d2-6f34-4e58-9b0a-2d1e5f8c7a46';
 
 const summary: MarketSummary = {
+  representativeTheme: null,
   id: ID,
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',
@@ -826,48 +827,30 @@ describe('the home’s 개장 예정 section (ADR-0210)', () => {
   });
 });
 
-describe('a detail’s 관련 시장 (#65, ADR-0068)', () => {
+describe('a detail’s suggestions (#445)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('keys the list on the lower-cased market, asks with no cursor first and follows every cursor', () => {
-    // No cap on what is shown (ADR-0061 decision 1, item 19): 더 보기 has to reach the last link,
-    // so a cursor goes on and only the wire's null ends the list.
-    const options = relatedMarketsInfiniteQueryOptions(ID.toUpperCase());
-    expect(options.queryKey).toEqual(relatedMarketsKey(ID));
-    expect(options.initialPageParam).toBeUndefined();
-    expect(options.getNextPageParam({ items: [], nextCursor: 'c' })).toBe('c');
-    expect(options.getNextPageParam({ items: [], nextCursor: null })).toBeUndefined();
-  });
-
-  it('sends the market’s related route, by its lower-cased id, with the page’s cursor', async () => {
-    // `as never`: see 'the request each list sends' above.
+  it('requests one ranked list by canonical id, with no cursor or sort', async () => {
     const spy = vi.spyOn(api, 'GET').mockResolvedValue({
-      data: { data: [card], meta: { nextCursor: 'cursor-2' } },
+      data: { data: { items: [otherCard] } },
       response: new Response(null, { status: 200 }),
     } as never);
     const options = relatedMarketsInfiniteQueryOptions(ID.toUpperCase());
-    await expect(options.queryFn({ pageParam: undefined })).resolves.toEqual({
-      items: [card],
-      nextCursor: 'cursor-2',
+    expect(options.queryKey).toEqual(relatedMarketsKey(ID));
+    expect(options.initialPageParam).toBeUndefined();
+    await expect(options.queryFn()).resolves.toEqual({ items: [otherCard], nextCursor: null });
+    expect(options.getNextPageParam()).toBeUndefined();
+    expect(spy).toHaveBeenCalledExactlyOnceWith('/api/v1/markets/{id}/suggestions', {
+      params: { path: { id: ID } },
     });
-    // 더 보기: the NEXT page, not the first one again.
-    await options.queryFn({ pageParam: 'cursor-1' });
-    const calls = spy.mock.calls as unknown as [
-      string,
-      { params: { path: unknown; query: unknown } },
-    ][];
-    expect(calls.map(([route, init]) => ({ route, ...init.params }))).toEqual([
-      { route: '/api/v1/markets/{id}/related', path: { id: ID }, query: {} },
-      { route: '/api/v1/markets/{id}/related', path: { id: ID }, query: { cursor: 'cursor-1' } },
-    ]);
   });
 
   it('hands the section the page the detail read on the server, without a request', async () => {
     const serverClient = getQueryClient();
     await prefetchRelatedMarkets(serverClient, ID, () =>
-      Promise.resolve<MarketPage>({ items: [otherCard], nextCursor: 'cursor-0' }),
+      Promise.resolve<MarketPage>({ items: [otherCard], nextCursor: null }),
     );
     const queryClient = getQueryClient();
     hydrate(queryClient, dehydratePublic(serverClient));
@@ -891,7 +874,7 @@ describe('a detail’s 관련 시장 (#65, ADR-0068)', () => {
     try {
       const result = observer.getCurrentResult();
       expect(result.data?.pages[0]?.items).toEqual([otherCard]);
-      expect(result.hasNextPage).toBe(true);
+      expect(result.hasNextPage).toBe(false);
       expect(fetches).toBe(0);
     } finally {
       unsubscribe();

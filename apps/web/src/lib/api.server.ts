@@ -21,7 +21,6 @@ import {
   type MarketSearch,
   type ScheduledListFilters,
   publicListQuery,
-  relatedMarketsQuery,
   scheduledListQuery,
   searchListQuery,
 } from './market-keys';
@@ -32,12 +31,7 @@ import {
   lookUpWriteMarket,
   postListQuery,
 } from './posts';
-import {
-  type ThemeListPage,
-  type ThemeResultPage,
-  homeThemesQuery,
-  themePageQuery,
-} from './themes';
+import { type ThemeListPage, type ThemeResultPage, themePageQuery } from './themes';
 import { type TickRange, ticksQueryFor } from './ticks';
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
@@ -179,23 +173,18 @@ export async function fetchMarketSearchPageServer(
 }
 
 /**
- * One page of a detail's 관련 시장 (`GET /markets/:id/related`, #65), in the same page shape and with
- * the same request as the browser's `queryFn` (`relatedMarketsQuery`, hooks/use-markets.ts), so the
- * page the detail reads on the server is the page the client picks up. Rejects on failure, which
- * the page's prefetch swallows after one attempt (`prefetchRelatedMarkets`, lib/market-ssr.ts —
- * never retried on the server): the section then reads it in the browser and shows its own
- * failure, and the rest of the detail renders without it.
+ * The detail's related market suggestions (#445). A single page in MarketGrid's cache, using
+ * the same request as the browser. On a failed prefetch the browser asks again.
  */
 export async function fetchRelatedMarketsPageServer(
   marketId: string,
-  cursor?: string,
-): Promise<{ items: MarketSummary[]; nextCursor: string | null }> {
-  const { data, meta } = unwrap(
-    await serverApi.GET('/api/v1/markets/{id}/related', {
-      params: { path: { id: marketId }, query: relatedMarketsQuery(cursor) },
+): Promise<{ items: MarketSummary[]; nextCursor: null }> {
+  const { data } = unwrap(
+    await serverApi.GET('/api/v1/markets/{id}/suggestions', {
+      params: { path: { id: marketId } },
     }),
   );
-  return { items: data, nextCursor: meta.nextCursor };
+  return { items: data.items, nextCursor: null };
 }
 
 /**
@@ -294,7 +283,7 @@ export const fetchNoticeServer = cache(async (noticeId: string): Promise<Notice 
 });
 
 /**
- * 테마 (#81, ADR-0088): a theme's page by the slug of its address (or its id), or `null` for
+ * 주제 (#81, ADR-0088): a theme's page by the slug of its address (or its id), or `null` for
  * every address that names no published theme — unknown, unpublished, or a segment the route
  * schema refuses — which is one 404 to a visitor, as a market's detail is. React-cached so the
  * metadata and the page share one request.
@@ -318,10 +307,9 @@ export async function fetchThemeListPageServer(cursor?: string): Promise<ThemeLi
   return { items: data, nextCursor: meta.nextCursor };
 }
 
-/** The explore home's theme row: the first few of `GET /themes`, every status (`homeThemesRow`). */
+/** Recommended themes for the home's chips, in the admin's order (#445). */
 export async function fetchHomeThemesServer(): Promise<ThemeSummary[]> {
-  return unwrap(await serverApi.GET('/api/v1/themes', { params: { query: homeThemesQuery() } }))
-    .data;
+  return unwrap(await serverApi.GET('/api/v1/featured-themes')).data;
 }
 
 /** One page of a theme's markets, the home's card rows. */

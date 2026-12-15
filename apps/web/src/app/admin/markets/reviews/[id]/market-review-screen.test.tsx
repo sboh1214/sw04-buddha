@@ -59,6 +59,7 @@ const LIQUIDITY_V2 = {
 
 /** A market in review, submitted by SUBMITTER, its 내용 버전 3 not yet checked (no run). */
 const inReview: AdminMarket = {
+  representativeTheme: null,
   id: ID,
   slug: 'first-snow',
   title: '서울에 12월 첫눈이 올까?',

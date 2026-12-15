@@ -69,7 +69,7 @@ export class ThemesController {
   @ApiOperation({
     operationId: 'getTheme',
     summary:
-      "A published theme's page by slug or id: introduction, period and status, and its shown " +
+      "A published theme's page by slug or id: introduction, period, status, public market count and its shown " +
       'notices, newest first; an unpublished or unknown theme is NOT_FOUND',
   })
   @ApiData(themeSchema)
