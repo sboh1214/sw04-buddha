@@ -16,6 +16,7 @@ import {
   type Market,
   type Me,
   type Order,
+  type OrderBook,
   type Position,
   isApiError,
 } from './api';
@@ -28,6 +29,7 @@ import {
 } from './comments';
 import {
   MARKETS_KEY,
+  MARKET_BOOK_KEY,
   MARKET_FILLS_KEY,
   MARKET_KEY,
   MY_ORDERS_LIVE_KEY,
@@ -38,7 +40,13 @@ import {
 } from './market-keys';
 import { LEDGER_KEY, type LedgerPages, keepNewerHead } from './ledger-join';
 import { type MarketPages, joinMarket, joinMarketPages, joinPositions } from './market-live';
-import { cardRefetchOnMount, joinRecentFills, noteCardPageRead } from './market-depth-live';
+import {
+  cardRefetchOnMount,
+  joinBook,
+  joinRecentFills,
+  noteCardPageRead,
+  observeBooks,
+} from './market-depth-live';
 import { MY_ACTIONS_KEY, MY_RESTRICTION_KEY } from './moderation';
 import { type OrderPages, joinOrder, joinOrderPages } from './order-join';
 import { type CachedSeries, joinSeries } from './ticks';
@@ -171,6 +179,14 @@ function makeQueryClient() {
   client.setQueryDefaults(MARKET_KEY, {
     structuralSharing: (held, incoming) =>
       replaceEqualDeep(held, joinMarket(held as Market | undefined, incoming as Market)),
+  });
+  observeBooks(client);
+  client.setQueryDefaults(MARKET_BOOK_KEY, {
+    structuralSharing: (held, incoming) =>
+      replaceEqualDeep(
+        held,
+        joinBook(held as OrderBook | undefined, incoming as OrderBook, client),
+      ),
   });
   // A resync can be in flight across live trades. Keep the newest public
   // fills from both, including rows missing from the socket during a gap.

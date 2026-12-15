@@ -36,7 +36,7 @@ import type { FillRow, LiveBookOrder, OrderRow } from './orders.js';
  */
 
 /** A fill's event key: one notice per fill and recipient (53-4). */
-export const fillEventKey = (fillId: number): string => `fill:${String(fillId)}`;
+export const fillEventKey = (fillId: number | string): string => `fill:${String(fillId)}`;
 /**
  * A market event's (`market_events.id`: a pause, its approved end, a close, a cancel, a
  * supplement) event key — #134's order notices and #54's market notices alike.
@@ -56,7 +56,7 @@ export const reconciliationHoldEventKey = (id: string): string => `reconciliatio
 /** One fill of a resting order, as the intake wrote it (orders.ts `placeOrder`, step 7). */
 export interface RestingFill {
   /** The fill row: its id keys the event. */
-  readonly fill: Pick<FillRow, 'id'>;
+  readonly fill: Pick<FillRow, 'id' | 'idText'>;
   /** The resting order as the book read it: its owner, its contract and its direction. */
   readonly resting: Pick<LiveBookOrder, 'id' | 'owner' | 'outcome' | 'side'>;
   /** The planned fill: its quantity, the resting order's own price, what the order has left. */
@@ -105,7 +105,7 @@ export function restingFillNotificationInputs({
       return {
         userId: resting.owner.id,
         type: ORDER_FILLED_NOTIFICATION.type,
-        eventKey: fillEventKey(fill.id),
+        eventKey: fillEventKey(fill.idText ?? fill.id),
         mergeKey: resting.id,
         occurredAt: at,
         target: { kind: 'order', orderId: resting.id },

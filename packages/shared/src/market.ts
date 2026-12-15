@@ -809,6 +809,10 @@ export type OrderBookContract = z.infer<typeof orderBookContractSchema>;
 export const orderBookSchema = z
   .object({
     marketId: z.uuid(),
+    /** DB transaction start, before the snapshot. Windows may overlap even on distinct reads. */
+    readStartedAt: z.iso.datetime().optional(),
+    /** DB clock used for this read's close and expiry checks. Absent on earlier servers. */
+    asOf: z.iso.datetime().optional(),
     marketRejectReason: z.enum(MARKET_STATUS_REJECT_REASONS).nullable(),
     contracts: z.array(orderBookContractSchema).length(2),
   })
