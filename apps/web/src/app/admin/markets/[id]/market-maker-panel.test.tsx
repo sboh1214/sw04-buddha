@@ -203,6 +203,7 @@ describe('private market maker execution observations', () => {
     ['risk_settings_invalid', copy.marketMakerRiskSettingsInvalid],
     ['intake_closed', copy.marketMakerIntakeClosed],
     ['no_quotes', copy.marketMakerNoQuotes],
+    ['loss_budget_limit', copy.marketMakerLossBudgetLimit],
     ['reservation_unavailable', copy.marketMakerReservationUnavailable],
     ['reservation_limit', copy.marketMakerReservationLimit],
     ['admission_refused', copy.marketMakerAdmissionRefused],
