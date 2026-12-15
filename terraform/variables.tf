@@ -125,6 +125,27 @@ variable "log_level" {
   default     = "info"
 }
 
+variable "collection_keys" {
+  description = "Worker-only source credentials. Bind each secret to its exact HTTPS feed template and source ID."
+  type = list(object({
+    sourceId = number
+    feedUrl  = string
+    key      = string
+  }))
+  sensitive = true
+  nullable  = false
+  default   = []
+
+  validation {
+    condition = length(distinct([for entry in var.collection_keys : entry.sourceId])) == length(var.collection_keys) && alltrue([
+      for entry in var.collection_keys : entry.sourceId > 0 && floor(entry.sourceId) == entry.sourceId &&
+      startswith(entry.feedUrl, "https://") && length(split("{key}", entry.feedUrl)) == 2 &&
+      can(regex("^[^[:space:]]+$", entry.key))
+    ])
+    error_message = "Supply one nonempty key per positive source ID and HTTPS template containing one {key} slot."
+  }
+}
+
 variable "anthropic_api_key" {
   description = "Optional worker-only Anthropic API key. Empty disables live generation."
   type        = string

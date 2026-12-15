@@ -9,9 +9,13 @@ import {
 import {
   Queue,
   Worker,
+  getNextMillis,
   type ConnectionOptions,
+  type Job,
+  type JobSchedulerJobOptions,
   type JobsOptions,
   type Processor,
+  type QueueOptions,
   type WorkerOptions,
 } from 'bullmq';
 import { type RedisOptions } from 'ioredis';
@@ -65,10 +69,11 @@ export const QUEUE_JOBS: Record<QueueName, readonly JobName[]> = {
   community: [JOB_NAMES.communityRecordsPurge],
   retention: [JOB_NAMES.retentionPurge],
   generation: [JOB_NAMES.claudeGenerate],
+  collection: [JOB_NAMES.collectionScan],
 };
 
 /**
- * PLAN 9: jobs other than paid generation get 3 attempts with exponential
+ * PLAN 9: jobs other than paid generation and collection get 3 attempts with exponential
  * backoff. Failed jobs are kept (bounded) so they can be inspected; completed
  * jobs are trimmed to keep Redis small.
  */
@@ -79,7 +84,7 @@ export const DEFAULT_JOB_OPTIONS = {
   removeOnFail: { count: 5_000 },
 } as const satisfies JobsOptions;
 
-const GENERATION_JOB_OPTIONS = { ...DEFAULT_JOB_OPTIONS, attempts: 1 } as const;
+const SINGLE_ATTEMPT_OPTIONS = { ...DEFAULT_JOB_OPTIONS, attempts: 1 } as const;
 
 /**
  * A caller can repeat an uncertain add with the same run id. BullMQ coalesces duplicates
@@ -98,7 +103,7 @@ export async function enqueueClaudeGeneration(
     await Promise.race([
       queue.add(JOB_NAMES.claudeGenerate, parsed.data, {
         jobId: `${JOB_NAMES.claudeGenerate}.${parsed.data.runId}`,
-        attempts: GENERATION_JOB_OPTIONS.attempts,
+        attempts: SINGLE_ATTEMPT_OPTIONS.attempts,
       }),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('Generation enqueue timed out')), timeoutMs);
@@ -207,6 +212,20 @@ export const JOB_SCHEDULES = [
     name: JOB_NAMES.retentionPurge,
     repeat: { pattern: '30 4 * * *', tz: 'Asia/Seoul' },
   },
+  // #438: every quarter-hour through 22:45. The second pattern contributes
+  // the last general scan (23:00) and hourly overnight archives (00:00–07:00).
+  {
+    id: 'collection-scan-day',
+    queue: 'collection',
+    name: JOB_NAMES.collectionScan,
+    repeat: { pattern: '*/15 8-22 * * *', tz: 'Asia/Seoul' },
+  },
+  {
+    id: 'collection-scan-night',
+    queue: 'collection',
+    name: JOB_NAMES.collectionScan,
+    repeat: { pattern: '0 0-7,23 * * *', tz: 'Asia/Seoul' },
+  },
 ] as const satisfies readonly {
   id: string;
   queue: QueueName;
@@ -214,9 +233,54 @@ export const JOB_SCHEDULES = [
   repeat: { pattern: string; tz: string };
 }[];
 
-export function createQueue(name: QueueName, connection: ConnectionOptions): Queue {
-  const defaultJobOptions = name === 'generation' ? GENERATION_JOB_OPTIONS : DEFAULT_JOB_OPTIONS;
-  return new Queue(name, { connection, defaultJobOptions });
+export async function installJobSchedule(
+  queue: Queue,
+  schedule: (typeof JOB_SCHEDULES)[number],
+): Promise<void> {
+  const { id, name, repeat } = schedule;
+  if (schedule.queue === 'collection') {
+    // Upserting a cron scheduler replaces even a due, undelivered iteration.
+    // Preserve the original slot across restarts. The collector checks its age.
+    const saved = await queue.getJobScheduler(id);
+    if (saved?.name === name && saved.pattern === repeat.pattern && saved.tz === repeat.tz) {
+      const pending = await queue.getJobs(['delayed', 'waiting']);
+      if (pending.some((job) => job?.repeatJobKey === id && job.opts.prevMillis === saved.next)) {
+        return;
+      }
+    }
+  }
+  await queue.upsertJobScheduler(id, repeat, { name });
+}
+
+/** BullMQ sets prevMillis to this iteration's scheduled time. The job timestamp
+ * is its creation time and a worker may start it later than the original slot. */
+export function collectionScheduledAt(job: Pick<Job, 'repeatJobKey' | 'opts'>): Date | null {
+  const schedule = JOB_SCHEDULES.find((s) => s.queue === 'collection' && s.id === job.repeatJobKey);
+  const opts: JobSchedulerJobOptions = job.opts;
+  const millis = opts?.prevMillis;
+  const repeat = opts?.repeat;
+  if (
+    !schedule ||
+    repeat?.pattern !== schedule.repeat.pattern ||
+    repeat.tz !== schedule.repeat.tz ||
+    millis === undefined ||
+    !Number.isSafeInteger(millis) ||
+    millis <= 0 ||
+    millis > Date.now() ||
+    getNextMillis(millis - 1, schedule.repeat) !== millis
+  )
+    return null;
+  return new Date(millis);
+}
+
+export function createQueue(
+  name: QueueName,
+  connection: ConnectionOptions,
+  opts: Pick<QueueOptions, 'prefix'> = {},
+): Queue {
+  const defaultJobOptions =
+    name === 'generation' || name === 'collection' ? SINGLE_ATTEMPT_OPTIONS : DEFAULT_JOB_OPTIONS;
+  return new Queue(name, { ...opts, connection, defaultJobOptions });
 }
 
 export function createQueues(connection: ConnectionOptions): Record<QueueName, Queue> {
@@ -235,8 +299,11 @@ export function createWorker(
   // serialised by its database lock, including a scheduler retry that overlaps an earlier run.
   return new Worker(name, processor, {
     concurrency: name === 'audit' ? 2 : 1,
-    // A paid job may start only after main has installed its drain handlers (ADR-0237).
-    autorun: name !== 'generation',
+    // Start outbound jobs only after main has installed its drain handlers.
+    autorun: name !== 'generation' && name !== 'collection',
+    // BullMQ exempts repeatable jobs from maxStalledCount. A lost lock after a
+    // request must never let a second worker start the same scan.
+    ...(name === 'collection' ? { maxStartedAttempts: 1, maxStalledCount: 0 } : {}),
     ...opts,
     connection,
   });

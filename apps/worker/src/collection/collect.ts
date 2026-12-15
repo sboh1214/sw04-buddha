@@ -4,6 +4,8 @@ import { normaliseLink } from '@buddha/shared';
 import {
   assertPublicAddress,
   CollectionError,
+  containsFeedKey,
+  fetchKeyedDocument,
   fetchPublicDocument,
   publicUrl,
 } from '@buddha/shared/public-http';
@@ -58,16 +60,24 @@ function evidence(article: Article, source?: CollectionSource) {
     fingerprint: createHash('sha256').update(body).digest('hex'),
     publishedAt: article.publishedAt,
   } satisfies typeof collectedItems.$inferInsert;
-  return { row, body, location };
+  return { row, title, body, location };
 }
 
 type Evidence = ReturnType<typeof evidence>;
 
-async function read(input: { source: CollectionSource } | { link: string }) {
+type SourceRequest = {
+  source: CollectionSource;
+  key: string | undefined;
+  allowed: ((source: CollectionSource) => boolean) | undefined;
+};
+
+async function read(input: SourceRequest | { link: string }) {
   const source = 'source' in input ? input.source : undefined;
   const document =
     'source' in input
-      ? await fetchPublicDocument(input.source.feedUrl, input.source.domain)
+      ? input.key
+        ? await fetchKeyedDocument(input.source.feedUrl, input.source.domain, input.key)
+        : await fetchPublicDocument(input.source.feedUrl, input.source.domain)
       : await fetchPublicDocument(input.link);
   const articles = source ? parseFeed(document, source.method) : [parseEmergency(document)];
   const redirects = new Set(document.redirectedFrom.map(normaliseLink));
@@ -75,6 +85,24 @@ async function read(input: { source: CollectionSource } | { link: string }) {
   const hosts = new Map<string, URL>();
   for (const article of articles) {
     const item = evidence(article, source);
+    // Parsing can decode XML entities and JSON escapes that were invisible on the wire.
+    if ('key' in input && input.key) {
+      const key = input.key;
+      if (
+        [
+          article.url,
+          article.title,
+          article.body,
+          item.row.url,
+          item.row.canonicalUrl,
+          item.row.title,
+          item.title,
+          item.body,
+        ].some((value) => containsFeedKey(value, key))
+      ) {
+        throw new CollectionError('invalid_content');
+      }
+    }
     if (source && redirects.has(item.row.canonicalUrl))
       throw new CollectionError('invalid_content');
     if (!unique.has(item.row.canonicalUrl)) unique.set(item.row.canonicalUrl, item);
@@ -130,7 +158,7 @@ async function lockCategory(tx: Tx, id: number) {
 
 async function collect(
   db: Db,
-  input: { source: CollectionSource } | { link: string },
+  input: SourceRequest | { link: string },
   use?: UseEvidence,
 ): Promise<Outcome> {
   const target: Source =
@@ -159,6 +187,7 @@ async function collect(
         const current = (await readCollectionSources(tx)).find((s) => s.id === original.id);
         if (
           !current ||
+          (input.allowed && !input.allowed(current)) ||
           current.domain !== original.domain ||
           current.feedUrl !== original.feedUrl ||
           current.kind !== original.kind ||
@@ -212,7 +241,11 @@ async function collect(
       if (item.fingerprint !== found.row.fingerprint) continue;
       try {
         // Use this response's metadata together. Only the canonical identity is shared.
-        await use({ ...found.row, id: item.id, collectedAt: saved.result.createdAt }, found.body);
+        // The storage limit on the title does not limit an in-memory keyword search.
+        await use(
+          { ...found.row, title: found.title, id: item.id, collectedAt: saved.result.createdAt },
+          found.body,
+        );
       } catch {
         // Collection already committed. The downstream consumer may quote the entire body.
         throw new Error('evidence_consumer_failed');
@@ -222,8 +255,21 @@ async function collect(
   return saved.result;
 }
 
+/** The scheduled scan found no eligible sources at all. */
+export function recordDisabledCollection(db: Db) {
+  return record(db, { id: randomUUID(), origin: 'source', sourceId: null }, 'disabled');
+}
+
 /** Read only a current collection target (#434). Never accept caller-supplied feed addresses. */
-export async function collectSource(db: Db, id: number, use?: UseEvidence): Promise<Outcome> {
+export async function collectSource(
+  db: Db,
+  id: number,
+  use?: UseEvidence,
+  scan?: {
+    allowed: (source: CollectionSource) => boolean;
+    keyFor: (source: CollectionSource) => string | undefined;
+  },
+): Promise<Outcome> {
   let source: CollectionSource | undefined;
   try {
     // Categories and sources are separate statements. Use one snapshot and return the
@@ -247,8 +293,12 @@ export async function collectSource(db: Db, id: number, use?: UseEvidence): Prom
   } catch {
     throw new Error('collection_lookup_failed');
   }
-  // Credential substitution and scheduling belong to #438. Never send a literal placeholder.
-  if (/\{key\}|%7bkey%7d/i.test(source.feedUrl)) {
+  if (scan && !scan.allowed(source)) {
+    return record(db, { id: randomUUID(), origin: 'source', sourceId: id }, 'disabled');
+  }
+  const keyed = /\{key\}|%7bkey%7d/i.test(source.feedUrl);
+  const key = keyed ? scan?.keyFor(source) : undefined;
+  if (keyed && !key) {
     return record(
       db,
       { id: randomUUID(), origin: 'source', sourceId: id },
@@ -256,7 +306,7 @@ export async function collectSource(db: Db, id: number, use?: UseEvidence): Prom
       'missing_key',
     );
   }
-  return collect(db, { source }, use);
+  return collect(db, { source, key, allowed: scan?.allowed }, use);
 }
 
 /** Only the later authenticated emergency flow (#443) supplies a link outside the closed list. */

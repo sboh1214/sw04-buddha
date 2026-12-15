@@ -20,6 +20,7 @@ import {
   ALLOWED_SOURCE_KINDS,
   ALLOWED_SOURCE_METHODS,
   ALLOWED_SOURCE_NAME_MAX,
+  FEED_URL_KEY_SLOT,
   withinQ3,
 } from '@buddha/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -70,8 +71,8 @@ import { RefreshFailedNotice } from '../markets/[id]/admin-market-detail';
  * Per row: 고치기 (every field but the domain, in place), 끄기 at once, and 켜기 after a
  * confirmation — which, for a suggested source, says the owner confirms the list first (M15-Q3),
  * and for a press outlet or a wire service by API that it stays uncollected. 출처 추가 above the
- * list adds one turned on. One admin, no reason; the API records each change (AC1). Nothing
- * collects yet, and nothing here reads the address.
+ * list adds one turned on. One admin, no reason; the API records each change (AC1). The
+ * worker visits the address on its schedule (#438). Saving a source never visits it.
  *
  * The forms and the list wait for the category list, whose options the pickers need: a native
  * select mounted before its option is there would show none while the form holds the id. Every
@@ -92,6 +93,9 @@ export function AdminSources() {
         </Text>
         <Text fontSize="sm" color="fg.muted">
           {copy.adminSourcesHintQ3}
+        </Text>
+        <Text fontSize="sm" color="fg.muted">
+          {copy.adminSourcesSchedule}
         </Text>
         <Text fontSize="sm" color="fg.muted">
           {copy.adminSourcesHintSuggested}
@@ -260,6 +264,9 @@ function SourceList({ rows, options }: { rows: AdminAllowedSource[]; options: Ca
             <Text data-testid="source-enable-outside-q3">{copy.adminSourceEnableOutsideQ3}</Text>
           )}
           {enabling?.feedUrl === null && <Text>{copy.adminSourceEnableNoFeedUrl}</Text>}
+          {enabling?.feedUrl?.includes(FEED_URL_KEY_SLOT) && (
+            <Text>{copy.adminSourceKeyBinding}</Text>
+          )}
         </Stack>
       </ConfirmDialog>
     </Stack>
@@ -296,12 +303,19 @@ function SourceSummary({ source }: { source: AdminAllowedSource }) {
       <Text fontSize="sm" wordBreak="break-all" data-testid={id('method')}>
         {SOURCE_METHOD_LABEL[source.method]} · {source.feedUrl ?? copy.adminSourceNoFeedUrl}
       </Text>
+      {source.feedUrl?.includes(FEED_URL_KEY_SLOT) && (
+        <Text fontSize="xs" color="fg.muted" data-testid={id('key')}>
+          {copy.adminSourceId} {source.id} · {copy.adminSourceKeyBinding}
+        </Text>
+      )}
       <Text fontSize="sm" data-testid={id('category')}>
         {copy.adminCollectionCategory}: {source.category?.nameKo ?? copy.adminCollectionNoCategory}
       </Text>
       <Text fontSize="sm" data-testid={id('interval')}>
         {copy.adminSourceInterval}: {formatSourceInterval(source.expectedIntervalMinutes)} ·{' '}
-        {source.nightCollection ? copy.adminSourceNightOn : copy.adminSourceNightOff}
+        {source.kind === 'official' && source.nightCollection
+          ? copy.adminSourceNightOn
+          : copy.adminSourceNightOff}
       </Text>
       <Text fontSize="xs" color="fg.muted" data-testid={id('changed')}>
         {source.updatedBy === null
@@ -469,7 +483,14 @@ function SourceForm({
             {errors.feedUrl ? (
               <Field.ErrorText>{errors.feedUrl.message}</Field.ErrorText>
             ) : (
-              <Field.HelperText>{copy.adminSourceFeedUrlHint}</Field.HelperText>
+              <Field.HelperText>
+                <Stack as="span" gap="1">
+                  <span>{copy.adminSourceFeedUrlHint}</span>
+                  <span>
+                    {copy.adminSourceFeedUrlKeyHint} {copy.adminSourceKeyBinding}
+                  </span>
+                </Stack>
+              </Field.HelperText>
             )}
           </Field.Root>
           <CategoryField register={register('categoryId')} options={options} testId={testId} />

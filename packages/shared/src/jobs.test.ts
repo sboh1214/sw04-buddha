@@ -26,9 +26,11 @@ describe('jobs (PLAN 9)', () => {
       'community',
       'retention',
       'generation',
+      'collection',
     ]);
     expect(Object.values(JOB_NAMES)).toEqual([
       'claude.generate',
+      'collection.scan',
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assertPublicAddress,
   CollectionError,
+  fetchKeyedDocument,
   fetchPublicDocument,
   probePublicUrl,
   publicUrl,
@@ -237,6 +238,131 @@ describe('public source reachability (#437)', () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('approved keyed sources (#438)', () => {
+  const key = 'test+key/=?&%#';
+  const encoded = 'test%2Bkey%2F%3D%3F%26%25%23';
+  const domain = 'example.org';
+  const query = feed + '?page=1&serviceKey={key}&type=json';
+  const path = feed + '/{key}/json/kr/1/10';
+
+  it.each([query, path])('sends one encoded value over pinned HTTPS for %s', async (template) => {
+    https.mockImplementationOnce(reply().send);
+    await expect(fetchKeyedDocument(template, domain, key)).resolves.toEqual({
+      url: template,
+      redirectedFrom: [],
+      text: 'ok',
+      contentType: 'application/rss+xml',
+    });
+    expect(dns).toHaveBeenCalledTimes(1);
+    expect(dns).toHaveBeenCalledWith('news.example.org', expect.objectContaining({ all: true }));
+    expect(http).not.toHaveBeenCalled();
+    expect(https).toHaveBeenCalledTimes(1);
+    const [url, options] = https.mock.calls[0]!;
+    expect(url.href).toBe(template.replace('{key}', encoded));
+    expect(options).toMatchObject({ agent: false, rejectUnauthorized: true });
+    expect(options.headers).toEqual({ 'Accept-Encoding': 'identity' });
+    const callback = vi.fn();
+    options.lookup!(url.hostname, {}, callback);
+    expect(callback).toHaveBeenCalledWith(null, ipv4.address, 4);
+  });
+
+  it.each([
+    feed,
+    query.replace('https:', 'http:'),
+    query.replace('news.example.org', 'badexample.org'),
+    query.replace('news.example.org', 'news.example.org:8443'),
+    query.replace('news.example.org', 'user@news.example.org'),
+    query + '#section',
+    query + '&apiKey={key}',
+    query + '&serviceKey=another',
+    query + '&s%69g=another',
+    query + '&value=%7bkey%7d',
+    feed + '/{key}/?token=another',
+    feed + '/{key};suffix',
+    feed + '/prefix-{key}',
+    feed + '/%7Bkey%7D',
+    feed + '/{key}/../other',
+    feed + '/%2e/{key}',
+    feed + '/%2E./{key}',
+    feed + '?q={key}',
+    feed + '?serviceKey=prefix{key}',
+    feed + '?serviceKey={key}=',
+    feed + '?{key}=value',
+    feed + '?serviceKey={key}&value=' + encoded,
+    'https://{key}.example.org/feed',
+  ])('rejects an unsafe or ambiguous template before DNS for %s', async (template) => {
+    await expect(fetchKeyedDocument(template, domain, key)).rejects.toThrow(unsafe);
+    expect(dns).not.toHaveBeenCalled();
+    expect(http).not.toHaveBeenCalled();
+    expect(https).not.toHaveBeenCalled();
+  });
+
+  it.each(['', ' ', '.', '..', '%2E.', '../other', '\n', '\ud800'])(
+    'refuses an invalid key before DNS',
+    async (invalid) => {
+      await expect(fetchKeyedDocument(path, domain, invalid)).rejects.toThrow(unsafe);
+      expect(dns).not.toHaveBeenCalled();
+      expect(https).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the same destination checks and refuses slots on the public transport', async () => {
+    for (const input of [query, path, query.replace('{key}', encoded)]) {
+      await expect(fetchPublicDocument(input, domain)).rejects.toThrow(unsafe);
+      await expect(probePublicUrl(input)).resolves.toBe(false);
+    }
+    expect(dns).not.toHaveBeenCalled();
+    dns.mockResolvedValueOnce([ipv4, { address: '10.0.0.1', family: 4 }]);
+    await expect(fetchKeyedDocument(path, domain, key)).rejects.toThrow(unsafe);
+    expect(https).not.toHaveBeenCalled();
+  });
+
+  it.each([300, 301, 302, 303, 307, 308])('refuses even same-host redirects (%i)', async (code) => {
+    const redirect = reply(code, { location: '/next/' + encoded });
+    https.mockImplementationOnce(redirect.send);
+    await expect(fetchKeyedDocument(query, domain, key)).rejects.toThrow(unsafe);
+    expect(redirect.stream.destroyed).toBe(true);
+    expect(dns).toHaveBeenCalledTimes(1);
+    expect(https).toHaveBeenCalledTimes(1);
+    expect(http).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    key,
+    encoded,
+    encoded.toLowerCase(),
+    '%74' + encoded.slice(1),
+    encodeURIComponent(encoded),
+  ])('rejects a reflected credential in the body or media type', async (echo) => {
+    https
+      .mockImplementationOnce(reply(200, {}, [Buffer.from('100% ' + echo)]).send)
+      .mockImplementationOnce(reply(200, { 'content-type': 'text/plain; id=' + echo }).send);
+    for (const template of [query, path]) {
+      await expect(fetchKeyedDocument(template, domain, key)).rejects.toThrow('invalid_content');
+    }
+  });
+
+  it('finds a partially encoded Unicode key next to an unrelated percent sign', async () => {
+    https.mockImplementationOnce(reply(200, {}, [Buffer.from('100% 키%2Btoken')]).send);
+    await expect(fetchKeyedDocument(query, domain, '키+token')).rejects.toThrow('invalid_content');
+  });
+
+  it('discards request error details and refuses partial responses', async () => {
+    https
+      .mockImplementationOnce((url) => {
+        throw new Error(url.href);
+      })
+      .mockImplementationOnce(reply(206).send);
+    for (const template of [query, path]) {
+      const failure = await fetchKeyedDocument(template, domain, key).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(CollectionError);
+      expect(failure).toMatchObject({ code: 'unavailable', message: 'unavailable' });
+      expect(failure).not.toHaveProperty('cause');
+      expect(JSON.stringify(failure)).not.toContain(encoded);
+    }
   });
 });
 

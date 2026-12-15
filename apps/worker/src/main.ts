@@ -20,6 +20,7 @@ import {
   BULLMQ_REDIS_OPTIONS,
   createQueues,
   createWorker,
+  installJobSchedule,
   JOB_SCHEDULES,
   QUEUE_NAMES,
 } from './queues.js';
@@ -50,6 +51,7 @@ interface Handles {
   auditDb: Db;
   queues: Queue[];
   workers: Worker[];
+  collectionDrain: AbortController;
   checkTick: CheckTick;
   tickDb: Db;
   /** null when no check is registered: the tick then takes no lease. */
@@ -120,7 +122,9 @@ async function main(): Promise<void> {
   const publish = createPublisher(publishRedis, logger);
   const enqueueMarketMaker = createEnqueueMarketMaker(queueByName.maker, logger);
   const enqueueMarketMakerRecall = createEnqueueMarketMakerRecall(queueByName.markets, logger);
+  const collectionDrain = new AbortController();
   const processor = createProcessor({
+    collectionDrain: collectionDrain.signal,
     db,
     auditDb,
     generation: { apiKey: env.ANTHROPIC_API_KEY, fake: env.CLAUDE_FAKE_RESPONSES },
@@ -183,10 +187,10 @@ async function main(): Promise<void> {
 
   await Promise.all([...queues, ...workers].map((instance) => instance.waitUntilReady()));
 
+  // Only one collection scan across all replicas, including a rolling deploy.
+  await queueByName.collection.setGlobalConcurrency(1);
   for (const schedule of JOB_SCHEDULES) {
-    await queueByName[schedule.queue].upsertJobScheduler(schedule.id, schedule.repeat, {
-      name: schedule.name,
-    });
+    await installJobSchedule(queueByName[schedule.queue], schedule);
   }
 
   // Everything awaited above proved REDIS. `createDb` only constructs a pool — node-postgres
@@ -201,7 +205,7 @@ async function main(): Promise<void> {
   // precisely so a poller sees 503 rather than a refused connection. The Redis half already
   // parks the same way.
   //
-  // Except for generation, this gates the probe only: workers are already consuming, and a scan
+  // Except for generation and collection, this gates the probe only: workers are already consuming, and a scan
   // that runs while we wait fails and is retried exactly as before (A-M5-15). `db` only, not
   // `auditDb` — same DATABASE_URL, so probing it would prove the same server twice while
   // holding the audit pool's single slot. It is a fact about BOOT: a Postgres that dies later
@@ -222,6 +226,7 @@ async function main(): Promise<void> {
   checkTick.start();
 
   const shutdown = installShutdownHandlers({
+    collectionDrain,
     health,
     redis,
     publishRedis,
@@ -233,21 +238,25 @@ async function main(): Promise<void> {
     tickDb,
     tickRedis,
   });
-  // A boot failure or a SIGTERM during boot must never interrupt a billable request.
-  const generation = workers.find((worker) => worker.name === 'generation')!;
-  void generation.run().catch(async (err: unknown) => {
-    logger.fatal({ err }, 'generation worker stopped');
-    process.exitCode = 1;
-    await shutdown('generation');
-  });
+  // A boot failure or SIGTERM during boot must never interrupt an outbound request.
+  for (const name of ['generation', 'collection'] as const) {
+    const worker = workers.find((candidate) => candidate.name === name)!;
+    void worker.run().catch(async (err: unknown) => {
+      logger.fatal({ err }, `${name} worker stopped`);
+      process.exitCode = 1;
+      await shutdown(name);
+    });
+  }
 }
 
 function installShutdownHandlers(handles: Handles) {
   let shuttingDown = false;
 
-  const shutdown = async (signal: NodeJS.Signals | 'generation'): Promise<void> => {
+  const shutdown = async (signal: NodeJS.Signals | 'generation' | 'collection'): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
+    // Finish in-flight feeds, without starting a second wave during the shutdown grace period.
+    handles.collectionDrain.abort();
     logger.info({ signal }, 'shutting down');
 
     // Worker.close() can hang while Redis is unreachable (bullmq#4656); never

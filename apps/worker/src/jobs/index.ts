@@ -9,7 +9,8 @@ import {
 import { UnrecoverableError, type Job, type Processor } from 'bullmq';
 import { type Logger } from 'pino';
 import * as z from 'zod';
-import { DEFAULT_JOB_OPTIONS, JOB_NAMES } from '../queues.js';
+import { runScheduledCollection } from '../collection/scheduled.js';
+import { collectionScheduledAt, DEFAULT_JOB_OPTIONS, JOB_NAMES } from '../queues.js';
 import { type EnqueueFinalize } from '../market-jobs.js';
 import { type EnqueueMarketMaker } from '../market-maker-jobs.js';
 import { refreshMarketMaker, scanMarketMakers } from './market-maker.js';
@@ -40,6 +41,7 @@ import { payPendingStartGrants } from './start-grant-pay.js';
 
 export interface JobContext {
   db: Db;
+  collectionDrain?: AbortSignal;
   generation?: Parameters<typeof runClaudeGeneration>[2];
   /** Same database, longer statement timeout (LEDGER_AUDIT_QUERY_TIMEOUT_MS): the audit only. */
   auditDb: Db;
@@ -388,6 +390,23 @@ export function createProcessor({ generation, ...context }: JobContext): Process
       } catch {
         // BullMQ persists the failure and main logs it. Drop upstream error text and causes.
         throw new UnrecoverableError('Claude generation failed');
+      }
+    }
+    if (job.queueName === 'collection' || job.name === JOB_NAMES.collectionScan) {
+      if (job.queueName !== 'collection' || job.name !== JOB_NAMES.collectionScan) {
+        throw new UnrecoverableError('Invalid collection queue or job');
+      }
+      const scheduledAt = collectionScheduledAt(job);
+      if (!scheduledAt || !z.strictObject({}).safeParse(job.data).success) {
+        throw new UnrecoverableError('Invalid collection.scan schedule or payload');
+      }
+      try {
+        const { status, mode, succeeded, failed, disabled, matchedItems } =
+          await runScheduledCollection(context.db, scheduledAt, context.collectionDrain);
+        return { status, mode, succeeded, failed, disabled, matchedItems };
+      } catch {
+        // Never let a request URL or source data reach Redis or the failed-job logger.
+        throw new UnrecoverableError('Collection scan failed');
       }
     }
     const handler = HANDLERS[job.name];

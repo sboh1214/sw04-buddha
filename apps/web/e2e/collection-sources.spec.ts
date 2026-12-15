@@ -38,7 +38,8 @@ test.describe('허용 출처와 관심 키워드 (#434)', () => {
     page,
   }) => {
     const tag = freshTag();
-    const domain = `e2e-${tag}.go.kr`;
+    // The scheduler may pick up an enabled fixture before the end of the test.
+    const domain = `e2e-${tag}.invalid`;
     await signIn(page, adminAccount.email, adminAccount.password);
     await page.goto('/admin/markets');
     await page

@@ -17,11 +17,14 @@ export const QUEUE_NAMES = [
   'community',
   'retention',
   'generation',
+  'collection',
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
 export const JOB_NAMES = {
   claudeGenerate: 'claude.generate',
+  /** #438: the worker's own KST schedules. No caller-supplied time, feed or credentials. */
+  collectionScan: 'collection.scan',
   marketMakerRecall: 'market_maker.recall',
   marketMakerRefresh: 'market_maker.refresh',
   marketMakerScan: 'market_maker.scan',

@@ -179,6 +179,7 @@ services:
       WORKER_HOST: 127.0.0.1
       WORKER_HEALTH_PORT: '4100'
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      COLLECTION_KEYS_BASE64: ${COLLECTION_KEYS_BASE64:-}
       # The api's media store (#46): the worker removes the uploads no post took.
       MEDIA_STORAGE: s3
       MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:-}

@@ -243,6 +243,10 @@ pino JSON 한 줄이 요청 한 건이다(ADR-0035). 로그는 json-file 드라�
 
 ### 시크릿 교체
 
+**출처 수집 키(#438).** `terraform.tfvars`의 민감 변수 `collection_keys`는 기본값이 빈 목록이다. 키가 필요한 출처마다 정수 `sourceId`, 관리자 화면에 입력한 HTTPS 주소 `feedUrl`(경로나 인증 값에 `{key}` 한 곳), 인코딩 전의 원래 키 `key`를 넣는다. 한 번호에 주소 하나만 둔다. 운영의 주소와 번호를 다시 확인한다. 수집 주소가 바뀌면 이전 키를 그 주소에 보내지 않는다.
+
+`terraform apply`로 갱신한 뒤 다음 배포에서 워커만 `COLLECTION_KEYS_BASE64`를 받는다. JSON 목록을 Base64로 바꾸는 것은 환경 변수 한 줄에 담기 위한 것이다. 값과 상태 파일 모두 비밀로 관리한다. 모든 설정을 담은 환경 파일이 4,096바이트를 넘으면 Terraform이 매개변수를 쓰기 전에 거절한다. 출처를 끄고 해당 항목을 뺀 다음 같은 절차로 키를 제거한다.
+
 **Claude 생성 키(#432).** `terraform.tfvars`의 민감 변수 `anthropic_api_key`에 키를 넣거나 교체하면 `terraform apply`가 SSM의 `/tf-buddha/env`를 갱신한다. 다음 배포에서 호스트의 `.env`를 통해 worker 컨테이너만 `ANTHROPIC_API_KEY`를 받는다. 비워 두면 실제 호출은 꺼진다. 가짜 응답을 쓰는 `CLAUDE_FAKE_RESPONSES`는 개발·테스트 전용이며 운영 배포에 넣지 않는다.
 
 **자동 생성 시크릿.** `ssm.tf`의 `random_password` 다섯 중 하나를 새로 뽑으면 SSM 파라미터가 갱신되고, **다음 배포**가 `.env`를 다시 렌더해 컨테이너를 새 값으로 재생성한다.
