@@ -192,7 +192,8 @@ test('봇 정지·재개는 고정 요청과 다른 관리자의 승인으로 �
     await expectBotUpdate('empty');
     await expect(visitor.getByTestId('market-status-badge')).toHaveText(copy.marketStatusOpen);
     const book = visitor.getByTestId('market-order-book');
-    await expect(book.getByRole('heading', { level: 3 })).toHaveText([copy.yes, copy.no]);
+    await expect(book.getByRole('heading', { level: 3 })).toHaveText([copy.yes]);
+    await expect(book.getByTestId('market-order-book-no')).toHaveCount(0);
     await expect(book.getByTestId('market-order-book-reason')).toHaveCount(0);
     const narrow = (page.viewportSize()?.width ?? 0) < 768;
     await expect(visitor.getByTestId(narrow ? 'order-entry-bar' : 'order-area')).toBeVisible();
