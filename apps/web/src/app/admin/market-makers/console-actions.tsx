@@ -1,9 +1,10 @@
 'use client';
 
 import { Button, HStack, Stack, Text } from '@chakra-ui/react';
+import type { FetchStatus, RefetchOptions } from '@tanstack/react-query';
 import { useState } from 'react';
 import { copy } from '@/copy';
-import type { useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
+import { useConsoleGeneration, type useAdminMarketMaker } from '@/hooks/use-admin-market-maker';
 import type { AdminMarketMaker, AdminMarketMakerMetricsListItem as Row } from '@/lib/api';
 import { CONTROL_LABEL } from '@/lib/market-maker-controls';
 import {
@@ -174,7 +175,12 @@ export function consoleDialogState(
   current: Row | null | undefined,
   detail: AdminMarketMaker | undefined,
   base: AdminMarketMaker | undefined,
+  acknowledged?: string,
 ) {
+  const selected = target.row.runtime?.controlGeneration;
+  if (acknowledged && (!selected || BigInt(selected) < BigInt(acknowledged))) {
+    return { snapshot: undefined, base: undefined };
+  }
   const checked =
     current === null ? undefined : consoleSnapshot(target, current ?? target.row, detail ?? base);
   const snapshot = current && detail ? checked : undefined;
@@ -192,22 +198,44 @@ export function consoleDetailState(query: {
   return { failed, ready: query.isFetchedAfterMount && !failed };
 }
 
+type ConsoleRead = {
+  fetchStatus: FetchStatus;
+  refetch: (options: RefetchOptions) => Promise<unknown>;
+};
+
+// Replacing an automatic retry clears failureCount before any new response
+// arrives. Let both reads finish, including retries paused while offline.
+export function consoleRetry(list: ConsoleRead, detail: ConsoleRead) {
+  const busy = list.fetchStatus !== 'idle' || detail.fetchStatus !== 'idle';
+  return {
+    busy,
+    retry: () => {
+      if (busy) return;
+      void list.refetch({ cancelRefetch: false });
+      void detail.refetch({ cancelRefetch: false });
+    },
+  };
+}
+
 export function ConsoleActionDialog({
+  operator,
   target,
   current,
   query,
+  list,
   close,
   deny,
-  refresh,
 }: {
+  operator: string;
   target: ConsoleTarget;
   current: Row | null | undefined;
   query: ReturnType<typeof useAdminMarketMaker>;
+  list: ConsoleRead;
   close: () => void;
   deny: () => void;
-  refresh: () => void;
 }) {
   const { row, action } = target;
+  const acknowledged = useConsoleGeneration(operator, row.marketId);
   const { failed, ready } = consoleDetailState(query);
   const [held, setHeld] = useState<AdminMarketMaker>();
   const { snapshot, base } = consoleDialogState(
@@ -215,12 +243,10 @@ export function ConsoleActionDialog({
     current,
     ready ? query.data : undefined,
     held,
+    acknowledged,
   );
   if (base !== held) setHeld(base);
-  const retry = () => {
-    refresh();
-    void query.refetch();
-  };
+  const { busy, retry } = consoleRetry(list, query);
   const notice = (
     <>
       <Text fontWeight="semibold" overflowWrap="anywhere" data-testid="maker-console-target">
@@ -229,13 +255,7 @@ export function ConsoleActionDialog({
       {(!current || failed) && (
         <Stack>
           <Text role="alert">{copy.makerControlsReadFailed}</Text>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={query.isFetching}
-            onClick={retry}
-          >
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={retry}>
             {copy.retry}
           </Button>
         </Stack>
@@ -263,7 +283,7 @@ export function ConsoleActionDialog({
       >
         {notice}
         {ready && current && (
-          <Button type="button" variant="outline" onClick={retry}>
+          <Button type="button" variant="outline" disabled={busy} onClick={retry}>
             {copy.retry}
           </Button>
         )}

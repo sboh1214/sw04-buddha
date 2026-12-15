@@ -26,6 +26,7 @@ import {
   consoleActions,
   consoleDetailState,
   consoleDialogState,
+  consoleRetry,
   consoleSnapshot,
 } from './console-actions';
 
@@ -238,6 +239,46 @@ describe('bot console (#428)', () => {
     },
   );
 
+  it('never replaces an automatic list retry from an otherwise idle detail dialog', async () => {
+    const client = new QueryClient();
+    const queryKey = makerMetricsListKey(operator);
+    const next = Promise.withResolvers<Row[]>();
+    const read = vi
+      .fn<() => Promise<Row[]>>()
+      .mockRejectedValueOnce(new ApiError(503, undefined))
+      .mockReturnValueOnce(next.promise);
+    client.setQueryData(queryKey, [row]);
+    const observer = new QueryObserver(client, {
+      queryKey,
+      queryFn: read,
+      retry: 1,
+      retryDelay: 0,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    const detail = { fetchStatus: 'idle' as const, refetch: vi.fn(() => Promise.resolve(maker)) };
+    try {
+      const initial = consoleRetry(observer.getCurrentResult(), detail);
+      const pending = observer.refetch();
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      const blocked = consoleRetry(observer.getCurrentResult(), detail);
+      expect(blocked.busy).toBe(true);
+      blocked.retry();
+      expect(detail.refetch).not.toHaveBeenCalled();
+      // Even an already-dispatched click must join the pending read.
+      initial.retry();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().failureCount).toBe(1);
+      next.resolve([row]);
+      const success = await pending;
+      expect(success.failureCount).toBe(0);
+      expect(consoleRetry(success, detail).busy).toBe(false);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
   it('blocks confirmation while a detail refresh retries over a good response', async () => {
     const client = new QueryClient();
     const retry = Promise.withResolvers<AdminMarketMaker>();
@@ -386,6 +427,21 @@ describe('bot console (#428)', () => {
     }
     const legacy = { ...row, operation: undefined, operationControlGeneration: undefined };
     expect(consoleSnapshot({ row: legacy, action: 'stop' }, legacy, marketMaker)).toBeDefined();
+  });
+
+  it('discards matching pre-commit detail and list responses after an acknowledged control change', () => {
+    const target = { row, action: 'trial' as const };
+    expect(consoleDialogState(target, row, maker, maker, '1')).toEqual({
+      snapshot: maker,
+      base: maker,
+    });
+    for (const ack of ['2', '9007199254740994']) {
+      expect(consoleDialogState(target, row, maker, maker, ack)).toEqual({
+        snapshot: undefined,
+        base: undefined,
+      });
+      expect(consoleDialogState(target, undefined, undefined, maker, ack).base).toBeUndefined();
+    }
   });
 
   it('pins the legacy generation even after a stop/resume restores the same state', () => {
