@@ -110,6 +110,7 @@ export const seriesPlanSchema = z
       'invalid_input',
       'budget_blocked',
       'running',
+      'unavailable',
       'succeeded',
       'invalid_response',
       'provider_error',

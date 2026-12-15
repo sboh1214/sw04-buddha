@@ -2,7 +2,10 @@ import {
   CATEGORY_SLUG_MAX,
   CATEGORY_SLUG_PATTERN,
   INT4_MAX,
-  isFeedCredentialParam,
+  reviewedGenerationText,
+  hasGenerationPhone,
+  hasGenerationCredential,
+  seriesPlanText,
   isSportsText,
   issueDraftCandidateSchema,
   normalizeIssueDraftText,
@@ -78,8 +81,8 @@ export const classificationSchema = z.object({
         .replaceAll(/[\p{Cf}\p{Quotation_Mark}\\]/gu, '');
       if (
         !/@|%[\da-f]{2}/iu.test(decoded) &&
-        !credential.test(decoded) &&
-        !hasPhone(decoded.replaceAll(/(?<=[\d)])[+/]/gu, ' '))
+        !hasGenerationCredential(decoded) &&
+        !hasGenerationPhone(decoded.replaceAll(/(?<=[\d)])[+/]/gu, ' '))
       )
         return publicUrl(url).href;
     } catch {
@@ -109,50 +112,15 @@ const classificationAnswer = answerSchema.extend({
   sameQuestionMarketId: z.uuid().nullable(),
 });
 export type ClassificationResult = z.infer<typeof classificationAnswer>;
-// #440. Even a wider database row cannot add IDs, background, notes, links,
-// operator attributes or unversioned opening times to the actual message.
-// Vetted free text can still contain a pasted URL, credential or contact
-// detail. Reject the entire input rather than reviewing a rewritten version.
-const linkOrContact = /(?:https?|ftp|mailto|tel)\s*:|www[.。]|@/iu;
-const bareAddress =
-  /\/\/|[\p{L}\d][.。](?:[a-z]{2,63}(?![a-z\d-])|xn--[a-z\d-]+|한국)|(?:\d{1,3}\.){3}\d{1,3}|\[[a-f\d:]*::[a-f\d:]*\]|\blocalhost\b/iu;
-const credential = /(?:authorization|비밀번호|인증키)\s*[:=]|bearer\s+\S|sk-(?:ant|proj)-/iu;
-const phone = /(?:^|\D)(?:0|\+82 ?(?:0 ?)?)(?:1[016789]|2|[3-6]\d|70) ?\d{3,4} ?\d{4}(?!\d)/u;
-function hasPhone(text: string): boolean {
-  const digits = text.replaceAll(/[()]/gu, '').replaceAll(/[.\s\p{Pd}−]+/gu, ' ');
-  return phone.test(digits);
-}
-const reviewedText = publicText.refine((value) => {
-  // Inspect a copy only. Handle quoted JSON keys, escaped quotes, URL-encoded
-  // text and full-width variants, without recursively decoding arbitrary input.
-  let text = value;
-  for (let depth = 0; ; depth++) {
-    text = text.normalize('NFKC').replaceAll(/[\p{Cf}\p{Quotation_Mark}\\]/gu, '');
-    if (!/%[\da-f]{2}/iu.test(text)) break;
-    if (depth === 3) return false;
-    try {
-      text = text.replaceAll(/(?:%[\da-f]{2})+/giu, (encoded) => decodeURIComponent(encoded));
-    } catch {
-      return false;
-    }
-  }
-  if (linkOrContact.test(text) || bareAddress.test(text) || credential.test(text)) return false;
-  // Query fragments and pasted JSON fields can contain a feed credential
-  // without its host. Use the collector's parameter names and suffix rules.
-  for (const [, name] of text.matchAll(/(?<![a-z\d_-])([a-z\d_-]+)\s*[:=]/giu)) {
-    if (name && isFeedCredentialParam(name)) return false;
-  }
-  return !hasPhone(text);
-});
 const semanticInput = z.object({
-  title: reviewedText,
-  yesCondition: reviewedText,
-  noCondition: reviewedText,
+  title: reviewedGenerationText,
+  yesCondition: reviewedGenerationText,
+  noCondition: reviewedGenerationText,
   closeAt: z.iso.datetime(),
   eventDeadline: z.iso.datetime().nullable(),
   scheduledAnnouncementAt: z.iso.datetime().nullable(),
   scheduledJudgementAt: z.iso.datetime().nullable(),
-  judgementTimeZone: reviewedText.nullable(),
+  judgementTimeZone: reviewedGenerationText.nullable(),
 });
 const semanticAnswer = z.strictObject({
   warnings: z
@@ -160,10 +128,9 @@ const semanticAnswer = z.strictObject({
     .max(SEMANTIC_WARNINGS.length)
     .refine((warnings) => new Set(warnings).size === warnings.length),
 });
-const draftText = reviewedText.refine((value) => !isSportsText(value));
 const draftEvidence = classificationSchema
   .omit({ candidates: true, markets: true })
-  .extend({ title: draftText, body: draftText, source: draftText });
+  .extend({ title: seriesPlanText, body: seriesPlanText, source: seriesPlanText });
 type Usage = { inputTokens: number; outputTokens: number };
 export type ClaudeReply =
   | ({
@@ -409,7 +376,7 @@ const seriesAnswer = z.strictObject({
     .array(
       seriesIdeaSchema.refine((idea) =>
         [idea.name, idea.question, idea.cadence].every(
-          (value) => draftText.safeParse(value).success,
+          (value) => seriesPlanText.safeParse(value).success,
         ),
       ),
     )
@@ -418,9 +385,11 @@ const seriesAnswer = z.strictObject({
 });
 const weeklyInput = z.object({
   categories: requestSchema.shape.categories,
-  themes: z.array(draftText).max(12),
+  themes: z.array(seriesPlanText).max(12),
   events: z
-    .array(z.object({ title: draftText, startsAt: z.iso.datetime(), endsAt: z.iso.datetime() }))
+    .array(
+      z.object({ title: seriesPlanText, startsAt: z.iso.datetime(), endsAt: z.iso.datetime() }),
+    )
     .max(30),
   firstDate: z.iso.date(),
   through: z.iso.date(),
