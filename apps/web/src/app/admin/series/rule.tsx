@@ -188,7 +188,7 @@ export function RuleForm({
                   <NativeSelect.Indicator />
                 </NativeSelect.Root>
               </Field.Root>
-              <Field.Root required invalid={!!errors.themeId}>
+              <Field.Root required invalid={!!errors.themeId} disabled={!themes.data}>
                 <Field.Label>{labels.theme}</Field.Label>
                 {themes.isLoadingError && (
                   <Alert.Root status="error" role="alert">
@@ -207,7 +207,7 @@ export function RuleForm({
                 {refreshFailed(themes) && (
                   <SeriesRefreshWarning retry={() => void themes.refetch()} />
                 )}
-                <NativeSelect.Root disabled={!themes.data}>
+                <NativeSelect.Root>
                   <NativeSelect.Field {...register('themeId')} data-testid="series-themeId">
                     <option value="">{labels.select}</option>
                     {themes.data?.pages

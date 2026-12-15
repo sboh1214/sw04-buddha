@@ -5,9 +5,11 @@ import { uuidParamSchema, type SeriesDetail, type SeriesOccurrence } from '@budd
 import NextLink from 'next/link';
 import { useState } from 'react';
 import { copy } from '@/copy';
-import { useAdminCalendar } from '@/hooks/use-admin-calendar';
-import { useAdminSources } from '@/hooks/use-admin-collection';
+import { ADMIN_CALENDAR_KEY, useAdminCalendar } from '@/hooks/use-admin-calendar';
+import { ADMIN_SOURCES_KEY, useAdminSources } from '@/hooks/use-admin-collection';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
 import {
+  seriesDetailKey,
   useAdminSeriesDetail,
   useSeriesWrite,
   useSeriesMarket,
@@ -52,7 +54,14 @@ function Detail({ account, id }: { account: string; id: string }) {
     return <SeriesAlert message={writeError(save.error)} retry={() => window.location.reload()} />;
   if (isApiError(read.error, 'NOT_FOUND')) return <SeriesAlert message={labels.missing} />;
   return (
-    <SeriesReads account={account} queries={[read, calendar, sources]}>
+    <SeriesReads
+      account={account}
+      queries={[
+        [seriesDetailKey(account, id), read],
+        [ADMIN_CALENDAR_KEY, calendar],
+        [ADMIN_SOURCES_KEY, sources],
+      ]}
+    >
       {read.data && calendar.data && sources.data && (
         // A successful write or another operator's update retires the previous revision's controls.
         <Workspace
@@ -89,7 +98,10 @@ function Workspace({
   const review = editor?.kind === 'review' ? occurrences.find((row) => row.id === editor.id) : null;
   // A refusal on the review read also hides the cached series and all other controls.
   const market = useSeriesMarket(review?.marketId);
-  const denied = useSeriesDenial(account, review ? [market] : []);
+  const denied = useSeriesDenial(
+    account,
+    review?.marketId ? [[adminMarketKey(review.marketId), market]] : [],
+  );
   if (denied) return denied;
   const version = versions.find((entry) => entry.version === series.ruleVersion);
   if (!version) return <SeriesAlert message={copy.errUnknown} />;

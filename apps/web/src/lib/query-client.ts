@@ -1,6 +1,7 @@
 import {
   MutationCache,
   type Query,
+  type QueryKey,
   QueryCache,
   QueryClient,
   hashKey,
@@ -8,7 +9,7 @@ import {
   partialMatchKey,
   replaceEqualDeep,
 } from '@tanstack/react-query';
-import { type Market, type Me, type Order, type Position, isApiError } from './api';
+import { type ApiError, type Market, type Me, type Order, type Position, isApiError } from './api';
 import {
   type CommentPages,
   type PlacedCommentsOwner,
@@ -77,12 +78,35 @@ export function setResnapshotOwed(
   else resnapshotOwed.set(client, keys);
 }
 
+// A later transport failure replaces query.error while TanStack keeps the private
+// rows. Remember the refusal for this cache entry, even with no observers. A
+// successful server read clears it. A local setQueryData or a retry in flight
+// cannot reauthorize a read. Eviction drops the entry and its refusal together.
+const readRefusals = new WeakMap<object, ApiError>();
+
+export function readRefusal(client: QueryClient, queryKey: QueryKey) {
+  const query = client.getQueryCache().get(hashKey(queryKey));
+  return query && readRefusals.get(query);
+}
+
 function makeQueryClient() {
   const client: QueryClient = new QueryClient({
     // Tells a 더 보기's failure from every other the moment it lands, while the query still says
     // which fetch failed (`moreFailures` below).
     queryCache: new QueryCache({
+      onSuccess: (_, query) => {
+        readRefusals.delete(query);
+      },
       onError: (error, query) => {
+        if (
+          isApiError(error) &&
+          (error.status === 401 ||
+            error.status === 403 ||
+            error.code === 'FORBIDDEN' ||
+            error.code === 'UNAUTHENTICATED' ||
+            error.code === 'ONBOARDING_REQUIRED')
+        )
+          readRefusals.set(query, error);
         noteMoreFailure(error, query.state.fetchMeta);
         // A scheduled market may have returned to draft. Later network failures replace
         // the error, but only another public detail response can restore sharing. A socket

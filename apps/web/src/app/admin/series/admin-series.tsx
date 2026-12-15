@@ -3,12 +3,13 @@
 import { Badge, Card, Heading, HStack, Link, Stack, Text } from '@chakra-ui/react';
 import NextLink from 'next/link';
 import { copy } from '@/copy';
-import { useAdminSources } from '@/hooks/use-admin-collection';
-import { useAdminSeries, useSeriesWrite } from '@/hooks/use-admin-series';
-import { useAdminThemes } from '@/hooks/use-admin-themes';
+import { ADMIN_SOURCES_KEY, useAdminSources } from '@/hooks/use-admin-collection';
+import { seriesListKey, useAdminSeries, useSeriesWrite } from '@/hooks/use-admin-series';
+import { ADMIN_THEMES_KEY, useAdminThemes } from '@/hooks/use-admin-themes';
 import { useCategories } from '@/hooks/use-categories';
 import { calendarAccessError } from '@/lib/admin-calendar';
 import { formatKst } from '@/lib/datetime';
+import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
 import { SeriesAccess, SeriesAlert, SeriesReads, writeError } from './access';
 import { RuleForm } from './rule';
 import { labels } from './series-copy';
@@ -26,7 +27,15 @@ function List({ account }: { account: string }) {
   if (calendarAccessError(save.error))
     return <SeriesAlert message={writeError(save.error)} retry={() => window.location.reload()} />;
   return (
-    <SeriesReads account={account} queries={[list, categories, sources]} otherReads={[themes]}>
+    <SeriesReads
+      account={account}
+      queries={[
+        [seriesListKey(account), list],
+        [CATEGORIES_QUERY_KEY, categories],
+        [ADMIN_SOURCES_KEY, sources],
+      ]}
+      otherReads={[[ADMIN_THEMES_KEY, themes]]}
+    >
       {list.data && categories.data && sources.data && (
         <Stack gap="4" minW="0">
           <Heading size="lg" as="h3">
