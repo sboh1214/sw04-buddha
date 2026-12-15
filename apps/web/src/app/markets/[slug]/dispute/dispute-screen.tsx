@@ -306,7 +306,7 @@ function DisputeBody({
               <Alert.Description>{copy.disputeLoadFailed}</Alert.Description>
             </Alert.Content>
           </Alert.Root>
-          <Button size="sm" variant="outline" onClick={() => void standing.refetch()}>
+          <Button size="sm" variant="outline" onClick={() => void standing.retry()}>
             {copy.retry}
           </Button>
         </Stack>
