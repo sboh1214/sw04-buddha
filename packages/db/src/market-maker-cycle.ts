@@ -141,7 +141,10 @@ export async function runMarketMakerCycle(
         if (actual.kind !== 'ready') throw new Error('MM assets changed before reservation');
         await storeMarketMakerReservation(tx, actual);
         // Only actual exposure at commit can trigger a new stop (#415).
-        if (checkedBudget !== null) await lossBudgetRoom(tx, checkedBudget);
+        if (checkedBudget !== null) {
+          const room = await lossBudgetRoom(tx, checkedBudget);
+          if (reason === 'loss_budget_limit' && room === 0n) reason = 'loss_budget';
+        }
       }
       const recorded = await recordMarketMakerRun(tx, {
         ...context,

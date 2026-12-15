@@ -77,6 +77,21 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
     });
   }
 
+  it('refuses a done marker when the corresponding holdings have not been paid', async () => {
+    const { marketId } = await holding('YES');
+    await t.db
+      .update(marketSettlementSteps)
+      .set({
+        status: 'done',
+        attempts: 1,
+        completedAt: new Date(),
+      })
+      .where(
+        and(eq(marketSettlementSteps.marketId, marketId), eq(marketSettlementSteps.step, 'coin')),
+      );
+    expect(await total()).toBeNull();
+  });
+
   it('moves VOID from reserved to realized at Coin payment, retaining other unpaid holdings and ignoring gains', async () => {
     expect(await total()).toEqual({ realized: 0n, reserved: 0n });
     const closed = await holding('closed');

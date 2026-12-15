@@ -8,7 +8,7 @@ import {
 import { desc, sql } from 'drizzle-orm';
 import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
-import { marketMakerLossTotal } from './market-maker-reservation-total.js';
+import { marketMakerLossAssessment } from './market-maker-reservation-total.js';
 import { getReleaseSettings } from './release-settings.js';
 import { marketMakerLossBudgetEvents as events } from './schema/index.js';
 
@@ -46,18 +46,17 @@ export async function lockMarketMakerLimits(
 /** #415. Read the entire loss in a new statement after the growth lock.
  * Before replacing quotes count the market's original reservation, even
  * when some of its orders have since expired within this transaction.
- * Return zero for a persistent stop or an inconsistent book, and otherwise
+ * Return zero for a persistent stop, null for an incomplete assessment and otherwise
  * the additional worst loss a marked market can take on. */
 export async function lossBudgetRoom(
   tx: Tx,
   budgetCoin: bigint,
   replacing?: { marketId: string; before: bigint },
   increaseId?: string,
-): Promise<bigint> {
+): Promise<bigint | null> {
   const [last] = await tx.select().from(events).orderBy(desc(events.id)).limit(1);
   if (last?.stopped && (!increaseId || budgetCoin <= last.budgetCoin)) return 0n;
-  const total = await marketMakerLossTotal(tx, replacing?.marketId);
-  if (!total) return 0n;
+  const total = await marketMakerLossAssessment(tx, replacing?.marketId);
   const realizedCoin = total.realized;
   const reservedCoin = total.reserved + (replacing?.before ?? 0n);
   const room = budgetCoin - realizedCoin - reservedCoin;
@@ -69,6 +68,7 @@ export async function lossBudgetRoom(
         eventKey: `loss:${randomUUID()}`,
         urgency: 'urgent',
         params: {
+          ...(total.complete ? {} : { partial: true }),
           budgetCoin: budgetCoin.toString(),
           realizedCoin: realizedCoin.toString(),
           reservedCoin: reservedCoin.toString(),
@@ -78,6 +78,7 @@ export async function lossBudgetRoom(
     }
     return 0n;
   }
+  if (!total.complete) return null;
   if (last?.stopped && increaseId) {
     await tx.insert(events).values({ ...amounts, stopped: false, changeId: increaseId });
   }
@@ -86,9 +87,12 @@ export async function lossBudgetRoom(
 
 /** Every initial allocation counts, even if the market lacks the M15 mark.
  * The treasury lock separately protects market count and capital (#413). */
-export async function lossBudgetBlocksFunding(tx: Tx, registry = RELEASE_SETTINGS) {
+export async function lossBudgetFundingHold(tx: Tx, registry = RELEASE_SETTINGS) {
   const { lossBudget } = await lockMarketMakerLimits(tx, registry, false);
-  return lossBudget !== null && (await lossBudgetRoom(tx, lossBudget)) === 0n;
+  if (lossBudget === null) return null;
+  const room = await lossBudgetRoom(tx, lossBudget);
+  if (room === null) return 'funds_inconsistent' as const;
+  return room === 0n ? ('loss_budget' as const) : null;
 }
 
 /** Called in the setting writer's transaction, under the exclusive key

@@ -23,6 +23,7 @@
 --                   locked_coin, ledger_coin and updated_at only, its rows opened by a trigger;
 --                   release_settings, approval_requests, start_grants, start_grant_numbers,
 --                   themes, theme_notices, market_pauses, market_disputes, orders, reconciliation_holds,
+--                   market_maker_loss_budget_events: append only (stops and releases).
 --                   market_maker_runtime, market_maker_open_attempts, market_maker_reservations: no DELETE —
 --                   approval_requests' retention goes through a SECURITY DEFINER function, 0044,
 --                   market_disputes' empties a row in place; market_searches,
@@ -60,7 +61,7 @@
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108, 0109, 0110, 0111, 0112, 0113, 0115),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108, 0109, 0110, 0111, 0112, 0113, 0115, 0116),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';

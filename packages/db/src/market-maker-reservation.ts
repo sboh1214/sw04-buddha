@@ -68,7 +68,8 @@ async function allowance(
   // Legacy markets participate in both totals and can exhaust a budget,
   // but only marked quotes are constrained (ADR-0215 I-13).
   let ceiling = requested;
-  let constrained: 'loss_budget' | 'reservation_limit' | 'reservation_unavailable' | null = null;
+  let constrained: 'loss_budget_limit' | 'reservation_limit' | 'reservation_unavailable' | null =
+    null;
   if (marked && reservedLimit !== null) {
     const other = await otherReservedLoss(tx, snapshot.marketId, snapshot.ownerId);
     const room = other === null ? before : reservedLimit - other;
@@ -79,9 +80,18 @@ async function allowance(
   }
   if (lossBudget !== null) {
     const room = await lossBudgetRoom(tx, lossBudget, { marketId: snapshot.marketId, before });
-    if (marked && before + room < requested && before + room <= ceiling) {
+    if (marked && room === null) {
+      ceiling = before;
+      constrained = 'reservation_unavailable';
+    } else if (
+      marked &&
+      room !== null &&
+      before + room < requested &&
+      before + room <= ceiling &&
+      constrained !== 'reservation_unavailable'
+    ) {
       ceiling = before + room;
-      constrained = 'loss_budget';
+      constrained = 'loss_budget_limit';
     }
   }
   return { ceiling, lossBudget, constrained };
