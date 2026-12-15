@@ -44813,6 +44813,9 @@
                     "unexpected_settlement_records",
                     "pair_ledger",
                     "settled_live_orders",
+                    "post_close_fill",
+                    "duplicate_active_strategy",
+                    "duplicate_payout",
                     "ledger_account_missing",
                     "supply_balance",
                     "supply_ledger_copy"
@@ -47234,6 +47237,21 @@
               "group": {
                 "type": "string",
                 "enum": [
+                  "reconciliation"
+                ]
+              }
+            },
+            "required": [
+              "group"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string",
+                "enum": [
                   "bot_operation"
                 ]
               },
@@ -47462,6 +47480,8 @@
           "claude",
           "intake_open",
           "intake_close",
+          "auto_pause_enable",
+          "auto_pause_disable",
           "undecided_stop",
           "undecided_loosens",
           "undecided_blocks",

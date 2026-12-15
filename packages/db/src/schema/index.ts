@@ -71,6 +71,7 @@ export * from './watchlist.js';
 export * from './write-limits.js';
 export * from './position-settlements.js';
 export * from './reconciliation.js';
+export * from './maker-watch.js';
 export * from './reconciliation-corrections.js';
 export * from './market-conflicts.js';
 export * from './market-liquidity-versions.js';

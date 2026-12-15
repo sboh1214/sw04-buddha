@@ -89,6 +89,13 @@ export function classifyReleaseSettingChange(
   }
   if (rule.group === 'observation') return classified('observation');
   if (rule.group === 'bot_operation') return classified('bot_operation');
+  if (rule.group === 'reconciliation') {
+    return classified(
+      after.status !== 'undecided' && after.value === true
+        ? 'auto_pause_enable'
+        : 'auto_pause_disable',
+    );
+  }
   if (rule.group === 'order_intake') {
     return classified(
       after.status !== 'undecided' && after.value === true ? 'intake_open' : 'intake_close',

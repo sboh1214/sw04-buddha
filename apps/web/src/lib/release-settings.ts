@@ -368,6 +368,7 @@ export function releaseSettingApprovalSummary(rule: ReleaseSettingApprovalRule):
   if (rule.group === 'bot_operation') return copy.adminReleaseSettingRuleBotOperation;
   if (rule.group === 'claude') return copy.adminReleaseSettingRuleClaude;
   if (rule.group === 'order_intake') return copy.adminReleaseSettingRuleIntake;
+  if (rule.group === 'reconciliation') return copy.adminReleaseSettingRuleAutoPause;
   if (rule.group === 'retention') return copy.adminReleaseSettingRuleRetention;
   if (rule.stage !== undefined) return copy.adminReleaseSettingRuleStage;
   if (rule.undecided === 'block') return copy.adminReleaseSettingRuleDisputeWindow;
@@ -386,6 +387,8 @@ export const RELEASE_SETTING_BASIS_TEXT: Readonly<Record<ReleaseSettingChangeBas
   claude: copy.adminReleaseSettingBasisClaude,
   intake_open: copy.adminReleaseSettingBasisIntakeOpen,
   intake_close: copy.adminReleaseSettingBasisIntakeClose,
+  auto_pause_enable: copy.adminReleaseSettingBasisAutoPauseEnable,
+  auto_pause_disable: copy.adminReleaseSettingBasisAutoPauseDisable,
   undecided_stop: copy.adminReleaseSettingBasisUndecidedStop,
   undecided_loosens: copy.adminReleaseSettingBasisUndecidedLoosens,
   undecided_blocks: copy.adminReleaseSettingBasisUndecidedBlocks,

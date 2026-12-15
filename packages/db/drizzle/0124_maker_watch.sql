@@ -1,0 +1,253 @@
+CREATE TABLE "maker_watch_baseline" (
+	"market_id" uuid NOT NULL,
+	"code" text NOT NULL,
+	"detail" text NOT NULL,
+	"delta" text NOT NULL,
+	"last_result_id" bigint NOT NULL,
+	CONSTRAINT "maker_watch_baseline_market_id_code_detail_pk" PRIMARY KEY("market_id","code","detail")
+);
+--> statement-breakpoint
+CREATE TABLE "maker_watch_evidence" (
+	"market_id" uuid NOT NULL,
+	"kind" text NOT NULL,
+	"record_id" bigint NOT NULL,
+	CONSTRAINT "maker_watch_evidence_market_id_kind_record_id_pk" PRIMARY KEY("market_id","kind","record_id"),
+	CONSTRAINT "maker_watch_evidence_kind" CHECK ("maker_watch_evidence"."kind" IN ('postCloseFill','duplicatePayout','duplicateStrategy'))
+);
+--> statement-breakpoint
+ALTER TABLE "orders" ADD COLUMN "maker_strategy" text;--> statement-breakpoint
+ALTER TABLE "maker_watch_baseline" ADD CONSTRAINT "maker_watch_baseline_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "maker_watch_evidence" ADD CONSTRAINT "maker_watch_evidence_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "ledger_entries_market_payout_idx" ON "ledger_entries" USING btree ("market_id","to_account_id","id") WHERE "ledger_entries"."type"='SETTLEMENT_PAYOUT';--> statement-breakpoint
+CREATE INDEX "orders_other_strategy_live_idx" ON "orders" USING btree ("market_id") WHERE "orders"."status" IN ('open', 'partially_filled') AND "orders"."maker_strategy" <> 'pool';
+--> statement-breakpoint
+-- #423. The DDL transaction is the boundary, never a producer's created_at.
+-- The application reads the evidence but cannot edit, add or clear it.
+REVOKE INSERT, UPDATE, DELETE ON maker_watch_baseline, maker_watch_evidence FROM buddha_app;
+--> statement-breakpoint
+-- Today's server has one strategy. A new server writer must identify its
+-- pool, never a user, version, cycle, quote level, side or order id. Pre-0124
+-- maker orders have no stamp and are read as the same default pool.
+CREATE FUNCTION orders_stamp_maker_strategy() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF TG_OP='UPDATE' THEN
+    IF NEW.maker_strategy IS DISTINCT FROM OLD.maker_strategy THEN
+      RAISE EXCEPTION 'maker strategy is immutable'
+        USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+    END IF;
+    -- Normal updates already hold the market. Do not wait behind a
+    -- concurrent intake while holding an order row in the opposite order.
+    IF OLD.status IN ('open','partially_filled') AND NEW.status NOT IN ('open','partially_filled')
+      AND (OLD.maker_strategy IS NOT NULL OR EXISTS (
+        SELECT 1 FROM "user" u WHERE u.id=OLD.user_id AND u.account_type='market_maker'))
+      AND NOT pg_try_advisory_xact_lock(hashtext(OLD.market_id::text)) THEN
+      RAISE EXCEPTION 'market busy during maker order termination' USING ERRCODE='lock_not_available';
+    END IF;
+  ELSIF EXISTS (SELECT 1 FROM "user" u WHERE u.id=NEW.user_id AND u.account_type='market_maker') THEN
+    NEW.maker_strategy:=coalesce(NEW.maker_strategy,'pool');
+    IF NEW.maker_strategy !~ '^[a-z][a-z0-9_-]{0,63}$' THEN
+      RAISE EXCEPTION 'invalid maker strategy'
+        USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+    END IF;
+    IF NEW.status IN ('open','partially_filled') THEN
+      PERFORM pg_advisory_xact_lock(hashtext(NEW.market_id::text));
+    END IF;
+  ELSIF NEW.maker_strategy IS NOT NULL THEN
+    RAISE EXCEPTION 'only maker orders have a strategy'
+      USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER orders_stamp_maker_strategy BEFORE INSERT OR UPDATE OF maker_strategy,status ON orders
+  FOR EACH ROW EXECUTE FUNCTION orders_stamp_maker_strategy();
+--> statement-breakpoint
+-- Capture the transition from one to two live origins. Even short-lived
+-- overlaps remain evidence after expiry, cancellation or recovery. An
+-- AFTER trigger ignores a replay skipped by ON CONFLICT DO NOTHING.
+CREATE FUNCTION maker_watch_strategy() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  observed_at timestamptz(3):=clock_timestamp();
+  first_origin text;
+  last_origin text;
+BEGIN
+  IF NEW.expires_at<=observed_at THEN RETURN NULL; END IF;
+  -- The single-pool path probes only the sparse other-strategy index.
+  IF NEW.maker_strategy='pool' AND NOT EXISTS (
+    SELECT 1 FROM orders o WHERE o.market_id=NEW.market_id
+      AND o.status IN ('open','partially_filled') AND o.maker_strategy<>'pool'
+      AND (o.expires_at IS NULL OR o.expires_at>observed_at)
+  ) THEN RETURN NULL; END IF;
+  -- AFTER ROW can see later rows of this statement. Count earlier
+  -- arrivals and committed orders only. Concurrent direct inserts can
+  -- allocate sequence values before they reach the market lock.
+  SELECT min(coalesce(o.maker_strategy,'pool')),max(coalesce(o.maker_strategy,'pool'))
+    INTO first_origin,last_origin FROM orders o
+    WHERE o.market_id=NEW.market_id AND o.user_id=NEW.user_id
+      AND o.status IN ('open','partially_filled') AND o.id<>NEW.id
+      AND (o.expires_at IS NULL OR o.expires_at>observed_at)
+      AND (o.arrival_seq<NEW.arrival_seq OR NOT market_maker_control_current_write(o.xmin));
+  IF first_origin=last_origin AND first_origin<>NEW.maker_strategy THEN
+    INSERT INTO maker_watch_evidence(market_id,kind,record_id)
+      VALUES (NEW.market_id,'duplicateStrategy',NEW.arrival_seq);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION maker_watch_strategy() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+CREATE TRIGGER maker_watch_strategy AFTER INSERT ON orders FOR EACH ROW
+  WHEN (NEW.maker_strategy IS NOT NULL AND NEW.status IN ('open','partially_filled'))
+  EXECUTE FUNCTION maker_watch_strategy();
+--> statement-breakpoint
+-- The DB clock of execution (orders.ts, #120) precedes persistence of the
+-- individual legs. A valid intake can finish writing after close_at. Never
+-- compare that execution with wall time at INSERT or a later edited deadline.
+-- Actual early close leaves close_at alone, so also inspect the locked state.
+CREATE FUNCTION maker_watch_fill() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM markets m WHERE m.id=NEW.market_id AND
+    (NEW.created_at>=m.close_at OR m.status IN
+      ('closed','provisional','resolved','settling','settled','cancelled'))) THEN
+    INSERT INTO maker_watch_evidence(market_id,kind,record_id)
+      VALUES (NEW.market_id,'postCloseFill',NEW.id);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION maker_watch_fill() FROM PUBLIC, buddha_app;
+--> statement-breakpoint
+CREATE TRIGGER maker_watch_fill AFTER INSERT ON fills
+  FOR EACH ROW EXECUTE FUNCTION maker_watch_fill();
+--> statement-breakpoint
+-- A market has one settlement per holder and outcome. Its recipient's
+-- ledger chain serializes payouts. 0064 binds a valid positive claim to
+-- precisely market:judgement:owner:outcome. VOID legitimately credits the
+-- same account twice if both claims exist, even for equal amounts. Inspect
+-- the exact keys because position_settlements follows the ledger write.
+CREATE FUNCTION maker_watch_payout() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  is_void boolean;
+  prefix text;
+BEGIN
+  SELECT m.resolved_result='VOID',
+    m.id::text||':'||coalesce(m.judgement_version::text,'legacy')||':'||a.owner_id||':'
+    INTO is_void,prefix FROM markets m JOIN ledger_accounts a ON a.id=NEW.to_account_id
+    WHERE m.id=NEW.market_id;
+  IF EXISTS (SELECT 1 FROM ledger_entries e
+    WHERE e.type='SETTLEMENT_PAYOUT' AND e.market_id=NEW.market_id
+      AND e.to_account_id=NEW.to_account_id AND e.id<>NEW.id
+      AND (is_void AND (
+        (e.idempotency_key=prefix||'YES' AND NEW.idempotency_key=prefix||'NO')
+        OR (e.idempotency_key=prefix||'NO' AND NEW.idempotency_key=prefix||'YES')
+      )) IS NOT TRUE) THEN
+    INSERT INTO maker_watch_evidence(market_id,kind,record_id)
+      VALUES (NEW.market_id,'duplicatePayout',NEW.id);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION maker_watch_payout() FROM PUBLIC, buddha_app;
+--> statement-breakpoint
+CREATE TRIGGER maker_watch_payout AFTER INSERT ON ledger_entries
+  FOR EACH ROW WHEN (NEW.type='SETTLEMENT_PAYOUT') EXECUTE FUNCTION maker_watch_payout();
+--> statement-breakpoint
+-- One consistent source snapshot for #423 only. Existing #93 observations
+-- and holds are untouched. Save the signed variance of each failed check
+-- (actual - expected), not the amount on the account or a whole-market
+-- exemption. Remember the last old observation to recognize later repairs.
+-- Constant-size identities and a single aggregate pass over each book.
+WITH live AS (
+  SELECT market_id,user_id,outcome,side,qty-filled_qty AS remaining,protected_limit_price AS price
+  FROM orders WHERE status IN ('open','partially_filled')
+), buys AS (
+  SELECT market_id,user_id,sum(remaining::bigint*price) AS expected
+    FROM live WHERE side='buy' GROUP BY market_id,user_id
+), sells AS (
+  SELECT market_id,user_id,outcome,sum(remaining) AS expected
+    FROM live WHERE side='sell' GROUP BY market_id,user_id,outcome
+), entries AS (
+  SELECT account_id,sum(amount) AS total FROM (
+    SELECT from_account_id AS account_id,-amount_coin AS amount FROM ledger_entries
+    UNION ALL SELECT to_account_id,amount_coin FROM ledger_entries
+  ) x GROUP BY account_id
+), books AS (
+  SELECT a.id,a.kind,a.market_id,b.account_id IS NULL AS missing,
+    coalesce(b.available_coin,0)::numeric AS available,
+    coalesce(b.locked_coin,0)::numeric AS locked,coalesce(b.ledger_coin,0) AS carried,
+    coalesce(e.total,0) AS total,coalesce(o.expected,0) AS expected
+  FROM ledger_accounts a LEFT JOIN balances b ON b.account_id=a.id
+    LEFT JOIN entries e ON e.account_id=a.id
+    LEFT JOIN buys o ON a.kind='market_maker_funds' AND o.market_id=a.market_id AND o.user_id=a.owner_id
+  WHERE a.market_id IS NOT NULL
+), claims AS (
+  SELECT market_id,sum(qty) FILTER (WHERE outcome='YES') AS yes_qty,
+    sum(qty) FILTER (WHERE outcome='NO') AS no_qty
+  FROM positions GROUP BY market_id
+), capital AS (
+  SELECT market_id,sum(CASE WHEN type='PAIR_MINT_COLLATERAL' THEN amount_coin ELSE -amount_coin END) AS principal
+  FROM ledger_entries WHERE type IN ('PAIR_MINT_COLLATERAL','PAIR_BURN_RETURN') GROUP BY market_id
+), mismatches(market_id,code,detail,delta) AS (
+  SELECT market_id,'balance_missing',id::text,'missing' FROM books WHERE missing
+  UNION ALL
+  SELECT market_id,v.code,id::text,v.delta::text FROM books
+    CROSS JOIN LATERAL (VALUES
+      ('account_balance',available+locked-total),
+      ('account_ledger_copy',carried-total),
+      ('coin_lock',locked-expected)
+    ) v(code,delta) WHERE v.delta<>0
+  UNION ALL
+  SELECT market_id,'negative_coin',id::text||':'||v.field,v.amount::text FROM books
+    CROSS JOIN LATERAL (VALUES ('available',available),('locked',locked),('ledger',carried)) v(field,amount)
+    WHERE v.amount<0
+  UNION ALL
+  SELECT market_id,'contract_lock',user_id||':'||outcome::text,
+    (coalesce(p.locked_qty,0)-coalesce(s.expected,0))::text
+    FROM positions p FULL JOIN sells s USING (market_id,user_id,outcome)
+    WHERE coalesce(p.locked_qty,0)<>coalesce(s.expected,0)
+  UNION ALL
+  SELECT DISTINCT l.market_id,'market_maker_account_missing','','missing'
+    FROM live l WHERE NOT is_human_account(l.user_id) AND NOT EXISTS (
+      SELECT 1 FROM books b WHERE b.market_id=l.market_id AND b.kind='market_maker_funds')
+  UNION ALL
+  SELECT p.market_id,'closed_position_holder',p.user_id||':'||p.outcome::text,p.qty::text
+    FROM positions p LEFT JOIN profiles f ON f.user_id=p.user_id
+    WHERE p.qty>0 AND is_human_account(p.user_id) AND (f.user_id IS NULL OR f.closed_at IS NOT NULL)
+  UNION ALL
+  SELECT market_id,'empty_position_cost',user_id||':'||outcome::text,cost_basis_coin::text
+    FROM positions WHERE qty=0 AND cost_basis_coin<>0
+  UNION ALL
+  SELECT market_id,'retired_position',user_id||':'||outcome::text,qty::text
+    FROM positions WHERE settled AND (qty<>0 OR cost_basis_coin<>0 OR locked_qty<>0)
+  UNION ALL
+  SELECT m.id,v.code,'',v.delta::text FROM markets m
+    LEFT JOIN claims c ON c.market_id=m.id
+    LEFT JOIN capital e ON e.market_id=m.id
+    LEFT JOIN books b ON b.market_id=m.id AND b.kind='market_collateral'
+    CROSS JOIN LATERAL (VALUES
+      ('pair_supply',coalesce(c.no_qty,0)-coalesce(c.yes_qty,0)),
+      ('pair_collateral',coalesce(b.available+b.locked,0)-100*coalesce(c.yes_qty,0)::numeric),
+      ('pair_ledger',coalesce(e.principal,0)-100*coalesce(c.yes_qty,0)::numeric)
+    ) v(code,delta)
+    WHERE m.status NOT IN ('settling','settled') AND v.delta<>0
+  UNION ALL
+  SELECT s.market_id,'unexpected_settlement_records','',count(*)::text
+    FROM position_settlements s JOIN markets m ON m.id=s.market_id
+    WHERE m.status NOT IN ('settling','settled') GROUP BY s.market_id
+  UNION ALL
+  SELECT l.market_id,'settled_live_orders','',count(*)::text
+    FROM live l JOIN markets m ON m.id=l.market_id WHERE m.status='settled' GROUP BY l.market_id
+)
+INSERT INTO maker_watch_baseline (market_id,code,detail,delta,last_result_id)
+  SELECT x.market_id,x.code,x.detail,x.delta,
+    coalesce((SELECT max(r.id) FROM reconciliation_results r
+      WHERE r.target_key='market:'||x.market_id::text),0)
+  FROM mismatches x;

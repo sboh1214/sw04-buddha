@@ -107,6 +107,9 @@ export const orders = pgTable(
     /** #421. Immutable INSERT evidence for the first eligible trial quote only.
      * A resting order's mutable tuple version cannot establish its intake transaction. */
     trialInsertTxid: text(),
+    /** #423. Private strategy identity stamped only on maker orders. A historical
+     * maker row with no stamp belongs to the same pool as today's single strategy. */
+    makerStrategy: text(),
     /** Latest in-place renewal of a live bot order (#425). A fill never advances it. */
     renewedAt: timestampTz(),
     /** When it left the live states; null while it rests. */
@@ -116,6 +119,10 @@ export const orders = pgTable(
     // Per account, so one user's key can never collide with or probe another's (as payments).
     uniqueIndex('orders_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey),
     uniqueIndex('orders_arrival_seq_unique').on(t.arrivalSeq),
+    // Scheduled scans first look for any active origin outside the existing pool.
+    index('orders_other_strategy_live_idx')
+      .on(t.marketId)
+      .where(sql`${t.status} IN ${LIVE} AND ${t.makerStrategy} <> 'pool'`),
     // The book: a market's live orders in arrival order (the intake's read under the market lock).
     index('orders_market_live_idx')
       .on(t.marketId, t.arrivalSeq)

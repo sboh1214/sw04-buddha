@@ -869,6 +869,13 @@
       "when": 1797350605208,
       "tag": "0123_market_maker_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1797352237201,
+      "tag": "0124_maker_watch",
+      "breakpoints": true
     }
   ]
 }

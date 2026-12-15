@@ -10530,7 +10530,7 @@ export type components = {
             findings: {
                 actual: string;
                 /** @enum {string} */
-                code: "balance_missing" | "account_balance" | "account_ledger_copy" | "coin_lock" | "negative_coin" | "contract_lock" | "market_maker_account_missing" | "market_maker_recall" | "retired_position" | "closed_position_holder" | "empty_position_cost" | "settlement_books" | "pair_supply" | "pair_collateral" | "unexpected_settlement_records" | "pair_ledger" | "settled_live_orders" | "ledger_account_missing" | "supply_balance" | "supply_ledger_copy";
+                code: "balance_missing" | "account_balance" | "account_ledger_copy" | "coin_lock" | "negative_coin" | "contract_lock" | "market_maker_account_missing" | "market_maker_recall" | "retired_position" | "closed_position_holder" | "empty_position_cost" | "settlement_books" | "pair_supply" | "pair_collateral" | "unexpected_settlement_records" | "pair_ledger" | "settled_live_orders" | "post_close_fill" | "duplicate_active_strategy" | "duplicate_payout" | "ledger_account_missing" | "supply_balance" | "supply_ledger_copy";
                 detail?: string;
                 expected: string;
             }[];
@@ -10745,6 +10745,9 @@ export type components = {
             group: "order_intake";
         } | {
             /** @enum {string} */
+            group: "reconciliation";
+        } | {
+            /** @enum {string} */
             group: "bot_operation";
             /** @enum {string|null} */
             reduce: "lower" | "higher" | null;
@@ -10789,7 +10792,7 @@ export type components = {
             requestedBy: components["schemas"]["ReleaseSettingActor"] | null;
         };
         /** @enum {string} */
-        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "claude" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
+        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "claude" | "intake_open" | "intake_close" | "auto_pause_enable" | "auto_pause_disable" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
         ReleaseSettingChangeBody: {
             expectedAccountId: string;
             reason: string;

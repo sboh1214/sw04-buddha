@@ -61,6 +61,7 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   ['market.lead_close_gap', economic(null)],
   ['market.dispute_window', economic(null, 'block')],
   ['order.accepting', { group: 'order_intake' }],
+  ['reconciliation.auto_pause', { group: 'reconciliation' }],
   ['order.rate_limit', economic('lower', 'loosen')],
   ['order.price_protection_ticks', economic(null)],
   ['market_maker.default_budget_coin', economic(null)],
@@ -133,6 +134,7 @@ function twoValues(definition: ReleaseSettingDefinition): [unknown, unknown] {
       return ['claude-haiku-5-5', 'claude-opus-5-5'];
     case 'claude.enabled':
     case 'market_maker.use_planned_risk':
+    case 'reconciliation.auto_pause':
     case 'order.accepting':
       return [true, false];
     case 'market_maker.default_budget_coin':
@@ -180,7 +182,7 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 61 to the owner answers, in registry order', () => {
+  it('pins each of the 64 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
@@ -195,9 +197,10 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('observation'),
       count('retention'),
       count('order_intake'),
+      count('reconciliation'),
       count('bot_operation'),
       count('claude'),
-    ]).toEqual([22, 7, 9, 1, 19, 5]);
+    ]).toEqual([22, 7, 9, 1, 1, 19, 5]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {
@@ -246,6 +249,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       'bot_operation',
       'claude',
       'intake_close',
+      'auto_pause_enable',
       'undecided_stop',
       'enter_tightens',
       'stage_stop',
@@ -317,6 +321,23 @@ describe('classifyReleaseSettingChange, item by item (331-1…331-6)', () => {
       for (const result of [toUndecided, fromUndecided, raise, lower]) {
         expect(result).toEqual({ path: 'one_admin', basis: approval.group });
       }
+      return;
+    }
+    if (approval.group === 'reconciliation') {
+      // #423. A first false value and a reset from false both need a second admin.
+      for (const result of [fromUndecided, lower])
+        expect(result).toEqual({ path: 'one_admin', basis: 'auto_pause_enable' });
+      for (const result of [
+        toUndecided,
+        raise,
+        classify(definition, undefined, state('test', false)),
+        classify(definition, state('approved', false), UNDECIDED),
+      ])
+        expect(result).toEqual({ path: 'two_admin', basis: 'auto_pause_disable' });
+      expect(classify(definition, state('approved', false), state('proposal', false))).toEqual({
+        path: 'one_admin',
+        basis: 'status_only',
+      });
       return;
     }
     if (approval.group === 'order_intake') {

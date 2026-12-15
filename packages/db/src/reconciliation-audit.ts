@@ -14,6 +14,8 @@ import { isHumanAccountSql, isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
 import { checkMarketMakerRecallBooks } from './market-maker-recall.js';
+import { marketWatch } from './reconciliation-watch.js';
+import { makerWatchDueSql } from './maker-watch.js';
 import { transitionMarket } from './market-transitions.js';
 import { lockReconciliationUserKey } from './reconciliation-holds.js';
 import {
@@ -407,6 +409,9 @@ export async function runMarketReconciliation(
     sql`SELECT coalesce(max(id),0)::text AS cursor FROM ledger_entries WHERE market_id=${marketId}`,
   );
   const at = await clockTimestamp(tx);
+  const latest = await latestReconciliationResult(tx, reconciliationMarketKey(marketId));
+  const observation = await marketWatch(tx, marketId, at, findings, latest?.facts.watch);
+  findings.push(...observation.blocking);
   const result = await saveResult(tx, {
     scope: 'market',
     targetKey: reconciliationMarketKey(marketId),
@@ -419,6 +424,7 @@ export async function runMarketReconciliation(
     ledgerCursor: Number(cursorRows[0]!.cursor),
     findings,
     facts: {
+      watch: observation.watch,
       yesQty: String(yes),
       noQty: String(no),
       accounts: books.map(bookFacts),
@@ -506,6 +512,7 @@ export async function runMarketReconciliation(
     // #54 B′: what the owner's notices name; no audience read or input here (54-5).
     systemPause = { marketId, slug: market.slug, title: market.title, eventId, at };
   }
+  await observation.notify(result.id, systemPause !== null);
   return { result, hold: hold ?? null, statusEvent, systemPause };
 }
 
@@ -621,9 +628,27 @@ export async function selectDueMarketReconciliationIds(
 ): Promise<string[]> {
   const limit = options.limit ?? MARKET_SCAN_BATCH_MAX;
   const { rows } = await reader.execute<{ id: string }>(sql`SELECT m.id FROM markets m
-    LEFT JOIN LATERAL (SELECT r.id,r.passed,r.ledger_cursor,r.checked_at FROM reconciliation_results r
+    LEFT JOIN LATERAL (SELECT r.id,r.passed,r.ledger_cursor,r.checked_at,r.facts FROM reconciliation_results r
       WHERE r.target_key='market:'||m.id::text ORDER BY r.id DESC LIMIT 1) r ON true
     WHERE r.id IS NULL OR NOT r.passed OR EXISTS(SELECT 1 FROM ledger_entries e WHERE e.market_id=m.id AND e.id>r.ledger_cursor)
+      -- An unbacked order or a damaged account need not advance the
+      -- ledger cursor or even the timestamp on the corresponding balance.
+      OR EXISTS(SELECT 1 FROM ledger_accounts a LEFT JOIN balances b ON b.account_id=a.id
+        WHERE a.market_id=m.id AND (b.updated_at>r.checked_at OR b.account_id IS NULL
+          OR b.available_coin::numeric+b.locked_coin<>b.ledger_coin
+          OR (a.kind='market_maker_funds' AND b.locked_coin<>(
+            SELECT coalesce(sum(o.protected_limit_price::bigint*(o.qty-o.filled_qty)),0)
+            FROM orders o WHERE o.market_id=m.id AND o.user_id=a.owner_id AND o.side='buy'
+              AND o.status IN ('open','partially_filled')))))
+      OR EXISTS(SELECT 1 FROM positions p WHERE p.market_id=m.id AND p.updated_at>r.checked_at)
+      OR EXISTS(SELECT 1 FROM (
+          SELECT user_id,outcome,sum(qty-filled_qty) AS expected FROM orders
+          WHERE market_id=m.id AND status IN ('open','partially_filled') AND side='sell'
+          GROUP BY user_id,outcome
+        ) s FULL JOIN (
+          SELECT user_id,outcome,locked_qty FROM positions WHERE market_id=m.id AND locked_qty<>0
+        ) p USING(user_id,outcome) WHERE coalesce(p.locked_qty,0)<>coalesce(s.expected,0))
+      OR ${makerWatchDueSql(sql`m.id`, sql`r.facts`)}
     ORDER BY r.checked_at ASC NULLS FIRST,m.id LIMIT ${limit}`);
   return rows.map((row) => row.id);
 }

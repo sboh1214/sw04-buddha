@@ -34,6 +34,7 @@ import {
   MARKET_MAKER_PROTECTION_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   ORDER_ACCEPTING_SETTING,
+  RECONCILIATION_AUTO_PAUSE_SETTING,
   ORDER_RATE_LIMIT_SETTING,
   PRICE_ALERT_INTERVAL_SETTING,
   PRICE_ALERT_SETTINGS,
@@ -157,6 +158,7 @@ describe('release settings registry', () => {
       'market.dispute_window',
       // 주문 접수·주문 속도 제한·가격 보호 폭 표준값 (#119, ADR-0107 결정 1 #177 2·9항, 결정 3).
       'order.accepting',
+      'reconciliation.auto_pause',
       'order.rate_limit',
       'order.price_protection_ticks',
       'market_maker.default_budget_coin',
@@ -839,6 +841,22 @@ describe('release settings registry', () => {
     expect(disputeDeadlineOf(publishedAt, 1_440).toISOString()).toBe('2026-11-03T03:04:05.678Z');
   });
 
+  it('registers automatic pauses as a strict boolean with no default (#423)', () => {
+    const flag = RECONCILIATION_AUTO_PAUSE_SETTING;
+    expect(RELEASE_SETTINGS.get('reconciliation.auto_pause')).toBe(flag);
+    expect(readReleaseSetting(RELEASE_SETTINGS, flag, undefined)).toEqual({
+      key: flag.key,
+      status: 'undecided',
+      value: null,
+    });
+    for (const value of [true, false])
+      expect(readReleaseSetting(RELEASE_SETTINGS, flag, { status: 'test', value }).value).toBe(
+        value,
+      );
+    for (const value of [0, 1, 'true', 'false', null])
+      expect(flag.schema.safeParse(value).success).toBe(false);
+  });
+
   it('opens order intake only on a value of true, whatever the status (#119, the first boolean item)', () => {
     const accepts = (value: unknown) => ORDER_ACCEPTING_SETTING.schema.safeParse(value).success;
     expect(ORDER_ACCEPTING_SETTING).toMatchObject({ label: '주문 접수', unit: null });
@@ -965,6 +983,8 @@ describe('release settings registry', () => {
     // one adds it to M15_KEEPS_TODAY, never to the three — and a per-market or per-quote M15
     // rule reads it only for a market with the M15 운영 규칙 표시 (`runsM15Rules`).
     const M15_KEEPS_TODAY: readonly string[] = [
+      // #423: no additional pause while undecided. ADR-0119 remains in effect.
+      'reconciliation.auto_pause',
       // #411 (ADR-0235): read only when a marked version is saved; 미정 → no caps, today's plan.
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
@@ -998,6 +1018,7 @@ describe('release settings registry', () => {
       [...RELEASE_SETTINGS.keys()].filter((key) => !REGISTERED_BEFORE_M15_RULES.includes(key)),
     ).toEqual([...M15_KEEPS_TODAY]);
     expect([
+      RECONCILIATION_AUTO_PAUSE_SETTING.key,
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
       MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key,
       MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
