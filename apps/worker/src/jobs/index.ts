@@ -1,4 +1,4 @@
-import { type Db } from '@buddha/db';
+import { runSeriesSchedule, type Db } from '@buddha/db';
 import { type ObjectStorage } from '@buddha/storage';
 import {
   claudeGenerationJobDataSchema,
@@ -13,7 +13,12 @@ import { type Logger } from 'pino';
 import * as z from 'zod';
 import { runScheduledCollection } from '../collection/scheduled.js';
 import { runUrgentIssue } from '../collection/urgent.js';
-import { collectionScheduledAt, DEFAULT_JOB_OPTIONS, JOB_NAMES } from '../queues.js';
+import {
+  collectionScheduledAt,
+  DEFAULT_JOB_OPTIONS,
+  JOB_NAMES,
+  seriesScheduledAt,
+} from '../queues.js';
 import { type EnqueueFinalize } from '../market-jobs.js';
 import { type EnqueueMarketMaker } from '../market-maker-jobs.js';
 import { refreshMarketMaker, scanMarketMakers } from './market-maker.js';
@@ -377,6 +382,22 @@ export function createProcessor({ generation, ...context }: JobContext): Process
   };
   return async (job) => {
     // Keep the credential out of all other handlers, and reject misrouted jobs before dispatch.
+    if (job.queueName === 'stats' || job.name === JOB_NAMES.seriesScan) {
+      if (job.queueName !== 'stats' || job.name !== JOB_NAMES.seriesScan) {
+        throw new UnrecoverableError('Invalid series queue or job');
+      }
+      const scheduledAt = seriesScheduledAt(job);
+      if (!scheduledAt || !z.strictObject({}).safeParse(job.data).success) {
+        throw new UnrecoverableError('Invalid series.scan schedule or payload');
+      }
+      try {
+        await runSeriesSchedule(context.db, scheduledAt);
+        return {};
+      } catch {
+        // This local transaction can retry the same slot. Keep SQL and draft data out of Redis.
+        throw new Error('Series scan failed');
+      }
+    }
     if (job.queueName === 'generation' || job.name === JOB_NAMES.claudeGenerate) {
       if (job.queueName !== 'generation' || job.name !== JOB_NAMES.claudeGenerate) {
         throw new UnrecoverableError('Invalid generation queue or job');

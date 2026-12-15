@@ -225,6 +225,28 @@ export const reviewSeriesChangeBodySchema = z
   .meta({ id: 'ReviewSeriesChangeBody' });
 export type ReviewSeriesChangeBody = z.infer<typeof reviewSeriesChangeBodySchema>;
 
+export const seriesCalendarChangeSchema = z
+  .object({
+    eventId: z.uuid(),
+    eventUpdatedAt: z.iso.datetime(),
+    title: z.string(),
+    startsAt: z.iso.datetime(),
+    endsAt: z.iso.datetime(),
+    cancelled: z.boolean(),
+    compatible: z.boolean(),
+  })
+  .meta({ id: 'SeriesCalendarChange' });
+export type SeriesCalendarChange = z.infer<typeof seriesCalendarChangeSchema>;
+
+export const reviewSeriesCalendarBodySchema = z
+  .strictObject({
+    ...expected,
+    expectedCalendarUpdatedAt: instant,
+    reason: approvalReasonSchema.refine(plainText),
+  })
+  .meta({ id: 'ReviewSeriesCalendarBody' });
+export type ReviewSeriesCalendarBody = z.infer<typeof reviewSeriesCalendarBodySchema>;
+
 export const seriesSummarySchema = z
   .object({
     ...seriesFields,
@@ -251,6 +273,8 @@ export const seriesOccurrenceSchema = z
     ruleVersion: positiveInt,
     calendarEventId: z.uuid(),
     calendarUpdatedAt: z.iso.datetime(),
+    calendarChange: seriesCalendarChangeSchema.nullable(),
+    autoCreated: z.boolean(),
     marketId: z.uuid().nullable(),
     marketStatus: marketStatusSchema.nullable(),
     pendingRuleVersion: positiveInt.nullable(),

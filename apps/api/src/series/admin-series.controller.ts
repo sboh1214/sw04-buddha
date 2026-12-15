@@ -5,6 +5,7 @@ import {
   changeSeriesStateBodySchema,
   createSeriesBodySchema,
   createSeriesDraftBodySchema,
+  reviewSeriesCalendarBodySchema,
   reviewSeriesChangeBodySchema,
   seriesDetailSchema,
   seriesListSchema,
@@ -14,6 +15,7 @@ import {
   type ChangeSeriesStateBody,
   type CreateSeriesBody,
   type CreateSeriesDraftBody,
+  type ReviewSeriesCalendarBody,
   type ReviewSeriesChangeBody,
   type SeriesDetail,
   type SeriesList,
@@ -162,6 +164,24 @@ export class AdminSeriesController {
   ): Promise<SeriesDetail> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.series.createDraft(admin.id, id, occurrenceId, body.expectedRevision);
+  }
+
+  @Post(':id/occurrences/:occurrenceId/calendar-review')
+  @ApiOperation({
+    operationId: 'adminReviewSeriesCalendar',
+    summary: 'Acknowledge a changed calendar event without replacing confirmed market times',
+  })
+  @ApiData(seriesDetailSchema, 201)
+  @ApiErrors(...WRITE_ERRORS)
+  adminReviewSeriesCalendar(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Param('occurrenceId', { schema: uuidParamSchema }) occurrenceId: string,
+    @Body({ schema: reviewSeriesCalendarBodySchema }) body: ReviewSeriesCalendarBody,
+  ): Promise<SeriesDetail> {
+    const { expectedAccountId, ...fields } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.series.reviewCalendar(admin.id, id, occurrenceId, fields);
   }
 
   @Post(':id/occurrences/:occurrenceId/review')

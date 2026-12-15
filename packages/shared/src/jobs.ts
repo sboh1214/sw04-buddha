@@ -28,6 +28,8 @@ export const JOB_NAMES = {
   collectionScan: 'collection.scan',
   /** #443: a committed admin request. Never enqueue a link, keyword or article. */
   urgentIssue: 'issue.urgent',
+  /** #448: the local daily scan of confirmed series occurrences. */
+  seriesScan: 'series.scan',
   marketMakerRecall: 'market_maker.recall',
   marketMakerRefresh: 'market_maker.refresh',
   marketMakerScan: 'market_maker.scan',

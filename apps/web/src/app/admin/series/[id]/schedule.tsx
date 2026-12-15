@@ -47,7 +47,7 @@ const fields = ['targetStart', 'targetEnd', ...times] as const;
 type Fields = Record<(typeof fields)[number], string>;
 const local = (iso: string | null | undefined) => (iso ? calendarLocalTime(iso) : '');
 const kst = (iso: string) => local(iso).replace('T', ' ');
-const eventWindow = (event: AdminCalendarEvent) =>
+export const eventWindow = (event: Pick<AdminCalendarEvent, 'title' | 'startsAt' | 'endsAt'>) =>
   `${event.title} · ${kst(event.startsAt)} – ${kst(event.endsAt)} (KST)`;
 
 export function ScheduleSummary({
@@ -59,12 +59,17 @@ export function ScheduleSummary({
 }) {
   return (
     <Stack gap="1" fontSize="sm">
-      {event?.updatedAt === period.calendarUpdatedAt && <Text>{eventWindow(event)}</Text>}
-      {!period.marketId && event?.updatedAt !== period.calendarUpdatedAt && (
-        <Text color="fg.error" role="status">
-          {labels.staleEvent}
-        </Text>
+      {period.calendarChange && <Text fontWeight="semibold">{labels.occurrenceTimes}</Text>}
+      {!period.calendarChange && event?.updatedAt === period.calendarUpdatedAt && (
+        <Text>{eventWindow(event)}</Text>
       )}
+      {!period.marketId &&
+        !period.calendarChange &&
+        event?.updatedAt !== period.calendarUpdatedAt && (
+          <Text color="fg.error" role="status">
+            {labels.staleEvent} {labels.calendarBlocked}
+          </Text>
+        )}
       <SimpleGrid columns={{ base: 1, md: 2 }} gap="1">
         {times.map(
           (key) =>

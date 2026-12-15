@@ -8,8 +8,9 @@ import { ME_QUERY_KEY } from './use-me';
 // Assignments and internal notes stay under the admin-only query root.
 export const ADMIN_CALENDAR_KEY = ['admin', 'calendar'] as const;
 
-export function useAdminCalendar() {
+export function useAdminCalendar(options: { staleTime?: number } = {}) {
   return useQuery({
+    ...options,
     queryKey: ADMIN_CALENDAR_KEY,
     queryFn: async ({ signal }): Promise<AdminCalendarEvent[]> =>
       unwrap(await api.GET('/api/v1/admin/calendar', { signal })).data,

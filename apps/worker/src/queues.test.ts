@@ -60,6 +60,7 @@ describe('queues', () => {
       JOB_NAMES.marketFinalize,
     ]);
     expect(QUEUE_JOBS.audit).toEqual([JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit]);
+    expect(QUEUE_JOBS.stats).toEqual([JOB_NAMES.marketTraderCount, JOB_NAMES.seriesScan]);
     expect(QUEUE_JOBS.generation).toEqual([JOB_NAMES.claudeGenerate]);
     expect(QUEUE_JOBS.collection).toEqual([JOB_NAMES.collectionScan]);
     expect(QUEUE_JOBS.urgent).toEqual([JOB_NAMES.urgentIssue]);
@@ -168,8 +169,14 @@ describe('queues', () => {
       'retention-purge-daily',
       'collection-scan-day',
       'collection-scan-night',
+      'series-scan-daily',
     ]);
     const byId = Object.fromEntries(JOB_SCHEDULES.map((schedule) => [schedule.id, schedule]));
+    expect(byId['series-scan-daily']).toMatchObject({
+      queue: 'stats',
+      name: JOB_NAMES.seriesScan,
+      repeat: { pattern: '0 8 * * *', tz: 'Asia/Seoul' },
+    });
     expect(byId['market-maker-scan']).toEqual({
       id: 'market-maker-scan',
       queue: 'maker',

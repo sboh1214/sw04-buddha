@@ -289,6 +289,7 @@ describe.skipIf(!hasTestDb())('the time passing creates nothing (#142, integrati
       'claude.generate', // #432 selects categories only. No market write or schedule.
       'collection.scan', // #438, #441: collect sources and prepare drafts. No judgement.
       'issue.urgent', // #443: urgent input can also prepare a draft. No judgement.
+      'series.scan', // #448: creates drafts of confirmed occurrences. No judgement.
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',

@@ -62,8 +62,9 @@ export const QUEUE_JOBS: Record<QueueName, readonly JobName[]> = {
   ],
   maker: [JOB_NAMES.marketMakerRefresh, JOB_NAMES.marketMakerScan],
   audit: [JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit],
-  // Reserved: nothing schedules it — the intake keeps `markets.trader_count` (#121, ADR-0116).
-  stats: [JOB_NAMES.marketTraderCount],
+  // The daily local scan runs separately from market transitions and feed collection.
+  // market.trader_count stays reserved (#121, ADR-0116).
+  stats: [JOB_NAMES.marketTraderCount, JOB_NAMES.seriesScan],
   wallet: [JOB_NAMES.startGrantPay],
   media: [JOB_NAMES.mediaOrphanCleanup],
   community: [JOB_NAMES.communityRecordsPurge],
@@ -238,6 +239,12 @@ export const JOB_SCHEDULES = [
     name: JOB_NAMES.collectionScan,
     repeat: { pattern: '0 0-7,23 * * *', tz: 'Asia/Seoul' },
   },
+  {
+    id: 'series-scan-daily',
+    queue: 'stats',
+    name: JOB_NAMES.seriesScan,
+    repeat: { pattern: '0 8 * * *', tz: 'Asia/Seoul' },
+  },
 ] as const satisfies readonly {
   id: string;
   queue: QueueName;
@@ -250,9 +257,9 @@ export async function installJobSchedule(
   schedule: (typeof JOB_SCHEDULES)[number],
 ): Promise<void> {
   const { id, name, repeat } = schedule;
-  if (schedule.queue === 'collection') {
+  if (schedule.queue === 'collection' || name === JOB_NAMES.seriesScan) {
     // Upserting a cron scheduler replaces even a due, undelivered iteration.
-    // Preserve the original slot across restarts. The collector checks its age.
+    // Preserve the original slot across restarts for time-sensitive scans.
     const saved = await queue.getJobScheduler(id);
     if (saved?.name === name && saved.pattern === repeat.pattern && saved.tz === repeat.tz) {
       const pending = await queue.getJobs(['delayed', 'waiting']);
@@ -266,8 +273,11 @@ export async function installJobSchedule(
 
 /** BullMQ sets prevMillis to this iteration's scheduled time. The job timestamp
  * is its creation time and a worker may start it later than the original slot. */
-export function collectionScheduledAt(job: Pick<Job, 'repeatJobKey' | 'opts'>): Date | null {
-  const schedule = JOB_SCHEDULES.find((s) => s.queue === 'collection' && s.id === job.repeatJobKey);
+function scheduledAt(
+  job: Pick<Job, 'repeatJobKey' | 'opts'>,
+  name: typeof JOB_NAMES.collectionScan | typeof JOB_NAMES.seriesScan,
+): Date | null {
+  const schedule = JOB_SCHEDULES.find((s) => s.name === name && s.id === job.repeatJobKey);
   const opts: JobSchedulerJobOptions = job.opts;
   const millis = opts?.prevMillis;
   const repeat = opts?.repeat;
@@ -275,6 +285,7 @@ export function collectionScheduledAt(job: Pick<Job, 'repeatJobKey' | 'opts'>): 
     !schedule ||
     repeat?.pattern !== schedule.repeat.pattern ||
     repeat.tz !== schedule.repeat.tz ||
+    repeat.every !== undefined ||
     millis === undefined ||
     !Number.isSafeInteger(millis) ||
     millis <= 0 ||
@@ -283,6 +294,22 @@ export function collectionScheduledAt(job: Pick<Job, 'repeatJobKey' | 'opts'>): 
   )
     return null;
   return new Date(millis);
+}
+
+export function collectionScheduledAt(job: Pick<Job, 'repeatJobKey' | 'opts'>): Date | null {
+  return scheduledAt(job, JOB_NAMES.collectionScan);
+}
+
+export function seriesScheduledAt(job: Pick<Job, 'id' | 'repeatJobKey' | 'opts'>): Date | null {
+  const at = scheduledAt(job, JOB_NAMES.seriesScan);
+  if (
+    !at ||
+    !job.repeatJobKey ||
+    job.id !== `repeat:${job.repeatJobKey}:${String(at.getTime())}` ||
+    job.opts.jobId !== job.id
+  )
+    return null;
+  return at;
 }
 
 export function createQueue(

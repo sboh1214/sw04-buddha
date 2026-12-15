@@ -29,7 +29,26 @@ export const labels = {
   ruleHint:
     '새 규칙은 초안을 만들기 전인 회차에 바로 적용됩니다. 이미 만든 초안은 회차별로 검토해 적용합니다.',
   pending: '변경안 검토 중',
-  pendingHint: '모든 회차의 변경안을 처리한 뒤 규칙을 다시 수정하거나 시리즈를 종료할 수 있습니다.',
+  pendingHint:
+    '모든 회차의 규칙 변경안을 처리한 뒤 규칙을 다시 수정하거나 시리즈를 종료할 수 있습니다.',
+  daily:
+    '매일 오전 8시(KST)에 활성 시리즈를 확인합니다. 그 시각부터 7일 뒤 오전 8시 전까지 거래 시작이 예정된 회차는 확인한 규칙에 따라 초안을 자동으로 만듭니다.',
+  auto: '자동 생성',
+  autoHint: '관리자가 이 초안의 검토를 처음 요청할 때 시리즈의 주제에 연결됩니다.',
+  calendarPending: '회차 변경을 모두 검토한 뒤 시리즈를 종료할 수 있습니다.',
+  calendarChange: '회차 변경',
+  calendarCancelled: '취소된 일정',
+  calendarIncompatible: '시리즈의 카테고리 또는 출처와 맞지 않는 일정입니다.',
+  calendarMarket:
+    '시장 시각은 자동으로 바뀌지 않습니다. 시장 보기에서 필요한 수정을 마친 뒤 검토 사유를 남기세요.',
+  calendarEdit:
+    '회차 수정에서 일정을 다시 확인하세요. 일정을 확정할 수 없다면 검토 사유만 남길 수 있습니다.',
+  calendarBlocked: '일정을 다시 확인할 때까지 수동·자동 초안 생성이 중단됩니다.',
+  calendarReview: '회차 변경 검토',
+  calendarReason: '검토 사유',
+  calendarAcknowledge: '검토 완료',
+  calendarUnchanged: '검토를 완료해도 회차와 시장의 시각은 그대로 유지됩니다.',
+  occurrenceTimes: '저장된 회차 시각',
   activate: '활성화',
   resume: '다시 활성화',
   pause: '일시정지',
@@ -38,7 +57,8 @@ export const labels = {
   repeatable: '같은 규칙으로 여러 회차를 만들 수 있습니다.',
   sourceConfirmed: '판정에 쓸 출처와 주소를 확인했습니다.',
   scheduleConfirmed: '각 회차의 운영 캘린더 일정과 거래·판정 시각을 확인했습니다.',
-  activeHint: '회차별 초안을 만들 수 있습니다. 시장 공개에는 별도 검토와 승인이 필요합니다.',
+  activeHint:
+    '매일 오전 8시(KST)에 향후 7일 안에 거래 시작이 예정된 회차의 초안을 자동으로 만듭니다. 시장 공개에는 별도 검토와 승인이 필요합니다.',
   pauseHint: '다시 활성화할 때까지 새 초안을 만들 수 없습니다. 이미 만든 시장은 그대로 유지됩니다.',
   endHint:
     '종료하면 이 시리즈를 다시 활성화하거나 수정할 수 없습니다. 이미 만든 시장은 그대로 유지됩니다.',

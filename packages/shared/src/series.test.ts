@@ -242,6 +242,8 @@ describe('series admin contract (#446)', () => {
         seriesId: id,
         ruleVersion: 1,
         calendarUpdatedAt: at,
+        calendarChange: null,
+        autoCreated: false,
         marketId: marketStatus ? id : null,
         marketStatus,
         pendingContentVersion: null,

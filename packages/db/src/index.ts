@@ -460,3 +460,4 @@ export * from './draft-admission.js';
 export * from './category-selectability.js';
 export * from './market-candidates.js';
 export * from './draft-settlement.js';
+export { readSeriesCalendar, runSeriesSchedule } from './series-schedule.js';

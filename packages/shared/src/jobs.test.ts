@@ -35,6 +35,7 @@ describe('jobs (PLAN 9)', () => {
       'claude.generate',
       'collection.scan',
       'issue.urgent',
+      'series.scan',
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',

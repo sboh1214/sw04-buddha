@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { lockMarket, readCategorySelectability, schema, type Db } from '@buddha/db';
+import {
+  readSeriesCalendar as calendars,
+  lockMarket,
+  readCategorySelectability,
+  schema,
+  type Db,
+} from '@buddha/db';
 import {
   INT4_MAX,
   renderSeriesDraft,
@@ -7,6 +13,7 @@ import {
   type AdminActionType,
   type ChangeSeriesStateBody,
   type CreateSeriesBody,
+  type ReviewSeriesCalendarBody,
   type ReviewSeriesChangeBody,
   type SeriesDetail,
   type SeriesList,
@@ -31,12 +38,11 @@ import { fieldError } from '../markets/market-item-rules.js';
 const {
   adminActions,
   allowedSources,
-  calendarEvents,
-  calendarEventSources,
   markets,
   series,
   seriesOccurrences: occurrences,
   seriesRuleVersions: versions,
+  seriesScheduleResults,
   themeMarkets,
   themes,
 } = schema;
@@ -93,20 +99,39 @@ async function detail(tx: Tx, row: Row): Promise<SeriesDetail> {
     .where(eq(versions.seriesId, row.id))
     .orderBy(desc(versions.version));
   const periods = await tx
-    .select({ occurrence: occurrences, marketStatus: markets.status })
+    .select({
+      occurrence: occurrences,
+      marketStatus: markets.status,
+      automatic: seriesScheduleResults.marketId,
+    })
     .from(occurrences)
     .leftJoin(markets, eq(markets.id, occurrences.marketId))
+    .leftJoin(seriesScheduleResults, eq(seriesScheduleResults.marketId, occurrences.marketId))
     .where(eq(occurrences.seriesId, row.id))
     .orderBy(asc(occurrences.targetStart), asc(occurrences.targetEnd));
+  // A second edit can arrive after the daily scan, even while paused.
+  // Show the current revision so a stale proposal is always resolvable.
+  const changes = await calendars(
+    tx,
+    row,
+    periods.flatMap(({ occurrence }) =>
+      occurrence.calendarChange ? [occurrence.calendarEventId] : [],
+    ),
+    false,
+  );
   return {
     series: summary(row),
     versions: rules.map((v) => ({ ...v, createdAt: v.createdAt.toISOString() })),
-    occurrences: periods.map(({ occurrence: period, marketStatus }) => ({
+    occurrences: periods.map(({ occurrence: period, marketStatus, automatic }) => ({
       id: period.id,
       seriesId: period.seriesId,
       ruleVersion: period.ruleVersion,
       ...schedule(period),
       marketId: period.marketId,
+      autoCreated: automatic !== null,
+      calendarChange: period.calendarChange
+        ? (changes.get(period.calendarEventId)?.change ?? period.calendarChange)
+        : null,
       marketStatus,
       pendingRuleVersion: period.pendingRuleVersion,
       pendingContentVersion: period.pendingContentVersion,
@@ -191,37 +216,6 @@ async function checkReferences(
       'invalid source URL',
     );
   }
-}
-
-// Calendar edits replace the source links under the event row lock and advance updatedAt.
-// Keep those rows stable until the schedule confirmation or draft write commits.
-async function calendars(tx: Tx, row: Row, ids: string[]) {
-  const events = await tx
-    .select()
-    .from(calendarEvents)
-    .where(inArray(calendarEvents.id, ids))
-    .orderBy(asc(calendarEvents.id))
-    .for('share');
-  const links = await tx
-    .select()
-    .from(calendarEventSources)
-    .where(inArray(calendarEventSources.eventId, ids));
-  const withSources = new Set(links.map((link) => link.eventId));
-  const matching = new Set(
-    links.filter((link) => link.sourceId === row.sourceId).map((link) => link.eventId),
-  );
-  return new Map(
-    events.map((event) => [
-      event.id,
-      {
-        updatedAt: event.updatedAt,
-        valid:
-          !event.cancelledAt &&
-          event.categoryId === row.categoryId &&
-          (!withSources.has(event.id) || matching.has(event.id)),
-      },
-    ]),
-  );
 }
 
 async function checkSchedules(tx: Tx, row: Row, periods: Occurrence[]) {
@@ -351,6 +345,12 @@ export class SeriesAdminService {
         state = 'paused';
       } else {
         await ensureReviewsComplete(tx, row);
+        const [waiting] = await tx
+          .select({ id: occurrences.id })
+          .from(occurrences)
+          .where(and(eq(occurrences.seriesId, row.id), isNotNull(occurrences.calendarChange)))
+          .limit(1);
+        if (waiting) throw conflict('Review the calendar changes first');
         state = 'ended';
       }
       return finish(
@@ -393,6 +393,8 @@ export class SeriesAdminService {
       const fields = {
         calendarEventId: body.calendarEventId,
         calendarUpdatedAt: event.updatedAt,
+        calendarChange: null,
+        reviewedCalendarAt: null,
         targetStart: body.targetStart,
         targetEnd: body.targetEnd,
         scheduledOpenAt: new Date(body.scheduledOpenAt),
@@ -431,6 +433,7 @@ export class SeriesAdminService {
       return finish(tx, adminId, row, 'series_occurrence', {
         occurrenceId: saved.id,
         before: current ? schedule(current) : null,
+        reviewedChange: current?.calendarChange ?? null,
         after: schedule(saved),
       });
     });
@@ -549,6 +552,47 @@ export class SeriesAdminService {
         },
         { ruleVersion: next },
       );
+    });
+  }
+
+  reviewCalendar(
+    adminId: string,
+    id: string,
+    occurrenceId: string,
+    body: WithoutExpectedAccount<ReviewSeriesCalendarBody>,
+  ): Promise<SeriesDetail> {
+    return this.db.transaction(async (tx) => {
+      const row = await lockSeries(tx, id, body.expectedRevision);
+      await requireAdmin(tx, adminId);
+      const period = await occurrenceOf(tx, row, occurrenceId);
+      const change = period.calendarChange;
+      const event = (await calendars(tx, row, [period.calendarEventId])).get(
+        period.calendarEventId,
+      );
+      if (
+        !change ||
+        change.eventId !== period.calendarEventId ||
+        !event ||
+        event.updatedAt.getTime() !== Date.parse(body.expectedCalendarUpdatedAt)
+      )
+        throw conflict('The calendar revision no longer matches the review');
+      // An acknowledgement cannot authorize generation from a stale
+      // schedule. Only saveOccurrence confirms new dates.
+      await tx
+        .update(occurrences)
+        .set({
+          calendarChange: null,
+          reviewedCalendarAt: event.updatedAt,
+          updatedAt: strictlyAfter(await clockTimestamp(tx), row.updatedAt),
+        })
+        .where(eq(occurrences.id, period.id));
+      return finish(tx, adminId, row, 'series_calendar_review', {
+        occurrenceId,
+        marketId: period.marketId,
+        change: event.change,
+        flaggedAtRevision: change.eventUpdatedAt,
+        reason: body.reason,
+      });
     });
   }
 

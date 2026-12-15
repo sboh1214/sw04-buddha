@@ -15,6 +15,7 @@ import { type AdminCalendarEvent, ApiError } from '@/lib/api';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { AdminSeriesDetail } from './[id]/admin-series-detail';
+import { calendarReviewBody } from './[id]/calendar-review';
 import { previewChanges, renderVersion, Review } from './[id]/review';
 import { calendarMatches, scheduleBody } from './[id]/schedule';
 import { AdminSeries } from './admin-series';
@@ -62,6 +63,8 @@ const period: SeriesOccurrence = {
   ruleVersion: 1,
   calendarEventId: event.id,
   calendarUpdatedAt: updatedAt,
+  calendarChange: null,
+  autoCreated: false,
   targetStart: '2028-02-01',
   targetEnd: '2028-02-29',
   scheduledOpenAt: '2028-01-31T15:00:00.000Z',
@@ -299,5 +302,100 @@ describe('시리즈 관리 (#447)', () => {
         { ...current, primarySource: null },
       ).conflict,
     ).toBe(true);
+  });
+});
+
+describe('회차 변경 검토 (#448)', () => {
+  const change = {
+    eventId: event.id,
+    eventUpdatedAt: '2028-02-18T01:00:00.000Z',
+    title: '변경된 공시 일정',
+    startsAt: '2028-03-01T14:59:00.000Z',
+    endsAt: '2028-03-01T15:15:00.000Z',
+    cancelled: false,
+    compatible: true,
+  };
+  const active: SeriesDetail = {
+    ...detail,
+    series: { ...series, state: 'active' },
+    occurrences: [{ ...period, calendarChange: change }],
+  };
+
+  it('compares the updated event with the saved KST times and blocks end and generation, leaving rules editable', () => {
+    // The ordinary calendar query may still hold the original event.
+    const html = draw(active);
+    const item = byTestId(html, `series-calendar-change-${period.id}`)?.text;
+    expect(item).toContain(labels.calendarChange);
+    expect(item).toContain(change.title);
+    expect(item).toContain('2028-03-01 23:59 – 2028-03-02 00:15 (KST)');
+    expect(item).toContain(labels.calendarEdit);
+    expect(item).toContain(labels.calendarBlocked);
+    expect(html).toContain(labels.occurrenceTimes);
+    expect(html).toContain('2028-02-29 23:59:59.999 KST');
+    expect(html).toContain('href="/admin/calendar"');
+    expect(html).toContain(labels.daily);
+    expect(byTestId(html, 'series-end')?.attributes).toHaveProperty('disabled');
+    expect(byTestId(html, `series-draft-${period.id}`)?.attributes).toHaveProperty('disabled');
+    expect(byTestId(html, `series-edit-${period.id}`)?.attributes).not.toHaveProperty('disabled');
+    expect(byTestId(html, 'series-edit-rule')?.attributes).not.toHaveProperty('disabled');
+    expect(byTestId(html, `series-calendar-review-${period.id}`)).toBeDefined();
+    expect(byTestId(html, `series-auto-${period.id}`)).toBeUndefined();
+    expect(byTestId(draw({ ...active, series }), 'series-activate')?.attributes).toHaveProperty(
+      'disabled',
+    );
+  });
+
+  it('supports review of a cancelled event on an automatic draft and directs changes to the normal market editor', () => {
+    const generated: SeriesOccurrence = {
+      ...period,
+      marketId,
+      marketStatus: 'draft',
+      autoCreated: true,
+      calendarChange: { ...change, cancelled: true, compatible: false },
+    };
+    const html = draw({ ...active, occurrences: [generated] }, []);
+    expect(byTestId(html, `series-auto-${period.id}`)?.text).toBe(labels.auto);
+    expect(html).toContain(labels.autoHint);
+    expect(html).toContain(labels.calendarCancelled);
+    expect(html).toContain(labels.calendarMarket);
+    expect(html).toContain(`href="/admin/markets/${marketId}"`);
+    expect(byTestId(html, `series-calendar-review-${period.id}`)).toBeDefined();
+    expect(byTestId(html, `series-edit-${period.id}`)).toBeUndefined();
+    expect(byTestId(html, `series-draft-${period.id}`)).toBeUndefined();
+  });
+
+  it('acknowledgment of an incompatible event leaves draft creation blocked until reconfirmation', () => {
+    const before = draw(
+      { ...active, occurrences: [{ ...period, calendarChange: { ...change, compatible: false } }] },
+      [],
+    );
+    expect(before).toContain(labels.calendarIncompatible);
+    expect(byTestId(before, `series-calendar-review-${period.id}`)).toBeDefined();
+    const after = draw({ ...active, occurrences: [period] }, []);
+    expect(after).not.toContain(labels.calendarPending);
+    expect(after).toContain(labels.calendarBlocked);
+    expect(byTestId(after, `series-draft-${period.id}`)?.attributes).toHaveProperty('disabled');
+    expect(byTestId(after, 'series-end')?.attributes).not.toHaveProperty('disabled');
+  });
+
+  it('submits only a valid reason and the pinned operator, series revision and changed calendar version', () => {
+    const current = { ...period, calendarChange: change };
+    const body = (reason: string, row: SeriesOccurrence = current) =>
+      calendarReviewBody(account.id, series, row, change.eventUpdatedAt, reason);
+    expect(body('  공시 일정을 확인했습니다.  ')).toEqual({
+      expectedAccountId: account.id,
+      expectedRevision: series.revision,
+      expectedCalendarUpdatedAt: change.eventUpdatedAt,
+      reason: '공시 일정을 확인했습니다.',
+    });
+    expect(body(' ')).toBeUndefined();
+    expect(body('<i>일정</i>')).toBeUndefined();
+    expect(body('확인', period)).toBeNull();
+    expect(
+      body('확인', { ...period, calendarChange: { ...change, eventUpdatedAt: event.startsAt } }),
+    ).toBeNull();
+    expect(
+      body('확인', { ...period, calendarChange: { ...change, eventId: marketId } }),
+    ).toBeNull();
   });
 });

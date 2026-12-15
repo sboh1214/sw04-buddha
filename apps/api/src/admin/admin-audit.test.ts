@@ -101,7 +101,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/markets/:id/semantic-review': 'market_semantic_review',
   'POST /admin/markets/:id/draft-generation': ['market_draft_discard', 'market_draft_request'],
   // #78: the review's writes, each with the market's own review event.
-  'POST /admin/markets/:id/submit': 'market_submit',
+  'POST /admin/markets/:id/submit': ['market_submit', 'theme_market_link'],
   'POST /admin/markets/:id/approve': 'market_approve',
   'POST /admin/markets/:id/reject': 'market_reject',
   'POST /admin/markets/:id/revert': 'market_revert',
@@ -227,6 +227,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'PUT /admin/series/:id/rule': 'series_rule',
   'POST /admin/series/:id/occurrences': 'series_occurrence',
   'PUT /admin/series/:id/occurrences/:occurrenceId': 'series_occurrence',
+  'POST /admin/series/:id/occurrences/:occurrenceId/calendar-review': 'series_calendar_review',
   'POST /admin/series/:id/occurrences/:occurrenceId/draft': [
     'series_draft',
     'market_create',
@@ -390,6 +391,7 @@ describe('admin audit log completeness', () => {
       ],
       theme_market_link: [
         'POST /admin/themes/:id/markets',
+        'POST /admin/markets/:id/submit',
         'POST /admin/series/:id/occurrences/:occurrenceId/draft',
       ],
       market_revert: ['POST /admin/markets/:id/revert', 'POST /admin/seed-opening/prepare'],

@@ -5,6 +5,7 @@ import type {
   ChangeSeriesStateBody,
   CreateSeriesBody,
   CreateSeriesDraftBody,
+  ReviewSeriesCalendarBody,
   ReviewSeriesChangeBody,
   SeriesDetail,
   SeriesList,
@@ -50,6 +51,7 @@ type Write =
   | { kind: 'state'; id: string; body: ChangeSeriesStateBody }
   | { kind: 'rule'; id: string; body: UpdateSeriesRuleBody }
   | { kind: 'schedule'; id: string; occurrenceId?: string; body: AddSeriesOccurrenceBody }
+  | { kind: 'calendar'; id: string; occurrenceId: string; body: ReviewSeriesCalendarBody }
   | { kind: 'draft'; id: string; occurrenceId: string; body: CreateSeriesDraftBody }
   | {
       kind: 'review';
@@ -83,6 +85,13 @@ async function write(change: Write): Promise<SeriesDetail> {
         : unwrap(
             await api.POST('/api/v1/admin/series/{id}/occurrences', { params, body: change.body }),
           ).data;
+    case 'calendar':
+      return unwrap(
+        await api.POST('/api/v1/admin/series/{id}/occurrences/{occurrenceId}/calendar-review', {
+          params: { path: { id, occurrenceId: change.occurrenceId } },
+          body: change.body,
+        }),
+      ).data;
     case 'draft':
       return unwrap(
         await api.POST('/api/v1/admin/series/{id}/occurrences/{occurrenceId}/draft', {
@@ -108,6 +117,10 @@ export function useSeriesWrite() {
     onSuccess: async (detail, change) => {
       const account = change.body.expectedAccountId;
       const key = seriesDetailKey(account, detail.series.id);
+      // Acknowledging a change does not reconfirm the schedule. Reload the calendar
+      // before the review disappears, so an old cached event cannot re-enable drafts.
+      if (change.kind === 'calendar')
+        await client.invalidateQueries({ queryKey: ADMIN_CALENDAR_KEY });
       await client.cancelQueries({ queryKey: key });
       // Do not recreate private data after a session reset or roll back a newer revision.
       const me = client.getQueryData<Me>(ME_QUERY_KEY);

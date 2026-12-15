@@ -1,4 +1,4 @@
-import type { SeriesRule } from '@buddha/shared';
+import type { MarketValidationCheck, SeriesCalendarChange, SeriesRule } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -94,6 +94,8 @@ export const seriesOccurrences = pgTable(
       .notNull()
       .references(() => calendarEvents.id, { onDelete: 'restrict' }),
     calendarUpdatedAt: timestampTz().notNull(),
+    calendarChange: jsonb().$type<SeriesCalendarChange>(),
+    reviewedCalendarAt: timestampTz(),
     targetStart: date({ mode: 'string' }).notNull(),
     targetEnd: date({ mode: 'string' }).notNull(),
     scheduledOpenAt: timestampTz().notNull(),
@@ -130,6 +132,53 @@ export const seriesOccurrences = pgTable(
       'series_occurrence_pending_check',
       sql`(${t.pendingRuleVersion} IS NULL)=(${t.pendingContentVersion} IS NULL)
     AND (${t.pendingRuleVersion} IS NULL OR (${t.marketId} IS NOT NULL AND ${t.pendingRuleVersion}>${t.ruleVersion} AND ${t.pendingContentVersion}>0))`,
+    ),
+  ],
+);
+
+// #448. Each invocation records its own completion. An occurrence already
+// linked to a market or flagged for the same calendar revision is a no-op.
+export const seriesScheduleRuns = pgTable(
+  'series_schedule_runs',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    scheduledAt: timestampTz().notNull(),
+    createdAt: createdAt(),
+    finishedAt: timestampTz(),
+    skipped: integer().notNull().default(0),
+    failed: integer().notNull().default(0),
+  },
+  (t) => [
+    index('series_schedule_slot_idx').on(t.scheduledAt, t.id),
+    check('series_schedule_counts_check', sql`${t.skipped}>=0 AND ${t.failed}>=0`),
+  ],
+);
+
+// A committed effect and its receipt are inseparable. Validation here
+// belongs to an automated draft, never to a human validation run.
+export const seriesScheduleResults = pgTable(
+  'series_schedule_results',
+  {
+    runId: uuid()
+      .notNull()
+      .references(() => seriesScheduleRuns.id),
+    occurrenceId: uuid()
+      .notNull()
+      .references(() => seriesOccurrences.id),
+    calendarUpdatedAt: timestampTz().notNull(),
+    marketId: uuid().references(() => markets.id),
+    checks: jsonb().$type<MarketValidationCheck[]>(),
+    calendarChange: jsonb().$type<SeriesCalendarChange>(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.occurrenceId] }),
+    unique('series_schedule_market_unique').on(t.marketId),
+    index('series_schedule_occurrence_idx').on(t.occurrenceId),
+    check(
+      'series_schedule_result_check',
+      sql`(${t.marketId} IS NULL)=(${t.checks} IS NULL) AND
+          (${t.marketId} IS NULL)=(${t.calendarChange} IS NOT NULL)`,
     ),
   ],
 );
