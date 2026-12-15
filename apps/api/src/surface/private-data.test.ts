@@ -4013,14 +4013,16 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     const standing = routeOf('GET /me/disputes/markets/:marketId');
     const standingOf = async (cookie: string) =>
       (await call(standing, { params: { marketId: f.disputedMarket.id }, cookie })).json<{
-        data: { eligibility: string; dispute: { id: string } | null };
+        data: { accountId: string; eligibility: string; dispute: { id: string } | null };
       }>().data;
     expect(await standingOf(f.b.cookie)).toEqual({
+      accountId: f.b.id,
       eligibility: 'no_fill',
       judgementVersion: 1,
       dispute: null,
     });
     expect(await standingOf(f.a.cookie)).toMatchObject({
+      accountId: f.a.id,
       eligibility: 'duplicate',
       judgementVersion: 1,
       dispute: { id: f.disputeId, status: 'pending', retractable: true },
