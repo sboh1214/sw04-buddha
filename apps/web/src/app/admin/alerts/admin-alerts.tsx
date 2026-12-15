@@ -15,7 +15,7 @@ import {
   draftReviewAlertLink,
   operationsAlert,
   reconciliationAlert,
-} from '@/lib/admin-alerts';
+} from './alert-content';
 import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 

@@ -105,7 +105,13 @@ export function StopAllReceipt({ result }: { result: StopAllMarketMakersResult }
   );
 }
 
-export function StopAllMarketMakers({ onAccessDenied }: { onAccessDenied?: () => void }) {
+export function StopAllMarketMakers({
+  onAccessDenied,
+  onOpen,
+}: {
+  onAccessDenied?: () => void;
+  onOpen?: () => void;
+}) {
   const operator = useOperatorId();
   const [state, hold] = useHeldForOperator<'confirm' | StopAllMarketMakersResult>();
   return (
@@ -117,7 +123,10 @@ export function StopAllMarketMakers({ onAccessDenied }: { onAccessDenied?: () =>
         alignSelf="start"
         data-testid="maker-stop-all-open"
         disabled={!operator}
-        onClick={() => hold('confirm')}
+        onClick={() => {
+          onOpen?.();
+          hold('confirm');
+        }}
       >
         {copy.makerStopAll}
       </Button>

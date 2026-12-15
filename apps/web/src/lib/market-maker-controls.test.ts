@@ -193,6 +193,35 @@ describe('fixed maker control drafts', () => {
     ])
       expect(controlDraft(marketMaker, 'increase', { ...form, ...bad }, 'admin-a')).toBeNull();
   });
+  it('only authorizes legacy settings for execution, even when a single new field is present', () => {
+    const request = (extra: object) => ({
+      ...makerControlRequest,
+      payload: {
+        ...makerControlRequest.payload,
+        change: {
+          action: 'settings' as const,
+          settings: { maxLossCoin: '500', levels: 3, quantity: 10, safetyTicks: 1, ...extra },
+        },
+      },
+    });
+    expect(controlStanding(request({}), 'admin-b').approve).toBe(true);
+    for (const extra of [
+      { b: 110 },
+      { supplyIncreaseCap: 20, supplyDecreaseCap: 100 },
+      { trialCap: 5 },
+    ]) {
+      expect(controlStanding(request(extra), 'admin-b')).toEqual({
+        approve: false,
+        reject: true,
+        retract: false,
+      });
+      expect(controlStanding(request(extra), 'admin-a')).toEqual({
+        approve: false,
+        reject: false,
+        retract: true,
+      });
+    }
+  });
   it('distinguishes worker generations from stale administrative generations and limits cleanup ownership', () => {
     expect(
       controlBaseChanged(

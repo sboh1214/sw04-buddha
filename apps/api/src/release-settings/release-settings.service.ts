@@ -54,6 +54,7 @@ import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   ApprovalService,
+  approvalDecisionRefusal,
   approvalNotAllowed,
   type ApprovalRequest,
 } from '../approvals/approval.service.js';
@@ -335,6 +336,10 @@ export class ReleaseSettingsService {
           after,
           reason: body.reason,
           basis,
+          ...(makerTimingKeys.has(key) ||
+          (key === ORDER_ACCEPTING_SETTING.key && body.expectedUpdatedAt !== undefined)
+            ? { expectedUpdatedAt: current?.updatedAt.toISOString() ?? null }
+            : {}),
         };
         const request = await this.approvals.request(
           {
@@ -380,9 +385,30 @@ export class ReleaseSettingsService {
     const { definition, timing } = await this.db.transaction(async (tx) => {
       // The immutable request identifies the lock set. As for the global
       // stop, take the supply and market locks before role and setting locks.
-      const { payload } = await this.ownRequest(tx, id);
+      const { request, payload } = await this.ownRequest(tx, id);
       const definition = this.definition(payload.key);
-      const locked = makerTimingKeys.has(payload.key) ? await lockMakerTimingMarkets(tx) : null;
+      const timed = makerTimingKeys.has(payload.key);
+      const refusal = timed && approvalDecisionRefusal(request, adminId);
+      if (refusal) {
+        // A definitive refusal never takes supply or market locks. Preserve
+        // the role check even when the guard's cached decision was stale.
+        await this.currentAdmin(tx, adminId);
+        throw approvalNotAllowed(refusal);
+      }
+      // Reject an obsolete confirmation before stopping supply across
+      // markets. A matching preview still requires the locked check below.
+      if (
+        timed &&
+        (payload.expectedUpdatedAt === undefined ||
+          this.isStale(definition, payload, await this.rows(tx, [payload.key])))
+      ) {
+        await this.currentAdmin(tx, adminId);
+        const pending = await this.approvals.lockForDecision(tx, id, adminId);
+        if (!(await this.isOpenAdmin(tx, pending.requestedBy)))
+          throw releaseSettingNotAllowed('requester_ineligible');
+        throw releaseSettingNotAllowed('stale');
+      }
+      const locked = timed ? await lockMakerTimingMarkets(tx) : null;
       await this.currentAdmin(tx, adminId);
       const states = await this.lockAndRead(tx, definition);
       const approved = await this.approvals.approve(adminId, id, reason, tx);
@@ -717,9 +743,17 @@ export class ReleaseSettingsService {
   private isStale(
     definition: ReleaseSettingDefinition | undefined,
     payload: ReleaseSettingChangeRequestPayload,
-    states: ReadonlyMap<string, ReleaseSettingState>,
+    states: ReadonlyMap<string, StoredState>,
   ): boolean {
     const current = states.get(payload.key);
+    // A timing change cancels outstanding quotes. Even a return to the
+    // same value needs fresh review. Missing pre-#426 revisions fail closed.
+    if (
+      (makerTimingKeys.has(payload.key) ||
+        (payload.key === ORDER_ACCEPTING_SETTING.key && payload.expectedUpdatedAt !== undefined)) &&
+      payload.expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null)
+    )
+      return true;
     if (!isReleaseSettingUnchanged(current, payload.before)) return true;
     if (definition === undefined) return false;
     const now = classifyReleaseSettingChange(
