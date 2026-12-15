@@ -1774,7 +1774,9 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
         "(target_id, created_at) WHERE ((target_type)::text = 'market'::text)",
       );
       expect(defs['admin_actions_liquidity_preset_version_idx']).toContain('CREATE UNIQUE INDEX');
-      expect(defs['admin_actions_liquidity_preset_version_idx']).toContain('liquidity_preset_change');
+      expect(defs['admin_actions_liquidity_preset_version_idx']).toContain(
+        'liquidity_preset_change',
+      );
 
       // Records of many targets and types, so the planner has a choice to make.
       const { user: admin } = await createUser(t.db, { role: 'admin' });
