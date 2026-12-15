@@ -1,10 +1,17 @@
 import { readFileSync } from 'node:fs';
-import { MutationObserver, type QueryClient } from '@tanstack/react-query';
+import { MutationObserver, type QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, type Me, type MyDispute, type MyMarketDispute, api } from '@/lib/api';
+import {
+  ApiError,
+  type Me,
+  type MyDispute,
+  type MyMarketDispute,
+  api,
+  isForAnotherAccount,
+} from '@/lib/api';
 import { myDisputesKey, myMarketDisputeKey } from '@/lib/disputes';
 import { isPrivateQueryKey, marketKey } from '@/lib/market-keys';
-import { getQueryClient } from '@/lib/query-client';
+import { getQueryClient, readRefusal } from '@/lib/query-client';
 import { ME_QUERY_KEY } from './use-me';
 import {
   type DisputePage,
@@ -26,6 +33,15 @@ import {
 const MARKET = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 /** The entries of the account the screens below show, 'user-1' (ADR-0091). */
 const MINE = myMarketDisputeKey(MARKET, 'user-1');
+const session = { user: { id: 'user-1' } };
+const eligible: MyMarketDispute = {
+  accountId: 'user-1',
+  eligibility: 'eligible',
+  judgementVersion: 1,
+  dispute: null,
+};
+const answer = (data: unknown) =>
+  ({ data: { data }, response: new Response(null, { status: 200 }) }) as never;
 const LIST = myDisputesKey('user-1');
 const me = (id: string) => ({ id }) as Me;
 
@@ -79,23 +95,20 @@ function seed(queryClient: QueryClient, held: MyDispute) {
     pages: [{ items: [held], nextCursor: null }],
     pageParams: [undefined],
   });
-  queryClient.setQueryData<MyMarketDispute>(MINE, {
-    eligibility: 'eligible',
-    judgementVersion: 1,
-    dispute: null,
-  });
+  queryClient.setQueryData(MINE, eligible);
   queryClient.setQueryData(marketKey(MARKET), { id: MARKET });
 }
 
 describe('the member’s 판정 이의 reads', () => {
   it('are private, wait for a session, and name the market by its uuid', async () => {
     // Under the account the screen shows (ADR-0091), read once it is known and signed in.
-    const standing = myMarketDisputeQueryOptions(MARKET, 'user-1', { user: {} });
+    const standing = myMarketDisputeQueryOptions(MARKET, 'user-1', session);
     expect(standing.queryKey).toEqual(['disputes', 'market', MARKET.toLowerCase(), 'user-1']);
     expect(isPrivateQueryKey(standing.queryKey)).toBe(true);
     expect(standing.enabled).toBe(true);
     expect(myMarketDisputeQueryOptions(MARKET, 'user-1', null).enabled).toBe(false);
-    expect(myMarketDisputeQueryOptions(MARKET, undefined, { user: {} }).enabled).toBe(false);
+    expect(myMarketDisputeQueryOptions(MARKET, undefined, session).enabled).toBe(false);
+    expect(myMarketDisputeQueryOptions(MARKET, 'user-2', session).enabled).toBe(false);
     const list = myDisputesInfiniteQueryOptions('user-1', { user: {} });
     expect(list.queryKey).toEqual(['disputes', 'mine', 'user-1']);
     expect(myDisputesInfiniteQueryOptions('user-1', undefined).enabled).toBe(false);
@@ -108,7 +121,8 @@ describe('the member’s 판정 이의 reads', () => {
       response: new Response(null, { status: 200 }),
     } as never);
     try {
-      await standing.queryFn();
+      get.mockResolvedValueOnce(answer(eligible));
+      await expect(standing.queryFn()).resolves.toEqual(eligible);
       expect(get).toHaveBeenLastCalledWith('/api/v1/me/disputes/markets/{marketId}', {
         params: { path: { marketId: MARKET } },
       });
@@ -117,6 +131,72 @@ describe('the member’s 판정 이의 reads', () => {
         params: { query: { cursor: 'c2' } },
       });
     } finally {
+      get.mockRestore();
+    }
+  });
+
+  it.each(['user-2', undefined])(
+    'rejects a recovery response owned by %s before caching it',
+    async (accountId) => {
+      const client = getQueryClient();
+      seed(client, dispute());
+      const observer = new QueryObserver(
+        client,
+        myMarketDisputeQueryOptions(MARKET, 'user-1', session),
+      );
+      const get = vi.spyOn(api, 'GET').mockResolvedValueOnce(
+        answer({
+          accountId,
+          judgementVersion: 1,
+          eligibility: 'duplicate',
+          dispute: dispute({ reason: 'private other account' }),
+        }),
+      );
+      const stop = observer.subscribe(() => undefined);
+      try {
+        await refreshMyMarketDisputeOnStatus(client, MARKET);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(client.getQueryData(MINE)).toEqual(eligible);
+        const refusal = readRefusal(client, MINE);
+        expect(refusal).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+        expect(isForAnotherAccount(refusal)).toBe(accountId !== undefined);
+        // A subsequent transport error must not undo the refusal. Only a verified read can.
+        get.mockRejectedValueOnce(new Error('offline'));
+        await expect(
+          client.fetchQuery({
+            ...myMarketDisputeQueryOptions(MARKET, 'user-1', session),
+            retry: false,
+            staleTime: 0,
+          }),
+        ).rejects.toThrow('offline');
+        expect(readRefusal(client, MINE)).toBe(refusal);
+        get.mockResolvedValueOnce(answer(eligible));
+        await refreshMyMarketDisputeOnStatus(client, MARKET);
+        expect(readRefusal(client, MINE)).toBeUndefined();
+      } finally {
+        stop();
+        client.clear();
+        get.mockRestore();
+      }
+    },
+  );
+
+  it('keeps a late standing bound to the account that requested it while the profile switches', async () => {
+    const client = getQueryClient();
+    const pending = Promise.withResolvers<never>();
+    const get = vi.spyOn(api, 'GET').mockReturnValueOnce(pending.promise);
+    const other = { ...eligible, accountId: 'user-2' };
+    try {
+      client.setQueryData(ME_QUERY_KEY, me('user-1'));
+      const late = client.fetchQuery(myMarketDisputeQueryOptions(MARKET, 'user-1', session));
+      client.setQueryData(ME_QUERY_KEY, me('user-2'));
+      client.setQueryData(myMarketDisputeKey(MARKET, 'user-2'), other);
+      pending.resolve(answer({ ...other, eligibility: 'duplicate', dispute: dispute() }));
+      await expect(late).rejects.toMatchObject({ status: 403 });
+      expect(client.getQueryData(MINE)).toBeUndefined();
+      expect(client.getQueryData(myMarketDisputeKey(MARKET, 'user-2'))).toEqual(other);
+    } finally {
+      client.clear();
       get.mockRestore();
     }
   });
@@ -136,6 +216,7 @@ describe('submitDisputeOptions', () => {
     expect(post.mock.calls[0]?.[0]).toEqual(variables());
     // The one per version: the standing is `duplicate` with the dispute at once.
     expect(queryClient.getQueryData(MINE)).toEqual({
+      accountId: 'user-1',
       eligibility: 'duplicate',
       judgementVersion: 1,
       dispute: answered,
@@ -182,6 +263,7 @@ describe('retractDisputeOptions', () => {
     const held = dispute();
     seed(queryClient, held);
     queryClient.setQueryData<MyMarketDispute>(MINE, {
+      accountId: 'user-1',
       eligibility: 'duplicate',
       judgementVersion: 1,
       dispute: held,
@@ -236,7 +318,7 @@ describe('retractDisputeOptions', () => {
     // `['me']` turned to user-2 in place, before the session (no reset): user-2's screen reads its
     // own entry, and a late answer for user-1 — the submission's — never lands in it.
     queryClient.setQueryData(ME_QUERY_KEY, me('user-2'));
-    const other: MyMarketDispute = { eligibility: 'eligible', judgementVersion: 1, dispute: null };
+    const other: MyMarketDispute = { ...eligible, accountId: 'user-2' };
     queryClient.setQueryData<MyMarketDispute>(myMarketDisputeKey(MARKET, 'user-2'), other);
     storeDispute(queryClient, dispute(), 'user-1');
     expect(queryClient.getQueryData(myMarketDisputeKey(MARKET, 'user-2'))).toEqual(other);
@@ -264,10 +346,12 @@ describe('the standing after a market:status (refreshMyMarketDisputeOnStatus)', 
     const queryClient = getQueryClient();
     const here = 'A1E1C0DE-0000-4000-8000-0000000000AA';
     const there = 'a1e1c0de-0000-4000-8000-0000000000bb';
-    const standing = { eligibility: 'duplicate', judgementVersion: 1, dispute: null };
-    queryClient.setQueryData(myMarketDisputeKey(here, 'user-1'), standing);
-    queryClient.setQueryData(myMarketDisputeKey(here, 'user-2'), standing);
-    queryClient.setQueryData(myMarketDisputeKey(there, 'user-1'), standing);
+    queryClient.setQueryData(myMarketDisputeKey(here, 'user-1'), eligible);
+    queryClient.setQueryData(myMarketDisputeKey(here, 'user-2'), {
+      ...eligible,
+      accountId: 'user-2',
+    });
+    queryClient.setQueryData(myMarketDisputeKey(there, 'user-1'), eligible);
     queryClient.setQueryData(LIST, { pages: [], pageParams: [] });
     await refreshMyMarketDisputeOnStatus(queryClient, here);
     // Whichever account the entry is under: the event names none.

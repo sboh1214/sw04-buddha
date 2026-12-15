@@ -263,7 +263,7 @@ test.describe('판정 정정', () => {
       const memberPage = await memberContext.newPage();
       await signUp(memberPage, freshEmail());
       // Read once now, so no submission in the minute below waits for `GET /me`.
-      await accountIdOf(memberPage.request);
+      const memberId = await accountIdOf(memberPage.request);
       const firstPage = await firstContext.newPage();
       await signIn(firstPage, adminAccount.email, adminAccount.password);
       const secondPage = await secondContext.newPage();
@@ -716,6 +716,7 @@ test.describe('판정 정정', () => {
         'no_fill',
       );
       expect(await standingOf(memberRequest, market.id)).toEqual({
+        accountId: memberId,
         eligibility: 'no_fill',
         judgementVersion: 2,
         dispute: null,
