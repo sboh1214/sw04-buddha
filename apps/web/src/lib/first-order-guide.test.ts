@@ -5,6 +5,16 @@ import { firstOrderTopics, payoutText } from './first-order-guide';
 import { unbroken } from './order-confirm';
 
 describe('firstOrderTopics (#59, ADR-0154)', () => {
+  it('leads each order guide with the same payout rules heading and contract amounts (#459)', () => {
+    for (const way of ['ioc', 'gtc'] as const)
+      for (const side of ['buy', 'sell'] as const)
+        expect(firstOrderTopics(way, side)[0]).toEqual({
+          id: 'payout',
+          title: copy.marketPayoutCriteria,
+          body: payoutText(),
+        });
+  });
+
   it('gives an immediate order its payout, partial fill and price protection — no resting topic (#59-3)', () => {
     expect(firstOrderTopics('ioc', 'buy').map((t) => t.id)).toEqual([
       'payout',

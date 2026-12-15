@@ -31,7 +31,7 @@ import { selectDetailTab } from './detail-tabs';
  */
 
 const SECTION_TITLES = [
-  copy.serviceGuideContractTitle,
+  copy.marketPayoutCriteria,
   copy.serviceGuideCollateralTitle,
   copy.serviceGuideOrdersTitle,
   copy.serviceGuideMarketPriceTitle,
@@ -55,6 +55,9 @@ async function expectGuide(page: Page): Promise<void> {
   const guide = guideOf(page);
   await expect(guide.getByRole('heading', { level: 2 })).toHaveText(copy.serviceGuideTitle);
   await expect(guide.getByRole('heading', { level: 3 })).toHaveText(SECTION_TITLES);
+  await expect(guide.getByTestId('service-guide-liquidity')).toContainText(
+    copy.serviceGuideLiquidityPriceImpact,
+  );
   const sections = guide.locator('section');
   await expect(sections).toHaveCount(SERVICE_GUIDE_ANCHORS.length);
   expect(await sections.evaluateAll((all) => all.map((section) => section.id))).toEqual([

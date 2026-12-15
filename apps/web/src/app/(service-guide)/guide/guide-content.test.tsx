@@ -71,7 +71,7 @@ describe('서비스 안내 (#136)', () => {
       testIdsStartingWith(html, 'service-guide-').filter((id) => id !== 'service-guide-terms-link'),
     ).toEqual(SERVICE_GUIDE_ANCHORS.map((anchor) => `service-guide-${anchor}`));
     expect(byTagName(html, 'h3').map((heading) => heading.text)).toEqual([
-      copy.serviceGuideContractTitle,
+      copy.marketPayoutCriteria,
       copy.serviceGuideCollateralTitle,
       copy.serviceGuideOrdersTitle,
       copy.serviceGuideMarketPriceTitle,
@@ -159,6 +159,11 @@ describe('서비스 안내 (#136)', () => {
     // It may be a counterparty, and which markets it trades in is not said (ADR-0058 1-20).
     const liquidity = byTestId(html, 'service-guide-liquidity')?.text ?? '';
     expect(liquidity).toContain(SERVICE_FACTS.operatingLiquidity);
+    expect(PROSE[PROSE.indexOf(SERVICE_FACTS.operatingLiquidity) + 1]).toBe(
+      copy.serviceGuideLiquidityPriceImpact,
+    );
+    expect(copy.serviceGuideLiquidityPriceImpact).toMatch(/^운영 유동성.*체결.*시장가격에 영향/);
+    expect(liquidity).toContain(copy.serviceGuideLiquidityPriceImpact);
     expect(liquidity).toContain(copy.serviceGuideLiquidityHidden);
     // Left out of the participant count, not of the volume (ADR-0107 결정 1 #177 12항) — under the
     // members' label '참여자', not the admin detail's '참여자 수'.
@@ -171,10 +176,18 @@ describe('서비스 안내 (#136)', () => {
 
   it('never calls the market price a probability or a belief but in a negative notice (N02 §5, N00 §4)', () => {
     expect(TEXT).not.toMatch(/예측|투표하|투표를/);
+    // The raw scanner still flags 정산 기준. Only the contract heading has
+    // the exact copy-key exception (M15-D16, excluded-features.test.ts).
+    expect(STRINGS.filter((text) => text === copy.marketPayoutCriteria)).toEqual([
+      '지급·정산 기준',
+    ]);
     for (const text of STRINGS) {
-      // Whatever it names, it is a notice that this page alone may say (ADR-0057 결정 1-2)…
-      expect(findExcludedText(text, { scope: 'service-guide' }), text).toEqual([]);
-      // …and never a gambling word, here neither (D21).
+      const expected =
+        text === copy.marketPayoutCriteria
+          ? [{ feature: 'replaced-term', match: '정산 기준', index: 3 }]
+          : [];
+      expect(findExcludedText(text, { scope: 'service-guide' }), text).toEqual(expected);
+      // Gambling words remain excluded here too (D21).
       expect(findExcludedText(text, { features: ['gambling'] }), text).toEqual([]);
     }
     const probability = STRINGS.filter((text) => text.includes('확률'));

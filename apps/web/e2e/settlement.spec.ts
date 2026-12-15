@@ -164,6 +164,11 @@ async function expectDetailRecap(
   await expect(field('settled-at')).toHaveText(formatKst(record.settledAt));
   await expect(card.getByTestId(`market-settled-${own === 'yes' ? 'no' : 'yes'}`)).toHaveCount(0);
   await expect(card).not.toContainText('환불');
+  await selectDetailTab(holderPage, 'payout');
+  await expect(holderPage.getByTestId('market-payout-paid')).toContainText(
+    formatCoin(BigInt(record.payoutCoin)),
+  );
+  await expect(holderPage.getByTestId('market-payout-examples')).toHaveCount(0);
   // 내 거래 and the book remain visible together on both viewport widths.
   await expect(holderPage.getByTestId('market-activity-book')).toBeVisible();
   await expect(holderPage.getByTestId('market-activity-history')).toBeVisible();

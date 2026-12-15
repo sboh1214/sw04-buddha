@@ -18,6 +18,7 @@ import type { ReactNode } from 'react';
 import { BackgroundSection } from '@/components/market/live-background-section';
 import { MarketCard } from '@/components/market/market-card';
 import { CoreRules, MarketExplanations } from '@/components/market/core-rules';
+import { MarketPayout } from '@/components/market/market-payout';
 import { RulesSection } from '@/components/market/rules-section';
 import { copy } from '@/copy';
 import { useAdminMarket } from '@/hooks/use-admin-markets';
@@ -249,6 +250,7 @@ function PreviewColumn({ market }: { market: AdminMarket }) {
       <BackgroundSection market={market} testId="market-review-preview-background" headingAs="h4" />
       {/* Its own id: a test reaching `market-rules` means the public detail's. */}
       <RulesSection market={market} data-testid="market-review-preview-rules" headingAs="h4" />
+      <MarketPayout testId="market-review-preview-payout" headingAs="h4" />
     </Stack>
   );
 }

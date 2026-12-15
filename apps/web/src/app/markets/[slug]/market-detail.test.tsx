@@ -628,11 +628,16 @@ describe('market detail information tabs (#458)', () => {
     expect(byTestId(html, 'market-detail-panel-timeline')?.text).toContain(
       copy.marketJudgingRecord,
     );
-    expect(byTestId(html, 'market-detail-panel-payout')?.text).toBe(
-      byTestId(html, 'market-core-rules-payout')?.text,
-    );
+    const payout = byTestId(html, 'market-detail-panel-payout')!.text;
+    expect(payout).toContain(copy.marketPayoutCriteria);
+    expect(payout).toContain('원금 환불이 아니');
+    expect(byTestId(html, 'market-payout-table')).toBeDefined();
+    expect(byTestId(html, 'market-payout-void-example')?.text).toContain('20 Coin');
     expect(byTestId(html, 'market-detail-panel-discussion')?.text).toContain(copy.communityWrite);
     for (const personal of [
+      'market-payout-examples',
+      'market-payout-paid',
+      'market-payout-guidance',
       'market-my-trades',
       'market-my-position',
       'market-my-open-orders',

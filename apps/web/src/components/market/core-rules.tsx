@@ -141,14 +141,8 @@ export function CoreRules({
   );
 }
 
-/** The visible core card and the payout tab share the same terms and wording. */
-export function PayoutCriteria({
-  testId,
-  headingAs,
-}: {
-  testId: string;
-  headingAs: 'h2' | 'h3' | 'h5';
-}) {
+/** The compact rates shown above the chart. The payout tab includes the full table. */
+function PayoutCriteria({ testId, headingAs }: { testId: string; headingAs: 'h3' | 'h5' }) {
   return (
     <Stack gap="1.5" bg="bg.subtle" borderRadius="md" p="3" fontSize="sm" data-testid={testId}>
       <Heading as={headingAs} size="sm">

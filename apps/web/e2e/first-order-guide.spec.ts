@@ -80,6 +80,9 @@ test.describe('첫 주문 안내 (#59)', () => {
       for (const topic of ['payout', 'partial', 'protection']) {
         await expect(guide.getByTestId(`first-order-guide-${topic}`), topic).toBeVisible();
       }
+      await expect(guide.getByTestId('first-order-guide-payout')).toContainText(
+        copy.marketPayoutCriteria,
+      );
       await expect(guide.getByTestId('first-order-guide-resting')).toHaveCount(0);
       await expect(guide.getByTestId('first-order-guide-protection')).toContainText(
         copy.orderMaxBuyPrice,
@@ -113,6 +116,9 @@ test.describe('첫 주문 안내 (#59)', () => {
       await expect(toggle).toHaveText(copy.firstOrderGuideHide);
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(guide.getByTestId('first-order-guide-body')).toBeVisible();
+      await expect(guide.getByTestId('first-order-guide-payout')).toContainText(
+        copy.marketPayoutCriteria,
+      );
       await expect(guide.getByTestId('first-order-guide-resting')).toBeVisible();
     } finally {
       await cContext.close();
