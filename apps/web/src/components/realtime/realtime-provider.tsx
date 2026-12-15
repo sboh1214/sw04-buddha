@@ -724,7 +724,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     socket.on('connect', () => {
       rooms.resubscribe();
-      if (identity === null) setConnection({ identity, isConnected: () => socket.connected });
       if (bootstrapped.current) resnapshot();
       else {
         // Session resolution and the handshake can miss a whole book refresh window.
@@ -734,6 +733,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
           missedFirstConnect.current || performance.now() - startedAt >= BOOK_INVALIDATE_MS;
         void recoverInitialBooks(queryClient, delayed, Date.now() - BOOK_INVALIDATE_MS);
       }
+      if (identity === null) setConnection({ identity, isConnected: () => socket.connected });
       // The keys were just re-read: `online` reads them again from here on (ADR-0142 결정 2-21).
       // After `resnapshot()`, never before it: an `online` landing in between would read twice.
       setResnapshotOwed(queryClient, null);
