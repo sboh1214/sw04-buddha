@@ -442,6 +442,8 @@ export * from './public-market.js';
 export * from './admin-alerts.js';
 export * from './issue-matching.js';
 export * from './issue-queue.js';
+export * from './issue-stages.js';
+export { reviewGeneratedQuestion } from './issue-review.js';
 export * from './semantic-review.js';
 export * from './issue-intake.js';
 export * from './issue-drafts.js';

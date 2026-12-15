@@ -790,6 +790,20 @@ describe('reviewFailure', () => {
   const invalid = (path: string, message = 'bad') =>
     reviewFailure(refused(400, 'VALIDATION_ERROR', [{ path: [path], message }]));
 
+  it('explains which stage check blocked approval and refreshes the question (#442)', () => {
+    expect(invalid('issueId', 'issue stage')).toEqual({
+      kind: 'alert',
+      message: copy.errMarketIssueStage,
+      refresh: true,
+    });
+    expect(invalid('yesCondition', 'official announcement')).toEqual({
+      kind: 'alert',
+      message: copy.errMarketOfficialAnnouncement,
+      refresh: true,
+    });
+    expect(invalid('issueId')).toMatchObject({ message: copy.errMarketInvalid });
+  });
+
   it('says an approval refusal as every approval screen does, and asks the screen again', () => {
     // A review meets `decided` and `retracted` alone since ADR-0219; the rest are an older API's.
     expect(approval('retracted')).toEqual({

@@ -95,6 +95,21 @@ describe('openHoldOf (#406, ADR-0228)', () => {
     expect(adminMarketOpenHoldSchema.safeParse(hold).success).toBe(true);
   });
 
+  it('keeps a generated issue review separate from a releasable result hold in v2 (#442)', () => {
+    expect(OPEN_RECHECK_VERSION).toBe(2);
+    const recorded = attempt(['liquidity_missing', 'issue_review_required', 'known_result_hold']);
+    const due = { ...DUE, liquidityConfigured: false, attempt: recorded };
+    const hold = openHoldOf({ ...due, knownResultHoldActive: true }, NOW);
+    expect(adminMarketOpenHoldSchema.parse(hold)).toMatchObject({
+      reasons: ['known_result_hold', 'issue_review_required', 'liquidity_missing'],
+      recheckVersion: 2,
+    });
+    expect(openHoldOf(due, NOW)?.reasons).toEqual(['issue_review_required', 'liquidity_missing']);
+    expect(
+      openHoldOf({ ...DUE, attempt: attempt(['ledger_hold'], 0, { recheckVersion: 1 }) }, NOW),
+    ).toMatchObject({ reasons: ['ledger_hold'], recheckVersion: 1 });
+  });
+
   it('names the Coin of a treasury reason (담보·예산 부족) and no other', () => {
     expect(openHoldOf({ ...DUE, attempt: attempt(['treasury_insufficient']) }, NOW)).toMatchObject({
       reasons: ['treasury_insufficient'],

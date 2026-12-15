@@ -22,6 +22,7 @@ export const OPEN_HOLD_REASON_LABEL: Record<OpenHoldReason, string> = {
   known_result_by_date: copy.openHoldKnownResultByDate,
   lead_close_short: copy.openHoldLeadCloseShort,
   known_result_hold: copy.openHoldKnownResultHold,
+  issue_review_required: copy.openHoldIssueReviewRequired,
   liquidity_missing: copy.openHoldLiquidityMissing,
   risk_settings_missing: copy.openHoldRiskSettingsMissing,
   risk_settings_invalid: copy.openHoldRiskSettingsInvalid,
@@ -60,6 +61,7 @@ export const OPEN_HOLD_REASONS_NEEDING_REVERT: ReadonlySet<OpenHoldReason> = new
  * - `not_checked`: the worker has not reached it (ADR-0228 I-12);
  * - a reason OPEN_HOLD_REASONS_NEEDING_REVERT names: no scan opens it — send it back to a draft,
  *   fix it and submit it again (or cancel it);
+ * - `issue_review_required`: check current evidence, stage, outcome and duplicate questions;
  * - else the reasons pass by themselves or by their own write (the treasury, the ledger hold, the
  *   risk settings, the '결과 선공개 의심' hold…) and the next scan opens it: that the open's
  *   re-check found them when an attempt since the market came due did (`checkedAt`), and no
@@ -70,6 +72,7 @@ export function openHoldNote(hold: Pick<AdminMarketOpenHold, 'reasons' | 'checke
   if (hold.reasons.some((reason) => OPEN_HOLD_REASONS_NEEDING_REVERT.has(reason))) {
     return copy.adminOpenHoldRevertNote;
   }
+  if (hold.reasons.includes('issue_review_required')) return copy.adminOpenHoldIssueReviewNote;
   return hold.checkedAt === null ? copy.adminOpenHoldUncheckedNote : copy.adminOpenHoldNote;
 }
 

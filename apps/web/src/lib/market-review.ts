@@ -52,6 +52,7 @@ import {
   VALIDATION_CHECK_LABEL,
   approvalReleasedRows,
   contentVersionItemList,
+  issueStageRefusal,
   marketIdParam,
   openItemsRefused,
   reviewDetailRows,
@@ -904,6 +905,8 @@ export function reviewFailure(error: unknown): ReviewFailure {
   }
   if (isApiError(error, 'NOT_FOUND')) return alert(copy.adminMarketNotFound, true);
   if (isApiError(error, 'VALIDATION_ERROR')) {
+    const stage = issueStageRefusal(error);
+    if (stage) return alert(stage, true);
     switch (validationField(error)) {
       case 'status':
         // #404 (ADR-0226 I-9): a seed batch's market in review keeps the liquidity it pinned.

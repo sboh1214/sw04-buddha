@@ -6,6 +6,18 @@ import { expectedAccountIdSchema } from './expected-account.js';
 import { storableInstantSchema } from './market-rules.js';
 import { jsonbTextProblem } from './release-settings.js';
 
+const confirmedStage = z.enum(['reported', 'considering', 'announced', 'effective']);
+export const issueStageReviewSchema = z
+  .object({
+    stage: confirmedStage.or(z.literal('unclear')),
+    resultKnown: z.boolean(),
+    confirmed: z.boolean(),
+    decisionId: z.uuid().nullable(),
+    sameQuestionMarketIds: z.array(z.uuid()),
+  })
+  .meta({ id: 'IssueStageReview' });
+export type IssueStageReview = z.infer<typeof issueStageReviewSchema>;
+
 // The review queue shows the source evidence without the article body or model input.
 export const issueSummarySchema = z
   .object({
@@ -14,6 +26,7 @@ export const issueSummarySchema = z
     grade: z.literal([1, 2, 3, 4]),
     independent: z.int().nonnegative(),
     reports: z.int().nonnegative(),
+    stageReview: issueStageReviewSchema,
     eligible: z.boolean(),
     promoted: z.boolean(),
     urgent: z.boolean(),
@@ -123,3 +136,15 @@ export const setFeedApprovalBodySchema = z
   })
   .meta({ id: 'SetFeedApprovalBody' });
 export type SetFeedApprovalBody = z.infer<typeof setFeedApprovalBodySchema>;
+
+export const setIssueStageBodySchema = z
+  .strictObject({
+    expectedAccountId: expectedAccountIdSchema,
+    expectedReports: z.int().positive().max(INT4_MAX),
+    expectedDecisionId: uuidSchema.nullable(),
+    stage: confirmedStage,
+    resultKnown: z.boolean(),
+    reason,
+  })
+  .meta({ id: 'SetIssueStageBody' });
+export type SetIssueStageBody = z.infer<typeof setIssueStageBodySchema>;

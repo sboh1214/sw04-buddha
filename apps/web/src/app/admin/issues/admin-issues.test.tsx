@@ -50,6 +50,13 @@ const issue: IssueSummary = {
   grade: 4,
   independent: 1,
   reports: 1,
+  stageReview: {
+    stage: 'unclear',
+    resultKnown: false,
+    confirmed: false,
+    decisionId: null,
+    sameQuestionMarketIds: [],
+  },
   eligible: false,
   promoted: false,
   urgent: false,

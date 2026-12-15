@@ -546,7 +546,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Review the latest issue groups by offset, sorted by grade within each page. Existing Claude permissions remain visible for revocation */
+        /** Review the latest issue groups by offset, sorted by grade within each page. Stage decisions need fresh confirmation after new reports. Existing Claude permissions remain visible for revocation */
         get: operations["adminListIssues"];
         put?: never;
         post?: never;
@@ -567,6 +567,23 @@ export type paths = {
         put?: never;
         /** Promote a grade 4 issue if its report count and eligibility still match the review. This records the decision without creating a draft */
         post: operations["adminPromoteIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/issues/{id}/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Confirm the issue stage and whether the result is known for the reviewed reports. A changed report count or prior decision requires a fresh review */
+        put: operations["adminSetIssueStage"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7871,6 +7888,14 @@ export type components = {
             code: components["schemas"]["ReportReason"];
             note: string | null;
         };
+        IssueStageReview: {
+            confirmed: boolean;
+            /** Format: uuid */
+            decisionId: string | null;
+            resultKnown: boolean;
+            sameQuestionMarketIds: string[];
+            stage: ("reported" | "considering" | "announced" | "effective") | "unclear";
+        };
         IssueSummary: {
             /** Format: uuid */
             calendarEventId: string | null;
@@ -7900,6 +7925,7 @@ export type components = {
             marketId: string | null;
             promoted: boolean;
             reports: number;
+            stageReview: components["schemas"]["IssueStageReview"];
             title: string;
             urgent: boolean;
         };
@@ -9016,7 +9042,7 @@ export type components = {
         /** @enum {string} */
         OnboardingStep: "consent" | "verification" | "nickname";
         /** @enum {string} */
-        OpenHoldReason: "close_passed" | "not_checked" | "ledger_hold" | "approved_version_mismatch" | "known_result_by_date" | "lead_close_short" | "known_result_hold" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "market_maker_approval_missing" | "missing_market_maker" | "market_maker_funds_inconsistent" | "treasury_missing" | "treasury_insufficient" | "treasury_inconsistent" | "execution_failed";
+        OpenHoldReason: "close_passed" | "not_checked" | "ledger_hold" | "approved_version_mismatch" | "known_result_by_date" | "lead_close_short" | "known_result_hold" | "issue_review_required" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "market_maker_approval_missing" | "missing_market_maker" | "market_maker_funds_inconsistent" | "treasury_missing" | "treasury_insufficient" | "treasury_inconsistent" | "execution_failed";
         /** @enum {string} */
         OpenItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity" | "assignedAdmin";
         /** @enum {string} */
@@ -10354,6 +10380,16 @@ export type components = {
         SetInterestKeywordCategoryBody: {
             categoryId: number | null;
             expectedAccountId: string;
+        };
+        SetIssueStageBody: {
+            expectedAccountId: string;
+            /** Format: uuid */
+            expectedDecisionId: string | null;
+            expectedReports: number;
+            reason: string;
+            resultKnown: boolean;
+            /** @enum {string} */
+            stage: "reported" | "considering" | "announced" | "effective";
         };
         SetMarketKnownResultHoldBody: {
             expectedAccountId: string;
@@ -13997,6 +14033,84 @@ export interface operations {
         };
         responses: {
             /** @description Promotion recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | ISSUE_TRIAGE_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminSetIssueStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetIssueStageBody"];
+            };
+        };
+        responses: {
+            /** @description Stage decision recorded */
             204: {
                 headers: {
                     [name: string]: unknown;

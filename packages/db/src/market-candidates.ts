@@ -1,7 +1,7 @@
 import type { Db } from './client.js';
 import * as schema from './schema/index.js';
 import { MARKET_REVIEW_UNFINISHED_STATUSES } from '@buddha/shared';
-import { type SQL, inArray, sql } from 'drizzle-orm';
+import { type SQL, type SQLWrapper, inArray, sql } from 'drizzle-orm';
 
 const { markets } = schema;
 type Executor = Pick<Db, 'select'>;
@@ -18,11 +18,13 @@ const NUMBER_WITH_UNIT =
   '([-+]?)([0-9]+(?:[.][0-9]+)?|[.][0-9]+)([십백천만억조경]*' +
   '(?:%p|(?:%|퍼센트)(?:포인트)?|‰|°[cf]|[a-z]+|달러|유로|위안|분기|마리|[원엔년월일시분초명호개건장회곳대톤도])?)';
 
-/**
- * Both sides use PostgreSQL's Unicode normalization. Keep decimal points and signs; spaces,
- * commas in amounts and question marks do not distinguish a question. The ordered numbers
- * distinguish different thresholds and dates even in otherwise identical recurring titles.
- */
+// Shared by review suggestions and exact matches at issue intake. Preserve
+// decimal points and signs, including the mathematical minus in a headline.
+export function compactMarketTitle(title: SQLWrapper) {
+  return sql<string>`lower(regexp_replace(translate(normalize(${title}, NFKC), '−', '-'), '[[:space:],?!]+', '', 'g'))`;
+}
+
+// The ordered numbers distinguish thresholds and dates in recurring questions.
 function titleKeys(rows: SQL) {
   return sql`
     select id, category_id, (event_deadline at time zone 'Asia/Seoul')::date as deadline_day,
@@ -31,7 +33,7 @@ function titleKeys(rows: SQL) {
                  from regexp_matches(compact, ${NUMBER_WITH_UNIT}, 'g') as n(token)) as numbers
     from (
       select id, category_id, event_deadline,
-             lower(regexp_replace(translate(normalize(title, NFKC), '−', '-'), '[[:space:],?!]+', '', 'g')) as compact
+             ${compactMarketTitle(sql`title`)} as compact
       from (${rows}) as source_rows
     ) as normalized`;
 }

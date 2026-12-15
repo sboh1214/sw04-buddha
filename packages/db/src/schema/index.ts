@@ -88,4 +88,5 @@ export * from './claude-runs.js';
 export * from './collected-items.js';
 export * from './calendar-events.js';
 export * from './issue-groups.js';
+export * from './issue-stages.js';
 export * from './issue-draft-runs.js';

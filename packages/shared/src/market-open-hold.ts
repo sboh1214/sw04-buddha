@@ -31,9 +31,10 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * each attempt the open path writes (`market_maker_open_attempts.recheck_version`). Version 1:
  * the 승인 버전, the dates, the lead close, the '결과 선공개 의심' hold, then the checks the open
  * made before #406 (ledger hold, liquidity, the risk stages, the treasury and the market maker's
- * approval). A change of those rules is the next version.
+ * approval). Version 2 also checks the issue behind a generated question (#442).
+ * A change of those rules is the next version.
  */
-export const OPEN_RECHECK_VERSION = 1;
+export const OPEN_RECHECK_VERSION = 2;
 
 /**
  * Why a due SCHEDULED market is not open, in the order the screens list them:
@@ -51,6 +52,8 @@ export const OPEN_RECHECK_VERSION = 1;
  *   - `lead_close_short`: the close is not the 선행 마감 gap before the announcement (#22,
  *     ADR-0098), at the gap the market's submission stored;
  *   - `known_result_hold`: an admin's '결과 선공개 의심' hold is active (M15-D12);
+ *   - `issue_review_required`: the issue behind a generated question needs another review
+ *     for new evidence, a known result or a matching question already in trading (#442);
  *   - `liquidity_missing`: no liquidity setting (ADR-0122);
  *   - `risk_settings_missing` / `risk_settings_invalid`: the market maker's three risk stage
  *     settings are undecided or invalid;
@@ -69,6 +72,7 @@ export const OPEN_HOLD_REASONS = [
   'known_result_by_date',
   'lead_close_short',
   'known_result_hold',
+  'issue_review_required',
   'liquidity_missing',
   'risk_settings_missing',
   'risk_settings_invalid',

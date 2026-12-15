@@ -390,6 +390,9 @@ async function run(
           articleApprovalId: task.approvalIds[0]!,
           matchedIssueId: reply.classification.issueId,
           matchedMarketId: reply.classification.marketId,
+          articleStage: reply.classification.stage,
+          articleResultKnown: reply.classification.resultKnown,
+          sameQuestionMarketId: reply.classification.sameQuestionMarketId,
         }
       : {};
   await db.transaction(async (tx) => {

@@ -10,6 +10,7 @@ import type { Db } from './client.js';
 import { allocateMarketMakerInitial } from './market-maker-allocation.js';
 import { readMarketMakerStageSettings } from './market-maker-settings.js';
 import { recordMarketMakerOpenAttempt } from './market-maker-runtime.js';
+import { issueBlocksOpening } from './issue-review.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readKnownResultHold } from './market-known-result-hold.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
@@ -40,6 +41,8 @@ type Executor = Parameters<Parameters<Db['transaction']>[0]>[0];
  *   submission stored (M15-D12 '선행 마감 부족'; #22, ADR-0098). A market that stores none — one
  *   scheduled before #22 stored gaps — is not judged, as before (ADR-0228 I-3).
  * - `known_result_hold`: an admin's '결과 선공개 의심' hold is active (M15-D12).
+ * - `issue_review_required`: the generated draft's current evidence, stage or matching
+ *   markets no longer permit opening (#442).
  * - `liquidity_missing`: a legacy scheduled market has no explicit settings; return it to draft,
  *   configure it and review it again. No budget is inferred and nothing is backfilled.
  */
@@ -52,6 +55,7 @@ export type OpenSkipReason =
   | 'known_result_by_date'
   | 'lead_close_short'
   | 'known_result_hold'
+  | 'issue_review_required'
   | 'liquidity_missing'
   | 'risk_settings_missing'
   | 'risk_settings_invalid'
@@ -314,5 +318,6 @@ async function recheckBeforeOpen(
     held.push('lead_close_short');
   }
   if ((await readKnownResultHold(tx, market.id)) !== null) held.push('known_result_hold');
+  if (await issueBlocksOpening(tx, market.id)) held.push('issue_review_required');
   return held;
 }

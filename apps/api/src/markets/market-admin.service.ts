@@ -22,6 +22,7 @@ import {
   DAY_AGO,
   changeDraftGeneration,
   draftForMarket,
+  reviewGeneratedQuestion,
   inactiveDraft,
   lockAdminRoles,
   MarketLiquidityError,
@@ -723,6 +724,25 @@ async function editableGeneration(tx: Tx, row: MarketRow) {
   const draft = await draftForMarket(tx, row.id);
   if (inactiveDraft(draft)) throw generationChanged();
   return draft;
+}
+
+// A newly found live match belongs in the issue history. Return this refusal
+// to the transaction caller before any other write, then throw after COMMIT.
+async function stageRefusal(tx: Tx, issueId: string, row: MarketRow) {
+  const blocked = await reviewGeneratedQuestion(tx, issueId, row);
+  if (blocked === 'issue')
+    return fieldError(
+      'issueId',
+      'Review the issue stage, outcome and matching markets first',
+      'issue stage',
+    );
+  if (blocked === 'wording')
+    return fieldError(
+      'yesCondition',
+      'Ask if an official announcement will be made by the event deadline',
+      'official announcement',
+    );
+  return null;
 }
 
 // Suggested tags are editable without a content-version change. Approval pins
@@ -1679,10 +1699,14 @@ export class MarketAdminService {
    */
   async submit(adminId: string, id: string): Promise<AdminMarket> {
     const probed = await probeMarket(this.db, this.probe, id);
-    return this.db.transaction(async (tx) => {
-      const { row, tags, sources } = await this.submitIn(tx, adminId, id, probed);
+    const result = await this.db.transaction(async (tx) => {
+      const submitted = await this.submitIn(tx, adminId, id, probed);
+      if (submitted instanceof AppError) return submitted;
+      const { row, tags, sources } = submitted;
       return await this.toAdminMarket(tx, row, tags, sources, undefined, probed);
     });
+    if (result instanceof AppError) throw result;
+    return result;
   }
 
   /**
@@ -1702,11 +1726,17 @@ export class MarketAdminService {
     probed: UrlResults,
     mark?: SeedOpeningMark,
     seedFindings?: MarketValidationExtras,
-  ): Promise<{ row: MarketRow; request: ApprovalRequest; tags: string[]; sources: MarketSources }> {
+  ): Promise<
+    { row: MarketRow; request: ApprovalRequest; tags: string[]; sources: MarketSources } | AppError
+  > {
     await lockMarket(tx, id);
     const current = await lockedMarketRow(tx, id);
     if (current.status !== 'draft') throw wrongStatus(current.status);
     const generated = await editableGeneration(tx, current);
+    if (generated) {
+      const refusal = await stageRefusal(tx, generated.issueId, current);
+      if (refusal) return refusal;
+    }
     const tags = generated?.pendingTags ?? (await marketTagNames(tx, id));
     const sources = await readMarketSources(tx, id);
     const category = await readCategorySelectability(tx, current.categoryId);
@@ -1856,7 +1886,7 @@ export class MarketAdminService {
     chunkResults?: UrlResults,
   ): Promise<AdminMarket> {
     const probed = chunkResults ?? (await probeMarket(this.db, this.probe, id));
-    const { market, now, closeAt, openJobAt } = await this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
       // The content first (#399, ADR-0220): a screen that read another version is told so, the
@@ -1912,6 +1942,10 @@ export class MarketAdminService {
         );
       }
       const generated = await editableGeneration(tx, current);
+      if (generated) {
+        const refusal = await stageRefusal(tx, generated.issueId, current);
+        if (refusal) return refusal;
+      }
       if (
         generated?.pendingTags &&
         !matchesPendingTags(generated.pendingTags, body.generatedTags)
@@ -2051,6 +2085,8 @@ export class MarketAdminService {
         openJobAt: opening ? null : scheduled.scheduledOpenAt,
       };
     });
+    if (result instanceof AppError) throw result;
+    const { market, now, closeAt, openJobAt } = result;
     await Promise.all([
       this.publishStatus(market),
       this.jobs.scheduleClose(id, closeAt, now),
@@ -2952,6 +2988,7 @@ export class MarketAdminService {
           mark,
         );
         const submitted = await this.submitIn(tx, adminId, marketId, probed, mark, findings);
+        if (submitted instanceof AppError) throw submitted;
         return {
           result: { outcome: 'prepared', requestId: submitted.request.id },
           // Published when it left the public 개장 예정 alone.

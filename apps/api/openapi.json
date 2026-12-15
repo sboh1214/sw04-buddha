@@ -37179,7 +37179,7 @@
             "session": []
           }
         ],
-        "summary": "Review the latest issue groups by offset, sorted by grade within each page. Existing Claude permissions remain visible for revocation",
+        "summary": "Review the latest issue groups by offset, sorted by grade within each page. Stage decisions need fresh confirmation after new reports. Existing Claude permissions remain visible for revocation",
         "tags": [
           "admin"
         ]
@@ -37281,6 +37281,107 @@
           }
         ],
         "summary": "Promote a grade 4 issue if its report count and eligibility still match the review. This records the decision without creating a draft",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/issues/{id}/stage": {
+      "put": {
+        "operationId": "adminSetIssueStage",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetIssueStageBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stage decision recorded"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED | ISSUE_TRIAGE_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Confirm the issue stage and whether the result is known for the reviewed reports. A changed report count or prior decision requires a fresh review",
         "tags": [
           "admin"
         ]
@@ -45858,6 +45959,7 @@
           "known_result_by_date",
           "lead_close_short",
           "known_result_hold",
+          "issue_review_required",
           "liquidity_missing",
           "risk_settings_missing",
           "risk_settings_invalid",
@@ -62983,6 +63085,9 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "stageReview": {
+            "$ref": "#/components/schemas/IssueStageReview"
+          },
           "eligible": {
             "type": "boolean"
           },
@@ -63066,6 +63171,7 @@
           "grade",
           "independent",
           "reports",
+          "stageReview",
           "eligible",
           "promoted",
           "urgent",
@@ -63073,6 +63179,58 @@
           "calendarEventId",
           "latestAt",
           "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "IssueStageReview": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "reported",
+                  "considering",
+                  "announced",
+                  "effective"
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "unclear"
+                ]
+              }
+            ]
+          },
+          "resultKnown": {
+            "type": "boolean"
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "decisionId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "sameQuestionMarketIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        },
+        "required": [
+          "stage",
+          "resultKnown",
+          "confirmed",
+          "decisionId",
+          "sameQuestionMarketIds"
         ],
         "additionalProperties": false
       },
@@ -63136,6 +63294,54 @@
         "required": [
           "expectedAccountId",
           "expectedReports",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "SetIssueStageBody": {
+        "type": "object",
+        "properties": {
+          "expectedAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "expectedReports": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 2147483647
+          },
+          "expectedDecisionId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "reported",
+              "considering",
+              "announced",
+              "effective"
+            ]
+          },
+          "resultKnown": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "expectedAccountId",
+          "expectedReports",
+          "expectedDecisionId",
+          "stage",
+          "resultKnown",
           "reason"
         ],
         "additionalProperties": false

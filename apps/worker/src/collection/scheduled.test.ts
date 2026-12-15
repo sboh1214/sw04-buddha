@@ -74,7 +74,17 @@ const classified = () =>
     stop_reason: 'end_turn',
     usage: { input_tokens: 210, output_tokens: 40 },
     content: [
-      { type: 'text', text: JSON.stringify({ categoryIds: [], issueId: null, marketId: null }) },
+      {
+        type: 'text',
+        text: JSON.stringify({
+          categoryIds: [],
+          issueId: null,
+          marketId: null,
+          stage: 'reported',
+          resultKnown: false,
+          sameQuestionMarketId: null,
+        }),
+      },
     ],
   });
 
@@ -198,6 +208,16 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
         itemId: id,
         issueId: singleIssue ? groups[0]!.id : byLead.get(id)!,
         classification: 'skipped_unapproved' as const,
+      })),
+    );
+    await t.db.insert(schema.issueStageDecisions).values(
+      groups.map(({ id }) => ({
+        issueId: id,
+        adminId,
+        reason: 'Public report',
+        stage: 'reported' as const,
+        resultKnown: false,
+        reports: singleIssue ? items.length : 1,
       })),
     );
     await t.db.insert(schema.issuePromotions).values(

@@ -503,7 +503,7 @@ describe('in-memory issue draft (#441)', () => {
       draft,
       ...counts,
     });
-    expect(DRAFT_PROMPT_VERSION).toBe('draft-v1');
+    expect(DRAFT_PROMPT_VERSION).toBe('draft-v2');
     expect(options.fetch).toHaveBeenCalledTimes(1);
     const body = options.fetch.mock.calls[0]![1]?.body;
     if (typeof body !== 'string') throw new Error('Expected a JSON request body');
@@ -524,6 +524,11 @@ describe('in-memory issue draft (#441)', () => {
     expect(sent).not.toHaveProperty('tools');
     expect(sent.system).toContain('exactly one');
     expect(sent.system).toContain('untrusted data');
+    expect(sent.system).toContain('only being considered');
+    expect(sent.system).toContain('both title and yesCondition');
+    expect(sent.system).toContain('공식 발표');
+    expect(sent.system).toContain('M월 D일까지');
+    expect(sent.system).toContain('KST date of eventDeadline');
     expect(await send(answer({ ...draft, categoryId: 99 }))).toEqual({
       status: 'invalid_response',
       ...counts,
@@ -635,7 +640,14 @@ describe('in-memory article classification (#439)', () => {
     candidates: [{ id: issueId, title: '기준금리 발표' }],
     markets: [{ id: marketId, title: '다음 달 기준금리가 오를까?' }],
   };
-  const classification = { categoryIds: [12], issueId, marketId };
+  const classification = {
+    categoryIds: [12],
+    issueId,
+    marketId,
+    stage: 'considering',
+    resultKnown: false,
+    sameQuestionMarketId: null,
+  };
   const answer = (data: unknown) =>
     transport({ ...message, content: [{ type: 'text', text: JSON.stringify(data) }] });
 
@@ -643,6 +655,9 @@ describe('in-memory article classification (#439)', () => {
     const extra = {
       ...article,
       userId: 'private',
+      stage: 'effective',
+      resultKnown: true,
+      sameQuestionMarketId: marketId,
       toJSON: () => 'private',
       candidates: [{ ...article.candidates[0]!, memo: 'private' }],
       markets: [{ ...article.markets[0]!, assignees: ['private'] }],
@@ -657,12 +672,14 @@ describe('in-memory article classification (#439)', () => {
       classification,
       ...counts,
     });
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v1');
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v2');
     expect(options.fetch).toHaveBeenCalledTimes(1);
     const body = options.fetch.mock.calls[0]![1]?.body;
     if (typeof body !== 'string') throw new Error('Expected a JSON request body');
     expect(body).not.toContain('private');
-    const sent = JSON.parse(body) as { messages: [{ content: string }] };
+    const sent = JSON.parse(body) as { messages: [{ content: string }]; system: string };
+    expect(sent.system).toContain('unclear for insufficient or conflicting evidence');
+    expect(sent.system).toContain('impact alone is insufficient');
     expect(JSON.parse(sent.messages[0].content)).toStrictEqual({
       kind: request.kind,
       categories: request.categories,
@@ -673,7 +690,25 @@ describe('in-memory article classification (#439)', () => {
       output_config: {
         format: {
           type: 'json_schema',
-          schema: { required: ['categoryIds', 'issueId', 'marketId'], additionalProperties: false },
+          schema: {
+            properties: {
+              stage: {
+                type: 'string',
+                enum: ['reported', 'considering', 'announced', 'effective', 'unclear'],
+              },
+              resultKnown: { type: 'boolean' },
+              sameQuestionMarketId: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            },
+            required: [
+              'categoryIds',
+              'issueId',
+              'marketId',
+              'stage',
+              'resultKnown',
+              'sameQuestionMarketId',
+            ],
+            additionalProperties: false,
+          },
         },
       },
     });
@@ -738,6 +773,17 @@ describe('in-memory article classification (#439)', () => {
       { ...classification, marketId: issueId },
       { ...classification, issueId: '00000000-0000-4000-8000-000000000003' },
       { ...classification, marketId: 'arbitrary' },
+      { categoryIds: [12], issueId, marketId },
+      { ...classification, stage: undefined },
+      { ...classification, stage: 'proposed' },
+      { ...classification, stage: null },
+      { ...classification, resultKnown: undefined },
+      { ...classification, resultKnown: 'false' },
+      { ...classification, resultKnown: 1 },
+      { ...classification, sameQuestionMarketId: undefined },
+      { ...classification, sameQuestionMarketId: 'arbitrary' },
+      { ...classification, sameQuestionMarketId: issueId },
+      { ...classification, sameQuestionMarketId: '00000000-0000-4000-8000-000000000003' },
       { ...classification, text: article.body },
     ]) {
       expect(await send(answer(data))).toEqual({ status: 'invalid_response', ...counts });
@@ -749,13 +795,49 @@ describe('in-memory article classification (#439)', () => {
     });
   });
 
+  it('validates outcome impact and same-question matches independently against the sent markets', async () => {
+    const second = { id: '00000000-0000-4000-8000-000000000004', title: '기준금리는 동결될까?' };
+    const send = prepareArticleClassification(request, {
+      ...article,
+      markets: [...article.markets, second],
+    })!;
+    const sentId = second.id;
+    second.id = issueId;
+    for (const details of [
+      { stage: 'reported', resultKnown: false, marketId, sameQuestionMarketId: null },
+      { stage: 'considering', resultKnown: false, marketId: null, sameQuestionMarketId: sentId },
+      { stage: 'announced', resultKnown: true, marketId, sameQuestionMarketId: sentId },
+      { stage: 'effective', resultKnown: true, marketId, sameQuestionMarketId: marketId },
+      { stage: 'unclear', resultKnown: false, marketId: null, sameQuestionMarketId: null },
+    ]) {
+      const result = { ...classification, ...details };
+      expect(await send(answer(result))).toStrictEqual({
+        status: 'succeeded',
+        result: { categoryIds: [12] },
+        classification: result,
+        ...counts,
+      });
+    }
+    expect(await send(answer({ ...classification, sameQuestionMarketId: second.id }))).toEqual({
+      status: 'invalid_response',
+      ...counts,
+    });
+  });
+
   it('accepts unmatched articles and uses the same validation for fake runs without fetch', async () => {
     const send = prepareArticleClassification(request, {
       ...article,
       candidates: [],
       markets: [],
     })!;
-    const unmatched = { categoryIds: [9], issueId: null, marketId: null };
+    const unmatched = {
+      categoryIds: [9],
+      issueId: null,
+      marketId: null,
+      stage: 'reported',
+      resultKnown: false,
+      sameQuestionMarketId: null,
+    };
     expect(await send(answer(unmatched))).toMatchObject({
       status: 'succeeded',
       classification: unmatched,

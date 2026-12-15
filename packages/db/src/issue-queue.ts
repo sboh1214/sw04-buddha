@@ -2,11 +2,13 @@ import { ISSUE_PAGE_SIZE, issuePageEvidence, type IssueSummary } from '@buddha/s
 import { and, desc, eq, exists, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { independentSources, issueGrade, matchesCalendar } from './issue-matching.js';
+import { stageReviews } from './issue-stages.js';
 import { CLOSABLE_STATUSES } from './market-close.js';
 import {
   calendarEvents,
   calendarEventSources,
   collectedItems,
+  claudeRuns,
   collectionObservations,
   collectionRuns,
   issueEvidence,
@@ -106,10 +108,13 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
       calendarMatchKey: issueEvidence.calendarMatchKey,
       promotion: issuePromotions.issueId,
       classification: issueEvidence.classification,
+      stage: claudeRuns.articleStage,
+      resultKnown: claudeRuns.articleResultKnown,
     })
     .from(issueGroups)
     .innerJoin(issueEvidence, eq(issueGroups.id, issueEvidence.issueId))
     .innerJoin(collectedItems, eq(collectedItems.id, issueEvidence.itemId))
+    .leftJoin(claudeRuns, eq(claudeRuns.id, issueEvidence.runId))
     .leftJoin(issuePromotions, eq(issueGroups.id, issuePromotions.issueId))
     .leftJoin(
       markets,
@@ -150,6 +155,8 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
   // then use intake order. Only that original event can rely on a discarded body.
   const byItem = Map.groupBy(rows, (row) => row.item.id);
   const groups = Map.groupBy(byItem.values(), (options) => options[0]!.issueId);
+  if (!groups.size) return [];
+  const stageReview = await stageReviews(db, [...groups.keys()]);
   const queue: IssueSummary[] = [];
   for (const [issueId, items] of groups) {
     const reports = items.map((options) => options[0]!);
@@ -192,6 +199,7 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
       grade,
       independent,
       reports: reports.length,
+      stageReview: stageReview(issueId, reports),
       promoted,
       eligible: grade < 4 || promoted,
       urgent:

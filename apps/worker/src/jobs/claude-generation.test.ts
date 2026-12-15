@@ -235,6 +235,9 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
       categoryIds: [category.id],
       issueId: article.candidates[0]!.id,
       marketId: article.markets[0]!.id,
+      sameQuestionMarketId: article.markets[0]!.id,
+      stage: 'considering',
+      resultKnown: false,
     };
     vi.mocked(fetch).mockResolvedValueOnce(
       Response.json({
@@ -265,10 +268,13 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     expect(receipt).toMatchObject({
       kind: 'classification',
       trigger: 'scheduled',
-      promptVersion: 'article-v1',
+      promptVersion: 'article-v2',
       articleApprovalId: ids[0],
       matchedIssueId: classification.issueId,
       matchedMarketId: classification.marketId,
+      sameQuestionMarketId: classification.sameQuestionMarketId,
+      articleStage: 'considering',
+      articleResultKnown: false,
       model: haiku,
       reservedUsdE7: 5_025_600n,
       costUsdE7: 300n,
@@ -301,7 +307,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     for (const id of [empty, blocked]) {
       expect(await run(id)).toMatchObject({
         kind: 'classification',
-        promptVersion: 'article-v1',
+        promptVersion: 'article-v2',
         result: null,
         reservedUsdE7: 0n,
         costUsdE7: 0n,
@@ -329,7 +335,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         status: 'invalid_input',
       });
       expect(await run(runId)).toMatchObject({
-        promptVersion: 'article-v1',
+        promptVersion: 'article-v2',
         costUsdE7: 0n,
         reservedUsdE7: 0n,
         result: null,
@@ -438,7 +444,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     await eligible();
     const classify = vi.spyOn(provider, 'prepareArticleClassification');
     const { id } = await approveSource();
-    const input = { ...job(), article, approvalIds: [id, id], promptVersion: 'article-v1' };
+    const input = { ...job(), article, approvalIds: [id, id], promptVersion: 'article-v2' };
     expect(await runClaudeGeneration(t.db, input, fake)).toEqual({
       runId: input.runId,
       status: 'succeeded',

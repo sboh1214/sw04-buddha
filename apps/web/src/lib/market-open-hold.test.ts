@@ -84,6 +84,7 @@ describe('공개 보류 labels (#406, ADR-0228)', () => {
       'known_result_by_date',
       'lead_close_short',
       'known_result_hold',
+      'issue_review_required',
     ] as const) {
       expect(marketMakerReason(reason)).toBe(OPEN_HOLD_REASON_LABEL[reason]);
     }
@@ -112,9 +113,25 @@ describe('공개 보류 note (#406 review)', () => {
     }
   });
 
+  it('asks for an issue review even when there is a separate manual hold (#442)', () => {
+    const reasons = ['known_result_hold', 'issue_review_required'] as const;
+    expect(openHoldText({ reasons: [...reasons] })).toBe(
+      '공개 보류: 결과 선공개 의심 · 이슈 재검토 필요',
+    );
+    expect(openHoldNote({ reasons: [...reasons], checkedAt: at })).toBe(
+      copy.adminOpenHoldIssueReviewNote,
+    );
+    expect(openHoldNote({ reasons: [...reasons, 'liquidity_missing'], checkedAt: at })).toBe(
+      copy.adminOpenHoldRevertNote,
+    );
+  });
+
   it('says the next scan opens it once the reasons pass, and a re-check only when one ran', () => {
     const passing = OPEN_HOLD_REASONS.filter(
-      (reason) => reason !== 'not_checked' && !OPEN_HOLD_REASONS_NEEDING_REVERT.has(reason),
+      (reason) =>
+        reason !== 'not_checked' &&
+        reason !== 'issue_review_required' &&
+        !OPEN_HOLD_REASONS_NEEDING_REVERT.has(reason),
     );
     expect(passing).toEqual([
       'ledger_hold',
@@ -144,6 +161,7 @@ describe('공개 보류 note (#406 review)', () => {
       copy.adminOpenHoldNote,
       copy.adminOpenHoldUncheckedNote,
       copy.adminOpenHoldRevertNote,
+      copy.adminOpenHoldIssueReviewNote,
       copy.adminOpenHoldNotCheckedNote,
       copy.adminKnownResultHoldMoved,
       copy.errKnownResultHoldChanged,

@@ -109,7 +109,14 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
       content: [
         {
           type: 'text',
-          text: JSON.stringify({ categoryIds: [categoryId], issueId: null, marketId: null }),
+          text: JSON.stringify({
+            categoryIds: [categoryId],
+            issueId: null,
+            marketId: null,
+            stage: 'reported',
+            resultKnown: false,
+            sameQuestionMarketId: null,
+          }),
         },
       ],
     });

@@ -60,6 +60,7 @@ export function marketMakerReason(
     known_result_by_date: OPEN_HOLD_REASON_LABEL.known_result_by_date,
     lead_close_short: OPEN_HOLD_REASON_LABEL.lead_close_short,
     known_result_hold: OPEN_HOLD_REASON_LABEL.known_result_hold,
+    issue_review_required: OPEN_HOLD_REASON_LABEL.issue_review_required,
   };
   return Object.hasOwn(labels, reason) ? labels[reason]! : fallback;
 }

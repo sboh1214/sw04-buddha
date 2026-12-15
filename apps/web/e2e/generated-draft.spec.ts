@@ -61,6 +61,13 @@ test.describe('자동 생성 초안 (#441)', () => {
           grade: 3,
           independent: 2,
           reports: 2,
+          stageReview: {
+            stage: 'reported',
+            resultKnown: false,
+            confirmed: false,
+            decisionId: null,
+            sameQuestionMarketIds: [],
+          },
           eligible: true,
           promoted: false,
           urgent: false,

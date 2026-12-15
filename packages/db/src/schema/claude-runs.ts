@@ -52,6 +52,12 @@ export const claudeRuns = pgTable(
     articleApprovalId: uuid(),
     matchedIssueId: uuid(),
     matchedMarketId: uuid(),
+    articleStage: varchar({
+      length: 16,
+      enum: ['reported', 'considering', 'announced', 'effective', 'unclear'],
+    }),
+    articleResultKnown: boolean(),
+    sameQuestionMarketId: uuid(),
     semanticWarnings: varchar({ length: 32 }).array().$type<SemanticWarning[]>(),
     startedAt: timestampTz().notNull(),
     finishedAt: timestampTz(),
@@ -68,9 +74,16 @@ export const claudeRuns = pgTable(
     ),
     check(
       'claude_runs_article_receipt_check',
-      sql`CASE WHEN ${t.promptVersion} = 'article-v1' AND ${t.status} = 'succeeded'
+      sql`CASE WHEN ${t.promptVersion} IN ('article-v1','article-v2') AND ${t.status} = 'succeeded'
         THEN ${t.kind} = 'classification' AND ${t.articleApprovalId} IS NOT NULL
         ELSE ${t.articleApprovalId} IS NULL AND ${t.matchedIssueId} IS NULL AND ${t.matchedMarketId} IS NULL END`,
+    ),
+    check(
+      'claude_runs_article_stage_check',
+      sql`CASE WHEN ${t.promptVersion} = 'article-v2' AND ${t.status} = 'succeeded'
+        THEN ${t.articleStage} IS NOT NULL AND ${t.articleStage} IN ('reported','considering','announced','effective','unclear')
+          AND ${t.articleResultKnown} IS NOT NULL
+        ELSE ${t.articleStage} IS NULL AND ${t.articleResultKnown} IS NULL AND ${t.sameQuestionMarketId} IS NULL END`,
     ),
     index('claude_runs_spend_idx')
       .on(t.fake, t.startedAt)

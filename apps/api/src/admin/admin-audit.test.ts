@@ -223,6 +223,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'PUT /admin/calendar/:id': 'calendar_event_update',
   'DELETE /admin/calendar/:id': 'calendar_event_cancel',
   'POST /admin/issues/:id/promote': 'issue_promote',
+  'PUT /admin/issues/:id/stage': 'issue_stage_set',
   'PUT /admin/issues/feeds/:sourceId': ['source_article_approve', 'source_article_revoke'],
   'POST /admin/payments/:id/refund': 'payment_refund',
   // #331 (ADR-0175): one admin's change is written at once; a two-admin one is a request, then

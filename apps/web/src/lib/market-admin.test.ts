@@ -1392,6 +1392,16 @@ describe('marketIdParam', () => {
 });
 
 describe('transitionErrorMessage', () => {
+  it('distinguishes an issue review from a correction to the generated question (#442)', () => {
+    const invalid = (path: string, message: string) =>
+      transitionErrorMessage(apiError(400, 'VALIDATION_ERROR', 'x', [{ path: [path], message }]));
+    expect(invalid('issueId', 'issue stage')).toBe(copy.errMarketIssueStage);
+    expect(invalid('yesCondition', 'official announcement')).toBe(
+      copy.errMarketOfficialAnnouncement,
+    );
+    expect(invalid('yesCondition', 'too long')).toBe(copy.errMarketInvalid);
+  });
+
   it('says the session changed when the cookie is another account’s (ADR-0092)', () => {
     // Every market write names the admin on screen; nothing was done, and the screen's caller
     // asks for the session again.

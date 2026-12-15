@@ -6,6 +6,8 @@ import {
   ISSUE_EVIDENCE_LIMIT,
   adminIssueQueueSchema,
   type FeedReview,
+  type SetIssueStageBody,
+  type WithoutExpectedAccount,
 } from '@buddha/shared';
 import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -23,13 +25,21 @@ const {
   issueGroups,
   issueEvidence,
   issuePromotions,
+  issueStageDecisions,
 } = schema;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 const path = '/api/v1/admin/issues';
 const origin = 'http://localhost:3000';
 const reason = '원문 이용 범위를 확인했습니다.';
+const stageDecision: WithoutExpectedAccount<SetIssueStageBody> = {
+  expectedReports: 1,
+  expectedDecisionId: null,
+  stage: 'considering',
+  resultKnown: false,
+  reason: '추가 논의가 예정되어 있습니다.',
+};
 
-describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (#439)', () => {
+describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permissions', () => {
   let t: TestApp;
   let actor: TestUser;
 
@@ -94,6 +104,7 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
       .where(
         inArray(adminActions.type, [
           'issue_promote',
+          'issue_stage_set',
           'source_article_approve',
           'source_article_revoke',
         ]),
@@ -125,7 +136,7 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
       approvalId: null,
     };
   }
-  async function article(domain: string, hash: string) {
+  async function article(domain: string, hash: string, title = '발표 일정 확정') {
     const feed = await source(domain);
     const url = 'https://' + domain + '/article';
     const [item] = await t.db
@@ -134,7 +145,7 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
         sourceId: feed.id,
         sourceName: feed.name,
         sourceKind: 'official',
-        title: '발표 일정 확정',
+        title,
         excerpt: '검토 목록에 포함하지 않는 내용',
         publishedAt: new Date(),
         canonicalUrl: url,
@@ -144,8 +155,8 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
       .returning();
     return item!;
   }
-  async function issue() {
-    const lead = await article('first.example', 'a');
+  async function issue(title?: string) {
+    const lead = await article('first.example', 'a', title);
     const [group] = await t.db.insert(issueGroups).values({ leadItemId: lead.id }).returning();
     await t.db
       .insert(issueEvidence)
@@ -338,6 +349,175 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
     expect((await audit())[0]!.payload).toMatchObject({ reports: items.length, itemIds: visible });
   });
 
+  it('records an explicit stage and result decision without promoting or generating a market', async () => {
+    const { id, lead } = await issue('공개 자료 모음');
+    const initial = (await list()).issues[0]!;
+    expect(initial.stageReview).toEqual({
+      stage: 'unclear',
+      resultKnown: false,
+      confirmed: false,
+      decisionId: null,
+      sameQuestionMarketIds: [],
+    });
+    const url = '/' + id + '/stage';
+    const response = await send('PUT', url, {
+      ...stageDecision,
+      reason: '  ' + stageDecision.reason + '  ',
+    });
+    expect(response.statusCode, response.body).toBe(204);
+    expect(response.body).toBe('');
+    const reviewed = (await list()).issues[0]!;
+    const { decisionId } = reviewed.stageReview;
+    expect(decisionId).toBeTruthy();
+    expect(reviewed).toEqual({
+      ...initial,
+      stageReview: {
+        stage: 'considering',
+        resultKnown: false,
+        confirmed: true,
+        decisionId,
+        sameQuestionMarketIds: [],
+      },
+    });
+    const decision = {
+      issueId: id,
+      stage: 'considering',
+      resultKnown: false,
+      reports: 1,
+      reason: stageDecision.reason,
+    };
+    expect(await t.db.select().from(issueStageDecisions)).toMatchObject([
+      { ...decision, id: decisionId, adminId: actor.id },
+    ]);
+    const records = await audit();
+    expect(records).toMatchObject([
+      { type: 'issue_stage_set', targetType: 'issue_group', targetId: id, adminId: actor.id },
+    ]);
+    expect(records[0]!.payload).toEqual({ ...decision, decisionId });
+    expect(JSON.stringify(reviewed)).not.toContain(stageDecision.reason);
+    expect(JSON.stringify(reviewed)).not.toContain(lead.excerpt);
+    expect(await t.db.select().from(issuePromotions)).toEqual([]);
+    expect(await t.db.select().from(schema.markets)).toEqual([]);
+    expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+  });
+
+  it('serializes two reviewers and requires the winning decision ID for a correction', async () => {
+    const second = await signUpTestUser(t);
+    await grant(second);
+    await completeOnboarding(t.db, { userId: second.id });
+    const { id } = await issue();
+    const url = '/' + id + '/stage';
+    const announced = {
+      ...stageDecision,
+      stage: 'announced',
+      resultKnown: true,
+      reason: '공식 발표에서 결과를 확인했습니다.',
+    };
+    const [first, other] = await Promise.all([
+      send('PUT', url, stageDecision),
+      send('PUT', url, announced, second),
+    ]);
+    expect([first.statusCode, other.statusCode].sort()).toEqual([204, 409]);
+    const won = first.statusCode === 204;
+    expect((won ? other : first).json()).toMatchObject({
+      error: { code: 'ISSUE_TRIAGE_CONFLICT' },
+    });
+    const winner = won ? stageDecision : announced;
+    const current = (await list()).issues[0]!.stageReview;
+    expect(current).toMatchObject({
+      stage: winner.stage,
+      resultKnown: winner.resultKnown,
+      confirmed: true,
+    });
+    expect(current.decisionId).toBeTruthy();
+    expect(await t.db.select().from(issueStageDecisions)).toMatchObject([
+      { id: current.decisionId, adminId: won ? actor.id : second.id, reason: winner.reason },
+    ]);
+    expect((await send('PUT', url, winner)).statusCode).toBe(409);
+    expect(await audit()).toHaveLength(1);
+    const correction = {
+      ...announced,
+      expectedDecisionId: current.decisionId,
+      stage: 'effective',
+      reason: '공식 효력 발생을 확인했습니다.',
+    };
+    expect((await send('PUT', url, correction)).statusCode).toBe(204);
+    const latest = (await list()).issues[0]!.stageReview;
+    expect(latest).toMatchObject({ stage: 'effective', resultKnown: true, confirmed: true });
+    expect(latest.decisionId).toBeTruthy();
+    expect(latest.decisionId).not.toBe(current.decisionId);
+    expect((await send('PUT', url, correction)).statusCode).toBe(409);
+    expect(await t.db.select().from(issueStageDecisions)).toHaveLength(2);
+    expect(await audit()).toHaveLength(2);
+  });
+
+  it('invalidates confirmation even for a new copy and requires review of the new total', async () => {
+    const { id } = await issue();
+    const url = '/' + id + '/stage';
+    expect((await send('PUT', url, stageDecision)).statusCode).toBe(204);
+    const before = (await list()).issues[0]!;
+    const expectedDecisionId = before.stageReview.decisionId;
+    const next = { ...stageDecision, expectedDecisionId, stage: 'reported' };
+    const copy = await article('second.example', 'a');
+    const stale = await afterChange(
+      async (tx) => {
+        await lockIssue(tx, id);
+        await tx.insert(issueEvidence).values({
+          issueId: id,
+          itemId: copy.id,
+          classification: 'skipped_unapproved',
+        });
+      },
+      () => send('PUT', url, next),
+    );
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ error: { code: 'ISSUE_TRIAGE_CONFLICT' } });
+    const refreshed = (await list()).issues[0]!;
+    expect(refreshed).toMatchObject({
+      reports: 2,
+      grade: before.grade,
+      stageReview: { confirmed: false, decisionId: expectedDecisionId },
+    });
+    const reviewed = { ...next, expectedReports: refreshed.reports };
+    expect((await send('PUT', url, { ...reviewed, expectedDecisionId: null })).statusCode).toBe(
+      409,
+    );
+    expect(await audit()).toHaveLength(1);
+    expect((await send('PUT', url, reviewed)).statusCode).toBe(204);
+    const confirmed = (await list()).issues[0]!.stageReview;
+    expect(confirmed).toMatchObject({ stage: 'reported', resultKnown: false, confirmed: true });
+    expect(confirmed.decisionId).not.toBe(expectedDecisionId);
+    expect(await audit()).toHaveLength(2);
+    expect(
+      await t.db
+        .select()
+        .from(issueStageDecisions)
+        .where(eq(issueStageDecisions.id, confirmed.decisionId!)),
+    ).toMatchObject([{ issueId: id, reports: 2 }]);
+  });
+
+  it('accepts only explicit stage decisions and never accepts caller-provided matches', async () => {
+    const { id } = await issue();
+    const url = '/' + id + '/stage';
+    for (const fields of [
+      { stage: 'unclear' },
+      { stage: undefined },
+      { resultKnown: undefined },
+      { resultKnown: 'false' },
+      { expectedReports: 0 },
+      { expectedReports: '1' },
+      { expectedDecisionId: undefined },
+      { expectedDecisionId: 'invalid' },
+      { sameQuestionMarketIds: [randomUUID()] },
+      { confirmed: true },
+    ]) {
+      const result = await send('PUT', url, { ...stageDecision, ...fields });
+      expect(result.statusCode, result.body).toBe(400);
+    }
+    expect(await t.db.select().from(issueStageDecisions)).toEqual([]);
+    expect(await audit()).toEqual([]);
+  });
+
   it('allows only the exact enabled HTTPS collection address and never accepts a caller-supplied replacement', async () => {
     const feed = await source();
     const rejected = [
@@ -494,10 +674,11 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
     expect(await audit()).toHaveLength(1);
   });
 
-  it('checks session, role, onboarding, origin and expected account for both decisions', async () => {
+  it('checks session, role, onboarding, origin and expected account for all decisions', async () => {
     const member = await signUpTestUser(t);
     const requests = [
       ['POST', '/' + randomUUID() + '/promote', { reason, expectedReports: 1 }],
+      ['PUT', '/' + randomUUID() + '/stage', stageDecision],
       [
         'PUT',
         '/feeds/1',
@@ -513,6 +694,13 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
     expect((await t.app.inject({ method: 'GET', url: path })).statusCode).toBe(401);
     expect((await send('GET', '', undefined, member)).statusCode).toBe(403);
     for (const [method, url, body] of requests) {
+      const anonymous = await t.app.inject({
+        method,
+        url: path + url,
+        headers: { origin },
+        payload: { ...body, expectedAccountId: actor.id },
+      });
+      expect(anonymous.statusCode).toBe(401);
       expect((await send(method, url, body, member)).statusCode).toBe(403);
       expect((await send(method, url, body, actor, 'https://foreign.example')).statusCode).toBe(
         403,
@@ -538,17 +726,22 @@ describe.skipIf(!hasTestInfra)('admin issue triage and Claude feed permissions (
     expect(await audit()).toEqual([]);
   });
 
-  it('rechecks a revoked actor after the role lock', async () => {
-    const feed = await source();
-    const response = await afterChange(
-      async (tx) => {
-        await lockAdminRoles(tx, 'exclusive');
-        await tx.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, actor.id));
-      },
-      () => set(feed, true),
-    );
-    expect(response.statusCode).toBe(403);
-    expect(await t.db.select().from(approvals)).toEqual([]);
-    expect(await audit()).toEqual([]);
-  });
+  it.each(['feed', 'stage'])(
+    'rechecks a revoked actor after the role lock for a %s decision',
+    async (kind) => {
+      const feed = await source();
+      const { id } = await issue();
+      const response = await afterChange(
+        async (tx) => {
+          await lockAdminRoles(tx, 'exclusive');
+          await tx.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, actor.id));
+        },
+        () => (kind === 'feed' ? set(feed, true) : send('PUT', '/' + id + '/stage', stageDecision)),
+      );
+      expect(response.statusCode).toBe(403);
+      expect(await t.db.select().from(approvals)).toEqual([]);
+      expect(await t.db.select().from(issueStageDecisions)).toEqual([]);
+      expect(await audit()).toEqual([]);
+    },
+  );
 });
