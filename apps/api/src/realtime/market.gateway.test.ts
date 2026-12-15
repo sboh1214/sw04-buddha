@@ -17,6 +17,7 @@ import {
   REALTIME_ROOMS_MAX,
   REALTIME_SUBSCRIBE_MAX,
   RESYNC_EVENT,
+  ACCOUNT_MATCH_EVENT,
   errorEnvelopeSchema,
   marketChannel,
   marketTickEventSchema,
@@ -280,6 +281,25 @@ describe.skipIf(!hasTestInfra)('MarketGateway (integration)', () => {
     // One synchronous `to(room).emit(...)` reaches every member, so the bystander would already
     // hold it if it were in the room: no settle window is needed.
     expect(theirs).toEqual([]);
+  });
+
+  it('confirms only the cookie account on this connection without echoing private identifiers', async () => {
+    const mine = await signUpTestUser(t);
+    const theirs = await signUpTestUser(t);
+    for (const cookie of [mine.cookie, theirs.cookie, undefined]) {
+      const socket = io(`${t.url!}${REALTIME_NAMESPACE}`, {
+        transports: ['websocket'],
+        autoConnect: false,
+        reconnection: false,
+        forceNew: true,
+        extraHeaders: cookie ? { cookie, origin: TRUSTED_ORIGIN } : { origin: TRUSTED_ORIGIN },
+        auth: { expectedAccountId: mine.id },
+      });
+      clients.push(socket);
+      const answer = nextSocketEvent(socket, ACCOUNT_MATCH_EVENT);
+      socket.connect();
+      expect(await answer).toEqual({ socketId: socket.id, matched: cookie === mine.cookie });
+    }
   });
 
   it('joins user:<id> from the handshake session, and only that account receives it', async () => {

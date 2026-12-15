@@ -19,7 +19,7 @@ import { formatCoin, isPreCloseMarketStatus, parseCoinAmount } from '@buddha/sha
 import { useQueryClient } from '@tanstack/react-query';
 import type { Route } from 'next';
 import NextLink from 'next/link';
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { SummaryFacts } from '@/components/market/core-rules';
 import { JudgingSource, PauseNoticeTimes } from '@/components/market/market-judging-record';
 import { MarketTimeline } from '@/components/market/market-timeline';
@@ -49,12 +49,12 @@ import { useMarketSocket } from '@/hooks/use-market-socket';
 import { useCategories, useMarket, useMarketBaselineRefresh } from '@/hooks/use-markets';
 import { useRecordMarketVisit } from '@/hooks/use-record-market-visit';
 import { type Market } from '@/lib/api';
-import { cardMarketPending } from '@/lib/card-order-intent';
+import { marketReadiness } from '@/lib/card-order-intent';
 import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-label';
 import { disputePath } from '@/lib/disputes';
 import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE, PAUSE_REASON_LABEL } from '@/lib/market-admin';
 import {
-  JUDGING_RECORD_ANCHOR,
+  judgingRecordFragment,
   ORDER_COLUMN_MAX_H,
   ORDER_COLUMN_TOP,
   type PersonalAreaView,
@@ -189,9 +189,22 @@ export function MarketDetail({
   // the 매수 bar and an open sheet away with it (ADR-0048).
   const orderArea = showsOrderArea(data?.status);
 
+  const [acceptedSeed, setAcceptedSeed] = useState(
+    () => marketReadiness(market, marketId, marketSeedUpdatedAt).acceptedSeed,
+  );
+  const readiness = marketReadiness(market, marketId, marketSeedUpdatedAt, acceptedSeed);
+  if (readiness.acceptedSeed !== acceptedSeed) setAcceptedSeed(readiness.acceptedSeed);
+  const marketPending = readiness.pending;
   const resultFirst = data?.status === 'provisional' || data?.status === 'settled';
   const notice = data && (
-    <StatusNotice market={data} now={now} viewer={viewer} reading={position} />
+    <StatusNotice
+      key={data.id}
+      market={data}
+      now={now}
+      viewer={viewer}
+      reading={position}
+      sourcePending={marketPending || market.isRefetchError}
+    />
   );
   const summary = (
     <>
@@ -316,7 +329,7 @@ export function MarketDetail({
       key={marketId}
       marketId={marketId}
       market={data}
-      marketPending={cardMarketPending(market, marketSeedUpdatedAt)}
+      marketPending={marketPending}
       now={now}
       viewer={viewer}
     >
@@ -641,11 +654,13 @@ export function StatusNotice({
   now,
   viewer = 'unknown',
   reading,
+  sourcePending = false,
 }: {
   market: Market;
   now?: number;
   viewer?: PersonalAreaView;
   reading?: PayoutReading & { marketId: string };
+  sourcePending?: boolean;
 }) {
   const queryClient = useQueryClient();
   // At the deadline a held market publishes nothing: its label turns 판정 지연 on a fresh read. A
@@ -675,7 +690,7 @@ export function StatusNotice({
   if (notice === undefined) return null;
   const deadline = market.status === 'provisional' && current ? market.disputeDeadline : null;
   const publication =
-    deadline === null
+    deadline === null || sourcePending
       ? undefined
       : market.judgingRecord.versions.find(
           (item) =>
@@ -722,13 +737,12 @@ export function StatusNotice({
                       {MARKET_RESULT_LABEL[correction?.result ?? market.resolvedResult]}
                     </Text>
                     {correction !== null && (
-                      <ChakraLink
-                        href={`#${JUDGING_RECORD_ANCHOR}`}
-                        data-testid="market-detail-result-corrected"
-                      >
-                        <Badge colorPalette="orange" variant="subtle">
-                          {copy.marketResultCorrected}
-                        </Badge>
+                      <ChakraLink asChild data-testid="market-detail-result-corrected">
+                        <NextLink {...judgingRecordFragment}>
+                          <Badge colorPalette="orange" variant="subtle">
+                            {copy.marketResultCorrected}
+                          </Badge>
+                        </NextLink>
                       </ChakraLink>
                     )}
                   </HStack>
@@ -777,7 +791,11 @@ export function StatusNotice({
             data-testid="market-detail-pause-rows"
           >
             <RuleRow label={copy.judgingPauseReason} testId="market-detail-pause-reason">
-              {latest?.note ?? pause.note ?? PAUSE_REASON_LABEL[pause.reason]}
+              {latest?.note ??
+                pause.note ??
+                (pause.reason === 'ledger_failure' && pause.tradeCheck
+                  ? copy.pauseReasonTradeCheck
+                  : PAUSE_REASON_LABEL[pause.reason])}
             </RuleRow>
             {latest && (
               <PauseNoticeTimes

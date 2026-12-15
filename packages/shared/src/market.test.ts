@@ -232,14 +232,16 @@ describe('read DTOs', () => {
       expect(marketListQuerySchema.safeParse(query).success).toBe(false);
   });
 
-  it('exposes only the bounded window in minutes, on the public detail alone (#460)', () => {
+  it('exposes only the bounded window in minutes on the detail and its admin preview (#460)', () => {
     expect(marketSchema.parse(market)).not.toHaveProperty('disputeWindowMinutes');
     for (const disputeWindowMinutes of [null, 1, 83, 10_080]) {
       const detail = { ...market, disputeWindowMinutes };
       expect(marketSchema.parse(detail).disputeWindowMinutes).toBe(disputeWindowMinutes);
       expect(marketSummarySchema.parse(detail)).not.toHaveProperty('disputeWindowMinutes');
     }
-    expect(adminMarketSchema.shape).not.toHaveProperty('disputeWindowMinutes');
+    expect(adminMarketSchema.shape.disputeWindowMinutes).toBe(
+      marketSchema.shape.disputeWindowMinutes,
+    );
     for (const disputeWindowMinutes of [0, -1, 1.5, '83', 10_081, { value: 83 }]) {
       expect(issuePaths(marketSchema.safeParse({ ...market, disputeWindowMinutes }))).toEqual([
         'disputeWindowMinutes',

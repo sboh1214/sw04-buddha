@@ -120,6 +120,15 @@ export function setResnapshotOwed(
 // cannot reauthorize a read. Eviction drops the entry and its refusal together.
 const readRefusals = new WeakMap<object, ApiError>();
 
+// A user:position patch can update one row but cannot restore a missing
+// contract after a failed list refresh (#459). Only a list read can.
+const incompletePositions = new WeakSet<object>();
+
+export function positionsRefreshFailed(client: QueryClient, queryKey: QueryKey): boolean {
+  const query = client.getQueryCache().get(hashKey(queryKey));
+  return query !== undefined && incompletePositions.has(query);
+}
+
 export function isAccessRefusal(error: unknown): error is ApiError {
   return (
     isApiError(error) &&
@@ -143,10 +152,13 @@ function makeQueryClient() {
     queryCache: new QueryCache({
       onSuccess: (_, query) => {
         readRefusals.delete(query);
+        incompletePositions.delete(query);
         noteCardPageRead(client, query);
       },
       onError: (error, query) => {
         if (isAccessRefusal(error)) readRefusals.set(query, error);
+        if (query.queryKey[0] === POSITIONS_KEY[0] && query.state.data !== undefined)
+          incompletePositions.add(query);
         noteMoreFailure(error, query.state.fetchMeta);
         // A scheduled market may have returned to draft. Later network failures replace
         // the error, but only another public detail response can restore sharing. A socket
@@ -321,8 +333,10 @@ function makeQueryClient() {
     if (event.type !== 'updated') return;
     // SessionCacheGuard resets queries in place. The old operator's refusal
     // must go with the old rows, even when the next read fails offline.
-    if (event.action.type === 'setState' && event.action.state === event.query.resetState)
+    if (event.action.type === 'setState' && event.action.state === event.query.resetState) {
       readRefusals.delete(event.query);
+      incompletePositions.delete(event.query);
+    }
     if (event.query.queryHash !== meHash) return;
     if (event.action.type !== 'success' && event.action.type !== 'setState') return;
     for (const query of client.getQueryCache().findAll({ queryKey: COMMENT_PAGES_KEY })) {
@@ -496,6 +510,20 @@ export function restartQueries(
     queryKey,
     ...(predicate === undefined ? {} : { predicate }),
   });
+}
+
+/**
+ * A failed first attempt, or a book already one refresh window old when the
+ * session finally connects, can leave depth from before subscription (#461).
+ * Only active books need a read. Replace requests begun before joining the
+ * rooms, including a first fetch without data, without invalidating any key.
+ */
+export function recoverInitialBooks(client: QueryClient, delayed: boolean, staleBefore: number) {
+  const needsRead = (query: Query) =>
+    query.isActive() &&
+    (delayed || (query.state.dataUpdatedAt > 0 && query.state.dataUpdatedAt <= staleBefore));
+  cancelFirstFetch(client, MARKET_BOOK_KEY, needsRead);
+  return client.refetchQueries({ queryKey: MARKET_BOOK_KEY, predicate: needsRead });
 }
 
 /** What a section that renders a LIST can say about the query behind it. */

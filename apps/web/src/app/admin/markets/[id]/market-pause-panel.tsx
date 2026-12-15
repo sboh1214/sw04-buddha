@@ -10,9 +10,11 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
+import { useQueryClient } from '@tanstack/react-query';
 import NextLink from 'next/link';
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_PAUSE_ANCHOR } from '@/lib/admin-operations';
@@ -413,11 +415,18 @@ function CurrentNotice({
   operatorId: string | undefined;
   onOpen: (action: PauseAction) => void;
 }) {
+  const queryClient = useQueryClient();
+  const target = pauseNoticeTarget(market);
   const latest = currentPause(market)?.notices?.[0];
-  const reached = useInstantReached(latest?.nextNoticeAt ?? null);
-  if (!pauseNoticeTarget(market))
-    return <Text fontSize="sm">{copy.adminMarketPauseNoticesUnsupported}</Text>;
-  const overdue = latest && (Date.parse(latest.nextNoticeAt) <= readAt || reached);
+  const next = latest?.nextNoticeAt ?? null;
+  const dueAtRead = next !== null && Date.parse(next) <= readAt;
+  // Another admin may have published a later revision while this tab was open.
+  // A response that already covers the deadline needs no further read.
+  const reached = useInstantReached(target && !dueAtRead ? next : null, undefined, () => {
+    void queryClient.invalidateQueries({ queryKey: adminMarketKey(market.id), exact: true });
+  });
+  if (!target) return <Text fontSize="sm">{copy.adminMarketPauseNoticesUnsupported}</Text>;
+  const overdue = dueAtRead || reached;
   return (
     <Stack gap="2" align="flex-start" borderTopWidth="1px" pt="3">
       {!latest ? (

@@ -156,6 +156,7 @@ export function toReviewPreviewMarket(market: MarketSummary): MarketSummary {
  */
 export type PreviewRules = Pick<
   Market,
+  | 'disputeWindowMinutes'
   | 'judgementAsOf'
   | 'yesCondition'
   | 'noCondition'
@@ -186,8 +187,10 @@ export type PreviewRules = Pick<
 export function toPreviewRules(
   body: CreateMarketFields,
   status: MarketStatus = 'draft',
+  disputeWindowMinutes?: number | null,
 ): PreviewRules {
   return {
+    disputeWindowMinutes,
     judgementAsOf: body.judgementAsOf ?? '',
     yesCondition: body.yesCondition ?? '',
     noCondition: body.noCondition ?? '',

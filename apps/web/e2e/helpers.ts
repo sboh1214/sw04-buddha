@@ -1986,7 +1986,7 @@ export async function sendPause(
       reason,
       note,
       resultPublishedAt: published,
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
       nextNoticeAt: new Date(Date.now() + 60 * MINUTE_MS).toISOString(),
       expectedAccountId: await accountIdOf(context),
     },

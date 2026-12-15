@@ -14,6 +14,7 @@ import {
   REALTIME_NAMESPACE,
   REALTIME_ROOMS_MAX,
   RESYNC_EVENT,
+  ACCOUNT_MATCH_EVENT,
   USER_CHANNEL_PATTERN,
   REALTIME_EXCEPTION_EVENT,
   errorEnvelope,
@@ -357,9 +358,13 @@ export class MarketGateway
   handleConnection(client: RealtimeSocket): void {
     installMessageRateLimit(client);
     const userId = client.data.userId;
-    // Derived from the handshake session and never from a payload: the client protocol carries
-    // marketIds only, so there is no user-room authorization surface to get wrong.
+    // Only the cookie-derived identity chooses a room. A claimed identity
+    // can request a comparison, never a subscription or another user's data.
     if (userId !== undefined) void client.join(userChannel(userId));
+    const expected: unknown = client.handshake.auth?.expectedAccountId;
+    if (typeof expected === 'string') {
+      client.emit(ACCOUNT_MATCH_EVENT, { socketId: client.id, matched: userId === expected });
+    }
   }
 
   private readonly onChannelMessage = (pattern: string, channel: string, message: string): void => {

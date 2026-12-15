@@ -231,7 +231,7 @@ describe('the pause body', () => {
   const body = {
     reason: 'ledger_failure',
     note: ' 원장 대사가 맞지 않는다. ',
-    publicNoteConfirmed: true,
+    publicNoticeConfirmed: true,
     nextNoticeAt: at,
     expectedAccountId: account,
   };
@@ -240,7 +240,7 @@ describe('the pause body', () => {
     expect(pauseMarketBodySchema.parse(body)).toEqual({
       reason: 'ledger_failure',
       note: '원장 대사가 맞지 않는다.',
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
       nextNoticeAt: at,
       expectedAccountId: account,
     });
@@ -254,7 +254,7 @@ describe('the pause body', () => {
     ).toEqual({
       reason: 'early_result',
       note: '원장 대사가 맞지 않는다.',
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
       nextNoticeAt: at,
       resultPublishedAt: at,
       expectedAccountId: account,
@@ -277,7 +277,7 @@ describe('the pause body', () => {
     for (const invalid of [
       { expectedRevision: -1 },
       { expectedRevision: 0.5 },
-      { publicNoteConfirmed: false },
+      { publicNoticeConfirmed: false },
       { note: '  ' },
       { expectedAccountId: undefined },
       { pauseId: 'invalid' },
@@ -286,10 +286,29 @@ describe('the pause body', () => {
     }
   });
 
+  it('requires visible text on both the initial announcement and its updates', () => {
+    for (const note of ['\u3164', ' \u200b\u2800\ufe0f ', '\u{1d159}']) {
+      expect(paths(pauseMarketBodySchema.safeParse({ ...body, note }))).toEqual(['note']);
+      expect(
+        paths(
+          appendPauseNoticeBodySchema.safeParse({
+            ...body,
+            pauseId,
+            expectedRevision: 1,
+            note,
+          }),
+        ),
+      ).toEqual(['note']);
+    }
+    expect(pauseMarketBodySchema.parse({ ...body, note: ' 자료 확인 중\u200b ' }).note).toBe(
+      '자료 확인 중\u200b',
+    );
+  });
+
   it('requires a literal public-note acknowledgement from new clients', () => {
-    for (const publicNoteConfirmed of [undefined, null, false, 'true', 1]) {
-      expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoteConfirmed }))).toEqual([
-        'publicNoteConfirmed',
+    for (const publicNoticeConfirmed of [undefined, null, false, 'true', 1]) {
+      expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoticeConfirmed }))).toEqual([
+        'publicNoticeConfirmed',
       ]);
     }
   });

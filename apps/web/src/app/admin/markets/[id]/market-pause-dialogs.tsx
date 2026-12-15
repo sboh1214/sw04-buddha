@@ -10,12 +10,13 @@ import {
   type MarketPauseReviewResult,
   pauseReasonNeedsPublishedAt,
   pauseReasonNeedsReview,
+  statusSupersedes,
 } from '@buddha/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
-import { adminMarketKey, invalidateMarket, useApplyMarket } from '@/hooks/use-admin-markets';
+import { adminMarketKey, applyMarket, invalidateMarket } from '@/hooks/use-admin-markets';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { useOperatorId } from '@/hooks/use-operator';
@@ -40,7 +41,7 @@ import {
   pauseOffer,
   publishedAtWait,
 } from '@/lib/market-pause';
-import { readRefusal } from '@/lib/query-client';
+import { isAccessRefusal, readRefusal } from '@/lib/query-client';
 import { revertDraft } from '@/lib/market-review';
 import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
 
@@ -61,7 +62,7 @@ import { ReasonField, ReviewDialogShell } from './market-review-dialogs';
  * it is about or above the buttons (`pauseFailure`); another account's cookie closes it with a
  * toast.
  * Sent, it closes with a toast and the market as the write committed it goes on screen
- * (`useApplyMarket`) — and the panel puts focus on what took the button's place (`onClose(true)`).
+ * (`applyMarket`) — and the panel puts focus on what took the button's place (`onClose(true)`).
  */
 
 export type PauseDialogKind =
@@ -157,6 +158,42 @@ interface RetractVariables {
   by: string;
 }
 
+// Both reads can retain the previous admin's data after a background refusal.
+// A subsequent transport error or local patch does not restore this permission.
+export function pausePublicationRefusal(client: QueryClient, id: string) {
+  for (const key of [ME_QUERY_KEY, adminMarketKey(id)]) {
+    const error = readRefusal(client, key) ?? client.getQueryState(key)?.error;
+    if (!isAccessRefusal(error)) continue;
+    if (error.code === 'ONBOARDING_REQUIRED') return copy.errPostOnboarding;
+    return error.status === 401 || error.code === 'UNAUTHENTICATED'
+      ? copy.errUnauthenticated
+      : copy.adminOnly;
+  }
+  return null;
+}
+
+// A status event orders whole episodes, including resume and another pause.
+// Within the same episode only the notice revision orders these publications.
+// Keep a read that already includes this write (or a later one), but an unrelated
+// stats or decision refresh must not hide the committed notice if the next GET fails.
+export function applyPausePublication(client: QueryClient, fresh: AdminMarket) {
+  const held = client.getQueryData<AdminMarket>(adminMarketKey(fresh.id));
+  if (held) {
+    const cached = pauseNoticeTarget(held);
+    const published = pauseNoticeTarget(fresh);
+    if (
+      statusSupersedes(held, fresh) ||
+      (held.statusEventId === fresh.statusEventId &&
+        cached &&
+        published &&
+        cached.pauseId === published.pauseId &&
+        cached.expectedRevision >= published.expectedRevision)
+    )
+      return invalidateMarket(client, fresh.id);
+  }
+  return applyMarket(client, fresh.id, fresh);
+}
+
 /**
  * One pause write: sent as the admin on screen, its refusal said where `pauseFailure` puts it — the
  * detail read again when the screen behind is out of date — and its answer applied. `success` is
@@ -169,39 +206,36 @@ function usePauseWrite<V extends { by: string }>(
   success: string | ((fresh: AdminMarket) => string),
   send: (variables: V) => Promise<AdminMarket>,
 ) {
-  const apply = useApplyMarket(market.id);
   const queryClient = useQueryClient();
   const sessionChanged = useSessionChanged();
   const [fieldError, setFieldError] = useState<{ field: PauseField; message: string } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const publication = write === 'pause' || write === 'notice';
-  const key = adminMarketKey(market.id);
+  const denied = publication ? pausePublicationRefusal(queryClient, market.id) : null;
   const stillHere = (by: string) =>
     queryClient.getQueryData<Me>(ME_QUERY_KEY)?.id === by &&
-    !readRefusal(queryClient, ME_QUERY_KEY) &&
-    !readRefusal(queryClient, key);
+    !pausePublicationRefusal(queryClient, market.id);
   const mutation = useMutation({
-    mutationFn: send,
+    mutationFn: (variables: V) => {
+      // A refusal can land after the last render, even after onMutate.
+      if (publication && !stillHere(variables.by)) throw new Error(copy.sessionChanged);
+      return send(variables);
+    },
     // A public announcement or stop must not queue offline and run later.
     ...(publication ? { networkMode: 'always' as const, retry: false } : {}),
     onMutate: () => {
       setFieldError(null);
       setRefusal(null);
-      return queryClient.getQueryData<AdminMarket>(key);
     },
-    onSuccess: async (fresh, variables, before) => {
+    onSuccess: async (fresh, variables) => {
       if (publication && !stillHere(variables.by)) return;
       toaster.create({
         type: 'success',
         title: typeof success === 'string' ? success : success(fresh),
       });
       onClose(true);
-      // A concurrent refresh could already hold the next notice or resume.
-      if (publication && before !== queryClient.getQueryData(key)) {
-        await invalidateMarket(queryClient, market.id);
-      } else {
-        await apply(fresh);
-      }
+      if (publication) await applyPausePublication(queryClient, fresh);
+      else await applyMarket(queryClient, market.id, fresh);
     },
     onError: (error, variables) => {
       if (publication && !stillHere(variables.by)) return;
@@ -225,14 +259,14 @@ function usePauseWrite<V extends { by: string }>(
     },
   });
   const errorOf = (field: PauseField) => (fieldError?.field === field ? fieldError.message : null);
-  return { mutation, errorOf, refusal };
+  return { mutation, errorOf, refusal, denied };
 }
 
 interface NoticeFieldsProps {
   note: string;
   onNote: (value: string) => void;
   noteError: string | null;
-  publicNoteConfirmed: boolean;
+  publicNoticeConfirmed: boolean;
   onPublicNoteConfirmed: (confirmed: boolean) => void;
   publicNoteError: string | null;
   nextNoticeLocal: string;
@@ -245,7 +279,7 @@ export function PauseNoticeFields({
   note,
   onNote,
   noteError,
-  publicNoteConfirmed,
+  publicNoticeConfirmed,
   onPublicNoteConfirmed,
   publicNoteError,
   nextNoticeLocal,
@@ -280,7 +314,7 @@ export function PauseNoticeFields({
       </Field.Root>
       <Field.Root invalid={publicNoteError !== null} required>
         <Checkbox.Root
-          checked={publicNoteConfirmed}
+          checked={publicNoticeConfirmed}
           onCheckedChange={(details) => onPublicNoteConfirmed(details.checked === true)}
           disabled={disabled}
           data-testid="market-pause-public-note-confirmed"
@@ -322,10 +356,10 @@ function useNoticeFields(
         setNote(text);
         setConfirmed(false);
       },
-      noteError: errorOf('note'),
-      publicNoteConfirmed: confirmed,
+      noteError: draft.noteError ?? errorOf('note'),
+      publicNoticeConfirmed: confirmed,
       onPublicNoteConfirmed: setConfirmed,
-      publicNoteError: errorOf('publicNoteConfirmed'),
+      publicNoteError: errorOf('publicNoticeConfirmed'),
       nextNoticeLocal: nextLocal,
       onNextNoticeLocal: setNextLocal,
       nextNoticeError: draft.error ?? serverError,
@@ -436,7 +470,7 @@ function PauseMarketDialog({
   const [value, setValue] = useState<string>(preset?.reason ?? '');
   const [publishedLocal, setPublishedLocal] = useState('');
   const [sentLocal, setSentLocal] = useState<string | null>(null);
-  const { mutation, errorOf, refusal } = usePauseWrite(
+  const { mutation, errorOf, refusal, denied } = usePauseWrite(
     market,
     onClose,
     'pause',
@@ -448,7 +482,7 @@ function PauseMarketDialog({
           body: {
             reason,
             note,
-            publicNoteConfirmed: true,
+            publicNoticeConfirmed: true,
             nextNoticeAt,
             resultPublishedAt,
             expectedAccountId: by,
@@ -456,7 +490,7 @@ function PauseMarketDialog({
         }),
       ).data,
   );
-  const notice = useNoticeFields(errorOf, mutation.isPending, preset?.note);
+  const notice = useNoticeFields(errorOf, denied !== null || mutation.isPending, preset?.note);
   const draft = pauseDraft(value, notice.fields.note, publishedLocal);
   const unsupported = market.pause.noticesSupported !== true;
   const changed = market.status !== 'open' || unsupported;
@@ -482,13 +516,16 @@ function PauseMarketDialog({
       body={copy.adminMarketPauseBody}
       confirmLabel={copy.adminMarketPause}
       pending={mutation.isPending}
-      confirmDisabled={!draft.ready || !notice.ready || changed || operatorId === undefined}
+      confirmDisabled={
+        denied !== null || !draft.ready || !notice.ready || changed || operatorId === undefined
+      }
       refusal={
-        changed
+        denied ??
+        (changed
           ? unsupported
             ? copy.adminMarketPauseNoticesUnsupported
             : copy.errMarketPauseStatus
-          : refusal
+          : refusal)
       }
       onClose={() => onClose(false)}
       onConfirm={() => {
@@ -527,7 +564,7 @@ function AppendNoticeDialog({
   const operatorId = useOperatorId();
   const [target] = useState(() => pauseNoticeTarget(market));
   const changed = pauseNoticeChanged(target, market);
-  const { mutation, errorOf, refusal } = usePauseWrite(
+  const { mutation, errorOf, refusal, denied } = usePauseWrite(
     market,
     onClose,
     'notice',
@@ -540,14 +577,14 @@ function AppendNoticeDialog({
             pauseId,
             expectedRevision,
             note,
-            publicNoteConfirmed: true,
+            publicNoticeConfirmed: true,
             nextNoticeAt,
             expectedAccountId: by,
           },
         }),
       ).data,
   );
-  const notice = useNoticeFields(errorOf, mutation.isPending);
+  const notice = useNoticeFields(errorOf, denied !== null || mutation.isPending);
   return (
     <ReviewDialogShell
       testId="market-pause-notice-dialog"
@@ -555,8 +592,8 @@ function AppendNoticeDialog({
       body={copy.adminMarketPauseNoticeBody}
       confirmLabel={copy.adminMarketPauseNoticeAdd}
       pending={mutation.isPending}
-      confirmDisabled={!notice.ready || changed || operatorId === undefined}
-      refusal={changed ? copy.errMarketPauseNoticeChanged : refusal}
+      confirmDisabled={denied !== null || !notice.ready || changed || operatorId === undefined}
+      refusal={denied ?? (changed ? copy.errMarketPauseNoticeChanged : refusal)}
       onClose={() => onClose(false)}
       onConfirm={() => {
         if (operatorId === undefined || !target || changed) return;

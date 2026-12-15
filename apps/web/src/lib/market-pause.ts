@@ -13,6 +13,7 @@ import {
   type MarketPauseReviewResult,
   type MarketStatus,
   STORABLE_INSTANT_MIN,
+  hasVisibleText,
   pauseDecisionRefusal,
   pauseReasonClosesEarlyOnly,
   pauseReasonNeedsPublishedAt,
@@ -150,6 +151,11 @@ export function pauseNoticeChanged(
   );
 }
 
+function publicPauseNote(text: string) {
+  const { reason, error } = reviewReasonDraft(text);
+  return { reason, valid: error === null && hasVisibleText(reason) };
+}
+
 // The same explicit publication and next update are required for a manual
 // pause (including a prefilled offer) and every later notice. DB time is final.
 export function pauseNoticeDraft(
@@ -158,7 +164,7 @@ export function pauseNoticeDraft(
   nextLocal: string,
   now: number = Date.now(),
 ) {
-  const note = reviewReasonDraft(text);
+  const note = publicPauseNote(text);
   const next = kstLocalToIso(nextLocal);
   let error: string | null = null;
   if (nextLocal !== '') {
@@ -172,10 +178,9 @@ export function pauseNoticeDraft(
   }
   const nextNoticeAt = error === null ? next : null;
   const publication =
-    confirmed && note.error === null && nextNoticeAt !== null
-      ? { note: note.reason, nextNoticeAt }
-      : null;
-  return { publication, nextNoticeAt, error };
+    confirmed && note.valid && nextNoticeAt !== null ? { note: note.reason, nextNoticeAt } : null;
+  const noteError = text !== '' && !note.valid ? copy.errMarketPauseNote : null;
+  return { publication, nextNoticeAt, error, noteError };
 }
 
 /**
@@ -385,7 +390,7 @@ export function pauseDraft(
   publishedAtError: string | null;
 } {
   const reason = choiceOf(MARKET_PAUSE_REASONS, value);
-  const note = reviewReasonDraft(noteText);
+  const note = publicPauseNote(noteText);
   const needsInstant = reason !== null && pauseReasonNeedsPublishedAt(reason);
   const typed = needsInstant ? kstLocalToIso(publishedLocal) : null;
   let publishedAtError: string | null = null;
@@ -398,7 +403,7 @@ export function pauseDraft(
   }
   const resultPublishedAt = publishedAtError === null ? typed : null;
   return {
-    ready: reason !== null && note.error === null && (!needsInstant || resultPublishedAt !== null),
+    ready: reason !== null && note.valid && (!needsInstant || resultPublishedAt !== null),
     reason,
     note: note.reason,
     resultPublishedAt,
@@ -517,7 +522,7 @@ export type PauseWrite = 'pause' | 'notice' | 'request' | 'decision';
 export type PauseField =
   | 'pauseReason'
   | 'note'
-  | 'publicNoteConfirmed'
+  | 'publicNoticeConfirmed'
   | 'resultPublishedAt'
   | 'nextNoticeAt'
   | 'path'
@@ -613,8 +618,8 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
         : field('reason', copy.errMarketReviewReason);
     case 'note':
       return field('note', copy.errMarketPauseNote);
-    case 'publicNoteConfirmed':
-      return field('publicNoteConfirmed', copy.errMarketPausePublicNoteConfirm);
+    case 'publicNoticeConfirmed':
+      return field('publicNoticeConfirmed', copy.errMarketPausePublicNoteConfirm);
     case 'nextNoticeAt':
       return field(
         'nextNoticeAt',

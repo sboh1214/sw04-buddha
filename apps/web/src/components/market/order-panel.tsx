@@ -45,6 +45,7 @@ import {
   insufficientContractsLine,
   sellableLine,
 } from '@/lib/order-reasons';
+import { OrderSheetLiquidityHint } from './order-book';
 import { OrderConfirm } from './order-confirm';
 import { useOrderPanel } from './order-panel-provider';
 import { OrderOutcome } from './order-result';
@@ -131,7 +132,7 @@ export function OrderPanel({ place }: { place: 'column' | 'sheet' }) {
         </Alert.Root>
       )}
       <AccountLine id={accountLineId(place)} />
-      {panel.connected === false && (
+      {!panel.connected && step.name !== 'result' && step.name !== 'failed' && (
         <Alert.Root
           status="warning"
           role="status"
@@ -140,7 +141,11 @@ export function OrderPanel({ place }: { place: 'column' | 'sheet' }) {
         >
           <Alert.Indicator />
           <Alert.Content>
-            <Alert.Description>{copy.orderDisconnected}</Alert.Description>
+            <Alert.Description>
+              {step.name === 'submitting' || step.name === 'recovering'
+                ? copy.orderPendingDisconnected
+                : copy.orderDisconnected}
+            </Alert.Description>
             <Text fontSize="sm" data-testid="order-last-update">
               {copy.orderLastBookUpdate} {panel.lastBookUpdate ?? copy.orderNoBookUpdate}
             </Text>
@@ -545,6 +550,7 @@ function OrderForm({
           testId="order-limit"
         />
       )}
+      {place === 'sheet' && !off && <OrderSheetLiquidityHint />}
       {!off && <QuoteBox failedId={quoteFailedId} />}
       {!off && block !== null && !accountBlock && (
         <Stack
@@ -617,13 +623,19 @@ function PanelHoldings({
   disabledBy: string | undefined;
   onSell: (outcome: Outcome) => void;
 }) {
-  const { holdings, opening, state } = useOrderPanel();
+  const { holdings, pendingHoldings, opening, state } = useOrderPanel();
   const id = useId();
-  const rows = holdings?.filter((contract) => contract.qty > 0);
+  const rows = holdings?.filter((row) => row.qty > 0).map((row) => row.outcome) ?? pendingHoldings;
   if (!rows?.length) return null;
   return (
-    <Stack gap="2" data-testid="order-holdings" fontVariantNumeric="tabular-nums">
-      {rows.map(({ outcome, qty, unlockedQty, restingSellQty }) => {
+    <Stack
+      gap="2"
+      data-testid="order-holdings"
+      fontVariantNumeric="tabular-nums"
+      aria-busy={!holdings}
+    >
+      {rows.map((outcome) => {
+        const current = holdings?.find((row) => row.outcome === outcome);
         const contract = outcome === 'YES' ? copy.yes : copy.no;
         const key = `order-holding-${outcome.toLowerCase()}`;
         const quantityId = `${id}-${outcome}`;
@@ -632,12 +644,18 @@ function PanelHoldings({
           <HStack key={outcome} data-testid={key} gap="2" justify="space-between">
             <Box minW="0" fontSize="sm" id={quantityId}>
               <Text fontWeight="semibold">
-                {contract} {copy.positionQty} {formatContracts(qty)}
+                {contract} {copy.positionQty}{' '}
+                {current ? formatContracts(current.qty) : copy.orderNone}
               </Text>
-              <Text color="fg.muted" data-testid={selling ? 'order-sellable' : undefined}>
-                {selling || restingSellQty > 0
-                  ? sellableLine(unlockedQty, restingSellQty)
-                  : `${copy.orderSellable} ${formatContracts(unlockedQty)}`}
+              <Text
+                color="fg.muted"
+                data-testid={selling && current ? 'order-sellable' : undefined}
+              >
+                {!current
+                  ? copy.loading
+                  : selling || current.restingSellQty > 0
+                    ? sellableLine(current.unlockedQty, current.restingSellQty)
+                    : `${copy.orderSellable} ${formatContracts(current.unlockedQty)}`}
               </Text>
             </Box>
             <Button
@@ -646,10 +664,14 @@ function PanelHoldings({
               minH="44px"
               variant="outline"
               flexShrink={0}
-              disabled={disabledBy !== undefined || opening || unlockedQty === 0}
+              disabled={disabledBy !== undefined || opening || current?.unlockedQty === 0}
+              // Native disabled would drop keyboard focus during every background read.
+              aria-disabled={!current || undefined}
               aria-label={`${contract} ${copy.orderEarlySell}`}
               aria-describedby={disabledBy ?? quantityId}
-              onClick={() => onSell(outcome)}
+              onClick={() => {
+                if (current) onSell(outcome);
+              }}
               data-testid={`${key}-sell`}
             >
               {copy.orderEarlySell}

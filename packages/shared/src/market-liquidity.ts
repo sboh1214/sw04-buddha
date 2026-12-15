@@ -157,6 +157,8 @@ export const liquidityPresetNameSchema = z
     // Migration 0125 rejects the same control, format, separator and invisible characters.
     (name) =>
       name !== '표준' &&
+      !name.includes('  ') &&
+      !/[^\S ]/u.test(name) &&
       !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u.test(name),
     'must be a single line without invisible characters or the reserved standard name',
   );

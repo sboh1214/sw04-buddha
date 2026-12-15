@@ -1,3 +1,21 @@
+-- An old API may have written an audit action before reading the book,
+-- or changed a setting before recording the action. Never wait while
+-- holding only a subset of the locks needed below (as in 0104).
+DO $$
+BEGIN
+  FOR attempt IN 1..100 LOOP
+    BEGIN
+      LOCK TABLE "user", admin_actions, release_settings IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE market_liquidity_versions IN ACCESS EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 100 THEN RAISE; END IF;
+    END;
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+END;
+$$;
+--> statement-breakpoint
 CREATE TABLE "liquidity_preset_versions" (
 	"id" uuid NOT NULL,
 	"version" integer NOT NULL,
@@ -141,6 +159,7 @@ BEGIN
   -- checks. Direct writers must supply NFC. PostgreSQL regular expressions lack
   -- Unicode property escapes, so spell out the same non-display character set.
   IF NEW.name IS NOT NFC NORMALIZED OR NEW.name<>liquidity_preset_trim(NEW.name)
+     OR NEW.name LIKE '%  %' OR NEW.name COLLATE "C" ~ U&'[\00A0\1680\2000-\200A\202F\205F\3000]'
      OR NEW.name COLLATE "C" ~ U&'[\0001-\001F\007F-\009F\00AD\034F\0600-\0605\061C\06DD\070F\0890-\0891\08E2\115F-\1160\17B4-\17B5\180B-\180F\200B-\200F\2028-\202E\2060-\206F\2800\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFFB\+0110BD\+0110CD\+013430-\+01343F\+01BCA0-\+01BCA3\+01D159\+01D173-\+01D17A\+0E0000-\+0E0FFF]'
      OR liquidity_preset_trim(NEW.reason)='' THEN
     RAISE EXCEPTION 'a preset requires a valid name and reason' USING ERRCODE='check_violation';

@@ -58,7 +58,7 @@ const MINUTE_MS = 60_000;
 const NUL = String.fromCharCode(0);
 /** A pause's body (#114): the reason and the note, as the pause dialog sends them. */
 const PAUSE_BODY = {
-  publicNoteConfirmed: true,
+  publicNoticeConfirmed: true,
   nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
   reason: 'basis_change',
   note: '판정 기준을 검토한다.',

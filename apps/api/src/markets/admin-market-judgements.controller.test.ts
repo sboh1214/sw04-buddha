@@ -575,10 +575,16 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
     }
     // The admin detail says the window is undecided, so the screen turns the form off.
     const market = await closed();
-    expect(detail(await get(marketUrl(market.id))).judgement.disputeWindowUndecided).toBe(true);
+    expect(detail(await get(marketUrl(market.id)))).toMatchObject({
+      disputeWindowMinutes: null,
+      judgement: { disputeWindowUndecided: true },
+    });
     expectRefused(await register(market.id), 'disputeWindow', 'undecided');
     await setWindow(1_440);
-    expect(detail(await get(marketUrl(market.id))).judgement.disputeWindowUndecided).toBe(false);
+    expect(detail(await get(marketUrl(market.id)))).toMatchObject({
+      disputeWindowMinutes: 1_440,
+      judgement: { disputeWindowUndecided: false },
+    });
 
     // One waits at a time, whoever registers — before the window and anything after it.
     expect((await register(market.id)).statusCode).toBe(200);
@@ -1561,6 +1567,7 @@ describe.skipIf(!hasTestInfra)('admin market judgements (integration)', () => {
         status: 'provisional',
         resolvedResult: 'NO',
         judgementVersion: 2,
+        disputeWindowMinutes: 90,
         disputeDeadline: deadline.toISOString(),
         statusEventId: String(event.id),
         updatedAt: at.toISOString(),

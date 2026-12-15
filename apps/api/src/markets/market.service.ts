@@ -24,6 +24,7 @@ import {
   isDisputeOpen,
   isDisputeUnderReview,
   isJudgementDelayed,
+  isPreCloseMarketStatus,
   marketJudgementDelayOf,
   publicFill,
   serializeCoinAmount,
@@ -80,6 +81,18 @@ import { readMarketJudgingRecord } from './market-judging-record.js';
 import { readPublicRuleVersions } from './market-supplement.js';
 
 export type MarketRow = typeof schema.markets.$inferSelect;
+
+/** A legacy result with no judgement version must never borrow today's window.
+ * The admin preview also includes drafts and markets still in review. */
+export function usesCurrentDisputeWindow(
+  row: Pick<MarketRow, 'judgementVersion' | 'resolvedResult' | 'status'>,
+): boolean {
+  return (
+    row.judgementVersion === null &&
+    row.resolvedResult === null &&
+    (isPreCloseMarketStatus(row.status) || row.status === 'closed')
+  );
+}
 /** The handle `db.transaction` hands its callback; @buddha/db exports no alias for it. */
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -658,11 +671,7 @@ export class MarketService {
         // #460: use the same transaction as the public check. Never reconstruct a missing
         // historical window (including pre-#152 results) from today's release setting.
         let disputeWindowMinutes = row.publishedWindow;
-        if (
-          row.market.judgementVersion === null &&
-          row.market.resolvedResult === null &&
-          ['scheduled', 'open', 'paused', 'closed'].includes(row.market.status)
-        ) {
+        if (usesCurrentDisputeWindow(row.market)) {
           const reading = await this.settings.get(DISPUTE_WINDOW_SETTING, tx);
           disputeWindowMinutes = reading.status === 'undecided' ? null : reading.value;
         }

@@ -20,6 +20,7 @@ import {
 import { useSellableReadings } from '@/hooks/use-sellable-readings';
 import { type MySettlement, type PublicMarketJudgementCorrection } from '@/lib/api';
 import {
+  type RecapView,
   positionEmptyCopy,
   recapViewOf,
   recordsReadingOf,
@@ -27,7 +28,13 @@ import {
 } from '@/lib/market-recap';
 import { mySettlementsKey } from '@/lib/market-keys';
 import { historyListFilters } from '@/lib/my-history';
-import { readRefusal, refreshFailed, sessionListSection } from '@/lib/query-client';
+import {
+  positionsRefreshFailed,
+  profileView,
+  readRefusal,
+  refreshFailed,
+  sessionListSection,
+} from '@/lib/query-client';
 import { POSITION_ACCOUNT_LINE_ID, positionAccountLine } from '@/lib/sellable-view';
 import { useOrderPanel } from './order-panel-provider';
 import { CorrectionRecap } from './correction-recap';
@@ -115,24 +122,28 @@ export function useMarketPosition(
   // The count is the MARKET-FILTERED one: a stale list full of other markets' rows is empty for
   // this market, which is the reading that has to reach the empty rung rather than an empty list.
   const section = sessionListSection(positions, rows.length);
-  const view =
-    section.body === 'signedOut' || accountId === undefined
-      ? 'pending'
-      : readRefusal(client, positionsKey(listStatus, accountId))
-        ? 'failed'
-        : status === 'settled' &&
-            readRefusal(
-              client,
-              mySettlementsKey(historyListFilters({ market: marketId }), accountId),
-            )
-          ? 'recordsFailed'
-          : recapViewOf({
-              status,
-              list: listStatus,
-              positions: section.body,
-              // Only a list read on this mount decides; a failed read over an older one is a failure.
-              records: recordsReadingOf(records, mountedAt, recordRows.length),
-            });
+  const key = positionsKey(listStatus, accountId);
+  let view: RecapView;
+  if (accountId === undefined || section.body === 'signedOut') {
+    // Match ProfileUnavailable: waiting for /me and a completed failure have
+    // different actions, even though neither provides an account for the list.
+    view = profileView({ ...profile, hasProfile: false }) === 'failed' ? 'failed' : 'pending';
+  } else if (readRefusal(client, key)) {
+    view = 'failed';
+  } else if (
+    status === 'settled' &&
+    readRefusal(client, mySettlementsKey(historyListFilters({ market: marketId }), accountId))
+  ) {
+    view = 'recordsFailed';
+  } else {
+    view = recapViewOf({
+      status,
+      list: listStatus,
+      positions: section.body,
+      // Only a list read on this mount decides; a failed read over an older one is a failure.
+      records: recordsReadingOf(records, mountedAt, recordRows.length),
+    });
+  }
   // A records refresh that failed after a read on this mount keeps the recap and says so with the
   // rows' own notice — on a paid-out market alone, where the records are read; with no such read
   // the card is `recordsFailed` and its own 다시 시도.
@@ -148,7 +159,7 @@ export function useMarketPosition(
     recordRows,
     view,
     recordsStale,
-    stale: section.stale || recordsStale,
+    stale: section.stale || positionsRefreshFailed(client, key) || recordsStale,
   };
 }
 
