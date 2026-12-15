@@ -7,9 +7,11 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { useInstantReached } from '@/hooks/use-instant-reached';
-import { refreshOwnMe } from '@/hooks/use-me';
+import { ME_QUERY_KEY, refreshOwnMe } from '@/hooks/use-me';
 import {
+  ApiError,
   type Market,
   type MyDispute,
   type MyMarketDispute,
@@ -27,7 +29,7 @@ import {
   openDisputeDeadline,
 } from '@/lib/disputes';
 import { marketKey } from '@/lib/market-keys';
-import { restartQueries } from '@/lib/query-client';
+import { isAccessRefusal, readRefusal, restartQueries } from '@/lib/query-client';
 import { useSession } from '@/lib/use-session';
 
 /**
@@ -53,26 +55,57 @@ type SessionLike = { user: unknown } | null;
 export function myMarketDisputeQueryOptions(
   marketId: string,
   accountId: string | undefined,
-  session?: SessionLike,
+  session?: { user: { id: string } } | null,
 ) {
   return {
     queryKey: myMarketDisputeKey(marketId, accountId),
-    queryFn: async (): Promise<MyMarketDispute> =>
-      unwrap(
+    queryFn: async (): Promise<MyMarketDispute> => {
+      const { data } = unwrap(
         await api.GET('/api/v1/me/disputes/markets/{marketId}', {
           params: { path: { marketId } },
         }),
-      ).data,
-    enabled: session != null && accountId !== undefined,
+      );
+      // A verified socket may still belong to the previous HTTP cookie owner.
+      // Even on recovery, verify this response before TanStack stores it.
+      if (!accountId || !data.accountId)
+        throw new ApiError(403, { code: 'FORBIDDEN', message: 'Unverified dispute' });
+      if (data.accountId !== accountId)
+        throw new ApiError(403, {
+          code: 'FORBIDDEN',
+          message: 'Account changed',
+          details: [{ path: ['expectedAccountId'], message: 'Account changed' }],
+        });
+      return data;
+    },
+    enabled: accountId !== undefined && session?.user.id === accountId,
   };
 }
 
 /** The submission screen's standing for `accountId`. `isPending` covers the session lookup too. */
 export function useMyMarketDispute(marketId: string, accountId: string | undefined) {
-  const { data: session, isPending: sessionPending } = useSession();
-  const query = useQuery(myMarketDisputeQueryOptions(marketId, accountId, session));
+  const client = useQueryClient();
+  const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
+  const options = myMarketDisputeQueryOptions(marketId, accountId, sessionPending ? null : session);
+  const query = useQuery(options);
+  const mismatch = session && accountId && session.user.id !== accountId;
+  const refresh = mismatch ? accountId : isForAnotherAccount(query.error) ? query.error : null;
+  const lastRefresh = useRef<unknown>(null);
+  useEffect(() => {
+    if (refresh && refresh !== lastRefresh.current) void refetchSession();
+    lastRefresh.current = refresh;
+  }, [refresh, refetchSession]);
+  // A failed refetch keeps old data, even after an access refusal. A later
+  // transport error or local mutation must not restore that private standing.
+  const refused = Boolean(
+    isAccessRefusal(query.error) ||
+    readRefusal(client, ME_QUERY_KEY) ||
+    readRefusal(client, options.queryKey) ||
+    (query.data && query.data.accountId !== accountId),
+  );
   return {
     ...query,
+    data: options.enabled && !refused ? query.data : undefined,
+    refused,
     isPending: sessionPending || (session != null && query.isPending),
     isLoggedIn: session != null,
   };
@@ -161,7 +194,7 @@ export function storeDispute(queryClient: QueryClient, dispute: MyDispute, accou
   queryClient.setQueryData<MyMarketDispute>(
     myMarketDisputeKey(dispute.market.id, account),
     (held) =>
-      held === undefined || held.judgementVersion !== dispute.judgementVersion
+      held?.accountId !== account || held.judgementVersion !== dispute.judgementVersion
         ? held
         : // The one per version: once one is submitted the standing is `duplicate`, retracted or not.
           { ...held, eligibility: 'duplicate', dispute },

@@ -409,11 +409,29 @@ describe('the read models', () => {
   });
 
   it('tells the screen the member’s standing, the version read and their dispute', () => {
-    const open = { eligibility: 'eligible', judgementVersion: 1, dispute: null };
+    const open = {
+      accountId: account,
+      eligibility: 'eligible',
+      judgementVersion: 1,
+      dispute: null,
+    };
     expect(myMarketDisputeSchema.parse(open)).toEqual(open);
-    const submitted = { eligibility: 'duplicate', judgementVersion: 1, dispute: mine };
+    for (const accountId of [undefined, '']) {
+      expect(paths(myMarketDisputeSchema.safeParse({ ...open, accountId }))).toEqual(['accountId']);
+    }
+    const submitted = {
+      accountId: account,
+      eligibility: 'duplicate',
+      judgementVersion: 1,
+      dispute: mine,
+    };
     expect(myMarketDisputeSchema.parse(submitted)).toEqual(submitted);
-    const unjudged = { eligibility: 'not_provisional', judgementVersion: null, dispute: null };
+    const unjudged = {
+      accountId: account,
+      eligibility: 'not_provisional',
+      judgementVersion: null,
+      dispute: null,
+    };
     expect(myMarketDisputeSchema.parse(unjudged)).toEqual(unjudged);
     expect(paths(myMarketDisputeSchema.safeParse({ ...open, eligibility: 'restricted' }))).toEqual([
       'eligibility',

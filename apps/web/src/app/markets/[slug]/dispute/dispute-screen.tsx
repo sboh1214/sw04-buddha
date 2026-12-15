@@ -35,7 +35,7 @@ import {
 import { useMarketSocket } from '@/hooks/use-market-socket';
 import { useMarket } from '@/hooks/use-markets';
 import { useMe } from '@/hooks/use-me';
-import { type Market, type MyDispute } from '@/lib/api';
+import { type Market } from '@/lib/api';
 import {
   DISPUTE_REFUSAL_TEXT,
   type DisputeFormValues,
@@ -259,20 +259,21 @@ function DisputeBody({
     judgementVersion: market.judgementVersion,
     open,
     standing: standing.data,
-    // A refetch's failure counts only while what is held is another version's.
-    failed: standing.isLoadingError || (stale && standing.isRefetchError),
+    // A refusal hides a previously verified standing even at the same version.
+    failed: standing.refused || standing.isLoadingError || (stale && standing.isRefetchError),
   });
   const own = stale ? null : (standing.data?.dispute ?? null);
   // The submit lives here, not in the form: a sent dispute turns the standing to 'duplicate' and
   // the form goes before the mutation settles, which would take its `mutate` callbacks with it.
   const submit = useSubmitDispute();
   const retract = useRetractDispute();
-  const [retracting, setRetracting] = useState<MyDispute | null>(null);
+  const [retracting, setRetracting] = useState<string | null>(null);
+  const target = own?.retractable && retracting === own.id ? own : null;
   const confirmRetract = () => {
-    if (retracting === null) return;
+    if (target === null) return;
     retract.mutate(
       // The account the screen was drawn for rides along (`expectedAccountId`, A-PG-24).
-      { id: retracting.id, marketId: market.id, expectedAccountId: accountId },
+      { id: target.id, marketId: market.id, expectedAccountId: accountId },
       {
         onSuccess: () => {
           toaster.create({ type: 'success', title: copy.disputeRetracted });
@@ -339,11 +340,11 @@ function DisputeBody({
           showMarket={false}
           accountKnown
           deadlineOpen={open}
-          onRetract={() => setRetracting(own)}
+          onRetract={() => setRetracting(own.id)}
         />
       )}
       <DisputeRetractDialog
-        dispute={retracting}
+        dispute={target}
         pending={retract.isPending}
         confirmDisabled={false}
         onClose={() => setRetracting(null)}
