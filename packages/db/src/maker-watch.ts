@@ -186,9 +186,25 @@ export async function watchAssets(
     }>(sql`
       SELECT DISTINCT findings, facts->>'status' AS status FROM reconciliation_results
       WHERE target_key='market:'||${marketId}::text AND id>${boundary}::bigint`);
+    // A pre-0124 audit saw a restored (settled=false) paid holding only
+    // as a settlement error. That generic error cannot prove a repair.
+    // Keep the exception scoped to permanent claims during a rollback.
+    const recorded = new Set<string>();
+    if (rows.length && assets.some((f) => f.code === 'retired_position')) {
+      const records = await reader.execute<{ detail: string }>(sql`
+        SELECT user_id||':'||outcome::text AS detail FROM position_settlements
+        WHERE market_id=${marketId}`);
+      for (const record of records.rows) recorded.add(record.detail);
+    }
     for (const row of rows) {
       const retained = oldSignatures(row.findings, row.status);
       for (const asset of assets) {
+        if (
+          asset.code === 'retired_position' &&
+          retained.has('settlement') &&
+          recorded.has(asset.detail ?? '')
+        )
+          continue;
         const key = watchSignature(asset);
         if (retainedByOldAudit(retained, asset, key)) continue;
         baseline.delete(key);

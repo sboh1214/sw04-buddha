@@ -56,7 +56,9 @@ export async function marketWatch(
     prior,
   );
   const assets = [...new Set(active.map(watchSignature))].sort();
-  const watch = { ...current, assets, baseline };
+  // Keep every measured discrepancy, including the payout entry identity,
+  // even if the legacy hold carries only the first settlement error.
+  const watch = { ...current, assets, baseline, ...(settlement.length ? { settlement } : {}) };
   const fresh: Cause[] = [];
   const extra: ReconciliationFinding[] = [];
   const freshAssets = active.filter((f) => !known.has(watchSignature(f)));
