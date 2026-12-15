@@ -211,6 +211,44 @@ describe('planCappedBotQuotes (M15-D19, ADR-0235)', () => {
     });
   });
 
+  it.each(['YES', 'NO'] as const)(
+    'keeps the opposite side capped after a partial %s fill',
+    (outcome) => {
+      const yes = outcome === 'YES';
+      const book = { ...holding(yes ? 100 : 0, yes ? 0 : 100, 35_770n), invested: 40_000n };
+      const result = plan(book, [], {
+        settings: { b: 200, safetyTicks: 1 },
+        limits: { maxLoss: 10_000n },
+      });
+      const bids = yes ? result.yesBids : result.noBids;
+      expect(bids[0]!.qty).toBeGreaterThan(1);
+      const after = {
+        ...book,
+        coin: book.coin - BigInt(bids[0]!.priceCoin),
+        yesQty: yes ? 101 : 0,
+        noQty: yes ? 0 : 101,
+      };
+      const opposite = yes ? 'noBids' : 'yesBids';
+      const resting = asOrders(result).filter((o) => o.outcome !== outcome);
+      expect(sideSupply(after, resting, T)[opposite]).toEqual({ decreasing: 100, increasing: 0 });
+    },
+  );
+
+  it('counts pending cancels on either side when guarding against opposite fills', () => {
+    const book = holding(100, 0);
+    const settings = { b: 200, safetyTicks: 1 };
+    // With one YES pending, the NO side must stop at 100 even if no new YES can be posted.
+    const yes = pend([order('YES', 'buy', 36, 1)]);
+    expect(total(plan(book, yes, { settings, caps: { ...CAPS, increaseQty: 1 } }).noBids)).toBe(
+      100,
+    );
+    // 101 NO pending cannot be trimmed, so no new YES may turn the 101st into a decreasing one.
+    const no = pend([order('NO', 'buy', 40, 101)]);
+    expect(plan(book, no, { settings }).yesBids).toEqual([]);
+    // There is room for every bid if even a full YES fill can only bring |d| to 100.
+    expect(total(plan(holding(80, 0), [], { settings }).noBids)).toBe(100);
+  });
+
   it('keeps the risk-increasing ones under the 기본 물량 when the cap is above it (I-4 4)', () => {
     const book = holding(0, 0);
     const capped = plan(book, [], { caps: { increaseQty: 50, decreaseQty: 100 } });
@@ -222,7 +260,8 @@ describe('planCappedBotQuotes (M15-D19, ADR-0235)', () => {
   it('places a level past one order’s quantity as several orders, each within it', () => {
     // A flat curve puts every contract at one price: with 10 held NO, the YES side's one level
     // holds 10 decreasing and 1,000,000 increasing contracts — more than one order may.
-    const book = holding(0, 10, 10n ** 12n);
+    // Spend all Coin on that first side so no opposite fill can reclassify the 11th contract.
+    const book = holding(0, 10, 49n * BigInt(ORDER_QTY_MAX + 10));
     const capped = plan(book, [], {
       caps: { increaseQty: ORDER_QTY_MAX, decreaseQty: 10 },
       limits: { maxLoss: 10n ** 12n },
@@ -337,6 +376,18 @@ describe('planCappedBotQuotes (M15-D19, ADR-0235)', () => {
           const limits = { ...LIMITS, maxLoss };
           const result = plan(book, live, { caps, limits, settings: { quantity } });
           const supply = sideSupply(book, [...live, ...asOrders(result)], T);
+          // Even if the entire opposite side fills first, a plan may not create a new
+          // decrease-cap breach. Pending cancels alone can already be over this limit.
+          const waiting = sideSupply(book, live, T);
+          const qty = (s: typeof supply, side: QuoteDirection) =>
+            s[side].increasing + s[side].decreasing;
+          for (const side of SIDES) {
+            const opposite = side === 'yesBids' ? 'noBids' : 'yesBids';
+            const d = side === 'yesBids' ? no - yes : yes - no;
+            const worst = (s: typeof supply) =>
+              Math.min(qty(s, side), Math.max(0, d + qty(s, opposite)));
+            expect(worst(supply)).toBeLessThanOrEqual(Math.max(decreaseQty, worst(waiting)));
+          }
           const normal = Math.min(increaseQty, quantity);
           const share = result.overLimit
             ? 0

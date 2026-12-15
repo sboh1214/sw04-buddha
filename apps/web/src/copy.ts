@@ -1087,8 +1087,10 @@ export const copy = {
   marketLiquidityBudgetHint: '시장에 배정할 예산입니다. 최대 손실 L 이상이어야 합니다.',
   marketLiquidityMaxLossHint: '운영 손실 한도입니다. 0보다 크고 배정 예산 A 이하여야 합니다.',
   marketLiquidityBHint: '호가 곡선의 움직임을 조절합니다. b 자체가 봇의 손실을 보장하지 않습니다.',
-  marketLiquidityLevelsHint: 'YES·NO 매수 방향마다 게시할 서로 다른 가격대의 최대 개수입니다.',
-  marketLiquidityQuantityHint: '각 방향의 모든 가격대에 걸친 계약 수의 합입니다.',
+  marketLiquidityLevelsHint:
+    'YES·NO 매수 방향별 가격대 수의 상한입니다. M15 공급 상한이 모두 적용되면 가격대 수를 제한하지 않습니다.',
+  marketLiquidityQuantityHint:
+    '각 방향의 전체 계약 수를 제한합니다. M15 공급 상한이 모두 적용되면 위험 증가 계약에만 이 제한을 둡니다.',
   marketLiquiditySafetyHint: '가격을 틱 단위로 내림한 뒤 더 낮추는 간격입니다.',
   marketLiquidityReference: '개장 기준 50% · 고정',
   marketLiquidityReferenceHint:

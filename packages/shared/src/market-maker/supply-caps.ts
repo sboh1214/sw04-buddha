@@ -200,9 +200,11 @@ export function planCappedBotQuotes(
     firstRise('noBids') < firstRise('yesBids') ? ['noBids', 'yesBids'] : ['yesBids', 'noBids'];
 
   const planned: Record<QuoteDirection, number[]> = { yesBids: [], noBids: [] };
+  const pending = { yesBids: 0, noBids: 0 };
   for (const side of order) {
     const curve = quoteUnits(ladder[side]);
     const waiting = pendingCancelPath(side, pendingCancelOrders, terms);
+    pending[side] = waiting.length;
     const step = (from: SupplyPosition, delta: ByResult<bigint>): SupplyPosition => ({
       pnl: addResultPnl(from.pnl, delta),
       d: from.d + SIDE_D_STEP[side],
@@ -241,6 +243,26 @@ export function planCappedBotQuotes(
       freeCoin -= BigInt(priceCoin);
     }
   }
+
+  // A fill on the opposite side can turn increasing contracts into decreasing ones before the
+  // next refresh. With Y YES bids and N NO bids (pending cancels included), at most
+  // min(Y, max(0, d + N)) YES bids can then be decreasing: all N fill first, no YES fills yet.
+  // Mirror for NO. Trim only the far end, so the remaining bids keep their curve positions.
+  // When pending bids alone exceed the cap we cannot trim them. Limit opposite fills instead.
+  const guard = (side: QuoteDirection, opposite: QuoteDirection, towardNeutral: number) => {
+    const cap = caps.decreaseQty;
+    const room = cap - towardNeutral - pending[opposite];
+    if (pending[side] > cap) {
+      planned[opposite].length = Math.max(0, Math.min(planned[opposite].length, room));
+      // Neither pending side can be shortened. Do not add to a pre-existing breach.
+      if (room < 0) planned[side].length = 0;
+    } else if (planned[opposite].length > room) {
+      planned[side].length = Math.min(planned[side].length, cap - pending[side]);
+    }
+  };
+  const d = book.noQty - book.yesQty;
+  guard('yesBids', 'noBids', d);
+  guard('noBids', 'yesBids', -d);
   return {
     stage: risk.stage,
     overLimit,
