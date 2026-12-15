@@ -74,7 +74,15 @@ function row(page: Page, id: string): Locator {
 
 /** Every count beside MY and on the 알림 tab: none is drawn. */
 async function expectNoCount(page: Page): Promise<void> {
+  const bell = page.getByTestId('nav-notifications');
+  await expect(bell).toBeVisible();
+  await expect(bell).toHaveAccessibleName(copy.myNotifications);
+  await expect(bell).toHaveAttribute('href', '/my/notifications');
+  await expect(page.getByRole('banner')).toHaveCSS('height', '65px');
+  await expect(bell).toBeInViewport({ ratio: 1 });
+  await expect(bell).not.toHaveAttribute('aria-describedby', /.+/);
   for (const testId of [
+    'nav-notifications-unread',
     'nav-primary-my-unread',
     'bottom-tab-my-unread',
     'my-tab-notifications-unread',
@@ -86,6 +94,10 @@ async function expectNoCount(page: Page): Promise<void> {
 
 /** The count beside MY reads `count`, and the link says so in words (its description). */
 async function expectCount(page: Page, count: number): Promise<void> {
+  await expect(page.getByTestId('nav-notifications-unread')).toBeVisible();
+  await expect(page.getByTestId('nav-notifications')).toHaveAccessibleDescription(
+    `안 읽은 알림 ${String(count)}개`,
+  );
   await expect(myUnread(page)).toBeVisible();
   await expect(myUnread(page)).toHaveText(String(count));
   await expect(myLink(page)).toHaveAccessibleDescription(`안 읽은 알림 ${String(count)}개`);
@@ -120,6 +132,8 @@ test.describe('앱 내 알림함 (#53)', () => {
     // No '모두 읽음' on the summary: it is the tab's (53-11 ②).
     await expect(preview.getByTestId('my-notifications-read-all')).toHaveCount(0);
     await expectNoCount(page);
+    await page.getByTestId('nav-notifications').click();
+    await expect(page).toHaveURL('/my/notifications');
   });
 
   test('로그인하지 않은 방문자는 알림 탭에서 로그인으로 간다', async ({ page }) => {

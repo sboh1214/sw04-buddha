@@ -4,6 +4,7 @@ import { Box, type BoxProps } from '@chakra-ui/react';
 import { useMe } from '@/hooks/use-me';
 import { useNotificationUnreadCount } from '@/hooks/use-notifications';
 import { unreadCountLabel, unreadNotificationsText } from '@/lib/notifications';
+import { useSession } from '@/lib/use-session';
 
 /** The unread count as one place shows it: the number drawn, the phrase a screen reader hears. */
 export interface UnreadNotifications {
@@ -21,9 +22,13 @@ export interface UnreadNotifications {
  * `notificationUnreadKey`), the one the rest of the header shows.
  */
 export function useUnreadNotifications(): UnreadNotifications | null {
-  const accountId = useMe().data?.id;
+  const { data: session, isPending } = useSession();
+  const profileId = useMe().data?.id;
+  // While SessionCacheGuard clears the previous profile, neither show its
+  // count nor ask for the new session's count under the previous key.
+  const accountId = !isPending && session?.user.id === profileId ? profileId : undefined;
   const count = useNotificationUnreadCount(accountId);
-  if (count === undefined) return null;
+  if (accountId === undefined || count === undefined) return null;
   const label = unreadCountLabel(count);
   const text = unreadNotificationsText(count);
   return label === null || text === null ? null : { label, text };

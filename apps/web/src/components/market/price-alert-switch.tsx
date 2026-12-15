@@ -182,6 +182,7 @@ export function WatchlistPriceAlert({
   accountId: string;
 }) {
   const closeReached = useInstantReached(row.closeAt);
+  const watchPending = useWatchPressPending(row.id, accountId);
   const priceAlert = usePriceAlert();
   const view = priceAlertView({
     signedIn: true,
@@ -189,7 +190,7 @@ export function WatchlistPriceAlert({
     watch: { watched: true, priceAlert: row.priceAlert, priceAlertRule: rule },
     status: row.status,
     closeReached,
-    saving: priceAlert.isPending,
+    saving: watchPending || priceAlert.isPending,
   });
   if (view.kind === 'hidden') return null;
   return (

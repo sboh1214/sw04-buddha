@@ -439,7 +439,7 @@ export const marketCategoryFilterSchema = z
 export const marketSearchTermSchema = z.string().trim().min(1).max(MARKET_SEARCH_TERM_MAX);
 
 /**
- * The most markets one `GET /markets?ids=` names (#300, ADR-0147): MY's holdings read their
+ * Batch limit for GET /me/watchlist/states (#454) and GET /markets?ids= (#300). MY's holdings read their
  * markets 50 to a request — one request a reading for up to 50 held markets.
  */
 export const MARKET_IDS_MAX = 50;
@@ -449,7 +449,7 @@ export const MARKET_IDS_MAX = 50;
  * query string repeats the key (`ids=a&ids=b`, openapi-fetch's form) — a lone `ids=a` arrives as
  * a string and is read as a list of one. Each a uuid, lower-cased; a repeated id counts once.
  */
-const marketIdsSchema = z.preprocess(
+export const marketIdsSchema = z.preprocess(
   (raw) => (typeof raw === 'string' ? [raw] : raw),
   z.array(uuidSchema).min(1).max(MARKET_IDS_MAX),
 );

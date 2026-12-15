@@ -1,16 +1,20 @@
-import { Body, Controller, Get, Param, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   updatePriceAlertBodySchema,
   updateWatchBodySchema,
   uuidParamSchema,
   watchStateSchema,
+  watchStatesQuerySchema,
+  watchStatesSchema,
   watchlistItemSchema,
   watchlistPageMetaSchema,
   watchlistQuerySchema,
   type UpdatePriceAlertBody,
   type UpdateWatchBody,
   type WatchState,
+  type WatchStates,
+  type WatchStatesQuery,
   type WatchlistItem,
   type WatchlistPageMeta,
   type WatchlistQuery,
@@ -36,7 +40,7 @@ import { WatchlistService } from './watchlist.service.js';
  * Counted like `PATCH /me`: the per-address bucket every route has, no named one — the 가격 변동
  * 알림 switch too (#146, ADR-0183).
  *
- * Every answer about a watch carries its 가격 변동 알림 switch and the rule in force (#146,
+ * Except for the card stars (#454), answers carry the 가격 변동 알림 switch and rule (#146,
  * `WatchState.priceAlert`·`priceAlertRule`; the list's rows and meta): the member's own switch,
  * and the two release settings' values only while both are '승인됨' (146-4, 146-9), else null —
  * the web's '준비 중' line (146-16). Nobody's switch but the caller's, and no count of them.
@@ -69,6 +73,25 @@ export class MeWatchlistController {
   ): Promise<ApiPage<WatchlistItem, WatchlistPageMeta>> {
     const { items, nextCursor, priceAlertRule } = await this.watchlist.list(user.id, query);
     return new ApiPage(items, { nextCursor, priceAlertRule });
+  }
+
+  @Get('watchlist/states')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    operationId: 'getMyWatchStates',
+    summary:
+      'The session account’s card stars for 1–50 market IDs (repeat ids). One per public ' +
+      'market in request order. Omit unknown, draft and review IDs. Reject a different ' +
+      'account on screen before reading any watch.',
+  })
+  @ApiData(watchStatesSchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'VALIDATION_ERROR')
+  getWatchStates(
+    @CurrentUser() user: SessionUser,
+    @Query({ schema: watchStatesQuerySchema }) query: WatchStatesQuery,
+  ): Promise<WatchStates> {
+    assertExpectedAccount(user.id, query.expectedAccountId);
+    return this.watchlist.states(user.id, query.ids);
   }
 
   @Get('watchlist/:marketId')

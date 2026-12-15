@@ -88,6 +88,55 @@ async function press(page: Page, expected: 'true' | 'false'): Promise<void> {
 }
 
 test.describe('관심 시장', () => {
+  test('카드 별은 로그인 안내만 보이고 방문자의 관심을 바꾸지 않는다 (#454)', async ({
+    page,
+    admin,
+  }) => {
+    const market = await createOpenMarket(admin);
+    const writes = watchWrites(page);
+    const path = `/search?q=${market.tag}`;
+    await page.goto(path);
+    const star = page.getByTestId(`market-card-${market.id}`).getByTestId('market-card-watch');
+    await expect(star).toHaveAccessibleName(`${market.title} ${copy.watchToggle}`);
+    await star.click();
+    await expect(page.getByText(copy.cardWatchLogin, { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(path);
+    await expect(star).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('nav-notifications')).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+
+  test('카드 별을 키보드와 터치로 바꾸고 새로 고쳐도 상세로 가지 않는다 (#454)', async ({
+    page,
+    admin,
+  }) => {
+    const market = await createOpenMarket(admin);
+    await signUp(page, freshEmail());
+    const path = `/search?q=${market.tag}`;
+    const states = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === '/api/v1/me/watchlist/states' &&
+        url.search.includes(market.id) &&
+        response.ok()
+      );
+    });
+    await page.goto(path);
+    const star = page.getByTestId(`market-card-${market.id}`).getByTestId('market-card-watch');
+    await expect(star).toHaveAttribute('aria-pressed', 'false');
+    expect((await states).headers()['cache-control']).toContain('no-store');
+    await star.press('Space');
+    await expect(star).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => watchedBy(page.request, market.id)).toBe(true);
+    await expect(page).toHaveURL(path);
+    await page.reload();
+    await expect(star).toHaveAttribute('aria-pressed', 'true');
+    await star.click();
+    await expect.poll(() => watchedBy(page.request, market.id)).toBe(false);
+    await expect(star).toHaveAttribute('aria-pressed', 'false');
+    await expect(page).toHaveURL(path);
+  });
+
   test('로그인하지 않은 방문자가 누르면 로그인으로 가고, 로그인하면 그 시장 상세로 돌아오며 등록은 되지 않는다', async ({
     page,
     admin,

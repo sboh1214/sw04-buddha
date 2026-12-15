@@ -21,13 +21,16 @@ import {
   isForAnotherAccount,
   unwrap,
 } from '@/lib/api';
+import type { CardWatch } from '@/lib/card-watch';
 import {
   WATCHLIST_KEY,
   WATCHLIST_PAGES_KEY,
   type WatchlistFilters,
+  cardWatchKey,
   watchStateKey,
   watchlistPagesKey,
 } from '@/lib/market-keys';
+import { restartQueries } from '@/lib/query-client';
 import { useSession } from '@/lib/use-session';
 
 /**
@@ -154,6 +157,7 @@ async function putWatch({ marketId, ...body }: WatchVariables): Promise<WatchSta
  */
 interface WatchSnapshot {
   entry: QueryState<WatchState> | undefined;
+  card: CardWatch | undefined;
 }
 
 /**
@@ -214,9 +218,15 @@ export function updateWatchOptions(
 ) {
   const keyOf = ({ marketId, expectedAccountId }: WatchVariables) =>
     watchStateKey(marketId, expectedAccountId);
+  const cardKey = ({ marketId, expectedAccountId }: WatchVariables) =>
+    cardWatchKey(marketId, expectedAccountId);
+  // The detail and every list share the write. Never copy a partial card read
+  // into the detail or touch another account's stars.
+  const setStar = (variables: WatchVariables, data: CardWatch) =>
+    queryClient.setQueriesData<CardWatch>({ queryKey: cardKey(variables), exact: true }, data);
   const settle = async (variables: WatchVariables) => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: WATCHLIST_PAGES_KEY }),
+      restartQueries(queryClient, WATCHLIST_PAGES_KEY),
       queryClient.invalidateQueries({ queryKey: keyOf(variables), exact: true }),
     ]);
   };
@@ -225,15 +235,25 @@ export function updateWatchOptions(
     mutationFn: put,
     onMutate: async (variables: WatchVariables): Promise<WatchSnapshot> => {
       const key = keyOf(variables);
-      await queryClient.cancelQueries({ queryKey: key, exact: true });
+      const star = cardKey(variables);
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: key, exact: true }),
+        queryClient.cancelQueries({ queryKey: star, exact: true }),
+      ]);
       const entry = queryClient.getQueryState<WatchState>(key);
+      const card = queryClient.getQueryData<CardWatch>(star);
+      if (card) setStar(variables, { watched: variables.watched });
       queryClient.setQueryData<WatchState>(
         key,
         optimisticWatchState(entry?.data, variables.watched),
       );
-      return { entry };
+      return { entry, card };
     },
     onSuccess: async (state: WatchState, variables: WatchVariables) => {
+      // A newly mounted list may have started a batch during the write. Only
+      // cancel this market; the rest of that batch must still reach its cards.
+      await queryClient.cancelQueries({ queryKey: cardKey(variables), exact: true });
+      setStar(variables, { watched: state.watched });
       queryClient.setQueryData<WatchState>(keyOf(variables), state);
       await settle(variables);
     },
@@ -245,6 +265,7 @@ export function updateWatchOptions(
       if (isForAnotherAccount(error)) onSessionChanged();
       // No snapshot: `onMutate` did not finish, so no optimistic state was written.
       if (snapshot !== undefined) {
+        if (snapshot.card) setStar(variables, snapshot.card);
         const previous = snapshot.entry?.data;
         if (previous === undefined) {
           restoreRead(queryClient, keyOf(variables), snapshot.entry);
@@ -252,7 +273,7 @@ export function updateWatchOptions(
           queryClient.setQueryData<WatchState>(keyOf(variables), previous);
         }
       }
-      await settle(variables);
+      await Promise.all([settle(variables), restartQueries(queryClient, cardKey(variables))]);
     },
   };
 }
@@ -395,15 +416,18 @@ export function usePriceAlert() {
  * Whether a watch press of `marketId` is on the wire in this tab — the detail's 관심 등록 button's,
  * a component apart from the switch — so the switch waits for it (`priceAlertView`'s `saving`).
  */
-export function useWatchPressPending(marketId: string): boolean {
+export function useWatchPressPending(marketId: string, accountId?: string): boolean {
   const id = marketId.toLowerCase();
   return (
     useIsMutating({
       mutationKey: WATCH_MUTATION_KEY,
-      predicate: (mutation) =>
-        (
-          mutation.state.variables as Partial<WatchVariables> | undefined
-        )?.marketId?.toLowerCase() === id,
+      predicate: (mutation) => {
+        const press = mutation.state.variables as Partial<WatchVariables> | undefined;
+        return (
+          press?.marketId?.toLowerCase() === id &&
+          (accountId === undefined || press.expectedAccountId === accountId)
+        );
+      },
     }) > 0
   );
 }

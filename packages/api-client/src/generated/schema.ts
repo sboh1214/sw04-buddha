@@ -5206,6 +5206,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/watchlist/states": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The session account’s card stars for 1–50 market IDs (repeat ids). One per public market in request order. Omit unknown, draft and review IDs. Reject a different account on screen before reading any watch. */
+        get: operations["getMyWatchStates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/media/{mediaId}": {
         parameters: {
             query?: never;
@@ -11690,6 +11707,13 @@ export type components = {
             priceAlert: boolean;
             priceAlertRule: components["schemas"]["PriceAlertRule"] | null;
             watched: boolean;
+        };
+        WatchStates: {
+            items: {
+                /** Format: uuid */
+                marketId: string;
+                watched: boolean;
+            }[];
         };
         WritingRestrictionBody: {
             /**
@@ -36531,6 +36555,66 @@ export interface operations {
             };
             /** @description PRICE_ALERT_NOT_ALLOWED */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getMyWatchStates: {
+        parameters: {
+            query: {
+                expectedAccountId: string;
+                ids: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["WatchStates"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

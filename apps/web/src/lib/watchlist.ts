@@ -9,11 +9,8 @@ import { type WatchState, isApiError, isForAnotherAccount } from './api';
 
 /**
  * 관심 시장 (#89, ADR-0064): the decisions of the detail's watch button and of MY's list, kept out
- * of the components so the node test runner can reach them (the rule `use-admin-markets.ts`
- * states). The owner's part (ADR-0061 decision 3): the button is on the detail only, a signed-out
- * press goes to the login page and back to the same market with nothing registered (the visitor
- * presses again), and nobody but the member sees the state — so nothing of it is in the server's
- * HTML.
+ * of the components. Both the detail and the card (#454) wait for an explicit signed-in press.
+ * Only the member sees the state, so nothing of it is in the server's HTML.
  */
 
 /** What a press of the button does. */
@@ -44,7 +41,7 @@ export interface WatchButtonInput {
    * change (SessionCacheGuard's `resetQueries`), or `['me']` turning to another account, makes a
    * new entry. `data` is `undefined` before the state is known and after its read failed.
    */
-  state: { isFetched: boolean; data: WatchState | undefined };
+  state: { isFetched: boolean; data: Pick<WatchState, 'watched'> | null | undefined };
   /** A press of this button is on the wire. */
   saving: boolean;
 }
@@ -79,7 +76,8 @@ export function watchButtonView(input: WatchButtonInput): WatchButtonView {
   if (!input.signedIn) return { kind: 'toggle', pressed: false, press: 'login' };
   if (input.profileFailed) return { kind: 'hidden' };
   if (!input.state.isFetched) return { kind: 'placeholder' };
-  if (input.state.data === undefined) return { kind: 'hidden' };
+  // A batch omits formerly public markets. Unknown membership is never an empty star.
+  if (input.state.data == null) return { kind: 'hidden' };
   const pressed = input.state.data.watched;
   if (input.saving) return { kind: 'toggle', pressed, press: 'wait' };
   return { kind: 'toggle', pressed, press: pressed ? 'unwatch' : 'watch' };

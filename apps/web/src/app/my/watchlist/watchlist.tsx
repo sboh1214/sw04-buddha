@@ -22,10 +22,9 @@ type Watchlist = ReturnType<typeof useWatchlist>;
 /**
  * `/my/watchlist`: MY's 관심 시장 (#89, ADR-0064). The owner's list (ADR-0061 decision 3): newest
  * watch first, every item the home grid's market card, an ended market kept with its status (the
- * card's badge) until the member unwatches it on its detail, and no cap — 더 보기 pages through
+ * card's badge) until the member unwatches it on the card or detail, and no cap — 더 보기 pages through
  * all of them. Personal and client-only like every MY list. Under each card of a market before its
- * close, its 가격 변동 알림 switch (#146, ADR-0183; 146-12) — not a watch control: 관심 등록 stays
- * on the detail alone (ADR-0061 decision 3).
+ * close, its 가격 변동 알림 switch (#146, ADR-0183; 146-12), separate from its star (#454).
  */
 export function MyWatchlist() {
   const ended = useSessionEnded();
