@@ -1761,6 +1761,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       );
       const defs = Object.fromEntries(rows.map((row) => [row.indexname, row.indexdef]));
       expect(Object.keys(defs)).toEqual([
+        'admin_actions_loss_budget_change_idx', // #415: at most one budget change per instant
         'admin_actions_market_target_idx',
         'admin_actions_pkey',
         'admin_actions_revocation_target_idx', // #143: latest recorded revocation per account

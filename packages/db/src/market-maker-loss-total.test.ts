@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { applyTradeFill, lockForOrder, lockOrderHolders } from './contracts.js';
 import { findLedgerAccount } from './ledger.js';
+import { lossBudgetRoom } from './market-maker-loss-budget.js';
 import { recallMarketMakerFunds } from './market-maker-recall.js';
 import {
   marketMakerLossAssessment,
@@ -46,10 +47,12 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
     t.db.transaction((tx) => recallMarketMakerFunds(tx, { marketId }));
 
   // Legacy, no configuration or M15 marker. Buys two YES for 120 in total.
-  async function holding(result: 'YES' | 'NO' | 'VOID' | 'closed', funds = 1_000n) {
+  async function holding(result: 'YES' | 'NO' | 'VOID' | 'closed' | 'open', funds = 1_000n) {
     const market = await createMarket(
       t.db,
-      result === 'closed' ? { status: 'closed' } : { status: 'settling', resolvedResult: result },
+      result === 'closed' || result === 'open'
+        ? { status: result }
+        : { status: 'settling', resolvedResult: result },
     );
     const ownerId = await fundMarketMakerFunds(t.db, market.id, funds);
     const person = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
@@ -129,6 +132,52 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
         ]),
       );
       expect(await total()).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    'checks an open maker against the immutable ledger even when replacing its quotes (cached=%s)',
+    async (cached) => {
+      const { marketId } = await holding('open');
+      await holding('closed');
+      expect(await total()).toEqual({ realized: 0n, reserved: 240n });
+      expect(await total(marketId)).toEqual({ realized: 0n, reserved: 120n });
+      const projection = { marketId, before: 250n };
+      expect(await t.db.transaction((tx) => marketMakerLossAssessment(tx, projection))).toEqual({
+        complete: true,
+        realized: 0n,
+        reserved: 370n,
+      });
+      const account = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
+      // Invent enough Coin to hide the entire live loss without creating a
+      // mutable balance gap. Only the last immutable event contradicts it.
+      await withLedgerGuardsOff((client) =>
+        client.query(
+          'UPDATE balances SET available_coin=available_coin+120, ledger_coin=ledger_coin+120 WHERE account_id=$1',
+          [account!.id],
+        ),
+      );
+      if (cached) {
+        // Balance changes invalidate the old cache. A later computation from
+        // these same damaged assets can store an apparently safe zero again.
+        await t.db.insert(marketMakerReservations).values({ marketId, reservedWorstLossCoin: 0n });
+      }
+      expect(await total()).toBeNull();
+      expect(await t.db.transaction((tx) => marketMakerLossAssessment(tx))).toEqual({
+        complete: false,
+        realized: 0n,
+        reserved: 120n,
+      });
+      expect(await t.db.transaction((tx) => lossBudgetRoom(tx, 300n))).toBeNull();
+      expect(await total(marketId)).toBeNull();
+      // Neither permit growth nor include an unverified pre-cycle amount
+      // in the lower bound used to justify a permanent stop.
+      expect(await t.db.transaction((tx) => marketMakerLossAssessment(tx, projection))).toEqual({
+        complete: false,
+        realized: 0n,
+        reserved: 120n,
+      });
+      expect(await t.db.transaction((tx) => lossBudgetRoom(tx, 300n, projection))).toBeNull();
     },
   );
 

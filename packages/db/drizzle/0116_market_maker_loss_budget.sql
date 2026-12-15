@@ -27,6 +27,7 @@ CREATE FUNCTION market_maker_loss_budget_event_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE prior market_maker_loss_budget_events%ROWTYPE;
 BEGIN
+  PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:market_maker.loss_budget_coin'));
   PERFORM pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'));
   SELECT * INTO prior FROM market_maker_loss_budget_events
     WHERE id <> NEW.id ORDER BY id DESC LIMIT 1;
@@ -34,6 +35,11 @@ BEGIN
     RAISE EXCEPTION 'invalid loss budget transition' USING ERRCODE = '23514';
   END IF;
   IF NEW.stopped THEN
+    IF NOT EXISTS (SELECT 1 FROM release_settings s
+      WHERE s.key = 'market_maker.loss_budget_coin' AND s.status <> 'undecided'
+        AND s.value = to_jsonb(NEW.budget_coin)) THEN
+      RAISE EXCEPTION 'loss budget stop needs the effective budget' USING ERRCODE = '23514';
+    END IF;
     IF NOT EXISTS (
       SELECT 1 FROM admin_alerts a
       WHERE a.id = NEW.alert_id AND a.type = 'market_maker_loss_budget'
