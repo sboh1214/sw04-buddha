@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { MARKET_MAKER_CONTROL_KIND, type MarketMakerControlChange } from '@buddha/shared';
 import {
@@ -12,7 +12,11 @@ import {
   recordMarketMakerRun,
 } from './market-maker-runtime.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
+import { errorMessageOf } from './error-message.js';
 import { recordLedgerEntry } from './ledger.js';
+import * as ledger from './ledger.js';
+import { runMarketReconciliation } from './reconciliation-audit.js';
+import * as helpers from './tx-helpers.js';
 import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 import {
   approvalRequests,
@@ -395,6 +399,49 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
       await t.db.transaction((tx) => applyMarketMakerControl(tx, { approvalId: r.id })),
     ).toMatchObject({ outcome: 'duplicate', bookChanged: false, refreshRequested: false });
     expect(await state(market.id)).toEqual(snapshot);
+  });
+
+  it('rejects an audit of an already transferred increase even at the same millisecond', async () => {
+    const { id } = await opened();
+    await fundTestTreasury(t.db, 1_000n);
+    const r = await request(id, increase());
+    const before = await state(id);
+    // Simulate a writer that replaces the approval's audit with one after
+    // the transfer. All other authorization and asset checks still pass.
+    const record = recordLedgerEntry;
+    const reordered = vi
+      .spyOn(ledger, 'recordLedgerEntry')
+      .mockImplementationOnce(async (tx, input) => {
+        const transfer = await record(tx, input);
+        expect(transfer.entry.type).toBe('BOT_ALLOCATION');
+        const clock = vi
+          .spyOn(helpers, 'clockTimestamp')
+          .mockResolvedValueOnce(transfer.entry.createdAt);
+        try {
+          const audit = await runMarketReconciliation(tx, id, {
+            source: 'manual',
+            actorId: decider,
+          });
+          expect(audit.result).toMatchObject({
+            passed: true,
+            checkedAt: transfer.entry.createdAt,
+            ledgerCursor: transfer.entry.id,
+          });
+        } finally {
+          clock.mockRestore();
+        }
+        return transfer;
+      });
+    try {
+      const failure = await approve(r.id).then(() => '', errorMessageOf);
+      expect(failure).toMatch(/^23514 .*fresh passing reconciliation/);
+      expect(reordered).toHaveBeenCalledOnce();
+    } finally {
+      reordered.mockRestore();
+    }
+    expect(await state(id)).toEqual(before);
+    expect(await t.db.select().from(reconciliationResults)).toEqual([]);
+    expect((await approve(r.id)).outcome).toBe('applied');
   });
 
   it('charges only the additional Coin against the global cap at approval, with no new slot (#413)', async () => {

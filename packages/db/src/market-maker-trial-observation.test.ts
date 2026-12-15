@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   MARKET_MAKER_CONTROL_KIND,
   type MarketMakerControlChange,
@@ -5,7 +6,7 @@ import {
   MARKET_MAKER_PROTECTION_SETTINGS as signal,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
 } from '@buddha/shared';
-import { sql } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyMarketMakerControl,
@@ -22,7 +23,12 @@ import {
 } from './market-maker-trial-observation.js';
 import { readPublicBookSnapshot } from './order-book.js';
 import { readPublicBestAsks } from './public-best-asks.js';
-import { marketMakerTrialObservations as windows } from './schema/index.js';
+import { placeOrder } from './orders.js';
+import {
+  marketMakerLossWindows as lossWindows,
+  marketMakerProtectionEvents as events,
+  marketMakerTrialObservations as windows,
+} from './schema/index.js';
 import {
   createApprovalRequest,
   createOpenedMarket,
@@ -31,7 +37,8 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { checkOrderInvariants, openOrderIntake, placeTestOrder, tradeOnce } from './test/orders.js';
-import { clockTimestamp } from './tx-helpers.js';
+import { waitForLockWaiter } from './test/wait.js';
+import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())(
   'trial observation starts when the first quote is posted (#421)',
@@ -277,6 +284,146 @@ describe.skipIf(!hasTestDb())(
         }
       });
     });
+    it('does not lock observation settings for a passed but capped trial', async () => {
+      await set(observation.minQty.key, 2);
+      await approve();
+      await trade('YES', 1);
+      await trade('NO', 1);
+      const frozen = (await trial())?.observation;
+      expect(frozen?.status).toBe('passed');
+      await t.db.transaction(async (tx) => {
+        expect(
+          await placeOrder(tx, {
+            marketId,
+            ownerId: bot,
+            requestId: randomUUID(),
+            outcome: 'YES',
+            side: 'buy',
+            timeInForce: 'gtc',
+            limitPriceCoin: 40,
+            qty: 2,
+            budgetCoin: null,
+          }),
+        ).toMatchObject({ kind: 'placed', order: { status: 'open' } });
+        for (const { key } of Object.values(observation)) {
+          const result = await t.db.execute(
+            sql`SELECT pg_try_advisory_xact_lock(hashtext(${`release_setting:${key}`}::text)) AS free`,
+          );
+          expect(result.rows[0]).toEqual({ free: true });
+        }
+      });
+      expect((await trial())?.observation).toEqual(frozen);
+      expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
+        trialRemainingQty: 4,
+        trialPassed: true,
+      });
+    });
+
+    it.each([
+      { when: 'already biased on entry', minimum: 2, bias: 10000 },
+      { when: 'biased only after the reducing fill', minimum: 3, bias: 3000 },
+    ])('prioritizes directional flow over expiry when $when', async ({ minimum, bias }) => {
+      await trade('YES', 2);
+      await set(observation.windowSeconds.key, 1);
+      await approve();
+      const bid = await placeTestOrder(t.db, {
+        marketId,
+        ownerId: bot,
+        outcome: 'NO',
+        limitPriceCoin: 40,
+        qty: 1,
+      });
+      if (bid.kind !== 'placed') throw new Error('missing trial order');
+      await set(signal.windowSeconds.key, 60);
+      await set(signal.minQty.key, minimum);
+      await set(signal.biasBp.key, bias);
+      await t.db.execute(
+        sql`SELECT pg_sleep_until(${new Date(bid.order.createdAt.getTime() + 1000).toISOString()}::timestamptz)`,
+      );
+      expect(
+        await placeTestOrder(t.db, {
+          marketId,
+          ownerId: member,
+          outcome: 'YES',
+          qty: 1,
+          limitPriceCoin: 60,
+        }),
+      ).toMatchObject({ kind: 'placed', fills: [{ qty: 1 }] });
+      expect(await t.db.select().from(events).orderBy(desc(events.id)).limit(1)).toMatchObject([
+        { state: 'protected', reason: 'directional_flow' },
+      ]);
+      expect(await t.db.select().from(windows)).toMatchObject([{ totalQty: 0n, passedAt: null }]);
+      expect(await checkOrderInvariants(t.db)).toEqual([]);
+    });
+
+    it('rechecks directional flow on a timed-out trial even when the protection tick was skipped', async () => {
+      await set(observation.windowSeconds.key, 1);
+      await approve();
+      await trade('YES', 2);
+      await set(signal.windowSeconds.key, 60);
+      await set(signal.minQty.key, 2);
+      await set(signal.biasBp.key, 10_000);
+      await t.db.execute(sql`SELECT pg_sleep_until(deadline) FROM market_maker_trial_observations`);
+      expect(await checkMarketMakerTrial(t.db, marketId)).not.toBeNull();
+      expect(await t.db.select().from(events).orderBy(desc(events.id)).limit(1)).toMatchObject([
+        { state: 'protected', reason: 'directional_flow' },
+      ]);
+      expect(await checkMarketMakerTrial(t.db, marketId)).toBeNull();
+    });
+
+    it.each(['expired', 'exhausted'])(
+      'a loss signal maturing behind the market lock takes priority over an %s trial',
+      async (when) => {
+        await set(observation.windowSeconds.key, 1);
+        if (when === 'exhausted') await set(observation.biasBp.key, null);
+        await approve();
+        await set(signal.lossCoin.key, 25);
+        await set(signal.holdSeconds.key, 60);
+        await trade('YES', 5);
+        if (when === 'exhausted') {
+          // Neutral after spending 50 + 60 on each pair. The loss remains
+          // above threshold but the trial has no increasing allowance left.
+          await tradeOnce(t.db, marketId, {
+            yesOwner: member,
+            noOwner: bot,
+            qty: 5,
+            priceCoin: 40,
+          });
+          await set(observation.biasBp.key, 4000);
+        } else {
+          // Both signals hold. Cumulative risk takes precedence over flow.
+          await set(signal.windowSeconds.key, 60);
+          await set(signal.minQty.key, 5);
+          await set(signal.biasBp.key, 10_000);
+          await t.db.execute(
+            sql`SELECT pg_sleep_until(deadline) FROM market_maker_trial_observations`,
+          );
+        }
+        expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+        expect(
+          await marketMakerTrialCandidates(t.db, [marketId], await clockTimestamp(t.db)),
+        ).toEqual([marketId]);
+        const { pending } = await t.db.transaction(async (tx) => {
+          await lockMarket(tx, marketId);
+          const pending = checkMarketMakerTrial(t.db, marketId);
+          await waitForLockWaiter(t.db.$client, 'trial tick waiting for the market');
+          await tx
+            .update(lossWindows)
+            .set({ aboveSince: sql`clock_timestamp()-interval '59.990 seconds'` });
+          await tx.execute(
+            sql`SELECT pg_sleep_until(${lossWindows.aboveSince}+interval '60 seconds') FROM ${lossWindows}`,
+          );
+          return { pending };
+        });
+        expect(await pending).not.toBeNull();
+        expect(await t.db.select().from(events).orderBy(desc(events.id)).limit(1)).toMatchObject([
+          { state: 'protected', reason: 'cumulative_risk' },
+        ]);
+        expect(await t.db.select().from(lossWindows)).toEqual([]);
+        expect(await checkOrderInvariants(t.db)).toEqual([]);
+      },
+    );
+
     it('does not credit fills while one criterion is undecided', async () => {
       await set(observation.biasBp.key, null);
       await approve();

@@ -12,10 +12,12 @@ import {
   prepareMarketMakerControlRequest,
 } from './market-maker-control.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { readMarketMakerMetrics } from './market-maker-metrics.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-trial.js';
+import { cancelOrder } from './order-cancel.js';
 import { readLiveBook } from './orders.js';
 import * as reconciliation from './reconciliation-audit.js';
 import {
@@ -41,7 +43,7 @@ import {
   setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { checkOrderInvariants, openOrderIntake, placeTestOrder } from './test/orders.js';
+import { checkOrderInvariants, openOrderIntake, placeTestOrder, tradeOnce } from './test/orders.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 const initial = {
@@ -265,6 +267,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     version: Partial<MarketLiquidityVersionRow>,
     options: {
       skipCheck?: boolean;
+      lateCancel?: { ownerId: string; orderId: string };
       by?: string;
       increase?: boolean;
       extra?: Record<string, unknown>;
@@ -306,6 +309,12 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
           actorId: options.by ?? adminId,
         });
         expect(audit.result.passed).toBe(true);
+        if (options.lateCancel) {
+          expect(audit.result.facts.liveMakerOrders).toBe('1');
+          expect(
+            await cancelOrder(tx, { ...options.lateCancel, reason: 'by_owner' }),
+          ).toMatchObject({ kind: 'cancelled' });
+        }
       }
       const performedAt = await clockTimestamp(tx);
       await tx.insert(marketMakerControls).values({
@@ -450,6 +459,45 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
     expect(await t.db.select().from(reconciliationResults)).toHaveLength(1);
   });
 
+  const operation = (marketId: string) =>
+    t.db.transaction(async (tx) => (await readMarketMakerMetrics(tx, marketId))?.operation, {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+
+  it('rejects an audit taken before the only sell lock was released', async () => {
+    const marketId = await opened();
+    const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (risk.kind !== 'ready') throw new Error(risk.reason);
+    const { ownerId } = risk;
+    await tradeOnce(t.db, marketId, { yesOwner: ownerId });
+    const placed = await placeTestOrder(t.db, {
+      marketId,
+      ownerId,
+      side: 'sell',
+      limitPriceCoin: 70,
+    });
+    if (placed.kind !== 'placed') throw new Error(placed.kind);
+    expect(placed.order.status).toBe('open');
+    await refused(
+      write(marketId, { ...volume, ...caps }, caps, {
+        lateCancel: { ownerId, orderId: placed.order.id },
+      }),
+      /fresh passing reconciliation/,
+    );
+    expect(await readLiveBook(t.db, marketId)).toMatchObject([
+      { id: placed.order.id, side: 'sell' },
+    ]);
+    expect(await t.db.select().from(reconciliationResults)).toEqual([]);
+    expect((await apply(marketId, { ...volume, ...caps })).cancelledOrderIds).toEqual([
+      placed.order.id,
+    ]);
+    expect(await t.db.select().from(reconciliationResults)).toMatchObject([
+      { passed: true, facts: { liveMakerOrders: '0' } },
+    ]);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
   async function startTrial() {
     const marketId = await opened();
     const protect = (controlGeneration: bigint) =>
@@ -462,6 +510,9 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
         }),
       );
     expect((await protect(1n)).outcome).toBe('entered');
+    const first = await operation(marketId);
+    expect(first?.state).toBe('protected');
+    expect(first?.trialCapLocked).toBeUndefined();
     const incident = await t.db.execute<{ key: string }>(
       sql`SELECT market_maker_trial_incident(${marketId}::uuid) AS key`,
     );
@@ -475,6 +526,7 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
         incidentKey: incident.rows[0]!.key,
       }),
     );
+    expect(await operation(marketId)).toMatchObject({ state: 'trial', trialCapLocked: true });
     return { marketId, protect };
   }
 
@@ -486,6 +538,13 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
       code: 'trial_locked',
     });
     expect((await protect(2n)).outcome).toBe('entered');
+    const returned = await operation(marketId);
+    expect(returned).toMatchObject({
+      state: 'protected',
+      trialRequired: true,
+      trialCapLocked: true,
+    });
+    expect(returned?.trial).toBeUndefined();
     const evidence = await t.db
       .select()
       .from(marketMakerProtectionEvents)
@@ -542,6 +601,9 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
         baseControlGeneration: '2',
       }),
     );
+    const expanded = await operation(marketId);
+    expect(expanded?.state).toBeNull();
+    expect(expanded?.trialCapLocked).toBeUndefined();
     await apply(marketId, changed, 1, '3');
     expect((await readMarketMakerConfig(t.db, marketId))?.trialCap).toBe(6);
   });

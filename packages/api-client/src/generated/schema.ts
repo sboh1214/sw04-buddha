@@ -6940,6 +6940,7 @@ export type components = {
                 };
                 remainingQty: number;
             };
+            trialCapLocked?: boolean;
             trialRequired: boolean;
         };
         AdminMarketNewsItem: {

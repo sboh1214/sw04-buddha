@@ -368,6 +368,7 @@ function sourceFiles(): string[] {
  */
 const ORDER_ENDING_CORES = [
   'placeOrder',
+  'prepareMakerOrderStop',
   'cancelLockedOrders',
   'expireLockedOrders',
   'pauseMarket',
@@ -395,6 +396,10 @@ const CALLERS: Record<string, CallerClass> = {
   'packages/db/src/market-maker-control.ts': {
     class: 'excluded',
     reason: 'global stop ends only bot orders (#422)',
+  },
+  'packages/db/src/market-maker-timing.ts': {
+    class: 'excluded',
+    reason: 'a timing change ends only maker orders on marked markets (#426)',
   },
   'packages/db/src/market-maker-cycle.ts': { class: 'notifies', event: 'F2 the bot’s cycle' },
   'apps/api/src/markets/market-pause.service.ts': {
@@ -532,7 +537,6 @@ describe('who notifies of an order’s fill or end (#134, static)', () => {
         'packages/db/src/market-maker-cycle.ts',
         'packages/db/src/market-maker-protection.ts',
         'packages/db/src/market-maker-trial.ts',
-        'packages/db/src/market-maker-timing.ts',
         'packages/db/src/orders.ts',
       ].sort(),
     );

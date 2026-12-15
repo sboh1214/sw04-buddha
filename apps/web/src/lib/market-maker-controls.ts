@@ -81,13 +81,19 @@ export function controlForm(maker: AdminMarketMaker): ControlForm {
 type SettingsReview =
   { change: ApplyMarketMakerSettingsBody['change']; issue: null } | { change: null; issue: string };
 
+/** A new incident can hide the active trial from either admin snapshot.
+ * Keep the cap locked if either read still shows an unexpanded trial. */
+export function trialCapLocked(...operations: AdminMarketMaker['operation'][]) {
+  return operations.some((op) => op?.trialCapLocked || !!op?.trial || op?.state === 'trial');
+}
+
 /** Only send optional fields that changed. A saved cap can never be cleared
  * and a changed supply cap always travels with its partner. */
 export function reviewMakerSettings(
   maker: AdminMarketMaker,
   form: ControlForm,
   status: AdminMarket['status'] = 'open',
-  trialLocked = !!maker.operation?.trial || maker.operation?.state === 'trial',
+  trialLocked = trialCapLocked(maker.operation),
 ): SettingsReview {
   const c = maker.config;
   const refuse = (issue: string) => ({ change: null, issue });

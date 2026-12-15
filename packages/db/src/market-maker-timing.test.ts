@@ -4,6 +4,7 @@ import {
   RECALC_BATCH_MS_SETTING as batch,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { marketMakerAccountId } from './account-types.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
@@ -11,6 +12,7 @@ import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-run
 import { lockMakerTimingMarkets, reconcileMakerTimingMarkets } from './market-maker-timing.js';
 import { readLiveBook } from './orders.js';
 import * as reconciliation from './reconciliation-audit.js';
+import * as schema from './schema/index.js';
 import {
   orders,
   balances,
@@ -65,8 +67,8 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
   const current = async (id: string) => (await readMarketMakerRuntime(t.db, id))!;
   const write = (db: TestDb['db'], key: string, value: number) =>
     setReleaseSetting(db, { adminId, key, value, status: 'approved' });
-  const change = (key: string = ttl.key, value = 60, abort = false) =>
-    t.db.transaction(async (tx) => {
+  const change = (key: string = ttl.key, value = 60, abort = false, db = t.db) =>
+    db.transaction(async (tx) => {
       const locked = await lockMakerTimingMarkets(tx);
       const results = await reconcileMakerTimingMarkets(tx, locked, adminId);
       await write(tx as unknown as TestDb['db'], key, value);
@@ -123,6 +125,43 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     expect(audits.every((row) => row.checkedAt <= setting!.updatedAt)).toBe(true);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
+  it('uses one cancellation batch and the same SQL count for 12 or 120 quotes', async () => {
+    // Keep the set of markets (and thus the required individual audits)
+    // constant. Count application round trips through COMMIT on the real pool.
+    const measure = async (seconds: number) => {
+      const queries: string[] = [];
+      const db = drizzle({
+        client: t.db.$client,
+        schema,
+        casing: 'snake_case',
+        logger: { logQuery: (sql) => queries.push(sql) },
+      });
+      const updates = await change(ttl.key, seconds, false, db);
+      expect(updates).toHaveLength(12);
+      expect(updates.every((row) => row.bookChanged)).toBe(true);
+      expect(queries.filter((q) => /^update "orders" /i.test(q))).toHaveLength(1);
+      return queries.length;
+    };
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i++) ids.push(await open());
+    const ownerId = (await marketMakerAccountId(t.db))!;
+    for (const marketId of ids)
+      expect(await placeTestOrder(t.db, { ownerId, marketId, limitPriceCoin: 1 })).toMatchObject({
+        order: { status: 'open' },
+      });
+    const small = await measure(300);
+    for (const marketId of ids) {
+      await cycle(marketId);
+      expect(await readLiveBook(t.db, marketId)).toHaveLength(10);
+    }
+    const many = await measure(60);
+    expect(many).toBe(small);
+    expect(await t.db.select().from(orders).where(eq(orders.status, 'cancelled'))).toHaveLength(
+      132,
+    );
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  }, 60000);
+
   it('leaves empty inactive markets to their own resume path and wakes an enabled empty book', async () => {
     const active = await open(),
       paused = await open(),

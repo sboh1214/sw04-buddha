@@ -1,10 +1,26 @@
-import { MARKET_MAKER_PROTECTION_SETTINGS, RECALC_BATCH_MS_SETTING } from '@buddha/shared';
+import {
+  BOT_ORDER_RENEW_SECONDS_SETTING,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_PROTECTION_SETTINGS,
+  RECALC_BATCH_MS_SETTING,
+} from '@buddha/shared';
+import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runMarketMakerCycle } from './market-maker-cycle.js';
+import { makerPlanChangedSql, runMarketMakerCycle } from './market-maker-cycle.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readLiveBook } from './orders.js';
-import { marketMakerProtectionEvents, marketMakerRuns } from './schema/index.js';
-import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
+import {
+  marketMakerProtectionEvents,
+  marketMakerRuns,
+  marketMakerRuntime,
+  markets,
+} from './schema/index.js';
+import {
+  createOpenedMarket,
+  createUser,
+  setReleaseSetting,
+  setSupplyCapStandards,
+} from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { mintTestPairs } from './test/ledger.js';
 import {
@@ -78,6 +94,109 @@ describe.skipIf(!hasTestDb())('market-local ordinary recalculation window (#425)
     };
   }
 
+  it.each([RECALC_BATCH_MS_SETTING.key, BOT_ORDER_RENEW_SECONDS_SETTING.key])(
+    'compares completed M15 runs across approval and withdrawal of %s',
+    async (key) => {
+      const id = await open();
+      const legacy = await open(false);
+      const changed = async (marketId: string) => {
+        const [row] = await t.db
+          .select({ changed: makerPlanChangedSql() })
+          .from(markets)
+          .innerJoin(marketMakerRuntime, eq(marketMakerRuntime.marketId, markets.id))
+          .where(eq(markets.id, marketId));
+        return row!.changed;
+      };
+      await run(id);
+      await run(legacy);
+      expect(await changed(id)).toBe(false);
+      await setReleaseSetting(t.db, { adminId, key, status: 'approved', value: 5 });
+      expect(await changed(id)).toBe(true);
+      expect(await changed(legacy)).toBe(false);
+      await request(id, false);
+      await run(id);
+      expect(await changed(id)).toBe(false);
+      await setReleaseSetting(t.db, { adminId, key, status: 'undecided', value: null });
+      expect(await changed(id)).toBe(true);
+      await request(id, false);
+      await run(id);
+      expect(await changed(id)).toBe(false);
+    },
+  );
+
+  it('anchors the window to execution even when the intake took longer than the delay', async () => {
+    const id = await open();
+    await setting();
+    await run(id);
+    const { tick, at } = await freeze();
+    tick(400);
+    const request = await t.db.transaction((tx) =>
+      requestMarketMakerRefresh(tx, id, { normal: true, filledAt: at(0) }),
+    );
+    expect(request?.normalDueAt).toEqual(at(250));
+    expect(await run(id)).toMatchObject({ outcome: 'ready' });
+  });
+  it('bypasses batching when the new planned loss crosses the halt threshold', async () => {
+    await setting();
+    await setSupplyCapStandards(t.db, { adminId, increase: 10, decrease: 100 });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
+      status: 'test',
+      value: true,
+    });
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, {
+      m15Rules: true,
+      liquiditySettings: { ...liquiditySettings, maxLossCoin: 700n },
+    });
+    await run(id);
+    await freeze();
+    expect(
+      await placeTestOrder(t.db, {
+        marketId: id,
+        ownerId: member,
+        timeInForce: 'ioc',
+        outcome: 'YES',
+        limitPriceCoin: 99,
+        qty: 4,
+      }),
+    ).toMatchObject({ kind: 'placed', fills: [{ qty: 4 }] });
+    expect((await current(id)).normalDueAt).toBeNull();
+    expect(await run(id)).toMatchObject({ outcome: 'ready' });
+    expect((await readLiveBook(t.db, id)).filter((row) => row.outcome === 'NO')).toEqual([]);
+  });
+  it.each([0, 1])('does not defer reduction to zero increasing orders at %i bp', async (value) => {
+    await setting();
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, {
+      m15Rules: true,
+      liquiditySettings: { ...liquiditySettings, maxLossCoin: 500n },
+    });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: 'market_maker.reduce_ratio_bp',
+      status: 'test',
+      value,
+    });
+    await run(id);
+    await freeze();
+    expect(
+      await placeTestOrder(t.db, {
+        marketId: id,
+        ownerId: member,
+        timeInForce: 'ioc',
+        outcome: 'YES',
+        limitPriceCoin: 99,
+        qty: 8,
+      }),
+    ).toMatchObject({ kind: 'placed', fills: [{ qty: 8 }] });
+    expect((await current(id)).normalDueAt).toBeNull();
+    expect(await run(id)).toMatchObject({ outcome: 'ready' });
+    expect((await readLiveBook(t.db, id)).filter((o) => o.outcome === 'NO')).toEqual([]);
+  });
   it('coalesces five real fills without sliding, tolerates early timers and duplicate workers', async () => {
     await setting();
     const id = await open();

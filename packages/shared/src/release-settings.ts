@@ -911,7 +911,7 @@ export const BOT_ORDER_TTL_SECONDS_SETTING = defineReleaseSetting({
   label: '봇 주문 유효기간',
   unit: '초',
   description:
-    '승인됨일 때만 M15 운영 규칙 표시가 있는 시장의 새 봇 지정가 주문에 적용한다. DB 시각으로 주문을 만들거나 갱신한 뒤 이 시간이 지나면 호가창과 체결에서 제외한다. 미정·설계 제안·시험값이면 새 주문에 유효기간을 붙이지 않는다. 설정 변경 자체는 기존 주문의 만료 시각을 바꾸지 않는다.',
+    '승인됨일 때만 M15 운영 규칙 표시가 있는 시장의 새 봇 지정가 주문에 적용한다. DB 시각으로 주문을 만들거나 갱신한 뒤 이 시간이 지나면 호가창과 체결에서 제외한다. 미정·설계 제안·시험값이면 새 주문에 유효기간을 붙이지 않는다. 이 값을 승인하거나 승인된 값을 변경·해제하면 해당 시장의 기존 봇 주문은 취소되고 대기 순서를 잃는다.',
   schema: z.number().int().min(1).max(INT4_MAX),
   approval: { group: 'bot_operation', reduce: 'lower' },
 });
@@ -922,7 +922,7 @@ export const BOT_ORDER_RENEW_SECONDS_SETTING = defineReleaseSetting({
   label: '봇 주문 유효기간 갱신 시점',
   unit: '초',
   description:
-    'M15 시장에서 주문 생성 또는 직전 갱신 후 이 시간이 지나면 기존 봇 주문의 기한을 늘린다. 거래 중이고 봇이 정상이며 갱신 시점과 유효기간이 모두 승인됨일 때만 적용한다. 갱신 시점은 유효기간보다 짧아야 한다. 주문 번호와 대기 순서는 유지한다.',
+    'M15 시장에서 주문 생성 또는 직전 갱신 후 이 시간이 지나면 기존 봇 주문의 기한을 늘린다. 거래 중이고 봇이 정상이며 갱신 시점과 유효기간이 모두 승인됨일 때만 적용한다. 갱신 시점은 유효기간보다 짧아야 한다. 일상적인 갱신은 주문 번호와 대기 순서를 유지한다. 이 설정을 승인하거나 승인된 값을 변경·해제하면 기존 봇 주문은 취소된다.',
   schema: z.number().int().min(1).max(INT4_MAX),
   approval: { group: 'bot_operation', reduce: null },
 });
@@ -932,10 +932,17 @@ export const RECALC_BATCH_MS_SETTING = defineReleaseSetting({
   label: '봇 일반 재계산 묶음',
   unit: '밀리초',
   description:
-    '승인됨일 때만 M15 시장별로 첫 변경부터 이 시간 안의 일반 갱신을 한 번에 계산한다. 위험 증가 차단과 마감은 기다리지 않는다. 미정·설계 제안·시험값이면 기존 주기를 유지한다.',
+    '승인됨일 때만 M15 시장별로 첫 변경부터 이 시간 안의 일반 갱신을 한 번에 계산한다. 위험 증가 차단과 마감은 기다리지 않는다. 미정·설계 제안·시험값이면 기존 주기를 유지한다. 이 설정을 승인하거나 승인된 값을 변경·해제하면 기존 봇 주문은 취소된다.',
   schema: z.number().int().min(1).max(INT4_MAX),
   approval: { group: 'bot_operation', reduce: null },
 });
+
+/** #426. Applying or withdrawing these approved timings cancels outstanding maker quotes. */
+export const MARKET_MAKER_TIMING_SETTINGS = [
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
+  RECALC_BATCH_MS_SETTING,
+] as const;
 
 /** #98: no values/defaults; duration bound is the JavaScript Date range in whole seconds. */
 const anomalyCountSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -1332,9 +1339,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
-  BOT_ORDER_TTL_SECONDS_SETTING,
-  BOT_ORDER_RENEW_SECONDS_SETTING,
-  RECALC_BATCH_MS_SETTING,
+  ...MARKET_MAKER_TIMING_SETTINGS,
   ...Object.values(TRADING_ANOMALY_SETTINGS),
   ...Object.values(PRICE_ALERT_SETTINGS),
   ...Object.values(CLAUDE_GENERATION_SETTINGS),
@@ -1742,3 +1747,17 @@ export const releaseSettingChangeListQuerySchema = cursorQuerySchema.extend({
   key: releaseSettingKeySchema.optional(),
 });
 export type ReleaseSettingChangeListQuery = z.infer<typeof releaseSettingChangeListQuerySchema>;
+
+// Only inputs to live plans. Standard values copied on a new version,
+// concentration reports, and the renewal clock have no effect on a plan.
+export const MARKET_MAKER_PLAN_SETTINGS = [
+  ...MARKET_MAKER_STAGE_SETTINGS,
+  ...Object.values(MARKET_MAKER_PROTECTION_SETTINGS),
+  ...Object.values(MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS),
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
+  MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  ORDER_ACCEPTING_SETTING,
+  RECALC_BATCH_MS_SETTING,
+] as const;

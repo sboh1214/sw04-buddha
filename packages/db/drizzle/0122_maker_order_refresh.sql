@@ -1,3 +1,16 @@
+CREATE TABLE "market_maker_renewal_checks" (
+	"market_id" uuid PRIMARY KEY NOT NULL,
+	"applied_txid" text NOT NULL,
+	"deadline" timestamp (3) with time zone NOT NULL,
+	"pending" integer NOT NULL,
+	CONSTRAINT "market_maker_renewal_checks_pending_check" CHECK ("market_maker_renewal_checks"."pending" >= 0)
+);
+--> statement-breakpoint
+ALTER TABLE "market_maker_renewal_checks" ADD CONSTRAINT "market_maker_renewal_checks_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "market_maker_renewal_checks_txid_idx" ON "market_maker_renewal_checks" USING btree ("applied_txid");
+--> statement-breakpoint
+REVOKE INSERT, UPDATE, DELETE ON TABLE market_maker_renewal_checks FROM buddha_app;
+--> statement-breakpoint
 ALTER TABLE "orders" ADD COLUMN "renewed_at" timestamp (3) with time zone;--> statement-breakpoint
 ALTER TABLE "market_maker_runtime" ADD COLUMN "normal_due_at" timestamp (3) with time zone;--> statement-breakpoint
 ALTER TABLE "orders" ADD CONSTRAINT "orders_renewal_check" CHECK ("orders"."renewed_at" IS NULL OR ("orders"."expires_at" IS NOT NULL AND isfinite("orders"."renewed_at")
@@ -105,12 +118,50 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
--- Later waits, including those inside the write itself, cannot resurrect
--- an expired order. A late renewal rolls back without ending any orders.
-CREATE FUNCTION orders_confirm_renewal() RETURNS trigger
-LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
-DECLARE closes timestamptz; trial_deadline timestamptz;
+-- #425. Collect each original deadline after orders_check_expiry has
+-- acquired the market lock. No GUC can spoof a pending check or discard
+-- an earlier deadline. Keep just the latest transaction per market.
+CREATE FUNCTION orders_collect_renewal() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 BEGIN
+  INSERT INTO market_maker_renewal_checks AS c (market_id,applied_txid,deadline,pending)
+    VALUES (OLD.market_id,pg_current_xact_id()::text,OLD.expires_at,1)
+    ON CONFLICT (market_id) DO UPDATE SET
+      applied_txid=excluded.applied_txid,
+      deadline=CASE WHEN c.applied_txid=excluded.applied_txid THEN least(c.deadline,excluded.deadline)
+                    ELSE excluded.deadline END,
+      pending=CASE WHEN c.applied_txid=excluded.applied_txid THEN c.pending+1 ELSE 1 END;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION orders_collect_renewal() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+CREATE TRIGGER orders_collect_renewal BEFORE UPDATE OF expires_at ON orders
+  FOR EACH ROW WHEN (NEW.expires_at IS DISTINCT FROM OLD.expires_at)
+  EXECUTE FUNCTION orders_collect_renewal();
+--> statement-breakpoint
+-- Validate each owner and reconcile the market once, at explicit commit.
+-- Do not let an early SET CONSTRAINTS drain the queue and leave an open
+-- transaction that can sit past the original deadline.
+CREATE FUNCTION orders_confirm_renewal() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  closes timestamptz;
+  trial_deadline timestamptz;
+  earliest timestamptz;
+  remaining integer;
+BEGIN
+  UPDATE market_maker_renewal_checks c SET pending=c.pending-1
+    WHERE c.market_id=NEW.market_id AND c.applied_txid=pg_current_xact_id()::text
+      AND c.pending>0 AND EXISTS (SELECT 1 FROM ledger_accounts f WHERE f.market_id=NEW.market_id
+                                AND f.kind='market_maker_funds' AND f.owner_id=NEW.user_id)
+    RETURNING c.pending INTO remaining;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'missing renewal check or mismatched maker'
+      USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
+  END IF;
+  IF remaining>0 THEN RETURN NULL; END IF;
   SELECT m.close_at INTO closes
     FROM markets m JOIN market_liquidity_versions v ON v.market_id=m.id AND v.version=m.current_liquidity_version
     JOIN market_maker_runtime r ON r.market_id=m.id
@@ -130,8 +181,28 @@ BEGIN
   SELECT w.deadline INTO trial_deadline FROM
     (SELECT id FROM market_maker_protection_events WHERE market_id=NEW.market_id ORDER BY id DESC LIMIT 1) e
     JOIN market_maker_trial_observations w ON w.trial_id=e.id WHERE w.passed_at IS NULL;
-  IF clock_timestamp()::timestamptz(3)>=least(OLD.expires_at,closes,trial_deadline) THEN
+  -- Include every market renewed in this transaction.
+  UPDATE market_maker_renewal_checks SET deadline=least(closes,trial_deadline)
+    WHERE market_id=NEW.market_id AND deadline>least(closes,trial_deadline);
+  SELECT min(deadline) INTO earliest FROM market_maker_renewal_checks
+    WHERE applied_txid=pg_current_xact_id()::text;
+  -- The signal function also acquires these locks. Take them before
+  -- sampling its argument, so a timer maturing during a wait is visible.
+  PERFORM market_maker_trial_lock_protection();
+  IF market_maker_trial_signal_pending(NEW.market_id,clock_timestamp()::timestamptz(3)) THEN
+    RAISE EXCEPTION 'renewal blocked by pending protection'
+      USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_signal_pending';
+  END IF;
+  -- Read the clock after all checks, including any waits in the signal check.
+  IF earliest IS NULL OR clock_timestamp()::timestamptz(3)>=earliest THEN
     RAISE EXCEPTION 'renewal missed its deadline' USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_elapsed';
+  END IF;
+  -- The supported writer uses a separate, bare COMMIT command (Drizzle
+  -- transaction). Match it in full, never a substring or a client GUC.
+  -- Reject implicit autocommit, multi-statement strings and early flushes.
+  IF current_query() IS NULL OR current_query() !~* '^[[:space:]]*commit[[:space:]]*;?[[:space:]]*$' THEN
+    RAISE EXCEPTION 'renewals require a separate explicit commit'
+      USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_commit';
   END IF;
   RETURN NULL;
 END;

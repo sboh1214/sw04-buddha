@@ -24,6 +24,7 @@ import {
   balances,
   fills,
   ledgerEntries,
+  marketMakerLossWindows as lossWindows,
   marketMakerRuns,
   marketMakerRuntime,
   marketMakerSupplyIntervals,
@@ -156,6 +157,57 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
+  it('rejects a direct renewal if a loss timer matures while waiting for the policy lock', async () => {
+    const marketId = await open();
+    await setting(flow.lossCoin, 50);
+    await setting(flow.holdSeconds, 60);
+    const bot = await placed({
+      marketId,
+      ownerId: (await marketMakerAccountId(t.db))!,
+      outcome: 'NO',
+      qty: 2,
+      limitPriceCoin: 50,
+    });
+    await placed({
+      marketId,
+      ownerId: await member(),
+      outcome: 'YES',
+      qty: 1,
+      timeInForce: 'ioc',
+      limitPriceCoin: 99,
+    });
+    await record(marketId, 'ready');
+    const before = await row(bot.id);
+    expect(before.status).toBe('partially_filled');
+    expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+    await waitUntil(bot.createdAt.getTime() + 1000);
+    await t.asOwner('BEGIN');
+    let pending!: Promise<unknown>;
+    try {
+      await t.asOwner('SELECT pg_advisory_xact_lock(hashtext($1::text))', [
+        `release_setting:${flow.holdSeconds.key}`,
+      ]);
+      pending = t.db
+        .transaction(async (tx) => {
+          await tx.execute(sql`UPDATE orders SET
+          renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
+          WHERE id=${bot.id}`);
+        })
+        .catch((error: unknown) => error);
+      await waitForLockWaiter(t.db.$client, 'renewal waiting for the protection lock');
+      await t.db
+        .update(lossWindows)
+        .set({ aboveSince: sql`clock_timestamp()-interval '59.980 seconds'` });
+      await t.db.execute(
+        sql`SELECT pg_sleep_until(${lossWindows.aboveSince}+interval '60 seconds') FROM ${lossWindows}`,
+      );
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await pending).toMatchObject({ cause: { constraint: 'orders_renewal_signal_pending' } });
+    expect(await row(bot.id)).toEqual(before);
+  });
+
   it('retains FIFO after a partial fill and skips a pending protection signal before the next tick', async () => {
     const marketId = await open();
     const bid = {
@@ -186,6 +238,13 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     await setting(flow.biasBp, 8000);
     await waitUntil(bot.createdAt.getTime() + 1000);
     expect(await renew(marketId)).toBe(0);
+    // A direct writer cannot skip the final protection check.
+    await expect(
+      t.db.execute(sql`UPDATE orders
+        SET renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
+        WHERE id=${bot.id}`),
+    ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_signal_pending' } });
+    expect(await row(bot.id)).toEqual(partial);
     await setting(flow.minQty, null);
     expect(await renew(marketId)).toBe(1);
     const next = await row(bot.id);
@@ -265,20 +324,18 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await rows(id)).toEqual(initial);
   });
 
-  it('rechecks the old deadline after waiting for a row and leaves expired quotes for the ordinary expiry pass', async () => {
+  it('skips a locked row and leaves elapsed quotes for the ordinary expiry pass', async () => {
     await setting(ttl, 2);
     const id = await open();
     await run(id);
     const before = await rows(id);
     const end = Math.max(...before.map((o) => o.expiresAt!.getTime()));
-    let result!: Promise<number>;
     await t.db.transaction(async (tx) => {
       await tx.select().from(orders).where(eq(orders.marketId, id)).for('update');
-      result = renew(id);
-      await waitForLockWaiter(t.db.$client, 'renewal waits for order locks');
+      expect(await renew(id)).toBe(0);
       await tx.execute(sql`SELECT pg_sleep_until(${new Date(end).toISOString()}::timestamptz)`);
     });
-    expect(await result).toBe(0);
+    expect(await renew(id)).toBe(0);
     expect(await rows(id)).toEqual(before);
     expect(await expireBotOrders(t.db, id)).not.toBeNull();
     expect(await expireBotOrders(t.db, id)).toBeNull();
@@ -315,10 +372,141 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await row(before.id)).toEqual(before);
   });
 
-  it('extends an approved active trial only before the fixed observation deadline', async () => {
+  it('validates the whole market once and refuses to drain the final callback early', async () => {
+    const id = await open();
+    await run(id);
+    const before = await rows(id);
+    expect(before).toHaveLength(2);
+    await waitUntil(before[1]!.createdAt.getTime() + 1000);
+    // A temporary sequence keeps its count across rollback to a savepoint.
+    // The wrapper, sequence and quotes all disappear in the outer rollback.
+    await t.asOwner('BEGIN');
+    try {
+      await t.asOwner('CREATE TEMP SEQUENCE validator_calls');
+      await t.asOwner(
+        'ALTER FUNCTION market_maker_control_assets_valid(uuid) RENAME TO test_assets_valid',
+      );
+      await t.asOwner(`CREATE FUNCTION market_maker_control_assets_valid(uuid) RETURNS boolean
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          PERFORM nextval('pg_temp.validator_calls');
+          RETURN test_assets_valid($1);
+        END $$`);
+      await t.asOwner('SAVEPOINT before_quotes');
+      await t.asOwner(
+        `UPDATE orders SET
+        renewed_at=created_at+interval '1 second',
+        expires_at=expires_at+interval '1 second' WHERE market_id=$1`,
+        [id],
+      );
+      expect(
+        (
+          await t.asOwner('SELECT pending FROM market_maker_renewal_checks WHERE market_id=$1', [
+            id,
+          ])
+        ).rows,
+      ).toEqual([{ pending: 2 }]);
+      await expect(
+        t.asOwner('SET CONSTRAINTS orders_confirm_renewal IMMEDIATE'),
+      ).rejects.toMatchObject({ constraint: 'orders_renewal_commit' });
+      await t.asOwner('ROLLBACK TO before_quotes');
+      expect(
+        (await t.asOwner('SELECT last_value::integer AS n, is_called FROM pg_temp.validator_calls'))
+          .rows,
+      ).toEqual([{ n: 1, is_called: true }]);
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await rows(id)).toEqual(before);
+  });
+
+  it('rejects an early flush even if no further quote is ever renewed', async () => {
+    const id = await open();
+    await run(id);
+    const before = await rows(id);
+    await waitUntil(before[0]!.createdAt.getTime() + 1000);
+    const extend = sql`UPDATE orders SET renewed_at=created_at+interval '1 second',
+      expires_at=expires_at+interval '1 second' WHERE id=${before[0]!.id}`;
+    const refusal = { cause: { constraint: 'orders_renewal_commit' } };
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(extend);
+        await tx.execute(sql`SET CONSTRAINTS orders_confirm_renewal IMMEDIATE`);
+      }),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        await tx.execute(extend);
+      }),
+    ).rejects.toMatchObject(refusal);
+    await expect(t.db.execute(extend)).rejects.toMatchObject(refusal);
+    expect(await rows(id)).toEqual(before);
+  });
+
+  it('rejects a same-transaction asset mutation at commit', async () => {
+    const id = await open();
+    await run(id);
+    const before = await rows(id);
+    const extend = (orderId: string) => sql`UPDATE orders
+      SET renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
+      WHERE id=${orderId}`;
+    await expect(
+      t.db.execute(sql`UPDATE market_maker_renewal_checks SET pending=100`),
+    ).rejects.toMatchObject({ cause: { code: '42501' } });
+    await waitUntil(before[1]!.createdAt.getTime() + 1000);
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(extend(before[0]!.id));
+        await tx.execute(extend(before[1]!.id));
+        await tx.execute(sql`UPDATE balances SET available_coin=available_coin+1,locked_coin=locked_coin-1
+        WHERE account_id=(SELECT id FROM ledger_accounts
+          WHERE market_id=${id} AND kind='market_maker_funds')`);
+      }),
+    ).rejects.toMatchObject({ cause: { constraint: 'orders_confirm_renewal' } });
+    expect(await rows(id)).toEqual(before);
+  });
+
+  it('rolls back the batch if a later check runs past the first quote’s old deadline', async () => {
+    await setting(ttl, 5);
+    const id = await open();
+    await run(id);
+    const initial = await rows(id);
+    expect(initial).toHaveLength(2);
+    const early = initial[0]!;
+    const late = initial[1]!;
+    // Stagger the deadlines with a real, earlier renewal of the second quote.
+    await waitUntil(late.createdAt.getTime() + 2000);
+    await t.db.transaction((tx) =>
+      tx.execute(sql`UPDATE orders SET renewed_at=created_at+interval '2 seconds',
+      expires_at=expires_at+interval '2 seconds' WHERE id=${late.id}`),
+    );
+    const before = await rows(id);
+    const firstDeadline = early.expiresAt!;
+    const laterDeadline = before[1]!.expiresAt!;
+    expect(laterDeadline.getTime() - firstDeadline.getTime()).toBeGreaterThanOrEqual(2000);
+    await waitUntil(late.createdAt.getTime() + 3000);
+    const extend = (orderId: string) => sql`UPDATE orders
+      SET renewed_at=coalesce(renewed_at,created_at)+interval '1 second',
+          expires_at=expires_at+interval '1 second'
+      WHERE id=${orderId}`;
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(extend(early.id));
+        // This was previously a session variable that a direct writer could overwrite.
+        await tx.execute(sql`SELECT set_config('buddha.renewal_deadline_ms','9999999999999',true)`);
+        await tx.execute(extend(late.id));
+        await tx.execute(sql`SELECT pg_sleep_until(${firstDeadline.toISOString()}::timestamptz)`);
+        expect((await clockTimestamp(tx)).getTime()).toBeLessThan(laterDeadline.getTime());
+      }),
+    ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_elapsed' } });
+    expect(await rows(id)).toEqual(before);
+  });
+
+  async function approvedTrial(observe: boolean) {
     await setting(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING, 5);
     await setting(observation.windowSeconds, 3);
-    await setting(observation.minQty, 1);
+    if (observe) await setting(observation.minQty, 1);
     await setting(observation.biasBp, 4000);
     const marketId = await open();
     const runtime = (await readMarketMakerRuntime(t.db, marketId))!;
@@ -348,6 +536,16 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(initial.length).toBeGreaterThan(0);
     const start = Math.max(...initial.map((o) => o.createdAt.getTime()));
     await waitUntil(start + 1000);
+    return { marketId, start, initial };
+  }
+  it('does not renew old trial orders when newly configured criteria require a first quote', async () => {
+    const { marketId, initial } = await approvedTrial(false);
+    await setting(observation.minQty, 1);
+    expect(await renew(marketId)).toBe(0);
+    expect(await rows(marketId)).toEqual(initial);
+  });
+  it('extends an approved active trial only before the fixed observation deadline', async () => {
+    const { marketId, initial, start } = await approvedTrial(true);
     expect(await renew(marketId)).toBe(initial.length);
     await waitUntil(start + 3000);
     expect(await renew(marketId)).toBe(0);

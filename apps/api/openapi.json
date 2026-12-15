@@ -42888,6 +42888,9 @@
           "trialRequired": {
             "type": "boolean"
           },
+          "trialCapLocked": {
+            "type": "boolean"
+          },
           "incidentKey": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"

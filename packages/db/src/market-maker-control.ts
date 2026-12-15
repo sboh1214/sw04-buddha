@@ -1,7 +1,6 @@
 import {
   MARKET_MAKER_CONTROL_KIND,
   MARKET_MAKER_OPERATION_KIND,
-  MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   approvalReasonSchema,
   MAX_COIN_AMOUNT,
@@ -17,14 +16,15 @@ import {
   type RequestMarketMakerControlBody,
   type MARKET_MAKER_CONTROL_REFUSALS,
 } from '@buddha/shared';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { findLedgerAccount, lockLedgerAccounts, recordLedgerEntry } from './ledger.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { readMarketMakerStageSettings } from './market-maker-settings.js';
+import { trialCapLockedSql } from './market-maker-trial-risk.js';
+import { lockMarketMakerStageSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
 import { cancelOrder, prepareMakerOrderStop } from './order-cancel.js';
 import { checkMarketMakerBudget } from './market-maker-budget.js';
@@ -36,9 +36,7 @@ import {
   balances,
   marketLiquidityVersions,
   marketMakerControls,
-  marketMakerProtectionEvents,
   marketMakerRuntime,
-  marketMakerTrialObservations,
   markets,
   profiles,
 } from './schema/index.js';
@@ -153,18 +151,10 @@ async function context(
     if (group === 'mixed') refuse('mixed_settings');
     if (group === 'sensitivity' && market.status !== 'paused') refuse('pause_required');
     if (next.trialCap !== config.trialCap) {
-      // Keep the latest trial's signed fill history tied to the approved cap
-      // through a manual stop, observation pass or return to protection.
-      const event = marketMakerProtectionEvents;
-      const observation = marketMakerTrialObservations;
-      const [latest] = await tx
-        .select({ expansion: observation.expansionActionId })
-        .from(event)
-        .leftJoin(observation, eq(observation.trialId, event.id))
-        .where(and(eq(event.marketId, marketId), eq(event.state, 'trial')))
-        .orderBy(desc(event.id))
-        .limit(1);
-      if (latest?.expansion === null) refuse('trial_locked');
+      const { rows } = await tx.execute<{ locked: boolean }>(
+        sql`SELECT ${trialCapLockedSql(marketId)} AS locked`,
+      );
+      if (rows[0]!.locked) refuse('trial_locked');
     }
   }
   return { market, config, runtime, next };
@@ -219,18 +209,7 @@ export async function lockMarketMakerControl(
 ) {
   const current = await context(tx, marketId, payload);
   if (payload.change.action === 'resume') {
-    // A stopped bot can have no orders for the global stop to lock. Hold the
-    // three stage rows in key order through execution, as trial approval does.
-    // A missing row cannot become a valid unlocked input during the read.
-    const keys = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => key);
-    const locked = await tx
-      .select({ key: releaseSettings.key })
-      .from(releaseSettings)
-      .where(inArray(releaseSettings.key, keys))
-      .orderBy(releaseSettings.key)
-      .for('share');
-    if (locked.length !== keys.length || (await readMarketMakerStageSettings(tx)).kind !== 'ready')
-      refuse('settings');
+    if ((await lockMarketMakerStageSettings(tx)).kind !== 'ready') refuse('settings');
   }
   const collateral = await findLedgerAccount(tx, { kind: 'market_collateral', marketId });
   const refs = [
@@ -356,7 +335,8 @@ export async function applyMarketMakerControl(tx: Tx, input: { approvalId: strin
       source: 'manual',
       actorId: approval.decidedBy,
     });
-    if (!checked.result.passed || checked.hold) refuse('reconciliation');
+    if (!checked.result.passed || checked.hold || checked.systemPause !== null)
+      refuse('reconciliation');
   }
   const at = await clockTimestamp(tx);
   if (at >= current.market.closeAt) refuse('close_passed');

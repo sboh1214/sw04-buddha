@@ -338,12 +338,18 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     });
 
     it('lets the only admin stop and resume once, retaining human orders and publishing only committed changes', async () => {
+      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
+        .market.id;
       await t.db
         .update(schema.profiles)
         .set({ role: 'user' })
-        .where(eq(schema.profiles.userId, decider.id));
-      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
-        .market.id;
+        .where(ne(schema.profiles.userId, asker.id));
+      expect(
+        await t.db
+          .select({ id: schema.profiles.userId })
+          .from(schema.profiles)
+          .where(eq(schema.profiles.role, 'admin')),
+      ).toEqual([{ id: asker.id }]);
       await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
       const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
       await placeTestOrder(t.db, { marketId, ownerId, limitPriceCoin: 1 });
@@ -639,6 +645,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       );
       expect(maker.operation).toEqual({
         state: 'trial',
+        trialCapLocked: true,
         trialRequired: false,
         fault: null,
         trial: { limitQty: 5, filledQty: 0, liveQty: 0, remainingQty: 5 },
@@ -676,7 +683,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         expect(read.body).toContain(marketId);
         expect(read.body).not.toContain(body.incidentKey);
         expect(read.body).not.toMatch(
-          /"(operation|trialRequired|incidentKey|trial|trialCap)"|PRIVATE_TRIAL_APPROVAL/,
+          /"(operation|trialRequired|incidentKey|trial|trialCap|trialCapLocked)"|PRIVATE_TRIAL_APPROVAL/,
         );
       }
     });

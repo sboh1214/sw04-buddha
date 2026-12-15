@@ -2,11 +2,12 @@ import {
   clockTimestamp,
   lockMarket,
   MarketMakerCycleError,
-  readMarketMakerRuntime,
+  makerPlanChangedSql,
   recordMarketMakerRun,
   requestMarketMakerRefresh,
   runMarketMakerCycle,
   schema,
+  waitingMakerBatchRun,
   type Db,
   type MarketMakerCycleResult,
   type MarketMakerCycleContext,
@@ -38,7 +39,7 @@ export async function refreshMarketMaker(
   publish: Publish,
   enqueue: EnqueueMarketMaker,
   logger: Logger,
-  retry: { attempt: number; maxAttempts: number; batchDueAt?: number } = {
+  retry: { attempt: number; maxAttempts: number; batchDueAt?: number; retryRunId?: string } = {
     attempt: 1,
     maxAttempts: 3,
   },
@@ -57,6 +58,7 @@ export async function refreshMarketMaker(
       const cycle = await runMarketMakerCycle(tx, {
         marketId,
         ...(retry.batchDueAt === undefined ? {} : { batchDueAt: retry.batchDueAt }),
+        ...(retry.retryRunId === undefined ? {} : { retryRunId: retry.retryRunId }),
       });
       if (cycle.outcome !== 'skipped') {
         commitContext = {
@@ -184,7 +186,8 @@ interface IdleRefreshInputs {
  * MARKET_MAKER_IDLE_REFRESH_MINUTES ago, less IDLE_REFRESH_SLACK_SECONDS. So an idle bot sees a
  * change of what its cycle reads at the next scan, as before the throttle, and otherwise looks
  * again every ten minutes. A cycle that read a setting just before the change committed and
- * finished just after its instant is caught by the interval.
+ * finished just after its instant is caught by the interval. Marked markets
+ * with approved batching or renewal also compare the settings the run saw.
  */
 function idleRefreshDue(
   runtime: { lastAttemptAt: Date | null; updatedAt: Date },
@@ -223,6 +226,7 @@ export async function scanMarketMakers(
     options.now === undefined
       ? sql`clock_timestamp()`
       : sql`${options.now.toISOString()}::timestamptz`;
+  const changedPlan = makerPlanChangedSql();
   const due = await db
     .select({ id: runtime.marketId })
     .from(runtime)
@@ -231,6 +235,7 @@ export async function scanMarketMakers(
       and(
         sql`(${runtime.generation} > ${runtime.completedGeneration} OR (${runtime.desiredEnabled} AND (
           ${runtime.lastAttemptAt} IS NULL
+          OR ${changedPlan}
           OR ${runtime.updatedAt} > ${runtime.lastAttemptAt}
           OR ${runtime.lastAttemptAt} < (SELECT max(${releaseSettings.updatedAt}) FROM ${releaseSettings})
           OR ${runtime.lastAttemptAt} < (SELECT ${marketEvents.createdAt} FROM ${marketEvents} WHERE ${marketEvents.id} = ${markets.statusEventId})
@@ -240,21 +245,48 @@ export async function scanMarketMakers(
         inArray(markets.status, ['open', 'paused']),
       ),
     )
-    .orderBy(sql`${runtime.lastAttemptAt} ASC NULLS FIRST`, asc(runtime.marketId))
+    // A future batch can keep the same lastAttemptAt for many scans. Only
+    // spend leftover capacity on re-registering those delayed deliveries.
+    .orderBy(
+      sql`CASE WHEN ${runtime.normalDueAt} > ${nowSql} AND ${runtime.desiredEnabled}
+        AND ${markets.status}='open' AND ${markets.closeAt} > ${nowSql}
+        AND NOT ${changedPlan} THEN 1 ELSE 0 END`,
+      sql`${runtime.lastAttemptAt} ASC NULLS FIRST`,
+      asc(runtime.marketId),
+    )
     .limit(MARKET_SCAN_BATCH_MAX);
   const scanned = await runScan(
     due.map((row) => row.id),
     async (marketId) => {
-      const generation = await db.transaction(async (tx) => {
+      const work = await db.transaction(async (tx) => {
         await lockMarket(tx, marketId);
-        const current = await readMarketMakerRuntime(tx, marketId);
         const [market] = await tx
-          .select({ status: markets.status, statusChangedAt: marketEvents.createdAt })
+          .select({
+            status: markets.status,
+            statusChangedAt: marketEvents.createdAt,
+            runtime,
+            planChanged: changedPlan,
+          })
           .from(markets)
+          .innerJoin(runtime, eq(runtime.marketId, markets.id))
           .leftJoin(marketEvents, eq(marketEvents.id, markets.statusEventId))
           .where(eq(markets.id, marketId));
-        if (!current || !market || !['open', 'paused'].includes(market.status)) return null;
-        if (current.generation > current.completedGeneration) return current.generation;
+        if (!market || !['open', 'paused'].includes(market.status)) return null;
+        const current = market.runtime;
+        if (current.generation > current.completedGeneration) {
+          if (current.normalDueAt && market.planChanged) {
+            // A settings write committed but its API wake-up was lost. Keep
+            // this urgent generation durable even if the queue is unavailable.
+            return {
+              generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
+              retryRunId: undefined,
+            };
+          }
+          return {
+            generation: current.generation,
+            retryRunId: await waitingMakerBatchRun(tx, current),
+          };
+        }
         if (!current.desiredEnabled) return null;
         // After the lock: a run that completed meanwhile has just attempted.
         const [settings] = await tx
@@ -265,11 +297,17 @@ export async function scanMarketMakers(
           settingsChangedAt: settings?.changedAt ?? null,
           statusChangedAt: market.statusChangedAt,
         });
-        if (!wake) return null;
-        return (await requestMarketMakerRefresh(tx, marketId))!.generation;
+        if (!wake && !market.planChanged) return null;
+        return {
+          generation: (await requestMarketMakerRefresh(tx, marketId))!.generation,
+          retryRunId: undefined,
+        };
       });
-      if (generation !== null) await enqueue(marketId, generation);
-      return generation !== null;
+      if (!work) return false;
+      if (work.retryRunId)
+        await enqueue(marketId, work.generation, { retryRunId: work.retryRunId });
+      else await enqueue(marketId, work.generation);
+      return true;
     },
   );
   return {

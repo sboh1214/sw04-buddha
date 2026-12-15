@@ -296,6 +296,33 @@ export class MarketJobs implements OnApplicationShutdown {
     }
   }
 
+  /** A setting can affect every marked book. Use a single bounded queue
+   * write, preserving the same per-market deduplication as the fill path. */
+  async refreshMarketMakers(
+    work: readonly { marketId: string; generation: bigint }[],
+  ): Promise<void> {
+    if (!work.length) return;
+    if (work.length === 1) return this.refreshMarketMaker(work[0]!.marketId, work[0]!.generation);
+    try {
+      await bounded(
+        this.makerQueue.addBulk(
+          work.map(({ marketId, generation }) => ({
+            name: JOB_NAMES.marketMakerRefresh,
+            data: { marketId, generation: generation.toString() },
+            opts: {
+              jobId: marketMakerJobId(marketId, generation, randomUUID()),
+              deduplication: { id: marketId, keepLastIfActive: true },
+              removeOnComplete: true,
+            },
+          })),
+        ),
+        'refresh maker settings',
+      );
+    } catch (error) {
+      this.logger.warn(`could not schedule maker settings update: ${describeError(error)}`);
+    }
+  }
+
   /** Called only after a terminal market transaction commits. Missing registration is repaired by scan. */
   async recallMarketMaker(marketId: string): Promise<void> {
     const jobId = `${JOB_NAMES.marketMakerRecall}.${marketId}.${randomUUID()}`;

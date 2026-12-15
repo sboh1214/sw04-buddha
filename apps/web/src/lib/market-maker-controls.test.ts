@@ -10,6 +10,7 @@ import {
   controlForm,
   controlStanding,
   reviewMakerSettings,
+  trialCapLocked,
 } from './market-maker-controls';
 describe('fixed maker control drafts', () => {
   it.each([
@@ -135,6 +136,24 @@ describe('fixed maker control drafts', () => {
         trialCap: 5,
       });
       expect(reviewMakerSettings(marketMaker, { ...empty, trialCap: '5' }).change).toBeNull();
+    });
+    it('distinguishes first protection from an unexpanded trial that returned to protection', () => {
+      const first = { state: 'protected', fault: null, trialRequired: true } as const;
+      const returned = { ...first, trialCapLocked: true };
+      const changed = { ...form, trialCap: '7' };
+      expect(trialCapLocked(first)).toBe(false);
+      expect(
+        reviewMakerSettings({ ...marked, operation: first }, changed).change?.settings.trialCap,
+      ).toBe(7);
+      expect(trialCapLocked(first, returned)).toBe(true);
+      expect(trialCapLocked(returned, first)).toBe(true);
+      const locked = { ...marked, operation: returned };
+      expect(reviewMakerSettings(locked, changed).issue).toBe(copy.makerSettingsTrialLocked);
+      expect(controlDraft(locked, 'settings', changed, 'admin-a')).toBeNull();
+      expect(reviewMakerSettings(locked, { ...form, levels: '4' }).change?.settings).toEqual({
+        ...base,
+        levels: 4,
+      });
     });
     it('locks only the trial cap until explicit expansion', () => {
       const trial = {

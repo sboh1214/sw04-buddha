@@ -60,7 +60,8 @@ BEGIN
   END IF;
   IF NEW.action IN ('settings','increase') THEN
     -- Reconcile after cancelling the old quotes. An observation from a
-    -- prior transaction or one that still counts maker bid locks is stale.
+    -- prior transaction or one with live bids or asks is stale. The ledger
+    -- position distinguishes a prior audit from a same-millisecond transfer.
     SELECT id INTO funds FROM ledger_accounts WHERE kind='market_maker_funds' AND market_id=m.id;
     IF NOT EXISTS (
       SELECT 1 FROM (
@@ -70,6 +71,8 @@ BEGIN
         AND audit.source='manual' AND audit.actor_id=NEW.approved_by
         AND audit.checked_at BETWEEN a.decided_at AND NEW.performed_at
         AND market_maker_control_current_write(audit.xid)
+        AND audit.facts->>'liveMakerOrders'='0'
+        AND (NEW.action<>'increase' OR audit.ledger_cursor<NEW.ledger_entry_id)
         AND audit.facts->'accounts' @> jsonb_build_array(jsonb_build_object(
           'kind','market_maker_funds','accountId',funds::text,'lockedCoin','0','expectedLockedCoin','0'))
     ) OR EXISTS (

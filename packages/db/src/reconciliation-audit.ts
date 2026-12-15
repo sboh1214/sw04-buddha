@@ -425,6 +425,7 @@ export async function runMarketReconciliation(
     findings,
     facts: {
       watch: observation.watch,
+      liveMakerOrders: botOrders[0]!.count,
       yesQty: String(yes),
       noQty: String(no),
       accounts: books.map(bookFacts),

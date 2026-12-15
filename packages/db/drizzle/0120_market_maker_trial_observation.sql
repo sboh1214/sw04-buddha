@@ -138,6 +138,11 @@ ALTER TABLE orders ADD COLUMN trial_insert_txid text;
 --> statement-breakpoint
 CREATE FUNCTION orders_mark_trial_insert() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  keys text[]:=ARRAY['market_maker.trial_bias_bp','market_maker.trial_min_qty',
+    'market_maker.trial_window_seconds'];
+  k text;
+  intake_at timestamptz(3);
 BEGIN
   IF TG_OP='UPDATE' THEN
     IF NEW.trial_insert_txid IS DISTINCT FROM OLD.trial_insert_txid THEN
@@ -151,9 +156,23 @@ BEGIN
       WHERE e.market_id=a.market_id ORDER BY e.id DESC LIMIT 1) t ON t.state='trial'
     WHERE a.market_id=NEW.market_id AND a.owner_id=NEW.user_id AND a.kind='market_maker_funds'
       AND NOT EXISTS(SELECT 1 FROM market_maker_trial_observations ob WHERE ob.trial_id=t.id)
+      AND market_maker_trial_incident(NEW.market_id) IS NULL
   ) THEN
-    IF (SELECT count(*) FROM release_settings WHERE status<>'undecided' AND key IN
-        ('market_maker.trial_window_seconds','market_maker.trial_min_qty','market_maker.trial_bias_bp'))=3 THEN
+    -- Sample before any waits. A caller must not be able to supply a
+    -- future time and wait for the clock to catch up before observation.
+    intake_at:=clock_timestamp();
+    -- Match pinTrialCriteria, including keys not yet configured. Take
+    -- the market first for direct writes as well as the normal intake.
+    PERFORM pg_advisory_xact_lock(hashtext(NEW.market_id::text));
+    FOREACH k IN ARRAY keys LOOP
+      PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:'||k));
+    END LOOP;
+    PERFORM key FROM release_settings WHERE key=ANY(keys) ORDER BY key FOR SHARE;
+    IF (SELECT count(*) FROM release_settings WHERE status<>'undecided' AND key=ANY(keys))=3 THEN
+      IF NEW.created_at IS NULL OR NEW.created_at<date_trunc('milliseconds',transaction_timestamp())
+        OR NEW.created_at>intake_at THEN
+        RAISE EXCEPTION 'invalid first trial quote timestamp' USING ERRCODE='check_violation';
+      END IF;
       NEW.trial_insert_txid:=pg_current_xact_id()::text;
     END IF;
   END IF;
@@ -166,21 +185,82 @@ CREATE TRIGGER orders_mark_trial_insert BEFORE INSERT OR UPDATE OF trial_insert_
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION orders_mark_trial_insert() FROM PUBLIC,buddha_app;
 --> statement-breakpoint
--- The protection tick can lag. Evaluate both signals at the same instant
--- as the approval, before its loss timer is cleared. Pin even absent keys.
-CREATE FUNCTION market_maker_trial_signal_pending(mid uuid, decided_at timestamptz) RETURNS boolean
+-- Record the first successful intake before posting another trial quote.
+-- Otherwise two eligible INSERTs in one transaction could choose the later
+-- one as the start. Check by order identity even if that intake itself
+-- triggered protection and the incident has already changed at commit.
+CREATE FUNCTION orders_confirm_trial_observation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM market_maker_protection_events t
+      JOIN market_maker_trial_observations o ON o.trial_id=t.id
+      WHERE t.market_id=NEW.market_id AND t.state='trial' AND o.first_order_id=NEW.id) THEN
+    RAISE EXCEPTION 'first eligible maker order requires its own trial observation' USING ERRCODE='check_violation';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER orders_confirm_trial_observation AFTER INSERT ON orders
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.trial_insert_txid IS NOT NULL)
+ EXECUTE FUNCTION orders_confirm_trial_observation();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION orders_confirm_trial_observation() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+-- Lock in the same order as the decision path, including keys whose
+-- initial setting has not committed and rows that are still undecided.
+CREATE FUNCTION market_maker_trial_lock_protection() RETURNS text[]
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE
   keys text[]:=ARRAY['market_maker.protection_bias_bp','market_maker.protection_hold_seconds',
     'market_maker.protection_loss_coin','market_maker.protection_min_qty','market_maker.protection_window_seconds'];
-  k text; policy record; total numeric; net numeric; loss numeric;
+  k text;
 BEGIN
   FOREACH k IN ARRAY keys LOOP
     PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:'||k));
   END LOOP;
+  PERFORM key FROM release_settings WHERE key=ANY(keys) ORDER BY key FOR SHARE;
+  RETURN keys;
+END;
+$$;
+--> statement-breakpoint
+-- The default now() and a caller's timestamp can both precede lock waits.
+-- Stamp this one audit type after the market and protection inputs are stable.
+-- The writer and both expansion checks use this exact decision instant.
+CREATE FUNCTION market_maker_trial_expansion_clock() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE decided_at timestamptz(3);
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext(NEW.target_id::uuid::text));
+  PERFORM market_maker_trial_lock_protection();
+  decided_at:=clock_timestamp();
+  IF NEW.created_at IS NULL OR NEW.created_at<transaction_timestamp()::timestamptz(3)
+     OR NEW.created_at>decided_at THEN
+    RAISE EXCEPTION 'invalid expansion audit timestamp' USING ERRCODE='check_violation';
+  END IF;
+  NEW.created_at:=decided_at;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER admin_actions_expansion_clock BEFORE INSERT ON admin_actions
+ FOR EACH ROW WHEN (NEW.type='market_maker_trial_expand')
+ EXECUTE FUNCTION market_maker_trial_expansion_clock();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION market_maker_trial_expansion_clock() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
+-- The protection tick can lag. Evaluate both signals at the same instant
+-- as the approval, before its loss timer is cleared.
+CREATE FUNCTION market_maker_trial_signal_pending(mid uuid, decided_at timestamptz,
+    preserve_timer boolean DEFAULT false) RETURNS boolean
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  keys text[]:=market_maker_trial_lock_protection();
+  policy record; total numeric; net numeric; loss numeric;
+BEGIN
   WITH limits AS MATERIALIZED (
     SELECT key,CASE WHEN jsonb_typeof(value)='number' THEN value::numeric END AS n,updated_at
-    FROM release_settings WHERE key=ANY(keys) AND status<>'undecided' ORDER BY key FOR SHARE
+    FROM release_settings WHERE key=ANY(keys) AND status<>'undecided'
   ) SELECT max(n) FILTER(WHERE key=keys[1]) AS bias_bp,
       max(n) FILTER(WHERE key=keys[2]) AS hold_seconds,
       max(n) FILTER(WHERE key=keys[3]) AS loss_coin,
@@ -190,7 +270,7 @@ BEGIN
       max(updated_at) FILTER(WHERE key=keys[3]) AS loss_at
     INTO policy FROM limits;
 
-  IF policy.window_seconds IS NOT NULL AND policy.min_qty IS NOT NULL AND policy.bias_bp IS NOT NULL THEN
+  IF NOT preserve_timer AND policy.window_seconds IS NOT NULL AND policy.min_qty IS NOT NULL AND policy.bias_bp IS NOT NULL THEN
     SELECT sum(f.qty),sum(CASE WHEN ((f.outcome='YES')=(f.side='buy'))=(f.incoming_account_type='market_maker')
       THEN f.qty ELSE -f.qty END) INTO total,net
     FROM fills f WHERE f.market_id=mid AND f.created_at>decided_at-policy.window_seconds*interval '1 second'
@@ -200,7 +280,7 @@ BEGIN
 
   IF EXISTS(SELECT 1 FROM market_maker_loss_windows w WHERE w.market_id=mid
     AND w.loss_setting_at=policy.loss_at AND w.hold_setting_at=policy.hold_at
-    AND w.above_since+policy.hold_seconds*interval '1 second'<=decided_at) THEN
+    AND (preserve_timer OR w.above_since+policy.hold_seconds*interval '1 second'<=decided_at)) THEN
     -- Holdings only. VOID pays 50 on each side, so its payout cannot
     -- fall below 100 times the smaller of the two unsettled quantities.
     SELECT coalesce((
@@ -224,6 +304,34 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
+-- A passed trial keeps its current timer until the expansion has been
+-- checked. Dropping below the threshold, changing the policy or entering
+-- protection may still end it. A reset must not postpone its deadline.
+CREATE FUNCTION market_maker_trial_keep_loss_timer() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF TG_OP='UPDATE' AND NEW.market_id=OLD.market_id AND NEW.loss_setting_at=OLD.loss_setting_at
+    AND NEW.hold_setting_at=OLD.hold_setting_at AND NEW.above_since<=OLD.above_since THEN
+    RETURN NEW;
+  END IF;
+  IF EXISTS(SELECT 1 FROM (SELECT id FROM market_maker_protection_events
+        WHERE market_id=OLD.market_id ORDER BY id DESC LIMIT 1) t
+      JOIN market_maker_trial_observations o ON o.trial_id=t.id
+      WHERE o.passed_at IS NOT NULL AND o.expansion_action_id IS NULL)
+    AND market_maker_trial_incident(OLD.market_id) IS NULL
+    AND market_maker_trial_signal_pending(OLD.market_id,clock_timestamp(),true) THEN
+    RAISE EXCEPTION 'loss timer must survive until the expansion decision' USING ERRCODE='check_violation';
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER market_maker_trial_keep_loss_timer BEFORE DELETE OR UPDATE ON market_maker_loss_windows
+ FOR EACH ROW EXECUTE FUNCTION market_maker_trial_keep_loss_timer();
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION market_maker_trial_keep_loss_timer() FROM PUBLIC,buddha_app;
+--> statement-breakpoint
 -- Freeze the first posted order and its policy. A pass must agree with
 -- actual fills of this episode, including a fill of the very first order.
 CREATE FUNCTION market_maker_trial_observation_guard() RETURNS trigger
@@ -245,7 +353,10 @@ BEGIN
       WHERE o.id=NEW.first_order_id AND o.market_id=t.market_id AND a.kind='market_maker_funds'
       AND o.created_at=NEW.started_at AND o.created_at>=t.created_at AND o.trial_insert_txid=pg_current_xact_id()::text
       AND (o.status IN ('open','partially_filled') OR o.filled_qty>0)
+    -- FOR SHARE cannot prevent a writer from changing its own locked
+    -- settings. Only a committed policy may begin an observation.
     ) OR (SELECT count(*) FROM release_settings WHERE status<>'undecided'
+        AND NOT market_maker_control_current_write(xmin)
         AND ((key='market_maker.trial_window_seconds' AND value=to_jsonb(NEW.window_seconds))
           OR (key='market_maker.trial_min_qty' AND value=to_jsonb(NEW.min_qty))
           OR (key='market_maker.trial_bias_bp' AND value=to_jsonb(NEW.bias_bp))))<>3 THEN
@@ -270,6 +381,7 @@ BEGIN
           AND a.payload->>'trialId'=t.id::text AND a.payload->>'baseVersion'=m.current_liquidity_version::text
           AND a.payload->>'baseControlGeneration'=r.control_generation::text
           AND a.created_at>=OLD.passed_at AND a.created_at>=r.updated_at
+          AND a.created_at>=transaction_timestamp()::timestamptz(3)
           AND a.created_at<=clock_timestamp()::timestamptz(3)
           AND NOT market_maker_trial_signal_pending(t.market_id,a.created_at)
           AND jsonb_typeof(a.payload->'reason')='string' AND length(btrim(a.payload->>'reason')) BETWEEN 1 AND 500
