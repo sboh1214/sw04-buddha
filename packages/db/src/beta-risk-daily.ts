@@ -10,15 +10,31 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 // Compute each market's worst result first. Adding market peaks taken
 // at different times would overstate the observed portfolio maximum.
 export async function recordBetaRisk(db: Db) {
-  const { day, losses } = await db.transaction(
-    async (tx) => {
-      await tx.execute(sql`SET LOCAL statement_timeout = '5s'`);
-      const day = kstDateOf(await clockTimestamp(tx));
-      return { day, losses: await observedMakerLosses(tx) };
-    },
-    { isolationLevel: 'repeatable read', accessMode: 'read only' },
-  );
+  let attemptedDay: string | undefined;
+  const { day, losses } = await db
+    .transaction(
+      async (tx) => {
+        await tx.execute(sql`SET LOCAL statement_timeout = '5s'`);
+        const day = kstDateOf(await clockTimestamp(tx));
+        attemptedDay = day;
+        return { day, losses: await observedMakerLosses(tx) };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    )
+    .catch(async (error: unknown) => {
+      // A timeout aborts the snapshot. Count it only after rollback, against
+      // the scan's database day even if the clock has since crossed midnight.
+      if (attemptedDay !== undefined) await mergeObservation(db, attemptedDay, null);
+      throw error;
+    });
+  return mergeObservation(db, day, losses);
+}
 
+function mergeObservation(
+  db: Db,
+  day: string,
+  losses: Awaited<ReturnType<typeof observedMakerLosses>>,
+) {
   // A concurrent scan may already have changed this day since our snapshot.
   // Merge the captured amounts into the latest row without repeating the scan.
   return db.transaction(
