@@ -4,7 +4,7 @@ import { ORDER_ACCEPTING_SETTING } from '@buddha/shared';
 import { Button, Card, Heading, HStack, Link, SimpleGrid, Stack, Text } from '@chakra-ui/react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import NextLink from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { copy } from '@/copy';
 import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
@@ -45,10 +45,16 @@ export async function checkIntake(
 
 /** Read the actual setting on demand. Never open a dialog on a cached value
  * or one that belonged to the admin who previously viewed this page. */
-function CloseIntake({ onAccessDenied }: { onAccessDenied: () => void }) {
+export function MarketEmergency({ onAccessDenied }: { onAccessDenied: () => void }) {
   const operator = useOperatorId();
   const client = useQueryClient();
-  const [failed, setFailed] = useState(false);
+  const intakeCheck = useRef(0);
+  const [notice, setNotice] = useState<'failed' | 'closed' | null>(null);
+  useEffect(() => {
+    if (notice !== 'closed') return;
+    const timeout = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(timeout);
+  }, [notice]);
   const [editing, setEditing] = useHeldForOperator<ReleaseSetting>();
   const intake = useQuery({
     queryKey: intakeKey(operator),
@@ -63,48 +69,17 @@ function CloseIntake({ onAccessDenied }: { onAccessDenied: () => void }) {
   });
   const check = async () => {
     if (!operator || intake.isFetching) return;
+    const id = ++intakeCheck.current;
+    setNotice(null);
     const { item, denied } = await checkIntake(client, operator, intake.refetch);
+    // A stop takes precedence over a slow intake check. A late access
+    // refusal still applies to the whole panel, including the stop dialog.
     if (denied) return onAccessDenied();
+    if (id !== intakeCheck.current) return;
     const open = item && intakeCloseForm(item);
-    setFailed(!item || (!open && item.status !== 'undecided' && item.value !== false));
     if (open) setEditing(item);
+    else setNotice(item?.value === false || item?.status === 'undecided' ? 'closed' : 'failed');
   };
-  const closed =
-    intake.isSuccess && (intake.data?.value === false || intake.data?.status === 'undecided');
-  return (
-    <Stack align="start">
-      <Button
-        type="button"
-        size="sm"
-        colorPalette="red"
-        variant="outline"
-        data-testid="admin-market-intake-close"
-        disabled={!operator}
-        loading={intake.isFetching}
-        onClick={() => void check()}
-      >
-        {copy.adminIntakeClose}
-      </Button>
-      {editing && (
-        <ChangeDialog
-          closeIntake
-          onAccessDenied={onAccessDenied}
-          item={editing}
-          items={[editing]}
-          onClose={() => setEditing(null)}
-        />
-      )}
-      {!intake.isFetching && (failed || closed) && (
-        <Text role="status" fontSize="sm" data-testid="admin-intake-status">
-          {failed ? copy.adminIntakeFailed : copy.adminIntakeClosed}
-        </Text>
-      )}
-    </Stack>
-  );
-}
-
-export function MarketEmergency({ onAccessDenied }: { onAccessDenied: () => void }) {
-  const operator = useOperatorId();
   return (
     <Card.Root data-testid="admin-market-emergency">
       <Card.Body minW="0" gap="3">
@@ -119,14 +94,46 @@ export function MarketEmergency({ onAccessDenied }: { onAccessDenied: () => void
           </Link>
         </HStack>
         <SimpleGrid columns={{ base: 1, md: 2 }} gap="4">
-          <Stack minW="0">
-            <CloseIntake key={operator ?? ''} onAccessDenied={onAccessDenied} />
+          <Stack minW="0" align="start">
+            <Button
+              type="button"
+              size="sm"
+              colorPalette="red"
+              variant="outline"
+              data-testid="admin-market-intake-close"
+              disabled={!operator}
+              loading={intake.isFetching}
+              onClick={() => void check()}
+            >
+              {copy.adminIntakeClose}
+            </Button>
+            {editing && (
+              <ChangeDialog
+                closeIntake
+                onAccessDenied={onAccessDenied}
+                item={editing}
+                items={[editing]}
+                onClose={() => setEditing(null)}
+              />
+            )}
+            {notice && (
+              <Text role="status" fontSize="sm" data-testid="admin-intake-status">
+                {notice === 'failed' ? copy.adminIntakeFailed : copy.adminIntakeClosed}
+              </Text>
+            )}
             <Text fontSize="sm" color="fg.muted">
               {copy.adminIntakeEffect}
             </Text>
           </Stack>
           <Stack minW="0">
-            <StopAllMarketMakers onAccessDenied={onAccessDenied} />
+            <StopAllMarketMakers
+              onAccessDenied={onAccessDenied}
+              onOpen={() => {
+                intakeCheck.current++;
+                setEditing(null);
+                setNotice(null);
+              }}
+            />
             <Text fontSize="sm" color="fg.muted">
               {copy.adminBotStopEffect}
             </Text>

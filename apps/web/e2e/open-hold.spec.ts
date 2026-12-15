@@ -247,11 +247,11 @@ test.describe('공개 보류 (#406)', () => {
   });
 });
 
-async function openIntakeForPage(route: Route) {
+async function intakeForPage(route: Route, accepting = true) {
   const response = await route.fetch();
   const body = (await response.json()) as { data: ReleaseSetting[] };
   body.data = body.data.map((s) =>
-    s.key === 'order.accepting' ? { ...s, value: true, status: 'approved' } : s,
+    s.key === 'order.accepting' ? { ...s, value: accepting, status: 'approved' } : s,
   );
   return route.fulfill({ response, json: body });
 }
@@ -271,7 +271,7 @@ test('긴급 패널은 주문 접수와 모든 봇의 중단을 구분하며 확
       return route.abort('blockedbyclient');
     }
     if (path !== '/api/v1/admin/release-settings') return route.continue();
-    return openIntakeForPage(route);
+    return intakeForPage(route);
   });
   await page.goto('/admin/markets');
   const panel = page.getByTestId('admin-market-emergency');
@@ -300,6 +300,93 @@ test('긴급 패널은 주문 접수와 모든 봇의 중단을 구분하며 확
   await stop.getByTestId('maker-stop-all-dialog-cancel').click();
   await expect(stop).toBeHidden();
   expect(writes).toEqual([]);
+});
+
+test('늦은 주문 접수 응답은 봇 중단 확인을 덮지 않고 담당자 목록의 권한 거절은 확인을 닫는다 (#429)', async ({
+  page,
+}) => {
+  await signIn(page, adminAccount.email, adminAccount.password);
+  const intake = Promise.withResolvers<void>();
+  const admins = Promise.withResolvers<void>();
+  const settings = '/api/v1/admin/release-settings';
+  const writes: string[] = [];
+  await page.route('**/api/v1/admin/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+      writes.push(path);
+      return route.abort('blockedbyclient');
+    }
+    if (request.method() !== 'GET') return route.continue();
+    if (path === ADMINS) {
+      await admins.promise;
+      return route.fulfill({
+        status: 403,
+        json: { error: { code: 'FORBIDDEN', message: 'denied' } },
+      });
+    }
+    if (path !== settings) return route.continue();
+    await intake.promise;
+    return intakeForPage(route);
+  });
+  try {
+    await page.goto('/admin/markets');
+    await expect(page.getByTestId('admin-openings-count')).toBeVisible();
+    const check = page.getByTestId('admin-market-intake-close');
+    const started = page.waitForRequest((request) => new URL(request.url()).pathname === settings);
+    await check.click();
+    await started;
+    await page.getByTestId('maker-stop-all-open').click();
+    const reason = page.getByTestId('maker-stop-all-reason');
+    await reason.fill('봇 중단 절차 확인');
+    const answer = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === settings,
+    );
+    intake.resolve();
+    expect((await answer).ok()).toBe(true);
+    await expect(check).toBeEnabled();
+    await expect(page.getByTestId('release-setting-dialog')).toHaveCount(0);
+    await expect(reason).toHaveValue('봇 중단 절차 확인');
+    await expect(page.getByTestId('maker-stop-all-dialog-confirm')).toBeEnabled();
+  } finally {
+    intake.resolve();
+    admins.resolve();
+  }
+  await expect(page.getByText(copy.adminOnly)).toBeVisible();
+  for (const id of [
+    'maker-stop-all-dialog',
+    'release-setting-dialog',
+    'admin-market-emergency',
+    'admin-market-openings',
+    'market-status-filter',
+  ])
+    await expect(page.getByTestId(id)).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test('접수가 닫혔다는 안내는 잠시만 표시하고 다음 확인에서 설정을 다시 읽는다 (#429)', async ({
+  page,
+}) => {
+  await signIn(page, adminAccount.email, adminAccount.password);
+  let reads = 0;
+  await page.route('**/api/v1/admin/**', async (route) => {
+    const req = route.request();
+    if (!['GET', 'OPTIONS', 'HEAD'].includes(req.method())) return route.abort('blockedbyclient');
+    if (req.method() !== 'GET' || new URL(req.url()).pathname !== '/api/v1/admin/release-settings')
+      return route.continue();
+    return intakeForPage(route, reads++ > 0);
+  });
+  await page.goto('/admin/markets');
+  const check = page.getByTestId('admin-market-intake-close');
+  const status = page.getByTestId('admin-intake-status');
+  await check.click();
+  await expect(status).toHaveText(copy.adminIntakeClosed);
+  await expect(status).toHaveCount(0, { timeout: 10_000 });
+  expect(reads).toBe(1);
+  await check.click();
+  await expect(page.getByTestId('release-setting-dialog')).toBeVisible();
+  await page.getByTestId('release-setting-cancel').click();
+  expect(reads).toBe(2);
 });
 
 test('주문 접수 설정이 바뀌면 이전 긴급 닫기 확인과 사유를 버린다 (#429)', async ({ page }) => {
@@ -384,7 +471,7 @@ for (const action of ['전체 봇 중단', '주문 접수 중단']) {
       }
       const pathname = new URL(request.url()).pathname;
       if (pathname === '/api/v1/admin/release-settings' && request.method() === 'GET')
-        return openIntakeForPage(route);
+        return intakeForPage(route);
       if (!refuse || pathname !== path || request.method() !== 'GET') return route.continue();
       await held;
       return route.fulfill({

@@ -844,9 +844,12 @@ describe('live card asks (#453)', () => {
   });
 
   it.each([false, true])(
-    'keeps newer asks across a delayed list response without losing its page shape (seeded=%s)',
+    'rechecks ambiguous asks after a delayed list without restoring an expired price (seeded=%s)',
     async (seeded) => {
       const client = getQueryClient();
+      const refresh = cardBookRecovery(client, roots);
+      const response = Promise.withResolvers<never>();
+      const get = vi.spyOn(api, 'GET').mockReturnValue(response.promise);
       const request = Promise.withResolvers<MarketPages>();
       if (seeded) client.setQueryData(home, pagesOf([latest]));
       const read = vi.fn(() => request.promise);
@@ -854,19 +857,29 @@ describe('live card asks (#453)', () => {
       const unsubscribe = observer.subscribe(() => undefined);
       try {
         const fetching = observer.refetch({ cancelRefetch: false });
-        applyCardBookSnapshot(client, quotes(65, 42), roots);
-        applyCardBookSnapshot(client, quotes(null, 43), roots);
-        const newer = { ...latest, title: '금리가 내릴까?' };
+        applyCardBookSnapshot(client, quotes(65, 42), roots, refresh.onOverlap());
+        applyCardBookSnapshot(client, quotes(null, 43), roots, refresh.onOverlap());
+        const newer = { ...latest, title: '금리가 내릴까?', bestAsks: { yes: null, no: null } };
         request.resolve(pagesOf([otherCard], [newer]));
         await fetching;
-        expect(observer.getCurrentResult().data).toEqual(
-          pagesOf([otherCard], [{ ...newer, bestAsks: { yes: null, no: 43 } }]),
+        expect(observer.getCurrentResult().data).toEqual(pagesOf([otherCard], [newer]));
+        await vi.waitFor(() =>
+          expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/markets', {
+            params: { query: { ids: [ID] } },
+          }),
+        );
+        const fresh = { ...newer, bestAsks: { yes: 60, no: null } };
+        response.resolve(cardAnswer(fresh));
+        await vi.waitFor(() =>
+          expect(observer.getCurrentResult().data).toEqual(pagesOf([otherCard], [fresh])),
         );
         expect(read).toHaveBeenCalledTimes(1);
         // A later list read can quote new prices independently.
         await observer.refetch();
         expect(observer.getCurrentResult().data).toEqual(pagesOf([otherCard], [newer]));
       } finally {
+        get.mockRestore();
+        refresh.clear();
         unsubscribe();
         client.clear();
       }
@@ -1630,7 +1643,9 @@ describe('the realtime provider’s re-reads for the 호가창 (#122)', () => {
   it('applies snapshots, keeps private effects and refetches on status or a legacy signal', () => {
     const book = handler('market:book', 'user:balance');
     expect(book).toContain('applyBookSnapshot(queryClient, parsed.data);');
-    expect(book).toContain('applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS);');
+    expect(book).toMatch(
+      /applyCardBookSnapshot\(\s*queryClient,\s*parsed.data,\s*CARD_PAGES_KEYS,\s*cardBooks.onOverlap\(\)/,
+    );
     expect(book).toContain('cardBooks.cancel(parsed.data.marketId);');
     expect(book).not.toContain('bookPending.delete(');
     expect(book).toContain('refreshBook(parsed.data.marketId);');

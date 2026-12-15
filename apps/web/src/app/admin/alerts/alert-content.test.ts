@@ -13,7 +13,7 @@ import {
   adminAlertStatusText,
   adminAlertUrgencyLabel,
   draftReviewAlertLink,
-} from './admin-alerts';
+} from './alert-content';
 
 describe('관리자 알림 in words (#397, ADR-0218)', () => {
   it('links only the two review alert types and canonical market IDs to the admin screen (#444)', () => {

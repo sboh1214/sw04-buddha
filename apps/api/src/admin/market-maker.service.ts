@@ -3,6 +3,7 @@ import {
   clockTimestamp,
   ledgerHeldMarketIds,
   readAdminMarketMakerOperation,
+  marketMakerControlWindowOpen,
   readMarketMakerOpenAttempt,
   readMarketMakerRuntime,
   schema,
@@ -91,6 +92,7 @@ export class AdminMarketMakerService {
     });
     return {
       marketId,
+      controlWindowOpen: marketMakerControlWindowOpen(market, asOf),
       ...(operation && { operation, operationAsOf: asOf.toISOString() }),
       config: liquidity.current,
       openedVersion: liquidity.openedVersion,
