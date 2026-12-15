@@ -160,6 +160,27 @@ REVOKE EXECUTE ON FUNCTION maker_watch_payout() FROM PUBLIC, buddha_app;
 CREATE CONSTRAINT TRIGGER maker_watch_payout AFTER INSERT ON ledger_entries DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW WHEN (NEW.type='SETTLEMENT_PAYOUT') EXECUTE FUNCTION maker_watch_payout();
 --> statement-breakpoint
+-- VOID claims must be bound before duplicate evidence is finalized. If a
+-- direct writer flushes constraints between its payout and its claim, fail
+-- that transaction instead of committing an alert against a valid pair.
+CREATE FUNCTION maker_watch_void_binding() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM maker_watch_evidence e
+    WHERE e.market_id=NEW.market_id AND e.kind='duplicatePayout'
+      AND e.record_id=NEW.ledger_entry_id AND market_maker_control_current_write(e.xmin)) THEN
+    RAISE EXCEPTION 'defer maker_watch_payout until VOID claims are bound'
+      USING ERRCODE='check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION maker_watch_void_binding() FROM PUBLIC, buddha_app;
+--> statement-breakpoint
+CREATE TRIGGER maker_watch_void_binding BEFORE INSERT ON position_settlements
+  FOR EACH ROW WHEN (NEW.result='VOID') EXECUTE FUNCTION maker_watch_void_binding();
+--> statement-breakpoint
 -- Use the same equations for the initial baseline and a failed #126
 -- audit. Retired claims are preserved in position_settlements. Only
 -- outstanding contracts need collateral after a partial settlement.
@@ -170,7 +191,9 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
   WITH market AS (
     SELECT m.status,CASE WHEN m.judgement_version IS NULL OR j.result=m.resolved_result
         THEN m.resolved_result END AS result,
-      a.id AS collateral,b.available_coin,b.locked_coin
+      a.id AS collateral,b.available_coin,b.locked_coin,
+      (SELECT coalesce(sum(CASE WHEN to_account_id=a.id THEN amount_coin ELSE -amount_coin END),0)
+        FROM ledger_entries WHERE from_account_id=a.id OR to_account_id=a.id) AS ledger_sum
     FROM markets m
     LEFT JOIN market_judgements j ON j.market_id=m.id AND j.version=m.judgement_version
     LEFT JOIN ledger_accounts a ON a.market_id=m.id AND a.kind='market_collateral'
@@ -198,16 +221,17 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
   ), checks AS (
     SELECT v.* FROM market m CROSS JOIN claims c CROSS JOIN capital k
     CROSS JOIN LATERAL (VALUES
+      -- Continue the three pre-settlement equations with the original
+      -- supply (including retired claims) and subtract only bound payouts.
+      -- A difference in supply is not also a new claims or chain error.
       ('pair_supply','settlement:supply',c.yes_qty,c.no_qty),
       ('pair_ledger','settlement:principal',100*c.yes_qty,k.principal),
-      ('pair_ledger','settlement:claims',k.principal,
-        CASE WHEN m.result IS NOT NULL THEN c.owed+c.paid END),
-      ('pair_collateral','settlement:remaining',
-        CASE WHEN m.result IS NOT NULL THEN c.owed ELSE k.principal-c.paid END,
+      ('pair_collateral','settlement:remaining',100*c.yes_qty-c.paid,
         coalesce(m.available_coin,0)::numeric+coalesce(m.locked_coin,0)),
-      ('pair_collateral','settlement:ledger',
-        CASE WHEN m.result IS NOT NULL THEN c.owed ELSE k.principal-c.paid END,
-        ledger_account_last_after(m.collateral))
+      ('pair_ledger','settlement:claims',
+        CASE m.result WHEN 'YES' THEN 100*c.yes_qty WHEN 'NO' THEN 100*c.no_qty
+          WHEN 'VOID' THEN 50*(c.yes_qty+c.no_qty) END, c.owed+c.paid),
+      ('pair_collateral','settlement:ledger',m.ledger_sum,ledger_account_last_after(m.collateral))
     ) v(code,detail,expected,actual)
     UNION ALL
     -- Every positive settlement is bound to one immutable payout by

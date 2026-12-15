@@ -66,6 +66,14 @@ export async function readPriorMakerWatch(reader: Reader, marketId: string) {
 }
 
 function assetKey(code: string, detail: string, delta: string) {
+  // Settlement retains the pre-settlement pair equations and their signed deltas.
+  // The SQL details still identify which diagnostics an old audit could observe.
+  if (
+    (code === 'pair_supply' && detail === 'settlement:supply') ||
+    (code === 'pair_ledger' && detail === 'settlement:principal') ||
+    (code === 'pair_collateral' && detail === 'settlement:remaining')
+  )
+    detail = '';
   return createHash('sha256')
     .update(JSON.stringify([code, detail, delta]))
     .digest('hex');
@@ -88,10 +96,21 @@ function oldSignatures(findings: ReconciliationFinding[]) {
   }
   return signatures;
 }
-function oldKey(f: ReconciliationFinding) {
-  if (f.detail?.startsWith('settlement:')) return 'settlement';
-  if (f.code === 'market_maker_recall') return 'recall';
-  return watchSignature(f);
+function retainedByOldAudit(
+  signatures: ReadonlySet<string>,
+  f: ReconciliationFinding,
+  key: string,
+) {
+  if (signatures.has(key)) return true;
+  if (f.detail?.startsWith('settlement:')) return signatures.has('settlement');
+  if (f.code === 'market_maker_recall') return signatures.has('recall');
+  // A pre-0124 worker identified the holder only. Accept that evidence solely
+  // for continuity through a rollback. New identities always include outcome.
+  if (f.code === 'retired_position' && f.detail) {
+    const holder = f.detail.replace(/:(YES|NO)$/, '');
+    return signatures.has(assetKey(f.code, holder, makerWatchDelta(f)));
+  }
+  return false;
 }
 
 /** Store only uninterrupted legacy discrepancies in each new result.
@@ -146,8 +165,8 @@ export async function watchAssets(
     for (const row of rows) {
       const retained = oldSignatures(row.findings);
       for (const asset of assets) {
-        if (retained.has(oldKey(asset))) continue;
         const key = watchSignature(asset);
+        if (retainedByOldAudit(retained, asset, key)) continue;
         baseline.delete(key);
         known.delete(key);
       }
