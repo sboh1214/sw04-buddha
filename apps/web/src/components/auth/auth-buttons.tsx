@@ -70,6 +70,18 @@ export function AuthButtons() {
       variant="subtle"
       colorPalette="brand"
       borderRadius="pill"
+      px={{ base: '1.5', sm: '2.5' }}
+      gap={{ base: '0', sm: '1' }}
+      // Keep the seven-digit balance on one line beside search and 알림.
+      // On the narrowest screens its label fits above it inside row 1.
+      css={{
+        '@media (max-width: 359px)': {
+          flexDirection: 'column',
+          lineHeight: '17px',
+          borderRadius: 'lg',
+          py: '0.5',
+        },
+      }}
       data-testid="balance-chip"
     >
       <NextLink href={MY_WALLET_PATH}>

@@ -38,6 +38,7 @@ import {
 import { marketStatusLabel } from '@/lib/market-status';
 import { CategoryIcon } from './category-icon';
 import { CountdownBadge } from './countdown-badge';
+import { CardWatchButton } from './card-watch-button';
 import { MarketSeriesOrTheme } from './market-series-or-theme';
 
 /**
@@ -325,7 +326,7 @@ export function MarketCard({
     >
       <Stack gap="2">
         <HStack justify="space-between" gap="2">
-          <HStack gap="2" minW="0">
+          <HStack gap="2" minW="0" flex="1">
             {interactive ? (
               // `prefetch={false}`: `/` is force-dynamic, and a prefetch there renders a whole
               // filtered list for a link that may never be clicked (market-filters.tsx). A
@@ -362,6 +363,7 @@ export function MarketCard({
               {marketStatusLabel(market)}
             </Badge>
           )}
+          {interactive && <CardWatchButton marketId={market.id} title={market.title} />}
         </HStack>
 
         <Stack gap="2px">

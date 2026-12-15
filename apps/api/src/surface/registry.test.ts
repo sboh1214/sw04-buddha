@@ -522,6 +522,25 @@ describe('the public API document (static)', () => {
     ).toEqual(documented(OWNER_ROUTES));
   });
 
+  it('documents a bounded, account-bound card-star read with no alert or count fields (#454)', () => {
+    const operation = document.paths['/api/v1/me/watchlist/states']?.get;
+    expect(operation?.security).toHaveLength(1);
+    expect(operation?.parameters).toHaveLength(2);
+    expect(
+      operation?.parameters?.find((field) => field.name === 'expectedAccountId'),
+    ).toMatchObject({ in: 'query', required: true, schema: { type: 'string' } });
+    expect(operation?.parameters?.find((field) => field.name === 'ids')).toMatchObject({
+      in: 'query',
+      required: true,
+      schema: { type: 'array', minItems: 1, maxItems: 50, items: { format: 'uuid' } },
+    });
+    expect(objectShapes(operation?.responses?.['200'])).toEqual([
+      ['data'],
+      ['items'],
+      ['marketId', 'watched'],
+    ]);
+  });
+
   it('names no excluded feature or probability in a public path, parameter, schema or field', () => {
     // Public operations only (owner decision 2026-10-14 #113): an owner-only or admin one is
     // held to its path alone, above. Paid purchase where the route is not kept paid code (D9).

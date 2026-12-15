@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { pageMetaSchema } from './api/envelope.js';
 import { ERROR_CODES } from './api/errors.js';
 import {
+  MARKET_IDS_MAX,
   MARKET_SORTS,
   PUBLIC_MARKET_STATUSES,
   marketListQuerySchema,
@@ -17,6 +18,8 @@ import {
   updatePriceAlertBodySchema,
   updateWatchBodySchema,
   watchStateSchema,
+  watchStatesQuerySchema,
+  watchStatesSchema,
   watchlistItemSchema,
   watchlistPageMetaSchema,
   watchlistQuerySchema,
@@ -72,6 +75,41 @@ describe('watchlistQuerySchema', () => {
     expect(Object.keys(watchlistQuerySchema.shape).sort()).toEqual(
       ['category', 'cursor', 'limit', 'sort', 'status'].sort(),
     );
+  });
+});
+
+describe('card watch states (#454)', () => {
+  const id = '638d4b54-a04d-4293-9f14-4c99b94c5ad3';
+  const account = { expectedAccountId: 'account' };
+
+  it('requires the screen account and 1..50 UUIDs, including repeats in the bound', () => {
+    expect(watchStatesQuerySchema.parse({ ...account, ids: id.toUpperCase() })).toEqual({
+      ...account,
+      ids: [id],
+    });
+    const full = Array.from({ length: MARKET_IDS_MAX }, () => id);
+    expect(watchStatesQuerySchema.parse({ ...account, ids: full }).ids).toEqual(full);
+    for (const bad of [
+      { ids: id },
+      { ids: id, expectedAccountId: '' },
+      account,
+      { ...account, ids: [] },
+      { ...account, ids: [id, 'bad'] },
+      { ...account, ids: [...full, id] },
+    ]) {
+      expect(watchStatesQuerySchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it('exposes just the public market ID and personal star, without counts or price alerts', () => {
+    expect(watchStatesSchema.parse({ items: [] })).toEqual({ items: [] });
+    const item = { marketId: id, watched: false };
+    expect(
+      watchStatesSchema.parse({
+        items: [{ ...item, userId: 'account', priceAlert: true, watcherCount: 45 }],
+      }),
+    ).toEqual({ items: [item] });
+    expect(watchStatesSchema.safeParse({ items: [{ marketId: id }] }).success).toBe(false);
   });
 });
 

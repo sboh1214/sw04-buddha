@@ -6,13 +6,13 @@ import { usePathname, useRouter } from 'next/navigation';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import { useMe } from '@/hooks/use-me';
-import { useWatch } from '@/hooks/use-watchlist';
+import { useWatch, useWatchPressPending } from '@/hooks/use-watchlist';
 import { loginPathBackTo } from '@/lib/next-path';
 import { watchButtonView, watchFailureMessage, watchPressAction } from '@/lib/watchlist';
 
 /**
- * 관심 등록 on the market detail (#89, ADR-0064) — the one entry point (ADR-0061 decision 3: on
- * the detail only, not on the cards). A toggle button: `aria-pressed` says whether this market is
+ * 관심 등록 on the market detail (#89, ADR-0064), sharing its write with cards (#454).
+ * A toggle button: `aria-pressed` says whether this market is
  * on the reader's watchlist and the label stays '관심 등록' either way (a toggle whose name changes
  * with its state reads as two controls, WAI-ARIA APG), with the star filled and the brand tint
  * repeating the state for the eye. Colour never carries it alone (PLAN 11.2).
@@ -45,7 +45,7 @@ export function WatchButton({ marketId }: { marketId: string }) {
     signedIn: watch.signedIn,
     profileFailed: me.isLoggedIn && me.isError && accountId === undefined,
     state: watch.state,
-    saving: watch.toggle.isPending,
+    saving: useWatchPressPending(marketId, accountId),
   });
 
   // No read has succeeded yet: nothing is drawn until one does (owner decision, ADR-0064).
@@ -101,12 +101,12 @@ export function WatchButton({ marketId }: { marketId: string }) {
 }
 
 /** The repo draws its own icons (password-input.tsx); the label beside it carries the name. */
-function StarIcon({ filled }: { filled: boolean }) {
+export function StarIcon({ filled, size = 14 }: { filled: boolean; size?: number }) {
   return (
     <svg
       aria-hidden="true"
-      width="14"
-      height="14"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill={filled ? 'currentColor' : 'none'}
       stroke="currentColor"

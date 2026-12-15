@@ -4,6 +4,7 @@ import { groupCategories } from './category-tree';
 import { filtersFromSearchParams } from './market-ssr';
 import {
   type PrimaryNavKey,
+  cardWatchLoginPath,
   categoryLinkQuery,
   currentSearchTerm,
   currentTopLevelSlug,
@@ -41,6 +42,42 @@ describe('primaryNavItems', () => {
 
   it('leaves MY out for a visitor with no session, and nothing else', () => {
     expect(primaryNavItems(false).map((item) => item.key)).toEqual(['markets', 'community']);
+  });
+});
+
+describe('card watch login (#454)', () => {
+  const destination = (path: string, query: string) => {
+    const login = new URL(
+      cardWatchLoginPath(path, new URLSearchParams(query)),
+      'https://test.invalid',
+    );
+    expect(login.pathname).toBe('/login');
+    expect([...login.searchParams.keys()]).toEqual(['next']);
+    return login.searchParams.get('next');
+  };
+
+  it('returns to the same normalized public search with the first of repeated filters', () => {
+    const query =
+      'q=+rate+%26+interest+&q=other&category=economy&status=open&sort=volume&next=//bad&watch=1';
+    expect(destination('/search', query)).toBe(
+      '/search?q=rate+%26+interest&status=open&category=economy&sort=volume',
+    );
+    expect(destination('/search', 'q=금리&status=draft&sort=watched&_rsc=secret')).toBe(
+      '/search?q=%EA%B8%88%EB%A6%AC',
+    );
+    expect(destination('/search', 'q=%00&token=private')).toBe('/search');
+  });
+
+  it('keeps only home filters, or just the safe path for other card grids', () => {
+    expect(destination('/', 'category=weather&sort=closing&q=ignored&next=//bad')).toBe(
+      '/?category=weather&sort=closing',
+    );
+    expect(destination('/', 'watchlist=1&category=weather&sort=watched&watch=1')).toBe(
+      '/?category=weather&watchlist=1',
+    );
+    expect(destination('/', 'sort=bad&next=//bad')).toBe('/');
+    expect(destination('/markets/abc', 'watch=1&side=buy')).toBe('/markets/abc');
+    expect(destination('//bad.invalid', 'q=bad')).toBe('/');
   });
 });
 

@@ -1,22 +1,30 @@
 import { readFileSync } from 'node:fs';
 import {
   type InfiniteData,
+  InfiniteQueryObserver,
   MutationObserver,
   QueryObserver,
   type QueryClient,
   type QueryObserverResult,
   hashKey,
 } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
+  api,
   type MarketSummary,
   type Me,
   type PriceAlertRule,
   type WatchState,
   type WatchlistItem,
 } from '@/lib/api';
-import { WATCHLIST_PAGES_KEY, watchStateKey, watchlistPagesKey } from '@/lib/market-keys';
+import { applyCardBookSnapshot } from '@/lib/market-depth-live';
+import {
+  WATCHLIST_PAGES_KEY,
+  cardWatchKey,
+  watchStateKey,
+  watchlistPagesKey,
+} from '@/lib/market-keys';
 import {
   type MarketPages,
   applyStatus,
@@ -25,6 +33,7 @@ import {
   joinMarketPages,
 } from '@/lib/market-live';
 import { getQueryClient } from '@/lib/query-client';
+import { watchPressesOnTheWire } from '@/lib/watch-presses';
 import { type WatchButtonView, watchButtonView } from '@/lib/watchlist';
 import { ME_QUERY_KEY } from './use-me';
 import {
@@ -618,6 +627,314 @@ const switchPress = (enabled: boolean, account = ACCOUNT): PriceAlertVariables =
   marketId: MARKET,
   enabled,
   expectedAccountId: account,
+});
+
+describe('card watches and mounted private lists (#454)', () => {
+  const pages = watchlistPagesKey({});
+  const home = watchlistPagesKey({ status: 'open', sort: 'watched' });
+  const detail = watchStateKey(MARKET, ACCOUNT);
+  const star = cardWatchKey(MARKET, ACCOUNT);
+  const other = listed(UNSEEN_MARKET, false);
+  const row = listed(market, true);
+
+  it.each([55, null])(
+    'keeps a live ask of %s on an unrelated card when cancellation is followed by a failed read',
+    async (yes) => {
+      const client = getQueryClient();
+      client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+      const prior = watchlistPages([[row, { ...other, bestAsks: { yes: 34, no: null } }]]);
+      client.setQueryData(pages, prior);
+      const oldRead = deferred<InfiniteData<WatchlistPage>>();
+      const read = vi.fn().mockReturnValueOnce(oldRead.promise).mockRejectedValue(outage());
+      const observer = new QueryObserver(client, { queryKey: pages, queryFn: read, retry: false });
+      const stop = observer.subscribe(() => undefined);
+      try {
+        const late = observer.refetch();
+        applyCardBookSnapshot(
+          client,
+          {
+            type: 'market:book',
+            marketId: other.id,
+            ts: other.createdAt,
+            snapshot: {
+              marketId: other.id,
+              asOf: other.createdAt,
+              marketRejectReason: null,
+              contracts: (['YES', 'NO'] as const).map((outcome) => ({
+                outcome,
+                bestAskCoin: outcome === 'YES' ? yes : null,
+                bestBidCoin: null,
+                asks: [],
+                bids: [],
+              })),
+            },
+          },
+          [WATCHLIST_PAGES_KEY],
+        );
+        await toggle(client, () => Promise.resolve(stateOf(false))).mutate(press(false));
+        oldRead.resolve(prior);
+        await late;
+        expect(observer.getCurrentResult().isRefetchError).toBe(true);
+        expect(client.getQueryData(pages)).toEqual(
+          watchlistPages([[{ ...other, bestAsks: { yes, no: null } }]]),
+        );
+      } finally {
+        stop();
+        client.clear();
+      }
+    },
+  );
+
+  it('coalesces ten overlapping removals into one pass over ten loaded pages', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const removed = Array.from({ length: 10 }, (_, i) => listed('remove-' + String(i), false));
+    const kept = removed.map((_, i) => listed('keep-' + String(i), false));
+    const prior = watchlistPages(removed.map((item, i) => [item, kept[i]!]));
+    const next = watchlistPages(kept.map((item) => [item]));
+    client.setQueryData(pages, prior);
+    const read = vi.fn(({ pageParam }: { pageParam: string | undefined }) =>
+      Promise.resolve(next.pages[next.pageParams.indexOf(pageParam)]!),
+    );
+    const observer = new InfiniteQueryObserver(client, {
+      ...watchlistInfiniteQueryOptions({}, { user: {} }),
+      queryFn: read,
+    });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const answers = removed.map(() => deferred<WatchState>());
+      const writes = removed.map(({ id }, i) =>
+        toggle(client, () => answers[i]!.promise).mutate({ ...press(false), marketId: id }),
+      );
+      for (let i = 0; i < removed.length; i++) {
+        expect(read).not.toHaveBeenCalled();
+        answers[i]!.resolve(stateOf(false));
+        await writes[i];
+      }
+      expect(read).toHaveBeenCalledTimes(10);
+      expect(client.getQueryData(pages)).toEqual(next);
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
+  it('aborts an old page request and stops its remaining cursor chain', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    client.setQueryData(pages, watchlistPages([[row], [other]]));
+    const late = deferred<never>();
+    const read = vi.spyOn(api, 'GET').mockReturnValueOnce(late.promise);
+    const observer = new InfiniteQueryObserver(client, {
+      ...watchlistInfiniteQueryOptions({}, { user: {} }),
+      retry: false,
+    });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const old = observer.refetch();
+      const signal = (read.mock.calls[0]?.[1] as { signal: AbortSignal } | undefined)?.signal;
+      expect(signal?.aborted).toBe(false);
+      const answer = (items: WatchlistItem[], nextCursor: string | null) =>
+        ({
+          data: { data: items, meta: { nextCursor, priceAlertRule: RULE } },
+          response: new Response(),
+        }) as never;
+      read.mockResolvedValue(answer([other], null));
+      await toggle(client, () => Promise.resolve(stateOf(false))).mutate(press(false));
+      expect(signal?.aborted).toBe(true);
+      late.resolve(answer([row], 'discarded-cursor'));
+      await old;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(client.getQueryData(pages)).toEqual(watchlistPages([[other]]));
+    } finally {
+      read.mockRestore();
+      stop();
+      client.clear();
+    }
+  });
+
+  it('notifies just the matching market and account even across remounts and grid redraws', async () => {
+    const client = getQueryClient();
+    const pending = watchPressesOnTheWire(client, market, ACCOUNT);
+    const selected = vi.fn();
+    const unrelated = vi.fn();
+    const stops = [
+      pending.subscribe(selected),
+      watchPressesOnTheWire(client, market, 'another-account').subscribe(unrelated),
+      ...Array.from({ length: 200 }, (_, i) =>
+        watchPressesOnTheWire(client, String(i), ACCOUNT).subscribe(unrelated),
+      ),
+    ];
+    try {
+      const answer = deferred<WatchState>();
+      const write = toggle(client, () => answer.promise).mutate(press(true));
+      expect(watchPressesOnTheWire(client, MARKET, ACCOUNT).pending()).toBe(true);
+      for (let i = 0; i < 200; i++) toggle(client, () => Promise.resolve(stateOf(false)));
+      expect(selected).toHaveBeenCalledOnce();
+      answer.resolve(stateOf(true));
+      await write;
+      expect(pending.pending()).toBe(false);
+      expect(selected).toHaveBeenCalledTimes(2);
+      expect(unrelated).not.toHaveBeenCalled();
+    } finally {
+      for (const stop of stops) stop();
+      client.clear();
+    }
+  });
+
+  it('keeps an inactive list stale when an old empty read resolves after a successful addition', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    client.setQueryData(pages, watchlistPages([[]]));
+    const oldRead = deferred<InfiniteData<WatchlistPage>>();
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(oldRead.promise)
+      .mockResolvedValue(watchlistPages([[row]]));
+    const observer = new QueryObserver(client, { queryKey: pages, queryFn: read });
+    const stop = observer.subscribe(() => undefined);
+    const late = observer.refetch();
+    stop();
+    await toggle(client, () => Promise.resolve(stateOf(true))).mutate(press(true));
+    oldRead.resolve(watchlistPages([[]]));
+    await late;
+    expect(read).toHaveBeenCalledOnce();
+    expect(client.getQueryState(pages)?.isInvalidated).toBe(true);
+    const remount = observer.subscribe(() => undefined);
+    try {
+      await observer.refetch({ cancelRefetch: false });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(client.getQueryData(pages)).toEqual(watchlistPages([[row]]));
+    } finally {
+      remount();
+      client.clear();
+    }
+  });
+
+  it('keeps a requested next page and filters the stale head it carries when the refresh fails', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const initial = watchlistPages([[row, other], [listed('next', false)]]);
+    client.setQueryData(pages, { pages: initial.pages.slice(0, 1), pageParams: [undefined] });
+    const more = deferred<WatchlistPage>();
+    const read = vi.fn().mockReturnValueOnce(more.promise).mockRejectedValue(outage());
+    const observer = new InfiniteQueryObserver(client, {
+      ...watchlistInfiniteQueryOptions({}, { user: {} }),
+      queryFn: read,
+      retry: false,
+    });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const answer = deferred<WatchState>();
+      const write = toggle(client, () => answer.promise).mutate(press(false));
+      const page = observer.fetchNextPage();
+      answer.resolve(stateOf(false));
+      await vi.waitFor(() =>
+        expect(client.getQueryData<InfiniteData<WatchlistPage>>(pages)?.pages[0]?.items).toEqual([
+          other,
+        ]),
+      );
+      expect(observer.getCurrentResult().isFetchingNextPage).toBe(true);
+      more.resolve(initial.pages[1]!);
+      await Promise.all([page, write]);
+      expect(client.getQueryData(pages)).toEqual(
+        watchlistPages([[other], initial.pages[1]!.items]),
+      );
+      expect(observer.getCurrentResult().isRefetchError).toBe(true);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
+  it('rolls back both stars on a cookie mismatch without any refetch before the session changes', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const initial = watchlistPages([[row]]);
+    client.setQueryData(pages, initial);
+    client.setQueryData(detail, stateOf(true, true, RULE));
+    client.setQueryData(star, { watched: true });
+    const read = vi.fn().mockResolvedValue(watchlistPages([[other]]));
+    const stops = [pages, detail, star].map((queryKey) =>
+      new QueryObserver(client, { queryKey, queryFn: read }).subscribe(() => undefined),
+    );
+    const changed = vi.fn();
+    try {
+      const mismatch = forAnotherAccount();
+      await expect(
+        toggle(client, () => Promise.reject(mismatch), changed).mutate(press(false)),
+      ).rejects.toBe(mismatch);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(read).not.toHaveBeenCalled();
+      expect(client.getQueryData(star)).toEqual({ watched: true });
+      expect(client.getQueryData(detail)).toEqual(stateOf(true, true, RULE));
+      expect(client.getQueryData(pages)).toEqual(initial);
+      for (const key of [pages, detail, star])
+        expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    } finally {
+      for (const stop of stops) stop();
+      client.clear();
+    }
+  });
+
+  it('removes an unwatched row and alert across pages even if the old read arrives and refresh fails', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const prior = watchlistPages([[other], [row]]);
+    const oldRead = deferred<InfiniteData<WatchlistPage>>();
+    const read = vi.fn().mockReturnValueOnce(oldRead.promise).mockRejectedValue(outage());
+    client.setQueryData(pages, prior);
+    client.setQueryData(home, watchlistPages([[row, other]]));
+    client.setQueryData(star, { watched: true });
+    const observer = new QueryObserver(client, { queryKey: pages, queryFn: read, retry: false });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const late = observer.refetch();
+      await toggle(client, () => Promise.resolve(stateOf(false, false, RULE))).mutate(press(false));
+      oldRead.resolve(prior);
+      await late;
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().isRefetchError).toBe(true);
+      expect(client.getQueryData(star)).toEqual({ watched: false });
+      expect(client.getQueryData(detail)).toEqual(stateOf(false, false, RULE));
+      expect(client.getQueryData(pages)).toEqual(watchlistPages([[other], []]));
+      expect(client.getQueryData(home)).toEqual(watchlistPages([[other]]));
+      expect(client.getQueryState(home)?.isInvalidated).toBe(true);
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
+  it('does not remove or refetch the next account’s rows when a previous unwatch finishes', async () => {
+    const client = getQueryClient();
+    client.setQueryData(ME_QUERY_KEY, me(ACCOUNT));
+    const answer = deferred<WatchState>();
+    const sent = deferred<void>();
+    const pending = toggle(client, () => {
+      sent.resolve();
+      return answer.promise;
+    }).mutate(press(false));
+    await sent.promise;
+    client.setQueryData(ME_QUERY_KEY, me('user-2'));
+    const next = watchlistPages([[row, other]]);
+    client.setQueryData(pages, next);
+    const read = vi.fn().mockResolvedValue(watchlistPages([[]]));
+    const stop = new QueryObserver(client, { queryKey: pages, queryFn: read }).subscribe(
+      () => undefined,
+    );
+    try {
+      answer.resolve(stateOf(false, false, RULE));
+      await pending;
+      expect(client.getQueryData(pages)).toEqual(next);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
 });
 
 describe('the watch press and the 가격 변동 알림 switch (#146, ADR-0183)', () => {

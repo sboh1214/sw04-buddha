@@ -9,7 +9,7 @@
  * tab and the home's 관심 시장 view (owner decision 2026-10-16, ADR-0065). Held once, so the two
  * cannot drift apart.
  */
-const WATCHLIST_HOW_TO_ADD = '시장 상세에서 관심 등록을 누르면 여기에 모입니다.';
+const WATCHLIST_HOW_TO_ADD = '시장 카드의 별이나 시장 상세의 관심 등록을 누르면 여기에 모입니다.';
 
 export const copy = {
   makerControlsBefore: '요청 당시 설정',
@@ -4320,10 +4320,9 @@ export const copy = {
   orderIntakeClosed: '지금은 주문을 받지 않습니다.',
   orderRateLimited: '잠시 뒤에 다시 주문하세요',
   orderSeconds: '초',
-  // 관심 시장 (#89, ADR-0064): 상세 머리의 토글 하나. 라벨은 상태와 상관없이 같고, 등록했는지는
-  // 버튼의 눌림(aria-pressed)과 채운 별이 말한다. 로그인하지 않았으면 누를 때 로그인으로 가고,
-  // 돌아와서 다시 눌러야 등록된다(ADR-0061 결정 3).
+  // 관심 시장 (#89, #454): 카드와 상세의 토글. 이름은 그대로 두고 눌림과 채운 별로 상태를 알린다.
   watchToggle: '관심 등록',
+  cardWatchLogin: '관심 등록을 하려면 로그인해 주세요.',
   watchAddFailed: '관심 등록을 하지 못했습니다. 잠시 후 다시 시도해 주세요.',
   watchRemoveFailed: '관심 해제를 하지 못했습니다. 잠시 후 다시 시도해 주세요.',
   // 가격 변동 알림 스위치(#146, ADR-0183; 146-2·146-8·146-9·146-12·146-16): 관심 등록한 마감 전 시장에서만, 상세의

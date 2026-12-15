@@ -8,10 +8,11 @@ import {
   type PriceAlertRule,
   type ReleaseSettingsRegistry,
   type WatchState,
+  type WatchStates,
   type WatchlistItem,
   type WatchlistQuery,
 } from '@buddha/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { closedAccountRefusal } from '../common/errors/closed-account.js';
 import { keysetPredicate } from '../common/keyset.js';
@@ -160,6 +161,31 @@ export class WatchlistService {
       ),
       nextCursor: hasMore && last ? order.cursorOf(last) : null,
       priceAlertRule: await readPriceAlertRule(this.db, this.registry),
+    };
+  }
+
+  /**
+   * Card stars (#454). Filter by visibility and the session's account in one statement.
+   * A formerly public market can still have a watch. Neither that row nor a private
+   * market without a watch can be distinguished from an unknown ID.
+   */
+  async states(userId: string, ids: readonly string[]): Promise<WatchStates> {
+    const { markets, marketWatches } = schema;
+    const wanted = [...new Set(ids)];
+    const rows = await this.db
+      .select({ marketId: markets.id, watch: marketWatches.marketId })
+      .from(markets)
+      .leftJoin(
+        marketWatches,
+        and(eq(marketWatches.marketId, markets.id), eq(marketWatches.userId, userId)),
+      )
+      .where(and(inArray(markets.id, wanted), isPublicMarket()));
+    const states = new Map(rows.map((row) => [row.marketId, row.watch !== null]));
+    return {
+      items: wanted.flatMap((marketId) => {
+        const watched = states.get(marketId);
+        return watched === undefined ? [] : [{ marketId, watched }];
+      }),
     };
   }
 

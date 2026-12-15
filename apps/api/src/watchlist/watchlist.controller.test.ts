@@ -19,6 +19,7 @@ import {
   setReleaseSetting,
 } from '@buddha/db/test';
 import {
+  MARKET_IDS_MAX,
   MARKET_SORTS,
   PRICE_ALERT_MARKET_STATUSES,
   PRICE_ALERT_SETTINGS,
@@ -26,6 +27,7 @@ import {
   WATCHLIST_SORTS,
   errorEnvelopeSchema,
   watchStateSchema,
+  watchStatesSchema,
   watchlistItemSchema,
   watchlistPageMetaSchema,
   type MarketStatus,
@@ -37,9 +39,10 @@ import {
 } from '@buddha/shared';
 import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { WatchlistService } from './watchlist.service.js';
 
 /** setup-env.ts fixes WEB_ORIGIN to this. */
 const TRUSTED_ORIGIN = 'http://localhost:3000';
@@ -193,6 +196,85 @@ describe.skipIf(!hasTestInfra)('/api/v1/me/watchlist (integration)', () => {
       status,
       value: status === 'undecided' ? null : value,
     });
+
+  describe('card stars (#454)', () => {
+    const batch = (
+      ids: readonly string[],
+      who: TestUser | null = user,
+      expected = who?.id ?? user.id,
+    ) => {
+      const query = new URLSearchParams();
+      if (expected !== '') query.set('expectedAccountId', expected);
+      for (const id of ids) query.append('ids', id);
+      return t.app.inject({
+        method: 'GET',
+        url: `/api/v1/me/watchlist/states?${query.toString()}`,
+        headers: who ? { cookie: who.cookie } : {},
+      });
+    };
+
+    it('binds the batch to the session and returns only its stars in first-requested order', async () => {
+      const other = await signUpTestUser(t);
+      const a = await market();
+      const b = await market({ status: 'closed' });
+      await watch(a.id);
+      await alertOn(a.id);
+      await watch(b.id, other);
+      const before = [await watchRows(), await events()];
+      for (const who of [user, other]) {
+        const res = await batch([b.id.toUpperCase(), a.id, b.id], who);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.headers['cache-control']).toBe('private, no-store');
+        const data = {
+          items: [
+            { marketId: b.id, watched: who === other },
+            { marketId: a.id, watched: who === user },
+          ],
+        };
+        expect(res.json()).toEqual({ data: watchStatesSchema.parse(data) });
+      }
+      expect([await watchRows(), await events()]).toEqual(before);
+    });
+
+    it('omits unknown, draft and review IDs alike even if an old watch remains', async () => {
+      const hidden = [await market({ status: 'draft' }), await market({ status: 'review' })];
+      for (const m of hidden) await createWatch(t.db, { userId: user.id, marketId: m.id });
+      const ids = [...hidden.map((m) => m.id), randomUUID()];
+      for (const id of ids) expect((await batch([id])).json()).toEqual({ data: { items: [] } });
+      const shown = await market({ status: 'scheduled' });
+      expect((await batch([...ids, shown.id])).json()).toEqual({
+        data: { items: [{ marketId: shown.id, watched: false }] },
+      });
+    });
+
+    it('refuses a missing session, a switched account and malformed or oversized batches', async () => {
+      const { id } = await market();
+      const max = Array.from({ length: MARKET_IDS_MAX }, () => id);
+      expect((await batch(max)).statusCode).toBe(200);
+      expect((await batch([id], null)).statusCode).toBe(401);
+      expect(refusalOf(await batch([id], user, creatorId))).toMatchObject({
+        status: 403,
+        code: 'FORBIDDEN',
+        details: [{ path: ['expectedAccountId'] }],
+      });
+      expect((await batch([id], user, '')).statusCode).toBe(400);
+      for (const invalid of [[], [''], [id, 'bad'], [...max, id]]) {
+        expect((await batch(invalid)).statusCode).toBe(400);
+      }
+    });
+
+    it('uses one SELECT even at the batch limit', async () => {
+      const ids = Array.from({ length: MARKET_IDS_MAX }, () => randomUUID());
+      const service = t.app.get(WatchlistService);
+      const query = vi.spyOn(t.db.$client, 'query');
+      try {
+        expect(await service.states(user.id, ids)).toEqual({ items: [] });
+        expect(query).toHaveBeenCalledTimes(1);
+      } finally {
+        query.mockRestore();
+      }
+    });
+  });
 
   // ---- watch and unwatch --------------------------------------------------------------
 

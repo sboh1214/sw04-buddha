@@ -257,7 +257,7 @@ test.describe('탐색 홈', () => {
     // MY's hint on how a market gets there (owner decision 2026-10-16).
     await expect(page.getByTestId('markets-empty')).toHaveText(copy.watchlistViewEmpty);
     await expect(page.getByTestId('markets-empty')).toContainText(
-      '시장 상세에서 관심 등록을 누르면 여기에 모입니다.',
+      '시장 카드의 별이나 시장 상세의 관심 등록을 누르면 여기에 모입니다.',
     );
     await expect(sortSelect(page)).toHaveValue('watched');
 

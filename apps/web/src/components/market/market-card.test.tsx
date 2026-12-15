@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { TimeZoneScope } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
+import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { type Category, type MarketSummary } from '@/lib/api';
 import { formatKst, formatRemaining } from '@/lib/datetime';
-import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
+import { CATEGORIES_QUERY_KEY, cardWatchKey } from '@/lib/market-keys';
 import { byId, byTagName, byTestId, renderWithQueries } from '@/test/render';
 import { MarketCard } from './market-card';
 
@@ -37,6 +38,22 @@ const CLOSED: MarketSummary = {
 
 const draw = (market: MarketSummary) =>
   renderWithQueries(<MarketCard market={market} data-testid="card" />);
+
+describe('MarketCard watch privacy (#454)', () => {
+  it('keeps the first paint identical even with private state, with no star in admin previews', () => {
+    const html = renderWithQueries(<MarketCard market={CLOSED} data-testid="card" />, [
+      [ME_QUERY_KEY, { id: 'private-account' }],
+      [cardWatchKey(CLOSED.id, 'private-account'), { watched: true }],
+    ]);
+    expect(html).toBe(draw(CLOSED));
+    expect(byTestId(html, 'market-card-watch-pending')).toBeDefined();
+    expect(html).not.toContain('private-account');
+    expect(html).not.toContain('aria-pressed');
+    expect(renderWithQueries(<MarketCard market={CLOSED} interactive={false} />)).not.toContain(
+      'market-card-watch',
+    );
+  });
+});
 
 describe('representative theme (#445)', () => {
   const theme = { id: '8a2017ab-1106-44a4-ac8e-69bd0183f251', slug: 'rates', name: '금리' };

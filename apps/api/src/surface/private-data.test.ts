@@ -922,6 +922,15 @@ const OWNER_CASES: Readonly<Record<string, OwnerCase>> = {
     status: 200,
     own: ['watched market id', 'watched market slug'],
   },
+  // The card batch names A on screen. B's cookie must be refused before a watch is read.
+  'GET /me/watchlist/states': {
+    query: {
+      ids: (fixture) => fixture.watched.id,
+      expectedAccountId: (fixture) => fixture.a.id,
+    },
+    status: 403,
+    own: ['watched market id'],
+  },
   // B asking about A's watched market answers B's own state, not watched (checked below): the
   // answer is the WatchState of flags and the rule (#146) with no market in it, so no `own` label
   // can show the check is not blind.
@@ -3728,6 +3737,17 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
       { userId: f.a.id, marketId: f.watched.id, action: 'watch' },
       { userId: f.a.id, marketId: f.market.id, action: 'watch' },
     ]);
+    // Both may name the same public market. Only its own star is visible to each account.
+    for (const [account, watched] of [
+      [f.a, true],
+      [f.b, false],
+    ] as const) {
+      const batch = await call(routeOf('GET /me/watchlist/states'), {
+        query: { ids: f.market.id, expectedAccountId: account.id },
+        cookie: account.cookie,
+      });
+      expect(batch.json()).toEqual({ data: { items: [{ marketId: f.market.id, watched }] } });
+    }
     const stateRoute = routeOf('GET /me/watchlist/:marketId');
     const stateOf = async (marketId: string, cookie: string) =>
       (await call(stateRoute, { params: { marketId }, cookie })).json<{ data: unknown }>().data;

@@ -198,6 +198,10 @@ export const watchlistPagesKey = (filters: WatchlistFilters) =>
 export const watchStateKey = (marketId: string, accountId: string | undefined) =>
   [...WATCHLIST_KEY, 'market', marketId.toLowerCase(), accountId] as const;
 
+/** #454: a card knows only membership. It must never seed the detail's price-alert state. */
+export const cardWatchKey = (marketId: string, accountId: string | undefined) =>
+  [...WATCHLIST_KEY, 'card', marketId.toLowerCase(), accountId] as const;
+
 /**
  * The status the home lists, always (ADR-0061 decision 1, item 13): open markets only, with no
  * status filter on the screen — the other statuses are the search screen's (#15), but for the 개장

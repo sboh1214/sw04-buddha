@@ -18,7 +18,11 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { type ReactNode, Suspense, useState } from 'react';
 import type { UrlObject } from 'url';
 import { AuthButtons } from '@/components/auth/auth-buttons';
-import { UnreadCount, useUnreadNotifications } from '@/components/notifications/unread-count';
+import {
+  UnreadCount,
+  type UnreadNotifications,
+  useUnreadNotifications,
+} from '@/components/notifications/unread-count';
 import { ColorModeButton } from '@/components/ui/color-mode';
 import { copy } from '@/copy';
 import { useCategories } from '@/hooks/use-markets';
@@ -27,6 +31,7 @@ import { useSearchBoxTurn } from '@/hooks/use-search-box';
 import { useRecordSearch } from '@/hooks/use-search-history';
 import { type CategoryNode, groupCategories } from '@/lib/category-tree';
 import { SEARCH_INPUT_MAX_LENGTH, SEARCH_PATH, searchBoxKey } from '@/lib/market-search';
+import { MY_NOTIFICATIONS_PATH } from '@/lib/my';
 import {
   CATEGORY_ITEM_OPACITY,
   type UrlSearchParams,
@@ -44,7 +49,7 @@ import { useSession } from '@/lib/use-session';
  * Top navigation (PLAN 11.4, ADR-0041 Kalshi 형, #16): one sticky header, two rows on the home
  * list and the market details.
  *
- * Row 1: 로고 · 시장 탐색/커뮤니티/MY · 검색 · 색상 모드 · 잔고 칩 (or 로그인/가입하기). The three
+ * Row 1: 로고 · 시장 탐색/커뮤니티/MY · 검색 · 색상 모드 · 알림 · 잔고 칩 (or 로그인/가입하기). The three
  * areas are N02 §2's top level, and the tab bar lists the same three below md (bottom-tabs.tsx).
  * The chip is `AuthButtons`; there is no profile menu — 관리자 and 로그아웃 are in MY (owner
  * decision 2026-10-13).
@@ -75,6 +80,10 @@ export function Nav() {
   // (`/search`, ADR-0066), which has a box of its own beside its filters.
   const [searchOpen, setSearchOpen] = useState(false);
   const pathname = usePathname();
+  const { data: session, isPending } = useSession();
+  const signedIn = !isPending && session != null;
+  // One account-scoped count serves MY and the bell on both widths (#454).
+  const unread = useUnreadNotifications();
 
   return (
     <Box
@@ -89,7 +98,15 @@ export function Nav() {
           there collapses through the header's top edge (nothing separates them), leaving the
           header 12px shorter than it is laid out to be and the sidebar's sticky offset wrong. */}
       <Container maxW="1320px" px="6" pt="3">
-        <HStack h="40px" mb="3" gap="3" justify="space-between">
+        {/* On phones give the controls 8px more on each side while keeping
+            both rows' heights and the category strip's alignment. */}
+        <HStack
+          h="40px"
+          mb="3"
+          mx={{ base: '-2', sm: '0' }}
+          gap={{ base: '1', md: '3' }}
+          justify="space-between"
+        >
           <HStack gap="4" flexShrink="0">
             {/* 26px tall in the brand colour (the design's, ADR-0217), Kalshi's wordmark.
                 `letterSpacing="tight"` is what keeps the lowercase name reading as a mark rather
@@ -103,12 +120,12 @@ export function Nav() {
             >
               <NextLink href="/">{copy.appName}</NextLink>
             </Heading>
-            <PrimaryLinks />
+            <PrimaryLinks signedIn={signedIn} unread={unread} />
           </HStack>
           {/* `flex="1"` here and on the search wrapper: the field grows into whatever row 1 has
               left after the primary items and the buttons, up to Kalshi's 400px. */}
-          <HStack gap="2" flex="1" justify="flex-end" minW="0">
-            <Box hideBelow="md" flex="1" maxW="400px">
+          <HStack gap={{ base: '1', md: '2' }} flex="1" justify="flex-end" minW="0">
+            <Box hideBelow="md" flex="1" minW="0" maxW="400px">
               <WithSearchTerm>
                 {(term) => <SearchForm testId="nav-search" initialTerm={term} />}
               </WithSearchTerm>
@@ -132,6 +149,9 @@ export function Nav() {
             <Box hideBelow="md">
               <ColorModeButton />
             </Box>
+            {signedIn && (
+              <NotificationLink unread={unread} current={pathname === MY_NOTIFICATIONS_PATH} />
+            )}
             <AuthButtons />
           </HStack>
         </HStack>
@@ -177,14 +197,18 @@ export function Nav() {
  * `textStyle="overlineLg"` for the weight and tracking Kalshi's items have; its uppercase
  * transform is a no-op on Korean and is left in so the one text style stays one text style.
  */
-function PrimaryLinks() {
+function PrimaryLinks({
+  signedIn,
+  unread,
+}: {
+  signedIn: boolean;
+  unread: UnreadNotifications | null;
+}) {
   const pathname = usePathname();
-  const { data: session } = useSession();
-  const unread = useUnreadNotifications();
 
   return (
     <HStack as="nav" aria-label={copy.navPrimary} hideBelow="md" gap="1">
-      {primaryNavItems(session != null).map((item) => {
+      {primaryNavItems(signedIn).map((item) => {
         const current = isPrimaryCurrent(pathname, item.key);
         // MY carries the member's unread count (#53, 53-1): beside the link, never in it, so its
         // text and name stay 'MY' (`UnreadCount`).
@@ -229,6 +253,77 @@ function PrimaryLinks() {
 
 /** The header MY item's unread phrase, which its link names as its description. */
 const NAV_MY_UNREAD_ID = 'nav-primary-my-unread-text';
+
+/** A direct link to the inbox, independent of the desktop navigation.
+ * Its name stays 알림. The unread count describes the link at either width. */
+function NotificationLink({
+  unread,
+  current,
+}: {
+  unread: UnreadNotifications | null;
+  current: boolean;
+}) {
+  return (
+    <ChakraLink
+      asChild
+      position="relative"
+      boxSize="40px"
+      flexShrink="0"
+      justifyContent="center"
+      alignItems="center"
+      borderRadius="pill"
+      color="fg"
+      bg={current ? 'surface.hover' : undefined}
+      _hover={{ bg: 'surface.hover' }}
+      data-testid="nav-notifications"
+    >
+      <NextLink
+        href={MY_NOTIFICATIONS_PATH}
+        prefetch={false}
+        aria-label={copy.myNotifications}
+        aria-current={current ? 'page' : undefined}
+        aria-describedby={unread ? 'nav-notifications-unread-text' : undefined}
+      >
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M18 9a6 6 0 0 0-12 0c0 5-2.5 6-2.5 8h17C20.5 15 18 14 18 9Z" />
+          <path d="M10 20a2.25 2.25 0 0 0 4 0M12 2v1" />
+        </svg>
+        {unread && (
+          <>
+            <Box
+              as="span"
+              position="absolute"
+              top="4px"
+              insetEnd="4px"
+              boxSize="12px"
+              borderRadius="full"
+              borderWidth="2px"
+              borderColor="surface.header"
+              colorPalette="brand"
+              bg="colorPalette.solid"
+              pointerEvents="none"
+              aria-hidden="true"
+              data-testid="nav-notifications-unread"
+            />
+            <span id="nav-notifications-unread-text" hidden>
+              {unread.text}
+            </span>
+          </>
+        )}
+      </NextLink>
+    </ChakraLink>
+  );
+}
 
 /**
  * The search entry. A real `<form>` that navigates to `/search?q=…` (ADR-0066: the results are a

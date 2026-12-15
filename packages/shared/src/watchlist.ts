@@ -1,8 +1,12 @@
 import * as z from 'zod';
 import { pageMetaSchema } from './api/envelope.js';
 import { cursorQuerySchema } from './api/pagination.js';
+import { uuidSchema } from './api/uuid.js';
+import { expectedAccountQuerySchema } from './expected-account.js';
 import {
+  MARKET_IDS_MAX,
   MARKET_SORTS,
+  marketIdsSchema,
   marketCategoryFilterSchema,
   marketSummarySchema,
   publicMarketStatusSchema,
@@ -52,6 +56,22 @@ export const watchlistQuerySchema = cursorQuerySchema.extend({
   sort: watchlistSortSchema.default(DEFAULT_WATCHLIST_SORT),
 });
 export type WatchlistQuery = z.infer<typeof watchlistQuerySchema>;
+
+/**
+ * GET /me/watchlist/states (#454). The same bounded, repeated ids as GET /markets.
+ * Bind the private result to the account still on screen after a cookie switch.
+ */
+export const watchStatesQuerySchema = expectedAccountQuerySchema.extend({ ids: marketIdsSchema });
+export type WatchStatesQuery = z.infer<typeof watchStatesQuerySchema>;
+
+/** Card stars only. One entry per public market in request order. The full
+ * watch and price-alert state stays on the existing single-market route. */
+export const watchStatesSchema = z
+  .object({
+    items: z.array(z.object({ marketId: uuidSchema, watched: z.boolean() })).max(MARKET_IDS_MAX),
+  })
+  .meta({ id: 'WatchStates' });
+export type WatchStates = z.infer<typeof watchStatesSchema>;
 
 /**
  * Whether the caller watches one market, and its 가격 변동 알림 (#146, ADR-0183): the answer of
