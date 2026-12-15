@@ -1002,7 +1002,7 @@ export const copy = {
   adminIntakeConfirm: '주문 접수를 닫습니다',
   adminIntakeTarget:
     '주문 접수 값을 거짓(false)으로 변경합니다. 다시 열려면 출시 설정에서 다른 관리자의 승인을 받아야 합니다.',
-  adminIntakeClosed: '주문 접수가 이미 닫혀 있습니다.',
+  adminIntakeClosed: '확인한 시점에는 주문 접수가 닫혀 있었습니다.',
   adminIntakeFailed: '주문 접수 설정을 확인하지 못했습니다.',
   adminIntakeSaved: '전체 주문 접수를 닫았습니다.',
   adminBotStopEffect:
