@@ -13,7 +13,7 @@ import {
 } from '@chakra-ui/react';
 import NextLink from 'next/link';
 import { copy } from '@/copy';
-import { useMarketMakerMetrics } from '@/hooks/use-market-maker-metrics';
+import type { useMarketMakerMetrics } from '@/hooks/use-market-maker-metrics';
 import type { AdminMarketMakerMetrics } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
@@ -53,13 +53,12 @@ export function MarketMakerMetricsFacts({
 }
 
 export function MarketMakerMetricsPanel({
-  marketId,
-  showOperation = true,
+  query,
+  showOperation,
 }: {
-  marketId: string;
-  showOperation?: boolean;
+  query: ReturnType<typeof useMarketMakerMetrics>;
+  showOperation: boolean;
 }) {
-  const query = useMarketMakerMetrics(marketId);
   return (
     <Card.Root data-testid="market-maker-metrics-panel">
       <Card.Body gap="4">

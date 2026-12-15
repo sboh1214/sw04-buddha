@@ -1,4 +1,4 @@
-import { bookDepth, quoteOrder } from '@buddha/shared';
+import { BOT_ORDER_TTL_SECONDS_SETTING, bookDepth, quoteOrder } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
@@ -21,7 +21,12 @@ import {
   reconciliationHolds,
   reconciliationResults,
 } from './schema/index.js';
-import { createOpenedMarket, createUser, setSupplyCapStandards } from './test/factories.js';
+import {
+  createOpenedMarket,
+  createUser,
+  setReleaseSetting,
+  setSupplyCapStandards,
+} from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
   checkMarketStats,
@@ -262,9 +267,41 @@ describe.skipIf(!hasTestDb())('market maker protection (#417)', () => {
       const before = await state(marketId);
       expect(before.risk.liveOrders).toHaveLength(2);
       expect(await enter(input)).toEqual({ outcome: 'unchanged', reason });
+      if (reason === 'ledger_hold') {
+        expect(await enter({ ...input, marketId: marketId.toUpperCase() })).toEqual({
+          outcome: 'unchanged',
+          reason,
+        });
+      }
+      const current = await signal(marketId);
+      await expect(
+        t.db.insert(marketMakerProtectionEvents).values({ ...current, state: 'protected' }),
+      ).rejects.toMatchObject({ cause: { code: '23514' } });
       expect(await state(marketId)).toEqual(before);
     },
   );
+
+  it('reports expired quotes separately from live cancellations on entry', async () => {
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: BOT_ORDER_TTL_SECONDS_SETTING.key,
+      value: 1,
+      status: 'approved',
+    });
+    const { marketId } = await opened();
+    await cycle(marketId);
+    const quotes = await readLiveBook(t.db, marketId);
+    expect(quotes).toHaveLength(2);
+    expect(quotes.every((o) => o.expiresAt !== undefined)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const result = await enter(await signal(marketId));
+    expect(result).toMatchObject({
+      outcome: 'entered',
+      cancelledOrderIds: [],
+      bookChanged: true,
+      expiredOrderIds: expect.arrayContaining(quotes.map((o) => o.id)),
+    });
+  });
 
   it('keeps the uncapped planner and standalone intake within the surviving imbalance across partial fills', async () => {
     const bot = await opened();

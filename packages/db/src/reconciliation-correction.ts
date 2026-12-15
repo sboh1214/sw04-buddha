@@ -4,6 +4,7 @@ import {
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
+import { reassessMarketMakerLossBudget } from './market-maker-loss-budget.js';
 import { balances, reconciliationCorrections } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -83,6 +84,15 @@ export async function applyReconciliationCorrection(
     .from(reconciliationCorrections)
     .where(eq(reconciliationCorrections.id, id));
   if (!correction) throw new Error('Correction record disappeared');
+  if (
+    recorded &&
+    (correction.candidate.accountKind === 'market_maker_funds' ||
+      correction.candidate.accountKind === 'market_collateral')
+  ) {
+    // A previously unpriceable market can now prove exhaustion. Record it
+    // before a subsequent recovery transaction can clear its resting bids.
+    await reassessMarketMakerLossBudget(tx);
+  }
   const [balance] = await tx
     .select()
     .from(balances)

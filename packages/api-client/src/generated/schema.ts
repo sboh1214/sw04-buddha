@@ -6511,6 +6511,8 @@ export type components = {
             marketId: string;
             openedVersion: number | null;
             operation?: components["schemas"]["AdminMarketMakerOperation"];
+            /** Format: date-time */
+            operationAsOf?: string;
             readiness: {
                 blockers: ("market_not_open" | "ledger_hold" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "intake_closed" | "not_allocated" | "disabled")[];
             };

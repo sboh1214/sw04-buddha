@@ -7,7 +7,11 @@ import {
   prepareMarketMakerControlRequest,
 } from './market-maker-control.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
-import { readMarketMakerMetrics } from './market-maker-metrics.js';
+import {
+  readMarketMakerMetrics,
+  readMarketMakerMetricsOverview,
+  readMarketMakerMetricsPage,
+} from './market-maker-metrics.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
 import { runMarketReconciliation } from './reconciliation-audit.js';
@@ -19,7 +23,7 @@ import {
   resumeMarket,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { damageActualCoinForTest } from './test/ledger.js';
+import { damageActualCoinForTest, withLedgerGuardsOff } from './test/ledger.js';
 import { closeTestMarket, passMarketClose } from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
 
@@ -136,6 +140,49 @@ describe.skipIf(!hasTestDb())('marked market maker operation (#418)', () => {
     expect(await ledgerHeldMarketIds(t.db, [marketId])).toEqual(new Set());
     expect(await operation(marketId)).toEqual({ ...ordinary, trialRequired: true });
   });
+
+  it.each(['assets', 'ledger_failure', 'ledger_hold'] as const)(
+    'excludes a balanced but unverified ledger from every risk read while reporting %s',
+    async (reason) => {
+      const marketId = await opened();
+      if (reason !== 'assets') {
+        await createMarketPause(t.db, {
+          marketId,
+          reason: reason === 'ledger_failure' ? 'ledger_failure' : 'basis_change',
+        });
+      }
+      const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId });
+      await withLedgerGuardsOff((client) =>
+        client.query(
+          'UPDATE balances SET available_coin=available_coin+1,ledger_coin=ledger_coin+1 WHERE account_id=$1',
+          [funds!.id],
+        ),
+      );
+      if (reason === 'ledger_hold') {
+        expect(await audit(marketId)).toMatchObject({
+          result: { passed: false },
+          statusEvent: null,
+        });
+      }
+      const risk = { kind: 'inconsistent', reason: 'coin_gap' };
+      const detail = await metrics(marketId);
+      expect(detail?.operation).toEqual(fault(reason));
+      expect(detail?.risk).toEqual(risk);
+      const readOnly = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+      const { data } = await t.db.transaction((tx) => readMarketMakerMetricsPage(tx), readOnly);
+      expect(data[0]?.operation).toEqual(fault(reason));
+      expect(data[0]?.risk).toEqual(risk);
+      expect(
+        await t.db.transaction((tx) => readMarketMakerMetricsOverview(tx), readOnly),
+      ).toMatchObject({
+        marketCount: '1',
+        readyCount: '0',
+        complete: false,
+        totals: { fundsCoin: '0', investedCoin: '0' },
+        missing: [{ marketId, ...risk }],
+      });
+    },
+  );
 
   it('reports an inconsistent balance before an audit, then prioritizes the end over pending ledger recovery', async () => {
     const marketId = await opened();

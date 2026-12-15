@@ -152,6 +152,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "admin_actions_loss_budget_change_idx": {
+          "name": "admin_actions_loss_budget_change_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"admin_actions\".\"type\" = 'release_setting_change' AND \"admin_actions\".\"target_type\" = 'release_setting' AND \"admin_actions\".\"target_id\" = 'market_maker.loss_budget_coin'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {

@@ -27,6 +27,7 @@ CREATE FUNCTION market_maker_loss_budget_event_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE prior market_maker_loss_budget_events%ROWTYPE;
 BEGIN
+  PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:market_maker.loss_budget_coin'));
   PERFORM pg_advisory_xact_lock(hashtext('buddha:market-maker-reservations'));
   SELECT * INTO prior FROM market_maker_loss_budget_events
     WHERE id <> NEW.id ORDER BY id DESC LIMIT 1;
@@ -34,6 +35,11 @@ BEGIN
     RAISE EXCEPTION 'invalid loss budget transition' USING ERRCODE = '23514';
   END IF;
   IF NEW.stopped THEN
+    IF NOT EXISTS (SELECT 1 FROM release_settings s
+      WHERE s.key = 'market_maker.loss_budget_coin' AND s.status <> 'undecided'
+        AND s.value = to_jsonb(NEW.budget_coin)) THEN
+      RAISE EXCEPTION 'loss budget stop needs the effective budget' USING ERRCODE = '23514';
+    END IF;
     IF NOT EXISTS (
       SELECT 1 FROM admin_alerts a
       WHERE a.id = NEW.alert_id AND a.type = 'market_maker_loss_budget'
@@ -65,3 +71,45 @@ CREATE TRIGGER market_maker_loss_budget_event_guard
   FOR EACH ROW EXECUTE FUNCTION market_maker_loss_budget_event_guard();
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION market_maker_loss_budget_event_guard() FROM PUBLIC, buddha_app;
+--> statement-breakpoint
+-- 0020 checks OLD against a change for this key and instant. Only that
+-- one row can be referenced, even if a second action claims a different OLD.
+CREATE UNIQUE INDEX "admin_actions_loss_budget_change_idx" ON "admin_actions" USING btree ("created_at") WHERE "admin_actions"."type" = 'release_setting_change' AND "admin_actions"."target_type" = 'release_setting' AND "admin_actions"."target_id" = 'market_maker.loss_budget_coin';
+--> statement-breakpoint
+-- Only a *new stop* takes the exclusive side of this commit barrier, before
+-- re-reading the aggregate. Never join the growth queue from a cancellation
+-- or a payout. Share the barrier at COMMIT, after local writes and any growth
+-- decisions, so independent reductions can always proceed together. A buyer
+-- releases Coin, a seller releases positions, and the Coin settlement step
+-- can replace a reservation with a smaller realized loss even at zero payout.
+CREATE FUNCTION market_maker_loss_release_commit() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'balances' THEN
+    IF NOT EXISTS (SELECT 1 FROM ledger_accounts WHERE id = NEW.account_id
+                   AND kind = 'market_maker_funds') THEN RETURN NULL; END IF;
+  ELSIF TG_TABLE_NAME = 'positions' THEN
+    IF NOT EXISTS (SELECT 1 FROM ledger_accounts WHERE market_id = OLD.market_id
+                   AND kind = 'market_maker_funds' AND owner_id = OLD.user_id)
+      THEN RETURN NULL; END IF;
+  END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtext('buddha:market-maker-loss-stop'));
+  RETURN NULL;
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION market_maker_loss_release_commit() FROM PUBLIC, buddha_app;
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER loss_budget_funds_commit AFTER UPDATE ON balances
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.user_id IS NULL AND
+    (OLD.available_coin, OLD.locked_coin, OLD.ledger_coin) IS DISTINCT FROM
+    (NEW.available_coin, NEW.locked_coin, NEW.ledger_coin))
+  EXECUTE FUNCTION market_maker_loss_release_commit();
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER loss_budget_positions_commit AFTER UPDATE OR DELETE ON positions
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  EXECUTE FUNCTION market_maker_loss_release_commit();
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER loss_budget_settlement_commit AFTER INSERT OR UPDATE ON market_settlement_steps
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.step = 'coin' AND NEW.status = 'done')
+  EXECUTE FUNCTION market_maker_loss_release_commit();

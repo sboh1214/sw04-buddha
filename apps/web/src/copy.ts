@@ -807,6 +807,7 @@ export const copy = {
   marketMakerFaultAssets: '봇 자산을 확인할 수 없거나 장부와 일치하지 않습니다.',
   marketMakerFaultLedger: '장부 처리에 실패했습니다.',
   marketMakerFaultExecution: '봇 실행에 실패했습니다.',
+  marketMakerRunHistory: '실행 기록',
   marketMakerRecentSuccess: '최근 실행 성공',
   marketMakerNoOtherBlockers: '그 밖에 확인된 차단 사유는 없습니다.',
   marketMakerReady: '실행 가능',
@@ -3594,6 +3595,8 @@ export const copy = {
     '요청 뒤 항목의 값(위험 단계면 다른 단계의 값)이 바뀌어 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
   errReleaseSettingRequesterIneligible:
     '요청한 관리자가 더는 관리자가 아니어서 승인할 수 없습니다. 반려해 주세요.',
+  errReleaseSettingLossBudgetUnavailable:
+    '일부 시장의 손실을 계산할 수 없어 예산을 변경하지 못했습니다. 신규 배정은 계속 중단됩니다. 봇 자산과 장부를 대사한 뒤 다시 시도해 주세요.',
   errReleaseSettingNoDecider:
     '승인할 다른 관리자가 없어 요청할 수 없습니다. 줄이기·멈추기는 관리자 한 명이 바로 할 수 있습니다.',
   errReleaseSettingRequestNotFound: '요청을 찾을 수 없습니다. 화면을 새로 고쳐 주세요.',

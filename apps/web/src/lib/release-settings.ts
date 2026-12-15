@@ -236,6 +236,7 @@ const REFUSAL_MESSAGE: Readonly<Record<ReleaseSettingRefusal, string>> = {
   request_pending: copy.errReleaseSettingRequestPending,
   stale: copy.errReleaseSettingStale,
   requester_ineligible: copy.errReleaseSettingRequesterIneligible,
+  loss_budget_unavailable: copy.errReleaseSettingLossBudgetUnavailable,
 };
 
 /** The two-person rule's refusals (APPROVAL_NOT_ALLOWED), as the other approval screens say them. */
@@ -280,7 +281,7 @@ export function releaseSettingChangeRefusal(error: unknown): ReleaseSettingChang
   if (isApiError(error, 'NOT_FOUND')) {
     return { toast: copy.errReleaseSettingNotFound, tone: 'error', keepDialog: false };
   }
-  // #331: a two-admin change of a key whose request waits, or one no other admin could decide.
+  // Pending or ineligible requests (#331) and incomplete loss assessments (#415).
   if (isApiError(error, 'RELEASE_SETTING_NOT_ALLOWED')) {
     const details = releaseSettingNotAllowedDetailsSchema.safeParse(errorDetails);
     return {
