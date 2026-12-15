@@ -57,7 +57,7 @@ import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { lossBudgetRoom } from './market-maker-loss-budget.js';
-import { observeTrialOrder } from './market-maker-trial-observation.js';
+import { observeTrialOrder, pinTrialCriteria } from './market-maker-trial-observation.js';
 import { pendingProtection } from './market-maker-protection.js';
 import { prepareMakerProtection } from './market-maker-protection-signals.js';
 import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
@@ -681,6 +681,13 @@ export async function placeOrder(
   // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
   // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
+  const trialCriteria =
+    !owner.human &&
+    snapshot?.kind === 'ready' &&
+    snapshot.trialRemainingQty !== undefined &&
+    snapshot.trialDeadline === undefined
+      ? await pinTrialCriteria(tx, options.registry)
+      : null;
   const protectionCheck =
     runtime?.desiredEnabled && snapshot?.kind === 'ready' && !snapshot.decreaseOnly
       ? await prepareMakerProtection(
@@ -965,7 +972,7 @@ export async function placeOrder(
     snapshot.trialRemainingQty !== undefined &&
     (makerFilled || (!owner.human && isLiveOrderStatus(order.status)))
   ) {
-    await observeTrialOrder(tx, marketId, order, made, !owner.human, options.registry);
+    await observeTrialOrder(tx, marketId, order, made, !owner.human, trialCriteria);
   }
   const refresh =
     entry ??

@@ -15,7 +15,16 @@ import {
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
 import { approveMarketMakerTrial } from './market-maker-trial.js';
-import { marketMakerProtectionEvents as events, adminActions } from './schema/index.js';
+import {
+  marketMakerProtectionEvents as events,
+  marketMakerRuntime,
+  adminActions,
+  balances,
+  orders,
+  profiles,
+  reconciliationHolds,
+  reconciliationResults,
+} from './schema/index.js';
 import {
   createMarketPause,
   createOpenedMarket,
@@ -24,7 +33,7 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { openOrderIntake, passMarketClose, tradeOnce } from './test/orders.js';
+import { openOrderIntake, passMarketClose, placeTestOrder, tradeOnce } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp } from './tx-helpers.js';
 
@@ -57,6 +66,21 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
         reason: 'directional_flow',
       }),
     );
+  async function exhaustRetries(marketId: string) {
+    const r = (await readMarketMakerRuntime(t.db, marketId))!;
+    await t.db.transaction((tx) =>
+      recordMarketMakerRun(tx, {
+        marketId,
+        generation: r.generation,
+        controlGeneration: r.controlGeneration,
+        startedAt: r.createdAt,
+        outcome: 'error',
+        reason: 'runtime_error',
+        error: 'failed',
+        retryExhausted: true,
+      }),
+    );
+  }
   const operation = async (marketId: string) =>
     (
       await t.db.transaction((tx) => readMarketMakerMetrics(tx, marketId), {
@@ -189,6 +213,166 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
       { state: 'trial' },
     ]);
   });
+  it('requires complete valid integer stages even for direct application-role trial writes', async () => {
+    const marketId = await open();
+    await enter(marketId);
+    const { baseVersion, baseControlGeneration, incidentKey, reason } = await input(marketId);
+    const before = (await readMarketMakerRuntime(t.db, marketId))!;
+    const accepted = new Error('valid trial');
+    // Bypass the service entirely. Exercise the same event and runtime write
+    // in every case, rolling back even the otherwise valid control case.
+    const direct = () =>
+      t.db.transaction(async (tx) => {
+        const at = await clockTimestamp(tx);
+        const [action] = await tx
+          .insert(adminActions)
+          .values({
+            adminId,
+            type: 'market_maker_trial_approve',
+            targetType: 'market',
+            targetId: marketId,
+            payload: { baseVersion, baseControlGeneration, incidentKey, limitQty: 5, reason },
+            createdAt: at,
+          })
+          .returning({ id: adminActions.id });
+        const controlGeneration = before.controlGeneration + 1n;
+        const generation = before.generation + 1n;
+        await tx.insert(events).values({
+          marketId,
+          state: 'trial',
+          reason: 'trial_approved',
+          liquidityVersion: baseVersion,
+          controlGeneration,
+          trialActionId: action!.id,
+          trialAfterFillId: 0n,
+          trialStartImbalance: 0,
+          trialFaultCount: 0n,
+          trialGeneration: generation,
+          createdAt: at,
+        });
+        await tx
+          .update(marketMakerRuntime)
+          .set({ generation, controlGeneration, state: 'waiting', reason: null, updatedAt: at })
+          .where(eq(marketMakerRuntime.marketId, marketId));
+        await tx.execute(sql`SET CONSTRAINTS market_maker_trial_applied IMMEDIATE`);
+        throw accepted;
+      });
+    await expect(direct()).rejects.toBe(accepted);
+    const [reduce, halt, ratio] = MARKET_MAKER_STAGE_SETTINGS;
+    for (const [key, valid, invalid] of [
+      [reduce.key, 7000, [null, -1, 7000.5, 9001]],
+      [halt.key, 9000, [null, 6999, 9000.5, 10001]],
+      [ratio.key, 5000, [null, -1, 0.5, 5001, '5000']],
+    ] as const) {
+      for (const value of invalid) {
+        await setReleaseSetting(t.db, {
+          adminId,
+          key,
+          status: value === null ? 'undecided' : 'test',
+          value,
+        });
+        await expect(direct(), `${key}=${String(value)}`).rejects.toMatchObject({
+          cause: { code: '23514', message: 'trial requires complete valid risk stages' },
+        });
+      }
+      await set(key, valid);
+    }
+    await set(reduce.key, 0);
+    await set(halt.key, 0);
+    await set(ratio.key, 0);
+    await expect(direct()).rejects.toBe(accepted);
+    expect(await readMarketMakerRuntime(t.db, marketId)).toEqual(before);
+  });
+
+  it.each(['ledger_failure', 'basis_change', 'hold', 'assets', 'stage', 'demotion'] as const)(
+    'rolls back approval, audit and quote cancellations on a later same-transaction conflict (%s)',
+    async (conflict) => {
+      const marketId = await open();
+      const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
+      if (risk.kind !== 'ready') throw new Error(risk.reason);
+      expect(await placeTestOrder(t.db, { marketId, ownerId: risk.ownerId })).toMatchObject({
+        order: { status: 'open' },
+      });
+      await exhaustRetries(marketId);
+      const request = await input(marketId);
+      const before = await readMarketMakerRuntime(t.db, marketId);
+      const funds = () =>
+        t.db.select().from(balances).where(eq(balances.accountId, risk.fundsAccountId));
+      const money = await funds();
+      await expect(
+        t.db.transaction(async (tx) => {
+          await approveMarketMakerTrial(tx, request);
+          expect(await tx.select().from(orders)).toMatchObject([{ status: 'cancelled' }]);
+          if (conflict === 'hold') {
+            const at = await clockTimestamp(tx);
+            const target = {
+              scope: 'market',
+              targetKey: `market:${marketId}`,
+              marketId,
+              userId: null,
+            } as const;
+            const [failure] = await tx
+              .insert(reconciliationResults)
+              .values({
+                ...target,
+                accountId: null,
+                source: 'manual',
+                actorId: null,
+                passed: false,
+                checkedAt: at,
+                ledgerCursor: 0,
+                findings: [{ code: 'account_balance', expected: '1', actual: '0' }],
+                facts: {},
+              })
+              .returning();
+            await tx
+              .insert(reconciliationHolds)
+              .values({ ...target, failureResultId: failure!.id, startedAt: at });
+          } else if (conflict === 'demotion') {
+            await tx.update(profiles).set({ role: 'user' }).where(eq(profiles.userId, adminId));
+          } else if (conflict === 'stage') {
+            await setReleaseSetting(tx as unknown as TestDb['db'], {
+              adminId,
+              key: MARKET_MAKER_STAGE_SETTINGS[0].key,
+              status: 'undecided',
+              value: null,
+            });
+          } else if (conflict === 'assets') {
+            // Preserve the ledger total but invent a lock with no supporting order.
+            await tx
+              .update(balances)
+              .set({
+                availableCoin: sql`${balances.availableCoin}-1`,
+                lockedCoin: sql`${balances.lockedCoin}+1`,
+              })
+              .where(eq(balances.accountId, risk.fundsAccountId));
+          } else {
+            await createMarketPause(tx as unknown as TestDb['db'], {
+              marketId,
+              by: adminId,
+              reason: conflict,
+            });
+          }
+          await tx.execute(sql`SET CONSTRAINTS market_maker_trial_applied IMMEDIATE`);
+        }),
+      ).rejects.toMatchObject({
+        cause: {
+          code: '23514',
+          message: 'trial requires an eligible market, administrator and stages at commit',
+        },
+      });
+      expect(await readMarketMakerRuntime(t.db, marketId)).toEqual(before);
+      expect(await funds()).toEqual(money);
+      expect(await t.db.select().from(orders)).toMatchObject([{ status: 'open' }]);
+      expect(await t.db.select().from(events)).toEqual([]);
+      expect(
+        await t.db
+          .select()
+          .from(adminActions)
+          .where(eq(adminActions.type, 'market_maker_trial_approve')),
+      ).toEqual([]);
+    },
+  );
   it('refuses and rolls back the audit if the trial event insert waits past close', async () => {
     const marketId = await open();
     await enter(marketId);
@@ -218,19 +402,7 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
   });
   it('requires a new decision after each actual retry stop or resolved ledger failure', async () => {
     const marketId = await open();
-    const r = (await readMarketMakerRuntime(t.db, marketId))!;
-    await t.db.transaction((tx) =>
-      recordMarketMakerRun(tx, {
-        marketId,
-        generation: r.generation,
-        controlGeneration: r.controlGeneration,
-        startedAt: r.createdAt,
-        outcome: 'error',
-        reason: 'runtime_error',
-        error: 'failed',
-        retryExhausted: true,
-      }),
-    );
+    await exhaustRetries(marketId);
     const first = await input(marketId);
     await expect(resume(first)).rejects.toMatchObject({ code: 'state' });
     await approve(first);

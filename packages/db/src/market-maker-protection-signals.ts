@@ -138,19 +138,23 @@ export function currentMakerLossWindows(reader: WindowReader, ids: readonly stri
   // folds the active flow into the existing one-statement book projection.
   const incoming = isMarketMakerTypeSql(fills.incomingAccountType);
   const flow = sql<{
-    seconds: number;
-    minQty: number;
-    biasBp: number;
-    groups: Array<Omit<MakerFlowGroup, 'qty'> & { qty: string }>;
+    seconds: ReleaseSettingState;
+    minQty: ReleaseSettingState;
+    biasBp: ReleaseSettingState;
+    groups: Array<Omit<MakerFlowGroup, 'qty'> & { qty: string }> | null;
   } | null>`CASE WHEN
-       ${marketLiquidityVersions.m15Rules} AND ${seconds.value} IS NOT NULL AND ${minimum.value} IS NOT NULL AND ${bias.value} IS NOT NULL
-    THEN jsonb_build_object('seconds',${seconds.value}::jsonb,'minQty',${minimum.value}::jsonb,'biasBp',${bias.value}::jsonb,
-    'groups',(SELECT jsonb_agg(g) FROM (SELECT ${fills.outcome} AS outcome, ${fills.side} AS side,
+       ${marketLiquidityVersions.m15Rules}
+    THEN jsonb_build_object(
+      'seconds',jsonb_build_object('status',coalesce(${seconds.status},'undecided'),'value',${seconds.value}::jsonb),
+      'minQty',jsonb_build_object('status',coalesce(${minimum.status},'undecided'),'value',${minimum.value}::jsonb),
+      'biasBp',jsonb_build_object('status',coalesce(${bias.status},'undecided'),'value',${bias.value}::jsonb),
+    'groups',CASE WHEN ${seconds.value}::jsonb BETWEEN '1'::jsonb AND '2147483647'::jsonb
+      AND ${minimum.value} IS NOT NULL AND ${bias.value} IS NOT NULL THEN (SELECT jsonb_agg(g) FROM (SELECT ${fills.outcome} AS outcome, ${fills.side} AS side,
         ${incoming} AS "makerIncoming",sum(${fills.qty})::text AS qty
       FROM ${fills} WHERE ${fills.marketId}=${markets.id} AND ${fills.createdAt}<=to_timestamp(${clock.ms}/1000.0)
-        AND ${fills.createdAt}>to_timestamp(${clock.ms}/1000.0)-${seconds.value}::int*interval '1 second'
+        AND ${fills.createdAt}>to_timestamp(${clock.ms}/1000.0)-${seconds.value}::numeric*interval '1 second'
         AND (${incoming} OR ${isMarketMakerTypeSql(fills.restingAccountType)})
-      GROUP BY ${fills.outcome},${fills.side},${fills.incomingAccountType}) g)) END`.as(
+      GROUP BY ${fills.outcome},${fills.side},${fills.incomingAccountType}) g) END) END`.as(
     'signal_flow',
   );
   return reader
@@ -185,15 +189,29 @@ export function currentMakerLossWindows(reader: WindowReader, ids: readonly stri
 export type CurrentMakerLossWindow = Awaited<ReturnType<typeof currentMakerLossWindows>>[number];
 
 export function publicLossDeadline(before: BotBook, row: CurrentMakerLossWindow) {
-  if (
-    row.flow?.groups &&
-    hasMakerFlowBias(
-      row.flow.groups.map((g) => ({ ...g, qty: BigInt(g.qty) })),
-      row.flow.minQty,
-      row.flow.biasBp,
+  if (row.flow) {
+    // Validate even an incomplete policy and even an empty window. The
+    // SQL range only bounds the scan until the registry validates values.
+    const seconds = readReleaseSetting(
+      RELEASE_SETTINGS,
+      settings.windowSeconds,
+      row.flow.seconds,
+    ).value;
+    const minimum = readReleaseSetting(RELEASE_SETTINGS, settings.minQty, row.flow.minQty).value;
+    const bias = readReleaseSetting(RELEASE_SETTINGS, settings.biasBp, row.flow.biasBp).value;
+    if (
+      seconds &&
+      minimum &&
+      bias &&
+      row.flow.groups &&
+      hasMakerFlowBias(
+        row.flow.groups.map((g) => ({ ...g, qty: BigInt(g.qty) })),
+        minimum,
+        bias,
+      )
     )
-  )
-    return 0;
+      return 0;
+  }
   if (!row.since || !row.lossStatus || !row.holdStatus) return null;
   const threshold = readReleaseSetting(RELEASE_SETTINGS, settings.lossCoin, {
     status: row.lossStatus,
@@ -273,7 +291,7 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
-  const result = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+  const result = await writeProtectionBeforeClose(tx, marketId, 'event', (savepoint) =>
     enterMarketMakerProtection(
       savepoint,
       {
@@ -294,21 +312,25 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   return result;
 }
 
-/** The event trigger checks the database clock again after any waits.
+/** Event and observation triggers check the database clock again after any waits.
  * Only translate that rejection, and only after confirming close outside the savepoint. */
 export async function writeProtectionBeforeClose<T>(
   tx: Tx,
   marketId: string,
+  kind: 'event' | 'expansion',
   write: (savepoint: Tx) => Promise<T>,
 ): Promise<T | null> {
   return tx.transaction(write).catch(async (error: unknown) => {
     const cause = error instanceof Error ? error.cause : null;
+    const rejection =
+      kind === 'event'
+        ? 'protection requires an open M15 market at the current version and control generation'
+        : 'expansion requires an observed pass and fresh approval';
     if (
       cause instanceof Error &&
       'code' in cause &&
       cause.code === '23514' &&
-      cause.message ===
-        'protection requires an open M15 market at the current version and control generation'
+      cause.message === rejection
     ) {
       const [market] = await tx
         .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
@@ -431,8 +453,22 @@ export function checkMarketMakerProtection(db: Db, marketId: string) {
   });
 }
 
-/** Expansion cannot jump ahead of a delayed signal tick. */
-export async function trialSignalPending(tx: Tx, marketId: string, book: BotBook) {
+/** #421. Under the market lock, stabilize even a first decision on missing
+ * protection keys before assigning the instant used for both signals and the audit. */
+export async function trialExpansionSignal(tx: Tx, marketId: string, book: BotBook) {
+  const keys = Object.values(settings)
+    .map(({ key }) => key)
+    .sort();
+  for (const key of keys)
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`release_setting:${key}`}::text))`,
+    );
+  await tx
+    .select({ key: releaseSettings.key })
+    .from(releaseSettings)
+    .where(inArray(releaseSettings.key, keys))
+    .orderBy(releaseSettings.key)
+    .for('share');
   const { flow, loss } = await policyOf(tx, RELEASE_SETTINGS);
   const [row] = loss
     ? await tx
@@ -440,10 +476,10 @@ export async function trialSignalPending(tx: Tx, marketId: string, book: BotBook
         .from(windows)
         .where(and(eq(windows.marketId, marketId), samePolicy(loss)))
     : [];
-  const at = await clockTimestamp(tx);
+  const performedAt = await clockTimestamp(tx);
   const deadline = row && loss ? lossDeadline(book, row.since, loss) : null;
-  return (
-    (deadline != null && at.getTime() >= deadline) ||
-    (!!flow && (await biasedMarkets(tx, [marketId], at, flow)).length > 0)
-  );
+  const pending =
+    (deadline != null && performedAt.getTime() >= deadline) ||
+    (!!flow && (await biasedMarkets(tx, [marketId], performedAt, flow)).length > 0);
+  return { performedAt, pending };
 }

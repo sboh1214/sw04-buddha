@@ -99,12 +99,37 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
+-- #420. The same three mandatory integer stages as resume (0073).
+-- Pin existing rows in key order. Missing/undecided values never qualify.
+CREATE FUNCTION market_maker_trial_stages_ready() RETURNS boolean
+LANGUAGE sql VOLATILE SET search_path=pg_catalog,public,pg_temp AS $$
+  WITH stages AS MATERIALIZED (
+    SELECT key, CASE WHEN jsonb_typeof(value)='number' THEN value::numeric END AS bp
+    FROM release_settings
+    WHERE key IN ('market_maker.reduce_at_bp','market_maker.halt_at_bp','market_maker.reduce_ratio_bp')
+    ORDER BY key FOR SHARE
+  )
+  SELECT EXISTS (
+    SELECT 1 FROM stages a, stages h, stages q
+    WHERE a.key='market_maker.reduce_at_bp' AND h.key='market_maker.halt_at_bp'
+      AND q.key='market_maker.reduce_ratio_bp'
+      AND a.bp=trunc(a.bp) AND h.bp=trunc(h.bp) AND q.bp=trunc(q.bp)
+      AND a.bp BETWEEN 0 AND 10000 AND h.bp BETWEEN a.bp AND 10000 AND q.bp BETWEEN 0 AND 5000
+  )
+$$;
+--> statement-breakpoint
 CREATE OR REPLACE FUNCTION market_maker_protection_events_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE prior market_maker_protection_events%ROWTYPE; r market_maker_runtime%ROWTYPE;
         v market_liquidity_versions%ROWTYPE; k text; started integer;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtext(NEW.market_id::text));
+  IF NEW.state='trial' THEN
+    PERFORM pg_advisory_xact_lock_shared(hashtext('buddha:admin_roles'));
+    IF NOT market_maker_trial_stages_ready() THEN
+      RAISE EXCEPTION 'trial requires complete valid risk stages' USING ERRCODE='check_violation';
+    END IF;
+  END IF;
   SELECT * INTO prior FROM market_maker_protection_events
     WHERE market_id=NEW.market_id ORDER BY id DESC LIMIT 1;
   SELECT * INTO r FROM market_maker_runtime WHERE market_id=NEW.market_id;
@@ -249,6 +274,18 @@ $$;
 CREATE FUNCTION market_maker_trial_applied() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 BEGIN
+  -- Like 0073, reject a conflicting later statement in this transaction.
+  -- The event guard already checked the live clock at the decision.
+  IF NOT EXISTS (SELECT 1 FROM markets m WHERE m.id=NEW.market_id
+       AND m.status='open' AND m.close_at>NEW.created_at AND m.opened_liquidity_version IS NOT NULL
+       AND m.current_liquidity_version=NEW.liquidity_version)
+    OR NOT EXISTS (SELECT 1 FROM admin_actions a JOIN profiles p ON p.user_id=a.admin_id
+       WHERE a.id=NEW.trial_action_id AND p.role='admin' AND p.closed_at IS NULL)
+    OR market_maker_control_held(NEW.market_id)
+    OR market_maker_control_assets_valid(NEW.market_id) IS NOT TRUE
+    OR NOT market_maker_trial_stages_ready() THEN
+    RAISE EXCEPTION 'trial requires an eligible market, administrator and stages at commit' USING ERRCODE='check_violation';
+  END IF;
   IF NOT EXISTS(SELECT 1 FROM market_maker_runtime r WHERE r.market_id=NEW.market_id
       AND r.desired_enabled AND r.generation=NEW.trial_generation
       AND r.control_generation=NEW.control_generation AND r.updated_at=NEW.created_at
@@ -265,3 +302,5 @@ CREATE CONSTRAINT TRIGGER market_maker_trial_applied AFTER INSERT ON market_make
   EXECUTE FUNCTION market_maker_trial_applied();
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION market_maker_trial_applied() FROM PUBLIC, buddha_app;
+--> statement-breakpoint
+CREATE INDEX "fills_maker_market_id_id_idx" ON "fills" USING btree ("market_id","id") WHERE "fills"."incoming_account_type" = 'market_maker' OR "fills"."resting_account_type" = 'market_maker';

@@ -140,7 +140,7 @@ export class MarketMakerControlService {
     marketId: string,
     body: ApproveMarketMakerTrialBody,
   ): Promise<AdminMarketMaker> {
-    return this.trialTransition(marketId, (tx) =>
+    return this.trialTransition(adminId, marketId, (tx) =>
       approveMarketMakerTrial(tx, {
         adminId,
         marketId,
@@ -156,7 +156,7 @@ export class MarketMakerControlService {
     marketId: string,
     body: ExpandMarketMakerTrialBody,
   ): Promise<AdminMarketMaker> {
-    return this.trialTransition(marketId, (tx) =>
+    return this.trialTransition(adminId, marketId, (tx) =>
       expandMarketMakerTrial(tx, {
         adminId,
         marketId,
@@ -167,11 +167,14 @@ export class MarketMakerControlService {
     );
   }
   private async trialTransition(
+    adminId: string,
     marketId: string,
     transition: (tx: Tx) => ReturnType<typeof approveMarketMakerTrial>,
   ): Promise<AdminMarketMaker> {
     const { result, snapshot } = await this.mapped(() =>
       withTransactionRetry(this.db, async (tx) => {
+        await lockMarket(tx, marketId);
+        await this.current(tx, adminId);
         const result = await transition(tx);
         return { result, snapshot: await this.maker.readIn(tx, marketId) };
       }),

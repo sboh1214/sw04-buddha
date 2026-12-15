@@ -36,16 +36,22 @@ vi.mock('./market-review-dialogs', async (importOriginal) => {
     ),
   };
 });
-function draw(client: QueryClient, action: 'approve' | 'reject' | 'retract' = 'approve') {
+function draw(
+  client: QueryClient,
+  action: 'approve' | 'reject' | 'retract' = 'approve',
+  panel?: AdminMarketMaker['operation'],
+) {
   return renderToStaticMarkup(
     <ChakraProvider value={system}>
       <QueryClientProvider client={client}>
-        <ControlDecisionDialog
-          marketId={marketMaker.marketId}
-          id={makerControlRequest.id}
-          action={action}
-          onClose={() => undefined}
-        />
+        <CurrentMakerOperation.Provider value={panel}>
+          <ControlDecisionDialog
+            marketId={marketMaker.marketId}
+            id={makerControlRequest.id}
+            action={action}
+            onClose={() => undefined}
+          />
+        </CurrentMakerOperation.Provider>
       </QueryClientProvider>
     </ChakraProvider>,
   );
@@ -217,18 +223,25 @@ describe('control dialog read and stale boundaries', () => {
       ])
         expect(trialBaseChanged(maker, changed)).toBe(true);
     });
-    it('blocks approving an old ordinary resume when a trial is now required', () => {
+    it('blocks ordinary resume if either the panel or the fresh dialog requires a trial', () => {
       const client = new QueryClient();
       try {
         client.setQueryData(['me'], { id: 'admin-b' });
-        client.setQueryData(controlDetailKey('admin-b', maker.marketId, makerControlRequest.id), {
-          request: {
-            ...makerControlRequest,
-            payload: { ...makerControlRequest.payload, change: { action: 'resume' } },
-          },
-          marketMaker: maker,
-        });
+        const key = controlDetailKey('admin-b', maker.marketId, makerControlRequest.id);
+        const request = {
+          ...makerControlRequest,
+          payload: { ...makerControlRequest.payload, change: { action: 'resume' } },
+        };
+        const manual = { state: 'manual_stop', fault: null, trialRequired: false } as const;
+        client.setQueryData(key, { request, marketMaker: maker });
         expect(draw(client)).toContain(copy.makerControlsChanged);
+        expect(draw(client, 'approve', manual)).toContain(copy.makerControlsChanged);
+        client.setQueryData(key, {
+          request,
+          marketMaker: { ...maker, operation: manual },
+        });
+        expect(draw(client, 'approve', operation)).toContain(copy.makerControlsChanged);
+        expect(draw(client, 'approve', manual)).not.toContain(copy.makerControlsChanged);
       } finally {
         client.clear();
       }

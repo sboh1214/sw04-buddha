@@ -255,6 +255,21 @@ describe.skipIf(!hasTestDb())('directional protection from actual bot fills (#41
     await invariants();
   });
 
+  it('refuses the same malformed window on cards, public quotes and intake even without fills', async () => {
+    const bot = await open();
+    await placed({ ...bot, qty: 2, limitPriceCoin: 45 });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: settings.windowSeconds.key,
+      status: 'test',
+      value: 0,
+    });
+    const invalid = 'the stored value does not fit its schema';
+    await expect(readPublicBookSnapshot(t.db, bot.marketId)).rejects.toThrow(invalid);
+    await expect(readPublicBestAsks(t.db, [bot.marketId])).rejects.toThrow(invalid);
+    await expect(placed({ ...bot, qty: 1 })).rejects.toThrow(invalid);
+  });
+
   it('does not enter protection on an unmarked market', async () => {
     const { marketId, ownerId } = await open(false);
     await tradeOnce(t.db, marketId, { yesOwner: ownerId, noOwner: member, qty: 30 });

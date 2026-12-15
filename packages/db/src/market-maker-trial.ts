@@ -6,7 +6,7 @@ import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { assertMarketMakerControlAdmin, MarketMakerControlError } from './market-maker-control.js';
 import {
-  trialSignalPending,
+  trialExpansionSignal,
   writeProtectionBeforeClose,
 } from './market-maker-protection-signals.js';
 import { latestTrial } from './market-maker-trial-observation.js';
@@ -124,7 +124,7 @@ export async function approveMarketMakerTrial(tx: Tx, input: Decision & { incide
       createdAt: performedAt,
     })
     .returning({ id: adminActions.id });
-  const inserted = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+  const inserted = await writeProtectionBeforeClose(tx, marketId, 'event', (savepoint) =>
     savepoint.insert(marketMakerProtectionEvents).values({
       marketId,
       state: 'trial',
@@ -140,6 +140,19 @@ export async function approveMarketMakerTrial(tx: Tx, input: Decision & { incide
     }),
   );
   if (inserted === null) throw new MarketMakerControlError('close_passed');
+  await applyTrialDecision(tx, marketId, generation, controlGeneration, performedAt);
+  return { generation, bookChanged: risk.liveOrders.length > 0, performedAt };
+}
+
+/** M15-D23. Both approvals require a fresh crossing below and back above
+ * the loss threshold. Keep holdings and directional history intact. */
+async function applyTrialDecision(
+  tx: Tx,
+  marketId: string,
+  generation: bigint,
+  controlGeneration: bigint,
+  performedAt: Date,
+) {
   await tx.delete(marketMakerLossWindows).where(eq(marketMakerLossWindows.marketId, marketId));
   await tx
     .update(marketMakerRuntime)
@@ -152,11 +165,9 @@ export async function approveMarketMakerTrial(tx: Tx, input: Decision & { incide
       updatedAt: performedAt,
     })
     .where(eq(marketMakerRuntime.marketId, marketId));
-  return { generation, bookChanged: risk.liveOrders.length > 0, performedAt };
 }
 
-/** #421. The last successful trial remains capped until this separate
- * decision. Neither positions nor outstanding orders nor loss timers reset. */
+/** #421. The last successful trial remains capped until this separate decision. */
 export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
   const { marketId, adminId, baseVersion, baseControlGeneration } = input;
   const { runtime, market, evidence, risk, reason } = await verifyTrialDecision(tx, input);
@@ -169,9 +180,9 @@ export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
     risk.trialRemainingQty === undefined
   )
     throw new MarketMakerControlError('state');
-  if (await trialSignalPending(tx, marketId, risk.book)) throw new MarketMakerControlError('state');
-  const performedAt = await clockTimestamp(tx);
+  const { performedAt, pending } = await trialExpansionSignal(tx, marketId, risk.book);
   if (market.closeAt <= performedAt) throw new MarketMakerControlError('close_passed');
+  if (pending) throw new MarketMakerControlError('state');
   const generation = runtime.generation + 1n,
     controlGeneration = runtime.controlGeneration + 1n;
   const [action] = await tx
@@ -185,24 +196,17 @@ export async function expandMarketMakerTrial(tx: Tx, input: Decision) {
       createdAt: performedAt,
     })
     .returning({ id: adminActions.id });
-  await tx
-    .update(marketMakerTrialObservations)
-    .set({
-      expansionActionId: action!.id,
-      expansionGeneration: generation,
-      expansionControlGeneration: controlGeneration,
-    })
-    .where(eq(marketMakerTrialObservations.trialId, trial.id));
-  await tx
-    .update(marketMakerRuntime)
-    .set({
-      controlGeneration,
-      generation,
-      desiredEnabled: true,
-      state: 'waiting',
-      reason: null,
-      updatedAt: performedAt,
-    })
-    .where(eq(marketMakerRuntime.marketId, marketId));
+  const expanded = await writeProtectionBeforeClose(tx, marketId, 'expansion', (savepoint) =>
+    savepoint
+      .update(marketMakerTrialObservations)
+      .set({
+        expansionActionId: action!.id,
+        expansionGeneration: generation,
+        expansionControlGeneration: controlGeneration,
+      })
+      .where(eq(marketMakerTrialObservations.trialId, trial.id)),
+  );
+  if (expanded === null) throw new MarketMakerControlError('close_passed');
+  await applyTrialDecision(tx, marketId, generation, controlGeneration, performedAt);
   return { generation, bookChanged: false, performedAt };
 }

@@ -556,12 +556,15 @@ export function ControlDecisionDialog({
   if (!pinned && query.data) setPinned(query.data.request);
   const request = pinned;
   const latest = query.data?.request;
-  const operation = useContext(CurrentMakerOperation) ?? query.data?.marketMaker.operation;
+  // The panel and the decision dialog poll independently. A new incident
+  // can require a trial without changing either control or liquidity version.
+  const panelOperation = useContext(CurrentMakerOperation);
   const stale =
     !!request &&
     !!query.data &&
     (controlBaseChanged(query.data.marketMaker, request.payload) ||
-      (request.payload.change.action === 'resume' && !!operation?.trialRequired));
+      (request.payload.change.action === 'resume' &&
+        (panelOperation?.trialRequired || !!query.data.marketMaker.operation?.trialRequired)));
   const changed =
     !!request && !!latest && (request.id !== latest.id || latest.status !== 'pending');
   const standing = request ? controlStanding(request, operator) : null;
