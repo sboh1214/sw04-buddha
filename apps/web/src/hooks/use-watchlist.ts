@@ -3,7 +3,6 @@
 import {
   type InfiniteData,
   useInfiniteQuery,
-  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -11,6 +10,7 @@ import {
   type QueryKey,
   type QueryState,
 } from '@tanstack/react-query';
+import { useMemo, useSyncExternalStore } from 'react';
 import {
   type Me,
   type PriceAlertRule,
@@ -33,6 +33,7 @@ import {
 } from '@/lib/market-keys';
 import { restartQueries } from '@/lib/query-client';
 import { useSession } from '@/lib/use-session';
+import { beginWatchPress, finishWatchPress, watchPressesOnTheWire } from '@/lib/watch-presses';
 import { ME_QUERY_KEY } from './use-me';
 
 /**
@@ -77,9 +78,16 @@ export function watchlistInfiniteQueryOptions(
 ) {
   return {
     queryKey: watchlistPagesKey(filters),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<WatchlistPage> => {
+    queryFn: async ({
+      pageParam,
+      signal,
+    }: {
+      pageParam: string | undefined;
+      signal: AbortSignal;
+    }): Promise<WatchlistPage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/me/watchlist', {
+          signal,
           params: {
             query: {
               ...(filters.status === undefined ? {} : { status: filters.status }),
@@ -192,29 +200,46 @@ function restoreRead(
   });
 }
 
-/** A confirmed unwatch deletes the row and its price alert. A failed
- * refresh must leave neither on the MY tab, preview or filtered home.
- * Pages are shared across accounts, so check their owner again after
- * cancelling any pre-write reads that could restore the deleted row. */
-async function removeWatchlistRow(
-  client: QueryClient,
-  { marketId, expectedAccountId }: WatchVariables,
-) {
-  const current = () => client.getQueryData<Me>(ME_QUERY_KEY)?.id === expectedAccountId;
-  if (!current()) return;
-  await client.cancelQueries({ queryKey: WATCHLIST_PAGES_KEY });
-  if (!current()) return;
-  const id = marketId.toLowerCase();
-  client.setQueriesData<InfiniteData<WatchlistPage>>({ queryKey: WATCHLIST_PAGES_KEY }, (held) => {
-    if (!held) return;
-    let changed = false;
-    const pages = held.pages.map((page) => {
-      if (!page.items.some((row) => row.id === id)) return page;
-      changed = true;
-      return { ...page, items: page.items.filter((row) => row.id !== id) };
-    });
-    return changed ? { ...held, pages } : undefined;
+function withoutWatch(held: InfiniteData<WatchlistPage>, id: string) {
+  let changed = false;
+  const pages = held.pages.map((page) => {
+    if (!page.items.some((row) => row.id === id)) return page;
+    changed = true;
+    return { ...page, items: page.items.filter((row) => row.id !== id) };
   });
+  return changed ? { ...held, pages } : held;
+}
+
+/**
+ * Fence pre-write reads even on inactive lists. Cancel an ordinary refresh
+ * before invalidating it, retaining live data: cancel's default rollback
+ * predates direct socket setState patches. A 더 보기 instead owns a requested
+ * page. Keep that read and remove a confirmed unwatch again from the old
+ * pages it carries forward. Never resume work on a replaced account or query.
+ */
+async function holdWatchlistPages(client: QueryClient, variables: WatchVariables, remove: boolean) {
+  const owner = () => client.getQueryData<Me>(ME_QUERY_KEY)?.id;
+  if (owner() === undefined) {
+    await client.invalidateQueries({ queryKey: WATCHLIST_PAGES_KEY, refetchType: 'none' });
+    return;
+  }
+  const cache = client.getQueryCache();
+  const id = variables.marketId.toLowerCase();
+  await Promise.all(
+    cache.findAll({ queryKey: WATCHLIST_PAGES_KEY }).map(async (query) => {
+      while (owner() === variables.expectedAccountId && cache.get(query.queryHash) === query) {
+        const { fetchStatus, fetchMeta } = query.state;
+        const held = query.state.data as InfiniteData<WatchlistPage> | undefined;
+        const more = fetchStatus !== 'idle' && fetchMeta?.fetchMore ? query.promise : undefined;
+        if (fetchStatus !== 'idle' && !more) void query.cancel({ revert: true });
+        const data = remove && held ? withoutWatch(held, id) : held;
+        if (data !== query.state.data) query.setState({ data });
+        query.invalidate();
+        if (!more) return;
+        await more.catch(() => undefined);
+      }
+    }),
+  );
 }
 
 /**
@@ -251,13 +276,11 @@ export function updateWatchOptions(
   // into the detail or touch another account's stars.
   const setStar = (variables: WatchVariables, data: CardWatch) =>
     queryClient.setQueriesData<CardWatch>({ queryKey: cardKey(variables), exact: true }, data);
-  const settle = async (variables: WatchVariables) => {
+  const settle = async (variables: WatchVariables, remove: boolean) => {
     const owner = queryClient.getQueryData<Me>(ME_QUERY_KEY)?.id;
     if (owner !== undefined && owner !== variables.expectedAccountId) return;
     await Promise.all([
-      owner === undefined
-        ? queryClient.invalidateQueries({ queryKey: WATCHLIST_PAGES_KEY, refetchType: 'none' })
-        : restartQueries(queryClient, WATCHLIST_PAGES_KEY),
+      holdWatchlistPages(queryClient, variables, remove),
       queryClient.invalidateQueries({ queryKey: keyOf(variables), exact: true }),
     ]);
   };
@@ -265,6 +288,7 @@ export function updateWatchOptions(
     mutationKey: WATCH_MUTATION_KEY,
     mutationFn: put,
     onMutate: async (variables: WatchVariables): Promise<WatchSnapshot> => {
+      beginWatchPress(queryClient, variables);
       const key = keyOf(variables);
       const star = cardKey(variables);
       await Promise.all([
@@ -286,8 +310,7 @@ export function updateWatchOptions(
       await queryClient.cancelQueries({ queryKey: cardKey(variables), exact: true });
       setStar(variables, { watched: state.watched });
       queryClient.setQueryData<WatchState>(keyOf(variables), state);
-      if (!state.watched) await removeWatchlistRow(queryClient, variables);
-      await settle(variables);
+      await settle(variables, !state.watched);
     },
     onError: async (
       error: Error,
@@ -308,7 +331,24 @@ export function updateWatchOptions(
         onSessionChanged();
         return;
       }
-      await Promise.all([settle(variables), restartQueries(queryClient, cardKey(variables))]);
+      await Promise.all([
+        settle(variables, false),
+        restartQueries(queryClient, cardKey(variables)),
+      ]);
+    },
+    onSettled: async (
+      _state: WatchState | undefined,
+      error: Error | null,
+      variables: WatchVariables,
+    ) => {
+      const owner = queryClient.getQueryData<Me>(ME_QUERY_KEY)?.id;
+      const current = owner === variables.expectedAccountId && !isForAnotherAccount(error);
+      if (finishWatchPress(queryClient, variables) && current) {
+        await queryClient.invalidateQueries(
+          { queryKey: WATCHLIST_PAGES_KEY },
+          { cancelRefetch: false },
+        );
+      }
     },
   };
 }
@@ -452,17 +492,10 @@ export function usePriceAlert() {
  * a component apart from the switch — so the switch waits for it (`priceAlertView`'s `saving`).
  */
 export function useWatchPressPending(marketId: string, accountId?: string): boolean {
-  const id = marketId.toLowerCase();
-  return (
-    useIsMutating({
-      mutationKey: WATCH_MUTATION_KEY,
-      predicate: (mutation) => {
-        const press = mutation.state.variables as Partial<WatchVariables> | undefined;
-        return (
-          press?.marketId?.toLowerCase() === id &&
-          (accountId === undefined || press.expectedAccountId === accountId)
-        );
-      },
-    }) > 0
+  const client = useQueryClient();
+  const presses = useMemo(
+    () => watchPressesOnTheWire(client, marketId, accountId),
+    [client, marketId, accountId],
   );
+  return useSyncExternalStore(presses.subscribe, presses.pending, () => false);
 }
