@@ -21,6 +21,7 @@ import { CoreRules, MarketExplanations } from '@/components/market/core-rules';
 import { RulesSection } from '@/components/market/rules-section';
 import { copy } from '@/copy';
 import { useAdminMarket } from '@/hooks/use-admin-markets';
+import { issueDetailPath } from '@/lib/admin-issues';
 import { adminMarketPath } from '@/lib/admin-operations';
 import { type AdminMarket, isApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -143,6 +144,16 @@ export function ReviewScreenBody({
               {copy.adminMarketReviewScreenDetail}
             </NextLink>
           </ChakraLink>
+          {market.generatedDraft && (
+            <ChakraLink asChild fontSize="sm" colorPalette="brand" color="colorPalette.fg">
+              <NextLink
+                href={issueDetailPath(market.generatedDraft.issueId)}
+                data-testid="market-review-screen-issue-link"
+              >
+                {copy.adminIssueDetail}
+              </NextLink>
+            </ChakraLink>
+          )}
         </HStack>
         <Text fontSize="sm" color="fg.muted" fontFamily="mono">
           {market.slug}

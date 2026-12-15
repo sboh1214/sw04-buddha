@@ -43,6 +43,7 @@ const menuLinks = (nav: readonly AdminNavArea[] = ADMIN_NAV) => nav.flatMap(link
  */
 const REACHED_FROM: Readonly<Record<string, string>> = {
   '/admin/fills/[id]': '/admin/fill-classifications',
+  '/admin/issues/[id]': '/admin/issues',
   '/admin/markets/[id]': '/admin/markets',
   '/admin/markets/[id]/work-history': '/admin/markets/[id]',
   '/admin/markets/reviews/[id]': '/admin/markets/reviews',

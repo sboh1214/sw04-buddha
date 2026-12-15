@@ -47,6 +47,38 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
     vi.restoreAllMocks();
   });
 
+  it('deduplicates urgent requests by id and sends only that id on a separate queue (#443)', async () => {
+    const urgent = new Queue('urgent', { connection: inspector });
+    const requestId = randomUUID();
+    const jobId = `issue.urgent.${requestId}`;
+    try {
+      await jobs.enqueueUrgentIssue(requestId.toUpperCase());
+      await jobs.enqueueUrgentIssue(requestId);
+      const job = await urgent.getJob(jobId);
+      expect(job?.name).toBe(JOB_NAMES.urgentIssue);
+      expect(job?.data).toEqual({ requestId });
+      expect(job?.opts).toMatchObject({
+        jobId,
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+      });
+      expect((await urgent.getWaiting()).filter((item) => item.id === jobId)).toHaveLength(1);
+    } finally {
+      await urgent.remove(jobId);
+      await urgent.close();
+    }
+  });
+
+  it('never passes invalid input or Redis error details to the urgent request caller', async () => {
+    const add = vi.spyOn(Queue.prototype, 'add').mockRejectedValue(new Error('secret'));
+    await expect(jobs.enqueueUrgentIssue('secret')).rejects.toThrow(/^Invalid urgent request ID$/);
+    expect(add).not.toHaveBeenCalled();
+    await expect(jobs.enqueueUrgentIssue(randomUUID())).rejects.toThrow(
+      /^Could not enqueue urgent issue$/,
+    );
+  });
+
   it('queues only a manual validation run ID and deduplicates explicit requeues', async () => {
     const generation = new Queue('generation', { connection: inspector });
     const runId = randomUUID();

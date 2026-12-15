@@ -219,6 +219,18 @@ export const MARKET_JUDGEMENT_INCIDENTS_ANCHOR = 'market-judgement-incidents';
  */
 export const MARKET_MAKER_RECALL_ANCHOR = 'market-maker-recall';
 
+// Issue review (#443) uses the market's existing panels. Until the market closes,
+// judgement review goes to its rule and source list, where YES and NO can be checked.
+export const MARKET_PAUSE_ANCHOR = 'market-pause';
+export const MARKET_JUDGEMENT_ANCHOR = 'market-judgement';
+
+export function adminMarketIssuePath(
+  id: string,
+  anchor: typeof MARKET_PAUSE_ANCHOR | typeof MARKET_JUDGEMENT_ANCHOR,
+): Route {
+  return `${adminMarketPath(id)}#${anchor}` as Route;
+}
+
 /**
  * The `scrollMarginTop` the anchors above carry (Chakra spacing 20 = 80px): a scroll to them
  * stops below the sticky header — row 1 and its rule, 65px on admin screens (`HEADER_HEIGHT_PX`'s

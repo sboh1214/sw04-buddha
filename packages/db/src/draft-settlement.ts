@@ -17,7 +17,7 @@ import type { Db } from './client.js';
 import { draftSlotAvailable, lockDraftSource, readDraftCategories } from './draft-admission.js';
 import { clockTimestamp } from './tx-helpers.js';
 import { currentIssueDraft } from './issue-drafts.js';
-import { issueEligibleForDraft, lockIssue } from './issue-queue.js';
+import { lockIssue, readIssueQueue } from './issue-queue.js';
 import { rememberMatchingQuestions } from './issue-stages.js';
 import { similarMarketIds } from './market-candidates.js';
 import { getReleaseSetting } from './release-settings.js';
@@ -53,7 +53,7 @@ export async function finishIssueDraft(
   if (!receipt || receipt.attempt.marketId !== null) return false;
   const { attempt, fake } = receipt;
   const parsed = issueDraftCandidateSchema.safeParse(value);
-  const source = parsed.success ? await lockDraftSource(tx, attempt) : null;
+  const source = parsed.success ? await lockDraftSource(tx, attempt, 'settlement') : null;
   await lockIssue(tx, attempt.issueId);
   const previous = await currentIssueDraft(tx, attempt.issueId);
   if (
@@ -108,16 +108,23 @@ export async function finishIssueDraft(
   if (
     Date.parse(closeAt) <= now.getTime() ||
     timeRuleViolations(times, leadCloseGapMinutes ?? 0).length ||
-    !(await draftSlotAvailable(tx, now, fake, runId)) ||
-    !(await issueEligibleForDraft(tx, attempt.issueId))
+    !(await draftSlotAvailable(tx, now, fake, runId))
   )
     return fail();
+  const [issue] = await readIssueQueue(tx, attempt.issueId);
+  if (!issue?.eligible) return fail();
   if (
-    await rememberMatchingQuestions(tx, attempt.issueId, {
-      title: candidate.title,
-      yesCondition: candidate.yesCondition,
-      eventDeadline: new Date(candidate.eventDeadline),
-    })
+    await rememberMatchingQuestions(
+      tx,
+      attempt.issueId,
+      {
+        title: candidate.title,
+        yesCondition: candidate.yesCondition,
+        eventDeadline: new Date(candidate.eventDeadline),
+      },
+      null,
+      { runId, marketIds: issue.stageReview.sameQuestionMarketIds },
+    )
   )
     return fail();
   const { item, actor } = source;

@@ -48,12 +48,14 @@
 --                   source_article_approvals: no UPDATE;
 --                   market_semantic_reviews: no UPDATE or DELETE;
 --                   issue_draft_runs: no DELETE, UPDATE limited to settlement, tags and lifecycle;
---                   issue_question_candidates, issue_stage_decisions: no UPDATE or DELETE)
+--                   issue_question_candidates, issue_stage_decisions,
+--                   issue_draft_match_blocks, issue_question_dismissals, urgent_issue_results: no UPDATE or DELETE;
+--                   urgent_issue_requests: lifecycle columns only, no DELETE)
 --                   are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108, 0109),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -191,4 +193,6 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- 0106 (#440: market_semantic_reviews: UPDATE, DELETE). Each authorization names one version (ADR-0245).
 -- 0107 (#441: issue_draft_runs: DELETE, UPDATE except completion, tags and lifecycle). ADR-0246.
 -- 0108 (#442: issue_question_candidates, issue_stage_decisions: UPDATE, DELETE). ADR-0247.
+-- 0109 (#443: issue_draft_match_blocks, issue_question_dismissals, urgent_issue_results, urgent_issue_requests:
+-- UPDATE, DELETE; urgent_issue_requests grants only input/claim/completion updates). ADR-0248.
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

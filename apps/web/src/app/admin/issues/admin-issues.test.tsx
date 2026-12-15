@@ -1,4 +1,11 @@
-import { type AdminIssueQueue, type FeedReview, type IssueSummary } from '@buddha/shared';
+import {
+  type AdminIssueDetail,
+  type AdminIssueQueue,
+  type FeedReview,
+  type IssueSummary,
+  type UrgentIssueRequest,
+  URGENT_ISSUE_REASONS,
+} from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { type ConfirmDialogProps } from '@/components/ui/confirm-dialog';
 import { copy } from '@/copy';
@@ -9,8 +16,13 @@ import {
   classificationLabel,
   evidenceHref,
   issueFailure,
+  issueDetailKey,
   issueQueueKey,
   issueRequest,
+  urgentIssuesKey,
+  urgentCompletionTracker,
+  urgentPollDelay,
+  URGENT_REASON_LABEL,
 } from '@/lib/admin-issues';
 import { ApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -73,6 +85,35 @@ const feed: FeedReview = {
   approvalId: null,
 };
 const queue: AdminIssueQueue = { issues: [issue], feeds: [feed], hasMore: false };
+const candidate = { id: 'bb9efe70-929a-48c2-a03e-ed71fcefa0b6', title: '교육부가 일정을 바꿀까?' };
+const pending: UrgentIssueRequest = {
+  id: '97040979-b2ab-48ee-be31-f017ba71111d',
+  kind: 'keyword',
+  createdAt: issue.latestAt,
+  status: 'running',
+  reason: null,
+  results: [],
+};
+const complete: UrgentIssueRequest = {
+  ...pending,
+  status: 'finished',
+  results: [{ issueId: id, title: issue.title, generatedMarketId: null, reason: 'same_question' }],
+};
+const detail: AdminIssueDetail = {
+  issue: {
+    ...issue,
+    urgent: true,
+    stageReview: {
+      ...issue.stageReview,
+      stage: 'considering',
+      decisionId: item.id,
+      sameQuestionMarketIds: [candidate.id],
+    },
+    evidence: [{ ...item, sourceName: '관리자 입력' }],
+  },
+  candidates: [candidate],
+  requests: [complete],
+};
 const decision = (action: IssueAction, current = true) =>
   renderWithQueries(
     <IssueDecision
@@ -241,6 +282,213 @@ describe('admin issue queue (#439)', () => {
     ]) {
       expect(evidenceHref(url)).toBeUndefined();
     }
+  });
+});
+
+describe('urgent requests and issue details (#443)', () => {
+  const recentKey = urgentIssuesKey(me.id);
+  const detailKey = issueDetailKey(me.id, id);
+  const drawDetail = (data = detail) =>
+    renderWithQueries(<AdminIssues id={id.toUpperCase()} />, [
+      [ME_QUERY_KEY, me],
+      [detailKey, data],
+    ]);
+  const stage: IssueAction = { kind: 'stage', issue: detail.issue };
+  const dismiss: IssueAction = { kind: 'dismiss', issue: detail.issue, candidate };
+  const reason = '새로 발표한 일정은 다른 시험입니다.';
+  const choice = { stage: 'considering', known: 'no' };
+
+  it('links to details and polls active requests only', () => {
+    const html = renderWithQueries(<AdminIssues />, [
+      [ME_QUERY_KEY, me],
+      [key, queue],
+      [recentKey, { requests: [pending] }],
+    ]);
+    expect(byTestId(html, 'issue-detail-' + id)?.attributes.href).toBe('/admin/issues/' + id);
+    expect(byTestId(html, 'urgent-request-' + pending.id)?.text).toContain(copy.adminIssueRunning);
+    expect(byTestId(html, 'urgent-send')?.attributes.disabled).toBe('');
+    expect(html).toContain(copy.adminIssuePrivacy);
+    expect(urgentPollDelay([complete, pending])).toBe(3000);
+    expect(urgentPollDelay([{ ...pending, status: 'queued' }])).toBe(3000);
+    expect(urgentPollDelay([complete, { ...pending, status: 'failed' }])).toBe(false);
+    expect(urgentPollDelay()).toBe(false);
+  });
+
+  it('refreshes after a completion on the first replacement read, without waiting for a poll', () => {
+    const tracker = urgentCompletionTracker();
+    tracker.submitting(); // Initial history GET is still pending and will be cancelled.
+    const fast = {
+      ...complete,
+      results: [{ ...complete.results[0]!, reason: 'not_approved' as const }],
+    };
+    expect(urgentPollDelay([fast])).toBe(false);
+    expect(tracker.hasNewCompletion([fast])).toBe(true);
+    expect(tracker.hasNewCompletion([fast])).toBe(false);
+    const html = drawDetail({ ...detail, requests: [fast] });
+    expect(byTestId(html, 'urgent-result-' + id)?.text).toContain(copy.adminIssueNoApprovedArticle);
+  });
+
+  it('ignores historical completions and refreshes once after an active request completes', () => {
+    const tracker = urgentCompletionTracker();
+    const old = { ...complete, id: item.id };
+    expect(tracker.hasNewCompletion([old])).toBe(false);
+    tracker.submitting();
+    expect(tracker.hasNewCompletion([pending, old])).toBe(false);
+    expect(tracker.hasNewCompletion([complete, old])).toBe(true);
+    expect(tracker.hasNewCompletion([complete])).toBe(false);
+    expect(URGENT_REASON_LABEL.not_approved).toBe(copy.adminIssueNoApprovedArticle);
+  });
+
+  it('shows result links, fixed reasons and no raw input on the work list', () => {
+    const completed = {
+      ...complete,
+      input: '숨겨야 하는 검색어',
+      results: [{ issueId: id, title: issue.title, generatedMarketId: item.id, reason: null }],
+    };
+    const html = renderWithQueries(<AdminIssues />, [
+      [ME_QUERY_KEY, me],
+      [key, queue],
+      [
+        recentKey,
+        {
+          requests: [
+            completed,
+            ...URGENT_ISSUE_REASONS.map((reason, index) => ({
+              ...pending,
+              id: String(index),
+              status: 'failed',
+              reason,
+            })),
+          ],
+        },
+      ],
+    ]);
+    expect(html).not.toContain(completed.input);
+    for (const code of URGENT_ISSUE_REASONS) expect(html).toContain(URGENT_REASON_LABEL[code]);
+    expect(byTestId(html, 'urgent-result-' + id)?.text).toContain(copy.adminGeneratedIssueLink);
+    expect(
+      byTagName(html, 'a').some((a) => a.attributes.href === '/admin/markets/reviews/' + item.id),
+    ).toBe(true);
+  });
+
+  it('puts matching markets first with existing operation links, grade, sources and stage', () => {
+    const html = drawDetail();
+    expect(html.indexOf(copy.adminIssueExistingMarkets)).toBeLessThan(html.indexOf(issue.title));
+    expect(byTestId(html, 'issue-pause-' + candidate.id)?.attributes.href).toBe(
+      '/admin/markets/' + candidate.id + '#market-pause',
+    );
+    expect(byTestId(html, 'issue-judge-' + candidate.id)?.attributes.href).toBe(
+      '/admin/markets/' + candidate.id + '#market-judgement',
+    );
+    expect(byTestId(html, 'issue-dismiss-' + candidate.id)?.text).toBe(copy.adminIssueDismiss);
+    expect(byTestId(html, 'issue-evidence-' + item.id)?.text).toContain('관리자 입력');
+    expect(byTestId(html, 'urgent-result-' + id)?.text).toContain(copy.adminIssueSameQuestion);
+    for (const value of [
+      copy.adminIssueGradeInsufficient,
+      copy.adminIssueConsidering,
+      copy.adminIssueStageProposed,
+    ])
+      expect(html).toContain(value);
+    const updated = drawDetail({
+      ...detail,
+      candidates: [],
+      issue: {
+        ...detail.issue,
+        stageReview: {
+          ...detail.issue.stageReview,
+          stage: 'announced',
+          confirmed: true,
+          resultKnown: true,
+          sameQuestionMarketIds: [],
+        },
+      },
+    });
+    expect(byTestId(updated, 'issue-existing-markets')).toBeUndefined();
+    for (const value of [
+      copy.adminIssueStageConfirmed,
+      copy.adminIssueAnnounced,
+      copy.adminIssueKnown,
+    ])
+      expect(updated).toContain(value);
+  });
+
+  it('isolates detail and request caches by operator and ignores a malformed id', () => {
+    expect(issueDetailKey('other', id)).not.toEqual(detailKey);
+    expect(urgentIssuesKey('other')).not.toEqual(recentKey);
+    const html = renderWithQueries(<AdminIssues id="bad-id" />, [
+      [ME_QUERY_KEY, me],
+      [detailKey, detail],
+    ]);
+    expect(html).toContain(copy.adminIssueNotFound);
+    expect(html).not.toContain(candidate.title);
+    const denied = renderWithQueries(
+      <AdminIssues id={id} />,
+      [
+        [ME_QUERY_KEY, me],
+        [detailKey, detail],
+      ],
+      (client) =>
+        client
+          .getQueryCache()
+          .find({ queryKey: detailKey, exact: true })
+          ?.setState({ status: 'error', error: new ApiError(403, undefined) }),
+    );
+    expect(denied).not.toContain(candidate.title);
+    expect(denied).not.toContain(item.title);
+  });
+
+  it('requires two explicit choices and pins the reviewed version and market to each 204 write', async () => {
+    for (const selected of [
+      undefined,
+      { stage: '', known: 'yes' },
+      { stage: 'reported', known: '' },
+      { stage: 'unclear', known: 'no' },
+    ]) {
+      expect(issueRequest(stage, me.id, reason, false, selected)).toBeNull();
+    }
+    for (const action of [stage, dismiss]) {
+      expect(issueRequest(action, undefined, reason, false, choice)).toBeNull();
+      expect(issueRequest(action, me.id, ' ', false, choice)).toBeNull();
+      expect(issueRequest(action, me.id, '010-0000-1111', false, choice)).toBeNull();
+      expect(byTestId(decision(action), 'decision')?.attributes['data-disabled']).toBe('true');
+    }
+    expect(decision(dismiss)).toContain(candidate.title);
+    expect(decision(stage)).toContain(copy.adminIssueStageHint);
+    const body = { expectedAccountId: me.id, expectedReports: issue.reports, reason };
+    writes.PUT.mockResolvedValueOnce({ response: new Response(null, { status: 204 }) });
+    writes.POST.mockResolvedValueOnce({ response: new Response(null, { status: 204 }) });
+    await sendIssueRequest(issueRequest(stage, me.id, reason, false, choice)!);
+    await sendIssueRequest(issueRequest(dismiss, me.id, reason, false)!);
+    expect(writes.PUT).toHaveBeenCalledWith('/api/v1/admin/issues/{id}/stage', {
+      params: { path: { id } },
+      body: { ...body, expectedDecisionId: item.id, stage: choice.stage, resultKnown: false },
+    });
+    expect(writes.POST).toHaveBeenCalledWith('/api/v1/admin/issues/{id}/dismiss', {
+      params: { path: { id } },
+      body: { ...body, marketId: candidate.id },
+    });
+  });
+
+  it('requires another review after new evidence, a decision, or a changed candidate', () => {
+    for (const action of [stage, dismiss]) {
+      expect(actionIsCurrent(action, detail)).toBe(true);
+      expect(actionIsCurrent(action, { ...detail, issue: { ...detail.issue, reports: 2 } })).toBe(
+        false,
+      );
+      expect(
+        actionIsCurrent(action, {
+          ...detail,
+          issue: { ...detail.issue, stageReview: { ...detail.issue.stageReview, decisionId: id } },
+        }),
+      ).toBe(false);
+    }
+    expect(actionIsCurrent(dismiss, { ...detail, candidates: [] })).toBe(false);
+    expect(
+      actionIsCurrent(dismiss, { ...detail, candidates: [{ ...candidate, title: '수정된 시장' }] }),
+    ).toBe(false);
+    expect(
+      issueRequest({ ...dismiss, candidate: { ...candidate, id } }, me.id, reason, false),
+    ).toBeNull();
   });
 });
 

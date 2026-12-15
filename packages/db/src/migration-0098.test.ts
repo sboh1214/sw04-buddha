@@ -123,6 +123,9 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
     try {
       // Restore the schema preceding 0098 in this rolled-back transaction: 0102 adds
       // references from the collection tables to allowed_sources.
+      await migrate.query(
+        'DROP TABLE issue_draft_match_blocks, issue_question_dismissals, urgent_issue_results, urgent_issue_requests',
+      ); // 0109
       await migrate.query('DROP TABLE issue_stage_decisions, issue_question_candidates'); // 0108
       await migrate.query('DROP TABLE issue_draft_runs'); // 0107 references issues and items.
       // 0105 references collected items and sources. Remove its children first.

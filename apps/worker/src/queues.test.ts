@@ -13,6 +13,7 @@ import {
   enqueueClaudeGeneration,
   JOB_NAMES,
   JOB_SCHEDULES,
+  OUTBOUND_QUEUES,
   QUEUE_JOBS,
   QUEUE_NAMES,
 } from './queues.js';
@@ -37,6 +38,7 @@ describe('queues', () => {
       'retention',
       'generation',
       'collection',
+      'urgent',
     ]);
   });
 
@@ -60,6 +62,8 @@ describe('queues', () => {
     expect(QUEUE_JOBS.audit).toEqual([JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit]);
     expect(QUEUE_JOBS.generation).toEqual([JOB_NAMES.claudeGenerate]);
     expect(QUEUE_JOBS.collection).toEqual([JOB_NAMES.collectionScan]);
+    expect(QUEUE_JOBS.urgent).toEqual([JOB_NAMES.urgentIssue]);
+    expect(OUTBOUND_QUEUES).toEqual(['generation', 'collection', 'urgent']);
     const assigned = Object.values(QUEUE_JOBS).flat();
     expect([...assigned].sort()).toEqual([...Object.values(JOB_NAMES)].sort());
     expect(new Set(assigned).size).toBe(assigned.length);
@@ -125,25 +129,28 @@ describe('queues', () => {
     );
   });
 
-  it('gives each collection slot a single attempt without stall replay or parallel scans', () => {
-    const processor = vi.fn();
-    createQueue('collection', {});
-    createWorker('collection', processor, {});
-    expect(Queue).toHaveBeenCalledWith('collection', {
-      connection: {},
-      defaultJobOptions: { ...DEFAULT_JOB_OPTIONS, attempts: 1 },
-    });
-    expect(Worker).toHaveBeenCalledWith(
-      'collection',
-      processor,
-      expect.objectContaining({
-        concurrency: 1,
-        maxStartedAttempts: 1,
-        maxStalledCount: 0,
-        autorun: false,
-      }),
-    );
-  });
+  it.each(['collection', 'urgent'] as const)(
+    'gives each %s job a single attempt without stall replay',
+    (name) => {
+      const processor = vi.fn();
+      createQueue(name, {});
+      createWorker(name, processor, {});
+      expect(Queue).toHaveBeenCalledWith(name, {
+        connection: {},
+        defaultJobOptions: { ...DEFAULT_JOB_OPTIONS, attempts: 1 },
+      });
+      expect(Worker).toHaveBeenCalledWith(
+        name,
+        processor,
+        expect.objectContaining({
+          concurrency: 1,
+          maxStartedAttempts: 1,
+          maxStalledCount: 0,
+          autorun: false,
+        }),
+      );
+    },
+  );
 
   it('keeps scheduler ids stable and assigns only jobs registered on that queue', () => {
     expect(JOB_SCHEDULES.map((schedule) => schedule.id)).toEqual([

@@ -556,6 +556,40 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/issues/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Issue evidence, stage review, active same-question markets and recent collection outcomes */
+        get: operations["adminGetIssue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/issues/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss one current same-question candidate with a reason after reviewing the evidence */
+        post: operations["adminDismissIssueCandidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/issues/{id}/promote": {
         parameters: {
             query?: never;
@@ -601,6 +635,24 @@ export type paths = {
         /** Approve or revoke sending articles from the reviewed HTTPS feed to Claude. Set vetted to true only after a privacy review and false for revocation. Source edits invalidate approval */
         put: operations["adminSetFeedApproval"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/issues/urgent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Latest ten requests by this admin and their outcomes, without the submitted text */
+        get: operations["adminListUrgentIssues"];
+        put?: never;
+        /** Request immediate collection for a public article link or keyword. Only approved feeds qualify for Claude processing */
+        post: operations["adminCreateUrgentIssue"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5711,6 +5763,15 @@ export type components = {
             updatedAt: string;
             updatedBy: components["schemas"]["AdminAccountActor"] | null;
         };
+        AdminIssueDetail: {
+            candidates: {
+                /** Format: uuid */
+                id: string;
+                title: string;
+            }[];
+            issue: components["schemas"]["IssueSummary"];
+            requests: components["schemas"]["UrgentIssueRequest"][];
+        };
         AdminIssueQueue: {
             feeds: components["schemas"]["FeedReview"][];
             hasMore: boolean;
@@ -7678,6 +7739,12 @@ export type components = {
             expectedAccountId: string;
             title: string;
         };
+        CreateUrgentIssueBody: {
+            expectedAccountId: string;
+            input: string;
+            /** @enum {string} */
+            kind: "link" | "keyword";
+        };
         CursorQuery: {
             cursor?: string;
             /** @default 20 */
@@ -7734,6 +7801,13 @@ export type components = {
         };
         DismissedReports: {
             reports: components["schemas"]["AdminReport"][];
+        };
+        DismissIssueCandidateBody: {
+            expectedAccountId: string;
+            expectedReports: number;
+            /** Format: uuid */
+            marketId: string;
+            reason: string;
         };
         DismissJudgementIncidentBody: {
             expectedAccountId: string;
@@ -10865,6 +10939,30 @@ export type components = {
             /** Format: uuid */
             id: string;
             width: number;
+        };
+        UrgentIssueList: {
+            requests: components["schemas"]["UrgentIssueRequest"][];
+        };
+        UrgentIssueRequest: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "link" | "keyword";
+            /** @enum {string|null} */
+            reason: "no_match" | "collection_failed" | "unavailable" | "draft_failed" | "budget_blocked" | "not_approved" | "expired" | "outside_hours" | "review_required" | "same_question" | "result_known" | "insufficient" | "queue_failed" | "not_authorized" | "no_draft" | null;
+            results: {
+                /** Format: uuid */
+                generatedMarketId: string | null;
+                /** Format: uuid */
+                issueId: string;
+                /** @enum {string|null} */
+                reason: "no_match" | "collection_failed" | "unavailable" | "draft_failed" | "budget_blocked" | "not_approved" | "expired" | "outside_hours" | "review_required" | "same_question" | "result_known" | "insufficient" | "queue_failed" | "not_authorized" | "no_draft" | null;
+                title: string;
+            }[];
+            /** @enum {string} */
+            status: "queued" | "running" | "finished" | "failed";
         };
         /** @enum {string} */
         UserRole: "user" | "admin";
@@ -14017,6 +14115,161 @@ export interface operations {
             };
         };
     };
+    adminGetIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminIssueDetail"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminDismissIssueCandidate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissIssueCandidateBody"];
+            };
+        };
+        responses: {
+            /** @description Decision recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | ISSUE_TRIAGE_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminPromoteIssue: {
         parameters: {
             query?: never;
@@ -14194,6 +14447,142 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | ISSUE_TRIAGE_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListUrgentIssues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UrgentIssueList"];
+                    };
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCreateUrgentIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUrgentIssueBody"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UrgentIssueRequest"];
+                    };
+                };
             };
             /** @description VALIDATION_ERROR */
             400: {

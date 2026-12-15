@@ -30,6 +30,7 @@ import { copy } from '@/copy';
 import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
+import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_JUDGEMENT_ANCHOR } from '@/lib/admin-operations';
 import {
   type AdminMarket,
   type AdminMarketJudgement,
@@ -279,7 +280,12 @@ export function JudgementPanelBody({
   const correctable = judgementCorrectionBase(market) !== null;
   const { current } = market.judgement;
   return (
-    <Card.Root data-testid="market-judgement" data-status={market.status}>
+    <Card.Root
+      id={MARKET_JUDGEMENT_ANCHOR}
+      scrollMarginTop={ANCHOR_SCROLL_MARGIN_TOP}
+      data-testid="market-judgement"
+      data-status={market.status}
+    >
       <Card.Header>
         <Stack gap="1">
           <Text

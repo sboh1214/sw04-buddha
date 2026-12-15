@@ -117,6 +117,10 @@ test.describe('자동 생성 초안 (#441)', () => {
     await page.getByTestId(`issue-generated-${generated.issueId}`).click();
     const card = page.getByTestId('market-review-evidence');
     await expect(card).toHaveAttribute('data-state', 'draft');
+    await expect(page.getByTestId('market-review-screen-issue-link')).toHaveAttribute(
+      'href',
+      `/admin/issues/${generated.issueId}`,
+    );
     const evidence = card.getByTestId(`generated-evidence-${item.id}`);
     await expect(evidence.getByRole('link', { name: item.title })).toHaveAttribute(
       'href',

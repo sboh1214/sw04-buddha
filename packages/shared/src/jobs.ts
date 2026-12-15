@@ -18,6 +18,7 @@ export const QUEUE_NAMES = [
   'retention',
   'generation',
   'collection',
+  'urgent',
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -25,6 +26,8 @@ export const JOB_NAMES = {
   claudeGenerate: 'claude.generate',
   /** #438: the worker's own KST schedules. No caller-supplied time, feed or credentials. */
   collectionScan: 'collection.scan',
+  /** #443: a committed admin request. Never enqueue a link, keyword or article. */
+  urgentIssue: 'issue.urgent',
   marketMakerRecall: 'market_maker.recall',
   marketMakerRefresh: 'market_maker.refresh',
   marketMakerScan: 'market_maker.scan',
@@ -101,6 +104,13 @@ export const claudeGenerationJobDataSchema = z.strictObject({
   trigger: z.enum(['scheduled', 'manual']),
 });
 export type ClaudeGenerationJobData = z.infer<typeof claudeGenerationJobDataSchema>;
+
+export const urgentIssueJobDataSchema = z.strictObject({ requestId: uuidSchema });
+export type UrgentIssueJobData = z.infer<typeof urgentIssueJobDataSchema>;
+
+export function urgentIssueJobId(requestId: string): string {
+  return `${JOB_NAMES.urgentIssue}.${requestId}`;
+}
 
 /**
  * Payload of `market.open`, `market.close`, `market.resolve` and `market.finalize`. With a

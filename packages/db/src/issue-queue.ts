@@ -16,6 +16,7 @@ import {
   issueGroups,
   issuePromotions,
   markets,
+  urgentIssueResults,
 } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -50,6 +51,10 @@ export async function lockIssue(tx: Tx, id: string) {
  */
 export function readIssueQueue(db: Db | Tx, id?: string) {
   return summaries(db, id);
+}
+
+export async function readUrgentIssues(db: Db | Tx, ids: string[]) {
+  return ids.length ? summaries(db, ids) : [];
 }
 
 /** Use the same full-group eligibility and ordering for the current observations. */
@@ -157,6 +162,14 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
   const groups = Map.groupBy(byItem.values(), (options) => options[0]!.issueId);
   if (!groups.size) return [];
   const stageReview = await stageReviews(db, [...groups.keys()]);
+  const requested = new Set(
+    (
+      await db
+        .selectDistinct({ id: urgentIssueResults.issueId })
+        .from(urgentIssueResults)
+        .where(inArray(urgentIssueResults.issueId, [...groups.keys()]))
+    ).map((row) => row.id),
+  );
   const queue: IssueSummary[] = [];
   for (const [issueId, items] of groups) {
     const reports = items.map((options) => options[0]!);
@@ -204,7 +217,8 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
       eligible: grade < 4 || promoted,
       urgent:
         grade <= 2 ||
-        reports.some(({ item, emergency }) => item.sourceKind === 'admin' || emergency),
+        reports.some(({ item, emergency }) => item.sourceKind === 'admin' || emergency) ||
+        requested.has(issueId),
       marketId,
       calendarEventId,
       latestAt: first.item.collectedAt.toISOString(),

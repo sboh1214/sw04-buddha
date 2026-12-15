@@ -1,18 +1,90 @@
 import {
+  type AdminIssueDetail,
   type AdminIssueQueue,
   type FeedReview,
   type IssueSummary,
+  type UrgentIssueRequest,
+  type UrgentIssueReason,
+  dismissIssueCandidateBodySchema,
   feedUrlCarriesCredential,
   postLinkHref,
   promoteIssueBodySchema,
   setFeedApprovalBodySchema,
+  setIssueStageBodySchema,
   sourceFeedUrlSchema,
 } from '@buddha/shared';
+import type { Route } from 'next';
 import { copy } from '@/copy';
 import { isApiError, isForAnotherAccount } from './api';
 
 export const issueQueueKey = (operatorId: string, offset = 0) =>
   ['admin', 'issues', operatorId, offset] as const;
+
+export const issueDetailKey = (operatorId: string, id: string) =>
+  ['admin', 'issues', operatorId, 'detail', id] as const;
+
+export const urgentIssuesKey = (operatorId: string) =>
+  ['admin', 'issues', operatorId, 'urgent'] as const;
+
+export function issueDetailPath(id: string): Route {
+  return `/admin/issues/${id}` as Route;
+}
+
+export const ISSUE_STAGE_LABEL = {
+  reported: copy.adminIssueReported,
+  considering: copy.adminIssueConsidering,
+  announced: copy.adminIssueAnnounced,
+  effective: copy.adminIssueEffective,
+  unclear: copy.adminIssueUnclear,
+} satisfies Record<IssueSummary['stageReview']['stage'], string>;
+
+export const URGENT_STATUS_LABEL = {
+  queued: copy.adminIssueQueued,
+  running: copy.adminIssueRunning,
+  finished: copy.adminIssueFinished,
+  failed: copy.adminIssueRequestFailed,
+} satisfies Record<UrgentIssueRequest['status'], string>;
+
+export const URGENT_REASON_LABEL = {
+  no_match: copy.adminIssueNoMatch,
+  collection_failed: copy.adminIssueCollectionFailed,
+  unavailable: copy.adminIssueUnavailable,
+  draft_failed: copy.adminIssueDraftFailed,
+  budget_blocked: copy.adminIssueBudgetBlocked,
+  not_approved: copy.adminIssueNoApprovedArticle,
+  expired: copy.adminIssueExpired,
+  outside_hours: copy.adminIssueOutsideHours,
+  review_required: copy.adminIssueReviewRequired,
+  same_question: copy.adminIssueSameQuestion,
+  result_known: copy.adminIssueResultKnown,
+  insufficient: copy.adminIssueInsufficient,
+  queue_failed: copy.adminIssueQueueFailed,
+  not_authorized: copy.adminIssueNotAuthorized,
+  no_draft: copy.adminIssueNoDraft,
+} satisfies Record<UrgentIssueReason, string>;
+
+export function urgentPollDelay(requests?: UrgentIssueRequest[]) {
+  return requests?.some(({ status }) => status === 'queued' || status === 'running') ? 3000 : false;
+}
+
+/** A submission can cancel the first history read. In that case the first
+ * successful read may already show a completed job, with no poll to follow. */
+export function urgentCompletionTracker() {
+  let seen: Set<string> | undefined;
+  return {
+    submitting() {
+      seen ??= new Set();
+    },
+    hasNewCompletion(requests: UrgentIssueRequest[]) {
+      const previous = seen;
+      const completed = requests
+        .filter(({ status }) => status === 'finished' || status === 'failed')
+        .map(({ id }) => id);
+      seen = new Set(completed);
+      return previous !== undefined && completed.some((id) => !previous.has(id));
+    },
+  };
+}
 
 export const ISSUE_GRADE_LABEL = {
   1: copy.adminIssueGradeMarket,
@@ -60,22 +132,37 @@ export function mayPromote(issue: IssueSummary) {
 }
 
 export type IssueAction =
-  { kind: 'promote'; issue: IssueSummary } | { kind: 'feed'; feed: FeedReview };
+  | { kind: 'promote'; issue: IssueSummary }
+  | { kind: 'feed'; feed: FeedReview }
+  | { kind: 'stage'; issue: IssueSummary }
+  | { kind: 'dismiss'; issue: IssueSummary; candidate: AdminIssueDetail['candidates'][number] };
 
 /** A focus refetch cannot move an open confirmation to new evidence or a different approval. */
-export function actionIsCurrent(action: IssueAction, queue: AdminIssueQueue): boolean {
-  if (action.kind === 'promote') {
+export function actionIsCurrent(
+  action: IssueAction,
+  queue: AdminIssueQueue | AdminIssueDetail,
+): boolean {
+  if (action.kind !== 'feed') {
     const { issue } = action;
-    const current = queue.issues.find(({ id }) => id === issue.id);
-    return (
-      !!current &&
-      mayPromote(current) &&
-      current.reports === issue.reports &&
-      current.latestAt === issue.latestAt &&
-      current.evidence.length === issue.evidence.length &&
-      current.evidence.every(({ id }, i) => id === issue.evidence[i]?.id)
+    const current = 'issue' in queue ? queue.issue : queue.issues.find(({ id }) => id === issue.id);
+    if (
+      !current ||
+      current.id !== issue.id ||
+      current.reports !== issue.reports ||
+      current.latestAt !== issue.latestAt ||
+      current.evidence.length !== issue.evidence.length ||
+      current.evidence.some(({ id }, i) => id !== issue.evidence[i]?.id)
+    )
+      return false;
+    if (action.kind === 'promote') return mayPromote(current);
+    if (!('issue' in queue) || current.stageReview.decisionId !== issue.stageReview.decisionId)
+      return false;
+    if (action.kind === 'stage') return true;
+    return queue.candidates.some(
+      ({ id, title }) => id === action.candidate.id && title === action.candidate.title,
     );
   }
+  if (!('feeds' in queue)) return false;
   const { feed } = action;
   const current = queue.feeds.find(({ id }) => id === feed.id);
   return (
@@ -91,8 +178,33 @@ export function issueRequest(
   operatorId: string | undefined,
   reason: string,
   vetted: boolean,
+  decision?: { stage: string; known: string },
 ) {
   const common = { expectedAccountId: operatorId, reason };
+  if (action.kind === 'stage') {
+    if (decision?.known !== 'yes' && decision?.known !== 'no') return null;
+    const result = setIssueStageBodySchema.safeParse({
+      ...common,
+      expectedReports: action.issue.reports,
+      expectedDecisionId: action.issue.stageReview.decisionId,
+      stage: decision.stage,
+      resultKnown: decision.known === 'yes',
+    });
+    return result.success
+      ? { kind: 'stage' as const, id: action.issue.id, body: result.data }
+      : null;
+  }
+  if (action.kind === 'dismiss') {
+    if (!action.issue.stageReview.sameQuestionMarketIds.includes(action.candidate.id)) return null;
+    const result = dismissIssueCandidateBodySchema.safeParse({
+      ...common,
+      expectedReports: action.issue.reports,
+      marketId: action.candidate.id,
+    });
+    return result.success
+      ? { kind: 'dismiss' as const, id: action.issue.id, body: result.data }
+      : null;
+  }
   if (action.kind === 'promote') {
     const result = promoteIssueBodySchema.safeParse({
       ...common,

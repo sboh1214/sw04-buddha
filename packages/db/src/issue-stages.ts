@@ -7,9 +7,11 @@ import {
   adminActions,
   collectedItems,
   issueDraftRuns,
+  issueDraftMatchBlocks,
   issueEvidence,
   markets,
   issueQuestionCandidates as candidates,
+  issueQuestionDismissals as dismissed,
   issueStageDecisions as decisions,
 } from './schema/index.js';
 import { clockTimestamp } from './tx-helpers.js';
@@ -44,7 +46,7 @@ export async function stageReviews(db: Reader, ids: string[]) {
     .select({ issueId: candidates.issueId, id: markets.id })
     .from(candidates)
     .innerJoin(markets, eq(candidates.marketId, markets.id))
-    .where(and(inArray(candidates.issueId, ids), trading))
+    .where(and(inArray(candidates.issueId, ids), trading, notDismissed(candidates.issueId)))
     .orderBy(candidates.issueId, markets.id);
   // Reads include issues from before 0108 and newly opened exact matches,
   // even if a known result prevents an admission attempt. Do not mutate on GET.
@@ -60,7 +62,7 @@ export async function stageReviews(db: Reader, ids: string[]) {
       nullif(${compactMarketTitle(collectedItems.title)}, '')`,
       ),
     )
-    .where(inArray(issueEvidence.issueId, ids));
+    .where(and(inArray(issueEvidence.issueId, ids), notDismissed(issueEvidence.issueId)));
   const linked = Map.groupBy([...links, ...live], (row) => row.issueId);
 
   return (issueId: string, reports: Proposal[]): IssueStageReview => {
@@ -120,6 +122,11 @@ export async function recordIssueStage(
 }
 
 type Question = { title: string; yesCondition?: string; eventDeadline?: Date | null };
+
+function notDismissed(issueId: typeof candidates.issueId | typeof issueEvidence.issueId | string) {
+  return sql`not exists (select 1 from ${dismissed} where ${dismissed.issueId}=${issueId}
+    and ${dismissed.marketId}=${markets.id})`;
+}
 
 // Two questions can use the same deadline and announcement template. Require
 // a subject word from the question in the YES rule (수능, 기준금리, ...).
@@ -185,6 +192,7 @@ async function questionMatches(
         generatedOnly
           ? inArray(markets.id, tx.select({ id: issueDraftRuns.marketId }).from(issueDraftRuns))
           : undefined,
+        issueId ? notDismissed(issueId) : undefined,
         or(
           suggested ? eq(markets.id, suggested) : undefined,
           sameTitle,
@@ -219,23 +227,27 @@ export async function rememberMatchingQuestions(
   issueId: string,
   question: Question,
   suggested?: string | null,
+  settlement?: { runId: string; marketIds: string[] },
 ) {
   const rows = await questionMatches(tx, question, suggested, issueId);
-  if (!rows.length) return false;
+  const matches = new Map<string, typeof candidates.$inferInsert.basis>();
+  // Preserve prior classification links even when the provider paraphrases.
+  // Existing bases are immutable. A new read-only match came from evidence.
+  for (const id of settlement?.marketIds ?? []) matches.set(id, 'title');
+  for (const { id, sameTitle } of rows)
+    matches.set(id, id === suggested ? 'classification' : sameTitle ? 'title' : 'condition');
+  if (!matches.size) return false;
   await tx
     .insert(candidates)
-    .values(
-      rows.map(({ id, sameTitle }) => ({
-        issueId,
-        marketId: id,
-        basis:
-          id === suggested
-            ? ('classification' as const)
-            : sameTitle
-              ? ('title' as const)
-              : ('condition' as const),
-      })),
-    )
+    .values(Array.from(matches, ([marketId, basis]) => ({ issueId, marketId, basis })))
     .onConflictDoNothing();
+  if (settlement) {
+    await tx
+      .insert(issueDraftMatchBlocks)
+      .values(
+        Array.from(matches.keys(), (marketId) => ({ runId: settlement.runId, issueId, marketId })),
+      )
+      .onConflictDoNothing();
+  }
   return true;
 }

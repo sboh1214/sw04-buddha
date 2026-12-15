@@ -10,6 +10,8 @@ import {
   marketMakerJobId,
   marketOpenJobId,
   marketResolveJobId,
+  urgentIssueJobDataSchema,
+  urgentIssueJobId,
 } from './jobs.js';
 
 const marketId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
@@ -27,10 +29,12 @@ describe('jobs (PLAN 9)', () => {
       'retention',
       'generation',
       'collection',
+      'urgent',
     ]);
     expect(Object.values(JOB_NAMES)).toEqual([
       'claude.generate',
       'collection.scan',
+      'issue.urgent',
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',
@@ -47,6 +51,21 @@ describe('jobs (PLAN 9)', () => {
       'community.records_purge',
       'retention.purge',
     ]);
+  });
+
+  it('carries only a canonical request UUID for an urgent issue (#443)', () => {
+    const data = urgentIssueJobDataSchema.parse({ requestId: marketId.toUpperCase() });
+    expect(data).toEqual({ requestId: marketId });
+    expect(urgentIssueJobId(data.requestId)).toBe(`issue.urgent.${marketId}`);
+    for (const extra of [
+      { requestId: 'invalid' },
+      { adminId: marketId },
+      { keyword: 'private' },
+      { link: 'https://example.org' },
+      { approved: true },
+    ]) {
+      expect(urgentIssueJobDataSchema.safeParse({ ...data, ...extra }).success).toBe(false);
+    }
   });
 
   it('restricts generation payloads to a run UUID, kind and trigger', () => {

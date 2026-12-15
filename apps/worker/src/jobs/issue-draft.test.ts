@@ -515,6 +515,142 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect(await attempts()).toHaveLength(1);
   });
 
+  async function dismiss(issueId: string, marketId: string, createdAt?: Date) {
+    const [row] = await t.db
+      .insert(schema.issueQuestionDismissals)
+      .values({ issueId, marketId, adminId, reason: privateNote, createdAt })
+      .returning();
+    return row!.createdAt;
+  }
+
+  it('allows one fresh observation after dismissal of a match found only in a paid response (#443)', async () => {
+    const { observation, item } = await observe();
+    const { issueId } = observation;
+    const original = { ...observation, observedAt: item.collectedAt };
+    const draft = candidate(categoryId);
+    const live = await createMarket(t.db, { title: draft.title });
+    expect(live.title).not.toBe(observation.title);
+    vi.mocked(fetch).mockResolvedValueOnce(reply(draft));
+    const blocked = await run(original);
+    expect(blocked.status).toBe('invalid_response');
+    expect(await receipts()).toMatchObject([
+      { id: blocked.runId, costUsdE7: claudeCostUsdE7(opus, 300, 150), result: null },
+    ]);
+    expect(await attempts()).toMatchObject([{ runId: blocked.runId, marketId: null }]);
+    expect(await markets()).toMatchObject([{ id: live.id, status: 'open' }]);
+    expect(await t.db.select().from(schema.issueQuestionCandidates)).toMatchObject([
+      { issueId, marketId: live.id, basis: 'title' },
+    ]);
+    expect(await t.db.select().from(schema.issueDraftMatchBlocks)).toEqual([
+      { issueId, marketId: live.id, runId: blocked.runId },
+    ]);
+    expect((await run(original)).status).toBe('deferred');
+
+    const dismissedAt = await dismiss(issueId, live.id);
+    for (const observedAt of [original.observedAt, dismissedAt]) {
+      expect((await run({ ...observation, observedAt })).status).toBe('deferred');
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await receipts()).toHaveLength(1);
+
+    const fresh = { ...observation, observedAt: new Date(dismissedAt.getTime() + 1) };
+    vi.mocked(fetch).mockResolvedValueOnce(reply(draft));
+    const results = await Promise.all([run(fresh), run(fresh)]);
+    expect(results.map((result) => result.status).sort()).toEqual(['deferred', 'succeeded']);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await receipts()).toHaveLength(2);
+    const generated = (await markets()).filter((row) => row.id !== live.id);
+    expect(generated).toMatchObject([{ title: draft.title, status: 'draft', createdBy: actor }]);
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+      { generatedMarketId: generated[0]!.id, stageReview: { sameQuestionMarketIds: [] } },
+    ]);
+  });
+
+  it('requires an observation after the last dismissal when two matching headlines open in flight (#443)', async () => {
+    const { observation } = await observe();
+    const { issueId, title } = observation;
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      await createMarket(t.db, { title });
+      await createMarket(t.db, { title: title + '?' });
+      return reply(candidate(categoryId));
+    });
+    const blocked = await run(observation);
+    expect(blocked.status).toBe('invalid_response');
+    const ids = (await markets()).map((row) => row.id).sort();
+    expect(ids).toHaveLength(2);
+    const blocks = await t.db.select().from(schema.issueDraftMatchBlocks);
+    expect(blocks).toHaveLength(2);
+    for (const marketId of ids)
+      expect(blocks).toContainEqual({ runId: blocked.runId, issueId, marketId });
+
+    const first = await dismiss(issueId, ids[0]!);
+    const between = { ...observation, observedAt: new Date(first.getTime() + 1) };
+    expect((await run(between)).status).toBe('deferred');
+    const last = await dismiss(issueId, ids[1]!, new Date(first.getTime() + 2));
+    expect((await run(between)).status).toBe('deferred');
+    expect(fetch).toHaveBeenCalledOnce();
+    vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId)));
+    const fresh = { ...observation, observedAt: new Date(last.getTime() + 1) };
+    expect((await run(fresh)).status).toBe('succeeded');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('a closed, undismissed second match cannot authorize new spending (#443)', async () => {
+    const { observation } = await observe();
+    const draft = candidate(categoryId);
+    const first = await createMarket(t.db, { title: draft.title });
+    const earlier = new Date(Date.now() - 3_600_000);
+    const other = await createMarket(t.db, {
+      title: draft.title,
+      openAt: earlier,
+      scheduledOpenAt: earlier,
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(reply(draft));
+    expect((await run(observation)).status).toBe('invalid_response');
+    expect(await t.db.select().from(schema.issueDraftMatchBlocks)).toHaveLength(2);
+    const at = await dismiss(observation.issueId, first.id);
+    await t.db
+      .update(schema.markets)
+      .set({ closeAt: new Date(Date.now() - 60_000) })
+      .where(eq(schema.markets.id, other.id));
+    expect((await run({ ...observation, observedAt: new Date(at.getTime() + 1) })).status).toBe(
+      'deferred',
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('an invalid close during a concurrent title match never creates a retry exception (#443)', async () => {
+    const { observation } = await observe();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      await createMarket(t.db, { title: observation.title });
+      return reply({ ...candidate(categoryId), closeAt: '2000-01-01T00:00:00.000Z' });
+    });
+    expect((await run(observation)).status).toBe('invalid_response');
+    expect(await t.db.select().from(schema.issueQuestionCandidates)).toHaveLength(1);
+    expect(await t.db.select().from(schema.issueDraftMatchBlocks)).toEqual([]);
+  });
+
+  it('does not reopen an unrelated invalid response when a different match is dismissed (#443)', async () => {
+    const { observation } = await observe();
+    const { issueId } = observation;
+    vi.mocked(fetch).mockResolvedValueOnce(
+      reply({ ...candidate(categoryId), closeAt: '2000-01-01T00:00:00.000Z' }),
+    );
+    expect((await run(observation)).status).toBe('invalid_response');
+    expect(await t.db.select().from(schema.issueQuestionCandidates)).toEqual([]);
+    expect(await t.db.select().from(schema.issueDraftMatchBlocks)).toEqual([]);
+    const live = await createMarket(t.db, { title: '한국은행 정례 회의가 연기될까?' });
+    await t.db
+      .insert(schema.issueQuestionCandidates)
+      .values({ issueId, marketId: live.id, basis: 'classification' });
+    const dismissedAt = await dismiss(issueId, live.id);
+    const fresh = { ...observation, observedAt: new Date(dismissedAt.getTime() + 1) };
+    expect((await run(fresh)).status).toBe('deferred');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await attempts()).toHaveLength(1);
+    expect(await markets()).toMatchObject([{ id: live.id }]);
+  });
+
   it.each(['admission', 'settlement'] as const)(
     'rechecks a linked market that closes during %s',
     async (phase) => {

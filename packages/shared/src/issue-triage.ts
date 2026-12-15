@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { hasAccessParameters, sourceFeedUrlSchema } from './allowed-sources.js';
 import { uuidSchema } from './api/uuid.js';
 import { approvalReasonSchema } from './approvals.js';
 import { INT4_MAX } from './constants.js';
@@ -148,3 +149,105 @@ export const setIssueStageBodySchema = z
   })
   .meta({ id: 'SetIssueStageBody' });
 export type SetIssueStageBody = z.infer<typeof setIssueStageBodySchema>;
+
+export const dismissIssueCandidateBodySchema = z
+  .strictObject({
+    expectedAccountId: expectedAccountIdSchema,
+    marketId: uuidSchema,
+    expectedReports: z.int().positive().max(INT4_MAX),
+    reason,
+  })
+  .meta({ id: 'DismissIssueCandidateBody' });
+export type DismissIssueCandidateBody = z.infer<typeof dismissIssueCandidateBodySchema>;
+
+// Request input is never included in a response, a job payload or a model prompt.
+// The collector checks addresses (including DNS and redirects) at fetch time.
+export const createUrgentIssueBodySchema = z
+  .strictObject({
+    expectedAccountId: expectedAccountIdSchema,
+    kind: z.enum(['link', 'keyword']),
+    input: z.string().trim().min(1).max(500),
+  })
+  .refine(
+    ({ input, kind }) => {
+      if (jsonbTextProblem(input) || /[\p{Cc}\p{Cf}]/u.test(input)) return false;
+      if (kind === 'link') {
+        const parsed = sourceFeedUrlSchema.safeParse(input);
+        if (!parsed.success || parsed.data !== input || /[#\\]/u.test(input)) return false;
+        try {
+          const decoded = decodeURIComponent(input);
+          return !/\{key\}|[\p{Cc}\p{Cf}]/iu.test(decoded) && !hasAccessParameters(decoded);
+        } catch {
+          return false;
+        }
+      }
+      const keyword = input.normalize('NFKC');
+      return (
+        keyword.length >= 2 &&
+        keyword.length <= 100 &&
+        /[\p{L}\p{N}]/u.test(keyword) &&
+        !/[:=@/\\]|01[016789][ -]?\d{3,4}[ -]?\d{4}|(?:bearer|sk-ant-)\s*\S/iu.test(keyword)
+      );
+    },
+    {
+      path: ['input'],
+      message: 'use a public article link or a short keyword without personal data or credentials',
+    },
+  )
+  .meta({ id: 'CreateUrgentIssueBody' });
+export type CreateUrgentIssueBody = z.infer<typeof createUrgentIssueBodySchema>;
+
+export const URGENT_ISSUE_REASONS = [
+  'no_match',
+  'collection_failed',
+  'unavailable',
+  'draft_failed',
+  'budget_blocked',
+  'not_approved',
+  'expired',
+  'outside_hours',
+  'review_required',
+  'same_question',
+  'result_known',
+  'insufficient',
+  'queue_failed',
+  'not_authorized',
+  'no_draft',
+] as const;
+const urgentIssueReasonSchema = z.enum(URGENT_ISSUE_REASONS);
+export type UrgentIssueReason = z.infer<typeof urgentIssueReasonSchema>;
+
+export const urgentIssueRequestSchema = z
+  .object({
+    id: z.uuid(),
+    kind: z.enum(['link', 'keyword']),
+    createdAt: z.iso.datetime(),
+    status: z.enum(['queued', 'running', 'finished', 'failed']),
+    reason: urgentIssueReasonSchema.nullable(),
+    results: z.array(
+      z.object({
+        issueId: z.uuid(),
+        title: z.string(),
+        generatedMarketId: z.uuid().nullable(),
+        reason: urgentIssueReasonSchema.nullable(),
+      }),
+    ),
+  })
+  .meta({ id: 'UrgentIssueRequest' });
+export type UrgentIssueRequest = z.infer<typeof urgentIssueRequestSchema>;
+
+export const urgentIssueListSchema = z
+  .object({
+    requests: z.array(urgentIssueRequestSchema),
+  })
+  .meta({ id: 'UrgentIssueList' });
+export type UrgentIssueList = z.infer<typeof urgentIssueListSchema>;
+
+export const adminIssueDetailSchema = z
+  .object({
+    issue: issueSummarySchema,
+    candidates: z.array(z.object({ id: z.uuid(), title: z.string() })),
+    requests: z.array(urgentIssueRequestSchema),
+  })
+  .meta({ id: 'AdminIssueDetail' });
+export type AdminIssueDetail = z.infer<typeof adminIssueDetailSchema>;

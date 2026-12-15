@@ -190,11 +190,17 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
     "await api.PUT('/api/v1/admin/categories/{id}/auto-generation', {\n          params: { path: { id: String(id) } },\n          body: { allowed, expectedAccountId: by },",
     'body: { scopeDescription, expectedAccountId: by },',
   ],
-  // #439: promotion and feed permissions use the account whose review is on screen.
+  // #439, #443: promotions, feed permissions, stages and duplicate decisions.
   '../app/admin/issues/admin-issues.tsx': [
-    'const request = issueRequest(action, operatorId, reason, vetted);',
+    'const request = issueRequest(action, operatorId, reason, vetted, { stage, known });',
     "await api.POST('/api/v1/admin/issues/{id}/promote', {",
     "await api.PUT('/api/v1/admin/issues/feeds/{sourceId}', {",
+    "await api.PUT('/api/v1/admin/issues/{id}/stage', {",
+    "await api.POST('/api/v1/admin/issues/{id}/dismiss', {",
+  ],
+  '../app/admin/issues/urgent-issues.tsx': [
+    'createUrgentIssueBodySchema.safeParse({\n    expectedAccountId: operatorId,\n    kind,\n    input,',
+    "await api.POST('/api/v1/admin/issues/urgent', { body })",
   ],
   // #435: edits and cancellations must name the revision the operator opened.
   '../app/admin/calendar/admin-calendar.tsx': [
@@ -280,6 +286,7 @@ describe('the admin the admin writes name (ADR-0092)', () => {
     // admin and the fields of a form drawn for it wait too (the describe below).
     const waits: Readonly<Record<string, number>> = {
       '../app/admin/issues/admin-issues.tsx': 1,
+      '../app/admin/issues/urgent-issues.tsx': 2,
       // #435: the editor, its submit, edit, cancel and the cancel confirmation.
       '../app/admin/calendar/admin-calendar.tsx': 5,
       '../app/admin/treasury/treasury-dialogs.tsx': 2,
@@ -549,6 +556,10 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
 
   /** Each form drawn for the admin on screen: where it is keyed, and how many fieldsets wait. */
   const KEYED: Readonly<Record<string, { keys: readonly string[]; fieldsets: number }>> = {
+    '../app/admin/issues/urgent-issues.tsx': {
+      keys: ['<UrgentInput key={operatorId} submitting={submitting} />'],
+      fieldsets: 1,
+    },
     '../app/admin/markets/admin-markets.tsx': {
       keys: ["<CreateMarketCard key={operatorId ?? ''} />"],
       fieldsets: 1,
