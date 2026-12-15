@@ -14,7 +14,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { isHumanAccountSql, isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
-import { marketWatch, readAutoPausePolicy } from './reconciliation-watch.js';
+import { freshAssetCategories, marketWatch, readAutoPausePolicy } from './reconciliation-watch.js';
 import { makerWatchDueSql } from './maker-watch.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { transitionMarket } from './market-transitions.js';
@@ -594,6 +594,12 @@ export async function runMarketReconciliation(
   const watchOnly = audit.findings.length === 0 && observation.blocking.length > 0;
   audit.findings.push(...observation.blocking);
   audit.facts.watch = observation.watch;
+  if (observation.freshAssets.length) {
+    audit.facts.newMismatchCategories = freshAssetCategories(
+      observation.freshAssets,
+      check!.books.find((book) => book.kind === 'market_collateral')?.accountId,
+    );
+  }
   const result = await saveResult(tx, audit);
   const [legacy] = await tx
     .select({ id: marketPauses.id })
