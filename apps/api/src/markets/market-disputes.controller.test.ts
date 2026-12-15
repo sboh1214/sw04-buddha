@@ -37,6 +37,7 @@ import {
   type Market,
   type MarketSummary,
   type MyDispute,
+  type MyDisputesPageMeta,
   type MyMarketDispute,
   type PostMarket,
 } from '@buddha/shared';
@@ -67,6 +68,7 @@ type ErrorBody = {
   error: { code: string; message: string; details?: unknown };
 };
 type Page<T> = { data: T[]; meta: { nextCursor: string | null } };
+type DisputesPage = { data: MyDispute[]; meta: MyDisputesPageMeta };
 type Res = { statusCode: number; json: <U>() => U; body: string };
 
 describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
@@ -650,14 +652,16 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
     const other = await makeMember();
     await createDispute(t.db, { marketId: second.id, userId: other.id });
     const page = await get('/me/disputes?limit=1', member);
-    const one = page.json<Page<MyDispute>>();
+    const one = page.json<DisputesPage>();
     expect(page.statusCode).toBe(200);
+    expect(page.headers['cache-control']).toBe('private, no-store');
+    expect(one.meta.accountId).toBe(member.id);
     expect(one.data.map((row) => row.id)).toEqual([newer.id]);
     expect(one.data[0]).toMatchObject({ status: 'pending', retractable: true });
     expect(one.meta.nextCursor).not.toBeNull();
     const next = (
       await get(`/me/disputes?limit=1&cursor=${encodeURIComponent(one.meta.nextCursor!)}`, member)
-    ).json<Page<MyDispute>>();
+    ).json<DisputesPage>();
     expect(next.data).toEqual([
       {
         id: older.id,
@@ -680,11 +684,17 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
         retractable: false,
       },
     ]);
-    expect(next.meta.nextCursor).toBeNull();
+    expect(next.meta).toEqual({ accountId: member.id, nextCursor: null });
     // The decider is the operators' alone (#173 item 13).
     const all = await get('/me/disputes', member);
     expect(all.body).not.toContain(third.id);
-    expect(all.json<Page<MyDispute>>().data).toHaveLength(2);
+    expect(all.json<DisputesPage>().data).toHaveLength(2);
+    const empty = await makeMember();
+    const restarted = await get('/me/disputes', empty);
+    expect(restarted.json<DisputesPage>()).toEqual({
+      data: [],
+      meta: { accountId: empty.id, nextCursor: null },
+    });
     expect((await get('/me/disputes')).statusCode).toBe(401);
   });
 
@@ -756,7 +766,7 @@ describe.skipIf(!hasTestInfra)('market disputes (integration)', () => {
     expect(await jobIds()).toEqual([]);
     // The member reads the result and its reason, never who decided (#173 items 7·13).
     const mine = await get('/me/disputes', member);
-    expect(mine.json<Page<MyDispute>>().data[0]).toMatchObject({
+    expect(mine.json<DisputesPage>().data[0]).toMatchObject({
       status: 'dismissed',
       decisionReason: DECISION,
     });

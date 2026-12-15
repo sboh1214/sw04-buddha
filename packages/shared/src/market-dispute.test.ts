@@ -37,6 +37,7 @@ import {
   isHoldingDisputeStatus,
   marketDisputeStatusSchema,
   myDisputeSchema,
+  myDisputesPageMetaSchema,
   myMarketDisputeSchema,
   retractDisputeBodySchema,
   submitDisputeBodySchema,
@@ -408,6 +409,17 @@ describe('the read models', () => {
     expect(paths(myDisputeSchema.safeParse({ ...mine, closedAt: 'today' }))).toEqual(['closedAt']);
   });
 
+  it('requires the session account on dispute pages even if there are no rows', () => {
+    const page = shared.pageEnvelopeWithMeta(myDisputeSchema, myDisputesPageMetaSchema);
+    const meta = { accountId: account, nextCursor: null };
+    expect(page.parse({ data: [], meta })).toEqual({ data: [], meta });
+    for (const accountId of [undefined, '', null]) {
+      expect(paths(page.safeParse({ data: [], meta: { ...meta, accountId } }))).toEqual([
+        'meta.accountId',
+      ]);
+    }
+  });
+
   it('tells the screen the member’s standing, the version read and their dispute', () => {
     const open = {
       accountId: account,
@@ -564,6 +576,7 @@ describe('the names', () => {
       'DecideDisputeBody',
       'DisputeMarket',
       'MyDispute',
+      'MyDisputesPageMeta',
       'MyMarketDispute',
       'AdminMarketDispute',
       'AdminMarketDisputes',
@@ -578,6 +591,7 @@ describe('the names', () => {
           submit: submitDisputeBodySchema,
           decide: decideDisputeBodySchema,
           mine: myDisputeSchema,
+          list: shared.pageEnvelopeWithMeta(myDisputeSchema, myDisputesPageMetaSchema),
           standing: myMarketDisputeSchema,
           queue: adminDisputeQueueItemSchema,
           refused: disputeNotAllowedDetailsSchema,
