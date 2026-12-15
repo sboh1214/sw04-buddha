@@ -1,5 +1,5 @@
 import { desc, sql } from 'drizzle-orm';
-import { index, jsonb, pgTable, text, uuid, varchar } from 'drizzle-orm/pg-core';
+import { index, jsonb, pgTable, text, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 import { user } from './auth.js';
 import { createdAt } from './columns.js';
 
@@ -52,5 +52,11 @@ export const adminActions = pgTable(
     index('admin_actions_market_target_idx')
       .on(t.targetId, t.createdAt)
       .where(sql`${t.targetType} = 'market'`),
+    // A release must cite the very change checked against OLD by 0020.
+    uniqueIndex('admin_actions_loss_budget_change_idx')
+      .on(t.createdAt)
+      .where(
+        sql`${t.type} = 'release_setting_change' AND ${t.targetType} = 'release_setting' AND ${t.targetId} = 'market_maker.loss_budget_coin'`,
+      ),
   ],
 );
