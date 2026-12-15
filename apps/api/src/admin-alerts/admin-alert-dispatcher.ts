@@ -6,7 +6,14 @@ import {
   type OnApplicationBootstrap,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { hasStandingConsent, schema, type Db } from '@buddha/db';
+import {
+  hasStandingConsent,
+  awaitingDraftReview,
+  nextAllowedReviewDelivery,
+  processDraftReviewAlerts,
+  schema,
+  type Db,
+} from '@buddha/db';
 import {
   ADMIN_ALERT_TIMING,
   ADMIN_ALERTS_PATH,
@@ -16,6 +23,7 @@ import {
 } from '@buddha/shared';
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import { type Env } from '../config/env.js';
+import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { MAILER } from '../mail/mail.provider.js';
 import { type Mailer } from '../mail/mailer.js';
@@ -44,6 +52,7 @@ interface Taken {
 export interface AdminAlertDispatchSummary {
   sent: number;
   notSent: number;
+  deferred: number;
   retried: number;
   failed: number;
   unconfirmed: number;
@@ -87,6 +96,7 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
   private readonly logger = new Logger('AdminAlertDispatcher');
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<unknown> | undefined;
+  private reviewSweep: Promise<unknown> | undefined;
   /** Set when shutdown starts: no delivery is taken after it. */
   private stopping = false;
 
@@ -121,12 +131,23 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
     this.stopping = true;
     clearInterval(this.timer);
     this.timer = undefined;
-    await this.running;
+    await Promise.all([this.running, this.reviewSweep]);
   }
 
-  /** One timer pass, skipped while the previous one still runs. */
+  // The in-app queue and its reminders run even when outbound is disabled.
+  // Never let a slow sender hold up the sweep or a failed sweep stop delivery.
   private tick(): void {
-    if (this.running !== undefined || this.stopping) return;
+    if (this.stopping) return;
+    if (this.reviewSweep === undefined) {
+      this.reviewSweep = processDraftReviewAlerts(this.db)
+        .catch(() => {
+          this.logger.error('draft review alert sweep failed');
+        })
+        .finally(() => {
+          this.reviewSweep = undefined;
+        });
+    }
+    if (this.running !== undefined) return;
     this.running = this.dispatchDue()
       .catch((error: unknown) => {
         this.logger.error(
@@ -147,6 +168,7 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
     const summary: AdminAlertDispatchSummary = {
       sent: 0,
       notSent: 0,
+      deferred: 0,
       retried: 0,
       failed: 0,
       unconfirmed: 0,
@@ -162,6 +184,7 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
         if (taken === undefined) continue;
         decided += 1;
         if (taken === 'not_sent') summary.notSent += 1;
+        else if (taken === 'deferred') summary.deferred += 1;
         else summary[await this.send(taken)] += 1;
       }
       if (decided === 0 || due.length < ADMIN_ALERT_TIMING.batchSize) break;
@@ -214,17 +237,20 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
    * read only after them (`contactOf`), so outbound off reads no number and no address, and
    * neither is read for an admin who never agreed or has to agree again.
    */
-  private async take(id: string): Promise<Taken | 'not_sent' | undefined> {
+  private async take(id: string): Promise<Taken | 'not_sent' | 'deferred' | undefined> {
     return this.db.transaction(async (tx) => {
       const [row] = await tx
         .select({
           recipientId: deliveries.recipientId,
           channel: deliveries.channel,
           attempts: deliveries.attempts,
+          type: schema.adminAlerts.type,
+          runId: sql<string | null>`${schema.adminAlerts.params} ->> 'runId'`,
           role: schema.profiles.role,
           closedAt: schema.profiles.closedAt,
         })
         .from(deliveries)
+        .innerJoin(schema.adminAlerts, eq(schema.adminAlerts.id, deliveries.alertId))
         .leftJoin(schema.profiles, eq(schema.profiles.userId, deliveries.recipientId))
         .where(
           and(
@@ -246,12 +272,34 @@ export class AdminAlertDispatcher implements OnApplicationBootstrap, BeforeAppli
       };
       if (row.role !== 'admin' || row.closedAt !== null) return refuse('not_admin');
       if (!this.outbound || !this.configured(channel)) return refuse('channel_off');
+      // A daytime alert or a refused attempt may only become due at night.
+      // Leave the same row pending until opening, preserving the attempt count.
+      const review = row.type === 'draft_review_ready' || row.type === 'draft_review_reminder';
+      const checkReview = async (claim = false) => {
+        if (!review) return;
+        if (!(await awaitingDraftReview(tx, row.runId, claim))) return refuse('review_closed');
+        const next = await nextAllowedReviewDelivery(
+          tx,
+          row.runId,
+          row.recipientId,
+          await clockTimestamp(tx),
+        );
+        if (!next) return;
+        await tx.update(deliveries).set({ nextAttemptAt: next }).where(eq(deliveries.id, id));
+        return 'deferred' as const;
+      };
+      const beforeContact = await checkReview();
+      if (beforeContact) return beforeContact;
       // The 개인정보 수집·이용 consent is what lets the number and the address be used at all
       // (ADR-0218 결정 7): no send to an admin whose consent step does not stand now.
       if (!(await hasStandingConsent(tx, row.recipientId))) return refuse('no_consent');
       const contact = await this.contactOf(tx, row.recipientId, channel);
       if (contact === null || contact === '') return refuse('no_contact');
-      if (channel === 'sms' && (await this.smsRoom(tx)) < 1) return refuse('sms_daily_limit');
+      const limitReached = channel === 'sms' && (await this.smsRoom(tx)) < 1;
+      // The shared SMS lock can cross 23:00 or a change of duty.
+      const beforeSend = await checkReview(true);
+      if (beforeSend) return beforeSend;
+      if (limitReached) return refuse('sms_daily_limit');
 
       await tx
         .update(deliveries)

@@ -3,6 +3,7 @@ import {
   clockTimestamp,
   lockAdminRoles,
   lockMarkets,
+  promoteLockedDraftReviews,
   readUrgentIssues,
   schema,
   URGENT_ISSUE_WINDOW_MS,
@@ -154,6 +155,12 @@ export async function runUrgentIssue(
       })
       .where(eq(requests.id, requestId))
       .returning({ reason: requests.reason });
-    if (saved && saved.reason !== 'expired' && rows.length) await tx.insert(results).values(rows);
+    if (saved && saved.reason !== 'expired' && rows.length) {
+      await tx.insert(results).values(rows);
+      await promoteLockedDraftReviews(
+        tx,
+        activeDrafts.map((row) => row.marketId),
+      );
+    }
   });
 }

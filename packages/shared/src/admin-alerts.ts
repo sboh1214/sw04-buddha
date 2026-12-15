@@ -80,6 +80,7 @@ export const ADMIN_ALERT_NOT_SENT_REASONS = [
   'no_consent',
   'no_contact',
   'sms_daily_limit',
+  'review_closed',
 ] as const;
 export type AdminAlertNotSentReason = (typeof ADMIN_ALERT_NOT_SENT_REASONS)[number];
 export const adminAlertNotSentReasonSchema = z

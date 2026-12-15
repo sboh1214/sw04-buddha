@@ -57,4 +57,11 @@ describe('the admin on screen (ADR-0092)', () => {
       .map((route) => route.key);
     expect(unchecked).toEqual([]);
   });
+
+  it('counts only fields shared by every action in a discriminated body', () => {
+    const change = writes.find((route) => route.key === 'PUT /admin/draft-reviews/:id');
+    expect(change).toBeDefined();
+    // Neither a release reason nor a transfer target exists on start.
+    expect(bodyKeysOf(change!)).toEqual(['action', 'expectedAccountId', 'expectedRevision']);
+  });
 });

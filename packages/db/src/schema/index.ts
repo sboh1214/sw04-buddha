@@ -90,4 +90,5 @@ export * from './calendar-events.js';
 export * from './issue-groups.js';
 export * from './issue-stages.js';
 export * from './urgent-issues.js';
+export * from './draft-reviews.js';
 export * from './issue-draft-runs.js';

@@ -12,9 +12,23 @@ import {
   adminAlertStatusPalette,
   adminAlertStatusText,
   adminAlertUrgencyLabel,
+  draftReviewAlertLink,
 } from './admin-alerts';
 
 describe('관리자 알림 in words (#397, ADR-0218)', () => {
+  it('links only the two review alert types and canonical market IDs to the admin screen (#444)', () => {
+    const marketId = 'd0733888-f322-45a3-9ca0-4d8f0e16a58d';
+    const params = { marketId: marketId.toUpperCase(), runId: 'run', issueId: 'issue' };
+    for (const type of ['draft_review_ready', 'draft_review_reminder']) {
+      expect(draftReviewAlertLink({ type, params })?.href).toBe(
+        '/admin/markets/reviews/' + marketId,
+      );
+      for (const id of ['https://example.org', '../issues', null, 7]) {
+        expect(draftReviewAlertLink({ type, params: { marketId: id } })).toBeNull();
+      }
+    }
+    expect(draftReviewAlertLink({ type: 'unrelated', params })).toBeNull();
+  });
   it('names the urgencies and the channels as M15-Q5 does', () => {
     expect(ADMIN_ALERT_URGENCIES.map(adminAlertUrgencyLabel)).toEqual(['긴급', '정기']);
     expect(ADMIN_ALERT_CHANNELS.map(adminAlertChannelLabel)).toEqual(['SMS', '이메일']);
@@ -34,6 +48,7 @@ describe('관리자 알림 in words (#397, ADR-0218)', () => {
       '보내지 않음 · 필수 동의 없음',
       '보내지 않음 · 확인된 연락처 없음',
       '보내지 않음 · 하루 SMS 한도',
+      '보내지 않음 · 검토 시작 또는 대기 종료',
     ]);
     expect(adminAlertStatusPalette('sent')).toBe('green');
     expect(adminAlertStatusPalette('failed')).toBe('red');

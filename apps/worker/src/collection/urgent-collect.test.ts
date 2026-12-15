@@ -184,6 +184,19 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
       { requestId: request!.id, generatedMarketId: market!.id, reason: null },
     ]);
     const issueId = results[0]!.issueId;
+    const [review] = await t.db.select().from(schema.draftReviews);
+    expect(review?.urgentAt).toBeInstanceOf(Date);
+    expect(review?.reviewerId).toBeNull();
+    expect(review?.nextAlertAt).toBeInstanceOf(Date);
+    const alerts = await t.db
+      .select()
+      .from(schema.adminAlerts)
+      .where(eq(schema.adminAlerts.type, 'draft_review_ready'));
+    // PostgreSQL, not the simulated collection clock, decides whether
+    // this is a daytime fanout or an overnight deferral.
+    expect(alerts.map((row) => row.id)).toEqual(
+      review?.initialAlertId ? [review.initialAlertId] : [],
+    );
     expect(await readIssueQueue(t.db)).toMatchObject([
       {
         id: issueId,

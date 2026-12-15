@@ -17,6 +17,7 @@ import type { Db } from './client.js';
 import { draftSlotAvailable, lockDraftSource, readDraftCategories } from './draft-admission.js';
 import { clockTimestamp } from './tx-helpers.js';
 import { currentIssueDraft } from './issue-drafts.js';
+import { enterDraftReview } from './draft-review-alerts.js';
 import { lockIssue, readIssueQueue } from './issue-queue.js';
 import { rememberMatchingQuestions } from './issue-stages.js';
 import { similarMarketIds } from './market-candidates.js';
@@ -223,6 +224,7 @@ export async function finishIssueDraft(
       lifecycle: 'active',
     })
     .where(eq(attempts.runId, runId));
+  await enterDraftReview(tx, runId, marketId, issue, now);
   return true;
 }
 

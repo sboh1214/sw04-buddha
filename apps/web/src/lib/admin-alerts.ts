@@ -3,9 +3,25 @@ import {
   type AdminAlertDeliveryStatus,
   type AdminAlertNotSentReason,
   type AdminAlertUrgency,
+  uuidSchema,
 } from '@buddha/shared';
 import { copy } from '@/copy';
 import { type AdminAlert, type AdminAlertDelivery } from './api';
+import { marketReviewScreenPath } from './market-review';
+
+/** Only explicit draft review alerts may link to an internal review. */
+export function draftReviewAlertLink(alert: Pick<AdminAlert, 'type' | 'params'>) {
+  if (alert.type !== 'draft_review_ready' && alert.type !== 'draft_review_reminder') return null;
+  const marketId = uuidSchema.safeParse(alert.params.marketId).data;
+  if (!marketId) return null;
+  return {
+    href: marketReviewScreenPath(marketId),
+    label:
+      alert.type === 'draft_review_ready'
+        ? copy.adminDraftReviewReadyLink
+        : copy.adminDraftReviewReminderLink,
+  };
+}
 
 /**
  * 관리자 알림 (#397, ADR-0218) as the admin screen reads it: what `GET /admin/alerts` answers, in
@@ -38,6 +54,7 @@ const REASON_LABELS: Readonly<Record<AdminAlertNotSentReason, string>> = {
   no_consent: copy.adminAlertsReasonNoConsent,
   no_contact: copy.adminAlertsReasonNoContact,
   sms_daily_limit: copy.adminAlertsReasonSmsDailyLimit,
+  review_closed: copy.adminAlertsReasonReviewClosed,
 };
 
 /** The badge colour of each result: done green, waiting blue, not sent grey, the rest warm. */

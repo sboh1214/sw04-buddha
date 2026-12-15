@@ -223,6 +223,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'PUT /admin/calendar/:id': 'calendar_event_update',
   'DELETE /admin/calendar/:id': 'calendar_event_cancel',
   'POST /admin/issues/:id/promote': 'issue_promote',
+  'PUT /admin/draft-reviews/:id': 'draft_reviewer_change',
   'PUT /admin/issues/:id/stage': 'issue_stage_set',
   'POST /admin/issues/urgent': 'issue_urgent_request',
   'POST /admin/issues/:id/dismiss': 'issue_question_dismiss',
