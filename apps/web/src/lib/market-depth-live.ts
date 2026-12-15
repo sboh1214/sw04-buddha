@@ -37,6 +37,8 @@ interface BookState {
   live?: boolean;
   publishing?: OrderBook;
   closingAt?: string;
+  beforeClose?: Promise<unknown> | undefined;
+  correction?: { serverAt: number; observedAt: number };
   waitingForOpen?: boolean;
 }
 const books = new WeakMap<object, BookState>();
@@ -55,7 +57,17 @@ function findBook(client: QueryClient, marketId: string) {
 
 export function noteBookClose(client: QueryClient, marketId: string, closeAt: string) {
   const query = findBook(client, marketId);
-  if (query) stateFor(query).closingAt = closeAt;
+  if (!query) return;
+  const state = stateFor(query);
+  state.closingAt = closeAt;
+  // A GET already in flight cannot tell us the local timer fired early.
+  state.beforeClose = query.state.fetchStatus === 'idle' ? undefined : query.promise;
+}
+
+/** The corrected clock stays fixed across subsequent socket deliveries. */
+export function bookClockCorrection(client: QueryClient, marketId: string) {
+  const query = findBook(client, marketId);
+  return query && books.get(query)?.correction;
 }
 
 // A GET in flight when the conflict occurred cannot settle it. Keep one
@@ -134,6 +146,7 @@ export function observeBooks(client: QueryClient) {
     if (!state.waitingForOpen && !state.closingAt) return;
     state.waitingForOpen = false;
     delete state.closingAt;
+    delete state.beforeClose;
     if (depth.isActive()) reconcile(client, depth);
     else depth.invalidate();
   });
@@ -218,6 +231,23 @@ export function joinBook(
       return held;
   }
   state.live = live;
+  if (
+    reading &&
+    query.promise !== state.beforeClose &&
+    market?.status === 'open' &&
+    state.closingAt === market.closeAt &&
+    incoming.marketRejectReason === null &&
+    incoming.asOf &&
+    Date.parse(incoming.asOf) < Date.parse(market.closeAt)
+  ) {
+    // A fresh REST read after the local close shows the database still accepts orders.
+    // Rearm from its clock. A socket delivery alone cannot establish this ordering.
+    delete state.closingAt;
+    delete state.beforeClose;
+    state.correction = { serverAt: Date.parse(incoming.asOf), observedAt: performance.now() };
+    if (state.waitingForOpen) reconcile(client, query);
+    state.waitingForOpen = false;
+  }
   if (market && incoming.marketRejectReason === 'closed') {
     // The old deadline's closing GET can land even after the extension's
     // market row. Do not pin that answer to the newly approved deadline.

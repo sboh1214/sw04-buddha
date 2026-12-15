@@ -445,6 +445,25 @@ describe('joinSeries', () => {
     expect(joinSeries(series({ to: NEXT }), series()).to).toBe(NEXT);
   });
 
+  it('reopens after a later read proves the trading deadline was extended', () => {
+    const closed = series({ asOf: TIME });
+    expect(tickRefreshInterval(closed, '1D', 42)).toBe(3_000);
+    expect(appendTickToSeries(closed, tick(NEXT))).toBeUndefined();
+    const extended = series({
+      to: NEXT,
+      tradeCount: 42,
+      points: [...closed.points, fill('42', 5000, NEXT)],
+    });
+    const recovered = joinSeries(closed, extended);
+    expect(recovered).toBe(extended);
+    expect(tickRefreshInterval(recovered, '1D', 42)).toBe(LIVE_REFRESH_MS);
+    expect(appendTickToSeries(recovered, tick(NEXT, 5100, 43))?.tradeCount).toBe(43);
+    // The extension itself need not add a trade, but neither clock nor count may regress.
+    expect(joinSeries(closed, series({ to: NEXT })).to).toBe(NEXT);
+    expect(joinSeries(closed, series({ to: TIME }))).toBe(closed);
+    expect(joinSeries(closed, series({ to: NEXT, tradeCount: 40 }))).toBe(closed);
+  });
+
   it('uses the incoming stride while keeping a bounded raw tail', () => {
     const raw = series({ tradeCount: 0, bucketSeconds: 0, resolution: 'raw', points: [] });
     const events = Array.from({ length: TICKS_MAX_POINTS + 1 }, (_, i) =>

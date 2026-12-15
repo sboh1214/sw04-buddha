@@ -309,7 +309,14 @@ export { appendTickToSeries as appendTick };
 export function joinSeries(held: CachedSeries | undefined, incoming: CachedSeries): CachedSeries {
   if (!held || incoming.snapshot || isClosedWindow(incoming)) return incoming;
   const edge = serverEdge(held);
-  if (isClosedWindow(held) || edge.tradeCount > incoming.tradeCount) return held;
+  if (edge.tradeCount > incoming.tradeCount) return held;
+  if (isClosedWindow(held)) {
+    // A deadline extension may commit after the old window was read as closed.
+    // Only a later server read whose open edge passed that read can reopen it.
+    return incoming.to === incoming.asOf && Date.parse(incoming.to) > Date.parse(held.asOf)
+      ? incoming
+      : held;
+  }
   const cutoff = Date.parse(incoming.to);
   const from = Date.parse(held.from) > Date.parse(incoming.from) ? held.from : incoming.from;
   const lastId = incoming.points.at(-1)?.fillId;
