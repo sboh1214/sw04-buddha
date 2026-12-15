@@ -1,8 +1,9 @@
-import { QueryObserver } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createRef } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
+import * as instant from '@/hooks/use-instant-reached';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import {
   ApiError,
@@ -278,6 +279,28 @@ describe('publication from a cached market detail', () => {
       }
     },
   );
+
+  it('refreshes just this admin detail when an unseen deadline arrives and skips a deadline covered by the read', () => {
+    const timer = vi.spyOn(instant, 'useInstantReached');
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const market = published(1);
+    const next = market.pause.history[0]!.notices![0]!.nextNoticeAt;
+    const due = Date.parse(next);
+    try {
+      draw(market, THIRD, due - 1);
+      expect(invalidate).not.toHaveBeenCalled();
+      const onReached = timer.mock.calls.find(([at]) => at === next)?.[2];
+      onReached?.();
+      expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: key, exact: true });
+      timer.mockClear();
+      const html = draw(market, THIRD, due);
+      expect(byTestId(html, 'market-pause-notice-overdue')?.text).toBe('갱신 대기');
+      expect(timer.mock.calls.some(([at]) => at === next)).toBe(false);
+    } finally {
+      timer.mockRestore();
+      invalidate.mockRestore();
+    }
+  });
 
   const notice = published(2);
   const pendingAfter = { ...notice, pause: { ...notice.pause, pending } };

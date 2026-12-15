@@ -286,6 +286,25 @@ describe('the pause body', () => {
     }
   });
 
+  it('requires visible text on both the initial announcement and its updates', () => {
+    for (const note of ['\u3164', ' \u200b\u2800\ufe0f ', '\u{1d159}']) {
+      expect(paths(pauseMarketBodySchema.safeParse({ ...body, note }))).toEqual(['note']);
+      expect(
+        paths(
+          appendPauseNoticeBodySchema.safeParse({
+            ...body,
+            pauseId,
+            expectedRevision: 1,
+            note,
+          }),
+        ),
+      ).toEqual(['note']);
+    }
+    expect(pauseMarketBodySchema.parse({ ...body, note: ' 자료 확인 중\u200b ' }).note).toBe(
+      '자료 확인 중\u200b',
+    );
+  });
+
   it('requires a literal public-note acknowledgement from new clients', () => {
     for (const publicNoticeConfirmed of [undefined, null, false, 'true', 1]) {
       expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoticeConfirmed }))).toEqual([

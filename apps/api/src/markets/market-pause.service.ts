@@ -165,6 +165,7 @@ const PAUSE_SKIPS: Readonly<Record<PauseSkipReason, () => AppError>> = {
   not_open: () => refused('status', 'notOpen'),
   close_passed: () => refused('closeAt', 'closed'),
   published_after_pause: () => refused('resultPublishedAt', 'afterPause'),
+  notice_expired: () => refused('nextNoticeAt', 'notAfterNow'),
 };
 
 /** Why `endMarketPause` ended nothing, as the approval answers it. */
@@ -280,7 +281,6 @@ export class MarketPauseService {
       // After the market lock (clock.ts): the pause sorts after whatever committed on the market
       // while this transaction queued — the worker's close among them.
       const now = await clockTimestamp(tx);
-      noticeTime(body.nextNoticeAt, now);
       const result = await pauseMarket(tx, {
         market: current,
         orders,
@@ -291,6 +291,7 @@ export class MarketPauseService {
         // The route requires an explicit publication confirmation, including from old clients.
         // Record server-owned provenance, never a client-supplied event payload.
         notePublic: body.publicNoticeConfirmed,
+        nextNoticeAt: new Date(body.nextNoticeAt),
         resultPublishedAt: body.resultPublishedAt == null ? null : new Date(body.resultPublishedAt),
       });
       if (!result.paused) throw PAUSE_SKIPS[result.reason]();

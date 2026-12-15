@@ -356,7 +356,7 @@ function useNoticeFields(
         setNote(text);
         setConfirmed(false);
       },
-      noteError: errorOf('note'),
+      noteError: draft.noteError ?? errorOf('note'),
       publicNoticeConfirmed: confirmed,
       onPublicNoteConfirmed: setConfirmed,
       publicNoteError: errorOf('publicNoticeConfirmed'),

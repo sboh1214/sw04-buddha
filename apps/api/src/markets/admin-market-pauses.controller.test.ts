@@ -581,6 +581,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       [{ nextNoticeAt: iso(Date.now() - MINUTE_MS) }, 'nextNoticeAt', 'not after now'],
       [{ reason: 'bot_stop' }, 'reason', null],
       [{ note: '   ' }, 'note', null],
+      [{ note: '\u3164\u200b' }, 'note', null],
       [{ note: 'x'.repeat(501) }, 'note', null],
       [{ reason: 'early_result' }, 'resultPublishedAt', 'required'],
       [{ reason: 'early_result', resultPublishedAt: null }, 'resultPublishedAt', 'required'],
@@ -615,7 +616,11 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         status,
         closeAt: new Date(Date.now() - MINUTE_MS),
       });
-      expectRefused(await pause(other.id), 'status', 'not open');
+      expectRefused(
+        await pause(other.id, asker, { nextNoticeAt: iso(Date.now() - MINUTE_MS) }),
+        'status',
+        'not open',
+      );
       expect(await pausesOf(other.id)).toEqual([]);
     }
     // Its close has come, by the clock, while the worker has not closed it (A-M3-31): before the
@@ -630,6 +635,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       await pause(late.id, asker, {
         reason: 'early_result',
         resultPublishedAt: iso(Date.now() + HOUR_MS),
+        nextNoticeAt: iso(Date.now() - MINUTE_MS),
       }),
       'closeAt',
       'closed',
@@ -639,6 +645,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       await pause(market.id, asker, {
         reason: 'early_result',
         resultPublishedAt: iso(Date.now() + HOUR_MS),
+        nextNoticeAt: iso(Date.now() - MINUTE_MS),
       }),
       'resultPublishedAt',
       'after the pause',
@@ -774,6 +781,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         ['publicNoticeConfirmed', false],
         ['publicNoticeConfirmed', 'true'],
         ['note', '  '],
+        ['note', '\u3164\u200b'],
         ['expectedRevision', -1],
         ['expectedRevision', undefined],
         ['nextNoticeAt', undefined],
