@@ -37,6 +37,10 @@ import { knownResultHoldReleaseStale } from '@/lib/market-open-hold';
 import {
   REVIEW_CHECK_HINT,
   type ReviewField,
+  type ValidationCheckRow,
+  approvalOverride,
+  approvalWarnings,
+  approvalWarningRefusal,
   approveDraft,
   approveOpenDraft,
   initialOpenChoice,
@@ -47,10 +51,8 @@ import {
   reviewWriteSuccess,
   scheduledOpenMoved,
   validationBlocksApproval,
-  validationOpenClearable,
-  validationLine,
-  validationWarns,
 } from '@/lib/market-review';
+import { ValidationCheckItem } from '../reviews/[id]/market-validation-card';
 
 /**
  * The 개설 검수's dialogs (#78, ADR-0099; ADR-0093 decision 2 #172 items 4·5·6): 승인 (every
@@ -133,7 +135,7 @@ interface ApproveVariables {
   version: number;
   checklist: MarketReviewChecklistItem[];
   reason: string;
-  warningReason: string | undefined;
+  override: ReturnType<typeof approvalOverride>;
   /** #404 (M15-D11): 즉시, or 예약 with its instant. */
   openTiming: OpenTiming;
   scheduledOpenAt: string | null;
@@ -373,6 +375,7 @@ export function ApproveFields({
   warning?: {
     /** The panel's line of the run: its warnings by name. */
     line: string;
+    rows?: ValidationCheckRow[];
     value: string;
     onChange: (value: string) => void;
     error: string | null;
@@ -425,6 +428,13 @@ export function ApproveFields({
             <Alert.Indicator />
             <Alert.Content>
               <Alert.Description>{warning.line}</Alert.Description>
+              {warning.rows && warning.rows.length > 0 && (
+                <Stack as="ul" gap="2" listStyleType="none">
+                  {warning.rows.map((row) => (
+                    <ValidationCheckItem key={row.check} row={row} approval />
+                  ))}
+                </Stack>
+              )}
             </Alert.Content>
           </Alert.Root>
           <ReasonField
@@ -555,12 +565,16 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   const [sentLocal, setSentLocal] = useState<string | null>(null);
   const [lateAt, setLateAt] = useState<string | null>(null);
   const open = approveOpenDraft(timing, local, market, openedAt);
-  // #402: the 자동 검증 of the version on screen — the detail as last read, so a warning the
-  // server found after a refusal (`refresh`) asks for its reason here at once.
-  const run = market.review.validation;
-  const warns = validationWarns(run);
-  const draft = approveDraft(checked, reasonText, warningText, warns);
+  // A source may be unreachable only at approval. Remember the refusal for this dialog's
+  // original request and version even when the next detail read reports no warnings (#437).
+  const [heldWarnings, setHeldWarnings] = useState(() =>
+    approvalWarnings(market.review.validation, market),
+  );
   const reviewed = useReviewedRequest(market);
+  const stale = reviewed.changed || reviewed.versionChanged || openMoved;
+  const run = market.review.validation;
+  const warnings = stale ? null : heldWarnings;
+  const draft = approveDraft(checked, reasonText, warningText, warnings !== null);
   const { mutation, errorOf, refusal } = useReviewWrite(
     market,
     onClose,
@@ -570,7 +584,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       version,
       checklist,
       reason,
-      warningReason,
+      override,
       openTiming,
       scheduledOpenAt,
       expectedScheduledOpenAt,
@@ -584,7 +598,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
             version,
             checklist,
             reason,
-            ...(warningReason === undefined ? {} : { warningReason }),
+            ...override,
             openTiming,
             ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),
             expectedScheduledOpenAt,
@@ -593,7 +607,6 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         }),
       ).data,
   );
-  const stale = reviewed.changed || reviewed.versionChanged || openMoved;
   // The server's refusal of the 예약 time holds while the field holds what was sent.
   const serverAtError = sentLocal === local ? errorOf('scheduledOpenAt') : null;
   // Said, and holding the confirm, under the 예약 time alone: 즉시 hides the field (Codex review).
@@ -639,17 +652,28 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
           return;
         }
         setSentLocal(local);
-        mutation.mutate({
-          requestId,
-          version,
-          checklist: draft.checklist,
-          reason: draft.reason,
-          warningReason: draft.warningReason,
-          openTiming: open.openTiming,
-          scheduledOpenAt: open.scheduledOpenAt,
-          expectedScheduledOpenAt: readOpenAt,
-          by: operatorId,
-        });
+        mutation.mutate(
+          {
+            requestId,
+            version,
+            checklist: draft.checklist,
+            reason: draft.reason,
+            override: approvalOverride(draft.warningReason, warnings),
+            openTiming: open.openTiming,
+            scheduledOpenAt: open.scheduledOpenAt,
+            expectedScheduledOpenAt: readOpenAt,
+            by: operatorId,
+          },
+          {
+            onError: (error) => {
+              const warning = approvalWarningRefusal(error, run);
+              if (warning !== null) {
+                setHeldWarnings(warning);
+                setWarningText('');
+              }
+            },
+          },
+        );
       }}
     >
       <ApproveFields
@@ -663,9 +687,10 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         checklistError={errorOf('checklist')}
         disabled={mutation.isPending}
         warning={
-          warns
+          warnings !== null
             ? {
-                line: validationLine(run, validationOpenClearable(run, market)) ?? '',
+                line: warnings.line,
+                rows: warnings.rows,
                 value: warningText,
                 onChange: setWarningText,
                 error: errorOf('warningReason'),

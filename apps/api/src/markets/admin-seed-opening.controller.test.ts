@@ -58,6 +58,7 @@ import {
   type AdminSeedOpening,
   type AdminSeedOpeningCandidate,
   type AdminSeedOpeningReview,
+  type MarketValidationCheck,
   type SeedOpeningApproveAnswer,
   type SeedOpeningPrepareAnswer,
 } from '@buddha/shared';
@@ -70,7 +71,8 @@ import { ApprovalService } from '../approvals/approval.service.js';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { AppError } from '../common/errors/app-error.js';
 import { MARKETS_QUEUE } from '../jobs/market-jobs.service.js';
-import { MarketAdminService } from './market-admin.service.js';
+import { ApprovalWarningRefusal, MarketAdminService } from './market-admin.service.js';
+import { offlineProbe } from './review-evidence.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { waitForMessages } from '../test/wait.js';
@@ -120,9 +122,16 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
   let child: { id: number; nameKo: string };
   /** Another top level: outside `parent`. */
   let other: { id: number };
+  const probed: string[] = [];
+  const unavailable = new Set<string>();
 
   beforeAll(async () => {
-    t = await createTestApp();
+    t = await createTestApp({
+      sourceProbe: async (url) => {
+        probed.push(url);
+        return !unavailable.has(url) && (await offlineProbe(url));
+      },
+    });
     inspector = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: null });
     jobQueue = new Queue(MARKETS_QUEUE, { connection: inspector });
   });
@@ -148,6 +157,8 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
   }
 
   beforeEach(async () => {
+    probed.length = 0;
+    unavailable.clear();
     await t.reset();
     await jobQueue.obliterate({ force: true });
     creator = await makeAdmin();
@@ -309,6 +320,122 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       requestId: result.requestId!,
     }));
   }
+
+  it('excludes an unsafe address from the preview without fetching it', async () => {
+    const url = 'https://example.com/news?key=12';
+    const draft = await seedDraft({ primarySource: { name: '기관', url } });
+    const view = data<AdminSeedOpening>(await summary(creator));
+    expect(view.counts).toMatchObject({ eligible: 0, validationWarnings: 1 });
+    const page = (await candidates(creator, 'state=validation_warnings')).json<
+      Page<AdminSeedOpeningCandidate>
+    >();
+    expect(page.data).toMatchObject([
+      {
+        id: draft.id,
+        state: 'validation_warnings',
+        warnings: [
+          {
+            check: 'sourceUnreachable',
+            severity: 'warning',
+            passed: false,
+            details: ['primarySource'],
+          },
+        ],
+      },
+    ]);
+    expect(JSON.stringify(page)).not.toContain(url);
+    expect(probed).toEqual([]);
+  });
+
+  it('checks each link once per chunk, with no probes on preview or replay and no stale approval', async () => {
+    const url = 'https://example.com/release';
+    const primarySource = { name: '자료', url };
+    const ids = [(await seedDraft({ primarySource })).id, (await seedMarket({ primarySource })).id];
+    const batch = randomUUID();
+    expect((await summary(creator)).statusCode).toBe(200);
+    expect(probed).toEqual([]);
+    unavailable.add(url);
+    const skipped = data<SeedOpeningPrepareAnswer>(await prepare(second, batch, ids));
+    expect(skipped.results.map((r) => r.reason)).toEqual([
+      'validation_warnings',
+      'validation_warnings',
+    ]);
+    for (const result of skipped.results) {
+      expect(result.warnings).toEqual([
+        {
+          check: 'sourceUnreachable',
+          severity: 'warning',
+          passed: false,
+          details: ['primarySource'],
+        },
+      ]);
+    }
+    expect(JSON.stringify(skipped)).not.toContain(url);
+    expect(probed).toEqual([url]);
+    unavailable.clear();
+    const items = await prepared(batch, ids);
+    await prepare(second, batch, ids);
+    await approve(third, randomUUID(), items);
+    expect(probed).toEqual([url, url]);
+    unavailable.add(url);
+    const refused = data<SeedOpeningApproveAnswer>(await approve(third, batch, items));
+    expect(refused.results.map((r) => r.error?.field)).toEqual(['warningReason', 'warningReason']);
+    expect(refused.results.map((r) => r.warnings)).toEqual(skipped.results.map((r) => r.warnings));
+    expect(JSON.stringify(refused)).not.toContain(url);
+    expect(probed).toEqual([url, url, url]);
+    unavailable.clear();
+    const approved = data<SeedOpeningApproveAnswer>(await approve(third, batch, items));
+    expect(approved.results.map((r) => r.outcome)).toEqual(['scheduled', 'scheduled']);
+    for (const result of approved.results) expect(result).not.toHaveProperty('warnings');
+    await approve(third, batch, items);
+    expect(probed).toEqual([url, url, url, url]);
+  });
+
+  it('preserves all newly failed checks and source paths on a rolled-back approval', async () => {
+    const primarySource = { name: '출처', url: 'https://example.com/primary' };
+    const fallback = { name: '대체', url: 'https://example.com/fallback' };
+    const draft = await seedDraft({ primarySource, fallbackSources: [fallback] });
+    const batch = randomUUID();
+    const items = await prepared(batch, [draft.id]);
+    const duplicate = await createMarket(t.db, { title: draft.title, status: 'draft' });
+    unavailable.add(primarySource.url);
+    unavailable.add(fallback.url);
+
+    const refused = data<SeedOpeningApproveAnswer>(await approve(third, batch, items));
+    expect(refused.results[0]?.warnings).toEqual([
+      {
+        check: 'sourceUnreachable',
+        severity: 'warning',
+        passed: false,
+        details: ['primarySource', 'fallbackSources.0'],
+      },
+      {
+        check: 'similarMarkets',
+        severity: 'warning',
+        passed: false,
+        details: [duplicate.id],
+      },
+    ]);
+    expect((await requestsFor(draft.id)).map((row) => row.status)).toEqual(['pending']);
+  });
+
+  it('keeps a failed check even if it has no detail identifiers', async () => {
+    const draft = await seedDraft();
+    const batch = randomUUID();
+    const items = await prepared(batch, [draft.id]);
+    const warning: MarketValidationCheck = {
+      check: 'exceptionCases',
+      severity: 'warning',
+      passed: false,
+      details: [],
+    };
+    vi.spyOn(t.app.get(MarketAdminService), 'approve').mockRejectedValueOnce(
+      new ApprovalWarningRefusal([warning]),
+    );
+
+    const refused = data<SeedOpeningApproveAnswer>(await approve(third, batch, items));
+    expect(refused.results[0]).toMatchObject({ outcome: 'refused', warnings: [warning] });
+  });
 
   // --- the reads ------------------------------------------------------------------------------
   it('counts the seed markets by state, the same for every admin, narrowed to a category and its sub-categories', async () => {
@@ -764,24 +891,25 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
     expect(await jobIds()).toEqual([]);
     // Nothing submitted, so no 자동 검증 run stored either.
     expect(await t.db.select().from(schema.marketValidationRuns)).toEqual([]);
-    // Still public 개장 예정 (ADR-0210). The screen counts the half-hour one, as the 48½-hour
-    // close, as one to take: now stands there for the scheduled open it does not know yet.
+    // Still public 개장 예정 (ADR-0210). The half-hour deadline is ahead of the preview
+    // clock but before the close with no announcement. It now needs individual review.
     expect((await publicDetail(known.id)).statusCode).toBe(200);
     const shown = await candidates(second, `state=eligible&categoryId=${String(parent.id)}`);
     expect(shown.json<Page<AdminSeedOpeningCandidate>>().data.map((row) => row.id)).toEqual([
       closeSoon.id,
-      beforeOpen.id,
     ]);
 
-    // Opening at once instead, the same close is more than 48 hours away: no longer too soon; and
-    // the deadline half an hour ahead comes after the open.
+    // Opening at once clears the hard deadline error, leaving the new warning.
     const now = await prepare(second, randomUUID(), [closeSoon.id, beforeOpen.id], {
       scheduledOpenAt: iso(floorToMinute(Date.now())),
     });
-    expect(data<SeedOpeningPrepareAnswer>(now).results.map((result) => result.outcome)).toEqual([
-      'prepared',
-      'prepared',
+    expect(
+      data<SeedOpeningPrepareAnswer>(now).results.map(({ outcome, reason }) => [outcome, reason]),
+    ).toEqual([
+      ['prepared', null],
+      ['skipped', 'validation_warnings'],
     ]);
+    expect(await snapshot(beforeOpen.id)).toEqual(before[ids.indexOf(beforeOpen.id)]);
   });
 
   it("takes no admin's own draft and no seed draft whose scheduled open an admin moved, but one whose category alone changed (ADR-0227 I-2)", async () => {
@@ -1712,13 +1840,18 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       [clean.id]: 'passed',
     });
     // Since then the event deadline passed, and — as for a batch prepared before #402, whose
-    // prepare checked nothing of this — the 예외 칸 says nothing of postponement or missing data:
+    // prepare checked nothing of this — the version under review fails all three text checks:
     // set by hand, at the version the request names (an admin's edit in review would make the next
     // one since #404, which the bulk approval refuses on `version`). A stored run is a record,
     // never a gate (ADR-0224 결정 2): the approval checks the version it approves again.
     await t.db
       .update(schema.markets)
-      .set({ delayHandling: '경기가 취소되면 무효로 판정한다.' })
+      .set({
+        title: '기준금리가 3%를 넘을까?',
+        yesCondition: '사건 기한까지 기준금리가 3% 이상이면 YES.',
+        description: '한국은행이 기준금리를 정한다.',
+        delayHandling: '회의가 취소되면 무효로 판정한다.',
+      })
       .where(eq(schema.markets.id, warned.id));
     await t.db
       .update(schema.markets)
@@ -1752,6 +1885,21 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       ],
       [clean.id, expect.stringMatching(/^(opened|scheduled)$/), null],
     ]);
+    expect(answer[0]?.warnings).toEqual([
+      {
+        check: 'titleComparison',
+        severity: 'warning',
+        passed: false,
+        details: ['title:over', 'yesCondition:atLeast'],
+      },
+      {
+        check: 'exceptionCases',
+        severity: 'warning',
+        passed: false,
+        details: ['postpone', 'unpublished'],
+      },
+      { check: 'backgroundSentences', severity: 'warning', passed: false, details: ['1'] },
+    ]);
     for (const id of [warned.id, known.id]) {
       expect((await requestsFor(id)).map((row) => row.status)).toEqual(['pending']);
     }
@@ -1763,7 +1911,7 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       )[0]!.contentVersion,
       checklist: [...MARKET_REVIEW_CHECKLIST],
       reason: '하나씩 검수 통과',
-      warningReason: '연기된 경기는 취소와 같이 본다',
+      warningReason: '이전 작성 기준으로 만든 문안을 검토했습니다.',
     });
     expect(single.statusCode, single.body).toBe(200);
   });

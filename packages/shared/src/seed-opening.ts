@@ -15,6 +15,7 @@ import {
   REVIEW_CHECKLIST_INCOMPLETE,
 } from './market-review.js';
 import { storableInstantSchema } from './market-rules.js';
+import { marketValidationCheckSchema } from './market-validation.js';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; the owner's "Make feasible markets be opened", "Open them without
@@ -323,6 +324,8 @@ export const adminSeedOpeningCandidateSchema = z
     state: seedOpeningStateSchema,
     /** What the open-items check misses beyond the scheduled open and the liquidity; empty else. */
     missingItems: z.array(openItemSchema),
+    /** Failed checks on a validation_warnings exclusion. Preview never requests a URL. */
+    warnings: z.array(marketValidationCheckSchema).optional(),
   })
   .meta({ id: 'AdminSeedOpeningCandidate' });
 export type AdminSeedOpeningCandidate = z.infer<typeof adminSeedOpeningCandidateSchema>;
@@ -339,6 +342,8 @@ export const seedOpeningPrepareResultSchema = z
     requestId: z.uuid().nullable(),
     reason: z.enum(SEED_OPENING_SKIP_REASONS).nullable(),
     missingItems: z.array(openItemSchema),
+    /** A skipped prepare stores no run. Give the operator the failed checks, never the URLs. */
+    warnings: z.array(marketValidationCheckSchema).optional(),
     error: seedOpeningErrorSchema.nullable(),
   })
   .meta({ id: 'SeedOpeningPrepareResult' });
@@ -403,6 +408,8 @@ export const seedOpeningApproveResultSchema = z
     marketId: z.uuid(),
     outcome: z.enum(SEED_OPENING_APPROVE_OUTCOMES),
     waitReason: z.string().nullable(),
+    /** Findings at refusal time. The last stored run may predate a broken link. */
+    warnings: z.array(marketValidationCheckSchema).optional(),
     error: seedOpeningErrorSchema.nullable(),
   })
   .meta({ id: 'SeedOpeningApproveResult' });

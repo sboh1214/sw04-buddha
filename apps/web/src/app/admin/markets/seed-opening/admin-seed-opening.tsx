@@ -42,7 +42,7 @@ import {
 } from '@/lib/seed-opening';
 import { SeedOpeningApprove } from './seed-opening-approve';
 import { SeedOpeningPrepare } from './seed-opening-prepare';
-import { SeedOpeningTreasuryAvailable } from './seed-opening-run';
+import { SeedOpeningTreasuryAvailable, SeedOpeningWarnings } from './seed-opening-run';
 
 const PATH = '/admin/markets/seed-opening';
 
@@ -316,7 +316,7 @@ function Counts({ summary, categoryId }: { summary: Summary; categoryId: number 
   );
 }
 
-/** One state's excluded markets, whole: each linked to its detail, its close and missing items. */
+/** Each excluded market with its detail link, close, missing items and any preview warnings. */
 function ExcludedList({
   state,
   categoryId,
@@ -343,6 +343,13 @@ function ExcludedList({
                 · {market.categoryName} · {formatKst(market.closeAt)}
                 {market.missingItems.length > 0 && ` · ${openItemLine(market.missingItems)}`}
               </Text>
+              {market.state === 'validation_warnings' && (
+                <SeedOpeningWarnings
+                  step="preview"
+                  marketId={market.id}
+                  warnings={market.warnings}
+                />
+              )}
             </li>
           ))}
         </Stack>

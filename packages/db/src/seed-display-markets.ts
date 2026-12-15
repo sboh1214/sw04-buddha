@@ -369,9 +369,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 인허가 실적은 12월까지의 실적으로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 12월 주택통계가 공표되지 않아 확인할 수 없거나, 집계가 취소·중단되거나 방식이 바뀌어 2026년 전국 주택 인허가 실적이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['주택공급', '인허가', '주택통계', '국토교통부'],
-    // 2027-01-26 23:59:59 KST (Tue): before the expected December 주택통계 on Fri 01-29 06:00 and its
-    // embargoed press copies.
-    closeAt: '2027-01-26T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: '익월 말(잠정치)' with no dated calendar
     // (https://stat.molit.go.kr/portal/notice/scheduleList.do). The 2025 annual preliminary figure
     // came with the December data on 2026-01-30 06:00.
@@ -404,9 +403,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 착공 실적은 12월까지의 실적으로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 12월 주택통계가 공표되지 않아 확인할 수 없거나, 집계가 취소·중단되거나 방식이 바뀌어 2026년 전국 주택 착공 실적이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['주택공급', '착공', '주택통계', '국토교통부'],
-    // 2027-01-26 23:59:59 KST (Tue): before the expected December 주택통계 on Fri 01-29 06:00 and its
-    // embargoed press copies.
-    closeAt: '2027-01-26T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: '익월 말(잠정치)' with no dated calendar
     // (https://stat.molit.go.kr/portal/notice/scheduleList.do). The 2025 annual figure came with
     // the December 2025 data on 2026-01-30 06:00 as '12월 누계(1~12월)'.
@@ -439,9 +437,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 거래량은 그달의 신고로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 12월 주택통계가 공표되지 않아 확인할 수 없거나, 집계가 취소·중단되거나 방식이 바뀌어 12월 서울 아파트 매매 거래량이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['아파트', '거래량', '서울', '국토교통부'],
-    // 2027-01-26 23:59:59 KST (Tue): before the expected December 주택통계 on Fri 01-29 06:00 and its
-    // embargoed press copies.
-    closeAt: '2027-01-26T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no dated calendar (https://stat.molit.go.kr/portal/notice/scheduleList.do). The December
     // 2025 data came on 2026-01-30 and the October 2026 data on 2026-11-30, both at 06:00.
     scheduledAnnouncementAt: null,
@@ -473,9 +470,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 말 미분양 주택 수는 그달 말 기준의 집계로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 12월 주택통계가 공표되지 않아 확인할 수 없거나, 집계가 취소·중단되거나 방식이 바뀌어 12월 말 전국 미분양 주택 수가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['미분양', '주택통계', '국토교통부', '부동산'],
-    // 2027-01-26 23:59:59 KST (Tue): before the expected release on the last working day of January
-    // (Fri 01-29, 06:00); press copies go out one to three days earlier under embargo.
-    closeAt: '2027-01-26T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: 통계누리 lists the statistic as '익월 말' with no dated calendar
     // (https://stat.molit.go.kr/portal/notice/scheduleList.do). MOLIT posted 주택통계 at 06:00 on the
     // last working day of the following month in every recent month: 2025-12 data on 2026-01-30,
@@ -549,9 +545,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 1월 말 준공 후 미분양 주택 수는 그달 말 기준의 집계로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2027년 1월 주택통계가 공표되지 않아 확인할 수 없거나, 집계가 취소·중단되거나 방식이 바뀌어 1월 말 전국 준공 후 미분양 주택 수가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['미분양', '준공 후 미분양', '주택통계', '국토교통부'],
-    // 2027-02-23 23:59:59 KST (Tue): before the expected release on the last working day of
-    // February (Fri 02-26, 06:00); press copies go out one to three days earlier under embargo.
-    closeAt: '2027-02-23T14:59:59Z',
+    // 2027-01-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-01-31T14:59:59Z',
     // 없음: '익월 말' only, no dated calendar (https://stat.molit.go.kr/portal/notice/scheduleList.do).
     // The January 2026 data was posted on Fri 2026-02-27 06:00 (press copy 02-26), the last working
     // day of that February.
@@ -1691,10 +1686,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공개가 늦어지거나 공개일이 연기되면 공개를 기다려 판정하며, 공개가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 순거래는 그 분기의 거래로 정해지며 공개는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2026년 4분기 내역이 공개되지 않아 확인할 수 없거나, 내역 공개가 취소·중단되거나 공개 방식이 바뀌어 4분기 순거래액이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['외환당국', '외환시장', '한국은행', '환율'],
-    // 2027-03-26 23:59:59 KST (Fri): the last weekday of the week before the expected 03-31
-    // disclosure, in case BOK posts it a few days early; the Q3 figures (due 2026-12-31) become
-    // public while trading is open.
-    closeAt: '2027-03-26T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published calendar. BOK has posted each quarter on the last business day three months
     // after the quarter (2025 Q3 on 2025-12-31, 2026 Q1 on 2026-06-30, 2026 Q2 on 2026-09-30, 2026
     // Q3 due 2026-12-31), which would be Wed 2027-03-31, hour unstated:
@@ -2011,9 +2004,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 12월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소·중단되거나 통계 개편으로 예금은행 신규취급액 기준 주택담보대출 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['주택담보대출', '대출 금리', '한국은행'],
-    // 2027-01-19 23:59:59 KST (Tue): about a week before the usual release (December 2025 data came
-    // out on 2026-01-27 at 12:00); the November figure (2026-12-29) is known by then.
-    closeAt: '2027-01-19T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: the BOK 통계공표일정 has no 2027 entries yet (read 2026-12-05; it ends with the November 가중평균금리
     // on 2026-12-29 12:00), and in 2026 the December data came out on 01-27 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2053,9 +2045,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 1월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 1월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소·중단되거나 통계 개편으로 예금은행 신규취급액 기준 저축성수신 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['예금금리', '저축성수신', '한국은행'],
-    // 2027-02-19 23:59:59 KST (Fri): about a week before the usual release (January 2026 data came
-    // out on 2026-02-27 at 12:00); 설날 (02-06~02-09) falls before it.
-    closeAt: '2027-02-19T14:59:59Z',
+    // 2027-01-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-01-31T14:59:59Z',
     // 없음: no 2027 BOK statistics calendar yet (read 2026-12-05); in 2026 the January data came out
     // on 02-27 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2093,10 +2084,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 1월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 1월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소·중단되거나 통계 개편으로 예금은행 신규취급액 기준 고정형·변동형 주택담보대출 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['주택담보대출', '변동금리', '고정금리', '한국은행'],
-    // 2027-02-19 23:59:59 KST (Fri): about a week before the usual release (January data came out
-    // on 2024-02-29, 2025-02-28 and 2026-02-27, each at 12:00 on the last weekday of February; in
-    // 2027 that is Fri 02-26); 설날 (02-06~02-09) falls before it.
-    closeAt: '2027-02-19T14:59:59Z',
+    // 2027-01-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-01-31T14:59:59Z',
     // 없음: the BOK 통계공표일정 has no 2027 rows yet (read 2026-12-07; it ends with the November 가중평균금리 on
     // 2026-12-29 12:00); in 2026 the January data came out on 02-27 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2211,9 +2200,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 2월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소·중단되거나 통계 개편으로 예금은행 신규취급액 기준 일반신용대출 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['신용대출', '대출 금리', '한국은행'],
-    // 2027-03-19 23:59:59 KST (Fri): about a week before the usual release (February 2026 data came
-    // out on 2026-03-27 at 12:00).
-    closeAt: '2027-03-19T14:59:59Z',
+    // 2027-02-28 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-02-28T14:59:59Z',
     // 없음: no 2027 BOK statistics calendar yet (read 2026-12-05); in 2026 the February data came out
     // on 03-27 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2251,10 +2239,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 2월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소·중단되거나 통계 개편으로 상호저축은행 정기예금(1년) 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['저축은행', '예금금리', '한국은행'],
-    // 2027-03-19 23:59:59 KST (Fri): a week before the usual release (February data came out on
-    // 2024-03-29, 2025-03-28 and 2026-03-27, each at 12:00 on the last Friday of March; in 2027
-    // that is 03-26).
-    closeAt: '2027-03-19T14:59:59Z',
+    // 2027-02-28 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-02-28T14:59:59Z',
     // 없음: no 2027 BOK statistics calendar yet (read 2026-12-07); in 2026 the February data came out
     // on 03-27 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2433,9 +2419,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 3월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 3월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소·중단되거나 통계 개편으로 예금은행 신규취급액 기준 전세자금대출 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['전세대출', '대출 금리', '한국은행'],
-    // 2027-04-20 23:59:59 KST (Tue): about a week before the earliest likely release (March data
-    // came out on 2024-04-29, 2025-04-30 and 2026-04-28, all at 12:00).
-    closeAt: '2027-04-20T14:59:59Z',
+    // 2027-03-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-03-31T14:59:59Z',
     // 없음: no 2027 BOK statistics calendar yet (read 2026-12-07); in 2026 the March data came out on
     // 04-28 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2474,9 +2459,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 3월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 3월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소·중단되거나 통계 개편으로 예금은행 신규취급액 기준 대출 평균금리나 저축성수신 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['예대금리차', '대출 금리', '예금금리', '한국은행'],
-    // 2027-04-20 23:59:59 KST (Tue): about a week before the usual release (March 2026 data came
-    // out on 2026-04-28 at 12:00).
-    closeAt: '2027-04-20T14:59:59Z',
+    // 2027-03-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-03-31T14:59:59Z',
     // 없음: no 2027 BOK statistics calendar yet (read 2026-12-05); in 2026 the March data came out on
     // 04-28 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2548,9 +2532,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 4월 금리는 그달 새로 취급된 거래로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 4월 값이 발표되지 않아 확인할 수 없거나, 통계 작성이 취소되거나 통계 개편으로 예금은행 신규취급액 기준 중소기업대출 금리가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['중소기업 대출', '대출 금리', '한국은행'],
-    // 2027-05-20 23:59:59 KST (Thu): about a week before the earliest likely release (April data
-    // came out on 2024-05-31, 2025-05-27 and 2026-05-29, all at 12:00).
-    closeAt: '2027-05-20T14:59:59Z',
+    // 2027-04-30 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-04-30T14:59:59Z',
     // 없음: no 2027 BOK statistics calendar yet (read 2026-12-07); in 2026 the April data came out on
     // 05-29 at 12:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listCldr.do?menuNo=200775
@@ -2749,10 +2732,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 수입물가는 그달의 조사로 정해지며 공표는 사건 기한 뒤에 나오고, 12월 15일 공표되는 11월 지수는 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 12월 수입물가지수가 공표되지 않아 확인할 수 없거나, 통계 작성이 취소되거나 지수 개편 등으로 원화 기준 12월의 전년동월비 등락률이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['물가', '수입물가', '한국은행', '유가'],
-    // 2027-01-10 23:59:59 KST (Sun): ahead of the usual mid-January release (December 2025 import
-    // prices came on 2026-01-14 06:00). The November figure (2026-12-15 06:00) comes out while
-    // trading is open; it informs but does not decide.
-    closeAt: '2027-01-10T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): BOK's statistics release calendar
     // (https://www.bok.or.kr/portal/stats/statsPublictSchdul/listKnd.do?menuNo=200776) lists 2026
     // dates only (November import prices 12.15 06:00; December 2025 import prices were released
@@ -2787,10 +2768,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 생산자물가는 그달의 조사로 정해지며 공표는 사건 기한 뒤에 나오고, 12월 22일 공표되는 11월 지수는 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 12월 생산자물가지수가 공표되지 않아 확인할 수 없거나, 통계 작성이 취소되거나 지수 개편 등으로 12월의 전년동월비 등락률이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['물가', '생산자물가', '한국은행'],
-    // 2027-01-15 23:59:59 KST (Fri): ahead of the usual December release around the 20th (December
-    // 2025 PPI came on 2026-01-20 06:00). The November figure (2026-12-22 06:00) comes out while
-    // trading is open; it informs but does not decide.
-    closeAt: '2027-01-15T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): BOK's statistics release calendar
     // (https://www.bok.or.kr/portal/stats/statsPublictSchdul/listKnd.do?menuNo=200776) lists 2026
     // dates only, ending with November PPI on 12.22 06:00; no 2027 dates are published yet.
@@ -2989,10 +2968,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 1월 수출물가는 그달의 조사로 정해지며 공표는 사건 기한 뒤에 나오고, 그 전에 공표되는 2026년 11월·12월 지수는 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2027년 1월 수출물가지수가 공표되지 않아 확인할 수 없거나, 통계 작성이 취소되거나 지수 개편 등으로 원화 기준 1월의 전년동월비 등락률이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['물가', '수출물가', '반도체', '한국은행'],
-    // 2027-02-05 23:59:59 KST (Fri): the last weekday before the 설날 holidays (02-06~02-09) and a
-    // week before the earliest January-data release seen (January data came out 2022-02-15,
-    // 2023-02-15, 2024-02-16, 2025-02-14 and 2026-02-13, never before the 13th).
-    closeAt: '2027-02-05T14:59:59Z',
+    // 2027-01-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-01-31T14:59:59Z',
     // 없음 (null): the BOK 통계공표일정 has no 2027 rows (the &year=2027 page is empty on 2026-12-07); the
     // 2026 calendar puts January 2026 data on 2.13 06:00 and November 2026 data on 12.15 06:00:
     // https://www.bok.or.kr/portal/stats/statsPublictSchdul/listKnd.do?menuNo=200776
@@ -3745,10 +3722,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '현황 공개가 늦어지거나 미뤄지면 공개를 기다려 판정하며, 공개가 늦어진 것만으로 NO로 판정하지 않습니다. 소유자 수는 사건 기한의 주주명부로 정해지며 공개는 그 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처에 현황이 공개되지 않아 결과를 확인할 수 없거나, 현황 집계가 취소되거나 집계 방식이 바뀌어 중복 제외 소유자 수가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['예탁원', '주주', '증시'],
-    // 2027-02-28 23:59:59 KST (Sun): before March, when KSD publishes the count (2025 data on
-    // 2026-03-18); the count is not knowable before its release. It is after the event deadline,
-    // which is the measurement date.
-    closeAt: '2027-02-28T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // null (없음): KSD gives no advance date for the annual 주식 소유자 현황 (2026 release: 03-18); its
     // press page: https://www.ksd.or.kr/ko/about-ksd/ksd-news/press-release
     scheduledAnnouncementAt: null,
@@ -8845,9 +8820,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 매출은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 기업설명회 예고나 증권사 추정치는 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 연간 연결 매출액이 공표되지 않아 확인할 수 없거나, 실적 공시가 취소되어 연간 연결 매출액이 나오지 않거나 회계 기준이 바뀌어 같은 기준의 전년 대비 증감율이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['하이브', '실적', '방탄소년단'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent Q4 release (2025-02-25, 2026-02-12); the
-    // IR notice about three weeks ahead (2025-02-03, 2026-01-19) gives only the date.
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar. Q4 results came by 공정공시 on 2026-02-12 and 2025-02-25:
     // https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260212801161
     scheduledAnnouncementAt: null,
@@ -8882,9 +8856,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '차트 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 다른 기관의 연간 결산이나 스트리밍 집계는 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2026년 글로벌 아티스트 차트가 발표되지 않아 1차 출처와 대체 출처 어디에서도 그 차트의 1위를 확인할 수 없거나, IFPI가 2026년 글로벌 아티스트 차트를 내지 않거나 그 발표를 취소하면 무효(VOID)로 판정합니다. 차트나 상의 이름이 바뀌어도 IFPI가 2026년 한 해의 전 세계 음악 소비를 합산해 발표하는 아티스트 차트의 1위로 판정합니다.',
     tags: ['방탄소년단', 'IFPI', 'K-팝'],
-    // 2027-01-31 23:59:59 KST (Sun): well before any recent release (2025-02-18, 2026-02-18).
-    // Year-end data from other publishers may appear meanwhile, but only IFPI decides.
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: IFPI publishes no date in advance. The 2024 chart came out on 2025-02-18 and the 2025
     // chart on 2026-02-18:
     // https://www.ifpi.org/taylor-swift-named-ifpis-official-biggest-selling-global-artist-of-the-year-for-a-sixth-time/
@@ -8922,8 +8895,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       "수상자 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 다른 차트의 연간 결산은 판정에 쓰지 않으며, 시상식이 취소되는 등 시상식 없이 수상자만 발표되어도 그 발표로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 제41회 수상자가 발표되지 않아 1차 출처와 대체 출처 어디에서도 제41회 '베스트 아시안 아티스트' 수상자를 확인할 수 없거나, 제41회에 이 상의 시상이 없거나 상 이름이 바뀌어 같은 상을 가릴 수 없으면 무효(VOID)로 판정합니다.",
     tags: ['방탄소년단', '일본 골드디스크', '시상식', 'K-팝'],
-    // 2027-01-31 23:59:59 KST (Sun): well before any recent announcement (2025-03-12, 2026-03-11).
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: RIAJ gives no date in advance. The 39th winners were announced on 2025-03-12 (Oricon) and
     // the 40th on 2026-03-11 (RIAJ press release, no ceremony):
     // https://www.riaj.or.jp/news/press/fefee8bb-940b-4bbb-a202-31b7e35f0ef8/
@@ -8962,9 +8935,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 영업이익은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 기업설명회 예고나 증권사 추정치, 분기 누적 실적은 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 연간 연결 영업이익이 공표되지 않아 확인할 수 없거나, 실적 공시가 취소되어 연간 연결 영업이익이 나오지 않거나 회계 기준이 바뀌어 같은 기준으로 2025년과 비교할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['JYP엔터테인먼트', '실적', 'K-팝'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent first annual figure (2025-03-17,
-    // 2026-03-10); JYP files no Q4 공정공시, and the IR notice (2026-03-04) gives only the date.
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar. FY2025 figures first appeared in the 30% change disclosure
     // on 2026-03-10, with the audit report and 사업보고서 on 2026-03-18; FY2024 first appeared in the
     // audit report and 사업보고서 on 2025-03-17:
@@ -9003,9 +8975,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 매출은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 결산실적공시 예고나 증권사 추정치는 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 연간 연결 매출액이 공표되지 않아 확인할 수 없거나, 실적 공시가 취소되어 연간 연결 매출액이 나오지 않거나 회계 기준이 바뀌어 같은 기준의 전년 대비 증가율이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['SM엔터테인먼트', '실적', 'K-팝'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent annual release (2025-02-10, 2026-02-11);
-    // the 결산실적공시 예고 (2026-01-27) gives only the date.
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar. FY2025 came on 2026-02-11 (corrected 2026-02-27) and
     // FY2024 on 2025-02-10 in the 30% change disclosure:
     // https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260227901201
@@ -9043,9 +9014,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 영업이익률은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 증권사 추정치나 분기 누적 실적은 판정에 쓰지 않습니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 연간 연결 매출액과 영업이익이 공표되지 않아 확인할 수 없거나, 실적 공시가 취소되어 2026년 연간 연결 영업이익률을 계산할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['YG엔터테인먼트', '실적', 'K-팝'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent first annual figure (2025-02-27,
-    // 2026-02-26); YG files no Q4 공정공시.
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar. FY2025 came in the 30% change disclosure on 2026-02-26 and
     // FY2024 on 2025-02-27; the FY2025 audit report and 사업보고서 were filed on 2026-03-19:
     // https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260226900288
@@ -10441,8 +10411,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 영업이익은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 증권사 추정치는 판정에 쓰지 않으며, 실적 발표가 취소되어 잠정실적 공시가 없으면 2026년 사업보고서로 계산한 4분기 연결 영업이익으로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 실적 공시가 게시되지 않아 4분기 연결 영업이익을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['카카오게임즈', '실적', '도깨비의세계'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent Q4 release (Q4 2025 came on 2026-02-11).
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar; Q4 2025 results came on 2026-02-11 (공정공시 before the
     // conference call):
     // https://kind.krx.co.kr/common/disclsviewer.do?method=search&acptno=20260211000074
@@ -10481,9 +10451,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 매출은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 결산실적공시 예고나 증권사 추정치는 판정에 쓰지 않으며, 실적 발표가 취소되어 잠정실적 공시가 없으면 2026년 사업보고서의 연결 매출액으로 같은 비율을 계산합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 실적 공시가 게시되지 않아 2026년 연간 연결 매출액을 확인할 수 없거나, 회계 기준이 바뀌어 같은 기준의 전년 대비 증감율이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['크래프톤', '실적', '배틀그라운드'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent Q4 release (Q4 2025 came on 2026-02-09);
-    // the 결산실적공시 예고 about three weeks ahead (2026-01-19 last year) gives only the date.
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar; Q4 2025 results came on 2026-02-09 with IR at 16:00:
     // https://kind.krx.co.kr/common/disclsviewer.do?method=search&acptno=20260209000873
     scheduledAnnouncementAt: null,
@@ -10521,8 +10490,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 매출은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 회사의 연간 목표나 증권사 추정치는 판정에 쓰지 않으며, 실적 발표가 취소되어 잠정실적 공시가 없으면 2026년 사업보고서와 3분기보고서로 계산한 4분기 연결 매출액으로 같은 비율을 계산합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 실적 공시가 게시되지 않아 4분기 연결 매출액과 전기대비 증감율을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['엔씨', '실적', '아이온2'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent Q4 release (Q4 2025 came on 2026-02-10).
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar; Q4 2025 results came on 2026-02-10 (공정공시, IR 16:00):
     // https://kind.krx.co.kr/common/disclsviewer.do?method=search&acptno=20260210000604
     scheduledAnnouncementAt: null,
@@ -10561,8 +10530,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 매출은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 증권사 추정치는 판정에 쓰지 않으며, 지난 분기 숫자가 다시 작성되어도 4분기 공시에 함께 실린 3분기 값과 견줍니다. 실적 발표가 취소되어 잠정실적 공시가 없으면 2026년 사업보고서와 3분기보고서로 계산한 분기 연결 매출액으로 비교합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 실적 공시가 게시되지 않아 4분기와 3분기의 연결 매출액을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['펄어비스', '실적', '붉은사막'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent Q4 release (Q4 2025 came on 2026-02-12).
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar; Q4 2025 results came on 2026-02-12, the latest of the five
     // companies: https://kind.krx.co.kr/common/disclsviewer.do?method=search&acptno=20260212000001
     scheduledAnnouncementAt: null,
@@ -10599,8 +10568,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 공시가 늦어지거나 공시일이 연기되면 공시를 기다려 판정하며, 공시가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 매출은 사건 기한에 정해지며 공시는 그 뒤에 나옵니다. 증권사 추정치는 판정에 쓰지 않으며, 실적 발표가 취소되어 잠정실적 공시가 없으면 2026년 사업보고서로 계산한 4분기 연결 매출액으로 비교합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 실적 공시가 게시되지 않아 4분기 연결 매출액과 전년동기대비 증감율을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['시프트업', '실적', '스텔라 블레이드', '니케'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of any recent Q4 release (Q4 2025 came on 2026-02-11).
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: no published results calendar; Q4 2025 results came on 2026-02-11:
     // https://kind.krx.co.kr/common/disclsviewer.do?method=search&acptno=20260211001498
     scheduledAnnouncementAt: null,
@@ -11191,10 +11160,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '결과 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 조사의 수치는 그해의 조사로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 조사 결과가 발표되지 않아 확인할 수 없거나, 조사가 취소·중단되거나 조사 항목이 바뀌어 생성형 AI 기반 서비스 경험률이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['인터넷이용실태조사', '생성형 AI', '과기정통부', 'AI'],
-    // 2027-03-14 23:59:59 KST (Sun): the last three results came out on 2024-03-28, 2025-03-30
-    // (distributed 03-28) and 2026-03-31, all at 12:00, so trading stops two weeks before the
-    // earliest of them.
-    closeAt: '2027-03-14T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // null (없음): MSIT publishes no calendar for this survey; release history 2024-03-28 12:00
     // (https://www.msit.go.kr/bbs/view.do?sCode=user&mId=307&mPid=208&bbsSeqNo=94&nttSeqNo=3184258),
     // 2025-03-30 12:00 (nttSeqNo=3185632), 2026-03-31 12:00 (nttSeqNo=3187098).
@@ -11229,10 +11196,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '결과 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 조사의 수치는 그해의 조사로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 조사 결과가 발표되지 않아 확인할 수 없거나, 조사가 취소·중단되거나 조사 항목이 바뀌어 생성형 AI 기반 서비스 유료 구독률이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['인터넷이용실태조사', '생성형 AI', '과기정통부', 'AI'],
-    // 2027-03-14 23:59:59 KST (Sun): the last three results came out on 2024-03-28, 2025-03-30
-    // (distributed 03-28) and 2026-03-31, all at 12:00, so trading stops two weeks before the
-    // earliest of them.
-    closeAt: '2027-03-14T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // null (없음): MSIT publishes no calendar for this survey; release history 2024-03-28 12:00
     // (https://www.msit.go.kr/bbs/view.do?sCode=user&mId=307&mPid=208&bbsSeqNo=94&nttSeqNo=3184258),
     // 2025-03-30 12:00 (nttSeqNo=3185632), 2026-03-31 12:00 (nttSeqNo=3187098).
@@ -11555,9 +11520,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '잠정 실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 실적은 그 분기의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 잠정 실적 발표가 취소되거나 잠정 실적 없이 확정 실적이 먼저 나오면 처음 발표된 확정 실적으로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 4분기 실적이 발표되지 않아 연결 매출액과 영업이익을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['LG전자', '실적', '가전'],
-    // 2027-01-03 23:59:59 KST (Sun): before the first business day (01-04), since LG's preliminary
-    // results can come in the first week of January.
-    closeAt: '2027-01-03T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): LG Electronics publishes no date for its preliminary results. Q4 2025 preliminary
     // results came on 2026-01-09 (Fri):
     // https://www.lg.com/global/newsroom/news/corporate/lg-electronics-releases-preliminary-earnings-for-fourth-quarter-and-full-year-2025/
@@ -11590,11 +11554,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 실적은 그 분기의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 4분기 확정 실적이 발표되지 않아 확인할 수 없거나, 실적 발표가 취소되거나 부문 편제가 바뀌어 DX부문의 4분기 영업손익이 따로 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['삼성전자', '실적', '스마트폰', '갤럭시'],
-    // 2027-01-03 23:59:59 KST (Sun): before the first business day (01-04). Samsung's
-    // fourth-quarter preliminary results (company totals, possibly with business commentary) come
-    // in the first week of January, and they move views on the segment figure, so trading stops
-    // before they can appear.
-    closeAt: '2027-01-03T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): Samsung publishes no results calendar. Newsroom dates of the full fourth-quarter
     // results with segments: Q4 2024 on 2025-01-31, Q4 2025 on 2026-01-29; 2026 Q1-Q3 on 04-30,
     // 07-30, 10-29.
@@ -11656,8 +11617,9 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     // 2027-04-30 23:59:59 KST (Fri): the rule's own deadline.
     eventDeadline: '2027-04-30T14:59:59Z',
     primarySource: {
-      name: '공정거래위원회 보도자료',
-      url: 'https://www.ftc.go.kr/www/selectBbsNttList.do?bordCd=3&key=12',
+      // The board URL carries a key parameter. Use the public home page's 보도자료 link.
+      name: '공정거래위원회 홈페이지의 보도자료',
+      url: 'https://www.ftc.go.kr/www/index.do',
     },
     fallbackSources: [
       {
@@ -11707,12 +11669,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '잠정 실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 연간 실적은 그해의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 잠정 실적 발표가 취소되거나 잠정 실적 없이 확정 실적이 먼저 나오면 처음 발표된 확정 실적으로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 연간 실적이 발표되지 않아 연결 영업이익을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['LG유플러스', '통신사', '실적'],
-    // 2027-01-24 23:59:59 KST (Sun): LG유플러스's annual preliminary results (DART
-    // 연결재무제표기준영업(잠정)실적(공정공시)) were filed on 2018-02-01, 2019-01-29, 2020-02-07, 2021-02-03,
-    // 2022-01-28, 2023-02-03, 2024-02-07, 2025-02-06 and 2026-02-05; in 2022 the filing came before
-    // 설날 on 01-28. Trading stops before the earliest observed date. Broker estimates in January
-    // move views but do not decide.
-    closeAt: '2027-01-24T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): LG유플러스 publishes no results calendar; the dates above are from the DART filing
     // list (https://dart.fss.or.kr/dsab007/main.do, searched 2026-12-07).
     scheduledAnnouncementAt: null,
@@ -11752,12 +11710,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '잠정 실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 2026년 연간 실적은 그해의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 잠정 실적 발표가 취소되거나 잠정 실적 없이 확정 실적이 먼저 나오면 처음 발표된 확정 실적으로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 연간 실적이 발표되지 않아 연결 영업이익을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['SK텔레콤', '통신사', '실적'],
-    // 2027-01-24 23:59:59 KST (Sun): SK텔레콤's annual preliminary results (DART
-    // 연결재무제표기준영업(잠정)실적(공정공시)) were filed on 2017-02-03, 2018-02-05, 2019-01-31, 2020-02-07,
-    // 2021-02-03, 2022-02-09, 2023-02-08, 2024-02-05, 2025-02-12 and 2026-02-05. 2027's 설날
-    // (02-06~09) falls like 2019's, when the filing came on 01-31, so trading stops a week before
-    // the earliest observed date. Broker estimates in January move views but do not decide.
-    closeAt: '2027-01-24T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): SK텔레콤 publishes no results calendar; the dates above are from the DART filing list
     // (https://dart.fss.or.kr/dsab007/main.do, searched 2026-12-07) and the newsroom 실적발표 tag
     // (https://news.sktelecom.com/tag/%EC%8B%A4%EC%A0%81%EB%B0%9C%ED%91%9C).
@@ -11824,10 +11778,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '통계 게시가 늦어지거나 연기되면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 말 회선 수는 그날의 가입 현황으로 정해지며 게시는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2026년 12월 말 기준 통계가 게시되지 않아 확인할 수 없거나, 통계 작성이 취소되거나 통계표 구성이 바뀌어 휴대폰 3G 소계가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['3G', '과기정통부', 'SK텔레콤', 'KT', '통신사'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of the carriers' fourth-quarter results in early
-    // February and two weeks before the earliest observed posting (45 days after the month end,
-    // 02-14).
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): MSIT posts this statistic on no published calendar. Board 작성일 on the MSIT
     // statistics board (https://www.msit.go.kr/bbs/list.do?sCode=user&mId=99&mPid=74): 2025-11 data
     // 2026-01-16, 2025-12 data 02-20, 2026-01 03-20, 02 04-17, 03 05-15, 04 06-29, 05 07-24, 06
@@ -11860,10 +11812,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '통계 게시가 늦어지거나 연기되면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 말 회선 수는 그날의 가입 현황으로 정해지며 게시는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2026년 12월 말 기준 통계가 게시되지 않아 확인할 수 없거나, 통계 작성이 취소되거나 통계표 구성이 바뀌어 휴대폰 5G 소계가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['5G', '과기정통부', '통신사'],
-    // 2027-01-31 23:59:59 KST (Sun): ahead of the carriers' fourth-quarter results in early
-    // February, which give their own 5G subscriber counts, and two weeks before the earliest
-    // observed posting (45 days after the month end, 02-14).
-    closeAt: '2027-01-31T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): MSIT posts this statistic on no published calendar. Board 작성일 on the MSIT
     // statistics board (https://www.msit.go.kr/bbs/list.do?sCode=user&mId=99&mPid=74): 2025-11 data
     // 2026-01-16, 2025-12 data 02-20, 2026-01 03-20, 02 04-17, 03 05-15, 04 06-29, 05 07-24, 06
@@ -11899,9 +11849,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 지출은 그 분기의 조사로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 4분기 정보통신 지출 증감률이 공표되지 않아 확인할 수 없거나, 조사가 취소되거나 지출 분류가 바뀌어 정보통신 항목의 증감률이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['가계동향', '통신비', '통계청', '스마트폰'],
-    // 2027-02-17 23:59:59 KST (Wed): a week before the earliest late-February Thursday the
-    // fourth-quarter result has come out on (2025-02-27, 2026-02-26; the 2027 plan is not out).
-    closeAt: '2027-02-17T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음 (null): 국가데이터처's 2027 release plan was not out as of 2026-12-06
     // (https://mods.go.kr/ansk/file/schedule_2027.pdf returned 404, as the jobs and prices drafts
     // found). The 가계동향조사 board (https://mods.go.kr/board.es?mid=a10301040400&bid=214) shows '2024년
@@ -12022,9 +11971,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '통계 게시가 늦어지거나 연기되면 게시를 기다려 판정하며, 게시가 늦어진 것만으로 NO로 판정하지 않습니다. 3월 말 회선 수는 그날의 가입 현황으로 정해지며 게시는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2027년 3월 말 기준 통계가 게시되지 않아 확인할 수 없거나, 통계 작성이 취소되거나 통계표 구성이 바뀌어 휴대폰 MVNO 합계가 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['알뜰폰', '과기정통부', '통신사'],
-    // 2027-05-09 23:59:59 KST (Sun): before the earliest observed posting (45 days after the month
-    // end, 05-15; the March 2026 data was posted on 2026-05-15).
-    closeAt: '2027-05-09T14:59:59Z',
+    // 2027-03-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-03-31T14:59:59Z',
     // 없음 (null): MSIT posts this statistic on no published calendar. Board 작성일 on the MSIT
     // statistics board (https://www.msit.go.kr/bbs/list.do?sCode=user&mId=99&mPid=74): 2025-11 data
     // 2026-01-16, 2025-12 data 02-20, 2026-01 03-20, 02 04-17, 03 05-15, 04 06-29, 05 07-24, 06
@@ -12138,11 +12086,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '잠정실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 실적은 그 분기의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 잠정실적 발표가 취소되거나 잠정실적 없이 확정 실적이 먼저 나오면 확정 실적의 연결 기준 매출과 영업이익으로 같은 방식으로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 4분기 실적이 발표되지 않아 연결 기준 매출과 영업이익을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['삼성전자', '반도체', '실적'],
-    // 2027-01-05 23:59:59 KST (Tue), the second weekday of 2027 after the 01-01 holiday: ahead of
-    // the earliest recent Q4 preliminary release (2023-01-06; later ones 2024-01-09, 2025-01-08,
-    // 2026-01-08). Rechecked 2026-12-06 and 2026-12-07: no Q4 preliminary results or release notice
-    // on the Korean newsroom (latest post 12-03).
-    closeAt: '2027-01-05T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: Samsung publishes no calendar for its preliminary results. Q4 prelims were posted on the
     // Korean newsroom on 2023-01-06, 2024-01-09, 2025-01-08 and 2026-01-08 (2026 prelims for the
     // other quarters: 04-07, 07-07, 10-08):
@@ -12182,10 +12127,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 지수는 그달의 가격으로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 2026년 12월 수출물가지수가 공표되지 않아 12월 D램 수출물가(원화 기준)의 전월 대비 등락을 확인할 수 없거나, 통계 작성이 취소되거나 품목 개편으로 D램 지수가 따로 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['D램', '수출물가', '한국은행', '반도체'],
-    // 2027-01-11 23:59:59 KST (Mon): ahead of the earliest recent January release of the December
-    // index (2023-01-13; later 2024-01-16, 2025-01-15, 2026-01-14, all at 06:00 with ECOS at
-    // 08:00).
-    closeAt: '2027-01-11T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: BOK's 2027 statistics release calendar has no rows yet (checked 2026-12-05; rechecked
     // 2026-12-07, still no rows); the 2026 calendar put the December 2025 index on 01-14 06:00 and
     // the November 2026 index on 12-15 06:00:
@@ -12392,11 +12335,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '자료 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 점유율은 그 분기의 매출로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2026년 4분기 세계 D램 업계 매출 자료가 발표되지 않거나 1차 출처에서 그 자료를 확인할 수 없으면 무효(VOID)로 판정합니다. 트렌드포스가 이 집계를 취소하거나 중단할 때, 또는 그 자료에 SK하이닉스의 4분기 점유율과 매출이 모두 없을 때에도 무효(VOID)로 판정합니다.',
     tags: ['SK하이닉스', 'D램', '트렌드포스', '반도체'],
-    // 2027-01-20 23:59:59 KST (Wed): before SK hynix's own Q4 results (2025-01-23, 2026-01-28 in
-    // recent years), which show its DRAM sales trend. Micron's fiscal-quarter results in December
-    // and Samsung's Q4 preliminary results in early January move views but do not decide the
-    // outcome.
-    closeAt: '2027-01-20T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: TrendForce publishes no release calendar. Its 4Q DRAM industry revenue releases came out
     // on 2024-03-05 (4Q23), 2025-02-27 (4Q24) and 2026-02-26 (4Q25):
     // https://www.trendforce.com/presscenter/news
@@ -12436,10 +12376,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 12월 생산은 그달의 실적으로 정해지며 공표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2026년 12월 산업활동동향이 공표되지 않거나 1차 출처와 대체 출처 어디에서도 12월 반도체 생산(계절조정)의 전월 대비 증감률을 확인할 수 없으면 무효(VOID)로 판정합니다. 통계 작성이 취소되거나 업종 분류가 바뀌어 반도체 생산이 따로 나오지 않을 때에도 무효(VOID)로 판정합니다.',
     tags: ['반도체', '반도체 생산', '산업활동동향', '통계청'],
-    // 2027-01-27 23:59:59 KST (Wed): ahead of the earliest recent release of the December figures
-    // (2026-01-30; 2024-01-31; 2025-02-03, after the 2025 설날 holidays). The November figures (12-30
-    // 08:00) come out before the close.
-    closeAt: '2027-01-27T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: 국가데이터처 has not yet posted its 2027 release plan (its December plan lists '2026년 11월
     // 산업활동동향' on 12-30 08:00 and offers only the 2026 annual plan file). '2025년 12월 및 연간 산업활동동향'
     // was posted on 2026-01-30: https://mods.go.kr/board.es?mid=a10301050100&bid=216 Rechecked
@@ -12686,9 +12624,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '잠정실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 1분기 실적은 그 분기의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 잠정실적 없이 확정 실적이 먼저 나오면(잠정실적 발표가 취소된 경우 포함) 확정 실적의 연결 기준 매출과 영업이익으로 같은 방식으로 판정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2027년 1분기 실적이 발표되지 않거나 1차 출처와 대체 출처 어디에서도 2027년 1분기 연결 기준 매출과 영업이익을 확인할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['삼성전자', '반도체', '실적'],
-    // 2027-04-01 23:59:59 KST (Thu), the day after the quarter ends: ahead of the earliest recent
-    // Q1 preliminary release (2024-04-05; also 2023-04-07, 2025-04-08, 2026-04-07).
-    closeAt: '2027-04-01T14:59:59Z',
+    // 2027-03-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-03-31T14:59:59Z',
     // 없음: Samsung publishes no calendar for its preliminary results. Q1 prelims were posted on
     // 2023-04-07, 2024-04-05, 2025-04-08 and 2026-04-07:
     // https://news.samsung.com/kr/%ec%82%bc%ec%84%b1%ec%a0%84%ec%9e%90-2026%eb%85%84-1%eb%b6%84%ea%b8%b0-%ec%9e%a0%ec%a0%95%ec%8b%a4%ec%a0%81-%eb%b0%9c%ed%91%9c
@@ -12720,11 +12657,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '공표가 늦어지거나 공표일이 연기되면 공표를 기다려 판정하며, 공표가 늦어진 것만으로 NO로 판정하지 않습니다. 3월 지수는 그달의 가격으로 정해지며 공표는 사건 기한 뒤에 나옵니다. 지수의 기준연도가 바뀌어도 같은 시점 ECOS에 실린 두 달의 지수로 견줍니다. 예정 판정 시각부터 장기 지연 기한이 지나도 2027년 3월 수출입물가지수가 공표되지 않거나 ECOS에서 2027년 3월과 2026년 12월의 플래시메모리 수출물가지수(계약통화 기준)를 확인할 수 없으면 무효(VOID)로 판정합니다. 통계 작성이 취소되거나 품목 개편으로 플래시메모리 지수가 따로 나오지 않을 때에도 무효(VOID)로 판정합니다.',
     tags: ['낸드', '수출물가', '한국은행', '반도체'],
-    // 2027-04-09 23:59:59 KST (Fri): ahead of the earliest recent April release of the March index
-    // (2023-04-13; later 2024-04-16, 2025-04-16, 2026-04-15, all at 06:00 with ECOS at 08:00). The
-    // January and February indices (mid-February, mid-March) and TrendForce's contract prices move
-    // views but do not decide the outcome.
-    closeAt: '2027-04-09T14:59:59Z',
+    // 2027-03-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-03-31T14:59:59Z',
     // 없음: BOK's 2027 statistics release calendar lists the months with no rows yet (checked
     // 2026-12-07); the 2026 calendar put the March index on 04-15 06:00 and the November 2026 index
     // on 12-15 06:00:
@@ -12763,10 +12697,8 @@ export const SEED_DISPLAY_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 1분기 실적은 그 분기의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1분기 실적이 발표되지 않거나 1차 출처와 대체 출처 어디에서도 1분기 실적을 확인할 수 없으면 무효(VOID)로 판정합니다. 실적 발표가 취소되거나 K-IFRS 기준 1분기 매출액과 영업이익이 나오지 않을 때에도 무효(VOID)로 판정합니다.',
     tags: ['SK하이닉스', '반도체', '실적', 'HBM'],
-    // 2027-04-20 23:59:59 KST (Tue): ahead of the earliest recent Q1 release (2026-04-23; earlier
-    // 2025-04-24 and 2024-04-25, all Thursdays). SK hynix posts a conference-call notice about a
-    // week ahead, which does not reveal the result.
-    closeAt: '2027-04-20T14:59:59Z',
+    // 2027-03-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2027-03-31T14:59:59Z',
     // 없음: SK hynix has no published results calendar. The newsroom IR board shows Q1 results posted
     // on 2024-04-25, 2025-04-24 and 2026-04-23:
     // https://news.skhynix.co.kr/q1-2026-business-results/

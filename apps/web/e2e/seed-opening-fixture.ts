@@ -119,6 +119,7 @@ export async function seedOpeningFixture({ operationTimeoutMs = 60_000 } = {}) {
     throw error;
   }
   return {
+    seedEvidence: () => call<null>('seedEvidence'),
     seedScheduled: (input: SeedScheduledInput) =>
       call<{ id: string; slug: string }>('seedScheduled', { ...input }),
     seedDraft: (input: SeedDraftInput) =>

@@ -545,9 +545,6 @@ importers:
       ioredis:
         specifier: 'catalog:'
         version: 6.0.0(supports-color@10.2.2)
-      ipaddr.js:
-        specifier: 'catalog:'
-        version: 2.5.0
       parse5:
         specifier: 'catalog:'
         version: 8.1.1
@@ -698,6 +695,9 @@ importers:
 
   packages/shared:
     dependencies:
+      ipaddr.js:
+        specifier: 'catalog:'
+        version: 2.5.0
       zod:
         specifier: 'catalog:'
         version: 4.6.7

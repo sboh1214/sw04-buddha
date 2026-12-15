@@ -41,6 +41,7 @@ import type {
 } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { E2E_CONSENT_VERSIONS } from './consent-versions';
+import { E2E_BACKGROUND_URL } from './market-evidence.mjs';
 
 /**
  * Fixtures every M4 spec shares (PLAN 14): the Mailpit sign-up flow auth.spec.ts introduced,
@@ -1329,7 +1330,7 @@ export interface CreateOpenMarketOptions {
  * A complete set of rule items for the market of `tag` (#23, ADR-0097), as the create body and the
  * public `Market` carry them: every text holds the tag and none the word 규칙 (AC 2 looks for the
  * heading and the YES condition apart), and none says 환불 or 원금, or that a late result alone is
- * NO (N03 §4·§6). 배경 has one 근거 링크 under `https://example.com/e2e-background/<tag>` (#401). The 1차
+ * NO (N03 §4·§6). 배경 links to the dated evidence global setup inserts (#401, #437). The 1차
  * 출처 has an https address under `https://example.com/e2e/<tag>`, which the link review then exempts
  * for this market alone (ADR-0083 7-9); there is no fallback, so no switch condition, and the
  * detail's 대체 출처 reads 없음. The 사건 기한 is a day after the `createOpenMarket` close. With a title, the
@@ -1338,7 +1339,7 @@ export interface CreateOpenMarketOptions {
 export function ruleItemsFor(tag: string): MarketRuleItems {
   return {
     description: `자동화 테스트가 만든 시장의 배경입니다. 확인 코드 ${tag}.`,
-    backgroundLinks: [`https://example.com/e2e-background/${tag}`],
+    backgroundLinks: [E2E_BACKGROUND_URL],
     yesExplanation: `확인 코드가 발표됩니다. 확인 코드 ${tag}.`,
     noExplanation: `확인 코드가 발표되지 않습니다. 확인 코드 ${tag}.`,
     yesCondition: `사건 기한까지 확인 코드가 발표되면 YES입니다. 확인 코드 ${tag}.`,
@@ -1661,12 +1662,22 @@ export async function approveAsReviewer(
   if (pending === undefined) throw new Error(`market ${marketId} is not in review`);
   // A spec's own texts may draw a 자동 검증 warning (a one-line 배경): a reason passes it (#402).
   const warns = review.validation?.result === 'warnings';
+  // A helper can acknowledge only the failures this reviewer just read (#437).
+  const acknowledgedFindings =
+    review.validation?.checks.flatMap(({ check, passed, details }) =>
+      !passed &&
+      (check === 'sourceUnreachable' ||
+        check === 'similarMarkets' ||
+        check === 'evidenceTimeMissing')
+        ? [{ check, details }]
+        : [],
+    ) ?? [];
   return marketWrite(reviewer, marketId, 'approve', {
     requestId: pending,
     version: review.contentVersion.version,
     checklist: REVIEW_CHECKLIST,
     reason: HELPER_APPROVAL_REASON,
-    ...(warns ? { warningReason: HELPER_WARNING_REASON } : {}),
+    ...(warns ? { warningReason: HELPER_WARNING_REASON, acknowledgedFindings } : {}),
   });
 }
 

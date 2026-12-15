@@ -15,6 +15,7 @@ import {
   type AdminSeedOpeningReview,
   type ApproveSeedOpeningBody,
   type CursorQuery,
+  type MarketValidationCheck,
   type OpenItem,
   type PrepareSeedOpeningBody,
   type SeedOpeningApproveAnswer,
@@ -32,7 +33,8 @@ import { DB } from '../infra/db/db.provider.js';
 import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { fieldError } from './market-item-rules.js';
-import { MarketAdminService } from './market-admin.service.js';
+import { ApprovalWarningRefusal, MarketAdminService } from './market-admin.service.js';
+import { SOURCE_PROBE, probeUrls, type SourceProbe } from './review-evidence.js';
 import {
   listSeedOpeningReviews,
   otherBatchPreparer,
@@ -40,6 +42,7 @@ import {
   readSeedOpeningBatches,
   readSeedOpeningMarkets,
   readSeedOpeningRequest,
+  seedChunkUrls,
   seedOpeningWaitReason,
   type SeedOpeningMarket,
 } from './seed-opening.js';
@@ -54,14 +57,16 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
  * the markets done before it stay done, and a rerun finds them `already_prepared` or
  * `already_approved`.
  */
-function refusalOf(error: unknown): SeedOpeningError | null {
+function refusalOf(
+  error: unknown,
+): { error: SeedOpeningError; warnings?: MarketValidationCheck[] } | null {
   if (!(error instanceof AppError) || error.status >= 500) return null;
   const details = Array.isArray(error.details)
     ? (error.details as { path?: unknown[]; message?: unknown }[])
     : [];
   const [detail] = details;
   const field = detail?.path?.[0];
-  return {
+  const refusal: SeedOpeningError = {
     code: error.code,
     field: typeof field === 'string' ? field : null,
     reason: typeof detail?.message === 'string' ? detail.message : null,
@@ -73,6 +78,10 @@ function refusalOf(error: unknown): SeedOpeningError | null {
           })
         : [],
   };
+  // A refused approval rolls back its validation run. Return the exact checks it found.
+  return error instanceof ApprovalWarningRefusal
+    ? { error: refusal, warnings: error.warnings }
+    : { error: refusal };
 }
 
 function isOpenItem(value: unknown): value is OpenItem {
@@ -98,6 +107,7 @@ export class SeedOpeningService {
     @Inject(DB) private readonly db: Db,
     private readonly markets: MarketAdminService,
     private readonly settings: ReleaseSettingsService,
+    @Inject(SOURCE_PROBE) private readonly probe: SourceProbe,
   ) {}
 
   /**
@@ -226,15 +236,21 @@ export class SeedOpeningService {
       );
     }
     const results: SeedOpeningPrepareResult[] = [];
+    const probed = await probeUrls(this.probe, await seedChunkUrls(this.db, body));
     for (const marketId of body.marketIds) {
       try {
-        const prepared = await this.markets.prepareSeedMarket(adminId, marketId, {
-          batchId: body.batchId,
-          scheduledOpenAt: body.scheduledOpenAt,
-          settings: body.settings,
-          m15Rules: body.m15Rules ?? false,
-          reason: body.reason,
-        });
+        const prepared = await this.markets.prepareSeedMarket(
+          adminId,
+          marketId,
+          {
+            batchId: body.batchId,
+            scheduledOpenAt: body.scheduledOpenAt,
+            settings: body.settings,
+            m15Rules: body.m15Rules ?? false,
+            reason: body.reason,
+          },
+          probed,
+        );
         results.push(
           prepared.outcome === 'skipped'
             ? {
@@ -243,6 +259,7 @@ export class SeedOpeningService {
                 requestId: null,
                 reason: prepared.reason,
                 missingItems: prepared.missingItems,
+                ...(prepared.warnings && { warnings: prepared.warnings }),
                 error: null,
               }
             : {
@@ -263,7 +280,7 @@ export class SeedOpeningService {
           requestId: null,
           reason: null,
           missingItems: [],
-          error: refusal,
+          ...refusal,
         });
       }
     }
@@ -291,6 +308,10 @@ export class SeedOpeningService {
     body: WithoutExpectedAccount<ApproveSeedOpeningBody>,
   ): Promise<SeedOpeningApproveAnswer> {
     const results: SeedOpeningApproveResult[] = [];
+    const probed = await probeUrls(
+      this.probe,
+      await seedChunkUrls(this.db, { batchId, items: body.items }),
+    );
     for (const { marketId, requestId } of body.items) {
       const request = await readSeedOpeningRequest(this.db, requestId);
       if (
@@ -318,14 +339,19 @@ export class SeedOpeningService {
         continue;
       }
       try {
-        const market = await this.markets.approve(adminId, marketId, {
-          requestId,
-          // The 내용 버전 the prepare submitted (#399, ADR-0220): a market changed since is refused
-          // on `version` as the single approval refuses it.
-          version: recordedContentVersion(request.payload),
-          checklist: body.checklist,
-          reason: body.reason,
-        });
+        const market = await this.markets.approve(
+          adminId,
+          marketId,
+          {
+            requestId,
+            // The 내용 버전 the prepare submitted (#399, ADR-0220): a market changed since is refused
+            // on `version` as the single approval refuses it.
+            version: recordedContentVersion(request.payload),
+            checklist: body.checklist,
+            reason: body.reason,
+          },
+          probed,
+        );
         results.push(
           market.status === 'open'
             ? { marketId, outcome: 'opened', waitReason: null, error: null }
@@ -348,14 +374,14 @@ export class SeedOpeningService {
         // resent request) may have approved the request between it and the market lock, and the
         // single approval then refuses the market as no longer in review. Read the request again:
         // approved now, it is `already_approved`, as a rerun would find it — not a refusal.
-        if (refusal.code === 'VALIDATION_ERROR' && refusal.field === 'status') {
+        if (refusal.error.code === 'VALIDATION_ERROR' && refusal.error.field === 'status') {
           const again = await readSeedOpeningRequest(this.db, requestId);
           if (again?.status === 'approved') {
             results.push({ marketId, outcome: 'already_approved', waitReason: null, error: null });
             continue;
           }
         }
-        results.push({ marketId, outcome: 'refused', waitReason: null, error: refusal });
+        results.push({ marketId, outcome: 'refused', waitReason: null, ...refusal });
       }
     }
     return { batchId, results };

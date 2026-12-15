@@ -49,6 +49,7 @@ import {
   SeedOpeningRunResults,
   type SeedOpeningRunPhase,
   SeedOpeningTreasuryAvailable,
+  SeedOpeningWarnings,
   seedOpeningRunActive,
 } from './seed-opening-run';
 
@@ -266,12 +267,7 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
               marketId: result.marketId,
               title: run.titles.get(result.marketId) ?? null,
               outcome: result.outcome,
-              why:
-                result.error !== null
-                  ? seedOpeningRefusalText(result.error)
-                  : result.reason !== null
-                    ? seedOpeningSkipText(result.reason, result.missingItems)
-                    : copy.errUnknown,
+              why: <SeedOpeningPrepareReason result={result} />,
             },
           ]
         : [],
@@ -456,5 +452,21 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
         </ReviewDialogShell>
       )}
     </Card.Root>
+  );
+}
+
+/** A skipped preparation stores no run. Show the findings returned by the live check here. */
+export function SeedOpeningPrepareReason({ result }: { result: SeedOpeningPrepareResult }) {
+  if (result.error !== null) return seedOpeningRefusalText(result.error);
+  if (result.reason === null) return copy.errUnknown;
+  const text = seedOpeningSkipText(result.reason, result.missingItems);
+  if (result.reason !== 'validation_warnings') return text;
+  return (
+    <SeedOpeningWarnings
+      step="prepare"
+      marketId={result.marketId}
+      warnings={result.warnings}
+      explanation={text}
+    />
   );
 }

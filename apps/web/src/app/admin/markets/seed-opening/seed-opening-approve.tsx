@@ -54,6 +54,7 @@ import {
   SeedOpeningRunProgress,
   SeedOpeningRunResults,
   type SeedOpeningRunPhase,
+  SeedOpeningWarnings,
   seedOpeningRunActive,
 } from './seed-opening-run';
 
@@ -226,12 +227,7 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
           marketId: result.marketId,
           title: run.titles.get(result.marketId) ?? null,
           outcome: result.outcome,
-          why:
-            result.outcome === 'refused'
-              ? result.error === null
-                ? copy.errUnknown
-                : seedOpeningRefusalText(result.error)
-              : seedOpeningWaitText(result.waitReason ?? SEED_OPENING_WAIT_PENDING),
+          why: <SeedOpeningApproveReason result={result} />,
         }));
 
   return (
@@ -383,6 +379,21 @@ function ApproveCard({ batches, onActiveChange }: ApproveProps) {
         </ReviewDialogShell>
       )}
     </Card.Root>
+  );
+}
+
+/** A refused market may have different findings from those saved at submission. */
+export function SeedOpeningApproveReason({ result }: { result: SeedOpeningApproveResult }) {
+  if (result.outcome !== 'refused') {
+    return seedOpeningWaitText(result.waitReason ?? SEED_OPENING_WAIT_PENDING);
+  }
+  return (
+    <SeedOpeningWarnings
+      step="approve"
+      marketId={result.marketId}
+      warnings={result.warnings}
+      explanation={result.error === null ? copy.errUnknown : seedOpeningRefusalText(result.error)}
+    />
   );
 }
 

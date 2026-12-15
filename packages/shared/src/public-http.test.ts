@@ -7,8 +7,9 @@ import {
   assertPublicAddress,
   CollectionError,
   fetchPublicDocument,
+  probePublicUrl,
   publicUrl,
-} from './transport.js';
+} from './public-http.js';
 
 // No resolver or socket in these tests. Keep the response a real stream for byte and abort checks.
 type Get = (url: URL, options: RequestOptions, respond: (stream: Readable) => void) => EventEmitter;
@@ -153,6 +154,89 @@ describe('public destinations (#436)', () => {
     await expect(assertPublicAddress(new URL(feed), controller.signal)).rejects.toThrow('timeout');
     expect(dns).toHaveBeenCalledTimes(2);
     expect(https).not.toHaveBeenCalled();
+  });
+});
+
+describe('public source reachability (#437)', () => {
+  it('checks a redirected source without reading its body or sending credentials', async () => {
+    const redirect = reply(302, {
+      location: 'https://cdn.example.org/report.pdf#page=2',
+      'set-cookie': ['sid=test'],
+    });
+    const pdf = reply(200, { 'content-type': 'application/pdf', 'content-length': '5000000' }, [
+      Buffer.from([0xff]),
+    ]);
+    pdf.stream.complete = false;
+    https.mockImplementationOnce(redirect.send).mockImplementationOnce(pdf.send);
+
+    await expect(probePublicUrl(feed)).resolves.toBe(true);
+    expect(dns.mock.calls.map(([name]) => name)).toEqual(['news.example.org', 'cdn.example.org']);
+    expect(https.mock.calls[1]![0].href).toBe('https://cdn.example.org/report.pdf');
+    for (const [, options] of https.mock.calls) {
+      expect(options.agent).toBe(false);
+      expect(options.headers).toEqual({ 'Accept-Encoding': 'identity' });
+    }
+    for (const { stream } of [redirect, pdf]) {
+      expect(stream.readableDidRead).toBe(false);
+      expect(stream.destroyed).toBe(true);
+    }
+  });
+
+  it('accepts a successful empty response for a probe only', async () => {
+    https.mockImplementationOnce(reply(204).send).mockImplementationOnce(reply(204).send);
+    await expect(probePublicUrl(feed)).resolves.toBe(true);
+    await expect(fetchPublicDocument(feed)).rejects.toThrow('unavailable');
+  });
+
+  it('refuses unsafe URLs before DNS and rechecks all addresses at every hop', async () => {
+    await expect(probePublicUrl('http://127.0.0.1/')).resolves.toBe(false);
+    await expect(probePublicUrl(feed + '?access_token=value')).resolves.toBe(false);
+    expect(dns).not.toHaveBeenCalled();
+    dns
+      .mockResolvedValueOnce([ipv4])
+      .mockResolvedValueOnce([ipv4, { family: 4, address: '10.0.0.1' }]);
+    https.mockImplementationOnce(reply(307, { location: '/again' }).send);
+    await expect(probePublicUrl(feed)).resolves.toBe(false);
+    expect(https).toHaveBeenCalledTimes(1);
+    expect(http).not.toHaveBeenCalled();
+  });
+
+  it('returns only false on DNS errors, socket errors and unsuccessful status codes', async () => {
+    dns.mockRejectedValueOnce(new Error('resolver details'));
+    const failure = reply(503);
+    https
+      .mockImplementationOnce(() => {
+        const request = new EventEmitter();
+        queueMicrotask(() => request.emit('error', new Error('network details')));
+        return request;
+      })
+      .mockImplementationOnce(failure.send);
+    for (let i = 0; i < 3; i++) await expect(probePublicUrl(feed)).resolves.toBe(false);
+    expect(failure.stream.readableDidRead).toBe(false);
+    expect(failure.stream.destroyed).toBe(true);
+  });
+
+  it('expires while waiting for redirected headers using the original deadline', async () => {
+    vi.useFakeTimers();
+    const first = Promise.withResolvers<LookupAddress[]>();
+    dns.mockReturnValueOnce(first.promise);
+    https
+      .mockImplementationOnce(reply(301, { location: '/next' }).send)
+      .mockImplementationOnce((_url, options) => {
+        const request = new EventEmitter();
+        options.signal!.addEventListener('abort', () =>
+          request.emit('error', new Error('aborted')),
+        );
+        return request;
+      });
+    const result = probePublicUrl(feed);
+    await vi.advanceTimersByTimeAsync(9_999);
+    first.resolve([ipv4]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(https).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

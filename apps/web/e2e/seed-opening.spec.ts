@@ -127,15 +127,15 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
           closeAt: Date.now() + closeIn,
           shape,
           slug: `e2e-${tag}-${key}`,
-          title: `시드 일괄 개장 ${key.toUpperCase()} ${tag}`,
+          title: `시드 일괄 개장 ${key}번 ${tag}`,
         });
         made.push(market.id);
         return market;
       };
       // Both of the seed's ways in (ADR-0210), and one whose close is within 48 hours.
-      const a = await seed('a', 7 * DAY_MS, 'created');
-      const b = await seed('b', 7 * DAY_MS + HOUR_MS, 'promoted');
-      const soon = await seed('c', DAY_MS, 'created');
+      const a = await seed('1', 7 * DAY_MS, 'created');
+      const b = await seed('2', 7 * DAY_MS + HOUR_MS, 'promoted');
+      const soon = await seed('3', DAY_MS, 'created');
       expect((await dataOf<Market>(await request.get(`/api/v1/markets/${a.slug}`))).status).toBe(
         'scheduled',
       );
@@ -171,7 +171,7 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await expect(page.getByTestId('seed-opening-count-close_soon-value')).toHaveText('1개');
       await expect(page.getByTestId('seed-opening-count-touched-value')).toHaveText('0개');
       await expect(page.getByTestId(`seed-opening-excluded-close_soon-${soon.id}`)).toContainText(
-        `시드 일괄 개장 C ${tag}`,
+        `시드 일괄 개장 3번 ${tag}`,
       );
       await expect(page.getByTestId('seed-opening-readiness')).toBeVisible();
 
@@ -245,7 +245,7 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
       await card.getByTestId('seed-opening-batch').selectOption(sent.batchId);
       await expect(card.getByTestId('seed-opening-batch-counts')).toContainText('검수 대기 2');
       await expect(card.getByTestId(`seed-opening-review-${a.id}`)).toContainText(
-        `시드 일괄 개장 A ${tag}`,
+        `시드 일괄 개장 1번 ${tag}`,
       );
       await expect(card.getByTestId(`seed-opening-review-${b.id}`)).toBeVisible();
       await expect(card.getByTestId('seed-opening-review-own')).toHaveCount(0);
@@ -382,12 +382,12 @@ test.describe('시드 시장 일괄 개장 (ADR-0213)', () => {
           categoryId: leaf.id,
           closeAt: Date.now() + 7 * DAY_MS,
           slug: `e2e-${tag}-d${key}`,
-          title: `시드 초안 일괄 ${key.toUpperCase()} ${tag}`,
+          title: `시드 초안 일괄 ${key}번 ${tag}`,
         });
         made.push(market.id);
         return market;
       };
-      const drafts = [await draft('a'), await draft('b'), await draft('c')];
+      const drafts = [await draft('1'), await draft('2'), await draft('3')];
       const ids = drafts.map((market) => market.id).sort();
       // A seed draft is no member's (N07 §1, M15-D15).
       for (const market of drafts) {

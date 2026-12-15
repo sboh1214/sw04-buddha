@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { datedArticle } from '../test/evidence.js';
 import { hasTestInfra } from '../test/setup-env.js';
 
 const headers = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
@@ -56,6 +57,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
   }
   beforeEach(async () => {
     await t.reset();
+    await datedArticle(t.db);
     creator = await makeAdmin();
     editor = await makeAdmin();
     reviewer = await makeAdmin();
@@ -82,6 +84,7 @@ describe.skipIf(!hasTestInfra)('admin market liquidity (integration)', () => {
       status: 'draft',
       createdBy: creator.id,
       tags: ['유동성'],
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       priceProtectionTicks: TEST_PRICE_PROTECTION_TICKS,
       ...overrides,
     });

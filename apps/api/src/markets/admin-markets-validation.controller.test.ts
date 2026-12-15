@@ -10,6 +10,7 @@
  * The checklist is the three items of meaning. A request pending from before #402 has no stored
  * run: the approval checks it all the same. Skips when TEST_* are unset.
  */
+import { datedArticle } from '../test/evidence.js';
 import { schema } from '@buddha/db';
 import {
   completeOnboarding,
@@ -57,9 +58,16 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
   let reviewer: TestUser;
   let category: { id: number; slug: string };
   let drafts = 0;
+  const fetched: string[] = [];
+  const unavailable = new Set<string>();
 
   beforeAll(async () => {
-    t = await createTestApp();
+    t = await createTestApp({
+      sourceProbe: (url) => {
+        fetched.push(url);
+        return Promise.resolve(!unavailable.has(url));
+      },
+    });
   });
   afterAll(async () => {
     await t?.close(); // undefined when beforeAll timed out waiting for the file lock
@@ -79,6 +87,9 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
 
   beforeEach(async () => {
     await t.reset();
+    fetched.length = 0;
+    unavailable.clear();
+    await datedArticle(t.db);
     creator = await makeAdmin();
     reviewer = await makeAdmin();
     category = await createCategory(t.db, { slug: 'economy', nameKo: '경제' });
@@ -250,14 +261,157 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     expect(detail(res).review.log[0]).toMatchObject({ warnings: [], warningReason: null });
   });
 
+  it('records unreachable rule and evidence URLs by path and retries them on approval (#437)', async () => {
+    const rule = 'https://www.bok.or.kr';
+    const link = 'https://www.bok.or.kr/portal/main/main.do';
+    unavailable.add(rule);
+    unavailable.add(link);
+    const market = await submitted({
+      fallbackSources: [{ name: '대체 출처', url: rule }],
+      fallbackCondition: '1차 출처가 발표하지 않으면 전환한다.',
+    });
+    const warning = {
+      check: 'sourceUnreachable',
+      severity: 'warning',
+      passed: false,
+      details: ['primarySource', 'fallbackSources.0', 'backgroundLinks.0'],
+    };
+    expect(
+      (await runsFor(market.id)).map((run) => run.checks.find((c) => c.check === warning.check)),
+    ).toEqual([warning, warning, warning]);
+    expect(fetched.filter((url) => url === rule)).toHaveLength(3);
+    fetched.length = 0;
+    const read = detail(await get(marketUrl(market.id)));
+    expect(read.review.validation?.checks).toContainEqual(warning);
+    expect(fetched).toEqual([]);
+    const refused = await approve(market.id);
+    expect(refused.statusCode).toBe(400);
+    expect(errorOf(refused).details).toContainEqual({
+      path: ['warningReason'],
+      message: WARNING_REASON_REQUIRED,
+    });
+    expect(fetched).toEqual([rule, link]);
+    await expectUntouched(market.id);
+    unavailable.clear();
+    expect((await approve(market.id)).statusCode).toBe(200);
+    expect((await runsFor(market.id)).at(-1)?.result).toBe('passed');
+  });
+
+  it('reports approval-time failures even when submission passed, requiring a per-market reason', async () => {
+    const market = await submitted();
+    unavailable.add('https://www.bok.or.kr');
+    const refused = await approve(market.id);
+    expect(errorOf(refused).details).toEqual([
+      { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+      { path: ['validation', 'sourceUnreachable'], message: 'primarySource' },
+    ]);
+    await expectUntouched(market.id);
+    const warningReason = '다른 경로에서 원문 확인';
+    const decision = await approve(market.id, {
+      warningReason,
+      acknowledgedFindings: [{ check: 'sourceUnreachable', details: ['primarySource'] }],
+    });
+    expect(decision.statusCode).toBe(200);
+    expect(detail(decision).review.log[0]).toMatchObject({
+      warnings: ['sourceUnreachable'],
+      warningReason,
+    });
+  });
+
+  it('matches dated evidence by canonical URL and warns only for unmatched evidence', async () => {
+    const missing = 'https://example.com/publication';
+    const market = await submitted({
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do?utm_source=review', missing],
+    });
+    expect(market.review.validation?.checks).toContainEqual({
+      check: 'evidenceTimeMissing',
+      severity: 'warning',
+      passed: false,
+      details: ['1'],
+    });
+    expect((await approve(market.id)).statusCode).toBe(400);
+    await datedArticle(t.db, missing);
+    expect((await approve(market.id)).statusCode).toBe(200);
+  });
+
+  it('rechecks duplicate candidates at decision time even when a matching draft came later', async () => {
+    const market = await submitted();
+    const created = await post(
+      '/api/v1/admin/markets',
+      creator,
+      draftBody(week(), { title: market.title }),
+    );
+    expect(created.statusCode).toBe(201);
+    const duplicate = detail(created);
+    expect(detail(await get(marketUrl(market.id))).review.validation?.checks).toContainEqual({
+      check: 'similarMarkets',
+      severity: 'warning',
+      passed: false,
+      details: [duplicate.id],
+    });
+    expect((await approve(market.id)).statusCode).toBe(400);
+    const warningReason = '대상 기간이 다릅니다.';
+    const acknowledgedFindings = [{ check: 'similarMarkets', details: [duplicate.id] }];
+    expect((await approve(market.id, { warningReason, acknowledgedFindings })).statusCode).toBe(
+      200,
+    );
+  });
+
+  it('requires fresh acknowledgement of new warnings and changed fields on the same version', async () => {
+    const market = await submitted({ backgroundLinks: ['https://example.com/missing'] });
+    const warningReason = '원문을 직접 확인했습니다.';
+    const evidence = { check: 'evidenceTimeMissing', details: ['0'] };
+    unavailable.add('https://www.bok.or.kr');
+    const refused = await approve(market.id, { warningReason, acknowledgedFindings: [evidence] });
+    expect(refused.statusCode).toBe(400);
+    expect(errorOf(refused).details).toContainEqual({
+      path: ['validation', 'sourceUnreachable'],
+      message: 'primarySource',
+    });
+    const failed = { check: 'sourceUnreachable', details: ['primarySource'] };
+    unavailable.add('https://example.com/missing');
+    const acknowledge = () =>
+      approve(market.id, { warningReason, acknowledgedFindings: [evidence, failed] });
+    expect((await acknowledge()).statusCode).toBe(400);
+    await expectUntouched(market.id);
+    failed.details.push('backgroundLinks.0');
+    expect((await acknowledge()).statusCode).toBe(200);
+  });
+
+  it('warns without replacing hard time errors when trading runs past an unannounced deadline', async () => {
+    const market = await submitted({ eventDeadline: iso(week() - HOUR_MS) });
+    expect(market.review.validation?.checks).toContainEqual({
+      check: 'scheduleConflict',
+      severity: 'warning',
+      passed: false,
+      details: ['closeAfterDeadline'],
+    });
+    expect((await approve(market.id)).statusCode).toBe(400);
+    expect(
+      (await approve(market.id, { warningReason: '관측일 이후 통계가 발표됩니다.' })).statusCode,
+    ).toBe(200);
+  });
+
   it('stores a run per draft version: an edit of a content item makes one, of the tags none', async () => {
     const created = await post('/api/v1/admin/markets', creator, draftBody(week()));
     expect(created.statusCode, created.body).toBe(201);
     const id = detail(created).id;
     // The tags are no 내용 버전 item (ADR-0220): no version, no run.
-    expect((await patch(marketUrl(id), creator, { tags: ['검수', '자동'] })).statusCode).toBe(200);
+    unavailable.add('https://www.bok.or.kr');
+    fetched.length = 0;
+    const tagged = await patch(marketUrl(id), creator, {
+      tags: ['검수', '자동'],
+      title: ` ${detail(created).title} `,
+    });
+    expect(tagged.statusCode).toBe(200);
+    expect(fetched).toEqual([]);
+    expect(detail(tagged).review.validation?.checks).toEqual(
+      detail(await get(marketUrl(id))).review.validation?.checks,
+    );
+    unavailable.clear();
     const edited = await patch(marketUrl(id), reviewer, { title: '기준금리가 3%를 넘을까?' });
     expect(edited.statusCode, edited.body).toBe(200);
+    expect(fetched.length).toBeGreaterThan(0);
     expect(detail(edited).review.validation).toMatchObject({ version: 2, result: 'errors' });
     const runs = await runsFor(id);
     expect(runs.map((run) => [run.occasion, run.contentVersion, run.result, run.ranBy])).toEqual([
@@ -379,6 +533,7 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     // 검증 runs, and the detail's run names it — 승인 is off there.
     const announced = floorToMinute(Date.now()) - HOUR_MS;
     const { market } = await createMarketInReview(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       scheduledOpenAt: new Date(announced - DAY_MS),
@@ -421,6 +576,12 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     });
     expect(market.review.validation?.checks.filter((check) => !check.passed)).toEqual([
       { check: 'knownResultByDate', severity: 'error', passed: false, details: ['eventDeadline'] },
+      {
+        check: 'scheduleConflict',
+        severity: 'warning',
+        passed: false,
+        details: ['closeAfterDeadline'],
+      },
     ]);
     const res = await approve(market.id, { warningReason: '기한 뒤에 열어도 된다' });
     expect(res.statusCode).toBe(422);
@@ -436,7 +597,9 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     const opens = close - 3 * DAY_MS;
     const deadline = close - 2 * DAY_MS;
     const market = await submitted({ eventDeadline: iso(deadline), scheduledOpenAt: iso(opens) });
-    expect((await approve(market.id)).statusCode).toBe(200);
+    expect((await approve(market.id, { warningReason: '관측 뒤에 발표한다' })).statusCode).toBe(
+      200,
+    );
     const reschedule = (at: number) =>
       post(`${marketUrl(market.id)}/reschedule`, reviewer, {
         scheduledOpenAt: iso(at),
@@ -462,6 +625,7 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     // inside the lead gap of the announcement is: the order error the approval refuses.
     const closeAt = new Date(week());
     const { market } = await createMarketInReview(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       closeAt,
@@ -486,6 +650,7 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
 
   it('checks a request pending from before #402, which stored no run, all the same', async () => {
     const { market } = await createMarketInReview(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       description: '배경이 한 문장이다.',
@@ -504,6 +669,7 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
 
   it('holds a market to the open items it is held to: M15-D40 (legacy)', async () => {
     const { market } = await createMarketInReview(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       legacyOpenItems: true,

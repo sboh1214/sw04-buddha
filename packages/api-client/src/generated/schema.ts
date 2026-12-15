@@ -6987,6 +6987,7 @@ export type components = {
             slug: string;
             state: components["schemas"]["SeedOpeningState"];
             title: string;
+            warnings?: components["schemas"]["MarketValidationCheck"][];
         };
         AdminSeedOpeningReview: {
             categoryName: string;
@@ -7240,6 +7241,11 @@ export type components = {
             reason: string;
         };
         ApproveMarketReviewBody: {
+            acknowledgedFindings?: {
+                /** @enum {string} */
+                check: "sourceUnreachable" | "similarMarkets" | "evidenceTimeMissing";
+                details: string[];
+            }[];
             checklist: components["schemas"]["MarketReviewChecklistItem"][];
             expectedAccountId: string;
             /** Format: date-time */
@@ -8465,7 +8471,7 @@ export type components = {
             severity: "error" | "warning";
         };
         /** @enum {string} */
-        MarketValidationCheckCode: "requiredItems" | "timeOrder" | "leadClose" | "sourceUrl" | "knownResultByDate" | "titleComparison" | "exceptionCases" | "backgroundSentences";
+        MarketValidationCheckCode: "requiredItems" | "timeOrder" | "leadClose" | "sourceUrl" | "knownResultByDate" | "titleComparison" | "exceptionCases" | "backgroundSentences" | "sourceUnreachable" | "evidenceTimeMissing" | "similarMarkets" | "scheduleConflict";
         MarketValidationRun: {
             checks: components["schemas"]["MarketValidationCheck"][];
             /** Format: date-time */
@@ -10072,6 +10078,7 @@ export type components = {
             /** @enum {string} */
             outcome: "opened" | "scheduled" | "already_approved" | "refused";
             waitReason: string | null;
+            warnings?: components["schemas"]["MarketValidationCheck"][];
         };
         SeedOpeningError: {
             code: components["schemas"]["ErrorCode"];
@@ -10095,6 +10102,7 @@ export type components = {
             reason: "not_found" | "not_seed_scheduled" | "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | null;
             /** Format: uuid */
             requestId: string | null;
+            warnings?: components["schemas"]["MarketValidationCheck"][];
         };
         /** @enum {string} */
         SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | "eligible";

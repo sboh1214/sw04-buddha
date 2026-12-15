@@ -9,7 +9,12 @@ import {
   signInFirstSeedAdmin,
   signInSecondSeedAdmin,
 } from './helpers';
-import { marketMakerE2eProfile, prepareMarketMakerTestProfile } from './market-maker-setup';
+import {
+  type MarketMakerE2eProfile,
+  marketMakerE2eProfile,
+  prepareMarketMakerTestProfile,
+} from './market-maker-setup';
+import { seedOpeningFixture } from './seed-opening-fixture';
 
 /**
  * The suite's global setup (playwright.config.ts `globalSetup`): runs once per invocation — per
@@ -72,6 +77,19 @@ import { marketMakerE2eProfile, prepareMarketMakerTestProfile } from './market-m
  */
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const profile = marketMakerE2eProfile(config.metadata.marketMakerProfile);
+  // Even signing in can complete onboarding. Wait for the fixture to validate both URLs
+  // and confirm current_database() and current_user before making any API requests.
+  const fixture = await seedOpeningFixture();
+  try {
+    await prepareAdminSettings(config, profile);
+    // One dated source for ruleItemsFor's default link, without a network collection (#437).
+    await fixture.seedEvidence();
+  } finally {
+    await fixture.close();
+  }
+}
+
+async function prepareAdminSettings(config: FullConfig, profile: MarketMakerE2eProfile) {
   const context = await request.newContext({ baseURL: config.projects[0]?.use.baseURL });
   const approver = await request.newContext({ baseURL: config.projects[0]?.use.baseURL });
   try {

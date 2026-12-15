@@ -2,8 +2,10 @@ import {
   type MarketValidationCheck,
   type MarketValidationCheckCode,
   failedChecks,
+  seedOpeningCloseLeadOk,
   validateMarket,
 } from '@buddha/shared';
+import { publicUrl } from '@buddha/shared/public-http';
 import { describe, expect, it } from 'vitest';
 import { SEED_DISPLAY_MARKETS } from './seed-display-markets.js';
 import { SEED_MARKETS, type SeedMarket, seedScheduledOpenAt } from './seed-markets.js';
@@ -145,10 +147,106 @@ function cancelledVoidPostponedNo(list: readonly SeedMarket[]): string[] {
     .map((market) => market.slug);
 }
 
+describe('seed bulk preparation (#437, ADR-0242)', () => {
+  const markets = [...SEED_MARKETS, ...SEED_DISPLAY_MARKETS];
+
+  it('keeps the 48 revised closes exactly at the event deadline without a release time', () => {
+    // Pin the instant independently of both fields. Minute-only validation would also accept
+    // an earlier close, or an accidental change of the observation period alongside it.
+    const revised = {
+      '2026-11-19T14:59:59Z': ['seoul-first-snow-before-nov-20-2026'],
+      '2026-12-31T14:59:59Z': [
+        'sk-hynix-q4-operating-margin-83pct-2026',
+        'housing-permits-2026-350k',
+        'housing-starts-2026-290k',
+        'seoul-apartment-sales-december-2026-4000',
+        'unsold-homes-december-2026-68k',
+        'fx-authority-net-buy-q4-2026',
+        'bok-mortgage-rate-december-2026-5pct',
+        'import-prices-december-at-least-5pct-2026',
+        'ppi-december-at-least-5-5pct-2026',
+        'ksd-shareholders-above-15-5m-2026',
+        'hybe-revenue-doubles-2026',
+        'ifpi-global-artist-chart-bts-no1-2026',
+        'japan-gold-disc-41-best-asian-artist-bts-2027',
+        'jyp-operating-profit-up-2026',
+        'sm-entertainment-revenue-up-5pct-2026',
+        'yg-operating-margin-10pct-2026',
+        'kakaogames-q4-operating-profit-2026',
+        'krafton-revenue-up-40pct-2026',
+        'ncsoft-q4-revenue-qoq-up-15pct-2026',
+        'pearl-abyss-q4-revenue-above-q3-2026',
+        'shift-up-q4-revenue-yoy-up-2026',
+        'internet-survey-2026-genai-experience-55pct',
+        'internet-survey-2026-genai-paid-10pct',
+        'lg-electronics-q4-margin-1pct-2026',
+        'samsung-dx-q4-operating-loss-2-trillion-2026',
+        'lguplus-annual-operating-profit-1-1t-2026',
+        'skt-annual-operating-profit-1-82t-2026',
+        'msit-3g-handset-lines-below-210k-dec-2026',
+        'msit-5g-handset-lines-40-2m-dec-2026',
+        'household-ict-spending-q4-up-6pct-2026',
+        'samsung-q4-prelim-margin-58pct-2026',
+        'bok-dram-export-price-december-up-2026',
+        'trendforce-sk-hynix-dram-share-q4-30pct-2026',
+        'mods-semiconductor-production-december-up-2026',
+      ],
+      '2027-01-31T14:59:59Z': [
+        'post-completion-unsold-january-2027-28k',
+        'bok-savings-deposit-rate-january-2027-3-8',
+        'bok-variable-over-fixed-mortgage-january-2027',
+        'export-prices-january-at-least-25pct-2027',
+      ],
+      '2027-02-28T14:59:59Z': [
+        'bok-credit-loan-rate-february-2027-6-6',
+        'savings-bank-deposit-rate-february-2027-4-1',
+      ],
+      '2027-03-31T14:59:59Z': [
+        'bok-jeonse-loan-rate-march-2027-5pct',
+        'bok-loan-deposit-spread-march-2027-below-1pp',
+        'msit-mvno-handset-lines-10-6m-mar-2027',
+        'samsung-q1-prelim-margin-60pct-2027',
+        'bok-flash-export-price-contract-march-above-december-2027',
+        'sk-hynix-q1-operating-margin-84pct-2027',
+      ],
+      '2027-04-30T14:59:59Z': ['bok-sme-loan-rate-april-2027-5pct'],
+    };
+    expect(new Set(Object.values(revised).flat()).size).toBe(48);
+    const bySlug = new Map(markets.map((market) => [market.slug, market]));
+    for (const [closeAt, slugs] of Object.entries(revised)) {
+      for (const slug of slugs) {
+        expect(bySlug.get(slug), slug).toMatchObject({
+          closeAt,
+          eventDeadline: closeAt,
+          scheduledAnnouncementAt: null,
+        });
+      }
+    }
+  });
+
+  it('leaves all 484 markets enough time for bulk opening at the first run clock', () => {
+    expect(markets).toHaveLength(484);
+    const now = RUN_CLOCKS[0]!;
+    for (const { closeAt, slug } of markets) {
+      const close = new Date(closeAt);
+      expect(seedOpeningCloseLeadOk(close, now, seedScheduledOpenAt(close, now)), slug).toBe(true);
+    }
+  });
+
+  it('accepts every primary and fallback URL under the offline probe policy', () => {
+    // publicUrl only checks the address. Reachability is determined at each live write.
+    for (const { primarySource, fallbackSources, slug } of markets) {
+      for (const { url } of [primarySource, ...fallbackSources]) {
+        expect(publicUrl(url).hostname, slug).not.toMatch(/\.invalid$/);
+      }
+    }
+  });
+});
+
 describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
   it.each(LISTS)('%s warns of nothing at any run clock', (_name, list) => {
     expect(list.length).toBeGreaterThan(0);
-    // The three warnings read the texts only: the same at every clock.
+    // Text and schedule checks run even on a stale draft.
     for (const now of RUN_CLOCKS) {
       expect(findings(list, now, 'warning'), now.toISOString()).toEqual([]);
     }
@@ -224,7 +322,7 @@ describe('seed texts and the 자동 검증 (#405, ADR-0227 결정 7)', () => {
     expect(findings(list, RUN_CLOCKS[0]!, 'error')).toEqual([]);
   });
 
-  it('catches a seed text that breaks each warning', () => {
+  it('catches a seed text that breaks all three text checks', () => {
     // The check above finds what it looks for: the three warnings on a sample made from a seed.
     const sample: SeedMarket = {
       ...SEED_MARKETS[0]!,

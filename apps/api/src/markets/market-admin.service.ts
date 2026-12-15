@@ -1,5 +1,13 @@
 import { readMarketJudgingRecord } from './market-judging-record.js';
 import { readAdminMarketLiquidity } from './market-liquidity.js';
+import {
+  SOURCE_PROBE,
+  probeSources,
+  probeMarket,
+  reviewFindings,
+  type SourceProbe,
+  type UrlResults,
+} from './review-evidence.js';
 import { marketCreationTimestamp } from '@buddha/db';
 import { assertMarketConflictAdmin } from './market-conflicts.js';
 import {
@@ -41,6 +49,7 @@ import {
   KNOWN_RESULT_HOLD_SET_STATUSES,
   isBeforeOpen,
   categoryUnselectableReason,
+  CONTENT_VERSION_ITEMS,
   changedContentItems,
   changedRuleVersionItems,
   decodeKeyset,
@@ -108,6 +117,7 @@ import {
   type MarketSubmittedPayload,
   type MarketTimeItems,
   type MarketValidationCheck,
+  type MarketValidationExtras,
   type MarketValidationOccasion,
   type MarketValidationRun,
   type MarketValidationWarningCheck,
@@ -330,7 +340,12 @@ export interface SeedMarketPrepareInput {
  */
 export type SeedMarketPreparation =
   | { outcome: 'prepared' | 'already_prepared'; requestId: string }
-  | { outcome: 'skipped'; reason: SeedOpeningSkipReason; missingItems: OpenItem[] };
+  | {
+      outcome: 'skipped';
+      reason: SeedOpeningSkipReason;
+      missingItems: OpenItem[];
+      warnings?: MarketValidationCheck[];
+    };
 
 type SettlementStepRow = typeof schema.marketSettlementSteps.$inferSelect;
 
@@ -554,19 +569,55 @@ function validationFailed(checks: readonly MarketValidationCheck[]): AppError {
 }
 
 /**
+ * A bulk reviewer may have no submission run. Keep every failed check as structured data
+ * for that caller. The individual HTTP response keeps its field error and live findings,
+ * since its dialog reads the text checks from the reviewed version.
+ */
+export class ApprovalWarningRefusal extends AppError {
+  constructor(readonly warnings: MarketValidationCheck[]) {
+    super('VALIDATION_ERROR', {
+      message: `The version has warnings: ${warnings.map((c) => c.check).join(', ')}`,
+      details: [
+        { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+        ...warnings
+          .filter(({ check }) =>
+            [
+              'sourceUnreachable',
+              'evidenceTimeMissing',
+              'similarMarkets',
+              'scheduleConflict',
+            ].includes(check),
+          )
+          .map(({ check, details }) => ({
+            path: ['validation', check],
+            message: details.join(', '),
+          })),
+      ],
+    });
+  }
+}
+
+/**
  * `AdminMarket.review.validation` (#402, ADR-0224): the run of the current 내용 버전 of a draft or a
  * market in REVIEW at `ranAt` — a read's own instant on the server's clock, or the instant of the
  * draft write that answers it — what the approval runs again at its decision instant; null in any
  * other status (an approved market is not validated again). A read stores nothing; a draft write
  * that made a new version stores this run (`recordDraftRun`).
  */
-function currentValidation(
+async function currentValidation(
+  executor: Executor,
   row: MarketRow,
   input: OpenItemsInput,
   ranAt: Date,
-): MarketValidationRun | null {
+  sources: MarketSources,
+  probed?: UrlResults,
+): Promise<MarketValidationRun | null> {
   if (row.status !== 'draft' && row.status !== 'review') return null;
-  const checks = validateMarket(input, ranAt.getTime());
+  const extra = await reviewFindings(executor, row, sources, probed);
+  // Legacy rows have no recorded probe. Do not present an unchecked link as reachable.
+  const checks = validateMarket(input, ranAt.getTime(), extra).filter(
+    (check) => check.check !== 'sourceUnreachable' || extra.sourceUnreachable !== undefined,
+  );
   return {
     version: row.contentVersion,
     ranAt: ranAt.toISOString(),
@@ -888,6 +939,7 @@ export class MarketAdminService {
     private readonly settings: ReleaseSettingsService,
     private readonly approvals: ApprovalService,
     @Inject(RELEASE_SETTINGS_REGISTRY) private readonly registry: ReleaseSettingsRegistry,
+    @Inject(SOURCE_PROBE) private readonly probe: SourceProbe,
   ) {}
 
   /**
@@ -905,7 +957,8 @@ export class MarketAdminService {
     adminId: string,
     body: WithoutExpectedAccount<CreateMarketBody>,
   ): Promise<AdminMarket> {
-    return this.db.transaction((tx) => this.createIn(tx, adminId, body));
+    const probed = await probeSources(this.probe, body);
+    return this.db.transaction((tx) => this.createIn(tx, adminId, body, probed));
   }
 
   /**
@@ -919,6 +972,7 @@ export class MarketAdminService {
     tx: Tx,
     adminId: string,
     body: WithoutExpectedAccount<CreateMarketBody>,
+    probed?: UrlResults,
   ): Promise<AdminMarket> {
     const closeAt = new Date(body.closeAt);
     const slug = body.slug ?? generateSlug(body.title);
@@ -1038,7 +1092,7 @@ export class MarketAdminService {
     // commit it would be a fresh snapshot on the pool and could already show somebody
     // else's write in the answer to "here is what you created". Its 자동 검증 of version 1 at
     // the creation's instant is stored (#402, ADR-0224).
-    const market = await this.toAdminMarket(tx, row, tags, sources, createdAt);
+    const market = await this.toAdminMarket(tx, row, tags, sources, createdAt, probed);
     await recordDraftRun(tx, adminId, market, createdAt);
     return market;
   }
@@ -1140,6 +1194,9 @@ export class MarketAdminService {
     id: string,
     body: WithoutExpectedAccount<UpdateMarketBody>,
   ): Promise<AdminMarket> {
+    const probed = CONTENT_VERSION_ITEMS.some((item) => Object.hasOwn(body, item))
+      ? await probeMarket(this.db, this.probe, id, body)
+      : undefined;
     const { market, moved, released } = await this.db.transaction(async (tx) => {
       const edited = await this.updateIn(tx, adminId, id, body);
       const market = await this.toAdminMarket(
@@ -1148,6 +1205,7 @@ export class MarketAdminService {
         edited.tags,
         edited.sources,
         edited.at,
+        edited.versioned ? probed : undefined,
       );
       // A new 내용 버전 of a draft or a market in REVIEW stores its 자동 검증 run (#402, ADR-0224).
       if (edited.versioned) await recordDraftRun(tx, adminId, market, edited.at);
@@ -1520,9 +1578,10 @@ export class MarketAdminService {
    * the latest (`update`, `setLiquidity`). A market in REVIEW is not public: nothing is published.
    */
   async submit(adminId: string, id: string): Promise<AdminMarket> {
+    const probed = await probeMarket(this.db, this.probe, id);
     return this.db.transaction(async (tx) => {
-      const { row, tags, sources } = await this.submitIn(tx, adminId, id);
-      return await this.toAdminMarket(tx, row, tags, sources);
+      const { row, tags, sources } = await this.submitIn(tx, adminId, id, probed);
+      return await this.toAdminMarket(tx, row, tags, sources, undefined, probed);
     });
   }
 
@@ -1540,7 +1599,9 @@ export class MarketAdminService {
     tx: Tx,
     adminId: string,
     id: string,
+    probed: UrlResults,
     mark?: SeedOpeningMark,
+    seedFindings?: MarketValidationExtras,
   ): Promise<{ row: MarketRow; request: ApprovalRequest; tags: string[]; sources: MarketSources }> {
     await lockMarket(tx, id);
     const current = await lockedMarketRow(tx, id);
@@ -1606,7 +1667,11 @@ export class MarketAdminService {
     // checks again on the version it approves).
     await recordValidationRun(tx, row, {
       occasion: 'submission',
-      checks: validateMarket(input, now.getTime()),
+      checks: validateMarket(
+        input,
+        now.getTime(),
+        seedFindings ?? (await reviewFindings(tx, current, sources, probed)),
+      ),
       warningReason: null,
       by: adminId,
       at: now,
@@ -1679,7 +1744,9 @@ export class MarketAdminService {
     adminId: string,
     id: string,
     body: WithoutExpectedAccount<ApproveMarketReviewBody>,
+    chunkResults?: UrlResults,
   ): Promise<AdminMarket> {
+    const probed = chunkResults ?? (await probeMarket(this.db, this.probe, id));
     const { market, now, closeAt, openJobAt } = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
@@ -1758,18 +1825,24 @@ export class MarketAdminService {
       const checks = validateMarket(
         { ...input, scheduledOpenAt: scheduledOpenAt?.toISOString() ?? null },
         now.getTime(),
+        await reviewFindings(tx, current, sources, probed),
       );
       if (validationResult(checks) === 'errors') throw validationFailed(checks);
-      const warnings = failedChecks(checks, 'warning').map(
-        (check) => check.check as MarketValidationWarningCheck,
+      const failedWarnings = failedChecks(checks, 'warning');
+      const warningReason = failedWarnings.length === 0 ? null : (body.warningReason ?? null);
+      // These findings can change without a version bump. A reason written
+      // before a link broke or another draft appeared cannot cover it silently.
+      const unseen = failedWarnings.some(
+        ({ check, details }) =>
+          (check === 'sourceUnreachable' ||
+            check === 'similarMarkets' ||
+            check === 'evidenceTimeMissing') &&
+          !body.acknowledgedFindings?.some(
+            (seen) => seen.check === check && details.every((item) => seen.details.includes(item)),
+          ),
       );
-      const warningReason = warnings.length === 0 ? null : (body.warningReason ?? null);
-      if (warnings.length > 0 && warningReason === null) {
-        throw fieldError(
-          'warningReason',
-          `The version has warnings: ${warnings.join(', ')}`,
-          WARNING_REASON_REQUIRED,
-        );
+      if (failedWarnings.length > 0 && (warningReason === null || unseen)) {
+        throw new ApprovalWarningRefusal(failedWarnings);
       }
       const validationRunId = await recordValidationRun(tx, current, {
         occasion: 'approval',
@@ -1798,7 +1871,7 @@ export class MarketAdminService {
         editorIds: changes.editorIds,
         ...(namedAdmin === null ? {} : { assignedAdminId: namedAdmin }),
         validationRunId,
-        warnings,
+        warnings: failedWarnings.map(({ check }) => check as MarketValidationWarningCheck),
         warningReason,
         ...(body.openTiming === undefined || scheduledOpenAt === null
           ? {}
@@ -2463,6 +2536,7 @@ export class MarketAdminService {
     id: string,
     body: WithoutExpectedAccount<SetMarketLiquidityBody>,
   ): Promise<AdminMarket> {
+    const probed = await probeMarket(this.db, this.probe, id);
     const { market, released } = await this.db.transaction(async (tx) => {
       const { at, released } = await this.setLiquidityIn(tx, adminId, id, body);
       const market = await this.toAdminMarket(
@@ -2471,6 +2545,7 @@ export class MarketAdminService {
         await marketTagNames(tx, id),
         await readMarketSources(tx, id),
         at,
+        probed,
       );
       // A liquidity version is the next 내용 버전 (#399): its 자동 검증 run (#402, ADR-0224).
       await recordDraftRun(tx, adminId, market, at);
@@ -2644,6 +2719,7 @@ export class MarketAdminService {
     adminId: string,
     marketId: string,
     input: SeedMarketPrepareInput,
+    probed: UrlResults,
   ): Promise<SeedMarketPreparation> {
     const { result, row } = await this.db.transaction(
       async (tx): Promise<{ result: SeedMarketPreparation; row: MarketRow | null }> => {
@@ -2693,9 +2769,15 @@ export class MarketAdminService {
         if (missing.length > 0) return skip('open_items_missing', missing);
         // What the bulk approval would refuse it for (#402, ADR-0224 결정 6(a)): a public market
         // is never taken off for an approval this tool cannot make.
-        const validation = seedOpeningValidation(facts, scheduledOpenAt, now, gap, ticks);
+        // Under the same market lock preparation changes only timing and liquidity.
+        // Use one snapshot of the external findings for the skip and submission.
+        const findings = await reviewFindings(tx, current, sources, probed);
+        const validation = seedOpeningValidation(facts, scheduledOpenAt, now, gap, ticks, findings);
         if (validation.knownResult.length > 0) return skip('known_result');
-        if (validation.warnings.length > 0) return skip('validation_warnings');
+        if (validation.warnings.length > 0) {
+          const { result } = skip('validation_warnings');
+          return { row: null, result: { ...result, warnings: validation.warnings } };
+        }
         const mark: SeedOpeningMark = { bulkBatchId: input.batchId };
         if (!draft) await this.revertIn(tx, adminId, marketId, { reason: input.reason }, mark);
         await this.updateIn(
@@ -2717,7 +2799,7 @@ export class MarketAdminService {
           },
           mark,
         );
-        const submitted = await this.submitIn(tx, adminId, marketId, mark);
+        const submitted = await this.submitIn(tx, adminId, marketId, probed, mark, findings);
         return {
           result: { outcome: 'prepared', requestId: submitted.request.id },
           // Published when it left the public 개장 예정 alone.
@@ -2977,6 +3059,7 @@ export class MarketAdminService {
     tags: string[],
     sources: MarketSources,
     validatedAt: Date = new Date(),
+    probed?: UrlResults,
   ): Promise<AdminMarket> {
     const parent = alias(schema.categories, 'parent');
     const child = alias(schema.categories, 'child');
@@ -3080,7 +3163,7 @@ export class MarketAdminService {
       openReadiness: await readOpenReadiness(executor, row, assignedAdmin, validatedAt),
       review: {
         ...(await readMarketReview(executor, row)),
-        validation: currentValidation(row, openItems, validatedAt),
+        validation: await currentValidation(executor, row, openItems, validatedAt, sources, probed),
       },
       supplement: await readMarketSupplement(executor, row.id, ruleVersions),
       pause: await readMarketPause(executor, row.id),

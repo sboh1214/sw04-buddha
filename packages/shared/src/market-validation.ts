@@ -23,12 +23,11 @@ import { minuteOf, timeRuleViolations } from './market-times.js';
  * - A warning (M15-D9 '경고(사유를 남기면 진행)') passes with the approving admin's reason: the
  *   title's comparison word against the YES condition's (`titleComparison`, N07 §4.1 '‘넘을까?’와
  *   ‘이상일까?’는 구분한다'), the 예외 칸 missing any of 취소·연기·자료 미발표 (`exceptionCases`,
- *   M15-D13) and the 작성 기준 of 배경, 2~4 sentences (`backgroundSentences`, N07 §4.1).
+ *   M15-D13), the 작성 기준 of 배경, 2~4 sentences (`backgroundSentences`, N07 §4.1), unreachable
+ *   sources, missing publication times, similar markets and schedule conflicts (#437).
  *
- * Every check is a deterministic reading of the stored content and the clock, so the server runs
- * them again at the approval on the version it approves — a stored run is a record, never a gate
- * (ADR-0224). The Claude review, the URL access and the duplicates are P44's and P47's (#437,
- * #440); a word check is no reading of meaning: a warning asks the admin to look.
+ * The server supplies the findings that need other records or a URL check and runs validation
+ * again on the version it approves. A stored run records that decision (ADR-0224).
  */
 
 export const MARKET_VALIDATION_ERROR_CHECKS = [
@@ -42,7 +41,15 @@ export const MARKET_VALIDATION_WARNING_CHECKS = [
   'titleComparison',
   'exceptionCases',
   'backgroundSentences',
+  'sourceUnreachable',
+  'evidenceTimeMissing',
+  'similarMarkets',
+  'scheduleConflict',
 ] as const;
+/** Server findings for this run. The server supplies detail identifiers, never a severity. */
+export type MarketValidationExtras = Partial<
+  Record<'sourceUnreachable' | 'evidenceTimeMissing' | 'similarMarkets', readonly string[]>
+>;
 /** Every check, in the order a run lists them: the errors, then the warnings. */
 export const MARKET_VALIDATION_CHECKS = [
   ...MARKET_VALIDATION_ERROR_CHECKS,
@@ -178,6 +185,25 @@ export function knownResultDates(
  */
 export const OPEN_AFTER_KNOWN_RESULT = 'at or after a date that shows the result known';
 
+/**
+ * These schedules warrant review (#437). A statistic may be released after its observation
+ * period, so the period ending before the close is allowed (ADR-0098 A1). With a release time,
+ * `leadClose` already checks the gap before publication. As in `timeRuleViolations`, compare
+ * whole minutes only when both dates are set.
+ */
+function scheduleConflicts(input: OpenItemsInput): string[] {
+  const { closeAt, eventDeadline, scheduledAnnouncementAt, scheduledJudgementAt } = input;
+  if (scheduledAnnouncementAt === null) {
+    return eventDeadline !== null && minuteOf(closeAt) > minuteOf(eventDeadline)
+      ? ['closeAfterDeadline']
+      : [];
+  }
+  return scheduledJudgementAt !== null &&
+    minuteOf(scheduledJudgementAt) < minuteOf(scheduledAnnouncementAt)
+    ? ['judgementBeforeAnnouncement']
+    : [];
+}
+
 // ---- a run ---------------------------------------------------------------------------------
 
 /**
@@ -191,7 +217,11 @@ export const OPEN_AFTER_KNOWN_RESULT = 'at or after a date that shows the result
  * - `titleComparison`: the title's comparison kinds as `title:<kind>`, then the YES condition's as
  *   `yesCondition:<kind>`;
  * - `exceptionCases`: the EXCEPTION_CASES the 예외 칸 names no word of;
- * - `backgroundSentences`: the sentence count.
+ * - `backgroundSentences`: the sentence count;
+ * - `sourceUnreachable`: `primarySource` or a fallback path such as `fallbackSources.0`;
+ * - `evidenceTimeMissing`: zero-based evidence indexes, as strings;
+ * - `similarMarkets`: candidate market ids;
+ * - `scheduleConflict`: `closeAfterDeadline` or `judgementBeforeAnnouncement`.
  */
 export const marketValidationCheckSchema = z
   .object({
@@ -233,6 +263,7 @@ function sourcesWithoutUrl(input: OpenItemsInput): string[] {
 function findings(
   input: OpenItemsInput,
   nowMs: number,
+  extra: MarketValidationExtras,
 ): Record<MarketValidationCheckCode, string[]> {
   const missing = missingOpenItems(input);
   const violations = timeRuleViolations(input, input.leadCloseGapMinutes);
@@ -263,6 +294,10 @@ function findings(
       (sentences >= BACKGROUND_SENTENCES_MIN && sentences <= BACKGROUND_SENTENCES_MAX)
         ? []
         : [String(sentences)],
+    sourceUnreachable: [...(extra.sourceUnreachable ?? [])],
+    evidenceTimeMissing: [...(extra.evidenceTimeMissing ?? [])],
+    similarMarkets: [...(extra.similarMarkets ?? [])],
+    scheduleConflict: scheduleConflicts(input),
   };
 }
 
@@ -270,8 +305,12 @@ function findings(
  * The checks of a market's content as `input` holds it (the open-items check's input, with the gap
  * and the 가격 보호 폭 it is held to) at `nowMs`, every one of MARKET_VALIDATION_CHECKS in order.
  */
-export function validateMarket(input: OpenItemsInput, nowMs: number): MarketValidationCheck[] {
-  const found = findings(input, nowMs);
+export function validateMarket(
+  input: OpenItemsInput,
+  nowMs: number,
+  extra: MarketValidationExtras = {},
+): MarketValidationCheck[] {
+  const found = findings(input, nowMs, extra);
   return MARKET_VALIDATION_CHECKS.map((check) => ({
     check,
     severity: validationSeverity(check),

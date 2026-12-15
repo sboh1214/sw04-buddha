@@ -22,6 +22,7 @@
  *   carries a record's reason.
  * Skips when TEST_* are unset.
  */
+import { datedArticle } from '../test/evidence.js';
 import { randomUUID } from 'node:crypto';
 import { schema } from '@buddha/db';
 import {
@@ -129,6 +130,7 @@ describe.skipIf(!hasTestInfra)('시장별 작업 이력 (integration)', () => {
 
   beforeEach(async () => {
     await t.reset();
+    await datedArticle(t.db);
     creator = await makeAdmin();
     second = await makeAdmin();
     third = await makeAdmin();

@@ -11,12 +11,14 @@ import {
   Table,
   Text,
 } from '@chakra-ui/react';
-import { formatCoin } from '@buddha/shared';
+import { type MarketValidationCheck, formatCoin } from '@buddha/shared';
 import NextLink from 'next/link';
 import { type ReactNode } from 'react';
 import { copy } from '@/copy';
 import { type AdminTreasury } from '@/lib/api';
+import { validationCheckRows } from '@/lib/market-review';
 import { fillText, seedOpeningTreasuryAvailable } from '@/lib/seed-opening';
+import { ValidationCheckItem } from '../reviews/[id]/market-validation-card';
 
 /**
  * Where a run of either step stands (ADR-0213): reading the markets to send (`listing`), sending a
@@ -167,6 +169,38 @@ export function SeedOpeningRunProgress({
   );
 }
 
+/** These checks have no saved run. Keep each answer next to its market at the step that saw it. */
+export function SeedOpeningWarnings({
+  step,
+  marketId,
+  warnings,
+  explanation,
+}: {
+  step: 'preview' | 'prepare' | 'approve';
+  marketId: string;
+  warnings: readonly MarketValidationCheck[] | undefined;
+  explanation?: string;
+}) {
+  const checks = warnings?.filter((check) => check.severity === 'warning' && !check.passed);
+  if (!checks?.length) return explanation ?? null;
+  const rows = validationCheckRows({ checks }, null);
+  if (!rows.length) return explanation ?? null;
+  return (
+    <Stack gap="2">
+      {explanation && <Text>{explanation}</Text>}
+      <Stack as="ul" gap="2" listStyleType="none">
+        {rows.map((row) => (
+          <ValidationCheckItem
+            key={row.check}
+            row={row}
+            seedPrefix={`seed-opening-${step}-${marketId}`}
+          />
+        ))}
+      </Stack>
+    </Stack>
+  );
+}
+
 /**
  * The markets a run did not take as asked, one row each: the market (linked to its detail) and why,
  * in the words of its step (`why`). `testId` names the table, `-<marketId>` each row.
@@ -178,7 +212,7 @@ export function SeedOpeningRunResults({
 }: {
   testId: string;
   title: string;
-  rows: readonly { marketId: string; title: string | null; why: string; outcome: string }[];
+  rows: readonly { marketId: string; title: string | null; why: ReactNode; outcome: string }[];
 }) {
   if (rows.length === 0) return null;
   return (

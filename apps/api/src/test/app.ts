@@ -7,6 +7,7 @@ import { schema, type Db } from '@buddha/db';
 import { connectTestDb, type TestDb } from '@buddha/db/test';
 import { MemoryObjectStorage } from '@buddha/storage';
 import { type Redis } from 'ioredis';
+import { SOURCE_PROBE, offlineProbe, type SourceProbe } from '../markets/review-evidence.js';
 import { type Logger } from 'pino';
 import {
   DEFAULT_RATE_LIMITS,
@@ -118,6 +119,7 @@ export interface CreateTestAppOptions {
    * answer.
    */
   adminAlertOutbound?: boolean;
+  sourceProbe?: SourceProbe;
 }
 
 /**
@@ -146,6 +148,8 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
     .useValue(options.paidCoinSales ?? PAID_COIN_SALES_ENABLED)
     .overrideProvider(RELEASE_SETTINGS_REGISTRY)
     .useValue(options.releaseSettings ?? RELEASE_SETTINGS)
+    .overrideProvider(SOURCE_PROBE)
+    .useValue(options.sourceProbe ?? offlineProbe)
     .overrideProvider(ADMIN_ALERT_OUTBOUND)
     .useValue(options.adminAlertOutbound ?? adminAlertOutbound('test'));
   const moduleRef = await builder.compile();

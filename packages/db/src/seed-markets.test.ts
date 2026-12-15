@@ -588,7 +588,10 @@ describe('seed market times (#22, ADR-0098)', () => {
     expect(open('2026-09-30T14:59:59Z', '2026-10-31T13:00:30.500Z')).toBe(
       '2026-09-30T14:58:00.000Z',
     );
-    expect(open('2026-11-19T15:00:00Z', '2026-12-01T00:00:00Z')).toBe('2026-11-19T14:59:00.000Z');
+    const firstSnow = SEED_MARKETS.find(
+      (seed) => seed.slug === 'seoul-first-snow-before-nov-20-2026',
+    )!;
+    expect(open(firstSnow.closeAt, '2026-12-01T00:00:00Z')).toBe('2026-11-19T14:58:00.000Z');
     // Whenever the seed runs, each one is a whole minute, has passed, and is before the close.
     for (const now of RUN_CLOCKS) {
       for (const market of SEED_MARKETS) {

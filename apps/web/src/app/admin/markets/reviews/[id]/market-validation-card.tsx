@@ -1,7 +1,9 @@
 'use client';
 
-import { Badge, Card, HStack, Heading, Stack, Text } from '@chakra-ui/react';
+import { Badge, Card, HStack, Heading, Link as ChakraLink, Stack, Text } from '@chakra-ui/react';
+import NextLink from 'next/link';
 import { copy } from '@/copy';
+import { adminMarketPath } from '@/lib/admin-operations';
 import { type AdminMarket } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import {
@@ -57,7 +59,7 @@ export function MarketValidationCard({ market }: { market: AdminMarket }) {
               data-testid="market-review-validation-checks"
             >
               {validationCheckRows(run, market.leadCloseGapMinutes).map((row) => (
-                <CheckRow key={row.check} row={row} />
+                <ValidationCheckItem key={row.check} row={row} />
               ))}
             </Stack>
           </>
@@ -71,8 +73,18 @@ export function MarketValidationCard({ market }: { market: AdminMarket }) {
  * One check: its mark — 통과, or M15-D9's 오류 or 경고, never colour alone (PLAN 11.2) — its name and,
  * when it failed, what it found.
  */
-function CheckRow({ row }: { row: ValidationCheckRow }) {
-  const testId = `market-review-validation-check-${row.check}`;
+export function ValidationCheckItem({
+  row,
+  approval = false,
+  seedPrefix,
+}: {
+  row: ValidationCheckRow;
+  approval?: boolean;
+  seedPrefix?: string;
+}) {
+  // Live findings have no saved run to reopen. Keep them and the user's input in this tab.
+  const livePrefix = approval ? 'market-review-approve' : seedPrefix;
+  const testId = `${livePrefix ?? 'market-review-validation'}-check-${row.check}`;
   return (
     <HStack
       as="li"
@@ -93,6 +105,33 @@ function CheckRow({ row }: { row: ValidationCheckRow }) {
       </Badge>
       <Stack gap="0" minW="0">
         <Text fontSize="sm">{row.label}</Text>
+        {!livePrefix && row.check === 'sourceUnreachable' && (
+          <Text fontSize="xs" color="fg.muted">
+            {copy.validationSourcePreviouslyChecked}
+          </Text>
+        )}
+        {row.candidateIds.length > 0 && (
+          <HStack gap="3" flexWrap="wrap" data-testid={`${testId}-details`}>
+            {row.candidateIds.map((id, index) => (
+              <ChakraLink
+                key={id}
+                asChild
+                fontSize="sm"
+                colorPalette="brand"
+                color="colorPalette.fg"
+              >
+                <NextLink
+                  href={adminMarketPath(id)}
+                  target={livePrefix ? '_blank' : undefined}
+                  rel={livePrefix ? 'noopener noreferrer' : undefined}
+                  data-testid={`${livePrefix ?? 'market-review'}-similar-${id}`}
+                >
+                  {copy.validationSimilarCandidate} {index + 1}
+                </NextLink>
+              </ChakraLink>
+            ))}
+          </HStack>
+        )}
         {row.details !== '' && (
           <Text
             fontSize="xs"

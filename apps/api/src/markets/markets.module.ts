@@ -40,6 +40,7 @@ import {
 import { AdminMarketsController } from './admin-markets.controller.js';
 import { AdminSeedOpeningController } from './admin-seed-opening.controller.js';
 import { MarketAdminService } from './market-admin.service.js';
+import { sourceProbeProvider } from './review-evidence.js';
 import { MarketCancelService } from './market-cancel.service.js';
 import { MarketDisputeService } from './market-dispute.service.js';
 import { MarketDisputesController, MeDisputesController } from './market-disputes.controller.js';
@@ -130,6 +131,7 @@ import { SeedOpeningService } from './seed-opening.service.js';
     MarketRankingCursors,
     MarketService,
     MarketAdminService,
+    sourceProbeProvider,
     MarketConflictsService,
     MarketSupplementService,
     MarketPauseService,

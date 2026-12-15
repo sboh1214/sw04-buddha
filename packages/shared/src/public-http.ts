@@ -3,15 +3,15 @@ import { lookup } from 'node:dns/promises';
 import { get as httpGet, type IncomingMessage } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { isIP } from 'node:net';
+import ipaddr from 'ipaddr.js';
 import {
   FEED_URL_KEY_SLOT,
   feedUrlCarriesCredential,
   feedUrlOnDomain,
   isFeedCredentialParam,
   normalizeSourceDomain,
-  postLinkHref,
-} from '@buddha/shared';
-import ipaddr from 'ipaddr.js';
+} from './allowed-sources.js';
+import { postLinkHref } from './post-document.js';
 
 const MAX_BYTES = 1024 * 1024;
 const MAX_REDIRECTS = 3;
@@ -198,11 +198,16 @@ async function readDocument(response: IncomingMessage) {
   }
 }
 
-/** One bounded GET chain. Discard redirect bodies and any partial response immediately. */
-export async function fetchPublicDocument(
+/** One bounded GET chain. Each redirect and the final response are closed here. */
+async function visitPublicUrl<T>(
   url: string,
-  domain?: string,
-): Promise<{ url: string; redirectedFrom: string[]; contentType: string; text: string }> {
+  domain: string | undefined,
+  onSuccess: (
+    response: IncomingMessage,
+    finalUrl: string,
+    redirectedFrom: string[],
+  ) => T | Promise<T>,
+): Promise<T> {
   let current = publicUrl(url, domain);
   const redirectedFrom: string[] = [];
   const controller = new AbortController();
@@ -213,8 +218,9 @@ export async function fetchPublicDocument(
       const response = await get(current, pinned, controller.signal);
       try {
         const { statusCode, headers } = response;
-        if (statusCode === 200) {
-          return { url: current.href, redirectedFrom, ...(await readDocument(response)) };
+        if (statusCode !== undefined && statusCode >= 200 && statusCode < 300) {
+          // The collector finishes reading before the finally block destroys the stream.
+          return await onSuccess(response, current.href, redirectedFrom);
         }
         if (!statusCode || ![301, 302, 303, 307, 308].includes(statusCode) || !headers.location) {
           throw new CollectionError('unavailable');
@@ -240,5 +246,29 @@ export async function fetchPublicDocument(
     throw new CollectionError('unavailable');
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** The collector (#436) only accepts a complete, bounded document on a 200 response. */
+export async function fetchPublicDocument(
+  url: string,
+  domain?: string,
+): Promise<{ url: string; redirectedFrom: string[]; contentType: string; text: string }> {
+  return visitPublicUrl(url, domain, async (response, finalUrl, redirectedFrom) => {
+    if (response.statusCode !== 200) throw new CollectionError('unavailable');
+    return { url: finalUrl, redirectedFrom, ...(await readDocument(response)) };
+  });
+}
+
+/**
+ * Source reachability (#437). Some publishers reject HEAD. Stop the GET at the
+ * final 2xx headers, without reading, decoding or logging any part of the body.
+ * Neither addresses nor resolver or request errors leave this boundary.
+ */
+export async function probePublicUrl(url: string): Promise<boolean> {
+  try {
+    return await visitPublicUrl(url, undefined, () => true);
+  } catch {
+    return false;
   }
 }

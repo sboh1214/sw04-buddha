@@ -346,6 +346,45 @@ describe('ReviewScreenBody', () => {
     expect(byTestId(html, 'market-review-validation-check-timeOrder-details')).toBeUndefined();
   });
 
+  it('links each similar market only to its admin detail and labels new warnings (#437)', () => {
+    const ids = [
+      '7ba1b7bd-451a-444d-bc64-719a2054ff5a',
+      'b98bec44-e0b6-4a58-8486-e5e550090a63',
+    ] as const;
+    const html = draw(
+      withRun(
+        runOf({
+          sourceUnreachable: ['primarySource', 'backgroundLinks.0'],
+          evidenceTimeMissing: ['0'],
+          similarMarkets: [ids[0], '../private', ids[1], ids[0].toUpperCase()],
+          scheduleConflict: ['closeAfterDeadline'],
+        }),
+      ),
+    );
+    const links = byTagName(html, 'a').filter((link) =>
+      link.text.includes(copy.validationSimilarCandidate),
+    );
+    expect(links.map((link) => [link.text, link.attributes.href])).toEqual(
+      ids.map((id, index) => [
+        `${copy.validationSimilarCandidate} ${index + 1}`,
+        `/admin/markets/${id}`,
+      ]),
+    );
+    for (const id of ids) expect(html).not.toContain(`href="/markets/${id}`);
+    expect(html).not.toContain('../private');
+    expect(html).toContain(copy.validationSourcePreviouslyChecked);
+    expect(byTestId(html, 'market-review-validation-check-sourceUnreachable-details')?.text).toBe(
+      `${copy.openItemPrimarySource} · ${copy.openItemBackgroundLinks} 1`,
+    );
+    expect(byTestId(html, 'market-review-validation-check-evidenceTimeMissing-details')?.text).toBe(
+      `${copy.openItemBackgroundLinks} 1`,
+    );
+    expect(byTestId(html, 'market-review-validation-check-scheduleConflict-details')?.text).toBe(
+      copy.validationCloseAfterDeadline,
+    );
+    expect(isOff(html, 'market-review-approve')).toBe(false);
+  });
+
   it('says a market past the review has no run', () => {
     const html = draw({ ...inReview, status: 'scheduled' });
     expect(byTestId(html, 'market-review-validation-card')?.attributes['data-result']).toBe('none');

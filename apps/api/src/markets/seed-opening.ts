@@ -9,6 +9,7 @@ import {
 import {
   MARKET_REVIEW_APPROVAL_KIND,
   MARKET_REVIEW_UNFINISHED_STATUSES,
+  type MarketValidationExtras,
   categoryUnselectableReason,
   decodeKeyset,
   encodeKeyset,
@@ -25,7 +26,7 @@ import {
   type AdminSeedOpeningReview,
   type CursorQuery,
   type KnownResultDate,
-  type MarketValidationCheckCode,
+  type MarketValidationCheck,
   type OpenItem,
   type OpenItemsInput,
   type SeedOpeningState,
@@ -50,6 +51,8 @@ import { keysetPredicate } from '../common/keyset.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { ruleItemsOf, timesOf, type MarketRow } from './market.service.js';
 import { type MarketSources } from './market-sources.js';
+import { similarMarketsById } from './market-candidates.js';
+import { blockedSources, datedEvidence, undated } from './review-evidence.js';
 
 /**
  * 시드 시장 일괄 개장 (ADR-0213; ADR-0227) as the admin screen and the prepare read it: which seed
@@ -85,6 +88,20 @@ const {
   profiles,
 } = schema;
 
+function seedCandidate() {
+  return or(
+    and(
+      eq(markets.status, 'draft'),
+      eq(markets.contentVersion, 1),
+      isNull(markets.currentLiquidityVersion),
+      seedDraftEventSql(marketEvents),
+      sql`NOT ${seedDraftOpenMovedSql(markets.id)}`,
+      sql`NOT ${seedDraftContentEditedSql(markets.id)}`,
+    ),
+    and(eq(markets.status, 'scheduled'), seedScheduledEventSql(marketEvents)),
+  );
+}
+
 /** The batches the summary lists, the latest prepared first. */
 export const SEED_OPENING_BATCHES_LIMIT = 20;
 
@@ -97,6 +114,49 @@ export const SEED_OPENING_WAIT_NOT_DUE = 'not_due';
 const batchOf = sql<string>`${approvalRequests.payload} ->> 'bulkBatchId'`;
 /** The liquidity version a batch's `market_review` request pins (ADR-0213 I-3, `submitIn`). */
 const pinnedLiquidityVersion = sql<number>`(${approvalRequests.payload} ->> 'liquidityVersion')::integer`;
+
+// Preflight only the seed rows or pending requests that belong to the chunk.
+// These reads grant no permission. Each operation rechecks the actual rows under lock.
+export async function seedChunkUrls(
+  db: Db,
+  input:
+    { marketIds: string[] } | { batchId: string; items: { marketId: string; requestId: string }[] },
+) {
+  const urls = new Set<string>();
+  const links = db
+    .select({ url: marketSources.url, evidence: markets.backgroundLinks })
+    .from(markets)
+    .leftJoin(marketSources, eq(marketSources.marketId, markets.id));
+  const rows =
+    'marketIds' in input
+      ? await links
+          .innerJoin(
+            marketEvents,
+            and(eq(marketEvents.id, markets.statusEventId), eq(marketEvents.marketId, markets.id)),
+          )
+          .where(and(inArray(markets.id, input.marketIds), seedCandidate()))
+      : await links
+          .innerJoin(approvalRequests, eq(sql`${markets.id}::text`, approvalRequests.targetId))
+          .where(
+            and(
+              eq(markets.status, 'review'),
+              eq(approvalRequests.status, 'pending'),
+              eq(approvalRequests.kind, MARKET_REVIEW_APPROVAL_KIND),
+              eq(approvalRequests.targetType, 'market'),
+              eq(batchOf, input.batchId),
+              or(
+                ...input.items.map(({ marketId, requestId }) =>
+                  and(eq(markets.id, marketId), eq(approvalRequests.id, requestId)),
+                ),
+              ),
+            ),
+          );
+  for (const row of rows) {
+    if (row.url?.trim()) urls.add(row.url);
+    for (const link of row.evidence) if (link.trim()) urls.add(link);
+  }
+  return urls;
+}
 
 const actor = (id: string, nickname: string | null): AdminAccountActor => ({ id, nickname });
 
@@ -256,13 +316,12 @@ export function seedOpeningValidation(
   now: Date,
   gap: number | null,
   ticks: number | null,
-): { knownResult: KnownResultDate[]; warnings: MarketValidationCheckCode[] } {
+  extra: MarketValidationExtras = {},
+): { knownResult: KnownResultDate[]; warnings: MarketValidationCheck[] } {
   const input = seedOpeningOpenItemsInput(facts, scheduledOpenAt, gap, ticks);
   return {
     knownResult: knownResultDates(input, now.getTime()),
-    warnings: failedChecks(validateMarket(input, now.getTime()), 'warning').map(
-      (check) => check.check,
-    ),
+    warnings: failedChecks(validateMarket(input, now.getTime(), extra), 'warning'),
   };
 }
 
@@ -336,25 +395,17 @@ export async function readSeedOpeningMarkets(
     .innerJoin(categories, eq(categories.id, markets.categoryId))
     .leftJoin(parent, eq(parent.id, categories.parentId))
     .leftJoin(profiles, eq(profiles.userId, markets.createdBy))
-    .where(
-      and(
-        or(
-          and(
-            eq(markets.status, 'draft'),
-            eq(markets.contentVersion, 1),
-            isNull(markets.currentLiquidityVersion),
-            seedDraftEventSql(marketEvents),
-            sql`NOT ${seedDraftOpenMovedSql(markets.id)}`,
-            sql`NOT ${seedDraftContentEditedSql(markets.id)}`,
-          ),
-          and(eq(markets.status, 'scheduled'), seedScheduledEventSql(marketEvents)),
-        ),
-        underCategory(input.categoryId),
-      ),
-    )
+    .where(and(seedCandidate(), underCategory(input.categoryId)))
     .orderBy(asc(markets.closeAt), asc(markets.id));
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.market.id);
+  // Preview performs no outbound checks and batches the two local lookups.
+  // Preparation and approval each check the actual links again outside locks.
+  const similar = await similarMarketsById(executor, ids);
+  const dated = await datedEvidence(
+    executor,
+    rows.map((row) => row.market),
+  );
 
   const tagCounts = new Map(
     (
@@ -411,13 +462,21 @@ export async function readSeedOpeningMarkets(
         }) === null,
     };
     const missingItems = seedOpeningMissingItems(facts, input.now, input.gap, input.ticks);
+    const validation = seedOpeningValidation(facts, input.now, input.now, input.gap, input.ticks, {
+      sourceUnreachable: blockedSources({
+        ...facts.sources,
+        backgroundLinks: market.backgroundLinks,
+      }),
+      similarMarkets: similar.get(market.id) ?? [],
+      evidenceTimeMissing: undated(market.backgroundLinks, dated),
+    });
     const state = seedOpeningStateOf({
       touched: touched.has(market.id),
       closeAt: market.closeAt,
       now: input.now,
       scheduledOpenAt: null,
       missingItems,
-      validation: seedOpeningValidation(facts, input.now, input.now, input.gap, input.ticks),
+      validation,
     });
     return {
       id: market.id,
@@ -430,6 +489,7 @@ export async function readSeedOpeningMarkets(
       createdBy: actor(market.createdBy, row.creatorNickname),
       state,
       missingItems: state === 'open_items_missing' ? missingItems : [],
+      ...(state === 'validation_warnings' && { warnings: validation.warnings }),
     };
   });
 }

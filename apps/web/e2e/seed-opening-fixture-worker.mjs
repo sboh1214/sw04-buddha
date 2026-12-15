@@ -12,6 +12,7 @@
  * disposable CI service only; importing that module starts nothing) — and only the app URL is
  * connected. No advisory lock: the markets are new, in a category the spec has just made.
  */
+import { datedMarketEvidence } from './market-evidence.mjs';
 import { correctionFixtureUrls } from './reconciliation-correction-worker.mjs';
 
 /** Replaces any database URL in a message, so nothing of the environment reaches a log. */
@@ -28,8 +29,11 @@ const SHAPES = new Set(['created', 'promoted']);
 async function startWorker() {
   // Validate before importing the DB graph or opening a connection, even for direct invocation.
   const urls = correctionFixtureUrls();
+  if (new URL(urls.appUrl).username !== 'buddha_app') {
+    throw new Error('Seed-opening E2E fixture requires the application role');
+  }
   if (!process.send) throw new Error('Seed-opening E2E fixture requires a parent IPC channel');
-  const [{ createDb, closeDb }, { createSeedDraftMarket, createSeedScheduledMarket }] =
+  const [{ createDb, closeDb, schema }, { createSeedDraftMarket, createSeedScheduledMarket }] =
     await Promise.all([import('@buddha/db'), import('@buddha/db/test')]);
   const db = createDb(urls.appUrl, {
     max: 2,
@@ -44,8 +48,12 @@ async function startWorker() {
   process.once('disconnect', stop);
   process.once('SIGTERM', stop);
   const ready = (async () => {
-    const { rows } = await db.$client.query('SELECT current_database() AS name');
-    if (rows[0]?.name !== urls.database) throw new Error('Seed-opening E2E database mismatch');
+    const { rows } = await db.$client.query(
+      'SELECT current_database() AS name, current_user AS app_role',
+    );
+    if (rows[0]?.name !== urls.database || rows[0]?.app_role !== 'buddha_app') {
+      throw new Error('Seed-opening E2E database or role mismatch');
+    }
   })();
   void ready.catch(() => undefined);
 
@@ -54,6 +62,14 @@ async function startWorker() {
     if (name === 'ready') return null;
     if (name === 'close') {
       await close();
+      return null;
+    }
+    if (name === 'seedEvidence') {
+      // Global setup can run again on this same test stack. Keep the first observation (#437).
+      await db
+        .insert(schema.collectedItems)
+        .values(datedMarketEvidence())
+        .onConflictDoNothing({ target: schema.collectedItems.canonicalUrl });
       return null;
     }
     if (name === 'seedScheduled' || name === 'seedDraft') {

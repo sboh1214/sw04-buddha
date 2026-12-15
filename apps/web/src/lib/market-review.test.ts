@@ -12,6 +12,7 @@ import {
   MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_STATUSES,
   MARKET_VALIDATION_CHECKS,
+  MARKET_VALIDATION_WARNING_CHECKS,
   type MarketReviewChecklistItem,
   type MarketValidationCheckCode,
   type MarketValidationRun,
@@ -24,6 +25,7 @@ import {
   TIME_ORDER_RULES,
   validationSeverity,
   TIME_RULE_MESSAGES,
+  WARNING_REASON_REQUIRED,
 } from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
@@ -40,6 +42,9 @@ import {
 import {
   REVIEW_CHECK_HINT,
   type ReviewParties,
+  approvalOverride,
+  approvalWarnings,
+  approvalWarningRefusal,
   approveDraft,
   approveOpenDraft,
   contentVersionLine,
@@ -200,6 +205,32 @@ describe('who made, edited and submitted a review (#78; a record since ADR-0219)
 });
 
 describe('the 검수 기록 (#78)', () => {
+  it('names the warnings the admin accepted in check order and keeps the override reason (#437)', () => {
+    expect(
+      rows({
+        type: 'approved',
+        warnings: [
+          'scheduleConflict',
+          'similarMarkets',
+          'sourceUnreachable',
+          'evidenceTimeMissing',
+        ],
+        warningReason: '자료를 직접 확인했습니다.',
+      }),
+    ).toEqual([
+      {
+        label: copy.reviewLogWarnings,
+        value: [
+          copy.validationCheckSourceUnreachable,
+          copy.validationCheckEvidenceTimeMissing,
+          copy.validationCheckSimilarMarkets,
+          copy.validationCheckScheduleConflict,
+        ].join(' · '),
+      },
+      { label: copy.reviewLogWarningReason, value: '자료를 직접 확인했습니다.' },
+    ]);
+  });
+
   it('says each record with its status change and what it carries', () => {
     expect(rows({ type: 'submitted', fromStatus: 'draft', toStatus: 'review' })).toEqual([
       { label: '상태', value: '초안 → 검수 중' },
@@ -987,6 +1018,102 @@ describe('the 자동 검증 line (#402, ADR-0224)', () => {
   const ahead = { eventDeadline: '2026-11-10T00:00:00.000Z', scheduledAnnouncementAt: null };
   const passed = { eventDeadline: '2026-10-31T00:00:00.000Z', scheduledAnnouncementAt: null };
 
+  it('acknowledges only the displayed variable findings with a reason (#437)', () => {
+    const first = run([
+      'evidenceTimeMissing',
+      'similarMarkets',
+      'sourceUnreachable',
+      'scheduleConflict',
+    ]);
+    const id = '7ba1b7bd-451a-444d-bc64-719a2054ff5a';
+    for (const check of first.checks) {
+      if (check.check === 'evidenceTimeMissing') check.details = ['1', '1', '-1'];
+      if (check.check === 'similarMarkets') check.details = [id, '../private', id.toUpperCase()];
+      if (check.check === 'sourceUnreachable')
+        check.details = ['backgroundLinks.0', 'fallbackSources.3'];
+      if (check.check === 'scheduleConflict') check.details = ['judgementBeforeAnnouncement'];
+    }
+    const warnings = approvalWarnings(first, ahead);
+    expect(warnings?.line).toBe(validationLine(first));
+    expect(approvalOverride('확인', warnings)).toEqual({
+      warningReason: '확인',
+      acknowledgedFindings: [
+        { check: 'sourceUnreachable', details: ['backgroundLinks.0'] },
+        { check: 'evidenceTimeMissing', details: ['1'] },
+        { check: 'similarMarkets', details: [id] },
+      ],
+    });
+    expect(approvalOverride(undefined, warnings)).toEqual({});
+    expect(approvalOverride('확인', null)).toEqual({});
+    expect(approvalWarnings(run([]), ahead)).toBeNull();
+    expect(approvalOverride('확인', approvalWarnings(run(['titleComparison']), ahead))).toEqual({
+      warningReason: '확인',
+    });
+  });
+
+  it('replaces the previous findings with the approval refusal even after a clean read (#437)', () => {
+    const required = { path: ['warningReason'], message: WARNING_REASON_REQUIRED };
+    const failure = refused(400, 'VALIDATION_ERROR', [
+      required,
+      { path: ['validation', 'similarMarkets'], message: 'private UUID' },
+      { path: ['validation', 'sourceUnreachable'], message: 'primarySource, fallbackSources.0' },
+      {
+        path: ['validation', 'sourceUnreachable'],
+        message: 'fallbackSources.0, backgroundLinks.0, unknown',
+      },
+      { path: ['validation', 'evidenceTimeMissing'], message: '2, 3' },
+      { path: ['validation', 'scheduleConflict'], message: 'closeAfterDeadline' },
+      { path: ['validation', 'unknown'], message: 'raw detail' },
+      { path: ['validation', 'sourceUrl'], message: 'not a warning' },
+    ]);
+    const fresh = approvalWarningRefusal(failure);
+    const mixed = approvalWarningRefusal(
+      failure,
+      run(['titleComparison', 'exceptionCases', 'backgroundSentences']),
+    );
+    expect(mixed?.rows.slice(0, 3).map((row) => row.check)).toEqual([
+      'titleComparison',
+      'exceptionCases',
+      'backgroundSentences',
+    ]);
+    expect(mixed?.rows.slice(3)).toEqual(fresh?.rows);
+    expect(mixed?.acknowledgedFindings).toEqual(fresh?.acknowledgedFindings);
+    expect(fresh?.line).toBe(copy.adminMarketReviewApprovalWarnings);
+    expect(fresh?.rows.map((row) => row.details)).toEqual([
+      `${copy.openItemPrimarySource} · ${copy.openItemFallbackSources} 1 · ${copy.openItemBackgroundLinks} 1`,
+      `${copy.openItemBackgroundLinks} 3 · ${copy.openItemBackgroundLinks} 4`,
+      '',
+      copy.validationCloseAfterDeadline,
+    ]);
+    expect(approveDraft(MARKET_REVIEW_CHECKLIST, '확인', ' ', fresh !== null).ready).toBe(false);
+    const draft = approveDraft(MARKET_REVIEW_CHECKLIST, '확인', ' 직접 확인 ', fresh !== null);
+    expect(approvalOverride(draft.warningReason, fresh)).toEqual({
+      warningReason: '직접 확인',
+      acknowledgedFindings: [
+        {
+          check: 'sourceUnreachable',
+          details: ['primarySource', 'fallbackSources.0', 'backgroundLinks.0'],
+        },
+        { check: 'evidenceTimeMissing', details: ['2', '3'] },
+      ],
+    });
+    expect(approvalWarningRefusal(refused(400, 'VALIDATION_ERROR', [required]))).toEqual({
+      line: copy.adminMarketReviewApprovalWarnings,
+      rows: [],
+      acknowledgedFindings: [],
+    });
+    expect(
+      approvalWarningRefusal(
+        refused(400, 'VALIDATION_ERROR', [{ ...required, message: 'unrelated' }]),
+      ),
+    ).toBeNull();
+    expect(
+      approvalWarningRefusal(
+        refused(400, 'VALIDATION_ERROR', [{ ...required, path: ['version'] }]),
+      ),
+    ).toBeNull();
+  });
+
   it('turns the approval off on an error, and asks a reason on a warning only', () => {
     expect(validationBlocksApproval(run(['sourceUrl']), ahead)).toBe(true);
     expect(validationBlocksApproval(run(['knownResultByDate']), passed)).toBe(true);
@@ -1065,9 +1192,7 @@ describe('the 자동 검증 card’s rows (#403, ADR-0225)', () => {
       'error',
       'error',
       'error',
-      'warning',
-      'warning',
-      'warning',
+      ...MARKET_VALIDATION_WARNING_CHECKS.map(() => 'warning'),
     ]);
     expect(rows.filter((row) => !row.passed).map((row) => [row.check, row.details])).toEqual([
       ['sourceUrl', copy.openItemPrimarySource],
@@ -1117,6 +1242,35 @@ describe('the 자동 검증 card’s rows (#403, ADR-0225)', () => {
       `${copy.validationExceptionCancel} · ${copy.validationExceptionUnpublished}`,
     );
     expect(text('backgroundSentences', ['5'])).toBe(`${copy.validationSentenceCount} 5`);
+  });
+
+  it('numbers source paths and background links from one and ignores unknown details (#437)', () => {
+    expect(
+      text('sourceUnreachable', [
+        'primarySource',
+        'fallbackSources.0',
+        'fallbackSources.2',
+        'fallbackSources.3',
+        'fallbackSources.-1',
+        'backgroundLinks.0',
+        'backgroundLinks.4',
+        'backgroundLinks.5',
+        'other',
+      ]),
+    ).toBe(
+      `${copy.openItemPrimarySource} · ${copy.openItemFallbackSources} 1 · ${copy.openItemFallbackSources} 3 · ` +
+        `${copy.openItemBackgroundLinks} 1 · ${copy.openItemBackgroundLinks} 5`,
+    );
+    expect(text('evidenceTimeMissing', ['0', '2', '4', '5', '01', 'constructor'])).toBe(
+      `${copy.openItemBackgroundLinks} 1 · ${copy.openItemBackgroundLinks} 3 · ${copy.openItemBackgroundLinks} 5`,
+    );
+    expect(text('scheduleConflict', ['closeAfterDeadline', 'other'])).toBe(
+      copy.validationCloseAfterDeadline,
+    );
+    expect(text('scheduleConflict', ['judgementBeforeAnnouncement'])).toBe(
+      copy.validationJudgementBeforeAnnouncement,
+    );
+    expect(text('similarMarkets', ['bad-id'])).toBe('');
   });
 
   it('names every detail the checks can hold, and leaves out one it does not know', () => {

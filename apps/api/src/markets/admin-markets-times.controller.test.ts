@@ -12,6 +12,7 @@
  * admin-markets-supplement.controller.test.ts); `rules_edited` for the announcement and the zone
  * alone. Skips when TEST_* are unset.
  */
+import { datedArticle } from '../test/evidence.js';
 import { schema } from '@buddha/db';
 import {
   completeOnboarding,
@@ -61,6 +62,7 @@ describe.skipIf(!hasTestInfra)('admin market times (integration)', () => {
   });
   beforeEach(async () => {
     await t.reset();
+    await datedArticle(t.db);
     admin = await signUpTestUser(t);
     await t.db
       .update(schema.profiles)
