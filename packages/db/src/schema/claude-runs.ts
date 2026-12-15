@@ -1,3 +1,4 @@
+import type { SemanticWarning } from '@buddha/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -51,10 +52,20 @@ export const claudeRuns = pgTable(
     articleApprovalId: uuid(),
     matchedIssueId: uuid(),
     matchedMarketId: uuid(),
+    semanticWarnings: varchar({ length: 32 }).array().$type<SemanticWarning[]>(),
     startedAt: timestampTz().notNull(),
     finishedAt: timestampTz(),
   },
   (t) => [
+    check(
+      'claude_runs_semantic_review_check',
+      sql`CASE WHEN ${t.promptVersion} = 'semantic-v1' AND ${t.status} = 'succeeded'
+        THEN ${t.kind} = 'validation' AND ${t.trigger} = 'manual'
+          AND ${t.result} = '{"categoryIds":[]}'::jsonb
+          AND ${t.semanticWarnings} IS NOT NULL AND cardinality(${t.semanticWarnings}) <= 3
+          AND ${t.semanticWarnings} <@ ARRAY['claudeTitleMismatch','claudeAllegationAsFact','claudeResultKnown']::varchar[]
+        ELSE ${t.semanticWarnings} IS NULL END`,
+    ),
     check(
       'claude_runs_article_receipt_check',
       sql`CASE WHEN ${t.promptVersion} = 'article-v1' AND ${t.status} = 'succeeded'

@@ -5,7 +5,7 @@ import {
   validationSeverity,
 } from '@buddha/shared';
 import { type Query, type QueryClient } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { adminMarketKey } from '@/hooks/use-admin-markets';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
@@ -14,6 +14,13 @@ import { formatKst } from '@/lib/datetime';
 import { VALIDATION_CHECK_LABEL } from '@/lib/market-admin';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { MarketReviewScreen, ReviewScreenBody } from './market-review-screen';
+import {
+  SemanticPreview,
+  pollSemanticReview,
+  sameSemanticTarget,
+  semanticRequestBody,
+  semanticTarget,
+} from './market-semantic-review';
 
 const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const SUBMITTER = { id: 'submitter', nickname: '낸이' };
@@ -193,6 +200,165 @@ const order = (html: string, testIds: readonly string[]) => {
  * market-review-panel.test.tsx's, the rows' words lib/market-review.test.ts's; the e2e drives the
  * screen at both widths (market-review.spec.ts).
  */
+describe('optional Claude review (#440)', () => {
+  const draft: AdminMarket = {
+    ...inReview,
+    status: 'draft',
+    review: { ...inReview.review, pending: null },
+  };
+  it('previews just the eight saved fields and freezes the operator, version, request and input', () => {
+    const held = semanticTarget(inReview, THIRD)!;
+    expect(semanticRequestBody(held)).toEqual({
+      expectedAccountId: THIRD,
+      version: 3,
+      requestId: 'r1',
+      vetted: true,
+    });
+    expect(held).toMatchObject({ id: ID, expectedAccountId: THIRD, version: 3, requestId: 'r1' });
+    const names = [
+      'title',
+      'yesCondition',
+      'noCondition',
+      'closeAt',
+      'eventDeadline',
+      'scheduledAnnouncementAt',
+      'scheduledJudgementAt',
+      'judgementTimeZone',
+    ] as const;
+    expect(Object.keys(held.fields)).toEqual(names);
+    const html = renderWithQueries(<SemanticPreview fields={held.fields} />);
+    for (const name of names)
+      expect(byTestId(html, `market-semantic-field-${name}`)?.text).toContain(
+        inReview[name] ?? copy.adminSemanticMissing,
+      );
+    expect(html).not.toContain(inReview.description);
+    expect(html).not.toContain(inReview.scheduledOpenAt!);
+    expect(html).not.toContain('weather.go.kr');
+    expect(
+      sameSemanticTarget(held, semanticTarget({ ...inReview, scheduledOpenAt: null }, THIRD)),
+    ).toBe(true);
+    expect(semanticTarget(draft, THIRD)?.requestId).toBeNull();
+    const review = inReview.review;
+    for (const current of [
+      semanticTarget(draft, THIRD),
+      semanticTarget(inReview, 'another'),
+      semanticTarget(inReview, undefined),
+      semanticTarget({ ...inReview, title: '새 제목' }, THIRD),
+      semanticTarget(
+        { ...inReview, review: { ...review, pending: { ...review.pending!, requestId: 'r2' } } },
+        THIRD,
+      ),
+      semanticTarget(
+        {
+          ...inReview,
+          review: { ...review, contentVersion: { ...review.contentVersion, version: 4 } },
+        },
+        THIRD,
+      ),
+    ])
+      expect(sameSemanticTarget(held, current)).toBe(false);
+    for (const market of [
+      { ...draft, status: 'review' as const },
+      { ...draft, status: 'scheduled' as const },
+      { ...draft, yesCondition: ' ' },
+      { ...draft, noCondition: '' },
+    ])
+      expect(semanticTarget(market, THIRD)).toBeNull();
+  });
+
+  it('does not imply an absent or failed review passed, and never invites resubmission of a reviewed version', () => {
+    const shown = (semanticReview: AdminMarket['review']['semanticReview'], failed = false) =>
+      draw({ ...inReview, review: { ...inReview.review, semanticReview } }, failed);
+    const reviewed: NonNullable<AdminMarket['review']['semanticReview']> = {
+      status: 'reviewed',
+      runId: ID,
+      warnings: [],
+    };
+    for (const html of [draw(draft), shown(null), shown({ ...reviewed, status: 'unavailable' })]) {
+      expect(byTestId(html, 'market-semantic-status')?.text).toBe('Claude 검토 없음');
+      expect(isOff(html, 'market-semantic-request')).toBe(false);
+    }
+    expect(byTestId(shown(reviewed, true), 'market-semantic-status')?.text).toBe(
+      copy.adminSemanticNone,
+    );
+    expect(byTestId(shown(reviewed, true), 'market-semantic-request')).toBeUndefined();
+    const pending = { ...reviewed, status: 'pending' as const };
+    const admitted = shown(pending);
+    expect(byTestId(admitted, 'market-semantic-status')?.text).toBe(copy.adminSemanticPending);
+    expect(byTestId(admitted, 'market-semantic-request')).toBeUndefined();
+    expect(byTestId(admitted, 'market-semantic-refresh')?.text).toBe(copy.adminSemanticRefresh);
+    const waiting = { ...pending, requeueable: true as const };
+    expect(byTestId(shown(waiting), 'market-semantic-request')?.text).toBe(copy.adminSemanticRetry);
+    const queued = semanticTarget(
+      { ...inReview, review: { ...inReview.review, semanticReview: waiting } },
+      THIRD,
+    )!;
+    expect(queued.retryRunId).toBe(ID);
+    expect(semanticRequestBody(queued)).toEqual({
+      expectedAccountId: THIRD,
+      version: 3,
+      requestId: 'r1',
+      vetted: true,
+      retryRunId: ID,
+    });
+    const active = semanticTarget(
+      { ...inReview, review: { ...inReview.review, semanticReview: pending } },
+      THIRD,
+    );
+    expect(active).toBeNull();
+    expect(sameSemanticTarget(queued, active)).toBe(false);
+    expect(sameSemanticTarget(queued, semanticTarget(inReview, THIRD))).toBe(false);
+    expect(byTestId(shown(reviewed), 'market-semantic-status')?.text).toBe(copy.adminSemanticClear);
+    expect(byTestId(shown(reviewed), 'market-semantic-request')).toBeUndefined();
+    const warned = draw(
+      withRun(runOf({ claudeResultKnown: [ID] }), {
+        ...inReview,
+        review: {
+          ...inReview.review,
+          semanticReview: { ...reviewed, warnings: ['claudeResultKnown'] },
+        },
+      }),
+    );
+    expect(byTestId(warned, 'market-semantic-status')?.text).toBe(copy.adminSemanticWarned);
+    expect(warned).toContain(copy.validationCheckClaudeResultKnown);
+    expect(warned).toContain(`${copy.validationClaudeRun} ${ID}`);
+  });
+
+  it('omits the current-review card after approval even if an earlier receipt remains cached', () => {
+    for (const status of ['scheduled', 'open'] as const) {
+      const html = draw({
+        ...inReview,
+        status,
+        review: {
+          ...inReview.review,
+          pending: null,
+          semanticReview: { runId: ID, status: 'reviewed', warnings: ['claudeResultKnown'] },
+        },
+      });
+      expect(byTestId(html, 'market-semantic-review')).toBeUndefined();
+      expect(html).not.toContain(copy.adminSemanticNone);
+    }
+  });
+
+  it('stops the pending read timer after a minute or as soon as the screen leaves the pending run', () => {
+    vi.useFakeTimers();
+    try {
+      const read = vi.fn();
+      const stop = pollSemanticReview(read);
+      vi.advanceTimersByTime(5000);
+      stop();
+      vi.advanceTimersByTime(120_000);
+      expect(read).toHaveBeenCalledTimes(1);
+      pollSemanticReview(read);
+      vi.advanceTimersByTime(120_000);
+      expect(read).toHaveBeenCalledTimes(13);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('ReviewScreenBody', () => {
   it('draws the 사용자 노출 미리보기 first, then 근거, 자동 검증, 운영 설정 and 승인 (AC 1)', () => {
     const html = draw(withRun(runOf({})));
@@ -286,6 +452,7 @@ describe('ReviewScreenBody', () => {
       `h4 ${copy.rulesSectionTitle}`,
       `h3 ${copy.adminMarketReviewEvidence}`,
       `h3 ${copy.adminMarketValidation}`,
+      `h3 ${copy.adminSemanticReview}`,
       `h3 ${copy.adminMarketOperationsTitle}`,
       `h3 ${copy.adminMarketReview}`,
     ]);

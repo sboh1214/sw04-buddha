@@ -45,12 +45,13 @@
 --                   calendar_events: no DELETE, UPDATE of editable fields only;
 --                   calendar_event_sources and calendar_event_admins: no UPDATE;
 --                   issue_groups, issue_evidence, issue_promotions: no UPDATE or DELETE;
---                   source_article_approvals: no UPDATE)
+--                   source_article_approvals: no UPDATE;
+--                   market_semantic_reviews: no UPDATE or DELETE)
 --                   are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -185,4 +186,5 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- and calendar_event_sources: UPDATE). Membership is replaced as a set (ADR-0239).
 -- 0105 (#439: issue_groups, issue_evidence, issue_promotions: UPDATE, DELETE;
 -- source_article_approvals: UPDATE). Revocation removes an approval but keeps its audit (ADR-0244).
+-- 0106 (#440: market_semantic_reviews: UPDATE, DELETE). Each authorization names one version (ADR-0245).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

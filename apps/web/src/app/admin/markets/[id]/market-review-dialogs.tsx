@@ -22,6 +22,7 @@ import {
   type MarketReviewChecklistItem,
   OPEN_TIMINGS,
   type OpenTiming,
+  SEMANTIC_REVIEW_PENDING,
 } from '@buddha/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
@@ -30,7 +31,7 @@ import { copy } from '@/copy';
 import { adminMarketKey, useApplyMarket } from '@/hooks/use-admin-markets';
 import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
-import { type AdminMarket, api, unwrap } from '@/lib/api';
+import { type AdminMarket, api, isApiError, unwrap, validationMessage } from '@/lib/api';
 import { formatKst, isoToKstLocal } from '@/lib/datetime';
 import { REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/lib/market-admin';
 import { knownResultHoldReleaseStale } from '@/lib/market-open-hold';
@@ -44,13 +45,17 @@ import {
   approveDraft,
   approveOpenDraft,
   initialOpenChoice,
+  needsResultConfirmation,
   rejectDraft,
   rescheduleDraft,
+  resultConfirmation,
+  semanticApprovalBlocked,
   revertDraft,
   reviewFailure,
   reviewWriteSuccess,
   scheduledOpenMoved,
   validationBlocksApproval,
+  withCompletedReview,
 } from '@/lib/market-review';
 import { ValidationCheckItem } from '../reviews/[id]/market-validation-card';
 
@@ -135,7 +140,8 @@ interface ApproveVariables {
   version: number;
   checklist: MarketReviewChecklistItem[];
   reason: string;
-  override: ReturnType<typeof approvalOverride>;
+  override: ReturnType<typeof approvalOverride> &
+    NonNullable<ReturnType<typeof resultConfirmation>>;
   /** #404 (M15-D11): 즉시, or 예약 with its instant. */
   openTiming: OpenTiming;
   scheduledOpenAt: string | null;
@@ -177,9 +183,11 @@ function useReviewWrite<V>(
   const sessionChanged = useSessionChanged();
   const [fieldError, setFieldError] = useState<FieldError>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [pendingAtRead, setPendingAtRead] = useState<number | null>(null);
   const mutation = useMutation({
     mutationFn: send,
     onMutate: () => {
+      setPendingAtRead(null);
       setFieldError(null);
       setRefusal(null);
     },
@@ -205,12 +213,21 @@ function useReviewWrite<V>(
         setFieldError({ field: failure.field, message: failure.message });
       else setRefusal(failure.message);
       if (failure.refresh) {
+        if (
+          isApiError(error, 'VALIDATION_ERROR') &&
+          validationMessage(error) === SEMANTIC_REVIEW_PENDING
+        ) {
+          // Snapshot before starting the refetch. A failed read keeps the old receipt and count.
+          setPendingAtRead(
+            queryClient.getQueryState(adminMarketKey(market.id))?.dataUpdateCount ?? 0,
+          );
+        }
         void queryClient.invalidateQueries({ queryKey: adminMarketKey(market.id) });
       }
     },
   });
   const errorOf = (field: ReviewField) => (fieldError?.field === field ? fieldError.message : null);
-  return { mutation, errorOf, refusal };
+  return { mutation, errorOf, refusal, pendingAtRead };
 }
 
 /**
@@ -552,6 +569,8 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   const [checked, setChecked] = useState<MarketReviewChecklistItem[]>([]);
   const [reasonText, setReasonText] = useState('');
   const [warningText, setWarningText] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [resultReason, setResultReason] = useState('');
   // The clock the dialog opened at: the 예약 time's check while typing; the confirm checks again.
   const [openedAt] = useState(() => Date.now());
   const [initial] = useState(() => initialOpenChoice(market.scheduledOpenAt, openedAt));
@@ -573,9 +592,25 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   const reviewed = useReviewedRequest(market);
   const stale = reviewed.changed || reviewed.versionChanged || openMoved;
   const run = market.review.validation;
-  const warnings = stale ? null : heldWarnings;
+  // Only a new read may update an origin. The old GET must not replace a newer approval refusal.
+  const [lastRead, setLastRead] = useState(run);
+  const warnings = stale
+    ? null
+    : lastRead === run
+      ? heldWarnings
+      : withCompletedReview(heldWarnings, run, market);
+  if (lastRead !== run) setLastRead(run);
+  // Consent written before the poll returned cannot cover the new findings.
+  if (!stale && warnings !== heldWarnings) {
+    setHeldWarnings(warnings);
+    setWarningText('');
+    setConfirmed(false);
+    setResultReason('');
+  }
+  const result = resultConfirmation(warnings, confirmed, resultReason);
   const draft = approveDraft(checked, reasonText, warningText, warnings !== null);
-  const { mutation, errorOf, refusal } = useReviewWrite(
+  const queryClient = useQueryClient();
+  const { mutation, errorOf, refusal, pendingAtRead } = useReviewWrite(
     market,
     onClose,
     (approved) => reviewWriteSuccess('approve', approved.status, timing ?? undefined),
@@ -607,6 +642,14 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         }),
       ).data,
   );
+  // A reviewer in another tab may have started a check after this dialog opened.
+  // Hold that refusal until the detail reports a terminal status for this version.
+  const refusedPending = pendingAtRead !== null;
+  const waitingForReview = semanticApprovalBlocked(
+    market.review.semanticReview?.status,
+    pendingAtRead,
+    queryClient.getQueryState(adminMarketKey(market.id))?.dataUpdateCount,
+  );
   // The server's refusal of the 예약 time holds while the field holds what was sent.
   const serverAtError = sentLocal === local ? errorOf('scheduledOpenAt') : null;
   // Said, and holding the confirm, under the 예약 time alone: 즉시 hides the field (Codex review).
@@ -623,14 +666,17 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       pending={mutation.isPending}
       confirmDisabled={
         !draft.ready ||
+        result === null ||
         !open.ready ||
         atError !== null ||
         operatorId === undefined ||
         stale ||
+        waitingForReview ||
         validationBlocksApproval(run, market)
       }
       refusal={
-        refusal ??
+        (!stale && waitingForReview ? copy.adminSemanticWaitForApproval : null) ??
+        (refusedPending ? null : refusal) ??
         (reviewed.changed
           ? copy.adminMarketReviewRequestChanged
           : reviewed.versionChanged
@@ -642,7 +688,14 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       onClose={onClose}
       onConfirm={() => {
         const { requestId, version } = reviewed;
-        if (operatorId === undefined || requestId === null || open.openTiming === null) return;
+        if (
+          operatorId === undefined ||
+          requestId === null ||
+          open.openTiming === null ||
+          !result ||
+          waitingForReview
+        )
+          return;
         // The 예약 time passed while the dialog stood open: said under the field, not sent.
         if (
           open.scheduledOpenAt !== null &&
@@ -658,7 +711,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
             version,
             checklist: draft.checklist,
             reason: draft.reason,
-            override: approvalOverride(draft.warningReason, warnings),
+            override: { ...approvalOverride(draft.warningReason, warnings), ...result },
             openTiming: open.openTiming,
             scheduledOpenAt: open.scheduledOpenAt,
             expectedScheduledOpenAt: readOpenAt,
@@ -670,6 +723,8 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
               if (warning !== null) {
                 setHeldWarnings(warning);
                 setWarningText('');
+                setConfirmed(false);
+                setResultReason('');
               }
             },
           },
@@ -698,6 +753,29 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
             : undefined
         }
       />
+      {needsResultConfirmation(warnings) && (
+        <Stack gap="3">
+          <Checkbox.Root
+            checked={confirmed}
+            onCheckedChange={({ checked }) => setConfirmed(checked === true)}
+            disabled={mutation.isPending}
+            data-testid="market-review-result-unconfirmed"
+          >
+            <Checkbox.HiddenInput autoComplete="off" />
+            <Checkbox.Control />
+            <Checkbox.Label>{copy.adminSemanticResultUnconfirmed}</Checkbox.Label>
+          </Checkbox.Root>
+          <ReasonField
+            testId="market-review-result-reason"
+            label={copy.adminSemanticResultReason}
+            hint={copy.adminSemanticResultHint}
+            value={resultReason}
+            onChange={setResultReason}
+            error={errorOf('resultUnconfirmedReason')}
+            disabled={mutation.isPending}
+          />
+        </Stack>
+      )}
       <OpenTimingFields
         timing={timing}
         onTiming={setTiming}

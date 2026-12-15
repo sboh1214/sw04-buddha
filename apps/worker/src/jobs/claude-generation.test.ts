@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { schema } from '@buddha/db';
+import { lockMarket, requestSemanticReview, schema } from '@buddha/db';
 import {
   connectTestDb,
   createCategory,
+  createMarket,
   createUser,
   hasTestDb,
   setReleaseSetting,
@@ -33,6 +34,20 @@ const job = (
   kind: ClaudeGenerationJobData['kind'] = 'classification',
 ): ClaudeGenerationJobData => ({ runId: randomUUID(), kind, trigger: 'scheduled' });
 const fake = { fake: true };
+const manualValidation = (runId: string): ClaudeGenerationJobData => ({
+  runId,
+  kind: 'validation',
+  trigger: 'manual',
+});
+const semanticResponse = (warnings: string[]) =>
+  Response.json({
+    type: 'message',
+    role: 'assistant',
+    model: opus,
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 200, output_tokens: 20 },
+    content: [{ type: 'text', text: JSON.stringify({ warnings }) }],
+  });
 const article: ClassificationInput = {
   title: '공개 일정',
   url: 'https://example.org/article',
@@ -102,6 +117,23 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
   const run = async (id: string) =>
     (await t.db.select().from(schema.claudeRuns).where(eq(schema.claudeRuns.id, id)))[0]!;
   const alerts = () => t.db.select().from(schema.adminAlerts);
+  async function vetted() {
+    const category = await createCategory(t.db, { autoGenerationAllowed: false });
+    const market = await createMarket(t.db, {
+      status: 'draft',
+      categoryId: category.id,
+      createdBy: adminId,
+      title: '올해 새 노선이 개통될까?',
+      yesCondition: '기한까지 첫 여객 열차가 운행하면 YES.',
+      noCondition: '기한까지 운행하지 않으면 NO.',
+      description: 'Background excluded.',
+    });
+    const review = await t.db.transaction((tx) =>
+      requestSemanticReview(tx, adminId, market.id, market.contentVersion, null),
+    );
+    if (!review) throw new Error('Test market was not vetted');
+    return { market, input: manualValidation(review.runId) };
+  }
   async function approveSource() {
     const feedUrl = 'https://example.org/' + randomUUID();
     const [source] = await t.db
@@ -415,6 +447,130 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     expect(classify).not.toHaveBeenCalled();
   });
 
+  it('dispatches manual validation only for an explicitly vetted version and never reads category input', async () => {
+    await configure();
+    const { market, input } = await vetted();
+    const options = { fake: false, apiKey: 'test-only' };
+    const warnings = ['claudeTitleMismatch', 'claudeResultKnown'];
+    vi.mocked(fetch).mockResolvedValueOnce(semanticResponse(warnings));
+    const jobWithExtras = { ...input, title: 'injected', article, categories: [{ id: 1 }] };
+    const result = { runId: input.runId, status: 'succeeded' };
+    expect(await runClaudeGeneration(t.db, jobWithExtras, options)).toStrictEqual(result);
+    expect(await runClaudeGeneration(t.db, input, options)).toStrictEqual(result);
+    expect(fetch).toHaveBeenCalledOnce();
+    const sent = vi.mocked(fetch).mock.calls[0]![1]?.body;
+    expect(sent).toContain(market.title);
+    for (const field of [
+      market.id,
+      adminId,
+      input.runId,
+      'injected',
+      'Background excluded',
+      article.url,
+    ]) {
+      expect(sent).not.toContain(field);
+    }
+    const row = await run(input.runId);
+    expect(row).toMatchObject({
+      status: 'succeeded',
+      promptVersion: 'semantic-v1',
+      kind: 'validation',
+      trigger: 'manual',
+      model: opus,
+      costUsdE7: 12_000n,
+      reservedUsdE7: 40_204_800n,
+      semanticWarnings: warnings,
+      result: { categoryIds: [] },
+      articleApprovalId: null,
+      matchedIssueId: null,
+      matchedMarketId: null,
+    });
+    expect(Object.values(row)).not.toContain(market.title);
+  });
+
+  it('does not reserve for a missing authorization or an edit during the spend-lock wait', async () => {
+    await configure();
+    await eligible(); // Category fallback could otherwise call the provider.
+    const { market, input } = await vetted();
+    const options = { fake: false, apiKey: 'test-only' };
+    const unvetted = manualValidation(randomUUID());
+    expect(await runClaudeGeneration(t.db, unvetted, options)).toEqual({
+      runId: unvetted.runId,
+      status: 'invalid_input',
+    });
+    let pending!: ReturnType<typeof runClaudeGeneration>;
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:claude-spend'), 0)`);
+      pending = runClaudeGeneration(t.db, input, options);
+      await waitForLockWaiter(t.db.$client, 'manual validation waits on the budget');
+      await tx
+        .update(schema.markets)
+        .set({ contentVersion: market.contentVersion + 1, title: '다른 질문' })
+        .where(eq(schema.markets.id, market.id));
+    });
+    expect(await pending).toEqual({ runId: input.runId, status: 'invalid_input' });
+    for (const { runId } of [input, unvetted]) {
+      expect(await run(runId)).toMatchObject({
+        promptVersion: 'semantic-v1',
+        reservedUsdE7: 0n,
+        costUsdE7: 0n,
+        result: null,
+        semanticWarnings: null,
+      });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('settles under the market lock and charges malformed semantic output without storing it', async () => {
+    await configure();
+    const { market, input } = await vetted();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+      return semanticResponse(['claudeTitleMismatch', 'unapproved text']);
+    });
+    const pending = runClaudeGeneration(t.db, input, { fake: false, apiKey: 'test-only' });
+    await Promise.race([started.promise, pending]);
+    await t.db.transaction(async (tx) => {
+      await lockMarket(tx, market.id);
+      release.resolve();
+      await waitForLockWaiter(t.db.$client, 'semantic settlement waits on market approval');
+      expect(await run(input.runId)).toMatchObject({ status: 'running', semanticWarnings: null });
+    });
+    expect(await pending).toEqual({ runId: input.runId, status: 'invalid_response' });
+    expect(await run(input.runId)).toMatchObject({
+      status: 'invalid_response',
+      costUsdE7: 12_000n,
+      semanticWarnings: null,
+      result: null,
+    });
+  });
+
+  it.each(['disabled', 'budget_blocked'] as const)(
+    'honours %s for vetted versions',
+    async (status) => {
+      await configure(4);
+      const { input } = await vetted();
+      const options =
+        status === 'disabled' ? { fake: false } : { fake: false, apiKey: 'test-only' };
+      expect(await runClaudeGeneration(t.db, input, options)).toEqual({
+        runId: input.runId,
+        status,
+      });
+      expect(await run(input.runId)).toMatchObject({
+        status,
+        promptVersion: 'semantic-v1',
+        reservedUsdE7: 0n,
+        costUsdE7: 0n,
+        semanticWarnings: null,
+        result: null,
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(['draft', 'weekly', 'validation'] as const)(
     'always uses Opus for %s and charges malformed answers without storing them',
     async (kind) => {
@@ -495,6 +651,22 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
           status: 'succeeded',
         });
         expect(await run(input.runId)).toMatchObject({ fake: true, costUsdE7: 300n });
+        const { input: semantic } = await vetted();
+        await enqueueClaudeGeneration(queue, semantic);
+        const review = await queue.getJob('claude.generate.' + semantic.runId);
+        expect(review?.data).toStrictEqual(semantic);
+        expect(await review!.waitUntilFinished(events, 5000)).toStrictEqual({
+          runId: semantic.runId,
+          status: 'succeeded',
+        });
+        expect(await run(semantic.runId)).toMatchObject({
+          fake: true,
+          promptVersion: 'semantic-v1',
+          semanticWarnings: [],
+          result: { categoryIds: [] },
+          model: opus,
+          costUsdE7: 12_000n,
+        });
         expect(fetch).not.toHaveBeenCalled();
       } finally {
         await worker.close();

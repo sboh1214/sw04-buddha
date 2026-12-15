@@ -10,7 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   adminMarketListQuerySchema,
   adminMarketSchema,
@@ -25,6 +25,7 @@ import {
   linkRelatedMarketBodySchema,
   rejectMarketReviewBodySchema,
   releaseKnownResultHoldBodySchema,
+  requestSemanticReviewBodySchema,
   setKnownResultHoldBodySchema,
   rescheduleMarketOpenBodySchema,
   setMarketLiquidityBodySchema,
@@ -44,6 +45,7 @@ import {
   type LinkRelatedMarketBody,
   type RejectMarketReviewBody,
   type ReleaseKnownResultHoldBody,
+  type RequestSemanticReviewBody,
   type SetKnownResultHoldBody,
   type RescheduleMarketOpenBody,
   type SetMarketLiquidityBody,
@@ -308,6 +310,30 @@ export class AdminMarketsController {
     return this.markets.update(admin.id, id, fields);
   }
 
+  @Post(':id/semantic-review')
+  @HttpCode(204)
+  @ApiOperation({
+    operationId: 'adminRequestSemanticReview',
+    summary:
+      'Request a Claude review of the saved draft or pending review after checking the text for sensitive data. Supply the current version and pending request ID (null for drafts)',
+  })
+  @ApiResponse({ status: 204, description: 'Semantic review queued' })
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR', 'INTERNAL')
+  adminRequestSemanticReview(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: requestSemanticReviewBodySchema }) body: RequestSemanticReviewBody,
+  ): Promise<void> {
+    assertExpectedAccount(admin.id, body.expectedAccountId);
+    return this.markets.requestSemanticReview(
+      admin.id,
+      id,
+      body.version,
+      body.requestId,
+      body.retryRunId,
+    );
+  }
+
   @Post(':id/submit')
   @HttpCode(200)
   @ApiOperation({
@@ -352,7 +378,9 @@ export class AdminMarketsController {
       '— of the content version the screen read, which must be the current one, every ' +
       'checklist item confirmed, with a reason; the open-items check and the close are checked ' +
       'again, then the automatic validation of that version: an error refuses it whatever is ' +
-      'sent, a warning passes with a warningReason only. openTiming chooses the open: immediate ' +
+      'sent, warnings require a warningReason and changing findings need acknowledgement. A ' +
+      'potentially known result also requires resultUnconfirmed and resultUnconfirmedReason. ' +
+      'openTiming chooses the open: immediate ' +
       '(the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ' +
       'ahead of the decision, before the close and before the event deadline and the ' +
       'announcement; the market becomes public as scheduled and the worker opens it. Without ' +

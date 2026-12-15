@@ -367,6 +367,7 @@ export function ReviewPanelBody({
   onOpen: (kind: ReviewDialogKind) => void;
 }) {
   const { review, status } = market;
+  const waitingForReview = review.semanticReview?.status === 'pending';
   const revertable = status === 'review' || status === 'scheduled';
   const seed = isSeedScheduled(market);
   // #406 (M15-D12): set in review or 개장 예정 while none stands; released before the open.
@@ -409,6 +410,11 @@ export function ReviewPanelBody({
           )}
           <ReviewStatusNotices market={market} readAt={readAt} />
           <OpenReadinessNotices market={market} />
+          {status === 'review' && waitingForReview && (
+            <Text fontSize="sm" role="status" data-testid="market-review-wait-for-claude">
+              {copy.adminSemanticWaitForApproval}
+            </Text>
+          )}
           {revertable && (
             <HStack gap="2" flexWrap="wrap" data-testid="market-review-actions">
               {status === 'review' && (
@@ -417,6 +423,7 @@ export function ReviewPanelBody({
                     size="sm"
                     disabled={
                       operatorId === undefined ||
+                      waitingForReview ||
                       validationBlocksApproval(review.validation, market)
                     }
                     onClick={() => onOpen('approve')}

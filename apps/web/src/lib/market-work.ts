@@ -119,6 +119,7 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   reconciliation_recovery_reject: copy.adminMarketWorkRecoveryReject,
   reconciliation_recovery_retract: copy.adminMarketWorkRecoveryRetract,
   market_submit: copy.eventSubmitted,
+  market_semantic_review: copy.adminMarketWorkSemanticReview,
   market_approve: copy.adminMarketWorkMarketApprove,
   market_reject: copy.adminMarketWorkMarketReject,
   market_revert: copy.eventReverted,

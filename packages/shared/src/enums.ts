@@ -685,6 +685,7 @@ export const ADMIN_ACTION_TYPES = [
    * #399, ADR-0220). One written before #399 has only the first three and is read as version 1.
    */
   'market_approve',
+  'market_semantic_review',
   /** A 반려 (REVIEW → DRAFT): payload `{approvalId, rejectReason, reason}`. */
   'market_reject',
   /**

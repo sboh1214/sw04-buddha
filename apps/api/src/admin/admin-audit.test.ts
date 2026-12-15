@@ -98,6 +98,7 @@ const AUDITED: Readonly<Record<string, AdminActionType | readonly AdminActionTyp
   'POST /admin/markets/:id/conflicts': 'market_conflict_declare',
   'PATCH /admin/markets/:id': 'market_update',
   'POST /admin/markets/:id/liquidity-settings': 'market_update',
+  'POST /admin/markets/:id/semantic-review': 'market_semantic_review',
   // #78: the review's writes, each with the market's own review event.
   'POST /admin/markets/:id/submit': 'market_submit',
   'POST /admin/markets/:id/approve': 'market_approve',

@@ -442,4 +442,5 @@ export * from './public-market.js';
 export * from './admin-alerts.js';
 export * from './issue-matching.js';
 export * from './issue-queue.js';
+export * from './semantic-review.js';
 export * from './issue-intake.js';

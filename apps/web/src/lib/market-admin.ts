@@ -1154,6 +1154,9 @@ export const VALIDATION_CHECK_LABEL: Record<MarketValidationCheckCode, string> =
   evidenceTimeMissing: copy.validationCheckEvidenceTimeMissing,
   similarMarkets: copy.validationCheckSimilarMarkets,
   scheduleConflict: copy.validationCheckScheduleConflict,
+  claudeTitleMismatch: copy.validationCheckClaudeTitleMismatch,
+  claudeAllegationAsFact: copy.validationCheckClaudeAllegationAsFact,
+  claudeResultKnown: copy.validationCheckClaudeResultKnown,
 };
 
 /** 반려 사유 (#172 item 4): the checklist item the market fails, or 기타 (MARKET_REJECT_REASONS). */
@@ -1181,6 +1184,7 @@ export interface ReviewDetail {
   /** An approval's warnings passed and their 경고 무시 사유 (#402); absent or null before it. */
   warnings?: readonly string[] | null;
   warningReason?: string | null;
+  resultUnconfirmedReason?: string | null;
 }
 
 /**
@@ -1252,6 +1256,12 @@ export function reviewDetailRows(detail: ReviewDetail, time: (iso: string) => st
   if (detail.warningReason) {
     rows.push({ label: copy.reviewLogWarningReason, value: detail.warningReason });
   }
+  if (detail.resultUnconfirmedReason) {
+    rows.push({
+      label: copy.reviewLogResultUnconfirmedReason,
+      value: detail.resultUnconfirmedReason,
+    });
+  }
   return rows;
 }
 
@@ -1271,6 +1281,7 @@ const REVIEW_PAYLOADS: {
       // #402: the warnings the approval passed and their reason; none before it.
       warnings: z.array(z.string()).optional(),
       warningReason: z.string().nullable().optional(),
+      resultUnconfirmedReason: z.string().nullable().optional(),
       // #404 (M15-D11): the 공개 방식 and the 예약 time; none on an approval that chose none.
       openTiming: openTimingSchema.optional(),
       scheduledOpenAt: kstInstant.optional(),
@@ -1748,6 +1759,12 @@ export function validationDetailsText(
       return '';
     case 'scheduleConflict':
       return labelled(details, SCHEDULE_CONFLICT_LABEL).join(' ');
+    case 'claudeTitleMismatch':
+    case 'claudeAllegationAsFact':
+    case 'claudeResultKnown': {
+      const run = details.length === 1 && marketIdParam(details[0]!);
+      return run && run === details[0] ? `${copy.validationClaudeRun} ${run}` : '';
+    }
     case 'backgroundSentences':
       return (
         details.flatMap((count) =>

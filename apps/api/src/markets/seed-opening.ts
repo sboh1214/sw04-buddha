@@ -1,4 +1,5 @@
 import {
+  readSemanticReviews,
   schema,
   seedDraftContentEditedSql,
   seedDraftEventSql,
@@ -17,6 +18,7 @@ import {
   knownResultDates,
   missingOpenItems,
   seedOpeningCloseLeadOk,
+  semanticFindings,
   serializeCoinAmount,
   supplyCapsOf,
   validateMarket,
@@ -399,13 +401,12 @@ export async function readSeedOpeningMarkets(
     .orderBy(asc(markets.closeAt), asc(markets.id));
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.market.id);
-  // Preview performs no outbound checks and batches the two local lookups.
+  // Preview performs no outbound checks and batches local lookups.
   // Preparation and approval each check the actual links again outside locks.
   const similar = await similarMarketsById(executor, ids);
-  const dated = await datedEvidence(
-    executor,
-    rows.map((row) => row.market),
-  );
+  const candidates = rows.map((row) => row.market);
+  const dated = await datedEvidence(executor, candidates);
+  const reviews = await readSemanticReviews(executor, candidates);
 
   const tagCounts = new Map(
     (
@@ -469,9 +470,10 @@ export async function readSeedOpeningMarkets(
       }),
       similarMarkets: similar.get(market.id) ?? [],
       evidenceTimeMissing: undated(market.backgroundLinks, dated),
+      ...semanticFindings(reviews.get(market.id)),
     });
     const state = seedOpeningStateOf({
-      touched: touched.has(market.id),
+      touched: touched.has(market.id) || reviews.get(market.id)?.status === 'pending',
       closeAt: market.closeAt,
       now: input.now,
       scheduledOpenAt: null,

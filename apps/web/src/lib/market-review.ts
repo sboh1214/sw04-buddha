@@ -23,6 +23,8 @@ import {
   SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
   SEED_OPENING_BATCH_REVIEW,
+  SEMANTIC_WARNINGS,
+  SEMANTIC_REVIEW_PENDING,
   TIME_RULE_MESSAGES,
   WARNING_REASON_REQUIRED,
   type TimeRuleInput,
@@ -113,8 +115,12 @@ export function validationLine(
       .map((code) => VALIDATION_CHECK_LABEL[code])
       .join(' · ');
   const warnings = failed('warning');
-  if (run.result === 'warnings')
-    return `${head}${copy.adminMarketValidationWarnings} — ${warnings}`;
+  if (run.result === 'warnings') {
+    const label = run.checks.some(({ check, passed }) => !passed && check === 'claudeResultKnown')
+      ? copy.adminMarketResultWarnings
+      : copy.adminMarketValidationWarnings;
+    return `${head}${label} — ${warnings}`;
+  }
   // #404 (ADR-0226 I-11): errors the approval's 공개 방식 can clear say so, not '승인할 수 없음'.
   const label = openClearable
     ? copy.adminMarketValidationErrorsOpen
@@ -231,6 +237,9 @@ export interface ApprovalWarnings {
   acknowledgedFindings: AcknowledgedFindings;
 }
 
+const semanticCheck = ({ check }: { check: string }) =>
+  SEMANTIC_WARNINGS.some((code) => code === check);
+
 /** Only the findings a reviewer can identify on screen can be acknowledged (#437). */
 function approvalFindings(
   line: string,
@@ -243,6 +252,7 @@ function approvalFindings(
     'evidenceTimeMissing',
     'similarMarkets',
     'scheduleConflict',
+    ...SEMANTIC_WARNINGS,
   ] as const) {
     const matches = failures.filter((item) => item.check === check);
     if (matches.length === 0) continue;
@@ -255,8 +265,9 @@ function approvalFindings(
     } satisfies MarketValidationCheck;
     const row = validationRow(item, null);
     rows.push(row);
-    // Schedule conflicts belong to the reviewed version. Only the other three can change.
+    // Schedule conflicts belong to the reviewed version. The other findings can change.
     if (check === 'scheduleConflict') continue;
+    if (semanticCheck(item) && details.length !== 1) continue;
     const visible =
       check === 'similarMarkets'
         ? row.candidateIds
@@ -280,6 +291,39 @@ export function approvalWarnings(
   );
 }
 
+/**
+ * Late receipts can add warnings or origins while the dialog is open. Retain the original
+ * summary (including text warnings) and live links that only the approval endpoint reported.
+ */
+export function withCompletedReview(
+  held: ApprovalWarnings | null,
+  run: MarketValidationRun | null,
+  market: KnownResultMarket,
+): ApprovalWarnings | null {
+  const incoming = run?.checks.filter((item) => !item.passed && semanticCheck(item));
+  if (!incoming?.length) return held;
+  if (!held) return approvalWarnings(run, market);
+  const previous = held.rows.filter(semanticCheck);
+  // Each check has one originating run, which may differ from the aggregate run.
+  const latest = approvalFindings(held.line, incoming);
+  if (
+    latest.rows.every((row) =>
+      previous.some((old) => old.check === row.check && old.details === row.details),
+    )
+  )
+    return held;
+  const retained = ({ check }: { check: string }) =>
+    !latest.rows.some((row) => row.check === check);
+  return {
+    line: previous.length ? held.line : `${copy.adminSemanticNewWarnings} ${held.line}`,
+    rows: [...held.rows.filter(retained), ...latest.rows],
+    acknowledgedFindings: [
+      ...held.acknowledgedFindings.filter(retained),
+      ...latest.acknowledgedFindings,
+    ],
+  };
+}
+
 export function approvalOverride(
   reason: string | undefined,
   warnings: ApprovalWarnings | null,
@@ -289,6 +333,33 @@ export function approvalOverride(
   return acknowledgedFindings.length
     ? { warningReason: reason, acknowledgedFindings }
     : { warningReason: reason };
+}
+
+/** Only a newer successful detail read can resolve a server-side pending refusal. */
+export function semanticApprovalBlocked(
+  status: NonNullable<AdminMarketReview['semanticReview']>['status'] | undefined,
+  pendingAtRead: number | null,
+  successfulReads: number | undefined,
+): boolean {
+  return (
+    status === 'pending' ||
+    (pendingAtRead !== null && (status === undefined || (successfulReads ?? 0) <= pendingAtRead))
+  );
+}
+
+export function needsResultConfirmation(warnings: ApprovalWarnings | null): boolean {
+  return warnings?.rows.some(({ check }) => check === 'claudeResultKnown') ?? false;
+}
+
+/** This attestation must come from the reviewer independently of the warning override. */
+export function resultConfirmation(
+  warnings: ApprovalWarnings | null,
+  confirmed: boolean,
+  text: string,
+): Pick<ApproveMarketReviewBody, 'resultUnconfirmed' | 'resultUnconfirmedReason'> | null {
+  if (!needsResultConfirmation(warnings)) return {};
+  const { reason, error } = reviewReasonDraft(text);
+  return confirmed && !error ? { resultUnconfirmed: true, resultUnconfirmedReason: reason } : null;
 }
 
 /**
@@ -462,6 +533,7 @@ export function reviewLogRows(
         reason: entry.reason,
         warnings: entry.warnings,
         warningReason: entry.warningReason,
+        resultUnconfirmedReason: entry.resultUnconfirmedReason ?? null,
       },
       time,
     ),
@@ -762,7 +834,13 @@ const REVIEW_REFUSAL_MESSAGES: Readonly<Record<ApprovalRefusal, string>> = {
 
 /** The fields of the review dialogs a refusal can land under. */
 export type ReviewField =
-  'reason' | 'rejectReason' | 'scheduledOpenAt' | 'checklist' | 'warningReason' | 'openTiming';
+  | 'reason'
+  | 'rejectReason'
+  | 'scheduledOpenAt'
+  | 'checklist'
+  | 'warningReason'
+  | 'resultUnconfirmedReason'
+  | 'openTiming';
 
 /**
  * Where a refused review write is said (#78):
@@ -840,6 +918,8 @@ export function reviewFailure(error: unknown): ReviewFailure {
       // #399: the content changed after the screen read it — read it again. A `version` the body
       // lacks or malformed is no such refusal: this screen always sends the one it read.
       case 'version':
+        if (validationMessage(error) === SEMANTIC_REVIEW_PENDING)
+          return alert(copy.adminSemanticWaitForApproval, true);
         return validationMessage(error) === REVIEW_VERSION_NOT_LATEST
           ? alert(copy.errMarketReviewVersionNotLatest, true)
           : alert(copy.errMarketInvalid, true);
@@ -872,6 +952,9 @@ export function reviewFailure(error: unknown): ReviewFailure {
         return field('rejectReason', copy.errMarketReviewRejectReason);
       case 'warningReason':
         return field('warningReason', copy.errMarketReviewWarningReason, true);
+      case 'resultUnconfirmed':
+      case 'resultUnconfirmedReason':
+        return field('resultUnconfirmedReason', copy.errSemanticResult, true);
       // #404 (M15-D11): a market with no scheduled open is approved with a 공개 방식.
       case 'openTiming':
         return validationMessage(error) === OPEN_TIMING_REQUIRED
@@ -910,11 +993,12 @@ export function approvalWarningRefusal(
   error: unknown,
   run?: MarketValidationRun | null,
 ): ApprovalWarnings | null {
+  if (!isApiError(error, 'VALIDATION_ERROR') || !Array.isArray(error.details)) return null;
+  const field = validationField(error);
+  const known = field === 'resultUnconfirmed' || field === 'resultUnconfirmedReason';
   if (
-    !isApiError(error, 'VALIDATION_ERROR') ||
-    validationField(error) !== 'warningReason' ||
-    validationMessage(error) !== WARNING_REASON_REQUIRED ||
-    !Array.isArray(error.details)
+    !known &&
+    !(field === 'warningReason' && validationMessage(error) === WARNING_REASON_REQUIRED)
   )
     return null;
   const failures = (error.details as unknown[]).flatMap((issue) => {
@@ -931,7 +1015,8 @@ export function approvalWarningRefusal(
     return [{ check: path[1], details: message.split(',').map((part) => part.trim()) }];
   });
   const fresh = approvalFindings(copy.adminMarketReviewApprovalWarnings, failures);
-  // The refusal only refreshes #437. Earlier content checks still apply to the same version.
+  if (known && !needsResultConfirmation(fresh)) return null;
+  // The refusal refreshes #437 and #440. Earlier content checks still apply to this version.
   const fixed = (run?.checks ?? [])
     .filter(
       ({ check, passed }) =>

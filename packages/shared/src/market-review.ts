@@ -2,6 +2,7 @@ import * as z from 'zod';
 import { adminAccountActorSchema } from './admin-accounts.js';
 import { uuidSchema } from './api/uuid.js';
 import { approvalReasonSchema } from './approvals.js';
+import { jsonbTextProblem } from './release-settings.js';
 import { INT4_MAX } from './constants.js';
 import { type MarketEventType, type MarketStatus, marketStatusSchema } from './enums.js';
 import { expectedAccountIdSchema } from './expected-account.js';
@@ -13,6 +14,7 @@ import {
   marketValidationRunSchema,
 } from './market-validation.js';
 import { priceProtectionTicksSchema } from './orders.js';
+import { SEMANTIC_WARNINGS, semanticReviewSchema } from './semantic-review.js';
 
 /**
  * 개설 검수 (#78, ADR-0099; ADR-0093 decision 1 #173 items 1·12, decision 2 #172 items 4·5·6·12·13,
@@ -231,6 +233,7 @@ export interface ContentVersionRecord {
  * '검토 중인 최신 버전을 승인').
  */
 export const REVIEW_VERSION_NOT_LATEST = 'not the latest version';
+export const SEMANTIC_REVIEW_PENDING = 'semantic review pending';
 
 // ---- 승인 해제와 공개 방식 (#404, ADR-0226) ----------------------------------------------------
 /**
@@ -322,15 +325,24 @@ export const approveMarketReviewBodySchema = z
      * is none. No reason passes an error: the approval is refused (MARKET_VALIDATION_FAILED).
      */
     warningReason: approvalReasonSchema.optional(),
+    resultUnconfirmed: z.literal(true).optional(),
+    resultUnconfirmedReason: approvalReasonSchema
+      .refine((value) => jsonbTextProblem(value) === null)
+      .optional(),
     /** Only findings that can change without a new content version (#437). */
     acknowledgedFindings: z
       .array(
         z.strictObject({
-          check: z.enum(['sourceUnreachable', 'similarMarkets', 'evidenceTimeMissing']),
+          check: z.enum([
+            'sourceUnreachable',
+            'similarMarkets',
+            'evidenceTimeMissing',
+            ...SEMANTIC_WARNINGS,
+          ]),
           details: z.array(z.string().min(1).max(64)).min(1).max(9),
         }),
       )
-      .max(3)
+      .max(3 + SEMANTIC_WARNINGS.length)
       .optional(),
     /**
      * 공개 방식 (#404, ADR-0226; M15-D11): `immediate` 즉시 or `scheduled` 예약, the latter with its
@@ -486,6 +498,8 @@ export interface MarketApprovedPayload {
   validationRunId: string;
   warnings: MarketValidationWarningCheck[];
   warningReason: string | null;
+  resultUnconfirmed?: true;
+  resultUnconfirmedReason?: string | null;
   /**
    * Since #404 (ADR-0226; M15-D11): the open timing the approval chose (absent when it chose none
    * and kept the stored scheduled open) and the scheduled open it left the market with, ISO.
@@ -573,6 +587,8 @@ export const marketReviewLogEntrySchema = z
      */
     warnings: z.array(marketValidationCheckCodeSchema).nullable(),
     warningReason: z.string().nullable(),
+    resultUnconfirmed: z.literal(true).optional(),
+    resultUnconfirmedReason: z.string().nullable().optional(),
     openTiming: openTimingSchema.nullable(),
   })
   .meta({ id: 'MarketReviewLogEntry' });
@@ -647,6 +663,7 @@ export const adminMarketReviewSchema = z
      * market is not validated again).
      */
     validation: marketValidationRunSchema.nullable(),
+    semanticReview: semanticReviewSchema.nullable().optional(),
   })
   .meta({ id: 'AdminMarketReview' });
 export type AdminMarketReview = z.infer<typeof adminMarketReviewSchema>;

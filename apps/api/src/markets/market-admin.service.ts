@@ -30,6 +30,7 @@ import {
   readKnownResultHold,
   readJudgementDelays,
   readMarketMakerConfig,
+  requestSemanticReview,
   setMarketLiquidity,
   ruleContentOf,
   schema,
@@ -68,12 +69,14 @@ import {
   SCHEDULED_OPEN_CHANGE_WITH_REASON,
   SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
+  SEMANTIC_WARNINGS,
   WARNING_REASON_REQUIRED,
   failedChecks,
   knownResultDates,
   MARKET_TAGS_MIN,
   PRICE_PROTECTION_TICKS_SETTING,
   REVIEW_VERSION_NOT_LATEST,
+  SEMANTIC_REVIEW_PENDING,
   marketSlugSchema,
   missingOpenItems,
   rulesEditedPayload,
@@ -120,6 +123,7 @@ import {
   type MarketValidationExtras,
   type MarketValidationOccasion,
   type MarketValidationRun,
+  type SemanticReview,
   type MarketValidationWarningCheck,
   type OpenItem,
   type OpenItemsInput,
@@ -568,26 +572,34 @@ function validationFailed(checks: readonly MarketValidationCheck[]): AppError {
   });
 }
 
+// A new report can arrive without a version bump. Require its exact details
+// even if the admin already supplied a reason for an earlier warning.
+const liveFindings = new Set<MarketValidationCheck['check']>([
+  'sourceUnreachable',
+  'evidenceTimeMissing',
+  'similarMarkets',
+  ...SEMANTIC_WARNINGS,
+]);
+
 /**
  * A bulk reviewer may have no submission run. Keep every failed check as structured data
  * for that caller. The individual HTTP response keeps its field error and live findings,
  * since its dialog reads the text checks from the reviewed version.
  */
 export class ApprovalWarningRefusal extends AppError {
-  constructor(readonly warnings: MarketValidationCheck[]) {
+  constructor(
+    readonly warnings: MarketValidationCheck[],
+    missing: string[] = ['warningReason'],
+  ) {
     super('VALIDATION_ERROR', {
       message: `The version has warnings: ${warnings.map((c) => c.check).join(', ')}`,
       details: [
-        { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+        ...missing.map((field) => ({
+          path: [field],
+          message: field === 'warningReason' ? WARNING_REASON_REQUIRED : 'required',
+        })),
         ...warnings
-          .filter(({ check }) =>
-            [
-              'sourceUnreachable',
-              'evidenceTimeMissing',
-              'similarMarkets',
-              'scheduleConflict',
-            ].includes(check),
-          )
+          .filter(({ check }) => liveFindings.has(check) || check === 'scheduleConflict')
           .map(({ check, details }) => ({
             path: ['validation', check],
             message: details.join(', '),
@@ -611,18 +623,21 @@ async function currentValidation(
   ranAt: Date,
   sources: MarketSources,
   probed?: UrlResults,
-): Promise<MarketValidationRun | null> {
-  if (row.status !== 'draft' && row.status !== 'review') return null;
-  const extra = await reviewFindings(executor, row, sources, probed);
+): Promise<{ validation: MarketValidationRun | null; semanticReview?: SemanticReview }> {
+  if (row.status !== 'draft' && row.status !== 'review') return { validation: null };
+  const { extra, semanticReview } = await reviewFindings(executor, row, sources, probed);
   // Legacy rows have no recorded probe. Do not present an unchecked link as reachable.
   const checks = validateMarket(input, ranAt.getTime(), extra).filter(
     (check) => check.check !== 'sourceUnreachable' || extra.sourceUnreachable !== undefined,
   );
   return {
-    version: row.contentVersion,
-    ranAt: ranAt.toISOString(),
-    result: validationResult(checks),
-    checks,
+    ...(semanticReview && { semanticReview }),
+    validation: {
+      version: row.contentVersion,
+      ranAt: ranAt.toISOString(),
+      result: validationResult(checks),
+      checks,
+    },
   };
 }
 
@@ -637,6 +652,7 @@ async function recordValidationRun(
     occasion: MarketValidationOccasion;
     checks: MarketValidationCheck[];
     warningReason: string | null;
+    resultUnconfirmedReason?: string | null;
     by: string;
     at: Date;
   },
@@ -650,6 +666,7 @@ async function recordValidationRun(
       result: validationResult(run.checks),
       checks: run.checks,
       warningReason: run.warningReason,
+      resultUnconfirmedReason: run.resultUnconfirmedReason ?? null,
       ranBy: run.by,
       ranAt: run.at,
     })
@@ -1558,6 +1575,43 @@ export class MarketAdminService {
     };
   }
 
+  /** Only an explicit, vetted admin request can dispatch a saved version for review. */
+  async requestSemanticReview(
+    adminId: string,
+    id: string,
+    version: number,
+    requestId: string | null,
+    retryRunId?: string,
+  ): Promise<void> {
+    const runId = await this.db.transaction(async (tx) => {
+      const request = await requestSemanticReview(tx, adminId, id, version, requestId, retryRunId);
+      if (!request) {
+        throw fieldError(
+          'version',
+          'This version is no longer available for review',
+          REVIEW_VERSION_NOT_LATEST,
+        );
+      }
+      if (!request.requeued) {
+        await tx.insert(schema.adminActions).values({
+          adminId,
+          type: 'market_semantic_review',
+          targetType: 'market',
+          targetId: id,
+          payload: { runId: request.runId, version, requestId, vetted: true },
+          createdAt: await clockTimestamp(tx),
+        });
+      }
+      return request.runId;
+    });
+    try {
+      await this.jobs.enqueueSemanticReview(runId);
+    } catch {
+      // The authorization is durable. A manual retry reuses the run and job IDs.
+      throw new AppError('INTERNAL', { message: 'Could not queue the semantic review' });
+    }
+  }
+
   /**
    * 검수 제출 (#78, ADR-0099; ADR-0093 decision 2 #172 item 6): draft → review, by any admin. Any
    * other status is refused naming `status`. The gate is the open-items check at the gap in force
@@ -1670,7 +1724,7 @@ export class MarketAdminService {
       checks: validateMarket(
         input,
         now.getTime(),
-        seedFindings ?? (await reviewFindings(tx, current, sources, probed)),
+        seedFindings ?? (await reviewFindings(tx, current, sources, probed)).extra,
       ),
       warningReason: null,
       by: adminId,
@@ -1813,6 +1867,16 @@ export class MarketAdminService {
         current.leadCloseGapMinutes,
         current.priceProtectionTicks,
       );
+      // Check queued authorizations while the request is still pending. This
+      // market lock also serializes admission and publication of the result.
+      const findings = await reviewFindings(tx, current, sources, probed);
+      if (findings.semanticReview?.status === 'pending') {
+        throw fieldError(
+          'version',
+          'The requested review is still pending',
+          SEMANTIC_REVIEW_PENDING,
+        );
+      }
       const decided = await this.approvals.approve(adminId, request.id, body.reason, tx);
       const now = decisionInstant(decided);
       assertFutureCloseAt(current.closeAt, now);
@@ -1825,7 +1889,7 @@ export class MarketAdminService {
       const checks = validateMarket(
         { ...input, scheduledOpenAt: scheduledOpenAt?.toISOString() ?? null },
         now.getTime(),
-        await reviewFindings(tx, current, sources, probed),
+        findings.extra,
       );
       if (validationResult(checks) === 'errors') throw validationFailed(checks);
       const failedWarnings = failedChecks(checks, 'warning');
@@ -1834,20 +1898,24 @@ export class MarketAdminService {
       // before a link broke or another draft appeared cannot cover it silently.
       const unseen = failedWarnings.some(
         ({ check, details }) =>
-          (check === 'sourceUnreachable' ||
-            check === 'similarMarkets' ||
-            check === 'evidenceTimeMissing') &&
+          liveFindings.has(check) &&
           !body.acknowledgedFindings?.some(
             (seen) => seen.check === check && details.every((item) => seen.details.includes(item)),
           ),
       );
-      if (failedWarnings.length > 0 && (warningReason === null || unseen)) {
-        throw new ApprovalWarningRefusal(failedWarnings);
-      }
+      const known = failedWarnings.some(({ check }) => check === 'claudeResultKnown');
+      const resultUnconfirmedReason = known ? (body.resultUnconfirmedReason ?? null) : null;
+      const missing: string[] = [];
+      if (failedWarnings.length > 0 && (warningReason === null || unseen))
+        missing.push('warningReason');
+      if (known && !body.resultUnconfirmed) missing.push('resultUnconfirmed');
+      if (known && resultUnconfirmedReason === null) missing.push('resultUnconfirmedReason');
+      if (missing.length > 0) throw new ApprovalWarningRefusal(failedWarnings, missing);
       const validationRunId = await recordValidationRun(tx, current, {
         occasion: 'approval',
         checks,
         warningReason,
+        resultUnconfirmedReason,
         by: adminId,
         at: now,
       });
@@ -1873,6 +1941,9 @@ export class MarketAdminService {
         validationRunId,
         warnings: failedWarnings.map(({ check }) => check as MarketValidationWarningCheck),
         warningReason,
+        ...(resultUnconfirmedReason === null
+          ? {}
+          : { resultUnconfirmed: true, resultUnconfirmedReason }),
         ...(body.openTiming === undefined || scheduledOpenAt === null
           ? {}
           : { openTiming: body.openTiming, scheduledOpenAt: scheduledOpenAt.toISOString() }),
@@ -2771,7 +2842,13 @@ export class MarketAdminService {
         // is never taken off for an approval this tool cannot make.
         // Under the same market lock preparation changes only timing and liquidity.
         // Use one snapshot of the external findings for the skip and submission.
-        const findings = await reviewFindings(tx, current, sources, probed);
+        const { extra: findings, semanticReview } = await reviewFindings(
+          tx,
+          current,
+          sources,
+          probed,
+        );
+        if (semanticReview?.status === 'pending') return skip('touched');
         const validation = seedOpeningValidation(facts, scheduledOpenAt, now, gap, ticks, findings);
         if (validation.knownResult.length > 0) return skip('known_result');
         if (validation.warnings.length > 0) {
@@ -3163,7 +3240,7 @@ export class MarketAdminService {
       openReadiness: await readOpenReadiness(executor, row, assignedAdmin, validatedAt),
       review: {
         ...(await readMarketReview(executor, row)),
-        validation: await currentValidation(executor, row, openItems, validatedAt, sources, probed),
+        ...(await currentValidation(executor, row, openItems, validatedAt, sources, probed)),
       },
       supplement: await readMarketSupplement(executor, row.id, ruleVersions),
       pause: await readMarketPause(executor, row.id),

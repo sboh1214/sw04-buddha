@@ -233,7 +233,11 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
   /** Every balance row and position row: what a read must leave as it was. */
   const ledgerState = async () => ({
     orders: await orderRows(),
-    balances: await t.db.select().from(schema.balances).orderBy(schema.balances.userId),
+    // System balances share a null userId. Compare identical rows in stable account order.
+    balances: await t.db
+      .select()
+      .from(schema.balances)
+      .orderBy(schema.balances.userId, schema.balances.accountId),
     positions: await t.db.select().from(schema.positions).orderBy(schema.positions.userId),
   });
 

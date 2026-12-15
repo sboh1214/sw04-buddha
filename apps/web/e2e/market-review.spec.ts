@@ -3,6 +3,9 @@ import {
   type AdminMarket,
   type AdminMarketReviewItem,
   MARKET_VALIDATION_CHECKS,
+  SEMANTIC_WARNINGS,
+  SEMANTIC_REVIEW_PENDING,
+  WARNING_REASON_REQUIRED,
   type Market,
   type MarketReviewEventType,
   type MarketReviewRecordedChecklistItem,
@@ -368,7 +371,7 @@ test.describe('개설 검수', () => {
       );
       await expect(
         side.getByTestId('market-review-validation-checks').getByRole('listitem'),
-      ).toHaveCount(MARKET_VALIDATION_CHECKS.length);
+      ).toHaveCount(MARKET_VALIDATION_CHECKS.length - SEMANTIC_WARNINGS.length);
       await expect(
         side.getByTestId('market-operations-scheduled-open-at').locator('dd'),
       ).toHaveText(formatKst(present(market.times.scheduledOpenAt)));
@@ -1293,6 +1296,221 @@ test.describe('개설 검수', () => {
     await expect(notice).toHaveCount(0);
     await expect(submit).toBeEnabled();
     expect((await adminMarketOf(admin, market.id)).missingOpenItems).toEqual([]);
+  });
+
+  test('저장된 항목을 확인해야 Claude 검토를 요청하고 결과 경고에는 별도의 확인과 근거가 필요하다', async ({
+    admin,
+    page,
+  }) => {
+    const { id } = await marketInReview(admin);
+    try {
+      const saved = await adminMarketOf(admin, id);
+      const account = await accountIdOf(admin);
+      const runId = 'a882ed21-2d09-46fd-b123-ec9bd87d94fd';
+      const lateId = '171976c9-128b-4550-b247-6a0ec733ac49';
+      let refused = false;
+      const url = `**/api/v1/admin/markets/${id}`;
+      const requests: unknown[] = [];
+      let ready = false;
+      // No provider job or real approval. Simulate a pending read, completion and a live refusal.
+      await page.route(`${url}/semantic-review`, async (route) => {
+        requests.push(route.request().postDataJSON());
+        await route.fulfill({ status: 204 });
+      });
+      await page.route(url, async (route) => {
+        const review = { ...saved.review };
+        if (requests.length) {
+          review.semanticReview = {
+            status: ready ? 'reviewed' : 'pending',
+            runId,
+            warnings: ready ? [...SEMANTIC_WARNINGS] : [],
+            ...(refused && { origins: [{ check: 'claudeResultKnown' as const, runId: lateId }] }),
+          };
+          if (ready && review.validation) {
+            review.validation = {
+              ...review.validation,
+              result: 'warnings',
+              checks: [
+                ...review.validation.checks,
+                ...SEMANTIC_WARNINGS.map((check) => ({
+                  check,
+                  severity: 'warning' as const,
+                  passed: false,
+                  details: [refused && check === 'claudeResultKnown' ? lateId : runId],
+                })),
+              ],
+            };
+          }
+        }
+        await route.fulfill({ json: { data: { ...saved, review } } });
+      });
+      await page.route(`${url}/approve`, async (route) => {
+        refused = true;
+        await route.fulfill({
+          status: 400,
+          json: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'warnings',
+              details: [
+                { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+                { path: ['validation', 'sourceUnreachable'], message: 'primarySource' },
+                ...SEMANTIC_WARNINGS.map((check) => ({
+                  path: ['validation', check],
+                  message: check === 'claudeResultKnown' ? lateId : runId,
+                })),
+              ],
+            },
+          },
+        });
+      });
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto(reviewScreen(id));
+      const status = page.getByTestId('market-semantic-status');
+      await expect(status).toHaveText(copy.adminSemanticNone);
+      const request = page.getByTestId('market-semantic-request');
+      const send = page.getByTestId('market-semantic-dialog-confirm');
+      const vetted = page.getByTestId('market-semantic-vetted');
+      await request.click();
+      await expect(send).toBeDisabled();
+      const fields = page.getByTestId('market-semantic-fields');
+      await expect(fields.locator('dd')).toHaveCount(8);
+      for (const key of [
+        'title',
+        'yesCondition',
+        'noCondition',
+        'closeAt',
+        'eventDeadline',
+        'scheduledAnnouncementAt',
+        'scheduledJudgementAt',
+        'judgementTimeZone',
+      ] as const) {
+        await expect(fields.getByTestId(`market-semantic-field-${key}`)).toContainText(
+          saved[key] ?? copy.adminSemanticMissing,
+        );
+      }
+      await vetted.click();
+      await page.getByTestId('market-semantic-dialog-cancel').click();
+      await request.click();
+      await expect(send).toBeDisabled();
+      expect(requests).toHaveLength(0);
+      await vetted.click();
+      await send.click();
+      await expect(status).toHaveText(copy.adminSemanticPending);
+      await expect(request).toHaveCount(0);
+      await expect(page.getByTestId('market-semantic-refresh')).toBeEnabled();
+      await expect(page.getByTestId('market-review-approve')).toBeDisabled();
+      await expect(page.getByTestId('market-review-wait-for-claude')).toHaveText(
+        copy.adminSemanticWaitForApproval,
+      );
+      expect(requests).toEqual([
+        {
+          expectedAccountId: account,
+          version: saved.review.contentVersion.version,
+          requestId: saved.review.pending?.requestId,
+          vetted: true,
+        },
+      ]);
+      ready = true;
+      await expect(status).toHaveText(copy.adminSemanticWarned, { timeout: 15000 });
+      await expect(request).toHaveCount(0);
+      await page.getByTestId('market-review-approve').click();
+      const dialog = page.getByTestId('market-review-approve-dialog');
+      const confirm = dialog.getByTestId('market-review-approve-dialog-confirm');
+      for (const item of REVIEW_CHECKLIST)
+        await dialog.getByTestId(`market-review-check-${item}`).click();
+      for (const check of SEMANTIC_WARNINGS)
+        await expect(dialog.getByTestId(`market-review-approve-check-${check}`)).toContainText(
+          runId,
+        );
+      await dialog.getByTestId('market-review-approve-reason').fill('양쪽 조건을 확인했습니다.');
+      const warning = dialog.getByTestId('market-review-warning-reason');
+      const checkbox = dialog.getByTestId('market-review-result-unconfirmed');
+      const reason = dialog.getByTestId('market-review-result-reason');
+      await warning.fill('공개 자료와 대조했습니다.');
+      await expect(confirm).toBeDisabled();
+      await checkbox.click();
+      await expect(confirm).toBeDisabled();
+      await reason.fill('공식 발표 전입니다.');
+      const approved = nextWrite(page, id, 'approve');
+      await confirm.click();
+      expect((await approved).postDataJSON()).toMatchObject({
+        acknowledgedFindings: SEMANTIC_WARNINGS.map((check) => ({ check, details: [runId] })),
+        warningReason: '공개 자료와 대조했습니다.',
+        resultUnconfirmed: true,
+        resultUnconfirmedReason: '공식 발표 전입니다.',
+      });
+      await expect(
+        dialog.getByTestId('market-review-approve-check-sourceUnreachable'),
+      ).toContainText(copy.openItemPrimarySource);
+      await expect(
+        dialog.getByTestId('market-review-approve-check-claudeResultKnown'),
+      ).toContainText(lateId);
+      await expect(warning).toHaveValue('');
+      await expect(checkbox).toHaveAttribute('data-state', 'unchecked');
+      await expect(reason).toHaveValue('');
+      await expect(confirm).toBeDisabled();
+      expect(requests).toHaveLength(1);
+    } finally {
+      await leaveNoReview(admin, id);
+    }
+  });
+
+  test('승인 창을 연 뒤 다른 관리자가 Claude 검토를 시작하면 검토가 끝날 때까지 승인이 꺼진다', async ({
+    admin,
+    page,
+  }) => {
+    const { id } = await marketInReview(admin);
+    try {
+      const saved = await adminMarketOf(admin, id);
+      const url = `**/api/v1/admin/markets/${id}`;
+      let started = false;
+      let finished = false;
+      await page.route(url, async (route) => {
+        const review = { ...saved.review };
+        review.semanticReview = {
+          status: started && !finished ? 'pending' : 'unavailable',
+          runId: started
+            ? '83a30e75-3064-47a4-afc7-9177bd1a4920'
+            : '6ec31af2-61ba-4fda-9fd1-2e353082f267',
+          warnings: [],
+        };
+        await route.fulfill({ json: { data: { ...saved, review } } });
+      });
+      await page.route(`${url}/approve`, async (route) => {
+        started = true;
+        await route.fulfill({
+          status: 400,
+          json: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'pending',
+              details: [{ path: ['version'], message: SEMANTIC_REVIEW_PENDING }],
+            },
+          },
+        });
+      });
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto(reviewScreen(id));
+      await page.getByTestId('market-review-approve').click();
+      const dialog = page.getByTestId('market-review-approve-dialog');
+      const confirm = dialog.getByTestId('market-review-approve-dialog-confirm');
+      for (const item of REVIEW_CHECKLIST)
+        await dialog.getByTestId(`market-review-check-${item}`).click();
+      await dialog.getByTestId('market-review-approve-reason').fill('조건을 확인했습니다.');
+      await confirm.click();
+      const refusal = dialog.getByTestId('market-review-approve-dialog-refusal');
+      await expect(refusal).toHaveText(copy.adminSemanticWaitForApproval);
+      await expect(page.getByTestId('market-semantic-status')).toHaveText(
+        copy.adminSemanticPending,
+      );
+      await expect(confirm).toBeDisabled();
+      finished = true;
+      await expect(confirm).toBeEnabled({ timeout: 15000 });
+      await expect(refusal).toHaveCount(0);
+    } finally {
+      await leaveNoReview(admin, id);
+    }
   });
 
   test('검토 화면에 접근 실패와 자료 시각 누락, 같은 질문의 초안 링크가 보인다', async ({

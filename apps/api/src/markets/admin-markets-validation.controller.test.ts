@@ -10,7 +10,9 @@
  * The checklist is the three items of meaning. A request pending from before #402 has no stored
  * run: the approval checks it all the same. Skips when TEST_* are unset.
  */
+import { randomUUID } from 'node:crypto';
 import { datedArticle } from '../test/evidence.js';
+import { completeSemanticReview } from '../test/semantic-review.js';
 import { schema } from '@buddha/db';
 import {
   completeOnboarding,
@@ -24,13 +26,16 @@ import {
   MARKET_REVIEW_RECORDED_CHECKLIST,
   OPEN_AFTER_KNOWN_RESULT,
   PRICE_PROTECTION_TICKS_SETTING,
+  REVIEW_VERSION_NOT_LATEST,
+  SEMANTIC_WARNINGS,
   WARNING_REASON_REQUIRED,
   floorToMinute,
   type AdminMarket,
 } from '@buddha/shared';
 import { asc, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
+import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
 
@@ -71,6 +76,9 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
   });
   afterAll(async () => {
     await t?.close(); // undefined when beforeAll timed out waiting for the file lock
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   /** An admin who finished the onboarding (ADR-0072), past the guard's role cache. */
@@ -190,8 +198,8 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     };
   };
 
-  /** A draft made through the route, with its liquidity, then submitted by the creator. */
-  async function submitted(overrides: Record<string, unknown> = {}): Promise<AdminMarket> {
+  /** A draft made through the route, with its liquidity. */
+  async function draftWithLiquidity(overrides: Record<string, unknown> = {}): Promise<string> {
     const created = await post('/api/v1/admin/markets', creator, draftBody(week(), overrides));
     expect(created.statusCode, created.body).toBe(201);
     const id = detail(created).id;
@@ -210,6 +218,11 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     expect(liquidity.statusCode, liquidity.body).toBe(200);
     // The draft's detail runs the checks of its current version too.
     expect(detail(liquidity).review.validation?.version).toBe(2);
+    return id;
+  }
+
+  async function submitted(overrides: Record<string, unknown> = {}): Promise<AdminMarket> {
+    const id = await draftWithLiquidity(overrides);
     const res = await post(`${marketUrl(id)}/submit`, creator);
     expect(res.statusCode, res.body).toBe(200);
     return detail(res);
@@ -233,6 +246,227 @@ describe.skipIf(!hasTestInfra)('admin market 자동 검증 (integration)', () =>
     ]);
     expect(await approvalsRecorded(id)).toEqual([]);
   }
+
+  const semanticUrl = (id: string) => `${marketUrl(id)}/semantic-review`;
+  const mockDispatch = () =>
+    vi.spyOn(t.app.get(MarketJobs), 'enqueueSemanticReview').mockResolvedValue(undefined);
+
+  it('requires an explicit vetted admin request for the saved version and current pending review', async () => {
+    const dispatch = mockDispatch();
+    const market = await submitted();
+    const url = semanticUrl(market.id);
+    const body = { version: 2, requestId: await pendingId(market.id), vetted: true };
+    expect((await post(url, await signUpTestUser(t), body)).statusCode).toBe(403);
+    expect((await post(url, creator, { ...body, expectedAccountId: reviewer.id })).statusCode).toBe(
+      403,
+    );
+    for (const override of [
+      { vetted: undefined },
+      { vetted: false },
+      { title: '다른 제목' },
+      { version: 1 },
+      { requestId: null },
+      { requestId: randomUUID() },
+    ]) {
+      expect((await post(url, creator, { ...body, ...override })).statusCode).toBe(400);
+    }
+    const stale = await post(url, creator, { ...body, version: 1 });
+    expect(errorOf(stale)).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: [{ path: ['version'], message: REVIEW_VERSION_NOT_LATEST }],
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await t.db.select().from(schema.marketSemanticReviews)).toEqual([]);
+    expect((await approve(market.id)).statusCode).toBe(200);
+    expect((await post(url, creator, body)).statusCode).toBe(400);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('commits a draft request before dispatch, requeues the same ID and drops its findings on edit', async () => {
+    const dispatch = mockDispatch();
+    const created = await post('/api/v1/admin/markets', creator, draftBody(week()));
+    const { id } = detail(created);
+    const url = semanticUrl(id);
+    const body = { version: 1, requestId: null, vetted: true };
+    expect(dispatch).not.toHaveBeenCalled();
+    const observed: string[] = [];
+    dispatch.mockImplementationOnce(async () => {
+      const requests = await t.db.select().from(schema.marketSemanticReviews);
+      observed.push(...requests.map(({ runId }) => runId));
+      throw new Error('queue unavailable');
+    });
+    const failed = await post(url, creator, body);
+    expect(failed.statusCode).toBe(500);
+    expect(failed.body).not.toContain('queue unavailable');
+    const runId = observed[0]!;
+    expect(observed).toHaveLength(1);
+    const stale = await post(url, creator, { ...body, retryRunId: randomUUID() });
+    expect(stale.statusCode).toBe(400);
+    const retried = await post(url, creator, { ...body, retryRunId: runId });
+    expect(retried.statusCode).toBe(204);
+    expect(retried.body).toBe('');
+    expect(dispatch.mock.calls).toEqual([[runId], [runId]]);
+    const actions = await t.db
+      .select()
+      .from(schema.adminActions)
+      .where(eq(schema.adminActions.type, 'market_semantic_review'));
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ adminId: creator.id, targetId: id, targetType: 'market' });
+    expect(actions[0]?.payload).toEqual({ runId, ...body });
+    const pending = detail(await get(marketUrl(id))).review;
+    expect(pending.semanticReview).toEqual({
+      runId,
+      status: 'pending',
+      requeueable: true,
+      warnings: [],
+    });
+    expect(pending.validation?.checks.some(({ check }) => check.startsWith('claude'))).toBe(false);
+    await completeSemanticReview(t.db, runId, ['claudeTitleMismatch']);
+    expect(detail(await get(marketUrl(id))).review.semanticReview?.status).toBe('reviewed');
+    expect((await post(url, creator, body)).statusCode).toBe(400);
+    const edited = detail(
+      await patch(marketUrl(id), creator, { title: '기준금리가 3% 이하로 낮아질까?' }),
+    );
+    expect(edited.review.semanticReview).toBeUndefined();
+    expect(edited.review.validation?.checks.some(({ check }) => check.startsWith('claude'))).toBe(
+      false,
+    );
+    expect((await post(url, creator, body)).statusCode).toBe(400);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not hold approval for a queued draft request that can no longer run', async () => {
+    mockDispatch();
+    const id = await draftWithLiquidity();
+    expect(
+      (await post(semanticUrl(id), creator, { version: 2, requestId: null, vetted: true }))
+        .statusCode,
+    ).toBe(204);
+    const submitted = await post(`${marketUrl(id)}/submit`, creator);
+    expect(detail(submitted).review.semanticReview?.status).toBe('unavailable');
+    expect((await approve(id)).statusCode).toBe(200);
+  });
+
+  it('leaves unavailable reviews unscored and carries a successful retry from draft through submission', async () => {
+    const dispatch = mockDispatch();
+    const id = await draftWithLiquidity();
+    const request = () =>
+      post(semanticUrl(id), creator, { version: 2, requestId: null, vetted: true });
+    expect((await request()).statusCode).toBe(204);
+    const first = dispatch.mock.calls[0]![0];
+    await t.db.insert(schema.claudeRuns).values({
+      id: first,
+      kind: 'validation',
+      trigger: 'manual',
+      promptVersion: 'semantic-v1',
+      fake: true,
+      status: 'disabled',
+      reservedUsdE7: 0n,
+      costUsdE7: 0n,
+      startedAt: new Date(),
+      finishedAt: new Date(),
+    });
+    const review = detail(await get(marketUrl(id))).review;
+    expect(review.semanticReview).toEqual({ runId: first, status: 'unavailable', warnings: [] });
+    const stale = await post(semanticUrl(id), creator, {
+      version: 2,
+      requestId: null,
+      vetted: true,
+      retryRunId: first,
+    });
+    expect(stale.statusCode).toBe(400);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(review.validation?.checks.some(({ check }) => check.startsWith('claude'))).toBe(false);
+    expect((await request()).statusCode).toBe(204);
+    const runId = dispatch.mock.calls[1]![0];
+    expect(runId).not.toBe(first);
+    await completeSemanticReview(t.db, runId, ['claudeAllegationAsFact']);
+    expect((await post(`${marketUrl(id)}/submit`, creator)).statusCode).toBe(200);
+    const finding = { check: 'claudeAllegationAsFact', details: [runId] };
+    expect((await reviewRunsFor(id))[0]?.checks).toContainEqual({
+      ...finding,
+      passed: false,
+      severity: 'warning',
+    });
+    const warningReason = '보도 출처와 표현을 다시 확인했습니다.';
+    expect((await approve(id, { warningReason })).statusCode).toBe(400);
+    const decision = await approve(id, { warningReason, acknowledgedFindings: [finding] });
+    expect(decision.statusCode, decision.body).toBe(200);
+    expect((await reviewRunsFor(id)).at(-1)?.resultUnconfirmedReason).toBeNull();
+    expect(detail(decision).review.log[0]).not.toHaveProperty('resultUnconfirmed');
+    expect(dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks late findings at approval and records a separate result confirmation in the run and history', async () => {
+    const dispatch = mockDispatch();
+    const { id } = await submitted();
+    const requested = await post(semanticUrl(id), reviewer, {
+      version: 2,
+      requestId: await pendingId(id),
+      vetted: true,
+    });
+    expect(requested.statusCode).toBe(204);
+    expect(detail(await get(marketUrl(id))).review.validation?.result).toBe('passed');
+    const pendingDecision = await approve(id, {});
+    expect(pendingDecision.statusCode).toBe(400);
+    expect(errorOf(pendingDecision).details?.[0]?.path).toEqual(['version']);
+    await expectUntouched(id);
+    const runId = dispatch.mock.calls[0]![0];
+    const warnings = [...SEMANTIC_WARNINGS];
+    await completeSemanticReview(t.db, runId, warnings);
+    const warningReason = '작성 근거와 양쪽 조건을 다시 확인했습니다.';
+    const acknowledgedFindings = warnings.map((check) => ({ check, details: [runId] }));
+    const resultUnconfirmedReason = '공식 발표처에서 결과가 아직 나오지 않았음을 확인했습니다.';
+    const confirmed = { resultUnconfirmed: true, resultUnconfirmedReason };
+    const unseen = await approve(id, {
+      warningReason,
+      ...confirmed,
+      acknowledgedFindings: acknowledgedFindings.map(({ check }) => ({
+        check,
+        details: [randomUUID()],
+      })),
+    });
+    expect(unseen.statusCode).toBe(400);
+    expect(errorOf(unseen).details).toEqual([
+      { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+      ...warnings.map((check) => ({ path: ['validation', check], message: runId })),
+    ]);
+    const review = detail(await get(marketUrl(id))).review;
+    expect(review.semanticReview).toEqual({ runId, status: 'reviewed', warnings });
+    const failed = acknowledgedFindings.map((finding) => ({
+      ...finding,
+      severity: 'warning',
+      passed: false,
+    }));
+    expect(review.validation?.checks.filter((check) => !check.passed)).toEqual(failed);
+    const body = { warningReason, acknowledgedFindings, ...confirmed };
+    expect(
+      (await approve(id, { ...body, resultUnconfirmedReason: 'invalid \ud800' })).statusCode,
+    ).toBe(400);
+    for (const field of ['warningReason', 'resultUnconfirmed', 'resultUnconfirmedReason']) {
+      const refused = await approve(id, { ...body, [field]: undefined });
+      expect(refused.statusCode).toBe(400);
+      expect(errorOf(refused).details?.[0]?.path).toEqual([field]);
+    }
+    await expectUntouched(id);
+    const approved = await approve(id, body);
+    expect(approved.statusCode, approved.body).toBe(200);
+    const run = (await reviewRunsFor(id)).at(-1)!;
+    expect(run).toMatchObject({
+      occasion: 'approval',
+      result: 'warnings',
+      warningReason,
+      resultUnconfirmedReason,
+    });
+    expect(run.checks.filter((check) => !check.passed)).toEqual(failed);
+    const recorded = { warnings, warningReason, ...confirmed };
+    expect((await approvalsRecorded(id))[0]?.payload).toMatchObject({
+      validationRunId: run.id,
+      ...recorded,
+    });
+    expect(detail(approved).review.log[0]).toMatchObject({ type: 'approved', ...recorded });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
 
   it('passes a clean version: the run on the detail, one stored per draft version, submission and approval', async () => {
     const market = await submitted();

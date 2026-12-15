@@ -1407,6 +1407,7 @@ export const copy = {
   adminMarketValidation: '자동 검증',
   adminMarketValidationPassed: '통과',
   adminMarketValidationWarnings: '경고(사유를 남기면 승인할 수 있음)',
+  adminMarketResultWarnings: '경고(결과 미확정 확인과 근거, 경고 무시 사유 필요)',
   adminMarketValidationErrors: '오류(승인할 수 없음)',
   // 지금 저장된 예정 개장 시각에 견준 '결과 선공개(날짜)' 오류뿐이고 날짜는 아직 지나지 않은 실행(#404,
   // ADR-0226 I-11; M15-D11): 승인할 때 즉시 공개나 더 이른 예약 시각을 고르면 승인할 수 있다.
@@ -1427,6 +1428,37 @@ export const copy = {
   validationCheckEvidenceTimeMissing: '근거 자료의 발행 시각 누락',
   validationCheckSimilarMarkets: '유사한 시장이 있음',
   validationCheckScheduleConflict: '시장 일정 충돌',
+  validationCheckClaudeTitleMismatch: 'Claude 경고 · 질문과 YES·NO 조건이 어긋날 수 있음',
+  validationCheckClaudeAllegationAsFact: 'Claude 경고 · 의혹을 사실로 단정했을 수 있음',
+  validationCheckClaudeResultKnown: 'Claude 경고 · 결과가 이미 알려졌을 수 있음',
+  validationClaudeRun: 'Claude 검토 번호',
+  adminSemanticReview: 'Claude 검토',
+  adminSemanticNone: 'Claude 검토 없음',
+  adminSemanticPending: 'Claude 검토 중',
+  adminSemanticWaitForApproval:
+    'Claude 검토 중에는 승인할 수 없습니다. 질문 검토 화면에서 검토 상태를 새로고침하고 결과를 확인한 뒤 다시 승인해 주세요.',
+  adminSemanticClear: 'Claude 검토 완료 · 경고 없음',
+  adminSemanticWarned: 'Claude 검토 완료 · 경고 있음',
+  adminSemanticNewWarnings: 'Claude 검토 결과가 도착했습니다. 아래 경고를 모두 확인해 주세요.',
+  adminSemanticRequest: 'Claude 검토 요청',
+  adminSemanticRetry: '대기 작업 다시 요청',
+  adminSemanticRequestHint:
+    '저장된 이 버전만 검토합니다. Claude의 경고는 참고용입니다. 관리자가 근거와 실제 결과를 직접 확인하세요.',
+  adminSemanticVetting:
+    '아래 항목만 Claude에 전송합니다. 공개된 사실을 다루는지 확인하고 개인정보나 비공개 정보가 있으면 취소하세요.',
+  adminSemanticVetted:
+    '이 버전의 전송 항목이 공개된 사실만 다루고 일반인의 개인정보, 회원·관리자 정보와 비공개 자료를 포함하지 않음을 확인했습니다.',
+  adminSemanticSend: '확인한 버전 전송',
+  adminSemanticAccepted: 'Claude 검토를 요청했습니다.',
+  adminSemanticChanged: '검토 대상이 바뀌었습니다. 창을 닫고 최신 버전을 다시 확인해 주세요.',
+  adminSemanticFailed: '검토 요청을 확인할 수 없습니다. 최신 상태를 다시 확인해 주세요.',
+  adminSemanticRefresh: '검토 상태 새로고침',
+  adminSemanticMissing: '입력 없음',
+  adminSemanticResultUnconfirmed: '공식 자료를 직접 확인했으며 아직 결과가 확정되지 않았습니다.',
+  adminSemanticResultReason: '결과 미확정 근거',
+  adminSemanticResultHint:
+    '확인한 자료와 결과가 아직 확정되지 않았다고 판단한 이유를 적어 주세요. 이미 결과가 확정됐다면 승인할 수 없습니다.',
+  errSemanticResult: '결과가 아직 확정되지 않았음을 확인하고 근거를 1~500자로 입력해 주세요.',
   validationSimilarCandidate: '유사 시장 후보',
   validationCloseAfterDeadline: '발표 예정 시각이 없고 거래 마감이 사건 기한보다 늦습니다.',
   validationJudgementBeforeAnnouncement: '예정 판정 시각이 발표 예정 시각보다 이릅니다.',
@@ -1530,6 +1562,7 @@ export const copy = {
   // 승인이 넘긴 자동 검증의 경고와 그 사유(#402). #402 전의 승인에는 없다.
   reviewLogWarnings: '넘긴 경고',
   reviewLogWarningReason: '경고 무시 사유',
+  reviewLogResultUnconfirmedReason: '결과 미확정 근거',
   reviewLogNone: '없음',
   // 검수 대기 목록 (GET /admin/market-reviews): 검수 중인 시장, 오래 기다린 것부터. 관리자 메뉴 '질문
   // 검토'의 첫째다(#395, ADR-0216). 검수는 관리자 1인이 결정하고 만든·수정한·제출한 관리자도
@@ -6335,6 +6368,7 @@ export const copy = {
   adminMarketWorkRecoveryReject: '대사 보류 복구 반려',
   adminMarketWorkRecoveryRetract: '대사 보류 복구 요청 철회',
   adminMarketWorkMarketApprove: '개설 승인',
+  adminMarketWorkSemanticReview: 'Claude 검토 요청',
   adminMarketWorkMarketReject: '개설 반려',
   adminMarketWorkCancelRequest: '시장 취소 요청',
   adminMarketWorkCancelApprove: '시장 취소 승인',
@@ -7008,7 +7042,7 @@ export const copy = {
   // 일괄 승인은 경고 무시 사유를 받지 않는다(#402, ADR-0224): 자동 검증이 경고한 시장은 검수 중으로 남아
   // 그 시장의 질문 검토 화면에서 하나씩 승인한다(#403, ADR-0225). 오류는 시장 하나의 승인처럼 거절한다.
   adminSeedOpeningValidationWarnings:
-    '자동 검증 경고가 있어 일괄 승인하지 않았습니다. 시장의 질문 검토 화면에서 경고 무시 사유를 적어 승인해 주세요.',
+    '자동 검증 경고가 있어 일괄 승인하지 않았습니다. 시장의 질문 검토 화면에서 경고와 실제 결과를 확인한 뒤 승인 여부를 결정해 주세요.',
   adminSeedOpeningWaitNotDue: '예정 개장 시각 전',
   adminSeedOpeningWaitPending: '개장 작업을 기다리는 중',
 } as const;

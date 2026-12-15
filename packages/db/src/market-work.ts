@@ -127,6 +127,7 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   reconciliation_recovery_retract: 'reconciliation_hold',
   market_submit: 'market',
   market_approve: 'market',
+  market_semantic_review: 'market',
   market_reject: 'market',
   market_revert: 'market',
   market_reschedule: 'market',

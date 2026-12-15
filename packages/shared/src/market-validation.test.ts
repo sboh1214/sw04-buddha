@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type OpenItemsInput } from './market-open-items.js';
+import { SEMANTIC_WARNINGS, semanticFindings } from './semantic-review.js';
 import {
   MARKET_VALIDATION_CHECKS,
   MARKET_VALIDATION_ERROR_CHECKS,
@@ -73,6 +74,7 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
       'evidenceTimeMissing',
       'similarMarkets',
       'scheduleConflict',
+      ...SEMANTIC_WARNINGS,
     ]);
     expect(MARKET_VALIDATION_CHECKS).toEqual([
       ...MARKET_VALIDATION_ERROR_CHECKS,
@@ -88,7 +90,9 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
 
   it('passes a draft with every item, in order, and runs every check', () => {
     const checks = validateMarket(ready, NOW);
-    expect(checks.map((check) => check.check)).toEqual([...MARKET_VALIDATION_CHECKS]);
+    expect(checks.map((check) => check.check)).toEqual(
+      MARKET_VALIDATION_CHECKS.slice(0, -SEMANTIC_WARNINGS.length),
+    );
     expect(checks.every((check) => check.passed && check.details.length === 0)).toBe(true);
     expect(validationResult(checks)).toBe('passed');
     expect(
@@ -99,6 +103,37 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
         checks,
       }).checks,
     ).toEqual(checks);
+  });
+
+  it('only a reviewed version adds semantic findings, with the exact run to acknowledge', () => {
+    const runId = '64e10e11-2bda-41c5-bc61-480d298a0ccd';
+    const warnings = [...SEMANTIC_WARNINGS];
+    for (const status of ['pending', 'unavailable'] as const) {
+      expect(semanticFindings({ runId, status, warnings })).toEqual({});
+    }
+    const extra = semanticFindings({ runId, status: 'reviewed', warnings });
+    const earlier = 'ba9a673b-a7c5-4751-9eb8-43a7f23a0233';
+    expect(
+      semanticFindings({
+        runId,
+        status: 'reviewed',
+        warnings,
+        origins: [{ check: 'claudeResultKnown', runId: earlier }],
+      }),
+    ).toEqual({
+      ...extra,
+      claudeResultKnown: [earlier],
+    });
+    const checks = validateMarket(ready, NOW, extra);
+    expect(failedChecks(checks, 'warning')).toEqual(
+      warnings.map((check) => ({
+        check,
+        passed: false,
+        severity: 'warning',
+        details: [runId],
+      })),
+    );
+    expect(validationResult(checks)).toBe('warnings');
   });
 
   it('names the missing required items, as the open-items check, but the time relations', () => {
