@@ -558,10 +558,14 @@ describe('classifyReleaseSettingChange, the special cases', () => {
 describe('the change-request contract (#331)', () => {
   it('names its approval kind, refusals and admin action types', () => {
     expect(RELEASE_SETTING_CHANGE_APPROVAL_KIND).toBe('release_setting_change');
-    expect(RELEASE_SETTING_REFUSALS).toEqual(['request_pending', 'stale', 'requester_ineligible']);
-    expect(releaseSettingNotAllowedDetailsSchema.parse({ reason: 'stale' })).toEqual({
-      reason: 'stale',
-    });
+    expect(RELEASE_SETTING_REFUSALS).toEqual([
+      'request_pending',
+      'stale',
+      'requester_ineligible',
+      'loss_budget_unavailable',
+    ]);
+    for (const reason of RELEASE_SETTING_REFUSALS)
+      expect(releaseSettingNotAllowedDetailsSchema.parse({ reason })).toEqual({ reason });
     expect(ADMIN_ACTION_TYPES.slice(-3)).toEqual([
       'release_setting_change_request',
       'release_setting_change_reject',

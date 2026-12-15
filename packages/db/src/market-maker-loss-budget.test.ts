@@ -5,7 +5,7 @@ import {
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { adminAlertRecipientIds } from './admin-alerts.js';
+import { adminAlertRecipientIds, enqueueAdminAlert } from './admin-alerts.js';
 import { findLedgerAccount } from './ledger.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { recallMarketMakerFunds } from './market-maker-recall.js';
@@ -19,16 +19,24 @@ import {
 import { openScheduledMarket } from './market-open.js';
 import { settleMarketPositions } from './market-settlement.js';
 import { transitionMarket } from './market-transitions.js';
+import { cancelOrder } from './order-cancel.js';
 import { placeOrder, readLiveBook } from './orders.js';
+import { runMarketReconciliation } from './reconciliation-audit.js';
+import {
+  applyReconciliationCorrection,
+  previewReconciliationCorrections,
+} from './reconciliation-correction.js';
 import {
   adminActions,
   adminAlertDeliveries,
   adminAlerts,
+  approvalRequests,
   marketMakerLossBudgetEvents,
   markets,
   marketSettlementSteps,
 } from './schema/index.js';
 import {
+  createApprovalRequest,
   createMarket,
   createOpenedMarket,
   createScheduledMarket,
@@ -37,7 +45,12 @@ import {
   setSupplyCapStandards,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { fundMarketMakerFunds, mintTestPairs, prepareMarketMakerOpening } from './test/ledger.js';
+import {
+  damageActualCoinForTest,
+  fundMarketMakerFunds,
+  mintTestPairs,
+  prepareMarketMakerOpening,
+} from './test/ledger.js';
 import { createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -209,6 +222,114 @@ describe.skipIf(!hasTestDb())('cumulative market maker loss budget (#415)', () =
       });
     }
     expect(await events()).toEqual([]);
+  });
+
+  it('refuses a matching alert for an undecided or different budget', async () => {
+    const incorrect = () =>
+      t.db.transaction(async (tx) => {
+        const { alertId } = await enqueueAdminAlert(tx, {
+          type: 'market_maker_loss_budget',
+          eventKey: `loss:${randomUUID()}`,
+          urgency: 'urgent',
+          params: { budgetCoin: '100', realizedCoin: '0', reservedCoin: '100' },
+        });
+        await tx.insert(marketMakerLossBudgetEvents).values({
+          stopped: true,
+          alertId,
+          budgetCoin: 100n,
+          realizedCoin: 0n,
+          reservedCoin: 100n,
+        });
+      });
+    await expect(incorrect()).rejects.toMatchObject({ cause: { code: '23514' } });
+    await budget(1200);
+    await expect(incorrect()).rejects.toMatchObject({ cause: { code: '23514' } });
+    expect(await events()).toEqual([]);
+    expect(await alerts()).toEqual([]);
+  });
+
+  it('stops in the correction transaction when repaired funds reveal a breach before recovery', async () => {
+    const marketId = await opened();
+    await run(marketId);
+    const risk = await neutral(marketId, 20);
+    await damageActualCoinForTest(risk.fundsAccountId, -1n);
+    const audit = await t.db.transaction((tx) =>
+      runMarketReconciliation(tx, marketId, { source: 'manual' }),
+    );
+    await budget(900);
+    await expectFundingBlocked(true, 'market_maker_funds_inconsistent');
+    expect(await events()).toEqual([]);
+    const [candidate] = await t.db.transaction((tx) =>
+      previewReconciliationCorrections(tx, audit.result.id),
+    );
+    expect(candidate).toMatchObject({ accountKind: 'market_maker_funds', mode: 'restore_actual' });
+    const approverId = (await createUser(t.db, { role: 'admin' })).user.id;
+    const request = await createApprovalRequest(t.db, {
+      kind: 'reconciliation_correction',
+      targetType: 'ledger_account',
+      targetId: candidate!.accountId,
+      requestedBy: adminId,
+      payload: { failureResultId: String(audit.result.id), candidate, userReason: null },
+    });
+    await t.db.transaction(async (tx) => {
+      await tx
+        .update(approvalRequests)
+        .set({
+          status: 'approved',
+          decidedBy: approverId,
+          decisionReason: '검증',
+          decidedAt: await clockTimestamp(tx),
+        })
+        .where(eq(approvalRequests.id, request.id));
+      await applyReconciliationCorrection(tx, {
+        approvalId: request.id,
+        requestedBy: adminId,
+        approverId,
+      });
+      expect(await tx.select().from(marketMakerLossBudgetEvents)).toHaveLength(1);
+    });
+    await expectStop(900n, 0n, 960n);
+  });
+
+  it('cannot substitute another before-value for the audited budget at the same instant', async () => {
+    await budget(1200);
+    const [action] = await t.db
+      .select()
+      .from(adminActions)
+      .where(eq(adminActions.targetId, MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key));
+    await expect(
+      t.db.insert(adminActions).values({
+        ...action!,
+        id: randomUUID(),
+        payload: { ...action!.payload, before: { status: 'test', value: 1 } },
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: '23505', constraint: 'admin_actions_loss_budget_change_idx' },
+    });
+  });
+
+  it('rechecks a potential stop if another market releases its reservation first', async () => {
+    await budget(1200);
+    const first = await opened();
+    const second = await opened();
+    await run(first);
+    const { liveOrders, ownerId } = await neutral(first, 20);
+    let growing!: ReturnType<typeof run>;
+    await t.db.transaction(async (tx) => {
+      for (const order of liveOrders) {
+        await cancelOrder(tx, { ownerId, orderId: order.id, reason: 'by_owner' });
+      }
+      // Pause the releasing transaction at its deferred check. Growth sees
+      // 960 + 240 until we commit, but must not make that snapshot permanent.
+      await tx.execute(sql`SET CONSTRAINTS loss_budget_funds_commit IMMEDIATE`);
+      growing = run(second);
+      await waitForLockWaiter(t.db.$client, 'final stop awaits concurrent cancellation');
+    });
+    await growing;
+    await neutral(second, 5);
+    expect(await total()).toEqual({ realized: 0n, reserved: 240n });
+    expect(await events()).toEqual([]);
+    expect(await alerts()).toEqual([]);
   });
 
   it('keeps known losses on an incomplete book and does not misreport a valuation failure as exhaustion', async () => {

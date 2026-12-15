@@ -1551,12 +1551,14 @@ export type ReleaseSettingChangeRequestListQuery = z.infer<
  * - `request_pending`: a two-admin change of a key whose request waits already (one at a time);
  * - `stale`: an approval of a request whose item no longer holds the state the request saw, or
  *   (a risk stage) whose change the other stages now make do something else — another basis;
- * - `requester_ineligible`: an approval of a request whose requester is no longer an open admin.
+ * - `requester_ineligible`: an approval of a request whose requester is no longer an open admin;
+ * - `loss_budget_unavailable`: an incomplete loss assessment prevents releasing a budget stop.
  */
 export const RELEASE_SETTING_REFUSALS = [
   'request_pending',
   'stale',
   'requester_ineligible',
+  'loss_budget_unavailable',
 ] as const;
 export type ReleaseSettingRefusal = (typeof RELEASE_SETTING_REFUSALS)[number];
 export const releaseSettingNotAllowedDetailsSchema = z.object({

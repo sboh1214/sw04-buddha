@@ -109,6 +109,8 @@ export function releaseSettingNotAllowed(
     request_pending: 'A change request of this release setting waits for its decision already',
     stale: 'The release setting changed since the request; reject or retract it',
     requester_ineligible: 'The requester is no longer an admin; reject the request',
+    loss_budget_unavailable:
+      'The loss assessment is incomplete. The budget is unchanged and the stop remains in effect.',
   } as const satisfies Record<ReleaseSettingNotAllowedDetails['reason'], string>;
   return new AppError('RELEASE_SETTING_NOT_ALLOWED', {
     message: messages[reason],
@@ -282,8 +284,9 @@ export class ReleaseSettingsService {
   /**
    * Another admin's approval of a two-admin change, which writes it in the same transaction: the
    * shared rule's refusals first (`requester`, `retracted`, `decided`), then `requester_ineligible`
-   * and `stale`. Each refusal rolls the approval back, so the request still waits — to be rejected
-   * or retracted. The row's writer (`updated_by`, the record's admin) is the approver; the record
+   * and `stale`. Each refusal rolls the approval back, so the request still waits. An incomplete
+   * loss assessment (#415) allows retrying the same request after repair.
+   * The row's writer (`updated_by`, the record's admin) is the approver; the record
    * keeps the request's reason and the approval (I-e).
    */
   async approve(
@@ -656,7 +659,13 @@ export class ReleaseSettingsService {
       .values({ key, ...written })
       .onConflictDoUpdate({ target: schema.releaseSettings.key, set: written });
     if (key === MARKET_MAKER_LOSS_BUDGET_COIN_SETTING.key) {
-      await applyMarketMakerLossBudgetChange(tx, current?.value, after.value, change!.id);
+      const applied = await applyMarketMakerLossBudgetChange(
+        tx,
+        current?.value,
+        after.value,
+        change!.id,
+      );
+      if (!applied) throw releaseSettingNotAllowed('loss_budget_unavailable');
     }
   }
 

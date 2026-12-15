@@ -56,9 +56,18 @@ export async function lossBudgetRoom(
 ): Promise<bigint | null> {
   const [last] = await tx.select().from(events).orderBy(desc(events.id)).limit(1);
   if (last?.stopped && (!increaseId || budgetCoin <= last.budgetCoin)) return 0n;
-  const total = await marketMakerLossAssessment(tx, replacing?.marketId);
+  const assess = () => marketMakerLossAssessment(tx, replacing);
+  let total = await assess();
+  if (!last?.stopped && total.realized + total.reserved >= budgetCoin) {
+    // 0116. Cancellations, reductions and payouts do not take the growth
+    // lock. Fence their commits only when about to record a permanent stop.
+    // A separate statement sees any reduction that won the race. If this
+    // transaction won, its stop commits before the exposure can fall.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:market-maker-loss-stop'))`);
+    total = await assess();
+  }
   const realizedCoin = total.realized;
-  const reservedCoin = total.reserved + (replacing?.before ?? 0n);
+  const reservedCoin = total.reserved;
   const room = budgetCoin - realizedCoin - reservedCoin;
   const amounts = { budgetCoin, realizedCoin, reservedCoin };
   if (room <= 0n) {
@@ -87,10 +96,14 @@ export async function lossBudgetRoom(
 
 /** Every initial allocation counts, even if the market lacks the M15 mark.
  * The treasury lock separately protects market count and capital (#413). */
-export async function lossBudgetFundingHold(tx: Tx, registry = RELEASE_SETTINGS) {
+export async function reassessMarketMakerLossBudget(tx: Tx, registry = RELEASE_SETTINGS) {
   const { lossBudget } = await lockMarketMakerLimits(tx, registry, false);
-  if (lossBudget === null) return null;
-  const room = await lossBudgetRoom(tx, lossBudget);
+  if (lossBudget === null) return undefined;
+  return lossBudgetRoom(tx, lossBudget);
+}
+
+export async function lossBudgetFundingHold(tx: Tx, registry = RELEASE_SETTINGS) {
+  const room = await reassessMarketMakerLossBudget(tx, registry);
   if (room === null) return 'funds_inconsistent' as const;
   return room === 0n ? ('loss_budget' as const) : null;
 }
@@ -105,8 +118,13 @@ export async function applyMarketMakerLossBudgetChange(
   after: unknown,
   changeId: string,
 ) {
-  if (typeof after !== 'number') return;
+  if (typeof after !== 'number') return true;
   await lockGrowth(tx);
   const increase = typeof before === 'number' && after > before;
-  await lossBudgetRoom(tx, BigInt(after), undefined, increase ? changeId : undefined);
+  const room = await lossBudgetRoom(tx, BigInt(after), undefined, increase ? changeId : undefined);
+  // A cut or a first decision can still limit risk on a damaged book.
+  // Do not consume an administrator's increase when release cannot be verified.
+  if (!increase || room !== null) return true;
+  const [last] = await tx.select().from(events).orderBy(desc(events.id)).limit(1);
+  return !last?.stopped;
 }
