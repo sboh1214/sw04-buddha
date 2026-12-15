@@ -84,7 +84,10 @@ export function voidPayoutLine(outcome: Outcome, qty: number): string {
  * fills. A GTC sell adds 최소 수령 (limit × quantity); an immediate one has none — an IOC may fill
  * less than quoted, so no such figure is a floor. A sell has no 손익 or VOID row (D10, D5).
  */
-export function confirmRows(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): ConfirmRow[] {
+function orderRows(
+  frozen: Pick<FrozenQuote, 'terms' | 'quote'>,
+  step: 'review' | 'input',
+): ConfirmRow[] {
   const { terms, quote } = frozen;
   const buy = terms.side === 'buy';
   const gtc = terms.timeInForce === 'gtc';
@@ -112,6 +115,7 @@ export function confirmRows(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): Confi
     value: formatContractPrice(quote.protectedLimitPriceCoin),
   });
   const filledAmount = parseCoinAmount(quote.filledAmountCoin);
+  const selfTrade = quote.cancelReason === 'self_trade';
   if (gtc) {
     rows.push(
       {
@@ -119,7 +123,11 @@ export function confirmRows(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): Confi
         label: copy.orderImmediate,
         value: formatContracts(quote.filledQty),
       },
-      { id: 'resting', label: copy.orderResting, value: formatContracts(quote.remainingQty ?? 0) },
+      {
+        id: 'resting',
+        label: copy.orderResting,
+        value: formatContracts(selfTrade ? 0 : (quote.remainingQty ?? 0)),
+      },
     );
   } else {
     rows.push({ id: 'filled', label: copy.orderFilled, value: formatContracts(quote.filledQty) });
@@ -133,10 +141,11 @@ export function confirmRows(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): Confi
     : buy
       ? copy.orderPay
       : copy.orderReceive;
-  rows.push(
-    { id: 'avg', label: copy.orderAvgPrice, value: averagePriceText(quote) },
-    { id: 'pay', label: payLabel, value: formatCoin(filledAmount) },
-  );
+  rows.push({ id: 'avg', label: copy.orderAvgPrice, value: averagePriceText(quote) });
+  const payment: ConfirmRow = { id: 'pay', label: payLabel, value: formatCoin(filledAmount) };
+  // A sale leads with proceeds only in 확인. 입력 keeps its order (#463).
+  if (step === 'review' && !buy) rows.unshift(payment);
+  else rows.push(payment);
   if (quote.unspentCoin !== null) {
     rows.push({
       id: 'unspent',
@@ -184,9 +193,17 @@ export function confirmRows(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): Confi
   rows.push({
     id: 'unfilled',
     label: copy.orderUnfilled,
-    value: gtc ? copy.orderUnfilledGtc : copy.orderUnfilledIoc,
+    value: selfTrade
+      ? copy.orderReviewCancelSelfTrade
+      : gtc
+        ? copy.orderUnfilledGtc
+        : copy.orderUnfilledIoc,
   });
   return rows;
+}
+
+export function confirmRows(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): ConfirmRow[] {
+  return orderRows(frozen, 'review');
 }
 
 /**
@@ -209,7 +226,7 @@ const QUOTE_ROW_IDS: ReadonlySet<ConfirmRowId> = new Set([
 
 export function quoteRows(quoted: Pick<FrozenQuote, 'terms' | 'quote'>): ConfirmRow[] {
   const gtc = quoted.terms.timeInForce === 'gtc';
-  return confirmRows(quoted).filter(
+  return orderRows(quoted, 'input').filter(
     (row) => QUOTE_ROW_IDS.has(row.id) && !(gtc && row.id === 'limit'),
   );
 }
@@ -247,10 +264,44 @@ export function requestSummary(body: PlaceOrderBody): string {
  * The lines under the rows: '현재 호가 기준 예상입니다' always (N02 §6) and a budget's '입력한 금액을
  * 다 쓰지 않을 수 있습니다'. D8 is its own line, drawn as a warning (`immediateFillNotice`).
  */
-export function confirmNotes(frozen: Pick<FrozenQuote, 'terms'>): string[] {
+export function confirmNotes(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): string[] {
   const notes: string[] = [copy.orderQuoteNotice];
+  if (frozen.quote.filledQty > 0) notes.push(copy.orderReviewAverage);
   if (frozen.terms.budgetCoin !== undefined) notes.push(copy.orderBudgetNotice);
   return notes;
+}
+
+// Only a quantity order has a requested contract count. Unspent budget
+// alone cannot establish that the book was short.
+export function partialFillNotice({
+  terms,
+  quote,
+}: Pick<FrozenQuote, 'terms' | 'quote'>): string | null {
+  if (terms.qty === undefined || quote.filledQty <= 0 || quote.filledQty >= terms.qty) return null;
+  const fill = copy.orderReviewPartial
+    .replace('{requested}', formatContracts(terms.qty))
+    .replace('{filled}', formatContracts(quote.filledQty));
+  const handling =
+    quote.cancelReason === 'self_trade'
+      ? copy.orderReviewSelfTrade
+      : terms.timeInForce === 'gtc'
+        ? copy.orderReviewRest
+        : copy.orderReviewCancel;
+  return `${fill} ${handling.replace('{remaining}', formatContracts(terms.qty - quote.filledQty))}`;
+}
+
+/** Only IOC uses the market's protection. GTC keeps the entered limit. */
+export function reviewPriceLimit({ terms, quote }: Pick<FrozenQuote, 'terms' | 'quote'>): string {
+  const buy = terms.side === 'buy';
+  const rule =
+    terms.timeInForce === 'gtc'
+      ? buy
+        ? copy.orderReviewLimitBuy
+        : copy.orderReviewLimitSell
+      : buy
+        ? copy.orderReviewProtectionBuy
+        : copy.orderReviewProtectionSell;
+  return rule.replace('{price}', formatContractPrice(quote.protectedLimitPriceCoin));
 }
 
 /** D8: a GTC whose limit crosses the opposite book fills that part at once. Null otherwise. */

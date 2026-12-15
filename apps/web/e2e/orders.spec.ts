@@ -942,6 +942,27 @@ test.describe('보유 계약 (#67)', () => {
       await expect(place.getByTestId('order-contract-no')).toHaveAttribute('aria-pressed', 'true');
       await expect(place.getByTestId('order-side-sell')).toHaveAttribute('aria-pressed', 'true');
       await expect(place.getByTestId('order-sellable')).toBeVisible();
+      // #463: one YES is already locked. Only the other can be sold.
+      const yesHolding = place.getByTestId('order-holding-yes');
+      await expect(yesHolding).toContainText('YES 보유 수량 2계약');
+      await expect(yesHolding).toContainText('매도 가능 1계약(대기 매도 잠금 1계약)');
+      await place.getByTestId('order-kind-gtc').click();
+      await place.getByTestId('order-qty').fill('1');
+      await place.getByTestId('order-limit').fill('70');
+      await yesHolding.getByTestId('order-holding-yes-sell').click();
+      await expect(place.getByTestId('order-contract-yes')).toHaveAttribute('aria-pressed', 'true');
+      await expect(place.getByTestId('order-side-sell')).toHaveAttribute('aria-pressed', 'true');
+      await expect(place.getByTestId('order-qty')).toHaveValue('1');
+      await expect(place.getByTestId('order-limit')).toHaveValue('70');
+      await expect(place.getByTestId('order-sellable')).toHaveText(
+        '매도 가능 1계약(대기 매도 잠금 1계약)',
+      );
+      // Even the holder's authenticated request gets only public HTML.
+      const response = await page.request.get(`/markets/${market.slug}`);
+      expect(response.ok()).toBe(true);
+      const html = await response.text();
+      expect(html).not.toContain('data-testid="order-holdings"');
+      expect(html).not.toContain('data-testid="order-sellable"');
       // Written out of the address: a reload opens nothing.
       await page.reload();
       if (wide) {

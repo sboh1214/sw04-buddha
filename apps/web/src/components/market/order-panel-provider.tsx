@@ -24,6 +24,7 @@ import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
 import { type AccountBlock, useAccountBlock } from '@/hooks/use-account-block';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useOrderBook } from '@/hooks/use-markets';
+import { useOrderConnection } from '@/hooks/use-order-connection';
 import { bookClockCorrection } from '@/lib/market-depth-live';
 import { ME_QUERY_KEY, refreshOwnMe, useMe } from '@/hooks/use-me';
 import {
@@ -159,6 +160,9 @@ export interface OrderPanelContextValue {
   restrictionEndsAt: string | null;
   /** The chosen contract's 매도 가능액, for a member once read. */
   sellable: SellableContract | undefined;
+  holdings: readonly SellableContract[] | undefined;
+  connected: boolean;
+  lastBookUpdate: string | null;
   check: TermsCheck;
   /** The quote of the input as it is now, once one answered for exactly these terms. */
   quote: OrderQuote | undefined;
@@ -419,7 +423,18 @@ export function OrderPanelProvider({
     void refetchQuote();
   }, [refetchQuote]);
   const inputClosed = gap ?? quoteStatusReason(quote);
-  const sellable = member
+  const ownSnapshot =
+    member &&
+    accountKnown &&
+    me &&
+    session.data?.user.id === me.id &&
+    sellableQuery.data?.marketId === marketId &&
+    !sellableQuery.isPlaceholderData;
+  const holdings =
+    ownSnapshot && sellableQuery.isSuccess && sellableQuery.fetchStatus === 'idle'
+      ? sellableQuery.data.contracts
+      : undefined;
+  const sellable = ownSnapshot
     ? sellableQuery.data?.contracts.find((c) => c.outcome === state.input.outcome)
     : undefined;
   const block = orderBlock({
@@ -581,6 +596,17 @@ export function OrderPanelProvider({
   const sending = useRef<SendLock | null>(null);
   const accountId = me?.id;
   const format = useFormatDateTime();
+  const { connected, canSend } = useOrderConnection(
+    viewer === 'visitor'
+      ? null
+      : member && accountId === session.data?.user.id
+        ? accountId
+        : undefined,
+  );
+  const lastBookUpdate =
+    book?.marketId === marketId && bookQuery.dataUpdatedAt > 0 && !bookQuery.isPlaceholderData
+      ? format(new Date(bookQuery.dataUpdatedAt).toISOString())
+      : null;
 
   // Whether this sign-in cycle's draft was looked for (로그인 뒤 복원, below): once per cycle.
   const restoreChecked = useRef(false);
@@ -689,6 +715,7 @@ export function OrderPanelProvider({
   );
 
   const submit = useCallback(async () => {
+    if (!canSend()) return;
     // Locked before anything renders: a second press in the same frame sends nothing. The lock is
     // this account's own (`sendLocked`): another account's request still waiting holds nothing.
     if (accountId === undefined || sendLocked(sending.current, accountId)) return;
@@ -720,9 +747,12 @@ export function OrderPanelProvider({
       // Only this request's lock: a newer one taken since (another account's) stays.
       sending.current = sendUnlocked(sending.current, request.requestId);
     }
-  }, [accountId, marketId, send]);
+  }, [accountId, marketId, send, canSend]);
 
   const resend = useCallback(async () => {
+    // A POST for an unknown request can itself create the order. Its GET
+    // recovery and all cancellation paths remain independent of this check.
+    if (!canSend()) return;
     if (accountId === undefined || sendLocked(sending.current, accountId)) return;
     const { step } = stateRef.current;
     // Another account's request is never sent again, nor kept, in this one's name (결정 2-22).
@@ -739,7 +769,7 @@ export function OrderPanelProvider({
       // Only this request's lock: a newer one taken since (another account's) stays.
       sending.current = sendUnlocked(sending.current, request.requestId);
     }
-  }, [accountId, marketId, send]);
+  }, [accountId, marketId, send, canSend]);
 
   // ---- reading a lost answer back by its id (결정 2-6, order-recovery.tsx) ----
   useOrderRecovery({
@@ -1057,7 +1087,10 @@ export function OrderPanelProvider({
     retryAccount,
     account,
     restrictionEndsAt,
-    sellable,
+    sellable: holdings === undefined ? undefined : sellable,
+    holdings,
+    connected,
+    lastBookUpdate,
     check,
     quote,
     quoteLoading,

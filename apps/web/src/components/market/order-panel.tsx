@@ -22,7 +22,7 @@ import {
   PRICE_MIN,
   formatCoin,
 } from '@buddha/shared';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { SignInPrompt } from '@/components/market/sign-in-prompt';
 import { AccountBlockLine } from '@/components/position/account-block-line';
 import { copy } from '@/copy';
@@ -131,6 +131,22 @@ export function OrderPanel({ place }: { place: 'column' | 'sheet' }) {
         </Alert.Root>
       )}
       <AccountLine id={accountLineId(place)} />
+      {panel.connected === false && (
+        <Alert.Root
+          status="warning"
+          role="status"
+          id={`order-disconnected-${place}`}
+          data-testid="order-disconnected"
+        >
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{copy.orderDisconnected}</Alert.Description>
+            <Text fontSize="sm" data-testid="order-last-update">
+              {copy.orderLastBookUpdate} {panel.lastBookUpdate ?? copy.orderNoBookUpdate}
+            </Text>
+          </Alert.Content>
+        </Alert.Root>
+      )}
       {restoredShown && (
         <Alert.Root
           ref={restoredRef}
@@ -197,6 +213,7 @@ function Choice<T extends string>({
     value: T;
     label: ReactNode;
     testId: string;
+    buttonRef?: Ref<HTMLButtonElement>;
     disabled?: boolean;
     describedBy?: string;
   }[];
@@ -210,6 +227,7 @@ function Choice<T extends string>({
       {options.map((option) => (
         <Button
           key={option.value}
+          ref={option.buttonRef}
           flex="1"
           size="sm"
           variant={value === option.value ? 'solid' : 'outline'}
@@ -326,11 +344,15 @@ function OrderForm({
   closedId: string;
 }) {
   const panel = useOrderPanel();
-  const { state, book, check, block, inputClosed, sellable, account } = panel;
+  const { state, book, check, block, inputClosed, account } = panel;
   const { input } = state;
+  // A previous answer can still block an oversell while a refresh is underway.
+  // Only the current snapshot may put private figures on the screen.
+  const sellable = panel.holdings?.find((contract) => contract.outcome === input.outcome);
   const blockId = useId();
   const quoteFailedId = useId();
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const sellRef = useRef<HTMLButtonElement>(null);
   const blockRef = useRef<HTMLDivElement>(null);
   const signInRef = useRef<HTMLDivElement>(null);
   const signInMessageRef = useRef<HTMLParagraphElement>(null);
@@ -396,6 +418,16 @@ function OrderForm({
   ].filter((id) => id !== null);
   return (
     <Stack gap="4">
+      {panel.viewer === 'member' && !signIn && (
+        <PanelHoldings
+          disabledBy={off ? closedId : account !== null ? accountLineId(place) : undefined}
+          onSell={(outcome) => {
+            // An edit keeps the quantity and the original mobile drawer trigger.
+            set({ outcome, side: 'sell' });
+            sellRef.current?.focus();
+          }}
+        />
+      )}
       <Choice
         label={copy.orderContract}
         value={input.outcome}
@@ -431,6 +463,7 @@ function OrderForm({
             value: 'sell',
             label: copy.sell,
             testId: 'order-side-sell',
+            buttonRef: sellRef,
             disabled: account !== null,
             describedBy: accountLineId(place),
           },
@@ -464,7 +497,8 @@ function OrderForm({
           ]}
         />
       )}
-      {input.side === 'sell' && sellable !== undefined && (
+      {/* A selected contract with no holding has no row above. Keep its zero line. */}
+      {input.side === 'sell' && sellable?.qty === 0 && (
         <Text fontSize="sm" color="fg.muted" data-testid="order-sellable">
           {sellableLine(sellable.unlockedQty, sellable.restingSellQty)}
         </Text>
@@ -571,6 +605,58 @@ function OrderForm({
           {copy.orderConfirmOpen}
         </Button>
       )}
+    </Stack>
+  );
+}
+
+/** One owner-scoped sellable response supplies both quantities, including pending sells. */
+function PanelHoldings({
+  disabledBy,
+  onSell,
+}: {
+  disabledBy: string | undefined;
+  onSell: (outcome: Outcome) => void;
+}) {
+  const { holdings, opening, state } = useOrderPanel();
+  const id = useId();
+  const rows = holdings?.filter((contract) => contract.qty > 0);
+  if (!rows?.length) return null;
+  return (
+    <Stack gap="2" data-testid="order-holdings" fontVariantNumeric="tabular-nums">
+      {rows.map(({ outcome, qty, unlockedQty, restingSellQty }) => {
+        const contract = outcome === 'YES' ? copy.yes : copy.no;
+        const key = `order-holding-${outcome.toLowerCase()}`;
+        const quantityId = `${id}-${outcome}`;
+        const selling = state.input.side === 'sell' && state.input.outcome === outcome;
+        return (
+          <HStack key={outcome} data-testid={key} gap="2" justify="space-between">
+            <Box minW="0" fontSize="sm" id={quantityId}>
+              <Text fontWeight="semibold">
+                {contract} {copy.positionQty} {formatContracts(qty)}
+              </Text>
+              <Text color="fg.muted" data-testid={selling ? 'order-sellable' : undefined}>
+                {selling || restingSellQty > 0
+                  ? sellableLine(unlockedQty, restingSellQty)
+                  : `${copy.orderSellable} ${formatContracts(unlockedQty)}`}
+              </Text>
+            </Box>
+            <Button
+              type="button"
+              size="sm"
+              minH="44px"
+              variant="outline"
+              flexShrink={0}
+              disabled={disabledBy !== undefined || opening || unlockedQty === 0}
+              aria-label={`${contract} ${copy.orderEarlySell}`}
+              aria-describedby={disabledBy ?? quantityId}
+              onClick={() => onSell(outcome)}
+              data-testid={`${key}-sell`}
+            >
+              {copy.orderEarlySell}
+            </Button>
+          </HStack>
+        );
+      })}
     </Stack>
   );
 }

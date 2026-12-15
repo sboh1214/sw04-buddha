@@ -4432,6 +4432,23 @@ export const copy = {
   orderUnfilledGtc: '시장 마감 때 만료',
   orderNone: '—',
   orderQuoteNotice: '현재 호가 기준 예상입니다.',
+  // 확인 화면의 금액 줄 이름은 그대로 두고 계산 기준을 덧붙인다(#463, M15-D16).
+  orderReviewAverage: '예상 평균가는 지금 체결될 수량을 기준으로 합니다.',
+  orderReviewProtectionBuy: '가격 보호 한도인 {price}보다 비싸게 사지 않습니다.',
+  orderReviewProtectionSell: '가격 보호 한도인 {price}보다 싸게 팔지 않습니다.',
+  orderReviewLimitBuy: '한도가격인 {price}보다 비싸게 사지 않습니다.',
+  orderReviewLimitSell: '한도가격인 {price}보다 싸게 팔지 않습니다.',
+  orderReviewPayoutIoc:
+    '정답 시 총지급액은 예상 체결량 기준입니다. 여기서 예상 지불액을 빼면 예상 순이익입니다.',
+  orderReviewPayoutGtc:
+    '정답 시 총지급액은 전량 체결 기준입니다. 여기서 전량 체결 시 예상 지불액을 빼면 예상 순이익입니다.',
+  orderReviewPartial:
+    '부분 체결 예상입니다. 요청한 {requested} 중 지금은 {filled}만 체결될 수 있습니다.',
+  orderReviewRest: '남은 {remaining}은 한도가격에 대기합니다.',
+  orderReviewCancel: '남은 {remaining}은 바로 취소됩니다.',
+  orderReviewSelfTrade: '자기 체결을 막기 위해 남은 {remaining}은 취소됩니다.',
+  orderReviewWaiting: '지금 체결될 수량이 없어 전량이 한도가격에 대기합니다.',
+  orderReviewCancelSelfTrade: '자기 체결 방지로 남은 수량 취소',
   // 첫 주문 안내(#59, ADR-0154): 주문 확인 화면에서 그 계정의 첫 주문이 접수될 때까지(거절로 끝난 주문은
   // 세지 않는다) 펼쳐 보이고, 그 뒤에는 '첫 주문 안내 다시 보기'로 연다(오너 답 2026-11-21 #59-1·2). 고른
   // 주문 방식에 따라 지급 규칙(marketPayoutCriteria, M15-D16) 뒤에 즉시 거래는 부분 체결·가격 보호,
@@ -4490,6 +4507,7 @@ export const copy = {
   orderNeed: '필요',
   orderShortContractsHead: '보유량 부족 —',
   orderSellable: '매도 가능',
+  orderEarlySell: '중도 매도',
   orderRestingSellLock: '대기 매도 잠금',
   orderSellNone: '매도할 수 있는 계약이 없습니다.',
   // D13: 값은 보이고 주문 확인과 매도 진입만 끈다(오너 답 66-Q3). 계정 제한은 끝과 조치·신고 내역 링크.
@@ -4510,6 +4528,9 @@ export const copy = {
   orderReviewTitle: '주문 확인',
   orderEdit: '수정',
   orderSubmit: '주문 제출',
+  orderDisconnected: '실시간 연결이 없어 주문 제출을 잠시 멈췄습니다. 연결되면 직접 제출해 주세요.',
+  orderLastBookUpdate: '호가 마지막 갱신',
+  orderNoBookUpdate: '아직 갱신된 호가가 없습니다.',
   orderSubmitting: '접수 중',
   orderRecovering: '주문 결과를 다시 확인하는 중',
   orderRecheck: '다시 확인',

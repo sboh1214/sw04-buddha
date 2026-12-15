@@ -28,6 +28,7 @@ import {
 } from 'react';
 import { type Socket, io } from 'socket.io-client';
 import { type SessionIdentity } from '@/components/auth/session-cache-guard';
+import { ConnectionContext, type LiveConnection } from './connection';
 import { refreshMyMarketDisputeOnStatus } from '@/hooks/use-disputes';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
 import { BALANCE_HISTORY_KEYS, balanceHistoryRound } from '@/hooks/use-wallet';
@@ -367,6 +368,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    * does not have to wait a commit for an identity that is already known.
    */
   const [identity, setIdentity] = useState<SessionIdentity | undefined>(undefined);
+  const [connection, setConnection] = useState<LiveConnection | null>(null);
   if (answered !== undefined && answered !== identity) setIdentity(answered);
   // Built during render because a descendant's join effect runs BEFORE this component's effect
   // (effects fire child-first), so the registry has to exist by then. Never read here.
@@ -701,6 +703,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     socket.on('connect', () => {
       rooms.resubscribe();
+      setConnection({ identity, isConnected: () => socket.connected });
       if (bootstrapped.current) resnapshot();
       // The keys were just re-read: `online` reads them again from here on (ADR-0142 결정 2-21).
       // After `resnapshot()`, never before it: an `online` landing in between would read twice.
@@ -735,6 +738,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * own `disconnect()`, which runs after `removeAllListeners()`.
      */
     socket.on('disconnect', () => {
+      setConnection(null);
       if (bootstrapped.current && socket.active) setResnapshotOwed(queryClient, snapshotKeys);
     });
 
@@ -1197,5 +1201,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
   }, [identity, queryClient]);
 
-  return <RealtimeContext value={registry}>{children}</RealtimeContext>;
+  return (
+    <RealtimeContext value={registry}>
+      <ConnectionContext value={connection?.identity === identity ? connection : null}>
+        {children}
+      </ConnectionContext>
+    </RealtimeContext>
+  );
 }

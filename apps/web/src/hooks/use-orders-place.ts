@@ -93,6 +93,8 @@ export interface PlaceOrderRequest {
  */
 export function usePlaceOrder() {
   return useMutation({
+    // A press racing offline must never queue a POST for a later reconnect.
+    networkMode: 'always',
     retry: false,
     mutationFn: async ({
       marketId,

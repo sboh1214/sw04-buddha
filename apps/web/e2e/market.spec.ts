@@ -238,6 +238,7 @@ test.describe('시장 상세', () => {
       // restored input, a request kept — nor the panel itself, which waits for the session.
       for (const testId of [
         'order-panel',
+        'order-holdings',
         'order-sellable',
         'order-shortfall',
         'order-restored',
@@ -269,6 +270,7 @@ test.describe('시장 상세', () => {
     ] as const) {
       for (const testId of [
         'order-panel',
+        'order-holdings',
         'order-sellable',
         'order-sheet',
         'market-my-position',

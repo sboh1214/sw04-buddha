@@ -1,4 +1,4 @@
-import type { APIResponse, Page, Request, Route, WebSocketRoute } from '@playwright/test';
+import type { APIResponse, Locator, Page, Request, Route, WebSocketRoute } from '@playwright/test';
 import { type AdminMarket, type Order, formatCoin, parseCoinAmount } from '@buddha/shared';
 import { copy } from '../src/copy';
 import {
@@ -109,6 +109,16 @@ async function cuttableRealtime(page: Page, marketId: string) {
   };
 }
 
+async function expectSaleProceedsFirst(review: Locator, label: string, amount: string) {
+  const proceeds = review
+    .getByTestId('order-review-rows')
+    .locator(':scope > [data-testid]')
+    .first();
+  await expect(proceeds).toHaveAttribute('data-testid', 'order-review-pay');
+  await expect(proceeds.getByText(label, { exact: true })).toBeVisible();
+  await expect(proceeds.getByText(amount, { exact: true })).toBeVisible();
+}
+
 async function widthOf(admin: Parameters<typeof createOpenMarket>[0], marketId: string) {
   const market = await dataOf<AdminMarket>(await admin.get(`/api/v1/admin/markets/${marketId}`));
   if (market.priceProtectionTicks === null) throw new Error('no 가격 보호 폭: global-setup.ts');
@@ -116,6 +126,62 @@ async function widthOf(admin: Parameters<typeof createOpenMarket>[0], marketId: 
 }
 
 test.describe('주문 패널 (#66)', () => {
+  test('#463 첫 연결 전과 재연결 중에는 새 주문만 보류하고 자동 제출하지 않는다', async ({
+    admin,
+    page,
+  }) => {
+    const market = await createOpenMarket(admin);
+    await signUp(page, freshEmail());
+    const pending = (
+      await placeOrder(page.request, market.id, crypto.randomUUID(), {
+        side: 'buy',
+        outcome: 'YES',
+        qty: 1,
+        timeInForce: 'gtc',
+        limitPriceCoin: 12,
+      })
+    ).order;
+    const realtime = await cuttableRealtime(page, market.id);
+    // Keep ordinary HTTP available, including prices, order reads and cancels.
+    // Disable the polling transport as well as the WebSocket handshake.
+    await page.route(
+      (url) => url.searchParams.has('EIO') && url.searchParams.get('transport') === 'polling',
+      (route) => route.abort(),
+    );
+    await realtime.cut();
+    const sent = watchOrders(page, market.id);
+    await page.goto(`/markets/${market.slug}`);
+    const panel = await openPanel(page, 'YES');
+    const warning = panel.getByTestId('order-disconnected');
+    await expect(warning).toBeVisible();
+    await expect(panel.getByTestId('order-last-update')).toHaveText(/호가 마지막 갱신.*\d\d:\d\d/);
+    await fillOrder(panel, { kind: 'gtc', qty: 2, limit: 23 });
+    const review = await openReview(panel);
+    const submit = review.getByTestId('order-submit');
+    await expect(submit).toBeDisabled();
+    expect(sent.keys).toEqual([]);
+    realtime.restore();
+    await expect(submit).toBeEnabled({ timeout: 20_000 });
+    await expect(warning).toBeHidden();
+    expect(sent.keys).toEqual([]);
+    await realtime.cut();
+    await expect(submit).toBeDisabled();
+    await expect(warning).toBeVisible();
+    await review.getByTestId('order-review-edit').click();
+    await fillOrder(panel, { kind: 'gtc', qty: 3, limit: 24 });
+    await expect((await openReview(panel)).getByTestId('order-submit')).toBeDisabled();
+    // Same offline socket, independent authenticated HTTP cancellation.
+    await page.goto('/my/orders');
+    const row = page.getByTestId(`portfolio-order-${pending.id}`);
+    await row.getByTestId('order-row-cancel').click();
+    await page.getByTestId('order-cancel-confirm').click();
+    await expect(row).toHaveCount(0);
+    expect(sent.keys).toEqual([]);
+    expect(await ordersOn(page, market.id)).toMatchObject([
+      { id: pending.id, status: 'cancelled' },
+    ]);
+  });
+
   test('즉시 거래 네 경로와 금액·수량 매수: 확인 화면의 한도가 보내는 한도이고, 남은 수량은 취소되며, 두 번 눌러도 주문은 하나이며, 결과가 MY에 있다 @ac189-1 @ac189-11', async ({
     admin,
     browser,
@@ -173,8 +239,21 @@ test.describe('주문 패널 (#66)', () => {
       await expect(review.getByTestId('order-review-limit')).toContainText(
         `${buyLimit.toFixed(2)} Coin`,
       );
+      // #463: the price boundary, partial fill and cancellation describe the same frozen buy.
+      await expect(review.getByTestId('order-review-protection')).toHaveText(
+        copy.orderReviewProtectionBuy.replace('{price}', `${buyLimit.toFixed(2)} Coin`),
+      );
+      await expect(review.getByTestId('order-review-partial')).toContainText(
+        '요청한 2계약 중 지금은 1계약만 체결될 수 있습니다. 남은 1계약은 바로 취소됩니다.',
+      );
+      await expect(review.getByTestId('order-review-avg')).toContainText('60.00 Coin');
+      await expect(review.getByTestId('order-review-pay')).toContainText('60 Coin');
       // 66-Q1: on the expected fill, one contract.
+      await expect(review.getByTestId('order-review-payout-note')).toHaveText(
+        copy.orderReviewPayoutIoc,
+      );
       await expect(review.getByTestId('order-review-payout-win')).toContainText('100 Coin');
+      await expect(review.getByTestId('order-review-net')).toContainText('40 Coin');
       await expect(review.getByTestId('order-review-payout-void')).toContainText('합계 50 Coin');
       // Prices are Coin per contract: no probability anywhere in 확인.
       await expect(review).not.toContainText('%');
@@ -225,6 +304,7 @@ test.describe('주문 패널 (#66)', () => {
       review = await openReview(panel);
       await expect(review.getByTestId('order-review-size')).toContainText('100 Coin');
       await expect(review.getByTestId('order-review-unspent')).toContainText('40 Coin');
+      await expect(review.getByTestId('order-review-partial')).toHaveCount(0);
       await review.getByTestId('order-submit').click();
       result = panel.getByTestId('order-result');
       await expect(result).toHaveAttribute('data-status', 'filled');
@@ -237,16 +317,31 @@ test.describe('주문 패널 (#66)', () => {
 
       // --- YES 즉시 매도 1 against C's bid of 40: sent with 40 − the width, never 1.
       await panel.getByTestId('order-new').click();
-      panel = await openPanel(page, 'YES');
-      await fillOrder(panel, { side: 'sell', qty: 1 });
+      // #463: from a NO buy, the YES holding switches both choices without sending an order.
+      panel = await openPanel(page, 'NO');
+      await fillOrder(panel, { qty: 1 });
+      await expect(panel.getByTestId('order-holding-no')).toContainText('NO 보유 수량 1계약');
+      const sellYes = panel.getByTestId('order-holding-yes-sell');
+      await expect(sellYes).toBeEnabled();
+      await sellYes.press('Enter');
+      await expect(panel.getByTestId('order-side-sell')).toBeFocused();
+      await expect(panel.getByTestId('order-side-sell')).toHaveAttribute('aria-pressed', 'true');
+      await expect(panel.getByTestId('order-contract-yes')).toHaveAttribute('aria-pressed', 'true');
+      await expect(panel.getByTestId('order-qty')).toHaveValue('1');
+      await expect(panel.getByTestId('order-review')).toHaveCount(0);
+      expect(sent.bodies).toHaveLength(2);
       await expect(panel.getByTestId('order-sellable')).toContainText('매도 가능 1계약');
       review = await openReview(panel);
       const sellLimit = Math.max(1, 40 - width);
       await expect(review.getByTestId('order-review-limit')).toContainText(
         `${sellLimit.toFixed(2)} Coin`,
       );
+      await expect(review.getByTestId('order-review-protection')).toHaveText(
+        copy.orderReviewProtectionSell.replace('{price}', `${sellLimit.toFixed(2)} Coin`),
+      );
+      await expectSaleProceedsFirst(review, copy.orderReceive, '40 Coin');
       // No 최소 수령, no payout or VOID on a sell.
-      for (const row of ['min-receive', 'payout-win', 'net', 'payout-void']) {
+      for (const row of ['min-receive', 'payout-win', 'net', 'payout-void', 'payout-note']) {
         await expect(review.getByTestId(`order-review-${row}`), row).toHaveCount(0);
       }
       await review.getByTestId('order-submit').click();
@@ -432,7 +527,10 @@ test.describe('주문 패널 (#66)', () => {
       panel = await openPanel(page, 'NO');
       await fillOrder(panel, { side: 'sell', kind: 'gtc', qty: 1, limit: 90 });
       review = await openReview(panel);
+      await expectSaleProceedsFirst(review, copy.orderReceiveImmediate, '0 Coin');
       await expect(review.getByTestId('order-review-min-receive')).toContainText('90 Coin');
+      await expect(review.getByTestId('order-review-waiting')).toHaveText(copy.orderReviewWaiting);
+      await expect(review.getByTestId('order-review-partial')).toHaveCount(0);
       await review.getByTestId('order-submit').click();
       await expect(panel.getByTestId('order-result')).toHaveAttribute('data-status', 'open');
       expect(sent.bodies.at(-1)).toMatchObject({
@@ -464,6 +562,15 @@ test.describe('주문 패널 (#66)', () => {
       await expect(review.getByTestId('order-review-immediate-notice')).toContainText('1계약');
       await expect(review.getByTestId('order-review-immediate')).toContainText('1계약');
       await expect(review.getByTestId('order-review-resting')).toContainText('1계약');
+      await expect(review.getByTestId('order-review-partial')).toContainText(
+        '남은 1계약은 한도가격에 대기합니다.',
+      );
+      await expect(review.getByTestId('order-review-protection')).toHaveText(
+        copy.orderReviewLimitBuy.replace('{price}', '62.00 Coin'),
+      );
+      await expect(review.getByTestId('order-review-payout-note')).toHaveText(
+        copy.orderReviewPayoutGtc,
+      );
       // 60 now and 62 for the rest; the whole pays 200, so 순이익 is 200 − 122.
       await expect(review.getByTestId('order-review-pay-full')).toContainText('122 Coin');
       await expect(review.getByTestId('order-review-net')).toContainText('78 Coin');
@@ -483,6 +590,8 @@ test.describe('주문 패널 (#66)', () => {
       await expect(panel.getByTestId('order-result')).toHaveAttribute('data-status', 'open');
       await panel.getByTestId('order-new').click();
       panel = await openPanel(page, 'YES');
+      await expect(panel.getByTestId('order-holding-yes')).toContainText('YES 보유 수량 1계약');
+      await expect(panel.getByTestId('order-holding-yes-sell')).toBeDisabled();
       await panel.getByTestId('order-side-sell').click();
       await expect(panel.getByTestId('order-sellable')).toHaveText(
         '매도 가능 0계약(대기 매도 잠금 1계약)',
