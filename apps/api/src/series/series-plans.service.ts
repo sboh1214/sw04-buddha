@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { readCategorySelectability, readDraftCategories, schema, type Db } from '@buddha/db';
+import { koreanDateAt } from '@buddha/shared';
 import type {
   DecideSeriesPlanInputBody,
   RequestSeriesPlanBody,
@@ -8,7 +9,7 @@ import type {
   SeriesPlans,
   WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
@@ -31,6 +32,12 @@ const RECENT_MANUAL = 20;
 // A request may time out after 30s. Stop fast polling an abandoned
 // reservation without releasing its possible charge or replaying it.
 const RUN_WINDOW_MS = 5 * 60_000;
+
+// A full target day must remain. The final eligible date in the worker
+// is koreanDateAt(until - 24h), regardless of the time of day of the slot.
+function minimumUntil(now: Date) {
+  return new Date(koreanDateAt(now.getTime() + 86_400_000) + 'T00:00:00+09:00');
+}
 
 // Select plans before grouping their suggestions. The history limit applies to plans
 // and the presence of one undecided suggestion keeps every sibling visible.
@@ -86,7 +93,7 @@ async function readPlans(tx: Tx, viewer: string, where: SQL) {
           (status === 'running' &&
             startedAt &&
             now.getTime() - startedAt.getTime() >= RUN_WINDOW_MS) ||
-          (status === null && plan.until <= now)
+          (status === null && plan.until < minimumUntil(now))
             ? 'unavailable'
             : (status ?? (plan.themeId && !approvedTheme ? 'invalid_input' : 'queued')),
         ideas: [],
@@ -246,7 +253,7 @@ export class SeriesPlansService {
             inArray(plans.id, undecided),
             and(
               isNull(claudeRuns.status),
-              gt(plans.until, now),
+              gte(plans.until, minimumUntil(now)),
               or(isNull(plans.themeId), isNotNull(themes.id)),
             ),
             and(

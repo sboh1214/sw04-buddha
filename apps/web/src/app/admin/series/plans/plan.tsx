@@ -136,22 +136,9 @@ function Idea({
         </Link>
       ) : dismissed ? (
         <Badge alignSelf="start">{planText.dismissed}</Badge>
-      ) : current === 'create' && !eligible ? (
-        <>
-          <Text fontSize="sm">{planText.unavailable}</Text>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={close}
-            disabled={save.isPending}
-          >
-            {copy.cancel}
-          </Button>
-        </>
       ) : current === 'create' ? (
         <>
-          <Text fontSize="sm">{planText.draftHint}</Text>
+          <Text fontSize="sm">{eligible ? planText.draftHint : planText.unavailable}</Text>
           <RuleForm
             account={account}
             sources={sources}
@@ -165,6 +152,8 @@ function Idea({
                 suggestion,
                 themeId: plan.themeId,
                 themeName: targetTheme?.title ?? null,
+                unavailable: !eligible,
+                categoryName: categoryLabel(categories, suggestion.categoryId),
                 cancel: close,
               },
             }}

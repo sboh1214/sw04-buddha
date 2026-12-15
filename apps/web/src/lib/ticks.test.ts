@@ -461,6 +461,37 @@ describe('joinSeries', () => {
 });
 
 describe('tickRefreshInterval', () => {
+  it('counts distinct received IDs even if repeated prices remove interior chart points', () => {
+    const full = apply(
+      series(),
+      tick(TIME, 4200, 44),
+      trade('44', 42),
+      trade('43', 42),
+      trade('42', 42),
+      trade('43', 42),
+    );
+    expect(full.points.map((p) => p.fillId)).toEqual(['40', '41', '44']);
+    expect(tickRefreshInterval(full, 'all', 44)).toBe(LIVE_REFRESH_MS);
+    expect(tickRefreshInterval(joinSeries(full, series()), 'all', 44)).toBe(LIVE_REFRESH_MS);
+  });
+  it('never substitutes a newer trade for a lost execution from the last summary', () => {
+    const live = apply(series(), tick(TIME, 4200, 43), trade('44', 42));
+    expect(tickRefreshInterval(live, 'all', 43)).toBe(3_000);
+    const caught = apply(live, trade('42', 60), tick(TIME, 4200, 44));
+    expect(tickRefreshInterval(caught, 'all', 44)).toBe(LIVE_REFRESH_MS);
+  });
+  it('drops expired IDs when a live tail is joined to an empty intervening window', () => {
+    const live = apply(series(), tick(TIME, 4200, 42), tick('2026-09-07T04:00:00.000Z', 4500, 43));
+    const empty = series({
+      tradeCount: 42,
+      points: [],
+      from: NEXT,
+      to: '2026-09-07T03:00:00.000Z',
+    });
+    const joined = joinSeries(live, empty);
+    expect(joined.received).toEqual(['43']);
+    expect(tickRefreshInterval(joined, '1H', 43)).toBe(MINUTE);
+  });
   it('detects a missing interior trade after the cumulative count has advanced', () => {
     const jump = appendTickToSeries(series(), tick(TIME, 6000, 43))!;
     expect(tickRefreshInterval(jump, 'all', 43)).toBe(3_000);
@@ -471,7 +502,8 @@ describe('tickRefreshInterval', () => {
     expect(tickRefreshInterval(series(), '1H', 41)).toBe(MINUTE);
     expect(tickRefreshInterval(series(), '1D')).toBe(5 * MINUTE);
     expect(tickRefreshInterval(series(), 'all', 42)).toBe(3_000);
-    expect(tickRefreshInterval(series({ asOf: NEXT }), '1W', 42)).toBe(false);
+    expect(tickRefreshInterval(series({ asOf: NEXT }), '1W', 42)).toBe(3_000);
+    expect(tickRefreshInterval(series({ asOf: NEXT }), '1W', 41)).toBe(false);
     expect(tickRefreshInterval(undefined, '1H')).toBe(false);
   });
 });
