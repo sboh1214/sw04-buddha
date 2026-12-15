@@ -399,6 +399,9 @@ async function checkMarket(
     findings.push({ code: 'market_maker_account_missing', expected: 'present', actual: 'missing' });
   let yes = 0n,
     no = 0n;
+  // A restored position can lose its settled flag, but the permanent
+  // settlement still retires precisely this holder and outcome.
+  const retired = new Set(records.map((r) => `${r.userId}:${r.outcome}`));
   for (const p of holdings) {
     if (p.qty > 0 && closedOwners.has(p.userId))
       findings.push({
@@ -416,7 +419,10 @@ async function checkMarket(
       });
     if (p.outcome === 'YES') yes += BigInt(p.qty);
     else no += BigInt(p.qty);
-    if (p.settled && (p.qty !== 0 || p.costBasisCoin !== 0n))
+    if (
+      (p.qty !== 0 || p.costBasisCoin !== 0n || p.lockedQty !== 0) &&
+      (p.settled || retired.has(`${p.userId}:${p.outcome}`))
+    )
       findings.push({
         code: 'retired_position',
         expected: '0',
@@ -789,9 +795,12 @@ export async function selectDueMarketReconciliationIds(
             SELECT coalesce(sum(o.protected_limit_price::bigint*(o.qty-o.filled_qty)),0)
             FROM orders o WHERE o.market_id=m.id AND o.user_id=a.owner_id AND o.side='buy'
               AND o.status IN ('open','partially_filled')))))
+      -- Even a member bid with no market ledger entries or position
+      -- changes violates the settled market's empty-book requirement.
       OR EXISTS(SELECT 1 FROM orders o
-        WHERE o.market_id=m.id AND o.status IN ('open','partially_filled') AND NOT ${isHumanAccountSql(sql`o.user_id`)}
-          AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))
+        WHERE o.market_id=m.id AND o.status IN ('open','partially_filled')
+          AND (m.status='settled' OR (NOT ${isHumanAccountSql(sql`o.user_id`)}
+            AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))))
       -- Revisit each pre-0124 audit once, even before the first position
       -- revision. An explicit JSON null means this market was checked.
       OR NOT (r.facts ? 'positionRevision')

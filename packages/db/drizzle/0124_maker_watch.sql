@@ -233,21 +233,28 @@ CREATE TRIGGER maker_watch_fill AFTER INSERT ON fills
 -- for both immutable records: a canonical key alone proves no entitlement.
 CREATE FUNCTION maker_watch_payout() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+  excess boolean;
 BEGIN
-  IF EXISTS (SELECT 1 FROM ledger_entries e
+  WITH prior AS (
+    SELECT e.id,e.amount_coin FROM ledger_entries e
     WHERE e.type='SETTLEMENT_PAYOUT' AND e.market_id=NEW.market_id
       AND e.to_account_id=NEW.to_account_id AND e.id<>NEW.id
       -- Attribute one incident to each extra credit, even when two
       -- unbound credits arrive in the same transaction.
       AND (e.id<NEW.id OR NOT market_maker_control_current_write(e.xmin))
-      AND NOT EXISTS (
-        SELECT 1 FROM position_settlements a
-        JOIN position_settlements b ON b.market_id=a.market_id AND b.user_id=a.user_id
-          AND b.outcome<>a.outcome AND b.judgement_version IS NOT DISTINCT FROM a.judgement_version
-        WHERE a.market_id=NEW.market_id AND a.ledger_entry_id=e.id AND b.ledger_entry_id=NEW.id
-          AND a.result='VOID' AND b.result='VOID'
-          AND a.qty::bigint*50=e.amount_coin AND b.qty::bigint*50=NEW.amount_coin
-      )) THEN
+  )
+  -- Recognize the valid second claim against the full set of earlier
+  -- credits. An intervening excess credit is an incident only once.
+  SELECT EXISTS (SELECT 1 FROM prior) AND NOT EXISTS (
+    SELECT 1 FROM prior e JOIN position_settlements a ON a.ledger_entry_id=e.id
+    JOIN position_settlements b ON b.market_id=a.market_id AND b.user_id=a.user_id
+      AND b.outcome<>a.outcome AND b.judgement_version IS NOT DISTINCT FROM a.judgement_version
+    WHERE a.market_id=NEW.market_id AND b.ledger_entry_id=NEW.id
+      AND a.result='VOID' AND b.result='VOID'
+      AND a.qty::bigint*50=e.amount_coin AND b.qty::bigint*50=NEW.amount_coin
+  ) INTO excess;
+  IF excess THEN
     INSERT INTO maker_watch_evidence(market_id,kind,record_id)
       VALUES (NEW.market_id,'duplicatePayout',NEW.id);
   END IF;
@@ -431,8 +438,11 @@ WITH live AS (
   SELECT market_id,'empty_position_cost',user_id||':'||outcome::text,cost_basis_coin::text
     FROM positions WHERE qty=0 AND cost_basis_coin<>0
   UNION ALL
-  SELECT market_id,'retired_position',user_id||':'||outcome::text,qty::text
-    FROM positions WHERE settled AND (qty<>0 OR cost_basis_coin<>0 OR locked_qty<>0)
+  -- A restored snapshot may also have rolled back the settled flag.
+  SELECT p.market_id,'retired_position',p.user_id||':'||p.outcome::text,p.qty::text
+    FROM positions p WHERE (p.qty<>0 OR p.cost_basis_coin<>0 OR p.locked_qty<>0)
+      AND (p.settled OR EXISTS (SELECT 1 FROM position_settlements s
+        WHERE s.market_id=p.market_id AND s.user_id=p.user_id AND s.outcome=p.outcome))
   UNION ALL
   SELECT m.id,v.code,'',v.delta::text FROM markets m
     LEFT JOIN claims c ON c.market_id=m.id
