@@ -14,12 +14,15 @@ import {
   type IntakeMatchPreparation,
   type OrderTerms,
 } from '../orders.js';
+import type { MarketMakerPlanInput } from './m15-rules.js';
+import { protectionAllowance } from './protection.js';
 import {
   assertBotBook,
   assertLossLimits,
   checkBotOrder,
   maxBotFillQtyFromReservedPnl,
   orderPnlDelta,
+  quoteDirectionOf,
   RESULT_SCENARIOS,
   resultPnl,
   type BotBook,
@@ -28,6 +31,7 @@ import {
   type ByResult,
   type LiveBotOrder,
   type LossLimits,
+  type QuoteDirection,
 } from './risk.js';
 
 /** A single market's snapshot; no stage settings or lifecycle configuration are needed. */
@@ -36,6 +40,9 @@ export interface BotMatchSnapshot {
   readonly limits: LossLimits;
   /** All locked bot remainders, including quotes already excluded from matching (#424). */
   readonly liveOrders?: readonly LiveBotOrder[];
+  /** #417. Only a protected, marked market restricts fills to decreasing supply. */
+  readonly decreaseOnly?: boolean;
+  readonly supplyCaps?: MarketMakerPlanInput['supplyCaps'];
 }
 
 /** Internal only: cancel this remainder after its optional fill, in matcher encounter order. */
@@ -88,6 +95,7 @@ class BotProjection implements BotMatchRiskPolicy {
   readonly cancellations: BotRiskCancellation[] = [];
   readonly orders = new Map<string, BotOrder>();
   private readonly reserved = { YES: 0n, NO: 0n, VOID: 0n };
+  private readonly protection?: { direction: QuoteDirection | null; room: bigint };
   private readonly snapshot: BotMatchSnapshot;
 
   constructor(book: readonly BookOrder[], snapshot: BotMatchSnapshot) {
@@ -95,6 +103,10 @@ class BotProjection implements BotMatchRiskPolicy {
     assertLossLimits(snapshot.limits);
     this.snapshot = snapshot;
     this.book = { ...snapshot.book };
+    if (snapshot.decreaseOnly) {
+      const { direction, qty } = protectionAllowance(this.book, snapshot.supplyCaps ?? null);
+      this.protection = { direction, room: BigInt(qty) };
+    }
     for (const order of book) {
       if (order.owner.human) continue;
       if (this.orders.has(order.id)) throw new RangeError('Duplicate bot order id');
@@ -114,6 +126,20 @@ class BotProjection implements BotMatchRiskPolicy {
   private addReservation(order: BotOrder, sign: bigint): void {
     const amount = adverse(order);
     for (const result of RESULT_SCENARIOS) this.reserved[result] += sign * amount[result];
+    if (this.protection?.direction === quoteDirectionOf(order)) {
+      this.protection.room -= sign * BigInt(order.qty);
+    }
+  }
+
+  // Through neutral every valid price on this direction improves the worst holdings
+  // result (#411, VOID included). Count each live remainder once, even if it is behind
+  // us in price/time priority. Only the resting order being evaluated can use its share.
+  private protectedQty(order: BotOrder, resting: boolean): number {
+    if (!this.protection) return order.qty;
+    if (this.protection.direction !== quoteDirectionOf(order)) return 0;
+    const qty = BigInt(order.qty);
+    const room = this.protection.room + (resting ? qty : 0n);
+    return room <= 0n ? 0 : room >= qty ? order.qty : Number(room);
   }
 
   private requireOrder(id: string): BotOrder {
@@ -134,7 +160,7 @@ class BotProjection implements BotMatchRiskPolicy {
     return maxBotFillQtyFromReservedPnl(
       base,
       current,
-      current.qty,
+      this.protectedQty(current, true),
       this.snapshot.limits,
       CONTRACT_TERMS,
     );
@@ -149,6 +175,7 @@ class BotProjection implements BotMatchRiskPolicy {
       CONTRACT_TERMS,
     );
     if (result !== 'ok') throw new BotAdmissionRefusal(result);
+    if (this.protectedQty(order, false) < order.qty) throw new BotAdmissionRefusal('loss_limit');
   }
 
   checkBudget(budget: bigint): void {
@@ -162,6 +189,9 @@ class BotProjection implements BotMatchRiskPolicy {
   }
 
   private apply(order: BotOrder): void {
+    // A cancellation returns room. A fill spends it for this walk, including successive
+    // budget fills, so the same decrease allowance cannot be used again at another price.
+    if (this.protection) this.protection.room -= BigInt(order.qty);
     const direction = order.side === 'buy' ? 1 : -1;
     this.book = {
       ...this.book,

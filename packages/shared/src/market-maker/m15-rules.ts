@@ -1,5 +1,6 @@
 import type { ContractTerms } from '../contract.js';
 import { quoteLadder, type LadderSettings, type QuoteLadder } from './ladder.js';
+import { protectionAllowance } from './protection.js';
 import {
   planBotQuotes,
   type BotBook,
@@ -53,6 +54,8 @@ export interface MarketMakerPlanInput {
   /** #414. A marked market's global allowance, covering holdings and pending
    * cancels. Applied only to final placement, never to stage calculation. */
   readonly maxReservedLossCoin?: bigint;
+  /** #417. A marked market in protection posts only decreasing orders, caps or not. */
+  readonly decreaseOnly?: boolean;
 }
 
 export interface MarketMakerPlan {
@@ -83,6 +86,10 @@ export function planMarketMakerQuotes(input: MarketMakerPlanInput): MarketMakerP
   const { settings, book, liveOrders, limits, terms, m15Rules, supplyCaps } = input;
   const d = book.noQty - book.yesQty;
   const allowance = m15Rules ? input.maxReservedLossCoin : undefined;
+  const protection =
+    m15Rules && input.decreaseOnly === true
+      ? protectionAllowance(book, supplyCaps ?? null)
+      : undefined;
   if (m15Rules && supplyCaps) {
     const ladder = quoteLadder(d, cappedLadderSettings(settings, supplyCaps), terms);
     const { plannedWorstLoss, ...plan } = planCappedBotQuotes(
@@ -95,12 +102,22 @@ export function planMarketMakerQuotes(input: MarketMakerPlanInput): MarketMakerP
       terms,
       input.usePlannedRisk === true,
       allowance,
+      protection,
     );
     return plannedWorstLoss === undefined ? { ladder, plan } : { ladder, plan, plannedWorstLoss };
   }
   const ladder = quoteLadder(d, settings, terms);
   return {
     ladder,
-    plan: planBotQuotes(ladder, book, liveOrders, settings.quantity, limits, terms, allowance),
+    plan: planBotQuotes(
+      ladder,
+      book,
+      liveOrders,
+      settings.quantity,
+      limits,
+      terms,
+      allowance,
+      protection,
+    ),
   };
 }

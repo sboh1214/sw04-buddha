@@ -820,6 +820,13 @@
       "when": 1797341283329,
       "tag": "0116_market_maker_loss_budget",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1797342385377,
+      "tag": "0117_market_maker_protection_events",
+      "breakpoints": true
     }
   ]
 }

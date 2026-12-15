@@ -13,6 +13,7 @@
 --                   market_judgements, market_judgement_delays, ledger_accounts, fills, position_settlements, reconciliation_results,
 --                   reconciliation_recoveries, market_conflict_declarations, market_liquidity_versions, treasury_issuances,
 --                   market_maker_allocations, market_maker_runs, market_maker_recalls, market_maker_controls, fill_classifications,
+--                   market_maker_loss_budget_events, market_maker_protection_events,
 --                   fill_realizations, regrants,
 --                   market_judgement_incidents, judgement_compensations,
 --                   market_validation_runs): INSERT/SELECT only;
@@ -60,7 +61,7 @@
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108, 0109, 0110, 0111, 0112, 0113, 0115),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108, 0109, 0110, 0111, 0112, 0113, 0115, 0116, 0117),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -208,4 +209,5 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- 0115 (#414: market_maker_reservations: DELETE). The cycle upserts under the market lock.
 -- Only source changes discard a reservation, via the owner’s trigger.
 -- 0116 (#415: market_maker_loss_budget_events: UPDATE, DELETE). Stop and release history.
+-- 0117 (#417: market_maker_protection_events: UPDATE, DELETE). Protection entry history.
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

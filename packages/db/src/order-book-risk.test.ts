@@ -9,7 +9,7 @@ import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { recordMarketMakerRun, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readHoldings, readMarketTradingFacts, readPublicBookSnapshot } from './order-book.js';
 import { readPublicBestAsks } from './public-best-asks.js';
-import { balances, ledgerEntries, orders } from './schema/index.js';
+import { balances, ledgerEntries, marketMakerProtectionEvents, orders } from './schema/index.js';
 import {
   createConfiguredOpenMarket,
   createMarket,
@@ -174,6 +174,50 @@ describe.skipIf(!hasTestDb())('public MM risk snapshot (#128)', () => {
       'Market maker risk snapshot is inconsistent',
     );
     expect(await written()).toEqual(before);
+  });
+
+  it('keeps protected cards and depth on the same executable orders in a mixed batch (#417)', async () => {
+    const { marketId: unmarked } = await setup();
+    const { market } = await createOpenedMarket(t.db, {
+      m15Rules: true,
+      priceProtectionTicks: 98,
+      liquiditySettings: { ...SETTINGS, budgetCoin: 10_000n, maxLossCoin: 5_000n, b: 100_000 },
+    });
+    const marketId = market.id;
+    await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
+    const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
+    expect(
+      await placeTestOrder(t.db, {
+        marketId,
+        ownerId,
+        outcome: 'NO',
+        side: 'buy',
+        limitPriceCoin: 30,
+        qty: 2,
+      }),
+    ).toMatchObject({ kind: 'placed', order: { filledQty: 0 } });
+    const ids = [marketId, unmarked];
+    const before = await readPublicBestAsks(t.db, ids);
+    expect(before.get(marketId)?.yes).toBeLessThan(70);
+    expect(before.get(unmarked)).toEqual({ yes: 60, no: null });
+    // Leave stale orders in this fixture so the read guard must stand on
+    // its own. A neutral bot may no longer fill either side under protection.
+    await t.db.insert(marketMakerProtectionEvents).values({
+      marketId,
+      state: 'protected',
+      reason: 'directional_flow',
+      liquidityVersion: 1,
+      controlGeneration: 1n,
+    });
+    const untouched = await written();
+    await snapshot(async (tx) => {
+      const { book, risk } = await readPublicBookSnapshot(tx, marketId);
+      expect(bookDepth(book, risk)[0]!.asks).toEqual([{ priceCoin: 70, qty: 2 }]);
+      const after = await readPublicBestAsks(tx, ids);
+      expect(after.get(marketId)).toEqual({ yes: 70, no: null });
+      expect(after.get(unmarked)).toEqual(before.get(unmarked));
+    });
+    expect(await written()).toEqual(untouched);
   });
 
   it('omits stopped bot orders before cleanup and quotes the same human fill as intake', async () => {

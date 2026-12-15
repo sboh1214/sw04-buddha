@@ -1,5 +1,11 @@
-import { type MarketSummary, marketTradingRejectReason, executableRiskLine } from '@buddha/shared';
-import { and, asc, eq, inArray, not, sql } from 'drizzle-orm';
+import {
+  type MarketSummary,
+  marketTradingRejectReason,
+  executableRiskLine,
+  runsM15Rules,
+  supplyCapsOf,
+} from '@buddha/shared';
+import { and, asc, desc, eq, inArray, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { isMarketMakerRow } from './account-types.js';
 import type { Db } from './client.js';
@@ -11,6 +17,7 @@ import {
   balances,
   ledgerAccounts,
   marketLiquidityVersions,
+  marketMakerProtectionEvents as events,
   marketMakerRuntime,
   markets,
   positions,
@@ -46,6 +53,14 @@ export async function readPublicBestAsks(
   const no = alias(positions, 'card_no');
   const config = marketLiquidityVersions;
   const funds = ledgerAccounts;
+  // #417. Protection survives a new control version. Read the latest event
+  // per requested market, with the caps of its current version below.
+  const protection = reader
+    .selectDistinctOn([events.marketId], { marketId: events.marketId, state: events.state })
+    .from(events)
+    .where(inArray(events.marketId, ids))
+    .orderBy(asc(events.marketId), desc(events.id))
+    .as('card_protection');
 
   const rows = await reader
     .with(live)
@@ -62,7 +77,14 @@ export async function readPublicBestAsks(
       humanYes: human.yes,
       humanNo: human.no,
       enabled: marketMakerRuntime.desiredEnabled,
-      config: { version: config.version, maxLossCoin: config.maxLossCoin },
+      protectionState: protection.state,
+      config: {
+        version: config.version,
+        maxLossCoin: config.maxLossCoin,
+        m15Rules: config.m15Rules,
+        supplyIncreaseCap: config.supplyIncreaseCap,
+        supplyDecreaseCap: config.supplyDecreaseCap,
+      },
       ownerId: maker.id,
       funds: { id: funds.id, ownerId: funds.ownerId },
       balance: {
@@ -82,6 +104,7 @@ export async function readPublicBestAsks(
       config,
       and(eq(config.marketId, markets.id), eq(config.version, markets.currentLiquidityVersion)),
     )
+    .leftJoin(protection, eq(protection.marketId, config.marketId))
     .leftJoin(maker, isMarketMakerRow(maker))
     .leftJoin(funds, and(eq(funds.marketId, markets.id), eq(funds.kind, 'market_maker_funds')))
     .leftJoin(balances, eq(balances.accountId, funds.id))
@@ -123,6 +146,9 @@ export async function readPublicBestAsks(
       marketId,
       book: raw,
       config: assets.config,
+      ...(assets.config && runsM15Rules(assets.config) && assets.protectionState === 'protected'
+        ? { decreaseOnly: true, supplyCaps: supplyCapsOf(assets.config) }
+        : {}),
       ownerId: assets.ownerId,
       funds: assets.funds,
       holdings: () => [assets.yes, assets.no].filter((holding) => holding !== null),

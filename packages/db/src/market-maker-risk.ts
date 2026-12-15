@@ -1,5 +1,12 @@
-import type { BookOrder, BotBook, LiveBotOrder } from '@buddha/shared';
-import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import {
+  runsM15Rules,
+  supplyCapsOf,
+  type SupplyCaps,
+  type BookOrder,
+  type BotBook,
+  type LiveBotOrder,
+} from '@buddha/shared';
+import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { marketMakerAccountId } from './account-types.js';
@@ -7,7 +14,13 @@ import { findLedgerAccount } from './ledger.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { readLiveBook } from './orders.js';
 import type * as schema from './schema/index.js';
-import { balances, ledgerAccounts, ledgerEntries, positions } from './schema/index.js';
+import {
+  balances,
+  ledgerAccounts,
+  ledgerEntries,
+  positions,
+  marketMakerProtectionEvents,
+} from './schema/index.js';
 
 /** Both a pooled reader and a read-only transaction; no write/lock capability is required. */
 type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
@@ -36,6 +49,8 @@ export type MarketMakerRiskSnapshot =
       /** Admission needs L alone; stage thresholds must never be invented here. */
       limits: { maxLoss: bigint };
       liveOrders: LiveBotOrder[];
+      decreaseOnly?: boolean;
+      supplyCaps?: SupplyCaps | null;
     }
   | { kind: 'unavailable'; marketId: string; reason: MarketMakerRiskUnavailable }
   | { kind: 'inconsistent'; marketId: string; reason: MarketMakerRiskInconsistency };
@@ -57,12 +72,23 @@ export async function readMarketMakerRiskSnapshot(
   liveBook?: readonly BookOrder[],
 ): Promise<MarketMakerRiskSnapshot> {
   const config = await readMarketMakerConfig(reader, marketId);
+  const [latest] = runsM15Rules(config)
+    ? await reader
+        .select({ state: marketMakerProtectionEvents.state })
+        .from(marketMakerProtectionEvents)
+        .where(eq(marketMakerProtectionEvents.marketId, marketId))
+        .orderBy(desc(marketMakerProtectionEvents.id))
+        .limit(1)
+    : [];
   const ownerId = await marketMakerAccountId(reader);
   const funds = await findLedgerAccount(reader, { kind: 'market_maker_funds', marketId });
   const book = liveBook ?? (await readLiveBook(reader, marketId));
   return marketMakerRiskOf({
     marketId,
     config,
+    ...(config && latest?.state === 'protected'
+      ? { decreaseOnly: true, supplyCaps: supplyCapsOf(config) }
+      : {}),
     ownerId,
     funds,
     book,
@@ -86,6 +112,8 @@ type Loaded<T> = T | PromiseLike<T>;
  * Single-market reads remain lazy: a failed lock check never reads capital. */
 export async function marketMakerRiskOf(input: {
   marketId: string;
+  decreaseOnly?: boolean;
+  supplyCaps?: SupplyCaps | null;
   config: { version: number; maxLossCoin: bigint } | null;
   ownerId: string | null;
   funds: { id: number; ownerId: string | null } | null;
@@ -103,6 +131,7 @@ export async function marketMakerRiskOf(input: {
   return {
     ...assets,
     configVersion: input.config.version,
+    ...(input.decreaseOnly ? { decreaseOnly: true, supplyCaps: input.supplyCaps ?? null } : {}),
     limits: { maxLoss: input.config.maxLossCoin },
     book: assets.book(await input.capital()),
   };
