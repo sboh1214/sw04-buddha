@@ -1,10 +1,11 @@
 import { ChakraProvider } from '@chakra-ui/react';
-import { MARKET_LIQUIDITY_DEFAULT_SETTINGS } from '@buddha/shared';
+import { MARKET_LIQUIDITY_DEFAULT_SETTINGS, type LiquidityPreset } from '@buddha/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
+import { liquidityPresetsKey } from '@/hooks/use-liquidity-presets';
 import { ApiError, type ReleaseSetting } from '@/lib/api';
 import { byTestId } from '@/test/render';
 import { system } from '@/theme/system';
@@ -25,6 +26,26 @@ const empty = {
   id: 'market-a',
   status: 'draft' as const,
   liquidity: { current: null, openedVersion: null, history: [] },
+};
+const standard: LiquidityPreset = {
+  id: 'standard',
+  version: 4,
+  name: '표준',
+  standard: true,
+  archived: false,
+  createdAt: null,
+  createdBy: null,
+  reason: '출시 설정 표준값',
+  settings: {
+    budgetCoin: '12345',
+    maxLossCoin: null,
+    b: null,
+    quantity: null,
+    levels: null,
+    safetyTicks: null,
+    supplyCaps: null,
+    trialCap: null,
+  },
 };
 const defaults: ReleaseSetting[] = Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map(
   (definition) => ({
@@ -57,6 +78,7 @@ function clientFor(operator = 'admin-a') {
     defaultOptions: { queries: { retry: false, retryOnMount: false } },
   });
   client.setQueryData(['me'], { id: operator });
+  client.setQueryData(liquidityPresetsKey(operator), [standard]);
   return client;
 }
 describe('first liquidity form suggestions', () => {
@@ -70,6 +92,37 @@ describe('first liquidity form suggestions', () => {
       expect(byTestId(html, 'market-liquidity-default-budgetCoin')?.text).toContain('시험값');
       expect(html).toContain(copy.marketLiquidityDefaultsHint);
       expect(byTestId(html, 'confirm')?.attributes).toHaveProperty('disabled');
+    } finally {
+      client.clear();
+    }
+  });
+  it('waits for the selected revision and never fills a withdrawn value from an older approved response', () => {
+    const client = clientFor();
+    try {
+      client.setQueryData(
+        liquidityDefaultsKey('admin-a'),
+        defaults.map((row) => ({ ...row, status: 'approved', value: row.value ?? 3 })),
+      );
+      const key = liquidityPresetsKey('admin-a');
+      client.removeQueries({ queryKey: key });
+      const waiting = draw(client);
+      expect(byTestId(waiting, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('');
+      expect(byTestId(waiting, 'market-liquidity-input-budgetCoin')?.attributes).toHaveProperty(
+        'disabled',
+      );
+      client.setQueryData(key, [
+        {
+          ...standard,
+          version: 5,
+          settings: { ...standard.settings, budgetCoin: null, levels: 3, quantity: 4 },
+        },
+      ]);
+      const html = draw(client);
+      expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('');
+      expect(byTestId(html, 'market-liquidity-default-budgetCoin')).toBeUndefined();
+      expect(byTestId(html, 'market-liquidity-input-quantity')?.attributes.value).toBe('4');
+      expect(byTestId(html, 'market-liquidity-default-quantity')).toBeUndefined();
+      expect(byTestId(html, 'market-liquidity-default-levels')).toBeDefined();
     } finally {
       client.clear();
     }

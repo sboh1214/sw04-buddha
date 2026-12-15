@@ -1,5 +1,6 @@
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  type LiquidityPreset,
   ORDER_ACCEPTING_SETTING,
   START_COIN_SETTING,
 } from '@buddha/shared';
@@ -11,6 +12,7 @@ import {
   seedOpeningReviewsKey,
   seedOpeningSummaryKey,
 } from '@/hooks/use-admin-seed-opening';
+import { liquidityPresetsKey } from '@/hooks/use-liquidity-presets';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { treasuryBalanceKey } from '@/hooks/use-treasury';
 import {
@@ -145,6 +147,27 @@ const settings: ReleaseSetting[] = [
   setting(MARKET_LIQUIDITY_DEFAULT_SETTINGS.budgetCoin.key, 'test', '10000'),
 ];
 
+const standard: LiquidityPreset = {
+  id: 'standard',
+  version: 3,
+  name: '표준',
+  standard: true,
+  archived: false,
+  createdAt: null,
+  createdBy: null,
+  reason: '출시 설정 표준값',
+  settings: {
+    budgetCoin: '10000',
+    maxLossCoin: null,
+    b: null,
+    quantity: null,
+    levels: null,
+    safetyTicks: null,
+    supplyCaps: null,
+    trialCap: null,
+  },
+};
+
 const treasury: AdminTreasury = {
   accountId: '1',
   status: 'ready',
@@ -177,6 +200,7 @@ const drawn = (
       [seedOpeningCandidatesKey('close_soon', undefined), [soon]],
       [seedOpeningReviewsKey(BATCH), reviews],
       [['admin', 'release-settings', 'list'], settings],
+      ...(operator === null ? [] : [[liquidityPresetsKey(operator), [standard]] as const]),
       ...(options.treasury === null
         ? []
         : [[treasuryBalanceKey, options.treasury ?? treasury] as const]),
@@ -369,6 +393,24 @@ describe('AdminSeedOpening', () => {
     expect(html).not.toContain(copy.marketLiquidityM15RulesHint);
     // #411 (ADR-0235): the 공급 상한 hint only once the 표시 is checked (e2e seed-opening checks it).
     expect(byTestId(html, 'seed-opening-prepare-supply-caps-hint')).toBeUndefined();
+  });
+
+  it('uses the pinned standard for the first batch even when the release list has older suggestions', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: (client) =>
+        client.setQueryData(liquidityPresetsKey(OTHER.id), [
+          {
+            ...standard,
+            version: 4,
+            settings: { ...standard.settings, budgetCoin: null, quantity: 8 },
+          },
+        ]),
+    });
+    expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('');
+    expect(byTestId(html, 'market-liquidity-default-budgetCoin')).toBeUndefined();
+    expect(byTestId(html, 'market-liquidity-input-quantity')?.attributes.value).toBe('8');
+    expect(byTestId(html, 'seed-opening-treasury-short')).toBeUndefined();
+    expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
   });
 
   it('waits for `GET /me` before anything can be pressed', () => {

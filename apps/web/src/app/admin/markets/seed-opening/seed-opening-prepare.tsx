@@ -129,11 +129,9 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
   const [confirming, setConfirming] = useHeldForOperator<true>();
   const [local, setLocal] = useState(() => defaultOpenAtLocal(Date.now()));
   const [form, setForm] = useState<LiquidityInitialForm | null>(null);
-  // The first answer of the settings pins the form; a later read never replaces what was typed. A
-  // failed read leaves every field blank to type in.
-  if (form === null && (defaults.isSuccess || defaults.isError)) {
-    setForm(liquidityInitialForm(null, defaults.data ?? []));
-  }
+  // Only the selected revision can supply a value. Later reads never replace edits.
+  const labels = defaults.isSuccess ? defaults.data : undefined;
+  if (form === null && selected && !defaults.isPending) setForm(presetForm(selected, labels));
   // #410 (ADR-0232; ADR-0215 I-13 2): unchecked unless the admin checks it.
   const [m15Rules, setM15Rules] = useState(false);
   const [reasonText, setReasonText] = useState('');
@@ -323,7 +321,7 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
                 m15Rules={m15Rules}
                 disabled={running || confirming !== null}
                 testId="seed-opening-preset"
-                apply={(row) => setForm(presetForm(row, defaults.data))}
+                apply={(row) => setForm(presetForm(row, labels))}
               />
               {form !== null && selected?.standard !== false && (
                 <LiquidityDefaultNotice sources={form.sources} />

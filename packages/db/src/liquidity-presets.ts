@@ -151,7 +151,7 @@ export async function resolveLiquidityPreset(
 }
 
 /** The caller has checked the expected account and owns the transaction.
- * Every mutation, including archive, is a new permanent audit row. */
+ * Each new version, including archive, appends a matching admin_actions row in 0125. */
 export async function changeLiquidityPreset(
   tx: Writer,
   actorId: string,

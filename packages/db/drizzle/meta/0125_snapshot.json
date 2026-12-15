@@ -168,6 +168,28 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "admin_actions_liquidity_preset_version_idx": {
+          "name": "admin_actions_liquidity_preset_version_idx",
+          "columns": [
+            {
+              "expression": "target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(\"payload\"->>'version')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"admin_actions\".\"type\" = 'liquidity_preset_change'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {

@@ -81,15 +81,17 @@ interface Action {
 function PresetDialog({
   operator,
   request,
-  heads,
+  list,
   close,
 }: {
   operator: string;
   request: Action;
-  heads: readonly LiquidityPreset[];
+  list: ReturnType<typeof useLiquidityPresets>;
   close: () => void;
 }) {
   const { action, base } = request;
+  const { heads, retry, refreshing } = list;
+  const unavailable = !heads.some((row) => row.standard);
   const [name, setName] = useState('');
   const [text, setText] = useState(() => presetTexts(base.settings));
   const [capText, setCapText] = useState(() => presetCapsText(base.settings));
@@ -113,6 +115,10 @@ function PresetDialog({
       close();
       toaster.create({ type: 'error', title: copy.sessionChanged });
     },
+    (error) => {
+      close();
+      toaster.create({ type: 'error', title: writeFailure(error) ?? copy.adminOnly });
+    },
   );
   const pending = mutation.isPending;
   return (
@@ -128,13 +134,25 @@ function PresetDialog({
       }
       confirmLabel={TITLE[action]}
       pending={pending}
-      confirmDisabled={pending || !body}
-      refusal={refusal ?? writeFailure(mutation.error)}
+      confirmDisabled={pending || unavailable || !body}
+      refusal={unavailable ? copy.liquidityPresetFailed : (refusal ?? writeFailure(mutation.error))}
       onClose={close}
       onConfirm={() => {
-        if (!pending && body) mutation.mutate(body);
+        if (!pending && !unavailable && body) mutation.mutate(body);
       }}
     >
+      {unavailable && (
+        <Button
+          type="button"
+          size="sm"
+          alignSelf="start"
+          disabled={refreshing || pending}
+          data-testid="liquidity-preset-dialog-retry"
+          onClick={() => void retry()}
+        >
+          {copy.retry}
+        </Button>
+      )}
       {action === 'create' ? (
         <Field.Root required invalid={nameInvalid && name !== ''}>
           <Field.Label>{copy.liquidityPresetName}</Field.Label>
@@ -195,7 +213,11 @@ function PresetDialog({
 export function LiquidityPresets() {
   const operator = useOperatorId();
   const [request, hold] = useHeldForOperator<Action>();
-  const { items, heads, pending, refreshing, retry } = useLiquidityPresets();
+  const list = useLiquidityPresets();
+  const { items, heads, pending, refreshing, retry, denied } = list;
+  // Preserve the mounted editor while transport recovers. A refusal,
+  // like a change of operator, permanently discards this request.
+  if (denied && request) hold(null);
   const standard = heads.find((row) => row.standard);
   return (
     <Card.Root id="liquidity-presets" data-testid="liquidity-presets">
@@ -276,11 +298,11 @@ export function LiquidityPresets() {
             </Stack>
           ))
         )}
-        {operator && request && heads.length > 0 && (
+        {operator && request && !denied && (
           <PresetDialog
             operator={operator}
             request={request}
-            heads={heads}
+            list={list}
             close={() => hold(null)}
           />
         )}

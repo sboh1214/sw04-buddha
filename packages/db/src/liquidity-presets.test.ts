@@ -10,7 +10,12 @@ import {
   readLiquidityPresetPins,
 } from './liquidity-presets.js';
 import { readMarketMakerConfig, setMarketLiquidity } from './market-liquidity.js';
-import { liquidityPresetVersions, marketLiquidityVersions, markets } from './schema/index.js';
+import {
+  adminActions,
+  liquidityPresetVersions,
+  marketLiquidityVersions,
+  markets,
+} from './schema/index.js';
 import {
   createMarket,
   createUser,
@@ -56,6 +61,12 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
   const change = (body: Change, actor = adminId) =>
     t.db.transaction((tx) => changeLiquidityPreset(tx, actor, body));
   const create = (name = '기본 A') => change({ action: 'create', name, settings, reason });
+  const audit = () =>
+    t.db
+      .select()
+      .from(adminActions)
+      .where(eq(adminActions.type, 'liquidity_preset_change'))
+      .orderBy(sql`(${adminActions.payload}->>'version')::integer`);
   const save = (
     baseVersion: number | null,
     preset?: LiquidityPresetRef,
@@ -121,6 +132,45 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
     expect([...pins.values()].map((p) => p.deviated)).toEqual([false, false]);
     expect(await readMarketMakerConfig(t.db, marketId)).toEqual(v2);
     expect((await t.db.select().from(markets))[0]!.contentVersion).toBe(3);
+    expect(await audit()).toEqual([]);
+  });
+
+  it('records exactly one matching audit in the revision transaction or rolls back both', async () => {
+    const rejected = () =>
+      t.db.transaction(async (tx) => {
+        await changeLiquidityPreset(tx, adminId, {
+          action: 'create',
+          name: '기본 A',
+          settings,
+          reason,
+        });
+        const [entry] = await tx
+          .select()
+          .from(adminActions)
+          .where(eq(adminActions.type, 'liquidity_preset_change'));
+        expect(entry).toBeDefined();
+        await tx.insert(adminActions).values({ ...entry!, id: randomUUID() });
+      });
+    await expect(rejected()).rejects.toMatchObject({
+      cause: { code: '23505', constraint: 'admin_actions_liquidity_preset_version_idx' },
+    });
+    expect(await t.db.select().from(liquidityPresetVersions)).toEqual([]);
+    expect(await audit()).toEqual([]);
+
+    const v = await create();
+    const [entry] = await audit();
+    for (const patch of [
+      { targetId: randomUUID() },
+      { payload: { ...entry!.payload, version: 2 } },
+      { payload: { ...entry!.payload, version: '01' } },
+      // Even an accurate copy of an earlier transaction's audit fails the current-write guard.
+      {},
+    ]) {
+      await expect(
+        t.db.insert(adminActions).values({ ...entry!, id: randomUUID(), ...patch }),
+      ).rejects.toMatchObject({ cause: { code: '23514' } });
+    }
+    expect(await audit()).toMatchObject([{ targetId: v.id }]);
   });
 
   it('captures all defaults, serializes different concurrent keys, and ignores unset terms when comparing', async () => {
@@ -240,6 +290,86 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
     await expect(change({ action: 'archive', id, version, reason })).rejects.toMatchObject({
       code: 'stale',
     });
+    expect((await audit()).map(({ payload }) => payload?.action)).toEqual(['create', 'revise']);
+  });
+
+  it('inherits custom pins and caps from legacy draft inserts but never silently upgrades them', async () => {
+    const { id, version } = await create();
+    await save(null, { id, version });
+    const legacy = (n: number) =>
+      t.db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(marketLiquidityVersions)
+          .values({
+            marketId,
+            version: n,
+            ...core,
+            b: 60 + n,
+            m15Rules: true,
+            createdBy: adminId,
+            createdAt: new Date(),
+            reason,
+          })
+          .returning();
+        await tx
+          .update(markets)
+          .set({
+            currentLiquidityVersion: n,
+            contentVersion: sql`${markets.contentVersion}+1`,
+          })
+          .where(eq(markets.id, marketId));
+        return row;
+      });
+    expect(await legacy(2)).toMatchObject({
+      presetId: id,
+      presetVersion: version,
+      supplyIncreaseCap: 12,
+      supplyDecreaseCap: 45,
+      trialCap: 4,
+    });
+    await change({ action: 'archive', id, version, reason });
+    await expect(legacy(3)).rejects.toMatchObject({
+      cause: { code: '23514', message: 'select the latest active preset version' },
+    });
+  });
+
+  it('rejects a direct insert using a snapshot from before an archive', async () => {
+    const { id, version } = await create();
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`);
+        await tx.select().from(liquidityPresetVersions);
+        await change({ action: 'archive', id, version, reason });
+        await tx.insert(marketLiquidityVersions).values({
+          marketId,
+          version: 1,
+          ...core,
+          presetId: id,
+          presetVersion: version,
+          createdBy: adminId,
+          createdAt: new Date(),
+          reason,
+        });
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: '40001', message: 'draft preset selection requires a fresh snapshot' },
+    });
+  });
+
+  it('rechecks the administrator profile if a concurrent role change invalidates the snapshot', async () => {
+    const { id } = await create();
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`);
+        const [v] = await tx
+          .select()
+          .from(liquidityPresetVersions)
+          .where(eq(liquidityPresetVersions.id, id));
+        await t.db.execute(sql`UPDATE profiles SET role='user' WHERE user_id=${adminId}`);
+        await tx.insert(liquidityPresetVersions).values({ ...v!, version: 2, b: 100 });
+      }),
+    ).rejects.toMatchObject({ cause: { code: '40001' } });
+    expect(await audit()).toHaveLength(1);
   });
 
   it('rechecks the selected revision after waiting for archive', async () => {
@@ -320,6 +450,11 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
       });
     await expect(bypass(1)).rejects.toMatchObject({ cause: { code: '23514' } });
     await raw({ version: 3, b: 100, archived: true });
+    expect((await audit()).map(({ payload }) => payload?.action)).toEqual([
+      'create',
+      'revise',
+      'archive',
+    ]);
     await expect(bypass(3)).rejects.toMatchObject({ cause: { code: '23514' } });
     await expect(raw({ version: 4 })).rejects.toMatchObject({ cause: { code: '23514' } });
   });

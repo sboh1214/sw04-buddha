@@ -512,6 +512,27 @@ test.describe('시장별 운영 유동성 설정 (#72)', () => {
     await page.goto('/admin/market-makers#liquidity-presets');
     await row.getByTestId(`liquidity-preset-revise-${id}`).click();
     await dialog.getByTestId('market-liquidity-input-b').fill('120');
+    const draftReason = '새로 읽기가 실패해도 이 근거를 보존합니다.';
+    const draft = dialog.getByTestId('liquidity-preset-reason');
+    await draft.fill(draftReason);
+    await expect(confirm).toBeEnabled();
+    // Refocus once the list is stale. The selected revision and unsaved input
+    // must survive the temporary read failure, with submission disabled.
+    const presets = (url: URL) => url.pathname === presetsPath;
+    await page.route(presets, (route) =>
+      route.fulfill({ status: 503, json: { error: { code: 'INTERNAL', message: 'unavailable' } } }),
+    );
+    await page.clock.setFixedTime(new Date(Date.now() + 35_000));
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    const retry = dialog.getByTestId('liquidity-preset-dialog-retry');
+    await expect(retry).toBeVisible({ timeout: 15_000 });
+    await expect(confirm).toBeDisabled();
+    await expect(draft).toHaveValue(draftReason);
+    await page.unroute(presets);
+    await retry.click();
+    await expect(confirm).toBeEnabled();
+    await expect(draft).toHaveValue(draftReason);
+    await expect(dialog.getByTestId('market-liquidity-input-b')).toHaveValue('120');
     await dialog.getByTestId('market-liquidity-input-quantity').fill('11');
     await dialog.getByTestId('liquidity-preset-reason').fill('두 묶음은 함께 변경할 수 없습니다.');
     await expect(dialog.getByTestId('liquidity-preset-dialog-refusal')).toHaveText(
