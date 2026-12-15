@@ -14,10 +14,29 @@ import {
 } from '@buddha/shared';
 import type { readMarketMakerConfig } from './market-liquidity.js';
 import type { MarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { inArray } from 'drizzle-orm';
+import { releaseSettings } from './schema/index.js';
 import type { Db } from './client.js';
 import { getReleaseSetting, getReleaseSettings } from './release-settings.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** Keep all three required settings stable through commit. Missing rows cannot
+ * authorize an opening, resume or trial even if a concurrent first decision inserts them later. */
+export async function lockMarketMakerStageSettings(
+  tx: Tx,
+  registry: ReleaseSettingsRegistry = RELEASE_SETTINGS,
+) {
+  const keys = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => key);
+  const locked = await tx
+    .select({ key: releaseSettings.key })
+    .from(releaseSettings)
+    .where(inArray(releaseSettings.key, keys))
+    .orderBy(releaseSettings.key)
+    .for('share');
+  if (locked.length !== keys.length) return { kind: 'unavailable', reason: 'undecided' } as const;
+  return readMarketMakerStageSettings(tx, registry);
+}
 
 /**
  * Each operation reads the registered values once; undecided is never a launch default. The three

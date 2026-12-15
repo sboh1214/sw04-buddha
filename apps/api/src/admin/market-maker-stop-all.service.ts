@@ -1,5 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  ContractError,
+  LedgerEntryError,
   MarketMakerControlError,
   stopAllMarketMakerOrders,
   TransactionBusyError,
@@ -30,6 +32,11 @@ export class MarketMakerStopAllService {
       ),
     ).catch((error: unknown) => {
       if (error instanceof TransactionBusyError) throw new AppError('TRANSACTION_BUSY');
+      if (
+        (error instanceof LedgerEntryError || error instanceof ContractError) &&
+        error.code === 'refused'
+      )
+        throw new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason: 'assets' } });
       if (error instanceof MarketMakerControlError) {
         if (error.code === 'approval') throw new AppError('FORBIDDEN');
         throw new AppError('MARKET_MAKER_CONTROL_NOT_ALLOWED', { details: { reason: error.code } });

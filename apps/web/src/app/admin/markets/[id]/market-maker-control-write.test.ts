@@ -7,7 +7,11 @@ import {
   MakerControlOffline,
 } from '@/hooks/use-market-maker-controls';
 import { adminMarketMakerKey } from '@/hooks/use-admin-market-maker';
-import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
+import {
+  makerMetricsKey,
+  makerMetricsListKey,
+  makerOverviewKey,
+} from '@/hooks/use-market-maker-metrics';
 import {
   ApiError,
   isForAnotherAccount,
@@ -191,6 +195,28 @@ describe('market-maker control mutation completion belongs to its submitting ope
           type: 'success',
           title: enabled ? copy.makerResumed : copy.makerStopped,
         });
+      } finally {
+        h.client.clear();
+      }
+    },
+  );
+  it.each(['stop', 'resume'] as const)(
+    'withdraws old detail and aggregate reads on a lost %s response',
+    async (action) => {
+      const h = setup(action);
+      try {
+        const { settled } = await h.start();
+        h.fail(new Error('lost response'));
+        await settled;
+        for (const queryKey of [
+          balanceKey,
+          makerMetricsKey('admin-a', marketMaker.marketId),
+          makerOverviewKey('admin-a'),
+          makerMetricsListKey('admin-a'),
+        ]) {
+          expect(h.cancel).toHaveBeenCalledWith({ queryKey });
+          expect(h.invalidate).toHaveBeenCalledWith({ queryKey });
+        }
       } finally {
         h.client.clear();
       }

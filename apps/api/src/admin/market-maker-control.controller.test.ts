@@ -30,7 +30,7 @@ import {
   marketMakerControlWriteSchema,
   type MarketMakerControlChange,
 } from '@buddha/shared';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, ne } from 'drizzle-orm';
 import {
   afterAll,
   beforeAll,
@@ -241,12 +241,18 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     });
 
     it('lets the only admin stop and resume once, retaining human orders and publishing only committed changes', async () => {
+      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
+        .market.id;
       await t.db
         .update(schema.profiles)
         .set({ role: 'user' })
-        .where(eq(schema.profiles.userId, decider.id));
-      marketId = (await createOpenedMarket(t.db, { m15Rules: true, liquiditySettings: settings }))
-        .market.id;
+        .where(ne(schema.profiles.userId, asker.id));
+      expect(
+        await t.db
+          .select({ id: schema.profiles.userId })
+          .from(schema.profiles)
+          .where(eq(schema.profiles.role, 'admin')),
+      ).toEqual([{ id: asker.id }]);
       await t.db.transaction((tx) => runMarketMakerCycle(tx, { marketId }));
       const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
       await placeTestOrder(t.db, { marketId, ownerId, limitPriceCoin: 1 });

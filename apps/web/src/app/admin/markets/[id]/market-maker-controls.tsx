@@ -30,7 +30,11 @@ import {
   useMarketMakerControlRequests,
 } from '@/hooks/use-market-maker-controls';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
-import { makerMetricsKey } from '@/hooks/use-market-maker-metrics';
+import {
+  makerMetricsKey,
+  makerMetricsListKey,
+  makerOverviewKey,
+} from '@/hooks/use-market-maker-metrics';
 import {
   api,
   isApiError,
@@ -204,7 +208,7 @@ export function controlWriteOptions<T extends ControlResult>(
       close();
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
     },
-    onError: (error, by) => {
+    onError: async (error, by) => {
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
       if (error instanceof MakerControlOffline) return setRefusal(copy.makerControlOffline);
       sessionChanged(error);
@@ -226,8 +230,16 @@ export function controlWriteOptions<T extends ControlResult>(
               : failure.message,
         );
         if (refreshMarketId) {
-          void client.invalidateQueries({ queryKey: adminMarketMakerKey(refreshMarketId) });
-          void client.invalidateQueries({ queryKey: makerMetricsKey(by, refreshMarketId) });
+          // The write might have committed before its response was lost.
+          const reads = [
+            adminMarketMakerKey(refreshMarketId),
+            makerMetricsKey(by, refreshMarketId),
+            makerOverviewKey(by),
+            makerMetricsListKey(by),
+          ];
+          await Promise.all(reads.map((queryKey) => client.cancelQueries({ queryKey })));
+          if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
+          for (const queryKey of reads) void client.invalidateQueries({ queryKey });
         }
       }
       void client.invalidateQueries({ queryKey: CONTROL_KEY });
@@ -276,7 +288,7 @@ export function trialApprovalSnapshot(
     !open ||
     !maker?.runtime ||
     !maker.config?.trialCap ||
-    maker.stageSettings.status !== 'ready' ||
+    !(observed?.stageReady ?? maker.stageSettings.status === 'ready') ||
     maker.readiness.blockers.includes('ledger_hold') ||
     maker.readiness.blockers.includes('market_not_open') ||
     (observed?.controlGeneration && observed.controlGeneration !== maker.runtime.controlGeneration)
@@ -442,16 +454,26 @@ function canSwitch(
   maker: AdminMarketMaker | undefined,
   action: SwitchAction,
   status: AdminMarket['status'],
-  operation: AdminMarketMaker['operation'],
+  operation: ObservedMakerOperation | undefined,
 ) {
   if (!maker?.config || !maker.runtime || maker.readiness.blockers.includes('ledger_hold'))
+    return false;
+  if (
+    (operation?.controlGeneration &&
+      operation.controlGeneration !== maker.runtime.controlGeneration) ||
+    [operation, maker.operation].some(
+      (o) => o?.state === 'ended' || o?.fault === 'ledger_hold' || o?.fault === 'ledger_failure',
+    )
+  )
     return false;
   if (action === 'stop')
     return (status === 'open' || status === 'paused') && maker.runtime.desiredEnabled;
   return (
     status === 'open' &&
     !maker.runtime.desiredEnabled &&
+    !maker.readiness.blockers.includes('market_not_open') &&
     maker.stageSettings.status === 'ready' &&
+    operation?.stageReady !== false &&
     !operation?.trialRequired &&
     !maker.operation?.trialRequired
   );
@@ -475,7 +497,7 @@ function RequestDialog({
   const draft = controlDraft(base, action, form, operator);
   const changed =
     !current.data ||
-    (immediate && !canSwitch(current.data, action, status, operation)) ||
+    (immediate && (current.isError || !canSwitch(current.data, action, status, operation))) ||
     controlBaseChanged(current.data, {
       baseVersion: base.config!.version,
       baseControlGeneration: base.runtime!.controlGeneration,

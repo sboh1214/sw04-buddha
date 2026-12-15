@@ -8,7 +8,7 @@ import {
 } from '@buddha/shared';
 import type { Db } from './client.js';
 import { allocateMarketMakerInitial } from './market-maker-allocation.js';
-import { readMarketMakerStageSettings } from './market-maker-settings.js';
+import { lockMarketMakerStageSettings } from './market-maker-settings.js';
 import { recordMarketMakerOpenAttempt } from './market-maker-runtime.js';
 import { issueBlocksOpening } from './issue-review.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
@@ -211,7 +211,9 @@ export async function openScheduledMarket(
   };
   const held = await recheckBeforeOpen(tx, market, now);
   if (!liquidity) held.push('liquidity_missing');
-  const stages = await readMarketMakerStageSettings(tx, registry);
+  // Scheduled markets have no orders to drain. Hold the stage rows through
+  // allocation so the global stop cannot withdraw halt_at_bp mid-opening.
+  const stages = await lockMarketMakerStageSettings(tx, registry);
   if (stages.kind !== 'ready')
     held.push(stages.reason === 'undecided' ? 'risk_settings_missing' : 'risk_settings_invalid');
   const [first, ...rest] = held;
