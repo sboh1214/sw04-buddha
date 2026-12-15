@@ -3656,7 +3656,7 @@ export const copy = {
   adminReleaseSettingRequestDecisionReason: '결정 사유',
   adminReleaseSettingRequestOwn: '내가 올린 요청입니다. 다른 관리자가 결정합니다.',
   adminReleaseSettingRequestStale:
-    '지금 값(위험 단계면 다른 단계의 값)이 요청 때와 달라 승인할 수 없습니다 — 반려하거나 요청자가 철회하세요.',
+    '현재 설정이나 서비스 버전에서는 이 요청을 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
   adminReleaseSettingApprove: '승인',
   adminReleaseSettingReject: '반려',
   adminReleaseSettingRetract: '철회',
@@ -3686,7 +3686,7 @@ export const copy = {
   errReleaseSettingEditStale:
     '편집 중에 설정이 바뀌었습니다. 최신 상태와 값을 확인하고 다시 변경해 주세요.',
   errReleaseSettingStale:
-    '요청 뒤 항목의 값(위험 단계면 다른 단계의 값)이 바뀌어 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
+    '현재 설정이나 서비스 버전에서는 이 요청을 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
   errReleaseSettingRequesterIneligible:
     '요청한 관리자가 더는 관리자가 아니어서 승인할 수 없습니다. 반려해 주세요.',
   errMakerTimingUnavailable:
