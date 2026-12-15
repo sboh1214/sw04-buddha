@@ -64,7 +64,13 @@ export const QUEUE_JOBS: Record<QueueName, readonly JobName[]> = {
   audit: [JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit],
   // Series jobs run separately from market transitions and feed collection.
   // market.trader_count stays reserved (#121, ADR-0116).
-  stats: [JOB_NAMES.marketTraderCount, JOB_NAMES.seriesScan, JOB_NAMES.weeklyPlan],
+  stats: [
+    JOB_NAMES.marketTraderCount,
+    JOB_NAMES.seriesScan,
+    JOB_NAMES.weeklyPlan,
+    JOB_NAMES.sourceAlerts,
+    JOB_NAMES.operationsDigest,
+  ],
   wallet: [JOB_NAMES.startGrantPay],
   media: [JOB_NAMES.mediaOrphanCleanup],
   community: [JOB_NAMES.communityRecordsPurge],
@@ -252,6 +258,18 @@ export const JOB_SCHEDULES = [
     name: JOB_NAMES.weeklyPlan,
     repeat: { pattern: '0 9 * * 1', tz: 'Asia/Seoul' },
   },
+  {
+    id: 'operations-sources',
+    queue: 'stats',
+    name: JOB_NAMES.sourceAlerts,
+    repeat: { pattern: '*/15 * * * *', tz: 'Asia/Seoul' },
+  },
+  {
+    id: 'operations-digest',
+    queue: 'stats',
+    name: JOB_NAMES.operationsDigest,
+    repeat: { pattern: '0 9,18 * * *', tz: 'Asia/Seoul' },
+  },
 ] as const satisfies readonly {
   id: string;
   queue: QueueName;
@@ -280,10 +298,7 @@ export async function installJobSchedule(
 
 /** BullMQ sets prevMillis to this iteration's scheduled time. The job timestamp
  * is its creation time and a worker may start it later than the original slot. */
-function scheduledAt(
-  job: Pick<Job, 'repeatJobKey' | 'opts'>,
-  name: typeof JOB_NAMES.collectionScan | typeof JOB_NAMES.seriesScan | typeof JOB_NAMES.weeklyPlan,
-): Date | null {
+function scheduledAt(job: Pick<Job, 'repeatJobKey' | 'opts'>, name: JobName): Date | null {
   const schedule = JOB_SCHEDULES.find((s) => s.name === name && s.id === job.repeatJobKey);
   const opts: JobSchedulerJobOptions = job.opts;
   const millis = opts?.prevMillis;
@@ -311,7 +326,18 @@ export function seriesScheduledAt(
   job: Pick<Job, 'name' | 'id' | 'repeatJobKey' | 'opts'>,
 ): Date | null {
   if (job.name !== JOB_NAMES.seriesScan && job.name !== JOB_NAMES.weeklyPlan) return null;
-  const at = scheduledAt(job, job.name);
+  return statsScheduledAt(job, job.name);
+}
+
+export function operationsScheduledAt(
+  job: Pick<Job, 'name' | 'id' | 'repeatJobKey' | 'opts'>,
+): Date | null {
+  if (job.name !== JOB_NAMES.sourceAlerts && job.name !== JOB_NAMES.operationsDigest) return null;
+  return statsScheduledAt(job, job.name);
+}
+
+function statsScheduledAt(job: Pick<Job, 'id' | 'repeatJobKey' | 'opts'>, name: JobName) {
+  const at = scheduledAt(job, name);
   if (
     !at ||
     !job.repeatJobKey ||

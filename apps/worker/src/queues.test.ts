@@ -64,6 +64,8 @@ describe('queues', () => {
       JOB_NAMES.marketTraderCount,
       JOB_NAMES.seriesScan,
       JOB_NAMES.weeklyPlan,
+      JOB_NAMES.sourceAlerts,
+      JOB_NAMES.operationsDigest,
     ]);
     expect(QUEUE_JOBS.generation).toEqual([JOB_NAMES.claudeGenerate]);
     expect(QUEUE_JOBS.collection).toEqual([JOB_NAMES.collectionScan]);
@@ -190,6 +192,8 @@ describe('queues', () => {
       'collection-scan-night',
       'series-scan-daily',
       'series-weekly-plan',
+      'operations-sources',
+      'operations-digest',
     ]);
     const byId = Object.fromEntries(JOB_SCHEDULES.map((schedule) => [schedule.id, schedule]));
     expect(byId['series-scan-daily']).toMatchObject({
@@ -201,6 +205,16 @@ describe('queues', () => {
       queue: 'stats',
       name: JOB_NAMES.weeklyPlan,
       repeat: { pattern: '0 9 * * 1', tz: 'Asia/Seoul' },
+    });
+    expect(byId['operations-sources']).toMatchObject({
+      queue: 'stats',
+      name: JOB_NAMES.sourceAlerts,
+      repeat: { pattern: '*/15 * * * *', tz: 'Asia/Seoul' },
+    });
+    expect(byId['operations-digest']).toMatchObject({
+      queue: 'stats',
+      name: JOB_NAMES.operationsDigest,
+      repeat: { pattern: '0 9,18 * * *', tz: 'Asia/Seoul' },
     });
     expect(byId['market-maker-scan']).toEqual({
       id: 'market-maker-scan',

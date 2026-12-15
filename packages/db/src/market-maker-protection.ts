@@ -8,6 +8,7 @@ import {
   type SupplyCaps,
 } from '@buddha/shared';
 import { eq } from 'drizzle-orm';
+import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { lockOrderHolders } from './contracts.js';
@@ -162,6 +163,15 @@ export async function enterMarketMakerProtection(
     await burnAvailableMarketMakerPairs(tx, marketId, `protection:${event!.id}`);
   const refresh = await requestMarketMakerRefresh(tx, marketId);
   if (!refresh) throw new Error('MM protection lost its runtime');
+  // #450. Every path, including a failed trial, converges on this immutable
+  // transition. A repeated signal while protected never reaches the outbox.
+  const eventId = String(event!.id);
+  await enqueueAdminAlert(tx, {
+    type: 'market_maker_protection',
+    eventKey: `market:${marketId}:protection:${eventId}`,
+    urgency: 'urgent',
+    params: { marketId, eventId, reason: input.reason },
+  });
   return {
     outcome: 'entered',
     enteredAt: at,

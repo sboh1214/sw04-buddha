@@ -327,10 +327,18 @@ describe.skipIf(!hasTestInfra)(
           eventKey: 'market:9:stale:run-1',
           urgency: 'regular',
         });
-        expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0, notSent: 4 });
+        // #450. Counts stay in the authenticated inbox even when email is off.
+        const params = { slot: '2026-12-16 09:00', unreviewedDrafts: 0, pendingReviews: 7 };
+        const digest = await enqueueAdminAlert(t.db, {
+          type: 'operations_digest',
+          eventKey: 'digest:2026-12-16:9',
+          urgency: 'regular',
+          params,
+        });
+        expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0, notSent: 6 });
         expect(sent.mails()).toEqual([]);
         expect(sent.texts()).toEqual([]);
-        for (const alertId of [urgent.alertId, regular.alertId]) {
+        for (const alertId of [urgent.alertId, regular.alertId, digest.alertId]) {
           for (const row of await deliveriesOf(alertId)) {
             expect(row).toMatchObject({ status: 'not_sent', reason: 'channel_off', attempts: 0 });
           }
@@ -342,7 +350,14 @@ describe.skipIf(!hasTestInfra)(
         });
         expect(response.statusCode).toBe(200);
         const listed = response.json<{ data: AdminAlert[] }>().data;
+        expect(listed.find((alert) => alert.id === digest.alertId)).toMatchObject({
+          type: 'operations_digest',
+          urgency: 'regular',
+          params,
+          deliveries: [{ channel: 'email' }, { channel: 'email' }],
+        });
         expect(listed.map((alert) => alert.eventKey).sort()).toEqual([
+          'digest:2026-12-16:9',
           'market:9:stale:run-1',
           'run:1',
         ]);

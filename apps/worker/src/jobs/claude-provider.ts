@@ -141,7 +141,7 @@ export type ClaudeReply =
       draft?: IssueDraftCandidate;
       ideas?: SeriesIdea[];
     } & Usage)
-  | ({ status: 'invalid_response' } & Usage)
+  | ({ status: 'invalid_response'; refused?: true } & Usage)
   | { status: 'provider_error' };
 
 function prepare(request: ClaudeRequest, article?: ClassificationInput) {
@@ -542,6 +542,11 @@ const messageSchema = z.object({
   stop_reason: z.literal('end_turn'),
   content: z.union([z.tuple([textBlock]), z.tuple([thinkingBlock, textBlock])]),
 });
+// A refusal is a billed invalid response. Only a transient discriminator
+// goes to the monitoring path, never the rejected content or a raw error.
+const refusalSchema = messageSchema.pick({ type: true, role: true }).extend({
+  stop_reason: z.literal('refusal'),
+});
 function parseReply(raw: unknown, prepared: Prepared): ClaudeReply {
   const billed = billingSchema.safeParse(raw);
   if (!billed.success || billed.data.model !== prepared.model) return { status: 'provider_error' };
@@ -551,7 +556,8 @@ function parseReply(raw: unknown, prepared: Prepared): ClaudeReply {
   const counts = { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
   const invalid = { status: 'invalid_response', ...counts } as const;
   const message = messageSchema.safeParse(raw);
-  if (!message.success) return invalid;
+  if (!message.success)
+    return refusalSchema.safeParse(raw).success ? { ...invalid, refused: true } : invalid;
   try {
     const content = message.data.content;
     const text = content.length === 1 ? content[0].text : content[1].text;

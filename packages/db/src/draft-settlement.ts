@@ -12,6 +12,7 @@ import {
   type OpenItemsInput,
 } from '@buddha/shared';
 import { and, eq, sql } from 'drizzle-orm';
+import { enqueueAdminAlert } from './admin-alerts.js';
 import { readCategorySelectability } from './category-selectability.js';
 import type { Db } from './client.js';
 import { draftSlotAvailable, lockDraftSource, readDraftCategories } from './draft-admission.js';
@@ -228,6 +229,43 @@ export async function finishIssueDraft(
   return true;
 }
 
+// #450. Called once when a real run settles, including the recovery path.
+// An urgent request attaches its results *after* drafting. That worker passes
+// its urgency explicitly. Scheduled drafts can also be urgent by issue grade.
+// An outbox failure must never undo known usage or reopen an attempted draft.
+export async function enqueueGenerationFailure(
+  tx: Tx,
+  runId: string,
+  refused = false,
+  urgentRequest = false,
+): Promise<void> {
+  try {
+    await tx.transaction(async (savepoint) => {
+      const [receipt] = await savepoint
+        .select({ kind: claudeRuns.kind, status: claudeRuns.status, issueId: attempts.issueId })
+        .from(claudeRuns)
+        .leftJoin(attempts, eq(attempts.runId, claudeRuns.id))
+        .where(and(eq(claudeRuns.id, runId), eq(claudeRuns.fake, false)));
+      if (!receipt) return;
+      const { kind, status, issueId } = receipt;
+      if (status !== 'provider_error' && status !== 'invalid_response') return;
+      const urgent =
+        urgentRequest ||
+        (issueId !== null && (await readIssueQueue(savepoint, issueId))[0]?.urgent === true);
+      const reason = refused && status === 'invalid_response' ? 'refusal' : status;
+      await enqueueAdminAlert(savepoint, {
+        type: reason === 'refusal' ? 'generation_refused' : 'generation_failed',
+        eventKey: `claude:${runId}`,
+        urgency: urgent ? 'urgent' : 'regular',
+        params: { kind, urgent, reason },
+      });
+    });
+  } catch {
+    // Never log an exception containing provider, market or recipient data.
+    console.warn('Generation alert could not be recorded');
+  }
+}
+
 // A crashed worker leaves an unanswered dispatch. Keep its entire reservation
 // against both USD limits, but release the draft slot and consume the single
 // manual request exactly as a provider failure would. The spend lock excludes
@@ -253,6 +291,7 @@ export async function recoverAbandonedDrafts(db: Db) {
         .update(claudeRuns)
         .set({ status: 'provider_error', finishedAt: await clockTimestamp(tx) })
         .where(eq(claudeRuns.id, id));
+      await enqueueGenerationFailure(tx, id);
     }
   });
 }

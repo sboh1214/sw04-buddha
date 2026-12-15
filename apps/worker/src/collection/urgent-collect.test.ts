@@ -212,6 +212,65 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(['classification', 'draft'] as const)(
+    'signals an urgent %s failure before the request can attach its issue',
+    async (kind) => {
+      const admin = await enable();
+      await add('first.go.kr', admin);
+      if (kind === 'draft') {
+        await add('second.go.kr', admin);
+        // Classify successfully, then fail the paid draft. No receipt
+        // has yet promoted the two-source issue to the urgent queue.
+        for (let i = 0; i < 2; i++) {
+          vi.mocked(fetch).mockResolvedValueOnce(
+            Response.json({
+              type: 'message',
+              role: 'assistant',
+              model: 'claude-haiku-5-5',
+              stop_reason: 'end_turn',
+              usage: { input_tokens: 200, output_tokens: 40 },
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    categoryIds: [],
+                    issueId: null,
+                    marketId: null,
+                    stage: 'reported',
+                    resultKnown: false,
+                    sameQuestionMarketId: null,
+                  }),
+                },
+              ],
+            }),
+          );
+        }
+      }
+      await collectUrgentIssue(t.db, { kind: 'keyword', input: 'HBM' }, () => true, {
+        fake: false,
+        apiKey: 'test-only',
+      });
+      const failures = await t.db
+        .select()
+        .from(schema.claudeRuns)
+        .where(eq(schema.claudeRuns.status, 'provider_error'));
+      expect(failures).toMatchObject([{ kind, fake: false }]);
+      const alerts = await t.db.select().from(schema.adminAlerts);
+      expect(alerts).toMatchObject([
+        {
+          eventKey: 'claude:' + failures[0]!.id,
+          urgency: 'urgent',
+          type: 'generation_failed',
+        },
+      ]);
+      expect(alerts[0]!.params).toStrictEqual({ kind, reason: 'provider_error', urgent: true });
+      expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+        { recipientId: admin, channel: 'sms', status: 'pending', alertId: alerts[0]!.id },
+      ]);
+      expect(await t.db.select().from(schema.draftReviews)).toEqual([]);
+    },
+  );
+
   it('uses a verified matching feed before the admin copy, keeping the typed URL out of the model', async () => {
     const admin = await enable();
     await add('first.go.kr', undefined, 'feed2');

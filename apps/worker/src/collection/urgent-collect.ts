@@ -200,7 +200,18 @@ async function fromFeeds(
             ? observed.canonicalUrl === canonical
             : fold(observed.title).includes(keyword) || fold(body).includes(keyword);
           if (match && active()) {
-            batch.set(observed.id, { observed, body, source, review, redirected, options, active });
+            // The request is not linked to its issue until after classification
+            // and drafting. Pass only this bit to the local failure monitor.
+            batch.set(observed.id, {
+              observed,
+              body,
+              source,
+              review,
+              redirected,
+              options,
+              active,
+              urgentRequest: true,
+            });
           }
           return Promise.resolve();
         },

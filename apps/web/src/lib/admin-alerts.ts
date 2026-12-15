@@ -3,8 +3,10 @@ import {
   type AdminAlertDeliveryStatus,
   type AdminAlertNotSentReason,
   type AdminAlertUrgency,
+  formatCoin,
   uuidSchema,
 } from '@buddha/shared';
+import type { Route } from 'next';
 import { copy } from '@/copy';
 import { adminMarketPath } from './admin-operations';
 import { type AdminAlert, type AdminAlertDelivery } from './api';
@@ -41,6 +43,163 @@ function reconciliationCause(cause: unknown): string {
       return copy.reconciliationDuplicateStrategy;
     default:
       return copy.adminAlertsReconciliation;
+  }
+}
+
+type OperationsAlert = {
+  title: string;
+  lines: string[];
+  link: { href: Route; label: string } | null;
+};
+
+const reviews = { href: '/admin/markets/reviews', label: copy.adminMarketReviews } as const;
+const issues = { href: '/admin/issues', label: copy.adminNavIssues } as const;
+
+function generationTask(kind: unknown) {
+  switch (kind) {
+    case 'classification':
+      return { label: copy.adminAlertsClassification, link: issues };
+    case 'draft':
+      return { label: copy.adminAlertsDraft, link: issues };
+    case 'validation':
+      return { label: copy.adminSemanticReview, link: reviews };
+    case 'weekly':
+      return {
+        label: copy.adminAlertsWeekly,
+        link: { href: '/admin/series/plans', label: copy.adminAlertsWeeklyPlans } as const,
+      };
+  }
+}
+
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** #450. Interpret only the fields written by each producer. In particular, never
+ * print arbitrary provider text, feed URLs or extra fields in a known alert. */
+export function operationsAlert({
+  type,
+  params,
+}: Pick<AdminAlert, 'type' | 'params'>): OperationsAlert | null {
+  const { reason } = params;
+  const lines: string[] = [];
+  switch (type) {
+    case 'generation_failed':
+    case 'generation_refused': {
+      const task = generationTask(params.kind);
+      if (task)
+        lines.push(
+          params.urgent === true ? `${copy.adminAlertsUrgent} · ${task.label}` : task.label,
+        );
+      if (type === 'generation_failed') {
+        if (reason === 'provider_error') lines.push(copy.adminAlertsProviderError);
+        if (reason === 'invalid_response') lines.push(copy.adminAlertsInvalidResponse);
+      }
+      return {
+        title:
+          type === 'generation_failed'
+            ? copy.adminAlertsGenerationFailed
+            : copy.adminAlertsGenerationRefused,
+        lines,
+        link: task?.link ?? null,
+      };
+    }
+    case 'claude_budget_limit': {
+      const { period, periodStart, limitUsd, fake } = params;
+      if (fake === true) lines.push(copy.adminAlertsSimulated);
+      if (period === 'daily' || period === 'monthly') {
+        const daily = period === 'daily';
+        const date = daily ? /^\d{4}-\d\d-\d\d$/ : /^\d{4}-\d\d$/;
+        const parts: string[] = [
+          daily ? copy.adminAlertsClaudeDaily : copy.adminAlertsClaudeMonthly,
+        ];
+        if (typeof limitUsd === 'number' && limitUsd > 0 && Number.isFinite(limitUsd)) {
+          parts.push(`${limitUsd.toLocaleString('ko-KR', { minimumFractionDigits: 2 })} USD`);
+        }
+        if (typeof periodStart === 'string' && date.test(periodStart))
+          parts.push(`${periodStart} KST`);
+        lines.push(parts.join(' · '));
+      }
+      if (reason === 'reached') lines.push(copy.adminAlertsClaudeReached);
+      if (reason === 'insufficient_headroom') lines.push(copy.adminAlertsClaudeHeadroom);
+      return {
+        title: copy.adminAlertsClaudeBudget,
+        lines,
+        link: { href: '/admin/settings', label: copy.adminReleaseSettings },
+      };
+    }
+    case 'market_maker_fault':
+    case 'market_maker_protection': {
+      const marketId = uuidSchema.safeParse(params.marketId).data;
+      const fault = type === 'market_maker_fault';
+      if (fault) {
+        if (reason === 'execution_failed') lines.push(copy.marketMakerFaultExecution);
+        if (reason === 'retry_exhausted') lines.push(copy.marketMakerFaultRetry);
+        const runId = uuidSchema.safeParse(params.runId).data;
+        if (runId) lines.push(`${copy.adminAlertsMakerRun} ${runId}`);
+      } else {
+        if (reason === 'directional_flow') lines.push(copy.adminAlertsDirectionalFlow);
+        if (reason === 'cumulative_risk') lines.push(copy.adminAlertsCumulativeRisk);
+        if (reason === 'trial_timeout') lines.push(copy.adminAlertsTrialTimeout);
+        if (reason === 'trial_exhausted') lines.push(copy.adminAlertsTrialExhausted);
+        const { eventId } = params;
+        if (typeof eventId === 'string' && /^[1-9]\d*$/.test(eventId))
+          lines.push(`${copy.adminAlertsProtectionEvent} ${eventId}`);
+      }
+      return {
+        title: fault ? copy.adminAlertsMakerFault : copy.adminAlertsMakerProtection,
+        lines,
+        link: marketId
+          ? {
+              href: adminMarketPath(marketId),
+              label: `${copy.adminAlertsReconciliationMarket} ${marketId}`,
+            }
+          : null,
+      };
+    }
+    case 'market_maker_loss_budget': {
+      if (params.partial === true) lines.push(copy.makerConsoleLimitPartial);
+      for (const [label, value] of [
+        [copy.makerConsoleLossStoppedAt, params.budgetCoin],
+        [copy.makerConsoleRealized, params.realizedCoin],
+        [copy.makerConsoleOngoing, params.reservedCoin],
+      ] as const) {
+        if (typeof value === 'string' && /^\d+$/.test(value))
+          lines.push(`${label} ${formatCoin(BigInt(value))}`);
+      }
+      return {
+        title: copy.adminAlertsLossBudget,
+        lines,
+        link: { href: '/admin/market-makers', label: copy.adminMarketMakers },
+      };
+    }
+    case 'collection_stale': {
+      const { sourceId } = params;
+      if (reason === 'stale') lines.push(copy.adminAlertsCollectionStale);
+      if (reason === 'failures') lines.push(copy.adminAlertsCollectionFailures);
+      if (count(sourceId) && sourceId > 0) lines.push(`${copy.adminSourceId} ${sourceId}`);
+      return {
+        title: copy.adminAlertsCollection,
+        lines,
+        link: { href: '/admin/sources', label: copy.adminNavSources },
+      };
+    }
+    case 'operations_digest': {
+      const { slot, unreviewedDrafts, pendingReviews } = params;
+      if (typeof slot === 'string' && /^\d{4}-\d\d-\d\d (09|18):00$/.test(slot))
+        lines.push(`${copy.adminAlertsDigestSlot} ${slot} KST`);
+      if (count(unreviewedDrafts))
+        lines.push(
+          copy.adminAlertsDrafts.replace('{count}', unreviewedDrafts.toLocaleString('ko-KR')),
+        );
+      if (count(pendingReviews))
+        lines.push(
+          copy.adminAlertsPendingReviews.replace('{count}', pendingReviews.toLocaleString('ko-KR')),
+        );
+      return { title: copy.adminAlertsDigest, lines, link: reviews };
+    }
+    default:
+      return null;
   }
 }
 

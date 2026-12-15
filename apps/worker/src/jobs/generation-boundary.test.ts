@@ -13,6 +13,7 @@ const allowedImports = new Map([
     [
       'clockTimestamp',
       'enqueueAdminAlert',
+      'enqueueGenerationFailure',
       'getReleaseSettings',
       'loadSemanticInput',
       'loadSeriesPlanInput',
@@ -259,6 +260,18 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         !ts.isAwaitExpression(call.parent) ||
         ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== 'admit'
       );
+    // The failure helper reads only the run and its issue urgency and
+    // returns no receipt, recipient, content or other data to generation.
+    case 'enqueueGenerationFailure':
+      return (
+        node.getSourceFile().fileName !== sourceName(entryPoint) ||
+        !ts.isCallExpression(call) ||
+        call.expression !== node ||
+        call.arguments.map((arg) => arg.getText()).join(',') !== 'tx,runId,refused,urgentRequest' ||
+        !ts.isAwaitExpression(call.parent) ||
+        !ts.isExpressionStatement(call.parent.parent) ||
+        ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== 'run'
+      );
     case 'enqueueAdminAlert':
       return !ts.isCallExpression(call) || call.expression !== node || !approvedBudgetAlert(call);
     default:
@@ -492,6 +505,10 @@ describe('generation authority (#433)', () => {
     'const read = getReleaseSettings; read(tx, registry, settings)',
     'const read = lockArticleApprovals',
     'const write = finishIssueDraft',
+    'const write = enqueueGenerationFailure',
+    'async function run() { await enqueueGenerationFailure(tx, runId, reply, urgentRequest) }',
+    'async function run() { return await enqueueGenerationFailure(tx, runId, refused, urgentRequest) }',
+    'async function admit() { await enqueueGenerationFailure(tx, runId, refused, urgentRequest) }',
     'async function run() { await finishIssueDraft(tx, runId, input) }',
     'async function admit() { await reserveIssueDraft(tx, input.runId, input) }',
     'async function admit() { await planIssueDraft(tx, input.observation, options.fake) }',

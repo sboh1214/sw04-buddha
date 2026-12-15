@@ -32,6 +32,9 @@ export const JOB_NAMES = {
   seriesScan: 'series.scan',
   /** #449: Monday's calendar-based plan. No manual input in the scheduled job. */
   weeklyPlan: 'series.weekly',
+  /** #450: local monitoring and the 09:00 / 18:00 KST inbox summary. */
+  sourceAlerts: 'operations.sources',
+  operationsDigest: 'operations.digest',
   marketMakerRecall: 'market_maker.recall',
   marketMakerRefresh: 'market_maker.refresh',
   marketMakerScan: 'market_maker.scan',

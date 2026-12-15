@@ -1,6 +1,7 @@
 import {
   clockTimestamp,
   enqueueAdminAlert,
+  enqueueGenerationFailure,
   getReleaseSettings,
   loadSemanticInput,
   loadSeriesPlanInput,
@@ -62,9 +63,10 @@ type ArticleTask = (
   z.infer<typeof articleTaskSchema> | { article: null; approvalIds: readonly [] }
 ) & {
   active: (() => boolean) | undefined;
+  urgentRequest: boolean;
 };
 type RunResult = { runId: string; status: Status; classification?: ClassificationResult };
-type DraftTask = { observation: DraftObservation; active: () => boolean };
+type DraftTask = { observation: DraftObservation; active: () => boolean; urgentRequest: boolean };
 const deferred = { status: 'deferred' } as const;
 type Deferred = typeof deferred & { scope?: DraftDeferral };
 const stopScan = { ...deferred, scope: 'scan' } as const;
@@ -331,10 +333,15 @@ export function runArticleClassification(
   article: ClassificationInput,
   approvalIds: readonly string[],
   active?: () => boolean,
+  urgentRequest = false,
 ): Promise<ArticleResult> {
   // Project and copy the complete approved input before the first asynchronous wait.
   const snapshot = articleTaskSchema.safeParse({ article, approvalIds }).data;
-  const task: ArticleTask = { ...(snapshot ?? { article: null, approvalIds: [] }), active };
+  const task: ArticleTask = {
+    ...(snapshot ?? { article: null, approvalIds: [] }),
+    active,
+    urgentRequest,
+  };
   return run(db, { runId, kind: 'classification', trigger: 'scheduled' }, options, task);
 }
 
@@ -346,8 +353,10 @@ export function runIssueDraft(
   options: Options,
   observation: DraftObservation,
   active: () => boolean,
+  urgentRequest = false,
 ): Promise<ArticleResult> {
   const drafting = {
+    urgentRequest,
     observation: { ...observation, observedAt: new Date(observation.observedAt) },
     active,
   };
@@ -455,6 +464,11 @@ async function run(
       },
       0n,
     );
+    if (!budget.fake && (status === 'provider_error' || status === 'invalid_response')) {
+      const refused = reply.status === 'invalid_response' && reply.refused === true;
+      const urgentRequest = drafting?.urgentRequest ?? task?.urgentRequest ?? false;
+      await enqueueGenerationFailure(tx, runId, refused, urgentRequest);
+    }
   });
   if (task && reply.status === 'succeeded' && reply.classification) {
     return { runId, status, classification: reply.classification };

@@ -138,6 +138,7 @@ export function draftingPool(
             observedAt: observed.collectedAt,
           },
           active,
+          input.urgentRequest,
         );
         report?.(issue.id, result);
         if (result.status === 'budget_blocked') return;
