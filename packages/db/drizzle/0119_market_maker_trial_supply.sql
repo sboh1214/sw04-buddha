@@ -304,3 +304,5 @@ CREATE CONSTRAINT TRIGGER market_maker_trial_applied AFTER INSERT ON market_make
 REVOKE EXECUTE ON FUNCTION market_maker_trial_applied() FROM PUBLIC, buddha_app;
 --> statement-breakpoint
 CREATE INDEX "fills_maker_market_id_id_idx" ON "fills" USING btree ("market_id","id") WHERE "fills"."incoming_account_type" = 'market_maker' OR "fills"."resting_account_type" = 'market_maker';
+--> statement-breakpoint
+CREATE INDEX "reconciliation_holds_market_id_idx" ON "reconciliation_holds" USING btree ("market_id") WHERE "reconciliation_holds"."market_id" IS NOT NULL;

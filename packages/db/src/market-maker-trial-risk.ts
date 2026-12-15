@@ -35,9 +35,14 @@ export function trialConstraints(
   policy: TrialPolicyRow | null | undefined,
 ) {
   if (!runsM15Rules(row) || !policy) return {};
-  if (policy.required) return { decreaseOnly: true, supplyCaps: supplyCapsOf(row) };
-  if (policy.total === null || policy.start === null || row.trialCap === null) return {};
-  return { trial: { total: BigInt(policy.total), start: policy.start, limit: row.trialCap } };
+  // A new incident restricts new orders. It does not erase the trial history
+  // needed to detect inventory drift before approving another trial.
+  const protection = policy.required ? { decreaseOnly: true, supplyCaps: supplyCapsOf(row) } : {};
+  if (policy.total === null || policy.start === null || row.trialCap === null) return protection;
+  return {
+    ...protection,
+    trial: { total: BigInt(policy.total), start: policy.start, limit: row.trialCap },
+  };
 }
 export type TrialFacts = { total: bigint; start: number; limit: number };
 /** Zero is a valid exhausted trial. Null means the fill history cannot
