@@ -502,6 +502,22 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     });
   });
 
+  it('audits the calendar version confirmed after a second edit, separately from the scan', async () => {
+    const active = await activate();
+    await reviseCalendar();
+    await runSeriesSchedule(t.db, slot);
+    const flaggedAtRevision = event.updatedAt.toISOString();
+    await reviseCalendar();
+    await detail(confirm(await read(active)), 200);
+    expect((await logs()).at(-1)).toMatchObject({
+      type: 'series_occurrence',
+      payload: {
+        reviewedChange: { eventUpdatedAt: event.updatedAt.toISOString() },
+        flaggedAtRevision,
+      },
+    });
+  });
+
   it('shows a newer event revision for review even when no scan runs while paused', async () => {
     const active = await activate();
     await reviseCalendar();

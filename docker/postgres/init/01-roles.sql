@@ -49,6 +49,7 @@
 --                   market_semantic_reviews: no UPDATE or DELETE;
 --                   issue_draft_runs: no DELETE, UPDATE limited to settlement, tags and lifecycle;
 --                   series, series_occurrences: no DELETE and limited UPDATE; immutable series_rule_versions;
+--                   series_schedule_runs: completion only; immutable series_schedule_results;
 --                   draft_reviews: no DELETE, UPDATE limited to urgency, reviewer and alerts;
 --                   issue_question_candidates, issue_stage_decisions,
 --                   issue_draft_match_blocks, issue_question_dismissals, urgent_issue_results: no UPDATE or DELETE;

@@ -433,7 +433,8 @@ export class SeriesAdminService {
       return finish(tx, adminId, row, 'series_occurrence', {
         occurrenceId: saved.id,
         before: current ? schedule(current) : null,
-        reviewedChange: current?.calendarChange ?? null,
+        reviewedChange: current?.calendarChange ? event.change : null,
+        flaggedAtRevision: current?.calendarChange?.eventUpdatedAt ?? null,
         after: schedule(saved),
       });
     });

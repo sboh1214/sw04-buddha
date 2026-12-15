@@ -1,3 +1,20 @@
+-- Acquire both locks before the previous API can write a market and
+-- then read the occurrence behind this migration. Release both on retry.
+DO $$
+BEGIN
+  FOR attempt IN 1..100 LOOP
+    BEGIN
+      LOCK TABLE markets IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE series_occurrences IN ACCESS EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 100 THEN RAISE; END IF;
+    END;
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+END;
+$$;
+--> statement-breakpoint
 CREATE TABLE "series_schedule_results" (
 	"run_id" uuid NOT NULL,
 	"occurrence_id" uuid NOT NULL,

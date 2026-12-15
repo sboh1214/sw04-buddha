@@ -724,7 +724,7 @@ function generationChanged(): AppError {
 // #448. The author account cannot act as a theme operator. Apply the
 // template's membership at the first human submission, under the market
 // lock. Never restore a membership that an operator deliberately removed.
-async function linkSeriesOnSubmission(tx: Tx, marketId: string, adminId: string, now: Date) {
+async function linkSeriesOnSubmission(tx: Tx, marketId: string, adminId: string) {
   const {
     seriesScheduleResults,
     seriesOccurrences,
@@ -766,6 +766,7 @@ async function linkSeriesOnSubmission(tx: Tx, marketId: string, adminId: string,
     .limit(1);
   if (removed) return;
   const link = { themeId, marketId };
+  const now = await clockTimestamp(tx);
   const inserted = await tx
     .insert(themeMarkets)
     .values({ ...link, createdBy: adminId, createdAt: now })
@@ -1864,6 +1865,9 @@ export class MarketAdminService {
       leadCloseGapMinutes,
       priceProtectionTicks,
     );
+    // A concurrent unlink may hold the membership until after close. Wait
+    // first. Rejection rolls the link and its audit record back together.
+    if (!mark) await linkSeriesOnSubmission(tx, id, adminId);
     const request = await this.approvals.request(
       {
         kind: MARKET_REVIEW_APPROVAL_KIND,
@@ -1895,7 +1899,6 @@ export class MarketAdminService {
         .set({ lifecycle: 'active' })
         .where(eq(schema.issueDraftRuns.runId, generated.runId));
     }
-    if (!mark) await linkSeriesOnSubmission(tx, id, adminId, now);
     const row = await this.transition(tx, current, {
       to: 'review',
       type: 'submitted',

@@ -382,22 +382,6 @@ export function createProcessor({ generation, ...context }: JobContext): Process
   };
   return async (job) => {
     // Keep the credential out of all other handlers, and reject misrouted jobs before dispatch.
-    if (job.queueName === 'stats' || job.name === JOB_NAMES.seriesScan) {
-      if (job.queueName !== 'stats' || job.name !== JOB_NAMES.seriesScan) {
-        throw new UnrecoverableError('Invalid series queue or job');
-      }
-      const scheduledAt = seriesScheduledAt(job);
-      if (!scheduledAt || !z.strictObject({}).safeParse(job.data).success) {
-        throw new UnrecoverableError('Invalid series.scan schedule or payload');
-      }
-      try {
-        await runSeriesSchedule(context.db, scheduledAt);
-        return {};
-      } catch {
-        // This local transaction can retry the same slot. Keep SQL and draft data out of Redis.
-        throw new Error('Series scan failed');
-      }
-    }
     if (job.queueName === 'generation' || job.name === JOB_NAMES.claudeGenerate) {
       if (job.queueName !== 'generation' || job.name !== JOB_NAMES.claudeGenerate) {
         throw new UnrecoverableError('Invalid generation queue or job');
@@ -414,6 +398,22 @@ export function createProcessor({ generation, ...context }: JobContext): Process
       } catch {
         // BullMQ persists the failure and main logs it. Drop upstream error text and causes.
         throw new UnrecoverableError('Claude generation failed');
+      }
+    }
+    if (job.queueName === 'stats' || job.name === JOB_NAMES.seriesScan) {
+      if (job.queueName !== 'stats' || job.name !== JOB_NAMES.seriesScan) {
+        throw new UnrecoverableError('Invalid series queue or job');
+      }
+      const scheduledAt = seriesScheduledAt(job);
+      if (!scheduledAt || !z.strictObject({}).safeParse(job.data).success) {
+        throw new UnrecoverableError('Invalid series.scan schedule or payload');
+      }
+      try {
+        await runSeriesSchedule(context.db, scheduledAt);
+        return {};
+      } catch {
+        // This local transaction can retry the same slot. Keep SQL and draft data out of Redis.
+        throw new Error('Series scan failed');
       }
     }
     if (job.queueName === 'collection' || job.name === JOB_NAMES.collectionScan) {

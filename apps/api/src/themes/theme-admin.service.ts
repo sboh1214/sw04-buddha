@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { schema, type Db } from '@buddha/db';
+import { lockMarket, schema, type Db } from '@buddha/db';
 import {
   THEME_REFUSALS,
   decodeKeyset,
@@ -264,6 +264,9 @@ export class ThemeAdminService {
    */
   async link(adminId: string, themeId: string, marketId: string): Promise<AdminThemeMarket[]> {
     return this.db.transaction(async (tx) => {
+      // Share the first submission's lock before inserting a membership.
+      // Waiting on the market FK after claiming the unique key can deadlock.
+      await lockMarket(tx, marketId);
       await this.requireTheme(tx, themeId);
       await this.requireMarket(tx, marketId);
       // The market's links first (#409): an unlink of this one in flight holds its row, so the
