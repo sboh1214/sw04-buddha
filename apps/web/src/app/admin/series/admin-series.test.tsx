@@ -1,5 +1,5 @@
 import type { SeriesDetail, SeriesOccurrence, SeriesRule, SeriesSummary } from '@buddha/shared';
-import { useQueryClient } from '@tanstack/react-query';
+import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
@@ -16,6 +16,7 @@ import * as seriesHooks from '@/hooks/use-admin-series';
 import { ADMIN_THEMES_KEY } from '@/hooks/use-admin-themes';
 import { type AdminCalendarEvent, ApiError } from '@/lib/api';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
+import { getQueryClient } from '@/lib/query-client';
 import * as sessions from '@/lib/use-session';
 import { byTestId, renderWithQueries } from '@/test/render';
 import { AdminSeriesDetail } from './[id]/admin-series-detail';
@@ -134,6 +135,7 @@ describe('시리즈 관리 (#447)', () => {
     expect(byTestId(html, 'series-categoryId')?.text).not.toContain(category.nameKo);
     expect(byTestId(html, 'series-sourceId')?.text).toContain(source.name);
     expect(byTestId(html, 'series-themeId')?.text).toContain('물가 지표');
+    expect(byTestId(html, 'series-themeId')?.attributes).not.toHaveProperty('disabled');
     expect(html).toContain(copy.loadMore);
   });
 
@@ -422,34 +424,202 @@ describe('series reads and revisions', () => {
     }
   });
 
-  it.each([null, new Error('offline')])(
-    'holds a review denial while a retry is pending or failed (%s)',
-    (next) => {
-      let attempts = 0;
-      function Gate() {
-        const denied = useSeriesDenial(account.id, [
-          {
-            error: attempts++ ? next : new ApiError(403, undefined),
-            isLoadingError: !!next,
-            isRefetchError: false,
-            refetch: () => Promise.resolve({ isSuccess: false }),
-          },
-        ]);
-        return denied ?? <AdminSeriesDetail id={series.id} />;
+  it.each([key, ADMIN_CALENDAR_KEY, ADMIN_SOURCES_KEY, ['me']].map((queryKey) => ({ queryKey })))(
+    'hides cached data on every mount until the refused read succeeds ($queryKey)',
+    async ({ queryKey }) => {
+      const client = getQueryClient();
+      client.setQueryData(['me'], account);
+      client.setQueryData(key, detail);
+      client.setQueryData(ADMIN_CALENDAR_KEY, [event]);
+      client.setQueryData(ADMIN_SOURCES_KEY, [source]);
+      const cached = client.getQueryData(queryKey);
+      const paint = () =>
+        renderWithQueries(
+          <QueryClientProvider client={client}>
+            <AdminSeriesDetail id={series.id} />
+          </QueryClientProvider>,
+        );
+      const read = (queryFn: () => Promise<unknown>) =>
+        client.fetchQuery({ queryKey, queryFn, retry: false, staleTime: 0 });
+      const hidden = () => {
+        const html = paint();
+        expect(html).toContain(copy.adminOnly);
+        expect(html).not.toContain(series.name);
+        expect(byTestId(html, 'series-add')).toBeUndefined();
+      };
+      try {
+        expect(paint()).toContain(series.name);
+        await expect(
+          read(() => Promise.reject(new ApiError(403, undefined))),
+        ).rejects.toMatchObject({ status: 403 });
+        hidden();
+        await expect(read(() => Promise.reject(new Error('offline')))).rejects.toThrow('offline');
+        hidden();
+        // Local cache writes cannot reauthorize the private rows.
+        client.setQueryData(queryKey, cached);
+        hidden();
+        // The denied request is the last one to finish. Nothing should require
+        // another retry after the component observes the successful response.
+        let finish!: (data: unknown) => void;
+        const pending = read(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        );
+        hidden();
+        finish(cached);
+        await pending;
+        expect(byTestId(paint(), 'series-add')).toBeDefined();
+      } finally {
+        client.clear();
       }
-      const html = renderWithQueries(<Gate />, [
-        [['me'], account],
-        [key, detail],
-        [ADMIN_CALENDAR_KEY, [event]],
-        [ADMIN_SOURCES_KEY, [source]],
-      ]);
-      expect(attempts).toBeGreaterThan(1);
-      expect(html).toContain(copy.adminOnly);
-      expect(html).toContain(copy.retry);
-      expect(html).not.toContain(series.name);
-      expect(byTestId(html, 'series-add')).toBeUndefined();
     },
   );
+
+  it.each([
+    [new ApiError(401, undefined), copy.errUnauthenticated],
+    [new ApiError(403, undefined), copy.adminOnly],
+    [
+      new ApiError(409, { code: 'ONBOARDING_REQUIRED', message: 'onboard' }),
+      copy.errPostOnboarding,
+    ],
+  ] as const)(
+    'holds a first review refusal through a pending or failed retry (%s)',
+    async (error, message) => {
+      const client = getQueryClient();
+      const queryKey = adminMarketKey(marketId);
+      function Gate() {
+        const market = useSeriesMarket(marketId);
+        const denied = useSeriesDenial(account.id, [[queryKey, market]]);
+        return denied ?? <span>{series.name}</span>;
+      }
+      const hidden = () => {
+        const html = renderWithQueries(
+          <QueryClientProvider client={client}>
+            <Gate />
+          </QueryClientProvider>,
+        );
+        expect(html).toContain(message);
+        expect(html).not.toContain(series.name);
+      };
+      try {
+        await expect(
+          client.fetchQuery({ queryKey, queryFn: () => Promise.reject(error), retry: false }),
+        ).rejects.toBe(error);
+        hidden();
+        const pending = client.fetchQuery({
+          queryKey,
+          queryFn: () => Promise.reject(new Error('offline')),
+          retry: false,
+        });
+        hidden();
+        await expect(pending).rejects.toThrow('offline');
+        hidden();
+        client.removeQueries({ queryKey, exact: true });
+        const html = renderWithQueries(
+          <QueryClientProvider client={client}>
+            <Gate />
+          </QueryClientProvider>,
+        );
+        expect(html).toContain(series.name);
+      } finally {
+        client.clear();
+      }
+    },
+  );
+
+  it('forgets a shared theme refusal on session reset even when the next operator is offline', async () => {
+    const client = getQueryClient();
+    const fail = (error: Error) =>
+      client.fetchQuery({
+        queryKey: ADMIN_THEMES_KEY,
+        queryFn: () => Promise.reject(error),
+        retry: false,
+      });
+    try {
+      client.setQueryData(['me'], account);
+      await expect(fail(new ApiError(403, undefined))).rejects.toMatchObject({ status: 403 });
+      await client.resetQueries();
+      const other = { ...account, id: 'other' };
+      client.setQueryData(['me'], other);
+      client.setQueryData(seriesListKey(other.id), { series: [series] });
+      client.setQueryData(ADMIN_SOURCES_KEY, [source]);
+      client.setQueryData(CATEGORIES_QUERY_KEY, [category]);
+      await expect(fail(new Error('offline'))).rejects.toThrow('offline');
+      client.setDefaultOptions({ queries: { retryOnMount: false } });
+      const html = renderWithQueries(
+        <QueryClientProvider client={client}>
+          <AdminSeries />
+        </QueryClientProvider>,
+      );
+      expect(html).not.toContain(copy.adminOnly);
+      expect(html).toContain(series.name);
+      expect(html).toContain(copy.retry);
+      expect(byTestId(html, 'series-themeId')?.attributes).toHaveProperty('disabled');
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('shows a current onboarding requirement before a remembered series refusal', async () => {
+    const client = getQueryClient();
+    const fail = (queryKey: readonly string[], error: Error) =>
+      client.fetchQuery({
+        queryKey,
+        queryFn: () => Promise.reject(error),
+        retry: false,
+        staleTime: 0,
+      });
+    try {
+      client.setQueryData(['me'], account);
+      client.setQueryData(key, detail);
+      client.setQueryData(ADMIN_CALENDAR_KEY, [event]);
+      client.setQueryData(ADMIN_SOURCES_KEY, [source]);
+      await expect(fail(key, new ApiError(403, undefined))).rejects.toMatchObject({ status: 403 });
+      await expect(fail(key, new Error('offline'))).rejects.toThrow('offline');
+      const onboarding = new ApiError(409, { code: 'ONBOARDING_REQUIRED', message: 'onboard' });
+      await expect(fail(ADMIN_CALENDAR_KEY, onboarding)).rejects.toBe(onboarding);
+      const html = renderWithQueries(
+        <QueryClientProvider client={client}>
+          <AdminSeriesDetail id={series.id} />
+        </QueryClientProvider>,
+      );
+      expect(html).toContain(copy.errPostOnboarding);
+      expect(html).not.toContain(copy.adminOnly);
+      expect(html).not.toContain(series.name);
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('disables the actual theme picker on the first read and offers a retry after failure', () => {
+    for (const failed of [false, true]) {
+      const html = renderWithQueries(
+        <AdminSeries />,
+        [
+          [['me'], account],
+          [seriesListKey(account.id), { series: [series] }],
+          [CATEGORIES_QUERY_KEY, [category]],
+          [ADMIN_SOURCES_KEY, [source]],
+        ],
+        (client) => {
+          if (failed) {
+            client.setDefaultOptions({ queries: { retryOnMount: false } });
+            client
+              .getQueryCache()
+              .build(client, { queryKey: ADMIN_THEMES_KEY })
+              .setState({
+                status: 'error',
+                error: new Error('offline'),
+              });
+          }
+        },
+      );
+      expect(byTestId(html, 'series-themeId')?.attributes).toHaveProperty('disabled');
+      if (failed) expect(html).toContain(copy.retry);
+    }
+  });
 
   it('keeps the editor and shows a retry warning after a transient background read failure', () => {
     for (const queryKey of [key, ADMIN_CALENDAR_KEY, ADMIN_SOURCES_KEY, ['me']]) {

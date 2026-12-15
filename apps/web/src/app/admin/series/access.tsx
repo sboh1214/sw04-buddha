@@ -1,22 +1,30 @@
 'use client';
 
 import { Alert, Button, Skeleton } from '@chakra-ui/react';
-import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type QueryKey, useQueryClient } from '@tanstack/react-query';
+import { type ReactNode, useEffect } from 'react';
 import { copy } from '@/copy';
-import { refreshOwnMe, useMe } from '@/hooks/use-me';
+import { ME_QUERY_KEY, refreshOwnMe, useMe } from '@/hooks/use-me';
 import { calendarAccessError } from '@/lib/admin-calendar';
 import { isApiError, isForAnotherAccount } from '@/lib/api';
-import { refreshFailed } from '@/lib/query-client';
+import { readRefusal, refreshFailed } from '@/lib/query-client';
 import { labels } from './series-copy';
 
-export function SeriesAlert({ message, retry }: { message: string; retry?: () => void }) {
+export function SeriesAlert({
+  message,
+  retry,
+  loading,
+}: {
+  message: string;
+  retry?: () => void;
+  loading?: boolean;
+}) {
   return (
     <Alert.Root status="error" role="alert">
       <Alert.Indicator />
       <Alert.Description>{message}</Alert.Description>
       {retry && (
-        <Button size="sm" variant="outline" onClick={retry}>
+        <Button size="sm" variant="outline" onClick={retry} loading={loading}>
           {copy.retry}
         </Button>
       )}
@@ -32,34 +40,39 @@ export function writeError(error: unknown) {
   return calendarAccessError(error) ?? copy.errUnknown;
 }
 
-type Read = {
-  error: unknown;
-  isLoadingError: boolean;
-  isRefetchError: boolean;
-  refetch: () => Promise<{ isSuccess: boolean }>;
-};
+type Read = readonly [
+  QueryKey,
+  {
+    error: unknown;
+    isFetching: boolean;
+    isLoadingError: boolean;
+    isRefetchError: boolean;
+    refetch: () => Promise<unknown>;
+  },
+];
 
-// Refetching clears a first-read error before the next response arrives. A transport
-// failure may then replace a refusal. Only a successful retry can restore access.
+// Keep the refusal visible until the read itself reports success. A retry
+// promise can resolve before React receives the new query props.
 export function useSeriesDenial(account: string, queries: Read[]) {
-  const [held, setHeld] = useState<{ account: string; message: string } | null>(null);
   const client = useQueryClient();
-  const refusal = queries.map(({ error }) => calendarAccessError(error)).find(Boolean);
-  const message = refusal ?? (held?.account === account ? held.message : null);
-  if (held && held.account !== account) setHeld(null);
-  if (refusal && (held?.account !== account || held.message !== refusal))
-    setHeld({ account, message: refusal });
+  const reads = queries.map(([key, query]) => ({
+    current: calendarAccessError(query.error),
+    remembered: calendarAccessError(readRefusal(client, key)),
+    query,
+  }));
+  const refused = reads.find((read) => read.current) ?? reads.find((read) => read.remembered);
+  const message = refused?.current ?? refused?.remembered;
+  const needsOnboarding =
+    message === copy.errPostOnboarding ||
+    reads.some((read) => read.current === copy.errPostOnboarding);
   useEffect(() => {
-    if (message === copy.errPostOnboarding && account) void refreshOwnMe(client, account);
-  }, [message, account, client]);
+    if (needsOnboarding && account) void refreshOwnMe(client, account);
+  }, [needsOnboarding, account, client]);
   if (!message) return null;
   const retry = () => {
-    void Promise.all(queries.map((query) => query.refetch())).then((results) => {
-      if (results.length && results.every((result) => result.isSuccess))
-        setHeld((current) => (current?.account === account ? null : current));
-    });
+    for (const [, query] of queries) void query.refetch();
   };
-  return <SeriesAlert message={message} retry={retry} />;
+  return <SeriesAlert message={message} retry={retry} loading={refused?.query.isFetching} />;
 }
 
 export function SeriesRefreshWarning({ retry }: { retry: () => void }) {
@@ -78,7 +91,7 @@ export function SeriesRefreshWarning({ retry }: { retry: () => void }) {
 // in place must also discard unchecked drafts and any in-flight mutation callbacks.
 export function SeriesAccess({ children }: { children: (account: string) => ReactNode }) {
   const me = useMe();
-  const denied = useSeriesDenial(me.data?.id ?? '', [me]);
+  const denied = useSeriesDenial(me.data?.id ?? '', [[ME_QUERY_KEY, me]]);
   if (!me.isPending && !me.isLoggedIn) return <SeriesAlert message={copy.errUnauthenticated} />;
   if (denied) return denied;
   if (me.isLoadingError)
@@ -113,14 +126,14 @@ export function SeriesReads({
   const denied = useSeriesDenial(account, [...queries, ...otherReads]);
   if (denied) return denied;
   const retry = () => {
-    for (const query of queries)
+    for (const [, query] of queries)
       if (query.isLoadingError || refreshFailed(query)) void query.refetch();
   };
-  if (queries.some((query) => query.isLoadingError))
+  if (queries.some(([, query]) => query.isLoadingError))
     return <SeriesAlert message={copy.errUnknown} retry={retry} />;
   return (
     <>
-      {queries.some(refreshFailed) && <SeriesRefreshWarning retry={retry} />}
+      {queries.some(([, query]) => refreshFailed(query)) && <SeriesRefreshWarning retry={retry} />}
       {children ?? <Skeleton height="24" />}
     </>
   );

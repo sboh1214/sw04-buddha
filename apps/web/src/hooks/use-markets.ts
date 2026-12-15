@@ -2,7 +2,6 @@
 
 import {
   type QueryClient,
-  focusManager,
   hashKey,
   keepPreviousData,
   useInfiniteQuery,
@@ -36,6 +35,8 @@ import {
   holdingChunkStaleTime,
   noteHoldingRead,
 } from '@/lib/market-live';
+import { scheduleActiveRefresh } from '@/lib/query-client';
+import { THEME_RECONCILE_MS, marketThemesKey } from '@/lib/themes';
 import {
   DEFAULT_TICK_RANGE,
   LIVE_REFRESH_MS,
@@ -191,11 +192,27 @@ export function useRelatedMarkets(marketId: string) {
   return useInfiniteQuery(relatedMarketsInfiniteQueryOptions(marketId));
 }
 
-// Only the displayed cards have socket rooms. An omitted peer can open and
-// outrank them without sending this tab a status event. Trades cannot reset
-// this timer, even if they update a visible card every second.
+// Neither an omitted peer opening nor an admin changing the representative theme
+// delivers a socket event here. Read both sides of the recommendation together,
+// including on closed markets. Periodically reconcile secondary memberships too.
 export function scheduleSuggestionRefresh(queryClient: QueryClient, marketId: string) {
-  return scheduleActiveRefresh(queryClient, relatedMarketsKey(marketId.toLowerCase()), 30_000);
+  const key = marketKey(marketId);
+  const links = marketThemesKey(marketId);
+  const representative = () =>
+    hashKey([queryClient.getQueryData<Market>(key)?.representativeTheme]);
+  let linked = representative();
+  let due = Date.now() + THEME_RECONCILE_MS;
+  return scheduleActiveRefresh(queryClient, async (read) => {
+    await Promise.all([read(key), read(relatedMarketsKey(marketId))]);
+    const current = representative();
+    if (current === linked && Date.now() < due) return;
+    // Joining a request sent before reassignment cannot verify the new links.
+    if (queryClient.getQueryState(links)?.fetchStatus === 'fetching') await read(links);
+    if (await read(links)) {
+      linked = current;
+      due = Date.now() + THEME_RECONCILE_MS;
+    }
+  });
 }
 
 /**
@@ -327,18 +344,17 @@ export function scheduleMarketBaselineRefresh(
   queryClient: QueryClient,
   marketId: string,
 ): () => void {
-  return scheduleActiveRefresh(queryClient, marketQueryOptions(marketId).queryKey, LIVE_REFRESH_MS);
-}
-
-function scheduleActiveRefresh(queryClient: QueryClient, queryKey: readonly unknown[], ms: number) {
-  const timer = setInterval(() => {
-    if (!focusManager.isFocused()) return;
-    void queryClient.refetchQueries(
-      { queryKey, exact: true, type: 'active' },
-      { cancelRefetch: false },
-    );
-  }, ms);
-  return () => clearInterval(timer);
+  return scheduleActiveRefresh(
+    queryClient,
+    async (read) => {
+      // The visible suggestions already refresh this same row every 30 seconds.
+      const suggestions = queryClient
+        .getQueryCache()
+        .find({ queryKey: relatedMarketsKey(marketId) });
+      if (!suggestions?.isActive()) await read(marketKey(marketId));
+    },
+    LIVE_REFRESH_MS,
+  );
 }
 
 /** `scheduleMarketBaselineRefresh` while `open` (거래 중): keyed on the flag, not the row. */

@@ -12,6 +12,7 @@ import {
 import { useState } from 'react';
 import { OperatorFieldset } from '@/components/ui/operator-fieldset';
 import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
 import type { SeriesWrite, useSeriesMarket } from '@/hooks/use-admin-series';
 import type { AdminMarket } from '@/lib/api';
 import { sameTags } from '@/lib/market-form';
@@ -115,7 +116,7 @@ export function Review({
   return (
     <OperatorFieldset disabled={save.isPending}>
       <Stack gap="3">
-        <SeriesReads account={account} queries={[market]}>
+        <SeriesReads account={account} queries={[[adminMarketKey(marketId), market]]}>
           {current && (
             <Stack gap="3">
               <SimpleGrid columns={{ base: 1, lg: 2 }} gap="4">

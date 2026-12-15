@@ -161,7 +161,7 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
 
   async function approvedFeeds(count: number) {
     const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
-    await createCategory(t.db, { slug: 'science', autoGenerationAllowed: true });
+    await createCategory(t.db, { slug: 'science', nameKo: '과학', autoGenerationAllowed: true });
     const set = (key: string, value: string | number | boolean) =>
       setReleaseSetting(t.db, { adminId, key, value, status: 'approved' });
     await set(keys.enabled.key, true);
