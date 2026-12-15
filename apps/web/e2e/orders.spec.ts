@@ -15,7 +15,7 @@ import type {
 import { MINUS_SIGN, formatCoin, parseCoinAmount } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
-import { expectNoExcludedText } from './acceptance';
+import { expectNoExcludedText, fillOrder, openPanel } from './acceptance';
 import {
   type OrderTerms,
   adminAccount,
@@ -26,6 +26,7 @@ import {
   expect,
   expectNoSideScroll,
   freshEmail,
+  helperTraders,
   holdOrderCancel,
   markDocument,
   meOf,
@@ -72,7 +73,8 @@ import {
  * resting sell apart, and what B's own sell then fills; A's stops at A's own bid where the public
  * quote fills it (ADR-0111 P9). Quotes and reads are no orders: A and B send three orders, C two.
  * The detail's 호가창 (#122, ADR-0138) rides on the same market rather than a test of its own: a
- * signed-out page of the visitor's and B's draw the same rows; the visitor's, never reloaded,
+ * signed-out page of the visitor's and B's draw the same rows for the selected contract (#452);
+ * the visitor's, never reloaded,
  * follows the book to '호가 없음' and 최근 체결 to C's fills; then A rests five more YES bids of
  * one (A sends eight orders in all), both deep sides fold to five with a 더 보기, one opened opens
  * that side only and turns into 접기, which folds it back, and a reload folds it again.
@@ -1379,10 +1381,26 @@ type BookSideRows = readonly (readonly [priceCoin: number, qty: number])[];
 /** A price per contract as the 호가창 writes it (`formatPricePerContract`): '60.00 Coin'. */
 const bookPrice = (priceCoin: number) => `${priceCoin.toFixed(2)} Coin`;
 
+async function expectBookContract(page: Page, contract: 'yes' | 'no'): Promise<void> {
+  const other = contract === 'yes' ? 'no' : 'yes';
+  const selected = page.getByTestId(`market-order-book-select-${contract}`);
+  await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId(`market-order-book-select-${other}`)).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await expect(page.getByTestId(`market-order-book-${contract}`)).toBeVisible();
+  await expect(page.getByTestId(`market-order-book-${other}`)).toHaveCount(0);
+}
+
+async function chooseBookContract(page: Page, contract: 'yes' | 'no'): Promise<void> {
+  await page.getByTestId(`market-order-book-select-${contract}`).click();
+  await expectBookContract(page, contract);
+}
+
 /**
- * The 호가창 side `side` on `page` draws exactly `rows`, in order: each level's price and summed
- * quantity, and on its title line the best price — the first row's, as the book answers it — or
- * '호가 없음' with no row at all. Nothing else is asserted to be there: a row is two cells.
+ * Check each side independently, best first. Its running total includes each
+ * aggregated price level once and starts at zero again on the other side.
  */
 async function expectBookSide(page: Page, side: BookSideId, rows: BookSideRows): Promise<void> {
   const testId = `market-order-book-${side}`;
@@ -1398,11 +1416,22 @@ async function expectBookSide(page: Page, side: BookSideId, rows: BookSideRows):
   await expect(page.getByTestId(`${testId}-best`)).toHaveText(
     `${copy.marketBookBest} ${bookPrice(best[0])}`,
   );
+  await expect(page.getByTestId(testId).getByRole('columnheader')).toHaveText([
+    copy.marketBookPrice,
+    copy.marketBookQty,
+    copy.marketBookCumulative,
+  ]);
+  let cumulative = 0;
   for (const [index, [priceCoin, qty]] of rows.entries()) {
     const row = levels.nth(index);
+    cumulative += qty;
     await expect(row).toHaveAttribute('data-testid', `${testId}-level-${String(priceCoin)}`);
-    await expect(row).toContainText(bookPrice(priceCoin));
-    await expect(row).toContainText(`${String(qty)}${copy.unitContracts}`);
+    await expect(row.getByRole('cell')).toHaveText([
+      bookPrice(priceCoin),
+      `${String(qty)}${copy.unitContracts}`,
+      `${String(cumulative)}${copy.unitContracts}`,
+    ]);
+    await expect(row.getByRole('button')).toBeEnabled();
   }
 }
 
@@ -1438,6 +1467,98 @@ function quoted({
 }
 
 test.describe('공개 호가와 견적 (#179)', () => {
+  test('주문 패널에서 NO를 선택하고 호가를 누르면 수량은 유지되고 지정가만 입력되며 주문은 전송되지 않는다 (#452)', async ({
+    admin,
+    page,
+  }) => {
+    const market = await createOpenMarket(admin);
+    const [maker, bidder] = await helperTraders(admin);
+    // Two YES bids appear as NO asks at 71 and 75. The NO bid stays below both.
+    for (const [limitPriceCoin, qty] of [
+      [29, 2],
+      [25, 3],
+    ] as const) {
+      await placeOrder(maker, market.id, crypto.randomUUID(), {
+        outcome: 'YES',
+        side: 'buy',
+        timeInForce: 'gtc',
+        limitPriceCoin,
+        qty,
+      });
+    }
+    await placeOrder(bidder, market.id, crypto.randomUUID(), {
+      outcome: 'NO',
+      side: 'buy',
+      timeInForce: 'gtc',
+      limitPriceCoin: 37,
+      qty: 1,
+    });
+    await signUp(page, freshEmail());
+    let submitted = 0;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === `/api/v1/markets/${market.id}/orders`
+      )
+        submitted++;
+    });
+    await page.goto(`/markets/${market.slug}`);
+    await expectBookContract(page, 'yes');
+    const mobile = (page.viewportSize()?.width ?? 0) < 768;
+    const panel = await openPanel(page, 'YES');
+    await panel.getByTestId('order-contract-no').click();
+    await fillOrder(panel, { qty: 4 });
+    const closeSheet = async () => {
+      if (!mobile) return;
+      await panel.getByTestId('order-sheet-close').click();
+      await expect(panel).toHaveCount(0);
+    };
+    await closeSheet();
+    await expectBookContract(page, 'no');
+    await expectBookSide(page, 'no-asks', [
+      [71, 2],
+      [75, 3],
+    ]);
+    await expectBookSide(page, 'no-bids', [[37, 1]]);
+    if (mobile) await expectNoSideScroll(page);
+
+    for (const [side, price, action] of [
+      ['asks', 71, 'Enter'],
+      ['bids', 37, 'Space'],
+      ['asks', 75, 'click'],
+    ] as const) {
+      const name = side === 'asks' ? copy.marketBookAsks : copy.marketBookBids;
+      const button = page
+        .getByTestId(`market-order-book-no-${side}-level-${String(price)}`)
+        .getByRole('button', {
+          name: `NO ${name} ${bookPrice(price)} ${copy.marketBookLimitAction}`,
+          exact: true,
+        });
+      await button.scrollIntoViewIfNeeded();
+      if (action === 'click') await button.click();
+      else await button.press(action);
+      // The price itself reopens the mobile panel. No order-entry button is needed.
+      await expect(panel).toBeVisible();
+      await expect(panel.getByTestId('order-contract-no')).toHaveAttribute('aria-pressed', 'true');
+      await expect(panel.getByTestId('order-side-buy')).toHaveAttribute('aria-pressed', 'true');
+      await expect(panel.getByTestId('order-kind-gtc')).toHaveAttribute('aria-pressed', 'true');
+      await expect(panel.getByTestId('order-limit')).toHaveValue(String(price));
+      await expect(panel.getByTestId('order-qty')).toHaveValue('4');
+      if (!mobile) await expect(panel.getByTestId('order-limit')).toBeFocused();
+      await expect(panel.getByTestId('order-confirm-open')).toBeEnabled();
+      await expect(panel.getByTestId('order-review')).toHaveCount(0);
+      expect(submitted).toBe(0);
+      await closeSheet();
+      if (mobile) await expect(button).toBeFocused();
+    }
+
+    const mine = await dataOf<Order[]>(
+      await page.request.get(`/api/v1/me/orders?marketId=${market.id}`),
+    );
+    expect(mine).toEqual([]);
+    expect(submitted).toBe(0);
+  });
+
   test('비로그인 방문자가 환산 공급을 합친 가격대별 수량과 호가 없음을 읽고, 견적은 같은 주문의 즉시 체결과 같으며, 매도 가능액은 본인의 잠기지 않은 보유를 견적한다', async ({
     admin,
     browser,
@@ -1574,8 +1695,7 @@ test.describe('공개 호가와 견적 (#179)', () => {
       // --- 호가창 (#122, ADR-0138) on screen: a signed-out visitor's detail (a page of the
       // visitor's context: no new sign-up) and member B's draw the same rows — the book's levels
       // and best prices as they are, A's NO bid once as the YES ask beside B's sell and once as
-      // the NO bid, and YES 60 beside NO 70 with nothing making them 100. Each joins the room
-      // first.
+      // the NO bid. Each chooses the contract after joining the room.
       const visitorPage = await visitorContext.newPage();
       const firstBook: Record<BookSideId, BookSideRows> = {
         'yes-asks': [[60, 2]],
@@ -1587,9 +1707,13 @@ test.describe('공개 호가와 견적 (#179)', () => {
         const joined = subscribed(reader, market.id);
         await reader.goto(`/markets/${market.slug}`);
         await joined;
-        for (const [side, rows] of Object.entries(firstBook) as [BookSideId, BookSideRows][]) {
-          await expectBookSide(reader, side, rows);
-        }
+        await expectBookContract(reader, 'yes');
+        await expectBookSide(reader, 'yes-asks', firstBook['yes-asks']);
+        await expectBookSide(reader, 'yes-bids', firstBook['yes-bids']);
+        await chooseBookContract(reader, 'no');
+        await expectBookSide(reader, 'no-asks', firstBook['no-asks']);
+        await expectBookSide(reader, 'no-bids', firstBook['no-bids']);
+        await chooseBookContract(reader, 'yes');
       }
       await markDocument(visitorPage);
       const fillsBefore = await dataOf<Fill[]>(
@@ -1732,9 +1856,11 @@ test.describe('공개 호가와 견적 (#179)', () => {
       // …and on the visitor's detail, never reloaded (`market:book`): '호가 없음' on those two
       // sides, the other two as they were; 최근 체결 holds C's fills too (`market:trade`).
       await expectBookSide(visitorPage, 'yes-asks', []);
-      await expectBookSide(visitorPage, 'no-bids', []);
       await expectBookSide(visitorPage, 'yes-bids', [[30, 3]]);
+      await chooseBookContract(visitorPage, 'no');
+      await expectBookSide(visitorPage, 'no-bids', []);
       await expectBookSide(visitorPage, 'no-asks', [[70, 3]]);
+      await chooseBookContract(visitorPage, 'yes');
       const fillsAfter = await dataOf<Fill[]>(
         await visitor.get(`/api/v1/markets/${market.id}/fills`),
       );
@@ -1780,13 +1906,10 @@ test.describe('공개 호가와 견적 (#179)', () => {
       const deepYesBids: BookSideRows = [30, 14, 13, 12, 11, 10].map((p) => [p, 1] as const);
       const deepNoAsks: BookSideRows = [70, 86, 87, 88, 89, 90].map((p) => [p, 1] as const);
       await expectBookSide(visitorPage, 'yes-bids', deepYesBids.slice(0, 5));
-      await expectBookSide(visitorPage, 'no-asks', deepNoAsks.slice(0, 5));
       const yesMore = visitorPage.getByTestId('market-order-book-yes-bids-more');
       const noMore = visitorPage.getByTestId('market-order-book-no-asks-more');
-      for (const more of [yesMore, noMore]) {
-        await expect(more).toHaveText(copy.marketBookShowAll);
-        await expect(more).toHaveAttribute('aria-expanded', 'false');
-      }
+      await expect(yesMore).toHaveText(copy.marketBookShowAll);
+      await expect(yesMore).toHaveAttribute('aria-expanded', 'false');
       await expect(yesMore).toHaveAttribute(
         'aria-label',
         `${copy.yes} ${copy.marketBookBids} ${copy.marketBookShowAll}`,
@@ -1804,9 +1927,12 @@ test.describe('공개 호가와 견적 (#179)', () => {
         `${copy.yes} ${copy.marketBookBids} ${copy.marketBookCollapse}`,
       );
       await expect(yesMore).toBeFocused();
+      await chooseBookContract(visitorPage, 'no');
       await expectBookSide(visitorPage, 'no-asks', deepNoAsks.slice(0, 5));
       await expect(noMore).toHaveText(copy.marketBookShowAll);
       await expect(noMore).toHaveAttribute('aria-expanded', 'false');
+      await chooseBookContract(visitorPage, 'yes');
+      await expectBookSide(visitorPage, 'yes-bids', deepYesBids);
       // 접기 folds that side back to five, and the button reads 더 보기 again.
       await yesMore.scrollIntoViewIfNeeded();
       await yesMore.click();
@@ -1814,16 +1940,20 @@ test.describe('공개 호가와 견적 (#179)', () => {
       await expect(yesMore).toHaveText(copy.marketBookShowAll);
       await expect(yesMore).toHaveAttribute('aria-expanded', 'false');
       await expect(yesMore).toBeFocused();
+      await chooseBookContract(visitorPage, 'no');
       await expectBookSide(visitorPage, 'no-asks', deepNoAsks.slice(0, 5));
+      await chooseBookContract(visitorPage, 'yes');
       expect(await documentSurvived(visitorPage)).toBe(true);
       // Opened again, a reload reads the same book, folded again.
       await yesMore.scrollIntoViewIfNeeded();
       await yesMore.click();
       await expectBookSide(visitorPage, 'yes-bids', deepYesBids);
       await visitorPage.reload();
+      await expectBookContract(visitorPage, 'yes');
       await expectBookSide(visitorPage, 'yes-bids', deepYesBids.slice(0, 5));
-      await expectBookSide(visitorPage, 'no-asks', deepNoAsks.slice(0, 5));
       await expect(yesMore).toHaveText(copy.marketBookShowAll);
+      await chooseBookContract(visitorPage, 'no');
+      await expectBookSide(visitorPage, 'no-asks', deepNoAsks.slice(0, 5));
     } finally {
       await visitorContext.close();
       await aContext.close();

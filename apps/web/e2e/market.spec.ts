@@ -1369,19 +1369,6 @@ test.describe('시장 상세 · 1280px', () => {
     await expect(page.getByTestId('market-order-book')).toBeVisible();
     await expect(page.getByTestId('market-fills')).toBeVisible();
     await expect(page.getByTestId('order-area').getByTestId('order-panel')).toBeVisible();
-    // The desktop panel and order book share a single selection (#452).
-    const bookCard = page.getByTestId('market-order-book');
-    await expect(bookCard.getByRole('heading', { level: 3 })).toHaveText([copy.yes]);
-    await expect(bookCard.getByTestId('market-order-book-no')).toHaveCount(0);
-    await page.getByTestId('order-area').getByTestId('order-contract-no').click();
-    await expect(bookCard.getByRole('heading', { level: 3 })).toHaveText([copy.no]);
-    await expect(bookCard.getByTestId('market-order-book-yes')).toHaveCount(0);
-    await bookCard.getByTestId('market-order-book-select-yes').click();
-    await expect(page.getByTestId('order-area').getByTestId('order-contract-yes')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-
     const [sections, summary, panel] = await Promise.all([
       boxOf(page, 'market-detail-sections'),
       boxOf(page, 'market-summary'),
@@ -1408,6 +1395,19 @@ test.describe('시장 상세 · 1280px', () => {
     expect(panelThen.y).toBeGreaterThanOrEqual(0);
     expect(panelThen.y + panelThen.height).toBeLessThanOrEqual(viewport.height);
     expect(panelThen.x).toBeGreaterThanOrEqual(book.x + book.width);
+
+    // The desktop panel and order book share a single selection (#452).
+    const bookCard = page.getByTestId('market-order-book');
+    await expect(bookCard.getByRole('heading', { level: 3 })).toHaveText([copy.yes]);
+    await expect(bookCard.getByTestId('market-order-book-no')).toHaveCount(0);
+    await page.getByTestId('order-area').getByTestId('order-contract-no').click();
+    await expect(bookCard.getByRole('heading', { level: 3 })).toHaveText([copy.no]);
+    await expect(bookCard.getByTestId('market-order-book-yes')).toHaveCount(0);
+    await bookCard.getByTestId('market-order-book-select-yes').click();
+    await expect(page.getByTestId('order-area').getByTestId('order-contract-yes')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 });
 
