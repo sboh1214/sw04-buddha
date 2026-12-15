@@ -1105,6 +1105,7 @@ describe('the realtime provider’s re-reads for the 호가창 (#122)', () => {
   it('applies snapshots, keeps private effects and refetches on status or a legacy signal', () => {
     const book = handler('market:book', 'user:balance');
     expect(book).toContain('applyBookSnapshot(queryClient, parsed.data);');
+    expect(book).not.toContain('bookPending.delete(');
     expect(book).toContain('refreshBook(parsed.data.marketId);');
     expect(book).toContain('bookRestartsOwnOrders(queryClient, parsed.data.marketId');
     expect(book).toContain('bookRestartsSellable(queryClient, parsed.data.marketId');
