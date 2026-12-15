@@ -117,6 +117,7 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       offset: number,
       status: 'running' | 'succeeded' | 'invalid_response' | 'provider_error',
       fake = false,
+      finishedOffset = offset,
     ) => {
       const itemId = randomUUID(),
         issueId = randomUUID(),
@@ -150,7 +151,7 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
         ...(billed ? { costUsdE7: 1n, inputTokens: 1, outputTokens: 1 } : {}),
         ...(draft ? { result: { categoryIds: [draft.categoryId] } } : {}),
         startedAt: at(offset - 1),
-        finishedAt: status === 'running' ? null : at(offset),
+        finishedAt: status === 'running' ? null : at(finishedOffset),
       });
       await t.db.insert(issueDraftRuns).values({
         runId,
@@ -170,6 +171,16 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       return { runId, issueId, draft };
     };
   }
+
+  const update = (marketId: string, offset: number, payload: Record<string, unknown>) =>
+    t.db.insert(adminActions).values({
+      adminId,
+      type: 'market_update',
+      targetType: 'market',
+      targetId: marketId,
+      createdAt: at(offset),
+      payload,
+    });
 
   it('hides historical generation when the switch or any prerequisite is unapproved', async () => {
     expect(await read()).toEqual({
@@ -213,14 +224,7 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
     await receipt(100, 'succeeded');
     const { draft: second } = await receipt(99, 'succeeded');
     const edit = (marketId: string, offset: number, version: number, changedItems: string[]) =>
-      t.db.insert(adminActions).values({
-        adminId,
-        type: 'market_update',
-        targetType: 'market',
-        targetId: marketId,
-        createdAt: at(offset),
-        payload: { newContentVersion: { version, changedItems } },
-      });
+      update(marketId, offset, { newContentVersion: { version, changedItems } });
     await edit(draft!.id, 1, 2, ['title', 'yesCondition']);
     await edit(draft!.id, 2, 3, ['liquidity']);
     await edit(draft!.id, 3, 4, ['title']);
@@ -251,6 +255,67 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       editedDrafts: '1',
       edits: '1',
       changedItems: '2',
+    });
+  });
+
+  it('counts generated tags and category corrections once per field, including unversioned edits', async () => {
+    await enableDrafts();
+    const receipt = await receipts();
+    const { draft: tags } = await receipt(0, 'succeeded');
+    const { draft: category } = await receipt(1, 'succeeded');
+    const { draft: mixed } = await receipt(2, 'succeeded');
+    const { draft: fake } = await receipt(3, 'succeeded', true);
+
+    const before = { status: 'review', contentVersion: 1, tags: ['과학', '기술'], categoryId: 1 };
+    const reordered = { ...before, tags: ['기술', '과학'] };
+    await update(tags!.id, 5, { before, after: reordered });
+    await update(tags!.id, 6, { before: reordered, after: { ...reordered, tags: [] } });
+    await update(category!.id, 7, { before, after: { ...before, categoryId: 2 } });
+    await update(mixed!.id, 8, {
+      before,
+      after: { ...before, contentVersion: 2, categoryId: 2, tags: ['경제'] },
+      newContentVersion: { version: 2, changedItems: ['title'] },
+    });
+    await update(mixed!.id, 9, { before, after: { ...before, assignedAdminId: adminId } });
+    await update(fake!.id, 10, { before, after: reordered });
+
+    // An unversioned edit can share the approval millisecond. Its snapshots
+    // distinguish the still-pending review from a subsequent scheduled edit.
+    await t.db.insert(marketEvents).values({
+      marketId: category!.id,
+      actorId: adminId,
+      type: 'approved',
+      fromStatus: 'review',
+      toStatus: 'scheduled',
+      createdAt: at(7),
+      payload: { version: 1 },
+    });
+    const scheduled = { ...before, categoryId: 2, status: 'scheduled' };
+    await update(category!.id, 7, { before: scheduled, after: { ...scheduled, categoryId: 3 } });
+    await update(category!.id, 8, { before: scheduled, after: { ...scheduled, tags: ['기술'] } });
+    expect((await read()).generation).toEqual({
+      ...empty,
+      attempts: '3',
+      succeeded: '3',
+      editedDrafts: '3',
+      edits: '4',
+      changedItems: '6',
+    });
+  });
+
+  it('uses completion for attempts and generation for edits across KST midnight', async () => {
+    await enableDrafts();
+    const receipt = await receipts();
+    const { draft } = await receipt(-1, 'succeeded', false, 0);
+    await update(draft!.id, 1, { newContentVersion: { version: 2, changedItems: ['title'] } });
+    expect((await read(at(-10), at(0))).generation).toEqual(empty);
+    const completed = { ...empty, attempts: '1', succeeded: '1' };
+    expect((await read()).generation).toEqual(completed);
+    expect((await read(at(-10), at(100))).generation).toEqual({
+      ...completed,
+      editedDrafts: '1',
+      edits: '1',
+      changedItems: '1',
     });
   });
 
