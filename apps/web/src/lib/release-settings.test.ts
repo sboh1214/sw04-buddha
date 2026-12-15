@@ -466,13 +466,14 @@ describe('releaseSettingApprovalSummary (#331)', () => {
       'claude.daily_draft_limit',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleClaude);
-    // 봇 운영 (#411–#413, #424, M15-Q7): one admin with a reason, either way.
+    // 봇 운영 (#411–#414, #424, M15-Q7): one admin with a reason, either way.
     for (const key of [
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
       'market_maker.use_planned_risk',
       'market_maker.max_funded_markets',
       'market_maker.max_allocated_coin',
+      'market_maker.max_reserved_loss_coin',
       'realtime.bot_order_ttl_seconds',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
@@ -547,8 +548,9 @@ describe('releaseSettingChangePreview (#331)', () => {
   it.each([
     ['market_maker.max_funded_markets', 3],
     ['market_maker.max_allocated_coin', 120_000],
+    ['market_maker.max_reserved_loss_coin', 30_000],
   ] as const)(
-    'previews %s as a bot-operation value with two admins for approval (#413)',
+    'previews %s as a bot-operation value with two admins for approval (#413–#414)',
     (key, maximum) => {
       const cap = shipped(key, {
         status: 'test',

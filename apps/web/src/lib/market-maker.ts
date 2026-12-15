@@ -45,6 +45,8 @@ export function marketMakerReason(
     retry_exhausted: copy.marketMakerRetryExhausted,
     execution_failed: copy.marketMakerError,
     no_quotes: copy.marketMakerNoQuotes,
+    reservation_unavailable: copy.marketMakerReservationUnavailable,
+    reservation_limit: copy.marketMakerReservationLimit,
     admission_refused: copy.marketMakerAdmissionRefused,
     missing_config: copy.marketMakerLiquidityMissing,
     missing_market_maker: copy.marketMakerAccountMissing,

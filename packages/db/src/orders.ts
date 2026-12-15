@@ -55,6 +55,7 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { prepareBotReservation, type CycleReservation } from './market-maker-reservation.js';
 import { cancelOrder } from './order-cancel.js';
 import { lastFillOf, newHumanParticipants, recordFillStats } from './market-stats.js';
 import { priceAlertInputs } from './price-notifications.js';
@@ -125,6 +126,8 @@ export interface PlaceOrderOptions {
    * or null when inactive. A standalone bot placement reads it here. Never a request term.
    */
   botOrderTtlSeconds?: number | null;
+  /** Internal only (#414), bound to this transaction and market. */
+  reservation?: CycleReservation;
 }
 
 /**
@@ -658,6 +661,9 @@ export async function placeOrder(
   // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
   // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
+  // Take the growth lock only after holder locks, before the final clock
+  // read. A timed book may lose orders while a standalone placement waits.
+  let admission: Awaited<ReturnType<typeof prepareBotReservation>> | undefined;
   let lockedAt: Date | undefined;
   if (participants.some((order) => order.expiresAt !== undefined)) {
     const humanPlan = planIntakeMatch(
@@ -671,6 +677,16 @@ export async function placeOrder(
       ...humanPlan.result.counterpartyOwnerIds,
       ...(snapshot?.kind === 'ready' ? [snapshot.ownerId] : []),
     ]);
+    // Expiry can remove every bot order, but cannot remove or worsen
+    // the best human price while this transaction holds the market.
+    if (!owner.human && snapshot?.kind === 'ready')
+      admission = await prepareBotReservation(
+        tx,
+        snapshot,
+        { ...input, limitPriceCoin: humanPlan.protectedLimitPriceCoin },
+        options.reservation,
+        options.registry,
+      );
     lockedAt = await clockTimestamp(tx);
   }
   const book = lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
@@ -700,6 +716,14 @@ export async function placeOrder(
       ...(plan?.result.counterpartyOwnerIds ?? []),
       ...botCancellations.map((order) => order.ownerId),
     ]);
+    if (!owner.human && snapshot?.kind === 'ready' && risk?.kind !== 'bot_asset_rejected')
+      admission = await prepareBotReservation(
+        tx,
+        snapshot,
+        { ...input, limitPriceCoin: protectedLimitPrice },
+        options.reservation,
+        options.registry,
+      );
   }
   const at = lockedAt ?? (await clockTimestamp(tx));
   if (owner.human && (await reconciliationUserHeld(tx, ownerId)))
@@ -711,6 +735,8 @@ export async function placeOrder(
   const late = marketTradingRejectReason({ ...market, now: at });
   if (late !== null) return rejected(late, at, gateProtection);
   if (risk?.kind === 'bot_asset_rejected') return rejected(risk.reason, at, protection);
+  if (admission && !admission.accepts(protectedLimitPrice))
+    return { kind: 'bot_risk_rejected', reason: 'loss_limit' };
   if (plan === null) throw new Error('An executable intake plan is missing');
   const { incoming, result, end } = plan;
   const facts: OrderLockFacts = {

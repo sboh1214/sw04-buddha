@@ -5,7 +5,6 @@ import {
   ORDER_FILLED_NOTIFICATION,
   RELEASE_SETTINGS,
   isOrderIntakeOpen,
-  planMarketMakerQuotes,
   reconcileBotQuotes,
   runsM15Rules,
   supplyCapsOf,
@@ -18,6 +17,11 @@ import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
+import {
+  admitMarketMakerPlan,
+  currentReservation,
+  storeMarketMakerReservation,
+} from './market-maker-reservation.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
 import { readBotOrderTtlSeconds, readQuoteStagePolicy } from './market-maker-settings.js';
@@ -120,6 +124,7 @@ export async function runMarketMakerCycle(
     const cancelledOrderIds: string[] = [];
     let expired = false;
     let burnedQty = 0;
+    let initialReservation: bigint | null = null;
     let configVersion = runtime.lastConfigVersion;
     // Every exit awaits this promise inside the try: a failed run-record INSERT must retain
     // the captured context for rollback/error recording and the worker's final-attempt stop.
@@ -127,6 +132,13 @@ export async function runMarketMakerCycle(
       outcome: 'ready' | 'waiting',
       reason: string | null,
     ): Promise<MarketMakerCycleResult> => {
+      if (initialReservation !== null) {
+        // A fill, expiry or admission refusal can end a cycle before the
+        // target is complete. Store only what actually remains reserved.
+        const actual = await readMarketMakerRiskSnapshot(tx, marketId);
+        if (actual.kind !== 'ready') throw new Error('MM assets changed before reservation');
+        await storeMarketMakerReservation(tx, actual);
+      }
       const recorded = await recordMarketMakerRun(tx, {
         ...context,
         outcome,
@@ -196,6 +208,7 @@ export async function runMarketMakerCycle(
     await lockOrderHolders(tx, marketId, [ownerId, ...book.map((o) => o.owner.id)]);
     const at = await clockTimestamp(tx);
     if (market.closeAt.getTime() <= at.getTime()) return await finish('waiting', 'close_passed');
+    initialReservation = currentReservation(snapshot);
     // A dirty generation can beat the tick. Expire before diffing, or an unchanged level would
     // keep its dead order and a changed one could be recorded as an owner cancellation instead.
     if (book.some((order) => order.expiresAt !== undefined && order.expiresAt <= at)) {
@@ -243,16 +256,31 @@ export async function runMarketMakerCycle(
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
     // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
     // liquidity version carries the M15 운영 규칙 표시 — the version's supply caps (#411, ADR-0235).
-    const { plan: target } = planMarketMakerQuotes({
-      settings: config,
-      book: snapshot.book,
-      liveOrders: snapshot.liveOrders,
-      limits: { ...snapshot.limits, ...stages.settings },
-      terms: CONTRACT_TERMS,
-      m15Rules,
-      supplyCaps,
-      usePlannedRisk,
-    });
+    const { target, reservation, constrained } = await admitMarketMakerPlan(
+      tx,
+      registry,
+      snapshot,
+      initialReservation,
+      {
+        settings: config,
+        book: snapshot.book,
+        liveOrders: snapshot.liveOrders,
+        limits: { ...snapshot.limits, ...stages.settings },
+        terms: CONTRACT_TERMS,
+        m15Rules,
+        supplyCaps,
+        usePlannedRisk,
+      },
+    );
+    // Another market's increase may have kept us waiting past the close
+    // or a retained quote's expiry. Never count dead quantity as supplied.
+    const admittedAt = await clockTimestamp(tx);
+    if (market.closeAt <= admittedAt) return await finish('waiting', 'close_passed');
+    if (book.some((order) => order.expiresAt !== undefined && order.expiresAt <= admittedAt)) {
+      expired = (await expireDueBotOrders(tx, marketId)) !== null || expired;
+      snapshot = await readMarketMakerRiskSnapshot(tx, marketId);
+      if (snapshot.kind !== 'ready') throw new Error('MM expiry left invalid assets');
+    }
     const changes = reconcileBotQuotes(target, snapshot.liveOrders);
     // The pure diff can trim a partial remainder; storage only cancels whole orders. Cancel
     // each affected row completely, then recalculate what this SAME target still lacks.
@@ -278,7 +306,7 @@ export async function runMarketMakerCycle(
           qty: order.qty,
           budgetCoin: null,
         },
-        { registry, botOrderTtlSeconds },
+        { registry, botOrderTtlSeconds, reservation },
       );
       if (result.kind === 'bot_risk_rejected') {
         refused.add(order.outcome);
@@ -301,6 +329,9 @@ export async function runMarketMakerCycle(
       if (result.fills.length > 0) return await finish('ready', null);
     }
     if (refused.size > 0) return await finish('waiting', 'admission_refused');
+    // Another market can release room without a fill on this one. Keep
+    // this generation outstanding for the next regular worker scan.
+    if (constrained) return await finish('waiting', constrained);
     return await finish(
       'ready',
       target.yesBids.length + target.noBids.length === 0 ? 'no_quotes' : null,

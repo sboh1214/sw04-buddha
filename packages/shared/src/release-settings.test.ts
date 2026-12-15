@@ -25,6 +25,7 @@ import {
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -164,6 +165,7 @@ describe('release settings registry', () => {
       'market_maker.use_planned_risk',
       'market_maker.max_funded_markets',
       'market_maker.max_allocated_coin',
+      'market_maker.max_reserved_loss_coin',
       'market_maker.reduce_at_bp',
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
@@ -315,8 +317,9 @@ describe('release settings registry', () => {
   it.each([
     ['market_maker.max_funded_markets', MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING, 3],
     ['market_maker.max_allocated_coin', MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING, 120_000],
+    ['market_maker.max_reserved_loss_coin', MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING, 30_000],
   ] as const)(
-    'registers %s as an independent, initially undecided global limit (#413)',
+    'registers %s as an independent, initially undecided global limit (#413–#414)',
     (key, definition, maximum) => {
       expect(RELEASE_SETTINGS.get(key)).toBe(definition);
       expect(releaseSettingValueJsonSchema(definition)).toMatchObject({
@@ -886,6 +889,7 @@ describe('release settings registry', () => {
       'market_maker.use_planned_risk',
       'market_maker.max_funded_markets',
       'market_maker.max_allocated_coin',
+      'market_maker.max_reserved_loss_coin',
       // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
       'realtime.bot_order_ttl_seconds',
       // #432: missing generation controls disable only Claude, never market maker quotes.
@@ -903,6 +907,7 @@ describe('release settings registry', () => {
       MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
       MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
       MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
+      MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING.key,
       BOT_ORDER_TTL_SECONDS_SETTING.key,
       ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
       CLAUDE_DAILY_DRAFT_LIMIT.key,
