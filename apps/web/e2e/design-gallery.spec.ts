@@ -45,9 +45,13 @@ test.describe('디자인 비교 갤러리 (#469)', () => {
         const example = cell.getByTestId(`design-example-${sample}`);
         await expect(example).toBeVisible();
         await expect(example.getByTestId('design-example-card')).toBeVisible();
-        await expect(
-          example.locator('form, a[href], button:enabled, input:not([readonly]):enabled'),
-        ).toHaveCount(0);
+        await expect(example.locator('form, a[href], input:not([readonly]):enabled')).toHaveCount(
+          0,
+        );
+        // Moving between fixed fills never opens an order.
+        await expect(example.locator('button:enabled')).toHaveText(
+          sample === 'standard' ? [copy.chartPrevious, copy.chartNext] : [],
+        );
         values.push(await example.innerText());
       }
       expect(new Set(values).size, sample).toBe(1);
