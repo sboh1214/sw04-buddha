@@ -15691,7 +15691,7 @@
                       }
                     },
                     "meta": {
-                      "$ref": "#/components/schemas/PageMeta"
+                      "$ref": "#/components/schemas/MyDisputesPageMeta"
                     }
                   },
                   "required": [
@@ -15739,7 +15739,7 @@
             "session": []
           }
         ],
-        "summary": "The account's judgement disputes (판정 이의), newest first, each with its market (and its current judgement version: a dispute of an older one was answered by a correction), the links and reason it submitted, its status, the decision’s reason and time — or when a correction closed it — and whether it may still be retracted",
+        "summary": "The account's judgement disputes (판정 이의), newest first, each with its market (and its current judgement version: a dispute of an older one was answered by a correction), the links and reason it submitted, its status, the decision’s reason and time — or when a correction closed it — and whether it may still be retracted. Every page identifies the session account in meta.accountId, including empty pages.",
         "tags": [
           "disputes"
         ]
@@ -55921,6 +55921,25 @@
           "title",
           "status",
           "judgementVersion"
+        ],
+        "additionalProperties": false
+      },
+      "MyDisputesPageMeta": {
+        "type": "object",
+        "properties": {
+          "nextCursor": {
+            "nullable": true,
+            "type": "string"
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "nextCursor",
+          "accountId"
         ],
         "additionalProperties": false
       },
