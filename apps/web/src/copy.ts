@@ -820,6 +820,8 @@ export const copy = {
   marketMakerRetryExhausted:
     '반복 실행 실패로 이 시장의 봇이 정지됐습니다. 원인을 해결한 뒤 다른 관리자의 승인을 받아 재개하세요.',
   marketMakerNoQuotes: '현재 조건에서 게시할 호가가 없습니다.',
+  marketMakerReservationLimit:
+    '전체 예약 위험 한도로 호가를 줄였습니다. 다음 점검 때 다시 시도합니다.',
   marketMakerAdmissionRefused: '주문 접수가 거절되어 호가 게시를 마치지 못했습니다.',
   marketMakerAccountMissing: '운영 마켓메이커 계정이 준비되지 않았습니다.',
   marketMakerTreasuryMissing: '금고가 아직 준비되지 않았습니다.',
