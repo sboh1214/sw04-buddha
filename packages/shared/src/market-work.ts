@@ -183,6 +183,7 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   series_occurrence: 'confirmed series schedule (#446)',
   series_draft: 'the market has its own creation event (#446)',
   series_change_review: 'the market records each applied edit (#446)',
+  series_calendar_review: 'calendar review never edits a market (#448)',
   source_article_approve: 'article clearance for a source: no market (#439)',
   source_article_revoke: 'article clearance for a source: no market (#439)',
   payment_refund: 'a refund: no market',

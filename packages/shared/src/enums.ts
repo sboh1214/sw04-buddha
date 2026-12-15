@@ -971,6 +971,7 @@ export const ADMIN_ACTION_TYPES = [
   'series_occurrence',
   'series_draft',
   'series_change_review',
+  'series_calendar_review',
   'source_article_approve',
   'source_article_revoke',
   'payment_refund',

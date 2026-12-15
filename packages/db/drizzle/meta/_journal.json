@@ -785,6 +785,13 @@
       "when": 1797329114966,
       "tag": "0111_series",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1797330830623,
+      "tag": "0112_series_schedule",
+      "breakpoints": true
     }
   ]
 }

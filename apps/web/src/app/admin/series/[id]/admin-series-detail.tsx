@@ -24,6 +24,7 @@ import { marketReviewScreenPath } from '@/lib/market-review';
 import { SeriesAccess, SeriesAlert, SeriesReads, useSeriesDenial, writeError } from '../access';
 import { RuleForm, RuleSummary } from '../rule';
 import { labels } from '../series-copy';
+import { CalendarChange, CalendarReview } from './calendar-review';
 import { SeriesConfirm, type Transition } from './confirm';
 import { renderVersion, Review } from './review';
 import { calendarMatches, ScheduleForm, ScheduleSummary } from './schedule';
@@ -45,7 +46,7 @@ export function AdminSeriesDetail({ id }: { id: string }) {
 
 function Detail({ account, id }: { account: string; id: string }) {
   const read = useAdminSeriesDetail(account, id);
-  const calendar = useAdminCalendar();
+  const calendar = useAdminCalendar({ staleTime: 0 });
   const sources = useAdminSources();
   // A conflict can refresh the detail to a newer revision before the rejection is
   // displayed. Keep its mutation outside the revision-keyed editor until dismissed.
@@ -77,7 +78,10 @@ function Detail({ account, id }: { account: string; id: string }) {
   );
 }
 
-type Editor = { kind: 'rule' | 'add' } | { kind: 'edit' | 'review'; id: string };
+type Editor =
+  | { kind: 'rule' | 'add' }
+  | { kind: 'edit' | 'review'; id: string }
+  | { kind: 'calendar'; id: string; eventUpdatedAt: string };
 
 function Workspace({
   account,
@@ -110,10 +114,11 @@ function Workspace({
   const ended = series.state === 'ended';
   const active = series.state === 'active';
   const pending = occurrences.some((period) => period.pendingRuleVersion !== null);
+  const calendarPending = occurrences.some((period) => !!period.calendarChange);
   const calendarEvent = (period: SeriesOccurrence) =>
     events.find((event) => event.id === period.calendarEventId);
   const current = (period: SeriesOccurrence) =>
-    calendarEvent(period)?.updatedAt === period.calendarUpdatedAt;
+    !period.calendarChange && calendarEvent(period)?.updatedAt === period.calendarUpdatedAt;
   const canActivate =
     !!occurrences.length && occurrences.every((period) => period.marketId || current(period));
   const busy = !!editor || !!action || save.isPending;
@@ -160,8 +165,18 @@ function Workspace({
       {!ended && (
         <HStack flexWrap="wrap">
           {active ? transition('pause') : transition('activate', !canActivate)}
-          {transition('end', pending)}
+          {transition('end', pending || calendarPending)}
         </HStack>
+      )}
+      {!ended && (
+        <Text fontSize="sm" color="fg.muted">
+          {labels.daily}
+        </Text>
+      )}
+      {calendarPending && (
+        <Text role="status" color="fg.muted">
+          {labels.calendarPending}
+        </Text>
       )}
       {pending && (
         <Text role="status" color="fg.muted">
@@ -246,7 +261,8 @@ function Workspace({
         </Card.Root>
       )}
       {occurrences.map((period) => {
-        const { id, marketId, marketStatus, pendingRuleVersion } = period;
+        const { id, marketId, marketStatus, pendingRuleVersion, calendarChange, autoCreated } =
+          period;
         const preview = !marketId && renderVersion(detail, period);
         return (
           <Card.Root key={id} data-testid={`series-occurrence-${id}`}>
@@ -257,6 +273,11 @@ function Workspace({
                 </Card.Title>
                 <Badge>{labels.version(period.ruleVersion)}</Badge>
                 {marketStatus && <Badge>{MARKET_STATUS_LABEL[marketStatus]}</Badge>}
+                {autoCreated && (
+                  <Badge colorPalette="brand" data-testid={`series-auto-${id}`}>
+                    {labels.auto}
+                  </Badge>
+                )}
                 {pendingRuleVersion && (
                   <Badge colorPalette="orange">
                     {labels.pending} · {labels.version(pendingRuleVersion)}
@@ -265,6 +286,12 @@ function Workspace({
               </HStack>
             </Card.Header>
             <Card.Body gap="3">
+              {autoCreated && (
+                <Text fontSize="sm" color="fg.muted">
+                  {labels.autoHint}
+                </Text>
+              )}
+              {calendarChange && <CalendarChange period={period} change={calendarChange} />}
               {editor?.kind === 'edit' && editor.id === id ? (
                 <ScheduleForm {...form} period={period} />
               ) : (
@@ -322,8 +349,35 @@ function Workspace({
                         )}
                       </>
                     )}
+                    {!ended && calendarChange && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        data-testid={`series-calendar-review-${id}`}
+                        onClick={() =>
+                          open({
+                            kind: 'calendar',
+                            id,
+                            eventUpdatedAt: calendarChange.eventUpdatedAt,
+                          })
+                        }
+                      >
+                        {labels.calendarReview}
+                      </Button>
+                    )}
                   </HStack>
                 </>
+              )}
+              {editor?.kind === 'calendar' && editor.id === id && (
+                <CalendarReview
+                  account={account}
+                  series={series}
+                  period={period}
+                  eventUpdatedAt={editor.eventUpdatedAt}
+                  save={save}
+                  cancel={close}
+                />
               )}
               {editor?.kind === 'review' && editor.id === id && (
                 <Review

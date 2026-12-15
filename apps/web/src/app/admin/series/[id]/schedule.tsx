@@ -47,7 +47,7 @@ const fields = ['targetStart', 'targetEnd', ...times] as const;
 type Fields = Record<(typeof fields)[number], string>;
 const local = (iso: string | null | undefined) => (iso ? calendarLocalTime(iso) : '');
 const kst = (iso: string) => local(iso).replace('T', ' ');
-const eventWindow = (event: AdminCalendarEvent) =>
+export const eventWindow = (event: Pick<AdminCalendarEvent, 'title' | 'startsAt' | 'endsAt'>) =>
   `${event.title} · ${kst(event.startsAt)} – ${kst(event.endsAt)} (KST)`;
 
 export function ScheduleSummary({
@@ -59,12 +59,17 @@ export function ScheduleSummary({
 }) {
   return (
     <Stack gap="1" fontSize="sm">
-      {event?.updatedAt === period.calendarUpdatedAt && <Text>{eventWindow(event)}</Text>}
-      {!period.marketId && event?.updatedAt !== period.calendarUpdatedAt && (
-        <Text color="fg.error" role="status">
-          {labels.staleEvent}
-        </Text>
+      {period.calendarChange && <Text fontWeight="semibold">{labels.occurrenceTimes}</Text>}
+      {!period.calendarChange && event?.updatedAt === period.calendarUpdatedAt && (
+        <Text>{eventWindow(event)}</Text>
       )}
+      {!period.marketId &&
+        !period.calendarChange &&
+        event?.updatedAt !== period.calendarUpdatedAt && (
+          <Text color="fg.error" role="status">
+            {labels.staleEvent} {labels.calendarBlocked}
+          </Text>
+        )}
       <SimpleGrid columns={{ base: 1, md: 2 }} gap="1">
         {times.map(
           (key) =>
@@ -84,12 +89,15 @@ export function scheduleBody(
   event: AdminCalendarEvent | undefined,
   series: SeriesSummary,
   account: string,
+  change?: SeriesOccurrence['calendarChange'],
 ) {
   return addSeriesOccurrenceBodySchema.safeParse({
     expectedAccountId: account,
     expectedRevision: series.revision,
     calendarEventId: event?.id,
     expectedCalendarUpdatedAt: event?.updatedAt,
+    ...(change &&
+      change.eventId !== event?.id && { expectedReplacedEventUpdatedAt: change.eventUpdatedAt }),
     targetStart: values.targetStart,
     targetEnd: values.targetEnd,
     scheduledOpenAt: calendarUtc(values.scheduledOpenAt),
@@ -134,6 +142,10 @@ export function ScheduleForm({
     },
   });
   // Keep the event version the operator selected even across a focus refetch.
+  const [original] = useState(() => period?.calendarChange);
+  const revised =
+    original?.eventId !== period?.calendarChange?.eventId ||
+    original?.eventUpdatedAt !== period?.calendarChange?.eventUpdatedAt;
   const [picked, setPicked] = useState(() =>
     events.find((event) => event.id === period?.calendarEventId),
   );
@@ -141,7 +153,8 @@ export function ScheduleForm({
     (event) => event.id === picked?.id && event.updatedAt === picked.updatedAt,
   );
   const submit = handleSubmit((values) => {
-    const result = scheduleBody(values, selected, series, account);
+    if (revised) return;
+    const result = scheduleBody(values, selected, series, account, original);
     if (!result.success) {
       for (const key of fields)
         if (result.error.issues.some(({ path }) => path[0] === key))
@@ -220,7 +233,9 @@ export function ScheduleForm({
               </Field.Root>
             ))}
           </SimpleGrid>
-          {errors.root?.message ? (
+          {revised ? (
+            <SeriesAlert message={labels.conflict} />
+          ) : errors.root?.message ? (
             <SeriesAlert message={errors.root.message} />
           ) : (
             save.isError && <SeriesAlert message={writeError(save.error)} />
@@ -229,7 +244,7 @@ export function ScheduleForm({
             <Button
               type="submit"
               size="sm"
-              disabled={!selected}
+              disabled={revised || !selected}
               loading={save.isPending}
               data-testid="series-save"
             >

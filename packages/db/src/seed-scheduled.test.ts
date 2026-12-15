@@ -141,11 +141,13 @@ describe('the writers of the seed events (ADR-0210, ADR-0227)', () => {
       .sort();
 
   const generation = 'packages/db/src/draft-settlement.ts';
+  const seriesDraft = 'packages/db/src/series-draft.ts';
   const draftWriters = [
     'apps/api/src/markets/market-admin.service.ts',
     generation,
     'packages/db/src/seed-display.ts',
     'packages/db/src/seed.ts',
+    seriesDraft,
   ];
 
   it('writes created in admin create, generation and seed, seed_scheduled nowhere', () => {
@@ -159,27 +161,36 @@ describe('the writers of the seed events (ADR-0210, ADR-0227)', () => {
     expect(writing(/toStatus: 'draft'/)).toEqual(draftWriters);
   });
 
-  it('links the generated draft to its one creation event without the seed marker', () => {
-    const source = readFileSync(join(root, generation), 'utf8');
-    const writes = source.match(/\.(?:insert|update|delete)\((?:markets|marketEvents)\)[^;]*;/g);
-    expect(writes).toHaveLength(3);
-    const [draft, created, link] = writes!;
-    expect(draft).toContain('.insert(markets)');
-    expect(draft).toContain("status: 'draft'");
-    expect(draft).toContain('openAt: null');
-    expect(draft).toContain('createdBy: actor');
-    expect(created).toContain('.insert(marketEvents)');
-    expect(created).toContain("type: 'created'");
-    expect(created).toContain("toStatus: 'draft'");
-    expect(created).toContain('actorId: actor');
-    expect(created).toContain('issueId: attempt.issueId');
-    expect(created).toContain('runId,');
-    expect(created).not.toMatch(/\bsource\b|SEED_DRAFT_PAYLOAD/);
-    expect(link).toContain('.update(markets)');
-    expect(link).toContain('statusEventId: event!.id');
-    expect(link).toContain('.where(eq(markets.id, marketId))');
-    expect(link).not.toMatch(/\bstatus\s*:/);
-  });
+  it.each([generation, seriesDraft])(
+    'links one generated draft to its own non-seed event in %s',
+    (file) => {
+      const source = readFileSync(join(root, file), 'utf8');
+      const writes = source.match(/\.(?:insert|update|delete)\((?:markets|marketEvents)\)[^;]*;/g);
+      expect(writes).toHaveLength(3);
+      const [draft, created, link] = writes!;
+      expect(draft).toContain('.insert(markets)');
+      expect(draft).toContain("status: 'draft'");
+      expect(draft).toContain('openAt: null');
+      expect(draft).toContain('createdBy: actor');
+      expect(created).toContain('.insert(marketEvents)');
+      expect(created).toContain("type: 'created'");
+      expect(created).toContain("toStatus: 'draft'");
+      expect(created).toContain('actorId: actor');
+      if (file === generation) {
+        expect(created).toContain('issueId: attempt.issueId');
+        expect(created).toContain('runId,');
+      } else {
+        expect(created).toContain('seriesId: row.id');
+        expect(created).toContain('occurrenceId: period.id');
+        expect(created).toContain('ruleVersion: period.ruleVersion');
+      }
+      expect(created).not.toMatch(/\bsource\b|SEED_DRAFT_PAYLOAD/);
+      expect(link).toContain('.update(markets)');
+      expect(link).toContain('statusEventId: event!.id');
+      expect(link).toContain('.where(eq(markets.id, marketId))');
+      expect(link).not.toMatch(/\bstatus\s*:/);
+    },
+  );
 });
 
 describe.skipIf(!hasTestDb())('the seed 개장 예정 market (ADR-0210, docker test profile)', () => {

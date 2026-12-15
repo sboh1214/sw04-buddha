@@ -3254,6 +3254,23 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/series/{id}/occurrences/{occurrenceId}/calendar-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge a changed calendar event without replacing confirmed market times */
+        post: operations["adminReviewSeriesCalendar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/series/{id}/occurrences/{occurrenceId}/draft": {
         parameters: {
             query?: never;
@@ -5584,6 +5601,8 @@ export type components = {
             expectedAccountId: string;
             /** Format: date-time */
             expectedCalendarUpdatedAt: string;
+            /** Format: date-time */
+            expectedReplacedEventUpdatedAt?: string;
             expectedRevision: number;
             /** Format: date-time */
             scheduledAnnouncementAt: string | null;
@@ -10641,6 +10660,13 @@ export type components = {
             expectedAccountId: string;
             reason: string;
         };
+        ReviewSeriesCalendarBody: {
+            expectedAccountId: string;
+            /** Format: date-time */
+            expectedCalendarUpdatedAt: string;
+            expectedRevision: number;
+            reason: string;
+        };
         ReviewSeriesChangeBody: {
             /** @enum {string} */
             action: "apply" | "reject";
@@ -10755,6 +10781,19 @@ export type components = {
             status: "pending" | "unavailable" | "reviewed";
             warnings: ("claudeTitleMismatch" | "claudeAllegationAsFact" | "claudeResultKnown")[];
         };
+        SeriesCalendarChange: {
+            cancelled: boolean;
+            compatible: boolean;
+            /** Format: date-time */
+            endsAt: string;
+            /** Format: uuid */
+            eventId: string;
+            /** Format: date-time */
+            eventUpdatedAt: string;
+            /** Format: date-time */
+            startsAt: string;
+            title: string;
+        };
         SeriesDetail: {
             occurrences: components["schemas"]["SeriesOccurrence"][];
             series: components["schemas"]["SeriesSummary"];
@@ -10764,6 +10803,8 @@ export type components = {
             series: components["schemas"]["SeriesSummary"][];
         };
         SeriesOccurrence: {
+            autoCreated: boolean;
+            calendarChange: components["schemas"]["SeriesCalendarChange"] | null;
             /** Format: uuid */
             calendarEventId: string;
             /** Format: date-time */
@@ -27739,6 +27780,88 @@ export interface operations {
         };
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeriesDetail"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | SERIES_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminReviewSeriesCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                occurrenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewSeriesCalendarBody"];
+            };
+        };
+        responses: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

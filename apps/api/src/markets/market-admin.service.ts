@@ -721,6 +721,68 @@ function generationChanged(): AppError {
   );
 }
 
+// #448. The author account cannot act as a theme operator. Apply the
+// template's membership at the first human submission, under the market
+// lock. Never restore a membership that an operator deliberately removed.
+async function linkSeriesOnSubmission(tx: Tx, marketId: string, adminId: string) {
+  const {
+    seriesScheduleResults,
+    seriesOccurrences,
+    series,
+    themeMarkets,
+    marketEvents,
+    adminActions,
+  } = schema;
+  const [automatic] = await tx
+    .select({ themeId: series.themeId })
+    .from(seriesScheduleResults)
+    .innerJoin(seriesOccurrences, eq(seriesOccurrences.id, seriesScheduleResults.occurrenceId))
+    .innerJoin(series, eq(series.id, seriesOccurrences.seriesId))
+    .where(eq(seriesScheduleResults.marketId, marketId));
+  if (!automatic) return;
+  const { themeId } = automatic;
+  const [prior] = await tx
+    .select({ id: marketEvents.id })
+    .from(marketEvents)
+    .where(and(eq(marketEvents.marketId, marketId), eq(marketEvents.type, 'submitted')))
+    .limit(1);
+  if (prior) return;
+  const [linked] = await tx
+    .select({ themeId: themeMarkets.themeId })
+    .from(themeMarkets)
+    .where(and(eq(themeMarkets.marketId, marketId), eq(themeMarkets.themeId, themeId)))
+    .for('update');
+  if (linked) return;
+  const [removed] = await tx
+    .select({ id: adminActions.id })
+    .from(adminActions)
+    .where(
+      and(
+        eq(adminActions.type, 'theme_market_unlink'),
+        eq(adminActions.targetId, themeId),
+        sql`${adminActions.payload}->>'marketId' = ${marketId}`,
+      ),
+    )
+    .limit(1);
+  if (removed) return;
+  const link = { themeId, marketId };
+  const now = await clockTimestamp(tx);
+  const inserted = await tx
+    .insert(themeMarkets)
+    .values({ ...link, createdBy: adminId, createdAt: now })
+    .onConflictDoNothing()
+    .returning({ id: themeMarkets.marketId });
+  if (inserted.length)
+    await tx.insert(adminActions).values({
+      adminId,
+      type: 'theme_market_link',
+      targetType: 'theme',
+      targetId: themeId,
+      payload: link,
+      createdAt: now,
+    });
+}
+
 /** Under the market lock shared with discard and re-request. A rejected draft can still be fixed. */
 async function editableGeneration(tx: Tx, row: MarketRow) {
   if (row.status !== 'draft' && row.status !== 'review') return;
@@ -1803,6 +1865,9 @@ export class MarketAdminService {
       leadCloseGapMinutes,
       priceProtectionTicks,
     );
+    // A concurrent unlink may hold the membership until after close. Wait
+    // first. Rejection rolls the link and its audit record back together.
+    if (!mark) await linkSeriesOnSubmission(tx, id, adminId);
     const request = await this.approvals.request(
       {
         kind: MARKET_REVIEW_APPROVAL_KIND,

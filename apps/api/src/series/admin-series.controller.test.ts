@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { schema } from '@buddha/db';
+import { ensureAutomationAccount, runSeriesSchedule, schema } from '@buddha/db';
 import {
   completeOnboarding,
   createCategory,
   createMarketInReview,
   createScheduledMarket,
   createTheme,
+  setReleaseSetting,
+  TEST_PRICE_PROTECTION_TICKS,
 } from '@buddha/db/test';
 import {
+  PRICE_PROTECTION_TICKS_SETTING,
   seriesDetailSchema,
   seriesListSchema,
   type AdminMarket,
@@ -103,7 +106,11 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     actor = await signUpTestUser(t);
     await grant(actor);
     await completeOnboarding(t.db, { userId: actor.id });
-    const category = await createCategory(t.db, { slug: 'economy', autoGenerationAllowed: true });
+    const category = await createCategory(t.db, {
+      slug: 'economy',
+      nameKo: '경제',
+      autoGenerationAllowed: true,
+    });
     const theme = await createTheme(t.db, { createdBy: actor.id, startDate: null, endDate: null });
     const [source] = await t.db
       .insert(allowedSources)
@@ -162,6 +169,10 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
   const confirm = ({ series, occurrences }: SeriesDetail) =>
     send('PUT', `/${series.id}/occurrences/${occurrences[0]!.id}`, {
       ...occurrence(),
+      ...(occurrences[0]?.calendarChange &&
+        occurrences[0].calendarChange.eventId !== event.id && {
+          expectedReplacedEventUpdatedAt: occurrences[0].calendarChange.eventUpdatedAt,
+        }),
       expectedRevision: series.revision,
     });
   const schedule = async () => detail(edit(await create(), '/occurrences', occurrence()));
@@ -217,6 +228,11 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
       ['PUT', id + '/rule', { rule }],
       ['POST', row + '/draft', {}],
       ['POST', row + '/review', { expectedContentVersion: 1, action: 'apply', reason }],
+      [
+        'POST',
+        row + '/calendar-review',
+        { expectedCalendarUpdatedAt: event.updatedAt.toISOString(), reason },
+      ],
     ] as const;
     expect((await t.app.inject({ method: 'GET', url: path })).statusCode).toBe(401);
     for (const suffix of ['', id])
@@ -434,6 +450,213 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
     expect(await t.db.select().from(schema.collectionRuns)).toEqual([]);
     expect(await t.db.select().from(allowedSources)).toMatchObject([{ enabled: false }]);
+  });
+
+  const slot = new Date('2030-05-26T23:00:00.000Z');
+  async function reviseCalendar() {
+    const [updated] = await t.db
+      .update(calendarEvents)
+      .set({
+        startsAt: sql`${calendarEvents.startsAt}+interval '1 minute'`,
+        endsAt: sql`${calendarEvents.endsAt}+interval '1 minute'`,
+        updatedAt: sql`${calendarEvents.updatedAt}+interval '1 second'`,
+      })
+      .where(eq(calendarEvents.id, event.id))
+      .returning();
+    event = updated!;
+  }
+
+  it('acknowledges only the latest calendar proposal without authorizing stale times', async () => {
+    await ensureAutomationAccount(t.db);
+    const active = await activate();
+    const original = active.occurrences[0]!;
+    const path = '/occurrences/' + original.id + '/calendar-review';
+    await reviseCalendar();
+    await runSeriesSchedule(t.db, slot);
+    const first = await read(active);
+    expect(first.occurrences[0]!.calendarChange).toMatchObject({
+      eventId: event.id,
+      eventUpdatedAt: event.updatedAt.toISOString(),
+      startsAt: event.startsAt.toISOString(),
+    });
+    await conflict(edit(first, '/state', { action: 'end' }));
+    const old = { expectedCalendarUpdatedAt: event.updatedAt.toISOString(), reason };
+    await reviseCalendar();
+    await conflict(edit(first, path, old));
+    await runSeriesSchedule(t.db, slot);
+    const latest = await read(active);
+    await conflict(edit(latest, path, old));
+    const ack = { expectedCalendarUpdatedAt: event.updatedAt.toISOString(), reason };
+    const reviewed = await detail(edit(latest, path, ack));
+    expect(reviewed.occurrences[0]).toMatchObject({
+      calendarChange: null,
+      calendarUpdatedAt: original.calendarUpdatedAt,
+      marketId: null,
+    });
+    expect((await logs()).at(-1)).toMatchObject({
+      type: 'series_calendar_review',
+      adminId: actor.id,
+      payload: { occurrenceId: original.id, reason },
+    });
+    await conflict(edit(reviewed, path, ack));
+    await runSeriesSchedule(t.db, slot);
+    expect(await read(active)).toEqual(reviewed);
+    await conflict(edit(reviewed, draftPath(reviewed)));
+    await detail(confirm(reviewed), 200);
+    await runSeriesSchedule(t.db, slot);
+    expect((await read(active)).occurrences[0]).toMatchObject({
+      autoCreated: true,
+      marketStatus: 'draft',
+    });
+  });
+
+  it('audits the calendar version confirmed after a second edit, separately from the scan', async () => {
+    const active = await activate();
+    await reviseCalendar();
+    await runSeriesSchedule(t.db, slot);
+    const flaggedAtRevision = event.updatedAt.toISOString();
+    await reviseCalendar();
+    await detail(confirm(await read(active)), 200);
+    expect((await logs()).at(-1)).toMatchObject({
+      type: 'series_occurrence',
+      payload: {
+        reviewedChange: { eventUpdatedAt: event.updatedAt.toISOString() },
+        flaggedAtRevision,
+      },
+    });
+  });
+
+  it('keeps the flagged event separate when a replacement is selected', async () => {
+    const active = await activate();
+    await reviseCalendar();
+    await runSeriesSchedule(t.db, slot);
+    const original = event;
+    const stale = await read(active);
+    const [cancelled] = await t.db
+      .update(calendarEvents)
+      .set({
+        cancelledAt: new Date(),
+        updatedAt: sql`date_trunc('second',${calendarEvents.updatedAt})+interval '2 seconds'`,
+      })
+      .where(eq(calendarEvents.id, original.id))
+      .returning();
+    event = await calendar();
+    await conflict(confirm(stale));
+    const fresh = await read(active);
+    const change = fresh.occurrences[0]!.calendarChange!;
+    change.eventUpdatedAt = change.eventUpdatedAt.replace('.000Z', 'Z');
+    await detail(confirm(fresh), 200);
+    expect((await logs()).at(-1)).toMatchObject({
+      type: 'series_occurrence',
+      payload: {
+        reviewedChange: {
+          eventId: original.id,
+          eventUpdatedAt: cancelled!.updatedAt.toISOString(),
+          cancelled: true,
+        },
+        flaggedAtRevision: original.updatedAt.toISOString(),
+        after: { calendarEventId: event.id },
+      },
+    });
+  });
+
+  it('shows a newer event revision for review even when no scan runs while paused', async () => {
+    const active = await activate();
+    await reviseCalendar();
+    await runSeriesSchedule(t.db, slot);
+    const flagged = await read(active);
+    const paused = await detail(edit(flagged, '/state', { action: 'pause' }));
+    const occurrence = paused.occurrences[0]!;
+    const action = '/occurrences/' + occurrence.id + '/calendar-review';
+    const old = occurrence.calendarChange!.eventUpdatedAt;
+    await reviseCalendar();
+    await conflict(edit(paused, action, { expectedCalendarUpdatedAt: old, reason }));
+    const refreshed = await read(paused);
+    const expectedCalendarUpdatedAt = event.updatedAt.toISOString();
+    expect(refreshed.occurrences[0]!.calendarChange?.eventUpdatedAt).toBe(
+      expectedCalendarUpdatedAt,
+    );
+    const reviewed = await detail(edit(refreshed, action, { expectedCalendarUpdatedAt, reason }));
+    expect(reviewed.series.state).toBe('paused');
+    expect(reviewed.occurrences[0]!.calendarChange).toBeNull();
+    expect((await detail(edit(reviewed, '/state', { action: 'end' }))).series.state).toBe('ended');
+  });
+
+  it('leaves the automatic draft private and links the theme only at human submission', async () => {
+    await ensureAutomationAccount(t.db);
+    await setReleaseSetting(t.db, {
+      adminId: actor.id,
+      key: PRICE_PROTECTION_TICKS_SETTING.key,
+      status: 'test',
+      value: TEST_PRICE_PROTECTION_TICKS,
+    });
+    const active = await activate();
+    await runSeriesSchedule(t.db, slot);
+    const made = await read(active);
+    const id = made.occurrences[0]!.marketId!;
+    expect(made.occurrences[0]).toMatchObject({ autoCreated: true, marketStatus: 'draft' });
+    expect(await t.db.select().from(schema.themeMarkets)).toEqual([]);
+    expect((await t.app.inject({ method: 'GET', url: '/api/v1/markets/' + id })).statusCode).toBe(
+      404,
+    );
+    const before = await stored();
+    await reviseCalendar();
+    await runSeriesSchedule(t.db, slot);
+    const flagged = await read(active);
+    const item = flagged.occurrences[0]!;
+    const reviewed = await detail(
+      edit(flagged, '/occurrences/' + item.id + '/calendar-review', {
+        expectedCalendarUpdatedAt: item.calendarChange!.eventUpdatedAt,
+        reason,
+      }),
+    );
+    expect(await stored()).toEqual(before);
+    await patchDraft(reviewed, {
+      assignedAdminId: actor.id,
+      description: '한국은행의 기준금리 발표를 확인합니다.',
+      backgroundLinks: [rule.primarySource.url],
+      yesExplanation: '금리를 한 번 이상 인하합니다.',
+      noExplanation: '금리를 유지하거나 올립니다.',
+      judgementAsOf: '한국은행의 발표 시각을 기준으로 합니다.',
+      longDelayDays: 14,
+      delayHandling: '일정 취소나 연기, 자료 미발표가 이어지면 무효입니다.',
+      scheduledAnnouncementAt: null,
+    });
+    const post = async (action: string, body: object = {}) => {
+      const res = await t.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/markets/' + id + '/' + action,
+        headers: { origin, cookie: actor.cookie },
+        payload: { expectedAccountId: actor.id, ...body },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+    await post('liquidity-settings', {
+      baseVersion: null,
+      reason,
+      settings: {
+        budgetCoin: '10000',
+        maxLossCoin: '5000',
+        b: 100,
+        levels: 3,
+        quantity: 10,
+        safetyTicks: 1,
+      },
+    });
+    await post('submit');
+    expect(await t.db.select().from(schema.themeMarkets)).toMatchObject([
+      { marketId: id, themeId: fields.themeId, createdBy: actor.id },
+    ]);
+    await post('revert', { reason });
+    const removed = await t.app.inject({
+      method: 'DELETE',
+      url: '/api/v1/admin/themes/' + fields.themeId + '/markets/' + id,
+      headers: { origin, cookie: actor.cookie },
+      query: { expectedAccountId: actor.id },
+    });
+    expect(removed.statusCode, removed.body).toBe(200);
+    await post('submit');
+    expect(await t.db.select().from(schema.themeMarkets)).toEqual([]);
   });
 
   it('warns on every unverified source at creation and on a title-only revision without probing', async () => {
