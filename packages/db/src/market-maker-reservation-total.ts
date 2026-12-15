@@ -142,7 +142,8 @@ async function readLosses(tx: Tx, scope: Scope) {
             AND o.status IN ('open','partially_filled'))
           OR EXISTS (SELECT 1 FROM ledger_accounts a LEFT JOIN balances b ON b.account_id=a.id
             WHERE a.market_id=${funds.marketId} AND a.kind='market_collateral'
-            AND (b.account_id IS NULL OR b.locked_coin<>0 OR b.available_coin<>0 OR b.ledger_coin<>0))
+            AND (b.account_id IS NULL OR b.locked_coin<>0 OR b.available_coin<>0 OR b.ledger_coin<>0
+              OR public.ledger_account_last_after(a.id) IS DISTINCT FROM 0::bigint))
           OR CASE WHEN ${recalled} THEN (
             ${balances.ledgerCoin} <> 0 OR ${marketMakerRecalls.fundsAccountId} IS DISTINCT FROM ${funds.id}
             OR ${marketMakerRecalls.terminalStatus} IS DISTINCT FROM ${markets.status}::text

@@ -22,6 +22,7 @@ import { createMarket, createUser } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
   damageActualCoinForTest,
+  fundTestTreasury,
   fundMarketMakerFunds,
   mintTestPairs,
   recordLegacyCorrectionForTest,
@@ -180,6 +181,29 @@ describe.skipIf(!hasTestDb())('cumulative maker losses (#415)', () => {
       expect(await t.db.transaction((tx) => lossBudgetRoom(tx, 300n, projection))).toBeNull();
     },
   );
+
+  it('does not accept matching collateral copies that disagree with the last transfer', async () => {
+    const { marketId } = await holding('NO');
+    await pay(marketId);
+    expect(await total()).toEqual({ realized: 120n, reserved: 0n });
+    const collateral = { kind: 'market_collateral', marketId } as const;
+    const account = await findLedgerAccount(t.db, collateral);
+    await fundTestTreasury(t.db, 1n);
+    await recordLegacyCorrectionForTest({
+      from: { kind: 'treasury' },
+      to: collateral,
+      amountCoin: 1n,
+      refType: 'audit_failure',
+      refId: randomUUID(),
+      idempotencyKey: randomUUID(),
+    });
+    await withLedgerGuardsOff((client) =>
+      client.query('UPDATE balances SET available_coin=0, ledger_coin=0 WHERE account_id=$1', [
+        account!.id,
+      ]),
+    );
+    expect(await total()).toBeNull();
+  });
 
   it('reads recalled losses alongside live exposure without revisiting settlement claims', async () => {
     const { marketId } = await holding('VOID');
