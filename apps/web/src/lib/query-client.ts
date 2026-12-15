@@ -498,6 +498,20 @@ export function restartQueries(
   });
 }
 
+/**
+ * A failed first attempt, or a book already one refresh window old when the
+ * session finally connects, can leave depth from before subscription (#461).
+ * Only active books need a read. Replace requests begun before joining the
+ * rooms, including a first fetch without data, without invalidating any key.
+ */
+export function recoverInitialBooks(client: QueryClient, delayed: boolean, staleBefore: number) {
+  const needsRead = (query: Query) =>
+    query.isActive() &&
+    (delayed || (query.state.dataUpdatedAt > 0 && query.state.dataUpdatedAt <= staleBefore));
+  cancelFirstFetch(client, MARKET_BOOK_KEY, needsRead);
+  return client.refetchQueries({ queryKey: MARKET_BOOK_KEY, predicate: needsRead });
+}
+
 /** What a section that renders a LIST can say about the query behind it. */
 export type ListView = 'pending' | 'failed' | 'stale' | 'ready';
 

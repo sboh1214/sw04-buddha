@@ -13,13 +13,8 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { isPreCloseMarketStatus } from '@buddha/shared';
-import {
-  focusManager,
-  onlineManager,
-  useQueryClient,
-  type QueryClient,
-} from '@tanstack/react-query';
-import { memo, useCallback, useState, useSyncExternalStore } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { memo, useCallback, useState } from 'react';
 import { copy } from '@/copy';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useOrderBook } from '@/hooks/use-markets';
@@ -30,7 +25,7 @@ import {
   type OrderBookLevel,
 } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
-import { marketBookKey, marketKey } from '@/lib/market-keys';
+import { marketBookKey } from '@/lib/market-keys';
 import { bookClockCorrection, noteBookClose } from '@/lib/market-depth-live';
 import {
   BOOK_SIDES,
@@ -45,15 +40,8 @@ import {
   depthLevels,
   hiddenLevelCount,
 } from '@/lib/order-book-view';
-import { useLiveConnection } from '@/components/realtime/connection';
 import type { OrderTerms } from '@/lib/order-panel';
-import {
-  type ListView,
-  listView,
-  observeResnapshot,
-  resnapshotPending,
-  restartQueries,
-} from '@/lib/query-client';
+import { type ListView, listView, restartQueries } from '@/lib/query-client';
 import { type OrderPanelContextValue, useOrderPanel } from './order-panel-provider';
 
 /**
@@ -121,44 +109,26 @@ export function liquidityTerms(
     : undefined;
 }
 
-/** Silence actionable guidance when the cached depth might have missed changes.
- * The table and its own reconnect/refresh behavior remain independent. */
-export function bookHintActive(client: QueryClient, marketId: string, connected: boolean) {
-  return (
-    connected &&
-    onlineManager.isOnline() &&
-    focusManager.isFocused() &&
-    !resnapshotPending(client, marketBookKey(marketId))
-  );
-}
-
-function useBookHintActive(client: QueryClient, marketId: string) {
-  const connected = useLiveConnection() !== null;
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      const network = onlineManager.subscribe(notify);
-      const visibility = focusManager.subscribe(notify);
-      const recovery = observeResnapshot(client, notify);
-      return () => {
-        network();
-        visibility();
-        recovery();
-      };
-    },
-    [client],
-  );
-  return useSyncExternalStore(
-    subscribe,
-    () => bookHintActive(client, marketId, connected),
-    () => false,
-  );
+/** The modal hides the underlying table. Show the same depth warning
+ * beside a valid quantity, using the panel's existing book observer. */
+export function OrderSheetLiquidityHint() {
+  const panel = useOrderPanel();
+  const terms = liquidityTerms(panel);
+  if (!panel.bookHintReady || terms?.qty === undefined || !bookPanelControls(panel).onPrice)
+    return null;
+  const contract = panel.book?.contracts.find((entry) => entry.outcome === terms.outcome);
+  const hint = contract && bookLiquidityHint(contract, terms, 'quantity');
+  return hint ? (
+    <Text role="status" fontSize="sm" data-testid="order-sheet-liquidity-hint">
+      {hint}
+    </Text>
+  ) : null;
 }
 
 export function OrderBookSection({ marketId, market, now }: OrderBookSectionProps) {
   const queryClient = useQueryClient();
   const query = useOrderBook(marketId);
   const panel = useOrderPanel();
-  const active = useBookHintActive(queryClient, marketId);
   const [inspected, inspect] = useState<BookOutcome>(panel.state.input.outcome);
   // One state per side, each its own: opening YES 매수호가 opens nothing else, and its 접기 folds
   // it back to five. A re-read keeps them; a reload starts folded (ADR-0138).
@@ -188,15 +158,7 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
       view={staleDepth ? (query.isFetching ? 'pending' : 'failed') : listView(query)}
       book={query.data}
       {...bookPanelControls(panel, { outcome: inspected, onSelect: inspect })}
-      showLiquidityHint={
-        active &&
-        market?.status === 'open' &&
-        !market.publicReadRejected &&
-        market.id === query.data?.marketId &&
-        queryClient.getQueryState(marketKey(marketId))?.status === 'success' &&
-        query.fetchStatus === 'idle' &&
-        query.failureCount === 0
-      }
+      showLiquidityHint={panel.bookHintReady && query.data === panel.book}
       terms={liquidityTerms(panel)}
       expanded={expanded}
       onToggle={toggleSide}

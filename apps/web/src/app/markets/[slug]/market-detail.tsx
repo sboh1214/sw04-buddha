@@ -188,6 +188,7 @@ export function MarketDetail({
   // the 매수 bar and an open sheet away with it (ADR-0048).
   const orderArea = showsOrderArea(data?.status);
 
+  const marketPending = cardMarketPending(market, marketSeedUpdatedAt);
   const resultFirst = data?.status === 'provisional' || data?.status === 'settled';
   const notice = data && (
     <StatusNotice
@@ -196,7 +197,7 @@ export function MarketDetail({
       now={now}
       viewer={viewer}
       reading={position}
-      sourcePending={market.fetchStatus !== 'idle' || market.isRefetchError}
+      sourcePending={marketPending || market.isRefetchError}
     />
   );
   const summary = (
@@ -322,7 +323,7 @@ export function MarketDetail({
       key={marketId}
       marketId={marketId}
       market={data}
-      marketPending={cardMarketPending(market, marketSeedUpdatedAt)}
+      marketPending={marketPending}
       now={now}
       viewer={viewer}
     >

@@ -91,7 +91,7 @@ import {
   notificationListKey,
   notificationUnreadKey,
 } from '@/lib/notifications';
-import { restartQueries, setResnapshotOwed } from '@/lib/query-client';
+import { recoverInitialBooks, restartQueries, setResnapshotOwed } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
 import { homeStatusRefresh } from '@/lib/home-markets';
 import {
@@ -383,6 +383,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    * renders from it.
    */
   const bootstrapped = useRef(false);
+  const missedFirstConnect = useRef(false);
 
   useEffect(() => {
     // Never open an anonymous handshake first: the gateway reads the cookie ONCE, at the
@@ -398,6 +399,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // A socket rebuilt for another account: its first connect resnapshots (the tab's is not its
     // first), so `online` leaves those keys to it until then (`setResnapshotOwed`).
     if (bootstrapped.current) setResnapshotOwed(queryClient, snapshotKeys);
+    const startedAt = performance.now();
     const socket = io(`${API_URL}${REALTIME_NAMESPACE}`, {
       withCredentials: true,
       // websocket first, polling only as the fallback: the upgrade dance costs a round trip
@@ -701,10 +703,22 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    socket.on('connect_error', () => {
+      if (!bootstrapped.current) missedFirstConnect.current = true;
+    });
+
     socket.on('connect', () => {
       rooms.resubscribe();
-      setConnection({ identity, isConnected: () => socket.connected });
       if (bootstrapped.current) resnapshot();
+      else {
+        // A failed or long handshake can miss a whole book refresh window.
+        // Repair just active depth before enabling actionable guidance. No
+        // first-connect invalidation or extra read for a normal bootstrap.
+        const delayed =
+          missedFirstConnect.current || performance.now() - startedAt >= BOOK_INVALIDATE_MS;
+        void recoverInitialBooks(queryClient, delayed, Date.now() - BOOK_INVALIDATE_MS);
+      }
+      setConnection({ identity, isConnected: () => socket.connected });
       // The keys were just re-read: `online` reads them again from here on (ADR-0142 결정 2-21).
       // After `resnapshot()`, never before it: an `online` landing in between would read twice.
       setResnapshotOwed(queryClient, null);
