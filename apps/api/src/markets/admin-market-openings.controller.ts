@@ -44,7 +44,19 @@ export class AdminMarketOpeningsController {
         const asOf = now.toISOString();
         const { markets: m, marketLiquidityVersions: v } = schema;
         const rows = await tx
-          .select({ market: m, budgetCoin: v.budgetCoin })
+          .select({
+            market: {
+              id: m.id,
+              title: m.title,
+              scheduledOpenAt: m.scheduledOpenAt,
+              closeAt: m.closeAt,
+              status: m.status,
+              statusEventId: m.statusEventId,
+              currentLiquidityVersion: m.currentLiquidityVersion,
+              assignedAdminId: m.assignedAdminId,
+            },
+            budgetCoin: v.budgetCoin,
+          })
           .from(m)
           .leftJoin(v, and(eq(v.marketId, m.id), eq(v.version, m.currentLiquidityVersion)))
           .where(eq(m.status, 'scheduled'))

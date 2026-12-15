@@ -3120,7 +3120,7 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. Maker timing changes require expectedUpdatedAt from the displayed setting, null if never set. */
+        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. Maker timing changes require expectedUpdatedAt from the displayed setting, null if never set. Order intake changes check the same revision when supplied. A stale revision requires fresh confirmation. */
         patch: operations["adminChangeReleaseSetting"];
         trace?: never;
     };

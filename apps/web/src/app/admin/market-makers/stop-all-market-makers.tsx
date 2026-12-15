@@ -10,14 +10,17 @@ import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useStopAllMarketMakers } from '@/hooks/use-stop-all-market-makers';
 import { isApiError } from '@/lib/api';
 import { controlFailure } from '@/lib/market-maker-controls';
+import { isAccessRefusal } from '@/lib/query-client';
 import { ReasonField, ReviewDialogShell } from '../markets/[id]/market-review-dialogs';
 
 function StopAllDialog({
   operator,
   close,
+  onAccessDenied,
 }: {
   operator: string;
   close: (result: StopAllMarketMakersResult | null) => void;
+  onAccessDenied: (() => void) | undefined;
 }) {
   const [reason, setReason] = useState('');
   const draft = stopAllMarketMakersBodySchema.safeParse({ expectedAccountId: operator, reason });
@@ -47,7 +50,12 @@ function StopAllDialog({
       refusal={refusal}
       onClose={() => close(null)}
       onConfirm={() => {
-        if (draft.success && !mutation.isPending) mutation.mutate(draft.data);
+        if (draft.success && !mutation.isPending)
+          mutation.mutate(draft.data, {
+            onError: (error) => {
+              if (isAccessRefusal(error)) onAccessDenied?.();
+            },
+          });
       }}
     >
       <Text>{copy.makerStopAllPolicy}</Text>
@@ -97,7 +105,7 @@ export function StopAllReceipt({ result }: { result: StopAllMarketMakersResult }
   );
 }
 
-export function StopAllMarketMakers() {
+export function StopAllMarketMakers({ onAccessDenied }: { onAccessDenied?: () => void }) {
   const operator = useOperatorId();
   const [state, hold] = useHeldForOperator<'confirm' | StopAllMarketMakersResult>();
   return (
@@ -113,7 +121,9 @@ export function StopAllMarketMakers() {
       >
         {copy.makerStopAll}
       </Button>
-      {state === 'confirm' && operator && <StopAllDialog operator={operator} close={hold} />}
+      {state === 'confirm' && operator && (
+        <StopAllDialog operator={operator} close={hold} onAccessDenied={onAccessDenied} />
+      )}
       {state && state !== 'confirm' && <StopAllReceipt result={state} />}
     </Stack>
   );

@@ -217,9 +217,11 @@ export function toReleaseSettingChangeBody(
   operatorId: string,
 ): ReleaseSettingChangeBody {
   // The dialog keeps the item it opened on, even if the list refetches.
-  const revision = MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === item.key)
-    ? { expectedUpdatedAt: item.updatedAt }
-    : {};
+  const revision =
+    item.key === ORDER_ACCEPTING_SETTING.key ||
+    MARKET_MAKER_TIMING_SETTINGS.some(({ key }) => key === item.key)
+      ? { expectedUpdatedAt: item.updatedAt }
+      : {};
   const body = {
     status: values.status,
     reason: values.reason,

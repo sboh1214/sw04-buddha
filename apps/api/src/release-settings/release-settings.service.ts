@@ -20,6 +20,7 @@ import {
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_LOSS_BUDGET_COIN_SETTING,
   MARKET_MAKER_TIMING_SETTINGS,
+  ORDER_ACCEPTING_SETTING,
   BOT_ORDER_RENEW_SECONDS_SETTING,
   RECALC_BATCH_MS_SETTING,
   parseReleaseSettingChange,
@@ -250,7 +251,14 @@ export class ReleaseSettingsService {
     const timed = makerTimingKeys.has(definition.key);
     // An edit of an inactive value must never become a withdrawal because
     // someone else approved it. Missing and explicitly never set are distinct.
-    if (timed && expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null))
+    // #429. An emergency close names the intake revision it confirmed.
+    // Existing callers that omit it retain the normal intake approval rules.
+    const reviewedIntake =
+      definition.key === ORDER_ACCEPTING_SETTING.key && expectedUpdatedAt !== undefined;
+    if (
+      (timed || reviewedIntake) &&
+      expectedUpdatedAt !== (current?.updatedAt.toISOString() ?? null)
+    )
       throw releaseSettingNotAllowed('stale');
     const classification = classifyReleaseSettingChange(
       definition.approval,
