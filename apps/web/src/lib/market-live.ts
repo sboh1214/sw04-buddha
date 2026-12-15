@@ -493,14 +493,14 @@ export function applyStatus<T extends LiveMarket>(
  */
 export function applyToPages(
   held: MarketPages | undefined,
-  patch: (row: MarketSummary) => MarketSummary | undefined,
+  patch: (row: MarketSummary, pageParam: string | undefined) => MarketSummary | undefined,
 ): MarketPages | undefined {
   if (held === undefined) return undefined;
   let moved = false;
-  const pages = held.pages.map((page) => {
+  const pages = held.pages.map((page, index) => {
     let pageMoved = false;
     const items = page.items.map((row) => {
-      const next = patch(row);
+      const next = patch(row, held.pageParams[index]);
       if (next === undefined) return row;
       pageMoved = true;
       return next;

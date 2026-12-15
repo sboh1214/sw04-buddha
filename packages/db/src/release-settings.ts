@@ -50,11 +50,25 @@ export async function getReleaseSetting<T extends ReleaseSettingValue>(
 /** Coupled values must share a statement snapshot even when the caller uses READ COMMITTED.
  * Preserve the same registered-definition and value validation as the individual reader.
  */
-export async function getReleaseSettings<T extends ReleaseSettingValue>(
+export function getReleaseSettings<const D extends readonly ReleaseSettingDefinition[]>(
+  executor: Pick<Db | Tx, 'select'>,
+  registry: ReleaseSettingsRegistry,
+  definitions: D,
+): Promise<{
+  -readonly [K in keyof D]: D[K] extends ReleaseSettingDefinition<infer V>
+    ? ReleaseSettingReading<V>
+    : never;
+}>;
+export function getReleaseSettings<T extends ReleaseSettingValue>(
   executor: Pick<Db | Tx, 'select'>,
   registry: ReleaseSettingsRegistry,
   definitions: readonly ReleaseSettingDefinition<T>[],
-): Promise<ReleaseSettingReading<T>[]> {
+): Promise<ReleaseSettingReading<T>[]>;
+export async function getReleaseSettings(
+  executor: Pick<Db | Tx, 'select'>,
+  registry: ReleaseSettingsRegistry,
+  definitions: readonly ReleaseSettingDefinition[],
+): Promise<ReleaseSettingReading[]> {
   if (definitions.length === 0) return [];
   const rows = await executor
     .select({

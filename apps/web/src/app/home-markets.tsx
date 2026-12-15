@@ -59,6 +59,7 @@ function PublicMarketList({
     sections,
     filters.category,
     clock,
+    markets.dataUpdatedAt > home.dataUpdatedAt,
   );
   useEffect(() => {
     start.current ??= performance.now();
@@ -75,15 +76,19 @@ function PublicMarketList({
     return () => clearTimeout(timer);
   }, [anchor, clock, nextChange]);
 
-  // After a timed move, a newly mounted card must not restart at the time of SSR.
-  const sectionAnchor =
-    home.dataUpdatedAt === sectionsNow && clock === anchor ? sectionsNow : undefined;
+  // A timer or either read can move a card between sections. An existing
+  // card keeps its own clock. Only the original render may start at SSR.
+  const original =
+    (home.dataUpdatedAt || undefined) === sectionsNow &&
+    (markets.dataUpdatedAt || undefined) === now &&
+    clock === anchor;
+  const sectionAnchor = original ? sectionsNow : undefined;
   const grid = (
     <MarketGrid
       list={markets}
       visibleRows={tradable}
       cardTitleAs="h3"
-      now={clock === anchor ? now : undefined}
+      now={original ? now : undefined}
       testId="market-list"
       emptyMessage={featured.length || closing.length ? undefined : listEmptyMessage(filters)}
     />
@@ -116,7 +121,11 @@ function PublicMarketList({
         rows={settled}
         now={sectionAnchor}
       />
-      <ScheduledMarketList filters={filters} now={scheduledNow} excludeIds={shown} />
+      <ScheduledMarketList
+        filters={filters}
+        now={original ? scheduledNow : undefined}
+        excludeIds={shown}
+      />
     </>
   );
 }

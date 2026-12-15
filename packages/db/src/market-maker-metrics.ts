@@ -7,7 +7,7 @@ import {
   encodeKeyset,
   listMarketMakerMetricsQuerySchema,
   matchLine,
-  planMarketMakerQuotes,
+  projectMarketMakerStage,
   reservedPnl,
   resultPnl,
   riskStage,
@@ -34,7 +34,7 @@ import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import {
   readBotOrderTtlSeconds,
   readMarketMakerStageSettings,
-  readUsePlannedRisk,
+  readQuoteStagePolicy,
 } from './market-maker-settings.js';
 import { checkMarketSettlementBooks } from './market-settlement.js';
 import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js';
@@ -101,8 +101,8 @@ async function readStagePolicy(
   registry: ReleaseSettingsRegistry,
   asOf: Date,
 ): Promise<StagePolicy> {
-  const stage = await readMarketMakerStageSettings(tx, registry);
-  if (stage.kind !== 'ready' || !(await readUsePlannedRisk(tx, registry))) return { stage };
+  const { stage, usePlannedRisk } = await readQuoteStagePolicy(tx, registry, true);
+  if (stage.kind !== 'ready' || !usePlannedRisk) return { stage };
   return {
     stage,
     projection: { asOf, timedOrders: (await readBotOrderTtlSeconds(tx, registry)) !== null },
@@ -133,7 +133,7 @@ async function projectStage(
     if (!projection.timedOrders || order.expiresAt !== undefined) kept.add(order.id);
   }
   const pairs = Math.min(unlocked.YES, unlocked.NO);
-  return planMarketMakerQuotes({
+  return projectMarketMakerStage({
     settings: config,
     m15Rules: runsM15Rules(config),
     supplyCaps,
@@ -234,7 +234,7 @@ async function riskOf(
     utilizationBp: String((loss * 10_000n) / snapshot.limits.maxLoss),
     stage:
       stage.kind === 'ready'
-        ? (projected?.plan.stage ?? riskStage(loss, { ...snapshot.limits, ...stage.settings }))
+        ? (projected?.stage ?? riskStage(loss, { ...snapshot.limits, ...stage.settings }))
         : null,
     stageStatus: stage.kind === 'ready' ? 'ready' : stage.reason,
     pnl:

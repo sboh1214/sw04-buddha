@@ -12,13 +12,29 @@ export function arrangeHomeMarkets(
   sections: HomeMarkets | undefined,
   category: string | undefined,
   now: number | undefined,
+  gridReadLater = false,
 ) {
   const leads = category === undefined ? (sections?.featured ?? []) : [];
   const closing = sections?.closing ?? [];
   const settled = sections?.settled ?? [];
   const current = new Map<string, MarketSummary>();
-  for (const row of [...pages, ...leads, ...closing, ...settled]) {
-    current.set(row.id, joinMarket(current.get(row.id), row));
+  const grid = new Map<string, MarketSummary>();
+  for (const row of pages) {
+    grid.set(row.id, joinMarket(grid.get(row.id), row));
+  }
+  for (const [id, row] of grid) current.set(id, row);
+  for (const row of [...leads, ...closing, ...settled]) {
+    const joined = joinMarket(current.get(row.id), row);
+    const listed = grid.get(row.id);
+    // Section membership and quotes are independent. On a common status
+    // revision prefer the later fill count, then the more recent read.
+    const newerBook =
+      listed &&
+      listed.status === row.status &&
+      listed.statusEventId === row.statusEventId &&
+      (listed.tradeCount > row.tradeCount ||
+        (listed.tradeCount === row.tradeCount && gridReadLater));
+    current.set(row.id, newerBook ? { ...joined, bestAsks: listed.bestAsks } : joined);
   }
   const shown = new Set<string>();
   let nextChange: number | undefined;

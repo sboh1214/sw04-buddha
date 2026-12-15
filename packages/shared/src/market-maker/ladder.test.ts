@@ -215,6 +215,39 @@ describe('quoteLadder properties', () => {
     );
   });
 
+  it('finds the exact endpoints of every equal-price run without scanning each unit', () => {
+    fc.assert(
+      fc.property(caseArb, ({ d, s, terms }) => {
+        const ladder = quoteLadder(d, s, terms);
+        for (const [side, dir] of [
+          [ladder.yesBids, d],
+          [ladder.noBids, -d],
+        ] as const) {
+          const prices = units(side);
+          expect(prices).toEqual(prices.map((_, i) => yesBidPriceCoin(dir, i + 1, s, terms)));
+        }
+      }),
+      RUNS,
+    );
+    let probes = 0;
+    const large = settings({ b: 100_000_000, quantity: 2_000_000, safetyTicks: 1 });
+    const prices = quoteLadder(
+      0,
+      {
+        ...large,
+        get b() {
+          probes++;
+          return large.b;
+        },
+      },
+      T,
+    );
+    expect(prices.yesBids).toEqual([{ priceCoin: 48, qty: 2_000_000 }]);
+    expect(prices.noBids).toEqual(prices.yesBids);
+    // Two sides of one level: a logarithmic search, independent of CPU speed.
+    expect(probes).toBeLessThan(60);
+  });
+
   it('never pays more than the curve for any prefix that fills', () => {
     fc.assert(
       fc.property(caseArb, ({ d, s, terms }) => {
