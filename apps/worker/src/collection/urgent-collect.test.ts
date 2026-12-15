@@ -327,6 +327,14 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     const link = 'https://first.go.kr/release/0';
     const [item] = await t.db.select().from(schema.collectedItems);
     expect(item).toMatchObject({ canonicalUrl: link, sourceId: source.id });
+    vi.mocked(Date.now).mockReturnValue(at('12:00'));
+    plain.mockRejectedValueOnce(new CollectionError('timeout'));
+    expect(await collect('link', link)).toEqual({
+      issueIds: [],
+      reason: 'archive_pending',
+      deferredItemId: item!.id,
+    });
+    vi.mocked(Date.now).mockReturnValue(at('02:00'));
     const result = await collect('link', link);
     expect(result).toEqual({ issueIds: [], reason: 'archive_pending', deferredItemId: item!.id });
     const requestId = await enqueueLink(admin, link);
@@ -566,6 +574,52 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
       expect(await t.db.select().from(schema.markets)).toEqual([]);
     },
   );
+
+  it('does not claim a canonical link manually while the matching feed is down', async () => {
+    const source = await add('first.go.kr', await enable());
+    const link = 'https://first.go.kr/release/0';
+    plain.mockRejectedValueOnce(new CollectionError('timeout'));
+    expect(await collect('link', link)).toMatchObject({
+      issueIds: [],
+      reason: 'collection_failed',
+    });
+    expect(plain).toHaveBeenCalledTimes(1);
+    expect(await readIssueQueue(t.db)).toEqual([]);
+    const recovered = await collect('link', link);
+    expect(recovered.issueIds).toHaveLength(1);
+    expect(plain.mock.calls.map(([address]) => address)).toEqual([source.feedUrl, source.feedUrl]);
+    expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
+  });
+
+  it('retains the matched issue and its reason when a different publisher times out', async () => {
+    await add('first.go.kr');
+    await add('second.go.kr');
+    plain.mockImplementation((address) =>
+      address.includes('second')
+        ? Promise.reject(new CollectionError('timeout'))
+        : Promise.resolve(feed(address)),
+    );
+    const result = await collect('keyword', 'HBM');
+    const [issue] = await readIssueQueue(t.db);
+    expect(result).toEqual({
+      issueIds: [issue!.id],
+      reasons: new Map([[issue!.id, 'not_approved']]),
+      reason: 'collection_failed',
+    });
+  });
+
+  it('completes a link search when another feed on the same host times out', async () => {
+    await add('first.go.kr');
+    await add('first.go.kr', undefined, 'second-feed');
+    plain.mockImplementation((address) =>
+      address.includes('second')
+        ? Promise.reject(new CollectionError('timeout'))
+        : Promise.resolve(feed(address)),
+    );
+    const result = await collect('link', 'https://first.go.kr/release/0');
+    expect(result.issueIds).toHaveLength(1);
+    expect(result.reason).toBeNull();
+  });
 
   it('keeps an article on an approved domain local when it is absent from the approved feed', async () => {
     await add('first.go.kr', await enable());

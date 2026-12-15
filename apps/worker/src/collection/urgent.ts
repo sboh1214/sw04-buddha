@@ -124,7 +124,10 @@ export async function runUrgentIssue(
         generatedMarketId,
         reason: generatedMarketId
           ? null
-          : reasonFor(issue, outcome.reasons?.get(issue.id) ?? outcome.reason),
+          : reasonFor(
+              issue,
+              outcome.reasons?.has(issue.id) ? outcome.reasons.get(issue.id)! : outcome.reason,
+            ),
       };
     });
     // A match survives a later collection failure, but never an expired
