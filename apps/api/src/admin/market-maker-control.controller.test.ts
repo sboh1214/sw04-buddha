@@ -42,6 +42,7 @@ import { hasTestInfra } from '../test/setup-env.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { AdminMarketMakerService } from './market-maker.service.js';
+import { MarketMakerControlService } from './market-maker-control.service.js';
 
 const origin = 'http://localhost:3000';
 const settings = {
@@ -273,6 +274,25 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
       expect(response.statusCode, response.body).toBe(200);
       expect(bookSpy).toHaveBeenCalledExactlyOnceWith([marketId], (await actions())[0]!.createdAt);
       expect(refreshSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns forbidden if trial approval loses the admin role after the HTTP guard', async () => {
+      const body = await trialRequest();
+      const service = t.app.get(MarketMakerControlService);
+      const original = service.trial.bind(service);
+      vi.spyOn(service, 'trial').mockImplementationOnce(async (...args) => {
+        await t.db
+          .update(schema.profiles)
+          .set({ role: 'user' })
+          .where(eq(schema.profiles.userId, asker.id));
+        return original(...args);
+      });
+      const response = await trial(body);
+      expect(response.statusCode, response.body).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'FORBIDDEN' } });
+      expect(await actions()).toEqual([]);
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(bookSpy).not.toHaveBeenCalled();
     });
 
     it('refuses stale incidents, overrides, malformed bodies and changed operators without effects', async () => {

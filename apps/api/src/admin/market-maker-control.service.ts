@@ -138,6 +138,8 @@ export class MarketMakerControlService {
   ): Promise<AdminMarketMaker> {
     const { result, snapshot } = await this.mapped(() =>
       withTransactionRetry(this.db, async (tx) => {
+        await lockMarket(tx, marketId);
+        await this.current(tx, adminId);
         const result = await approveMarketMakerTrial(tx, {
           adminId,
           marketId,
