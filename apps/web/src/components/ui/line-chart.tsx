@@ -1,7 +1,14 @@
 import { VisuallyHidden } from '@chakra-ui/react';
-import { DateTimeText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
-import { CHART_VIEWBOX, type ChartGeometry, type ChartPoint, formatChartPct } from '@/lib/chart';
+import {
+  CHART_VIEWBOX,
+  type ChartGeometry,
+  type ChartFill,
+  type ChartSide,
+  formatChartPct,
+} from '@/lib/chart';
+import { formatChartTime } from '@/lib/datetime';
+import { formatContracts } from '@/lib/market-admin';
 
 /**
  * The chart primitive behind 시장가격 추이 (PLAN 11.4): one `<svg>` built from `lib/chart.ts`
@@ -46,7 +53,7 @@ import { CHART_VIEWBOX, type ChartGeometry, type ChartPoint, formatChartPct } fr
 const SVG_STYLE: React.CSSProperties = {
   display: 'block',
   overflow: 'visible',
-  touchAction: 'pan-y',
+  touchAction: 'pan-y pinch-zoom',
 };
 
 /** How much of the area fill shows through. Flat, so there is no gradient `id` to keep unique. */
@@ -74,6 +81,7 @@ export interface LineChartProps {
   /** The solid line's and the dotted hold's own test ids. */
   lineTestId?: string;
   dottedTestId?: string;
+  shadeTestId?: string;
 }
 
 export function LineChart({
@@ -85,6 +93,7 @@ export function LineChart({
   'data-testid': testId,
   lineTestId,
   dottedTestId,
+  shadeTestId,
 }: LineChartProps) {
   const decorative = label === undefined;
   return (
@@ -102,6 +111,17 @@ export function LineChart({
       focusable="false"
       data-testid={testId}
     >
+      {geometry.shade && (
+        <rect
+          x={geometry.shade.x}
+          y={0}
+          width={geometry.shade.width}
+          height={CHART_VIEWBOX.h}
+          fill="currentColor"
+          fillOpacity={0.08}
+          data-testid={shadeTestId}
+        />
+      )}
       {/* An empty `d` is dropped rather than emitted: a lone moveto still paints a dot. */}
       {area && geometry.area !== '' ? (
         <path d={geometry.area} fill="currentColor" fillOpacity={AREA_OPACITY} />
@@ -138,7 +158,9 @@ export interface ChartDataTableProps {
   /** Wired into the chart's `describedBy`; that pairing is the whole point of the component. */
   id: string;
   /** Already thinned by `sampleForTable` — every row handed in is rendered. */
-  rows: readonly ChartPoint[];
+  rows: readonly ChartFill[];
+  side: ChartSide;
+  zone: string;
 }
 
 /**
@@ -151,39 +173,30 @@ export interface ChartDataTableProps {
  * styles on the `<table>` itself — a `<table>` inside `VisuallyHidden`'s default `<span>`
  * would be a phrasing element wrapping flow content.
  */
-export function ChartDataTable({ id, rows }: ChartDataTableProps) {
+export function ChartDataTable({ id, rows, side, zone }: ChartDataTableProps) {
   return (
     <VisuallyHidden asChild id={id}>
       <table>
-        <caption>{copy.chartTableCaption}</caption>
+        <caption>
+          {side} {copy.chartTableCaption}
+        </caption>
         <thead>
           <tr>
             <th scope="col">{copy.chartTime}</th>
             <th scope="col">{copy.chartValue}</th>
+            <th scope="col">{copy.fillQty}</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, index) => (
-            // Two ticks can share a millisecond, so the instant alone is not a unique key.
-            <tr key={`${String(index)}:${String(row.t)}`}>
-              <td>
-                <DateTimeText iso={isoAt(row.t)} />
-              </td>
+          {rows.map((row) => (
+            <tr key={row.fillId}>
+              <td>{formatChartTime(row.t, zone)}</td>
               <td>{formatChartPct(row.bp)}</td>
+              <td>{formatContracts(row.quantity)}</td>
             </tr>
           ))}
         </tbody>
       </table>
     </VisuallyHidden>
   );
-}
-
-/**
- * The epoch instant back as an ISO string for the formatter. `toISOString` throws on an instant
- * outside the ±8.64e15 ms Date range, and a throw in render blanks the page, so the invalid
- * case returns `''` — which `formatInTimeZone` already answers with an empty cell.
- */
-function isoAt(t: number): string {
-  const at = new Date(t);
-  return Number.isNaN(at.getTime()) ? '' : at.toISOString();
 }

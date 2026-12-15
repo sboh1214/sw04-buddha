@@ -25,7 +25,7 @@ export const REALTIME_EVENT_REGISTRY = {
   'market:tick': {
     channel: 'market',
     reason:
-      '체결 뒤 시장가격·그 체결의 서버 시각·누적 거래량·체결 수·참여자 수(사람 계정, #121): 시장 상세와 같은 공개 집계',
+      '마지막 체결의 공개 번호·수량·서버 시각·YES 가격과 누적 거래량·체결 수·참여자 수(사람 계정, #121·#451)를 함께 보낸다.',
   },
   'market:trade': {
     channel: 'market',

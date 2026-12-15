@@ -41,6 +41,7 @@ import {
   DEFAULT_TICK_RANGE,
   LIVE_REFRESH_MS,
   type TickRange,
+  tickRefreshInterval,
   ticksQueryOptions,
 } from '@/lib/ticks';
 import { useMarketFills as useMarketFillsQuery } from './use-admin-markets';
@@ -372,8 +373,19 @@ export function useMarketBaselineRefresh(marketId: string, open: boolean): void 
  * owns the key, the window and the resolution, and the detail page seeds the default range under
  * that same key, so the first paint draws without a request.
  */
-export function useMarketTicks(marketId: string, range: TickRange = DEFAULT_TICK_RANGE) {
-  return useQuery(ticksQueryOptions(marketId, range));
+export function useMarketTicks(
+  marketId: string,
+  range: TickRange = DEFAULT_TICK_RANGE,
+  currentTradeCount?: number,
+) {
+  return useQuery({
+    ...ticksQueryOptions(marketId, range),
+    // Live writes push this timer back. Only a quiet chart needs the server
+    // to advance its window. Leave failures to the normal query retry policy.
+    refetchInterval: ({ state }) =>
+      state.status === 'error' ? false : tickRefreshInterval(state.data, range, currentTradeCount),
+    refetchIntervalInBackground: false,
+  });
 }
 
 /**

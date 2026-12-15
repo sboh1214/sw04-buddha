@@ -107,7 +107,12 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
   /** The statistics an intake returned are the row's, and every market's are its fills'. */
   const expectSound = async (done?: Extract<PlaceOrderResult, { kind: 'placed' }>) => {
     if (done !== undefined && done.stats !== null) {
-      expect(done.stats).toMatchObject(await stats(done.order.marketId));
+      const last = done.fills.at(-1)!;
+      expect(done.stats).toMatchObject({
+        ...(await stats(done.order.marketId)),
+        fillId: String(last.id),
+        quantity: last.qty,
+      });
     }
     expect(await checkMarketStats(t.db)).toEqual([]);
     expect(await checkOrderInvariants(t.db)).toEqual([]);

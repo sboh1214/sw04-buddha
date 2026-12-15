@@ -4289,7 +4289,7 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Price series, ascending, at most 500 points. Every point is a fill: its YES value in basis points at its server time (the open and a judgement are no point). `raw` returns the fills, downsampled from the newest 10000 of the range (`truncated` says when older ones were left out). `1m`/`1h` sample the price in force on an absolute grid, coarsening the stride until the window fits; `bucketSeconds` reports the stride served, and the point at `from` carries the last fill at or before it, if any — before the first fill the series starts empty. With no `to`, the window ends now while trading goes on and where trading ended after it (`close_at`, or an early close), `windowSeconds` counting back from there; `asOf` is the instant the answer was read, later than such a `to`. */
+        /** Price series, ascending, at most 500 points. Each point carries a public fill ID, contract quantity, YES value in basis points and the actual fill time. `raw` downsamples the newest 10000 fills of the range, retaining endpoints and extrema (`truncated` signals older omissions). `1m` and `1h` keep distinct first, lowest, highest and last fills in each UTC bucket. `bucketSeconds` reports the width after coarsening. Empty buckets add no points. With no `to`, the window ends now while trading goes on and where trading ended after it (`close_at`, or an early close), `windowSeconds` counting back from there; `asOf` is the instant the answer was read, later than such a `to`. */
         get: operations["listMarketTicks"];
         put?: never;
         post?: never;
@@ -9881,7 +9881,9 @@ export type components = {
             truncated: boolean;
         };
         PriceTick: {
+            fillId: string;
             pYesBp: number;
+            quantity: number;
             /** @enum {string} */
             trigger: "trade" | "resolve";
             /** Format: date-time */

@@ -199,13 +199,13 @@ export class MarketsController {
     operationId: 'listMarketTicks',
     summary:
       `Price series, ascending, at most ${String(TICKS_MAX_POINTS)} points. ` +
-      'Every point is a fill: its YES value in basis points at its server time (the open and a ' +
-      'judgement are no point). `raw` returns the fills, downsampled from the newest ' +
-      `${String(TICKS_SCAN_MAX)} of the range (\`truncated\` says when older ones were left ` +
-      'out). `1m`/`1h` sample the price in force on an absolute grid, coarsening the ' +
-      'stride until the window fits; `bucketSeconds` reports the stride served, and the point ' +
-      'at `from` carries the last fill at or before it, if any — before the first fill the ' +
-      'series starts empty. With no `to`, the window ends now while trading goes on and where ' +
+      'Each point carries a public fill ID, contract quantity, YES value in basis points and ' +
+      'the actual fill time. `raw` downsamples the newest ' +
+      `${String(TICKS_SCAN_MAX)} fills of the range, retaining endpoints and extrema ` +
+      '(`truncated` signals older omissions). ' +
+      '`1m` and `1h` keep distinct first, lowest, highest and last fills in each UTC bucket. ' +
+      '`bucketSeconds` reports the width after coarsening. Empty buckets add no points. ' +
+      'With no `to`, the window ends now while trading goes on and where ' +
       'trading ended after it (`close_at`, or an early close), `windowSeconds` counting back ' +
       'from there; `asOf` is the instant the answer was read, later than such a `to`.',
   })

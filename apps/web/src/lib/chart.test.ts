@@ -15,11 +15,9 @@ import {
   chartLayout,
   chartSummary,
   formatChartPct,
-  lastFill,
-  nearestIndex,
+  pointerIndex,
   readoutIndex,
   readoutMove,
-  recordedPoints,
   sampleForTable,
   toChartPoints,
 } from './chart';
@@ -44,22 +42,18 @@ const decimals = (path: string): number[] =>
 
 const iso = (minutes: number): string => new Date(BASE + minutes * MINUTE).toISOString();
 
-/** A wire point; `tradeCount` marks one the socket drew. */
-const wire = (minutes: number, bp: number, tradeCount?: number) => ({
+const wire = (minutes: number, bp: number, id: number, quantity = 3) => ({
   ts: iso(minutes),
   pYesBp: bp,
-  ...(tradeCount === undefined ? {} : { tradeCount }),
+  quantity,
+  fillId: String(id),
 });
 
-/**
- * A 100-minute window as the grid answers it: the value in force at `from` (a fill before it),
- * the step of a fill at 0:37 on the next boundary (0:40), and the window end (`rn = cnt`).
- */
 const answer = (patch: Partial<ChartSeries> = {}): ChartSeries => ({
   from: iso(0),
   to: iso(100),
   tradeCount: 3,
-  points: [wire(0, 6000), wire(40, 6100), wire(100, 6100)],
+  points: [wire(5, 6000, 1), wire(36, 9100, 2, 7), wire(37, 6100, 3)],
   ...patch,
 });
 
@@ -75,17 +69,34 @@ const anySeries = fc.array(
 );
 
 describe('toChartPoints', () => {
-  it('keeps the order the API returned and drops a row it cannot plot', () => {
+  it('drops malformed or partial executions without manufacturing a time, price or quantity', () => {
+    const fill = wire(1, 6100, 1);
     expect(
       toChartPoints([
-        { ts: '2026-09-07T00:00:00.000Z', pYesBp: 6100 },
-        { ts: 'not-an-instant', pYesBp: 6200 },
-        { ts: '2026-09-07T01:00:00.000Z', pYesBp: 6300 },
+        { ...fill, ts: 'invalid' },
+        { ...fill, pYesBp: NaN },
+        { ...fill, pYesBp: BP_MAX + 1 },
+        { ...fill, quantity: 0 },
+        { ...fill, quantity: 2.5 },
+        { ...fill, fillId: '' },
+        fill,
+        fill,
       ]),
-    ).toEqual([
-      { t: BASE, bp: 6100 },
-      { t: BASE + 60 * MINUTE, bp: 6300 },
-    ]);
+    ).toEqual([{ ...point(1, 6100), quantity: 3, fillId: '1' }]);
+  });
+
+  it('keeps distinct executions at the same price and instant in decimal id order', () => {
+    const earlier = { ...wire(15, 5100, 3, 11), fillId: '9007199254740992' };
+    const later = { ...earlier, fillId: '9007199254740993', quantity: 4 };
+    expect(
+      toChartPoints([
+        later,
+        earlier,
+        wire(15, 5000, 10, 2),
+        wire(15, 5200, 9, 1),
+        wire(2, 4800, 8, 5),
+      ]).map((p) => p.quantity),
+    ).toEqual([5, 1, 2, 11, 4]);
   });
 });
 
@@ -137,8 +148,6 @@ describe('chartGeometry', () => {
   });
 
   it('scales x by time, never by index', () => {
-    // listTicks anchors its downsample stride at the newest row (A-M3-25), so the points it
-    // returns are not evenly spaced; index scaling would put these three at 0, 0.5 and 1.
     const geometry = chartGeometry([point(0, 6000), point(1, 6100), point(100, 6200)]);
     expect(geometry.at.map((cell) => cell.x)).toEqual([0, 0.01, 1]);
   });
@@ -203,9 +212,9 @@ describe('chartGeometry', () => {
       to: '2026-09-07T12:00:00.000Z',
       tradeCount: 3,
       points: [
-        { ts: '2026-09-07T00:00:00.000Z', pYesBp: 6100 },
-        { ts: '2026-09-07T04:30:00.000Z', pYesBp: 6633 },
-        { ts: '2026-09-07T09:15:30.500Z', pYesBp: 5977 },
+        wire(0, 6100, 1),
+        wire(270, 6633, 2),
+        { ...wire(555, 5977, 3), ts: '2026-09-07T09:15:30.500Z' },
       ],
     };
     const fill = { bp: 6000, lastFillAt: '2026-09-07T09:15:30.500Z', tradeCount: 3 };
@@ -262,102 +271,128 @@ describe('chartDomain', () => {
 });
 
 describe('chartLayout', () => {
-  it('records the steps before the last fill and the last fill, never the dotted end', () => {
-    // The grid stepped on 0:40 for a fill at 0:37 and pinned the window end (0:100); both are
-    // at or after the fill, so both go, and the fill stands at its own instant (ADR-0139).
-    const layout = chartLayout(answer(), row(37, 6100), false);
-    expect(layout.lastFill).toEqual(point(37, 6100));
-    expect(layout.points).toEqual([point(0, 6000), point(37, 6100)]);
-    expect(layout.points.map((p) => p.t)).not.toContain(BASE + 100 * MINUTE);
-    const { geometry } = layout;
-    expect(geometry.domain).toMatchObject({ t0: BASE, t1: BASE + 100 * MINUTE });
-    expect(geometry.dot?.x).toBe(0.37);
-    expect(geometry.solid.startsWith('M0,')).toBe(true);
-    expect(geometry.dotted.startsWith('M370,')).toBe(true);
-    expect(geometry.dotted.endsWith('H1000')).toBe(true);
+  it('keeps an intrahour high at the actual instant in the one-day window', () => {
+    const layout = chartLayout(answer({ to: iso(24 * 60) }), row(37, 6100), false);
+    expect(layout.points).toEqual([
+      { ...point(5, 6000), fillId: '1', quantity: 3 },
+      { ...point(36, 9100), fillId: '2', quantity: 7 },
+      { ...point(37, 6100), fillId: '3', quantity: 3 },
+    ]);
+    expect(layout.geometry.at[1]).toEqual({ x: 0.025, y: CHART_PAD });
+    expect(layout.geometry.solid).toContain('H25 V18');
+    expect(layout.lastFill).toMatchObject(point(37, 6100));
   });
 
-  it('leaves the window before the first fill empty, and one fill a dot without a line', () => {
-    // ADR-0135 결정 1의 6: no point before the first fill; the open's 50% is never one.
-    const first = answer({
-      tradeCount: 2,
-      points: [wire(40, 6100), wire(60, 6200), wire(100, 6200)],
+  it('draws a step only between executions, then dots and shades just the tail', () => {
+    const { geometry } = chartLayout(answer(), row(37, 6100), false);
+    expect(geometry.domain).toMatchObject({ t0: BASE, t1: BASE + 100 * MINUTE });
+    expect(geometry.dot?.x).toBe(0.37);
+    expect(geometry.solid).toMatch(/^M50,.* H360 V18 H370 V/);
+    expect(geometry.dotted).toMatch(/^M370,.* H1000$/);
+    expect(geometry.shade).toEqual({ x: 370, width: 630 });
+    const atEnd = chartLayout(answer({ to: iso(37) }), row(37, 6100), false);
+    expect(atEnd.geometry).toMatchObject({ dot: { x: 1 }, dotted: '', shade: null });
+  });
+
+  it('complements the same fills, including both extrema and every quantity, for NO', () => {
+    const { points, geometry } = chartLayout(answer(), row(37, 6100), false, 'NO');
+    expect(points.map((p) => p.bp)).toEqual([4000, 900, 3900]);
+    expect(points[1]).toEqual({ ...point(36, 900), fillId: '2', quantity: 7 });
+    expect(geometry.at[1]).toEqual({ x: 0.36, y: 1 - CHART_PAD });
+    expect(geometry.shade).toEqual({ x: 370, width: 630 });
+  });
+
+  it('shows a single real dot for one fill and nothing for a never-traded market', () => {
+    const one = chartLayout(
+      answer({ points: [wire(37, 6100, 1)], tradeCount: 1 }),
+      row(37, 6100, 1),
+      false,
+    );
+    expect(one.geometry).toMatchObject({
+      solid: '',
+      area: '',
+      dot: { x: 0.37 },
+      shade: { x: 370, width: 630 },
     });
-    const two = chartLayout(first, row(57, 6200, 2), false);
-    expect(two.points).toEqual([point(40, 6100), point(57, 6200)]);
-    expect(two.geometry.solid.startsWith('M400,')).toBe(true);
-    const single = answer({ tradeCount: 1, points: [wire(40, 6100), wire(100, 6100)] });
-    const one = chartLayout(single, row(37, 6100, 1), false);
-    expect(one.points).toEqual([point(37, 6100)]);
-    expect(one.geometry.solid).toBe('');
-    expect(one.geometry.area).toBe('');
-    expect(one.geometry.dot?.x).toBe(0.37);
-    expect(one.geometry.dotted).not.toBe('');
-    // No fill at all: 체결 없음, nothing drawn.
     const none = chartLayout(answer({ tradeCount: 0, points: [] }), row(null, null, 0), false);
     expect(none.lastFill).toBeNull();
     expect(none.points).toEqual([]);
-    expect(none.geometry).toMatchObject({ solid: '', dotted: '', area: '', dot: null });
+    expect(none.geometry).toMatchObject({
+      solid: '',
+      dotted: '',
+      area: '',
+      dot: null,
+      shade: null,
+      at: [],
+    });
   });
 
-  it('dots the whole window when the last fill is older than it, with no dot', () => {
-    const quiet = answer({ points: [wire(0, 6000), wire(100, 6000)] });
-    const layout = chartLayout(quiet, row(-30, 6000), false);
-    // The value in force at the window's start, and nothing else.
-    expect(layout.points).toEqual([point(0, 6000)]);
-    expect(layout.geometry.solid).toBe('');
-    expect(layout.geometry.dot).toBeNull();
-    expect(layout.geometry.dotted.startsWith('M0,')).toBe(true);
-    expect(layout.geometry.dotted.endsWith('H1000')).toBe(true);
+  it('holds an older fill over the whole quiet window, with no point on its left edge', () => {
+    for (const points of [[], [wire(-30, 6000, 3)]]) {
+      const quiet = chartLayout(answer({ points }), row(-30, 6000), false, 'NO');
+      expect(quiet.points).toEqual([]);
+      expect(quiet.lastFill).toMatchObject(point(-30, 4000));
+      expect(quiet.geometry).toMatchObject({
+        solid: '',
+        dot: null,
+        at: [],
+        dotted: 'M0,150 H1000',
+        shade: { x: 0, width: 1000 },
+      });
+    }
   });
 
-  it('ends a closed window at its `to` and ignores anything after it', () => {
-    // A market whose trading ended at 0:100 (ADR-0135 C4): neither a live point nor a row past
-    // the end moves the window or the dot. The socket's point at 0:120 raised the series' count
-    // to 4 (`appendTick`) while the row is a trade behind, so the series is read — and its live
-    // point, past the end, is passed over for the last point inside the window.
-    const ended = answer({ tradeCount: 4, points: [...answer().points, wire(120, 6500, 4)] });
-    const layout = chartLayout(ended, row(37, 6100, 3), true);
-    expect(layout.geometry.domain.t1).toBe(BASE + 100 * MINUTE);
-    expect(layout.lastFill).toEqual(point(100, 6100));
-    const late = chartLayout(answer(), row(120, 6500, 4), true);
-    expect(late.geometry.domain.t1).toBe(BASE + 100 * MINUTE);
-    // The row is past the end, so the series' last point stands in — here the grid's window
-    // end (`rn = cnt`), not a fill's time (ADR-0139 결정 2-6의 한계).
-    expect(late.lastFill).toEqual(point(100, 6100));
-    // Open, the same row stretches the window to meet the fill.
-    expect(chartLayout(answer(), row(120, 6500, 4), false).geometry.domain.t1).toBe(
-      BASE + 120 * MINUTE,
-    );
+  it('never uses a newer snapshot to invent a fill size or assert there were no trades', () => {
+    for (const minutes of [37, 45, 120]) {
+      const stale = chartLayout(answer(), row(minutes, 7300, 4), false);
+      expect(stale.catchingUp).toBe(true);
+      expect(stale.lastFill).toEqual(point(minutes, 7300));
+      expect(stale.points.at(-1)).toMatchObject({ ...point(37, 6100), quantity: 3 });
+      expect(stale.geometry).toMatchObject({ dot: null, dotted: '', shade: null });
+      expect(stale.geometry.domain.t1).toBe(BASE + Math.max(100, minutes) * MINUTE);
+    }
+    const first = chartLayout(answer({ points: [], tradeCount: 0 }), row(3, 5300, 1), false);
+    expect(first.points).toEqual([]);
+    expect(first.catchingUp).toBe(true);
+    expect(first.geometry.dot).toBeNull();
+  });
+
+  it('lets an actual live execution extend an open window but never a closed window', () => {
+    const series = answer({ tradeCount: 4, points: [...answer().points, wire(120, 6500, 4)] });
+    const live = chartLayout(series, row(37, 6100, 3), false);
+    expect(live.geometry.domain.t1).toBe(BASE + 120 * MINUTE);
+    expect(live.lastFill).toMatchObject(point(120, 6500));
+    expect(live.geometry.dot?.x).toBe(1);
+    const ended = chartLayout(series, row(120, 6500, 4), true);
+    expect(ended.geometry.domain.t1).toBe(BASE + 100 * MINUTE);
+    expect(ended.lastFill).toMatchObject(point(37, 6100));
+    expect(ended.geometry.dot?.x).toBe(0.37);
   });
 });
 
-describe('nearestIndex', () => {
-  const points = [point(0, 6000), point(10, 6100), point(20, 6200)];
-
-  it('finds the point under an exact position', () => {
-    expect(nearestIndex(points, 0)).toBe(0);
-    expect(nearestIndex(points, 0.5)).toBe(1);
-    expect(nearestIndex(points, 1)).toBe(2);
-    // On the window's axis (ADR-0139): its middle is 0:10 of a window -0:30 … 0:50.
-    const domain = chartDomain(points, { t0: BASE - 30 * MINUTE, t1: BASE + 50 * MINUTE });
-    expect(nearestIndex(points, 0.5, domain)).toBe(1);
-    expect(nearestIndex(points, 0, domain)).toBe(0);
+describe('pointerIndex', () => {
+  const at = [
+    { x: 0.1, y: 0.2 },
+    { x: 0.5, y: 0.7 },
+    { x: 0.9, y: 0.2 },
+  ];
+  it('uses the plot coordinates and clamps the gutter to the last execution', () => {
+    expect(pointerIndex(at, 0.49, 0, 240)).toBe(1);
+    expect(pointerIndex(at, -1, 1, 240)).toBe(0);
+    expect(pointerIndex(at, 2, 0, 240)).toBe(2);
+    expect(pointerIndex(at, NaN, 0, 240)).toBe(0);
+    expect(pointerIndex([], 0.5, 0.5, 240)).toBe(-1);
   });
 
-  it('clamps a position outside the box to an end', () => {
-    expect(nearestIndex(points, -3)).toBe(0);
-    expect(nearestIndex(points, 4)).toBe(2);
-    expect(nearestIndex(points, Number.NaN)).toBe(0);
-  });
-
-  it('resolves a tie to the earlier point', () => {
-    expect(nearestIndex(points, 0.25)).toBe(0);
-    expect(nearestIndex(points, 0.75)).toBe(1);
-  });
-
-  it('has nothing to point at in an empty series', () => {
-    expect(nearestIndex([], 0.5)).toBe(-1);
+  it('selects an extreme by height when several fills share a pixel on a narrow screen', () => {
+    const at = [
+      { x: 0.5, y: 0.2 },
+      { x: 0.5, y: 0.7 },
+      { x: 0.501, y: 0.4 },
+    ];
+    expect(pointerIndex(at, 0.5, 0.95, 240)).toBe(1);
+    expect(pointerIndex(at, 0.5, 0, 240)).toBe(0);
+    expect(pointerIndex(at, 0.5, 0.45, 240)).toBe(2);
   });
 });
 
@@ -402,7 +437,7 @@ describe('sampleForTable', () => {
     expect(rows).toHaveLength(12);
     expect(rows[0]).toEqual(points[0]);
     expect(rows[11]).toEqual(points[499]);
-    // Evenly spaced through the series, not just the first twelve rows.
+    expect(chartExtent(rows)).toEqual(chartExtent(points));
     expect(new Set(rows.map((row) => row.t)).size).toBe(12);
   });
 
@@ -417,44 +452,6 @@ describe('sampleForTable', () => {
     const points = series(5);
     expect(sampleForTable(points, 1)).toEqual([points[4]]);
     expect(sampleForTable(points, 0)).toEqual([]);
-  });
-});
-
-describe('lastFill', () => {
-  it("takes the row's fill when the row knows every trade the series does", () => {
-    expect(lastFill(answer(), row(37, 6100), false)).toEqual(point(37, 6100));
-    // A row a trade ahead (a tick the series was still on its first fetch for).
-    expect(lastFill(answer(), row(105, 6400, 4), false)).toEqual(point(105, 6400));
-  });
-
-  it("takes the series' live point when the series is the newer of the two", () => {
-    // A tick reached the series while the row's first answer was on its way.
-    const live = answer({ tradeCount: 4, points: [...answer().points, wire(103, 6400, 4)] });
-    expect(lastFill(live, row(37, 6100), false)).toEqual(point(103, 6400));
-    // No live point: the series' last point, which is all that is known — on the grid that is
-    // the window end (`rn = cnt`) at the fill's price, not the fill's own time (ADR-0139 결정
-    // 2-6의 한계).
-    expect(lastFill(answer({ tradeCount: 4 }), row(37, 6100), false)).toEqual(point(100, 6100));
-  });
-
-  it('never throws out of a render for a count that is not an integer', () => {
-    // The old guard's cases (`rowSupersedesSeries`): no BigInt compare here, and a count that
-    // cannot order the two leaves the row's fill.
-    expect(() => lastFill(answer(), row(37, 6100, Number.NaN), false)).not.toThrow();
-    expect(lastFill(answer(), row(37, 6100, 42.5), false)).toEqual(point(37, 6100));
-    expect(lastFill({ ...answer(), tradeCount: 1.5 }, row(37, 6100), false)).toEqual(
-      point(37, 6100),
-    );
-  });
-
-  it('records only what precedes the fill, and the value in force for an older one', () => {
-    const points = toChartPoints(answer().points);
-    expect(recordedPoints(points, point(37, 6100), BASE)).toEqual([
-      point(0, 6000),
-      point(37, 6100),
-    ]);
-    expect(recordedPoints(points, point(-30, 6000), BASE)).toEqual([point(0, 6000)]);
-    expect(recordedPoints(points, null, BASE)).toEqual([]);
   });
 });
 

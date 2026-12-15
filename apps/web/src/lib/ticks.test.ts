@@ -1,9 +1,16 @@
-import { MARKET_STATUSES, type MarketTickEvent, TICKS_MAX_POINTS } from '@buddha/shared';
+import {
+  MARKET_STATUSES,
+  type MarketTickEvent,
+  type MarketTradeEvent,
+  TICKS_MAX_POINTS,
+} from '@buddha/shared';
 import fc from 'fast-check';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { type PriceSeries, type PriceTick } from './api';
 import {
   DEFAULT_TICK_RANGE,
+  type CachedSeries,
+  tickRefreshInterval,
   TICK_RANGES,
   appendTickToSeries,
   initialTickRange,
@@ -23,7 +30,6 @@ const ZONES = ['UTC', 'Asia/Seoul', 'America/New_York'];
 const MARKET_ID = '3f7d0a4c-2b19-4d5e-8a61-0c9e4b7f2d13';
 const NOON = Date.parse('2026-09-07T12:00:00.000Z');
 const MINUTE = 60 * 1000;
-const HOUR = 60 * MINUTE;
 
 /** A `1m` request the server coarsened to an hourly grid — the ordinary answer for a day. */
 function series(overrides: Partial<PriceSeries> = {}): PriceSeries {
@@ -39,28 +45,21 @@ function series(overrides: Partial<PriceSeries> = {}): PriceSeries {
     // `isClosedWindow`), unless the override names its own `asOf`.
     asOf: to,
     points: [
-      { ts: '2026-09-07T00:00:00.000Z', pYesBp: 4000, trigger: 'trade' },
-      { ts: '2026-09-07T01:00:00.000Z', pYesBp: 4200, trigger: 'trade' },
+      fill('40', 4000, '2026-09-07T00:00:00.000Z'),
+      fill('41', 4200, '2026-09-07T01:00:00.000Z'),
     ],
     ...overrides,
   };
 }
 
-/**
- * `tradeCount` defaults ABOVE the series' 41, because that counter — not `ts` — is what
- * `appendTickToSeries` orders on: the server pins its right edge at its own window end, which
- * is later than the `executedAt` an event carries, so a `ts` rule refuses the very tick the
- * answer could not see.
- *
- * `bp` is the point the tick should draw; the event carries it as the fill's whole-percent
- * `lastPrice`, so every value passed here is a multiple of 100.
- */
 function tick(ts: string, bp = 5000, tradeCount = 42): MarketTickEvent {
   if (bp % 100 !== 0) throw new Error(`a fill price is a whole percent, not ${String(bp)}bp`);
   return {
     type: 'market:tick',
     marketId: MARKET_ID,
     lastPrice: bp / 100,
+    fillId: String(tradeCount),
+    quantity: 3,
     volumeCoin: '12000',
     tradeCount,
     traderCount: 5,
@@ -71,7 +70,8 @@ function tick(ts: string, bp = 5000, tradeCount = 42): MarketTickEvent {
 
 describe('TICK_RANGES', () => {
   it('opens on a range it actually offers', () => {
-    expect(TICK_RANGES).toContain(DEFAULT_TICK_RANGE);
+    expect(TICK_RANGES).toEqual(['1H', '1D', '1W', 'all']);
+    expect(ticksQueryFor('1H')).toEqual({ windowSeconds: 3600, resolution: '1m' });
     expect(DEFAULT_TICK_RANGE).toBe('1D');
   });
 
@@ -160,321 +160,285 @@ describe('ticksQueryOptions', () => {
   });
 });
 
-describe('appendTickToSeries', () => {
-  it('replaces the last point when the event falls inside the last bucket', () => {
-    const held = series();
-    const merged = appendTickToSeries(held, tick('2026-09-07T01:30:00.000Z', 4600));
+const TIME = '2026-09-07T01:30:00.000Z';
+const NEXT = '2026-09-07T02:00:00.000Z';
+function trade(fillId: string, price: number, qty = 3, ts = TIME): MarketTradeEvent {
+  return {
+    type: 'market:trade',
+    marketId: MARKET_ID,
+    fillId,
+    outcome: 'YES',
+    priceCoin: price,
+    yesPriceCoin: price,
+    qty,
+    amountCoin: String(qty * price),
+    ts,
+  };
+}
 
-    expect(merged?.points).toEqual([
-      held.points[0],
-      { ts: '2026-09-07T01:30:00.000Z', pYesBp: 4600, tradeCount: 42, trigger: 'trade' },
-    ]);
-  });
+function fill(fillId: string, pYesBp: number, ts = TIME, quantity = 3): PriceTick {
+  return { ts, fillId, pYesBp, quantity, trigger: 'trade' };
+}
 
-  it('appends once the event crosses the bucket boundary', () => {
-    const merged = appendTickToSeries(series(), tick('2026-09-07T02:00:00.000Z', 4600));
+function apply(held: CachedSeries, ...events: (MarketTickEvent | MarketTradeEvent)[]) {
+  for (const event of events) held = appendTickToSeries(held, event) ?? held;
+  return held;
+}
 
-    expect(merged?.points).toHaveLength(3);
-    expect(merged?.points.at(-1)).toEqual({
-      ts: '2026-09-07T02:00:00.000Z',
-      pYesBp: 4600,
-      tradeCount: 42,
-      trigger: 'trade',
-    });
-  });
-
-  it('keeps the point a first live tick wrote when a second one crosses the boundary', () => {
-    // The regression this pins: measuring the bucket as `eventMs - lastMs` re-anchors on the
-    // instant of the point that was just replaced, so the second tick reads as "inside the
-    // bucket" again and deletes the first. While trades keep arriving less than one bucket
-    // apart the series would never gain a point at all — the tail just slides right.
-    const first = appendTickToSeries(series(), tick('2026-09-07T01:30:00.000Z', 4600));
-    const second = appendTickToSeries(first, tick('2026-09-07T02:15:00.000Z', 5100, 43));
-
-    expect(second?.points).toEqual([
-      series().points[0],
-      { ts: '2026-09-07T01:30:00.000Z', pYesBp: 4600, tradeCount: 42, trigger: 'trade' },
-      { ts: '2026-09-07T02:15:00.000Z', pYesBp: 5100, tradeCount: 43, trigger: 'trade' },
-    ]);
-  });
-
-  it('bins on the absolute grid, not on the mid-bucket instant the answer closed at', () => {
-    // The server closes its window at `to` — its own clock — so the last point of a pristine
-    // answer usually sits INSIDE a bucket rather than on a boundary, exactly as the server's
-    // own left edge does. A tick twenty seconds later has crossed onto the next boundary of
-    // the grid `date_bin` bins on and must open a new point.
-    const held = series({
-      to: '2026-09-07T01:59:50.000Z',
-      points: [
-        { ts: '2026-09-07T00:00:00.000Z', pYesBp: 4000, trigger: 'trade' },
-        { ts: '2026-09-07T01:59:50.000Z', pYesBp: 4200, trigger: 'trade' },
-      ],
-    });
-
-    expect(appendTickToSeries(held, tick('2026-09-07T02:00:10.000Z', 4600))?.points).toHaveLength(
-      3,
-    );
-    // A tick still inside that same grid bucket replaces, as it did before.
-    expect(appendTickToSeries(held, tick('2026-09-07T01:59:59.000Z', 4300))?.points).toHaveLength(
-      2,
-    );
-  });
-
-  it('always appends at raw resolution', () => {
-    // bucketSeconds 0 makes the "inside the bucket" test false for every event.
-    const held = series({ resolution: 'raw', bucketSeconds: 0 });
-    const merged = appendTickToSeries(held, tick('2026-09-07T01:00:00.001Z'));
-
-    expect(merged?.points).toHaveLength(3);
-  });
-
-  it('takes the first tick of a series that has no points yet', () => {
-    const merged = appendTickToSeries(series({ points: [] }), tick('2026-09-07T01:00:00.000Z'));
-
-    expect(merged?.points).toHaveLength(1);
-  });
-
-  it('does not write for an event the series already counts', () => {
-    // undefined is the "do not write" contract: setQueryData returns early on it, so a late
-    // event costs no cache write and does not restart staleTime. The comparison is the
-    // COUNTER — a duplicate and a late delivery are both refused however new their `ts` is.
-    expect(
-      appendTickToSeries(series(), tick('2026-09-07T09:00:00.000Z', 5000, 41)),
-    ).toBeUndefined();
-    expect(
-      appendTickToSeries(series(), tick('2026-09-07T09:00:00.000Z', 5000, 40)),
-    ).toBeUndefined();
-    expect(appendTickToSeries(undefined, tick('2026-09-07T02:00:00.000Z'))).toBeUndefined();
-  });
-
-  it('draws nothing for a tick with no fill price, the chart recording fills only', () => {
-    // N02 §5: 체결 없음 has no level to plot, and inventing one is the line drawn from nothing.
-    const noFill = { ...tick('2026-09-07T02:00:00.000Z'), lastPrice: null };
-    expect(appendTickToSeries(series(), noFill)).toBeUndefined();
-  });
-
-  it("draws the fill's whole-percent price in the series' basis points", () => {
-    const merged = appendTickToSeries(series(), tick('2026-09-07T02:00:00.000Z', 6300));
-    expect(merged?.points.at(-1)?.pYesBp).toBe(6300);
-  });
-
-  it('takes a tick the answer pinned its right edge after', () => {
-    // THE OTHER ARRIVAL ORDER of the same race, and it used to lose the trade outright. The
-    // server pins a point at its own window end, which is LATER than the `executedAt` the
-    // event carries, so the old `ts` rule refused exactly the tick that answer could not see —
-    // and refusing means no cache write at all, so nothing corrected it either.
-    // The answer closed its window 4ms after the trade's own instant and pinned a boundary
-    // there carrying the PRE-trade price — the shape every bucketed answer has.
-    const answered = series({
-      to: '2026-09-07T01:00:00.004Z',
-      points: [
-        { ts: '2026-09-07T00:00:00.000Z', pYesBp: 4000, trigger: 'trade' },
-        { ts: '2026-09-07T01:00:00.004Z', pYesBp: 4200, trigger: 'trade' },
-      ],
-    });
-    const merged = appendTickToSeries(answered, tick('2026-09-07T01:00:00.000Z', 6000, 42));
-
-    expect(merged?.points.at(-1)).toEqual({
-      ts: '2026-09-07T01:00:00.000Z',
-      pYesBp: 6000,
-      tradeCount: 42,
-      trigger: 'trade',
-    });
-    // That stale boundary carried the pre-trade price across the trade's own instant, so it
-    // goes rather than sitting after the live point out of order.
-    expect(merged?.points.map((point) => point.ts)).toEqual([
-      '2026-09-07T00:00:00.000Z',
-      '2026-09-07T01:00:00.000Z',
-    ]);
-  });
-
-  it('falls back to `ts` against a series an older API answered', () => {
-    // A rolling deploy: the cached answer predates the counter, and `supersedes` takes anything
-    // over an absent key, so without this the series would admit every event.
-    const legacy = { ...series(), tradeCount: undefined } as unknown as ReturnType<typeof series>;
-    expect(appendTickToSeries(legacy, tick('2026-09-07T02:00:00.000Z'))?.points).toHaveLength(3);
-    expect(appendTickToSeries(legacy, tick('2026-09-07T00:30:00.000Z'))).toBeUndefined();
-  });
-
-  it('trims the oldest points rather than growing past the documented cap', () => {
-    const base = Date.parse('2026-09-07T00:00:00.000Z');
-    const points = Array.from({ length: TICKS_MAX_POINTS }, (_, i): PriceTick => ({
-      ts: new Date(base + i * MINUTE).toISOString(),
-      pYesBp: 4000 + i,
-      trigger: 'trade',
-    }));
-    const held = series({ resolution: 'raw', bucketSeconds: 0, points });
-    const liveTs = new Date(base + TICKS_MAX_POINTS * MINUTE).toISOString();
-    const merged = appendTickToSeries(held, tick(liveTs));
-
-    expect(merged?.points).toHaveLength(TICKS_MAX_POINTS);
-    expect(merged?.points[0]).toEqual(points[1]);
-    expect(merged?.points.at(-1)?.ts).toBe(liveTs);
-  });
-
-  it('moves the window end forward and never backward', () => {
-    const ahead = series({ to: '2026-09-07T05:00:00.000Z' });
-    expect(appendTickToSeries(ahead, tick('2026-09-07T02:00:00.000Z'))?.to).toBe(
-      '2026-09-07T05:00:00.000Z',
-    );
-    expect(appendTickToSeries(ahead, tick('2026-09-07T06:00:00.000Z'))?.to).toBe(
-      '2026-09-07T06:00:00.000Z',
-    );
-  });
-
-  it('leaves the window the server described otherwise alone', () => {
-    const held = series({ truncated: true });
-    const merged = appendTickToSeries(held, tick('2026-09-07T02:00:00.000Z'));
-
-    expect(merged?.from).toBe(held.from);
-    expect(merged?.truncated).toBe(true);
-    expect(merged?.resolution).toBe(held.resolution);
-    expect(merged?.bucketSeconds).toBe(held.bucketSeconds);
-  });
-
-  it('never mutates the series it was given', () => {
+describe('live fill sampling', () => {
+  it('keeps the first, earliest minimum, earliest maximum and last actual executions in order', () => {
     const held = series();
     const before = structuredClone(held);
-    appendTickToSeries(held, tick('2026-09-07T02:00:00.000Z'));
-    appendTickToSeries(held, tick('2026-09-07T01:30:00.000Z'));
-
+    const merged = apply(
+      held,
+      tick(TIME, 4600, 47),
+      trade('44', 80, 4),
+      trade('42', 20, 2),
+      trade('46', 80, 6),
+      trade('45', 20, 5),
+      trade('43', 50),
+      trade('47', 46),
+    );
     expect(held).toEqual(before);
+    expect(merged.points).toMatchObject([
+      ...held.points,
+      fill('42', 2000, TIME, 2),
+      fill('44', 8000, TIME, 4),
+      fill('47', 4600),
+    ]);
+    expect(merged.tradeCount).toBe(47);
+    expect(merged.to).toBe(TIME);
+    expect(merged.from).toBe(held.from);
+    expect(merged.bucketSeconds).toBe(held.bucketSeconds);
+    expect(appendTickToSeries(merged, trade('47', 46))).toBeUndefined();
+    expect(appendTickToSeries(merged, tick(TIME, 4600, 47))).toBeUndefined();
+    expect(appendTickToSeries(merged, trade('45', 20))).toBeUndefined();
+  });
+
+  it('matches a chronological bucket reduction across arbitrary prices and reversed delivery', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 1, max: 99 }), { minLength: 1, maxLength: 24 }),
+        (prices) => {
+          const events = prices.map((p, i) => trade(String(42 + i), p, i + 1, NEXT));
+          const final = events.at(-1)!;
+          const summary = {
+            ...tick(NEXT, final.yesPriceCoin * 100, 41 + prices.length),
+            quantity: final.qty,
+          };
+          const wanted = new Set([
+            0,
+            prices.indexOf(Math.min(...prices)),
+            prices.indexOf(Math.max(...prices)),
+            prices.length - 1,
+          ]);
+          const expected = events
+            .filter((_, i) => wanted.has(i))
+            .map((event) => [event.fillId, event.yesPriceCoin * 100, event.qty]);
+          for (const result of [
+            apply(series(), summary, ...events.toReversed()),
+            apply(series(), ...events, summary),
+          ]) {
+            expect(result.tradeCount).toBe(summary.tradeCount);
+            expect(result.points.slice(2).map((p) => [p.fillId, p.pYesBp, p.quantity])).toEqual(
+              expected,
+            );
+          }
+        },
+      ),
+    );
+  });
+
+  it('compares decimal fill IDs numerically without losing precision at a shared timestamp', () => {
+    const held = series({ points: [], tradeCount: 0, resolution: 'raw', bucketSeconds: 0 });
+    const ids = ['9', '10', '9007199254740992', '9007199254740993'];
+    const newest = { ...tick(TIME, 6500, 4), fillId: ids[3]! };
+    const arrived = apply(held, ...ids.toReversed().map((id) => trade(id, 65)));
+    expect(arrived.tradeCount).toBe(0);
+    const merged = apply(arrived, newest);
+    expect(merged.tradeCount).toBe(4);
+    expect(merged.points.map((p) => p.fillId)).toEqual(ids);
+    expect(merged.points.at(-1)?.tradeCount).toBe(4);
+  });
+
+  it('bins by absolute UTC boundaries, preserves different quantities at identical prices, and leaves raw fills unbucketed', () => {
+    const before = '2026-09-07T01:59:59.999Z';
+    const merged = apply(
+      series(),
+      trade('42', 42, 9, before),
+      trade('43', 42, 8, NEXT),
+      trade('44', 42, 2, NEXT),
+      trade('45', 42, 7, NEXT),
+    );
+    expect(merged.points).toMatchObject([
+      ...series().points,
+      fill('42', 4200, before, 9),
+      fill('43', 4200, NEXT, 8),
+      fill('45', 4200, NEXT, 7),
+    ]);
+    const raw = apply(
+      series({ resolution: 'raw', bucketSeconds: 0 }),
+      trade('42', 42),
+      trade('43', 42),
+      trade('44', 42),
+    );
+    expect(raw.points.map((point) => point.fillId)).toEqual(['40', '41', '42', '43', '44']);
+  });
+
+  it('ignores late summaries, already sampled trades, no-price and malformed events and closed windows', () => {
+    const held = series();
+    for (const event of [
+      tick(NEXT, 5000, 41),
+      tick(NEXT, 5000, 40),
+      trade('41', 42),
+      trade('39', 50),
+      tick('bad'),
+      trade('42', 50, 0),
+      { ...tick(TIME), lastPrice: null },
+      { ...tick(TIME), quantity: 0 },
+      tick('2026-09-06T23:59:59.999Z'),
+    ]) {
+      expect(appendTickToSeries(held, event)).toBeUndefined();
+    }
+    expect(appendTickToSeries(undefined, tick(TIME))).toBeUndefined();
+    expect(appendTickToSeries(series({ asOf: NEXT }), tick(TIME))).toBeUndefined();
+    expect(appendTickToSeries(series({ points: [] }), tick(TIME))?.points).toMatchObject([
+      fill('42', 5000),
+    ]);
+    const legacy = { ...held, tradeCount: undefined } as unknown as PriceSeries;
+    expect(appendTickToSeries(legacy, tick(TIME))).toBeDefined();
+    expect(appendTickToSeries(legacy, tick(held.to))).toBeUndefined();
+  });
+
+  it('takes a later fill even if the server clock was already ahead, without erasing same-ms executions', () => {
+    const held = series({ to: '2026-09-07T01:00:00.004Z' });
+    const next = appendTickToSeries(held, tick(held.points[1]!.ts, 6300))!;
+    expect(next.points).toMatchObject([...held.points, fill('42', 6300, held.points[1]!.ts)]);
+    expect(next.to).toBe(held.to);
+    expect(next.tradeCount).toBe(42);
+  });
+
+  it('slides only relative windows and retains the inclusive left endpoint', () => {
+    const merged = appendTickToSeries(series(), tick(NEXT), '1H')!;
+    expect(merged.from).toBe(series().to);
+    expect(merged.points.map((p) => p.fillId)).toEqual(['41', '42']);
+    expect(appendTickToSeries(series(), tick(NEXT), 'all')!.from).toBe(series().from);
+  });
+
+  it('preserves the oldest all-range fill when coarsening, but bounds raw by the newest fills', () => {
+    const points = Array.from({ length: TICKS_MAX_POINTS }, (_, i) =>
+      fill(String(i + 1), 4000 + i, new Date(NOON + i * MINUTE).toISOString()),
+    );
+    const at = new Date(NOON + TICKS_MAX_POINTS * MINUTE).toISOString();
+    const held = series({
+      bucketSeconds: 60,
+      tradeCount: TICKS_MAX_POINTS,
+      points,
+      to: points.at(-1)!.ts,
+    });
+    const event = tick(at, 6300, TICKS_MAX_POINTS + 1);
+    const coarse = apply(held, event);
+    expect(coarse.points.length).toBeLessThanOrEqual(TICKS_MAX_POINTS);
+    expect(coarse.points[0]).toEqual(points[0]);
+    expect(coarse.points.at(-1)?.ts).toBe(at);
+    const raw = apply({ ...held, resolution: 'raw', bucketSeconds: 0 }, event);
+    expect(raw.points).toHaveLength(TICKS_MAX_POINTS);
+    expect(raw.points[0]).toEqual(points[1]);
+    expect(raw.truncated).toBe(true);
   });
 });
 
 describe('joinSeries', () => {
-  /** The live edge the socket drew while a refetch was in flight. */
-  const live = (): PriceSeries =>
-    appendTickToSeries(series(), tick('2026-09-07T01:30:00.000Z', 6000)) as PriceSeries;
-
-  it('keeps a tick the answer left before, which is the whole race', () => {
-    // THE BUG: the refetch was served at 01:00, the trade committed at 01:30, the socket drew
-    // it, and then the older answer landed and pulled the chart back to 42% while the header —
-    // which has `joinMarket` — still read 60%.
+  const live = () => apply(series(), tick(TIME, 6000, 44), trade('43', 90), trade('42', 20));
+  it('retains uncommitted-to-the-snapshot fills and their exact timestamps under a refetch', () => {
     const held = live();
-    expect(held.points.at(-1)?.pYesBp).toBe(6000);
-
-    const joined = joinSeries(held, series());
-
-    expect(joined.points.at(-1)).toEqual({
-      ts: '2026-09-07T01:30:00.000Z',
-      pYesBp: 6000,
-      tradeCount: 42,
-      trigger: 'trade',
-    });
-    expect(joined.to).toBe('2026-09-07T01:30:00.000Z');
-    // Everything the SERVER owns still comes from the answer.
-    expect(joined.from).toBe(series().from);
-    expect(joined.resolution).toBe(series().resolution);
-    expect(joined.bucketSeconds).toBe(series().bucketSeconds);
+    const lagging = series({ to: NEXT, truncated: true });
+    const joined = joinSeries(held, lagging);
+    expect(joined.points).toEqual(held.points);
+    expect(joined.tradeCount).toBe(44);
+    expect(joined.truncated).toBe(true);
+    expect(joined.to).toBe(NEXT);
+    expect(joinSeries(joined, lagging)).toEqual(joined);
+    expect(joinSeries(joined, series()).to).toBe(NEXT);
   });
 
-  it('is a no-op once the answer carries the tick itself', () => {
-    // The ordinary case: the server was served after the trade, so its window already ends
-    // there and nothing is newer than its `to`.
-    const answered = series({
-      to: '2026-09-07T02:00:00.000Z',
-      tradeCount: 42,
-      points: [
-        ...series().points,
-        { ts: '2026-09-07T01:30:00.000Z', pYesBp: 6000, trigger: 'trade' },
-      ],
+  it('keeps same-ms fills beyond an older right edge and accepts the authoritative catch-up exactly once', () => {
+    const held = live();
+    expect(joinSeries(held, series()).points).toEqual(held.points);
+    const caught = series({
+      tradeCount: 44,
+      to: NEXT,
+      points: [...series().points, fill('42', 2000), fill('43', 9000), fill('44', 6000)],
     });
-    expect(joinSeries(live(), answered)).toBe(answered);
-    expect(joinSeries(undefined, answered)).toBe(answered);
+    expect(joinSeries(held, caught)).toBe(caught);
+    expect(joinSeries(undefined, caught)).toBe(caught);
+    expect(joinSeries(caught, series())).toBe(caught);
+    expect(appendTickToSeries(caught, trade('42', 20))).toBeUndefined();
+    expect(appendTickToSeries(caught, tick(TIME, 6000, 44))).toBeUndefined();
   });
 
-  it('costs only a rewrite when the answer counts fewer trades than its own points show', () => {
-    // The server reads `tradeCount` in the statement BEFORE it samples, so a trade committing
-    // between the two is in the points and not in the count. That direction is deliberate and
-    // harmless: the join keeps a point the answer already has — same trade, same price — so
-    // the content matches even though the object does not.
-    const lagging = series({
-      to: '2026-09-07T02:00:00.000Z',
-      tradeCount: 41,
-      points: [
-        ...series().points,
-        { ts: '2026-09-07T02:00:00.000Z', pYesBp: 6000, trigger: 'trade' },
-      ],
+  it('retains a trade before its summary and discards it when a later snapshot omits an interior fill', () => {
+    const partial = apply(series(), trade('42', 50));
+    const lagging = series({ to: NEXT });
+    const joined = joinSeries(partial, lagging);
+    expect(joined.points.at(-1)?.fillId).toBe('42');
+    expect(joined.tradeCount).toBe(41);
+    const caught = series({
+      to: NEXT,
+      tradeCount: 43,
+      points: [...series().points, fill('43', 6300)],
     });
-    const joined = joinSeries(live(), lagging);
-    // The price the chart draws at its right edge is the answer's own, and no pre-trade value
-    // survives after the trade's instant. The edge sits at the trade rather than at the window
-    // end, which is the whole cost of reading the counter one statement early.
-    expect(joined.points.at(-1)?.pYesBp).toBe(6000);
-    expect(joined.points.map((point) => point.ts)).toEqual([
-      '2026-09-07T00:00:00.000Z',
-      '2026-09-07T01:30:00.000Z',
-    ]);
-    expect(joined.to).toBe('2026-09-07T02:00:00.000Z');
+    expect(joinSeries(joined, caught)).toBe(caught);
+    expect(appendTickToSeries(caught, trade('42', 50))).toBeUndefined();
   });
 
-  it('resurrects nothing the server left out of its window', () => {
-    // The cutoff is the answer's `to`, not its last POINT. Read off the last point, an empty
-    // window — a range whose span now holds no trade — would drag the whole stale series back.
+  it('keeps a counter if a later trade displaces its summary before the next tick', () => {
+    const held = apply(series(), tick(TIME, 5000, 42), trade('43', 60));
+    expect(held.points.map((point) => point.fillId)).toEqual(['40', '41', '43']);
+    const joined = joinSeries(held, series({ to: NEXT }));
+    expect(joined.tradeCount).toBe(42);
+    expect(joined.points).toEqual(held.points);
+    const caught = apply(joined, tick(TIME, 6000, 43));
+    expect(caught.tradeCount).toBe(43);
+    expect(caught.points.map((point) => point.fillId)).toEqual(['40', '41', '43']);
+  });
+
+  it('does not resurrect expired points or publish an older open answer after a close', () => {
     const slid = series({
       from: '2026-09-08T00:00:00.000Z',
       to: '2026-09-08T01:00:00.000Z',
-      asOf: '2026-09-08T01:00:00.000Z',
       points: [],
     });
     expect(joinSeries(live(), slid)).toBe(slid);
-    // A CLOSED answer (ADR-0139) — read after trading ended, so `asOf > to` — is taken whole:
-    // the open window's live point past its `to`, and its later `to`, do not outlast the close.
-    const closed = series({ to: '2026-09-07T00:30:00.000Z', asOf: '2026-09-07T02:00:00.000Z' });
+    const closed = series({ asOf: NEXT });
     expect(isClosedWindow(closed)).toBe(true);
-    expect(isClosedWindow(series())).toBe(false);
     expect(isClosedWindow(live())).toBe(false);
     expect(joinSeries(live(), closed)).toBe(closed);
+    expect(joinSeries(closed, series())).toBe(closed);
+    expect(joinSeries(series({ to: NEXT }), series()).to).toBe(NEXT);
   });
 
-  it('replaces rather than doubles a live point inside the last bucket', () => {
-    // `pushPoint`'s rule, reached through the join: the answer's 01:00 point and the live
-    // 01:30 one share the hourly bucket, so the series keeps ONE point there — the live one.
-    const held = live();
-    const joined = joinSeries(held, series());
-    expect(joined.points).toHaveLength(2);
-    expect(joined.points.at(-1)?.ts).toBe('2026-09-07T01:30:00.000Z');
-  });
-
-  it('never lets the right edge move backwards, even with nothing to carry it', () => {
-    // Two refetches in flight can land newest-first; the older answer then names an earlier
-    // `to` with no point past it for the loop to advance on. `appendTickToSeries` forbids a
-    // backwards `to` for its own writes, and the chart's dotted hold after the last fill runs
-    // out to exactly this instant.
-    const ahead = series({ to: '2026-09-07T05:00:00.000Z' });
-    expect(joinSeries(ahead, series()).to).toBe('2026-09-07T05:00:00.000Z');
-    // …and it does not run FORWARD on its own: a newer answer's own `to` stands.
-    expect(joinSeries(series(), ahead).to).toBe('2026-09-07T05:00:00.000Z');
-  });
-
-  it('is idempotent, so a second answer cannot double the tail', () => {
-    const once = joinSeries(live(), series());
-    expect(joinSeries(once, series())).toEqual(once);
-  });
-
-  it('never grows past the cap the socket path also honours', () => {
-    const many = Array.from({ length: TICKS_MAX_POINTS }, (_, i) => ({
-      ts: new Date(NOON + i * MINUTE).toISOString(),
-      pYesBp: 5000,
-      trigger: 'trade' as const,
-    }));
-    const held = series({
-      bucketSeconds: 0,
-      resolution: 'raw',
-      to: new Date(NOON + 10 * HOUR).toISOString(),
-      points: many,
-    });
-    const joined = joinSeries(
-      held,
-      series({
-        bucketSeconds: 0,
-        resolution: 'raw',
-        points: [],
-        to: '2026-09-07T00:00:00.000Z',
-        asOf: '2026-09-07T00:00:00.000Z',
-      }),
+  it('uses the incoming stride while keeping a bounded raw tail', () => {
+    const raw = series({ tradeCount: 0, bucketSeconds: 0, resolution: 'raw', points: [] });
+    const events = Array.from({ length: TICKS_MAX_POINTS + 1 }, (_, i) =>
+      trade(String(i + 1), 42, 3, new Date(NOON + i * MINUTE).toISOString()),
     );
-    expect(joined.points.length).toBeLessThanOrEqual(TICKS_MAX_POINTS);
+    const held = apply(raw, ...events);
+    const joined = joinSeries(held, raw);
+    expect(joined.points).toHaveLength(TICKS_MAX_POINTS);
+    expect(joined.points.at(-1)?.fillId).toBe(events.at(-1)?.fillId);
+    const coarser = joinSeries(held, { ...raw, bucketSeconds: 3600, resolution: '1h' });
+    expect(coarser.points.length).toBeLessThan(25);
+    expect(coarser.to).toBe(held.to);
+  });
+});
+
+describe('tickRefreshInterval', () => {
+  it('permits a quiet window or missed-fill refresh and stops at close', () => {
+    expect(tickRefreshInterval(series(), '1H', 41)).toBe(MINUTE);
+    expect(tickRefreshInterval(series(), '1D')).toBe(5 * MINUTE);
+    expect(tickRefreshInterval(series(), 'all', 42)).toBe(3_000);
+    expect(tickRefreshInterval(series({ asOf: NEXT }), '1W', 42)).toBe(false);
+    expect(tickRefreshInterval(undefined, '1H')).toBe(false);
   });
 });

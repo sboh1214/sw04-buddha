@@ -41,15 +41,15 @@ describe('tickBucketSeconds', () => {
 
   it('coarsens a 1m request until its grid fits the window', () => {
     expect(tickBucketSeconds('1m', HOUR_MS)).toBe(60);
-    expect(tickBucketSeconds('1m', DAY_MS)).toBe(300);
-    expect(tickBucketSeconds('1m', WEEK_MS)).toBe(3_600);
+    expect(tickBucketSeconds('1m', DAY_MS)).toBe(900);
+    expect(tickBucketSeconds('1m', WEEK_MS)).toBe(14_400);
   });
 
   it('never serves finer than the request', () => {
     // An hour-wide window would fit a minute grid, but 1h asked for the hourly one.
     expect(tickBucketSeconds('1h', HOUR_MS)).toBe(3_600);
-    expect(tickBucketSeconds('1h', WEEK_MS)).toBe(3_600);
-    expect(tickBucketSeconds('1h', 30 * DAY_MS)).toBe(14_400);
+    expect(tickBucketSeconds('1h', WEEK_MS)).toBe(14_400);
+    expect(tickBucketSeconds('1h', 30 * DAY_MS)).toBe(86_400);
     expect(tickBucketSeconds('1h', 2 * 365 * DAY_MS)).toBe(604_800);
   });
 
@@ -59,17 +59,19 @@ describe('tickBucketSeconds', () => {
     expect(tickBucketSeconds('1h', -1)).toBe(3_600);
   });
 
-  it('falls back to the coarsest entry when even a weekly grid overruns the cap', () => {
-    // 500 weekly boundaries are more than the 498-point budget, so `find` misses entirely.
-    expect(tickBucketSeconds('1m', 500 * WEEK_MS)).toBe(604_800);
-    expect(tickBucketSeconds('1h', 5_000 * WEEK_MS)).toBe(604_800);
+  it('preserves a decade and longer absolute histories within the cap', () => {
+    expect(tickBucketSeconds('1m', 3650 * DAY_MS)).toBe(2_592_000);
+    expect(tickBucketSeconds('1h', 5_000 * WEEK_MS)).toBe(31_536_000);
+    const span = Date.parse('9999-12-31T23:59:59Z') - Date.parse('0001-01-01T00:00:00Z');
+    const width = tickBucketSeconds('1h', span);
+    expect((Math.ceil(span / (width * 1000)) + 1) * 4).toBeLessThanOrEqual(TICKS_MAX_POINTS);
   });
 
-  it('honours an explicit point budget, floored at one interior boundary', () => {
-    expect(tickBucketSeconds('1m', HOUR_MS, 3)).toBe(3_600);
-    // A budget below three would leave nothing after the two window ends are reserved.
-    expect(tickBucketSeconds('1m', 0, 1)).toBe(60);
-    expect(tickBucketSeconds('1m', HOUR_MS, 1)).toBe(3_600);
+  it('reserves full buckets at both ends and never slices out a partial set of extrema', () => {
+    expect(tickBucketSeconds('1m', 124 * 60_000)).toBe(60);
+    expect(tickBucketSeconds('1m', 124 * 60_000 + 1)).toBe(300);
+    expect(tickBucketSeconds('1m', HOUR_MS, 8)).toBe(3_600);
+    expect(tickBucketSeconds('1m', HOUR_MS, 20)).toBe(900);
   });
 
   it('is at least the requested stride and fits the cap, in every session time zone', () => {
@@ -87,8 +89,8 @@ describe('tickBucketSeconds', () => {
             expect(resolution, tz).toBe('raw');
             return;
           }
-          const points = Math.ceil(rangeMs / 1_000 / seconds);
-          expect(points <= TICKS_MAX_POINTS - 2 || seconds === 604_800, tz).toBe(true);
+          const buckets = Math.ceil(rangeMs / (seconds * 1_000)) + 1;
+          expect(buckets * 4, tz).toBeLessThanOrEqual(TICKS_MAX_POINTS);
         }),
         RUNS,
       );

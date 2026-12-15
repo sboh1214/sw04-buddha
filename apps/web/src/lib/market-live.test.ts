@@ -144,6 +144,8 @@ const detail: Market = {
 const tick = (patch: Partial<MarketTickEvent> = {}): MarketTickEvent => ({
   type: 'market:tick',
   marketId: ID,
+  fillId: String(patch.tradeCount ?? 11),
+  quantity: 1,
   lastPrice: 63,
   volumeCoin: '130000',
   tradeCount: 11,

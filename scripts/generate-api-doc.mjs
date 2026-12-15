@@ -301,7 +301,7 @@ const REALTIME_EVENTS = {
   },
   'market:tick': {
     room: '`market:<id>`',
-    note: '체결이 있었던 주문 접수 하나마다 커밋 뒤 한 번(#121) — 그 접수가 끝난 뒤의 시장가격(마지막 체결의 YES 기준 값)·마지막 체결의 서버 시각(`ts`)·누적 거래량·체결 수·사용자 참여자 수(사람 계정만). 한 접수의 체결이 여럿이면 `tradeCount` 가 1보다 크게 오른다. 다른 이벤트처럼 반드시 도착하도록 보낸다(휘발이 아니다). 값이 절대값이라 늦거나 겹친 틱은 아무것도 바꾸지 않는다. `market:trade`·`market:book` 과의 도착 순서에 기대지 말고 가격·체결 통계는 `tradeCount`, 참가자 수는 `statsRevision`으로 독립 병합한다',
+    note: '체결이 있었던 주문 접수 하나마다 커밋 뒤 한 번(#121) — 그 접수가 끝난 뒤의 시장가격(마지막 체결의 YES 기준 값)·마지막 체결의 서버 시각(`ts`)·식별자(`fillId`)·수량(`quantity`)·누적 거래량·체결 수·사용자 참여자 수(사람 계정만). 한 접수의 체결이 여럿이면 `tradeCount` 가 1보다 크게 오른다. 다른 이벤트처럼 반드시 도착하도록 보낸다(휘발이 아니다). 값이 절대값이라 늦거나 겹친 틱은 아무것도 바꾸지 않는다. `market:trade`·`market:book` 과의 도착 순서에 기대지 말고 가격·체결 통계는 `tradeCount`, 참가자 수는 `statsRevision`으로 독립 병합한다',
     key: '`tradeCount` + `statsRevision`',
   },
   'market:trade': {

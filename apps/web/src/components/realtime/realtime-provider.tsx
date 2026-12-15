@@ -100,7 +100,7 @@ import {
   refreshThemeResultsOnStatus,
 } from '@/lib/themes';
 import { refreshRelatedMarketsOnStatus } from '@/lib/related-markets';
-import { type CachedSeries, appendTick } from '@/lib/ticks';
+import { applyLiveFill } from '@/lib/ticks';
 
 /**
  * The tab's ONE Socket.IO connection (PLAN 8, 11.5): the room registry every screen drives
@@ -898,10 +898,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         }
         // And every range of this market's series, so the open chart's right edge moves
         // without a refetch (PLAN 11.5: an event must not become a request).
-        queryClient.setQueriesData<CachedSeries>(
-          { queryKey: [...TICKS_KEY, event.marketId] },
-          (held) => appendTick(held, event),
-        );
+        applyLiveFill(queryClient, event);
       },
 
       'market:status': (raw: unknown) => {
@@ -1031,6 +1028,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       'market:trade': (raw: unknown) => {
         const parsed = marketTradeEventSchema.safeParse(raw);
         if (!parsed.success) return;
+        // The tick names only the final fill. Earlier fills can set the
+        // bucket's high or low, including at the exact same millisecond.
+        applyLiveFill(queryClient, parsed.data);
         // Invalidate, never prepend a row: the event carries the public row since #121 (ADR-0116),
         // but `['market-fills', id]` is SHARED with the admin detail, and merging the row would
         // need its own ordering and the trim to twenty. #122 kept the re-read (ADR-0138).

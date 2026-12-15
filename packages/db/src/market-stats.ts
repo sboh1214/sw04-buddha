@@ -159,6 +159,8 @@ export async function recordFillStats(
     });
   if (row === undefined) throw new RangeError(`market ${marketId} does not exist`);
   return {
+    fillId: String(last.id),
+    quantity: last.qty,
     lastPrice: row.lastPrice!,
     lastFillAt: row.lastFillAt!,
     volumeCoin: row.volumeCoin,

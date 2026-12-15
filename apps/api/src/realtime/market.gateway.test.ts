@@ -53,6 +53,8 @@ function tickEvent(marketId: string, tradeCount = 1): MarketTickEvent {
   return {
     type: 'market:tick',
     marketId,
+    fillId: String(tradeCount),
+    quantity: 1,
     lastPrice: 52,
     traderCount: 3,
     volumeCoin: '5125',

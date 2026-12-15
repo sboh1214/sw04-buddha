@@ -1,5 +1,5 @@
 import { type Locator, type Page } from '@playwright/test';
-import { tickBucketSeconds, type Market } from '@buddha/shared';
+import type { Market } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import { expectNoExcludedText } from './acceptance';
@@ -22,7 +22,6 @@ import {
   signIn,
   subscribed,
   test,
-  waitPast,
 } from './helpers';
 
 /**
@@ -39,7 +38,7 @@ import {
  * detail draws that one fill as a dot and a dotted hold to the end of trading, opening on 전체,
  * with no 24시간 badge (#64, ADR-0139). What a live fill moves — the live price, the chart's line
  * and its keyboard readout, and the line in the cookie-less first response — is the '실제 체결' test
- * below (#189, ADR-0178), two real fills a 5-minute grid boundary apart; the priced header alone
+ * below (#189, ADR-0178), two real fills at different prices; the priced header alone
  * (YES with its 24시간 badge, the NO complement, '시장가격 · 최근 체결 <시각>') is drawn here from
  * the API's answer with a price put in.
  *
@@ -642,10 +641,14 @@ test.describe('시장 상세', () => {
     await page.goto(`/markets/${market.slug}`);
 
     const chart = page.getByTestId('probability-chart');
-    // 1일 / 1주 / 전체 as real radios inside a named group, not three styled divs; an open market
+    // 1시간 / 1일 / 1주 / 전체 as real radios inside a named group; an open market
     // opens on 1일 (ADR-0135 C1·C4).
     const ranges = page.getByTestId('chart-range').getByRole('radio');
-    await expect(ranges).toHaveCount(3);
+    await expect(ranges).toHaveCount(4);
+    await expect(ranges.nth(1)).toBeChecked();
+    await expect(ranges.first()).toHaveAccessibleName('1시간');
+    await ranges.first().focus();
+    await page.keyboard.press('Space');
     await expect(ranges.first()).toBeChecked();
     // Fills only (N02 §5): a market nobody has traded draws no line, not a flat one at the
     // opening setting — no line, no dot, no dotted hold. The named line and its keyboard readout
@@ -664,23 +667,14 @@ test.describe('시장 상세', () => {
  * 실제 체결이 움직이는 상세 (#189 기준 7, ADR-0178; ADR-0048 결정 8, ADR-0067·ADR-0139가 #189로 넘긴
  * 것): the helper's two members trade twice on an open market a visitor has open, each a pair mint
  * (a resting NO bid and an immediate YES buy meeting it), at YES 60 and then YES 45. The line of
- * the 1일 chart is a step between two recorded points, and the server records the 1일 series on a
- * 5-minute grid (`tickBucketSeconds('1m', 1일)`) — the socket's points too, a later one in the same
- * bucket replacing the last (`appendTickToSeries`) — so the second fill waits for the grid
- * boundary after the first: up to five minutes, the test's only wait.
+ * the 1일 chart connects both real fills even when they share a bucket (#451).
  */
-// The grid the server picks for 1일's `1m` request over a day (ticksQueryFor('1D')), as
-// orders.spec.ts reads it.
-const GRID_MS = tickBucketSeconds('1m', 86_400_000) * 1_000;
-
 test.describe('시장 상세 · 실제 체결', () => {
   test('거래 중 시장의 두 체결은 리프레시 없이 시장가격과 차트의 선을 바꾸고 키보드로 그 값을 읽으며, 쿠키 없는 첫 응답 HTML에도 그 선이 있다 @ac189-7 @ac189-11', async ({
     admin,
     page,
     request,
   }) => {
-    // The second fill waits for the 5-minute grid boundary after the first.
-    test.slow();
     const market = await createOpenMarket(admin);
     const [maker, taker] = await helperTraders(admin);
     const tradeAt = async (noBid: number): Promise<Market> => {
@@ -721,9 +715,6 @@ test.describe('시장 상세 · 실제 체결', () => {
     // dotted hold yet: the live tick ends the open window at the fill itself (`chartLayout` reads
     // no clock), so the hold is drawn by the server's layout below, which ends at its own now.
     const first = await tradeAt(40);
-    // The server's clock (`lastFillAt`) against this runner's, so the wait below is for the
-    // server's grid boundary: read after the fill, it errs towards waiting longer.
-    const skewMs = Date.parse(first.lastFillAt ?? '') - Date.now();
     expect(first.lastPrice).toBe(60);
     await expect(price.getByText(`${copy.yes} 60%`, { exact: true })).toHaveCount(1);
     await expect(chart.getByTestId('probability-chart-empty')).toHaveCount(0);
@@ -732,16 +723,12 @@ test.describe('시장 상세 · 실제 체결', () => {
     // The keyboard's reading of it, announced (`aria-live` only for the keys).
     await plot.focus();
     await page.keyboard.press('End');
-    await expect(readout).toHaveText(/ · 60%$/);
+    await expect(readout).toHaveText(/수량 1계약 · 60%$/);
     await expect(readout).toHaveAttribute('aria-live', 'polite');
 
-    // --- the second fill past the grid boundary after the first: the line, with no reload.
-    const boundary = (Math.floor(Date.parse(first.lastFillAt ?? '') / GRID_MS) + 1) * GRID_MS;
-    await waitPast(page, new Date(boundary - skewMs).toISOString(), 2_000);
+    // A second trade immediately changes the chart, including within one bucket.
     const second = await tradeAt(55);
     expect(second.lastPrice).toBe(45);
-    // In the next bucket of the server's grid, or the step below can never be drawn.
-    expect(Date.parse(second.lastFillAt ?? '')).toBeGreaterThanOrEqual(boundary);
     await expect(price.getByText(`${copy.yes} 45%`, { exact: true })).toHaveCount(1);
     const line = chart.getByTestId('probability-chart-line');
     await expect(line).toHaveCount(1);
@@ -751,9 +738,27 @@ test.describe('시장 상세 · 실제 체결', () => {
     await expect(svg).toHaveAttribute('aria-label', new RegExp(`${copy.chartSummaryCurrent} 45%$`));
     await plot.focus();
     await page.keyboard.press('Home');
-    await expect(readout).toHaveText(/ · 60%$/);
+    await expect(readout).toHaveText(/수량 1계약 · 60%$/);
     await page.keyboard.press('End');
-    await expect(readout).toHaveText(/ · 45%$/);
+    await expect(readout).toHaveText(/수량 1계약 · 45%$/);
+    const sides = page.getByTestId('chart-side').getByRole('radio');
+    await expect(sides.first()).toBeChecked();
+    await sides.first().focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(sides.nth(1)).toBeChecked();
+    await expect(page.getByTestId('chart-no-complement')).toContainText('100 − YES');
+    await plot.focus();
+    await page.keyboard.press('End');
+    await expect(readout).toHaveText(/수량 1계약 · 55%$/);
+    // A live point ends at its fill. The new window ends at the later DB read,
+    // so only that trailing span should be shaded.
+    const hour = chart.getByTestId('chart-range').getByRole('radio', { name: '1시간' });
+    await hour.focus();
+    await page.keyboard.press('Space');
+    await expect(hour).toBeChecked();
+    await expect(chart.getByTestId('probability-chart-shade')).toHaveCount(1);
+    await expect(chart.getByTestId('chart-no-hold-label')).toContainText('이후 체결 없음');
+    await expect(price.getByText(`${copy.yes} 45%`, { exact: true })).toHaveCount(1);
     expect(await documentSurvived(page)).toBe(true);
     await expectNoExcludedText(page);
 

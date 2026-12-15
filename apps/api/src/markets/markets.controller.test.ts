@@ -5,7 +5,7 @@
  * with its fills (#121: 시장가격 and its time, the price a day ago, volume, participants; the
  * recent fills and the chart read the fills themselves). Skips when TEST_* are unset.
  */
-import { clockTimestamp, schema, withdrawSeedScheduledMarket } from '@buddha/db';
+import { clockTimestamp, type FillRow, schema, withdrawSeedScheduledMarket } from '@buddha/db';
 import {
   closeMarketEarly,
   createCategory,
@@ -62,8 +62,14 @@ const HOUR_MS = 60 * MINUTE_MS;
 
 /** A YES price 1..99 that moves with `i`, for a long price history. */
 const yesOf = (i: number) => 1 + (i % 99);
-/** `yesOf(i)` as a point's basis points (`yes_price_coin × 100`, #121). */
-const bpOf = (i: number) => yesOf(i) * 100;
+/** Public chart projection. Exact equality also checks that no order or owner fields escape. */
+const chartPoint = (fill: FillRow) => ({
+  fillId: String(fill.id),
+  quantity: fill.qty,
+  ts: fill.createdAt.toISOString(),
+  pYesBp: fill.yesPriceCoin * 100,
+  trigger: 'trade',
+});
 
 describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
   let t: TestApp;
@@ -1001,13 +1007,14 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // The index holds `coalesce(open_at, '-infinity')` and market-order.ts spells the same
     // expression in another package; if the two drifted apart the planner could no longer use
     // the index, and a deep page would scan every open market before it. A handful of rows
-    // never makes an index the cheapest plan, so sequential and bitmap scans are switched off
-    // for this one transaction: what is left is whether the index CAN serve the page.
+    // can favor a different index plus a small sort. Discourage sequential scans, bitmap
+    // scans and sorts for this transaction to check whether the index CAN serve the page.
     const now = (await clockTimestamp(t.db)).getTime();
     for (let i = 0; i < 3; i += 1) await market({ openAt: new Date(now - i * HOUR_MS) });
     const plan = await t.db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL enable_seqscan = off`);
       await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
+      await tx.execute(sql`SET LOCAL enable_sort = off`);
       const order = marketOrder(tx, 'newest', `${String(now)}_${randomUUID()}`, 'open');
       const query = tx
         .select({ id: schema.markets.id })
@@ -1677,8 +1684,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // The chart is the fills: each one's YES value at its time, a trade point, nothing for the
     // open.
     expect((await series(`/api/v1/markets/${m.id}/ticks?resolution=raw`)).points).toEqual([
-      { ts: firstAt, pYesBp: 6_000, trigger: 'trade' },
-      { ts: secondAt, pYesBp: 5_500, trigger: 'trade' },
+      { fillId: rows[1]!.id, quantity: 1, ts: firstAt, pYesBp: 6_000, trigger: 'trade' },
+      { fillId: rows[0]!.id, quantity: 1, ts: secondAt, pYesBp: 5_500, trigger: 'trade' },
     ]);
     const latest = await series(`/api/v1/markets/${m.id}/ticks`);
     expect(latest.tradeCount).toBe(2);
@@ -1704,10 +1711,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect((await series(`/api/v1/markets/${m.id}/ticks?resolution=raw`)).points).toHaveLength(3);
   });
 
-  it('charts each fill at its YES value on the 1m and 1h grid too: NO fills, a NO pair mint, one intake (#121)', async () => {
-    // The product chart reads only the grid (1D → 1m, 1W and all → 1h, apps/web lib/ticks.ts),
-    // and its SQL spells the YES value on its own, apart from the raw path's. Every other grid
-    // case is YES fills, where the contract price and the YES value are the same number.
+  it('charts NO fills and a NO pair mint at their YES values at 1m and 1h (#121)', async () => {
+    // The bucketed query projects the YES value independently of the raw path.
     const history = await market();
     const incoming = (await createUser(t.db)).user.id;
     const resting = (await createUser(t.db)).user.id;
@@ -1720,31 +1725,34 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
         createdAt: new Date(at),
         ...fill,
       });
-    // A NO buy at 45 against a resting NO sell (YES 55), an incoming NO pair mint at 30 against a
-    // YES bid at 70 (YES 70), a NO sell at 20 into a NO bid (YES 80).
-    await record(t0, { outcome: 'NO', side: 'buy', kind: 'trade', priceCoin: 45 });
-    await record(t0 + MINUTE_MS, { outcome: 'NO', side: 'buy', kind: 'pair_mint', priceCoin: 30 });
-    await record(t0 + 2 * MINUTE_MS, { outcome: 'NO', side: 'sell', priceCoin: 20 });
-    const byMinute = await series(
-      `/api/v1/markets/${history.id}/ticks?from=${iso(t0)}&to=${iso(t0 + 3 * MINUTE_MS)}&resolution=1m`,
-    );
-    expect(byMinute.points).toEqual([
-      { ts: iso(t0), pYesBp: 5_500, trigger: 'trade' },
-      { ts: iso(t0 + MINUTE_MS), pYesBp: 7_000, trigger: 'trade' },
-      { ts: iso(t0 + 2 * MINUTE_MS), pYesBp: 8_000, trigger: 'trade' },
-      { ts: iso(t0 + 3 * MINUTE_MS), pYesBp: 8_000, trigger: 'trade' },
-    ]);
-    const byHour = await series(
-      `/api/v1/markets/${history.id}/ticks?from=${iso(t0)}&to=${iso(t0 + HOUR_MS)}&resolution=1h`,
-    );
-    expect(byHour.points).toEqual([
-      { ts: iso(t0), pYesBp: 5_500, trigger: 'trade' },
-      { ts: iso(t0 + HOUR_MS), pYesBp: 8_000, trigger: 'trade' },
-    ]);
+    // A NO pair mint at 30 is the high (YES 70). Its 17 contracts, price
+    // and timestamp must all belong to the same fill in the 1-day chart.
+    const samples = [
+      await record(t0 + 321, { outcome: 'NO', side: 'buy', kind: 'trade', priceCoin: 45 }),
+      await record(t0 + MINUTE_MS, {
+        outcome: 'NO',
+        side: 'buy',
+        kind: 'pair_mint',
+        priceCoin: 30,
+        qty: 17,
+      }),
+      await record(t0 + 2 * MINUTE_MS, { outcome: 'NO', side: 'sell', priceCoin: 60 }),
+      await record(t0 + 3 * MINUTE_MS, { outcome: 'NO', side: 'sell', priceCoin: 36 }),
+    ];
+    for (const [resolution, seconds] of [
+      ['1m', 3600],
+      ['1m', 86400],
+      ['1h', 3600],
+    ] as const) {
+      const window = await series(
+        `/api/v1/markets/${history.id}/ticks?windowSeconds=${String(seconds)}&to=${iso(t0 + seconds * 1000)}&resolution=${resolution}`,
+      );
+      expect(window.points).toEqual(samples.map(({ fill }) => chartPoint(fill)));
+      expect(window.points[1]).toMatchObject({ quantity: 17, pYesBp: 7_000 });
+    }
 
-    // One real intake whose fills share its instant: a member's IOC NO buy for 2 meets two YES
-    // bids, the 55 first (NO 45) and then the 52 (NO 48) — two pair mints. The grid picks the
-    // later fill (the larger id) at that instant, the 시장가격 the statistics writer stored: 52.
+    // One intake walks two resting orders at the same millisecond. Keep
+    // both prints and order them by the database's numeric fill IDs.
     await openOrderIntake(t.db, { adminId: creatorId });
     const live = await market();
     const bidder = (await createUser(t.db, { balanceCoin: 1_000n })).user.id;
@@ -1775,8 +1783,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect(lastPrice).toBe(52);
     for (const resolution of ['1m', '1h'] as const) {
       const { points } = await series(`/api/v1/markets/${live.id}/ticks?resolution=${resolution}`);
-      expect(points.length, resolution).toBeGreaterThan(0);
-      expect(new Set(points.map((point) => point.pYesBp)), resolution).toEqual(new Set([5_200]));
+      expect(points, resolution).toEqual(walked.fills.map(chartPoint));
     }
   });
 
@@ -1815,31 +1822,56 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect((await series(`/api/v1/markets/${opened.id}/ticks`)).points).toEqual([]);
   });
 
+  it('pins raw extrema between stride samples, ordered by numeric ID within a millisecond (#451)', async () => {
+    const open = await market();
+    const at = Date.parse('2026-09-01T00:00:00.123Z');
+    // For 1,000 fills the newest-anchored stride picks odd indices. The
+    // low and high occur only at even indices, each repeated once.
+    const prices = new Map([
+      [44, 99],
+      [48, 99],
+      [92, 1],
+      [96, 1],
+    ]);
+    const fills = await writeHistory(
+      open.id,
+      Array.from({ length: TICKS_MAX_POINTS * 2 }, (_, index) => ({
+        at,
+        yes: prices.get(index) ?? 50,
+      })),
+    );
+    const raw = await series(`/api/v1/markets/${open.id}/ticks?resolution=raw`);
+    expect(raw).toMatchObject({ bucketSeconds: 0, truncated: false });
+    expect(raw.points).toHaveLength(TICKS_MAX_POINTS);
+    expect(raw.points[0]).toEqual(chartPoint(fills[0]!));
+    expect(raw.points.at(-1)).toEqual(chartPoint(fills.at(-1)!));
+    expect(raw.points.filter((point) => point.pYesBp !== 5000)).toEqual([
+      chartPoint(fills[44]!),
+      chartPoint(fills[92]!),
+    ]);
+    expect(raw.points.at(-2)).toEqual(chartPoint(fills.at(-3)!));
+    for (let i = 1; i < raw.points.length; i += 1) {
+      expect(BigInt(raw.points[i]!.fillId)).toBeGreaterThan(BigInt(raw.points[i - 1]!.fillId));
+    }
+  });
+
   it('downsamples ticks in SQL to about TICKS_MAX_POINTS, keeping the first and last', async () => {
     const open = await market();
     const base = new Date('2026-09-01T00:00:00.000Z').getTime();
     const total = 1_200;
-    await writeHistory(
+    const history = await writeHistory(
       open.id,
       Array.from({ length: total }, (_, i) => ({ at: base + i * 1_000, yes: yesOf(i) })),
     );
 
     const raw = await series(`/api/v1/markets/${open.id}/ticks`);
-    // `raw` serves the fills, so it reports no stride at all; nothing was left out either.
+    // `raw` has no time bucket and the scan covers the entire range.
     expect(raw).toMatchObject({ resolution: 'raw', bucketSeconds: 0, truncated: false });
     const ticks = raw.points;
     expect(ticks.length).toBeLessThanOrEqual(TICKS_MAX_POINTS);
     expect(ticks.length).toBeGreaterThanOrEqual(TICKS_MAX_POINTS / 2);
-    expect(ticks[0]).toEqual({
-      ts: new Date(base).toISOString(),
-      pYesBp: bpOf(0),
-      trigger: 'trade',
-    });
-    expect(ticks.at(-1)).toEqual({
-      ts: new Date(base + (total - 1) * 1_000).toISOString(),
-      pYesBp: bpOf(total - 1),
-      trigger: 'trade',
-    });
+    expect(ticks[0]).toEqual(chartPoint(history[0]!));
+    expect(ticks.at(-1)).toEqual(chartPoint(history.at(-1)!));
     for (let i = 1; i < ticks.length; i += 1) {
       expect(Date.parse(ticks[i]!.ts)).toBeGreaterThan(Date.parse(ticks[i - 1]!.ts));
     }
@@ -1867,10 +1899,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect(window.points[0]!.ts).toBe(from);
     expect(window.points.at(-1)!.ts).toBe(to);
 
-    // The SAME window at `1m` is no longer served raw: it is a 60-second grid binned from the
-    // epoch, with both ends of the window pinned as boundaries. 00:01:40 and 00:03:20 are the
-    // requested edges; 00:02:00 and 00:03:00 are the only interior grid points, each carrying
-    // the fill in force there (one fill per second, so the boundary fill itself).
+    // Both partial UTC buckets contribute their real first and last fills.
+    // In the final one the YES value wraps from 99 to 1 at seconds 197/198.
     const minute = await series(
       `/api/v1/markets/${open.id}/ticks?from=${from}&to=${to}&resolution=1m`,
     );
@@ -1881,12 +1911,9 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       from,
       to,
     });
-    expect(minute.points).toEqual([
-      { ts: from, pYesBp: bpOf(100), trigger: 'trade' },
-      { ts: new Date(base + 120_000).toISOString(), pYesBp: bpOf(120), trigger: 'trade' },
-      { ts: new Date(base + 180_000).toISOString(), pYesBp: bpOf(180), trigger: 'trade' },
-      { ts: to, pYesBp: bpOf(200), trigger: 'trade' },
-    ]);
+    expect(minute.points).toEqual(
+      [100, 119, 120, 179, 180, 197, 198, 200].map((index) => chartPoint(history[index]!)),
+    );
 
     const inverted = await get(`/api/v1/markets/${open.id}/ticks?from=${to}&to=${from}`);
     expect(inverted.statusCode).toBe(400);
@@ -1895,8 +1922,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     });
     expect((await get(`/api/v1/markets/${open.id}/ticks?resolution=5m`)).statusCode).toBe(400);
 
-    // A market without fills (opening writes none) is an empty series — at every
-    // resolution: the boundaries have nothing to carry forward and vanish.
+    // A market without fills (opening writes none) is empty at every resolution.
     const bare = await market();
     for (const resolution of ['raw', '1m', '1h']) {
       const empty = await series(`/api/v1/markets/${bare.id}/ticks?resolution=${resolution}`);
@@ -1923,7 +1949,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // The two fills astride the bound share a millisecond (as an intake's fills do): the
     // (created_at, id) DESC order keeps the later id (#extra) and drops #extra - 1.
     points[extra - 1]!.at = points[extra]!.at;
-    await writeHistory(open.id, points);
+    const history = await writeHistory(open.id, points);
 
     const res = await series(`/api/v1/markets/${open.id}/ticks`);
     const ticks = res.points;
@@ -1934,11 +1960,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // answer is exactly the documented maximum — never one over it (PLAN 7.1).
     expect(ticks).toHaveLength(TICKS_MAX_POINTS);
     // The first served point is the oldest of the newest TICKS_SCAN_MAX, not tick #0.
-    expect(ticks[0]).toEqual({
-      ts: new Date(base + extra * 1_000).toISOString(),
-      pYesBp: bpOf(extra),
-      trigger: 'trade',
-    });
+    expect(ticks[0]).toEqual(chartPoint(history[extra]!));
     expect(ticks.at(-1)!.ts).toBe(new Date(base + (total - 1) * 1_000).toISOString());
     // `from` older than the bound is a filter, not a floor: the first point stays the same.
     const fromOld = new Date(base).toISOString();
@@ -1966,12 +1988,10 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect(exact.points[0]!.ts).toBe(new Date(base).toISOString());
   });
 
-  it('samples a bucketed resolution on the absolute grid, carrying the value in force', async () => {
-    // t0 is hour-aligned only to make the boundaries easy to name: the grid is binned from the
-    // 1970 epoch with a +00 origin, never from `from` and never from the session time zone.
+  it('keeps a real trade on each side of an empty period and invents no boundary fills', async () => {
     const open = await market();
     const t0 = new Date('2026-09-01T00:00:00.000Z').getTime();
-    await writeHistory(open.id, [
+    const history = await writeHistory(open.id, [
       { at: t0, yes: 40 },
       { at: t0 + 3 * HOUR_MS, yes: 65 },
     ]);
@@ -1986,34 +2006,45 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       from: iso(t0),
       to: iso(t0 + 4 * HOUR_MS),
     });
-    // An hour with no trade repeats the value in force and the repeat is dropped in SQL, so
-    // nothing is emitted at +1h or +2h; the closing boundary is kept even though it repeats.
-    // Gap-fill rows would cost 1,440 points for three trades and say nothing more.
-    expect(window.points).toEqual([
-      { ts: iso(t0), pYesBp: 4_000, trigger: 'trade' },
-      { ts: iso(t0 + 3 * HOUR_MS), pYesBp: 6_500, trigger: 'trade' },
-      { ts: iso(t0 + 4 * HOUR_MS), pYesBp: 6_500, trigger: 'trade' },
-    ]);
-
-    // The left edge looks back PAST `from` by construction, so a window that opens ten hours
-    // after the last trade still starts at a value instead of at nothing. This is the pin for
-    // the empty-left-edge regression an `ts >= from` filter would bring back.
+    expect(window.points).toEqual(history.map(chartPoint));
+    // This market traded before the requested range. It contributes no
+    // fill in the range, even at its left edge.
     const edge = await series(
       `/api/v1/markets/${open.id}/ticks?from=${iso(t0 + 10 * HOUR_MS)}&to=${iso(t0 + 12 * HOUR_MS)}&resolution=1h`,
     );
-    expect(edge.points).toHaveLength(2);
-    expect(edge.points[0]).toEqual({ ts: edge.from, pYesBp: 6_500, trigger: 'trade' });
-    expect(edge.points.at(-1)).toEqual({ ts: edge.to, pYesBp: 6_500, trigger: 'trade' });
+    expect(edge.points).toEqual([]);
   });
 
-  it('coarsens the stride until the window fits and stays bounded by the answer', async () => {
-    // 20,000 fills across one day: a bucketed read costs one index descent per OUTPUT point,
-    // so the TICKS_SCAN_MAX row cap does not apply and density cannot push the answer over
-    // TICKS_MAX_POINTS or set `truncated`.
+  it('keeps four distinct fills in each of 125 UTC buckets, resolving ties by numeric id', async () => {
+    const open = await market();
+    const start = Date.parse('2026-09-01T00:00:30.000Z');
+    const buckets = TICKS_MAX_POINTS / 4;
+    const end = start + (buckets - 1) * MINUTE_MS;
+    const history = await writeHistory(open.id, [
+      { at: start - 1, yes: 1 },
+      ...Array.from({ length: buckets }, (_, i) =>
+        [50, 92, 92, 38, 38, 47].map((yes) => ({ at: start + i * MINUTE_MS, yes })),
+      ).flat(),
+      { at: end + 1, yes: 99 },
+    ]);
+    const result = await series(
+      `/api/v1/markets/${open.id}/ticks?from=${iso(start)}&to=${iso(end)}&resolution=1m`,
+    );
+    expect(result.bucketSeconds).toBe(60);
+    expect(result.points).toHaveLength(TICKS_MAX_POINTS);
+    expect(result.points).toEqual(
+      history
+        .slice(1, -1)
+        .filter((_, i) => [0, 1, 3, 5].includes(i % 6))
+        .map(chartPoint),
+    );
+  });
+
+  it('preserves first, low, high and last throughout a day denser than the raw scan limit', async () => {
     const open = await market();
     const base = new Date('2026-09-01T00:00:00.000Z').getTime();
     const total = 20_000;
-    await writeHistory(
+    const history = await writeHistory(
       open.id,
       Array.from({ length: total }, (_, i) => ({
         at: base + Math.floor((i * DAY_MS) / total),
@@ -2024,35 +2055,37 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     const day = await series(
       `/api/v1/markets/${open.id}/ticks?from=${iso(base)}&to=${iso(base + DAY_MS)}&resolution=1m`,
     );
-    // A 1-minute grid over a day would be 1,440 points, so the stride is coarsened to five
-    // minutes rather than striped — points stay evenly spaced — and the request's own
-    // `resolution` is echoed back beside the stride actually served.
-    expect(day).toMatchObject({ resolution: '1m', bucketSeconds: 300, truncated: false });
+    expect(day).toMatchObject({ resolution: '1m', bucketSeconds: 900, truncated: false });
     expect(day.points.length).toBeLessThanOrEqual(TICKS_MAX_POINTS);
-    for (let i = 1; i < day.points.length; i += 1) {
-      expect(Date.parse(day.points[i]!.ts)).toBeGreaterThan(Date.parse(day.points[i - 1]!.ts));
+    const groups = new Map<number, FillRow[]>();
+    for (const fill of history) {
+      const bucket = Math.floor(fill.createdAt.getTime() / (day.bucketSeconds * 1_000));
+      const group = groups.get(bucket) ?? [];
+      group.push(fill);
+      groups.set(bucket, group);
     }
-    // Every interior point sits on the absolute grid. Swapping `date_bin` for `date_trunc`,
-    // dropping the `+00` from the origin or using a calendar interval drifts off it.
-    for (const point of day.points.slice(1, -1)) {
-      expect(Date.parse(point.ts) % (day.bucketSeconds * 1_000)).toBe(0);
-    }
-    // Consecutive duplicates are dropped; only the closing boundary may repeat its neighbour.
-    for (let i = 1; i < day.points.length - 1; i += 1) {
-      expect(day.points[i]!.pYesBp).not.toBe(day.points[i - 1]!.pYesBp);
-    }
+    expect(groups.size).toBe(96);
+    // Here each bucket contains at least two complete cycles of prices
+    // 1..99. Tied extremes keep their earliest real observation.
+    const expected = [...groups.values()].flatMap((group) => {
+      const low = group.find((fill) => fill.yesPriceCoin === 1);
+      const high = group.find((fill) => fill.yesPriceCoin === 99);
+      return group.filter(
+        (fill) => fill === group[0] || fill === low || fill === high || fill === group.at(-1),
+      );
+    });
+    expect(day.points).toEqual(expected.map(chartPoint));
 
-    // Escalation is driven by the window, not by the data: the same `1m` request over a week
-    // is served hourly. `to` is omitted, so the server closes the window on its own clock.
+    // Coarsening depends on the time span, even if very few trades fall in it.
     const now = Date.now();
     const oneDay = await series(
       `/api/v1/markets/${open.id}/ticks?from=${iso(now - DAY_MS)}&resolution=1m`,
     );
-    expect(oneDay.bucketSeconds).toBe(300);
+    expect(oneDay.bucketSeconds).toBe(900);
     const oneWeek = await series(
       `/api/v1/markets/${open.id}/ticks?from=${iso(now - 7 * DAY_MS)}&resolution=1m`,
     );
-    expect(oneWeek).toMatchObject({ resolution: '1m', bucketSeconds: 3_600 });
+    expect(oneWeek).toMatchObject({ resolution: '1m', bucketSeconds: 14_400 });
     expect(oneWeek.points.length).toBeLessThanOrEqual(TICKS_MAX_POINTS);
   });
 
@@ -2130,7 +2163,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // DEFAULTED end, never the caller's.
     const open = await market();
     const tickAt = open.openAt!.getTime() - HOUR_MS;
-    await writeHistory(open.id, [{ at: tickAt, yes: 40 }]);
+    const [actual] = await writeHistory(open.id, [{ at: tickAt, yes: 40 }]);
 
     // A client paging backwards asks for history older than the market itself. Both
     // resolutions must answer the window that was asked for, and answer it empty: `to` used
@@ -2152,9 +2185,7 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       expect(Date.parse(older.asOf)).toBeGreaterThan(Date.parse(older.to));
     }
 
-    // The mirror case: a clock running days fast sends a `from` past the server's own `now`
-    // with no `to`. The window collapses onto the DB clock, not onto the future instant, so
-    // the series is the probability in force now rather than a point stamped in the future.
+    // A future start collapses the reported range but requests no current fill.
     const ahead = Date.now() + 2 * DAY_MS;
     const skewed = await series(
       `/api/v1/markets/${open.id}/ticks?from=${iso(ahead)}&resolution=1h`,
@@ -2162,22 +2193,19 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect(Date.parse(skewed.to)).toBeLessThan(ahead);
     expect(skewed.from).toBe(skewed.to);
     expect(skewed.asOf).toBe(skewed.to);
-    expect(skewed.points).toEqual([{ ts: skewed.to, pYesBp: 4_000, trigger: 'trade' }]);
+    expect(skewed.points).toEqual([]);
 
-    // A window no ladder entry can cover (about ten years) is trimmed at the old end, and the
-    // narrowed `from` is the entire report of it. `truncated` stays false: it is the raw
-    // path's probed claim that points older than the served ones were left out INSIDE the
-    // window, and a grid cannot hit it — its first point is the trimmed edge itself, carrying
-    // the value in force there. Asserting it from the trim alone claimed dropped history for
-    // a market whose whole life is inside the served window.
+    // Coarsen a wide absolute range without dropping history or inventing a tail.
     const wide = await series(
       `/api/v1/markets/${open.id}/ticks?from=${iso(0)}&to=${iso(tickAt)}&resolution=1h`,
     );
-    expect(wide).toMatchObject({ bucketSeconds: 604_800, truncated: false, to: iso(tickAt) });
-    expect(Date.parse(wide.to) - Date.parse(wide.from)).toBe(
-      604_800 * 1_000 * (TICKS_MAX_POINTS - 2),
-    );
-    expect(wide.points).toEqual([{ ts: iso(tickAt), pYesBp: 4_000, trigger: 'trade' }]);
+    expect(wide).toMatchObject({
+      bucketSeconds: 31_536_000,
+      truncated: false,
+      from: iso(0),
+      to: iso(tickAt),
+    });
+    expect(wide.points).toEqual([chartPoint(actual!)]);
   });
 
   it('closes a default window at the end of trading once it has ended, read at `asOf` (#64)', async () => {
@@ -2188,10 +2216,15 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     // caller names stands.
     const openAt = new Date(Date.now() - 3 * DAY_MS);
     const early = await market({ openAt });
+    // Give the early close its required human fill outside the last day,
+    // so the fixture adds no fill at the instant of closing.
+    const historical = await createFill(t.db, {
+      marketId: early.id,
+      createdAt: new Date(openAt.getTime() + HOUR_MS),
+      amountCoin: 40n,
+      qty: 1,
+    });
     await closeMarketEarly(t.db, early.id);
-    // After the close: the history fixture leaves its resting sells live with nothing locked
-    // (a read fixture), which the early close's pause would try to cancel.
-    await writeHistory(early.id, [{ at: openAt.getTime() + HOUR_MS, yes: 40 }]);
     const record = (await get(`/api/v1/markets/${early.id}`)).json<{ data: Market }>().data
       .judgingRecord;
     const endedAt = record.pauses[0]?.endedAt;
@@ -2202,7 +2235,8 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
     expect(Date.parse(day.asOf)).toBeGreaterThan(Date.parse(day.to));
     const all = await series(`/api/v1/markets/${early.id}/ticks?resolution=1h`);
     expect(all).toMatchObject({ from: openAt.toISOString(), to: endedAt });
-    expect(all.points.at(-1)?.ts).toBe(endedAt);
+    expect(all.points).toEqual([chartPoint(historical)]);
+    expect(day.points).toEqual([]);
     expect(Date.parse(all.asOf)).toBeGreaterThan(Date.parse(all.to));
     const pinned = iso(openAt.getTime() + 2 * HOUR_MS);
     expect((await series(`/api/v1/markets/${early.id}/ticks?to=${pinned}&resolution=1h`)).to).toBe(
