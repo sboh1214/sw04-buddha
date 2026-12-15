@@ -108,7 +108,9 @@ export function marketTimeline(market: TimelineMarket, now?: number): Milestone[
   else if (!cancelled || market.openAt) {
     add(
       'close',
-      isPreCloseMarketStatus(status) ? copy.marketTimelineScheduledClose : copy.marketTradingClose,
+      isPreCloseMarketStatus(status) && !passed(market.closeAt)
+        ? copy.marketTimelineScheduledClose
+        : copy.marketTradingClose,
       market.closeAt,
     );
   }

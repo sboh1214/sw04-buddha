@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TimeZoneScope } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
+import * as instant from '@/hooks/use-instant-reached';
 import { formatInTimeZone, SEOUL_TIME_ZONE } from '@/lib/datetime';
 import { marketTimeline, type TimelineMarket } from '@/lib/market-timeline';
 import { byTestId, renderWithQueries } from '@/test/render';
@@ -100,6 +101,30 @@ describe('public timeline (#460)', () => {
     for (const id of ['open', 'judgement', 'final-check'])
       expect(legacy.find((r) => r.id === id)?.at).toBeNull();
   });
+
+  it.each(['open', 'paused'] as const)(
+    'marks the close as elapsed while the close worker still reports %s',
+    (status) => {
+      const market = { ...open, status };
+      const close = Date.parse(market.closeAt);
+      expect(row(render(market, close - 1), 'close')).toContain(copy.marketTimelineScheduledClose);
+      for (const now of [close, close + 1]) {
+        const html = render(market, now);
+        expect(row(html, 'close')).toContain(copy.marketTradingClose);
+        expect(row(html, 'close')).not.toContain(copy.marketTimelineScheduledClose);
+        expect(row(html, 'provisional')).toContain(copy.marketTimelineAwaitingPublication);
+      }
+      const timer = vi.spyOn(instant, 'useInstantReached').mockReturnValue(true);
+      try {
+        const html = render(market, close - 1);
+        expect(timer).toHaveBeenCalledWith(market.closeAt, close - 1);
+        expect(row(html, 'close')).not.toContain(copy.marketTimelineScheduledClose);
+        expect(row(html, 'close')).toContain(copy.marketTradingClose);
+      } finally {
+        timer.mockRestore();
+      }
+    },
+  );
 
   it('distinguishes a cancelled schedule from a no-fill cancellation after an actual close', () => {
     const cancelled = {

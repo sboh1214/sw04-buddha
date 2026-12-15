@@ -1,5 +1,6 @@
 'use client';
 
+import { isPreCloseMarketStatus } from '@buddha/shared';
 import { Badge, Box, Card, Heading, HStack, Stack, Text, Timeline } from '@chakra-ui/react';
 import { DateTimeText } from '@/components/time-zone/time-zone-provider';
 import { copy } from '@/copy';
@@ -16,15 +17,17 @@ export function MarketTimeline({
   market: TimelineMarket | undefined;
   now?: number;
 }) {
-  // StatusNotice already refreshes the detail at these boundaries. Use the
-  // same server anchor for the labels without scheduling any extra reads.
+  // The close worker may trail closeAt. Advance the label on the same server
+  // clock as the countdown without changing the status or fetching again.
   const snapshot = market?.publicReadRejected ? { ...market, judgingRecordStale: true } : market;
   const at =
     !market || snapshot?.judgingRecordStale
       ? null
-      : market.status === 'provisional' && market.disputeOpen
-        ? market.disputeDeadline
-        : nextReviewWaitAt(shownJudgementDelay(market));
+      : isPreCloseMarketStatus(market.status)
+        ? market.closeAt
+        : market.status === 'provisional' && market.disputeOpen
+          ? market.disputeDeadline
+          : nextReviewWaitAt(shownJudgementDelay(market));
   const reached = useInstantReached(at, now);
   const rows = market ? marketTimeline(market, reached && at ? Date.parse(at) : now) : [];
   return (
