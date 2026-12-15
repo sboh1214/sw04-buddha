@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   Field,
+  Heading,
   HStack,
   Link as ChakraLink,
   NativeSelect,
@@ -57,6 +58,8 @@ import {
 import { openHoldText } from '@/lib/market-open-hold';
 import { readFailed } from '@/lib/query-client';
 import { MarketFormFields } from './market-form-fields';
+import { MarketEmergency } from './market-emergency';
+import { MarketOpenings } from './market-openings';
 
 const createSchema = marketFormSchema();
 
@@ -96,19 +99,25 @@ export function AdminMarkets() {
 
   return (
     <Stack gap="4">
+      <MarketEmergency />
+      <HStack gap="4" flexWrap="wrap" fontSize="sm" fontWeight="medium">
+        <ChakraLink href="#admin-market-list">{copy.adminOpeningsList}</ChakraLink>
+        <ChakraLink href="#admin-market-create">{copy.adminMarketCreate}</ChakraLink>
+        <ChakraLink asChild>
+          <NextLink href="/admin/markets/seed-opening" data-testid="admin-markets-seed-opening">
+            {copy.adminSeedOpening}
+          </NextLink>
+        </ChakraLink>
+      </HStack>
+      <MarketOpenings />
       <CreateMarketCard key={operatorId ?? ''} />
-
-      {/* 시드 시장 일괄 개장 (ADR-0213 I-7): not in the menu; the market list is where an admin looks
-          for the seed's markets — its drafts since ADR-0227, its 개장 예정 markets before. */}
-      <ChakraLink asChild alignSelf="flex-start" fontSize="sm" fontWeight="medium">
-        <NextLink href="/admin/markets/seed-opening" data-testid="admin-markets-seed-opening">
-          {copy.adminSeedOpening}
-        </NextLink>
-      </ChakraLink>
 
       {/* A Field, not a Text beside the select: only the label's `htmlFor` gives the select an
           accessible name. Horizontal and shrink-wrapped, so it reads as the one-line filter it
           was. */}
+      <Heading as="h3" size="md" id="admin-market-list" scrollMarginTop="20">
+        {copy.adminOpeningsList}
+      </Heading>
       <Field.Root orientation="horizontal" w="auto" gap="2">
         <Field.Label flex="0 0 auto">{copy.adminMarketStatusFilter}</Field.Label>
         <NativeSelect.Root maxW="48" size="sm">
@@ -312,7 +321,7 @@ function CreateMarketCard() {
   });
 
   return (
-    <Card.Root>
+    <Card.Root id="admin-market-create" scrollMarginTop="20">
       <Card.Header>
         <Text fontWeight="semibold">{copy.adminMarketCreate}</Text>
       </Card.Header>

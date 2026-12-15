@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { adminMarketOpeningBudgetSchema, adminMarketOpeningsSchema } from './market.js';
 import {
   OPEN_CHECK_GRACE_MS,
   OPEN_HOLD_REASONS,
@@ -15,6 +16,26 @@ import {
 const NOW = new Date('2026-12-13T03:00:00.000Z');
 const MINUTE = 60_000;
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * MINUTE);
+
+it('keeps the opening budget separate from prior hold evidence and preserves exact Coin (#429)', () => {
+  const budget = { requiredCoin: '1024', availableCoin: '9007199254740993', reason: null };
+  const row = {
+    id: '00000000-0000-4000-8000-000000000429',
+    title: 'Scheduled',
+    scheduledOpenAt: null,
+    closeAt: at(60).toISOString(),
+    openReadiness: { hold: null, knownResultHold: null, warnings: [] },
+    budget,
+  };
+  const response = { asOf: NOW.toISOString(), markets: [row] };
+  expect(adminMarketOpeningsSchema.parse(response)).toEqual(response);
+  expect(adminMarketOpeningBudgetSchema.safeParse({ ...budget, requiredCoin: 1024 }).success).toBe(
+    false,
+  );
+  expect(
+    adminMarketOpeningBudgetSchema.safeParse({ ...budget, reason: 'not_checked' }).success,
+  ).toBe(false);
+});
 
 /** A SCHEDULED market due a minute ago, approved an hour ago, configured, never attempted. */
 const DUE: OpenHoldInput = {

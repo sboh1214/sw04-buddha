@@ -39,6 +39,7 @@ import {
   useRetractReleaseSettingChange,
 } from '@/hooks/use-admin-release-settings';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { nicknameShown } from '@/lib/account-closure';
 import {
   type ReleaseSetting,
@@ -57,6 +58,7 @@ import {
   changeRequestActions,
   formatReleaseSettingState,
   formatReleaseSettingValue,
+  intakeCloseForm,
   releaseSettingApprovalSummary,
   releaseSettingChangePreview,
   releaseSettingChangeRefusal,
@@ -287,16 +289,19 @@ export function SettingApplyNotice({
  * (`useOperatorId`, ADR-0092), so 저장 waits for `GET /me`; the cookie of another account is
  * refused and closes the dialog with `copy.sessionChanged`.
  */
-function ChangeDialog({
+export function ChangeDialog({
   item,
   items,
   onClose,
+  closeIntake = false,
 }: {
   item: ReleaseSetting;
   items: readonly ReleaseSetting[];
   onClose: () => void;
+  closeIntake?: boolean;
 }) {
-  const change = useChangeReleaseSetting();
+  const target = closeIntake ? intakeCloseForm(item) : null;
+  const change = useChangeReleaseSetting(closeIntake);
   const operatorId = useOperatorId();
   const schema = useMemo(() => releaseSettingFormSchema(item.valueSchema), [item.valueSchema]);
   const input = releaseSettingValueInput(item.valueSchema);
@@ -308,7 +313,7 @@ function ChangeDialog({
     formState: { errors },
   } = useForm<ReleaseSettingFormValues>({
     resolver: zodResolver(schema),
-    defaultValues: releaseSettingFormDefaults(item),
+    defaultValues: target ?? releaseSettingFormDefaults(item),
   });
   const status = useWatch({ control, name: 'status' });
   const valueText = useWatch({ control, name: 'value' });
@@ -321,6 +326,11 @@ function ChangeDialog({
 
   const submit = handleSubmit((values) => {
     if (operatorId === undefined) return;
+    if (
+      closeIntake &&
+      (!target || values.status !== target.status || values.value !== target.value)
+    )
+      return;
     change.mutate(
       { key: item.key, body: toReleaseSettingChangeBody(values, item.valueSchema, operatorId) },
       {
@@ -330,11 +340,17 @@ function ChangeDialog({
             title:
               result.outcome === 'requested'
                 ? copy.adminReleaseSettingRequested
-                : copy.adminReleaseSettingSaved,
+                : closeIntake
+                  ? copy.adminIntakeSaved
+                  : copy.adminReleaseSettingSaved,
           });
           onClose();
         },
         onError: (error) => {
+          if (error instanceof MakerControlOffline) {
+            toaster.create({ type: 'error', title: copy.makerControlOffline });
+            return;
+          }
           const refusal = releaseSettingChangeRefusal(error);
           if ('field' in refusal) {
             setError(refusal.field, { message: refusal.message });
@@ -368,7 +384,9 @@ function ChangeDialog({
         <Dialog.Positioner>
           <Dialog.Content data-testid="release-setting-dialog">
             <Dialog.Header>
-              <Dialog.Title>{copy.adminReleaseSettingEditTitle}</Dialog.Title>
+              <Dialog.Title>
+                {closeIntake ? copy.adminIntakeConfirm : copy.adminReleaseSettingEditTitle}
+              </Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
               <Stack gap="4">
@@ -385,84 +403,112 @@ function ChangeDialog({
                     )}
                   </HStack>
                 </Stack>
-                <SettingApplyNotice settingKey={item.key} />
-                <Field.Root invalid={!!errors.status} required>
-                  <Controller
-                    name="status"
-                    control={control}
-                    render={({ field }) => (
-                      // The group's accessible name is its own Label part (zag's radiogroup
-                      // `aria-labelledby`), as in the 판정 form.
-                      <RadioGroup.Root
-                        name={field.name}
-                        value={field.value}
-                        onValueChange={(details) => {
-                          const parsed = releaseSettingStatusSchema.safeParse(details.value);
-                          if (parsed.success) field.onChange(parsed.data);
-                        }}
-                        colorPalette="brand"
-                      >
-                        <RadioGroup.Label fontWeight="medium" mb="1">
-                          {copy.adminReleaseSettingStatus}
-                        </RadioGroup.Label>
-                        <HStack gap="4" flexWrap="wrap">
-                          {RELEASE_SETTING_STATUSES.map((value) => (
-                            <RadioGroup.Item
-                              key={value}
-                              value={value}
-                              data-testid={`release-setting-status-${value}`}
-                            >
-                              <RadioGroup.ItemHiddenInput onBlur={field.onBlur} />
-                              <RadioGroup.ItemIndicator />
-                              <RadioGroup.ItemText>
-                                {releaseSettingStatusLabel(value)}
-                              </RadioGroup.ItemText>
-                            </RadioGroup.Item>
-                          ))}
-                        </HStack>
-                      </RadioGroup.Root>
-                    )}
-                  />
-                  <Field.ErrorText>{errors.status?.message}</Field.ErrorText>
-                </Field.Root>
-                {status === 'undecided' ? (
-                  <Text fontSize="sm" color="fg.muted" data-testid="release-setting-value-dropped">
-                    {copy.adminReleaseSettingValueUndecided}
-                  </Text>
+                {target ? (
+                  <Alert.Root status="warning" role="note" data-testid="admin-intake-target">
+                    <Alert.Indicator />
+                    <Alert.Content>
+                      <Alert.Title>
+                        {formatReleaseSettingState(item)} →{' '}
+                        {formatReleaseSettingState({ status: target.status, value: false })}
+                      </Alert.Title>
+                      <Alert.Description>
+                        {copy.adminIntakeTarget} {copy.adminIntakeEffect}
+                      </Alert.Description>
+                    </Alert.Content>
+                  </Alert.Root>
                 ) : (
-                  // A string item's blank field is a value (""), which its schema takes or refuses.
-                  <Field.Root invalid={!!errors.value} required={input.kind === 'json'}>
-                    <Field.Label>{valueLabel}</Field.Label>
-                    {input.multiline ? (
-                      <Textarea
-                        rows={4}
-                        fontFamily="mono"
-                        autoComplete="off"
-                        data-testid="release-setting-value-input"
-                        {...register('value')}
+                  <SettingApplyNotice settingKey={item.key} />
+                )}
+                {!closeIntake && (
+                  <>
+                    <Field.Root invalid={!!errors.status} required>
+                      <Controller
+                        name="status"
+                        control={control}
+                        render={({ field }) => (
+                          // The group's accessible name is its own Label part (zag's radiogroup
+                          // `aria-labelledby`), as in the 판정 form.
+                          <RadioGroup.Root
+                            name={field.name}
+                            value={field.value}
+                            onValueChange={(details) => {
+                              const parsed = releaseSettingStatusSchema.safeParse(details.value);
+                              if (parsed.success) field.onChange(parsed.data);
+                            }}
+                            colorPalette="brand"
+                          >
+                            <RadioGroup.Label fontWeight="medium" mb="1">
+                              {copy.adminReleaseSettingStatus}
+                            </RadioGroup.Label>
+                            <HStack gap="4" flexWrap="wrap">
+                              {RELEASE_SETTING_STATUSES.map((value) => (
+                                <RadioGroup.Item
+                                  key={value}
+                                  value={value}
+                                  data-testid={`release-setting-status-${value}`}
+                                >
+                                  <RadioGroup.ItemHiddenInput onBlur={field.onBlur} />
+                                  <RadioGroup.ItemIndicator />
+                                  <RadioGroup.ItemText>
+                                    {releaseSettingStatusLabel(value)}
+                                  </RadioGroup.ItemText>
+                                </RadioGroup.Item>
+                              ))}
+                            </HStack>
+                          </RadioGroup.Root>
+                        )}
                       />
+                      <Field.ErrorText>{errors.status?.message}</Field.ErrorText>
+                    </Field.Root>
+                    {status === 'undecided' ? (
+                      <Text
+                        fontSize="sm"
+                        color="fg.muted"
+                        data-testid="release-setting-value-dropped"
+                      >
+                        {copy.adminReleaseSettingValueUndecided}
+                      </Text>
                     ) : (
-                      <Input
-                        fontFamily={input.kind === 'json' ? 'mono' : undefined}
-                        autoComplete="off"
-                        data-testid="release-setting-value-input"
-                        {...register('value')}
-                      />
+                      // A string item's blank field is a value (""), which its schema takes or refuses.
+                      <Field.Root invalid={!!errors.value} required={input.kind === 'json'}>
+                        <Field.Label>{valueLabel}</Field.Label>
+                        {input.multiline ? (
+                          <Textarea
+                            rows={4}
+                            fontFamily="mono"
+                            autoComplete="off"
+                            data-testid="release-setting-value-input"
+                            {...register('value')}
+                          />
+                        ) : (
+                          <Input
+                            fontFamily={input.kind === 'json' ? 'mono' : undefined}
+                            autoComplete="off"
+                            data-testid="release-setting-value-input"
+                            {...register('value')}
+                          />
+                        )}
+                        {errors.value ? (
+                          <Field.ErrorText>{errors.value.message}</Field.ErrorText>
+                        ) : (
+                          <Field.HelperText>
+                            {input.kind === 'text'
+                              ? copy.adminReleaseSettingValueTextHint
+                              : copy.adminReleaseSettingValueJsonHint}
+                          </Field.HelperText>
+                        )}
+                        <Text
+                          fontSize="xs"
+                          fontFamily="mono"
+                          color="fg.muted"
+                          wordBreak="break-all"
+                        >
+                          {copy.adminReleaseSettingValueFormat}:{' '}
+                          {releaseSettingSchemaHint(item.valueSchema)}
+                        </Text>
+                      </Field.Root>
                     )}
-                    {errors.value ? (
-                      <Field.ErrorText>{errors.value.message}</Field.ErrorText>
-                    ) : (
-                      <Field.HelperText>
-                        {input.kind === 'text'
-                          ? copy.adminReleaseSettingValueTextHint
-                          : copy.adminReleaseSettingValueJsonHint}
-                      </Field.HelperText>
-                    )}
-                    <Text fontSize="xs" fontFamily="mono" color="fg.muted" wordBreak="break-all">
-                      {copy.adminReleaseSettingValueFormat}:{' '}
-                      {releaseSettingSchemaHint(item.valueSchema)}
-                    </Text>
-                  </Field.Root>
+                  </>
                 )}
                 {preview !== null && (
                   <Stack gap="1" data-testid="release-setting-path" data-path={preview.path}>
@@ -520,12 +566,21 @@ function ChangeDialog({
               <Button
                 size="sm"
                 loading={loading}
-                disabled={unchanged || operatorId === undefined || preview?.blocked === true}
+                disabled={
+                  unchanged ||
+                  operatorId === undefined ||
+                  preview?.blocked === true ||
+                  (closeIntake && !target)
+                }
                 aria-describedby={unchanged ? unchangedId : undefined}
                 onClick={() => void submit()}
                 data-testid="release-setting-submit"
               >
-                {twoAdmins ? copy.adminReleaseSettingRequestSubmit : copy.adminReleaseSettingSubmit}
+                {twoAdmins
+                  ? copy.adminReleaseSettingRequestSubmit
+                  : closeIntake
+                    ? copy.adminIntakeClose
+                    : copy.adminReleaseSettingSubmit}
               </Button>
             </Dialog.Footer>
           </Dialog.Content>

@@ -14,6 +14,7 @@ import {
 } from '@/lib/api';
 import { replaceReleaseSetting } from '@/lib/release-settings';
 import { useSession } from '@/lib/use-session';
+import { immediateMakerWrite } from './use-market-maker-controls';
 
 /**
  * 출시 설정 (#170). Under the `admin` root (`PRIVATE_QUERY_ROOTS`); the list, the change requests
@@ -79,18 +80,20 @@ export interface ChangeReleaseSettingVariables {
  * SessionCacheGuard empties the cache and the screen shows who is really signed in. The toast and
  * the dialog are the caller's, per `mutate`.
  */
-export function useChangeReleaseSetting() {
+export function useChangeReleaseSetting(emergency = false) {
   const queryClient = useQueryClient();
   const { refetch: refetchSession } = useSession();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ADMIN_RELEASE_SETTINGS_KEY });
+  const send = async ({ key, body }: ChangeReleaseSettingVariables) =>
+    unwrap(
+      await api.PATCH('/api/v1/admin/release-settings/{key}', {
+        params: { path: { key } },
+        body,
+      }),
+    ).data;
   return useMutation({
-    mutationFn: async ({ key, body }: ChangeReleaseSettingVariables) =>
-      unwrap(
-        await api.PATCH('/api/v1/admin/release-settings/{key}', {
-          params: { path: { key } },
-          body,
-        }),
-      ).data,
+    // Do not let a disconnected emergency confirmation execute on reconnect.
+    ...(emergency ? immediateMakerWrite(send) : { mutationFn: send }),
     onSuccess: (result: ReleaseSettingChangeResult) => {
       queryClient.setQueryData<readonly ReleaseSetting[]>(LIST_KEY, (list) =>
         replaceReleaseSetting(list, result.setting),

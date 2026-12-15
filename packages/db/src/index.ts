@@ -134,6 +134,7 @@ export {
   type OpenSkipReason,
   type OpenSource,
 } from './market-open.js';
+export { readMarketOpeningBudget } from './market-maker-budget.js';
 export {
   KNOWN_RESULT_HOLD_EVENT_TYPES,
   readKnownResultHold,

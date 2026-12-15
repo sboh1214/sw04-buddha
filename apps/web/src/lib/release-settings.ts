@@ -1,5 +1,6 @@
 import {
   APPROVAL_REASON_MAX_LENGTH,
+  ORDER_ACCEPTING_SETTING,
   RELEASE_SETTING_REASON_MAX_LENGTH,
   RELEASE_SETTING_STAGE_SLOTS,
   RELEASE_SETTING_STATUS_LABELS,
@@ -176,6 +177,24 @@ export function releaseSettingFormSchema(valueSchema: ValueSchema) {
       const parsed = parseReleaseSettingValueText(values.value, valueSchema);
       if (!parsed.ok) ctx.addIssue({ code: 'custom', path: ['value'], message: parsed.message });
     });
+}
+
+/** The emergency shortcut only closes an open intake (#429). Keeping 승인됨
+ * would request a second approval. The dialog must show this status change. */
+export function intakeCloseForm(item: ReleaseSetting): ReleaseSettingFormValues | null {
+  if (
+    item.key !== ORDER_ACCEPTING_SETTING.key ||
+    item.approval.group !== 'order_intake' ||
+    item.valueSchema.type !== 'boolean' ||
+    item.status === 'undecided' ||
+    item.value !== true
+  )
+    return null;
+  return {
+    status: item.status === 'approved' ? 'test' : item.status,
+    value: 'false',
+    reason: '',
+  };
 }
 
 /** The dialog's starting values: the item as it stands, and no reason yet. */
