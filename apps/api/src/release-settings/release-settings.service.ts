@@ -115,7 +115,8 @@ export function releaseSettingNotAllowed(
 ): AppError {
   const messages = {
     request_pending: 'A change request of this release setting waits for its decision already',
-    stale: 'The release setting changed since the request; reject or retract it',
+    stale:
+      'This request is no longer valid for the current settings or API version. Reject or retract it.',
     requester_ineligible: 'The requester is no longer an admin; reject the request',
     loss_budget_unavailable:
       'The loss assessment is incomplete. The budget is unchanged and the stop remains in effect.',
