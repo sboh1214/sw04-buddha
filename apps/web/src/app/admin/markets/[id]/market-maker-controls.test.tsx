@@ -65,9 +65,16 @@ function draw(
 }
 describe('control dialog read and stale boundaries', () => {
   it('only allows immediate switches in an eligible market and direction (#422)', () => {
-    const switches = (data: AdminMarketMaker, status: AdminMarket['status'], operator = true) => {
+    const switches = (
+      data: AdminMarketMaker,
+      status: AdminMarket['status'],
+      operator = true,
+      observed?: ObservedMakerOperation,
+    ) => {
       const html = renderWithQueries(
-        <MarketMakerControlsPanel market={{ id: marketMaker.marketId, status } as AdminMarket} />,
+        <CurrentMakerOperation.Provider value={observed}>
+          <MarketMakerControlsPanel market={{ id: marketMaker.marketId, status } as AdminMarket} />
+        </CurrentMakerOperation.Provider>,
         [
           [['me'], operator ? { id: 'admin-b' } : null],
           [adminMarketMakerKey(marketMaker.marketId), data],
@@ -96,6 +103,13 @@ describe('control dialog read and stale boundaries', () => {
       ),
     ).toEqual(neither);
     for (const maker of [marketMaker, stopped]) {
+      for (const operation of [
+        { state: 'ended', fault: null, trialRequired: false },
+        { state: null, fault: null, trialRequired: false, controlGeneration: '900' },
+        { state: 'fault', fault: 'ledger_failure', trialRequired: true },
+        { state: 'fault', fault: 'ledger_hold', trialRequired: true },
+      ] as const)
+        expect(switches(maker, 'open', true, operation)).toEqual(neither);
       expect(switches(maker, 'open', false)).toEqual(neither);
       expect(switches(maker, 'closed')).toEqual(neither);
       expect(switches({ ...maker, readiness: { blockers: ['ledger_hold'] } }, 'open')).toEqual(
