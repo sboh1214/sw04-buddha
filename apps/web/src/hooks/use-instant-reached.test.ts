@@ -14,8 +14,10 @@ describe('useInstantReached', () => {
 
   it('says not come on the first render, and runs the timer in an effect from the anchor', () => {
     // The first render — the server's HTML — never reads the clock: nothing seen come yet.
-    expect(hook).toContain('const [reachedAt, setReachedAt] = useState<string | null>(null);');
-    expect(hook).toContain('return at !== null && reachedAt === at;');
+    expect(hook).toContain('const [reached, setReached] = useState<');
+    expect(hook).toContain(
+      'return at !== null && reached?.at === at && reached.correction === correction;',
+    );
     // The anchor's elapsed time, counted as the countdown counts it, then the wait.
     expect(hook).toContain('tickingNow(anchorAt, performance.now() - startedAt, Date.now())');
     expect(hook).toContain('const wait = instantWait(at, now);');
@@ -28,7 +30,9 @@ describe('useInstantReached', () => {
   it('waits for each new instant afresh, and tells the caller once it comes', () => {
     // The instant seen come is the one compared: another read's instant is not come until its own
     // timer says so.
-    expect(hook).toContain('setReachedAt(at);\n        reachedRef.current?.();');
-    expect(hook).toContain('}, [at, anchorAt]);');
+    expect(hook).toContain('setReached({ at, correction });\n        reachedRef.current?.();');
+    expect(hook).toContain('}, [at, anchorAt, correction]);');
+    expect(hook).toContain('correction?.observedAt ?? originRef.current ?? performance.now()');
+    expect(hook).toContain('const anchorAt = correction?.serverAt ?? initialAnchor;');
   });
 });

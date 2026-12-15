@@ -27,11 +27,13 @@ export function homeStatusRefresh(client: QueryClient, waitMs: number) {
     arm(status: MarketStatus) {
       pending.add(status);
       gate.arm(() => {
+        // A departing row can be in a compact section and still in flight
+        // in the grid. Restart both reads before dropping the compact copy.
         const open = pending.has('open');
         const scheduled =
           open || pending.has('scheduled') || pending.has('draft') || pending.has('cancelled');
         pending.clear();
-        void refreshHomeMarkets(client, open, scheduled);
+        void refreshHomeMarkets(client, true, scheduled);
       });
     },
     cancel() {

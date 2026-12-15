@@ -526,17 +526,17 @@ describe('compact public home sections (#456)', () => {
     gate.arm('paused');
     gate.arm('settled');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(counts()).toEqual([1, 0, 0, 0, 0]);
+    expect(counts()).toEqual([1, 1, 0, 0, 0]);
     expect(client.getQueryState(inactive)?.isInvalidated).toBe(true);
     gate.arm('closed');
     gate.arm('open');
     gate.arm('open');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(counts()).toEqual([2, 1, 1, 0, 0]);
+    expect(counts()).toEqual([2, 2, 1, 0, 0]);
     gate.arm('draft');
     gate.cancel();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(counts()).toEqual([2, 1, 1, 0, 0]);
+    expect(counts()).toEqual([2, 2, 1, 0, 0]);
   });
 
   it('rechecks time windows on a fixed visible cadence even through continuous price updates', async () => {
@@ -566,6 +566,27 @@ describe('compact public home sections (#456)', () => {
     for (const stop of cleanups.splice(0)) stop();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('refills a category grid when its last closing card moves back into the combined list', async () => {
+    vi.useFakeTimers();
+    const category = { ...filters, category: 'economy' };
+    const sectionKey = homeMarketsKey(category);
+    const listKey = marketsKey(category);
+    client.setQueryData(sectionKey, homeMarketPages({ ...empty, closing: [otherCard] }));
+    client.setQueryData(listKey, pagesOf([card]));
+    const grid = vi.fn(() => Promise.resolve(pagesOf([card, otherCard])));
+    cleanups.push(
+      new QueryObserver(client, {
+        queryKey: sectionKey,
+        queryFn: () => Promise.resolve(homeMarketPages(empty)),
+      }).subscribe(() => undefined),
+      new QueryObserver(client, { queryKey: listKey, queryFn: grid }).subscribe(() => undefined),
+      scheduleHomeMarketsRefresh(client, category),
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(grid).toHaveBeenCalledOnce();
+    expect(client.getQueryData(listKey)).toEqual(pagesOf([card, otherCard]));
   });
 
   it('refreshes the exposed main card only when a poll vacates a slot, keeping valid combined labels', async () => {
