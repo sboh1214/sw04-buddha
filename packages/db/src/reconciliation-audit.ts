@@ -22,6 +22,7 @@ import {
   auditFailures,
   balances,
   ledgerAccounts,
+  makerWatchPositionRevisions,
   marketPauses,
   markets,
   positions,
@@ -265,8 +266,16 @@ export async function runMarketReconciliation(
   await lockMarket(tx, marketId);
   // Snapshot once before any book reads or balance-lock waits.
   const autoPause = await readAutoPausePolicy(tx);
-  const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
-  if (!market) throw new Error(`Market ${marketId} not found`);
+  // Read the revision before the holdings. Writers use the same market
+  // lock. We never update or clear a marker that a later write might own.
+  const [snapshot] = await tx
+    .select({ market: markets, revision: makerWatchPositionRevisions.revision })
+    .from(markets)
+    .leftJoin(makerWatchPositionRevisions, eq(makerWatchPositionRevisions.marketId, markets.id))
+    .where(eq(markets.id, marketId))
+    .for('update', { of: markets });
+  if (!snapshot) throw new Error(`Market ${marketId} not found`);
+  const { market, revision } = snapshot;
   const accounts = await tx
     .select()
     .from(ledgerAccounts)
@@ -364,6 +373,7 @@ export async function runMarketReconciliation(
         detail: `${p.userId}:${p.outcome}`,
       });
   }
+  let earlyPayout = false;
   const collateral = books.find((b) => b.kind === 'market_collateral');
   if (market.status === 'settling' || market.status === 'settled') {
     try {
@@ -393,8 +403,12 @@ export async function runMarketReconciliation(
     compare(findings, 'unexpected_settlement_records', 0, records.length);
     const { rows } = await tx.execute<{
       principal: string;
+      payout: boolean;
     }>(sql`SELECT coalesce(sum(CASE WHEN type='PAIR_MINT_COLLATERAL' THEN amount_coin
-      WHEN type='PAIR_BURN_RETURN' THEN -amount_coin ELSE 0 END),0)::text AS principal FROM ledger_entries WHERE market_id=${marketId}`);
+      WHEN type='PAIR_BURN_RETURN' THEN -amount_coin ELSE 0 END),0)::text AS principal,
+      coalesce(bool_or(type='SETTLEMENT_PAYOUT'),false) AS payout
+      FROM ledger_entries WHERE market_id=${marketId}`);
+    earlyPayout = rows[0]!.payout;
     compare(findings, 'pair_ledger', yes * BigInt(CONTRACT_TERMS.payoutCoin), rows[0]!.principal);
   }
   if (market.status === 'settled') {
@@ -411,7 +425,7 @@ export async function runMarketReconciliation(
     sql`SELECT coalesce(max(id),0)::text AS cursor FROM ledger_entries WHERE market_id=${marketId}`,
   );
   const at = await clockTimestamp(tx);
-  const observation = await marketWatch(tx, marketId, at, findings, autoPause);
+  const observation = await marketWatch(tx, marketId, at, findings, autoPause, earlyPayout);
   findings.push(...observation.blocking);
   const result = await saveResult(tx, {
     scope: 'market',
@@ -426,6 +440,7 @@ export async function runMarketReconciliation(
     findings,
     facts: {
       watch: observation.watch,
+      positionRevision: revision?.toString() ?? null,
       liveMakerOrders: botOrders[0]!.count,
       yesQty: String(yes),
       noQty: String(no),
@@ -630,6 +645,7 @@ export async function selectDueMarketReconciliationIds(
 ): Promise<string[]> {
   const limit = options.limit ?? MARKET_SCAN_BATCH_MAX;
   const { rows } = await reader.execute<{ id: string }>(sql`SELECT m.id FROM markets m
+    LEFT JOIN maker_watch_position_revisions p ON p.market_id=m.id
     LEFT JOIN LATERAL (SELECT r.id,r.passed,r.ledger_cursor,r.checked_at,r.facts FROM reconciliation_results r
       WHERE r.target_key='market:'||m.id::text ORDER BY r.id DESC LIMIT 1) r ON true
     WHERE r.id IS NULL OR NOT r.passed OR EXISTS(SELECT 1 FROM ledger_entries e WHERE e.market_id=m.id AND e.id>r.ledger_cursor)
@@ -650,19 +666,9 @@ export async function selectDueMarketReconciliationIds(
       OR EXISTS(SELECT 1 FROM orders o
         WHERE o.market_id=m.id AND o.status IN ('open','partially_filled') AND NOT ${isHumanAccountSql(sql`o.user_id`)}
           AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))
-      OR EXISTS(SELECT 1 FROM positions p WHERE p.market_id=m.id AND p.updated_at>r.checked_at)
-      -- A deletion leaves no row to timestamp. Compare both sides against
-      -- the last audit, including a zero when the final holding disappeared.
-      OR EXISTS(SELECT 1 FROM positions p WHERE p.market_id=m.id
-        HAVING coalesce(sum(p.qty) FILTER(WHERE p.outcome='YES'),0)::text IS DISTINCT FROM r.facts->>'yesQty'
-          OR coalesce(sum(p.qty) FILTER(WHERE p.outcome='NO'),0)::text IS DISTINCT FROM r.facts->>'noQty')
-      OR EXISTS(SELECT 1 FROM (
-          SELECT user_id,outcome,sum(qty-filled_qty) AS expected FROM orders
-          WHERE market_id=m.id AND status IN ('open','partially_filled') AND side='sell'
-          GROUP BY user_id,outcome
-        ) s FULL JOIN (
-          SELECT user_id,outcome,locked_qty FROM positions WHERE market_id=m.id AND locked_qty<>0
-        ) p USING(user_id,outcome) WHERE coalesce(p.locked_qty,0)<>coalesce(s.expected,0))
+      -- No historical position scan. The market revision covers inserts,
+      -- edits, moves, deletions and the expected locks from live sells.
+      OR p.revision::text IS DISTINCT FROM r.facts->>'positionRevision'
       OR ${makerWatchDueSql(sql`m.id`, sql`r.facts`)}
     ORDER BY r.checked_at ASC NULLS FIRST,m.id LIMIT ${limit}`);
   return rows.map((row) => row.id);

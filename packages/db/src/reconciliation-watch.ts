@@ -34,12 +34,16 @@ export async function marketWatch(
   at: Date,
   existing: readonly ReconciliationFinding[],
   enabled: boolean,
+  earlyPayout: boolean,
 ) {
   const current = await readMakerWatch(tx, marketId, at);
   const prior = await readPriorMakerWatch(tx, marketId);
-  const settlement = existing.some((f) => f.code === 'settlement_books')
-    ? await readSettlementWatch(tx, marketId)
-    : [];
+  // The same unmatched payout can first appear before SETTLING. Observe
+  // its immutable identity throughout, even when a legacy gap is suppressed.
+  const settlement =
+    earlyPayout || existing.some((f) => f.code === 'settlement_books')
+      ? await readSettlementWatch(tx, marketId)
+      : [];
   const { active, baseline, known } = await watchAssets(
     tx,
     marketId,

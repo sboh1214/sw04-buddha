@@ -15,6 +15,7 @@ import {
   createMarket,
   createMarketMakerAccount,
   createOpenedMarket,
+  createPosition,
   createUser,
   setReleaseSetting,
 } from './test/factories.js';
@@ -276,6 +277,93 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     expect(await selectDueMarketReconciliationIds(t.db)).toEqual([id]);
     expect((await audit(id)).result.passed).toBe(false);
     expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
+  it('schedules a cost-only change to an empty position even after an audit in that transaction', async () => {
+    const { id } = await createMarket(t.db);
+    const row = await createPosition(t.db, {
+      marketId: id,
+      userId: await person(),
+      outcome: 'YES',
+      qty: 0,
+    });
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE positions SET realized_pnl_coin=1 WHERE market_id=${id}`);
+      const run = await runMarketReconciliation(tx, id, { source: 'scheduled' });
+      expect(run.result.passed).toBe(true);
+      expect(await selectDueMarketReconciliationIds(tx)).toEqual([]);
+      const changed = await tx.execute<{
+        same: boolean;
+      }>(sql`UPDATE positions SET cost_basis_coin=7
+        WHERE market_id=${id} RETURNING updated_at=${row.updatedAt.toISOString()}::timestamptz AS same`);
+      expect(changed.rows).toEqual([{ same: true }]);
+    });
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([id]);
+    expect((await audit(id)).result.findings).toMatchObject([
+      { code: 'empty_position_cost', actual: '7' },
+    ]);
+    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
+  it('detects both sides of a move and a sell order with no position change, without scanning holdings', async () => {
+    const a = await createMarket(t.db),
+      b = await createMarket(t.db);
+    const owner = await person();
+    await createPosition(t.db, { marketId: a.id, userId: owner, outcome: 'YES', qty: 0 });
+    await audit(a.id);
+    await audit(b.id);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+    await t.db.execute(sql`UPDATE positions SET market_id=${b.id} WHERE market_id=${a.id}`);
+    // Any access to positions would wait behind this lock, even on a clean
+    // market. The selector should need only one marker per market.
+    await t.asOwner('BEGIN');
+    try {
+      await t.asOwner('LOCK TABLE positions IN ACCESS EXCLUSIVE MODE');
+      const due = await t.db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL lock_timeout='300ms'`);
+        return selectDueMarketReconciliationIds(tx);
+      });
+      expect(due.sort()).toEqual([a.id, b.id].sort());
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    await audit(a.id);
+    await audit(b.id);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+    await createOrder(t.db, { marketId: a.id, userId: owner, side: 'sell', qty: 2 });
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([a.id]);
+    expect((await audit(a.id)).result.findings).toMatchObject([
+      { code: 'contract_lock', expected: '2', actual: '0' },
+    ]);
+  });
+
+  it('does not invert a direct writer’s position lock with the market lock or count rolled-back writes', async () => {
+    const { id } = await createMarket(t.db);
+    await createPosition(t.db, { marketId: id, userId: await person(), outcome: 'YES', qty: 0 });
+    await audit(id);
+    const mutate = sql`UPDATE positions SET cost_basis_coin=7 WHERE market_id=${id}`;
+    await t.db.transaction(async (tx) => {
+      await lockMarket(tx, id);
+      await expect(
+        t.db.transaction(async (other) => {
+          await other.execute(sql`SET LOCAL lock_timeout='300ms'`);
+          await other.execute(mutate);
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '55P03', message: 'market busy during position change' },
+      });
+      expect((await runMarketReconciliation(tx, id, { source: 'scheduled' })).result.passed).toBe(
+        true,
+      );
+    });
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.execute(mutate);
+        expect(await selectDueMarketReconciliationIds(tx)).toEqual([id]);
+        throw new Error('rollback mutation');
+      }),
+    ).rejects.toThrow('rollback mutation');
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
   });
 
   it('retains the last watch when an older release writes an intervening audit', async () => {

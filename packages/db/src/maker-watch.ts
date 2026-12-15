@@ -102,6 +102,10 @@ function retainedByOldAudit(
   key: string,
 ) {
   if (signatures.has(key)) return true;
+  // Earlier workers did not inspect individual payouts before SETTLING.
+  // An immutable payout cannot become unmatched again after a permanent
+  // binding. Its presence today proves the gap was never repaired.
+  if (f.detail?.startsWith('settlement:payout:')) return true;
   if (f.detail?.startsWith('settlement:')) return signatures.has('settlement');
   if (f.code === 'market_maker_recall') return signatures.has('recall');
   // A pre-0124 worker identified the holder only. Accept that evidence solely

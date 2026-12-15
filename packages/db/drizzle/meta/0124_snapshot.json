@@ -13490,6 +13490,45 @@
       },
       "isRLSEnabled": false
     },
+    "public.maker_watch_position_revisions": {
+      "name": "maker_watch_position_revisions",
+      "schema": "",
+      "columns": {
+        "market_id": {
+          "name": "market_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "maker_watch_position_revisions_market_id_markets_id_fk": {
+          "name": "maker_watch_position_revisions_market_id_markets_id_fk",
+          "tableFrom": "maker_watch_position_revisions",
+          "tableTo": "markets",
+          "columnsFrom": [
+            "market_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.reconciliation_corrections": {
       "name": "reconciliation_corrections",
       "schema": "",

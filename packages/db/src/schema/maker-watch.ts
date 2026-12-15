@@ -38,3 +38,12 @@ export const makerWatchBaseline = pgTable(
   },
   (t) => [primaryKey({ columns: [t.marketId, t.code, t.detail] })],
 );
+
+/** A post-deployment position or sell-lock write advances this market's
+ * revision in the same transaction. Only the trigger can change it. */
+export const makerWatchPositionRevisions = pgTable('maker_watch_position_revisions', {
+  marketId: uuid()
+    .primaryKey()
+    .references(() => markets.id, { onDelete: 'restrict' }),
+  revision: bigint({ mode: 'bigint' }).notNull(),
+});
