@@ -12,8 +12,7 @@ import { presetHeads, presetRef } from '@/lib/liquidity-presets';
 import { isAccessRefusal, readRefusal } from '@/lib/query-client';
 import { ADMIN_RELEASE_SETTINGS_KEY } from './use-admin-release-settings';
 import { immediateMakerWrite } from './use-market-maker-controls';
-import { ME_QUERY_KEY } from './use-me';
-import { useOperatorId } from './use-operator';
+import { ME_QUERY_KEY, useMe } from './use-me';
 import { useSessionChanged } from './use-session-changed';
 
 // A change to release standards can advance the built-in preset too.
@@ -21,8 +20,15 @@ export const liquidityPresetsKey = (operator: string | undefined) =>
   [...ADMIN_RELEASE_SETTINGS_KEY, 'liquidity-presets', operator] as const;
 
 export function useLiquidityPresets() {
-  const operator = useOperatorId();
+  const me = useMe();
   const client = useQueryClient();
+  // The same account can lose its role while its cached list is still fresh.
+  const accountDenied =
+    (!me.isPending && !me.isLoggedIn) ||
+    (me.data != null && me.data.profile?.role !== 'admin') ||
+    isAccessRefusal(me.error) ||
+    !!readRefusal(client, ME_QUERY_KEY);
+  const operator = accountDenied ? undefined : me.data?.id;
   const queryKey = liquidityPresetsKey(operator);
   const query = useQuery({
     queryKey,
@@ -31,9 +37,10 @@ export function useLiquidityPresets() {
       unwrap(await api.GET('/api/v1/admin/liquidity-presets', { signal })).data.items,
   });
   // Refetch errors keep old query data. Never show private rows after access was denied.
-  const denied = isAccessRefusal(query.error) || !!readRefusal(client, queryKey);
-  const items = query.isSuccess && !denied ? query.data : [];
+  const denied = accountDenied || isAccessRefusal(query.error) || !!readRefusal(client, queryKey);
+  const items = operator && query.isSuccess && !denied ? query.data : [];
   return {
+    accountDenied,
     denied,
     items,
     heads: presetHeads(items),
