@@ -13,6 +13,7 @@ import {
 import { type FrozenQuote, coinShortfall } from '@/lib/order-panel';
 import { insufficientCoinLine } from '@/lib/order-reasons';
 import { FirstOrderGuide } from './first-order-guide';
+import { OrderConnectionWarning } from './order-connection-warning';
 import { useOrderPanel } from './order-panel-provider';
 
 /**
@@ -111,6 +112,7 @@ export function OrderConfirm({
         zIndex="1"
         data-testid="order-review-actions"
       >
+        <OrderConnectionWarning place={place} />
         <HStack gap="3" flexWrap="wrap" mb={notice !== null || offersRequote ? '2' : '0'}>
           <Box role="status">
             {notice !== null && (
