@@ -1,5 +1,8 @@
 'use client';
 
+import { useIsFetching } from '@tanstack/react-query';
+import { useMe } from '@/hooks/use-me';
+import { DRAFT_REVIEWS_KEY } from '@/lib/draft-reviews';
 import { useHashScrollOnce } from '@/hooks/use-hash-scroll-once';
 import {
   useAdminMarketJudgementIncidents,
@@ -19,13 +22,17 @@ import {
  * do (one request each), draws nothing.
  */
 export function ReviewsHashScroll() {
+  const me = useMe();
+  const drafts = useIsFetching({ queryKey: DRAFT_REVIEWS_KEY });
   const reviews = useAdminMarketReviews();
   const supplements = useAdminMarketSupplements();
   const pauses = useAdminMarketPauseDecisions();
   const judgements = useAdminMarketJudgements();
   const incidents = useAdminMarketJudgementIncidents();
   useHashScrollOnce(
-    !reviews.isPending &&
+    !me.isPending &&
+      !drafts &&
+      !reviews.isPending &&
       !supplements.isPending &&
       !pauses.isPending &&
       !judgements.isPending &&

@@ -67,6 +67,11 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   '../app/admin/markets/reviews/[id]/market-semantic-review.tsx': [
     'body: semanticRequestBody(target),',
   ],
+  '../app/admin/markets/reviews/[id]/draft-review-marker.tsx': [
+    "await api.PUT('/api/v1/admin/draft-reviews/{id}', {",
+    "reviewerChange(review, operatorId, 'start')",
+    'reviewerChange(review, operatorId, action, reason, picked)',
+  ],
   '../app/admin/markets/reviews/[id]/generated-draft-card.tsx': [
     'const request = draftDecision(held, current, reason);',
     'mutationFn: (body: DraftGenerationBody) => sendDraftDecision(held.id, body),',
@@ -312,6 +317,7 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       '../app/admin/markets/[id]/market-review-dialogs.tsx': 5,
       '../app/admin/markets/reviews/[id]/market-semantic-review.tsx': 2,
       '../app/admin/markets/reviews/[id]/generated-draft-card.tsx': 2,
+      '../app/admin/markets/reviews/[id]/draft-review-marker.tsx': 4,
       // the buttons opening 보충 요청, 승인, 반려 and 철회, the form's fields and its 보충 요청 (#80)
       '../app/admin/markets/[id]/market-supplement-panel.tsx': 6,
       // the confirms of 승인, 반려 and 철회 (#80)
@@ -436,6 +442,9 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
    * each per area.
    */
   const HELD: Readonly<Record<string, readonly string[]>> = {
+    '../app/admin/markets/reviews/[id]/draft-review-marker.tsx': [
+      'const [dialog, setDialog] = useHeldForOperator<ReviewerDialog>();',
+    ],
     '../app/admin/markets/reviews/[id]/generated-draft-card.tsx': [
       'const [held, hold] = useHeldForOperator<DraftTarget>();',
     ],

@@ -1571,6 +1571,42 @@ export const copy = {
   // 검토'의 첫째다(#395, ADR-0216). 검수는 관리자 1인이 결정하고 만든·수정한·제출한 관리자도
   // 승인·반려한다(ADR-0219) — 승인·반려는 질문마다의 질문 검토 화면에서 한다(#403, ADR-0225).
   adminMarketReviews: '검수 대기',
+  // 긴급·일반 초안의 검토 담당 표시는 공개 담당 관리자와 별개다 (#444).
+  adminDraftReviews: '자동 생성 초안 검토',
+  adminDraftUrgent: '긴급 대기함',
+  adminDraftGeneral: '일반 대기함',
+  adminDraftReviewIntro:
+    '질문을 열어 검토를 시작하거나 담당을 바꿀 수 있습니다. 긴급 초안은 운영 시간(매일 08:00~23:00)에 {minutes}분 안에 검토를 시작하는 것이 목표입니다. 시간이 지나도 자동으로 공개되지 않습니다.',
+  adminDraftReviewClock: '한국 시간(KST)으로 표시합니다. 경과 시간은 마지막 조회 기준입니다.',
+  adminDraftReviewEmpty: '검토할 초안이 없습니다.',
+  adminDraftReviewRefresh: '검토 상태 새로고침',
+  adminDraftReviewPrevious: '이전',
+  adminDraftReviewNext: '다음',
+  adminDraftReviewPage: '{n}페이지',
+  adminDraftReviewEntered: '대기함 등록',
+  adminDraftReviewElapsed: '{elapsed} 경과',
+  adminDraftReviewStarted: '최초 검토 시작',
+  adminDraftReviewTarget: '검토 시작 목표',
+  adminDraftReviewOverdue: '시작 목표 시각 지남',
+  adminDraftReviewOwner: '검토 담당',
+  adminDraftReviewUnclaimed: '담당자 없음',
+  adminDraftReviewMe: '나',
+  adminDraftReviewStart: '검토 시작',
+  adminDraftReviewRelease: '검토 담당 해제',
+  adminDraftReviewTransfer: '검토 담당 이관',
+  adminDraftReviewPick: '검토를 맡을 관리자',
+  adminDraftReviewReasonHint:
+    '개인정보 없이 1~500자로 적어 주세요. 변경 사유는 관리자 기록에 남습니다.',
+  adminDraftReviewStartDone: '검토를 시작했습니다.',
+  adminDraftReviewReleaseDone: '검토 담당을 해제했습니다.',
+  adminDraftReviewTransferDone: '검토 담당을 이관했습니다.',
+  adminDraftReviewHint:
+    '검토 담당은 누가 검토하고 있는지 표시합니다. 담당을 바꿔도 공개 담당 관리자나 수정·승인 권한은 바뀌지 않습니다.',
+  adminDraftReviewConflict: '검토 상태가 바뀌었습니다. 최신 담당자를 확인해 주세요.',
+  adminDraftReviewGone: '현재 검토 대기함에 없는 초안입니다.',
+  adminDraftReviewInvalid: '관리자와 변경 사유를 확인해 주세요.',
+  adminDraftReviewReadyLink: '긴급 초안 검토하기',
+  adminDraftReviewReminderLink: '미착수 긴급 초안 확인하기',
   adminMarketReviewsIntro:
     '검수 제출된 시장입니다. 오래 기다린 것부터 보입니다. 질문을 누르면 질문 검토 화면이 열리고, 만든·수정한·제출한 관리자를 포함해 관리자 누구나 그 화면에서 승인하거나 반려합니다.',
   // 질문 검토 화면 (#403, ADR-0225; N07 §9 '왼쪽에 사용자 노출 미리보기, 오른쪽에 근거·검증 오류·설정·

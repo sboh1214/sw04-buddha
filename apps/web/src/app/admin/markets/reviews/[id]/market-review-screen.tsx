@@ -32,6 +32,7 @@ import { contentVersionName } from '@/lib/market-review';
 import { MarketOperationsSettings } from '../../[id]/market-operations-settings';
 import { MarketReviewPanel } from '../../[id]/market-review-panel';
 import { GeneratedDraftCard } from './generated-draft-card';
+import { DraftReviewMarker } from './draft-review-marker';
 import { MarketSemanticReview } from './market-semantic-review';
 import { MarketValidationCard } from './market-validation-card';
 
@@ -167,9 +168,14 @@ export function ReviewScreenBody({
       >
         <PreviewColumn market={market} />
         <Stack gap="4" minW="0" data-testid="market-review-side">
+          {market.generatedDraft &&
+            (market.generatedDraft.state === 'draft' ||
+              market.generatedDraft.state === 'submitted') && (
+              <DraftReviewMarker runId={market.generatedDraft.runId} marketId={market.id} />
+            )}
           {market.generatedDraft ? (
             <GeneratedDraftCard
-              key={market.id}
+              key={`draft-${market.id}`}
               market={market}
               readAt={readAt}
               refreshFailed={refreshFailed}

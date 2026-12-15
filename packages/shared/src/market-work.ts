@@ -176,6 +176,7 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   issue_stage_set: 'an evidence review without a market change (#442)',
   issue_urgent_request: 'an admin collection request without a market change (#443)',
   issue_question_dismiss: 'an issue match decision without a market change (#443)',
+  draft_reviewer_change: 'a review marker, separate from publication ownership (#444)',
   source_article_approve: 'article clearance for a source: no market (#439)',
   source_article_revoke: 'article clearance for a source: no market (#439)',
   payment_refund: 'a refund: no market',

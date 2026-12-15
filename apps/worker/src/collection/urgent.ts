@@ -2,6 +2,7 @@ import {
   type Db,
   clockTimestamp,
   lockAdminRoles,
+  promoteUrgentReviews,
   readUrgentIssues,
   schema,
   staleUrgentRequest,
@@ -132,6 +133,12 @@ export async function runUrgentIssue(
       })
       .where(eq(requests.id, requestId))
       .returning({ reason: requests.reason });
-    if (receipt?.reason === null && rows.length) await tx.insert(results).values(rows);
+    if (receipt?.reason === null && rows.length) {
+      await tx.insert(results).values(rows);
+      await promoteUrgentReviews(
+        tx,
+        rows.map((row) => row.issueId),
+      );
+    }
   });
 }

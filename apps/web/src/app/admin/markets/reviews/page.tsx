@@ -1,4 +1,5 @@
 import { Stack } from '@chakra-ui/react';
+import { AdminDraftReviews } from './admin-draft-reviews';
 import { AdminMarketCancelRequests } from './admin-market-cancel-requests';
 import { AdminMarketJudgementIncidents } from './admin-market-judgement-incidents';
 import { AdminMarketJudgements } from './admin-market-judgements';
@@ -20,6 +21,7 @@ import { ReviewsHashScroll } from './reviews-hash-scroll';
 export default function AdminMarketReviewsPage() {
   return (
     <Stack gap="10">
+      <AdminDraftReviews />
       <AdminMarketReviews />
       <AdminMarketSupplements />
       <AdminMarketPauseDecisions />

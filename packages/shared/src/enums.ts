@@ -963,6 +963,7 @@ export const ADMIN_ACTION_TYPES = [
   'issue_stage_set',
   'issue_urgent_request',
   'issue_question_dismiss',
+  'draft_reviewer_change',
   'source_article_approve',
   'source_article_revoke',
   'payment_refund',

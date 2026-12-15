@@ -1,6 +1,7 @@
 'use client';
 
-import { Alert, Badge, Button, Code, HStack, Skeleton, Stack, Text } from '@chakra-ui/react';
+import { Alert, Badge, Button, Code, HStack, Link, Skeleton, Stack, Text } from '@chakra-ui/react';
+import NextLink from 'next/link';
 import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
 import { useAdminAlerts } from '@/hooks/use-admin-alerts';
@@ -11,6 +12,7 @@ import {
   adminAlertStatusPalette,
   adminAlertStatusText,
   adminAlertUrgencyLabel,
+  draftReviewAlertLink,
 } from '@/lib/admin-alerts';
 import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
@@ -79,6 +81,7 @@ export function AdminAlerts() {
 /** One alert: what and when, its parameters, then a line per admin's delivery. */
 function AlertRow({ alert }: { alert: AdminAlert }) {
   const params = adminAlertParamLines(alert.params);
+  const review = draftReviewAlertLink(alert);
   return (
     <Stack
       as="li"
@@ -102,6 +105,13 @@ function AlertRow({ alert }: { alert: AdminAlert }) {
         <Text fontSize="sm" color="fg.muted" data-testid="admin-alert-created-at">
           {formatKst(alert.createdAt)}
         </Text>
+        {review && (
+          <Link asChild fontSize="sm">
+            <NextLink href={review.href} data-testid="admin-alert-draft-review">
+              {review.label}
+            </NextLink>
+          </Link>
+        )}
       </HStack>
       <Text fontSize="sm" color="fg.muted" wordBreak="break-all" data-testid="admin-alert-key">
         {copy.adminAlertsEventKey} {alert.eventKey}

@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { closeDb, createDb, type Db, enqueueAdminAlert, schema } from '@buddha/db';
 import {
   completeOnboarding,
+  createCategory,
   createConsents,
   createPhoneVerification,
   createUser,
@@ -25,11 +26,13 @@ import {
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
+import * as dbClock from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { type SmsSender } from '../sms/sms-sender.js';
 import { createTestApp, signUpTestUser, type TestApp } from '../test/app.js';
+import { generatedDraftFixture } from '../test/generated-draft.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { AdminAlertDispatcher } from './admin-alert-dispatcher.js';
 
@@ -342,6 +345,155 @@ describe.skipIf(!hasTestInfra)(
       expect(await deliveriesOf(failed.alertId)).toMatchObject([
         { status: 'failed', attempts: ADMIN_ALERT_TIMING.maxAttempts },
       ]);
+    });
+
+    it('sends at night only to current duty admins for this run and rechecks cancellation (#444)', async () => {
+      const duty = await createAdmin();
+      const other = await createAdmin();
+      const category = await createCategory(t.db);
+      const { runId, evidence } = await generatedDraftFixture(
+        t.db,
+        duty.id,
+        category.id,
+        Date.now() + 7 * 86_400_000,
+      );
+      const publishedAt = new Date(evidence[0]!.publishedAt);
+      const eventId = randomUUID();
+      await t.db.transaction(async (tx) => {
+        await tx.insert(schema.calendarEvents).values({
+          id: eventId,
+          categoryId: category.id,
+          title: evidence[0]!.title,
+          startsAt: publishedAt,
+          endsAt: new Date(publishedAt.getTime() + 60_000),
+          updatedBy: duty.id,
+        });
+        await tx.insert(schema.calendarEventAdmins).values({ eventId, adminId: duty.id });
+      });
+      const enqueue = (type: string) =>
+        enqueueAdminAlert(t.db, {
+          type,
+          eventKey: 'review:duty',
+          urgency: 'urgent',
+          params: { runId },
+          recipients: [duty.id, other.id],
+        });
+      const sent = outbox();
+      const clock = vi
+        .spyOn(dbClock, 'clockTimestamp')
+        .mockResolvedValue(new Date('2099-01-02T03:00:00+09:00'));
+      try {
+        const ready = await enqueue('draft_review_ready');
+        expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1, deferred: 1 });
+        const first = await deliveriesOf(ready.alertId);
+        expect(first.find((row) => row.recipientId === duty.id)).toMatchObject({ status: 'sent' });
+        expect(first.find((row) => row.recipientId === other.id)).toMatchObject({
+          status: 'pending',
+          attempts: 0,
+        });
+        await enqueue('draft_review_reminder');
+        await t.db
+          .update(schema.calendarEvents)
+          .set({ cancelledAt: new Date() })
+          .where(eq(schema.calendarEvents.id, eventId));
+        expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 0, deferred: 2 });
+        expect(sent.texts()).toEqual([{ to: duty.phone }]);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it.each(['draft_review_ready', 'draft_review_reminder'] as const)(
+      'defers an off-duty %s through 08:00 without spending an attempt (#444)',
+      async (type) => {
+        const admin = await createAdmin();
+        const sent = outbox();
+        // A delivery queued before a change of duty. The calendar no longer
+        // contains a current assignment for this run.
+        const { alertId } = await enqueueAdminAlert(t.db, {
+          type,
+          eventKey: 'review:night',
+          urgency: 'urgent',
+          params: { runId: randomUUID() },
+        });
+        const opening = new Date('2099-01-02T08:00:00+09:00');
+        const before = new Date('2099-01-01T22:59:59+09:00');
+        const night = new Date('2099-01-01T23:00:00+09:00');
+        const clock = vi.spyOn(dbClock, 'clockTimestamp').mockResolvedValue(before);
+        try {
+          const retry = type === 'draft_review_reminder';
+          if (retry) {
+            t.sms.failNext(1, 'refused');
+            expect(await dispatcher.dispatchDue()).toMatchObject({ retried: 1 });
+            await makeDue();
+          }
+          const [previous] = await deliveriesOf(alertId);
+          clock.mockResolvedValue(night);
+          // For an initial send, the SMS lock wait crossed the closing time.
+          if (!retry) clock.mockResolvedValueOnce(before);
+          expect(await dispatcher.dispatchDue()).toMatchObject({
+            deferred: 1,
+            sent: 0,
+            notSent: 0,
+          });
+          expect(await deliveriesOf(alertId)).toMatchObject([
+            {
+              status: 'pending',
+              nextAttemptAt: opening,
+              attempts: retry ? 1 : 0,
+              claimedAt: previous!.claimedAt,
+              finishedAt: null,
+              reason: null,
+            },
+          ]);
+          expect(await dispatcher.dispatchDue()).toMatchObject({ deferred: 0, sent: 0 });
+          expect(sent.texts()).toEqual([]);
+          clock.mockResolvedValue(opening);
+          await makeDue();
+          expect(await dispatcher.dispatchDue()).toMatchObject({ sent: 1, deferred: 0 });
+          expect(await deliveriesOf(alertId)).toMatchObject([
+            { status: 'sent', attempts: retry ? 2 : 1 },
+          ]);
+          expect(sent.texts()).toEqual([{ to: admin.phone }]);
+        } finally {
+          clock.mockRestore();
+        }
+      },
+    );
+
+    it('moves a full batch of off-duty deliveries aside and continues with ordinary alerts (#444)', async () => {
+      const admin = await createAdmin({ phone: false });
+      const sent = outbox();
+      for (let index = 0; index < ADMIN_ALERT_TIMING.batchSize; index++) {
+        await enqueueAdminAlert(t.db, {
+          type: 'draft_review_ready',
+          eventKey: 'review:batch:' + String(index),
+          urgency: 'urgent',
+          params: index ? { runId: randomUUID() } : { runId: 'missing' },
+        });
+      }
+      await makeDue();
+      await enqueueAdminAlert(t.db, {
+        type: 'market_stale',
+        eventKey: 'market:batch',
+        urgency: 'regular',
+      });
+      const clock = vi
+        .spyOn(dbClock, 'clockTimestamp')
+        .mockResolvedValue(new Date('2099-01-02T07:59:59+09:00'));
+      try {
+        // A contact lookup before deferral would incorrectly terminate each
+        // SMS with no_contact. Ordinary email still goes through in this pass.
+        expect(await dispatcher.dispatchDue()).toMatchObject({
+          deferred: ADMIN_ALERT_TIMING.batchSize,
+          sent: 1,
+          notSent: 0,
+        });
+        expect(sent.mails().map((mail) => mail.to)).toEqual([admin.email]);
+        expect(sent.texts()).toEqual([]);
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it('never resends an SMS whose answer was lost, nor a send cut off mid-way (unconfirmed)', async () => {
