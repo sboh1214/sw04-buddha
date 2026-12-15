@@ -906,6 +906,7 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
       VALUES('market','market:'||${marketId}::text,${marketId},'scheduled',false,clock_timestamp(),0,${JSON.stringify(findings)}::jsonb,'{"status":"settling"}')`);
     await setHolding(1);
     const repeated = await reconcile(marketId);
+    expect(repeated.result.facts.newMismatchCategories).toEqual(['asset']);
     expect(repeated.result.facts.watch).toMatchObject({
       assets: [
         watchSignature({
