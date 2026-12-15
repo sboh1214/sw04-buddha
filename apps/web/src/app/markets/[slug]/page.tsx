@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { LiveBackgroundSection } from '@/components/market/live-background-section';
 import { LiveQuestionHeading } from '@/components/market/live-question-heading';
-import { LiveRulesSection } from '@/components/market/live-rules-section';
+import { LiveCoreRules, LiveRulesSection } from '@/components/market/live-rules-section';
 import { copy } from '@/copy';
 import {
   fetchMarketNewsServer,
@@ -164,6 +164,7 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
           // source: `title` changes while a market is open by an approved supplement (#80), and
           // the chart's label already follows the live row.
           question={<LiveQuestionHeading fallback={market} />}
+          coreRules={<LiveCoreRules fallback={market} />}
           // 배경 (N02 §4), the market's description, when it has one.
           background={{
             md: <LiveBackgroundSection fallback={market} width="md" />,

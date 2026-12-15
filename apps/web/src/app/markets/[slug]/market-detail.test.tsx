@@ -3,10 +3,10 @@ import { HydrationBoundary, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { copy } from '@/copy';
-import { type Market, type MarketJudgementDelay, type MarketNewsItem } from '@/lib/api';
-import { delta24h } from '@/lib/market-detail';
+import { ApiError, type Market, type MarketJudgementDelay, type MarketNewsItem } from '@/lib/api';
+import { canShareMarket, delta24h, marketRefreshNotice } from '@/lib/market-detail';
 import { dehydratePublic, marketKey } from '@/lib/market-keys';
-import { applyTick } from '@/lib/market-live';
+import { applyStatus, applyTick } from '@/lib/market-live';
 import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
 import { serviceGuideHref } from '@/lib/service-guide';
@@ -81,6 +81,56 @@ const notice = (market: Market, now?: number) =>
   renderWithQueries(<StatusNotice market={market} now={now} />);
 
 describe('MarketRefreshAlert: stale public history (#24)', () => {
+  it('keeps a withdrawn market unshareable until another public detail read succeeds', async () => {
+    const client = getQueryClient();
+    const key = marketKey(delayed.id);
+    const scheduled: Market = { ...delayed, status: 'scheduled', judgementDelayed: false };
+    client.setQueryData(key, scheduled);
+    const state = () => client.getQueryState<Market>(key)!;
+    const shareable = () => canShareMarket(state().data!, state().error);
+    const refuse = async (error: Error) => {
+      await expect(
+        client.fetchQuery<Market>({
+          queryKey: key,
+          staleTime: 0,
+          retry: false,
+          queryFn: () => Promise.reject(error),
+        }),
+      ).rejects.toBe(error);
+    };
+    await refuse(new Error('offline'));
+    expect(shareable()).toBe(true);
+    const withdrawn = new ApiError(404, { code: 'NOT_FOUND', message: 'withdrawn' });
+    await refuse(withdrawn);
+    expect(state().error).toBe(withdrawn);
+    expect(shareable()).toBe(false);
+    for (const error of [new Error('offline'), new ApiError(503, undefined)]) {
+      await refuse(error);
+      expect(state().error).toBe(error);
+      expect(shareable()).toBe(false);
+      expect(marketRefreshNotice(error, state().data)).toBe(copy.marketNoLongerPublic);
+    }
+    // A status update can replace the error without confirming the public URL.
+    client.setQueryData<Market>(key, (held) =>
+      applyStatus(held, {
+        type: 'market:status',
+        marketId: scheduled.id,
+        status: 'open',
+        statusEventId: '4',
+        ts: '2026-11-01T00:00:00Z',
+      }),
+    );
+    expect(state().error).toBeNull();
+    expect(shareable()).toBe(false);
+    await client.fetchQuery<Market>({
+      queryKey: key,
+      staleTime: 0,
+      queryFn: () => ({ ...scheduled, status: 'open', statusEventId: '4' }),
+    });
+    expect(shareable()).toBe(true);
+    client.clear();
+  });
+
   it('keeps retry available when a tick clears a failed refetch without refreshing history', async () => {
     const client = getQueryClient();
     const key = marketKey(delayed.id);

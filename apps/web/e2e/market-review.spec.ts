@@ -346,6 +346,12 @@ test.describe('개설 검수', () => {
         preview.getByTestId('market-review-preview-background-links').locator('li'),
       ).toHaveText(market.ruleItems.backgroundLinks ?? []);
       const rules = preview.getByTestId('market-review-preview-rules');
+      await expect(preview.getByTestId('market-review-preview-core-yes')).toHaveText(
+        market.yesCondition,
+      );
+      await expect(preview.getByTestId('market-review-preview-core-payout')).toContainText(
+        copy.marketPayoutCriteria,
+      );
       await expect(rules).toContainText(market.yesCondition);
       await expect(rules).toContainText(market.ruleItems.noCondition);
 
@@ -935,6 +941,7 @@ test.describe('개설 검수', () => {
     await joined;
     const badge = page.getByTestId('market-status-badge');
     await expect(badge).toHaveText(copy.marketStatusScheduled);
+    await expect(page.getByTestId('market-share')).toBeVisible();
 
     const firstContext = await browser.newContext();
     try {
@@ -979,9 +986,10 @@ test.describe('개설 검수', () => {
 
     // --- the visitor: the `market:status` the 되돌리기 published is not drawn — 초안 is an admin's
     // word — and the refetch it set off finds the market gone, which the detail says.
-    await expect(page.getByTestId('market-detail-refresh-failed')).toHaveText(
-      copy.marketNoLongerPublic,
-    );
+    const withdrawn = page.getByTestId('market-detail-refresh-failed');
+    await expect(withdrawn).toContainText(copy.marketNoLongerPublic);
+    await expect(withdrawn.getByTestId('market-detail-refresh-retry')).toHaveText(copy.retry);
+    await expect(page.getByTestId('market-share')).toHaveCount(0);
     await expect(badge).toHaveText(copy.marketStatusScheduled);
     // Its address is a 404 now, for the page and the API.
     expect((await request.get(`/api/v1/markets/${market.slug}`)).status()).toBe(404);

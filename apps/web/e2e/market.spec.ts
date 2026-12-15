@@ -150,6 +150,17 @@ test.describe('시장 상세', () => {
     // snippet is the YES 조건 (#23 AC 2); every other row is market-rules.spec.ts's.
     expect(html).toMatch(new RegExp(`<h2[^>]*>${copy.rulesSectionTitle}</h2>`));
     expect(html).toContain(market.yesCondition);
+    expect(html.match(/data-testid="market-core-rules"/g)).toHaveLength(1);
+    expect(html).toContain('data-testid="market-summary-close-viewer-zone"');
+    expect(html).toContain('data-testid="market-summary-judgement-viewer-zone"');
+    expect(html).toContain(copy.marketJudgementAt);
+    expect(html).toContain(formatKst(market.closeAt));
+    expect(html).toContain(formatKst(market.times.scheduledJudgementAt!));
+    expect(html).toContain(copy.marketPayoutCriteria);
+    expect(html).toContain('100 Coin');
+    expect(html).toContain('50 Coin');
+    expect(html).toContain(market.ruleItems.yesExplanation);
+    expect(html).toContain(market.ruleItems.noExplanation);
 
     /*
      * The chart is in the first paint, and with no fill it is the 체결 없음 state rather than a
@@ -273,6 +284,29 @@ test.describe('시장 상세', () => {
       expect(orderArea(withIntent)).not.toBe('');
       expect(orderArea(withIntent)).toBe(orderArea(plain));
     }
+  });
+
+  test('공유 창이 없으면 공개 시장 주소만 복사한다', async ({ admin, page }) => {
+    const market = await createOpenMarket(admin);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'share', { value: undefined });
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: (url: string) => {
+            document.documentElement.dataset.copied = url;
+            return Promise.resolve();
+          },
+        },
+      });
+    });
+    const path = `/markets/${market.slug}`;
+    await page.goto(path + '?from=watchlist#personal');
+    await expect(page.getByTestId('watch-button')).toBeVisible();
+    await page.getByRole('button', { name: copy.marketShare, exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-copied',
+      new URL(path, page.url()).href,
+    );
   });
 
   test('AC 1: 관리자의 마감이 B의 상세와 홈 카드, C의 검색 결과 카드를 1초 안에, 리프레시 없이 갱신한다', async ({
@@ -399,7 +433,10 @@ test.describe('시장 상세', () => {
     await expect(page.getByTestId('market-detail-last-fill')).toHaveCount(0);
     await expect(page.getByTestId('market-probability-delta')).toHaveCount(0);
     await expect(page.getByTestId('market-probability-no')).toHaveCount(0);
-    await expect(page.getByTestId('market-summary')).not.toContainText(`${copy.no} `);
+    await expect(reading).not.toContainText(`${copy.no} `);
+    await expect(page.getByTestId('market-explanation-no')).toContainText(
+      market.ruleItems.noExplanation!,
+    );
   });
 
   test('상세 머리의 가격: 체결이 있으면 YES 옆에 24시간 배지, 아래 줄에 NO 보완값이 누를 수 없는 글자로, 그 아래에 시장가격과 최근 체결 시각이 있고, 배지는 사라지지 않는다', async ({
@@ -852,6 +889,10 @@ test.describe('시장 상세 · 375px', () => {
     ]);
     expect(Math.abs(bar.y + bar.height - tabs.y)).toBeLessThanOrEqual(1);
     expect(price.y + price.height).toBeLessThanOrEqual(bar.y);
+    for (const field of ['market-summary-close', 'market-summary-judgement']) {
+      const time = await boxOf(page, field);
+      expect(time.y + time.height, field).toBeLessThanOrEqual(bar.y);
+    }
     // Edge to edge, as the tabs under it are: the bar reaches out over the page container's 24px
     // padding (`mx="-6"` against page.tsx's `px="6"`), and no further.
     const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
@@ -1118,6 +1159,7 @@ test.describe('시장 상세 · 375px', () => {
     const switcher = page.getByTestId('market-activity-switch');
     await expectInOrder(page, [
       'market-summary',
+      'market-core-rules',
       'probability-chart',
       'market-activity-switch',
       'market-activity-book',
@@ -1133,6 +1175,7 @@ test.describe('시장 상세 · 375px', () => {
     await expectSummaryOrder(page);
     await expectReadingOrder(page, [
       market.title,
+      copy.marketCoreRules,
       copy.marketOrderBook,
       copy.marketBackground,
       copy.rulesSectionTitle,
@@ -1252,6 +1295,21 @@ async function expectSummaryOrder(page: Page): Promise<void> {
     'market-detail-volume',
   ]);
   await expectInOrder(page, ['watch-button', 'market-detail-question']);
+  await expectInOrder(page, ['market-share', 'market-detail-question']);
+  await expect(page.getByTestId('market-summary-close')).toContainText(copy.marketTradingClose);
+  await expect(page.getByTestId('market-summary-judgement')).toContainText(copy.marketJudgementAt);
+  const payout = page.getByTestId('market-core-rules-payout');
+  await expect(payout).toBeVisible();
+  await expect(payout).toContainText(copy.marketPayoutCriteria);
+  for (const [outcome, label, amount] of [
+    ['correct', copy.marketCorrectContract, '100 Coin'],
+    ['incorrect', copy.marketIncorrectContract, '0 Coin'],
+    ['void', copy.marketVoidContract, '50 Coin'],
+  ] as const) {
+    await expect(page.getByTestId(`market-core-rules-payout-${outcome}`)).toHaveText(
+      label + amount,
+    );
+  }
 }
 
 /**
@@ -1273,6 +1331,7 @@ test.describe('시장 상세 · 1280px', () => {
     // 규칙 버전, the open's v1 (#80), is a card of 규칙's copy, under it.
     await expectInOrder(page, [
       'market-summary',
+      'market-core-rules',
       'market-background-md',
       'market-rules-md',
       'market-rule-versions-md',
@@ -1294,6 +1353,7 @@ test.describe('시장 상세 · 1280px', () => {
     await expectSummaryOrder(page);
     await expectReadingOrder(page, [
       market.title,
+      copy.marketCoreRules,
       copy.marketBackground,
       copy.rulesSectionTitle,
       copy.ruleVersionsTitle,

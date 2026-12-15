@@ -646,6 +646,11 @@ test.describe('거래 일시 중단', () => {
       endKind: 'early_closed',
       endedBy: { id: second.id },
     });
+    await expect(page.getByTestId('market-summary-close')).toContainText(copy.judgingEarlyClosedAt);
+    await expect(page.getByTestId('market-summary-close')).toContainText(formatKst(pause.endedAt!));
+    await expect(page.getByTestId('market-core-rules-close')).toContainText(
+      formatKst(market.closeAt),
+    );
     expect(closed.pause.pending).toBeNull();
     expect(closed.pause.log.map((entry) => entry.status)).toEqual(['approved']);
     // The public history survives the close, but the now-stored internal request/approval
@@ -1077,6 +1082,11 @@ test.describe('거래 일시 중단', () => {
 
     // --- the records: `cancelled` from PAUSED by admin 2, the result type empty; never reopened.
     const cancelled = await adminMarketOf(admin, market.id);
+    await expect(page.getByTestId('market-summary-close')).toContainText(copy.judgingEarlyClosedAt);
+    await expect(page.getByTestId('market-summary-close')).toContainText(
+      formatKst(cancelled.pause.history[0]!.endedAt!),
+    );
+    await expect(page.getByTestId('market-summary-judgement')).toHaveCount(0);
     expect(cancelled.status).toBe('cancelled');
     expect(cancelled.resolvedResult).toBeNull();
     expect(cancelled.events[0]).toMatchObject({

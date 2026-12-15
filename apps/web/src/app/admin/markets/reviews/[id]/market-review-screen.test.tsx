@@ -245,12 +245,28 @@ describe('ReviewScreenBody', () => {
     expect(byTestId(html, 'market-review-preview-background-links')?.text).toBe(
       'https://www.weather.go.kr/w/index.do',
     );
+    expect(byTestId(html, 'market-review-preview-core-yes')?.text).toBe(inReview.yesCondition);
+    expect(byTestId(html, 'market-review-preview-core-payout')?.text).toContain(
+      copy.marketPayoutCriteria,
+    );
     const rules = byTestId(html, 'market-review-preview-rules');
     expect(rules?.text).toContain(inReview.yesCondition);
     expect(rules?.text).toContain(inReview.noCondition);
     expect(rules?.text).toContain(inReview.delayHandling);
     // The public detail's ids stay the public detail's.
     expect(byTestId(html, 'market-rules')).toBeUndefined();
+  });
+
+  it('previews each member-facing explanation and omits missing or blank legacy rows', () => {
+    const yesExplanation = '첫눈이 옵니다.';
+    const noExplanation = '첫눈이 오지 않습니다.';
+    const both = draw({ ...inReview, yesExplanation, noExplanation });
+    expect(byTestId(both, 'market-review-preview-explanation-yes')?.text).toContain(yesExplanation);
+    expect(byTestId(both, 'market-review-preview-explanation-no')?.text).toContain(noExplanation);
+    expect(draw(inReview)).not.toContain('market-review-preview-explanation-');
+    const old = draw({ ...inReview, yesExplanation: '   ', noExplanation });
+    expect(byTestId(old, 'market-review-preview-explanation-yes')).toBeUndefined();
+    expect(byTestId(old, 'market-review-preview-explanation-no')?.text).toContain(noExplanation);
   });
 
   it('ranks the preview’s cards under its heading, so the panels after it stay the screen’s', () => {
@@ -264,6 +280,8 @@ describe('ReviewScreenBody', () => {
       `h3 ${inReview.title}`,
       `h3 ${copy.adminMarketReviewPreview}`,
       `h4 ${inReview.title}`,
+      `h4 ${copy.marketCoreRules}`,
+      `h5 ${copy.marketPayoutCriteria}`,
       `h4 ${copy.marketBackground}`,
       `h4 ${copy.rulesSectionTitle}`,
       `h3 ${copy.adminMarketReviewEvidence}`,

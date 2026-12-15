@@ -750,9 +750,9 @@ describe('the mobile order sheet (the #122 row in ADR-0061 decision 3)', () => {
 
   it('keeps the focus out of the band the bar and the tab bar cover (WCAG 2.2 SC 2.4.11)', () => {
     // 46 + 69 = the two bars, measured edge to edge by market.spec.ts, and 4 for the outside focus
-    // ring (2px at a 2px offset); the home-indicator inset both bars stand on is added in CSS.
+    // ring (2px at a 2px offset) plus 1 for fractional scroll rounding. Add the inset in CSS.
     expect(BOTTOM_TABS_HEIGHT_PX + ORDER_ENTRY_BAR_HEIGHT_PX).toBe(115);
-    expect(ORDER_ENTRY_SCROLL_PADDING).toBe('calc(119px + env(safe-area-inset-bottom))');
+    expect(ORDER_ENTRY_SCROLL_PADDING).toBe('calc(120px + env(safe-area-inset-bottom))');
   });
 
   it('sticks the md-and-up order column where it stands and fits it in the window (결정 2-24)', () => {

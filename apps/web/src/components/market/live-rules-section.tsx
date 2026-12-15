@@ -1,10 +1,16 @@
 'use client';
 
+import { CoreRules } from '@/components/market/core-rules';
 import { RuleVersionsSection } from '@/components/market/rule-versions-section';
 import { RulesSection } from '@/components/market/rules-section';
 import { useMarket } from '@/hooks/use-markets';
 import { type Market } from '@/lib/api';
 import { type DetailWidth, copyTestId } from '@/lib/market-detail';
+
+export function LiveCoreRules({ fallback }: { fallback: Market }) {
+  const market = useMarket(fallback.id).data ?? fallback;
+  return <CoreRules market={market} />;
+}
 
 /**
  * 규칙, drawn from the live `['market', id]` row rather than the snapshot the server
