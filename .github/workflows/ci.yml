@@ -364,7 +364,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/e2e-logs"
           pnpm --filter api start > "$RUNNER_TEMP/e2e-logs/api.log" 2>&1 &
-          pnpm --filter worker start > "$RUNNER_TEMP/e2e-logs/worker.log" 2>&1 &
+          CLAUDE_FAKE_RESPONSES=true ANTHROPIC_API_KEY='' pnpm --filter worker start > "$RUNNER_TEMP/e2e-logs/worker.log" 2>&1 &
           pnpm --filter web exec next start --port 3000 > "$RUNNER_TEMP/e2e-logs/web.log" 2>&1 &
 
       # The API first: the home page renders server-side against it, so probing the web origin
