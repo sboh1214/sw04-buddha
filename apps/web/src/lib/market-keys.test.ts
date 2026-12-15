@@ -100,6 +100,7 @@ describe('the market key builders', () => {
 
   it('hangs the fills off their own root', () => {
     expect(marketFillsKey(ID)).toEqual([...MARKET_FILLS_KEY, ID]);
+    expect(marketFillsKey(ID.toUpperCase())).toEqual([...MARKET_FILLS_KEY, ID]);
   });
 
   it('hangs the public book off its own root, on the lower-cased uuid (#179)', () => {

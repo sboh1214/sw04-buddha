@@ -15,7 +15,7 @@ import {
   outcomeSchema,
   type MarketStatus,
 } from './enums.js';
-import { publicFill, type PublicFillFacts } from './market.js';
+import { orderBookSchema, publicFill, type PublicFillFacts } from './market.js';
 
 /**
  * Socket.IO event payloads (PLAN 8). The API publishes them to Redis after a fill or a
@@ -34,10 +34,10 @@ import { publicFill, type PublicFillFacts } from './market.js';
  * one `market:tick` — the gateway sends it reliably, not volatile (ADR-0116 10-6) — and one
  * `market:trade` per fill, #121). `ts` is for display, and
  * keys are compared within one event type, never across them (they come from different
- * sequences). `market:book` and `user:notification` are the two events with no key: each is a
- * signal that carries no state — the receiver re-reads `GET /markets/:id/book`, or the member's
- * unread count and inbox (#53, ADR-0157) — so a late or duplicate one costs one read and never
- * takes anything back. A `market:status` also means "re-read the book": a market that is not
+ * sequences). A `market:book` signal has no ordering key. The gateway reads the public
+ * snapshot in sequence per market (#431), even on late or duplicate signals. A signal
+ * without a snapshot or a `market:status` calls for a REST resync. The member's inbox
+ * notification still calls for an unread count and list read (#53). A market that is not
  * OPEN shows an empty one (#179, ADR-0114).
  *
  * `market:status` is ordered by `statusEventId` — the `market_events.id` of the transition, or
@@ -176,6 +176,8 @@ export const marketTradeEventSchema = z
     qty: z.number().int().min(1),
     amountCoin: coinAmountSchema,
     ts: tsSchema,
+    /** Post-commit signal time (#431), separate from the fill's own server time. */
+    confirmedAt: tsSchema.optional(),
   })
   .meta({ id: 'MarketTradeEvent' });
 export type MarketTradeEvent = z.infer<typeof marketTradeEventSchema>;
@@ -258,15 +260,22 @@ export type MarketStatusEvent = z.infer<typeof marketStatusEventSchema>;
  * and a non-held early close's); #20, #143's role-grant cancel and #129's bot join them
  * (`marketBookEvent`: the API's writers through `MarketPublisher.publishBook`, the worker's
  * through its own `Publish` on `marketChannel`, once per market — the worker cannot import the
- * API's publisher). Only the market
- * and the time: no level, order, account, account type or bot split (ADR-0107 결정 5 '#179·#119').
- * The receiver re-reads `GET /markets/:id/book`; no key orders it (see the module doc).
+ * API's publisher). The gateway adds the same public aggregate as `GET /markets/:id/book`
+ * for local subscribers (#431). No order, account, account type or bot split. A missing
+ * snapshot still means re-read the REST book.
  */
 export const marketBookEventSchema = z
   .object({
     type: z.literal('market:book'),
     marketId: z.uuid(),
     ts: tsSchema,
+    /** Post-commit signal time. Neither timestamp orders book reads. */
+    confirmedAt: tsSchema.optional(),
+    snapshot: orderBookSchema.optional(),
+  })
+  .refine((event) => !event.snapshot || event.snapshot.marketId === event.marketId, {
+    path: ['snapshot', 'marketId'],
+    message: 'the order book must belong to the same market',
   })
   .meta({ id: 'MarketBookEvent' });
 export type MarketBookEvent = z.infer<typeof marketBookEventSchema>;
@@ -315,7 +324,7 @@ export type UserPositionEvent = z.infer<typeof userPositionEventSchema>;
  * Room `user:<id>`: something in the member's inbox changed (#53, ADR-0157 53-1) — a notification
  * was created or a merged one grew (published after the producer's COMMIT to every account its
  * write path reported, `notifiedUserIds`), or one or all were marked read (the API's read writes,
- * so the member's other tabs and devices follow). A signal like `market:book`: no state and no
+ * so the member's other tabs and devices follow). A signal with no state and no
  * ordering key — the receiver re-reads its unread count and its list. An absolute count would need
  * a per-account order key, a lock in every writer, the purge and the closure; a signal costs one
  * read and never takes anything back. No toast is shown for it (53-1).

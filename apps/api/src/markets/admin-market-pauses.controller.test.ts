@@ -81,6 +81,7 @@ import { sleep, waitForLockWaiter, waitForMessages } from '../test/wait.js';
 
 const jsonHeaders = { origin: 'http://localhost:3000', 'content-type': 'application/json' };
 const MINUTE_MS = 60_000;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 /** A well-formed request id that names no request. */
@@ -1931,7 +1932,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
         await sleep(100);
         expect(received.map((message) => JSON.parse(message) as unknown)).toEqual([
           expect.objectContaining({ type: 'market:status', status: 'paused' }),
-          { type: 'market:book', marketId: market.id, ts: row!.pausedAt.toISOString() },
+          {
+            type: 'market:book',
+            marketId: market.id,
+            ts: row!.pausedAt.toISOString(),
+            confirmedAt: expect.stringMatching(ISO_INSTANT) as string,
+          },
         ]);
       });
       expect(await balanceOf(t.db, a.id)).toMatchObject({ availableCoin: 950n, lockedCoin: 50n });
@@ -1998,7 +2004,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
               type: 'market:status',
               status: path === 'pause' ? 'paused' : path === 'resume' ? 'open' : 'cancelled',
             }),
-            { type: 'market:book', marketId: market.id, ts: event.createdAt.toISOString() },
+            {
+              type: 'market:book',
+              marketId: market.id,
+              ts: event.createdAt.toISOString(),
+              confirmedAt: expect.stringMatching(ISO_INSTANT) as string,
+            },
           ]);
         });
         expect(
@@ -2061,7 +2072,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
             type: 'market:status',
             status: path === 'resume' ? 'open' : 'cancelled',
           }),
-          { type: 'market:book', marketId: market.id, ts: event.createdAt.toISOString() },
+          {
+            type: 'market:book',
+            marketId: market.id,
+            ts: event.createdAt.toISOString(),
+            confirmedAt: expect.stringMatching(ISO_INSTANT) as string,
+          },
         ]);
         // At the decision's instant, which is the event's: cancelled before the status changed.
         expect(await orderOf(order.id)).toMatchObject({
@@ -2119,7 +2135,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       });
       expect(received.map((message) => JSON.parse(message) as unknown)).toEqual([
         expect.objectContaining({ type: 'market:status', status: 'cancelled' }),
-        { type: 'market:book', marketId: market.id, ts: event.createdAt.toISOString() },
+        {
+          type: 'market:book',
+          marketId: market.id,
+          ts: event.createdAt.toISOString(),
+          confirmedAt: expect.stringMatching(ISO_INSTANT) as string,
+        },
       ]);
       await expectSound();
     });

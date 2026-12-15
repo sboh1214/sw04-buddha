@@ -63,11 +63,7 @@ export function RecentFills({
         </Heading>
       </Card.Header>
       <Card.Body>
-        {/* A refetch that FAILED keeps the rows it last answered, and on this list that silence
-            costs a row: `market:trade` carries the public row (#121), but #122 kept the re-read
-            rather than merge it into the cache (ADR-0138), so the refetch is the only path a new
-            fill arrives by. The rows stay — the same reading `market-list.tsx` takes — with the
-            same notice and a way back. */}
+        {/* New fills can arrive even when a failed resync left earlier rows missing. */}
         {view === 'stale' && (
           <Alert.Root status="warning" role="status" data-testid="market-fills-stale" mb="3">
             <Alert.Indicator />

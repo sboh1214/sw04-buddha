@@ -274,7 +274,7 @@ jobs:
     # Mailpit exists for the Playwright e2e alone: every spec signs up and reads the
     # verification link out of Mailpit's HTTP API. The vitest suites never reach it — they
     # replace the MAILER provider with an in-memory mailer (ADR-0022).
-    services:
+    services: &playwright-services
       postgres:
         image: postgres:16
         env:
@@ -479,6 +479,69 @@ jobs:
           path: e2e-summary/
           if-no-files-found: warn
           retention-days: 90
+          overwrite: true
+
+  # An independent runner and test stack. Neither the required matrix nor its
+  # summary depends on this measurement (#431, ADR-0178, ADR-0215 M15-D26).
+  e2e-latency:
+    name: Synthetic book and fill latency
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    services: *playwright-services
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/workflows/setup
+        with:
+          turbo-cache: e2e
+
+      - name: Prepare a fresh local test stack
+        run: |
+          psql postgres://postgres:postgres@localhost:5432/buddha -v ON_ERROR_STOP=1 -f docker/postgres/init/01-roles.sql
+          pnpm db:migrate
+          pnpm turbo run build --filter=api --filter=worker --filter=web
+          pnpm --filter web exec playwright install chromium
+          pnpm db:seed
+
+      - name: Start the production builds on the test runner
+        run: |
+          pnpm --filter api start > "$RUNNER_TEMP/latency-api.log" 2>&1 &
+          pnpm --filter worker start > "$RUNNER_TEMP/latency-worker.log" 2>&1 &
+          pnpm --filter web exec next start --port 3000 > "$RUNNER_TEMP/latency-web.log" 2>&1 &
+          for url in http://localhost:4000/api/health http://localhost:4100/health http://127.0.0.1:8025/readyz http://localhost:3000/; do
+            for _ in $(seq 1 60); do
+              if curl -fs -o /dev/null "$url"; then continue 2; fi
+              sleep 2
+            done
+            echo "::error::Synthetic test stack did not become ready"
+            exit 1
+          done
+          pnpm --filter web exec node e2e/verify-runtime.mjs
+
+      - name: Measure confirmation to visible rows in both viewports
+        run: pnpm --filter web test:e2e:latency
+
+      # The reporter writes only numeric aggregates, the tested commit, and
+      # fixed labels. No raw Playwright output, request data, URLs or server logs.
+      - name: Summarize latency
+        if: ${{ always() }}
+        run: |
+          if [ -f apps/web/latency-results/summary.md ]; then
+            cat apps/web/latency-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '화면 반영 지연 측정을 완료하지 못했습니다.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain latency results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: latency-summary-${{ github.sha }}
+          path: |
+            apps/web/latency-results/summary.json
+            apps/web/latency-results/summary.md
+          retention-days: 90
+          if-no-files-found: error
           overwrite: true
 
   # The main ruleset requires a status check with exactly this name, which was the single job's

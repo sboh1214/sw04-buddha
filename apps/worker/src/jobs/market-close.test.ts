@@ -75,6 +75,7 @@ async function waitForMessages(received: unknown[], count: number, what: string)
 }
 
 const MINUTE_MS = 60_000;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 describe.skipIf(!hasTestInfra)('market.close (integration)', () => {
   let t: TestDb;
@@ -749,7 +750,12 @@ describe.skipIf(!hasTestInfra)('market.close (integration)', () => {
             statusEventId: String(result.statusEventId),
             ts: result.closedAt.toISOString(),
           },
-          { type: 'market:book', marketId, ts: result.closedAt.toISOString() },
+          {
+            type: 'market:book',
+            marketId,
+            ts: result.closedAt.toISOString(),
+            confirmedAt: expect.stringMatching(ISO_INSTANT) as string,
+          },
         ]);
         // No user:position or user:balance: the expiry follows #178's batch cancels (ADR-0113
         // 12-11, ADR-0115 결정 8), though C's sell lock moved; only a resting sell and an owner's
@@ -1015,7 +1021,12 @@ describe.skipIf(!hasTestInfra)('market.close (integration)', () => {
             statusEventId: String(result.statusEventId),
             ts: result.closedAt.toISOString(),
           },
-          { type: 'market:book', marketId, ts: result.closedAt.toISOString() },
+          {
+            type: 'market:book',
+            marketId,
+            ts: result.closedAt.toISOString(),
+            confirmedAt: expect.stringMatching(ISO_INSTANT) as string,
+          },
         ]);
       } finally {
         await quit();
