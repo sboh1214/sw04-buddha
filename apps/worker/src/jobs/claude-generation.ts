@@ -2,6 +2,7 @@ import {
   clockTimestamp,
   enqueueAdminAlert,
   enqueueGenerationFailure,
+  URGENT_DRAFT_VERSION_SUFFIX,
   getReleaseSettings,
   loadSemanticInput,
   loadSeriesPlanInput,
@@ -220,7 +221,7 @@ async function admit(
       input.kind === 'weekly'
         ? WEEKLY_PROMPT_VERSION
         : drafting
-          ? DRAFT_PROMPT_VERSION
+          ? DRAFT_PROMPT_VERSION + (drafting.urgentRequest ? URGENT_DRAFT_VERSION_SUFFIX : '')
           : semantic
             ? SEMANTIC_PROMPT_VERSION
             : task === undefined
@@ -465,9 +466,14 @@ async function run(
       0n,
     );
     if (!budget.fake && (status === 'provider_error' || status === 'invalid_response')) {
-      const refused = reply.status === 'invalid_response' && reply.refused === true;
-      const urgentRequest = drafting?.urgentRequest ?? task?.urgentRequest ?? false;
-      await enqueueGenerationFailure(tx, runId, refused, urgentRequest);
+      const failureReason =
+        reply.status === 'invalid_response' && reply.refused === true
+          ? 'refusal'
+          : drafting && candidate && reply.status === 'succeeded'
+            ? 'draft_rejected'
+            : undefined;
+      const urgentRequest = task?.urgentRequest ?? false;
+      await enqueueGenerationFailure(tx, runId, failureReason, urgentRequest);
     }
   });
   if (task && reply.status === 'succeeded' && reply.classification) {

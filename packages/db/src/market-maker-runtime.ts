@@ -16,6 +16,7 @@ import {
 import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
+import { monitorMakerIncident } from './market-maker-alerts.js';
 import { adminMakerAssetsValidSql } from './market-maker-operation.js';
 import {
   marketMakerRuntime,
@@ -423,23 +424,24 @@ export async function recordMarketMakerRun(tx: Tx, input: RecordMarketMakerRunIn
     const { marketId } = input;
     // A cycle can fail on damaged assets before the audit runs. Leave those
     // incidents to #423 and its list-only policy (ADR-0215 I-11).
-    const [market] = await tx
-      .select({
-        active: sql<boolean>`${markets.status} IN ('open', 'paused') AND ${markets.closeAt} > ${now}`,
-        held: ledgerHeldMarketSql(markets.id),
-        valid: adminMakerAssetsValidSql(marketId),
-      })
-      .from(markets)
-      .where(eq(markets.id, marketId));
-    if (market?.active && !market.held && market.valid) {
+    await monitorMakerIncident(tx, async (savepoint) => {
+      const [market] = await savepoint
+        .select({
+          active: sql<boolean>`${markets.status} IN ('open', 'paused') AND ${markets.closeAt} > ${now}`,
+          held: ledgerHeldMarketSql(sql`${marketId}::uuid`),
+          valid: adminMakerAssetsValidSql(marketId),
+        })
+        .from(markets)
+        .where(eq(markets.id, marketId));
+      if (!market?.active || market.held || !market.valid) return;
       const runId = run!.id;
-      await enqueueAdminAlert(tx, {
+      await enqueueAdminAlert(savepoint, {
         type: 'market_maker_fault',
         eventKey: `market:${marketId}:run:${runId}`,
         urgency: 'urgent',
         params: { marketId, runId, reason: stopping ? 'retry_exhausted' : 'execution_failed' },
       });
-    }
+    });
   }
   return { runtime: runtime!, run: run!, stale: false };
 }

@@ -229,20 +229,28 @@ export async function finishIssueDraft(
   return true;
 }
 
-// #450. Called once when a real run settles, including the recovery path.
-// An urgent request attaches its results *after* drafting. That worker passes
-// its urgency explicitly. Scheduled drafts can also be urgent by issue grade.
+// #450. The version distinguishes an urgent dispatch from a scheduled one
+// even when both are manual replacements. Both use the same draft template.
+export const URGENT_DRAFT_VERSION_SUFFIX = '-urgent';
+
+// Called once when a real run settles, including the recovery path. Urgent
+// requests attach issue results only after drafting, possibly after a crash.
 // An outbox failure must never undo known usage or reopen an attempted draft.
 export async function enqueueGenerationFailure(
   tx: Tx,
   runId: string,
-  refused = false,
+  failureReason?: 'refusal' | 'draft_rejected',
   urgentRequest = false,
 ): Promise<void> {
   try {
     await tx.transaction(async (savepoint) => {
       const [receipt] = await savepoint
-        .select({ kind: claudeRuns.kind, status: claudeRuns.status, issueId: attempts.issueId })
+        .select({
+          kind: claudeRuns.kind,
+          status: claudeRuns.status,
+          promptVersion: claudeRuns.promptVersion,
+          issueId: attempts.issueId,
+        })
         .from(claudeRuns)
         .leftJoin(attempts, eq(attempts.runId, claudeRuns.id))
         .where(and(eq(claudeRuns.id, runId), eq(claudeRuns.fake, false)));
@@ -251,8 +259,9 @@ export async function enqueueGenerationFailure(
       if (status !== 'provider_error' && status !== 'invalid_response') return;
       const urgent =
         urgentRequest ||
+        (kind === 'draft' && receipt.promptVersion.endsWith(URGENT_DRAFT_VERSION_SUFFIX)) ||
         (issueId !== null && (await readIssueQueue(savepoint, issueId))[0]?.urgent === true);
-      const reason = refused && status === 'invalid_response' ? 'refusal' : status;
+      const reason = status === 'invalid_response' ? (failureReason ?? status) : status;
       await enqueueAdminAlert(savepoint, {
         type: reason === 'refusal' ? 'generation_refused' : 'generation_failed',
         eventKey: `claude:${runId}`,

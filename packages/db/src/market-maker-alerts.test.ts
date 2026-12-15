@@ -3,8 +3,10 @@ import {
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as outbox from './admin-alerts.js';
 import { adminAlertRecipientIds } from './admin-alerts.js';
+import * as operation from './market-maker-operation.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
@@ -20,11 +22,20 @@ import {
   adminAlerts,
   adminAlertDeliveries,
   marketMakerProtectionEvents as events,
+  marketMakerRuns,
+  orders,
+  reconciliationHolds,
+  reconciliationResults,
 } from './schema/index.js';
-import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
+import {
+  createMarketPause,
+  createOpenedMarket,
+  createUser,
+  setReleaseSetting,
+} from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { damageActualCoinForTest } from './test/ledger.js';
-import { openOrderIntake, passMarketClose, tradeOnce } from './test/orders.js';
+import { openOrderIntake, passMarketClose, placeTestOrder, tradeOnce } from './test/orders.js';
 
 describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
   let t: TestDb;
@@ -167,6 +178,107 @@ describe.skipIf(!hasTestDb())('maker incident outbox (#450)', () => {
   } as const;
   const fail = (input: Awaited<ReturnType<typeof context>>, retryExhausted = false) =>
     t.db.transaction((tx) => recordMarketMakerRun(tx, { ...input, ...error, retryExhausted }));
+
+  it.each(['protection', 'stop', 'monitoring query'])(
+    'preserves %s evidence when PostgreSQL aborts alert work',
+    async (mode) => {
+      const marketId = await open();
+      const attempt = await context(marketId);
+      const emit = outbox.enqueueAdminAlert;
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const fault =
+        mode === 'monitoring query'
+          ? vi.spyOn(operation, 'adminMakerAssetsValidSql').mockReturnValueOnce(sql<boolean>`1/0=0`)
+          : vi.spyOn(outbox, 'enqueueAdminAlert').mockImplementationOnce(async (tx, input) => {
+              const alert = await emit(tx, input);
+              // Fail the PostgreSQL transaction *after* the outbox insert.
+              await tx.execute(sql`SELECT 1/0`);
+              return alert;
+            });
+      try {
+        if (mode === 'protection') {
+          const risk = await readMarketMakerRiskSnapshot(t.db, marketId);
+          if (risk.kind !== 'ready') throw new Error(risk.reason);
+          const placed = await placeTestOrder(t.db, {
+            marketId,
+            ownerId: risk.ownerId,
+            limitPriceCoin: 42,
+            qty: 1,
+          });
+          if (placed.kind !== 'placed') throw new Error(placed.kind);
+          expect(await protect(marketId)).toMatchObject({
+            outcome: 'entered',
+            cancelledOrderIds: [placed.order.id],
+          });
+          expect(await entries()).toMatchObject([{ marketId, state: 'protected' }]);
+          expect(await t.db.select().from(orders)).toMatchObject([
+            { id: placed.order.id, status: 'cancelled' },
+          ]);
+          expect((await context(marketId)).generation).toBeGreaterThan(attempt.generation);
+        } else {
+          await fail(attempt, true);
+          expect(await readMarketMakerRuntime(t.db, marketId)).toMatchObject({
+            desiredEnabled: false,
+            state: 'stopped',
+            reason: 'retry_exhausted',
+          });
+          expect(await t.db.select().from(marketMakerRuns)).toMatchObject([
+            { marketId, outcome: 'error', reason: 'retry_exhausted' },
+          ]);
+        }
+        expect(fault).toHaveBeenCalledOnce();
+        expect(warning).toHaveBeenCalledExactlyOnceWith('Market maker alert could not be recorded');
+        expect(await alerts()).toEqual([]);
+        expect(await t.db.select().from(adminAlertDeliveries)).toEqual([]);
+      } finally {
+        fault.mockRestore();
+        warning.mockRestore();
+      }
+    },
+  );
+
+  it.each(['ledger_failure', 'hold'])(
+    'suppresses faults on a %s with valid assets, leaving another market unaffected',
+    async (mode) => {
+      const marketId = await open();
+      const other = await open();
+      if (mode === 'ledger_failure') {
+        await createMarketPause(t.db, { marketId, reason: 'ledger_failure', by: adminId });
+      } else {
+        const target = { marketId, scope: 'market', targetKey: 'market:' + marketId } as const;
+        const at = new Date();
+        const [failure] = await t.db
+          .insert(reconciliationResults)
+          .values({
+            ...target,
+            source: 'manual',
+            passed: false,
+            checkedAt: at,
+            ledgerCursor: 0,
+            findings: [{ code: 'account_balance', expected: '1', actual: '0' }],
+            facts: {},
+          })
+          .returning();
+        await t.db.insert(reconciliationHolds).values({
+          ...target,
+          failureResultId: failure!.id,
+          startedAt: at,
+        });
+      }
+      const { rows } = await t.db.execute<{ valid: boolean }>(
+        sql`SELECT ${operation.adminMakerAssetsValidSql(marketId)} AS valid`,
+      );
+      expect(rows[0]?.valid).toBe(true);
+      const failed = await context(marketId);
+      await fail(failed);
+      await fail(failed, true);
+      expect(await alerts()).toEqual([]);
+      expect((await readMarketMakerRuntime(t.db, marketId))?.desiredEnabled).toBe(false);
+      const visible = await fail(await context(other));
+      await checkFaults(other, [[visible!.run.id, 'execution_failed']]);
+    },
+  );
+
   async function checkFaults(marketId: string, expected: [string, string][]) {
     const actual = await alerts();
     expect(actual).toHaveLength(expected.length);

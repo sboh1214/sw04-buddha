@@ -3890,6 +3890,7 @@ export const copy = {
   adminAlertsWeeklyPlans: '주간 편성안',
   adminAlertsProviderError: 'Claude 요청을 완료하지 못했습니다.',
   adminAlertsInvalidResponse: 'Claude 응답이 예상한 형식과 맞지 않습니다.',
+  adminAlertsDraftRejected: '응답을 받은 뒤 초안 저장 조건을 충족하지 못했습니다.',
   adminAlertsClaudeBudget: 'Claude 비용 상한',
   adminAlertsClaudeDaily: '하루 비용 상한',
   adminAlertsClaudeMonthly: '월 비용 상한',

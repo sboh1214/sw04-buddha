@@ -1,7 +1,8 @@
 import { clockTimestamp, schema } from '@buddha/db';
 import { connectTestDb, createUser, hasTestDb, type TestDb } from '@buddha/db/test';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scanSourceAlerts } from './source-alerts.js';
 
 const {
@@ -197,6 +198,81 @@ describe.skipIf(!hasTestDb())('source incident scan (#450)', () => {
     expect(await scan()).toBe(0);
     expect((await alerts()).map((a) => a.params)).toEqual(
       Array(2).fill({ sourceId, reason: 'stale' }),
+    );
+  });
+
+  it('checks a year-long interval in pages and never sorts unchanged history again', async () => {
+    const sourceId = await source('yearly', {
+      expectedIntervalMinutes: 366 * 24 * 60,
+      createdAt: ago(610000),
+      updatedAt: ago(600000),
+    });
+    const id = await item(sourceId, 'annual');
+    await run(sourceId, 580000, 'succeeded', id);
+    // All 300 responses inside the interval repeat the unchanged item.
+    await t.asOwner(
+      `WITH responses AS (
+        INSERT INTO collection_runs (source_id, origin, status, item_count, created_at)
+        SELECT $1, 'source', 'succeeded', 1, $2::timestamptz - n * interval '15 minutes'
+        FROM generate_series(1,300) n RETURNING id
+      ) INSERT INTO collection_observations(run_id,item_id,fingerprint)
+        SELECT id, $3, repeat('a',64) FROM responses`,
+      [sourceId, now, id],
+    );
+
+    const queries = vi.spyOn(PgDialect.prototype, 'sqlToQuery');
+    const observationReads = () =>
+      queries.mock.results.filter(
+        (result) =>
+          result.type === 'return' && result.value.sql.includes('collection_observations'),
+      );
+    try {
+      expect(await scan()).toBe(1);
+      expect(observationReads()).toHaveLength(3);
+      queries.mockClear();
+      expect(await scan()).toBe(0);
+      expect(observationReads()).toHaveLength(0);
+      await run(sourceId, 12, 'succeeded', id);
+      queries.mockClear();
+      expect(await scan()).toBe(0);
+      expect(observationReads()).toHaveLength(1);
+    } finally {
+      queries.mockRestore();
+    }
+  });
+
+  it('rechecks a suffix when an older transaction commits behind a cached successful replay', async () => {
+    const sourceId = await source('late');
+    const itemId = await item(sourceId, 'late');
+    await run(sourceId, 150, 'succeeded', itemId);
+    await t.db.transaction(async (tx) => {
+      const [late] = await tx
+        .insert(collectionRuns)
+        .values({
+          sourceId,
+          origin: 'source',
+          status: 'succeeded',
+          itemCount: 1,
+          createdAt: ago(75),
+        })
+        .returning();
+      await tx.insert(collectionObservations).values({
+        runId: late!.id,
+        itemId,
+        fingerprint: 'b'.repeat(64),
+      });
+      await run(sourceId, 20, 'succeeded', itemId);
+      expect(await scan()).toBe(1);
+    });
+    // The 20-minute-old observation is now a real change from b back to a.
+    expect(await scan()).toBe(0);
+    await failures(sourceId, 10, 8, 6);
+    expect(await scan()).toBe(1);
+    expect((await alerts()).map((a) => a.params)).toEqual(
+      expect.arrayContaining([
+        { sourceId, reason: 'stale' },
+        { sourceId, reason: 'failures' },
+      ]),
     );
   });
 
