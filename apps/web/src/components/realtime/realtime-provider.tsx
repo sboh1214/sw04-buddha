@@ -384,8 +384,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    */
   const bootstrapped = useRef(false);
   const missedFirstConnect = useRef(false);
+  const firstConnectStartedAt = useRef<number | null>(null);
 
   useEffect(() => {
+    // Active books can already be loading while the session is unresolved.
+    // Include that wait even if the eventual socket handshake is quick.
+    firstConnectStartedAt.current ??= performance.now();
+    const startedAt = firstConnectStartedAt.current;
     // Never open an anonymous handshake first: the gateway reads the cookie ONCE, at the
     // handshake, so a socket opened before better-auth answered would never join `user:<id>`
     // and the balance chip would stay silent for the life of that connection. For the same
@@ -399,7 +404,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // A socket rebuilt for another account: its first connect resnapshots (the tab's is not its
     // first), so `online` leaves those keys to it until then (`setResnapshotOwed`).
     if (bootstrapped.current) setResnapshotOwed(queryClient, snapshotKeys);
-    const startedAt = performance.now();
     const socket = io(`${API_URL}${REALTIME_NAMESPACE}`, {
       withCredentials: true,
       // websocket first, polling only as the fallback: the upgrade dance costs a round trip
@@ -711,7 +715,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       rooms.resubscribe();
       if (bootstrapped.current) resnapshot();
       else {
-        // A failed or long handshake can miss a whole book refresh window.
+        // Session resolution and the handshake can miss a whole book refresh window.
         // Repair just active depth before enabling actionable guidance. No
         // first-connect invalidation or extra read for a normal bootstrap.
         const delayed =

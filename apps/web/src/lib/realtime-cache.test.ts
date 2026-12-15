@@ -1683,6 +1683,13 @@ describe('the realtime provider’s resnapshot debt (ADR-0142 결정 2-21)', () 
   };
   const effect = source.slice(source.indexOf('  useEffect(() => {'));
 
+  it('starts the first connection clock before waiting for the session and never restarts it', () => {
+    const start = effect.indexOf('firstConnectStartedAt.current ??= performance.now();');
+    expect(start).toBeGreaterThan(-1);
+    expect(start).toBeLessThan(effect.indexOf('if (identity === undefined) return;'));
+    expect(effect).toContain('const startedAt = firstConnectStartedAt.current;');
+  });
+
   it('handles missed first attempts separately from a reconnect and before enabling guidance', () => {
     expect(socketHandler('connect_error')).toContain('missedFirstConnect.current = true');
     const connect = socketHandler('connect');

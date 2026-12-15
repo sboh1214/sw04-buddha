@@ -305,7 +305,7 @@ export function OrderPanelProvider({
   // sheet starts no `/book` read of its own (`refetchOnMount: 'always'`, ADR-0138).
   const bookQuery = useOrderBook(marketId);
   const book = bookQuery.data;
-  const bookHintReady = useBookHintReady(queryClient, marketId, market, bookQuery);
+  const bookHintReady = useBookHintReady(queryClient, marketId, market, bookQuery, marketPending);
   const meQuery = useMe();
   const me = member ? meQuery.data : undefined;
   // D13 (결정 2-11·2-26): the restriction of the account on screen, under its id, and its end on

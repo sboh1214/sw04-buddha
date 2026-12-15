@@ -354,6 +354,37 @@ describe('public liquidity guidance (#461)', () => {
       expect(byTestId(html, id)).toBeUndefined();
   });
 
+  it('keeps both hints off when the book recovers before the market, including deferred hydration', async () => {
+    const client = new QueryClient();
+    const market = { id: ID, status: 'open' } as const;
+    const key = marketKey(ID);
+    client.setQueryData(key, market);
+    let finish!: () => void;
+    const reading = client.fetchQuery({
+      queryKey: key,
+      queryFn: () =>
+        new Promise<typeof market>((resolve) => {
+          finish = () => resolve(market);
+        }),
+    });
+    const recovered = { status: 'success', fetchStatus: 'idle', data: oneSided } as const;
+    const hint = (pending: boolean) => bookHintFresh(client, ID, market, recovered, pending);
+    try {
+      expect(client.getQueryState(key)).toMatchObject({
+        status: 'success',
+        fetchStatus: 'fetching',
+      });
+      expect(hint(true)).toBe(false);
+      expect(hint(false)).toBe(false);
+      finish();
+      await reading;
+      expect(hint(true)).toBe(false);
+      expect(hint(false)).toBe(true);
+    } finally {
+      client.clear();
+    }
+  });
+
   it('accepts a full socket snapshot after a failed refresh despite retained failureCount', async () => {
     const client = getQueryClient();
     const market = { id: ID, status: 'open' } as const;
@@ -368,14 +399,14 @@ describe('public liquidity guidance (#461)', () => {
     const hint = () => {
       const current = query.getCurrentResult();
       return byTestId(
-        draw(current.data, { active: bookHintFresh(client, ID, market, current) }),
+        draw(current.data, { active: bookHintFresh(client, ID, market, current, false) }),
         id,
       );
     };
     try {
       const failed = await query.refetch();
       expect(failed.isRefetchError).toBe(true);
-      expect(bookHintFresh(client, ID, market, failed)).toBe(false);
+      expect(bookHintFresh(client, ID, market, failed, false)).toBe(false);
       const ts = '2026-09-07T00:00:00.002Z';
       applyBookSnapshot(client, {
         type: 'market:book',

@@ -19,7 +19,7 @@ import { formatCoin, isPreCloseMarketStatus, parseCoinAmount } from '@buddha/sha
 import { useQueryClient } from '@tanstack/react-query';
 import type { Route } from 'next';
 import NextLink from 'next/link';
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { SummaryFacts } from '@/components/market/core-rules';
 import { JudgingSource } from '@/components/market/market-judging-record';
 import { MarketTimeline } from '@/components/market/market-timeline';
@@ -48,7 +48,7 @@ import { useMarketSocket } from '@/hooks/use-market-socket';
 import { useCategories, useMarket, useMarketBaselineRefresh } from '@/hooks/use-markets';
 import { useRecordMarketVisit } from '@/hooks/use-record-market-visit';
 import { type Market } from '@/lib/api';
-import { cardMarketPending } from '@/lib/card-order-intent';
+import { marketReadiness } from '@/lib/card-order-intent';
 import { CATEGORY_TRAIL_SEPARATOR, categoryBreadcrumb } from '@/lib/category-label';
 import { disputePath } from '@/lib/disputes';
 import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
@@ -188,7 +188,12 @@ export function MarketDetail({
   // the 매수 bar and an open sheet away with it (ADR-0048).
   const orderArea = showsOrderArea(data?.status);
 
-  const marketPending = cardMarketPending(market, marketSeedUpdatedAt);
+  const [acceptedSeed, setAcceptedSeed] = useState(
+    () => marketReadiness(market, marketId, marketSeedUpdatedAt).acceptedSeed,
+  );
+  const readiness = marketReadiness(market, marketId, marketSeedUpdatedAt, acceptedSeed);
+  if (readiness.acceptedSeed !== acceptedSeed) setAcceptedSeed(readiness.acceptedSeed);
+  const marketPending = readiness.pending;
   const resultFirst = data?.status === 'provisional' || data?.status === 'settled';
   const notice = data && (
     <StatusNotice

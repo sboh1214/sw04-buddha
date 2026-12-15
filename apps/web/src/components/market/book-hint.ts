@@ -30,12 +30,18 @@ export function bookHintFresh(
   marketId: string,
   market: Pick<Market, 'id' | 'status' | 'publicReadRejected'> | undefined,
   query: Pick<UseQueryResult<OrderBook>, 'status' | 'fetchStatus' | 'data'>,
+  marketPending: boolean,
 ) {
+  // A reconnect refreshes the market and the book independently. The cache
+  // may start fetching before the detail observer has rendered that change.
+  const detail = client.getQueryState(marketKey(marketId));
   return (
+    !marketPending &&
     market?.status === 'open' &&
     !market.publicReadRejected &&
     market.id === marketId &&
-    client.getQueryState(marketKey(marketId))?.status === 'success' &&
+    detail?.status === 'success' &&
+    detail.fetchStatus === 'idle' &&
     query.status === 'success' &&
     query.fetchStatus === 'idle' &&
     query.data?.marketId === marketId &&
@@ -49,6 +55,7 @@ export function useBookHintReady(
   marketId: string,
   market: Market | undefined,
   query: UseQueryResult<OrderBook>,
+  marketPending: boolean,
 ) {
   const connected = useLiveConnection() !== null;
   const subscribe = useCallback(
@@ -69,5 +76,5 @@ export function useBookHintReady(
     () => bookHintActive(client, marketId, connected),
     () => false,
   );
-  return active && bookHintFresh(client, marketId, market, query);
+  return active && bookHintFresh(client, marketId, market, query, marketPending);
 }
