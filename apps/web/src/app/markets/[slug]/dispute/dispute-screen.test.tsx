@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
 import { type Market, type Me, type MyDispute, type MyMarketDispute } from '@/lib/api';
@@ -72,6 +72,13 @@ const provisional: Market = {
 };
 
 const ACCOUNT = { id: 'b7c9a1d2-6f34-4e58-9b0a-2d1e5f8c7a46' } as Me;
+const session = { id: ACCOUNT.id as string | null };
+vi.mock('@/lib/use-session', () => ({
+  useSession: () => ({
+    data: session.id ? { user: { id: session.id } } : null,
+    isPending: false,
+  }),
+}));
 
 const own: MyDispute = {
   id: 'd1b07384-d9a0-4c9b-8e2f-2d1c0f8a4b11',
@@ -94,13 +101,13 @@ const own: MyDispute = {
   retractable: false,
 };
 
-const drawn = (market: Market, standing?: MyMarketDispute) =>
+const drawn = (market: Market, standing?: Omit<MyMarketDispute, 'accountId'>, owner = ACCOUNT.id) =>
   renderWithQueries(<DisputeScreen marketId={MARKET_ID} />, [
     [marketKey(MARKET_ID), market],
     [ME_QUERY_KEY, ACCOUNT],
     ...(standing === undefined
       ? []
-      : [[myMarketDisputeKey(MARKET_ID, ACCOUNT.id), standing] as const]),
+      : [[myMarketDisputeKey(MARKET_ID, ACCOUNT.id), { ...standing, accountId: owner }] as const]),
   ]);
 
 /** No price, volume, count or holding of the market (N03 §5: a dispute argues the source). */
@@ -130,6 +137,29 @@ const expectNoMarketSignal = (html: string) => {
  * lib/disputes.ts' (disputes.test.ts); the e2e (dispute.spec.ts) drives the screen.
  */
 describe('DisputeScreen', () => {
+  it('hides the dispute and its actions when the session, profile or standing no longer agree', () => {
+    const standing = { eligibility: 'duplicate', judgementVersion: 1, dispute: own } as const;
+    const wrong = drawn(provisional, standing, 'another');
+    expect(wrong).not.toContain(own.reason);
+    expect(byTestId(wrong, 'dispute-standing-failed')).toBeDefined();
+    try {
+      for (const id of ['another', null]) {
+        session.id = id;
+        const html = drawn(provisional, standing);
+        expect(html).not.toContain(own.reason);
+        expect(byTestId(html, 'dispute-standing-pending')).toBeDefined();
+        expect(
+          byTestId(
+            drawn(provisional, { ...standing, eligibility: 'eligible', dispute: null }),
+            'dispute-form',
+          ),
+        ).toBeUndefined();
+      }
+    } finally {
+      session.id = ACCOUNT.id;
+    }
+  });
+
   it('draws the market with its 잠정 결과 and 이의 기한, and the privacy note', () => {
     const html = drawn(provisional, { eligibility: 'no_fill', judgementVersion: 1, dispute: null });
     expect(byTestId(html, 'dispute-market-link')?.attributes.href).toBe('/markets/first-snow');
