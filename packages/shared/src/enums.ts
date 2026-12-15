@@ -961,6 +961,8 @@ export const ADMIN_ACTION_TYPES = [
   /** Issue review and separate clearance to send articles from this feed to Claude (#439). */
   'issue_promote',
   'issue_stage_set',
+  'issue_urgent_request',
+  'issue_question_dismiss',
   'source_article_approve',
   'source_article_revoke',
   'payment_refund',

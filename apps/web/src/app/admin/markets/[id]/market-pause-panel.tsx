@@ -14,6 +14,7 @@ import NextLink from 'next/link';
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { copy } from '@/copy';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
+import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_PAUSE_ANCHOR } from '@/lib/admin-operations';
 import { type AdminMarket, type AdminMarketPause } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { type EventRow, PAUSE_REASON_LABEL, PAUSE_REVIEW_RESULT_LABEL } from '@/lib/market-admin';
@@ -140,7 +141,12 @@ export function PausePanelBody({
 }) {
   const current = currentPause(market);
   return (
-    <Card.Root data-testid="market-pause" data-status={market.status}>
+    <Card.Root
+      id={MARKET_PAUSE_ANCHOR}
+      scrollMarginTop={ANCHOR_SCROLL_MARGIN_TOP}
+      data-testid="market-pause"
+      data-status={market.status}
+    >
       <Card.Header>
         <Stack gap="1">
           <Text

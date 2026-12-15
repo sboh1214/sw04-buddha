@@ -10,6 +10,7 @@ import {
   feedUrlAllowed,
   feedUrlCarriesCredential,
   feedUrlOnDomain,
+  hasAccessParameters,
   isFeedCredentialParam,
   normalizeSourceDomain,
 } from './allowed-sources.js';
@@ -46,25 +47,6 @@ function assertUnicast({ address, family }: LookupAddress): void {
   if (ip.range() !== 'unicast' || (ip instanceof ipaddr.IPv6 && !ip.match(GLOBAL_V6))) {
     throw new CollectionError('unsafe_url');
   }
-}
-
-// Reject temporary credentials instead of stripping them and recording a different resource.
-// Session ids also travel as path parameters (e.g. servlet URL rewriting). Inspect the
-// decoded separators as well as the decoded field names before the first request or insert.
-function hasAccessParameters(decoded: string): boolean {
-  for (const part of decoded.split(/[?&;/#]/)) {
-    const equals = part.indexOf('=');
-    if (equals < 1) continue;
-    const key = part.slice(0, equals).toLowerCase().replace(/[-_.]/g, '');
-    if (
-      isFeedCredentialParam(key) ||
-      /^(?:(?:xamz|xgoog)?(?:signature|credential)|sig|keypairid|googleaccessid|awsaccesskeyid|authorization|auth|(?:j|aspnet|aspnetcore)?session(?:id)?|(?:php)?sessid|sid)$/.test(
-        key,
-      )
-    )
-      return true;
-  }
-  return false;
 }
 
 /** The same checks apply to the original link, every redirect and every article in a feed. */

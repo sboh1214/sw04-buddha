@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  expireUrgentRequests,
   readDraftQueue,
   recoverAbandonedDrafts,
   getReleaseSetting,
@@ -19,17 +20,17 @@ import { triageArchived, triageItem, type ClassifierConfig } from './triage.js';
 
 const MINUTE = 60_000;
 const KST = 9 * 60 * MINUTE;
-const FANOUT = 4;
+export const FANOUT = 4;
 const CLASSIFIERS = 2;
 const MAX_WAITING = 128;
-const MAX_WAITING_BYTES = 8 * 1024 * 1024;
+export const MAX_WAITING_BYTES = 8 * 1024 * 1024;
 type Mode = 'general' | 'archive';
 type Evidence = NonNullable<Parameters<typeof triageItem>[2]>;
 
 // Keep a bounded, short-lived set of approved observations until classification
 // and all other feeds have finished. In particular the second independent
 // source, a promotion or a new KST day may make an older item eligible.
-function draftingPool(
+export function draftingPool(
   db: Db,
   enabled: boolean,
   active: () => boolean,
@@ -78,7 +79,9 @@ function draftingPool(
     waiting.sort((a, b) => a.round - b.round || a.rank - b.rank);
     waiting.splice(MAX_WAITING);
   }
-  async function finish() {
+  async function finish(
+    report?: (issueId: string, result: Awaited<ReturnType<typeof runIssueDraft>>) => void,
+  ) {
     if (!waiting.length || !active()) return;
     const { collectedItems: items, issueEvidence: links } = schema;
     const rows = await db
@@ -136,6 +139,7 @@ function draftingPool(
           },
           active,
         );
+        report?.(issue.id, result);
         if (result.status === 'budget_blocked') return;
         if (result.status === 'deferred') {
           if (result.scope === 'scan') return;
@@ -162,6 +166,12 @@ function activeSlot(scheduledAt: Date, now: number): Mode | undefined {
   if (hour < 8) return !minute && age < 60 * MINUTE ? 'archive' : undefined;
   if (hour === 23) return !minute && age < MINUTE ? 'general' : undefined;
   return minute % 15 === 0 && age < 15 * MINUTE ? 'general' : undefined;
+}
+
+/** Use the same 23:00 final minute for a new urgent request and an ordinary scan. */
+export function generalCollectionOpen(now: number) {
+  const interval = 15 * MINUTE;
+  return activeSlot(new Date(Math.floor(now / interval) * interval), now) === 'general';
 }
 
 function eligible(mode: Mode, source: CollectionSource) {
@@ -240,7 +250,7 @@ function classificationPool(db: Db, active: () => boolean) {
   return { submit, finish };
 }
 
-const fold = (value: string) =>
+export const fold = (value: string) =>
   value.normalize('NFKC').toLowerCase().replaceAll(/\s+/gu, ' ').trim();
 
 function matcher(keywords: CollectionKeyword[]) {
@@ -261,6 +271,20 @@ function matcher(keywords: CollectionKeyword[]) {
   };
 }
 
+export function readFeedApprovals(db: Pick<Db, 'select'>) {
+  const { sourceArticleApprovals: reviews } = schema;
+  return db
+    .select({ id: reviews.id, sourceId: reviews.sourceId, feedUrl: reviews.feedUrl })
+    .from(reviews);
+}
+
+export async function draftsEnabled(db: Db, options: ClassifierConfig) {
+  return (
+    !!(options.fake || options.apiKey?.trim()) &&
+    (await getReleaseSetting(db, RELEASE_SETTINGS, CLAUDE_DAILY_DRAFT_LIMIT)).status === 'approved'
+  );
+}
+
 /** No article, address, key, keyword or raw error goes back into the queue. */
 export async function runScheduledCollection(
   db: Db,
@@ -277,21 +301,13 @@ export async function runScheduledCollection(
   }
 
   try {
+    await expireUrgentRequests(db);
     if (mode === 'general') await recoverAbandonedDrafts(db);
     const { targets, keywords, reviews } = await db.transaction(
       async (tx) => ({
         targets: (await readCollectionSources(tx)).filter((source) => eligible(mode, source)),
         keywords: mode === 'general' ? await readCollectionKeywords(tx) : [],
-        reviews:
-          mode === 'general'
-            ? await tx
-                .select({
-                  id: schema.sourceArticleApprovals.id,
-                  sourceId: schema.sourceArticleApprovals.sourceId,
-                  feedUrl: schema.sourceArticleApprovals.feedUrl,
-                })
-                .from(schema.sourceArticleApprovals)
-            : [],
+        reviews: mode === 'general' ? await readFeedApprovals(tx) : [],
       }),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -310,12 +326,7 @@ export async function runScheduledCollection(
     const allowed = (source: CollectionSource) =>
       activeSlot(scheduledAt, Date.now()) === mode && eligible(mode, source);
     const pool = classificationPool(db, active);
-    const enabled =
-      mode === 'general' &&
-      reviews.length > 0 &&
-      !!(options.fake || options.apiKey?.trim()) &&
-      (await getReleaseSetting(db, RELEASE_SETTINGS, CLAUDE_DAILY_DRAFT_LIMIT)).status ===
-        'approved';
+    const enabled = mode === 'general' && reviews.length > 0 && (await draftsEnabled(db, options));
     const slot = mode === 'general' ? generalSlot(scheduledAt) : 0;
     const drafts = draftingPool(db, enabled, active, slot, targets.length);
     const first = slot % targets.length;

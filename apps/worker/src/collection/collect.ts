@@ -170,7 +170,7 @@ async function lockCategory(tx: Tx, id: number) {
 
 async function collect(
   db: Db,
-  input: SourceRequest | { link: string },
+  input: SourceRequest | { link: string; active?: () => boolean },
   use?: UseEvidence,
 ): Promise<Outcome> {
   const target: Source =
@@ -186,9 +186,13 @@ async function collect(
     return record(db, target, 'failed', reason);
   }
 
-  // No connection is held over the network. Recheck a source after I/O, before retaining data.
+  // No connection is held over the network. Recheck after I/O, before retaining data.
   const saved = await db
     .transaction(async (tx) => {
+      // Do not persist a manual observation if its request already expired.
+      if ('link' in input && input.active && !input.active()) {
+        return { result: await record(tx, target, 'disabled'), items: [] };
+      }
       if ('source' in input) {
         const original = input.source;
         await tx
@@ -328,6 +332,7 @@ export async function collectEmergencyLink(
   db: Db,
   link: string,
   use?: UseEvidence,
+  active?: () => boolean,
 ): Promise<Outcome> {
-  return collect(db, { link }, use);
+  return collect(db, { link, active }, use);
 }

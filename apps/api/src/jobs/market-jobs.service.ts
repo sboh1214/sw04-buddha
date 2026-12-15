@@ -11,6 +11,9 @@ import {
   type JobName,
   type MarketJobData,
   type QueueName,
+  urgentIssueJobDataSchema,
+  urgentIssueJobId,
+  type UrgentIssueJobData,
 } from '@buddha/shared';
 import { Queue, type JobsOptions } from 'bullmq';
 import { type Redis } from 'ioredis';
@@ -114,8 +117,14 @@ export class MarketJobs implements OnApplicationShutdown {
   private readonly queue: Queue<MarketJobData, unknown, JobName>;
   private readonly makerQueue: Queue<MarketMakerJobData, unknown, JobName>;
   private readonly generationQueue: Queue<ClaudeGenerationJobData, unknown, JobName>;
+  private readonly urgentQueue: Queue<UrgentIssueJobData, unknown, JobName>;
 
   constructor(@Inject(REDIS_QUEUE) redis: Redis) {
+    this.urgentQueue = new Queue<UrgentIssueJobData, unknown, JobName>('urgent', {
+      connection: redis,
+      skipVersionCheck: true,
+    });
+    this.urgentQueue.on('error', () => this.logger.warn('urgent queue unavailable'));
     this.generationQueue = new Queue<ClaudeGenerationJobData, unknown, JobName>('generation', {
       connection: redis,
       skipVersionCheck: true,
@@ -207,6 +216,27 @@ export class MarketJobs implements OnApplicationShutdown {
       disputeDeadline,
       now,
     );
+  }
+
+  // The worker claims the committed request once. Even an add that takes effect
+  // after the timeout cannot execute a request already marked failed by the API.
+  async enqueueUrgentIssue(requestId: string): Promise<void> {
+    const parsed = urgentIssueJobDataSchema.safeParse({ requestId });
+    if (!parsed.success) throw new Error('Invalid urgent request ID');
+    const jobId = urgentIssueJobId(parsed.data.requestId);
+    try {
+      await bounded(
+        this.urgentQueue.add(JOB_NAMES.urgentIssue, parsed.data, {
+          jobId,
+          attempts: 1,
+          removeOnComplete: true,
+          removeOnFail: true,
+        }),
+        'queue urgent issue',
+      );
+    } catch {
+      throw new Error('Could not enqueue urgent issue');
+    }
   }
 
   // No automatic scan or retries. Report enqueue failures so the admin can explicitly
@@ -304,6 +334,11 @@ export class MarketJobs implements OnApplicationShutdown {
   // open) and RedisModule closes it afterwards — this module imports that one, so Nest runs
   // this hook first.
   async onApplicationShutdown(): Promise<void> {
-    await Promise.all([this.queue.close(), this.makerQueue.close(), this.generationQueue.close()]);
+    await Promise.all([
+      this.queue.close(),
+      this.makerQueue.close(),
+      this.generationQueue.close(),
+      this.urgentQueue.close(),
+    ]);
   }
 }

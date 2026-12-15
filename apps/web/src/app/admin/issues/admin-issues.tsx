@@ -10,6 +10,7 @@ import {
   Heading,
   HStack,
   Link,
+  NativeSelect,
   Skeleton,
   Stack,
   Text,
@@ -20,6 +21,9 @@ import {
   ISSUE_EVIDENCE_LIMIT,
   ISSUE_PAGE_SIZE,
   promoteIssueBodySchema,
+  uuidParamSchema,
+  type AdminIssueDetail,
+  type AdminIssueQueue,
   type FeedReview,
   type IssueSummary,
 } from '@buddha/shared';
@@ -34,35 +38,78 @@ import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import {
   ISSUE_GRADE_LABEL,
+  ISSUE_STAGE_LABEL,
   type IssueAction,
   type IssueRequest,
   actionIsCurrent,
   classificationLabel,
   evidenceHref,
+  issueDetailKey,
+  issueDetailPath,
   issueFailure,
   issueQueueKey,
   issueRequest,
   mayPromote,
   reviewableFeed,
 } from '@/lib/admin-issues';
-import { adminMarketPath } from '@/lib/admin-operations';
+import {
+  MARKET_PAUSE_ANCHOR,
+  MARKET_JUDGEMENT_ANCHOR,
+  adminMarketIssuePath,
+  adminMarketPath,
+} from '@/lib/admin-operations';
 import { ApiError, api, isApiError, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { marketReviewScreenPath } from '@/lib/market-review';
+import {
+  IssueRequestHistory,
+  UrgentIssues,
+  accessDenied,
+  useUrgentReceipts,
+} from './urgent-issues';
 
-/** Both writes acknowledge with 204. No issue or article content is sent back. */
+/** Decisions acknowledge with 204. No issue or article content is sent back. */
+async function submitDecision(request: IssueRequest) {
+  switch (request.kind) {
+    case 'promote':
+      return await api.POST('/api/v1/admin/issues/{id}/promote', {
+        params: { path: { id: request.id } },
+        body: request.body,
+      });
+    case 'feed':
+      return await api.PUT('/api/v1/admin/issues/feeds/{sourceId}', {
+        params: { path: { sourceId: request.sourceId } },
+        body: request.body,
+      });
+    case 'dismiss':
+      return await api.POST('/api/v1/admin/issues/{id}/dismiss', {
+        params: { path: { id: request.id } },
+        body: request.body,
+      });
+    case 'stage':
+      return await api.PUT('/api/v1/admin/issues/{id}/stage', {
+        params: { path: { id: request.id } },
+        body: request.body,
+      });
+  }
+}
+
 export async function sendIssueRequest(request: IssueRequest) {
-  const { error, response } =
-    request.kind === 'promote'
-      ? await api.POST('/api/v1/admin/issues/{id}/promote', {
-          params: { path: { id: request.id } },
-          body: request.body,
-        })
-      : await api.PUT('/api/v1/admin/issues/feeds/{sourceId}', {
-          params: { path: { sourceId: request.sourceId } },
-          body: request.body,
-        });
+  const { error, response } = await submitDecision(request);
   if (error || response.status !== 204) throw new ApiError(response.status, error?.error);
+}
+
+function savedTitle(request: IssueRequest) {
+  switch (request.kind) {
+    case 'promote':
+      return copy.adminIssuePromotionSaved;
+    case 'feed':
+      return request.body.approved ? copy.adminIssueFeedApproved : copy.adminIssueFeedRevoked;
+    case 'dismiss':
+      return copy.adminIssueDismissed;
+    case 'stage':
+      return copy.adminIssueStageSaved;
+  }
 }
 
 function LoadFailure({ error, reload }: { error: unknown; reload: () => void }) {
@@ -77,7 +124,7 @@ function LoadFailure({ error, reload }: { error: unknown; reload: () => void }) 
   );
 }
 
-export function AdminIssues() {
+export function AdminIssues({ id }: { id?: string }) {
   const operatorId = useOperatorId();
   const me = useMe();
   if (me.isError) return <LoadFailure error={me.error} reload={() => void me.refetch()} />;
@@ -88,18 +135,41 @@ export function AdminIssues() {
       <Text role="alert">{copy.errUnauthenticated}</Text>
     );
   if (me.data?.profile.role !== 'admin') return <Text role="alert">{copy.adminOnly}</Text>;
-  return <IssueQueue key={operatorId} operatorId={operatorId} />;
+  if (id === undefined) return <IssueQueue key={operatorId} operatorId={operatorId} />;
+  const issueId = uuidParamSchema.safeParse(id).data;
+  return (
+    <Stack gap="3" align="start">
+      <Link asChild>
+        <NextLink href="/admin/issues">{copy.adminIssueBack}</NextLink>
+      </Link>
+      {issueId ? (
+        <IssueQueue key={`${operatorId}:${issueId}`} operatorId={operatorId} issueId={issueId} />
+      ) : (
+        <Text role="alert">{copy.adminIssueNotFound}</Text>
+      )}
+    </Stack>
+  );
 }
 
-function IssueQueue({ operatorId }: { operatorId: string }) {
+function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: string }) {
   const client = useQueryClient();
   const sessionChanged = useSessionChanged();
   const [offset, setOffset] = useState(0);
-  const queryKey = issueQueueKey(operatorId, offset);
-  const query = useQuery({
+  const queryKey = issueId
+    ? issueDetailKey(operatorId, issueId)
+    : issueQueueKey(operatorId, offset);
+  const query = useQuery<AdminIssueQueue | AdminIssueDetail>({
     queryKey,
     queryFn: async ({ signal }) =>
-      unwrap(await api.GET('/api/v1/admin/issues', { params: { query: { offset } }, signal })).data,
+      issueId
+        ? unwrap(
+            await api.GET('/api/v1/admin/issues/{id}', {
+              params: { path: { id: issueId } },
+              signal,
+            }),
+          ).data
+        : unwrap(await api.GET('/api/v1/admin/issues', { params: { query: { offset } }, signal }))
+            .data,
     gcTime: 0,
     retry: false,
   });
@@ -109,13 +179,7 @@ function IssueQueue({ operatorId }: { operatorId: string }) {
     mutationFn: sendIssueRequest,
     onSuccess: async (_, request) => {
       setAction(null);
-      const title =
-        request.kind === 'promote'
-          ? copy.adminIssuePromotionSaved
-          : request.body.approved
-            ? copy.adminIssueFeedApproved
-            : copy.adminIssueFeedRevoked;
-      toaster.create({ type: 'success', title });
+      toaster.create({ type: 'success', title: savedTitle(request) });
       await refresh();
     },
     onError: async (error) => {
@@ -129,17 +193,77 @@ function IssueQueue({ operatorId }: { operatorId: string }) {
       await refresh();
     },
   });
-  const needsMe =
-    isApiError(query.error, 'ONBOARDING_REQUIRED') || isApiError(query.error, 'FORBIDDEN');
+  const recent = useUrgentReceipts(operatorId, query.isSuccess);
+  const denied = accessDenied(recent.error);
+  const needsMe = denied || accessDenied(query.error);
   useEffect(() => {
     if (needsMe) void refreshOwnMe(client, operatorId);
   }, [client, operatorId, needsMe]);
   // Do not expose cached evidence or a previously opened confirmation after a failed read.
   if (query.isError) {
     if (action) setAction(null);
+    if (issueId && isApiError(query.error, 'NOT_FOUND'))
+      return <Text role="alert">{copy.adminIssueNotFound}</Text>;
     return <LoadFailure error={query.error} reload={() => void query.refetch()} />;
   }
   if (query.isPending) return <Skeleton height="24" />;
+  if (denied) {
+    // An access refusal while polling protects the whole screen, including an
+    // open decision. Retry both reads before reusing the evidence.
+    if (action) setAction(null);
+    return (
+      <LoadFailure
+        error={recent.error}
+        reload={() => {
+          void refresh();
+          void recent.refetch();
+        }}
+      />
+    );
+  }
+  const decision = action && (
+    <IssueDecision
+      key={
+        action.kind === 'feed'
+          ? `${action.feed.id}:${action.feed.updatedAt}:${action.feed.approvalId ?? 'new'}`
+          : action.kind === 'dismiss'
+            ? action.candidate.id
+            : `${action.kind}:${action.issue.id}`
+      }
+      action={action}
+      current={actionIsCurrent(action, query.data)}
+      pending={write.isPending}
+      confirm={write.mutate}
+      close={() => setAction(null)}
+    />
+  );
+  if ('issue' in query.data) {
+    const { issue, candidates } = query.data;
+    return (
+      <Stack data-testid="admin-issue-detail" gap="4" w="full" overflowWrap="anywhere">
+        {candidates.length > 0 && (
+          <ExistingMarkets issue={issue} candidates={candidates} open={setAction} />
+        )}
+        <HStack flexWrap="wrap" justify="space-between">
+          <Heading as="h3" size="lg">
+            {copy.adminIssueDetail}
+          </Heading>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void query.refetch()}
+            loading={query.isFetching}
+            disabled={write.isPending}
+          >
+            {copy.adminIssueReload}
+          </Button>
+        </HStack>
+        <IssueCard issue={issue} open={setAction} detail />
+        <IssueRequestHistory recent={recent} operatorId={operatorId} detail={query.data} />
+        {decision}
+      </Stack>
+    );
+  }
   const { issues, feeds, hasMore } = query.data;
   const goTo = (next: number) => {
     setAction(null);
@@ -172,6 +296,7 @@ function IssueQueue({ operatorId }: { operatorId: string }) {
           </Text>
         )}
       </Stack>
+      <UrgentIssues recent={recent} operatorId={operatorId} offset={offset} />
       {issues.length === 0 && <Text color="fg.muted">{copy.adminIssuesEmpty}</Text>}
       {issues.map((issue) => (
         <IssueCard key={issue.id} issue={issue} open={setAction} />
@@ -213,25 +338,62 @@ function IssueQueue({ operatorId }: { operatorId: string }) {
           <FeedCard key={feed.id} feed={feed} open={setAction} />
         ))}
       </Stack>
-      {action && (
-        <IssueDecision
-          key={
-            action.kind === 'feed'
-              ? `${action.feed.id}:${action.feed.updatedAt}:${action.feed.approvalId ?? 'new'}`
-              : action.issue.id
-          }
-          action={action}
-          current={actionIsCurrent(action, query.data)}
-          pending={write.isPending}
-          confirm={write.mutate}
-          close={() => setAction(null)}
-        />
-      )}
+      {decision}
     </Stack>
   );
 }
 
 type Open = (action: IssueAction) => void;
+
+function ExistingMarkets({
+  issue,
+  candidates,
+  open,
+}: Pick<AdminIssueDetail, 'issue' | 'candidates'> & { open: Open }) {
+  return (
+    <Card.Root as="section" data-testid="issue-existing-markets" borderColor="orange.muted">
+      <Card.Body gap="3" minW="0">
+        <Heading as="h3" size="lg">
+          {copy.adminIssueExistingMarkets}
+        </Heading>
+        <Text fontSize="sm">{copy.adminIssueCandidateHint}</Text>
+        {candidates.map((candidate) => (
+          <Stack key={candidate.id} borderTopWidth="1px" pt="2">
+            <Link asChild fontWeight="medium">
+              <NextLink href={adminMarketPath(candidate.id)}>{candidate.title}</NextLink>
+            </Link>
+            <HStack flexWrap="wrap" gap="3" fontSize="sm">
+              <Link asChild>
+                <NextLink
+                  href={adminMarketIssuePath(candidate.id, MARKET_PAUSE_ANCHOR)}
+                  data-testid={`issue-pause-${candidate.id}`}
+                >
+                  {copy.adminIssuePause}
+                </NextLink>
+              </Link>
+              <Link asChild>
+                <NextLink
+                  href={adminMarketIssuePath(candidate.id, MARKET_JUDGEMENT_ANCHOR)}
+                  data-testid={`issue-judge-${candidate.id}`}
+                >
+                  {copy.adminIssueJudge}
+                </NextLink>
+              </Link>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => open({ kind: 'dismiss', issue, candidate })}
+                data-testid={`issue-dismiss-${candidate.id}`}
+              >
+                {copy.adminIssueDismiss}
+              </Button>
+            </HStack>
+          </Stack>
+        ))}
+      </Card.Body>
+    </Card.Root>
+  );
+}
 
 function EvidenceLimit({ issue }: { issue: IssueSummary }) {
   if (issue.reports <= issue.evidence.length) return null;
@@ -245,7 +407,16 @@ function EvidenceLimit({ issue }: { issue: IssueSummary }) {
   );
 }
 
-function IssueCard({ issue, open }: { issue: IssueSummary; open: Open }) {
+function IssueCard({
+  issue,
+  open,
+  detail = false,
+}: {
+  issue: IssueSummary;
+  open: Open;
+  detail?: boolean;
+}) {
+  const review = issue.stageReview;
   return (
     <Card.Root data-testid={`admin-issue-${issue.id}`}>
       <Card.Body gap="3" minW="0">
@@ -260,6 +431,20 @@ function IssueCard({ issue, open }: { issue: IssueSummary; open: Open }) {
         <Heading as="h4" size="md">
           {issue.title}
         </Heading>
+        <HStack flexWrap="wrap" gap="2" data-testid={`issue-stage-${issue.id}`}>
+          <Badge>{ISSUE_STAGE_LABEL[review.stage]}</Badge>
+          {(review.confirmed || review.resultKnown) && (
+            <Badge colorPalette={review.resultKnown ? 'orange' : 'gray'}>
+              {review.resultKnown ? copy.adminIssueKnown : copy.adminIssueUnknownResult}
+            </Badge>
+          )}
+          <Text color="fg.muted" fontSize="sm">
+            {review.confirmed ? copy.adminIssueStageConfirmed : copy.adminIssueStageProposed}
+          </Text>
+        </HStack>
+        {!detail && review.sameQuestionMarketIds.length > 0 && (
+          <Text fontSize="sm">{copy.adminIssueSameQuestion}</Text>
+        )}
         <Text fontSize="sm" color="fg.muted">
           {copy.adminIssueIndependent.replace('{n}', issue.independent.toLocaleString('ko-KR'))} ·{' '}
           {copy.adminIssueReports.replace('{n}', issue.reports.toLocaleString('ko-KR'))} ·{' '}
@@ -290,7 +475,7 @@ function IssueCard({ issue, open }: { issue: IssueSummary; open: Open }) {
           </HStack>
         )}
         <EvidenceLimit issue={issue} />
-        <details>
+        <details open={detail}>
           <summary>{copy.adminIssueEvidence}</summary>
           <Stack as="ul" gap="3" mt="2" listStyleType="none" fontSize="sm">
             {issue.evidence.map((item) => {
@@ -316,16 +501,34 @@ function IssueCard({ issue, open }: { issue: IssueSummary; open: Open }) {
             })}
           </Stack>
         </details>
-        {mayPromote(issue) && (
-          <Button
-            alignSelf="start"
-            size="sm"
-            onClick={() => open({ kind: 'promote', issue })}
-            data-testid={`issue-promote-${issue.id}`}
-          >
-            {copy.adminIssuePromote}
-          </Button>
-        )}
+        <HStack flexWrap="wrap" gap="3">
+          {detail ? (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="issue-stage-action"
+              onClick={() => open({ kind: 'stage', issue })}
+            >
+              {copy.adminIssueStageAction}
+            </Button>
+          ) : (
+            <Link asChild fontSize="sm">
+              <NextLink href={issueDetailPath(issue.id)} data-testid={`issue-detail-${issue.id}`}>
+                {copy.adminIssueDetail}
+              </NextLink>
+            </Link>
+          )}
+          {mayPromote(issue) && (
+            <Button
+              alignSelf="start"
+              size="sm"
+              onClick={() => open({ kind: 'promote', issue })}
+              data-testid={`issue-promote-${issue.id}`}
+            >
+              {copy.adminIssuePromote}
+            </Button>
+          )}
+        </HStack>
       </Card.Body>
     </Card.Root>
   );
@@ -380,14 +583,22 @@ export function IssueDecision({
   const operatorId = useOperatorId();
   const [reason, setReason] = useState('');
   const [vetted, setVetted] = useState(false);
+  // A proposal can be incorrect. Require an explicit choice for both facts,
+  // even when another administrator confirmed an earlier version.
+  const [stage, setStage] = useState('');
+  const [known, setKnown] = useState('');
   const approval = action.kind === 'feed' && action.feed.approvalId === null;
   const title =
-    action.kind === 'promote'
-      ? copy.adminIssuePromote
-      : approval
-        ? copy.adminIssueApprove
-        : copy.adminIssueRevoke;
-  const request = issueRequest(action, operatorId, reason, vetted);
+    action.kind === 'stage'
+      ? copy.adminIssueStageAction
+      : action.kind === 'dismiss'
+        ? copy.adminIssueDismiss
+        : action.kind === 'promote'
+          ? copy.adminIssuePromote
+          : approval
+            ? copy.adminIssueApprove
+            : copy.adminIssueRevoke;
+  const request = issueRequest(action, operatorId, reason, vetted, { stage, known });
   return (
     <ConfirmDialog
       testId="issue-decision"
@@ -402,11 +613,59 @@ export function IssueDecision({
       }}
     >
       <Stack gap="3" overflowWrap="anywhere">
-        {action.kind === 'promote' ? (
+        {action.kind !== 'feed' ? (
           <>
             <Text fontWeight="medium">{action.issue.title}</Text>
             <EvidenceLimit issue={action.issue} />
-            <Text>{copy.adminIssuePromoteHint}</Text>
+            {action.kind === 'promote' && <Text>{copy.adminIssuePromoteHint}</Text>}
+            {action.kind === 'stage' && (
+              <>
+                <Text fontSize="sm">{copy.adminIssueStageHint}</Text>
+                <Field.Root required>
+                  <Field.Label>{copy.adminIssueStage}</Field.Label>
+                  <NativeSelect.Root disabled={pending || !current}>
+                    <NativeSelect.Field
+                      value={stage}
+                      onChange={(event) => setStage(event.target.value)}
+                      data-testid="issue-decision-stage"
+                    >
+                      <option value="">{copy.adminIssueChoose}</option>
+                      {Object.entries(ISSUE_STAGE_LABEL)
+                        .filter(([value]) => value !== 'unclear')
+                        .map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                    </NativeSelect.Field>
+                    <NativeSelect.Indicator />
+                  </NativeSelect.Root>
+                </Field.Root>
+                <Field.Root required>
+                  <Field.Label>{copy.adminIssueResult}</Field.Label>
+                  <NativeSelect.Root disabled={pending || !current}>
+                    <NativeSelect.Field
+                      value={known}
+                      onChange={(event) => setKnown(event.target.value)}
+                      data-testid="issue-decision-known"
+                    >
+                      <option value="">{copy.adminIssueChoose}</option>
+                      <option value="yes">{copy.adminIssueKnown}</option>
+                      <option value="no">{copy.adminIssueUnknownResult}</option>
+                    </NativeSelect.Field>
+                    <NativeSelect.Indicator />
+                  </NativeSelect.Root>
+                </Field.Root>
+              </>
+            )}
+            {action.kind === 'dismiss' && (
+              <>
+                <Text>
+                  {copy.adminIssueDismissTarget} · {action.candidate.title}
+                </Text>
+                <Text>{copy.adminIssueDismissHint}</Text>
+              </>
+            )}
           </>
         ) : (
           <>

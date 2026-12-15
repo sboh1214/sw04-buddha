@@ -1,18 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { lockAdminRoles, lockIssue, schema, type Db } from '@buddha/db';
-import { completeOnboarding, createCategory } from '@buddha/db/test';
+import { lockAdminRoles, lockIssue, rememberMatchingQuestions, schema, type Db } from '@buddha/db';
+import { completeOnboarding, createCategory, createMarket } from '@buddha/db/test';
 import {
   ISSUE_PAGE_SIZE,
   ISSUE_EVIDENCE_LIMIT,
   adminIssueQueueSchema,
+  urgentIssueRequestSchema,
+  urgentIssueListSchema,
+  adminIssueDetailSchema,
   type FeedReview,
   type SetIssueStageBody,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
 import { eq, inArray } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { generatedDraftFixture } from '../test/generated-draft.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { waitForLockWaiter } from '../test/wait.js';
 
@@ -48,6 +53,9 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
   });
   afterAll(async () => {
     await t?.close();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
   async function grant(user: TestUser) {
     await t.db.update(profiles).set({ role: 'admin' }).where(eq(profiles.userId, user.id));
@@ -105,6 +113,8 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
         inArray(adminActions.type, [
           'issue_promote',
           'issue_stage_set',
+          'issue_question_dismiss',
+          'issue_urgent_request',
           'source_article_approve',
           'source_article_revoke',
         ]),
@@ -209,6 +219,275 @@ describe.skipIf(!hasTestInfra)('admin issue triage, stage reviews and feed permi
       observer.release();
     }
   }
+
+  it('keeps urgent text out of receipts, queue payloads and audits and lists only the requester’s jobs', async () => {
+    const input = '지역 물가 통계';
+    const queue = vi.spyOn(t.app.get(MarketJobs), 'enqueueUrgentIssue').mockResolvedValue();
+    const reply = await send('POST', '/urgent', { kind: 'keyword', input });
+    expect(reply.statusCode, reply.body).toBe(202);
+    const receipt = urgentIssueRequestSchema.parse(reply.json<{ data: unknown }>().data);
+    expect(queue.mock.calls).toEqual([[receipt.id]]);
+    expect(receipt).toMatchObject({ status: 'queued', results: [], reason: null });
+    const entries = await audit();
+    expect(entries).toMatchObject([
+      { type: 'issue_urgent_request', adminId: actor.id, targetId: receipt.id },
+    ]);
+    const own = await send('GET', '/urgent');
+    expect(urgentIssueListSchema.parse(own.json<{ data: unknown }>().data).requests).toEqual([
+      receipt,
+    ]);
+    expect(JSON.stringify([entries, reply.body, own.body])).not.toContain(input);
+    const other = await signUpTestUser(t);
+    await completeOnboarding(t.db, { userId: other.id });
+    expect((await send('GET', '/urgent', undefined, other)).statusCode).toBe(403);
+    await grant(other);
+    expect(
+      urgentIssueListSchema.parse(
+        (await send('GET', '/urgent', undefined, other)).json<{ data: unknown }>().data,
+      ).requests,
+    ).toEqual([]);
+  });
+
+  it('rejects credentials and stale accounts before enqueue, then clears input when enqueue fails', async () => {
+    const queue = vi
+      .spyOn(t.app.get(MarketJobs), 'enqueueUrgentIssue')
+      .mockRejectedValue(new Error('queue offline'));
+    const input = 'https://news.example/article';
+    for (const body of [
+      { kind: 'keyword', input: '010-1234-5678' },
+      { kind: 'link', input: input + '?apiKey=example' },
+      { kind: 'link', input: input + '?signature=example' },
+      { kind: 'link', input: input + ';jsessionid=example' },
+      { kind: 'link', input: input + '?auth=example' },
+      { kind: 'link', input: 'http://localhost/index.html' },
+      { kind: 'link', input, expectedAccountId: 'other-account' },
+      { kind: 'link', input, approved: true },
+    ])
+      expect((await send('POST', '/urgent', body)).statusCode).toBeGreaterThanOrEqual(400);
+    expect(queue).not.toHaveBeenCalled();
+    expect(await audit()).toEqual([]);
+    const res = await send('POST', '/urgent', { kind: 'link', input });
+    expect(res.statusCode).toBe(202);
+    expect(res.json<{ data: unknown }>().data).toMatchObject({
+      status: 'failed',
+      reason: 'queue_failed',
+    });
+    expect(await t.db.select().from(schema.urgentIssueRequests)).toMatchObject([
+      { input: null, claimedAt: null, reason: 'queue_failed' },
+    ]);
+    expect(res.body).not.toContain(input);
+  });
+
+  async function receipts(issueId?: string) {
+    const response = await send('GET', issueId ? '/' + issueId : '/urgent');
+    expect(response.statusCode, response.body).toBe(200);
+    const data = response.json<{ data: unknown }>().data;
+    const parsed = issueId ? adminIssueDetailSchema.parse(data) : urgentIssueListSchema.parse(data);
+    // Receipt fields must not expose the archive id, input or other internal columns.
+    expect(data).toEqual(parsed);
+    return parsed.requests;
+  }
+
+  it('follows the exact archived item into its issue and current draft without rewriting the receipt', async () => {
+    const archived = await article('archive.example', 'b', '관련 기관 일정');
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({
+        kind: 'link',
+        adminId: actor.id,
+        claimedAt: new Date(),
+        finishedAt: new Date(),
+        deferredItemId: archived.id,
+        reason: 'archive_pending',
+      })
+      .returning();
+    // Another item with the very same title must not make this a match.
+    const duplicate = await article('second.example', 'c', archived.title);
+    const [other] = await t.db.insert(issueGroups).values({ leadItemId: duplicate.id }).returning();
+    await t.db.insert(issueEvidence).values({
+      issueId: other!.id,
+      itemId: duplicate.id,
+      classification: 'skipped_unapproved',
+    });
+    const pending = await receipts();
+    expect(pending).toMatchObject([
+      {
+        id: request!.id,
+        kind: 'link',
+        status: 'finished',
+        reason: 'archive_pending',
+        results: [],
+      },
+    ]);
+    expect(JSON.stringify(pending)).not.toContain(archived.id);
+    expect(await receipts(other!.id)).toEqual([]);
+
+    const category = await createCategory(t.db);
+    const draft = await generatedDraftFixture(
+      t.db,
+      actor.id,
+      category.id,
+      Date.now() + 7 * 86_400_000,
+    );
+    expect(await receipts(draft.issueId)).toEqual([]);
+    // The scheduled feed pass adds the archived item to a group with a different lead.
+    await t.db.insert(issueEvidence).values({
+      issueId: draft.issueId,
+      itemId: archived.id,
+      classification: 'skipped_unapproved',
+    });
+    const matched = {
+      issueId: draft.issueId,
+      title: draft.evidence[0]!.title,
+      generatedMarketId: draft.id,
+      reason: null,
+    };
+    const visible = [{ ...pending[0]!, status: 'finished', reason: null, results: [matched] }];
+    expect(await receipts()).toEqual(visible);
+    expect(await receipts(draft.issueId)).toEqual(visible);
+    expect(await receipts(other!.id)).toEqual([]);
+    expect((await list()).issues.find((row) => row.id === draft.issueId)?.urgent).toBe(true);
+
+    await t.db
+      .update(schema.issueDraftRuns)
+      .set({ lifecycle: 'discarded' })
+      .where(eq(schema.issueDraftRuns.runId, draft.runId));
+    const inactive = [
+      {
+        ...visible[0]!,
+        results: [{ ...matched, generatedMarketId: null, reason: 'no_draft' }],
+      },
+    ];
+    expect(await receipts()).toEqual(inactive);
+    expect(await receipts(draft.issueId)).toEqual(inactive);
+    expect(await t.db.select().from(schema.urgentIssueRequests)).toEqual([request]);
+    expect(await t.db.select().from(schema.urgentIssueResults)).toEqual([]);
+  });
+
+  it('keeps partial matches on a failed collection and scopes each detail to its own result', async () => {
+    const { id, lead } = await issue();
+    const other = await article('other.example', 'b', '다른 회의 일정');
+    const [group] = await t.db.insert(issueGroups).values({ leadItemId: other.id }).returning();
+    await t.db.insert(issueEvidence).values({
+      issueId: group!.id,
+      itemId: other.id,
+      classification: 'skipped_unapproved',
+    });
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({
+        kind: 'keyword',
+        adminId: actor.id,
+        claimedAt: new Date(),
+        finishedAt: new Date(),
+        reason: 'collection_failed',
+      })
+      .returning();
+    const market = await createMarket(t.db, { status: 'draft' });
+    await t.db.insert(schema.urgentIssueResults).values([
+      { requestId: request!.id, issueId: id, generatedMarketId: market.id },
+      { requestId: request!.id, issueId: group!.id, reason: 'no_draft' },
+    ]);
+    const summary = { id: request!.id, status: 'failed', reason: 'collection_failed' };
+    const matches = [
+      { issueId: id, title: lead.title, generatedMarketId: market.id, reason: null },
+      { issueId: group!.id, title: other.title, generatedMarketId: null, reason: 'no_draft' },
+    ];
+    const recent = await receipts();
+    expect(recent).toMatchObject([summary]);
+    expect(recent[0]!.results).toEqual(expect.arrayContaining(matches));
+    expect(recent[0]!.results).toHaveLength(2);
+    for (const match of matches) {
+      expect(await receipts(match.issueId)).toMatchObject([{ ...summary, results: [match] }]);
+    }
+  });
+
+  it('keeps the results and draft link on issue detail after the operator input is cleared', async () => {
+    const { id, lead } = await issue();
+    const market = await createMarket(t.db, { status: 'draft' });
+    const [request] = await t.db
+      .insert(schema.urgentIssueRequests)
+      .values({
+        kind: 'keyword',
+        adminId: actor.id,
+        claimedAt: new Date(),
+        finishedAt: new Date(),
+      })
+      .returning();
+    await t.db
+      .insert(schema.urgentIssueResults)
+      .values({ requestId: request!.id, issueId: id, generatedMarketId: market.id });
+    const res = await send('GET', '/' + id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(adminIssueDetailSchema.parse(res.json<{ data: unknown }>().data)).toMatchObject({
+      issue: { id, urgent: true, grade: 4 },
+      candidates: [],
+      requests: [
+        {
+          status: 'finished',
+          results: [{ issueId: id, title: lead.title, generatedMarketId: market.id, reason: null }],
+        },
+      ],
+    });
+    expect(res.body).not.toContain(lead.excerpt);
+    expect((await send('GET', '/' + randomUUID())).statusCode).toBe(404);
+  });
+
+  it('dismisses only the reviewed match, even after another identical headline arrives', async () => {
+    const { id, lead } = await issue('이번 회의에서 기준금리가 바뀔까?');
+    const first = await createMarket(t.db, { title: lead.title });
+    const other = await createMarket(t.db, { title: '다음 회의 일정은 언제일까?' });
+    const match = (marketId?: string) =>
+      t.db.transaction(async (tx) => {
+        await lockIssue(tx, id);
+        return rememberMatchingQuestions(tx, id, lead, marketId);
+      });
+    expect(await match(other.id)).toBe(true);
+    const detail = async () =>
+      adminIssueDetailSchema.parse((await send('GET', '/' + id)).json<{ data: unknown }>().data);
+    expect((await detail()).candidates).toHaveLength(2);
+    const dismiss = (marketId: string, expectedReports = 1, why = reason) =>
+      send('POST', '/' + id + '/dismiss', { marketId, expectedReports, reason: why });
+    expect((await dismiss(first.id, 1, ' ')).statusCode).toBe(400);
+    expect((await dismiss(first.id, 2)).statusCode).toBe(409);
+    expect((await dismiss(randomUUID())).statusCode).toBe(409);
+    const writes = await Promise.all([dismiss(first.id), dismiss(first.id)]);
+    expect(writes.map((r) => r.statusCode).sort()).toEqual([204, 409]);
+    expect(await match()).toBe(false);
+    expect((await detail()).candidates).toEqual([{ id: other.id, title: other.title }]);
+    expect((await dismiss(other.id)).statusCode).toBe(204);
+    expect(await match(other.id)).toBe(false);
+    expect((await detail()).issue.stageReview.sameQuestionMarketIds).toEqual([]);
+    expect(await t.db.select().from(schema.issueQuestionCandidates)).toHaveLength(2);
+    expect(await audit()).toHaveLength(2);
+    expect(await t.db.select().from(schema.issueQuestionDismissals)).toMatchObject([
+      { reason },
+      { reason },
+    ]);
+  });
+
+  it('dismisses a live headline match first discovered by a read without modifying GET state', async () => {
+    const { id, lead } = await issue('도시철도 개통예정일이 변경될까?');
+    const market = await createMarket(t.db, { title: lead.title });
+    const detail = async () =>
+      adminIssueDetailSchema.parse((await send('GET', '/' + id)).json<{ data: unknown }>().data);
+    expect((await detail()).candidates).toEqual([{ id: market.id, title: market.title }]);
+    expect(await t.db.select().from(schema.issueQuestionCandidates)).toEqual([]);
+    const response = await send('POST', '/' + id + '/dismiss', {
+      marketId: market.id,
+      expectedReports: 1,
+      reason,
+    });
+    expect(response.statusCode, response.body).toBe(204);
+    expect((await detail()).candidates).toEqual([]);
+    expect((await list()).issues[0]!.stageReview.sameQuestionMarketIds).toEqual([]);
+    expect(await t.db.select().from(schema.issueQuestionCandidates)).toMatchObject([
+      { issueId: id, marketId: market.id, basis: 'title' },
+    ]);
+    expect(await t.db.select().from(schema.issueQuestionDismissals)).toMatchObject([
+      { issueId: id, marketId: market.id, adminId: actor.id, reason },
+    ]);
+  });
 
   it('promotes one grade 4 issue once, preserving the evidence and recording only IDs and reason', async () => {
     const { id, lead } = await issue();

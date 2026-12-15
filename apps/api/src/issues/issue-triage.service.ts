@@ -32,7 +32,7 @@ const {
 } = schema;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
-async function requireAdmin(tx: Tx, adminId: string): Promise<void> {
+export async function requireAdmin(tx: Tx, adminId: string): Promise<void> {
   await lockAdminRoles(tx, 'shared');
   const [actor] = await tx
     .select({ id: profiles.userId })

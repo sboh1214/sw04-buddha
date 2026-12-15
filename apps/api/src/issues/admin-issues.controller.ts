@@ -12,6 +12,16 @@ import {
 import { ApiCookieAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   INT4_MAX,
+  adminIssueDetailSchema,
+  createUrgentIssueBodySchema,
+  dismissIssueCandidateBodySchema,
+  urgentIssueListSchema,
+  urgentIssueRequestSchema,
+  type AdminIssueDetail,
+  type CreateUrgentIssueBody,
+  type DismissIssueCandidateBody,
+  type UrgentIssueList,
+  type UrgentIssueRequest,
   adminIssueQueueQuerySchema,
   adminIssueQueueSchema,
   promoteIssueBodySchema,
@@ -34,6 +44,7 @@ import { ApiData, ApiErrors } from '../common/openapi/api-response.decorators.js
 import { OnboardedGuard } from '../onboarding/onboarded.guard.js';
 import { SESSION_SECURITY_SCHEME } from '../openapi/document.js';
 import { IssueTriageService } from './issue-triage.service.js';
+import { UrgentIssueService } from './urgent-issue.service.js';
 
 function sourceIdSchema() {
   return z
@@ -57,7 +68,10 @@ const WRITE_ERRORS = [
 @Controller('admin/issues')
 @UseGuards(SessionGuard, AdminGuard, OnboardedGuard)
 export class AdminIssuesController {
-  constructor(private readonly issues: IssueTriageService) {}
+  constructor(
+    private readonly issues: IssueTriageService,
+    private readonly urgent: UrgentIssueService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -71,6 +85,66 @@ export class AdminIssuesController {
     @Query({ schema: adminIssueQueueQuerySchema }) query: AdminIssueQueueQuery,
   ): Promise<AdminIssueQueue> {
     return this.issues.list(query.offset);
+  }
+
+  @Post('urgent')
+  @HttpCode(202)
+  @ApiOperation({
+    operationId: 'adminCreateUrgentIssue',
+    summary:
+      'Request immediate collection for a public article link or keyword. Only approved feeds qualify for Claude processing',
+  })
+  @ApiData(urgentIssueRequestSchema, 202)
+  @ApiErrors(...WRITE_ERRORS)
+  adminCreateUrgentIssue(
+    @CurrentUser() admin: SessionUser,
+    @Body({ schema: createUrgentIssueBodySchema }) body: CreateUrgentIssueBody,
+  ): Promise<UrgentIssueRequest> {
+    const { expectedAccountId, ...input } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.urgent.request(admin.id, input);
+  }
+
+  @Get('urgent')
+  @ApiOperation({
+    operationId: 'adminListUrgentIssues',
+    summary: 'Latest ten requests by this admin and their outcomes, without the submitted text',
+  })
+  @ApiData(urgentIssueListSchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED')
+  adminListUrgentIssues(@CurrentUser() admin: SessionUser): Promise<UrgentIssueList> {
+    return this.urgent.list(admin.id);
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    operationId: 'adminGetIssue',
+    summary:
+      'Issue evidence, stage review, active same-question markets and recent collection outcomes',
+  })
+  @ApiData(adminIssueDetailSchema)
+  @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'NOT_FOUND', 'VALIDATION_ERROR')
+  adminGetIssue(@Param('id', { schema: uuidParamSchema }) id: string): Promise<AdminIssueDetail> {
+    return this.urgent.detail(id);
+  }
+
+  @Post(':id/dismiss')
+  @HttpCode(204)
+  @ApiOperation({
+    operationId: 'adminDismissIssueCandidate',
+    summary:
+      'Dismiss one current same-question candidate with a reason after reviewing the evidence',
+  })
+  @ApiResponse({ status: 204, description: 'Decision recorded' })
+  @ApiErrors(...WRITE_ERRORS)
+  adminDismissIssueCandidate(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: dismissIssueCandidateBodySchema }) body: DismissIssueCandidateBody,
+  ): Promise<void> {
+    const { expectedAccountId, ...fields } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.urgent.dismiss(admin.id, id, fields);
   }
 
   @Post(':id/promote')

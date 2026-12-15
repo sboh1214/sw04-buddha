@@ -143,6 +143,7 @@ export async function triageItem(
     options: ClassifierConfig;
     active?: () => boolean;
   },
+  report?: (classification: IssueDecision['classification']) => void,
 ) {
   const previous = await existingIssue(db, itemId);
   if (previous) return previous;
@@ -196,6 +197,9 @@ export async function triageItem(
     if (input.active && !input.active()) return;
     return attachIssue(db, verified, { classification: 'pending', categoryId }, body);
   }
+  // Only a decision made in this pass can explain a current request's
+  // provider failure. Never infer the cause from an older receipt.
+  report?.(decision.classification);
   return attachIssue(
     db,
     verified,

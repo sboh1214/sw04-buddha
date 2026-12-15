@@ -23,6 +23,8 @@ import {
   claudeRuns as runs,
   collectedItems,
   issueDraftRuns as attempts,
+  issueDraftMatchBlocks as blocks,
+  issueQuestionDismissals as dismissed,
   issueEvidence,
   releaseSettings,
   sourceArticleApprovals,
@@ -90,7 +92,11 @@ export async function readDraftCategories(tx: Tx) {
 // refusal skips that group, and a scan-wide refusal stops this collection.
 export type DraftDeferral = 'observation' | 'issue' | 'scan';
 
-export async function lockDraftSource(tx: Tx, source: DraftSource) {
+export async function lockDraftSource(
+  tx: Tx,
+  source: DraftSource,
+  phase: 'admission' | 'settlement' = 'admission',
+) {
   if (!(await lockApprovedFeeds(tx, [source.approvalId]))) return 'observation' as const;
   await lockIssue(tx, source.issueId);
   const [row] = await tx
@@ -109,10 +115,14 @@ export async function lockDraftSource(tx: Tx, source: DraftSource) {
   const [issue] = await readIssueQueue(tx, source.issueId);
   if (issue?.stageReview.sameQuestionMarketIds.length) {
     // The read-only queue can discover a match before the next write.
-    // Preserve it even when admission or settlement must stop here.
     await rememberMatchingQuestions(tx, source.issueId, row.item);
   }
-  if (!issue?.eligible || !stageAllowsDraft(issue.stageReview)) return 'issue' as const;
+  if (!issue?.eligible) return 'issue' as const;
+  // During settlement finish all independent validity checks before making
+  // an attempt retryable. Admission never spends with an outstanding match.
+  const review = issue.stageReview;
+  if (!stageAllowsDraft(phase === 'settlement' ? { ...review, sameQuestionMarketIds: [] } : review))
+    return 'issue' as const;
   const actor = await automationAccountId(tx);
   return actor ? { ...row, actor, stage: issue.stageReview.stage } : ('scan' as const);
 }
@@ -134,7 +144,12 @@ async function draftOpportunity(tx: Tx, source: DraftObservation, fingerprint: s
         eq(attempts.issueId, source.issueId),
         current
           ? eq(runs.status, 'running')
-          : sql`(${runs.status}='running' OR ${collectedItems.fingerprint}=${fingerprint})`,
+          : sql`(${runs.status}='running' OR (${collectedItems.fingerprint}=${fingerprint} AND NOT EXISTS (
+            SELECT 1 FROM ${blocks}
+            LEFT JOIN ${dismissed} ON ${dismissed.issueId}=${blocks.issueId} AND ${dismissed.marketId}=${blocks.marketId}
+            WHERE ${blocks.runId}=${attempts.runId}
+            HAVING count(*)=count(${dismissed.marketId}) AND max(${dismissed.createdAt})<${source.observedAt.toISOString()}::timestamptz
+          )))`,
       ),
     )
     .orderBy(sql`(${runs.status} = 'running') DESC`)

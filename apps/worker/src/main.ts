@@ -21,7 +21,9 @@ import {
   createQueues,
   createWorker,
   installJobSchedule,
+  JOB_NAMES,
   JOB_SCHEDULES,
+  OUTBOUND_QUEUES,
   QUEUE_NAMES,
 } from './queues.js';
 import { createPublisher, createPublisherRedis } from './realtime.js';
@@ -177,9 +179,14 @@ async function main(): Promise<void> {
   }
   for (const worker of workers) {
     worker.on('error', logInstanceError('worker', worker.name));
-    worker.on('failed', (job, err) =>
-      logger.warn({ queue: worker.name, jobId: job?.id, jobName: job?.name, err }, 'job failed'),
-    );
+    worker.on('failed', (job, err) => {
+      // Rejected envelopes may have a forged name or ID containing private input.
+      if (worker.name === 'urgent' || job?.name === JOB_NAMES.urgentIssue) {
+        logger.warn({ queue: worker.name }, 'urgent job failed');
+        return;
+      }
+      logger.warn({ queue: worker.name, jobId: job?.id, jobName: job?.name, err }, 'job failed');
+    });
     worker.on('completed', (job) =>
       logger.debug({ queue: worker.name, jobId: job.id, jobName: job.name }, 'job completed'),
     );
@@ -187,8 +194,11 @@ async function main(): Promise<void> {
 
   await Promise.all([...queues, ...workers].map((instance) => instance.waitUntilReady()));
 
-  // Only one collection scan across all replicas, including a rolling deploy.
+  // One scheduled scan and one independent urgent input can run concurrently
+  // across all replicas, including a rolling deploy. No scheduled scan holds
+  // the urgent slot while waiting on other feeds.
   await queueByName.collection.setGlobalConcurrency(1);
+  await queueByName.urgent.setGlobalConcurrency(1);
   for (const schedule of JOB_SCHEDULES) {
     await installJobSchedule(queueByName[schedule.queue], schedule);
   }
@@ -205,7 +215,7 @@ async function main(): Promise<void> {
   // precisely so a poller sees 503 rather than a refused connection. The Redis half already
   // parks the same way.
   //
-  // Except for generation and collection, this gates the probe only: workers are already consuming, and a scan
+  // Except for outbound jobs, this gates the probe only: workers are already consuming, and a scan
   // that runs while we wait fails and is retried exactly as before (A-M5-15). `db` only, not
   // `auditDb` — same DATABASE_URL, so probing it would prove the same server twice while
   // holding the audit pool's single slot. It is a fact about BOOT: a Postgres that dies later
@@ -239,7 +249,7 @@ async function main(): Promise<void> {
     tickRedis,
   });
   // A boot failure or SIGTERM during boot must never interrupt an outbound request.
-  for (const name of ['generation', 'collection'] as const) {
+  for (const name of OUTBOUND_QUEUES) {
     const worker = workers.find((candidate) => candidate.name === name)!;
     void worker.run().catch(async (err: unknown) => {
       logger.fatal({ err }, `${name} worker stopped`);
@@ -252,7 +262,9 @@ async function main(): Promise<void> {
 function installShutdownHandlers(handles: Handles) {
   let shuttingDown = false;
 
-  const shutdown = async (signal: NodeJS.Signals | 'generation' | 'collection'): Promise<void> => {
+  const shutdown = async (
+    signal: NodeJS.Signals | (typeof OUTBOUND_QUEUES)[number],
+  ): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     // Finish in-flight feeds, without starting a second wave during the shutdown grace period.

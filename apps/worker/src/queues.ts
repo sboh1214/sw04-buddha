@@ -70,7 +70,19 @@ export const QUEUE_JOBS: Record<QueueName, readonly JobName[]> = {
   retention: [JOB_NAMES.retentionPurge],
   generation: [JOB_NAMES.claudeGenerate],
   collection: [JOB_NAMES.collectionScan],
+  urgent: [JOB_NAMES.urgentIssue],
 };
+
+// The worker starts these only once the DB, queue limits and drain handler are ready.
+export const OUTBOUND_QUEUES = [
+  'generation',
+  'collection',
+  'urgent',
+] as const satisfies readonly QueueName[];
+
+function outbound(name: QueueName) {
+  return OUTBOUND_QUEUES.some((queue) => queue === name);
+}
 
 /**
  * PLAN 9: jobs other than paid generation and collection get 3 attempts with exponential
@@ -278,8 +290,7 @@ export function createQueue(
   connection: ConnectionOptions,
   opts: Pick<QueueOptions, 'prefix'> = {},
 ): Queue {
-  const defaultJobOptions =
-    name === 'generation' || name === 'collection' ? SINGLE_ATTEMPT_OPTIONS : DEFAULT_JOB_OPTIONS;
+  const defaultJobOptions = outbound(name) ? SINGLE_ATTEMPT_OPTIONS : DEFAULT_JOB_OPTIONS;
   return new Queue(name, { ...opts, connection, defaultJobOptions });
 }
 
@@ -300,10 +311,12 @@ export function createWorker(
   return new Worker(name, processor, {
     concurrency: name === 'audit' ? 2 : 1,
     // Start outbound jobs only after main has installed its drain handlers.
-    autorun: name !== 'generation' && name !== 'collection',
+    autorun: !outbound(name),
     // BullMQ exempts repeatable jobs from maxStalledCount. A lost lock after a
     // request must never let a second worker start the same scan.
-    ...(name === 'collection' ? { maxStartedAttempts: 1, maxStalledCount: 0 } : {}),
+    ...(name === 'collection' || name === 'urgent'
+      ? { maxStartedAttempts: 1, maxStalledCount: 0 }
+      : {}),
     ...opts,
     connection,
   });

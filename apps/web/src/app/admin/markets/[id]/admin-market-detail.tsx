@@ -54,6 +54,8 @@ import {
 import { useHashScrollOnce } from '@/hooks/use-hash-scroll-once';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
+import { ANCHOR_SCROLL_MARGIN_TOP, MARKET_JUDGEMENT_ANCHOR } from '@/lib/admin-operations';
+import { showsJudgementPanel } from '@/lib/market-judgement';
 import {
   type AdminMarket,
   type AdminRelatedMarket,
@@ -286,7 +288,10 @@ export function AdminMarketDetail({ id }: { id: string }) {
         readAt={market.dataUpdatedAt}
       />
 
-      <Card.Root>
+      <Card.Root
+        id={showsJudgementPanel(data) ? undefined : MARKET_JUDGEMENT_ANCHOR}
+        scrollMarginTop={ANCHOR_SCROLL_MARGIN_TOP}
+      >
         <Card.Body>
           <DataList.Root orientation="horizontal" size="sm">
             <Item label={copy.adminMarketCategory}>{data.category.nameKo}</Item>

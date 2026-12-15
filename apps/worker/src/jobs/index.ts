@@ -4,12 +4,15 @@ import {
   claudeGenerationJobDataSchema,
   marketJobDataSchema,
   marketMakerJobDataSchema,
+  urgentIssueJobDataSchema,
+  urgentIssueJobId,
   type MarketJobData,
 } from '@buddha/shared';
 import { UnrecoverableError, type Job, type Processor } from 'bullmq';
 import { type Logger } from 'pino';
 import * as z from 'zod';
 import { runScheduledCollection } from '../collection/scheduled.js';
+import { runUrgentIssue } from '../collection/urgent.js';
 import { collectionScheduledAt, DEFAULT_JOB_OPTIONS, JOB_NAMES } from '../queues.js';
 import { type EnqueueFinalize } from '../market-jobs.js';
 import { type EnqueueMarketMaker } from '../market-maker-jobs.js';
@@ -412,6 +415,35 @@ export function createProcessor({ generation, ...context }: JobContext): Process
       } catch {
         // Never let a request URL or source data reach Redis or the failed-job logger.
         throw new UnrecoverableError('Collection scan failed');
+      }
+    }
+    if (job.queueName === 'urgent' || job.name === JOB_NAMES.urgentIssue) {
+      if (job.queueName !== 'urgent' || job.name !== JOB_NAMES.urgentIssue) {
+        throw new UnrecoverableError('Invalid urgent queue or job');
+      }
+      const parsed = urgentIssueJobDataSchema.safeParse(job.data);
+      if (
+        !parsed.success ||
+        job.id !== urgentIssueJobId(parsed.data.requestId) ||
+        job.opts?.jobId !== job.id ||
+        job.opts.attempts !== 1 ||
+        job.attemptsMade > 0 ||
+        job.attemptsStarted > 1 ||
+        job.repeatJobKey ||
+        'repeat' in job.opts
+      ) {
+        throw new UnrecoverableError('Invalid issue.urgent request');
+      }
+      try {
+        await runUrgentIssue(
+          context.db,
+          parsed.data.requestId,
+          context.collectionDrain,
+          generation,
+        );
+        return {};
+      } catch {
+        throw new UnrecoverableError('Urgent issue failed');
       }
     }
     const handler = HANDLERS[job.name];

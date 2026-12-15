@@ -162,6 +162,25 @@ export function isFeedCredentialParam(name: string): boolean {
   );
 }
 
+// Reject temporary credentials instead of stripping them and recording a different resource.
+// Session ids also travel as path parameters (e.g. servlet URL rewriting). Inspect the
+// decoded separators as well as the decoded field names before the first request or insert.
+export function hasAccessParameters(decoded: string): boolean {
+  for (const part of decoded.split(/[?&;/#]/)) {
+    const equals = part.indexOf('=');
+    if (equals < 1) continue;
+    const key = part.slice(0, equals).toLowerCase().replace(/[-_.]/g, '');
+    if (
+      isFeedCredentialParam(key) ||
+      /^(?:(?:xamz|xgoog)?(?:signature|credential)|sig|keypairid|googleaccessid|awsaccesskeyid|authorization|auth|(?:j|aspnet|aspnetcore)?session(?:id)?|(?:php)?sessid|sid)$/.test(
+        key,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
 /**
  * Whether an http(s) address carries a credential this can see: a user or password part, or a
  * credential parameter (isFeedCredentialParam) whose value, as written, is anything but
