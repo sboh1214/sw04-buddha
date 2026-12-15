@@ -13,6 +13,7 @@ import {
   detailTabForHash,
   detailTabPath,
 } from '@/lib/market-detail';
+import { revealMarketAnchor } from '@/lib/market-detail-anchor';
 
 const triggerId = (value: string) => `market-detail-tab-${value}`;
 const panelId = (value: string) => `market-detail-panel-${value}`;
@@ -22,44 +23,6 @@ type Selection = { tab: MarketDetailTab; anchor?: string };
 // information. Select its panel on the first render so the browser has the
 // full list height when restoring the reader's scroll position.
 const drawnPages = new Set<string>();
-
-/** The book, fills and personal panels above the tabs fill in independently.
- * Re-align on their initial size changes only while the link still has focus.
- * No polling or further focus changes. Any interaction hands control back. */
-function revealAnchor(target: HTMLElement, column: HTMLElement) {
-  const events = new AbortController();
-  const align = () => {
-    target.scrollIntoView({ block: 'start' });
-    return { top: target.getBoundingClientRect().top, y: window.scrollY };
-  };
-  let placed: ReturnType<typeof align>;
-  const observer = new ResizeObserver(() => {
-    if (document.activeElement !== target) return stop();
-    // Native anchoring may already have kept the target in position. A
-    // separate scroll away (e.g. via a scrollbar) belongs to the reader.
-    if (Math.abs(target.getBoundingClientRect().top - placed.top) <= 1) {
-      placed.y = window.scrollY;
-    } else if (Math.abs(window.scrollY - placed.y) > 1) stop();
-    else placed = align();
-  });
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const frame = requestAnimationFrame(() => {
-    target.focus({ preventScroll: true });
-    placed = align();
-    observer.observe(column);
-    timeout = setTimeout(stop, 10_000);
-  });
-  function stop() {
-    cancelAnimationFrame(frame);
-    observer.disconnect();
-    clearTimeout(timeout);
-    events.abort();
-  }
-  for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    window.addEventListener(event, stop, { capture: true, passive: true, signal: events.signal });
-  }
-  return stop;
-}
 
 /** All panels are in the HTML. A switch never re-reads a list or resets a disclosure. */
 export function MarketDetailTabs({ panels }: { panels: Record<MarketDetailTab, ReactNode> }) {
@@ -97,7 +60,7 @@ export function MarketDetailTabs({ panels }: { panels: Record<MarketDetailTab, R
   useEffect(() => {
     const column = tabs.current?.parentElement;
     const target = selection?.anchor && document.getElementById(selection.anchor);
-    if (target && column) return revealAnchor(target, column);
+    if (target && column) return revealMarketAnchor(target, column);
   }, [selection]);
 
   return (

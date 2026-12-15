@@ -4547,6 +4547,7 @@ export const copy = {
   orderSubmit: '주문 제출',
   orderDisconnected:
     '실시간 연결이 없어 주문 제출을 잠시 멈췄습니다. 연결이 돌아와도 자동으로 제출되지 않습니다.',
+  orderConnectionRetry: '연결 다시 확인',
   orderPendingDisconnected:
     '실시간 연결이 끊겼습니다. 보낸 주문은 자동으로 다시 제출되지 않습니다.',
   orderLastBookUpdate: '호가 마지막 갱신',
