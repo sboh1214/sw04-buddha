@@ -1,11 +1,14 @@
+import { FEED_URL_CREDENTIAL_PARAMS, SEMANTIC_WARNINGS, type SemanticInput } from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ARTICLE_PROMPT_VERSION,
   CLAUDE_MAX_OUTPUT_TOKENS,
   CLAUDE_PROMPT_VERSION,
+  SEMANTIC_PROMPT_VERSION,
   callClaude,
   isValidClaudeRequest,
   prepareArticleClassification,
+  prepareSemanticValidation,
   type ClassificationInput,
   type ClaudeRequest,
 } from './claude-provider.js';
@@ -252,6 +255,186 @@ describe('Claude Messages transport (#432)', () => {
       expect(await callClaude(request, options)).toEqual(failed);
       expect(options.fetch).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe('vetted semantic review (#440)', () => {
+  const input: SemanticInput = {
+    title: '관측값이 90점을 넘을까?',
+    yesCondition: '기한까지 90점 이상을 기록하면 YES.',
+    noCondition: '기한까지 90점에 못 미치면 NO.',
+    closeAt: '2027-05-21T12:30:00.000Z',
+    eventDeadline: '2027-05-22T12:30:00.000Z',
+    scheduledAnnouncementAt: null,
+    scheduledJudgementAt: '2027-05-23T01:00:00.000Z',
+    judgementTimeZone: 'Asia/Seoul',
+  };
+  const answer = (data: unknown) =>
+    transport({ ...message, content: [{ type: 'text', text: JSON.stringify(data) }] });
+
+  it('projects exactly the eight reviewed fields without category, operator or market metadata', async () => {
+    const expanded = {
+      ...input,
+      id: 'private market',
+      scheduledOpenAt: 'private',
+      primarySource: 'https://private.example.org',
+      backgroundLinks: ['private'],
+      description: 'private notes',
+      adminId: 'private operator',
+      toJSON: () => 'private',
+    };
+    const send = prepareSemanticValidation(expanded)!;
+    expanded.title = 'private change';
+    const options = answer({ warnings: SEMANTIC_WARNINGS });
+    expect(await send(options)).toStrictEqual({
+      status: 'succeeded',
+      result: { categoryIds: [] },
+      semanticWarnings: SEMANTIC_WARNINGS,
+      ...counts,
+    });
+    expect(SEMANTIC_PROMPT_VERSION).toBe('semantic-v1');
+    const body = options.fetch.mock.calls[0]![1]?.body;
+    if (typeof body !== 'string') throw new Error('Expected a JSON request body');
+    expect(body).not.toContain('private');
+    const sent = JSON.parse(body) as { messages: [{ content: string }] };
+    expect(JSON.parse(sent.messages[0].content)).toStrictEqual(input);
+    expect(sent).not.toHaveProperty('tools');
+    expect(sent).toMatchObject({
+      model: 'claude-opus-5-5',
+      max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
+      messages: [{ role: 'user' }],
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: {
+            required: ['warnings'],
+            additionalProperties: false,
+            properties: {
+              warnings: { type: 'array', items: { type: 'string', enum: SEMANTIC_WARNINGS } },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('allows explicit nulls and validates the fake empty answer without calling a provider', async () => {
+    const send = prepareSemanticValidation({
+      ...input,
+      eventDeadline: null,
+      scheduledJudgementAt: null,
+      judgementTimeZone: null,
+    })!;
+    const options = { ...transport(), fake: true };
+    expect(await send(options)).toStrictEqual({
+      status: 'succeeded',
+      result: { categoryIds: [] },
+      semanticWarnings: [],
+      inputTokens: 200,
+      outputTokens: 20,
+    });
+    expect(options.fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing, invalid and oversized input before admission', () => {
+    for (const change of [
+      { title: '' },
+      { yesCondition: ' ' },
+      { noCondition: null },
+      { closeAt: '2027-05-21' },
+      { eventDeadline: undefined },
+      { scheduledAnnouncementAt: 'noon' },
+      { scheduledJudgementAt: '2027-05-23T01:00' },
+      { judgementTimeZone: '\0' },
+      { title: '문'.repeat(23_000) },
+    ]) {
+      expect(prepareSemanticValidation({ ...input, ...change } as SemanticInput)).toBeNull();
+    }
+  });
+
+  it('charges only reported usage for malformed, duplicate, free-text or foreign findings', async () => {
+    const send = prepareSemanticValidation(input)!;
+    for (const response of [
+      {},
+      { categoryIds: [] },
+      { warnings: 'claudeResultKnown' },
+      { warnings: ['claudeTitleMismatch', 'claudeTitleMismatch'] },
+      { warnings: ['claudeTitleMismatch', 'unknown'] },
+      { warnings: ['sourceUnreachable'] },
+      { warnings: [null] },
+      { warnings: [], explanation: input.title },
+    ]) {
+      expect(await send(answer(response))).toStrictEqual({ status: 'invalid_response', ...counts });
+    }
+    expect(await callClaude(request, answer({ warnings: [] }))).toStrictEqual({
+      status: 'invalid_response',
+      ...counts,
+    });
+    expect(await send(transport({ ...message, model: 'claude-haiku-5-5' }))).toEqual(failed);
+  });
+
+  it.each([
+    'https://user:secret@example.org/news',
+    'https://example.org/?token=123',
+    'ｈｔｔｐｓ：／／example.org/?token=test',
+    'https%3A%2F%2Fexample.org%2Fnews',
+    'https%253A%252F%252Fexample.org%252Fnews',
+    'https:\\/\\/example.org/news',
+    'www。example.org',
+    'law.go.kr/DRF/lawSearch.do?OC=sample',
+    '법령 자료 law.go.kr/DRF/lawSearch.do',
+    '자료 example.org',
+    '법령。한국/검색',
+    'law%2Ego%2Ekr%2FDRF',
+    '127.0.0.1:8080',
+    '[::1]/source',
+    'OC=sample',
+    '?q=test&service=sample',
+    '{"app_id":"sample"}',
+    'APP-ID%3Dsample',
+    'passWordHash: sample',
+    ...FEED_URL_CREDENTIAL_PARAMS.map((name) => name + '=sample'),
+    '홍길동 name@example.org',
+    'name％４０example.org',
+    '010-1234-5678',
+    '(010) 1234-5678',
+    '문의 (02) 123-4567',
+    '（０１０）　１２３４‑５６７８',
+    '010\u200b 1234–5678',
+    '+82 10 1234 5678',
+    '+82 (0)10 1234 5678',
+    '０２ １２３ ４５６７',
+    'apiKey=abc',
+    'client_secret : abc',
+    '{"password":"test"}',
+    '{"api_key" : "test"}',
+    "{'access_token': 'test'}",
+    '{\\"password\\":\\"test\\"}',
+    '{“비밀번호”：“test”}',
+    '%22pass%77ord%22%3A%22test%22',
+    'Bearer abc',
+    'sk-ant-example',
+  ])('refuses pasted contact details and credentials in any reviewed text (%s)', (text) => {
+    for (const field of ['title', 'yesCondition', 'noCondition', 'judgementTimeZone']) {
+      expect(prepareSemanticValidation({ ...input, [field]: text })).toBeNull();
+    }
+  });
+
+  it('preserves ordinary quotes, percentages, dates and punctuation in the vetted text', async () => {
+    const title = '“성장률”이 2027-05-21(금)까지 3.5%를 넘을까?';
+    const send = prepareSemanticValidation({ ...input, title })!;
+    const options = answer({ warnings: [] });
+    expect((await send(options)).status).toBe('succeeded');
+    expect(options.fetch.mock.calls[0]![1]?.body).toContain(title);
+  });
+
+  it('allows noncredential parameter names and Korean decimal figures', () => {
+    expect(
+      prepareSemanticValidation({
+        ...input,
+        yesCondition: 'keyword=발표, type=공시, page=1에서 3.5% 이상을 확인하면 YES.',
+      }),
+    ).not.toBeNull();
   });
 });
 

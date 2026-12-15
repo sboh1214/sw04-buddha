@@ -53,6 +53,7 @@ export const marketValidationRuns = pgTable(
     result: varchar({ length: 20 }).notNull(),
     checks: jsonb().$type<MarketValidationCheck[]>().notNull(),
     warningReason: text(),
+    resultUnconfirmedReason: text(),
     ranBy: text()
       .notNull()
       .references(() => user.id, { onDelete: 'restrict' }),
@@ -62,6 +63,11 @@ export const marketValidationRuns = pgTable(
     /** A market's runs by version, the newest last. */
     index('market_validation_runs_market_id_idx').on(t.marketId, t.contentVersion, t.ranAt),
     check('market_validation_runs_content_version_check', sql`${t.contentVersion} >= 1`),
+    check(
+      'market_validation_runs_result_unconfirmed_check',
+      sql`(${t.resultUnconfirmedReason} IS NOT NULL) = (${t.occasion} = 'approval' AND ${t.checks} @> '[{"check":"claudeResultKnown","passed":false}]'::jsonb)
+        AND (${t.resultUnconfirmedReason} IS NULL OR btrim(${t.resultUnconfirmedReason}) <> '')`,
+    ),
     check(
       'market_validation_runs_occasion_check',
       sql`${t.occasion} IN (${sqlList(MARKET_VALIDATION_OCCASIONS)})`,

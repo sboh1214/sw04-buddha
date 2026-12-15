@@ -447,6 +447,9 @@ function toLogEntry(
     warnings:
       validated && Array.isArray(payload.warnings) ? payload.warnings.filter(isWarningCheck) : null,
     warningReason: validated ? text('warningReason') : null,
+    ...(validated && payload.resultUnconfirmed === true
+      ? { resultUnconfirmed: true, resultUnconfirmedReason: text('resultUnconfirmedReason') }
+      : {}),
     openTiming,
   };
 }

@@ -10379,6 +10379,107 @@
         ]
       }
     },
+    "/api/v1/admin/markets/{id}/semantic-review": {
+      "post": {
+        "operationId": "adminRequestSemanticReview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestSemanticReviewBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Semantic review queued"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ONBOARDING_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Request a Claude review of the saved draft or pending review after checking the text for sensitive data. Supply the current version and pending request ID (null for drafts)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/markets/{id}/submit": {
       "post": {
         "operationId": "adminSubmitMarket",
@@ -10627,7 +10728,7 @@
             "session": []
           }
         ],
-        "summary": "review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, a warning passes with a warningReason only. openTiming chooses the open: immediate (the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ahead of the decision, before the close and before the event deadline and the announcement; the market becomes public as scheduled and the worker opens it. Without openTiming the stored scheduled open is kept (a market with none is refused), and one already passed opens the market at once (status open). expectedScheduledOpenAt, sent, must still be the stored scheduled open",
+        "summary": "review → scheduled (승인) by any one admin — its creator, an editor or its submitter too — of the content version the screen read, which must be the current one, every checklist item confirmed, with a reason; the open-items check and the close are checked again, then the automatic validation of that version: an error refuses it whatever is sent, warnings require a warningReason and changing findings need acknowledgement. A potentially known result also requires resultUnconfirmed and resultUnconfirmedReason. openTiming chooses the open: immediate (the decision instant; the worker opens it next) or scheduled with a scheduledOpenAt ahead of the decision, before the close and before the event deadline and the announcement; the market becomes public as scheduled and the worker opens it. Without openTiming the stored scheduled open is kept (a market with none is refused), and one already passed opens the market at once (status open). expectedScheduledOpenAt, sent, must still be the stored scheduled open",
         "tags": [
           "admin"
         ]
@@ -45936,6 +46037,14 @@
                 "$ref": "#/components/schemas/MarketValidationRun"
               }
             ]
+          },
+          "semanticReview": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SemanticReview"
+              }
+            ]
           }
         },
         "required": [
@@ -46202,6 +46311,16 @@
             "nullable": true,
             "type": "string"
           },
+          "resultUnconfirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "resultUnconfirmedReason": {
+            "nullable": true,
+            "type": "string"
+          },
           "openTiming": {
             "nullable": true,
             "allOf": [
@@ -46287,7 +46406,10 @@
           "sourceUnreachable",
           "evidenceTimeMissing",
           "similarMarkets",
-          "scheduleConflict"
+          "scheduleConflict",
+          "claudeTitleMismatch",
+          "claudeAllegationAsFact",
+          "claudeResultKnown"
         ]
       },
       "OpenTiming": {
@@ -46361,6 +46483,73 @@
           "severity",
           "passed",
           "details"
+        ],
+        "additionalProperties": false
+      },
+      "SemanticReview": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "unavailable",
+              "reviewed"
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "claudeTitleMismatch",
+                "claudeAllegationAsFact",
+                "claudeResultKnown"
+              ]
+            }
+          },
+          "requeueable": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "origins": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "enum": [
+                    "claudeTitleMismatch",
+                    "claudeAllegationAsFact",
+                    "claudeResultKnown"
+                  ]
+                },
+                "runId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                }
+              },
+              "required": [
+                "check",
+                "runId"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "runId",
+          "status",
+          "warnings"
         ],
         "additionalProperties": false
       },
@@ -48668,6 +48857,46 @@
           "expectedAccountId"
         ]
       },
+      "RequestSemanticReviewBody": {
+        "type": "object",
+        "properties": {
+          "expectedAccountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 2147483647
+          },
+          "requestId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "retryRunId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "vetted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "expectedAccountId",
+          "version",
+          "requestId",
+          "vetted"
+        ],
+        "additionalProperties": false
+      },
       "ApproveMarketReviewBody": {
         "type": "object",
         "properties": {
@@ -48697,8 +48926,19 @@
             "minLength": 1,
             "maxLength": 500
           },
+          "resultUnconfirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "resultUnconfirmedReason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
           "acknowledgedFindings": {
-            "maxItems": 3,
+            "maxItems": 6,
             "type": "array",
             "items": {
               "type": "object",
@@ -48708,7 +48948,10 @@
                   "enum": [
                     "sourceUnreachable",
                     "similarMarkets",
-                    "evidenceTimeMissing"
+                    "evidenceTimeMissing",
+                    "claudeTitleMismatch",
+                    "claudeAllegationAsFact",
+                    "claudeResultKnown"
                   ]
                 },
                 "details": {
@@ -60809,6 +61052,7 @@
               "market_update",
               "market_submit",
               "market_approve",
+              "market_semantic_review",
               "market_reject",
               "market_revert",
               "market_reschedule",

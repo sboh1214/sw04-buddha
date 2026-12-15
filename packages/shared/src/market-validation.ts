@@ -8,6 +8,7 @@ import {
   timeRelationMessage,
 } from './market-open-items.js';
 import { minuteOf, timeRuleViolations } from './market-times.js';
+import { SEMANTIC_WARNINGS, type SemanticWarning } from './semantic-review.js';
 
 /**
  * 자동 검증 (#402, ADR-0224; N07 §4.2 '기계적으로 확인 가능한 날짜·필수 필드 검사는 서버가 수행한다',
@@ -45,10 +46,14 @@ export const MARKET_VALIDATION_WARNING_CHECKS = [
   'evidenceTimeMissing',
   'similarMarkets',
   'scheduleConflict',
+  ...SEMANTIC_WARNINGS,
 ] as const;
 /** Server findings for this run. The server supplies detail identifiers, never a severity. */
 export type MarketValidationExtras = Partial<
-  Record<'sourceUnreachable' | 'evidenceTimeMissing' | 'similarMarkets', readonly string[]>
+  Record<
+    'sourceUnreachable' | 'evidenceTimeMissing' | 'similarMarkets' | SemanticWarning,
+    readonly string[]
+  >
 >;
 /** Every check, in the order a run lists them: the errors, then the warnings. */
 export const MARKET_VALIDATION_CHECKS = [
@@ -234,7 +239,7 @@ export const marketValidationCheckSchema = z
 export type MarketValidationCheck = z.infer<typeof marketValidationCheckSchema>;
 
 /**
- * A validation run of a market's 내용 버전 (`version`) at `ranAt`: every check of
+ * A validation run of a market's 내용 버전 (`version`) at `ranAt`: server checks and reported semantic findings of
  * MARKET_VALIDATION_CHECKS in order, and the result. `AdminMarket.review.validation` is the run of
  * the current version at the read; a draft write making a new version, the submission and the
  * approval store theirs (`market_validation_runs`, ADR-0224).
@@ -298,12 +303,15 @@ function findings(
     evidenceTimeMissing: [...(extra.evidenceTimeMissing ?? [])],
     similarMarkets: [...(extra.similarMarkets ?? [])],
     scheduleConflict: scheduleConflicts(input),
+    claudeTitleMismatch: [...(extra.claudeTitleMismatch ?? [])],
+    claudeAllegationAsFact: [...(extra.claudeAllegationAsFact ?? [])],
+    claudeResultKnown: [...(extra.claudeResultKnown ?? [])],
   };
 }
 
 /**
  * The checks of a market's content as `input` holds it (the open-items check's input, with the gap
- * and the 가격 보호 폭 it is held to) at `nowMs`, every one of MARKET_VALIDATION_CHECKS in order.
+ * and the 가격 보호 폭 it is held to) at `nowMs`. A missing model result is never a passing check.
  */
 export function validateMarket(
   input: OpenItemsInput,
@@ -311,7 +319,9 @@ export function validateMarket(
   extra: MarketValidationExtras = {},
 ): MarketValidationCheck[] {
   const found = findings(input, nowMs, extra);
-  return MARKET_VALIDATION_CHECKS.map((check) => ({
+  return MARKET_VALIDATION_CHECKS.filter(
+    (check) => !(SEMANTIC_WARNINGS as readonly string[]).includes(check) || found[check].length > 0,
+  ).map((check) => ({
     check,
     severity: validationSeverity(check),
     passed: found[check].length === 0,

@@ -302,6 +302,28 @@ describe('ReviewPanelBody', () => {
     expect(isOff(draw(beside, THIRD), 'market-review-approve')).toBe(true);
   });
 
+  it('holds approval alone during a pending Claude review of the saved version (#440)', () => {
+    for (const status of ['pending', 'unavailable', 'reviewed'] as const) {
+      const html = draw(
+        {
+          ...inReview,
+          review: {
+            ...inReview.review,
+            validation: runOf([]),
+            semanticReview: { status, runId: OTHER, warnings: [] },
+          },
+        },
+        THIRD,
+      );
+      expect(isOff(html, 'market-review-approve')).toBe(status === 'pending');
+      expect(isOff(html, 'market-review-reject')).toBe(false);
+      expect(isOff(html, 'market-review-revert')).toBe(false);
+      expect(byTestId(html, 'market-review-wait-for-claude')?.text).toBe(
+        status === 'pending' ? copy.adminSemanticWaitForApproval : undefined,
+      );
+    }
+  });
+
   it('leaves 승인 on with a warning: the dialog asks for its reason (AC 2·3)', () => {
     const market = {
       ...inReview,

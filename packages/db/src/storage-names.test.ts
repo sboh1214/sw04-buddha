@@ -959,6 +959,7 @@ describe('excluded features in stored data (#113)', () => {
           'market_validation_runs_checks_check',
           'market_validation_runs_approval_result_check',
           'market_validation_runs_warning_reason_check',
+          'market_validation_runs_result_unconfirmed_check',
           'market_validation_runs_marketId_markets_id_fk',
           'market_validation_runs_ranBy_user_id_fk',
         ].map((name) => ({ where: 'market_validation_runs constraint', name })),
@@ -976,6 +977,7 @@ describe('excluded features in stored data (#113)', () => {
       'result',
       'checks',
       'warningReason',
+      'resultUnconfirmedReason',
       'ranBy',
       'ranAt',
     ]);

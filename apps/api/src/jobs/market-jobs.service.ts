@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import {
   JOB_NAMES,
+  type ClaudeGenerationJobData,
   marketCloseJobId,
   marketMakerJobId,
   type MarketMakerJobData,
@@ -112,8 +113,14 @@ export class MarketJobs implements OnApplicationShutdown {
   private readonly logger = new Logger(MarketJobs.name);
   private readonly queue: Queue<MarketJobData, unknown, JobName>;
   private readonly makerQueue: Queue<MarketMakerJobData, unknown, JobName>;
+  private readonly generationQueue: Queue<ClaudeGenerationJobData, unknown, JobName>;
 
   constructor(@Inject(REDIS_QUEUE) redis: Redis) {
+    this.generationQueue = new Queue<ClaudeGenerationJobData, unknown, JobName>('generation', {
+      connection: redis,
+      skipVersionCheck: true,
+    });
+    this.generationQueue.on('error', () => this.logger.warn('generation queue unavailable'));
     this.makerQueue = new Queue<MarketMakerJobData, unknown, JobName>('maker', {
       connection: redis,
       defaultJobOptions: MARKET_JOB_OPTIONS,
@@ -202,6 +209,20 @@ export class MarketJobs implements OnApplicationShutdown {
     );
   }
 
+  // No automatic scan or retries. Report enqueue failures so the admin can explicitly
+  // requeue the same run before admission. Only the worker reads the saved text.
+  async enqueueSemanticReview(runId: string): Promise<void> {
+    const jobId = `${JOB_NAMES.claudeGenerate}.${runId}`;
+    await bounded(
+      this.generationQueue.add(
+        JOB_NAMES.claudeGenerate,
+        { runId, kind: 'validation', trigger: 'manual' },
+        { jobId, attempts: 1, removeOnComplete: true, removeOnFail: true },
+      ),
+      'queue semantic review',
+    );
+  }
+
   /** The DB generation is already committed. Redis is a fast path, never the source of work. */
   async refreshMarketMaker(marketId: string, generation: bigint): Promise<void> {
     const jobId = marketMakerJobId(marketId, generation, randomUUID());
@@ -283,6 +304,6 @@ export class MarketJobs implements OnApplicationShutdown {
   // open) and RedisModule closes it afterwards — this module imports that one, so Nest runs
   // this hook first.
   async onApplicationShutdown(): Promise<void> {
-    await Promise.all([this.queue.close(), this.makerQueue.close()]);
+    await Promise.all([this.queue.close(), this.makerQueue.close(), this.generationQueue.close()]);
   }
 }

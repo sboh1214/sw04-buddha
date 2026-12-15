@@ -64,11 +64,14 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   '../app/admin/markets/[id]/market-review-panel.tsx': [
     "await api.POST('/api/v1/admin/markets/{id}/submit', {\n          params: { path: { id: market.id } },\n          body: { expectedAccountId },",
   ],
+  '../app/admin/markets/reviews/[id]/market-semantic-review.tsx': [
+    'body: semanticRequestBody(target),',
+  ],
   '../app/admin/markets/[id]/market-review-dialogs.tsx': [
     // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224); its 공개 방식, the 예약
     // time with 예약 alone (#404, M15-D11) and the stored scheduled open it read (ADR-0226 I-6)
     'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...override,\n            openTiming,\n            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),\n            expectedScheduledOpenAt,\n            expectedAccountId: by,\n          },',
-    'override: approvalOverride(draft.warningReason, warnings),',
+    'override: { ...approvalOverride(draft.warningReason, warnings), ...result },',
     'body: { requestId, rejectReason, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
     'body: { scheduledOpenAt, reason, expectedAccountId: by },',
@@ -296,6 +299,7 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       // the confirms of 승인, 반려, 초안으로 되돌리기 and 예정 개장 시각 변경, and the one of the
       // '결과 선공개 의심' 보류 and its 해제 (#406, ADR-0228)
       '../app/admin/markets/[id]/market-review-dialogs.tsx': 5,
+      '../app/admin/markets/reviews/[id]/market-semantic-review.tsx': 2,
       // the buttons opening 보충 요청, 승인, 반려 and 철회, the form's fields and its 보충 요청 (#80)
       '../app/admin/markets/[id]/market-supplement-panel.tsx': 6,
       // the confirms of 승인, 반려 and 철회 (#80)
@@ -782,7 +786,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       // The panel is drawn for the admin `MarketReviewPanel` passes in (`useOperatorId`).
       '../app/admin/markets/[id]/market-review-panel.tsx': [
         // 승인 is off too while the version's 자동 검증 has an error (#402, ADR-0224)
-        "disabled={\n                      operatorId === undefined ||\n                      validationBlocksApproval(review.validation, market)\n                    }\n                    onClick={() => onOpen('approve')}",
+        "disabled={\n                      operatorId === undefined ||\n                      waitingForReview ||\n                      validationBlocksApproval(review.validation, market)\n                    }\n                    onClick={() => onOpen('approve')}",
         "disabled={operatorId === undefined}\n                    onClick={() => onOpen('reject')}",
         "disabled={operatorId === undefined}\n                  onClick={() => onOpen('reschedule')}",
         "disabled={operatorId === undefined}\n                onClick={() => onOpen('revert')}",

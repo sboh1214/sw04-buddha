@@ -21,6 +21,8 @@ import {
   SCHEDULED_OPEN_MOVED,
   SCHEDULED_OPEN_NOT_AHEAD,
   SEED_OPENING_BATCH_REVIEW,
+  SEMANTIC_WARNINGS,
+  SEMANTIC_REVIEW_PENDING,
   OPEN_ITEMS,
   TIME_ORDER_RULES,
   validationSeverity,
@@ -54,6 +56,8 @@ import {
   rejectDraft,
   rejectReasonOf,
   rescheduleDraft,
+  resultConfirmation,
+  semanticApprovalBlocked,
   revertDraft,
   reviewActorName,
   reviewFailure,
@@ -69,6 +73,7 @@ import {
   validationLine,
   validationOpenClearable,
   validationWarns,
+  withCompletedReview,
 } from './market-review';
 
 const refused = (status: number, code: string, details?: unknown) =>
@@ -205,6 +210,22 @@ describe('who made, edited and submitted a review (#78; a record since ADR-0219)
 });
 
 describe('the 검수 기록 (#78)', () => {
+  it('keeps the result confirmation separate from the warning override in history (#440)', () => {
+    expect(
+      rows({
+        type: 'approved',
+        warnings: ['claudeResultKnown'],
+        warningReason: '직접 검토',
+        resultUnconfirmed: true,
+        resultUnconfirmedReason: '공식 발표 전입니다.',
+      }),
+    ).toEqual([
+      { label: copy.reviewLogWarnings, value: copy.validationCheckClaudeResultKnown },
+      { label: copy.reviewLogWarningReason, value: '직접 검토' },
+      { label: copy.reviewLogResultUnconfirmedReason, value: '공식 발표 전입니다.' },
+    ]);
+  });
+
   it('names the warnings the admin accepted in check order and keeps the override reason (#437)', () => {
     expect(
       rows({
@@ -831,6 +852,11 @@ describe('reviewFailure', () => {
       message: copy.errMarketInvalid,
       refresh: false,
     });
+    expect(invalid('version', SEMANTIC_REVIEW_PENDING)).toEqual({
+      kind: 'alert',
+      message: copy.adminSemanticWaitForApproval,
+      refresh: true,
+    });
     // #399: the content changed since the screen read it — read again, approve the new version.
     expect(invalid('version', 'not the latest version')).toEqual({
       kind: 'alert',
@@ -906,6 +932,14 @@ describe('reviewFailure', () => {
       refresh: false,
     });
     expect(invalid('rejectReason')).toMatchObject({ field: 'rejectReason' });
+    for (const key of ['resultUnconfirmed', 'resultUnconfirmedReason']) {
+      expect(invalid(key)).toMatchObject({
+        kind: 'field',
+        field: 'resultUnconfirmedReason',
+        message: copy.errSemanticResult,
+        refresh: true,
+      });
+    }
     // #402: a warning the screen had not read — the detail is read again and the field appears.
     expect(invalid('warningReason', 'required while the version has warnings')).toEqual({
       kind: 'field',
@@ -1049,6 +1083,130 @@ describe('the 자동 검증 line (#402, ADR-0224)', () => {
     expect(approvalOverride('확인', approvalWarnings(run(['titleComparison']), ahead))).toEqual({
       warningReason: '확인',
     });
+  });
+
+  it('holds a pending refusal through a failed refetch with a cached terminal receipt (#440)', () => {
+    for (const status of ['unavailable', 'reviewed'] as const) {
+      expect(semanticApprovalBlocked(status, null, 3)).toBe(false);
+      expect(semanticApprovalBlocked(status, 3, 3)).toBe(true);
+      expect(semanticApprovalBlocked(status, 3, undefined)).toBe(true);
+      expect(semanticApprovalBlocked(status, 3, 4)).toBe(false);
+    }
+    expect(semanticApprovalBlocked('pending', null, 3)).toBe(true);
+    expect(semanticApprovalBlocked('pending', 3, 4)).toBe(true);
+    expect(semanticApprovalBlocked(undefined, 3, 4)).toBe(true);
+    expect(semanticApprovalBlocked(undefined, null, 3)).toBe(false);
+  });
+
+  it('binds semantic acknowledgements to the displayed run including in a fresh refusal (#440)', () => {
+    const id = 'f295ef9e-a0cc-4cc2-af27-ad142118109f';
+    const checks = run(SEMANTIC_WARNINGS);
+    for (const item of checks.checks) if (!item.passed) item.details = [id];
+    const warnings = approvalWarnings(checks, ahead);
+    expect(warnings?.line).toContain(copy.adminMarketResultWarnings);
+    const prior = approvalWarningRefusal(
+      refused(400, 'VALIDATION_ERROR', [
+        { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+        { path: ['validation', 'sourceUnreachable'], message: 'primarySource' },
+      ]),
+    );
+    const completed = withCompletedReview(prior, checks, ahead);
+    expect(completed?.acknowledgedFindings).toEqual([
+      { check: 'sourceUnreachable', details: ['primarySource'] },
+      ...SEMANTIC_WARNINGS.map((check) => ({ check, details: [id] })),
+    ]);
+    expect(withCompletedReview(completed, checks, ahead)).toBe(completed);
+    expect(withCompletedReview(completed, run([]), ahead)).toBe(completed);
+    expect(withCompletedReview(null, checks, ahead)).toEqual(warnings);
+    for (const field of ['resultUnconfirmed', 'resultUnconfirmedReason']) {
+      const required = approvalWarningRefusal(
+        refused(400, 'VALIDATION_ERROR', [
+          { path: [field], message: 'required' },
+          { path: ['validation', 'claudeResultKnown'], message: id },
+        ]),
+      );
+      expect(required?.acknowledgedFindings).toEqual([
+        { check: 'claudeResultKnown', details: [id] },
+      ]);
+    }
+    expect(warnings?.rows.map((row) => row.details)).toEqual(
+      SEMANTIC_WARNINGS.map(() => `${copy.validationClaudeRun} ${id}`),
+    );
+    expect(approvalOverride('검토', warnings)).toEqual({
+      warningReason: '검토',
+      acknowledgedFindings: SEMANTIC_WARNINGS.map((check) => ({ check, details: [id] })),
+    });
+    const latest = 'ee8e3cef-b671-4870-8394-85d9ba83cbdd';
+    const fresh = approvalWarningRefusal(
+      refused(400, 'VALIDATION_ERROR', [
+        { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+        { path: ['validation', 'claudeTitleMismatch'], message: 'untrusted text' },
+        { path: ['validation', 'claudeAllegationAsFact'], message: `${latest}, ${id}` },
+        { path: ['validation', 'claudeResultKnown'], message: latest },
+      ]),
+      checks,
+    );
+    expect(fresh?.acknowledgedFindings).toEqual([
+      { check: 'claudeResultKnown', details: [latest] },
+    ]);
+    expect(fresh?.rows.map((row) => row.details)).toEqual([
+      '',
+      '',
+      `${copy.validationClaudeRun} ${latest}`,
+    ]);
+    expect(resultConfirmation(fresh, false, '발표 전입니다.')).toBeNull();
+    expect(resultConfirmation(fresh, true, '  ')).toBeNull();
+    expect(resultConfirmation(fresh, true, 'x'.repeat(APPROVAL_REASON_MAX_LENGTH + 1))).toBeNull();
+    expect(resultConfirmation(fresh, true, ' 발표 전입니다. ')).toEqual({
+      resultUnconfirmed: true,
+      resultUnconfirmedReason: '발표 전입니다.',
+    });
+    expect(
+      resultConfirmation(approvalWarnings(run(['claudeTitleMismatch']), ahead), true, '남은 입력'),
+    ).toEqual({});
+    expect(resultConfirmation(null, true, '남은 입력')).toEqual({});
+  });
+
+  it('keeps text and source findings visible while each late semantic finding names its own run', () => {
+    const first = 'f295ef9e-a0cc-4cc2-af27-ad142118109f';
+    const second = 'ee8e3cef-b671-4870-8394-85d9ba83cbdd';
+    const before = run([
+      'titleComparison',
+      'exceptionCases',
+      'backgroundSentences',
+      'sourceUnreachable',
+    ]);
+    before.checks.find((item) => item.check === 'sourceUnreachable')!.details = ['primarySource'];
+    const held = approvalWarnings(before, ahead)!;
+    const initial = run(['claudeTitleMismatch']);
+    initial.checks.find((item) => item.check === 'claudeTitleMismatch')!.details = [first];
+    const opened = withCompletedReview(held, initial, ahead)!;
+    expect(opened.line).toContain(held.line);
+    expect(opened.line).toContain(copy.adminSemanticNewWarnings);
+    expect(opened.line).toContain(copy.validationCheckTitleComparison);
+    expect(opened.line).toContain(copy.validationCheckExceptionCases);
+    expect(opened.line).toContain(copy.validationCheckBackgroundSentences);
+    const combined = run(['claudeTitleMismatch', 'claudeResultKnown']);
+    combined.checks.find((item) => item.check === 'claudeTitleMismatch')!.details = [second];
+    combined.checks.find((item) => item.check === 'claudeResultKnown')!.details = [first];
+    const updated = withCompletedReview(opened, combined, ahead)!;
+    expect(updated.line).toBe(opened.line);
+    expect(updated.rows.map((row) => row.details)).toEqual([
+      copy.openItemPrimarySource,
+      `${copy.validationClaudeRun} ${second}`,
+      `${copy.validationClaudeRun} ${first}`,
+    ]);
+    expect(updated.acknowledgedFindings).toEqual([
+      { check: 'sourceUnreachable', details: ['primarySource'] },
+      { check: 'claudeTitleMismatch', details: [second] },
+      { check: 'claudeResultKnown', details: [first] },
+    ]);
+    expect(withCompletedReview(updated, combined, ahead)).toBe(updated);
+    const malformed = run(['claudeTitleMismatch']);
+    malformed.checks.find((item) => item.check === 'claudeTitleMismatch')!.details = [
+      first.toUpperCase(),
+    ];
+    expect(approvalWarnings(malformed, ahead)?.acknowledgedFindings).toEqual([]);
   });
 
   it('replaces the previous findings with the approval refusal even after a clean read (#437)', () => {

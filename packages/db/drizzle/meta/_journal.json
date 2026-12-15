@@ -743,6 +743,13 @@
       "when": 1797318711480,
       "tag": "0105_issue_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797319077950,
+      "tag": "0106_market_semantic_review",
+      "breakpoints": true
     }
   ]
 }

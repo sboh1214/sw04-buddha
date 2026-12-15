@@ -30,6 +30,7 @@ import { toReviewPreviewMarket } from '@/lib/market-preview';
 import { contentVersionName } from '@/lib/market-review';
 import { MarketOperationsSettings } from '../../[id]/market-operations-settings';
 import { MarketReviewPanel } from '../../[id]/market-review-panel';
+import { MarketSemanticReview } from './market-semantic-review';
 import { MarketValidationCard } from './market-validation-card';
 
 /**
@@ -156,6 +157,9 @@ export function ReviewScreenBody({
         <Stack gap="4" minW="0" data-testid="market-review-side">
           <EvidenceCard market={market} />
           <MarketValidationCard market={market} />
+          {(market.status === 'draft' || market.status === 'review') && (
+            <MarketSemanticReview key={market.id} market={market} refreshFailed={refreshFailed} />
+          )}
           <MarketOperationsSettings key={`operations-${market.id}`} market={market}>
             <ReviewSettingRows market={market} />
           </MarketOperationsSettings>

@@ -70,7 +70,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { ApprovalService } from '../approvals/approval.service.js';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { AppError } from '../common/errors/app-error.js';
-import { MARKETS_QUEUE } from '../jobs/market-jobs.service.js';
+import { MARKETS_QUEUE, MarketJobs } from '../jobs/market-jobs.service.js';
+import { completeSemanticReview } from '../test/semantic-review.js';
 import { ApprovalWarningRefusal, MarketAdminService } from './market-admin.service.js';
 import { offlineProbe } from './review-evidence.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
@@ -320,6 +321,47 @@ describe.skipIf(!hasTestInfra)('admin seed opening (integration)', () => {
       requestId: result.requestId!,
     }));
   }
+
+  it('skips reviewed warnings at preview and preparation, then rechecks late findings at batch approval', async () => {
+    const dispatch = vi
+      .spyOn(t.app.get(MarketJobs), 'enqueueSemanticReview')
+      .mockResolvedValue(undefined);
+    const draft = await seedDraft();
+    const late = await seedDraft();
+    const batch = randomUUID();
+    const warn = async (id: string) => {
+      const url = `/api/v1/admin/markets/${id}`;
+      const { review } = data<AdminMarket>(await get(url, creator));
+      const requested = await post(`${url}/semantic-review`, creator, {
+        version: review.contentVersion.version,
+        requestId: review.pending?.requestId ?? null,
+        vetted: true,
+      });
+      expect(requested.statusCode, requested.body).toBe(204);
+      const runId = dispatch.mock.calls.at(-1)![0];
+      await completeSemanticReview(t.db, runId, ['claudeResultKnown']);
+      return [{ check: 'claudeResultKnown', severity: 'warning', passed: false, details: [runId] }];
+    };
+    const warnings = await warn(draft.id);
+    const page = (await candidates(creator, 'state=validation_warnings')).json<
+      Page<AdminSeedOpeningCandidate>
+    >();
+    expect(page.data).toMatchObject([{ id: draft.id, state: 'validation_warnings', warnings }]);
+    expect(probed).toEqual([]);
+    const skipped = data<SeedOpeningPrepareAnswer>(await prepare(second, batch, [draft.id]));
+    expect(skipped.results).toMatchObject([
+      { outcome: 'skipped', reason: 'validation_warnings', warnings },
+    ]);
+    expect(await requestsFor(draft.id)).toEqual([]);
+    const items = await prepared(batch, [late.id]);
+    const lateWarnings = await warn(late.id);
+    const refused = data<SeedOpeningApproveAnswer>(await approve(third, batch, items));
+    expect(refused.results).toMatchObject([
+      { outcome: 'refused', warnings: lateWarnings, error: { field: 'warningReason' } },
+    ]);
+    expect((await requestsFor(late.id)).map((row) => row.status)).toEqual(['pending']);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+  });
 
   it('excludes an unsafe address from the preview without fetching it', async () => {
     const url = 'https://example.com/news?key=12';

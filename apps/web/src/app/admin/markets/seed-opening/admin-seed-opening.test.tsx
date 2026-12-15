@@ -252,6 +252,7 @@ describe('AdminSeedOpening', () => {
         },
         { check: 'evidenceTimeMissing', severity: 'warning', passed: false, details: ['1'] },
         { check: 'similarMarkets', severity: 'warning', passed: false, details: [MARKET_B] },
+        { check: 'claudeTitleMismatch', severity: 'warning', passed: false, details: [MARKET_A] },
       ],
     };
     const data = summary();
@@ -262,6 +263,8 @@ describe('AdminSeedOpening', () => {
     });
     const text = byTestId(html, `seed-opening-excluded-validation_warnings-${MARKET_A}`)?.text;
     expect(text).toContain(excluded.title);
+    expect(text).toContain(copy.validationCheckClaudeTitleMismatch);
+    expect(text).toContain(`${copy.validationClaudeRun} ${MARKET_A}`);
     expect(text).toContain(copy.validationCheckSourceUnreachable);
     expect(text).toContain(copy.openItemPrimarySource);
     expect(text).toContain(`${copy.openItemFallbackSources} 1`);
@@ -563,6 +566,12 @@ describe('SeedOpeningPrepareReason', () => {
               ],
             },
             { check: 'similarMarkets', severity: 'warning', passed: false, details: [candidate] },
+            {
+              check: 'claudeAllegationAsFact',
+              severity: 'warning',
+              passed: false,
+              details: [MARKET_B],
+            },
             { check: 'evidenceTimeMissing', severity: 'warning', passed: false, details: ['1'] },
             {
               check: 'scheduleConflict',
@@ -577,6 +586,7 @@ describe('SeedOpeningPrepareReason', () => {
     );
     for (const text of [
       copy.adminSeedOpeningSkipValidationWarnings,
+      copy.validationCheckClaudeAllegationAsFact,
       copy.validationCheckSourceUnreachable,
       copy.openItemPrimarySource,
       `${copy.openItemFallbackSources} 2`,
@@ -630,12 +640,15 @@ describe('SeedOpeningApproveReason', () => {
               details: ['fallbackSources.1', 'backgroundLinks.0', 'https://hidden.invalid'],
             },
             { check: 'similarMarkets', severity: 'warning', passed: false, details: [MARKET_B] },
+            { check: 'claudeResultKnown', severity: 'warning', passed: false, details: [MARKET_A] },
             { check: 'titleComparison', severity: 'warning', passed: true, details: [] },
           ],
         }}
       />,
     );
     expect(html).toContain(copy.adminSeedOpeningValidationWarnings);
+    expect(html).toContain(copy.validationCheckClaudeResultKnown);
+    expect(html).toContain(`${copy.validationClaudeRun} ${MARKET_A}`);
     const prefix = `seed-opening-approve-${MARKET_A}`;
     const source = byTestId(html, `${prefix}-check-sourceUnreachable`)?.text;
     expect(source).toContain(copy.validationCheckSourceUnreachable);

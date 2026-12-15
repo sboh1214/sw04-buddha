@@ -110,6 +110,7 @@ describe('작업 이력’s words (145-18)', () => {
     for (const label of Object.values(MARKET_WORK_LABEL)) expect(label.trim()).not.toBe('');
     // 145-12's words where the history names an action of its own.
     expect(MARKET_WORK_LABEL.market_settlement_retry).toBe(copy.adminSettlementRetry);
+    expect(MARKET_WORK_LABEL.market_semantic_review).toBe('Claude 검토 요청');
     expect(MARKET_WORK_LABEL.reconciliation_recovery_approve).toBe('대사 보류 복구 승인');
     expect(MARKET_WORK_LABEL.market_conflict_declare).toBe('이해충돌 신고');
     expect(MARKET_WORK_LABEL.reconciliation_run).toBe('대사 실행');

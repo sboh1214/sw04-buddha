@@ -2,7 +2,9 @@ import {
   clockTimestamp,
   enqueueAdminAlert,
   getReleaseSettings,
+  loadSemanticInput,
   lockArticleApprovals,
+  lockSemanticSettlement,
   readAutoGenerationCategories,
   schema,
   type Db,
@@ -22,6 +24,8 @@ import {
   CLAUDE_PROMPT_VERSION,
   isValidClaudeRequest,
   prepareArticleClassification,
+  prepareSemanticValidation,
+  SEMANTIC_PROMPT_VERSION,
   type ClassificationInput,
   type ClassificationResult,
   type ClaudeModel,
@@ -150,6 +154,7 @@ async function admit(
   | typeof deferred
   | {
       model: ClaudeModel;
+      semantic: boolean;
       send: (options: Options) => Promise<ClaudeReply>;
       budget: Budget;
     }
@@ -173,13 +178,18 @@ async function admit(
   );
   const configured = selected?.status === 'approved' ? model.schema.parse(selected.value) : null;
   const chosen = configured && input.kind !== 'classification' ? 'claude-opus-5-5' : configured;
+  const semantic = input.kind === 'validation' && input.trigger === 'manual';
   const base = {
     id: input.runId,
     kind: input.kind,
     trigger: input.trigger,
     model: chosen,
     fake: options.fake,
-    promptVersion: task === undefined ? CLAUDE_PROMPT_VERSION : ARTICLE_PROMPT_VERSION,
+    promptVersion: semantic
+      ? SEMANTIC_PROMPT_VERSION
+      : task === undefined
+        ? CLAUDE_PROMPT_VERSION
+        : ARTICLE_PROMPT_VERSION,
     startedAt: at,
   };
   async function skip(
@@ -212,19 +222,30 @@ async function admit(
     return skip('invalid_input');
   if (inactive()) return deferred;
 
-  // No article body, free text, member or operator attributes enter a job or a run record.
-  const categories = (await readAutoGenerationCategories(tx)).map(({ id, slug }) => ({ id, slug }));
-  if (!categories.length) return skip('no_categories');
-  const request: ClaudeRequest = { kind: input.kind, model: chosen, categories };
-  const send = task
-    ? prepareArticleClassification(request, task.article)
-    : isValidClaudeRequest(request)
-      ? (options: Options) => callClaude(request, options)
-      : null;
+  let send: ((options: Options) => Promise<ClaudeReply>) | null;
+  if (semantic) {
+    // A manual validation is never a category job. Recheck consent and the
+    // stored version under the market lock, held only through reservation.
+    const vetted = await loadSemanticInput(tx, input.runId);
+    send = vetted && prepareSemanticValidation(vetted);
+  } else {
+    const categories = (await readAutoGenerationCategories(tx)).map(({ id, slug }) => ({
+      id,
+      slug,
+    }));
+    if (!categories.length) return skip('no_categories');
+    const request: ClaudeRequest = { kind: input.kind, model: chosen, categories };
+    send = task
+      ? prepareArticleClassification(request, task.article)
+      : isValidClaudeRequest(request)
+        ? (options: Options) => callClaude(request, options)
+        : null;
+  }
   if (!send) return skip('invalid_input');
 
   const budget: Budget = {
-    at,
+    // A market or source lock may have put admission in the next KST day.
+    at: await clockTimestamp(tx),
     fake: options.fake,
     daily: centsToUnits(day.value),
     monthly: centsToUnits(month.value),
@@ -233,8 +254,8 @@ async function admit(
   const reservedUsdE7 = claudeCostUsdE7(chosen, 1_000_000, CLAUDE_MAX_OUTPUT_TOKENS);
   if (await checkBudget(tx, budget, reservedUsdE7)) return skip('budget_blocked');
   if (inactive()) return deferred;
-  await tx.insert(runs).values({ ...base, status: 'running', reservedUsdE7 });
-  return { model: chosen, send, budget };
+  await tx.insert(runs).values({ ...base, startedAt: budget.at, status: 'running', reservedUsdE7 });
+  return { model: chosen, semantic, send, budget };
 }
 
 /** One logical run per UUID, across all worker replicas. Redis sees only an id and a status. */
@@ -276,10 +297,10 @@ async function run(
   options: Options,
   task?: ArticleTask,
 ): Promise<ArticleResult> {
-  const { runId } = input;
-  const decision = await db.transaction((tx) => admit(tx, input, options, task));
+  const { runId, kind, trigger } = input;
+  const decision = await db.transaction((tx) => admit(tx, { runId, kind, trigger }, options, task));
   if ('status' in decision) return { runId, status: decision.status };
-  const { model, send, budget } = decision;
+  const { model, semantic, send, budget } = decision;
   // No transaction, lock or DB connection is held across a network call.
   let reply: ClaudeReply;
   try {
@@ -295,6 +316,8 @@ async function run(
           outputTokens: reply.outputTokens,
           costUsdE7: claudeCostUsdE7(model, reply.inputTokens, reply.outputTokens),
           result: reply.status === 'succeeded' ? { categoryIds: reply.result.categoryIds } : null,
+          ...(semantic &&
+            reply.status === 'succeeded' && { semanticWarnings: reply.semanticWarnings }),
         };
   const status = reply.status;
   const matches =
@@ -307,6 +330,7 @@ async function run(
       : {};
   await db.transaction(async (tx) => {
     await lockBudget(tx);
+    if (semantic) await lockSemanticSettlement(tx, runId);
     await tx
       .update(runs)
       .set({ ...usage, ...matches, status, finishedAt: await clockTimestamp(tx) })

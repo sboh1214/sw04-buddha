@@ -227,6 +227,7 @@ describe('enums', () => {
       expect.arrayContaining([
         'market_submit',
         'market_approve',
+        'market_semantic_review',
         'market_reject',
         'market_revert',
         'market_reschedule',

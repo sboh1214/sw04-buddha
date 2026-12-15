@@ -42,6 +42,7 @@ export * from './market-visits.js';
 export * from './market-settlement-steps.js';
 export * from './market-sources.js';
 export * from './market-validation-runs.js';
+export * from './market-semantic-reviews.js';
 export * from './markets.js';
 export * from './media-deletions.js';
 export * from './media-objects.js';

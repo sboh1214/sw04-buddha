@@ -14,7 +14,9 @@ const allowedImports = new Map([
       'clockTimestamp',
       'enqueueAdminAlert',
       'getReleaseSettings',
+      'loadSemanticInput',
       'lockArticleApprovals',
+      'lockSemanticSettlement',
       'readAutoGenerationCategories',
       'schema',
     ],
@@ -26,7 +28,10 @@ const allowedImports = new Map([
       'CATEGORY_SLUG_PATTERN',
       'CLAUDE_GENERATION_SETTINGS',
       'INT4_MAX',
+      'isFeedCredentialParam',
       'RELEASE_SETTINGS',
+      'SEMANTIC_WARNINGS',
+      'semanticWarningSchema',
       'SPORTS_CATEGORY_SLUG',
     ],
   ],
@@ -186,6 +191,20 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
       );
     case 'getReleaseSettings':
       return !ts.isCallExpression(call) || call.expression !== node || !approvedSettingsRead(call);
+    case 'loadSemanticInput':
+    case 'lockSemanticSettlement': {
+      const load = node.text === 'loadSemanticInput';
+      return (
+        node.getSourceFile().fileName !== sourceName(entryPoint) ||
+        !ts.isCallExpression(call) ||
+        call.expression !== node ||
+        call.arguments.length !== 2 ||
+        call.arguments[0]?.getText() !== 'tx' ||
+        call.arguments[1]?.getText() !== (load ? 'input.runId' : 'runId') ||
+        !ts.isAwaitExpression(call.parent) ||
+        ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== (load ? 'admit' : 'run')
+      );
+    }
     case 'lockArticleApprovals':
       return (
         !ts.isCallExpression(call) ||
@@ -421,6 +440,13 @@ describe('generation authority (#433)', () => {
     'const all = RELEASE_SETTINGS; all.values()',
     'const read = getReleaseSettings; read(tx, registry, settings)',
     'const read = lockArticleApprovals',
+    'const read = loadSemanticInput',
+    'const settle = lockSemanticSettlement',
+    'async function admit() { await loadSemanticInput(tx, input.marketId) }',
+    'async function admit() { await lockSemanticSettlement(tx, runId) }',
+    'async function run() { await loadSemanticInput(tx, input.runId) }',
+    'async function run() { await lockSemanticSettlement(tx, id) }',
+    'async function run() { lockSemanticSettlement(tx, runId) }',
     'await lockArticleApprovals(tx, task.approvalIds, input.runId)',
     'async function admit() { await lockArticleApprovals(tx, input.approvalIds, input.runId) }',
     'async function admit() { await lockArticleApprovals(tx, task.approvalIds, task.runId) }',

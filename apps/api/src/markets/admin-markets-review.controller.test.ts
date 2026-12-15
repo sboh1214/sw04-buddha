@@ -41,6 +41,7 @@ import {
   MARKET_REVIEW_CHECKLIST,
   MARKET_REVIEW_REQUEST_REASON,
   MARKET_VALIDATION_CHECKS,
+  SEMANTIC_WARNINGS,
   REVIEW_CHECKLIST_INCOMPLETE,
   REVIEW_VERSION_NOT_LATEST,
   floorToMinute,
@@ -484,7 +485,10 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
           version: 2,
           ranAt: expect.any(String) as unknown,
           result: 'passed',
-          checks: MARKET_VALIDATION_CHECKS.map((check) => ({
+          // No review was requested. Never label absent Claude findings as passed.
+          checks: MARKET_VALIDATION_CHECKS.filter(
+            (check) => !SEMANTIC_WARNINGS.some((code) => code === check),
+          ).map((check) => ({
             check,
             severity: validationSeverity(check),
             passed: true,

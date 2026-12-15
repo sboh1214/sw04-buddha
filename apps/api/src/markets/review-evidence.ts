@@ -1,7 +1,13 @@
 import { type FactoryProvider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { type Db, ruleContentOf, schema } from '@buddha/db';
-import { changedContentItems, normaliseLink, type MarketValidationExtras } from '@buddha/shared';
+import { type Db, readSemanticReviews, ruleContentOf, schema } from '@buddha/db';
+import {
+  changedContentItems,
+  normaliseLink,
+  semanticFindings,
+  type MarketValidationExtras,
+  type SemanticReview,
+} from '@buddha/shared';
 import { publicUrl, probePublicUrl } from '@buddha/shared/public-http';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { Env } from '../config/env.js';
@@ -168,7 +174,7 @@ export async function reviewFindings(
   row: Row,
   sources: MarketSources,
   probed?: UrlResults,
-): Promise<MarketValidationExtras> {
+): Promise<{ extra: MarketValidationExtras; semanticReview: SemanticReview | undefined }> {
   const links = targets({ ...sources, backgroundLinks: row.backgroundLinks });
   // Check the actual URLs read after the market lock, never just the indices of
   // a preflight snapshot. A concurrent replacement has no successful result.
@@ -177,9 +183,16 @@ export async function reviewFindings(
     : links.length === 0
       ? []
       : await recordedFailures(executor, row);
+  // Read one version-bound receipt for both the detail and its validation.
+  // The approval reads it again under the market lock.
+  const semanticReview = (await readSemanticReviews(executor, [row])).get(row.id);
   return {
-    ...(sourceUnreachable === undefined ? {} : { sourceUnreachable }),
-    evidenceTimeMissing: undated(row.backgroundLinks, await datedEvidence(executor, [row])),
-    similarMarkets: await similarMarketIds(executor, row),
+    semanticReview,
+    extra: {
+      ...(sourceUnreachable === undefined ? {} : { sourceUnreachable }),
+      evidenceTimeMissing: undated(row.backgroundLinks, await datedEvidence(executor, [row])),
+      similarMarkets: await similarMarketIds(executor, row),
+      ...semanticFindings(semanticReview),
+    },
   };
 }

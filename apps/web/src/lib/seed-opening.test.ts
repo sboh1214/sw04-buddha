@@ -7,6 +7,7 @@ import {
   SEED_OPENING_NOT_IN_BATCH,
   SEED_OPENING_OTHER_ADMIN_BATCH,
   SEED_OPENING_STATES,
+  SEMANTIC_REVIEW_PENDING,
   START_COIN_SETTING,
 } from '@buddha/shared';
 import {
@@ -643,6 +644,14 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
           missingItems: [],
         }),
       ).toBe(copy.errMarketReviewVersionNotLatest);
+      expect(
+        seedOpeningRefusalText({
+          code: 'VALIDATION_ERROR',
+          field: 'version',
+          reason: SEMANTIC_REVIEW_PENDING,
+          missingItems: [],
+        }),
+      ).toBe(copy.adminSemanticWaitForApproval);
       expect(
         seedOpeningRefusalText({ code: 'NOT_FOUND', field: null, reason: null, missingItems: [] }),
       ).toBe(copy.adminMarketNotFound);

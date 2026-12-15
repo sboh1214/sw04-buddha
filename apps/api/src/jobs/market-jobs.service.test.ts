@@ -4,6 +4,7 @@
  * it — job id, name, data, delay and options — and the best-effort contract (never throws,
  * bounded on a Redis that never answers) is pinned. Skips when TEST_* are unset.
  */
+import { randomUUID } from 'node:crypto';
 import { JOB_NAMES, marketCloseJobId, marketOpenJobId, marketResolveJobId } from '@buddha/shared';
 import { Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
@@ -44,6 +45,29 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('queues only a manual validation run ID and deduplicates explicit requeues', async () => {
+    const generation = new Queue('generation', { connection: inspector });
+    const runId = randomUUID();
+    const jobId = `${JOB_NAMES.claudeGenerate}.${runId}`;
+    try {
+      await jobs.enqueueSemanticReview(runId);
+      await jobs.enqueueSemanticReview(runId);
+      const job = await generation.getJob(jobId);
+      expect(job?.name).toBe(JOB_NAMES.claudeGenerate);
+      expect(job?.data).toEqual({ runId, kind: 'validation', trigger: 'manual' });
+      expect(job?.opts).toMatchObject({
+        jobId,
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+      });
+      expect((await generation.getWaiting()).filter((item) => item.id === jobId)).toHaveLength(1);
+    } finally {
+      await generation.remove(jobId);
+      await generation.close();
+    }
   });
 
   it('registers a separate immediate recall and deduplicates pending terminal triggers', async () => {
