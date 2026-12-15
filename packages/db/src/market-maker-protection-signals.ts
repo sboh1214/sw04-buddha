@@ -291,7 +291,7 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   // A valid fill can precede close by less than the time needed to
   // remove the remaining orders. Roll back just the attempted transition
   // on 0117's last clock check. All other failures abort the intake.
-  const result = await writeProtectionBeforeClose(tx, marketId, (savepoint) =>
+  const result = await writeProtectionBeforeClose(tx, marketId, 'event', (savepoint) =>
     enterMarketMakerProtection(
       savepoint,
       {
@@ -312,21 +312,25 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
   return result;
 }
 
-/** The event trigger checks the database clock again after any waits.
+/** Event and observation triggers check the database clock again after any waits.
  * Only translate that rejection, and only after confirming close outside the savepoint. */
 export async function writeProtectionBeforeClose<T>(
   tx: Tx,
   marketId: string,
+  kind: 'event' | 'expansion',
   write: (savepoint: Tx) => Promise<T>,
 ): Promise<T | null> {
   return tx.transaction(write).catch(async (error: unknown) => {
     const cause = error instanceof Error ? error.cause : null;
+    const rejection =
+      kind === 'event'
+        ? 'protection requires an open M15 market at the current version and control generation'
+        : 'expansion requires an observed pass and fresh approval';
     if (
       cause instanceof Error &&
       'code' in cause &&
       cause.code === '23514' &&
-      cause.message ===
-        'protection requires an open M15 market at the current version and control generation'
+      cause.message === rejection
     ) {
       const [market] = await tx
         .select({ closed: sql<boolean>`${markets.closeAt} <= clock_timestamp()` })
@@ -449,8 +453,22 @@ export function checkMarketMakerProtection(db: Db, marketId: string) {
   });
 }
 
-/** Expansion cannot jump ahead of a delayed signal tick. */
-export async function trialSignalPending(tx: Tx, marketId: string, book: BotBook) {
+/** #421. Under the market lock, stabilize even a first decision on missing
+ * protection keys before assigning the instant used for both signals and the audit. */
+export async function trialExpansionSignal(tx: Tx, marketId: string, book: BotBook) {
+  const keys = Object.values(settings)
+    .map(({ key }) => key)
+    .sort();
+  for (const key of keys)
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`release_setting:${key}`}::text))`,
+    );
+  await tx
+    .select({ key: releaseSettings.key })
+    .from(releaseSettings)
+    .where(inArray(releaseSettings.key, keys))
+    .orderBy(releaseSettings.key)
+    .for('share');
   const { flow, loss } = await policyOf(tx, RELEASE_SETTINGS);
   const [row] = loss
     ? await tx
@@ -458,10 +476,10 @@ export async function trialSignalPending(tx: Tx, marketId: string, book: BotBook
         .from(windows)
         .where(and(eq(windows.marketId, marketId), samePolicy(loss)))
     : [];
-  const at = await clockTimestamp(tx);
+  const performedAt = await clockTimestamp(tx);
   const deadline = row && loss ? lossDeadline(book, row.since, loss) : null;
-  return (
-    (deadline != null && at.getTime() >= deadline) ||
-    (!!flow && (await biasedMarkets(tx, [marketId], at, flow)).length > 0)
-  );
+  const pending =
+    (deadline != null && performedAt.getTime() >= deadline) ||
+    (!!flow && (await biasedMarkets(tx, [marketId], performedAt, flow)).length > 0);
+  return { performedAt, pending };
 }

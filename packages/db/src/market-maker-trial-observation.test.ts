@@ -1,9 +1,16 @@
 import {
+  MARKET_MAKER_CONTROL_KIND,
+  type MarketMakerControlChange,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING as cap,
   MARKET_MAKER_PROTECTION_SETTINGS as signal,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
 } from '@buddha/shared';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  applyMarketMakerControl,
+  prepareMarketMakerControlRequest,
+} from './market-maker-control.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
@@ -11,10 +18,16 @@ import { approveMarketMakerTrial, expandMarketMakerTrial } from './market-maker-
 import {
   marketMakerTrialCandidates,
   checkMarketMakerTrial,
+  pinTrialCriteria,
 } from './market-maker-trial-observation.js';
 import { readPublicBookSnapshot } from './order-book.js';
 import { readPublicBestAsks } from './public-best-asks.js';
-import { createOpenedMarket, createUser, setReleaseSetting } from './test/factories.js';
+import {
+  createApprovalRequest,
+  createOpenedMarket,
+  createUser,
+  setReleaseSetting,
+} from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { checkOrderInvariants, openOrderIntake, placeTestOrder, tradeOnce } from './test/orders.js';
 import { clockTimestamp } from './tx-helpers.js';
@@ -204,6 +217,63 @@ describe.skipIf(!hasTestDb())(
         trialRequired: true,
       });
       expect(await checkMarketMakerTrial(t.db, marketId)).toBeNull();
+    });
+    async function control(change: MarketMakerControlChange) {
+      const by = (await createUser(t.db, { role: 'admin' })).user.id;
+      return t.db.transaction(async (tx) => {
+        const payload = await prepareMarketMakerControlRequest(tx, marketId, adminId, {
+          expectedAccountId: adminId,
+          baseVersion: 1,
+          baseControlGeneration: '2',
+          reason: '시험 공급 중 운영 변경',
+          change,
+        });
+        const at = await clockTimestamp(tx);
+        const approval = await createApprovalRequest(tx as unknown as TestDb['db'], {
+          kind: MARKET_MAKER_CONTROL_KIND,
+          targetType: 'market',
+          targetId: marketId,
+          requestedBy: adminId,
+          payload,
+          requestedAt: new Date(at.getTime() - 1),
+          decision: { status: 'approved', by, at },
+        });
+        return applyMarketMakerControl(tx, { approvalId: approval.id });
+      });
+    }
+    it('uses the active settings version even before a worker refreshes the runtime', async () => {
+      await set(observation.windowSeconds.key, 1);
+      await approve();
+      const placed = await quote();
+      if (placed.kind !== 'placed') throw new Error('missing quote');
+      await control({
+        action: 'settings',
+        settings: { maxLossCoin: '4000', levels: 2, quantity: 4, safetyTicks: 2 },
+      });
+      const wait = placed.order.createdAt.getTime() + 1000 - (await clockTimestamp(t.db)).getTime();
+      if (wait >= 0) await new Promise((resolve) => setTimeout(resolve, wait + 10));
+      expect(await checkMarketMakerTrial(t.db, marketId)).not.toBeNull();
+      expect((await metrics())?.operation?.state).toBe('protected');
+    });
+    it('leaves expired trials out of the tick while manually stopped', async () => {
+      await approve();
+      await quote();
+      const due = new Date((await clockTimestamp(t.db)).getTime() + 61000);
+      expect(await marketMakerTrialCandidates(t.db, [marketId], due)).toEqual([marketId]);
+      await control({ action: 'stop' });
+      expect(await marketMakerTrialCandidates(t.db, [marketId], due)).toEqual([]);
+    });
+    it('holds the first decision lock for every criterion through intake, even if undecided', async () => {
+      await set(observation.biasBp.key, null);
+      await t.db.transaction(async (tx) => {
+        expect(await pinTrialCriteria(tx)).toBeNull();
+        for (const { key } of Object.values(observation)) {
+          const result = await t.db.execute(
+            sql`SELECT pg_try_advisory_xact_lock(hashtext(${`release_setting:${key}`}::text)) AS free`,
+          );
+          expect(result.rows[0]).toEqual({ free: false });
+        }
+      });
     });
     it('does not credit fills while one criterion is undecided', async () => {
       await set(observation.biasBp.key, null);

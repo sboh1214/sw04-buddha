@@ -170,7 +170,7 @@ BEGIN
         OR NEW.expansion_control_generation IS DISTINCT FROM r.control_generation+1
         OR NEW.expansion_generation IS DISTINCT FROM r.generation+1
         OR NOT market_maker_control_assets_valid(t.market_id) OR market_maker_control_held(t.market_id)
-        OR r.state='error' OR NOT EXISTS (
+        OR NOT market_maker_trial_stages_ready() OR r.state='error' OR NOT EXISTS (
           SELECT 1 FROM admin_actions a JOIN profiles p ON p.user_id=a.admin_id JOIN markets m ON m.id=t.market_id
           WHERE a.id=NEW.expansion_action_id AND market_maker_control_current_write(a.xmin)
           AND a.type='market_maker_trial_expand' AND a.target_type='market' AND a.target_id=t.market_id::text
@@ -215,7 +215,14 @@ CREATE FUNCTION market_maker_trial_expansion_applied() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM market_maker_runtime r JOIN market_maker_protection_events t ON t.market_id=r.market_id
-  JOIN admin_actions a ON a.id=NEW.expansion_action_id WHERE t.id=NEW.trial_id AND r.desired_enabled AND r.state='waiting'
+  JOIN admin_actions a ON a.id=NEW.expansion_action_id JOIN markets m ON m.id=t.market_id
+  JOIN profiles p ON p.user_id=a.admin_id
+  WHERE t.id=NEW.trial_id AND r.desired_enabled AND r.state='waiting'
+   AND m.status='open' AND m.close_at>a.created_at AND p.role='admin' AND p.closed_at IS NULL
+   AND a.payload->>'baseVersion'=m.current_liquidity_version::text
+   AND NOT market_maker_control_held(t.market_id) AND market_maker_control_assets_valid(t.market_id)
+   AND market_maker_trial_stages_ready()
+   AND NOT EXISTS(SELECT 1 FROM market_maker_loss_windows w WHERE w.market_id=t.market_id)
    AND r.control_generation=NEW.expansion_control_generation AND r.generation=NEW.expansion_generation
    AND r.updated_at=a.created_at AND market_maker_control_current_write(r.xmin)) THEN
    RAISE EXCEPTION 'trial expansion must advance runtime' USING ERRCODE='check_violation';

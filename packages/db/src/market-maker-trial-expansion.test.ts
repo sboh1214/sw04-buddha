@@ -3,14 +3,16 @@ import {
   MARKET_MAKER_CONTROL_KIND,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as settings,
+  MARKET_MAKER_PROTECTION_SETTINGS as signal,
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyMarketMakerControl,
   prepareMarketMakerControlRequest,
 } from './market-maker-control.js';
 import { readMarketMakerMetrics } from './market-maker-metrics.js';
+import { checkMarketMakerProtection } from './market-maker-protection-signals.js';
 import { enterMarketMakerProtection } from './market-maker-protection.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
@@ -20,6 +22,7 @@ import {
   adminActions,
   approvalRequests,
   marketMakerControls,
+  marketMakerLossWindows as lossWindows,
   marketMakerProtectionEvents as events,
   marketMakerRuntime as runtime,
   marketMakerTrialObservations as windows,
@@ -31,7 +34,14 @@ import {
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
-import { checkOrderInvariants, openOrderIntake, placeTestOrder } from './test/orders.js';
+import {
+  checkOrderInvariants,
+  openOrderIntake,
+  passMarketClose,
+  placeTestOrder,
+} from './test/orders.js';
+import { waitForLockWaiter } from './test/wait.js';
+import * as txClock from './tx-helpers.js';
 import { clockTimestamp, lockAdminRoles, lockMarket } from './tx-helpers.js';
 
 const limits = { windowSeconds: 60, minQty: 2, biasBp: 0 };
@@ -78,13 +88,13 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
       ),
     ).toMatchObject({ outcome: 'entered' });
   };
+  const set = (key: string, value: number) =>
+    setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
   beforeEach(async () => {
     await t.reset();
     adminId = (await createUser(t.db, { role: 'admin' })).user.id;
     member = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
     await openOrderIntake(t.db, { adminId });
-    const set = (key: string, value: number) =>
-      setReleaseSetting(t.db, { adminId, key, value, status: 'test' });
     await set(MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING.key, 5);
     for (const field of ['minQty', 'windowSeconds', 'biasBp'] as const)
       await set(settings[field].key, limits[field]);
@@ -329,6 +339,108 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
     await expect(directExpansion()).rejects.toMatchObject(checkViolation);
     expect(await observation()).toEqual(row);
     expect(await actions()).toEqual([]);
+  });
+
+  async function crossLoss() {
+    await pass();
+    await set(signal.lossCoin.key, 50);
+    await set(signal.holdSeconds.key, 60);
+    await fill('YES');
+    expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+  }
+
+  it('uses the signal timestamp as the expansion instant, and rearms loss only after a fresh crossing', async () => {
+    await crossLoss();
+    const body = await decision();
+    const before = await readMarketMakerRiskSnapshot(t.db, marketId);
+    if (before.kind !== 'ready') throw new Error(before.reason);
+    const at = await clockTimestamp(t.db);
+    // The timer matures one millisecond after this decision. A second clock
+    // read for the audit would grant expansion at the forbidden instant.
+    await t.db.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 59_999) });
+    const clock = vi
+      .spyOn(txClock, 'clockTimestamp')
+      .mockResolvedValueOnce(at)
+      .mockResolvedValueOnce(new Date(at.getTime() + 1));
+    try {
+      expect((await expand(body)).performedAt).toEqual(at);
+      expect(clock).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(await actions()).toMatchObject([{ createdAt: at }]);
+    expect(await t.db.select().from(lossWindows)).toEqual([]);
+    expect(await checkMarketMakerProtection(t.db, marketId)).toBeNull();
+    expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
+      kind: 'ready',
+      book: before.book,
+    });
+    await fill('NO');
+    expect(await t.db.select().from(lossWindows)).toEqual([]);
+    await fill('YES');
+    expect(await t.db.select().from(lossWindows)).toHaveLength(1);
+  });
+
+  it('cannot expand at the exact loss deadline or consume the pending signal', async () => {
+    await crossLoss();
+    const body = await decision();
+    const at = await clockTimestamp(t.db);
+    await t.db.update(lossWindows).set({ aboveSince: new Date(at.getTime() - 60_000) });
+    const clock = vi.spyOn(txClock, 'clockTimestamp').mockResolvedValue(at);
+    try {
+      await expect(expand(body)).rejects.toMatchObject({ code: 'state' });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(await actions()).toEqual([]);
+    expect(await checkMarketMakerProtection(t.db, marketId)).not.toBeNull();
+  });
+
+  it('waits for a first policy decision before evaluating the rolling flow', async () => {
+    await pass();
+    await fill('YES');
+    await set(signal.windowSeconds.key, 60);
+    await set(signal.minQty.key, 3);
+    const body = await decision();
+    await t.asOwner('BEGIN');
+    let pending!: Promise<unknown>;
+    try {
+      // Same lock as a first write in ReleaseSettingsService. The fixture
+      // inserts its row independently while expansion waits for the key.
+      await t.asOwner('SELECT pg_advisory_xact_lock(hashtext($1::text))', [
+        `release_setting:${signal.biasBp.key}`,
+      ]);
+      pending = expand(body).catch((error: unknown) => error);
+      await waitForLockWaiter(t.db.$client, 'first protection bias decision');
+      await set(signal.biasBp.key, 3000);
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await pending).toMatchObject({ code: 'state' });
+    expect(await actions()).toEqual([]);
+    expect(await checkMarketMakerProtection(t.db, marketId)).not.toBeNull();
+  });
+
+  it('maps a late close during the observation update and rolls back the audit', async () => {
+    const row = await pass();
+    const before = await current();
+    const body = await decision();
+    const closeAt = new Date((await clockTimestamp(t.db)).getTime() + 1800);
+    await passMarketClose(t.db, marketId, closeAt);
+    await t.asOwner('BEGIN');
+    let pending!: Promise<unknown>;
+    try {
+      await t.asOwner('LOCK TABLE market_maker_trial_observations IN SHARE MODE');
+      pending = expand(body).catch((error: unknown) => error);
+      await waitForLockWaiter(t.db.$client, 'expansion update after audit');
+      await t.db.execute(sql`SELECT pg_sleep_until(${closeAt.toISOString()}::timestamptz)`);
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await pending).toMatchObject({ code: 'close_passed' });
+    expect(await current()).toEqual(before);
+    expect(await actions()).toEqual([]);
+    expect(await observation()).toEqual(row);
   });
 
   it('expands once, rejects stale two-admin controls and leaves the observation and decision immutable', async () => {
