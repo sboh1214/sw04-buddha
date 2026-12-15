@@ -322,6 +322,7 @@ export function applyBookSnapshot(client: QueryClient, event: MarketBookEvent) {
 
 type CardBook = Pick<MarketSummary, 'bestAsks'> & {
   statusEventId?: MarketSummary['statusEventId'];
+  onOverlap?: (id: string) => void;
 };
 const pendingCardBooks = new WeakMap<Promise<unknown>, Map<string, CardBook>>();
 
@@ -339,6 +340,7 @@ export function applyCardBookSnapshot(
   client: QueryClient,
   event: MarketBookEvent,
   roots: readonly QueryKey[],
+  onOverlap?: (id: string) => void,
 ) {
   const { marketId, snapshot } = event;
   if (!snapshot || snapshot.marketId !== marketId) return;
@@ -347,7 +349,7 @@ export function applyCardBookSnapshot(
   if (!yes || !no) return;
   const bestAsks =
     snapshot.marketRejectReason === null ? { yes: yes.bestAskCoin, no: no.bestAskCoin } : undefined;
-  writeCardBook(client, roots, marketId, { bestAsks });
+  writeCardBook(client, roots, marketId, { bestAsks, onOverlap });
 }
 
 function writeCardBook(
@@ -371,7 +373,7 @@ function writeCardBook(
       if (data) query.setState({ data });
 
       // An overlapping list GET must still deliver its membership, page cursors
-      // and other rows. Replay just the last asks per market when that read lands.
+      // and other rows. Compare just the last asks per market when that read lands.
       const read = query.promise;
       if (!read || query.state.fetchStatus !== 'fetching') continue;
       const pending = pendingCardBooks.get(read);
@@ -393,11 +395,18 @@ function writeCardBook(
           // to a subsequent fetch, and a removed query must stay removed.
           if ((query.promise && query.promise !== read) || cache.get(query.queryHash) !== query)
             return;
-          // A page that withholds trading (e.g. a ledger hold) takes priority
-          // over a concurrent snapshot with no comparable read watermark.
-          const next = applyToPages(query.state.data as MarketPages | undefined, (row, param) =>
-            row.bestAsks || retained?.has(param) ? patchCard(row, batch.get(row.id)) : undefined,
-          );
+          // Retained pages predate the delivery. For freshly read pages we
+          // cannot order the snapshots. In particular, the list may already
+          // exclude an expired ask. Settle disagreements with a public read.
+          const next = applyToPages(query.state.data as MarketPages | undefined, (row, param) => {
+            const book = batch.get(row.id);
+            const patch = patchCard(row, book);
+            if (!patch || retained?.has(param)) return patch;
+            if (row.bestAsks) {
+              if (book?.onOverlap) book.onOverlap(row.id);
+              else missCardBook(query);
+            }
+          });
           if (next) query.setState({ data: next });
         },
         () => pendingCardBooks.delete(read),
@@ -521,6 +530,7 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
       writeCardBook(client, roots, id, {
         statusEventId: row?.statusEventId,
         bestAsks: row?.bestAsks,
+        onOverlap: onOverlap(),
       });
     }
   }
@@ -554,11 +564,21 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
     openStatuses.clear();
   }
 
+  function request(id: string) {
+    pending.add(id);
+    timer ??= setTimeout(flush, 0);
+  }
+
+  function onOverlap() {
+    const started = generation;
+    return (id: string) => {
+      if (started === generation) request(id);
+    };
+  }
+
   return {
-    request(id: string) {
-      pending.add(id);
-      timer ??= setTimeout(flush, 0);
-    },
+    request,
+    onOverlap,
     opened(id: string) {
       openStatuses.add(id);
       timer ??= setTimeout(flush, 0);
