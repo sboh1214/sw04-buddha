@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as z from 'zod';
+import { INT4_MAX } from './constants.js';
 import { ADMIN_ACTION_TYPES, RELEASE_SETTING_STATUSES } from './enums.js';
 import {
   DISPUTE_WINDOW_MAX_MINUTES,
@@ -8,6 +9,7 @@ import {
 } from './market-judgement.js';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   DISPUTE_WINDOW_SETTING,
   EXPIRED_SESSIONS_RETENTION_SETTING,
@@ -175,6 +177,7 @@ describe('release settings registry', () => {
       'claude.model',
       'claude.daily_usd',
       'claude.monthly_usd',
+      'claude.daily_draft_limit',
       'retention.consent_records',
       'retention.phone_verification_records',
       'retention.deleted_posts',
@@ -236,6 +239,27 @@ describe('release settings registry', () => {
       expect(model.schema.parse(value)).toBe(value);
     }
     expect(model.schema.safeParse('claude-sonnet-5-5').success).toBe(false);
+  });
+
+  it('registers a separate, initially undecided count for general issue drafts (#441)', () => {
+    const limit = CLAUDE_DAILY_DRAFT_LIMIT;
+    expect(RELEASE_SETTINGS.get('claude.daily_draft_limit')).toBe(limit);
+    expect(Object.values(CLAUDE_GENERATION_SETTINGS)).not.toContain(limit);
+    expect(readReleaseSetting(RELEASE_SETTINGS, limit, undefined)).toEqual({
+      key: limit.key,
+      status: 'undecided',
+      value: null,
+    });
+    expect(limit.approval).toEqual({ group: 'claude' });
+    expect(releaseSettingValueJsonSchema(limit)).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: INT4_MAX,
+    });
+    for (const value of [1, 10, INT4_MAX]) expect(limit.schema.parse(value)).toBe(value);
+    for (const value of ['10', true, null, 0, -1, 1.5, INT4_MAX + 1, Infinity, NaN]) {
+      expect(limit.schema.safeParse(value).success).toBe(false);
+    }
   });
 
   it('accepts positive whole cents in USD for both Claude budgets (#432)', () => {
@@ -805,6 +829,7 @@ describe('release settings registry', () => {
       'claude.model',
       'claude.daily_usd',
       'claude.monthly_usd',
+      'claude.daily_draft_limit',
     ];
     expect(
       [...RELEASE_SETTINGS.keys()].filter((key) => !REGISTERED_BEFORE_M15_RULES.includes(key)),
@@ -813,6 +838,7 @@ describe('release settings registry', () => {
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
       BOT_ORDER_TTL_SECONDS_SETTING.key,
       ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
+      CLAUDE_DAILY_DRAFT_LIMIT.key,
     ]).toEqual(M15_KEEPS_TODAY);
     // Of the keys before it, the market maker ones other than the three keep today's behaviour
     // too: the six liquidity suggestions fill only an empty form (#72) and the concentration is

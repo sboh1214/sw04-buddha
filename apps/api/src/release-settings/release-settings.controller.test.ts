@@ -11,6 +11,7 @@ import { schema } from '@buddha/db';
 import { completeOnboarding, createMarket } from '@buddha/db/test';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   CONSENT_RECORDS_RETENTION_SETTING,
   DISPUTE_WINDOW_SETTING,
@@ -771,10 +772,11 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       'claude.model',
       'claude.daily_usd',
       'claude.monthly_usd',
+      'claude.daily_draft_limit',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price alerts, two supply caps, bot order TTL and four Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(46);
+    // 37 at launch + two price alerts, two supply caps, bot order TTL and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(47);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1068,6 +1070,7 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
             CLAUDE_GENERATION_SETTINGS.monthlyUsd,
             { type: 'number', minimum: 0.01, multipleOf: 0.01 },
           ],
+          [CLAUDE_DAILY_DRAFT_LIMIT, { type: 'integer', minimum: 1, maximum: 2_147_483_647 }],
         ] as const
       ).map(([definition, valueSchema]) => ({
         key: definition.key,

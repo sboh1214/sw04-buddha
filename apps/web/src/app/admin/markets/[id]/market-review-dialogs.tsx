@@ -33,6 +33,7 @@ import { useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, api, isApiError, unwrap, validationMessage } from '@/lib/api';
 import { formatKst, isoToKstLocal } from '@/lib/datetime';
+import { generatedTagsChanged, pendingGeneratedTags } from '@/lib/generated-draft';
 import { REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/lib/market-admin';
 import { knownResultHoldReleaseStale } from '@/lib/market-open-hold';
 import {
@@ -138,6 +139,7 @@ function useReviewedRequest(market: AdminMarket): {
 interface ApproveVariables {
   requestId: string;
   version: number;
+  generatedTags: string[] | undefined;
   checklist: MarketReviewChecklistItem[];
   reason: string;
   override: ReturnType<typeof approvalOverride> &
@@ -578,6 +580,9 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
   // and the 예약 default must not send the old instant over the new one (#404). The server compares
   // it too (`expectedScheduledOpenAt`), since this screen learns of another admin's edit late.
   const [readOpenAt] = useState(() => market.scheduledOpenAt);
+  // Tags may change independently of contentVersion. Confirm only the displayed list in order.
+  const [generatedTags] = useState(() => pendingGeneratedTags(market));
+  const tagsChanged = generatedTagsChanged(generatedTags, market);
   const openMoved = scheduledOpenMoved(readOpenAt, market.scheduledOpenAt);
   const [timing, setTiming] = useState<OpenTiming | null>(initial.timing);
   const [local, setLocal] = useState(initial.local);
@@ -590,7 +595,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
     approvalWarnings(market.review.validation, market),
   );
   const reviewed = useReviewedRequest(market);
-  const stale = reviewed.changed || reviewed.versionChanged || openMoved;
+  const stale = reviewed.changed || reviewed.versionChanged || openMoved || tagsChanged;
   const run = market.review.validation;
   // Only a new read may update an origin. The old GET must not replace a newer approval refusal.
   const [lastRead, setLastRead] = useState(run);
@@ -617,6 +622,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
     async ({
       requestId,
       version,
+      generatedTags: approvedTags,
       checklist,
       reason,
       override,
@@ -634,6 +640,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
             checklist,
             reason,
             ...override,
+            ...(approvedTags === undefined ? {} : { generatedTags: approvedTags }),
             openTiming,
             ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),
             expectedScheduledOpenAt,
@@ -676,6 +683,9 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
       }
       refusal={
         (!stale && waitingForReview ? copy.adminSemanticWaitForApproval : null) ??
+        (!reviewed.changed && !reviewed.versionChanged && tagsChanged
+          ? copy.adminGeneratedTagsChanged
+          : null) ??
         (refusedPending ? null : refusal) ??
         (reviewed.changed
           ? copy.adminMarketReviewRequestChanged
@@ -691,6 +701,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         if (
           operatorId === undefined ||
           requestId === null ||
+          stale ||
           open.openTiming === null ||
           !result ||
           waitingForReview
@@ -709,6 +720,7 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
           {
             requestId,
             version,
+            generatedTags,
             checklist: draft.checklist,
             reason: draft.reason,
             override: { ...approvalOverride(draft.warningReason, warnings), ...result },
@@ -731,6 +743,17 @@ function ApproveDialog({ market, onClose }: { market: AdminMarket; onClose: () =
         );
       }}
     >
+      {generatedTags !== undefined && (
+        <Stack gap="1" data-testid="market-review-generated-tags">
+          <Text fontWeight="medium">{copy.adminGeneratedApproveTags}</Text>
+          <Text fontSize="sm" overflowWrap="anywhere">
+            {generatedTags.join(', ')}
+          </Text>
+          <Text fontSize="sm" color="fg.muted">
+            {copy.adminGeneratedApproveTagsHint}
+          </Text>
+        </Stack>
+      )}
       <ApproveFields
         checked={checked}
         onToggle={(item, on) =>

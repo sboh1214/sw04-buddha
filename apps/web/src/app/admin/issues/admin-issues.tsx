@@ -48,6 +48,7 @@ import {
 import { adminMarketPath } from '@/lib/admin-operations';
 import { ApiError, api, isApiError, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
+import { marketReviewScreenPath } from '@/lib/market-review';
 
 /** Both writes acknowledge with 204. No issue or article content is sent back. */
 export async function sendIssueRequest(request: IssueRequest) {
@@ -264,8 +265,18 @@ function IssueCard({ issue, open }: { issue: IssueSummary; open: Open }) {
           {copy.adminIssueReports.replace('{n}', issue.reports.toLocaleString('ko-KR'))} ·{' '}
           {copy.adminIssueLatest} {formatKst(issue.latestAt)}
         </Text>
-        {(issue.marketId || issue.calendarEventId) && (
+        {(issue.marketId || issue.calendarEventId || issue.generatedMarketId) && (
           <HStack gap="3" flexWrap="wrap" fontSize="sm">
+            {issue.generatedMarketId && (
+              <Link asChild>
+                <NextLink
+                  href={marketReviewScreenPath(issue.generatedMarketId)}
+                  data-testid={`issue-generated-${issue.id}`}
+                >
+                  {copy.adminGeneratedIssueLink}
+                </NextLink>
+              </Link>
+            )}
             {issue.marketId && (
               <Link asChild>
                 <NextLink href={adminMarketPath(issue.marketId)}>{copy.adminIssueMarket}</NextLink>

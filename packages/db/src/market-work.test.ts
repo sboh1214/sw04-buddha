@@ -6,6 +6,7 @@ import {
   type MarketWorkKind,
 } from '@buddha/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ensureAutomationAccount } from './account-types.js';
 import { addMarketNews, deleteMarketNews, editMarketNews } from './market-news.js';
 import { readMarketWorkHistory } from './market-work.js';
 import {
@@ -15,9 +16,11 @@ import {
   reconciliationResults,
 } from './schema/index.js';
 import {
+  createAdminDraftMarket,
   createCategory,
   createFill,
   createMarket,
+  createSeedDraftMarket,
   createSettlementStep,
   createUser,
 } from './test/factories.js';
@@ -465,6 +468,57 @@ describe.skipIf(!hasTestDb())('시장별 작업 이력 reader (#145, ADR-0164; i
       if (row.type !== 'market_settlement_retry') expect(row.retryOutcome, row.id).toBeNull();
       if (row.type !== 'market_link') expect(row.relatedMarket, row.id).toBeNull();
     }
+  });
+
+  it('shows the automated creation first, even before the first admin action (#441)', async () => {
+    const { id: author } = await ensureAutomationAccount(t.db);
+    const draft = await createAdminDraftMarket(t.db, { createdBy: author });
+    const created = await walk(draft.id);
+    expect(created).toMatchObject([
+      {
+        id: `e:${draft.statusEventId}`,
+        type: 'created',
+        kind: 'edit',
+        source: 'market_event',
+        at: draft.createdAt.toISOString(),
+        actor: { id: author, nickname: '자동 생성' },
+        details: { title: draft.title },
+      },
+    ]);
+
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    const discarded = await action({
+      adminId,
+      type: 'market_draft_discard',
+      targetType: 'market',
+      targetId: draft.id,
+      payload: { reason: '해당 일정이 취소됨' },
+      createdAt: new Date(draft.createdAt.getTime() + SECOND_MS),
+    });
+    expect((await walk(draft.id, { limit: 1 })).map((row) => row.id)).toEqual([
+      created[0]!.id,
+      `a:${discarded}`,
+    ]);
+    expect(await walk(draft.id, { kind: 'edit' })).toEqual(created);
+    expect((await walk(draft.id, { kind: 'other' })).map((row) => row.id)).toEqual([
+      `a:${discarded}`,
+    ]);
+  });
+
+  it('keeps manual creation to its action alone and seed creation out (#441)', async () => {
+    await ensureAutomationAccount(t.db);
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    const manual = await createAdminDraftMarket(t.db, { createdBy: adminId });
+    const seeded = await createSeedDraftMarket(t.db, { createdBy: adminId });
+    const created = await action({
+      adminId,
+      type: 'market_create',
+      targetType: 'market',
+      targetId: manual.id,
+      createdAt: manual.createdAt,
+    });
+    expect((await walk(manual.id)).map((row) => row.id)).toEqual([`a:${created}`]);
+    expect(await walk(seeded.id)).toEqual([]);
   });
 
   it('shows an opened an approval wrote at once, with its admin (no admin action of its own)', async () => {

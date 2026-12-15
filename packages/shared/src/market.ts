@@ -1,4 +1,5 @@
 import { statsRevisionSchema } from './market-stats.js';
+import { generatedDraftSchema } from './draft-generation.js';
 import { adminMarketLiquiditySchema } from './market-liquidity.js';
 import { adminAccountIdSchema } from './admin-accounts.js';
 import { adminMarketAssignedAdminSchema } from './market-assigned-admin.js';
@@ -1115,6 +1116,7 @@ export const adminMarketSchema = marketSchema
      * (a record — any one admin decides, ADR-0219), the same-condition markets and the 검수 기록.
      */
     review: adminMarketReviewSchema,
+    generatedDraft: generatedDraftSchema.optional(),
     /**
      * The rule versions as the public detail lists them (newest first), each with who asked for it,
      * who made it, its approval request and its 정산 영향 검토 (#80, ADR-0101): the admin's form of

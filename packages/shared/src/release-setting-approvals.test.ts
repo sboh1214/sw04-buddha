@@ -91,6 +91,7 @@ const EXPECTED: readonly [string, ReleaseSettingApprovalRule][] = [
   ['claude.model', { group: 'claude' }],
   ['claude.daily_usd', { group: 'claude' }],
   ['claude.monthly_usd', { group: 'claude' }],
+  ['claude.daily_draft_limit', { group: 'claude' }],
   ['retention.consent_records', RETENTION],
   ['retention.phone_verification_records', RETENTION],
   ['retention.deleted_posts', RETENTION],
@@ -162,7 +163,7 @@ function classify(
 }
 
 describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
-  it('pins each of the 46 to the owner answers, in registry order', () => {
+  it('pins each of the 47 to the owner answers, in registry order', () => {
     expect([...RELEASE_SETTINGS.values()].map((d) => [d.key, d.approval])).toEqual(EXPECTED);
     for (const { approval } of RELEASE_SETTINGS.values()) {
       expect(releaseSettingApprovalRuleSchema.parse(approval)).toEqual(approval);
@@ -179,7 +180,7 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       count('order_intake'),
       count('bot_operation'),
       count('claude'),
-    ]).toEqual([22, 7, 9, 1, 3, 4]);
+    ]).toEqual([22, 7, 9, 1, 3, 5]);
   });
 
   it('gives a one-admin direction to exactly the eleven of 331-1, on integer items only', () => {

@@ -15,7 +15,12 @@
  * (inspected with a BullMQ Queue on the test Redis, as the worker sees them); no route opens a
  * market otherwise. Skips when TEST_* are unset.
  */
-import { ensureAutomationAccount, runMarketReconciliation, schema } from '@buddha/db';
+import {
+  draftForMarket,
+  ensureAutomationAccount,
+  runMarketReconciliation,
+  schema,
+} from '@buddha/db';
 import {
   closeAccount,
   completeOnboarding,
@@ -64,6 +69,7 @@ import { AdminGuard } from '../auth/admin.guard.js';
 import { MARKETS_QUEUE } from '../jobs/market-jobs.service.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { datedArticle } from '../test/evidence.js';
+import { generatedDraftFixture } from '../test/generated-draft.js';
 import { discoverRoutes } from '../test/routes.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { sleep, waitForLockWaiter, waitForMessages } from '../test/wait.js';
@@ -239,9 +245,8 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
   const detail = (res: Res) => data<AdminMarket>(res);
   const errorOf = (res: Res) => res.json<ErrorBody>().error;
 
-  /** Explicit test settings, saved by the creator before review (#72). */
-  async function configureLiquidity(id: string, who: TestUser = creator): Promise<AdminMarket> {
-    const res = await post(`${marketUrl(id)}/liquidity-settings`, who, {
+  const saveLiquidity = (id: string, who: TestUser) =>
+    post(`${marketUrl(id)}/liquidity-settings`, who, {
       baseVersion: null,
       reason: '검수 시험용 유동성 설정',
       settings: {
@@ -253,6 +258,9 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
         safetyTicks: 1,
       },
     });
+  /** Explicit test settings, saved by the creator before review (#72). */
+  async function configureLiquidity(id: string, who: TestUser = creator): Promise<AdminMarket> {
+    const res = await saveLiquidity(id, who);
     expect(res.statusCode).toBe(200);
     return detail(res);
   }
@@ -799,6 +807,239 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
       .filter((row) => row.type === 'market_create' || row.type === 'market_update')
       .map((row) => [row.type, row.adminId, row.payload?.['newContentVersion'] ?? null]);
   }
+
+  function expectGenerationChanged(res: Res) {
+    expectRefused(res, 400, 'VALIDATION_ERROR', ['version']);
+    expect(errorOf(res).details?.[0]?.message).toBe(REVIEW_VERSION_NOT_LATEST);
+  }
+
+  it('keeps evidence and pending tags admin-only until approval of the exact names and order (#441)', async () => {
+    const { id, runId, issueId, pendingTags, evidence, draftChecks } = await generatedDraftFixture(
+      t.db,
+      creator.id,
+      category.id,
+      week(),
+    );
+    const read = async () => detail(await get(marketUrl(id)));
+    const draft = await read();
+    expect(draft.tags).toEqual(pendingTags);
+    expect(draft.generatedDraft).toEqual({
+      issueId,
+      runId,
+      lifecycleRevision: 0,
+      state: 'draft',
+      tagsPending: true,
+      proposedTags: ['제안'],
+      themeSuggestion: '경제 지표',
+      evidence,
+      draftChecks,
+    });
+    expect(draft.missingOpenItems).not.toContain('tags');
+    expect(draft.missingOpenItems).toContain('assignedAdmin');
+    expect((await publicDetail(id)).statusCode).toBe(404);
+    const cleared = detail(await patch(marketUrl(id), second, { tags: [] }));
+    expect(cleared.generatedDraft?.tagsPending).toBe(true);
+    expect(cleared.missingOpenItems).toContain('tags');
+    const edited = await patch(marketUrl(id), second, {
+      tags: ['기존', 'AI'],
+      assignedAdminId: second.id,
+    });
+    expect(detail(edited).tags).toEqual(['기존', 'AI']);
+    expect(detail(edited).generatedDraft?.proposedTags).toEqual(['AI']);
+    expect((await configureLiquidity(id)).tags).toEqual(['기존', 'AI']);
+    const submittedDraft = detail(await submit(id));
+    expect(submittedDraft.generatedDraft?.state).toBe('submitted');
+    expect(submittedDraft.tags).toEqual(['기존', 'AI']);
+    const version = submittedDraft.review.contentVersion.version;
+    const tags = ['기존', 'AI', '과학'];
+    const [updated, stale] = await inTurn(
+      id,
+      () => patch(marketUrl(id), second, { tags }),
+      () => approve(id, third, { generatedTags: submittedDraft.tags, version }),
+    );
+    expect(updated.statusCode).toBe(200);
+    expectGenerationChanged(stale);
+    expect(await versionOf(id)).toBe(version);
+    for (const generatedTags of [undefined, [...tags].reverse(), ['기존', 'ai', '과학']]) {
+      expectGenerationChanged(await approve(id, third, { generatedTags }));
+    }
+    expect((await read()).tags).toEqual(tags);
+    expect((await t.db.select().from(schema.tags)).map((row) => row.name)).toEqual(['기존']);
+    expect(await t.db.select().from(schema.marketTags)).toEqual([]);
+    expect((await requestsFor(id))[0]?.status).toBe('pending');
+    // Another market adopts the tag before this reviewer confirms it.
+    await t.db.insert(schema.tags).values({ name: 'ai' });
+    expectGenerationChanged(await approve(id, third, { generatedTags: tags }));
+    tags[1] = 'ai';
+    const refreshed = await read();
+    expect(refreshed.tags).toEqual(tags);
+    expect(refreshed.generatedDraft?.proposedTags).toEqual(['과학']);
+    const approved = await approve(id, third, { generatedTags: tags });
+    expect(approved.statusCode, approved.body).toBe(200);
+    expect(detail(approved).generatedDraft).toMatchObject({
+      state: 'approved',
+      tagsPending: false,
+      proposedTags: [],
+      evidence,
+    });
+    expect((await draftForMarket(t.db, id))?.pendingTags).toBeNull();
+    expect((await reviewActionsFor(id)).at(-1)?.payload).toMatchObject({ generatedTags: tags });
+    const published = data<Market>(await publicDetail(id));
+    expect(published.tags).toEqual(tags);
+    expect(published).not.toHaveProperty('generatedDraft');
+    const returned = detail(await revert(id, third));
+    expect(returned.tags).toEqual(tags);
+    expect(returned.generatedDraft?.tagsPending).toBe(false);
+    expect((await submit(id)).statusCode).toBe(200);
+    expect((await approve(id, third)).statusCode).toBe(200);
+  });
+
+  it('serializes discard and explicit re-request, and freezes inactive generated drafts (#441)', async () => {
+    const { id, runId, issueId } = await generatedDraftFixture(
+      t.db,
+      creator.id,
+      category.id,
+      week(),
+    );
+    const url = `${marketUrl(id)}/draft-generation`;
+    const discard = {
+      runId,
+      lifecycleRevision: 0,
+      version: 1,
+      action: 'discard',
+      reason: '자료 확인 필요',
+    };
+    const request = {
+      ...discard,
+      lifecycleRevision: 1,
+      action: 'request',
+      reason: '새 근거로 다시 검토',
+    };
+    expect((await post(url, await signUpTestUser(t), discard)).statusCode).toBe(403);
+    expect(
+      (await post(url, creator, { ...discard, expectedAccountId: second.id })).statusCode,
+    ).toBe(403);
+    expect((await post(url, creator, { ...discard, reason: ' ' })).statusCode).toBe(400);
+    for (const invalid of [
+      request,
+      { ...discard, version: 2 },
+      { ...discard, runId: randomUUID() },
+    ]) {
+      expectGenerationChanged(await post(url, creator, invalid));
+    }
+    expect(await reviewActionsFor(id)).toEqual([]);
+    const [discarded, replay] = await inTurn(
+      id,
+      () => post(url, creator, discard),
+      () => post(url, second, discard),
+    );
+    expect(discarded.statusCode).toBe(204);
+    expectGenerationChanged(replay);
+    const assertFrozen = async (state: string) => {
+      expect(detail(await get(marketUrl(id))).generatedDraft?.state).toBe(state);
+      expectGenerationChanged(await patch(marketUrl(id), creator, { tags: ['무효'] }));
+      expectGenerationChanged(await saveLiquidity(id, creator));
+      expectGenerationChanged(await submit(id));
+      expectGenerationChanged(
+        await post(`${marketUrl(id)}/semantic-review`, creator, {
+          version: 1,
+          requestId: null,
+          vetted: true,
+        }),
+      );
+    };
+    await assertFrozen('discarded');
+    expect((await post(url, second, request)).statusCode).toBe(204);
+    expectGenerationChanged(await post(url, second, request));
+    await assertFrozen('requested');
+    expect(await reviewActionsFor(id)).toMatchObject([
+      {
+        adminId: creator.id,
+        type: 'market_draft_discard',
+        payload: { issueId, runId, version: 1, lifecycleRevision: 0, reason: discard.reason },
+      },
+      {
+        adminId: second.id,
+        type: 'market_draft_request',
+        payload: { issueId, runId, version: 1, lifecycleRevision: 1, reason: request.reason },
+      },
+    ]);
+    await t.db
+      .update(schema.issueDraftRuns)
+      .set({ lifecycle: 'replaced' })
+      .where(eq(schema.issueDraftRuns.runId, runId));
+    await assertFrozen('replaced');
+    expectGenerationChanged(await post(url, second, request));
+    expect(await requestsFor(id)).toEqual([]);
+    expect(await t.db.select().from(schema.marketSemanticReviews)).toEqual([]);
+    expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
+  });
+
+  it('requires fresh discard confirmation after submission and reversion of the same version (#441)', async () => {
+    const { id, runId } = await generatedDraftFixture(t.db, creator.id, category.id, week());
+    await configureLiquidity(id);
+    const draft = detail(await patch(marketUrl(id), creator, { assignedAdminId: creator.id }));
+    const url = `${marketUrl(id)}/draft-generation`;
+    const discard = {
+      runId,
+      version: draft.review.contentVersion.version,
+      lifecycleRevision: draft.generatedDraft!.lifecycleRevision,
+      action: 'discard',
+      reason: '근거 재확인 필요',
+    };
+    expect(discard.lifecycleRevision).toBe(0);
+    const submitted = detail(await submit(id));
+    expect(submitted.generatedDraft).toMatchObject({ state: 'submitted', lifecycleRevision: 1 });
+    const restored = detail(await revert(id, second));
+    expect(restored.review.contentVersion.version).toBe(discard.version);
+    expect(restored.generatedDraft).toMatchObject({ runId, state: 'draft', lifecycleRevision: 1 });
+    expectGenerationChanged(await post(url, creator, discard));
+    const current = detail(await get(marketUrl(id)));
+    expect(current.generatedDraft).toEqual(restored.generatedDraft);
+    const fresh = { ...discard, lifecycleRevision: current.generatedDraft!.lifecycleRevision };
+    expect((await post(url, creator, fresh)).statusCode).toBe(204);
+    expect(detail(await get(marketUrl(id))).generatedDraft).toMatchObject({
+      state: 'discarded',
+      lifecycleRevision: 2,
+    });
+    expect(
+      (await reviewActionsFor(id)).filter((row) => row.type === 'market_draft_discard'),
+    ).toMatchObject([{ adminId: creator.id, payload: { lifecycleRevision: 1 } }]);
+  });
+
+  it('allows a human to resubmit a rejected generated draft or request its replacement once (#441)', async () => {
+    const { id, runId, pendingTags } = await generatedDraftFixture(
+      t.db,
+      creator.id,
+      category.id,
+      week(),
+    );
+    const version = (await configureLiquidity(id)).review.contentVersion.version;
+    expectRefused(await submit(id), 422, 'OPEN_ITEMS_MISSING', ['assignedAdmin']);
+    expect((await patch(marketUrl(id), creator, { assignedAdminId: creator.id })).statusCode).toBe(
+      200,
+    );
+    const request = (lifecycleRevision: number) =>
+      post(`${marketUrl(id)}/draft-generation`, creator, {
+        runId,
+        version,
+        lifecycleRevision,
+        action: 'request',
+        reason: '근거를 다시 확인한다',
+      });
+    expect(detail(await submit(id)).generatedDraft?.lifecycleRevision).toBe(1);
+    const rejected = detail(await reject(id, second));
+    expect(rejected.tags).toEqual(pendingTags);
+    expect(rejected.generatedDraft).toMatchObject({ state: 'rejected', lifecycleRevision: 2 });
+    expect(detail(await submit(id)).generatedDraft?.lifecycleRevision).toBe(3);
+    expect((await draftForMarket(t.db, id))?.lifecycle).toBe('active');
+    expectGenerationChanged(await request(3));
+    expect(detail(await reject(id, second)).generatedDraft?.lifecycleRevision).toBe(4);
+    expectGenerationChanged(await request(2));
+    expect((await request(4)).statusCode).toBe(204);
+    expectGenerationChanged(await request(4));
+    expectGenerationChanged(await submit(id));
+  });
 
   it('names the automated author from draft to approval and keeps the human edits and decision (#433)', async () => {
     const { id } = await ensureAutomationAccount(t.db);

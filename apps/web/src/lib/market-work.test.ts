@@ -110,6 +110,8 @@ describe('작업 이력’s words (145-18)', () => {
     for (const label of Object.values(MARKET_WORK_LABEL)) expect(label.trim()).not.toBe('');
     // 145-12's words where the history names an action of its own.
     expect(MARKET_WORK_LABEL.market_settlement_retry).toBe(copy.adminSettlementRetry);
+    expect(MARKET_WORK_LABEL.market_draft_discard).toBe('초안 폐기');
+    expect(MARKET_WORK_LABEL.market_draft_request).toBe('새 초안 요청');
     expect(MARKET_WORK_LABEL.market_semantic_review).toBe('Claude 검토 요청');
     expect(MARKET_WORK_LABEL.reconciliation_recovery_approve).toBe('대사 보류 복구 승인');
     expect(MARKET_WORK_LABEL.market_conflict_declare).toBe('이해충돌 신고');
@@ -179,6 +181,12 @@ describe('a 시스템 entry’s rule (145-16 "시스템 처리는 그 규칙을 
   it('names the rule of each processing the worker does', () => {
     const rule = (type: AdminMarketWorkEntry['type'], details: Record<string, unknown> = {}) =>
       marketWorkSystemRule(workEntry({ type, details }));
+    expect(
+      marketWorkSystemRule(
+        workEntry({ type: 'created', actor: { id: 'automation', nickname: '자동 생성' } }),
+      ),
+    ).toBe('이슈 근거에서 초안 자동 생성');
+    expect(marketWorkSystemRule(workEntry({ type: 'created', actor: null }))).toBeNull();
     expect(rule('opened', { source: 'job' })).toBe('예정 개장 시각');
     // An approval or a reschedule that found the scheduled open already come opened at once.
     expect(rule('opened', { source: 'approval' })).toBe('예정 개장 시각이 지남');

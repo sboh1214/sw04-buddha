@@ -20,6 +20,7 @@ import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, api, isApiError, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
+import { generatedDraftLocked } from '@/lib/generated-draft';
 import {
   MARKET_EVENT_LABEL,
   MARKET_STATUS_LABEL,
@@ -90,9 +91,13 @@ export function SubmitReviewButton({ market }: { market: AdminMarket }) {
     <Button
       size="sm"
       loading={submit.isPending}
-      disabled={operatorId === undefined || market.missingOpenItems.length > 0}
+      disabled={
+        operatorId === undefined ||
+        generatedDraftLocked(market) ||
+        market.missingOpenItems.length > 0
+      }
       onClick={() => {
-        if (operatorId !== undefined) submit.mutate(operatorId);
+        if (operatorId !== undefined && !generatedDraftLocked(market)) submit.mutate(operatorId);
       }}
       data-testid="market-review-submit"
     >

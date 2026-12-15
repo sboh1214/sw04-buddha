@@ -1,4 +1,4 @@
-import { schema } from '@buddha/db';
+import { ensureAutomationAccount, schema } from '@buddha/db';
 import {
   connectTestDb,
   createCategory,
@@ -7,7 +7,7 @@ import {
   setReleaseSetting,
   type TestDb,
 } from '@buddha/db/test';
-import { CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
+import { CLAUDE_DAILY_DRAFT_LIMIT, CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
 import {
   CollectionError,
   fetchKeyedDocument,
@@ -15,6 +15,8 @@ import {
 } from '@buddha/shared/public-http';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as generation from '../jobs/claude-generation.js';
+import { collectSource } from './collect.js';
 import { collectionKeyReader } from './credentials.js';
 import { runScheduledCollection } from './scheduled.js';
 import * as triage from './triage.js';
@@ -52,13 +54,13 @@ const response = (url: string, title = '공식 발표') => ({
     ],
   }),
 });
-const batch = (url: string, count: number) => ({
+const batch = (url: string, count: number, prefix = 'HBM public release for ' + url) => ({
   ...response(url),
   text: JSON.stringify({
     items: Array.from({ length: count }, (_, i) => ({
       url: url + '/article/' + String(i),
       title: '공식 발표 ' + String(i),
-      body: 'HBM public release for ' + url + ' item ' + String(i),
+      body: prefix + ' item ' + String(i),
       publishedAt: '2026-12-15T02:00:00Z',
     })),
   }),
@@ -168,7 +170,180 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
         reason: 'Public releases only',
       });
     }
+    return adminId;
   }
+
+  // Populate already attached groups without invoking either model. The next
+  // scheduled scans must observe the full articles again to attempt a draft.
+  async function prepareDrafts(feedCount: number, singleIssue = false) {
+    const adminId = await approvedFeeds(feedCount);
+    await ensureAutomationAccount(t.db);
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: CLAUDE_DAILY_DRAFT_LIMIT.key,
+      value: 10,
+      status: 'approved',
+    });
+    for (const { sourceId } of await t.db.select().from(schema.sourceArticleApprovals))
+      expect((await collectSource(t.db, sourceId)).status).toBe('succeeded');
+    const items = await t.db.select().from(collectedItems);
+    const leads = singleIssue ? items.slice(0, 1) : items;
+    const groups = await t.db
+      .insert(schema.issueGroups)
+      .values(leads.map(({ id }) => ({ leadItemId: id })))
+      .returning();
+    const byLead = new Map(groups.map(({ leadItemId, id }) => [leadItemId, id]));
+    await t.db.insert(schema.issueEvidence).values(
+      items.map(({ id }) => ({
+        itemId: id,
+        issueId: singleIssue ? groups[0]!.id : byLead.get(id)!,
+        classification: 'skipped_unapproved' as const,
+      })),
+    );
+    await t.db.insert(schema.issuePromotions).values(
+      groups.map(({ id }) => ({
+        issueId: id,
+        adminId,
+        reason: 'Verified public release',
+      })),
+    );
+    return items;
+  }
+
+  function draftScan(time: string) {
+    const slot = at(time);
+    vi.spyOn(Date, 'now').mockReturnValue(slot.getTime());
+    return runScheduledCollection(t.db, slot, undefined, { fake: true });
+  }
+
+  it('rotates the bounded draft window within stable feeds as well as between them', async () => {
+    plain.mockImplementation((url) => Promise.resolve(batch(url, 100, 'Public release')));
+    const items = await prepareDrafts(2);
+    expect(items).toHaveLength(200);
+    const attempt = vi
+      .spyOn(generation, 'runIssueDraft')
+      .mockImplementation((_db, runId) => Promise.resolve({ runId, status: 'deferred' as const }));
+    await draftScan('12:00');
+    expect(attempt).toHaveBeenCalledTimes(128);
+    await draftScan('12:15');
+    expect(attempt).toHaveBeenCalledTimes(256);
+    const reached = new Set(attempt.mock.calls.map(([, , , input]) => input.itemId));
+    expect(reached).toEqual(new Set(items.map(({ id }) => id)));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['issue', 'scan'] as const)(
+    'stops redundant observations on a %s refusal',
+    async (scope) => {
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 6, 'Public release')));
+      const items = await prepareDrafts(1, scope === 'issue');
+      expect(items).toHaveLength(6);
+      const attempt = vi
+        .spyOn(generation, 'runIssueDraft')
+        .mockImplementation((_db, runId) =>
+          Promise.resolve({ runId, status: 'deferred' as const, scope }),
+        );
+      await draftScan('12:00');
+      expect(attempt).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('tries older observations after pre-dispatch rejection only, skipping oversized bodies', async () => {
+    plain.mockImplementation((url) =>
+      Promise.resolve({
+        ...response(url),
+        text: JSON.stringify({
+          items: [
+            '공공기관 일정이 다음 달에 확정됩니다.',
+            '문의 press@example.org',
+            '자료 문의 (010) 1234-5678',
+            'x'.repeat(65_536),
+          ].map((body, i) => ({
+            url: url + '/article/' + String(i),
+            title: '공공기관 공식 발표',
+            body,
+            publishedAt: '2026-12-15T02:0' + String(i) + ':00Z',
+          })),
+        }),
+      }),
+    );
+    const items = await prepareDrafts(1, true);
+    const older = items.find((item) => item.url.endsWith('/0'))!;
+    const contact = items.find((item) => item.url.endsWith('/1'))!;
+    const newer = items.find((item) => item.url.endsWith('/2'))!;
+    const attempt = vi
+      .spyOn(generation, 'runIssueDraft')
+      .mockImplementationOnce((_db, runId) =>
+        Promise.resolve({
+          runId,
+          status: 'invalid_response' as const,
+        }),
+      )
+      .mockImplementationOnce((_db, runId) =>
+        Promise.resolve({ runId, status: 'invalid_input' as const }),
+      );
+    await draftScan('12:00');
+    expect(attempt).toHaveBeenCalledTimes(1);
+    await draftScan('12:15');
+    expect(attempt.mock.calls.map(([, , , input]) => input.itemId)).toEqual([
+      newer.id,
+      newer.id,
+      contact.id,
+      older.id,
+    ]);
+    // The real preflight rejects the contact detail without claiming a run.
+    expect(await t.db.select().from(schema.claudeRuns)).toMatchObject([
+      { kind: 'draft', status: 'succeeded' },
+    ]);
+    expect(await t.db.select().from(schema.issueDraftRuns)).toMatchObject([
+      { itemId: older.id, lifecycle: 'active' },
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('drafts from the next approved observation after promotion, never from a stored excerpt', async () => {
+    await approvedFeeds(1);
+    const actor = await ensureAutomationAccount(t.db);
+    const [approval] = await t.db.select().from(schema.sourceArticleApprovals);
+    const options = { fake: true };
+    const scan = (time: string) => {
+      const slot = at(time);
+      vi.spyOn(Date, 'now').mockReturnValue(slot.getTime());
+      return runScheduledCollection(t.db, slot, undefined, options);
+    };
+    await scan('11:00');
+    const [group] = await t.db.select().from(schema.issueGroups);
+    const adminId = approval!.approvedBy;
+    await t.db
+      .insert(schema.issuePromotions)
+      .values({ issueId: group!.id, adminId, reason: 'Verified public release' });
+    await scan('11:15');
+    expect(await t.db.select().from(schema.issueDraftRuns)).toEqual([]);
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: CLAUDE_DAILY_DRAFT_LIMIT.key,
+      value: 10,
+      status: 'approved',
+    });
+    plain.mockImplementationOnce((url) =>
+      Promise.resolve({ ...response(url), redirectedFrom: [url + '/redirect'] }),
+    );
+    await scan('11:30');
+    plain.mockImplementationOnce((url) => Promise.resolve(response(url, '바뀐 제목')));
+    await scan('11:45');
+    expect(await t.db.select().from(schema.issueDraftRuns)).toEqual([]);
+    await scan('12:00');
+    await scan('12:15');
+    const drafts = await t.db.select().from(schema.issueDraftRuns);
+    expect(drafts).toMatchObject([
+      { issueId: group!.id, lifecycle: 'active', approvalId: approval!.id },
+    ]);
+    expect(await t.db.select().from(schema.markets)).toMatchObject([
+      { id: drafts[0]!.marketId, createdBy: actor.id, status: 'draft' },
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
   it('continues fetching later feeds with both classifier workers held and drains before returning', async () => {
     await approvedFeeds(6);

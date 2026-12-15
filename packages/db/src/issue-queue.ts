@@ -10,6 +10,7 @@ import {
   collectionObservations,
   collectionRuns,
   issueEvidence,
+  issueDraftRuns,
   issueGroups,
   issuePromotions,
   markets,
@@ -49,6 +50,12 @@ export function readIssueQueue(db: Db | Tx, id?: string) {
   return summaries(db, id);
 }
 
+/** Use the same full-group eligibility and ordering for the current observations. */
+export async function readDraftQueue(db: Db | Tx, issueIds: string[]) {
+  if (!issueIds.length) return [];
+  return (await summaries(db, issueIds)).filter((issue) => issue.eligible);
+}
+
 // Select whole groups first. The caller reads both queries in the same snapshot.
 // Never count a partial page of articles when deciding a group's eligibility.
 export async function readIssuePage(db: Db | Tx, offset: number) {
@@ -71,6 +78,9 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
   const rows = await db
     .select({
       issueId: issueGroups.id,
+      draftId: sql<string | null>`(select ${issueDraftRuns.marketId} from ${issueDraftRuns}
+        where ${issueDraftRuns.issueId} = ${issueGroups.id} and ${issueDraftRuns.marketId} is not null
+          and ${issueDraftRuns.lifecycle} <> 'replaced')`,
       lead: issueGroups.leadItemId,
       item: collectedItems,
       // The first observation owns the stored article. An emergency submission of
@@ -177,6 +187,7 @@ async function summaries(db: Db | Tx, scope?: string | string[]): Promise<IssueS
     }));
     queue.push({
       id: issueId,
+      ...(first.draftId && { generatedMarketId: first.draftId }),
       title: (reports.find((row) => row.item.id === first.lead) ?? first).item.title,
       grade,
       independent,

@@ -571,7 +571,17 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     },
   );
 
-  it.each(['draft', 'weekly', 'validation'] as const)(
+  it('refuses a queued draft with no approved in-memory observation before spending', async () => {
+    await configure();
+    await eligible();
+    const call = vi.spyOn(provider, 'callClaude');
+    const input = job('draft');
+    expect((await runClaudeGeneration(t.db, input, fake)).status).toBe('invalid_input');
+    expect(await run(input.runId)).toMatchObject({ reservedUsdE7: 0n, costUsdE7: 0n });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it.each(['weekly', 'validation'] as const)(
     'always uses Opus for %s and charges malformed answers without storing them',
     async (kind) => {
       await configure();
@@ -729,7 +739,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     await started.promise;
     try {
       await set(keys.dailyUsd.key, 10);
-      expect((await runClaudeGeneration(t.db, job('draft'), fake)).status).toBe('provider_error');
+      expect((await runClaudeGeneration(t.db, job('weekly'), fake)).status).toBe('provider_error');
     } finally {
       pending.resolve({ status: 'invalid_response', inputTokens: 100, outputTokens: 10 });
     }

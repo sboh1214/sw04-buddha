@@ -53,8 +53,9 @@ import {
  * - (E) 비정상 체결 분류 of its fills: `fill_classification_*` on a fill (`target_id` its bigserial
  *   id as text) of the market, joined to `fills` by its primary key;
  * - (F) the linked 시장 제안: `proposal_adopt`/`proposal_link` whose `payload.marketId` is it;
- * - (G) its market events with no actor (145-6 '시스템'), and `opened` with an admin actor whose
- *   `source` is `approval`/`reschedule` (no admin action of its own; MARKET_EVENT_WORK);
+ * - (G) its market events with no actor (145-6 '시스템'), the automation account's `created`,
+ *   and `opened` with an admin actor whose `source` is `approval`/`reschedule`. These events
+ *   have no corresponding admin action (MARKET_EVENT_WORK).
  * - (H) the settlement step's failure record: a step whose `last_error` is set, at its last update
  *   (145-6 "시도 횟수와 마지막 오류"; ADR-0118 결정 8 — kept after a success as the past trail).
  *
@@ -128,6 +129,8 @@ const ACTION_BINDING: Readonly<Record<MarketWorkActionType, ActionBinding>> = {
   market_submit: 'market',
   market_approve: 'market',
   market_semantic_review: 'market',
+  market_draft_discard: 'market',
+  market_draft_request: 'market',
   market_reject: 'market',
   market_revert: 'market',
   market_reschedule: 'market',
@@ -313,7 +316,8 @@ export async function readMarketWorkHistory(
     );
   }
   if (eventTypes.length > 0) {
-    // (G) the worker's processing, and an `opened` an approval or a reschedule wrote at once.
+    // (G) Only the reserved author has a creation event to show here (#441).
+    // Human creation has a market_create action and seed creation stays out.
     const eventKey = sql`lpad(e.id::text, 20, '0') ${COLLATE_C}`;
     const adminOpened =
       alwaysEvents.length > 0
@@ -325,7 +329,8 @@ export async function readMarketWorkHistory(
           e.actor_id AS actor_id, e.payload AS payload, NULL::text AS related_id, ${noStep}
         FROM ${marketEvents} e
         WHERE e.market_id = ${marketUuid} AND e.type IN (${listOf(eventTypes)})
-          AND (e.actor_id IS NULL ${adminOpened})
+          AND (e.actor_id IS NULL ${adminOpened}
+            OR (e.type = 'created' AND e.actor_id = automation_account_id()))
           ${after(sql`e.created_at`, 'market_event', eventKey)}
         ${order})`);
   }
@@ -497,7 +502,10 @@ function entryOf(row: WorkRow): AdminMarketWorkEntry {
   const source = MARKET_WORK_SOURCES[row.source_order]!;
   const type = row.type as MarketWorkEntryType;
   const at = instant(row.at_ms)!;
-  const actor = row.actor_id === null ? null : { id: row.actor_id, nickname: row.actor_nickname };
+  // Branch G admits only the automation account as a named creation actor.
+  // It has no profile. Show the same attribution as the market review.
+  const nickname = type === 'created' ? '자동 생성' : row.actor_nickname;
+  const actor = row.actor_id === null ? null : { id: row.actor_id, nickname };
   const base = {
     kind: marketWorkKindOf(type),
     at,

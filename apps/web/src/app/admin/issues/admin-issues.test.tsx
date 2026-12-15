@@ -94,6 +94,15 @@ const draw = (data = queue, role: string | null = 'admin', error?: ApiError) =>
   );
 
 describe('admin issue queue (#439)', () => {
+  it('links a generated market to its admin review without exposing a public draft route', () => {
+    const html = draw({ ...queue, issues: [{ ...issue, generatedMarketId: item.id }] });
+    expect(byTestId(html, `issue-generated-${issue.id}`)?.attributes.href).toBe(
+      `/admin/markets/reviews/${item.id}`,
+    );
+    expect(
+      byTagName(html, 'a').some((link) => link.attributes.href === `/markets/${item.id}`),
+    ).toBe(false);
+  });
   it('shows evidence, skip reasons and KST times without disclosing body text', () => {
     const evidence = { ...item, body: '본문 비공개', excerpt: '발췌 비공개' };
     const html = draw({ ...queue, issues: [{ ...issue, evidence: [evidence] }] });

@@ -12,6 +12,7 @@ import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import { type AdminMarket, ApiError, api, isApiError } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
+import { generatedDraftLocked } from '@/lib/generated-draft';
 import { contentVersionName } from '@/lib/market-review';
 import { ReviewDialogShell } from '../../[id]/market-review-dialogs';
 
@@ -44,6 +45,7 @@ export function semanticTarget(
   const requestId = review.pending?.requestId ?? null;
   if (
     !operatorId ||
+    generatedDraftLocked(market) ||
     review.semanticReview?.status === 'reviewed' ||
     (review.semanticReview?.status === 'pending' && review.semanticReview.requeueable !== true) ||
     !title.trim() ||

@@ -20,6 +20,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import {
   DAY_AGO,
+  changeDraftGeneration,
+  draftForMarket,
+  inactiveDraft,
   lockAdminRoles,
   MarketLiquidityError,
   MarketTransitionError,
@@ -28,6 +31,8 @@ import {
   marketPriceAt,
   openScheduledMarket,
   readKnownResultHold,
+  readGeneratedDraft,
+  resolveDraftTags,
   readJudgementDelays,
   readMarketMakerConfig,
   requestSemanticReview,
@@ -109,6 +114,7 @@ import {
   type ContentVersionItem,
   type ContentVersionRecord,
   type CreateMarketBody,
+  type DraftGenerationBody,
   type CursorQuery,
   type MarketApprovalReleasedPayload,
   type MarketApprovedPayload,
@@ -703,6 +709,28 @@ async function recordDraftRun(
   });
 }
 
+function generationChanged(): AppError {
+  return fieldError(
+    'version',
+    'The generated draft changed since review',
+    REVIEW_VERSION_NOT_LATEST,
+  );
+}
+
+/** Under the market lock shared with discard and re-request. A rejected draft can still be fixed. */
+async function editableGeneration(tx: Tx, row: MarketRow) {
+  if (row.status !== 'draft' && row.status !== 'review') return;
+  const draft = await draftForMarket(tx, row.id);
+  if (inactiveDraft(draft)) throw generationChanged();
+  return draft;
+}
+
+// Suggested tags are editable without a content-version change. Approval pins
+// their spelling and order, including any tag already in the catalogue.
+function matchesPendingTags(pending: string[], seen: string[] | undefined): boolean {
+  return seen?.length === pending.length && pending.every((name, index) => name === seen[index]);
+}
+
 /** Two tag lists are one when they name the same tags in the same order (`tagKey`). */
 function sameTags(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((name, index) => tagKey(name) === tagKey(b[index]!));
@@ -1277,6 +1305,7 @@ export class MarketAdminService {
       .limit(1);
     if (peek && PRE_OPEN_STATUSES.has(peek.status)) await lockMarket(tx, id);
     const current = await lockedMarketRow(tx, id);
+    const generated = await editableGeneration(tx, current);
     // OPEN or PAUSED (#114): the market's edits after the open, whichever of the two it is in.
     const afterOpen = current.status === 'open' || current.status === 'paused';
     // An approved SCHEDULED market (#404): public as 개장 예정, its approval released by a change.
@@ -1500,9 +1529,17 @@ export class MarketAdminService {
 
     // Under the row lock every writer of a market's tags holds, so the set read is the set
     // replaced.
-    const currentTags = await marketTagNames(tx, id);
+    const currentTags = generated?.pendingTags ?? (await marketTagNames(tx, id));
     let tags = currentTags;
-    if (body.tags !== undefined && !sameTags(body.tags, currentTags)) {
+    if (generated?.pendingTags) {
+      if (body.tags !== undefined && !matchesPendingTags(generated.pendingTags, body.tags)) {
+        tags = (await resolveDraftTags(tx, body.tags)).names;
+        await tx
+          .update(schema.issueDraftRuns)
+          .set({ pendingTags: tags })
+          .where(eq(schema.issueDraftRuns.runId, generated.runId));
+      }
+    } else if (body.tags !== undefined && !sameTags(body.tags, currentTags)) {
       await tx.delete(schema.marketTags).where(eq(schema.marketTags.marketId, id));
       tags = await linkTags(tx, id, body.tags);
     }
@@ -1573,6 +1610,15 @@ export class MarketAdminService {
       released: released?.registered ?? null,
       at: now,
     };
+  }
+
+  async changeDraftGeneration(
+    adminId: string,
+    id: string,
+    body: WithoutExpectedAccount<DraftGenerationBody>,
+  ): Promise<void> {
+    const changed = await this.db.transaction((tx) => changeDraftGeneration(tx, adminId, id, body));
+    if (!changed) throw generationChanged();
   }
 
   /** Only an explicit, vetted admin request can dispatch a saved version for review. */
@@ -1660,7 +1706,8 @@ export class MarketAdminService {
     await lockMarket(tx, id);
     const current = await lockedMarketRow(tx, id);
     if (current.status !== 'draft') throw wrongStatus(current.status);
-    const tags = await marketTagNames(tx, id);
+    const generated = await editableGeneration(tx, current);
+    const tags = generated?.pendingTags ?? (await marketTagNames(tx, id));
     const sources = await readMarketSources(tx, id);
     const category = await readCategorySelectability(tx, current.categoryId);
     const leadCloseGapMinutes = await this.leadCloseGap(tx, current);
@@ -1696,6 +1743,14 @@ export class MarketAdminService {
     // close refused after the INSERT rolls it back with the rest.
     const now = request.requestedAt;
     assertFutureCloseAt(current.closeAt, now);
+    // Even an active draft must advance its lifecycle revision on submission.
+    // A later revert can restore that same draft without a content change.
+    if (generated) {
+      await tx
+        .update(schema.issueDraftRuns)
+        .set({ lifecycle: 'active' })
+        .where(eq(schema.issueDraftRuns.runId, generated.runId));
+    }
     const row = await this.transition(tx, current, {
       to: 'review',
       type: 'submitted',
@@ -1856,7 +1911,14 @@ export class MarketAdminService {
           OPEN_TIMING_REQUIRED,
         );
       }
-      const tags = await marketTagNames(tx, id);
+      const generated = await editableGeneration(tx, current);
+      if (
+        generated?.pendingTags &&
+        !matchesPendingTags(generated.pendingTags, body.generatedTags)
+      ) {
+        throw generationChanged();
+      }
+      let tags = generated?.pendingTags ?? (await marketTagNames(tx, id));
       const sources = await readMarketSources(tx, id);
       const category = await readCategorySelectability(tx, current.categoryId);
       const input = assertOpenItems(
@@ -1911,6 +1973,14 @@ export class MarketAdminService {
       if (known && !body.resultUnconfirmed) missing.push('resultUnconfirmed');
       if (known && resultUnconfirmedReason === null) missing.push('resultUnconfirmedReason');
       if (missing.length > 0) throw new ApprovalWarningRefusal(failedWarnings, missing);
+      if (generated?.pendingTags) {
+        tags = await linkTags(tx, id, generated.pendingTags);
+        if (!matchesPendingTags(tags, body.generatedTags)) throw generationChanged();
+        await tx
+          .update(schema.issueDraftRuns)
+          .set({ pendingTags: null })
+          .where(eq(schema.issueDraftRuns.runId, generated.runId));
+      }
       const validationRunId = await recordValidationRun(tx, current, {
         occasion: 'approval',
         checks,
@@ -1964,7 +2034,7 @@ export class MarketAdminService {
         type: 'market_approve',
         targetType: 'market',
         targetId: id,
-        payload: detail,
+        payload: generated?.pendingTags ? { ...detail, generatedTags: tags } : detail,
         createdAt: now,
       });
       // An approval that chose its open timing (#404) opens nothing itself: the worker does, at
@@ -2025,6 +2095,10 @@ export class MarketAdminService {
         at: now,
         set: { leadCloseGapMinutes: null },
       });
+      await tx
+        .update(schema.issueDraftRuns)
+        .set({ lifecycle: 'rejected' })
+        .where(eq(schema.issueDraftRuns.marketId, id));
       await tx.insert(schema.adminActions).values({
         adminId,
         type: 'market_reject',
@@ -2652,6 +2726,7 @@ export class MarketAdminService {
     await lockMarket(tx, id);
     await assertMarketConflictAdmin(tx, adminId);
     const current = await lockedMarketRow(tx, id);
+    await editableGeneration(tx, current);
     if (current.status === 'scheduled') {
       if (await isSeedScheduledMarket(tx, current)) throw seedScheduledRefused();
     } else if (current.status !== 'draft' && current.status !== 'review') {
@@ -3133,11 +3208,16 @@ export class MarketAdminService {
   async toAdminMarket(
     executor: Executor,
     row: MarketRow,
-    tags: string[],
+    linkedTags: string[],
     sources: MarketSources,
     validatedAt: Date = new Date(),
     probed?: UrlResults,
   ): Promise<AdminMarket> {
+    const draft = await readGeneratedDraft(executor, row);
+    const generatedDraft = draft?.generatedDraft;
+    // This also covers replies to liquidity edits, rejections and reversions.
+    // The public market reader sees only tags actually linked at approval.
+    const tags = draft?.pendingTags ?? linkedTags;
     const parent = alias(schema.categories, 'parent');
     const child = alias(schema.categories, 'child');
     const activeChildren = executor
@@ -3224,6 +3304,7 @@ export class MarketAdminService {
         lastPrice24hAgo,
         await readMarketJudgingRecord(executor, row),
       ),
+      ...(generatedDraft && { generatedDraft }),
       // The admin's form of the history, in the public list's place (`AdminMarket.ruleVersions`).
       ruleVersions,
       liquidity,

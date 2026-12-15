@@ -1,6 +1,13 @@
 import { type FactoryProvider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { type Db, readSemanticReviews, ruleContentOf, schema } from '@buddha/db';
+import {
+  type Db,
+  draftForMarket,
+  inactiveDraft,
+  readSemanticReviews,
+  ruleContentOf,
+  schema,
+} from '@buddha/db';
 import {
   changedContentItems,
   normaliseLink,
@@ -121,6 +128,10 @@ export async function probeMarket(
   const [row] = await db.select().from(schema.markets).where(eq(schema.markets.id, id));
   if (!row || !['draft', 'review', 'scheduled'].includes(row.status))
     return new Map<string, boolean>();
+  // Avoid probing links on a retired draft. Writes recheck under the market lock.
+  if (row.status === 'draft' && inactiveDraft(await draftForMarket(db, id))) {
+    return new Map<string, boolean>();
+  }
   const sources = await readMarketSources(db, id);
   if (!patch) return probeSources(probe, { ...sources, backgroundLinks: row.backgroundLinks });
   const current = ruleContentOf(row, sources);

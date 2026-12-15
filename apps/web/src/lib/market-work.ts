@@ -119,6 +119,8 @@ export const MARKET_WORK_ACTION_LABEL: Readonly<Record<MarketWorkActionType, str
   reconciliation_recovery_reject: copy.adminMarketWorkRecoveryReject,
   reconciliation_recovery_retract: copy.adminMarketWorkRecoveryRetract,
   market_submit: copy.eventSubmitted,
+  market_draft_discard: copy.adminGeneratedDiscard,
+  market_draft_request: copy.adminGeneratedRequest,
   market_semantic_review: copy.adminMarketWorkSemanticReview,
   market_approve: copy.adminMarketWorkMarketApprove,
   market_reject: copy.adminMarketWorkMarketReject,
@@ -224,12 +226,13 @@ const OPENED_AT_ONCE_SOURCES: readonly unknown[] = ['approval', 'reschedule'];
  * Null for the step record — its attempts and error stand there — and for a type no rule writes.
  */
 export function marketWorkSystemRule(
-  entry: Pick<AdminMarketWorkEntry, 'type' | 'details' | 'reason'>,
+  entry: Pick<AdminMarketWorkEntry, 'type' | 'details' | 'reason' | 'actor'>,
 ): string | null {
   if (entry.reason !== null) return entry.reason;
   const type: MarketWorkEntryType = entry.type;
   if (!isMarketEventType(type)) return null;
   const rules: Partial<Record<MarketEventType, () => string | null>> = {
+    created: () => (entry.actor ? copy.adminMarketWorkRuleGenerated : null),
     opened: () =>
       OPENED_AT_ONCE_SOURCES.includes(entry.details.source)
         ? copy.adminMarketWorkRuleOpenedAtOnce

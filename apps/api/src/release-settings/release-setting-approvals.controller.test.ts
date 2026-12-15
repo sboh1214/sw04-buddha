@@ -12,6 +12,7 @@ import { readBotOrderTtlSeconds, schema } from '@buddha/db';
 import { completeOnboarding, setReleaseSetting } from '@buddha/db/test';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  CLAUDE_DAILY_DRAFT_LIMIT,
   CLAUDE_GENERATION_SETTINGS,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   RELEASE_SETTING_CHANGE_APPROVAL_KIND,
@@ -257,6 +258,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
         [model.key, 'claude-haiku-5-5', 'claude-opus-5-5'],
         [dailyUsd.key, 0.29, 1.15],
         [monthlyUsd.key, 100, 120.05],
+        [CLAUDE_DAILY_DRAFT_LIMIT.key, 10, 5],
       ] as const) {
         const missingReason = await patch(key, { status: 'approved', value: first, reason: '  ' });
         expect(missingReason.statusCode).toBe(400);
@@ -305,7 +307,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       expect(await requestRows()).toEqual([]);
       expect(await actions('release_setting_change_request')).toEqual([]);
       const records = await actions('release_setting_change');
-      expect(records).toHaveLength(12);
+      expect(records).toHaveLength(15);
       for (const record of records) {
         // A rolled-back API accepts the existing path and an absent optional basis.
         expect(record.payload).toMatchObject({ path: 'one_admin' });

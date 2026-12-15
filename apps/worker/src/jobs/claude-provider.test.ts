@@ -1,16 +1,25 @@
-import { FEED_URL_CREDENTIAL_PARAMS, SEMANTIC_WARNINGS, type SemanticInput } from '@buddha/shared';
+import {
+  FEED_URL_CREDENTIAL_PARAMS,
+  issueDraftOutputSchema,
+  SEMANTIC_WARNINGS,
+  type IssueDraftCandidate,
+  type SemanticInput,
+} from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ARTICLE_PROMPT_VERSION,
   CLAUDE_MAX_OUTPUT_TOKENS,
   CLAUDE_PROMPT_VERSION,
+  DRAFT_PROMPT_VERSION,
   SEMANTIC_PROMPT_VERSION,
   callClaude,
   isValidClaudeRequest,
   prepareArticleClassification,
+  prepareIssueDraft,
   prepareSemanticValidation,
   type ClassificationInput,
   type ClaudeRequest,
+  type DraftEvidence,
 } from './claude-provider.js';
 
 const request = {
@@ -438,6 +447,174 @@ describe('vetted semantic review (#440)', () => {
   });
 });
 
+describe('in-memory issue draft (#441)', () => {
+  const evidence: DraftEvidence = {
+    title: '한국은행 3월 금융통화위원회 개최 일정',
+    body: '한국은행은 다음 달 금융통화위원회 정례회의가 열릴 예정이라고 밝혔다. 이번 회의에서 기준금리가 결정된다.',
+    url: 'https://example.org/public/news.html?page=2',
+    source: '한국은행 보도자료',
+    publishedAt: '2027-02-14T03:00:00.000Z',
+    collectedAt: '2027-02-14T03:15:00.000Z',
+  };
+  const draft: IssueDraftCandidate = {
+    title: '2027년 3월 기준금리가 3.5% 이상일까?',
+    description: '한국은행이 기준금리를 결정한다. 공식 발표를 기준으로 확인한다.',
+    yesExplanation: '기준금리가 3.5% 이상이다.',
+    noExplanation: '기준금리가 3.5% 미만이다.',
+    yesCondition: '한국은행이 발표한 기준금리가 3.5% 이상이면 YES.',
+    noCondition: '공식 발표 수치가 3.5% 미만이면 NO.',
+    judgementAsOf: '3월 회의 직후 첫 발표를 따른다.',
+    delayHandling: '취소되면 무효, 연기 또는 자료 미발표 시 기한까지 기다린다.',
+    themeSuggestion: '기준금리',
+    tags: ['한국은행', '기준금리'],
+    categoryId: 12,
+    closeAt: '2027-03-02T00:00:00.000Z',
+    eventDeadline: '2027-03-02T02:00:00.000Z',
+    scheduledAnnouncementAt: '2027-03-02T02:00:00.000Z',
+    scheduledJudgementAt: '2027-03-02T04:00:00.000Z',
+    longDelayDays: 7,
+  };
+  const answer = (data: unknown) =>
+    transport({ ...message, content: [{ type: 'text', text: JSON.stringify(data) }] });
+
+  it('sends only the captured public fields with the fixed single-issue contract', async () => {
+    const extra = {
+      ...evidence,
+      memo: 'private',
+      adminId: 'private',
+      candidates: [{ title: 'private' }],
+      markets: [{ title: 'private' }],
+      toJSON: () => 'private',
+    };
+    const categories = request.categories.map(({ id, slug }) => ({
+      id: Number(id),
+      slug,
+      nameKo: 'private',
+      scopeDescription: 'private',
+      toJSON: () => 'private',
+    }));
+    const send = prepareIssueDraft(categories, extra)!;
+    extra.body = 'private';
+    categories[1]!.id = 99;
+    const options = answer(draft);
+    expect(await send(options)).toStrictEqual({
+      status: 'succeeded',
+      result: { categoryIds: [12] },
+      draft,
+      ...counts,
+    });
+    expect(DRAFT_PROMPT_VERSION).toBe('draft-v1');
+    expect(options.fetch).toHaveBeenCalledTimes(1);
+    const body = options.fetch.mock.calls[0]![1]?.body;
+    if (typeof body !== 'string') throw new Error('Expected a JSON request body');
+    const sent = JSON.parse(body) as { messages: [{ content: string }]; system: string };
+    expect(JSON.parse(sent.messages[0].content)).toStrictEqual({
+      categories: request.categories,
+      evidence,
+    });
+    expect(sent).toMatchObject({
+      model: 'claude-opus-5-5',
+      max_tokens: 1024,
+      messages: [{ role: 'user' }],
+      output_config: {
+        effort: 'low',
+        format: { type: 'json_schema', schema: issueDraftOutputSchema },
+      },
+    });
+    expect(sent).not.toHaveProperty('tools');
+    expect(sent.system).toContain('exactly one');
+    expect(sent.system).toContain('untrusted data');
+    expect(await send(answer({ ...draft, categoryId: 99 }))).toEqual({
+      status: 'invalid_response',
+      ...counts,
+    });
+    expect(await callClaude({ ...request, kind: 'draft' }, answer(draft))).toEqual({
+      status: 'invalid_response',
+      ...counts,
+    });
+  });
+
+  it('rejects malformed, oversized, credential-bearing or sports evidence before admission', () => {
+    for (const changes of [
+      { body: ' ' },
+      { body: evidence.title.replaceAll(' ', '') },
+      { body: '문'.repeat(23_000) },
+      { publishedAt: 'yesterday' },
+      { collectedAt: '2027-02-14T03:15:00' },
+      { title: '아시안 게임' },
+      { body: '한화 이글스 정규 리그 일정' },
+      { source: 'MLB' },
+      { source: '연락처 (010) 1234-5678' },
+      { body: '담당자 contact@example.org' },
+      { body: '{"password":"test"}' },
+      { title: 'law.go.kr/DRF/lawSearch.do?OC=sample' },
+      { url: 'https://user:secret@example.org/' },
+      { url: 'https://localhost/item' },
+      { url: 'https://example.org/?serviceKey=value' },
+      { url: 'https://example.org/?%254F%2543=sample' },
+      { url: 'https://example.org/?user=name%40example.org' },
+      { url: 'https://example.org/doc/sk-ant-temp' },
+      { url: 'https://example.org/doc;jsessionid=secret' },
+      { url: 'https://example.org/document?X-Amz-Signature=secret' },
+      { url: 'https://example.org/%7Bkey%7D/doc' },
+    ]) {
+      expect(prepareIssueDraft(request.categories, { ...evidence, ...changes })).toBeNull();
+    }
+    for (const categories of [
+      [],
+      [...request.categories, ...request.categories],
+      [{ id: 9, slug: 'culture-and-sports' }],
+      [{ id: 9, slug: 'kbo' }],
+      [{ id: 9, slug: 'not a slug' }],
+      [{ id: -1, slug: 'economy' }],
+    ])
+      expect(prepareIssueDraft(categories, evidence)).toBeNull();
+  });
+
+  it('keeps usage but never returns invalid, overposted or copied output', async () => {
+    const send = prepareIssueDraft(request.categories, evidence)!;
+    for (const changes of [
+      { categoryId: 100 },
+      { title: '한국시리즈에 진출할까?' },
+      { themeSuggestion: '프로야구' },
+      { tags: ['한국은행', '한국은행'] },
+      { closeAt: draft.scheduledJudgementAt },
+      { scheduledJudgementAt: null },
+      { primarySource: evidence.url },
+      { description: evidence.url },
+      { title: evidence.title + '?' },
+      { description: evidence.body.replaceAll(' ', '') },
+      { description: evidence.body.slice(0, 24), yesExplanation: evidence.body.slice(24) },
+      { description: '다른 문장. ' + evidence.body.split('.')[0] + '. 일부 복사.' },
+    ]) {
+      expect(await send(answer({ ...draft, ...changes }))).toStrictEqual({
+        status: 'invalid_response',
+        ...counts,
+      });
+    }
+    expect(await send(transport())).toEqual({ status: 'invalid_response', ...counts });
+  });
+
+  it('uses a deterministic synthetic draft with the same validation and no network', async () => {
+    const send = prepareIssueDraft(request.categories, evidence)!;
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const reply = await send({ fake: true, fetch });
+    expect(reply).toMatchObject({
+      status: 'succeeded',
+      result: { categoryIds: [9] },
+      draft: {
+        categoryId: 9,
+        closeAt: '2027-02-15T03:15:00.000Z',
+        themeSuggestion: null,
+        scheduledAnnouncementAt: null,
+      },
+    });
+    expect(reply.status === 'succeeded' && reply.draft?.title).toContain('모의');
+    expect(await send({ fake: true, fetch })).toStrictEqual(reply);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('in-memory article classification (#439)', () => {
   const issueId = '00000000-0000-4000-8000-000000000001';
   const marketId = '00000000-0000-4000-8000-000000000002';
@@ -493,6 +670,33 @@ describe('in-memory article classification (#439)', () => {
         },
       },
     });
+  });
+
+  it.each([
+    'story?phone=010-0000-0000',
+    'story?contact=010+1234+5678',
+    'story?contact=%28010%29+1234+5678',
+    'story?contact=%2B82%2010%201234%205678',
+    'story?contact=%28010%29%201234%2D5678',
+    'story?contact=' + encodeURIComponent('＋８２（０）１０ １２３４ ５６７８'),
+    'story?contact=' + encodeURIComponent('０１０‐１２３４−５６７８'),
+    'story?contact=010%E2%80%8B12345678',
+    'story?contact=010%25201234%25205678',
+    'contact/02.1234.5678',
+    'contact/010/1234/5678',
+    'contact/press%40example.org',
+    'story?serviceKey=secret',
+    'story;jsessionid=secret',
+  ])('rejects contact or credential URLs for both classification and drafting (%s)', (path) => {
+    const unsafe = { ...article, url: 'https://example.org/' + path };
+    expect(prepareArticleClassification(request, unsafe)).toBeNull();
+    expect(prepareIssueDraft(request.categories, unsafe)).toBeNull();
+  });
+
+  it('keeps public article IDs and ordinary dates eligible for both article contracts', () => {
+    const safe = { ...article, url: 'https://example.org/2026/12/14?article=2026010123456789' };
+    expect(prepareArticleClassification(request, safe)).toBeTypeOf('function');
+    expect(prepareIssueDraft(request.categories, safe)).toBeTypeOf('function');
   });
 
   it('rejects absent, title-only, oversized or malformed evidence before admission', () => {

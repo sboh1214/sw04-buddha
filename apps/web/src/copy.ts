@@ -1579,8 +1579,42 @@ export const copy = {
   adminMarketReviewPreview: '사용자 노출 미리보기',
   adminMarketReviewPreviewHint:
     '회원 화면의 카드와 YES·NO 설명, 배경, 규칙을 그대로 보입니다. 개장 전 시장의 카드는 체결 없음으로 보입니다.',
-  // 근거 칸: 질문의 근거 자료가 들어올 자리다. 관리자가 배경에 적은 근거 링크는 미리보기의 배경에 있다.
+  // 자동 생성에 사용한 근거를 표시한다. 관리자가 배경에 적은 근거 링크는 미리보기의 배경에 있다.
   adminMarketReviewEvidence: '근거',
+  adminGeneratedDraft: '자동 생성 초안',
+  adminGeneratedRejected: '반려된 초안',
+  adminGeneratedDiscarded: '폐기된 초안',
+  adminGeneratedRequested: '새 초안 생성 대기',
+  adminGeneratedReplaced: '새 초안으로 대체됨',
+  adminGeneratedSubmitted: '자동 생성 · 검수 중',
+  adminGeneratedApproved: '자동 생성 · 승인됨',
+  adminGeneratedEvidenceHint:
+    '초안 생성에 사용한 자료입니다. 발행·수집 시각은 한국 시간이며 경과 시간은 이 화면을 조회한 시점 기준입니다.',
+  adminGeneratedAge: '{age} 전',
+  adminGeneratedNewTags: '초안에서 제안한 새 태그',
+  adminGeneratedTagsHint: '새 태그는 승인할 때 만듭니다. 적용할 태그는 운영 설정에서 확인하세요.',
+  adminGeneratedTheme: '주제 제안',
+  adminGeneratedThemeHint: '주제 연결은 관리자가 직접 결정합니다.',
+  adminGeneratedChecks: '초안 생성 당시 자동 검증',
+  adminGeneratedLocked: '이 초안은 수정하거나 검수 제출할 수 없습니다.',
+  adminGeneratedDiscard: '초안 폐기',
+  adminGeneratedRequest: '새 초안 요청',
+  adminGeneratedDiscardHint:
+    '폐기하면 이 초안을 수정하거나 검수 제출할 수 없습니다. 근거와 기록은 남습니다.',
+  adminGeneratedRequestHint:
+    '다음에 수집한 자료가 이 이슈의 생성 조건을 충족하면 별도의 새 초안 생성을 한 번 시도합니다. 바로 생성되지 않으며 기존 초안은 수정하거나 검수 제출할 수 없습니다.',
+  adminGeneratedReasonHint: '관리자 기록에 남을 사유를 1~500자로 입력해 주세요.',
+  adminGeneratedDiscardSaved: '초안을 폐기했습니다.',
+  adminGeneratedRequestSaved:
+    '새 초안을 요청했습니다. 다음 수집에서 조건을 충족하는 자료를 기다립니다.',
+  adminGeneratedStale:
+    '초안 상태나 버전이 변경되었습니다. 최신 내용을 확인한 뒤 다시 시도해 주세요.',
+  adminGeneratedTagsChanged:
+    '이 창을 연 뒤 태그가 바뀌었습니다. 창을 닫고 적용할 태그를 다시 확인해 주세요.',
+  adminGeneratedApproveTags: '승인할 태그',
+  adminGeneratedApproveTagsHint:
+    '승인하면 표시된 태그를 적용하고 아직 등록되지 않은 태그를 새로 만듭니다.',
+  adminGeneratedIssueLink: '생성한 질문 검토',
   adminMarketReviewEvidenceEmpty: '이 질문에 모은 근거 자료가 없습니다.',
   adminMarketReviewEvidenceHint: '배경에 적은 근거 링크는 미리보기의 배경에 보입니다.',
   // 시장 상세의 '질문 검토' 칸: 검수 칸이 옮겨 간 질문 검토 화면으로 가는 링크.
@@ -6298,6 +6332,7 @@ export const copy = {
   adminMarketWorkBasisRetracted: '요청 철회 — 사유는 그 요청에 있습니다',
   // 시스템 처리의 사유 자리에 보이는 규칙(145-16 '시스템 처리는 그 규칙을 사유로 보인다'). 원장 불일치 자동 중단은
   // 일시 중단 사유의 말(pauseReasonLedgerFailure)을, 자동 취소는 저장된 문장을 그대로 쓴다.
+  adminMarketWorkRuleGenerated: '이슈 근거에서 초안 자동 생성',
   adminMarketWorkRuleOpened: '예정 개장 시각',
   adminMarketWorkRuleOpenedAtOnce: '예정 개장 시각이 지남',
   adminMarketWorkRuleClosed: '거래 마감 시각',

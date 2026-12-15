@@ -18,6 +18,7 @@ export const issueSummarySchema = z
     promoted: z.boolean(),
     urgent: z.boolean(),
     marketId: z.uuid().nullable(),
+    generatedMarketId: z.uuid().optional(),
     calendarEventId: z.uuid().nullable(),
     latestAt: z.iso.datetime(),
     evidence: z.array(

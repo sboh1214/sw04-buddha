@@ -1,6 +1,7 @@
 import type { SemanticInput, SemanticReview } from '@buddha/shared';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
+import { draftForMarket, inactiveDraft } from './issue-drafts.js';
 import { latestAdminRevocation } from './role-boundary.js';
 import {
   adminActions,
@@ -122,6 +123,7 @@ async function currentInput(
       and(eq(profiles.userId, adminId), eq(profiles.role, 'admin'), isNull(profiles.closedAt)),
     );
   if (!actor) return null;
+  if (inactiveDraft(await draftForMarket(tx, marketId))) return null;
   const [row] = await tx
     .select({
       title: markets.title,

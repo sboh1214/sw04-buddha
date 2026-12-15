@@ -856,7 +856,7 @@ export const PRICE_ALERT_SETTINGS = {
 // or 10^18 nanodollars (fits PostgreSQL bigint). The upper bound is a storage limit only.
 const claudeUsdSchema = z.number().min(0.01).max(1_000_000_000).multipleOf(0.01);
 const CLAUDE_REQUIREMENTS =
-  '실제 호출은 API 키가 있고 Claude 설정 네 가지가 모두 승인됨이며 생성 켜기가 true일 때만 한다.';
+  '실제 호출에는 API 키가 필요하며 생성 켜기(true), 분류 모델, 하루·월 비용 상한이 모두 승인됨이어야 한다.';
 
 /** Claude generation (#432). The model choice affects only the 15-minute classification. */
 export const CLAUDE_GENERATION_SETTINGS = {
@@ -893,6 +893,17 @@ export const CLAUDE_GENERATION_SETTINGS = {
     approval: { group: 'claude' },
   }),
 } as const;
+
+/** #441. Only general issue drafts use this count. The four common prerequisites stay separate. */
+export const CLAUDE_DAILY_DRAFT_LIMIT = defineReleaseSetting({
+  key: 'claude.daily_draft_limit',
+  label: '일반 이슈 하루 초안 상한',
+  unit: '개',
+  description:
+    '한국 시간(KST) 기준 하루에 새로 만들 일반 이슈 초안 수를 정한다. 승인됨일 때만 초안을 만들고 상한에 도달하면 남은 이슈는 다음 날로 미룬다. 10개는 설계 제안이며 초기값은 없다. 미정·설계 제안·시험값이면 일반 이슈 초안 생성만 꺼진다.',
+  schema: z.number().int().min(1).max(INT4_MAX),
+  approval: { group: 'claude' },
+});
 
 /**
  * A retention period (#184, retention.ts): whole days, 1 to RETENTION_PERIOD_MAX_DAYS. Days, the
@@ -1121,6 +1132,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   ...Object.values(TRADING_ANOMALY_SETTINGS),
   ...Object.values(PRICE_ALERT_SETTINGS),
   ...Object.values(CLAUDE_GENERATION_SETTINGS),
+  CLAUDE_DAILY_DRAFT_LIMIT,
   CONSENT_RECORDS_RETENTION_SETTING,
   PHONE_VERIFICATION_RECORDS_RETENTION_SETTING,
   DELETED_POSTS_RETENTION_SETTING,

@@ -67,10 +67,14 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   '../app/admin/markets/reviews/[id]/market-semantic-review.tsx': [
     'body: semanticRequestBody(target),',
   ],
+  '../app/admin/markets/reviews/[id]/generated-draft-card.tsx': [
+    'const request = draftDecision(held, current, reason);',
+    'mutationFn: (body: DraftGenerationBody) => sendDraftDecision(held.id, body),',
+  ],
   '../app/admin/markets/[id]/market-review-dialogs.tsx': [
     // 승인's 경고 무시 사유 only when the version warns (#402, ADR-0224); its 공개 방식, the 예약
     // time with 예약 alone (#404, M15-D11) and the stored scheduled open it read (ADR-0226 I-6)
-    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...override,\n            openTiming,\n            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),\n            expectedScheduledOpenAt,\n            expectedAccountId: by,\n          },',
+    'body: {\n            requestId,\n            version,\n            checklist,\n            reason,\n            ...override,\n            ...(approvedTags === undefined ? {} : { generatedTags: approvedTags }),\n            openTiming,\n            ...(scheduledOpenAt === null ? {} : { scheduledOpenAt }),\n            expectedScheduledOpenAt,\n            expectedAccountId: by,\n          },',
     'override: { ...approvalOverride(draft.warningReason, warnings), ...result },',
     'body: { requestId, rejectReason, reason, expectedAccountId: by },',
     'body: { reason, expectedAccountId: by },',
@@ -300,6 +304,7 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       // '결과 선공개 의심' 보류 and its 해제 (#406, ADR-0228)
       '../app/admin/markets/[id]/market-review-dialogs.tsx': 5,
       '../app/admin/markets/reviews/[id]/market-semantic-review.tsx': 2,
+      '../app/admin/markets/reviews/[id]/generated-draft-card.tsx': 2,
       // the buttons opening 보충 요청, 승인, 반려 and 철회, the form's fields and its 보충 요청 (#80)
       '../app/admin/markets/[id]/market-supplement-panel.tsx': 6,
       // the confirms of 승인, 반려 and 철회 (#80)
@@ -424,6 +429,9 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
    * each per area.
    */
   const HELD: Readonly<Record<string, readonly string[]>> = {
+    '../app/admin/markets/reviews/[id]/generated-draft-card.tsx': [
+      'const [held, hold] = useHeldForOperator<DraftTarget>();',
+    ],
     '../app/admin/treasury/admin-treasury.tsx': [
       'const [dialog, setDialog] = useHeldForOperator<TreasuryDialogTarget>();',
     ],
