@@ -14,9 +14,9 @@ import {
 const examplePrice = 70;
 const voidAmount = settlementPayoutPerContract('VOID', 'YES');
 const voidExample = copy.marketPayoutVoidExample
-  .replace('{{price}}', formatCoin(examplePrice))
-  .replace('{{amount}}', formatCoin(voidAmount))
-  .replace('{{loss}}', formatCoin(examplePrice - voidAmount));
+  .replace('{price}', formatCoin(examplePrice))
+  .replace('{amount}', formatCoin(voidAmount))
+  .replace('{loss}', formatCoin(examplePrice - voidAmount));
 
 /** Both admin previews render the public table alone. The market detail
  * supplies its existing account-scoped reading after hydration. */
@@ -112,8 +112,8 @@ export function MarketPayout({
                 data-testid={`${testId}-example-${result.toLowerCase()}`}
               >
                 {copy.marketPayoutIf
-                  .replace('{{result}}', result === 'VOID' ? copy.marketResultVoid : result)
-                  .replace('{{amount}}', formatCoin(payoutExample(result, info.yes, info.no)))}
+                  .replace('{result}', result === 'VOID' ? copy.marketResultVoid : result)
+                  .replace('{amount}', formatCoin(payoutExample(result, info.yes, info.no)))}
               </Text>
             ))}
           </Stack>
