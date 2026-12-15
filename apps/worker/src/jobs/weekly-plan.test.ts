@@ -7,6 +7,7 @@ import {
   createUser,
   hasTestDb,
   setReleaseSetting,
+  waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
 import { CLAUDE_GENERATION_SETTINGS as keys, koreanDateAt, type SeriesRule } from '@buddha/shared';
@@ -75,7 +76,7 @@ it.each(
   const result = await send({
     fake: false,
     apiKey: 'stub',
-    fetch: async () => response({ ideas: rows }),
+    fetch: () => Promise.resolve(response({ ideas: rows })),
   });
   expect(result).toEqual({ status: 'invalid_response', inputTokens: 200, outputTokens: 20 });
 });
@@ -286,6 +287,38 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
     expect(await t.db.select().from(plans)).toHaveLength(1);
     expect(await t.db.select().from(ideas)).toEqual([]);
   });
+  it.each(['theme', 'category'] as const)(
+    'rechecks eligibility after waiting for a %s lock',
+    async (lock) => {
+      await configure();
+      const input = await manual();
+      let pending!: ReturnType<typeof runClaudeGeneration>;
+      await t.db.transaction(async (tx) => {
+        if (lock === 'theme') {
+          await tx.select().from(schema.themes).where(eq(schema.themes.id, themeId)).for('update');
+        } else {
+          await tx
+            .update(schema.categories)
+            .set({ autoGenerationAllowed: false })
+            .where(eq(schema.categories.id, categoryId));
+        }
+        pending = runClaudeGeneration(t.db, input, { fake: false, apiKey: 'stub' });
+        await waitForLockWaiter(t.db.$client, 'weekly request waits for ' + lock);
+        if (lock === 'theme') {
+          await setReleaseSetting(t.db, {
+            adminId: admin,
+            key: keys.enabled.key,
+            value: false,
+            status: 'approved',
+          });
+        }
+      });
+      expect((await pending).status).toBe(lock === 'theme' ? 'disabled' : 'no_categories');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await t.db.select().from(schema.seriesPlanInputs)).toHaveLength(0);
+    },
+  );
+
   it('holds manual suggestions to the selected eligible category and daily budget', async () => {
     await configure(1);
     const input = await manual();
@@ -349,7 +382,9 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
       else await runClaudeGeneration(t.db, await manual(), options);
       expect(answer).toHaveBeenCalledOnce();
       expect(await t.db.select().from(schema.seriesPlanInputs)).toHaveLength(2);
-      const body = JSON.parse(String((answer.mock.calls[0]![1] as RequestInit).body)) as {
+      const raw = (answer.mock.calls[0]![1] as RequestInit).body;
+      if (typeof raw !== 'string') throw new Error('Expected JSON request');
+      const body = JSON.parse(raw) as {
         messages: { content: string }[];
       };
       expect(JSON.parse(body.messages[0]!.content)).toEqual({
@@ -362,8 +397,8 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
             endsAt: event.endsAt.toISOString(),
           },
         ],
-        firstDate: expect.any(String),
-        through: expect.any(String),
+        firstDate: koreanDateAt(new Date()),
+        through: koreanDateAt(trigger === 'scheduled' ? at(13) : Date.now() + 13 * DAY),
       });
       expect(await t.db.select().from(ideas)).toEqual([]);
       expect(await t.db.select().from(runs)).toMatchObject([

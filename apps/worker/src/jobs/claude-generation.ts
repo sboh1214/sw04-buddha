@@ -194,6 +194,8 @@ async function admit(
     if (typeof result === 'string') return { ...deferred, scope: result };
     plan = result;
   }
+  const weekly =
+    input.kind === 'weekly' ? await loadSeriesPlanInput(tx, input.runId, input.trigger) : null;
   // A draft's source, category and issue waits are over, and its five
   // settings are pinned. Decide authorization only now, before reserving.
   const at = await clockTimestamp(tx);
@@ -236,9 +238,8 @@ async function admit(
   // A generic queue message has neither a fresh body nor a grant. It
   // cannot spend money on a category-only call disguised as a draft.
   if (input.kind === 'draft' && !drafting) return skip('invalid_input');
-  const weekly =
-    input.kind === 'weekly' ? await loadSeriesPlanInput(tx, input.runId, input.trigger) : null;
   if (input.kind === 'weekly' && !weekly) return skip('invalid_input');
+  if (weekly && !weekly.settingsComplete) return skip('disabled');
   if (
     !(options.fake || options.apiKey?.trim()) ||
     on?.status !== 'approved' ||

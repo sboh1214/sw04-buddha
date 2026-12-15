@@ -36,6 +36,8 @@ export const planText = {
   pending: '검토 대기',
   linked: '만든 시리즈 보기',
   retry: '같은 요청 다시 보내기',
+  ineligible:
+    '링크·연락처·인증 정보 또는 스포츠 관련 표현이 있는지 확인하세요. 이 내용은 전송할 수 없습니다.',
   queued: '요청을 접수했습니다. 아래 요청 내역에서 결과를 확인하세요.',
   failed:
     '요청 결과를 확인하지 못했습니다. 같은 주제와 카테고리로 다시 시도하거나 요청 내역을 확인하세요.',
@@ -52,6 +54,7 @@ export const planText = {
   status: {
     queued: '요청 대기 중',
     running: '제안 생성 중',
+    unavailable: '요청 만료 또는 결과 확인 불가',
     disabled: '생성 꺼짐',
     no_categories: '생성 가능한 카테고리 없음',
     invalid_input: '제안 요청 조건 불충족',

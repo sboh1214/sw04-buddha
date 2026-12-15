@@ -51,7 +51,7 @@ import { prefetchRelatedMarkets, prefetchScheduledMarkets } from '@/lib/market-s
 import { getQueryClient, restartQueries } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
 import { marketThemesKey } from '@/lib/themes';
-import { LIVE_REFRESH_MS } from '@/lib/ticks';
+import { LIVE_REFRESH_MS, ticksQueryOptions, type CachedSeries } from '@/lib/ticks';
 import { priceIsStale } from './use-portfolio';
 import {
   holdingMarketChunks,
@@ -63,6 +63,7 @@ import {
   orderBookQueryOptions,
   relatedMarketsInfiniteQueryOptions,
   scheduleMarketBaselineRefresh,
+  scheduleTickRefresh,
   scheduleSuggestionRefresh,
   scheduledMarketsInfiniteQueryOptions,
 } from './use-markets';
@@ -1146,6 +1147,41 @@ describe('marketQueryOptions', () => {
     expect(shown?.lastPrice).toBe(63);
     queryClient.clear();
   });
+  it('repairs missing chart fills on a fixed cadence while live updates keep arriving', async () => {
+    vi.useFakeTimers();
+    const client = getQueryClient();
+    const queryKey = ticksQueryOptions(ID, '1H').queryKey;
+    const at = detail.closeAt;
+    const data: CachedSeries = {
+      from: at,
+      to: at,
+      asOf: at,
+      tradeCount: 2,
+      points: [],
+      resolution: '1m',
+      bucketSeconds: 60,
+      truncated: false,
+      snapshot: { tradeCount: 0, lastFillId: null },
+    };
+    client.setQueryData(queryKey, data);
+    const queryFn = vi.fn().mockResolvedValue(data);
+    const observer = new QueryObserver(client, { queryKey, queryFn, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => undefined);
+    const stop = scheduleTickRefresh(client, ID, '1H', () => 2);
+    try {
+      for (let n = 0; n < 6; n++) {
+        client.setQueryData(queryKey, { ...data, tradeCount: 3 + n });
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      expect(queryFn).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      unsubscribe();
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it('re-reads an open detail every five minutes however often ticks land (ADR-0139)', async () => {
     // THE HAZARD (#64 review): a `refetchInterval` is re-armed by every write to its query, so
     // a tick every four minutes pushed the read back forever and `lastPrice24hAgo` never moved.

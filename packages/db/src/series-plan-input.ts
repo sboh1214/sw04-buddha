@@ -1,11 +1,13 @@
-import { koreanDateAt, type SeriesIdea } from '@buddha/shared';
-import { and, asc, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
+import { CLAUDE_GENERATION_SETTINGS, koreanDateAt, type SeriesIdea } from '@buddha/shared';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { readDraftCategories } from './draft-admission.js';
 import { latestAdminRevocation } from './role-boundary.js';
 import {
   calendarEvents as events,
   profiles,
+  categories as categoryRows,
+  releaseSettings,
   seriesPlans,
   seriesPlanInputs,
   seriesIdeas,
@@ -71,8 +73,25 @@ export async function loadSeriesPlanInput(tx: Tx, runId: string, trigger: 'manua
     .limit(12)
     .for('share');
   if (plan.grant && names.length !== 1) return null;
+  // Pin eligible leaves and their parents in the same order as category
+  // administration. Recheck after any wait and ignore newly eligible leaves
+  // whose parent we did not lock.
+  const candidates = (await readDraftCategories(tx))
+    .filter((row) => plan.categoryId === null || row.id === plan.categoryId)
+    .map((row) => row.id);
+  const parents = tx
+    .select({ id: categoryRows.parentId })
+    .from(categoryRows)
+    .where(inArray(categoryRows.id, candidates));
+  const locked = await tx
+    .select({ id: categoryRows.id })
+    .from(categoryRows)
+    .where(sql`${inArray(categoryRows.id, candidates)} or ${categoryRows.id} in (${parents})`)
+    .orderBy(sql`${categoryRows.parentId} nulls first`, asc(categoryRows.id))
+    .for('share');
+  const pinned = new Set(locked.map((row) => row.id));
   const categories = (await readDraftCategories(tx)).filter(
-    (row) => plan.categoryId === null || row.id === plan.categoryId,
+    (row) => pinned.has(row.id) && candidates.includes(row.id),
   );
   const calendar = await tx
     .select({
@@ -108,11 +127,21 @@ export async function loadSeriesPlanInput(tx: Tx, runId: string, trigger: 'manua
     .orderBy(asc(events.startsAt), asc(events.id))
     .limit(30)
     .for('share');
+  // A cap or the switch can change during any source lock wait. Pin the
+  // existing settings before taking the admission timestamp and reading them.
+  const keys = Object.values(CLAUDE_GENERATION_SETTINGS).map((setting) => setting.key);
+  const settings = await tx
+    .select({ key: releaseSettings.key })
+    .from(releaseSettings)
+    .where(inArray(releaseSettings.key, keys))
+    .orderBy(releaseSettings.key)
+    .for('share');
   const now = await clockTimestamp(tx);
   const through = koreanDateAt(plan.until.getTime() - 86_400_000);
   if (start > now || now >= plan.until || koreanDateAt(now) > through) return null;
   const current = calendar.filter((row) => row.endsAt > now);
   return {
+    settingsComplete: settings.length === keys.length,
     categories,
     firstDate: koreanDateAt(now),
     through,

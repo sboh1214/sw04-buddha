@@ -102,11 +102,16 @@ export const JOB_NAMES = {
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 
 /** The worker constructs the provider input itself. No prompt, member data or key in Redis. */
-export const claudeGenerationJobDataSchema = z.strictObject({
-  runId: uuidSchema,
-  kind: z.enum(['classification', 'draft', 'validation', 'weekly']),
-  trigger: z.enum(['scheduled', 'manual']),
-});
+export const claudeGenerationJobDataSchema = z
+  .strictObject({
+    runId: uuidSchema,
+    kind: z.enum(['classification', 'draft', 'validation', 'weekly']),
+    trigger: z.enum(['scheduled', 'manual']),
+    // Older workers strictly reject this field. They must never spend the
+    // plan's run ID on the pre-#449 category-only weekly prompt.
+    planVersion: z.literal(1).optional(),
+  })
+  .refine((job) => (job.kind === 'weekly') === (job.planVersion === 1));
 export type ClaudeGenerationJobData = z.infer<typeof claudeGenerationJobDataSchema>;
 
 export const urgentIssueJobDataSchema = z.strictObject({ requestId: uuidSchema });

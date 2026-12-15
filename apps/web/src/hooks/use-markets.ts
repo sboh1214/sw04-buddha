@@ -9,7 +9,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { FILLS_RECENT_LIMIT, MARKET_IDS_MAX } from '@buddha/shared';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { type Fill, type Market, type OrderBook, api, unwrap } from '@/lib/api';
 import { settlementPollInterval } from '@/lib/market-admin';
 import {
@@ -40,6 +40,7 @@ import { scheduleActiveRefresh } from '@/lib/query-client';
 import { deliveredFills, readOnFirstMount } from '@/lib/market-depth-live';
 import { THEME_RECONCILE_MS, marketThemesKey } from '@/lib/themes';
 import {
+  type CachedSeries,
   DEFAULT_TICK_RANGE,
   LIVE_REFRESH_MS,
   type TickRange,
@@ -380,14 +381,44 @@ export function useMarketTicks(
   range: TickRange = DEFAULT_TICK_RANGE,
   currentTradeCount?: number,
 ) {
-  return useQuery({
-    ...ticksQueryOptions(marketId, range),
-    // Live writes push this timer back. Only a quiet chart needs the server
-    // to advance its window. Leave failures to the normal query retry policy.
-    refetchInterval: ({ state }) =>
-      state.status === 'error' ? false : tickRefreshInterval(state.data, range, currentTradeCount),
-    refetchIntervalInBackground: false,
-  });
+  const client = useQueryClient();
+  const current = useRef(currentTradeCount);
+  useEffect(() => {
+    current.current = currentTradeCount;
+  }, [currentTradeCount]);
+  useEffect(
+    () => scheduleTickRefresh(client, marketId, range, () => current.current),
+    [client, marketId, range],
+  );
+  return useQuery(ticksQueryOptions(marketId, range));
+}
+
+// A setQueryData from a live fill resets TanStack's interval. Keep the
+// recovery clock independent of both event writes and component renders.
+export function scheduleTickRefresh(
+  client: QueryClient,
+  marketId: string,
+  range: TickRange,
+  currentCount: () => number | undefined,
+) {
+  const key = ticksQueryOptions(marketId, range).queryKey;
+  const step = 3_000;
+  let elapsed = 0;
+  return scheduleActiveRefresh(
+    client,
+    async (read) => {
+      const state = client.getQueryState<CachedSeries>(key);
+      if (!state || state.status === 'error') return;
+      const interval = tickRefreshInterval(state.data, range, currentCount());
+      if (!interval) return;
+      elapsed += step;
+      if (elapsed >= interval) {
+        elapsed = 0;
+        await read(key);
+      }
+    },
+    step,
+  );
 }
 
 /**

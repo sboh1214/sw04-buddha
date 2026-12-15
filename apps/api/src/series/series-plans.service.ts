@@ -8,7 +8,7 @@ import type {
   SeriesPlans,
   WithoutExpectedAccount,
 } from '@buddha/shared';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
@@ -28,12 +28,22 @@ const {
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Request = WithoutExpectedAccount<RequestSeriesPlanBody>;
 const RECENT_MANUAL = 20;
+// A request may time out after 30s. Stop fast polling an abandoned
+// reservation without releasing its possible charge or replaying it.
+const RUN_WINDOW_MS = 5 * 60_000;
 
 // Select plans before grouping their suggestions. The history limit applies to plans
 // and the presence of one undecided suggestion keeps every sibling visible.
 async function readPlans(tx: Tx, viewer: string, where: SQL) {
+  const now = await clockTimestamp(tx);
   const rows = await tx
-    .select({ plan: plans, status: claudeRuns.status, idea: ideas, approvedTheme: themes.id })
+    .select({
+      plan: plans,
+      status: claudeRuns.status,
+      startedAt: claudeRuns.startedAt,
+      idea: ideas,
+      approvedTheme: themes.id,
+    })
     .from(plans)
     .leftJoin(claudeRuns, eq(claudeRuns.id, plans.id))
     .leftJoin(ideas, eq(ideas.planId, plans.id))
@@ -58,7 +68,7 @@ async function readPlans(tx: Tx, viewer: string, where: SQL) {
     .where(where)
     .orderBy(desc(plans.scheduledAt), desc(plans.createdAt), desc(plans.id), asc(ideas.id));
   const result = new Map<string, SeriesPlan>();
-  for (const { plan, status, idea, approvedTheme } of rows) {
+  for (const { plan, status, startedAt, idea, approvedTheme } of rows) {
     let value = result.get(plan.id);
     if (!value) {
       value = {
@@ -72,7 +82,13 @@ async function readPlans(tx: Tx, viewer: string, where: SQL) {
         themeName: plan.themeName,
         categoryId: plan.categoryId,
         schedule: plan.schedule,
-        status: status ?? (plan.themeId && !approvedTheme ? 'invalid_input' : 'queued'),
+        status:
+          (status === 'running' &&
+            startedAt &&
+            now.getTime() - startedAt.getTime() >= RUN_WINDOW_MS) ||
+          (status === null && plan.until <= now)
+            ? 'unavailable'
+            : (status ?? (plan.themeId && !approvedTheme ? 'invalid_input' : 'queued')),
         ideas: [],
       };
       result.set(plan.id, value);
@@ -204,6 +220,7 @@ export class SeriesPlansService {
   list(adminId: string): Promise<SeriesPlans> {
     return this.db.transaction(
       async (tx) => {
+        const now = await clockTimestamp(tx);
         const latest = tx
           .select({ id: plans.id })
           .from(plans)
@@ -227,8 +244,15 @@ export class SeriesPlansService {
             inArray(plans.id, latest),
             inArray(plans.id, recent),
             inArray(plans.id, undecided),
-            and(isNull(claudeRuns.status), or(isNull(plans.themeId), isNotNull(themes.id))),
-            eq(claudeRuns.status, 'running'),
+            and(
+              isNull(claudeRuns.status),
+              gt(plans.until, now),
+              or(isNull(plans.themeId), isNotNull(themes.id)),
+            ),
+            and(
+              eq(claudeRuns.status, 'running'),
+              gt(claudeRuns.startedAt, new Date(now.getTime() - RUN_WINDOW_MS)),
+            ),
           )!,
         );
         const [weekly, ...previous] = rows.filter((row) => row.scheduledAt !== null);
