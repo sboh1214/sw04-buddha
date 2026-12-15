@@ -63,7 +63,7 @@ const MARKET_MAKER_NAMESPACED_KEY =
 const NAMES_THE_TYPE = /\bmarket_maker\b|['"]automation['"]|\baccount_type\b|\baccountType\b/;
 /** Exact #72 and #411 setting literals do not inspect an account type. No prefix exemption. */
 const LIQUIDITY_SETTING_LITERAL =
-  /(['"])market_maker\.default_(?:budget_coin|max_loss_coin|b|levels|quantity|safety_ticks|supply_increase_cap|supply_decrease_cap)\1/g;
+  /(['"])market_maker\.default_(?:budget_coin|max_loss_coin|b|levels|quantity|safety_ticks|supply_increase_cap|supply_decrease_cap|trial_cap)\1/g;
 function namesAccountType(text: string): boolean {
   return NAMES_THE_TYPE.test(
     text
@@ -115,8 +115,18 @@ describe('the one rule of a person’s account (#115, static)', () => {
     expect(strip("type === 'automation'")).toBe(true);
   });
 
-  it('allows only the six exact liquidity setting literals, not adjacent type uses', () => {
-    for (const key of ['budget_coin', 'max_loss_coin', 'b', 'levels', 'quantity', 'safety_ticks']) {
+  it('allows only exact liquidity setting literals, not adjacent type uses', () => {
+    for (const key of [
+      'budget_coin',
+      'max_loss_coin',
+      'b',
+      'levels',
+      'quantity',
+      'safety_ticks',
+      'supply_increase_cap',
+      'supply_decrease_cap',
+      'trial_cap',
+    ]) {
       expect(namesAccountType(`'market_maker.default_${key}'`)).toBe(false);
       expect(namesAccountType(`'market_maker.default_${key}_other'`)).toBe(true);
       expect(namesAccountType(`'market_maker.default_${key}' || type === 'market_maker'`)).toBe(
