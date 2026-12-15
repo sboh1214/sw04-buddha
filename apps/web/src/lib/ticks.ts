@@ -119,6 +119,7 @@ export interface CachedTick extends PriceTick {
 export interface CachedSeries extends Omit<PriceSeries, 'points'> {
   points: CachedTick[];
   snapshot?: { tradeCount: number; lastFillId: string | null };
+  needsBoundaryRead?: true;
 }
 
 export function ticksQueryOptions(marketId: string, range: TickRange) {
@@ -143,6 +144,18 @@ export function tickRefreshInterval(
 ): number | false {
   if (!series || isClosedWindow(series)) return false;
   if (currentTradeCount !== undefined && currentTradeCount > series.tradeCount) return 3_000;
+  if (series.needsBoundaryRead) return 3_000;
+  if (series.snapshot) {
+    // A summary may jump several fills. The count alone cannot prove every
+    // interior execution reached us. Sampling can also drop a received fill,
+    // in which case the same bounded reconciliation is conservative.
+    const announced = series.tradeCount - series.snapshot.tradeCount;
+    let received = 0;
+    for (const point of series.points) {
+      if (point.fromTrade || point.tradeCount !== undefined) received++;
+    }
+    if (received !== announced) return 3_000;
+  }
   return range === '1H' ? 60_000 : LIVE_REFRESH_MS;
 }
 
@@ -195,7 +208,17 @@ function mergeFills(
   const byId = new Map(series.points.map((point) => [point.fillId, point]));
   for (const point of additions) byId.set(point.fillId, point);
   const cutoff = Date.parse(from);
-  const sorted = [...byId.values()].filter((p) => Date.parse(p.ts) >= cutoff).sort(compareFills);
+  // Removing an extremum from part of a sampled bucket would invent a
+  // new opening price or low. Retain that bucket until REST can resample
+  // its exact left edge from the original fills. Whole buckets can slide.
+  const stride = series.bucketSeconds * 1_000;
+  const boundary = stride ? Math.floor(cutoff / stride) * stride : cutoff;
+  const partial =
+    boundary < cutoff &&
+    series.points.some((p) => Date.parse(p.ts) >= boundary && Date.parse(p.ts) < cutoff) &&
+    series.points.some((p) => Date.parse(p.ts) >= cutoff && Date.parse(p.ts) < boundary + stride);
+  const start = partial ? Math.max(Date.parse(series.from), boundary) : cutoff;
+  const sorted = [...byId.values()].filter((p) => Date.parse(p.ts) >= start).sort(compareFills);
   let bucketSeconds = series.bucketSeconds;
   let points = sample(sorted, bucketSeconds * 1_000);
   // A long-lived 'all' chart can outgrow its original resolution. Merge
@@ -207,7 +230,8 @@ function mergeFills(
   return {
     ...series,
     snapshot: serverEdge(series),
-    from,
+    ...(partial ? { needsBoundaryRead: true as const } : {}),
+    from: partial ? new Date(start).toISOString() : from,
     to,
     tradeCount,
     bucketSeconds,
@@ -290,7 +314,10 @@ export function joinSeries(held: CachedSeries | undefined, incoming: CachedSerie
   // A later trade can evict the last summary's interior point before its
   // own tick arrives. Keep the known count while the live edge survives.
   const count = keep.length ? Math.max(incoming.tradeCount, held.tradeCount) : incoming.tradeCount;
-  return mergeFills(incoming, keep, count, from, to);
+  const merged = mergeFills(incoming, keep, count, from, to);
+  return held.needsBoundaryRead && cutoff < Date.parse(held.to)
+    ? { ...merged, needsBoundaryRead: true }
+    : merged;
 }
 
 // On a range's first read there is no window to patch. Buffer only until

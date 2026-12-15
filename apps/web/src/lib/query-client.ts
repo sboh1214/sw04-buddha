@@ -10,7 +10,15 @@ import {
   partialMatchKey,
   replaceEqualDeep,
 } from '@tanstack/react-query';
-import { type ApiError, type Market, type Me, type Order, type Position, isApiError } from './api';
+import {
+  type ApiError,
+  type Fill,
+  type Market,
+  type Me,
+  type Order,
+  type Position,
+  isApiError,
+} from './api';
 import {
   type CommentPages,
   type PlacedCommentsOwner,
@@ -20,6 +28,7 @@ import {
 } from './comments';
 import {
   MARKETS_KEY,
+  MARKET_FILLS_KEY,
   MARKET_KEY,
   MY_ORDERS_LIVE_KEY,
   MY_ORDER_DETAIL_KEY,
@@ -29,6 +38,7 @@ import {
 } from './market-keys';
 import { LEDGER_KEY, type LedgerPages, keepNewerHead } from './ledger-join';
 import { type MarketPages, joinMarket, joinMarketPages, joinPositions } from './market-live';
+import { joinRecentFills } from './market-depth-live';
 import { MY_ACTIONS_KEY, MY_RESTRICTION_KEY } from './moderation';
 import { type OrderPages, joinOrder, joinOrderPages } from './order-join';
 import { type CachedSeries, joinSeries } from './ticks';
@@ -160,6 +170,12 @@ function makeQueryClient() {
   client.setQueryDefaults(MARKET_KEY, {
     structuralSharing: (held, incoming) =>
       replaceEqualDeep(held, joinMarket(held as Market | undefined, incoming as Market)),
+  });
+  // A resync can be in flight across live trades. Keep the newest public
+  // fills from both, including rows missing from the socket during a gap.
+  client.setQueryDefaults(MARKET_FILLS_KEY, {
+    structuralSharing: (held, incoming) =>
+      replaceEqualDeep(held, joinRecentFills(held as Fill[] | undefined, incoming as Fill[])),
   });
   // The home's lists and, under the same root, the search screen's results (ADR-0066) and a
   // detail's 관련 시장 (`['markets', 'related', id]`, ADR-0068).
@@ -462,9 +478,8 @@ export type ListView = 'pending' | 'failed' | 'stale' | 'ready';
  * That silence costs differently per screen and both are real. 보유 포지션 shows a holding whose
  * membership refresh failed — a settlement asks for both lists (`applyPositionEvent`
  * answers `refetch` when the row must MOVE), so a failed one leaves the row in 보유 포지션, out of
- * 정산 이력, and inside 총 평가 금액 where it no longer belongs. 체결 내역 shows a list one row
- * short, and there the refetch is the ONLY path a new fill can arrive by: `market:trade` is
- * deliberately never merged into the cache (#122 kept the re-read, ADR-0138).
+ * 정산 이력, and inside 총 평가 금액 where it no longer belongs. 체결 내역 may be missing rows
+ * from a connection gap, even after subsequent trades have started arriving again.
  *
  * `stale` is deliberately NOT `failed`: the rows are real and the last answer is worth keeping on
  * screen — dropping a screenful because one refresh failed loses more than the staleness costs,

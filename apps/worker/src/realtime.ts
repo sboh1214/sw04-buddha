@@ -105,8 +105,13 @@ export function createPublisher(redis: Redis, logger: Logger): Publish {
   return async (channel, event) => {
     try {
       // Coin amounts are already decimal strings in every event schema (never bigint), so a
-      // plain JSON.stringify is safe.
-      await redis.publish(channel, JSON.stringify(event));
+      // plain JSON.stringify is safe. ts is the domain event time inside
+      // the transaction. Stamp committed public events separately (#431).
+      const committed =
+        event.type === 'market:book' || event.type === 'market:trade'
+          ? { ...event, confirmedAt: new Date().toISOString() }
+          : event;
+      await redis.publish(channel, JSON.stringify(committed));
     } catch (err) {
       const failure = failureOf(channel, err);
       if (failure.channel === MEMBER_CHANNEL_KIND) {

@@ -11,7 +11,7 @@ import {
   type Outcome,
   type PositionState,
 } from '@buddha/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { marketMakerAccountId } from './account-types.js';
 import type { Db } from './client.js';
 import {
@@ -740,7 +740,8 @@ export async function applyTradeFill(tx: Tx, input: TradeFillInput): Promise<Tra
   // migration 0076 refuses one). A replay returned above, so a fill is recorded once.
   if (sellerHolder.kind === 'user') {
     await tx.insert(fillRealizations).values({
-      fillId: Number(input.fillId),
+      // Keep the same exact bigserial as the ledger's fill reference.
+      fillId: sql`${input.fillId}::bigint`,
       proceedsCoin: paid,
       costReleasedCoin: sellerRow.costBasisCoin - sellerNext.costBasisCoin,
       realizedPnlCoin: sellerNext.realizedPnlCoin - sellerRow.realizedPnlCoin,

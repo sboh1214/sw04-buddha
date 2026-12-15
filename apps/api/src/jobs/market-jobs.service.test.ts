@@ -93,7 +93,12 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
         await jobs[method](runId);
         const job = await generation.getJob(jobId);
         expect(job?.name).toBe(JOB_NAMES.claudeGenerate);
-        expect(job?.data).toEqual({ runId, kind, trigger: 'manual' });
+        expect(job?.data).toEqual({
+          runId,
+          kind,
+          trigger: 'manual',
+          ...(kind === 'weekly' ? { planVersion: 1 } : {}),
+        });
         expect(job?.opts).toMatchObject({
           jobId,
           attempts: 1,

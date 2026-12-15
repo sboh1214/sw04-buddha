@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   ORDER_ACCEPTING_SETTING,
+  marketTickEvent,
+  marketTradeEvent,
+  publicFill,
   type OrderSide,
   type Outcome,
   type TimeInForce,
@@ -110,7 +113,7 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
       const last = done.fills.at(-1)!;
       expect(done.stats).toMatchObject({
         ...(await stats(done.order.marketId)),
-        fillId: String(last.id),
+        fillId: last.idText ?? String(last.id),
         quantity: last.qty,
       });
     }
@@ -262,6 +265,35 @@ describe.skipIf(!hasTestDb())('market statistics (#121, docker test profile)', (
         tradeCount: 3,
         traderCount: 3,
       });
+      await expectSound(done);
+    });
+
+    it('keeps consecutive fill IDs past the safe integer limit on the same server millisecond (#451)', async () => {
+      const m = await market();
+      const seller = await member();
+      await order(await member(), m, 'YES', 'buy', 'gtc', 60, 3);
+      await order(seller, m, 'NO', 'buy', 'ioc', 45, 3);
+      await order(seller, m, 'NO', 'sell', 'gtc', 45, 1);
+      await order(seller, m, 'NO', 'sell', 'gtc', 46, 2);
+      // The harness resets identities before each test. Both IDs below
+      // round to 9007199254740992 as numbers, yet they identify two fills.
+      await t.asOwner(
+        "SELECT setval(pg_get_serial_sequence('fills', 'id'), 9007199254740992, false)",
+      );
+      const done = await order(await member(), m, 'NO', 'buy', 'ioc', 50, 3);
+      const ids = ['9007199254740992', '9007199254740993'];
+      expect(done.fills.map((fill) => publicFill(fill).id)).toEqual(ids);
+      expect(done.fills.map((fill) => marketTradeEvent(m, fill).fillId)).toEqual(ids);
+      expect(marketTickEvent(m, done.stats!)).toMatchObject({
+        fillId: ids[1],
+        quantity: 2,
+        lastPrice: 54,
+        ts: done.fills[0]!.createdAt.toISOString(),
+      });
+      const realized = await t.db.execute<{ id: string }>(sql`
+        SELECT fill_id::text AS id FROM fill_realizations ORDER BY fill_id
+      `);
+      expect(realized.rows.map((row) => row.id)).toEqual(ids);
       await expectSound(done);
     });
 

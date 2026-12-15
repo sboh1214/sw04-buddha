@@ -109,7 +109,11 @@ function Idea({
   const category = active.find((row) => row.id === suggestion.categoryId);
   // Keep existing ideas reviewable after an automation toggle. A new series
   // still needs a visible leaf, which the API checks again on submit.
+  const targetTheme = actions.inputs.find(
+    (input) => input.kind === 'theme' && input.targetId === plan.themeId,
+  );
   const eligible =
+    (!plan.themeId || targetTheme) &&
     category &&
     !active.some((row) => row.parentId === category.id) &&
     (category.parentId === null || active.some((row) => row.id === category.parentId));
@@ -132,6 +136,19 @@ function Idea({
         </Link>
       ) : dismissed ? (
         <Badge alignSelf="start">{planText.dismissed}</Badge>
+      ) : current === 'create' && !eligible ? (
+        <>
+          <Text fontSize="sm">{planText.unavailable}</Text>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={close}
+            disabled={save.isPending}
+          >
+            {copy.cancel}
+          </Button>
+        </>
       ) : current === 'create' ? (
         <>
           <Text fontSize="sm">{planText.draftHint}</Text>
@@ -147,7 +164,7 @@ function Idea({
                 id,
                 suggestion,
                 themeId: plan.themeId,
-                themeName: plan.themeName,
+                themeName: targetTheme?.title ?? null,
                 cancel: close,
               },
             }}

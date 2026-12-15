@@ -33,7 +33,7 @@ import {
   type ReleaseSettingsRegistry,
   type TimeInForce,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import { isHumanAccountTypeSql, isTradingAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
 import {
@@ -90,7 +90,8 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Reader = Db | Tx;
 
 export type OrderRow = typeof orders.$inferSelect;
-export type FillRow = typeof fills.$inferSelect;
+/** Inserted rows also carry the lossless ID for ledger references and live events. */
+export type FillRow = typeof fills.$inferSelect & { readonly idText?: string };
 
 /** What a member (or the bot runtime) asks for: the terms a request id names. */
 export interface PlaceOrderInput {
@@ -723,9 +724,11 @@ export async function placeOrder(
         amountCoin: planned.amountCoin,
         createdAt: at,
       })
-      .returning();
+      // Drizzle maps fills.id to number. Preserve the original value before
+      // that conversion so consecutive IDs above 2^53 cannot become one.
+      .returning({ ...getTableColumns(fills), idText: sql<string>`${fills.id}::text` });
     made.push(fill!);
-    const fillId = String(fill!.id);
+    const fillId = fill!.idText;
     const call = fillProcessInput(incoming, planned);
     if (call.process === 'trade') {
       const done = await applyTradeFill(tx, { marketId, fillId, at, ...call.input });

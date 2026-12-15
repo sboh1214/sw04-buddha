@@ -36,8 +36,7 @@ export const MARKET_FILLS_KEY = ['market-fills'] as const;
 /**
  * 공개 호가 (#179, ADR-0114): `GET /markets/:id/book`, the same for every reader (no cookie), so
  * public and dehydratable. The detail's 호가창 reads it (`useOrderBook`, #122, ADR-0138) in the
- * browser only — the page seeds nothing under it — and the realtime provider restarts it on
- * `market:book` and `market:status` and on a resnapshot.
+ * browser only. Snapshots update it directly. Status, resync and legacy signals restart it.
  */
 export const MARKET_BOOK_KEY = ['market-book'] as const;
 /** `_QUERY_KEY` rather than `_KEY` because the admin screens already import it under that name. */
@@ -478,7 +477,8 @@ export const marketKey = (marketId: string) => [...MARKET_KEY, marketId.toLowerC
 export const ticksKey = (marketId: string, range: TickRange) =>
   [...TICKS_KEY, marketId, range] as const;
 
-export const marketFillsKey = (marketId: string) => [...MARKET_FILLS_KEY, marketId] as const;
+export const marketFillsKey = (marketId: string) =>
+  [...MARKET_FILLS_KEY, marketId.toLowerCase()] as const;
 
 /**
  * One market's public book, on the canonical lower-cased uuid like `marketKey`: the

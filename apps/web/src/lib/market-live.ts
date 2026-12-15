@@ -1006,9 +1006,8 @@ export function walletMissesMarket(
 }
 
 /**
- * At most one action per key per window, used to bound the `market:trade` → fills
- * invalidation: a busy market can publish a fill per trade, and each one would otherwise cost
- * a request. `now` is a parameter so the caller owns the clock and the tests need no timers.
+ * At most one action per key per window, including fallback book reads.
+ * `now` is a parameter so the caller owns the clock and the tests need no timers.
  */
 export class Throttle {
   private readonly last = new Map<string, number>();
@@ -1029,8 +1028,7 @@ export class Throttle {
    * How long `key` still has to wait, 0 once its window has passed. Paired with a refused
    * `take` this is what lets a caller give itself a TRAILING edge — sleep exactly this long,
    * then take again — instead of dropping the action: a leading-edge-only throttle loses the
-   * last event of a burst, and `['market-fills', id]` has no other writer for somebody else's
-   * trade, so a lost one stays missing. Reading the window rather than owning a timer keeps
+   * last event of a burst. Reading the window rather than owning a timer keeps
    * this class clock-free and testable under the node runner.
    */
   retryDelay(key: string, now: number): number {
@@ -1402,9 +1400,9 @@ export function ownLiveOrderIds(
 /**
  * Whether a `market:book` in `marketId` reads the account's orders again (ADR-0141 결정 10): the
  * tab holds a live order of `accountId` there (`ownLiveOrderIds`) and no screen of it reads that
- * market's book — the market detail does, and there the 50-a-minute budget the book already spends
- * (ADR-0138) leaves nothing for it, so the detail's 내 대기 주문 waits for a fill's `user:position`,
- * a `market:status`, a focus or a reconnect. The signal says only that some order there changed,
+ * market's book. The detail keeps its existing request budget (#431), so its 내 대기 주문 waits
+ * for a fill's `user:position`, a `market:status`, a focus or a reconnect.
+ * The public event says only that some order there changed,
  * the account's or anybody's: on MY and an order's detail it is how a cancel by an account
  * restriction, an admin role or another tab is seen.
  */

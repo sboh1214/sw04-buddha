@@ -214,6 +214,33 @@ describe.skipIf(!hasTestInfra)('admin series plans (#449)', () => {
     };
   }
 
+  it('declines unusable source text before it can invalidate other weekly inputs', async () => {
+    const row = await createTheme(t.db, { createdBy: actor.id, name: '경제 통계 www.kosis.kr' });
+    const input = (await list()).inputs.find((item) => item.targetId === row.id)!;
+    expect((await decide(input)).statusCode).toBe(400);
+    expect((await list()).inputs.find((item) => item.targetId === row.id)?.approvalId).toBeNull();
+  });
+
+  it('retires expired queued plans and stale reservations without recharging them', async () => {
+    const prior = new Date(Date.now() - 2 * duration);
+    const expired = randomUUID();
+    await t.db.insert(seriesPlans).values({
+      ...fields,
+      id: expired,
+      themeName,
+      requestedBy: actor.id,
+      createdAt: prior,
+      until: new Date(prior.getTime() + duration),
+    });
+    const current = await plan(request({ ...fields, requestId: randomUUID() }));
+    await t.db
+      .insert(claudeRuns)
+      .values({ ...run(current.id, 'running'), startedAt: new Date(Date.now() - 600_000) });
+    expect((await list()).manual.map((row) => row.status)).toEqual(['unavailable', 'unavailable']);
+    expect((await plan(request())).status).toBe('unavailable');
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+
   it('guards every route and checks the account on screen before every write', async () => {
     const other = await signUpTestUser(t);
     expect((await t.app.inject({ method: 'GET', url: path })).statusCode).toBe(401);

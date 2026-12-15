@@ -157,6 +157,7 @@ describe('주간 편성안 (#449)', () => {
     expect(byTestId(html, 'plan-retry-manual')).toBeDefined();
     expect(html).not.toContain(manual.requestId);
     expect(byTestId(html, 'plan-themeId')?.text).toContain(theme.name);
+    expect(byTestId(html, 'plan-themeId')?.text).toContain(theme.id);
     expect(byTestId(html, 'plan-eventId')?.text).toContain('2028-01-12 10:30:01.002');
     expect(byTestId(html, 'plan-categoryId')?.text).toContain(category.nameKo);
     expect(byTestId(html, 'plan-request')?.attributes).toHaveProperty('disabled');

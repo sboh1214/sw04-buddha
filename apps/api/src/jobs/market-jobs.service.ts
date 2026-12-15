@@ -254,7 +254,12 @@ export class MarketJobs implements OnApplicationShutdown {
     runId: string,
     kind: 'validation' | 'weekly',
   ): Promise<void> {
-    const parsed = claudeGenerationJobDataSchema.safeParse({ runId, kind, trigger: 'manual' });
+    const parsed = claudeGenerationJobDataSchema.safeParse({
+      runId,
+      kind,
+      trigger: 'manual',
+      ...(kind === 'weekly' ? { planVersion: 1 } : {}),
+    });
     if (!parsed.success) throw new Error('Invalid manual generation run ID');
     const jobId = `${JOB_NAMES.claudeGenerate}.${parsed.data.runId}`;
     await bounded(

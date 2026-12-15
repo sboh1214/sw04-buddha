@@ -34,6 +34,7 @@ import {
   marketFillsKey,
 } from '@/lib/market-keys';
 import { marketNewsKey } from '@/lib/market-news';
+import { readOnFirstMount } from '@/lib/market-depth-live';
 import { relatedSearchQuery } from '@/lib/related-markets';
 import {
   HOME_THEMES_KEY,
@@ -628,8 +629,10 @@ export function applyRelatedMarkets(
 export function useMarketFills(id: string, enabled: boolean) {
   return useQuery({
     queryKey: marketFillsKey(id),
-    queryFn: async (): Promise<Fill[]> =>
-      unwrap(await api.GET('/api/v1/markets/{id}/fills', { params: { path: { id } } })).data,
+    refetchOnMount: readOnFirstMount,
+    queryFn: async ({ signal }): Promise<Fill[]> =>
+      unwrap(await api.GET('/api/v1/markets/{id}/fills', { params: { path: { id } }, signal }))
+        .data,
     enabled,
   });
 }

@@ -431,7 +431,7 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
         </Text>
       )}
       {points.length > 1 && (
-        <HStack display={{ base: 'flex', md: 'none' }} justify="space-between">
+        <HStack justify="space-between">
           <Button
             size="sm"
             variant="outline"
