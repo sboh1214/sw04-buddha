@@ -74,9 +74,11 @@ type Reader = Pick<NodePgDatabase<typeof schema>, 'select'>;
  * - `close_passed`: its close has come, by the clock too: a market stays OPEN past its close until
  *   the worker closes it (`closeAt` 'closed');
  * - `published_after_pause`: the publication instant is after the pause's (`resultPublishedAt`
- *   'after the pause').
+ *   'after the pause');
+ * - `notice_expired`: a public update was promised at or before the pause's instant.
  */
-export type PauseSkipReason = 'not_open' | 'close_passed' | 'published_after_pause';
+export type PauseSkipReason =
+  'not_open' | 'close_passed' | 'published_after_pause' | 'notice_expired';
 
 export interface PauseMarketInput {
   /** The market row the caller read `FOR UPDATE` after `lockMarket`, in the same transaction. */
@@ -92,6 +94,8 @@ export interface PauseMarketInput {
   note: string;
   /** Explicit publication consent for this note; omitted by legacy/internal callers. */
   notePublic?: true;
+  /** First notice deadline on a new manual pause. Omitted by legacy/internal callers. */
+  nextNoticeAt?: Date;
   /**
    * For `early_result` alone, when the result was published (decision 3, the operator's); null
    * for any other reason. A mismatch is a caller's bug (the body refuses it first) and throws.
@@ -134,7 +138,17 @@ export type PauseMarketResult =
  */
 export async function pauseMarket(
   tx: Tx,
-  { market, orders, now, actorId, reason, note, notePublic, resultPublishedAt }: PauseMarketInput,
+  {
+    market,
+    orders,
+    now,
+    actorId,
+    reason,
+    note,
+    notePublic,
+    resultPublishedAt,
+    nextNoticeAt,
+  }: PauseMarketInput,
 ): Promise<PauseMarketResult> {
   assertMarketOrders(orders, market.id);
   if (pauseReasonNeedsPublishedAt(reason) !== (resultPublishedAt !== null)) {
@@ -148,6 +162,9 @@ export async function pauseMarket(
   if (market.closeAt.getTime() <= now.getTime()) return { paused: false, reason: 'close_passed' };
   if (resultPublishedAt !== null && resultPublishedAt.getTime() > now.getTime()) {
     return { paused: false, reason: 'published_after_pause' };
+  }
+  if (nextNoticeAt !== undefined && nextNoticeAt.getTime() <= now.getTime()) {
+    return { paused: false, reason: 'notice_expired' };
   }
 
   const pauseId = randomUUID();

@@ -13450,7 +13450,7 @@
             "session": []
           }
         ],
-        "summary": "Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoteConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request",
+        "summary": "Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoticeConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request",
         "tags": [
           "admin"
         ]
@@ -42801,6 +42801,9 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "controlWindowOpen": {
+            "type": "boolean"
+          },
           "operation": {
             "allOf": [
               {
@@ -46483,6 +46486,9 @@
               }
             ]
           },
+          "controlWindowOpen": {
+            "type": "boolean"
+          },
           "botOrders": {
             "type": "object",
             "properties": {
@@ -49253,6 +49259,12 @@
               "$ref": "#/components/schemas/MarketPauseNotice"
             }
           },
+          "tradeCheck": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
           "reason": {
             "$ref": "#/components/schemas/MarketPauseReason"
           },
@@ -50226,6 +50238,12 @@
                 "$ref": "#/components/schemas/MarketJudgementDelay"
               }
             ]
+          },
+          "disputeWindowMinutes": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
           },
           "judgingRecord": {
             "$ref": "#/components/schemas/MarketJudgingRecord"
@@ -54673,7 +54691,7 @@
             "minLength": 1,
             "maxLength": 500
           },
-          "publicNoteConfirmed": {
+          "publicNoticeConfirmed": {
             "type": "boolean",
             "enum": [
               true
@@ -54699,7 +54717,7 @@
         "required": [
           "reason",
           "note",
-          "publicNoteConfirmed",
+          "publicNoticeConfirmed",
           "nextNoticeAt",
           "expectedAccountId"
         ]
@@ -54722,7 +54740,7 @@
             "minLength": 1,
             "maxLength": 500
           },
-          "publicNoteConfirmed": {
+          "publicNoticeConfirmed": {
             "type": "boolean",
             "enum": [
               true
@@ -54743,7 +54761,7 @@
           "pauseId",
           "expectedRevision",
           "note",
-          "publicNoteConfirmed",
+          "publicNoticeConfirmed",
           "nextNoticeAt",
           "expectedAccountId"
         ]
@@ -57520,6 +57538,11 @@
       "Sellable": {
         "type": "object",
         "properties": {
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
           "marketId": {
             "type": "string",
             "format": "uuid",
@@ -57535,6 +57558,7 @@
           }
         },
         "required": [
+          "accountId",
           "marketId",
           "contracts"
         ],

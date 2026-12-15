@@ -210,6 +210,17 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
       reason: 'batch_superseded',
     });
     expect(await readMarketMakerRuntime(t.db, id)).toEqual(failed);
+    const later = await t.db.transaction((tx) =>
+      requestMarketMakerRefresh(tx, id, { normal: true }),
+    );
+    expect(later).toMatchObject({ generation: dirty.generation + 1n, normalDueAt: dueAt });
+    enqueue.mockClear();
+    await scanMarketMakers(t.db, enqueue);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, later!.generation, { dueAt, delayMs: 0 });
+    expect(await refreshMarketMaker(t.db, id, vi.fn(), enqueue, logger)).toMatchObject({
+      reason: 'batch_superseded',
+    });
+    expect(await readMarketMakerRuntime(t.db, id)).toEqual(later);
     await expect(
       refreshMarketMaker(failOneTransaction(), id, vi.fn(), enqueue, logger, {
         attempt: 2,
@@ -225,7 +236,7 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     });
     enqueue.mockClear();
     await scanMarketMakers(t.db, enqueue);
-    expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, dirty.generation + 1n);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, later!.generation + 1n);
     expect(await readMarketMakerRuntime(t.db, id)).toMatchObject({ normalDueAt: null });
   });
 

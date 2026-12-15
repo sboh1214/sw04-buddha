@@ -78,6 +78,7 @@ export const makerMetrics: AdminMarketMakerMetrics = {
   },
 };
 export const makerMetricsRow: AdminMarketMakerMetricsListItem = {
+  controlWindowOpen: true,
   marketId: makerMetrics.marketId,
   title: makerMetrics.title,
   status: makerMetrics.status,

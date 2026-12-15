@@ -91,6 +91,57 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
   const admin = async () => (await createUser(t.db, { role: 'admin' })).user.id;
 
   describe('public notices (#462)', () => {
+    it('refuses an append against a previously committed matching audit and an initial publication on an older pause', async () => {
+      const adminId = await admin();
+      const { market, pause: active } = await createPausedMarket(t.db, {
+        by: adminId,
+        note: NOTE,
+        notePublic: true,
+      });
+      const nextNoticeAt = new Date(active.pausedAt.getTime() + HOUR_MS);
+      const notice = {
+        pauseId: active.id,
+        revision: 1,
+        adminId,
+        note: NOTE,
+        confirmedAt: active.pausedAt,
+        nextNoticeAt,
+      };
+      const action = {
+        targetType: 'market',
+        targetId: market.id,
+        adminId,
+        createdAt: active.pausedAt,
+        payload: { pauseId: active.id, note: NOTE, nextNoticeAt: nextNoticeAt.toISOString() },
+      };
+      const missing = (error: unknown) => {
+        const reason = error instanceof Error ? (error.cause ?? error) : error;
+        return (
+          reason instanceof Error && reason.message.includes('missing matching pause notice action')
+        );
+      };
+      await expect(
+        t.db.transaction(async (tx) => {
+          await tx.insert(adminActions).values({ ...action, type: 'market_pause' });
+          await tx.insert(marketPauseNotices).values(notice);
+        }),
+      ).rejects.toSatisfy(missing);
+      const append = {
+        ...action,
+        type: 'market_pause_notice' as const,
+        payload: { ...action.payload, revision: 1 },
+      };
+      await t.db.insert(adminActions).values(append);
+      await expect(t.db.insert(marketPauseNotices).values(notice)).rejects.toSatisfy(missing);
+      expect(await t.db.select().from(marketPauseNotices)).toEqual([]);
+      // A first update on a legacy pause still works with a new matching audit.
+      await t.db.transaction(async (tx) => {
+        await tx.insert(marketPauseNotices).values(notice);
+        await tx.insert(adminActions).values(append);
+      });
+      expect(await t.db.select().from(marketPauseNotices)).toEqual([notice]);
+    });
+
     it('requires an active admin, consecutive revisions and an exact audit record at commit', async () => {
       const { market, pause: active } = await createPausedMarket(t.db);
       const adminId = await admin();
@@ -104,9 +155,10 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
         confirmedAt,
         nextNoticeAt,
       };
-      const refused = (message: string) => (error: unknown) =>
-        ((error as Error).cause ?? (error as Error)) instanceof Error &&
-        (((error as Error).cause ?? error) as Error).message.includes(message);
+      const refused = (message: string) => (error: unknown) => {
+        const reason = error instanceof Error ? (error.cause ?? error) : error;
+        return reason instanceof Error && reason.message.includes(message);
+      };
       const member = (await createUser(t.db)).user.id;
       await expect(
         t.db.insert(marketPauseNotices).values({ ...notice, adminId: member }),
@@ -367,6 +419,7 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
         note: NOTE,
         // After the pause too: the close is judged first.
         resultPublishedAt: new Date(closeAt.getTime() + 1),
+        nextNoticeAt: closeAt,
       };
       expect((await pause(market.id, input, closeAt)).result).toEqual({
         paused: false,
@@ -374,6 +427,23 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
       });
       expect(await eventsOf(market.id)).toEqual([]);
       const before = new Date(closeAt.getTime() - 1);
+      expect((await pause(market.id, { ...input, nextNoticeAt: before }, before)).result).toEqual({
+        paused: false,
+        reason: 'published_after_pause',
+      });
+      expect(
+        (
+          await pause(
+            market.id,
+            { ...input, nextNoticeAt: before, resultPublishedAt: before },
+            before,
+          )
+        ).result,
+      ).toEqual({
+        paused: false,
+        reason: 'notice_expired',
+      });
+      expect(await eventsOf(market.id)).toEqual([]);
       expect(
         (await pause(market.id, { ...input, resultPublishedAt: before }, before)).result,
       ).toMatchObject({ paused: true, market: { status: 'paused', closeAt } });

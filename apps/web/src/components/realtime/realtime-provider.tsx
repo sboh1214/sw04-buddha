@@ -5,6 +5,7 @@ import {
   REALTIME_NAMESPACE,
   REALTIME_SUBSCRIBE_MAX,
   RESYNC_EVENT,
+  ACCOUNT_MATCH_EVENT,
   type RealtimeEventType,
   type SubscribeBody,
   errorEnvelopeSchema,
@@ -28,6 +29,7 @@ import {
 } from 'react';
 import { type Socket, io } from 'socket.io-client';
 import { type SessionIdentity } from '@/components/auth/session-cache-guard';
+import { createAccountHandshake } from './account-handshake';
 import { ConnectionContext, type LiveConnection } from './connection';
 import { refreshMyMarketDisputeOnStatus } from '@/hooks/use-disputes';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
@@ -91,7 +93,7 @@ import {
   notificationListKey,
   notificationUnreadKey,
 } from '@/lib/notifications';
-import { restartQueries, setResnapshotOwed } from '@/lib/query-client';
+import { recoverInitialBooks, restartQueries, setResnapshotOwed } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
 import { homeStatusRefresh } from '@/lib/home-markets';
 import {
@@ -369,7 +371,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    */
   const [identity, setIdentity] = useState<SessionIdentity | undefined>(undefined);
   const [connection, setConnection] = useState<LiveConnection | null>(null);
-  if (answered !== undefined && answered !== identity) setIdentity(answered);
+  if (answered !== undefined && answered !== identity) {
+    setIdentity(answered);
+    setConnection(null);
+  }
   // Built during render because a descendant's join effect runs BEFORE this component's effect
   // (effects fire child-first), so the registry has to exist by then. Never read here.
   const registry = useRef<RoomRegistry>(
@@ -383,8 +388,14 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    * renders from it.
    */
   const bootstrapped = useRef(false);
+  const missedFirstConnect = useRef(false);
+  const firstConnectStartedAt = useRef<number | null>(null);
 
   useEffect(() => {
+    // Active books can already be loading while the session is unresolved.
+    // Include that wait even if the eventual socket handshake is quick.
+    firstConnectStartedAt.current ??= performance.now();
+    const startedAt = firstConnectStartedAt.current;
     // Never open an anonymous handshake first: the gateway reads the cookie ONCE, at the
     // handshake, so a socket opened before better-auth answered would never join `user:<id>`
     // and the balance chip would stay silent for the life of that connection. For the same
@@ -400,6 +411,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     if (bootstrapped.current) setResnapshotOwed(queryClient, snapshotKeys);
     const socket = io(`${API_URL}${REALTIME_NAMESPACE}`, {
       withCredentials: true,
+      auth: identity === null ? {} : { expectedAccountId: identity },
       // websocket first, polling only as the fallback: the upgrade dance costs a round trip
       // this app never needs, while polling still works behind a proxy that refuses upgrades.
       transports: ['websocket', 'polling'],
@@ -701,10 +713,27 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    // A failed session lookup can still admit an anonymous connection for
+    // public data. Wait for confirmation of this handshake before selling or buying.
+    const handshake =
+      identity === null ? null : createAccountHandshake(socket, identity, setConnection);
+    if (handshake) socket.on(ACCOUNT_MATCH_EVENT, handshake.onReply);
+    socket.on('connect_error', () => {
+      if (!bootstrapped.current) missedFirstConnect.current = true;
+    });
+
     socket.on('connect', () => {
       rooms.resubscribe();
-      setConnection({ identity, isConnected: () => socket.connected });
       if (bootstrapped.current) resnapshot();
+      else {
+        // Session resolution and the handshake can miss a whole book refresh window.
+        // Repair just active depth before enabling actionable guidance. No
+        // first-connect invalidation or extra read for a normal bootstrap.
+        const delayed =
+          missedFirstConnect.current || performance.now() - startedAt >= BOOK_INVALIDATE_MS;
+        void recoverInitialBooks(queryClient, delayed, Date.now() - BOOK_INVALIDATE_MS);
+      }
+      if (identity === null) setConnection({ identity, isConnected: () => socket.connected });
       // The keys were just re-read: `online` reads them again from here on (ADR-0142 결정 2-21).
       // After `resnapshot()`, never before it: an `online` landing in between would read twice.
       setResnapshotOwed(queryClient, null);
@@ -738,6 +767,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * own `disconnect()`, which runs after `removeAllListeners()`.
      */
     socket.on('disconnect', () => {
+      handshake?.reset();
       setConnection(null);
       if (bootstrapped.current && socket.active) setResnapshotOwed(queryClient, snapshotKeys);
     });
@@ -995,7 +1025,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         if (parsed.data.snapshot) {
           cardBooks.cancel(parsed.data.marketId);
           applyBookSnapshot(queryClient, parsed.data);
-          applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS);
+          applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS, cardBooks.onOverlap());
         } else {
           refreshBook(parsed.data.marketId);
         }
@@ -1175,6 +1205,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
 
     return () => {
+      handshake?.reset();
       rooms.detach(socket);
       socket.removeAllListeners();
       socket.disconnect();

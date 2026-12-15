@@ -15,7 +15,7 @@ import {
   draftReviewAlertLink,
   operationsAlert,
   reconciliationAlert,
-} from '@/lib/admin-alerts';
+} from './alert-content';
 import { type AdminAlert, type AdminAlertDelivery } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 
@@ -157,6 +157,13 @@ function AlertRow({ alert }: { alert: AdminAlert }) {
         <Link asChild alignSelf="start" wordBreak="break-all" fontSize="sm">
           <NextLink href={operation.link.href} data-testid="admin-alert-operation-link">
             {operation.link.label}
+          </NextLink>
+        </Link>
+      )}
+      {alert.type === 'operations_digest' && (
+        <Link asChild alignSelf="start" wordBreak="break-all" fontSize="sm">
+          <NextLink href="/admin/markets?status=draft" data-testid="admin-alert-drafts-link">
+            {copy.adminAlertsSeriesDrafts}
           </NextLink>
         </Link>
       )}

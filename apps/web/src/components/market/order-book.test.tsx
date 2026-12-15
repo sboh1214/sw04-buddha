@@ -1,15 +1,24 @@
 import { readFileSync } from 'node:fs';
-import { QueryClient, focusManager, onlineManager } from '@tanstack/react-query';
+import { QueryClient, QueryObserver, focusManager, onlineManager } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { type OrderBook, type OrderBookContract, type OrderBookLevel } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 import { type BookSideKey } from '@/lib/order-book-view';
-import { MARKET_BOOK_KEY } from '@/lib/market-keys';
-import { INITIAL_ORDER_PANEL, type OrderTerms } from '@/lib/order-panel';
-import { type ListView, observeResnapshot, setResnapshotOwed } from '@/lib/query-client';
+import { applyBookSnapshot } from '@/lib/market-depth-live';
+import { MARKET_BOOK_KEY, marketBookKey, marketKey } from '@/lib/market-keys';
+import { INITIAL_ORDER_PANEL, type OrderTerms, orderTermsOf } from '@/lib/order-panel';
+import {
+  type ListView,
+  getQueryClient,
+  observeResnapshot,
+  setResnapshotOwed,
+} from '@/lib/query-client';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { OrderBookView, bookHintActive, bookPanelControls } from './order-book';
+import { bookHintActive, bookHintFresh } from './book-hint';
+import { OrderPanel } from './order-panel';
+import type { OrderPanelContextValue } from './order-panel-provider';
+import { OrderBookView, bookPanelControls, liquidityTerms } from './order-book';
 
 /**
  * 호가창 (#122, ADR-0138) as drawn: `OrderBookView` from props alone, rendered to HTML (no effects
@@ -17,6 +26,9 @@ import { OrderBookView, bookHintActive, bookPanelControls } from './order-book';
  * `use-instant-reached.test.ts` pins its hook's. The e2e (orders.spec.ts '공개 호가와 견적 (#179)',
  * market.spec.ts, pause.spec.ts, scheduled-open.spec.ts) watches the real book arrive and move.
  */
+
+const currentPanel = vi.hoisted(() => vi.fn<() => Partial<OrderPanelContextValue>>());
+vi.mock('./order-panel-provider', () => ({ useOrderPanel: currentPanel }));
 
 const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const BOOK_ID = 'market-order-book';
@@ -318,6 +330,18 @@ describe('public liquidity guidance (#461)', () => {
     expect(hint({ ...buy, budgetCoin: '5000' })).toBeUndefined();
   });
 
+  it('skips partial-fill advice for quantity the member cannot sell', () => {
+    const terms = { outcome: 'YES', side: 'sell', timeInForce: 'ioc', qty: 10 } as const;
+    const panel = {
+      check: { ok: true, terms },
+      inputClosed: null,
+      block: null,
+      shortfall: null,
+    } as const;
+    expect(liquidityTerms(panel)).toEqual(terms);
+    expect(liquidityTerms({ ...panel, block: 'insufficient_contracts' })).toBeUndefined();
+  });
+
   it('omits guidance while inactive, unable to trade or holding a previous answer', () => {
     for (const html of [
       draw(EMPTY, { enabled: false }),
@@ -330,6 +354,78 @@ describe('public liquidity guidance (#461)', () => {
       expect(byTestId(html, id)).toBeUndefined();
   });
 
+  it('keeps both hints off when the book recovers before the market, including deferred hydration', async () => {
+    const client = new QueryClient();
+    const market = { id: ID, status: 'open' } as const;
+    const key = marketKey(ID);
+    client.setQueryData(key, market);
+    let finish!: () => void;
+    const reading = client.fetchQuery({
+      queryKey: key,
+      queryFn: () =>
+        new Promise<typeof market>((resolve) => {
+          finish = () => resolve(market);
+        }),
+    });
+    const recovered = { status: 'success', fetchStatus: 'idle', data: oneSided } as const;
+    const hint = (pending: boolean) => bookHintFresh(client, ID, market, recovered, pending);
+    try {
+      expect(client.getQueryState(key)).toMatchObject({
+        status: 'success',
+        fetchStatus: 'fetching',
+      });
+      expect(hint(true)).toBe(false);
+      expect(hint(false)).toBe(false);
+      finish();
+      await reading;
+      expect(hint(true)).toBe(false);
+      expect(hint(false)).toBe(true);
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('accepts a full socket snapshot after a failed refresh despite retained failureCount', async () => {
+    const client = getQueryClient();
+    const market = { id: ID, status: 'open' } as const;
+    client.setQueryData(marketKey(ID), market);
+    client.setQueryData(marketBookKey(ID), { ...BOOK, asOf: '2026-09-07T00:00:00.000Z' });
+    const query = new QueryObserver<OrderBook>(client, {
+      queryKey: marketBookKey(ID),
+      queryFn: () => Promise.reject(new Error('refresh failed')),
+      retry: false,
+    });
+    const unsubscribe = query.subscribe(() => undefined);
+    const hint = () => {
+      const current = query.getCurrentResult();
+      return byTestId(
+        draw(current.data, { active: bookHintFresh(client, ID, market, current, false) }),
+        id,
+      );
+    };
+    try {
+      const failed = await query.refetch();
+      expect(failed.isRefetchError).toBe(true);
+      expect(bookHintFresh(client, ID, market, failed, false)).toBe(false);
+      const ts = '2026-09-07T00:00:00.002Z';
+      applyBookSnapshot(client, {
+        type: 'market:book',
+        marketId: ID,
+        ts,
+        snapshot: { ...oneSided, readStartedAt: '2026-09-07T00:00:00.001Z', asOf: ts },
+      });
+      expect(query.getCurrentResult().failureCount).toBe(1);
+      expect(hint()?.text).toContain(copy.marketBookNoAsks);
+      const recheck = query.refetch();
+      expect(hint()).toBeUndefined();
+      await recheck;
+      expect(hint()).toBeUndefined();
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
   it('suppresses guidance while offline, hidden or waiting for a fresh book on reconnect', () => {
     const client = new QueryClient();
     const notify = vi.fn();
@@ -338,17 +434,18 @@ describe('public liquidity guidance (#461)', () => {
     try {
       onlineManager.setOnline(true);
       focusManager.setFocused(true);
-      expect(bookHintActive(client, ID)).toBe(true);
+      expect(bookHintActive(client, ID, false)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(true);
       onlineManager.setOnline(false);
-      expect(bookHintActive(client, ID)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(false);
       setResnapshotOwed(client, [MARKET_BOOK_KEY]);
       onlineManager.setOnline(true);
-      expect(bookHintActive(client, ID)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(false);
       setResnapshotOwed(client, null);
-      expect(bookHintActive(client, ID)).toBe(true);
+      expect(bookHintActive(client, ID, true)).toBe(true);
       expect(notify).toHaveBeenCalledTimes(2);
       focusManager.setFocused(false);
-      expect(bookHintActive(client, ID)).toBe(false);
+      expect(bookHintActive(client, ID, true)).toBe(false);
     } finally {
       unsubscribe();
       onlineManager.setOnline(online);
@@ -372,6 +469,62 @@ describe('book and panel controls (#452)', () => {
     edit: vi.fn(),
     pickBookPrice: vi.fn(),
   } satisfies Parameters<typeof bookPanelControls>[0];
+
+  it('puts the selected contract’s quantity warning in the modal input only while actionable', () => {
+    const id = 'order-sheet-liquidity-hint';
+    const render = (
+      props: Partial<OrderPanelContextValue> = {},
+      place: 'sheet' | 'column' = 'sheet',
+    ) => {
+      const input = { ...INITIAL_ORDER_PANEL.input, qty: '3' };
+      const state = { ...INITIAL_ORDER_PANEL, input };
+      currentPanel.mockReturnValue({
+        ...visitor,
+        state,
+        mdUp: place === 'column',
+        check: orderTermsOf(input),
+        book: BOOK,
+        bookHintReady: true,
+        block: null,
+        shortfall: null,
+        ...props,
+      });
+      return renderWithQueries(<OrderPanel place={place} />);
+    };
+    const html = render();
+    const hint = byTestId(html, id)!;
+    expect(hint.attributes.role).toBe('status');
+    expect(hint.text).toBe(`${copy.marketBookPartialBuy} ${copy.marketBookWaitLimit}`);
+    expect(html.indexOf('order-qty')).toBeLessThan(html.indexOf(id));
+    expect(html.indexOf(id)).toBeLessThan(html.indexOf('order-confirm-open'));
+    const sell = { ...INITIAL_ORDER_PANEL.input, outcome: 'NO', side: 'sell', qty: '2' } as const;
+    const selling = render({
+      state: { ...INITIAL_ORDER_PANEL, input: sell },
+      check: orderTermsOf(sell),
+    });
+    expect(byTestId(selling, id)?.text).toBe(
+      `${copy.marketBookPartialSell} ${copy.marketBookWaitLimit}`,
+    );
+    for (const hidden of [
+      render({}, 'column'),
+      render({ bookHintReady: false }),
+      render({ inputClosed: 'closed' }),
+      render({ account: 'restricted' }),
+      render({ opening: true }),
+      render({ block: 'insufficient_contracts' }),
+      // Enough asks for this buy. Missing bids are irrelevant in the sheet.
+      render({
+        book: {
+          ...BOOK,
+          contracts: [
+            { ...YES, asks: [{ priceCoin: 60, qty: 3 }], bestBidCoin: null, bids: [] },
+            NO,
+          ],
+        },
+      }),
+    ])
+      expect(byTestId(hidden, id)).toBeUndefined();
+  });
 
   it('lets a visitor pick a limit and updates only the panel outcome on a contract change', () => {
     const controls = bookPanelControls(visitor);

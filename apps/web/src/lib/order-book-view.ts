@@ -26,11 +26,19 @@ export type BookSideKey = `${Lowercase<BookOutcome>}-${BookSide}`;
  * side, including folded levels. A budget has no requested contract count.
  * This is guidance, never a quote or a reason to reject an order.
  */
-export function bookLiquidityHint(contract: OrderBookContract, terms?: OrderTerms) {
+export function bookLiquidityHint(
+  contract: OrderBookContract,
+  terms?: OrderTerms,
+  scope: 'book' | 'quantity' = 'book',
+) {
   const hints: string[] = [];
-  if (!contract.asks.length && !contract.bids.length) hints.push(copy.marketBookNeitherSide);
-  else if (!contract.asks.length) hints.push(copy.marketBookNoAsks);
-  else if (!contract.bids.length) hints.push(copy.marketBookNoBids);
+  // The sheet only needs its order's quantity warning. A buyer, for
+  // example, may have enough asks even when the book has no bids.
+  if (scope === 'book') {
+    if (!contract.asks.length && !contract.bids.length) hints.push(copy.marketBookNeitherSide);
+    else if (!contract.asks.length) hints.push(copy.marketBookNoAsks);
+    else if (!contract.bids.length) hints.push(copy.marketBookNoBids);
+  }
   if (terms?.outcome === contract.outcome && terms.qty !== undefined) {
     const buy = terms.side === 'buy';
     const limit = terms.limitPriceCoin;

@@ -121,15 +121,19 @@ export function presetChangeDraft({
   const group =
     action === 'revise' && settings && liquidityPresetChangedGroup(base.settings, settings);
   const head = heads.find((row) => row.id === base.id);
+  // Create copies initial values, then submits an independent draft with no base revision.
   const stale =
-    !head ||
-    head.version !== base.version ||
-    head.archived ||
-    (action !== 'create' && head.standard);
-  const nameInvalid =
-    action === 'create' &&
-    (!liquidityPresetNameSchema.safeParse(name).success ||
-      heads.some((row) => row.name === name.trim()));
+    action !== 'create' &&
+    (!head || head.version !== base.version || head.archived || head.standard);
+  const normalizedName = name.normalize('NFC').trim();
+  const nameError =
+    action !== 'create'
+      ? null
+      : heads.some((row) => row.name === normalizedName)
+        ? copy.liquidityPresetNameDuplicate
+        : !liquidityPresetNameSchema.safeParse(name).success
+          ? copy.liquidityPresetNameFormat
+          : null;
   const parsed = changeLiquidityPresetBodySchema.safeParse({
     action,
     reason,
@@ -149,8 +153,8 @@ export function presetChangeDraft({
     draft,
     stale,
     refusal,
-    nameInvalid,
+    nameError,
     capsInvalid: !parsedCaps,
-    body: !nameInvalid && !refusal && parsed.success ? parsed.data : null,
+    body: !nameError && !refusal && parsed.success ? parsed.data : null,
   };
 }

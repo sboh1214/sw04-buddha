@@ -28,6 +28,7 @@ import { useOrderConnection } from '@/hooks/use-order-connection';
 import { bookClockCorrection } from '@/lib/market-depth-live';
 import { ME_QUERY_KEY, refreshOwnMe, useMe } from '@/hooks/use-me';
 import {
+  panelHoldingSnapshot,
   quoteKey,
   quoteQueryOptions,
   useDebounced,
@@ -42,6 +43,7 @@ import {
   type OrderBook,
   type OrderQuote,
   type SellableContract,
+  isForAnotherAccount,
 } from '@/lib/api';
 import {
   cardOrderEntry,
@@ -108,6 +110,7 @@ import {
 import { restartQueries } from '@/lib/query-client';
 import { restrictionsShown } from '@/lib/restriction';
 import { useSession } from '@/lib/use-session';
+import { useBookHintReady } from './book-hint';
 import { failureToast, orderToast, useOrderRecovery } from './order-recovery';
 import { dismissAccountToasts } from './order-toasts';
 
@@ -134,6 +137,7 @@ export interface OrderPanelContextValue {
   orderArea: boolean;
   state: OrderPanelState;
   book: OrderBook | undefined;
+  bookHintReady: boolean;
   /** Whether the viewport is md and up; null before the first commit (SSR, hydration). */
   mdUp: boolean | null;
   sheet: OrderSheetState;
@@ -161,6 +165,8 @@ export interface OrderPanelContextValue {
   /** The chosen contract's 매도 가능액, for a member once read. */
   sellable: SellableContract | undefined;
   holdings: readonly SellableContract[] | undefined;
+  /** Maintain the same keyboard targets while rereading the current owner's quantities. */
+  pendingHoldings: readonly Outcome[] | undefined;
   connected: boolean;
   lastBookUpdate: string | null;
   check: TermsCheck;
@@ -307,6 +313,7 @@ export function OrderPanelProvider({
   // sheet starts no `/book` read of its own (`refetchOnMount: 'always'`, ADR-0138).
   const bookQuery = useOrderBook(marketId);
   const book = bookQuery.data;
+  const bookHintReady = useBookHintReady(queryClient, marketId, market, bookQuery, marketPending);
   const meQuery = useMe();
   const me = member ? meQuery.data : undefined;
   // D13 (결정 2-11·2-26): the restriction of the account on screen, under its id, and its end on
@@ -423,20 +430,20 @@ export function OrderPanelProvider({
     void refetchQuote();
   }, [refetchQuote]);
   const inputClosed = gap ?? quoteStatusReason(quote);
-  const ownSnapshot =
-    member &&
-    accountKnown &&
-    me &&
-    session.data?.user.id === me.id &&
-    sellableQuery.data?.marketId === marketId &&
-    !sellableQuery.isPlaceholderData;
-  const holdings =
-    ownSnapshot && sellableQuery.isSuccess && sellableQuery.fetchStatus === 'idle'
-      ? sellableQuery.data.contracts
+  const snapshot = panelHoldingSnapshot(
+    queryClient,
+    marketId,
+    member && accountKnown ? session.data?.user.id : undefined,
+    me?.id,
+    sellableQuery,
+  );
+  const visibleSnapshot = sellableQuery.isSuccess ? snapshot : undefined;
+  const holdings = sellableQuery.fetchStatus === 'idle' ? visibleSnapshot : undefined;
+  const pendingHoldings =
+    sellableQuery.fetchStatus !== 'idle'
+      ? visibleSnapshot?.filter((row) => row.qty > 0).map((row) => row.outcome)
       : undefined;
-  const sellable = ownSnapshot
-    ? sellableQuery.data?.contracts.find((c) => c.outcome === state.input.outcome)
-    : undefined;
+  const sellable = snapshot?.find((c) => c.outcome === state.input.outcome);
   const block = orderBlock({
     input: state.input,
     quote,
@@ -604,8 +611,8 @@ export function OrderPanelProvider({
         : undefined,
   );
   const lastBookUpdate =
-    book?.marketId === marketId && bookQuery.dataUpdatedAt > 0 && !bookQuery.isPlaceholderData
-      ? format(new Date(bookQuery.dataUpdatedAt).toISOString())
+    book?.marketId === marketId && book.asOf && !bookQuery.isPlaceholderData
+      ? format(book.asOf)
       : null;
 
   // Whether this sign-in cycle's draft was looked for (로그인 뒤 복원, below): once per cycle.
@@ -627,6 +634,16 @@ export function OrderPanelProvider({
 
   // The session and `me` a refusal says are out of date (`authRefreshOf`), read again.
   const refetchSession = session.refetch;
+  // A different cookie owner can be detected by a read before a session
+  // broadcast arrives. Refresh once per mismatch, never on an old API's response.
+  const lastMismatch = useRef<unknown>(null);
+  useEffect(() => {
+    const error = sellableQuery.error;
+    if (isForAnotherAccount(error) && error !== lastMismatch.current) {
+      lastMismatch.current = error;
+      void refetchSession();
+    }
+  }, [sellableQuery.error, refetchSession]);
   const refreshAuth = useCallback(
     async (error: unknown, account: string): Promise<void> => {
       const auth = authRefreshOf(error);
@@ -1074,6 +1091,7 @@ export function OrderPanelProvider({
     orderArea,
     state,
     book,
+    bookHintReady,
     mdUp,
     sheet,
     openSheet,
@@ -1089,6 +1107,7 @@ export function OrderPanelProvider({
     restrictionEndsAt,
     sellable: holdings === undefined ? undefined : sellable,
     holdings,
+    pendingHoldings,
     connected,
     lastBookUpdate,
     check,

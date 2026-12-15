@@ -326,7 +326,7 @@ test.describe('거래 일시 중단', () => {
         reason: 'early_result',
         note,
         resultPublishedAt: publishedAt,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
         nextNoticeAt,
         expectedAccountId: first.id,
       });
@@ -430,7 +430,7 @@ test.describe('거래 일시 중단', () => {
         pauseId,
         expectedRevision: 1,
         note: updateNote,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
         nextNoticeAt: nextAt,
         expectedAccountId: first.id,
       });
@@ -860,7 +860,7 @@ test.describe('거래 일시 중단', () => {
         reason: 'basis_change',
         note,
         resultPublishedAt: null,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
         nextNoticeAt,
         expectedAccountId: first.id,
       });
@@ -1367,7 +1367,7 @@ test.describe('거래 일시 중단', () => {
         reason: 'basis_change',
         note: rejection,
         resultPublishedAt: null,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
         nextNoticeAt,
         expectedAccountId: first.id,
       });

@@ -271,23 +271,41 @@ export function confirmNotes(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): stri
   return notes;
 }
 
-// Only a quantity order has a requested contract count. Unspent budget
-// alone cannot establish that the book was short.
+// A public quote includes the member's own orders. The walk at intake
+// stops on them, even if the public book predicts a full immediate fill.
+function crossedLimitEstimate(text: string): string {
+  return `${text} ${copy.orderReviewSelfTradeRisk}`;
+}
+
 export function partialFillNotice({
   terms,
   quote,
 }: Pick<FrozenQuote, 'terms' | 'quote'>): string | null {
-  if (terms.qty === undefined || quote.filledQty <= 0 || quote.filledQty >= terms.qty) return null;
+  if (quote.filledQty <= 0) return null;
+  if (terms.budgetCoin !== undefined) {
+    // A budget has no target quantity. Spare Coin alone can mean the budget
+    // cannot pay for another contract, which is a completed budget order.
+    if (quote.status !== 'cancelled' || quote.cancelReason !== 'ioc_remainder') return null;
+    const reason =
+      quote.stop === 'price_limit'
+        ? copy.orderReviewBudgetLimit
+        : quote.stop === 'no_quote'
+          ? copy.orderReviewBudgetShort
+          : null;
+    return reason?.replace('{filled}', formatContracts(quote.filledQty)) ?? null;
+  }
+  if (terms.qty === undefined || quote.filledQty >= terms.qty) return null;
   const fill = copy.orderReviewPartial
     .replace('{requested}', formatContracts(terms.qty))
     .replace('{filled}', formatContracts(quote.filledQty));
-  const handling =
-    quote.cancelReason === 'self_trade'
-      ? copy.orderReviewSelfTrade
-      : terms.timeInForce === 'gtc'
-        ? copy.orderReviewRest
-        : copy.orderReviewCancel;
-  return `${fill} ${handling.replace('{remaining}', formatContracts(terms.qty - quote.filledQty))}`;
+  const remaining = formatContracts(terms.qty - quote.filledQty);
+  if (quote.cancelReason === 'self_trade')
+    return `${fill} ${copy.orderReviewSelfTrade.replace('{remaining}', remaining)}`;
+  if (terms.timeInForce === 'gtc')
+    return crossedLimitEstimate(
+      `${fill} ${copy.orderReviewRest.replace('{remaining}', remaining)}`,
+    );
+  return `${fill} ${copy.orderReviewCancel.replace('{remaining}', remaining)}`;
 }
 
 /** Only IOC uses the market's protection. GTC keeps the entered limit. */
@@ -304,10 +322,12 @@ export function reviewPriceLimit({ terms, quote }: Pick<FrozenQuote, 'terms' | '
   return rule.replace('{price}', formatContractPrice(quote.protectedLimitPriceCoin));
 }
 
-/** D8: a GTC whose limit crosses the opposite book fills that part at once. Null otherwise. */
+/** D8: warn when a GTC can fill immediately against the opposite book. */
 export function immediateFillNotice(frozen: Pick<FrozenQuote, 'terms' | 'quote'>): string | null {
   if (frozen.terms.timeInForce !== 'gtc' || frozen.quote.filledQty === 0) return null;
-  return `${copy.orderImmediateNoticeHead} ${formatContracts(frozen.quote.filledQty)}${copy.orderImmediateNoticeTail}`;
+  return crossedLimitEstimate(
+    `${copy.orderImmediateNoticeHead} ${formatContracts(frozen.quote.filledQty)}${copy.orderImmediateNoticeTail}`,
+  );
 }
 
 /** The row ids of a result card. */

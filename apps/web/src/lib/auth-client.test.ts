@@ -109,7 +109,8 @@ describe('MY 설정’s better-auth writes name the account on screen (ADR-0092)
     // The failure the card shows is the shared one, with its retry of `GET /me`.
     const unavailable = source('../components/my/profile-unavailable.tsx');
     expect(unavailable).toContain('<Alert.Description>{copy.errProfileLoad}</Alert.Description>');
-    expect(unavailable).toContain('onClick={() => void refetch()}');
+    expect(unavailable).toContain('onClick={() => retryMissingProfile(profile, session)}');
+    expect(unavailable).toContain('void profile.refetch();');
   });
 
   it('인증 메일 다시 보내기 reads the session and the profile again on EMAIL_MISMATCH, its message the generic one (owner decision 2026-10-26 17:21 answer 5)', () => {

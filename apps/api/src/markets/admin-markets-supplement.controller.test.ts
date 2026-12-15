@@ -1218,7 +1218,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
     expect(
       (
         await post(`${marketUrl(paused.id)}/pause`, third, {
-          publicNoteConfirmed: true,
+          publicNoticeConfirmed: true,
           nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
           reason: 'basis_change',
           note: '판정 기준을 검토한다.',
@@ -1746,7 +1746,7 @@ describe.skipIf(!hasTestInfra)('admin market supplements (integration)', () => {
       const watcher = (await createUser(t.db)).user.id;
       await createWatch(t.db, { userId: watcher, marketId: market.id });
       const paused = await post(`${marketUrl(market.id)}/pause`, third, {
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
         nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
         reason: 'basis_change',
         note: '판정 기준을 검토한다.',
