@@ -98,7 +98,9 @@ async function classify(
       markets: trading,
     },
     [approvalId, ...candidates.map((c) => c.approvalId)],
+    active,
   );
+  if (result.status === 'deferred') return;
   const receipt = { runId: result.runId, approvalId };
   switch (result.status) {
     case 'succeeded':
@@ -150,7 +152,8 @@ export async function triageItem(
   // A concurrent feed may report the same canonical URL and body. The feed
   // that created the record owns its metadata and any in-flight classification.
   if (input && item.sourceId !== input.source.id) return;
-  const categoryId = input?.source.category?.id ?? null;
+  const categoryId =
+    item.titleFingerprint === null ? (input?.source.category?.id ?? null) : item.sourceCategoryId;
   if (!input?.body.trim())
     return attachIssue(db, item, { classification: 'skipped_no_body', categoryId });
   const { observed, body, source, review, redirected, options } = input;
@@ -168,11 +171,14 @@ export async function triageItem(
     observed.url !== item.url ||
     observed.canonicalUrl !== item.canonicalUrl ||
     observed.publishedAt.getTime() !== item.publishedAt.getTime() ||
-    Array.from(observed.title).slice(0, 300).join('') !== item.title ||
+    (item.titleFingerprint === null
+      ? observed.title !== item.title
+      : createHash('sha256').update(observed.title).digest('hex') !== item.titleFingerprint) ||
     createHash('sha256').update(body).digest('hex') !== item.fingerprint
   ) {
     return attachIssue(db, item, { classification: 'skipped_incomplete', categoryId });
   }
+  const verified = { ...item, title: observed.title, collectedAt: observed.collectedAt };
   const authorized =
     review &&
     review.sourceId === source.id &&
@@ -182,24 +188,17 @@ export async function triageItem(
     item.sourceName === source.name &&
     /^https:\/\//i.test(source.feedUrl);
   const decision: IssueDecision | undefined = authorized
-    ? await classify(
-        db,
-        { ...item, collectedAt: observed.collectedAt },
-        body,
-        review.id,
-        options,
-        input.active,
-      )
+    ? await classify(db, verified, body, review.id, options, input.active)
     : { classification: 'skipped_unapproved' };
   // If the first worker settled before it could attach its result, recover the
   // saved IDs under the observation lock and use this body's calendar terms.
   if (!decision) {
     if (input.active && !input.active()) return;
-    return attachIssue(db, item, { classification: 'pending', categoryId }, body);
+    return attachIssue(db, verified, { classification: 'pending', categoryId }, body);
   }
   return attachIssue(
     db,
-    item,
+    verified,
     { ...decision, categoryId: categoryId ?? decision.categoryId ?? null },
     body,
   );
@@ -215,6 +214,28 @@ export async function triageArchived(
   active: () => boolean,
   currentRunIds: readonly string[] = [],
 ) {
+  if (!active()) return;
+  // A settled or abandoned run is recoverable even if an administrator has
+  // disabled the feed or the next HTTP request failed. No external call here.
+  const receipts = await db
+    .select({ item: collectedItems })
+    .from(claudeRuns)
+    .innerJoin(collectedItems, eq(collectedItems.id, claudeRuns.id))
+    .leftJoin(issueEvidence, eq(issueEvidence.itemId, collectedItems.id))
+    .where(
+      and(
+        isNull(issueEvidence.itemId),
+        eq(claudeRuns.promptVersion, 'article-v1'),
+        eq(claudeRuns.kind, 'classification'),
+        sql`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt}) < statement_timestamp() - interval '2 minutes'`,
+      ),
+    )
+    .orderBy(claudeRuns.startedAt, claudeRuns.id)
+    .limit(100);
+  for (const { item } of receipts) {
+    if (!active()) return;
+    await attachIssue(db, item, { classification: 'pending' });
+  }
   if (!sources.length || !active()) return;
   const categories = new Map(sources.map((source) => [source.id, source.category?.id ?? null]));
   const pending = await db

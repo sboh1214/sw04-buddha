@@ -12,6 +12,7 @@ import { CLOSABLE_STATUSES } from './market-close.js';
 import {
   allowedSources,
   calendarEvents,
+  categories,
   claudeRuns,
   collectedItems,
   issueEvidence,
@@ -52,13 +53,32 @@ export async function lockArticleApprovals(tx: Tx, approvalIds: readonly string[
   const approvals = sourceArticleApprovals;
   const sources = allowedSources;
   const locked = await tx
-    .select({ id: sources.id })
+    .select({ id: sources.id, categoryId: sources.categoryId })
     .from(sources)
     .innerJoin(approvals, eq(approvals.sourceId, sources.id))
     .where(inArray(approvals.id, ids))
     .orderBy(sources.id)
     .for('share', { of: sources });
   if (locked.length !== ids.length) return false;
+  // Category writers take a parent before its children. Preserve that order
+  // across the primary and candidate feeds, then recompute leaf eligibility.
+  const categoryIds = locked.flatMap((row) => (row.categoryId === null ? [] : [row.categoryId]));
+  if (categoryIds.length) {
+    const tree = await tx
+      .select({ parent: categories.parentId })
+      .from(categories)
+      .where(inArray(categories.id, categoryIds));
+    const all = [
+      ...categoryIds,
+      ...tree.flatMap((row) => (row.parent === null ? [] : [row.parent])),
+    ];
+    await tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(inArray(categories.id, all))
+      .orderBy(sql`${categories.parentId} IS NOT NULL`, categories.id)
+      .for('share');
+  }
   const current = await tx
     .select({ id: sources.id })
     .from(sources)
@@ -221,7 +241,12 @@ export function attachIssue(
       issueId = created!.id;
     }
     await lockIssue(tx, issueId);
-    const categoryId = decision.categoryId ?? receipt?.result?.categoryIds[0] ?? null;
+    // The first observation owns its source category. A later edit must not
+    // override this receipt's original model category on all-category feeds.
+    const categoryId =
+      item.sourceCategoryId ??
+      receipt?.result?.categoryIds[0] ??
+      (item.titleFingerprint === null ? (decision.categoryId ?? null) : null);
     const calendar = await calendarFor(tx, item, categoryId, body);
     await tx.insert(issueEvidence).values({
       issueId,

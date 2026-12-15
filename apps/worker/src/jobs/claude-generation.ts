@@ -39,9 +39,15 @@ type Options = { apiKey?: string | undefined; fake: boolean };
 const articleTaskSchema = z
   .object({ article: classificationSchema, approvalIds: z.array(z.uuid()) })
   .refine(({ article, approvalIds }) => approvalIds.length === article.candidates.length + 1);
-// An invalid article task (null) must never fall back to a category-only job (undefined).
-type ArticleTask = z.infer<typeof articleTaskSchema> | null;
+// Even invalid article tasks retain the slot check and cannot become a category job.
+type ArticleTask = (
+  z.infer<typeof articleTaskSchema> | { article: null; approvalIds: readonly [] }
+) & {
+  active: (() => boolean) | undefined;
+};
 type RunResult = { runId: string; status: Status; classification?: ClassificationResult };
+const deferred = { status: 'deferred' } as const;
+type ArticleResult = RunResult | ({ runId: string } & typeof deferred);
 const USD_E7 = 10_000_000n;
 const centsToUnits = (usd: number) => BigInt(Math.round(usd * 100)) * (USD_E7 / 100n);
 
@@ -141,13 +147,18 @@ async function admit(
   task?: ArticleTask,
 ): Promise<
   | { status: Status }
+  | typeof deferred
   | {
       model: ClaudeModel;
       send: (options: Options) => Promise<ClaudeReply>;
       budget: Budget;
     }
 > {
+  // A slot can expire while queued for the spend or source locks. Leave the
+  // stable article ID unclaimed so the next scan can submit a fresh body.
+  const inactive = () => task?.active?.() === false;
   await lockBudget(tx);
+  if (inactive()) return deferred;
   const [previous] = await tx
     .select({ status: runs.status })
     .from(runs)
@@ -174,6 +185,7 @@ async function admit(
   async function skip(
     status: Extract<Status, 'disabled' | 'no_categories' | 'invalid_input' | 'budget_blocked'>,
   ) {
+    if (inactive()) return deferred;
     await tx
       .insert(runs)
       .values({ ...base, status, reservedUsdE7: 0n, costUsdE7: 0n, finishedAt: at });
@@ -193,8 +205,12 @@ async function admit(
 
   // Revocation while waiting on the spend lock must stop dispatch. Hold the sources
   // through reservation, never across the provider call.
-  if (task === null || (task && !(await lockArticleApprovals(tx, task.approvalIds, input.runId))))
+  if (
+    task?.article === null ||
+    (task && !(await lockArticleApprovals(tx, task.approvalIds, input.runId)))
+  )
     return skip('invalid_input');
+  if (inactive()) return deferred;
 
   // No article body, free text, member or operator attributes enter a job or a run record.
   const categories = (await readAutoGenerationCategories(tx)).map(({ id, slug }) => ({ id, slug }));
@@ -216,6 +232,7 @@ async function admit(
   // The tokenizer is the provider's. Bound usage by its context window, not a local estimate.
   const reservedUsdE7 = claudeCostUsdE7(chosen, 1_000_000, CLAUDE_MAX_OUTPUT_TOKENS);
   if (await checkBudget(tx, budget, reservedUsdE7)) return skip('budget_blocked');
+  if (inactive()) return deferred;
   await tx.insert(runs).values({ ...base, status: 'running', reservedUsdE7 });
   return { model: chosen, send, budget };
 }
@@ -238,18 +255,27 @@ export function runArticleClassification(
   options: Options,
   article: ClassificationInput,
   approvalIds: readonly string[],
-): Promise<RunResult> {
+  active?: () => boolean,
+): Promise<ArticleResult> {
   // Project and copy the complete approved input before the first asynchronous wait.
-  const task = articleTaskSchema.safeParse({ article, approvalIds }).data ?? null;
+  const snapshot = articleTaskSchema.safeParse({ article, approvalIds }).data;
+  const task: ArticleTask = { ...(snapshot ?? { article: null, approvalIds: [] }), active };
   return run(db, { runId, kind: 'classification', trigger: 'scheduled' }, options, task);
 }
 
+function run(db: Db, input: ClaudeGenerationJobData, options: Options): Promise<RunResult>;
+function run(
+  db: Db,
+  input: ClaudeGenerationJobData,
+  options: Options,
+  task: ArticleTask,
+): Promise<ArticleResult>;
 async function run(
   db: Db,
   input: ClaudeGenerationJobData,
   options: Options,
   task?: ArticleTask,
-): Promise<RunResult> {
+): Promise<ArticleResult> {
   const { runId } = input;
   const decision = await db.transaction((tx) => admit(tx, input, options, task));
   if ('status' in decision) return { runId, status: decision.status };

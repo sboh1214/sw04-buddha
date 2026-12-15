@@ -306,6 +306,72 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(['budget', 'approval'] as const)(
+    'defers without a receipt when the slot closes while waiting on the %s lock',
+    async (lock) => {
+      await configure();
+      await eligible();
+      const grant = await approveSource();
+      const ids = [grant.id, grant.id];
+      const runId = randomUUID();
+      let active = true;
+      let pending!: ReturnType<typeof runArticleClassification>;
+      await t.db.transaction(async (tx) => {
+        if (lock === 'budget') {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:claude-spend'), 0)`);
+        } else {
+          await tx
+            .select({ id: schema.allowedSources.id })
+            .from(schema.allowedSources)
+            .where(eq(schema.allowedSources.id, grant.sourceId))
+            .for('update');
+        }
+        pending = runArticleClassification(
+          t.db,
+          runId,
+          { fake: false, apiKey: 'test-only' },
+          article,
+          ids,
+          () => active,
+        );
+        await waitForLockWaiter(t.db.$client, 'article waits for ' + lock);
+        active = false;
+      });
+      expect(await pending).toStrictEqual({ runId, status: 'deferred' });
+      expect(await run(runId)).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+      active = true;
+      expect(
+        await runArticleClassification(t.db, runId, fake, article, ids, () => active),
+      ).toMatchObject({ runId, status: 'succeeded' });
+    },
+  );
+
+  it('checks for shutdown again before reserving an already prepared article', async () => {
+    await configure();
+    await eligible();
+    const { id } = await approveSource();
+    const runId = randomUUID();
+    const prepare = provider.prepareArticleClassification;
+    const drain = new AbortController();
+    vi.spyOn(provider, 'prepareArticleClassification').mockImplementationOnce((...args) => {
+      const prepared = prepare(...args);
+      drain.abort();
+      return prepared;
+    });
+    const result = await runArticleClassification(
+      t.db,
+      runId,
+      { fake: false, apiKey: 'test-only' },
+      article,
+      [id, id],
+      () => !drain.signal.aborted,
+    );
+    expect(result).toStrictEqual({ runId, status: 'deferred' });
+    expect(await run(runId)).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('rechecks the original candidate approval after a revocation during the budget wait', async () => {
     await configure();
     await eligible();

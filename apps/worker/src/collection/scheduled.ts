@@ -165,8 +165,10 @@ export async function runScheduledCollection(
       }),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+    const active = () => !drain?.aborted && activeSlot(scheduledAt, Date.now()) === mode;
     if (!targets.length) {
       await recordDisabledCollection(db);
+      if (mode === 'general') await triageArchived(db, [], scheduledAt, active);
       return { mode, status: 'disabled' as const, ...counts };
     }
 
@@ -175,7 +177,6 @@ export async function runScheduledCollection(
     const refreshed: CollectionSource[] = [];
     const currentRunIds: string[] = [];
     const keyFor = collectionKeyReader();
-    const active = () => !drain?.aborted && activeSlot(scheduledAt, Date.now()) === mode;
     const allowed = (source: CollectionSource) =>
       activeSlot(scheduledAt, Date.now()) === mode && eligible(mode, source);
     const pool = classificationPool(db, active);

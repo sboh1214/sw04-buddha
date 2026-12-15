@@ -8,6 +8,15 @@ import {
   wireOrigin,
 } from './issue-matching.js';
 
+it.each([
+  ['소비자물가 전년 대비 2%↑', '소비자물가 전년 대비 2%↓'],
+  ['소비자물가 상승률 .5%', '소비자물가 상승률 5%'],
+  ['소비자물가 상승률 -.5%', '소비자물가 상승률 +.5%'],
+  ['GDP 전년 대비 ▲3%', 'GDP 전년 대비 ▼3%'],
+])('distinguishes direction and scale in %s and %s', (first, second) => {
+  expect(relatedHeadlines(first, second)).toBe(false);
+});
+
 function article(id: number, fields: Partial<IssueArticle> = {}): IssueArticle {
   const url = 'https://agency' + id + '.example/news/' + id;
   return {

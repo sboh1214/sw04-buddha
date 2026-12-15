@@ -1,10 +1,11 @@
-import { issueEligibleForDraft, readIssueQueue, schema } from '@buddha/db';
+import { issueEligibleForDraft, lockArticleApprovals, readIssueQueue, schema } from '@buddha/db';
 import {
   connectTestDb,
   createCategory,
   createUser,
   hasTestDb,
   setReleaseSetting,
+  waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
 import { CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
@@ -247,51 +248,116 @@ describe.skipIf(!hasTestDb())('scheduled issue intake (#439)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('recovers a paid decision with a calendar term only in the current body and never pays twice', async () => {
-    const body = article.body.repeat(6) + ' festival';
-    read.mockResolvedValue(page({ ...article, body }));
+  it('locks the source category until admission commits', async () => {
+    [source] = (await t.db
+      .update(allowedSources)
+      .set({ categoryId })
+      .where(eq(allowedSources.id, source.id))
+      .returning()) as [typeof source];
     await approve();
-    await enable();
     await scan('07:00');
     const [item] = await t.db.select().from(collectedItems);
-    const [approval] = await t.db.select().from(sourceArticleApprovals);
-    expect(item!.excerpt).not.toContain('festival');
+    const [grant] = await t.db.select().from(sourceArticleApprovals);
+    let edit!: Promise<unknown>;
     await t.db.transaction(async (tx) => {
-      const [event] = await tx
-        .insert(schema.calendarEvents)
-        .values({
-          title: 'Public program',
-          keywords: ['festival'],
-          categoryId,
-          startsAt: new Date(article.publishedAt),
-          endsAt: new Date('2026-12-15T03:00:00Z'),
-          updatedBy: adminId,
-        })
-        .returning();
-      await tx.insert(schema.calendarEventAdmins).values({ eventId: event!.id, adminId });
+      expect(await lockArticleApprovals(tx, [grant!.id], item!.id)).toBe(true);
+      edit = t.db
+        .update(schema.categories)
+        .set({ autoGenerationAllowed: false })
+        .where(eq(schema.categories.id, categoryId))
+        .execute();
+      await waitForLockWaiter(t.db.$client, 'category disabled during reservation');
     });
-    await t.db.insert(claudeRuns).values({
-      id: item!.id,
-      kind: 'classification',
-      trigger: 'scheduled',
-      promptVersion: 'article-v1',
-      model: 'claude-haiku-5-5',
-      fake: false,
-      status: 'succeeded',
-      reservedUsdE7: 1000n,
-      costUsdE7: 300n,
-      inputTokens: 10,
-      outputTokens: 4,
-      articleApprovalId: approval!.id,
-      result: { categoryIds: [categoryId] },
-      startedAt: sql`statement_timestamp() - interval '4 minutes'`,
-      finishedAt: sql`statement_timestamp() - interval '3 minutes'`,
-    });
-    await scan();
-    expect(await readIssueQueue(t.db)).toMatchObject([{ grade: 2 }]);
-    expect(await evidence()).toMatchObject([{ runId: item!.id, classification: 'classified' }]);
-    expect(fetch).not.toHaveBeenCalled();
+    await edit;
+    expect(await t.db.transaction((tx) => lockArticleApprovals(tx, [grant!.id], item!.id))).toBe(
+      false,
+    );
   });
+
+  it.each([true, false])(
+    'compares the whole archived title beyond 300 characters before dispatch (changed %s)',
+    async (changed) => {
+      await approve();
+      await enable();
+      const title = '가'.repeat(300) + ' actual ending';
+      read.mockResolvedValue(page({ ...article, title }));
+      await scan('07:00');
+      if (changed) read.mockResolvedValue(page({ ...article, title: title + ' revised' }));
+      reply();
+      await scan();
+      expect(await evidence()).toMatchObject([
+        { classification: changed ? 'skipped_incomplete' : 'classified' },
+      ]);
+      if (changed) expect(fetch).not.toHaveBeenCalled();
+      else expect(vi.mocked(fetch).mock.calls[0]![1]!.body).toContain('actual ending');
+    },
+  );
+
+  it.each(['current', 'disabled', 'changed'])(
+    'recovers a paid decision without a second call (%s)',
+    async (mode) => {
+      const body = article.body.repeat(6) + ' festival';
+      read.mockResolvedValue(page({ ...article, body }));
+      await approve();
+      await enable();
+      await scan('07:00');
+      const [item] = await t.db.select().from(collectedItems);
+      const [approval] = await t.db.select().from(sourceArticleApprovals);
+      expect(item!.excerpt).not.toContain('festival');
+      await t.db.transaction(async (tx) => {
+        const [event] = await tx
+          .insert(schema.calendarEvents)
+          .values({
+            title: 'Public program',
+            keywords: ['festival'],
+            categoryId,
+            startsAt: new Date(article.publishedAt),
+            endsAt: new Date('2026-12-15T03:00:00Z'),
+            updatedBy: adminId,
+          })
+          .returning();
+        await tx.insert(schema.calendarEventAdmins).values({ eventId: event!.id, adminId });
+      });
+      await t.db.insert(claudeRuns).values({
+        id: item!.id,
+        kind: 'classification',
+        trigger: 'scheduled',
+        promptVersion: 'article-v1',
+        model: 'claude-haiku-5-5',
+        fake: false,
+        status: 'succeeded',
+        reservedUsdE7: 1000n,
+        costUsdE7: 300n,
+        inputTokens: 10,
+        outputTokens: 4,
+        articleApprovalId: approval!.id,
+        result: { categoryIds: [categoryId] },
+        startedAt: sql`statement_timestamp() - interval '4 minutes'`,
+        finishedAt: sql`statement_timestamp() - interval '3 minutes'`,
+      });
+      if (mode === 'disabled') {
+        await t.db
+          .update(allowedSources)
+          .set({ enabled: false })
+          .where(eq(allowedSources.id, source.id));
+      } else if (mode === 'changed') {
+        const other = await createCategory(t.db, {
+          slug: 'unrelated',
+          autoGenerationAllowed: true,
+        });
+        await t.db
+          .update(allowedSources)
+          .set({ categoryId: other.id })
+          .where(eq(allowedSources.id, source.id));
+      }
+      await scan();
+      expect(await readIssueQueue(t.db)).toMatchObject([{ grade: mode === 'disabled' ? 4 : 2 }]);
+      expect(await evidence()).toMatchObject([
+        { runId: item!.id, classification: 'classified', categoryId },
+      ]);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it('marks an overnight item no longer in the feed as skipped instead of sending the excerpt', async () => {
     await approve();

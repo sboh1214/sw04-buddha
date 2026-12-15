@@ -46,6 +46,8 @@ ALTER TABLE "claude_runs" ADD COLUMN "article_approval_id" uuid;--> statement-br
 ALTER TABLE "claude_runs" ADD COLUMN "matched_issue_id" uuid;--> statement-breakpoint
 ALTER TABLE "claude_runs" ADD COLUMN "matched_market_id" uuid;--> statement-breakpoint
 ALTER TABLE "collected_items" ADD COLUMN "wire" text;--> statement-breakpoint
+ALTER TABLE "collected_items" ADD COLUMN "source_category_id" integer;--> statement-breakpoint
+ALTER TABLE "collected_items" ADD COLUMN "title_fingerprint" varchar(64);--> statement-breakpoint
 ALTER TABLE "issue_evidence" ADD CONSTRAINT "issue_evidence_item_id_collected_items_id_fk" FOREIGN KEY ("item_id") REFERENCES "public"."collected_items"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "issue_evidence" ADD CONSTRAINT "issue_evidence_issue_id_issue_groups_id_fk" FOREIGN KEY ("issue_id") REFERENCES "public"."issue_groups"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "issue_evidence" ADD CONSTRAINT "issue_evidence_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "public"."categories"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint

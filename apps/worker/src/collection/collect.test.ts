@@ -81,6 +81,8 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
         sourceName: '기관',
         sourceKind: 'official',
         title: article.title,
+        titleFingerprint: createHash('sha256').update(article.title).digest('hex'),
+        sourceCategoryId: null,
         url: 'https://body.go.kr/release/1/?id=55',
         canonicalUrl: 'https://body.go.kr/release/1?id=55',
         excerpt: content.slice(0, 160),

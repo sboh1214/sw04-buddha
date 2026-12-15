@@ -66,6 +66,8 @@ function evidence(article: Article, source?: CollectionSource) {
     url: location.href,
     canonicalUrl,
     title: Array.from(title).slice(0, 300).join(''),
+    titleFingerprint: createHash('sha256').update(title).digest('hex'),
+    sourceCategoryId: source?.category?.id ?? null,
     excerpt: start.slice(0, Math.min(160, Math.floor(start.length / 2))).join(''),
     fingerprint: createHash('sha256').update(body).digest('hex'),
     publishedAt: article.publishedAt,

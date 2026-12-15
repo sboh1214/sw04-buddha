@@ -68,6 +68,8 @@ export const collectedItems = pgTable(
     url: varchar({ length: 2048 }).notNull(),
     canonicalUrl: varchar({ length: 2048 }).notNull(),
     title: varchar({ length: 300 }).notNull(),
+    titleFingerprint: varchar({ length: 64 }),
+    sourceCategoryId: integer(),
     excerpt: varchar({ length: 160 }).notNull(),
     fingerprint: varchar({ length: 64 }).notNull(),
     // A credit after the excerpt still identifies a reprint the next morning.

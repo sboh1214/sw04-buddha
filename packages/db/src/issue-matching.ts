@@ -241,7 +241,8 @@ function headline(value: string) {
 export function relatedHeadlines(a: string, b: string): boolean {
   const left = headline(a);
   const right = headline(b);
-  const numbers = (text: string) => text.match(/[+-]?\d+(?:\.\d+)?(?:%p?)?/g)?.join(' ');
+  const numbers = (text: string) =>
+    text.match(/[↑↓↗↘▲▼△▽<>≤≥]|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:%p?)?/gu)?.join(' ');
   if (numbers(left) !== numbers(right)) return false;
   const tokens = (text: string) => text.match(/[\p{L}\p{N}]+/gu) ?? [];
   const first = tokens(left);

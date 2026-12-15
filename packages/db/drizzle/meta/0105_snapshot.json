@@ -16374,6 +16374,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "title_fingerprint": {
+          "name": "title_fingerprint",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_category_id": {
+          "name": "source_category_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "excerpt": {
           "name": "excerpt",
           "type": "varchar(160)",
