@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BOT_ORDER_RENEW_SECONDS_SETTING,
   CONTRACT_TERMS,
   MARKET_MAKER_PLAN_SETTINGS,
   RECALC_BATCH_MS_SETTING,
@@ -42,7 +43,7 @@ import {
   type PlaceOrderResult,
 } from './orders.js';
 import { getReleaseSetting } from './release-settings.js';
-import { marketMakerRuns, markets } from './schema/index.js';
+import { marketMakerRuns, marketMakerRuntime, markets } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -62,37 +63,33 @@ const planStamp = sql<
     sql`,`,
   )}))`;
 
-const batchPlanStamp = sql<string | null>`CASE WHEN EXISTS (
-  SELECT 1 FROM release_settings WHERE key=${RECALC_BATCH_MS_SETTING.key} AND status='approved'
+// Renewal without batching also needs to see a change hidden by a run's
+// finish timestamp. The renewal cadence itself is not an input to the plan.
+const monitoredPlanStamp = sql<string | null>`CASE WHEN EXISTS (
+  SELECT 1 FROM release_settings WHERE status='approved'
+    AND key IN (${RECALC_BATCH_MS_SETTING.key}, ${BOT_ORDER_RENEW_SECONDS_SETTING.key})
 ) AND EXISTS (
   SELECT 1 FROM market_liquidity_versions v WHERE v.market_id=markets.id
     AND v.version=markets.current_liquidity_version AND v.m15_rules
 ) THEN ${planStamp} END`;
 
-/** A missed post-commit settings wake-up must not leave a stale batch
- * sleeping. Only the locked scan of a pending window needs this read. */
-export async function pendingMakerPlanChanged(tx: Tx, runtime: MarketMakerRuntimeRow) {
-  if (!runtime.normalDueAt) return false;
-  if (!runtime.lastAttemptAt || (runtime.state !== 'ready' && runtime.state !== 'waiting'))
-    return true;
-  const versions = await tx
-    .select({
-      previous: sql<string | null>`${marketMakerRuns.detail}->>'planStamp'`,
-      current: planStamp,
-    })
-    .from(marketMakerRuns)
-    .where(
-      and(
-        eq(marketMakerRuns.marketId, runtime.marketId),
-        eq(marketMakerRuns.finishedAt, runtime.lastAttemptAt),
-        eq(marketMakerRuns.controlGeneration, runtime.controlGeneration),
-        eq(marketMakerRuns.outcome, runtime.state),
-      ),
-    );
-  return (
-    versions.length === 0 ||
-    versions.some(({ previous, current }) => !previous || previous !== current)
-  );
+/** #425. Compare the observed settings both in the scan of markets joined
+ * to market_maker_runtime and again after locking. Matching the completed
+ * generation avoids a second ready run in the same millisecond masking
+ * the current one. A pending batch without a reliable stamp wakes immediately.
+ * Withdrawing the last timing setting also invalidates the old stamp. */
+export function makerPlanChangedSql() {
+  const r = marketMakerRuntime;
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM (SELECT ${monitoredPlanStamp} AS stamp) current_plan
+    LEFT JOIN market_maker_runs prior ON prior.market_id=${r.marketId}
+      AND prior.finished_at=${r.lastAttemptAt}
+      AND prior.control_generation=${r.controlGeneration}
+      AND prior.outcome=${r.state} AND prior.outcome IN ('ready','waiting')
+      AND (prior.outcome='waiting' OR prior.generation=${r.completedGeneration})
+    WHERE (prior.detail->>'planStamp') IS DISTINCT FROM current_plan.stamp
+       OR (${r.normalDueAt} IS NOT NULL AND prior.detail->>'planStamp' IS NULL)
+  )`;
 }
 
 /** A waiting batch consumes its deadline without completing the generation.
@@ -306,7 +303,7 @@ export async function runMarketMakerCycle(
       };
     };
     const [locked] = await tx
-      .select({ market: markets, stamp: batchPlanStamp })
+      .select({ market: markets, stamp: monitoredPlanStamp })
       .from(markets)
       .where(eq(markets.id, marketId))
       .for('update');

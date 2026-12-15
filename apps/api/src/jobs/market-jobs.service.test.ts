@@ -122,7 +122,9 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
   });
 
   it('registers all affected makers in one bulk request and preserves per-market deduplication', async () => {
-    const maker = new Queue('maker', { connection: inspector });
+    const maker = new Queue<{ marketId: string; generation: string }>('maker', {
+      connection: inspector,
+    });
     const work = [
       { marketId: randomUUID(), generation: 3n },
       { marketId: randomUUID(), generation: 4n },

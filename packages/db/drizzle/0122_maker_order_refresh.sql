@@ -141,9 +141,9 @@ CREATE TRIGGER orders_collect_renewal BEFORE UPDATE OF expires_at ON orders
   FOR EACH ROW WHEN (NEW.expires_at IS DISTINCT FROM OLD.expires_at)
   EXECUTE FUNCTION orders_collect_renewal();
 --> statement-breakpoint
--- BEFORE collects every row before the AFTER callbacks, even in IMMEDIATE
--- mode. Validate each owner, but reconcile the whole market only on the
--- final callback. A later update after SET CONSTRAINTS starts a fresh check.
+-- Validate each owner and reconcile the market once, at explicit commit.
+-- Do not let an early SET CONSTRAINTS drain the queue and leave an open
+-- transaction that can sit past the original deadline.
 CREATE FUNCTION orders_confirm_renewal() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE
@@ -181,11 +181,14 @@ BEGIN
   SELECT w.deadline INTO trial_deadline FROM
     (SELECT id FROM market_maker_protection_events WHERE market_id=NEW.market_id ORDER BY id DESC LIMIT 1) e
     JOIN market_maker_trial_observations w ON w.trial_id=e.id WHERE w.passed_at IS NULL;
-  -- Include other markets and earlier flushes from this transaction.
+  -- Include every market renewed in this transaction.
   UPDATE market_maker_renewal_checks SET deadline=least(closes,trial_deadline)
     WHERE market_id=NEW.market_id AND deadline>least(closes,trial_deadline);
   SELECT min(deadline) INTO earliest FROM market_maker_renewal_checks
     WHERE applied_txid=pg_current_xact_id()::text;
+  -- The signal function also acquires these locks. Take them before
+  -- sampling its argument, so a timer maturing during a wait is visible.
+  PERFORM market_maker_trial_lock_protection();
   IF market_maker_trial_signal_pending(NEW.market_id,clock_timestamp()::timestamptz(3)) THEN
     RAISE EXCEPTION 'renewal blocked by pending protection'
       USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_signal_pending';
@@ -193,6 +196,13 @@ BEGIN
   -- Read the clock after all checks, including any waits in the signal check.
   IF earliest IS NULL OR clock_timestamp()::timestamptz(3)>=earliest THEN
     RAISE EXCEPTION 'renewal missed its deadline' USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_elapsed';
+  END IF;
+  -- The supported writer uses a separate, bare COMMIT command (Drizzle
+  -- transaction). Match it in full, never a substring or a client GUC.
+  -- Reject implicit autocommit, multi-statement strings and early flushes.
+  IF current_query() IS NULL OR current_query() !~* '^[[:space:]]*commit[[:space:]]*;?[[:space:]]*$' THEN
+    RAISE EXCEPTION 'renewals require a separate explicit commit'
+      USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_commit';
   END IF;
   RETURN NULL;
 END;

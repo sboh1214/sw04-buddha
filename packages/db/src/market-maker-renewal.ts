@@ -28,7 +28,7 @@ import {
   releaseSettings,
 } from './schema/index.js';
 import { TransactionBusyError } from './transaction-retry.js';
-import { lockMarkets } from './tx-helpers.js';
+import { clockTimestamp, lockMarkets } from './tx-helpers.js';
 
 type Reader = Pick<Db, 'select'>;
 type Timing = { ttl: number; renew: number };
@@ -215,7 +215,9 @@ export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<
         (plan.stage !== 'normal' && reconcileBotQuotes(plan, risk.liveOrders).cancel.length)
       )
         return 0;
-      const { performedAt: at, pending } = await trialExpansionSignal(tx, marketId, risk.book);
+      await tx.execute(sql`SELECT public.market_maker_trial_lock_protection()`);
+      const at = await clockTimestamp(tx);
+      const pending = await trialExpansionSignal(tx, marketId, risk.book, at);
       if (
         pending ||
         market.closeAt <= at ||
