@@ -303,20 +303,23 @@ export function MarketMakerPanel({
   // A poll started after a write timestamp can still see the pre-commit version.
   const metricsVersion = metrics.data?.operationControlGeneration;
   const controlVersion = query.data?.runtime?.controlGeneration;
-  const delta =
+  const serverDelta =
     (metricsVersion && controlVersion && Number(BigInt(metricsVersion) - BigInt(controlVersion))) ||
-    operationTimeDelta(metrics.data?.asOf, query.data?.operationAsOf) ||
-    metrics.dataUpdatedAt - query.dataUpdatedAt;
+    operationTimeDelta(metrics.data?.asOf, query.data?.operationAsOf);
+  const delta = serverDelta || metrics.dataUpdatedAt - query.dataUpdatedAt;
   const newerMetrics =
     delta > 0 || (delta === 0 && query.isRefetchError && !metrics.isRefetchError);
   const fromMetrics = !!metrics.data?.operation && (!query.data?.operation || newerMetrics);
   const operation = fromMetrics ? metrics.data?.operation : query.data?.operation;
+  const metricsReady =
+    metrics.data?.risk.kind === 'ready' && metrics.data.risk.stageStatus === 'ready';
+  const controlReady = query.data?.stageSettings.status === 'ready';
+  // Arrival order cannot settle a disagreement within one DB millisecond.
+  const tied = !!metrics.data?.operation && !!query.data?.operation && !serverDelta;
   const observed = operation && {
     ...operation,
     controlGeneration: fromMetrics ? metricsVersion : controlVersion,
-    stageReady: fromMetrics
-      ? metrics.data?.risk.kind === 'ready' && metrics.data.risk.stageStatus === 'ready'
-      : query.data?.stageSettings.status === 'ready',
+    stageReady: tied ? metricsReady && controlReady : fromMetrics ? metricsReady : controlReady,
   };
   return (
     <>

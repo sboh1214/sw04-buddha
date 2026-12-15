@@ -146,6 +146,7 @@ describe('control dialog read and stale boundaries', () => {
       controlGeneration: string,
       stageStatus: AdminMarketMaker['stageSettings']['status'] | 'unavailable',
       asOf: string,
+      controlStatus: AdminMarketMaker['stageSettings']['status'] = 'ready',
     ) =>
       byTestId(
         renderWithQueries(
@@ -159,6 +160,7 @@ describe('control dialog read and stale boundaries', () => {
               {
                 ...maker,
                 runtime: { ...maker.runtime, controlGeneration },
+                stageSettings: { ...maker.stageSettings, status: controlStatus },
                 operationAsOf: '2026-12-10T00:00:02.000Z',
               },
             ],
@@ -190,6 +192,12 @@ describe('control dialog read and stale boundaries', () => {
         controlGeneration: '2',
       });
       expect(trialBaseChanged(maker, current)).toBe(true);
+    });
+    it('requires both equally dated stage observations to permit approval', () => {
+      const same = '2026-12-10T00:00:02.000Z';
+      expect(trialButton('2', 'invalid', same)).toBeUndefined();
+      expect(trialButton('2', 'ready', same, 'invalid')).toBeUndefined();
+      expect(trialButton('2', 'ready', same)?.text).toBe(copy.makerTrialApprove);
     });
     it('uses the newest risk stage for a trial even if the incident and generation stay unchanged', () => {
       for (const status of ['undecided', 'invalid', 'unavailable'] as const) {
