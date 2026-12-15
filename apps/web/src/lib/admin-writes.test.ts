@@ -572,7 +572,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
     '../app/admin/markets/admin-markets.tsx': {
       keys: [
         '<MarketEmergency key={`emergency-${operatorId}`}',
-        "<CreateMarketCard key={operatorId ?? ''} />",
+        '<CreateMarketCard key={operatorId} onAccessDenied={denyAccess} />',
       ],
       fieldsets: 1,
     },
