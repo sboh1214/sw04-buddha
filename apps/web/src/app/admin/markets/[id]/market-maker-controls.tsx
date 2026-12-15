@@ -70,6 +70,7 @@ import {
   reviewMakerSettings,
   trialCapLocked,
   controlStanding,
+  unsupportedControlRequest,
   controlBaseChanged,
   controlFailure,
   type ControlForm,
@@ -157,6 +158,9 @@ export function ControlRequestFacts({ request }: { request: MarketMakerControlRe
             </>
           )}
         </Text>
+      )}
+      {unsupportedControlRequest(request) && (
+        <Text role="note">{copy.makerControlsUnsupported}</Text>
       )}
       {change.action === 'increase' && (
         <>
@@ -774,7 +778,11 @@ export function ControlDecisionDialog({
     <ReviewDialogShell
       testId={`maker-control-${action}-dialog`}
       title={decisionLabel(action)}
-      body={request ? CONTROL_EFFECT[request.payload.change.action] : copy.makerControlsFixed}
+      body={
+        request && action === 'approve' && !unsupportedControlRequest(request)
+          ? CONTROL_EFFECT[request.payload.change.action]
+          : copy.makerControlsFixed
+      }
       confirmLabel={decisionLabel(action)}
       pending={mutation.isPending}
       confirmDisabled={!ready || mutation.isPending}
