@@ -112,6 +112,34 @@ describe('polled draft status (#444)', () => {
     }
   });
 
+  it('keeps one slow detail request alive across repeated marker polls', async () => {
+    const client = new QueryClient();
+    client.setQueryData(ME_QUERY_KEY, me);
+    client.setQueryData(detailKey, held);
+    const pending = Promise.withResolvers<typeof submitted>();
+    let reads = 0;
+    const observer = new QueryObserver(client, {
+      queryKey: detailKey,
+      staleTime: Infinity,
+      queryFn: () => {
+        reads++;
+        return pending.promise;
+      },
+    });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const first = refreshDraftReviewMarket(client, target, submitted, null);
+      const next = refreshDraftReviewMarket(client, target, submitted, null);
+      pending.resolve(submitted);
+      await Promise.all([first, next]);
+      expect(reads).toBe(1);
+      expect(client.getQueryData(detailKey)).toEqual(submitted);
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
   it('ignores reviewer-only updates, other runs, transient failures and account switches', () => {
     const client = new QueryClient();
     client.setQueryData(ME_QUERY_KEY, me);
