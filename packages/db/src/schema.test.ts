@@ -8449,6 +8449,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
           'market_maker_allocations.amount_coin',
           'market_maker_recalls.amount_coin',
           'market_maker_reservations.reserved_worst_loss_coin',
+          'beta_risk_daily.max_held_loss_coin',
+          'beta_risk_daily.max_reserved_loss_coin',
           'market_maker_loss_budget_events.budget_coin',
           'market_maker_loss_budget_events.realized_coin',
           'market_maker_loss_budget_events.reserved_coin',
