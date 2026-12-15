@@ -146,6 +146,13 @@ test.describe('이슈 검토 (#439)', () => {
       grade: 4,
       independent: 1,
       reports: 25,
+      stageReview: {
+        stage: 'unclear',
+        resultKnown: false,
+        confirmed: false,
+        decisionId: null,
+        sameQuestionMarketIds: [],
+      },
       eligible: false,
       promoted: false,
       urgent: false,

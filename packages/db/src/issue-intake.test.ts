@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureAutomationAccount } from './account-types.js';
 import { attachIssue as attach, existingIssue } from './issue-intake.js';
 import { issueEligibleForDraft, lockIssue, readIssueQueue } from './issue-queue.js';
+import { issueBlocksOpening, reviewGeneratedQuestion } from './issue-review.js';
+import { matchingQuestions, recordIssueStage, rememberMatchingQuestions } from './issue-stages.js';
 import {
   allowedSources,
   calendarEventAdmins,
@@ -16,6 +18,8 @@ import {
   issueEvidence,
   issueGroups,
   issuePromotions,
+  issueQuestionCandidates,
+  issueStageDecisions,
   markets,
   sourceArticleApprovals,
 } from './schema/index.js';
@@ -97,6 +101,53 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     };
   }
 
+  // An article-v2 run can settle before a crash prevents attaching its
+  // evidence. The next worker has only these structured fields and the item.
+  async function classifiedReceipt(
+    item: Item,
+    matches: Partial<
+      Pick<
+        typeof claudeRuns.$inferInsert,
+        | 'articleStage'
+        | 'articleResultKnown'
+        | 'matchedIssueId'
+        | 'matchedMarketId'
+        | 'sameQuestionMarketId'
+      >
+    >,
+  ) {
+    const { user } = await createUser(t.db, { role: 'admin' });
+    const [approval] = await t.db
+      .insert(sourceArticleApprovals)
+      .values({
+        ...(await approvalFor(item)),
+        approvedBy: user.id,
+        createdAt: sql`statement_timestamp() - interval '5 minutes'`,
+      })
+      .returning();
+    await t.db.insert(claudeRuns).values({
+      id: item.id,
+      kind: 'classification',
+      promptVersion: 'article-v2',
+      trigger: 'scheduled',
+      model: 'claude-haiku-5-5',
+      fake: true,
+      status: 'succeeded',
+      reservedUsdE7: 1000n,
+      costUsdE7: 300n,
+      inputTokens: 10,
+      outputTokens: 4,
+      articleApprovalId: approval!.id,
+      articleStage: 'reported',
+      articleResultKnown: false,
+      ...matches,
+      result: { categoryIds: [] },
+      startedAt: sql`statement_timestamp() - interval '4 minutes'`,
+      finishedAt: sql`statement_timestamp() - interval '3 minutes'`,
+    });
+    return approval!.id;
+  }
+
   async function eventFor(
     item: Item,
     options: { categoryId?: number; startsAt?: Date; keywords?: string[] } = {},
@@ -159,7 +210,7 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     ).rejects.toMatchObject({ code: '23514', constraint: 'issue_promotions_no_automation' });
   });
 
-  it('recovers validated matches from an old successful receipt when redelivery has no article body', async () => {
+  it('recovers article-v1 matches but requires an explicit stage review for the current reports', async () => {
     // Distinct headlines and fingerprints cannot produce these matches via local grouping.
     const lead = await article('공공시설 개관 준비');
     const issueId = await attachIssue(t.db, lead, skipped);
@@ -217,8 +268,275 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
       },
     ]);
     expect(await readIssueQueue(t.db)).toMatchObject([
-      { id: issueId, reports: 2, grade: 1, marketId: market.id },
+      {
+        id: issueId,
+        reports: 2,
+        grade: 1,
+        marketId: market.id,
+        stageReview: {
+          stage: 'unclear',
+          resultKnown: false,
+          confirmed: false,
+          decisionId: null,
+          sameQuestionMarketIds: [],
+        },
+      },
     ]);
+    await t.db.transaction(async (tx) => {
+      await lockIssue(tx, issueId);
+      await recordIssueStage(tx, user.id, issueId, {
+        expectedReports: 2,
+        expectedDecisionId: null,
+        stage: 'considering',
+        resultKnown: false,
+        reason: '공식 문서에서 검토 단계임을 확인',
+      });
+    });
+    const [decision] = await t.db.select().from(issueStageDecisions);
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+      { stageReview: { stage: 'considering', confirmed: true, decisionId: decision!.id } },
+    ]);
+    const followUp = await article('시설 보수 일정 안내', 3);
+    await attachIssue(t.db, followUp, { ...skipped, issueId });
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+      { reports: 3, stageReview: { stage: 'unclear', confirmed: false, decisionId: decision!.id } },
+    ]);
+  });
+
+  it('recovers article-v2 stage and duplicate independently of the market affected by the news', async () => {
+    const item = await article('공식 점검 일정 조정 논의');
+    const impact = await createMarket(t.db, { title: '여름철 전력 수요가 최대치를 넘을까?' });
+    const duplicate = await createMarket(t.db, {
+      status: 'paused',
+      title: '시설 정기 검사를 연기한다고 공식 발표할까?',
+    });
+    const approvalId = await classifiedReceipt(item, {
+      articleStage: 'considering',
+      matchedMarketId: impact.id,
+      sameQuestionMarketId: duplicate.id,
+    });
+    await t.db.delete(sourceArticleApprovals).where(eq(sourceArticleApprovals.id, approvalId));
+    const issueId = await attachIssue(t.db, item, { classification: 'skipped_no_body' });
+    expect(await attachIssue(t.db, item, skipped)).toBe(issueId);
+    expect(await t.db.select().from(issueEvidence)).toMatchObject([
+      { issueId, classification: 'classified', runId: item.id, approvalId, marketId: impact.id },
+    ]);
+    expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
+      { issueId, marketId: duplicate.id, basis: 'classification' },
+    ]);
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+      {
+        reports: 1,
+        grade: 1,
+        marketId: impact.id,
+        stageReview: {
+          stage: 'considering',
+          resultKnown: false,
+          confirmed: false,
+          decisionId: null,
+          sameQuestionMarketIds: [duplicate.id],
+        },
+      },
+    ]);
+  });
+
+  it('never treats bare impact as a duplicate or lets a follow-up erase an established result', async () => {
+    const impact = await createMarket(t.db, { title: '다음 달 소비자 물가가 오를까?' });
+    const item = await article('대중교통 요금 인상 시행');
+    await classifiedReceipt(item, {
+      matchedMarketId: impact.id,
+      articleStage: 'effective',
+      articleResultKnown: true,
+    });
+    const issueId = await attachIssue(t.db, item, skipped);
+    const followUp = await article('교통비 부담 관련 논의', 2);
+    await classifiedReceipt(followUp, { matchedIssueId: issueId, articleStage: 'reported' });
+    expect(await attachIssue(t.db, followUp, skipped)).toBe(issueId);
+    expect(await t.db.select().from(issueQuestionCandidates)).toEqual([]);
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+      {
+        reports: 2,
+        marketId: impact.id,
+        stageReview: {
+          stage: 'effective',
+          resultKnown: true,
+          confirmed: false,
+          sameQuestionMarketIds: [],
+        },
+      },
+    ]);
+  });
+
+  it.each(['closed', 'expired', 'private', 'grouped'] as const)(
+    'excludes a %s market even when both its title and its classification match',
+    async (kind) => {
+      const item = await article('기상 관측 위성 발사 일정');
+      const now = Date.now();
+      const market = await createMarket(t.db, {
+        title: item.title,
+        status: kind === 'closed' ? 'closed' : 'open',
+        openAt: new Date(now - 3_600_000),
+        scheduledOpenAt: new Date(now - 3_600_000),
+        closeAt: new Date(now + (kind === 'expired' ? -60_000 : 3_600_000)),
+      });
+      if (kind === 'private')
+        await t.asOwner("UPDATE markets SET visibility = 'group' WHERE id = $1", [market.id]);
+      if (kind === 'grouped')
+        await t.asOwner('UPDATE markets SET group_id = $1 WHERE id = $2', [
+          randomUUID(),
+          market.id,
+        ]);
+      await classifiedReceipt(item, { sameQuestionMarketId: market.id });
+      const issueId = await attachIssue(t.db, item, skipped);
+      expect(await t.db.select().from(issueQuestionCandidates)).toEqual([]);
+      expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+        { stageReview: { stage: 'reported', sameQuestionMarketIds: [] } },
+      ]);
+    },
+  );
+
+  it('matches compact titles without collapsing different signs or decimal points', async () => {
+    const item = await article('KOSPI 2,500선에서 −1.5% 하락할까？');
+    const same = await createMarket(t.db, { title: 'ＫＯＳＰＩ2500선에서-1.5%하락할까' });
+    for (const threshold of ['+1.5', '-15', '1.5']) {
+      await createMarket(t.db, { title: `KOSPI 2,500선에서 ${threshold}% 하락할까?` });
+    }
+    const issueId = await attachIssue(t.db, item, skipped);
+    expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
+      { issueId, marketId: same.id, basis: 'title' },
+    ]);
+    expect(await t.db.transaction((tx) => matchingQuestions(tx, item))).toEqual([
+      { id: same.id, title: same.title },
+    ]);
+  });
+
+  it('checks earlier evidence for a market opened after intake, even for a paraphrased draft', async () => {
+    const item = await article('통화정책회의가 이번에 기준금리를 올릴까?');
+    const issueId = await attachIssue(t.db, item, skipped);
+    expect(await t.db.select().from(issueQuestionCandidates)).toEqual([]);
+    const late = await createMarket(t.db, { title: item.title });
+    expect(
+      await t.db.transaction((tx) =>
+        reviewGeneratedQuestion(tx, issueId, {
+          title: '다음 회의 기준금리 인상 여부는?',
+          yesCondition: '기준금리 인상',
+          eventDeadline: null,
+        }),
+      ),
+    ).toBe('issue');
+    expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
+      { issueId, marketId: late.id, basis: 'title' },
+    ]);
+  });
+
+  it('holds the opening lock through a manual opening too', async () => {
+    const manual = await createMarket(t.db, { status: 'scheduled' });
+    await t.db.transaction(async (tx) => {
+      expect(await issueBlocksOpening(tx, manual.id)).toBe(false);
+      const { rows } = await t.db.transaction((other) =>
+        other.execute(
+          sql`select pg_try_advisory_xact_lock(hashtext('buddha:generated-market-open'), 0) as acquired`,
+        ),
+      );
+      expect(rows[0]).toMatchObject({ acquired: false });
+    });
+  });
+
+  it('does not link different events by a shared deadline and generic YES rule', async () => {
+    const eventDeadline = new Date(Date.now() + 10 * 86_400_000);
+    const question = { title: '교육부가 수능 연기를 공식 발표할까?', eventDeadline };
+    for (const yesCondition of [
+      '11월 11일까지 공식 발표가 있으면 YES.',
+      '2027-11-11 18:30까지 공식 연기 발표가 나올 경우 YES.',
+      '사건 기한까지 공식 발표하면 YES.',
+      '기한 내 조건을 충족하면 YES.',
+    ]) {
+      await createMarket(t.db, {
+        title: '이사회가 대표 사임을 공식 발표할까?',
+        eventDeadline,
+        yesCondition,
+      });
+      expect(
+        await t.db.transaction((tx) => matchingQuestions(tx, { ...question, yesCondition })),
+      ).toEqual([]);
+    }
+    const same = await createMarket(t.db, {
+      eventDeadline,
+      title: '교육부의 수능 일정에 변동이 있을까?',
+      yesCondition: '공식 발표된 수능 일자가 변경되면 YES.',
+    });
+    expect(
+      await t.db.transaction((tx) =>
+        matchingQuestions(tx, { ...question, yesCondition: same.yesCondition }),
+      ),
+    ).toEqual([{ id: same.id, title: same.title }]);
+  });
+
+  it('matches an identical YES condition only with the same event deadline', async () => {
+    const item = await article('중앙은행 회의 일정 확정');
+    const issueId = await attachIssue(t.db, item, skipped);
+    const yesCondition = '기준금리가 3% 이상으로 결정되면 YES.';
+    const eventDeadline = new Date(Date.now() + 10 * 86_400_000);
+    const same = await createMarket(t.db, { yesCondition, eventDeadline });
+    await createMarket(t.db, {
+      yesCondition,
+      eventDeadline: new Date(eventDeadline.getTime() + 86_400_000),
+    });
+    await createMarket(t.db, { yesCondition: '기준금리가 3%를 넘으면 YES.', eventDeadline });
+    const matched = await t.db.transaction(async (tx) => {
+      await lockIssue(tx, issueId);
+      return rememberMatchingQuestions(tx, issueId, {
+        title: '다음 회의에서 기준금리가 3% 이상일까?',
+        yesCondition,
+        eventDeadline,
+      });
+    });
+    expect(matched).toBe(true);
+    expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
+      { issueId, marketId: same.id, basis: 'condition' },
+    ]);
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+      { stageReview: { sameQuestionMarketIds: [same.id] } },
+    ]);
+  });
+
+  it('requires a human stage reviewer and protects decision and candidate history from edits', async () => {
+    const item = await article('국립공원 개방 일정 공지');
+    const issueId = await attachIssue(t.db, item, skipped);
+    const automation = await ensureAutomationAccount(t.db);
+    const fields = {
+      issueId,
+      reports: 1,
+      stage: 'announced' as const,
+      resultKnown: true,
+      reason: '공식 공지 확인',
+    };
+    await expect(
+      t.db.insert(issueStageDecisions).values({ ...fields, adminId: automation.id }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'issue_stage_decisions_no_automation' },
+    });
+    const { user } = await createUser(t.db, { role: 'admin' });
+    await t.db.insert(issueStageDecisions).values({ ...fields, adminId: user.id });
+    await expect(
+      t.asOwner('UPDATE issue_stage_decisions SET admin_id = $1 WHERE issue_id = $2', [
+        automation.id,
+        issueId,
+      ]),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'issue_stage_decisions_no_automation' });
+    const market = await createMarket(t.db);
+    await t.db
+      .insert(issueQuestionCandidates)
+      .values({ issueId, marketId: market.id, basis: 'title' });
+    const denied = { cause: { code: '42501' } };
+    await expect(
+      t.db.update(issueStageDecisions).set({ resultKnown: false }),
+    ).rejects.toMatchObject(denied);
+    await expect(t.db.delete(issueStageDecisions)).rejects.toMatchObject(denied);
+    await expect(
+      t.db.update(issueQuestionCandidates).set({ basis: 'condition' }),
+    ).rejects.toMatchObject(denied);
+    await expect(t.db.delete(issueQuestionCandidates)).rejects.toMatchObject(denied);
   });
 
   it.each([
@@ -616,12 +934,16 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
         closeAt: new Date(now + 3_600_000),
       });
       const id = await attachIssue(t.db, item, skipped);
+      expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
+        { issueId: id, marketId: market.id, basis: 'title' },
+      ]);
       expect(await readIssueQueue(t.db, id)).toMatchObject([
         {
           grade: 1,
           marketId: market.id,
           eligible: true,
           urgent: true,
+          stageReview: { sameQuestionMarketIds: [market.id] },
         },
       ]);
       expect(await issueEligibleForDraft(t.db, id)).toBe(true);
@@ -635,7 +957,12 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
           marketId: null,
           eligible: false,
           urgent: false,
+          stageReview: { sameQuestionMarketIds: [] },
         },
+      ]);
+      // The supporting row is historical, the list of blockers is live.
+      expect(await t.db.select().from(issueQuestionCandidates)).toMatchObject([
+        { issueId: id, marketId: market.id, basis: 'title' },
       ]);
       expect(await issueEligibleForDraft(t.db, id)).toBe(false);
       const other = await article('신규 버스 정류장 설치 안내');

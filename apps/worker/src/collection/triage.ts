@@ -225,7 +225,7 @@ export async function triageArchived(
     .where(
       and(
         isNull(issueEvidence.itemId),
-        eq(claudeRuns.promptVersion, 'article-v1'),
+        inArray(claudeRuns.promptVersion, ['article-v1', 'article-v2']),
         eq(claudeRuns.kind, 'classification'),
         sql`coalesce(${claudeRuns.finishedAt}, ${claudeRuns.startedAt}) < statement_timestamp() - interval '2 minutes'`,
       ),

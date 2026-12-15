@@ -1796,6 +1796,16 @@ export function openItemsRefused(error: ApiError): string {
   return openItemList(missingItemsOf(error));
 }
 
+/** Generated questions pass the same stage checks on submission and approval (#442). */
+export function issueStageRefusal(error: ApiError): string | undefined {
+  const field = validationField(error);
+  if (field === 'issueId' && validationMessage(error) === 'issue stage')
+    return copy.errMarketIssueStage;
+  if (field === 'yesCondition' && validationMessage(error) === 'official announcement')
+    return copy.errMarketOfficialAnnouncement;
+  return undefined;
+}
+
 /**
  * The toast for a refused transition (design 3.4/3.6, 5.5): OPEN_ITEMS_MISSING on the review's
  * submission (#17, #78 — '검수 제출 전에 채우거나 고칠 항목이 있습니다: …' naming what the refusal
@@ -1826,6 +1836,8 @@ export function transitionErrorMessage(error: unknown): string {
   }
   if (isApiError(error, 'NOT_FOUND')) return copy.adminMarketNotFound;
   if (isApiError(error, 'VALIDATION_ERROR')) {
+    const stage = issueStageRefusal(error);
+    if (stage) return stage;
     const field = validationField(error);
     if (field === 'status') return copy.errMarketStatus;
     if (field === 'closeAt') return copy.errMarketCloseAt;

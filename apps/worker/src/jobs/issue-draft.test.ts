@@ -5,6 +5,7 @@ import {
   draftSlotAvailable,
   ensureAutomationAccount,
   readGeneratedDraft,
+  readIssueQueue,
   recoverAbandonedDrafts,
   similarMarketIds,
   finishIssueDraft,
@@ -155,6 +156,15 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     if (!issueId) throw new Error('missing test issue');
     if (promote)
       await t.db.insert(schema.issuePromotions).values({ issueId, adminId, reason: privateNote });
+    const [issue] = await readIssueQueue(t.db, issueId);
+    await t.db.insert(schema.issueStageDecisions).values({
+      issueId,
+      adminId,
+      reason: privateNote,
+      stage: 'reported',
+      resultKnown: false,
+      reports: issue!.reports,
+    });
     const [approval] = await t.db
       .insert(schema.sourceArticleApprovals)
       .values({
@@ -188,6 +198,67 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect(await t.db.select().from(schema.themes)).toEqual([]);
     expect(await t.db.select().from(schema.themeMarkets)).toEqual([]);
   }
+
+  async function decide(
+    issueId: string,
+    stage: 'reported' | 'considering' | 'announced' | 'effective',
+    resultKnown = false,
+  ) {
+    await t.db.insert(schema.issueStageDecisions).values({
+      issueId,
+      adminId,
+      stage,
+      resultKnown,
+      reports: 1,
+      reason: privateNote,
+    });
+  }
+
+  it.each([
+    ['reported', true],
+    ['announced', false],
+    ['effective', false],
+  ] as const)('blocks %s before reserving a slot (known=%s)', async (stage, known) => {
+    const { observation } = await observe();
+    await decide(observation.issueId, stage, known);
+    expect((await run(observation)).status).toBe('deferred');
+    expect(await receipts()).toEqual([]);
+    expect(await attempts()).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not save an outcome announced during dispatch, even when the prior review was clear', async () => {
+    const { observation } = await observe();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      await decide(observation.issueId, 'announced', true);
+      return reply(candidate(categoryId));
+    });
+    expect((await run(observation)).status).toBe('invalid_response');
+    expect(await markets()).toEqual([]);
+    expect((await receipts())[0]!.costUsdE7).toBeGreaterThan(0n);
+  });
+
+  it.each([true, false])(
+    'requires an official announcement by the observed deadline for a proposal (correct=%s)',
+    async (correct) => {
+      const { observation } = await observe('교육 일정 조정안 논의 시작');
+      await decide(observation.issueId, 'considering');
+      const draft = candidate(categoryId);
+      const kst = new Date(Date.parse(draft.eventDeadline) + 9 * 3_600_000);
+      const day = String(kst.getUTCMonth() + 1) + '월 ' + String(kst.getUTCDate()) + '일까지';
+      draft.title = day + ' 교육부가 수능 연기를 공식 발표할까?';
+      draft.yesCondition =
+        day + (correct ? ' 교육부가 수능 연기를 공식 발표하면 YES.' : ' 수능 연기를 보도하면 YES.');
+      draft.noCondition = '기한까지 교육부가 연기 사실을 발표하지 않으면 NO.';
+      draft.description = '교육부가 시험 일정을 논의하고 있다. 공개 발표 시점을 확인한다.';
+      draft.yesExplanation = '교육부가 시험을 미룬다고 발표한다.';
+      draft.noExplanation = '시험을 미루겠다는 발표가 없다.';
+      vi.mocked(fetch).mockResolvedValueOnce(reply(draft));
+      expect((await run(observation)).status).toBe(correct ? 'succeeded' : 'invalid_response');
+      expect(await markets()).toHaveLength(correct ? 1 : 0);
+      expect(vi.mocked(fetch).mock.calls[0]![1]!.body).not.toContain(privateNote);
+    },
+  );
 
   it('captures the approved observation and creates only an automation-owned draft, once', async () => {
     const { observation, item } = await observe();
@@ -279,7 +350,7 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
         model: opus,
         kind: 'draft',
         trigger: 'scheduled',
-        promptVersion: 'draft-v1',
+        promptVersion: 'draft-v2',
         status: 'succeeded',
         result: { categoryIds: [categoryId] },
         costUsdE7: claudeCostUsdE7(opus, 300, 150),

@@ -4,6 +4,7 @@ import {
   PRICE_PROTECTION_TICKS_SETTING,
   RELEASE_SETTINGS,
   issueDraftCandidateSchema,
+  isOfficialAnnouncementQuestion,
   slugify,
   timeRuleViolations,
   validateMarket,
@@ -17,6 +18,7 @@ import { draftSlotAvailable, lockDraftSource, readDraftCategories } from './draf
 import { clockTimestamp } from './tx-helpers.js';
 import { currentIssueDraft } from './issue-drafts.js';
 import { issueEligibleForDraft, lockIssue } from './issue-queue.js';
+import { rememberMatchingQuestions } from './issue-stages.js';
 import { similarMarketIds } from './market-candidates.js';
 import { getReleaseSetting } from './release-settings.js';
 import { marketCreationTimestamp } from './role-boundary.js';
@@ -70,6 +72,7 @@ export async function finishIssueDraft(
   }
   if (!source || typeof source === 'string' || !parsed.success) return fail();
   const candidate = parsed.data;
+  if (source.stage === 'considering' && !isOfficialAnnouncementQuestion(candidate)) return fail();
   const {
     categoryId,
     tags,
@@ -107,6 +110,14 @@ export async function finishIssueDraft(
     timeRuleViolations(times, leadCloseGapMinutes ?? 0).length ||
     !(await draftSlotAvailable(tx, now, fake, runId)) ||
     !(await issueEligibleForDraft(tx, attempt.issueId))
+  )
+    return fail();
+  if (
+    await rememberMatchingQuestions(tx, attempt.issueId, {
+      title: candidate.title,
+      yesCondition: candidate.yesCondition,
+      eventDeadline: new Date(candidate.eventDeadline),
+    })
   )
     return fail();
   const { item, actor } = source;

@@ -17,6 +17,9 @@
  */
 import {
   draftForMarket,
+  lockMarket,
+  openScheduledMarket,
+  readIssueQueue,
   ensureAutomationAccount,
   runMarketReconciliation,
   schema,
@@ -1005,6 +1008,117 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(
       (await reviewActionsFor(id)).filter((row) => row.type === 'market_draft_discard'),
     ).toMatchObject([{ adminId: creator.id, payload: { lifecycleRevision: 1 } }]);
+  });
+
+  it.each(['submit', 'approve', 'open', 'announced'] as const)(
+    'holds a generated question on a late change before %s (#442)',
+    async (step) => {
+      const { id, issueId, pendingTags } = await generatedDraftFixture(
+        t.db,
+        creator.id,
+        category.id,
+        week(),
+      );
+      await configureLiquidity(id);
+      expect(
+        (await patch(marketUrl(id), creator, { assignedAdminId: creator.id })).statusCode,
+      ).toBe(200);
+      const approval = () => approve(id, third, { generatedTags: pendingTags });
+      if (step !== 'submit') expect((await submit(id)).statusCode).toBe(200);
+      if (step === 'open' || step === 'announced') expect((await approval()).statusCode).toBe(200);
+      const before = await marketRow(id);
+      const duplicate =
+        step === 'announced' ? null : await createMarket(t.db, { title: before.title });
+      if (!duplicate)
+        await t.db.insert(schema.issueStageDecisions).values({
+          issueId,
+          adminId: second.id,
+          stage: 'announced',
+          resultKnown: true,
+          reason: '공식 발표를 확인함',
+          reports: 1,
+        });
+      if (step === 'approve' || step === 'submit') {
+        expectRefused(
+          await (step === 'approve' ? approval() : submit(id)),
+          400,
+          'VALIDATION_ERROR',
+          ['issueId'],
+        );
+        expect(
+          await t.db.select().from(schema.marketTags).where(eq(schema.marketTags.marketId, id)),
+        ).toHaveLength(0);
+      } else {
+        const result = await t.db.transaction(async (tx) => {
+          await lockMarket(tx, id);
+          const [row] = await tx
+            .select()
+            .from(schema.markets)
+            .where(eq(schema.markets.id, id))
+            .for('update');
+          return openScheduledMarket(tx, {
+            market: row!,
+            now: before.scheduledOpenAt!,
+            source: 'job',
+            actorId: null,
+          });
+        });
+        expect(result).toMatchObject({ opened: false, reason: 'issue_review_required' });
+        const [held] = await t.db
+          .select()
+          .from(schema.marketMakerOpenAttempts)
+          .where(eq(schema.marketMakerOpenAttempts.marketId, id));
+        expect(held).toMatchObject({ reason: 'issue_review_required', recheckVersion: 2 });
+      }
+      expect((await marketRow(id)).status).toBe(before.status);
+      expect((await readIssueQueue(t.db, issueId))[0]?.stageReview.sameQuestionMarketIds).toEqual(
+        duplicate ? [duplicate.id] : [],
+      );
+    },
+  );
+
+  it('requires the current outcome review at both submission and approval of a generated market (#442)', async () => {
+    const { id, issueId, pendingTags } = await generatedDraftFixture(
+      t.db,
+      creator.id,
+      category.id,
+      week(),
+    );
+    await configureLiquidity(id);
+    expect((await patch(marketUrl(id), creator, { assignedAdminId: creator.id })).statusCode).toBe(
+      200,
+    );
+    const confirm = async (
+      stage: 'announced' | 'reported' | 'considering',
+      resultKnown = false,
+    ) => {
+      await t.db.insert(schema.issueStageDecisions).values({
+        issueId,
+        adminId: second.id,
+        stage,
+        resultKnown,
+        reports: 1,
+        reason: '공개된 근거를 확인했다',
+      });
+    };
+    await confirm('announced');
+    expectRefused(await submit(id), 400, 'VALIDATION_ERROR', ['issueId']);
+    expect(await requestsFor(id)).toHaveLength(0);
+    await confirm('considering');
+    expectRefused(await submit(id), 400, 'VALIDATION_ERROR', ['yesCondition']);
+    await confirm('reported');
+    expect((await submit(id)).statusCode).toBe(200);
+    await confirm('reported', true);
+    expectRefused(
+      await approve(id, third, { generatedTags: pendingTags }),
+      400,
+      'VALIDATION_ERROR',
+      ['issueId'],
+    );
+    expect((await requestsFor(id))[0]?.status).toBe('pending');
+    expect(await t.db.select().from(schema.marketTags)).toHaveLength(0);
+    await confirm('reported');
+    expect((await approve(id, third, { generatedTags: pendingTags })).statusCode).toBe(200);
   });
 
   it('allows a human to resubmit a rejected generated draft or request its replacement once (#441)', async () => {

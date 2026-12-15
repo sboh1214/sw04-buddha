@@ -5,6 +5,7 @@ import {
   readCollectionSources,
   readIssuePage,
   readIssueQueue,
+  recordIssueStage,
   schema,
   type Db,
 } from '@buddha/db';
@@ -14,6 +15,7 @@ import {
   type AdminIssueQueue,
   type FeedReview,
   type SetFeedApprovalBody,
+  type SetIssueStageBody,
   type WithoutExpectedAccount,
 } from '@buddha/shared';
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
@@ -141,6 +143,30 @@ export class IssueTriageService {
           reason,
         },
       });
+    });
+  }
+
+  setStage(
+    adminId: string,
+    issueId: string,
+    body: WithoutExpectedAccount<SetIssueStageBody>,
+  ): Promise<void> {
+    return this.db.transaction(async (tx) => {
+      await requireAdmin(tx, adminId);
+      // Evidence and decisions are append-only. Read both after the issue lock
+      // so a concurrent report or a second reviewer invalidates this decision.
+      await lockIssue(tx, issueId);
+      const [issue] = await readIssueQueue(tx, issueId);
+      if (!issue) throw new AppError('NOT_FOUND', { message: 'Issue not found' });
+      if (
+        issue.reports !== body.expectedReports ||
+        issue.stageReview.decisionId !== body.expectedDecisionId
+      ) {
+        throw new AppError('ISSUE_TRIAGE_CONFLICT', {
+          message: 'The issue evidence or stage decision has changed',
+        });
+      }
+      await recordIssueStage(tx, adminId, issueId, body);
     });
   }
 

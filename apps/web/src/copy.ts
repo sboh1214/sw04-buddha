@@ -1277,6 +1277,8 @@ export const copy = {
     '예정 개장 시각이 됐지만 이 사유로 열리지 않습니다. 회원에게는 개장 예정으로 보입니다. 사유가 풀리면 다음 개장 스캔(1분마다)에 자동으로 열립니다.',
   adminOpenHoldRevertNote:
     '예정 개장 시각이 됐지만 이 사유로 열리지 않습니다. 개장 예정인 채로는 풀리지 않으니 초안으로 되돌려 고친 뒤 다시 검수 제출하세요. 열지 않을 시장이면 취소합니다. 회원에게는 개장 예정으로 보입니다.',
+  adminOpenHoldIssueReviewNote:
+    '자동 생성한 질문의 최신 근거와 이슈 단계를 다시 확인하세요. 결과가 이미 알려졌거나 같은 질문이 거래 중이면 열 수 없습니다. 회원에게는 개장 예정으로 보입니다.',
   // 확인 대기(`not_checked`, ADR-0228 I-12): 예정 개장 시각이 되고(또는 마지막 확인 뒤) 5분이 넘도록
   // 막는 사유도 없고 열리지도 않은 시장 — 워커가 닿지 않았다. 5분 안의 시장(즉시 승인, 보류를 푼 직후)은
   // 공개 보류가 아니다.
@@ -1296,6 +1298,7 @@ export const copy = {
   openHoldKnownResultByDate: '결과 선공개(사건 기한·발표 시각 경과)',
   openHoldLeadCloseShort: '선행 마감 부족',
   openHoldKnownResultHold: '결과 선공개 의심',
+  openHoldIssueReviewRequired: '이슈 재검토 필요',
   openHoldLiquidityMissing: '유동성 설정 없음',
   openHoldRiskSettingsMissing: '봇 위험 단계 설정 미정',
   openHoldRiskSettingsInvalid: '봇 위험 단계 설정 오류',
@@ -3281,6 +3284,10 @@ export const copy = {
   errMarketSlug: '슬러그는 영문 소문자·숫자·한글·하이픈 3~80자로 입력하거나 비워 두세요.',
   errMarketSlugTaken: '이미 사용 중인 슬러그입니다.',
   errMarketInvalid: '입력값을 확인해 주세요.',
+  errMarketIssueStage:
+    '최신 근거로 이슈 단계와 결과 확정 여부를 확인하고 같은 질문이 거래 중인지 검토해 주세요.',
+  errMarketOfficialAnnouncement:
+    '제목과 YES 조건에 사건 기한을 명시하고 그때까지 공식 발표가 있는지를 기준으로 작성해 주세요.',
   // 검수 제출(#78)의 개설 항목 검사 거절(OPEN_ITEMS_MISSING): 뒤에 ': '와 빠진 항목의 이름
   // (openItem…)이 붙는다. 응답이 항목을 싣지 않았으면 마침표로 끝낸다. 상세는 다시 읽혀 초안의 안내가 같은
   // 항목을 보인다. 승인에서의 같은 거절은 errMarketReviewOpenItems다.

@@ -55,6 +55,14 @@ export async function generatedDraftFixture(
   await db
     .insert(schema.issueEvidence)
     .values({ issueId, itemId, classification: 'skipped_disabled' });
+  await db.insert(schema.issueStageDecisions).values({
+    issueId,
+    adminId,
+    reports: 1,
+    stage: 'reported',
+    resultKnown: false,
+    reason: '확인된 보도',
+  });
   await db.insert(schema.issuePromotions).values({ issueId, adminId, reason: '주요 발표 일정' });
   const runId = randomUUID();
   await db.insert(schema.claudeRuns).values({

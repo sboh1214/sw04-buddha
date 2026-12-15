@@ -173,6 +173,7 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   calendar_event_update: 'an operations calendar entry: no market (#435)',
   calendar_event_cancel: 'an operations calendar entry: no market (#435)',
   issue_promote: 'a collected issue: no market change (#439)',
+  issue_stage_set: 'an evidence review without a market change (#442)',
   source_article_approve: 'article clearance for a source: no market (#439)',
   source_article_revoke: 'article clearance for a source: no market (#439)',
   payment_refund: 'a refund: no market',

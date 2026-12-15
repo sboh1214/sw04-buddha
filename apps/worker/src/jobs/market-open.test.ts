@@ -21,7 +21,12 @@ import {
   marketStatsOf,
   type TestDb,
 } from '@buddha/db/test';
-import { MARKET_SCAN_BATCH_MAX, MARKET_STATUSES, marketChannel } from '@buddha/shared';
+import {
+  MARKET_SCAN_BATCH_MAX,
+  MARKET_STATUSES,
+  OPEN_RECHECK_VERSION,
+  marketChannel,
+} from '@buddha/shared';
 import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
@@ -407,9 +412,9 @@ describe.skipIf(!hasTestInfra)('market.open (integration)', () => {
     expect(
       Object.fromEntries(attempts.map((a) => [a.marketId, [a.holdReasons, a.recheckVersion]])),
     ).toEqual({
-      [dated.id]: [['known_result_by_date'], 1],
-      [held.id]: [['known_result_hold'], 1],
-      [short.id]: [['lead_close_short'], 1],
+      [dated.id]: [['known_result_by_date'], OPEN_RECHECK_VERSION],
+      [held.id]: [['known_result_hold'], OPEN_RECHECK_VERSION],
+      [short.id]: [['lead_close_short'], OPEN_RECHECK_VERSION],
     });
     // Idempotent: the next scan holds them again, and opens nothing twice.
     await expect(openDueMarkets(t.db, publish)).resolves.toMatchObject({ opened: 0, skipped: 3 });

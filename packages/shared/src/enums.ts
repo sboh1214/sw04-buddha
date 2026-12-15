@@ -960,6 +960,7 @@ export const ADMIN_ACTION_TYPES = [
   'calendar_event_cancel',
   /** Issue review and separate clearance to send articles from this feed to Claude (#439). */
   'issue_promote',
+  'issue_stage_set',
   'source_article_approve',
   'source_article_revoke',
   'payment_refund',

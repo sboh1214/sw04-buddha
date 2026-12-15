@@ -8,6 +8,7 @@ import {
   relatedHeadlines,
   wireOrigin,
 } from './issue-matching.js';
+import { rememberMatchingQuestions } from './issue-stages.js';
 import { CLOSABLE_STATUSES } from './market-close.js';
 import {
   allowedSources,
@@ -217,6 +218,7 @@ export function attachIssue(
         approvalId: claudeRuns.articleApprovalId,
         issueId: claudeRuns.matchedIssueId,
         marketId: claudeRuns.matchedMarketId,
+        sameQuestion: claudeRuns.sameQuestionMarketId,
         result: claudeRuns.result,
       })
       .from(claudeRuns)
@@ -224,7 +226,7 @@ export function attachIssue(
         and(
           eq(claudeRuns.id, item.id),
           eq(claudeRuns.kind, 'classification'),
-          eq(claudeRuns.promptVersion, 'article-v1'),
+          inArray(claudeRuns.promptVersion, ['article-v1', 'article-v2']),
         ),
       );
     if (
@@ -254,6 +256,7 @@ export function attachIssue(
       receipt?.result?.categoryIds[0] ??
       (item.titleFingerprint === null ? (decision.categoryId ?? null) : null);
     const calendar = await calendarFor(tx, item, categoryId, body);
+    await rememberMatchingQuestions(tx, issueId, item, receipt?.sameQuestion);
     await tx.insert(issueEvidence).values({
       issueId,
       itemId: item.id,

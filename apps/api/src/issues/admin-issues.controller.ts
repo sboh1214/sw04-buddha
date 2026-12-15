@@ -16,11 +16,13 @@ import {
   adminIssueQueueSchema,
   promoteIssueBodySchema,
   setFeedApprovalBodySchema,
+  setIssueStageBodySchema,
   uuidParamSchema,
   type AdminIssueQueue,
   type AdminIssueQueueQuery,
   type PromoteIssueBody,
   type SetFeedApprovalBody,
+  type SetIssueStageBody,
 } from '@buddha/shared';
 import * as z from 'zod';
 import { AdminGuard } from '../auth/admin.guard.js';
@@ -61,7 +63,7 @@ export class AdminIssuesController {
   @ApiOperation({
     operationId: 'adminListIssues',
     summary:
-      'Review the latest issue groups by offset, sorted by grade within each page. Existing Claude permissions remain visible for revocation',
+      'Review the latest issue groups by offset, sorted by grade within each page. Stage decisions need fresh confirmation after new reports. Existing Claude permissions remain visible for revocation',
   })
   @ApiData(adminIssueQueueSchema)
   @ApiErrors('UNAUTHENTICATED', 'FORBIDDEN', 'ONBOARDING_REQUIRED', 'VALIDATION_ERROR')
@@ -87,6 +89,25 @@ export class AdminIssuesController {
   ): Promise<void> {
     assertExpectedAccount(admin.id, body.expectedAccountId);
     return this.issues.promote(admin.id, id, body.expectedReports, body.reason);
+  }
+
+  @Put(':id/stage')
+  @HttpCode(204)
+  @ApiOperation({
+    operationId: 'adminSetIssueStage',
+    summary:
+      'Confirm the issue stage and whether the result is known for the reviewed reports. A changed report count or prior decision requires a fresh review',
+  })
+  @ApiResponse({ status: 204, description: 'Stage decision recorded' })
+  @ApiErrors(...WRITE_ERRORS)
+  adminSetIssueStage(
+    @CurrentUser() admin: SessionUser,
+    @Param('id', { schema: uuidParamSchema }) id: string,
+    @Body({ schema: setIssueStageBodySchema }) body: SetIssueStageBody,
+  ): Promise<void> {
+    const { expectedAccountId, ...fields } = body;
+    assertExpectedAccount(admin.id, expectedAccountId);
+    return this.issues.setStage(admin.id, id, fields);
   }
 
   @Put('feeds/:sourceId')

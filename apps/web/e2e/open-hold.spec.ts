@@ -1,5 +1,5 @@
 import type { APIRequestContext, Browser, Page } from '@playwright/test';
-import type { AdminMarket, Market } from '@buddha/shared';
+import { OPEN_RECHECK_VERSION, type AdminMarket, type Market } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { test as roleTest } from './admin-role-fixture';
 import {
@@ -278,7 +278,7 @@ test.describe('공개 보류 — 화면으로 만들 수 없는 시장 (#406)', 
       expect(moved.status).toBe('scheduled');
       expect(moved.openReadiness.hold).toMatchObject({
         reasons: ['approved_version_mismatch'],
-        recheckVersion: 1,
+        recheckVersion: OPEN_RECHECK_VERSION,
       });
 
       // AC 3: approved before #72 with no liquidity setting, due a minute ago.

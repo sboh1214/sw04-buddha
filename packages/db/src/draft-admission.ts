@@ -15,7 +15,8 @@ import { readAutoGenerationCategories } from './category-auto-generation.js';
 import type { Db } from './client.js';
 import { currentIssueDraft } from './issue-drafts.js';
 import { lockApprovedFeeds } from './issue-intake.js';
-import { issueEligibleForDraft, lockIssue } from './issue-queue.js';
+import { issueEligibleForDraft, lockIssue, readIssueQueue } from './issue-queue.js';
+import { rememberMatchingQuestions, stageAllowsDraft } from './issue-stages.js';
 import { getReleaseSetting } from './release-settings.js';
 import {
   categories,
@@ -105,9 +106,10 @@ export async function lockDraftSource(tx: Tx, source: DraftSource) {
       ),
     );
   if (!row) return 'observation' as const;
-  if (!(await issueEligibleForDraft(tx, source.issueId))) return 'issue' as const;
+  const [issue] = await readIssueQueue(tx, source.issueId);
+  if (!issue?.eligible || !stageAllowsDraft(issue.stageReview)) return 'issue' as const;
   const actor = await automationAccountId(tx);
-  return actor ? { ...row, actor } : ('scan' as const);
+  return actor ? { ...row, actor, stage: issue.stageReview.stage } : ('scan' as const);
 }
 
 // An approved retry replaces one explicit, immutable predecessor. Failed
@@ -184,6 +186,7 @@ export async function planIssueDraft(tx: Tx, observation: DraftObservation, fake
   if (locked.length !== keys.length) return 'scan' as const;
   // A market or calendar link can expire even while we own the issue lock.
   if (!(await issueEligibleForDraft(tx, issueId))) return 'issue' as const;
+  if (await rememberMatchingQuestions(tx, issueId, item)) return 'issue' as const;
   return {
     reservation: { itemId, issueId, approvalId, observedAt, retryOf: opportunity.retryOf },
     categories,
