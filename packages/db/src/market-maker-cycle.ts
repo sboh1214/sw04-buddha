@@ -11,7 +11,7 @@ import {
   type Outcome,
   type ReleaseSettingsRegistry,
 } from '@buddha/shared';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
@@ -28,6 +28,7 @@ import {
   normalRecalcMs,
   readMarketMakerRuntime,
   recordMarketMakerRun,
+  type MarketMakerRuntimeRow,
 } from './market-maker-runtime.js';
 import { readBotOrderTtlSeconds, readQuoteStagePolicy } from './market-maker-settings.js';
 import { createNotifications, notifiedUserIds } from './notifications.js';
@@ -39,10 +40,38 @@ import {
   type PlaceOrderResult,
 } from './orders.js';
 import { getReleaseSetting } from './release-settings.js';
-import { markets } from './schema/index.js';
+import { marketMakerRuns, markets } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** A waiting batch consumes its deadline without completing the generation.
+ * Only the minute scan may retry it, naming the exact attempt it observed
+ * under lock. The market/finished-at index bounds the lookup. */
+export async function waitingMakerBatchRun(tx: Tx, runtime: MarketMakerRuntimeRow) {
+  if (
+    runtime.state !== 'waiting' ||
+    !runtime.lastAttemptAt ||
+    runtime.normalDueAt ||
+    runtime.generation <= runtime.completedGeneration
+  )
+    return undefined;
+  const [run] = await tx
+    .select({ id: marketMakerRuns.id })
+    .from(marketMakerRuns)
+    .where(
+      and(
+        eq(marketMakerRuns.marketId, runtime.marketId),
+        eq(marketMakerRuns.generation, runtime.generation),
+        eq(marketMakerRuns.finishedAt, runtime.lastAttemptAt),
+        eq(marketMakerRuns.outcome, 'waiting'),
+        sql`${marketMakerRuns.detail}->>'normalBatch' = 'true'`,
+      ),
+    )
+    .limit(1);
+  return run?.id;
+}
+
 export interface MarketMakerCycleContext {
   marketId: string;
   generation: bigint;
@@ -124,7 +153,13 @@ export async function runMarketMakerCycle(
     marketId,
     registry = RELEASE_SETTINGS,
     batchDueAt,
-  }: { marketId: string; registry?: ReleaseSettingsRegistry; batchDueAt?: number },
+    retryRunId,
+  }: {
+    marketId: string;
+    registry?: ReleaseSettingsRegistry;
+    batchDueAt?: number;
+    retryRunId?: string;
+  },
 ): Promise<MarketMakerCycleResult> {
   // #422. Concurrent cycles share this lock. A global stop drains all
   // successful posts before taking the affected market locks.
@@ -137,6 +172,10 @@ export async function runMarketMakerCycle(
   // A timer is only for its original window. In particular a waiting run
   // does not complete the generation, but has still consumed that window.
   if (batchDueAt !== undefined && runtime.normalDueAt?.getTime() !== batchDueAt)
+    return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
+  const waiting = await waitingMakerBatchRun(tx, runtime);
+  // A retried transaction that rolled back still needs its bounded attempts.
+  if (waiting !== retryRunId && runtime.state !== 'error')
     return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
   const context = {
     marketId,
@@ -176,6 +215,9 @@ export async function runMarketMakerCycle(
         reason,
         ...(configVersion === null ? {} : { configVersion }),
         detail: {
+          ...(outcome === 'waiting' && (runtime.normalDueAt || retryRunId)
+            ? { normalBatch: true }
+            : {}),
           placedOrders: placed.length,
           cancelledOrders: cancelledOrderIds.length,
           burnedQty,

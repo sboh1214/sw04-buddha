@@ -986,6 +986,7 @@ export async function placeOrder(
           makerFilled && !cancelledBotOrderIds.length && runsM15Rules(config)
             ? {
                 normal: true,
+                filledAt: at,
                 registry: options.registry ?? RELEASE_SETTINGS,
                 fromCycle: !!options.reservation,
               }

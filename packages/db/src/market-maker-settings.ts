@@ -1,4 +1,7 @@
 import {
+  CONTRACT_TERMS,
+  planMarketMakerQuotes,
+  supplyCapsOf,
   BOT_ORDER_TTL_SECONDS_SETTING,
   MARKET_MAKER_DEFAULT_TRIAL_CAP_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
@@ -9,6 +12,8 @@ import {
   type ReleaseSettingsRegistry,
   type SupplyCaps,
 } from '@buddha/shared';
+import type { readMarketMakerConfig } from './market-liquidity.js';
+import type { MarketMakerRiskSnapshot } from './market-maker-risk.js';
 import type { Db } from './client.js';
 import { getReleaseSetting, getReleaseSettings } from './release-settings.js';
 
@@ -87,4 +92,29 @@ export async function readQuoteStagePolicy(
     stage: marketMakerStageSettings({ reduceAtBp, haltAtBp, reduceRatioBp }),
     usePlannedRisk: basis.value === true,
   };
+}
+
+/** Reuse the cycle's unreduced stage calculation before delaying a fill or
+ * extending a quote. A settings write can commit before its refresh arrives. */
+export async function currentMakerPlan(
+  tx: Tx,
+  registry: ReleaseSettingsRegistry,
+  config: Awaited<ReturnType<typeof readMarketMakerConfig>>,
+  risk: MarketMakerRiskSnapshot,
+) {
+  if (!config?.m15Rules || risk.kind !== 'ready' || risk.decreaseOnly) return null;
+  const supplyCaps = supplyCapsOf(config);
+  const { stage, usePlannedRisk } = await readQuoteStagePolicy(tx, registry, supplyCaps !== null);
+  if (stage.kind !== 'ready') return null;
+  return planMarketMakerQuotes({
+    settings: config,
+    book: risk.book,
+    liveOrders: risk.liveOrders,
+    limits: { ...risk.limits, ...stage.settings },
+    terms: CONTRACT_TERMS,
+    m15Rules: true,
+    supplyCaps,
+    usePlannedRisk,
+    ...(risk.trialRemainingQty !== undefined ? { trialRemainingQty: risk.trialRemainingQty } : {}),
+  }).plan;
 }

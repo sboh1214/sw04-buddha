@@ -4,7 +4,6 @@ import {
   getReleaseSetting,
   lockAdminRoles,
   lockMarket,
-  normalRecalcMs,
   readMarketMakerRuntime,
   requestMarketMakerRefresh,
   schema,
@@ -23,6 +22,7 @@ import {
   MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  BOT_ORDER_RENEW_SECONDS_SETTING,
   BOT_ORDER_TTL_SECONDS_SETTING,
   ORDER_ACCEPTING_SETTING,
   RECALC_BATCH_MS_SETTING,
@@ -401,7 +401,12 @@ export class ReleaseSettingsService {
       Logger.warn('Maker refresh deferred to the settings scan', ReleaseSettingsService.name);
     try {
       const batching = await getReleaseSetting(this.db, this.registry, RECALC_BATCH_MS_SETTING);
-      const enabled = batching.status === 'approved';
+      const renewal = this.registry.has(BOT_ORDER_RENEW_SECONDS_SETTING.key)
+        ? await getReleaseSetting(this.db, this.registry, BOT_ORDER_RENEW_SECONDS_SETTING)
+        : null;
+      const enabled =
+        batching.status === 'approved' ||
+        (key !== RECALC_BATCH_MS_SETTING.key && renewal?.status === 'approved');
       if (!enabled && key !== RECALC_BATCH_MS_SETTING.key) return;
       const rows = await this.db
         .select({ id: markets.id, m15Rules: versions.m15Rules })
@@ -429,8 +434,7 @@ export class ReleaseSettingsService {
             await lockMarket(tx, row.id);
             const current = await readMarketMakerRuntime(tx, row.id);
             if (!current?.desiredEnabled) return null;
-            if ((await normalRecalcMs(tx, row.id, this.registry)) === null && !current.normalDueAt)
-              return null;
+            if (!enabled && !current.normalDueAt) return null;
             // Re-check changed risk controls immediately, including a withdrawn timer.
             return requestMarketMakerRefresh(tx, row.id);
           });

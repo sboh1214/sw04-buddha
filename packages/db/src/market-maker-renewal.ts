@@ -2,6 +2,9 @@ import {
   BOT_ORDER_RENEW_SECONDS_SETTING,
   BOT_ORDER_TTL_SECONDS_SETTING,
   LIVE_ORDER_STATUSES,
+  MARKET_MAKER_STAGE_SETTINGS,
+  MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  reconcileBotQuotes,
   ORDER_ACCEPTING_SETTING,
   RELEASE_SETTINGS,
   isOrderIntakeOpen,
@@ -13,7 +16,8 @@ import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { trialExpansionSignal } from './market-maker-protection-signals.js';
-import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { currentMakerPlan } from './market-maker-settings.js';
+import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
 import { getReleaseSettings } from './release-settings.js';
 import {
   marketLiquidityVersions as versions,
@@ -22,7 +26,8 @@ import {
   orders,
   releaseSettings,
 } from './schema/index.js';
-import { lockMarket } from './tx-helpers.js';
+import { TransactionBusyError } from './transaction-retry.js';
+import { lockMarkets } from './tx-helpers.js';
 
 type Reader = Pick<Db, 'select'>;
 type Timing = { ttl: number; renew: number };
@@ -105,12 +110,19 @@ export async function marketMakerRenewalCandidates(
   return rows.map(({ id }) => id);
 }
 
-// 0122 checks the old deadline again at commit. A missed deadline leaves
-// expiry and release to #424. An unrelated constraint failure must surface.
-function elapsed(error: unknown): boolean {
+// A busy quote is reconsidered next tick. Missing the deadline leaves expiry
+// and release to #424. An unrelated constraint failure must surface.
+function skippedRenewal(error: unknown): boolean {
+  if (error instanceof TransactionBusyError) return true;
   if (!(error instanceof Error)) return false;
-  if ('constraint' in error && error.constraint === 'orders_renewal_elapsed') return true;
-  return !!error.cause && error.cause !== error && elapsed(error.cause);
+  if ('code' in error && error.code === '55P03') return true;
+  if (
+    'constraint' in error &&
+    (error.constraint === 'orders_renewal_elapsed' ||
+      error.constraint === 'orders_renewal_signal_pending')
+  )
+    return true;
+  return !!error.cause && error.cause !== error && skippedRenewal(error.cause);
 }
 
 /** Renew only existing safe quotes. No generation, run, order replacement,
@@ -118,23 +130,38 @@ function elapsed(error: unknown): boolean {
 export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<number> {
   return db
     .transaction(async (tx) => {
-      // Match the global stop and cycle lock order before looking at live rows.
-      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('buddha:bot_supply'),1)`);
-      await lockMarket(tx, marketId);
-      const [market] = await readyMarkets(tx, [marketId]).for('update', { of: [markets, runtime] });
+      // Follow the global stop and cycle lock order, but never queue behind
+      // them. Bound incidental waits (e.g. balance locks) to part of a tick.
+      const supply = await tx.execute(sql`SELECT
+        pg_try_advisory_xact_lock_shared(hashtext('buddha:bot_supply'),1) AS locked,
+        set_config('lock_timeout','100ms',true)`);
+      if (!supply.rows[0]?.locked) return 0;
+      await lockMarkets(tx, [marketId], { wait: 'nowait' });
+      const [market] = await readyMarkets(tx, [marketId]).for('update', {
+        of: [markets, runtime],
+        noWait: true,
+      });
       if (!market) return 0;
+      // Include first writes for the optional basis, even before a row exists.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock_shared(hashtext(${'release_setting:' + MARKET_MAKER_USE_PLANNED_RISK_SETTING.key}::text))`,
+      );
       const locked = await tx
         .select({ key: releaseSettings.key })
         .from(releaseSettings)
         .where(
           inArray(
             releaseSettings.key,
-            controls.map(({ key }) => key),
+            [
+              ...controls,
+              ...MARKET_MAKER_STAGE_SETTINGS,
+              MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+            ].map(({ key }) => key),
           ),
         )
         .orderBy(releaseSettings.key)
-        .for('share');
-      if (locked.length !== controls.length) return 0;
+        .for('share', { noWait: true });
+      if (controls.some((c) => !locked.some((r) => r.key === c.key))) return 0;
       const policy = await timing(tx);
       if (!policy) return 0;
       const key = sql`${marketId}::uuid`;
@@ -162,14 +189,20 @@ export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<
           ),
         )
         .orderBy(asc(orders.arrivalSeq))
-        .for('update');
+        .for('update', { noWait: true });
       if (!timed.length) return 0;
-      const risk = await readMarketMakerRiskSnapshot(tx, marketId);
+      const { config, snapshot: risk } = await readMarketMakerRiskWithConfig(tx, marketId);
       if (
         risk.kind !== 'ready' ||
         risk.decreaseOnly ||
         (risk.trialRemainingQty !== undefined &&
           trialLiveQty(risk.book, risk.liveOrders) > risk.trialRemainingQty)
+      )
+        return 0;
+      const plan = await currentMakerPlan(tx, RELEASE_SETTINGS, config, risk);
+      if (
+        !plan ||
+        (plan.stage !== 'normal' && reconcileBotQuotes(plan, risk.liveOrders).cancel.length)
       )
         return 0;
       const { performedAt: at, pending } = await trialExpansionSignal(tx, marketId, risk.book);
@@ -185,7 +218,7 @@ export async function renewMarketMakerOrders(db: Db, marketId: string): Promise<
       return result.rowCount ?? 0;
     })
     .catch((error: unknown) => {
-      if (elapsed(error)) return 0;
+      if (skippedRenewal(error)) return 0;
       throw error;
     });
 }

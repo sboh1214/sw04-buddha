@@ -13,6 +13,8 @@ import {
   marketMakerOpenAttempts,
   markets,
 } from './schema/index.js';
+import { readMarketMakerRiskWithConfig } from './market-maker-risk.js';
+import { currentMakerPlan } from './market-maker-settings.js';
 import { readMarketMakerConfig } from './market-liquidity.js';
 import { getReleaseSetting } from './release-settings.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
@@ -194,12 +196,24 @@ export async function normalRecalcMs(
 export async function requestMarketMakerRefresh(
   tx: Tx,
   marketId: string,
-  options?: { normal: true; registry?: ReleaseSettingsRegistry; fromCycle?: boolean },
+  options?: {
+    normal: true;
+    filledAt?: Date;
+    registry?: ReleaseSettingsRegistry;
+    fromCycle?: boolean;
+  },
 ): Promise<MarketMakerRuntimeRow | null> {
   await lockMarket(tx, marketId);
-  const windowMs = options?.normal ? await normalRecalcMs(tx, marketId, options.registry) : null;
+  let windowMs = options?.normal ? await normalRecalcMs(tx, marketId, options.registry) : null;
+  if (windowMs !== null && options?.filledAt) {
+    // Projection is taken after the fill, pair burns and all cancellations.
+    // Crossing the halt threshold invalidates even an earlier pending timer.
+    const { config, snapshot } = await readMarketMakerRiskWithConfig(tx, marketId);
+    const plan = await currentMakerPlan(tx, options.registry ?? RELEASE_SETTINGS, config, snapshot);
+    if (!plan || plan.stage === 'halt') windowMs = null;
+  }
   const now = await clockTimestamp(tx);
-  const due = windowMs === null ? null : new Date(now.getTime() + windowMs);
+  const due = windowMs === null ? null : new Date((options?.filledAt ?? now).getTime() + windowMs);
   const r = marketMakerRuntime;
   const [row] = await tx
     .update(marketMakerRuntime)

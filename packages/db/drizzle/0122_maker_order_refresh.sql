@@ -109,7 +109,11 @@ $$;
 -- an expired order. A late renewal rolls back without ending any orders.
 CREATE FUNCTION orders_confirm_renewal() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
-DECLARE closes timestamptz; trial_deadline timestamptz;
+DECLARE
+  closes timestamptz;
+  trial_deadline timestamptz;
+  prior_ms numeric;
+  deadline_ms numeric;
 BEGIN
   SELECT m.close_at INTO closes
     FROM markets m JOIN market_liquidity_versions v ON v.market_id=m.id AND v.version=m.current_liquidity_version
@@ -130,7 +134,21 @@ BEGIN
   SELECT w.deadline INTO trial_deadline FROM
     (SELECT id FROM market_maker_protection_events WHERE market_id=NEW.market_id ORDER BY id DESC LIMIT 1) e
     JOIN market_maker_trial_observations w ON w.trial_id=e.id WHERE w.passed_at IS NULL;
-  IF clock_timestamp()::timestamptz(3)>=least(OLD.expires_at,closes,trial_deadline) THEN
+  -- A later row's validation may outlast an earlier quote. Keep the
+  -- minimum across this transaction's deferred callbacks (even across
+  -- explicit constraint flushes). Local state can only shorten this
+  -- row's own deadline. Epoch milliseconds survive timezone changes.
+  prior_ms:=nullif(current_setting('buddha.renewal_deadline_ms',true),'')::numeric;
+  deadline_ms:=least(prior_ms,1000*extract(epoch FROM least(OLD.expires_at,closes,trial_deadline)));
+  IF prior_ms IS DISTINCT FROM deadline_ms THEN
+    PERFORM set_config('buddha.renewal_deadline_ms',deadline_ms::text,true);
+  END IF;
+  IF market_maker_trial_signal_pending(NEW.market_id,clock_timestamp()::timestamptz(3)) THEN
+    RAISE EXCEPTION 'renewal blocked by pending protection'
+      USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_signal_pending';
+  END IF;
+  -- Read the clock after all checks, including any waits in the signal check.
+  IF 1000*extract(epoch FROM clock_timestamp()::timestamptz(3))>=deadline_ms THEN
     RAISE EXCEPTION 'renewal missed its deadline' USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_elapsed';
   END IF;
   RETURN NULL;
