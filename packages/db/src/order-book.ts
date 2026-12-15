@@ -10,7 +10,7 @@ import type { Db } from './client.js';
 import { ledgerHeldMarketSql } from './ledger-held-markets.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { readLiveBook } from './orders.js';
+import { executableBookAt, readLiveBook, type LiveBookOrder } from './orders.js';
 import { markets, positions } from './schema/index.js';
 import { clockTimestamp } from './tx-helpers.js';
 
@@ -63,7 +63,15 @@ export async function readMarketTradingFacts(
  * answer (ADR-0107 결정 5 '#179·#119'). The owners stay inside the walk (its self-trade rule).
  */
 export async function readPublicBook(executor: Reader, marketId: string): Promise<BookOrder[]> {
-  return (await readLiveBook(executor, marketId)).map((order) => ({
+  return publicOrders(executor, await readLiveBook(executor, marketId));
+}
+
+/** The public clock is the database's, including when the expiry worker is down (#424). */
+async function publicOrders(executor: Reader, raw: LiveBookOrder[]): Promise<BookOrder[]> {
+  const eligible = raw.some((row) => row.expiresAt !== undefined)
+    ? executableBookAt(raw, await clockTimestamp(executor))
+    : raw;
+  return eligible.map((order) => ({
     id: order.id,
     owner: { id: order.owner.id, human: order.owner.human },
     outcome: order.outcome,
@@ -84,16 +92,29 @@ export async function readPublicBookSnapshot(
   executor: Reader,
   marketId: string,
 ): Promise<{ book: BookOrder[]; risk: BotMatchSnapshot | null }> {
-  const book = await readPublicBook(executor, marketId);
-  if (!book.some((order) => !order.owner.human)) return { book, risk: null };
-  const snapshot = await readMarketMakerRiskSnapshot(executor, marketId, book);
+  const raw = await readLiveBook(executor, marketId);
+  if (!raw.some((order) => !order.owner.human))
+    return { book: await publicOrders(executor, raw), risk: null };
+  // Pending expiry still locks Coin or contracts. Validate every lock before removing elapsed
+  // bot orders from depth and price protection, just as the intake does.
+  const snapshot = await readMarketMakerRiskSnapshot(executor, marketId, raw);
   if (snapshot.kind === 'inconsistent')
     throw new Error('Market maker risk snapshot is inconsistent');
   // An exhausted bot stops participating before its separate cancellation can finish. Keep
   // the same ordering as intake: damaged assets still fail closed, then omit stopped liquidity.
   const runtime = await readMarketMakerRuntime(executor, marketId);
-  return snapshot.kind === 'ready' && runtime?.desiredEnabled !== false
-    ? { book, risk: { book: snapshot.book, limits: snapshot.limits } }
+  const book = await publicOrders(executor, raw);
+  return snapshot.kind === 'ready' &&
+    runtime?.desiredEnabled !== false &&
+    book.some((order) => !order.owner.human)
+    ? {
+        book,
+        risk: {
+          book: snapshot.book,
+          limits: snapshot.limits,
+          ...(book.length < raw.length ? { liveOrders: snapshot.liveOrders } : {}),
+        },
+      }
     : { book: book.filter((order) => order.owner.human), risk: null };
 }
 

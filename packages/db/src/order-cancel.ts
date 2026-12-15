@@ -5,11 +5,13 @@ import {
   orderRemainingLock,
   type OrderCancelReason,
 } from '@buddha/shared';
-import { and, asc, eq, inArray, or } from 'drizzle-orm';
-import { isHumanAccountTypeSql } from './account-types.js';
+import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm';
+import { isHumanAccountTypeSql, marketMakerAccountId } from './account-types.js';
 import type { Db } from './client.js';
 import { lockOrderHolders, releaseForOrder, type PositionRow } from './contracts.js';
 import { ledgerHeldMarketIds, ledgerHeldMarketSql } from './ledger-held-markets.js';
+import { requestMarketMakerRefresh } from './market-maker-runtime.js';
+import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { orderLockFactsOf, type OrderRow } from './orders.js';
 import { balances, ledgerAccounts, markets, orders, positions, user } from './schema/index.js';
 import { clockTimestamp, lockMarket, lockMarkets } from './tx-helpers.js';
@@ -73,7 +75,7 @@ export interface CancelTouched {
 }
 
 export type CancelOrderResult =
-  /** This call ended the order: its row as written. */
+  /** This call ended the order. A timed bot quote already due is written as expired (#424). */
   | { kind: 'cancelled'; order: OrderRow; touched: CancelTouched }
   /** The order had ended (filled, cancelled, expired, rejected): as it is, nothing written. */
   | { kind: 'ended'; order: OrderRow }
@@ -179,12 +181,14 @@ async function endOrders(
 ): Promise<{ ended: OrderRow[]; positions: PositionRow[] }> {
   const ended: OrderRow[] = [];
   const positions: PositionRow[] = [];
-  const set =
-    end.status === 'cancelled'
-      ? { status: end.status, cancelReason: end.reason, endedAt: at, updatedAt: at }
-      : { status: end.status, endedAt: at, updatedAt: at };
   for (const row of rows) {
     if (row.marketId !== marketId) throw new Error(`order ${row.id} is not of ${marketId}`);
+    // A pause or a quote change can take the market lock before the next tick. Its own end
+    // instant decides the status, even when the deadline passed while waiting for a holder.
+    const set =
+      end.status === 'cancelled' && (row.expiresAt === null || row.expiresAt > at)
+        ? { status: end.status, cancelReason: end.reason, endedAt: at, updatedAt: at }
+        : { status: 'expired' as const, endedAt: at, updatedAt: at };
     const lock = orderRemainingLock(orderLockFactsOf(row));
     const [written] = await tx
       .update(orders)
@@ -203,6 +207,51 @@ async function endOrders(
     ended.push(written);
   }
   return { ended, positions };
+}
+
+/**
+ * #424: unlike a market-close batch this ends only timed bot orders. Never trust the tick's
+ * snapshot for a write. Read again under the market lock, then take the holder lock before
+ * reading the clock. Already stamped deadlines survive subsequent release-setting changes.
+ */
+export async function expireDueBotOrders(tx: Tx, marketId: string): Promise<Date | null> {
+  await lockMarket(tx, marketId);
+  const [market] = await tx
+    .select({ status: markets.status })
+    .from(markets)
+    .where(eq(markets.id, marketId));
+  if (!market || (market.status !== 'open' && market.status !== 'paused')) return null;
+  if ((await ledgerHeldMarketIds(tx, [marketId])).has(marketId)) return null;
+  const bot = await marketMakerAccountId(tx);
+  if (!bot) return null;
+  const timed = await tx
+    .select()
+    .from(orders)
+    .where(
+      and(eq(orders.marketId, marketId), eq(orders.userId, bot), LIVE, isNotNull(orders.expiresAt)),
+    )
+    .orderBy(asc(orders.arrivalSeq));
+  if (!timed.length) return null;
+  await lockOrderHolders(tx, marketId, [bot]);
+  const at = await clockTimestamp(tx);
+  const due = timed.filter((order) => order.expiresAt !== null && order.expiresAt <= at);
+  if (!due.length) return null;
+  // A single release may fit a damaged balance while leaving other live orders unbacked.
+  // Reconcile the entire book against the locked assets before releasing even one remainder.
+  const snapshot = await readMarketMakerRiskSnapshot(tx, marketId);
+  if (snapshot.kind !== 'ready') throw new Error(`Cannot expire MM orders: ${snapshot.reason}`);
+  await endOrders(tx, marketId, due, { status: 'expired' }, at);
+  return at;
+}
+
+/** The tick can enqueue after commit. A missed enqueue is covered by the durable generation. */
+export async function expireBotOrders(db: Db, marketId: string) {
+  return db.transaction(async (tx) => {
+    const expiredAt = await expireDueBotOrders(tx, marketId);
+    if (!expiredAt) return null;
+    const runtime = await requestMarketMakerRefresh(tx, marketId);
+    return { expiredAt, generation: runtime?.generation ?? null };
+  });
 }
 
 /** The people's rows of `positions`, the last write of each row kept (one `user` read). */

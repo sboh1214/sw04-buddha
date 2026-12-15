@@ -111,6 +111,7 @@ const CONCENTRATION_ITEM = [
   '마켓메이커 보유 집중도 상위 인원',
   '명',
 ] as const;
+const BOT_ORDER_TTL_KEY = 'realtime.bot_order_ttl_seconds';
 
 const TRADING_ANOMALY_KEYS = [
   'trading_anomaly.pair_min_fills',
@@ -167,6 +168,7 @@ const SHIPPED_KEYS = [
   ...SUPPLY_CAP_ITEMS.map(([key]) => key),
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
+  BOT_ORDER_TTL_KEY,
   ...TRADING_ANOMALY_KEYS,
   ...PRICE_ALERT_ITEMS.map(([key]) => key),
   ...RETENTION_ITEMS.map(([key]) => key),
@@ -198,14 +200,22 @@ async function expectForbidden(response: APIResponse): Promise<void> {
 }
 
 test.describe('출시 설정 (#170)', () => {
-  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·공급 상한 표준값 둘·집중도 인원·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
+  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·공급 상한 표준값 둘·집중도 인원·봇 주문 유효기간·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
     page,
     admin,
   }) => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(41);
+    expect(SHIPPED_KEYS).toHaveLength(42);
+    const ttl = items.find((entry) => entry.key === BOT_ORDER_TTL_KEY);
+    expect(ttl).toMatchObject({
+      label: '봇 주문 유효기간',
+      unit: '초',
+      valueSchema: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
+      approval: { group: 'bot_operation', reduce: 'lower' },
+    });
+    expect(ttl?.description).toContain('승인됨일 때만');
     for (const [key, label] of SUPPLY_CAP_ITEMS) {
       const item = items.find((entry) => entry.key === key);
       expect(item, key).toMatchObject({ key, label, unit: '계약' });

@@ -10,6 +10,7 @@
 import { schema } from '@buddha/db';
 import { completeOnboarding, createMarket } from '@buddha/db/test';
 import {
+  BOT_ORDER_TTL_SECONDS_SETTING,
   CONSENT_RECORDS_RETENTION_SETTING,
   DISPUTE_WINDOW_SETTING,
   JSONB_LONE_SURROGATE_MESSAGE,
@@ -761,14 +762,14 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       MARKET_MAKER_HALT_AT_BP_SETTING.key,
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
       MARKET_MAKER_CONCENTRATION_TOP_N_SETTING.key,
+      BOT_ORDER_TTL_SECONDS_SETTING.key,
       ...Object.values(TRADING_ANOMALY_SETTINGS).map(({ key }) => key),
       PRICE_ALERT_SETTINGS.thresholdPp.key,
       PRICE_ALERT_SETTINGS.intervalHours.key,
       ...retention.map((definition) => definition.key),
     ]);
-    // 41 items (#146, ADR-0183: the two price-alert settings after the launch's 37; #411,
-    // ADR-0235: the two supply caps' standard values).
-    expect(RELEASE_SETTINGS.size).toBe(41);
+    // 37 at launch + two price-alert settings (#146), two supply caps (#411), bot order TTL (#424).
+    expect(RELEASE_SETTINGS.size).toBe(42);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -982,6 +983,21 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           type: 'integer',
           minimum: 1,
           maximum: Number.MAX_SAFE_INTEGER,
+        }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      },
+      {
+        key: 'realtime.bot_order_ttl_seconds',
+        label: '봇 주문 유효기간',
+        unit: '초',
+        description: BOT_ORDER_TTL_SECONDS_SETTING.description,
+        valueSchema: expect.objectContaining({
+          type: 'integer',
+          minimum: 1,
+          maximum: 2_147_483_647,
         }) as unknown,
         status: 'undecided',
         value: null,

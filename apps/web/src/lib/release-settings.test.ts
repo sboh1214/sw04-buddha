@@ -458,10 +458,11 @@ describe('releaseSettingApprovalSummary (#331)', () => {
     expect(summary('market.dispute_window')).toBe(copy.adminReleaseSettingRuleDisputeWindow);
     expect(summary('market.lead_close_gap')).toBe(copy.adminReleaseSettingRuleNoDirection);
     expect(summary('market_maker.halt_at_bp')).toBe(copy.adminReleaseSettingRuleStage);
-    // 봇 운영 (#411, M15-Q7): one admin with a reason, either way, whatever its '줄이는 방향'.
+    // 봇 운영 (#411, #424, M15-Q7): one admin with a reason, either way.
     for (const key of [
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
+      'realtime.bot_order_ttl_seconds',
     ])
       expect(summary(key)).toBe(copy.adminReleaseSettingRuleBotOperation);
     // Every basis has its sentence.

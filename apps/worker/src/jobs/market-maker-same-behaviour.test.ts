@@ -64,24 +64,31 @@ import { refreshMarketMaker } from './market-maker.js';
  * the status at which its rule takes effect (승인됨 unless the rule applies at any status). Each PR
  * that registers one adds it here.
  */
-const M15_KEY_VALUES: readonly {
+type KeyValue = {
   key: string;
   value: unknown;
   status?: Exclude<ReleaseSettingStatus, 'undecided'>;
-}[] = [
+};
+const SUPPLY_CAP_VALUES: readonly KeyValue[] = [
   // #411 (ADR-0235): the supply caps' standard values, N07 §5.3's 20 and 100. A marked version
   // records them at any status but 미정, so the weakest one is set.
   { key: 'market_maker.default_supply_increase_cap', value: 20, status: 'test' },
   { key: 'market_maker.default_supply_decrease_cap', value: 100, status: 'test' },
 ];
+const BOT_TTL = { key: 'realtime.bot_order_ttl_seconds', value: 10, status: 'approved' } as const;
+const M15_KEY_VALUES: readonly KeyValue[] = [
+  ...SUPPLY_CAP_VALUES,
+  // #424 (ADR-0215 I-6): an unmarked market ignores even an approved order lifetime.
+  BOT_TTL,
+];
 
 /** The market and settings of each variant; every one must replay the golden trace. */
 const VARIANTS = [
-  { name: '표시 없음 · M15 키 미정', m15Rules: false, setKeys: false },
-  { name: 'M15 표시 · M15 키 미정', m15Rules: true, setKeys: false },
-  { name: '표시 없음 · M15 키 값 있음', m15Rules: false, setKeys: true },
+  { name: '표시 없음 · M15 키 미정', m15Rules: false, settings: [] },
+  { name: 'M15 표시 · M15 키 미정', m15Rules: true, settings: [] },
+  { name: '표시 없음 · M15 키 값 있음', m15Rules: false, settings: M15_KEY_VALUES },
 ] as const;
-type Variant = { readonly name: string; readonly m15Rules: boolean; readonly setKeys: boolean };
+type Variant = { readonly m15Rules: boolean; readonly settings: readonly KeyValue[] };
 
 const GOLDEN_URL = new URL('./market-maker-same-behaviour.golden.json', import.meta.url);
 /**
@@ -244,10 +251,8 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
     variant: Variant,
     onStep?: (snapshot: Snapshot) => void,
   ): Promise<Trace> {
-    if (variant.setKeys) {
-      for (const { key, value, status = 'approved' } of M15_KEY_VALUES)
-        await setReleaseSetting(t.db, { adminId, key, value, status });
-    }
+    for (const { key, value, status = 'approved' } of variant.settings)
+      await setReleaseSetting(t.db, { adminId, key, value, status });
     const members: string[] = [];
     for (let i = 0; i < 2; i++)
       members.push((await createUser(t.db, { balanceCoin: WALLET_COIN })).user.id);
@@ -345,9 +350,41 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
     expect(steps).toEqual(golden!.scenarios[name]);
   });
 
+  // A short golden trace alone cannot tell whether a resting quote has an expiry. Check the
+  // stored times after the opening cycle, without sleeping or comparing clocks (#424).
+  it.each([
+    { m15Rules: false, status: 'approved', timed: false },
+    { m15Rules: true, status: 'undecided', timed: false },
+    { m15Rules: true, status: 'proposal', timed: false },
+    { m15Rules: true, status: 'test', timed: false },
+    { m15Rules: true, status: 'approved', timed: true },
+  ] as const)(
+    'times new bot orders only with both gates — M15 $m15Rules, $status',
+    async ({ m15Rules, status, timed }) => {
+      if (status !== 'undecided') await setReleaseSetting(t.db, { ...BOT_TTL, status, adminId });
+      const { market } = await createOpenedMarket(t.db, {
+        liquiditySettings: SETTINGS,
+        priceProtectionTicks: PROTECTION_TICKS,
+        m15Rules,
+      });
+      await refreshMarketMaker(t.db, market.id, publish, enqueue, logger);
+      const quotes = await t.db
+        .select()
+        .from(schema.orders)
+        .where(eq(schema.orders.marketId, market.id));
+      expect(quotes.length).toBeGreaterThan(0);
+      for (const order of quotes) {
+        expect(order.status).toBe('open');
+        expect(order.expiresAt).toEqual(
+          timed ? new Date(order.createdAt.getTime() + 10_000) : null,
+        );
+      }
+    },
+  );
+
   /*
    * #411 (ADR-0235): the caps' own behaviour on a marked market whose version took the standard
-   * values (M15_KEY_VALUES' 20 and 100) — not the golden. Through the same members' buys, at every
+   * values (SUPPLY_CAP_VALUES' 20 and 100), with no expiry clock. At every
    * step each side of the bot's live book holds at most 20 risk-increasing and 100 risk-decreasing
    * contracts (`sideSupply`; the cycle leaves no cancel pending), and the plan leaves the version's
    * 호가 단계 (5) and 기본 물량 (20) behind somewhere: a side past 20 contracts or 5 prices.
@@ -361,7 +398,7 @@ describe.skipIf(!hasTestDb())('the bot order plan equals the pre-#410 plan (ADR-
       let widest = { contracts: 0, prices: 0 };
       const steps = await trace(
         SCENARIOS[name]!,
-        { name: 'M15 표시 · 공급 상한', m15Rules: true, setKeys: true },
+        { m15Rules: true, settings: SUPPLY_CAP_VALUES },
         (snapshot) => {
           const supply = sideSupply(snapshot.book, snapshot.liveOrders, CONTRACT_TERMS);
           for (const side of ['yesBids', 'noBids'] as const) {

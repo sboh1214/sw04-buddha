@@ -20,9 +20,9 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime, recordMarketMakerRun } from './market-maker-runtime.js';
-import { readMarketMakerStageSettings } from './market-maker-settings.js';
+import { readBotOrderTtlSeconds, readMarketMakerStageSettings } from './market-maker-settings.js';
 import { createNotifications, notifiedUserIds } from './notifications.js';
-import { cancelOrder } from './order-cancel.js';
+import { cancelOrder, expireDueBotOrders } from './order-cancel.js';
 import {
   placeOrder,
   readLiveBook,
@@ -118,6 +118,7 @@ export async function runMarketMakerCycle(
   try {
     const placed: Extract<PlaceOrderResult, { kind: 'placed' }>[] = [];
     const cancelledOrderIds: string[] = [];
+    let expired = false;
     let burnedQty = 0;
     let configVersion = runtime.lastConfigVersion;
     // Every exit awaits this promise inside the try: a failed run-record INSERT must retain
@@ -160,7 +161,7 @@ export async function runMarketMakerCycle(
         orders: placed,
         cancelledOrderIds,
         burnedQty,
-        bookChanged: cancelledOrderIds.length > 0 || placed.some(placeOrderChangedBook),
+        bookChanged: expired || cancelledOrderIds.length > 0 || placed.some(placeOrderChangedBook),
         nextGeneration:
           recorded.runtime.generation > context.generation ? recorded.runtime.generation : null,
         notifiedUserIds: notifiedUserIds(notified),
@@ -189,12 +190,21 @@ export async function runMarketMakerCycle(
     await lockOrderHolders(tx, marketId, [ownerId, ...book.map((o) => o.owner.id)]);
     const at = await clockTimestamp(tx);
     if (market.closeAt.getTime() <= at.getTime()) return await finish('waiting', 'close_passed');
+    // A dirty generation can beat the tick. Expire before diffing, or an unchanged level would
+    // keep its dead order and a changed one could be recorded as an owner cancellation instead.
+    if (book.some((order) => order.expiresAt !== undefined && order.expiresAt <= at)) {
+      expired = (await expireDueBotOrders(tx, marketId)) !== null;
+      book = await readLiveBook(tx, marketId);
+      snapshot = await readMarketMakerRiskSnapshot(tx, marketId, book);
+      if (snapshot.kind !== 'ready') throw new Error('MM expiry left invalid assets');
+    }
     burnedQty = await burnAvailableMarketMakerPairs(tx, marketId, `cycle:${randomUUID()}`);
     const cancel = async (ids: readonly string[]) => {
       for (const orderId of ids) {
         const result = await cancelOrder(tx, { ownerId, orderId, reason: 'by_owner' });
         if (result.kind !== 'cancelled') throw new Error(`MM quote cancel failed: ${result.kind}`);
-        cancelledOrderIds.push(orderId);
+        if (result.order.status === 'expired') expired = true;
+        else cancelledOrderIds.push(orderId);
       }
     };
     if (!runtime.desiredEnabled || market.status === 'paused' || stages.kind !== 'ready') {
@@ -213,6 +223,16 @@ export async function runMarketMakerCycle(
     // The intake switch preserves resting orders by its existing policy. It forbids new posts;
     // it is not an implicit bot-stop command or a reason to pull the old book.
     if (!isOrderIntakeOpen(accepting)) return await finish('waiting', 'intake_closed');
+    const botOrderTtlSeconds = runsM15Rules(config)
+      ? await readBotOrderTtlSeconds(tx, registry)
+      : null;
+    // On first activation, replace untimed quotes even when their price and size are unchanged.
+    // Never extend a deadline by turning the setting off.
+    if (botOrderTtlSeconds !== null) {
+      await cancel(
+        book.filter((o) => o.owner.id === ownerId && o.expiresAt === undefined).map((o) => o.id),
+      );
+    }
     snapshot = await readMarketMakerRiskSnapshot(tx, marketId);
     if (snapshot.kind !== 'ready') throw new Error('MM assets changed under its market lock');
     // The one plan of the cycle (#410, ADR-0232): an M15 rule applies only to a market whose
@@ -251,7 +271,7 @@ export async function runMarketMakerCycle(
           qty: order.qty,
           budgetCoin: null,
         },
-        { registry },
+        { registry, botOrderTtlSeconds },
       );
       if (result.kind === 'bot_risk_rejected') {
         refused.add(order.outcome);

@@ -7,6 +7,7 @@ import {
   disputeDeadlineOf,
 } from './market-judgement.js';
 import {
+  BOT_ORDER_TTL_SECONDS_SETTING,
   DISPUTE_WINDOW_SETTING,
   EXPIRED_SESSIONS_RETENTION_SETTING,
   JSONB_LONE_SURROGATE_MESSAGE,
@@ -158,6 +159,7 @@ describe('release settings registry', () => {
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
       'market_maker.concentration_top_n',
+      'realtime.bot_order_ttl_seconds',
       'trading_anomaly.pair_min_fills',
       'trading_anomaly.pair_window_seconds',
       'trading_anomaly.pair_lookback_seconds',
@@ -208,6 +210,21 @@ describe('release settings registry', () => {
       PRICE_ALERT_THRESHOLD_SETTING,
       PRICE_ALERT_INTERVAL_SETTING,
     ]);
+  });
+
+  it('takes whole seconds for bot order expiry with no implicit ten-second default (#424)', () => {
+    const definition = BOT_ORDER_TTL_SECONDS_SETTING;
+    expect(RELEASE_SETTINGS.get('realtime.bot_order_ttl_seconds')).toBe(definition);
+    expect(definition).toMatchObject({ label: '봇 주문 유효기간', unit: '초' });
+    expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toEqual({
+      key: definition.key,
+      status: 'undecided',
+      value: null,
+    });
+    for (const value of [1, 10, 2_147_483_647])
+      expect(definition.schema.safeParse(value).success, String(value)).toBe(true);
+    for (const value of [-1, 0, 1.5, '10', null, 2_147_483_648])
+      expect(definition.schema.safeParse(value).success, String(value)).toBe(false);
   });
 
   it('takes the price alerts’ threshold in whole %p, 1 to 98, and the re-alert interval in whole hours, 1 to 24 (#146, 146-4, 146-13)', () => {
@@ -734,13 +751,16 @@ describe('release settings registry', () => {
       // #411 (ADR-0235): read only when a marked version is saved; 미정 → no caps, today's plan.
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
+      // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
+      'realtime.bot_order_ttl_seconds',
     ];
     expect(
       [...RELEASE_SETTINGS.keys()].filter((key) => !REGISTERED_BEFORE_M15_RULES.includes(key)),
     ).toEqual([...M15_KEEPS_TODAY]);
-    expect(Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key)).toEqual([
-      ...M15_KEEPS_TODAY,
-    ]);
+    expect([
+      ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
+      BOT_ORDER_TTL_SECONDS_SETTING.key,
+    ]).toEqual(M15_KEEPS_TODAY);
     // Of the keys before it, the market maker ones other than the three keep today's behaviour
     // too: the six liquidity suggestions fill only an empty form (#72) and the concentration is
     // an observation (#182).

@@ -242,6 +242,7 @@ export {
   cancelLockedOrders,
   cancelledMarketIds,
   cancelOrder,
+  expireBotOrders,
   expireLockedOrders,
   lockAccountOrders,
   lockMarketOrders,

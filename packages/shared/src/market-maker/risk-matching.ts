@@ -26,6 +26,7 @@ import {
   type BotOrder,
   type BotOrderCheck,
   type ByResult,
+  type LiveBotOrder,
   type LossLimits,
 } from './risk.js';
 
@@ -33,6 +34,8 @@ import {
 export interface BotMatchSnapshot {
   readonly book: BotBook;
   readonly limits: LossLimits;
+  /** All locked bot remainders, including quotes already excluded from matching (#424). */
+  readonly liveOrders?: readonly LiveBotOrder[];
 }
 
 /** Internal only: cancel this remainder after its optional fill, in matcher encounter order. */
@@ -98,6 +101,13 @@ class BotProjection implements BotMatchRiskPolicy {
       const botOrder = asBotOrder(order);
       this.orders.set(order.id, botOrder);
       this.addReservation(botOrder, 1n);
+    }
+    // A deadline removes the price immediately. Until the expiry transaction returns the
+    // lock, the missing order still consumes Coin, contracts and the reserved-loss allowance.
+    for (const order of snapshot.liveOrders ?? []) {
+      if (this.orders.has(order.id)) continue;
+      this.orders.set(order.id, order);
+      this.addReservation(order, 1n);
     }
   }
 

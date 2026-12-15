@@ -23,6 +23,7 @@ import {
   type CheckTickCheck,
   type CheckTickReport,
 } from './check-tick.js';
+import { createCheckTickChecks } from './checks.js';
 
 /*
  * #416 AC2 (ADR-0234 결정 9): on test data shaped like production — 547 OPEN markets (ADR-0214),
@@ -30,7 +31,7 @@ import {
  * 안전 간격 1 — ADR-0171) and the risk stages' 70%·90%·50% as test values, and quoted once by the
  * worker's own cycle, so every market has its runtime, its allocation and its resting bot orders —
  * one tick (the set's reads and the checks) finishes within a second. TICKS ticks run back to back
- * with representative read-only checks — the set alone, then with the bot orders loaded — on a
+ * with a read-only check of the set alone, then with the registered checks (#424) — on a
  * pool built as main.ts builds the tick's. About 25 seconds here, most of it the openings, so it
  * runs in CI with the rest. CHECK_TICK_LOAD_REPORT (a file path; vitest run directly — turbo's
  * strict env drops it) writes the measurement there.
@@ -138,24 +139,12 @@ describe.skipIf(!hasTestDb())('the check tick at 547 markets (#416 AC2)', () => 
     return result;
   }
 
-  // Read-only checks of the kind #419/#421/#424 will register: each walks the whole set.
+  // Representative check of the market set alone, without an order read.
   let seen = 0;
   const marketsCheck: CheckTickCheck = {
     name: 'markets',
     run: ({ markets, now }) => {
       seen = markets.filter((m) => m.closeAt > now && m.runtime.desiredEnabled).length;
-      return Promise.resolve();
-    },
-  };
-  let old = -1;
-  const botOrdersCheck: CheckTickCheck = {
-    name: 'bot-orders',
-    botOrders: true,
-    run: ({ markets, now }) => {
-      old = 0;
-      for (const market of markets)
-        for (const order of market.botOrders ?? [])
-          if (order.createdAt.getTime() < now.getTime() - 10_000) old++;
       return Promise.resolve();
     },
   };
@@ -165,11 +154,15 @@ describe.skipIf(!hasTestDb())('the check tick at 547 markets (#416 AC2)', () => 
     expect(seen).toBe(MARKETS);
   }, 300_000);
 
-  it('and with the bot’s live orders loaded too', async () => {
-    const result = await measure([marketsCheck, botOrdersCheck]);
+  it('and with the registered checks on 547 unmarked markets (#424)', async () => {
+    const publish = vi.fn<Publish>().mockResolvedValue(undefined);
+    const enqueueMarketMaker = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    const checks = createCheckTickChecks({ publish, enqueueMarketMaker });
+    const result = await measure([marketsCheck, ...checks]);
     measured.setWithBotOrders = result;
     // C5's five levels a side: the opening quotes put resting bids on both outcomes.
     expect(result.botOrders).toBeGreaterThanOrEqual(MARKETS * 2);
-    expect(old).toBeGreaterThanOrEqual(0);
+    expect(publish).not.toHaveBeenCalled();
+    expect(enqueueMarketMaker).not.toHaveBeenCalled();
   }, 300_000);
 });
