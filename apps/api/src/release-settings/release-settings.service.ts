@@ -386,6 +386,18 @@ export class ReleaseSettingsService {
         await this.currentAdmin(tx, adminId);
         throw approvalNotAllowed(refusal);
       }
+      // Reject an obsolete confirmation before stopping supply across
+      // markets. A matching preview still requires the locked check below.
+      if (
+        timed &&
+        (payload.expectedUpdatedAt === undefined ||
+          this.isStale(definition, payload, await this.rows(tx, [payload.key])))
+      ) {
+        await this.currentAdmin(tx, adminId);
+        if (!(await this.isOpenAdmin(tx, request.requestedBy)))
+          throw releaseSettingNotAllowed('requester_ineligible');
+        throw releaseSettingNotAllowed('stale');
+      }
       const locked = timed ? await lockMakerTimingMarkets(tx) : null;
       await this.currentAdmin(tx, adminId);
       const states = await this.lockAndRead(tx, definition);

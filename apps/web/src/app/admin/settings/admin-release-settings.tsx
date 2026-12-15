@@ -38,6 +38,7 @@ import {
   useReleaseSettings,
   useRetractReleaseSettingChange,
 } from '@/hooks/use-admin-release-settings';
+import { MakerControlOffline } from '@/hooks/use-market-maker-controls';
 import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { nicknameShown } from '@/lib/account-closure';
 import {
@@ -296,7 +297,7 @@ function ChangeDialog({
   items: readonly ReleaseSetting[];
   onClose: () => void;
 }) {
-  const change = useChangeReleaseSetting();
+  const change = useChangeReleaseSetting(item.key);
   const operatorId = useOperatorId();
   const schema = useMemo(() => releaseSettingFormSchema(item.valueSchema), [item.valueSchema]);
   const input = releaseSettingValueInput(item.valueSchema);
@@ -335,6 +336,10 @@ function ChangeDialog({
           onClose();
         },
         onError: (error) => {
+          if (error instanceof MakerControlOffline) {
+            toaster.create({ type: 'error', title: copy.makerControlOffline });
+            return;
+          }
           const refusal = releaseSettingChangeRefusal(error);
           if ('field' in refusal) {
             setError(refusal.field, { message: refusal.message });
@@ -725,7 +730,7 @@ function ChangeRequests() {
  * (`useHeldForOperator`, ADR-0091/0092): a reason typed for A is never sent as B's.
  */
 function RequestRow({ request }: { request: ReleaseSettingChangeRequest }) {
-  const decide = useDecideReleaseSettingChange();
+  const decide = useDecideReleaseSettingChange(request.key);
   const retract = useRetractReleaseSettingChange();
   const operatorId = useOperatorId();
   const actions = changeRequestActions(request, operatorId);
@@ -735,6 +740,10 @@ function RequestRow({ request }: { request: ReleaseSettingChangeRequest }) {
   const loading = decide.isPending || retract.isPending;
 
   const onError = (error: unknown) => {
+    if (error instanceof MakerControlOffline) {
+      toaster.create({ type: 'error', title: copy.makerControlOffline });
+      return;
+    }
     const outcome = releaseSettingRequestFailure(error);
     if ('field' in outcome) setReasonError(outcome.message);
     else toaster.create({ type: 'error', title: outcome.message });
