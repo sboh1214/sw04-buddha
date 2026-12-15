@@ -66,10 +66,14 @@ export async function readPublicBook(executor: Reader, marketId: string): Promis
   return publicOrders(executor, await readLiveBook(executor, marketId));
 }
 
-/** The public clock is the database's, including when the expiry worker is down (#424). */
-async function publicOrders(executor: Reader, raw: LiveBookOrder[]): Promise<BookOrder[]> {
+/** Use the market gate's instant. Only a standalone read needs its own DB clock (#424). */
+async function publicOrders(
+  executor: Reader,
+  raw: LiveBookOrder[],
+  asOf?: Date,
+): Promise<BookOrder[]> {
   const eligible = raw.some((row) => row.expiresAt !== undefined)
-    ? executableBookAt(raw, await clockTimestamp(executor))
+    ? executableBookAt(raw, asOf ?? (await clockTimestamp(executor)))
     : raw;
   return eligible.map((order) => ({
     id: order.id,
@@ -91,10 +95,12 @@ async function publicOrders(executor: Reader, raw: LiveBookOrder[]): Promise<Boo
 export async function readPublicBookSnapshot(
   executor: Reader,
   marketId: string,
+  /** readMarketTradingFacts().now, so close and expiry cannot straddle a clock boundary. */
+  asOf?: Date,
 ): Promise<{ book: BookOrder[]; risk: BotMatchSnapshot | null }> {
   const raw = await readLiveBook(executor, marketId);
   if (!raw.some((order) => !order.owner.human))
-    return { book: await publicOrders(executor, raw), risk: null };
+    return { book: await publicOrders(executor, raw, asOf), risk: null };
   // Pending expiry still locks Coin or contracts. Validate every lock before removing elapsed
   // bot orders from depth and price protection, just as the intake does.
   const snapshot = await readMarketMakerRiskSnapshot(executor, marketId, raw);
@@ -103,7 +109,7 @@ export async function readPublicBookSnapshot(
   // An exhausted bot stops participating before its separate cancellation can finish. Keep
   // the same ordering as intake: damaged assets still fail closed, then omit stopped liquidity.
   const runtime = await readMarketMakerRuntime(executor, marketId);
-  const book = await publicOrders(executor, raw);
+  const book = await publicOrders(executor, raw, asOf);
   return snapshot.kind === 'ready' &&
     runtime?.desiredEnabled !== false &&
     book.some((order) => !order.owner.human)

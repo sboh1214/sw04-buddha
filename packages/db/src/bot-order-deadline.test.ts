@@ -235,6 +235,26 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
     });
   });
 
+  it('uses the gate clock for both market close and quote expiry within one snapshot', async () => {
+    const { marketId, bot } = await setup();
+    await ttl(1);
+    const quote = await placed({ marketId, ownerId: bot, ...bid });
+    await t.db.transaction(
+      async (tx) => {
+        const facts = (await readMarketTradingFacts(tx, marketId))!;
+        const deadline = quote.expiresAt!;
+        expect(facts.now.getTime()).toBeLessThan(deadline.getTime());
+        await new Promise((resolve) =>
+          setTimeout(resolve, deadline.getTime() - facts.now.getTime() + 10),
+        );
+        expect((await readPublicBookSnapshot(tx, marketId, facts.now)).book).toHaveLength(1);
+        expect((await readPublicBookSnapshot(tx, marketId, deadline)).book).toEqual([]);
+        expect(await readPublicBook(tx, marketId)).toEqual([]);
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  });
+
   it('uses the first eligible quote after a balance wait past expiry, even with no tick or worker', async () => {
     const { marketId, bot } = await setup();
     const maker = await member();
@@ -271,7 +291,7 @@ describe.skipIf(!hasTestDb())('bot order deadline at intake and on the public bo
     await t.db.transaction(
       async (tx) => {
         const facts = (await readMarketTradingFacts(tx, marketId))!;
-        const { book, risk } = await readPublicBookSnapshot(tx, marketId);
+        const { book, risk } = await readPublicBookSnapshot(tx, marketId, facts.now);
         expect(book.map((o) => o.id)).toEqual([next.id, fresh.id]);
         expect(bookDepth(book, risk)[0]!.asks).toEqual([
           { priceCoin: 60, qty: 2 },
