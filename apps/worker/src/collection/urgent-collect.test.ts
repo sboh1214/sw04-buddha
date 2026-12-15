@@ -263,6 +263,108 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
   });
 
+  it('uses a changed canonical feed observation without fetching the article or sending its new body', async () => {
+    const source = await add('first.go.kr', await enable());
+    const link = 'https://first.go.kr/release/0';
+    const before = await collect('link', link);
+    expect(before.issueIds).toHaveLength(1);
+    const changed = feed(source.feedUrl!);
+    changed.text = changed.text.replace('HBM technology', 'changed feed copy');
+    plain.mockClear().mockResolvedValueOnce(changed).mockRejectedValue(new Error('no page'));
+    const intake = vi.spyOn(triage, 'triageItem');
+    const draft = vi.spyOn(generation, 'runIssueDraft');
+    const current = await collect('link', link + '?utm_source=operator');
+    expect(current.issueIds).toEqual(before.issueIds);
+    expect(current.reasons?.get(before.issueIds[0]!) ?? current.reason).toBe('not_approved');
+    expect(plain).toHaveBeenCalledExactlyOnceWith(source.feedUrl, source.domain);
+    expect(intake).not.toHaveBeenCalled();
+    expect(draft).not.toHaveBeenCalled();
+    expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
+  });
+
+  it('attaches an unassigned overnight archive locally without borrowing the admin page body', async () => {
+    const source = await add('first.go.kr', await enable());
+    await t.db
+      .update(schema.allowedSources)
+      .set({ nightCollection: true })
+      .where(eq(schema.allowedSources.id, source.id));
+    vi.mocked(Date.now).mockReturnValue(at('02:00'));
+    const tick = await runScheduledCollection(t.db, new Date(at('02:00')));
+    expect(tick).toMatchObject({ mode: 'archive', succeeded: 1 });
+    expect(await t.db.select().from(schema.issueEvidence)).toEqual([]);
+    const link = 'https://first.go.kr/release/0';
+    const result = await collect('link', link);
+    expect(result.issueIds).toHaveLength(1);
+    expect(result.reason).toBe('not_approved');
+    expect(plain).toHaveBeenLastCalledWith(link);
+    expect(await readIssueQueue(t.db)).toMatchObject([
+      {
+        id: result.issueIds[0],
+        urgent: true,
+        reports: 1,
+        independent: 1,
+        evidence: [{ sourceName: source.name, classification: 'skipped_no_body' }],
+      },
+    ]);
+    expect(await t.db.select().from(schema.issueEvidence)).toMatchObject([
+      { approvalId: null, runId: null },
+    ]);
+    expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+  });
+
+  it('does not mark an existing issue urgent if the manual fetch outlives the request', async () => {
+    await add('first.go.kr', await enable());
+    const link = 'https://first.go.kr/release/0';
+    await collect('link', link);
+    expect(await readIssueQueue(t.db)).toMatchObject([{ urgent: false }]);
+    vi.mocked(Date.now).mockReturnValue(at('02:00'));
+    let active = true;
+    plain.mockImplementationOnce((address) => {
+      active = false;
+      return Promise.resolve(page(address));
+    });
+    const result = await collect('link', link, () => active);
+    expect(result).toEqual({ issueIds: [], reason: 'expired' });
+    expect(plain).toHaveBeenLastCalledWith(link);
+    expect(await readIssueQueue(t.db)).toMatchObject([{ urgent: false }]);
+    expect(await t.db.select().from(schema.collectionObservations)).toHaveLength(2);
+  });
+
+  it('retains the first issue and its reason if a later triage throws', async () => {
+    await add('first.go.kr');
+    plain.mockImplementation((address) => Promise.resolve(feed(address, 2)));
+    const original = triage.triageItem;
+    vi.spyOn(triage, 'triageItem')
+      .mockImplementationOnce(original)
+      .mockRejectedValueOnce(new Error('sensitive article'));
+    const result = await collect('keyword', 'HBM');
+    const [issue] = await readIssueQueue(t.db);
+    expect(result).toEqual({
+      issueIds: [issue!.id],
+      reason: 'collection_failed',
+      reasons: new Map([[issue!.id, 'not_approved']]),
+    });
+  });
+
+  it('keeps all matched issues and the committed draft when settling the next draft throws', async () => {
+    const admin = await enable();
+    await add('first.go.kr', admin);
+    await add('second.go.kr', admin);
+    plain.mockImplementation((address) => Promise.resolve(feed(address, 2)));
+    const original = generation.runIssueDraft;
+    const drafts = vi
+      .spyOn(generation, 'runIssueDraft')
+      .mockImplementationOnce(original)
+      .mockRejectedValueOnce(new Error('sensitive provider error'));
+    const result = await collect('keyword', 'HBM');
+    expect(drafts).toHaveBeenCalledTimes(2);
+    const issues = await readIssueQueue(t.db);
+    expect(issues).toHaveLength(2);
+    expect(result.issueIds.sort()).toEqual(issues.map((issue) => issue.id).sort());
+    expect(result.reason).toBe('collection_failed');
+    expect(issues.filter(({ generatedMarketId }) => generatedMarketId)).toHaveLength(1);
+  });
+
   it('resolves a keyword match from a second feed without using that feed’s grant for the original article', async () => {
     const adminId = await enable();
     const owner = await add('first.go.kr');

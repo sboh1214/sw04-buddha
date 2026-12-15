@@ -69,8 +69,11 @@ export function urgentPollDelay(requests?: UrgentIssueRequest[]) {
 
 /** A submission can cancel the first history read. In that case the first
  * successful read may already show a completed job, with no poll to follow. */
-export function urgentCompletionTracker() {
-  let seen: Set<string> | undefined;
+export function urgentCompletionTracker(detail?: AdminIssueDetail) {
+  // The detail lists completed matches only. A request may have finished
+  // between that snapshot and the operator's first receipt read.
+  const issueId = detail?.issue.id;
+  let seen = detail && new Set(detail.requests.map(({ id }) => id));
   return {
     submitting() {
       seen ??= new Set();
@@ -79,6 +82,7 @@ export function urgentCompletionTracker() {
       const previous = seen;
       const completed = requests
         .filter(({ status }) => status === 'finished' || status === 'failed')
+        .filter(({ results }) => !issueId || results.some((row) => row.issueId === issueId))
         .map(({ id }) => id);
       seen = new Set(completed);
       return previous !== undefined && completed.some((id) => !previous.has(id));

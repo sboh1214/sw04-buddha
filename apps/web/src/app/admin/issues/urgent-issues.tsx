@@ -15,7 +15,11 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
-import { createUrgentIssueBodySchema, type UrgentIssueRequest } from '@buddha/shared';
+import {
+  createUrgentIssueBodySchema,
+  type AdminIssueDetail,
+  type UrgentIssueRequest,
+} from '@buddha/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import NextLink from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -28,6 +32,7 @@ import { useSessionChanged } from '@/hooks/use-session-changed';
 import {
   URGENT_REASON_LABEL,
   URGENT_STATUS_LABEL,
+  issueDetailKey,
   issueDetailPath,
   issueFailure,
   issueQueueKey,
@@ -39,7 +44,7 @@ import { api, isApiError, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { marketReviewScreenPath } from '@/lib/market-review';
 
-export function UrgentHistory({
+function UrgentHistory({
   requests,
   issueId,
 }: {
@@ -103,7 +108,9 @@ export function UrgentHistory({
   );
 }
 
-export function UrgentIssues({ operatorId, offset }: { operatorId: string; offset: number }) {
+// Only the operator's receipt list exposes queued/running work. The issue
+// history gets its first row when a worker commits the result and finishes.
+function useUrgentReceipts(operatorId: string, offset: number, detail?: AdminIssueDetail) {
   const client = useQueryClient();
   const key = urgentIssuesKey(operatorId);
   const recent = useQuery({
@@ -115,21 +122,49 @@ export function UrgentIssues({ operatorId, offset }: { operatorId: string; offse
     refetchInterval: ({ state }) =>
       state.status === 'error' ? false : urgentPollDelay(state.data?.requests),
   });
-  // Refresh the visible queue once per completion, including requests that
-  // finished before the first poll. Do not replace an open decision's evidence.
-  const tracker = useRef(urgentCompletionTracker());
+  // Refresh the visible screen without replacing an open decision's evidence.
+  const issueId = detail?.issue.id;
+  const tracker = useRef(urgentCompletionTracker(detail));
   const submitting = () => tracker.current.submitting();
   useEffect(() => {
     if (recent.data && tracker.current.hasNewCompletion(recent.data.requests)) {
-      void client.invalidateQueries({ queryKey: issueQueueKey(operatorId, offset), exact: true });
+      const queryKey = issueId
+        ? issueDetailKey(operatorId, issueId)
+        : issueQueueKey(operatorId, offset);
+      void client.invalidateQueries({ queryKey, exact: true });
     }
-  }, [client, recent.data, offset, operatorId]);
+  }, [client, recent.data, offset, operatorId, issueId]);
   const denied =
     (isApiError(recent.error) && [401, 403].includes(recent.error.status)) ||
     isApiError(recent.error, 'ONBOARDING_REQUIRED');
   useEffect(() => {
     if (denied) void refreshOwnMe(client, operatorId);
   }, [client, denied, operatorId]);
+  return { recent, denied, submitting };
+}
+
+export function IssueRequestHistory({
+  operatorId,
+  detail,
+}: {
+  operatorId: string;
+  detail: AdminIssueDetail;
+}) {
+  useUrgentReceipts(operatorId, 0, detail);
+  // Watch even when this is the first ever collection for this issue.
+  if (!detail.requests.length) return null;
+  return (
+    <Stack gap="2">
+      <Heading as="h4" size="md">
+        {copy.adminIssueRequests}
+      </Heading>
+      <UrgentHistory requests={detail.requests} issueId={detail.issue.id} />
+    </Stack>
+  );
+}
+
+export function UrgentIssues({ operatorId, offset }: { operatorId: string; offset: number }) {
+  const { recent, denied, submitting } = useUrgentReceipts(operatorId, offset);
   return (
     <Card.Root data-testid="urgent-issues">
       <Card.Body gap="3" minW="0">

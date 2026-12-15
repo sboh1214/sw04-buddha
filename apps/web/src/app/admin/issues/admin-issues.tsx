@@ -51,7 +51,6 @@ import {
   issueRequest,
   mayPromote,
   reviewableFeed,
-  urgentPollDelay,
 } from '@/lib/admin-issues';
 import {
   MARKET_PAUSE_ANCHOR,
@@ -62,7 +61,7 @@ import {
 import { ApiError, api, isApiError, unwrap } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { marketReviewScreenPath } from '@/lib/market-review';
-import { UrgentHistory, UrgentIssues } from './urgent-issues';
+import { IssueRequestHistory, UrgentIssues } from './urgent-issues';
 
 /** Decisions acknowledge with 204. No issue or article content is sent back. */
 async function submitDecision(request: IssueRequest) {
@@ -166,10 +165,6 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
           ).data
         : unwrap(await api.GET('/api/v1/admin/issues', { params: { query: { offset } }, signal }))
             .data,
-    refetchInterval: ({ state }) =>
-      state.status === 'success' && state.data && 'issue' in state.data
-        ? urgentPollDelay(state.data.requests)
-        : false,
     gcTime: 0,
     retry: false,
   });
@@ -225,7 +220,7 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
     />
   );
   if ('issue' in query.data) {
-    const { issue, candidates, requests } = query.data;
+    const { issue, candidates } = query.data;
     return (
       <Stack data-testid="admin-issue-detail" gap="4" w="full" overflowWrap="anywhere">
         {candidates.length > 0 && (
@@ -246,14 +241,7 @@ function IssueQueue({ operatorId, issueId }: { operatorId: string; issueId?: str
           </Button>
         </HStack>
         <IssueCard issue={issue} open={setAction} detail />
-        {requests.length > 0 && (
-          <Stack gap="2">
-            <Heading as="h4" size="md">
-              {copy.adminIssueRequests}
-            </Heading>
-            <UrgentHistory requests={requests} issueId={issue.id} />
-          </Stack>
-        )}
+        <IssueRequestHistory operatorId={operatorId} detail={query.data} />
         {decision}
       </Stack>
     );

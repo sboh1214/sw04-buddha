@@ -339,6 +339,44 @@ describe('urgent requests and issue details (#443)', () => {
     expect(URGENT_REASON_LABEL.not_approved).toBe(copy.adminIssueNoApprovedArticle);
   });
 
+  it('watches pending operator receipts even when the detail has no history and refreshes a matching issue once', () => {
+    const empty = { ...detail, requests: [] };
+    const reads: unknown[] = [];
+    renderWithQueries(
+      <AdminIssues id={id} />,
+      [
+        [ME_QUERY_KEY, me],
+        [detailKey, empty],
+      ],
+      (client) => {
+        client.getQueryCache().subscribe((event) => {
+          if (event.type === 'added') reads.push(event.query.queryKey);
+        });
+      },
+    );
+    expect(reads).toContainEqual(recentKey);
+    const watcher = urgentCompletionTracker(empty);
+    const unrelated = {
+      ...complete,
+      id: item.id,
+      results: [{ ...complete.results[0]!, issueId: candidate.id }],
+    };
+    expect(urgentPollDelay(empty.requests)).toBe(false);
+    expect(urgentPollDelay([pending, unrelated])).toBe(3000);
+    expect(watcher.hasNewCompletion([pending, unrelated])).toBe(false);
+    const finished = {
+      ...complete,
+      results: [{ ...complete.results[0]!, generatedMarketId: candidate.id, reason: null }],
+    };
+    expect(watcher.hasNewCompletion([finished, unrelated])).toBe(true);
+    expect(watcher.hasNewCompletion([finished])).toBe(false);
+    expect(urgentPollDelay([finished])).toBe(false);
+    expect(urgentCompletionTracker(empty).hasNewCompletion([finished])).toBe(true);
+    expect(urgentCompletionTracker(detail).hasNewCompletion([complete])).toBe(false);
+    const html = drawDetail({ ...empty, requests: [finished] });
+    expect(byTestId(html, 'urgent-result-' + id)?.text).toContain(copy.adminGeneratedIssueLink);
+  });
+
   it('shows result links, fixed reasons and no raw input on the work list', () => {
     const completed = {
       ...complete,

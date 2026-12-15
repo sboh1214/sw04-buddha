@@ -89,25 +89,46 @@ async function localHeadlines(db: Db, term: string): Promise<Result> {
   return { issueIds: rows.map(({ issueId }) => issueId), reason: 'outside_hours' };
 }
 
-// An admin page is local evidence only. If the canonical item already belongs
-// to a feed, never classify or attach that publisher's item with the admin copy.
-async function adminLink(db: Db, link: string, active: () => boolean): Promise<Result> {
-  const result = await collectEmergencyLink(db, link, async (observed, body) => {
-    if (!active()) return;
-    const [item] = await db.select().from(items).where(eq(items.id, observed.id));
-    if (item?.sourceKind === 'admin' && active()) {
-      await attachIssue(db, item, { classification: 'skipped_unapproved' }, body);
-    }
-  });
+// Explicit links can reference an overnight archive with no issue yet. Group
+// it from the stored headline and excerpt alone, with no feed approval. Only
+// an admin-owned item with an unchanged fingerprint may use the page body.
+async function localLink(
+  db: Db,
+  itemId: string,
+  active: () => boolean,
+  pageBody?: string,
+): Promise<Result> {
+  const [item] = await db.select().from(items).where(eq(items.id, itemId));
   if (!active()) return empty('expired');
-  // A changed fingerprint suppresses the body callback, not the canonical
-  // observation. The issue that owns the original item can still be linked.
-  const [itemId] = result.itemIds;
-  if (result.status !== 'succeeded' || !itemId) return empty('collection_failed');
-  const issueId = (await assignedIssues(db, [itemId], active)).get(itemId);
+  if (!item) return empty('collection_failed');
+  const admin = item.sourceKind === 'admin';
+  const attached = await attachIssue(
+    db,
+    item,
+    { classification: admin ? 'skipped_unapproved' : 'skipped_no_body' },
+    admin ? pageBody : undefined,
+  );
+  const issueId = attached ?? (await assignedIssues(db, [itemId], active)).get(itemId);
   if (!active()) return empty('expired');
   if (!issueId) return empty('collection_failed');
   return { issueIds: [issueId], reason: 'not_approved' };
+}
+
+async function adminLink(db: Db, link: string, active: () => boolean): Promise<Result> {
+  let pageBody: string | undefined;
+  const result = await collectEmergencyLink(
+    db,
+    link,
+    (_, body) => {
+      pageBody = body;
+      return Promise.resolve();
+    },
+    active,
+  );
+  if (!active()) return empty('expired');
+  const [itemId] = result.itemIds;
+  if (result.status !== 'succeeded' || !itemId) return empty('collection_failed');
+  return localLink(db, itemId, active, pageBody);
 }
 
 // Prefer one fresh report from each publisher before a second from the same
@@ -192,6 +213,15 @@ async function fromFeeds(
       );
       if (outcome.status === 'succeeded') {
         fetched = true;
+        // A changed fingerprint suppresses the body callback. The successful
+        // feed observation still proves a canonical match for this link.
+        if (canonical && !batch.size && outcome.itemIds.length && active()) {
+          const [match] = await db
+            .select({ id: items.id })
+            .from(items)
+            .where(and(eq(items.canonicalUrl, canonical), inArray(items.id, outcome.itemIds)));
+          if (match) localOnly.add(match.id);
+        }
         if (active()) await add(source, batch);
       } else if (outcome.status === 'failed') failed = true;
     } catch {
@@ -211,8 +241,11 @@ async function fromFeeds(
     }
     await Promise.all(Array.from({ length: Math.min(FANOUT, group.length) }, run));
   }
+  if (!kept.length && canonical) {
+    const [itemId] = localOnly;
+    return itemId ? localLink(db, itemId, active) : null;
+  }
   if (!kept.length && !localOnly.size) {
-    if (canonical) return null;
     return empty(failed ? 'collection_failed' : fetched ? 'no_match' : 'unavailable');
   }
 
@@ -233,40 +266,47 @@ async function fromFeeds(
     }
     ids.add(id);
   }
-  for (const [index, { input }] of kept.entries()) {
-    if (!active()) break;
-    const itemId = input.observed.id;
-    localOnly.delete(itemId);
-    let failure: UrgentIssueReason | undefined;
-    const id = await triageItem(db, itemId, input, (classification) => {
-      if (classification === 'skipped_budget') failure = 'budget_blocked';
-      if (classification === 'skipped_disabled' || classification === 'skipped_no_categories')
-        failure = 'unavailable';
-      if (classification === 'failed' || classification === 'skipped_invalid')
-        failure = 'draft_failed';
-    });
-    if (id) assign(id, index, failure);
-    else pending.set(itemId, index);
-  }
-  const assigned = await assignedIssues(db, [...pending.keys(), ...localOnly], active);
-  for (const [itemId, index] of pending) {
-    const id = assigned.get(itemId);
-    if (id) assign(id, index);
-  }
-  for (const itemId of localOnly) {
-    const id = assigned.get(itemId);
-    if (id && !ids.has(id) && ids.size < LIMIT) {
-      ids.add(id);
-      reasons.set(id, 'not_approved');
+  try {
+    for (const [index, { input }] of kept.entries()) {
+      if (!active()) break;
+      const itemId = input.observed.id;
+      localOnly.delete(itemId);
+      let failure: UrgentIssueReason | undefined;
+      const id = await triageItem(db, itemId, input, (classification) => {
+        if (classification === 'skipped_budget') failure = 'budget_blocked';
+        if (classification === 'skipped_disabled' || classification === 'skipped_no_categories')
+          failure = 'unavailable';
+        if (classification === 'failed' || classification === 'skipped_invalid')
+          failure = 'draft_failed';
+      });
+      if (id) assign(id, index, failure);
+      else pending.set(itemId, index);
     }
+    const assigned = await assignedIssues(db, [...pending.keys(), ...localOnly], active);
+    for (const [itemId, index] of pending) {
+      const id = assigned.get(itemId);
+      if (id) assign(id, index);
+    }
+    for (const itemId of localOnly) {
+      const id = assigned.get(itemId);
+      if (id && !ids.has(id) && ids.size < LIMIT) {
+        ids.add(id);
+        reasons.set(id, 'not_approved');
+      }
+    }
+    await drafts.finish((id, attempt) => {
+      if (attempt.status === 'succeeded') reasons.delete(id);
+      else if (attempt.status === 'budget_blocked') reasons.set(id, 'budget_blocked');
+      else if (attempt.status === 'deferred') {
+        if (attempt.scope === 'scan') reasons.set(id, 'unavailable');
+      } else reasons.set(id, 'draft_failed');
+    });
+  } catch {
+    // Attachments and draft settlements commit independently. Keep earlier
+    // matches and receipts, and never retry a possibly dispatched provider call.
+    if (!ids.size) return empty('collection_failed');
+    return { issueIds: [...ids], reason: 'collection_failed', reasons };
   }
-  await drafts.finish((id, attempt) => {
-    if (attempt.status === 'succeeded') reasons.delete(id);
-    else if (attempt.status === 'budget_blocked') reasons.set(id, 'budget_blocked');
-    else if (attempt.status === 'deferred') {
-      if (attempt.scope === 'scan') reasons.set(id, 'unavailable');
-    } else reasons.set(id, 'draft_failed');
-  });
   if (!ids.size) return empty('unavailable');
   return { issueIds: [...ids], reason: null, reasons };
 }

@@ -4,10 +4,11 @@ import {
   lockAdminRoles,
   readUrgentIssues,
   schema,
+  staleUrgentRequest,
   URGENT_ISSUE_WINDOW_MS,
 } from '@buddha/db';
 import { type IssueSummary, type UrgentIssueReason } from '@buddha/shared';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { collectUrgentIssue } from './urgent-collect.js';
 import type { ClassifierConfig } from './triage.js';
 
@@ -74,17 +75,14 @@ export async function runUrgentIssue(
   const request = await claim(db, requestId);
   if (!request) return;
   const active = () => !drain?.aborted && Date.now() < request.expires;
-  let outcome: {
-    issueIds: string[];
-    reason: UrgentIssueReason | null;
-    reasons?: Map<string, UrgentIssueReason>;
-  };
+  let outcome: Awaited<ReturnType<typeof collectUrgentIssue>>;
   try {
     outcome = active()
       ? await collectUrgentIssue(db, request, active, options)
       : { issueIds: [], reason: 'expired' };
   } catch {
-    // Exceptions can contain raw operator input or feed contents.
+    // The collector returns partial matches with per-issue reasons. Never
+    // expose operator input or feed contents from an unhandled exception.
     outcome = { issueIds: [], reason: 'collection_failed' };
   }
   await db.transaction(async (tx) => {
@@ -122,13 +120,18 @@ export async function runUrgentIssue(
           : reasonFor(issue, outcome.reasons?.get(issue.id) ?? outcome.reason),
       };
     });
-    if (rows.length) await tx.insert(results).values(rows);
-    await tx
+    // A match survives a later collection failure, but never an expired
+    // request. Check the history/sweeper predicate under the completion
+    // lock after resolving the matches, before recording any urgency.
+    const reason = rows.length ? null : (outcome.reason ?? 'no_match');
+    const [receipt] = await tx
       .update(requests)
       .set({
-        finishedAt: await clockTimestamp(tx),
-        reason: rows.length ? null : (outcome.reason ?? 'no_match'),
+        finishedAt: sql`clock_timestamp()`,
+        reason: sql`case when ${staleUrgentRequest} then 'expired' else ${reason} end`,
       })
-      .where(eq(requests.id, requestId));
+      .where(eq(requests.id, requestId))
+      .returning({ reason: requests.reason });
+    if (receipt?.reason === null && rows.length) await tx.insert(results).values(rows);
   });
 }

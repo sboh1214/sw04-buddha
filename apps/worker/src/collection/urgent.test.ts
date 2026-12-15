@@ -21,7 +21,7 @@ import {
   type TestDb,
 } from '@buddha/db/test';
 import { CLAUDE_DAILY_DRAFT_LIMIT, CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runIssueDraft } from '../jobs/claude-generation.js';
 import { collectUrgentIssue } from './urgent-collect.js';
@@ -230,6 +230,42 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
     expect(await readIssueQueue(t.db, issueId)).toMatchObject([{ urgent: false }]);
   });
 
+  it('rechecks expiry under the completion lock even before the periodic sweep', async () => {
+    const { issueId } = await article('청문회 개최 일정');
+    const id = await enqueue('keyword', URGENT_ISSUE_WINDOW_MS - 2_000);
+    const matched = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    collect.mockImplementationOnce(async () => {
+      matched.resolve();
+      await release.promise;
+      return { issueIds: [issueId], reason: null };
+    });
+    const pending = run(id);
+    await Promise.race([matched.promise, pending]);
+    expect(collect).toHaveBeenCalledOnce();
+    await t.db.transaction(async (tx) => {
+      await tx.select().from(requests).where(eq(requests.id, id)).for('update');
+      release.resolve();
+      await waitForLockWaiter(t.db.$client, 'completion waits for the urgent request');
+      // Hold the request until the actual database deadline. The receipt
+      // is append-only, so a test cannot backdate an already claimed row.
+      await tx.execute(sql`select pg_sleep_until(
+        ${requests.createdAt} + ${URGENT_ISSUE_WINDOW_MS + 1} * interval '1 millisecond'
+      ) from ${requests} where ${requests.id} = ${id}`);
+    });
+    await pending;
+    await run(id);
+    expect(collect).toHaveBeenCalledOnce();
+    expect(await receipt(id)).toMatchObject({
+      input: null,
+      claimedAt: instant,
+      finishedAt: instant,
+      reason: 'expired',
+    });
+    expect(await t.db.select().from(results)).toEqual([]);
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([{ urgent: false }]);
+  });
+
   it('records a per-issue failure in preference to the batch reason', async () => {
     const first = await article('이사회 회의 일정');
     const second = await article('위성 발사 계획');
@@ -313,6 +349,41 @@ describe.skipIf(!hasTestDb())('urgent request consumption and receipts (#443)', 
       { requestId, issueId, reason: null, generatedMarketId: market.id },
     ]);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps earlier draft links, per-issue failures and urgency after a partial keyword failure', async () => {
+    const { issueId, market } = await existingDraft();
+    const blocked = await article('연구비 지원 사업');
+    const interrupted = await article('가을 축제 참가 신청');
+    const requestId = await enqueue('keyword');
+    collect.mockResolvedValueOnce({
+      issueIds: [issueId, blocked.issueId, interrupted.issueId],
+      reason: 'collection_failed',
+      reasons: new Map([[blocked.issueId, 'budget_blocked']]),
+    });
+    await run(requestId);
+    expect(await receipt(requestId)).toMatchObject({
+      input: null,
+      finishedAt: instant,
+      reason: null,
+    });
+    const rows = await t.db.select().from(results);
+    expect(rows).toHaveLength(3);
+    expect(rows).toContainEqual({ requestId, issueId, generatedMarketId: market.id, reason: null });
+    expect(rows).toContainEqual({
+      requestId,
+      issueId: blocked.issueId,
+      generatedMarketId: null,
+      reason: 'budget_blocked',
+    });
+    expect(rows).toContainEqual({
+      requestId,
+      issueId: interrupted.issueId,
+      generatedMarketId: null,
+      reason: 'collection_failed',
+    });
+    const queue = await readIssueQueue(t.db);
+    expect(queue.filter((item) => item.urgent)).toHaveLength(3);
   });
 
   it.each(['rejected', 'discarded', 'requested'] as const)(
