@@ -2775,6 +2775,20 @@ export const copy = {
   adminRelatedSearchSubmit: '찾기',
   adminRelatedSearchEmpty: '제목에 이 글자가 들어간 시장이 없습니다.',
   adminRelatedLink: '연결',
+  adminRecommendation: '운영 추천',
+  adminRecommendationHint:
+    '저장한 시각부터 추천합니다. 거래가 중단되거나 마감되면 추천도 끝납니다.',
+  adminRecommendationSlot: '주요 이슈 자리',
+  adminRecommendationNone: '자리 없이 추천',
+  adminRecommendationHours: '추천 시간 (1~72시간)',
+  adminRecommendationCurrent: '추천 종료 예정',
+  adminRecommendationSave: '추천 저장',
+  adminRecommendationRemove: '추천 해제',
+  adminRecommendationSaved: '운영 추천을 저장했습니다.',
+  adminRecommendationRemoved: '운영 추천을 해제했습니다.',
+  adminRecommendationBusy: '다른 시장이 사용 중인 자리입니다. 다른 자리를 골라 주세요.',
+  adminRecommendationStale: '편성이 달라졌습니다. 현재 추천을 확인하고 다시 시도해 주세요.',
+  adminRecommendationClosed: '거래 중인 시장만 추천할 수 있습니다.',
   adminRelatedLinked: '관련 시장을 연결했습니다.',
   adminRelatedAlreadyLinked: '연결됨',
   adminRelatedThisMarket: '이 시장',
@@ -3919,6 +3933,8 @@ export const copy = {
   // 카드와 상세 헤더의 짧은 라벨. 숫자·시각은 언제나 호출 쪽에서 붙인다.
   marketCloseAt: '마감',
   marketClosingSoon: '마감 임박',
+  marketCardRecommended: '운영 추천',
+  marketCardNew: '신규',
   marketRemaining: '남은 시간',
   // A-M3-31: 마감 시각이 지난 `open` 시장도 마감 작업이 돌 때까지 목록에 남는다. 카운트다운이
   // 이 문구로 바뀐다. 마감 전의 상태(개장 예정·거래 중·거래 일시 중단)는 마감 시각이 지나기 전까지 이
@@ -6530,6 +6546,7 @@ export const copy = {
   adminMarketWorkCancelRetract: '시장 취소 요청 철회',
   adminMarketWorkLink: '관련 시장 연결',
   adminMarketWorkUnlink: '관련 시장 연결 해제',
+  adminMarketWorkRecommendation: '운영 추천 변경',
   // 관련 소식 (#82, ADR-0184 I-23): 그 밖, 담당자와 시각만.
   adminMarketWorkNewsCreate: '관련 소식 등록',
   adminMarketWorkNewsUpdate: '관련 소식 수정',

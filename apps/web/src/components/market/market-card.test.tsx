@@ -7,6 +7,7 @@ import { formatKst, formatRemaining } from '@/lib/datetime';
 import { CATEGORIES_QUERY_KEY, cardWatchKey } from '@/lib/market-keys';
 import { byId, byTagName, byTestId, renderWithQueries } from '@/test/render';
 import { MarketCard } from './market-card';
+import { CountdownBadge } from './countdown-badge';
 
 const CLOSED: MarketSummary = {
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
@@ -139,6 +140,50 @@ const NOW = Date.parse('2026-11-16T00:00:00.000Z');
 const NOW_ISO = new Date(NOW).toISOString();
 
 const text = (html: string, testId: string) => byTestId(html, testId)?.text;
+
+describe('MarketCard labels (#455)', () => {
+  const closeAt = new Date(NOW + 24 * 60 * 60 * 1000).toISOString();
+  const market = {
+    ...TRADED,
+    openAt: NOW_ISO,
+    closeAt,
+    operatorRecommendation: { expiresAt: closeAt, slot: 2 },
+  };
+
+  it('writes the three labels once in order, keeping the countdown and card metadata', () => {
+    const html = renderWithQueries(<MarketCard market={market} now={NOW} />);
+    const row = text(html, 'market-card-labels');
+    expect(row).toBe('운영 추천신규마감 임박');
+    expect(text(html, 'market-card-label-recommendation')).toBe('운영 추천');
+    expect(text(html, 'market-card-label-new')).toBe('신규');
+    expect(text(html, 'market-card-label-closing')).toBe('마감 임박');
+    expect(html.match(/마감 임박/g)).toHaveLength(1);
+    expect(text(html, 'market-countdown')).toBe(
+      `${copy.marketCloseAt} ${formatRemaining(closeAt, NOW)}`,
+    );
+    expect(text(html, 'market-card-traders')).toBe(`${copy.marketTraders} 5`);
+    expect(text(html, 'market-card-last-fill')).toContain(formatKst(market.lastFillAt!));
+    expect(html).toContain(market.category.nameKo);
+    expect(html).not.toContain('인기');
+    // The detail keeps its own closing-soon badge.
+    expect(renderWithQueries(<CountdownBadge market={market} now={NOW} />)).toContain(
+      copy.marketClosingSoon,
+    );
+  });
+
+  it('has no relative labels before the first clock, on pause, or at close', () => {
+    const paused = renderWithQueries(
+      <MarketCard market={{ ...market, status: 'paused' }} now={NOW} />,
+    );
+    const closed = renderWithQueries(<MarketCard market={market} now={Date.parse(closeAt)} />);
+    for (const html of [draw(market), paused, closed]) {
+      expect(byTestId(html, 'market-card-labels')).toBeUndefined();
+      expect(html).not.toContain(copy.marketClosingSoon);
+    }
+    expect(paused).toContain(copy.marketStatusPaused);
+    expect(closed).toContain(copy.marketClosed);
+  });
+});
 
 describe('MarketCard buy links (#453)', () => {
   const market = { ...TRADED, bestAsks: { yes: 65, no: 39 } };

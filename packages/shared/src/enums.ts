@@ -827,6 +827,8 @@ export const ADMIN_ACTION_TYPES = [
   'market_link',
   /** The link ended (#65): the same target and payload, written only when a row was deleted. */
   'market_unlink',
+  /** One admin changes a market’s recommendation or lead slot (#455). */
+  'market_recommendation_change',
   /**
    * 관련 소식 (#82, ADR-0184): an admin added a news item to a market — target `market` / the
    * market's id, payload `{newsId, item: {title, sourceName, sourceUrl, publishedAt}}`

@@ -67,6 +67,9 @@ export interface LiveMarket {
   id: string;
   /** Card asks apply only to the open status in which the book was read. */
   bestAsks?: MarketSummary['bestAsks'];
+  /** A recommendation ends permanently on a pause. Newness follows the first actual open. */
+  operatorRecommendation?: MarketSummary['operatorRecommendation'];
+  openAt?: MarketSummary['openAt'];
   status: MarketStatus;
   /** The last fill's price, 1..99, or `null` before the first fill (N02 §5's 체결 없음). */
   lastPrice: number | null;
@@ -463,6 +466,8 @@ export function applyStatus<T extends LiveMarket>(
     statusEventId: event.statusEventId,
     // In particular reopening must never bring the pre-pause prices back.
     ...(held.bestAsks && event.status !== held.status ? { bestAsks: undefined } : {}),
+    // A newer OPEN transition can be a resume whose intervening pause was missed.
+    ...(held.operatorRecommendation ? { operatorRecommendation: undefined } : {}),
     ...NO_STATUS_DISPLAY,
     // A card has none to reset, and gains none.
     ...(held.judgementDelay === undefined ? {} : { judgementDelay: null }),
@@ -547,6 +552,10 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
       resolvedResult: held.resolvedResult,
       statusEventId: held.statusEventId,
       ...(held.bestAsks || incoming.bestAsks ? { bestAsks: held.bestAsks } : {}),
+      ...(held.operatorRecommendation || incoming.operatorRecommendation
+        ? { operatorRecommendation: held.operatorRecommendation }
+        : {}),
+      ...(held.openAt ? { openAt: held.openAt } : {}),
       judgementDelayed: held.judgementDelayed,
       disputeUnderReview: held.disputeUnderReview,
       disputeOpen: held.disputeOpen,

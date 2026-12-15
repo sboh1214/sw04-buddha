@@ -124,6 +124,7 @@ import { MarketLiquidityPanel } from './market-liquidity-panel';
 import { MarketMakerPanel } from './market-maker-panel';
 import { MarketMakerMetricsPanel } from './market-maker-metrics-panel';
 import { MarketNewsPanel } from './market-news-panel';
+import { MarketRecommendationPanel } from './market-recommendation-panel';
 import { MarketJudgementPanel } from './market-judgement-panel';
 import { MarketPausePanel } from './market-pause-panel';
 import { MarketOperationsSettings } from './market-operations-settings';
@@ -373,6 +374,7 @@ export function AdminMarketDetail({ id }: { id: string }) {
 
       {/* Keyed by the market: a title link in it opens another market's detail on this same
           route, and that one starts with its own empty search. */}
+      {data.status === 'open' && <MarketRecommendationPanel key={data.id} market={data} />}
       <RelatedMarketsPanel key={`related-${data.id}`} market={data} />
       {/* 관련 소식 (#82, ADR-0184): keyed and prefixed as the panels above — its edit form and its
           delete's confirmation name the market they were opened on. `readAt` judges the close

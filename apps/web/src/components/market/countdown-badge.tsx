@@ -39,26 +39,15 @@ import { isClosingSoon } from '@/lib/market-admin';
  * 거래 일시 중단, which still closes on schedule (ADR-0093 decision 1, item 3), and 개장 예정,
  * whose close time is fixed before it opens, so a card's line under the '개장 예정' badge says when
  * trading will end rather than 마감됨 for a market that has not even started (#174's choice over
- * showing nothing: the card keeps one line in every status). Only 거래 중 and 거래 일시 중단 turn to
- * 마감 임박 (`isClosingSoon`). Every other status reads 마감됨, and its badge says the rest.
- *
- * Two looks, one reading. The detail header draws the `badge` — the Chakra
- * `Badge` this component always was — and the home card (ADR-0041's Kalshi tile) draws the
- * same words as a line of muted text under the question, which is `variant="text"`. The
- * anchoring and the ticking above are shared as they stand, and the strings go through one
- * `countdownReading`, so the two variants cannot say different things about one close time;
- * only the paint differs.
+ * showing nothing: the card keeps one line in every status). The detail badge signals 마감 임박
+ * for a trading or paused market (`isClosingSoon`). Cards have a separate label for this
+ * on trading markets (#455), so their text line carries the remaining time just once.
  */
 
 /** PLAN 11.4: the countdown moves once a second, so a sub-minute close reads as a stopwatch. */
 const TICK_MS = 1000;
 
-/**
- * What the countdown says and how loudly, decided ONCE for both variants. `urgent` is the
- * 마감 임박 state — orange in either look — and everything else is the neutral grey. The badge
- * used to make this decision inline in three `return`s; factoring it out is what keeps the
- * `text` variant from drifting a word away from the badge the detail header shows.
- */
+/** The time is shared. Only the detail needs to mark urgency here. */
 interface CountdownReading {
   text: string;
   urgent: boolean;
@@ -70,12 +59,13 @@ function countdownReading(
   clock: number | undefined,
   remaining: string,
   formatDateTime: (iso: string) => string,
+  badge: boolean,
 ): CountdownReading {
   if (!running) return { text: copy.marketClosed, urgent: false };
   if (clock === undefined) {
     return { text: `${copy.marketCloseAt} ${formatDateTime(market.closeAt)}`, urgent: false };
   }
-  return isClosingSoon(market, clock)
+  return badge && isClosingSoon(market, clock)
     ? { text: `${copy.marketClosingSoon} ${remaining}`, urgent: true }
     : { text: `${copy.marketCloseAt} ${remaining}`, urgent: false };
 }
@@ -92,8 +82,7 @@ export interface CountdownBadgeProps {
   size?: 'xs' | 'sm' | 'md' | 'lg';
   /**
    * `badge` (default) is the Chakra `Badge` the detail header and the admin lists show — every
-   * existing caller is unchanged. `text` is the home card's line under the question: the same
-   * strings as a `bodyXs` span in `fg.muted`, `orange.fg` while 마감 임박.
+   * existing caller is unchanged. `text` is the card's muted line under the question.
    */
   variant?: 'badge' | 'text';
   'data-testid'?: string;
@@ -144,20 +133,18 @@ export function CountdownBadge({
     };
   }, [running, anchor]);
 
-  const reading = countdownReading(market, running, clock, remaining, formatDateTime);
+  const reading = countdownReading(
+    market,
+    running,
+    clock,
+    remaining,
+    formatDateTime,
+    variant === 'badge',
+  );
 
   if (variant === 'text') {
-    // A span, not a `<p>`: it sits under the card's `<h2>` inside a flex column, and the caller
-    // decides the block. `orange.fg` rather than a solid fill — the tile has no badge to be
-    // louder than, and Kalshi's line is text — and the words 마감 임박 are still there, so the
-    // colour is an accent and never the message (PLAN 11.2).
     return (
-      <Text
-        as="span"
-        textStyle="bodyXs"
-        color={reading.urgent ? 'orange.fg' : 'fg.muted'}
-        data-testid={testId}
-      >
+      <Text as="span" textStyle="bodyXs" color="fg.muted" data-testid={testId}>
         {reading.text}
       </Text>
     );

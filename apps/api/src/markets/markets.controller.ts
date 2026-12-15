@@ -7,6 +7,7 @@ import {
   TICKS_SCAN_MAX,
   categorySchema,
   cursorQuerySchema,
+  featuredMarketsSchema,
   fillSchema,
   marketListQuerySchema,
   marketNewsItemSchema,
@@ -18,6 +19,7 @@ import {
   uuidParamSchema,
   type Category,
   type CursorQuery,
+  type FeaturedMarkets,
   type Fill,
   type Market,
   type MarketListQuery,
@@ -234,5 +236,21 @@ export class CategoriesController {
   @ApiData(categorySchema.array())
   listCategories(): Promise<Category[]> {
     return this.markets.listCategories();
+  }
+}
+
+@ApiTags('markets')
+@Controller('featured-markets')
+export class FeaturedMarketsController {
+  constructor(private readonly markets: MarketService) {}
+
+  @Get()
+  @ApiOperation({
+    operationId: 'listFeaturedMarkets',
+    summary: 'Up to three open, operator-selected markets in assigned slot order',
+  })
+  @ApiData(featuredMarketsSchema)
+  listFeaturedMarkets(): Promise<FeaturedMarkets> {
+    return this.markets.featured();
   }
 }

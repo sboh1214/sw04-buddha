@@ -122,17 +122,45 @@ export function noteCardPageRead(query: object) {
   missedBooks.delete(query);
 }
 
-/** Called within the existing per-market book throttle only when no snapshot
- * arrived. Coalesce all visible markets into public price reads. No private
- * list, cursor chain or MY holdings request is needed for this recovery. */
+/** A scheduled card can open in place. Only the public market row tells us
+ * the true opening, since a later edit or resume also publishes status=open. */
+function applyCardOpening(client: QueryClient, roots: readonly QueryKey[], opened: MarketSummary) {
+  if (opened.status !== 'open' || opened.openAt === null) return;
+  for (const queryKey of roots) {
+    for (const query of client.getQueryCache().findAll({ queryKey })) {
+      const data = applyToPages(query.state.data as MarketPages | undefined, (row) => {
+        if (
+          row.id !== opened.id ||
+          row.status !== 'open' ||
+          row.openAt !== null ||
+          row.statusEventId !== opened.statusEventId
+        )
+          return;
+        return {
+          ...row,
+          openAt: opened.openAt,
+          closeAt: opened.closeAt,
+          operatorRecommendation: opened.operatorRecommendation,
+        };
+      });
+      if (data) query.setState({ data });
+    }
+  }
+}
+
+/** Coalesce throttled book recoveries and newly opened cards into public
+ * reads. No private list, cursor chain or MY holdings request is needed. */
 export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]) {
   const pending = new Set<string>();
+  const openings = new Set<string>();
   const reading = new Map<string, symbol>();
+  let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   async function read(ids: string[]) {
     const token = Symbol();
-    for (const id of ids) reading.set(id, token);
+    const started = generation;
+    for (const id of ids) if (pending.has(id)) reading.set(id, token);
     const rows = new Map<string, MarketSummary>();
     try {
       const { data } = unwrap(await api.GET('/api/v1/markets', { params: { query: { ids } } }));
@@ -141,10 +169,12 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
       // An unavailable or now private book cannot back the previous buy price.
       // A later signal, snapshot or list read can restore the links.
     }
+    if (started !== generation) return;
     for (const id of ids) {
+      const row = rows.get(id);
+      if (row) applyCardOpening(client, roots, row);
       if (reading.get(id) !== token) continue;
       reading.delete(id);
-      const row = rows.get(id);
       writeCardBook(client, roots, id, {
         statusEventId: row?.statusEventId,
         bestAsks: row?.bestAsks,
@@ -163,7 +193,8 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
         const active = query.isActive();
         for (const page of pages.pages) {
           for (const row of page.items) {
-            if (row.status !== 'open' || !pending.has(row.id)) continue;
+            if (row.status !== 'open') continue;
+            if (!pending.has(row.id) && !(row.openAt === null && openings.has(row.id))) continue;
             if (active) wanted.add(row.id);
             else {
               missedBooks.add(query);
@@ -173,11 +204,12 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
         }
       }
     }
-    pending.clear();
     const ids = [...wanted];
     for (let i = 0; i < ids.length; i += MARKET_IDS_MAX) {
       void read(ids.slice(i, i + MARKET_IDS_MAX));
     }
+    pending.clear();
+    openings.clear();
   }
 
   return {
@@ -185,15 +217,21 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
       pending.add(id);
       timer ??= setTimeout(flush, 0);
     },
-    // A complete socket snapshot supersedes both queued and in-flight reads.
+    opened(id: string) {
+      openings.add(id);
+      timer ??= setTimeout(flush, 0);
+    },
+    // A complete socket snapshot supersedes only the ask read.
     cancel(id: string) {
       pending.delete(id);
       reading.delete(id);
     },
     clear() {
+      generation++;
       clearTimeout(timer);
       timer = undefined;
       pending.clear();
+      openings.clear();
       reading.clear();
     },
   };

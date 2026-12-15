@@ -459,6 +459,39 @@ describe('live card asks (#453)', () => {
   const cardAnswer = (...rows: MarketSummary[]) =>
     ({ data: { data: rows, meta: { nextCursor: null } }, response: new Response() }) as never;
 
+  it('recovers the true opening time after a scheduled card opens even if the book arrives first (#455)', async () => {
+    const client = getQueryClient();
+    const refresh = cardBookRecovery(client, roots);
+    const justOpened = { ...card, openAt: null, scheduledOpenAt: '2026-08-16T00:00:00Z' };
+    const pages = pagesOf([justOpened, otherCard]);
+    client.setQueryData(home, pages);
+    const opened = { ...latest, operatorRecommendation: { slot: null, expiresAt: card.closeAt } };
+    const get = vi.spyOn(api, 'GET').mockResolvedValue(cardAnswer(opened));
+    const stop = new QueryObserver(client, {
+      queryKey: home,
+      queryFn: () => Promise.resolve(pages),
+    }).subscribe(() => undefined);
+    try {
+      refresh.request(ID);
+      refresh.opened(ID);
+      refresh.opened(OTHER_ID); // already has an actual opening
+      refresh.cancel(ID);
+      applyCardBookSnapshot(client, quotes(70, null), roots);
+      const current = () => client.getQueryData<MarketPages>(home)?.pages[0]?.items[0];
+      await vi.waitFor(() => expect(current()?.openAt).toBe(opened.openAt));
+      expect(current()?.operatorRecommendation).toEqual(opened.operatorRecommendation);
+      expect(current()?.bestAsks).toEqual({ yes: 70, no: null });
+      expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/markets', {
+        params: { query: { ids: [ID] } },
+      });
+    } finally {
+      get.mockRestore();
+      stop();
+      refresh.clear();
+      client.clear();
+    }
+  });
+
   it('recovers cancelled and resumed market asks in one bounded public read across screens', async () => {
     const client = getQueryClient();
     const refresh = cardBookRecovery(client, roots);

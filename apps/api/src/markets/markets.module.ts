@@ -20,6 +20,8 @@ import {
 import { AdminMarketJudgementCompensationsController } from './admin-market-judgement-compensations.controller.js';
 import { AdminMarketJudgementDelaysController } from './admin-market-judgement-delays.controller.js';
 import { AdminMarketNewsController } from './admin-market-news.controller.js';
+import { AdminMarketRecommendationsController } from './admin-market-recommendations.controller.js';
+import { MarketRecommendationsService } from './market-recommendations.service.js';
 import {
   AdminMarketJudgementIncidentQueueController,
   AdminMarketJudgementIncidentsController,
@@ -52,7 +54,11 @@ import { MarketNewsService } from './market-news.service.js';
 import { MarketPauseService } from './market-pause.service.js';
 import { MarketSupplementService } from './market-supplement.service.js';
 import { MarketService } from './market.service.js';
-import { CategoriesController, MarketsController } from './markets.controller.js';
+import {
+  CategoriesController,
+  FeaturedMarketsController,
+  MarketsController,
+} from './markets.controller.js';
 import { RelatedMarketsService } from './related-markets.service.js';
 import { SeedOpeningService } from './seed-opening.service.js';
 
@@ -104,6 +110,7 @@ import { SeedOpeningService } from './seed-opening.service.js';
   ],
   controllers: [
     MarketsController,
+    FeaturedMarketsController,
     CategoriesController,
     AdminMarketsController,
     AdminMarketConflictsController,
@@ -125,6 +132,7 @@ import { SeedOpeningService } from './seed-opening.service.js';
     AdminMarketJudgementIncidentQueueController,
     AdminMarketJudgementCompensationsController,
     AdminMarketNewsController,
+    AdminMarketRecommendationsController,
     AdminSeedOpeningController,
   ],
   providers: [
@@ -143,6 +151,7 @@ import { SeedOpeningService } from './seed-opening.service.js';
     MarketDisputeService,
     RelatedMarketsService,
     MarketNewsService,
+    MarketRecommendationsService,
     SeedOpeningService,
   ],
   // MarketAdminService for the proposals (#77): a 채택 makes its draft through `createIn`.

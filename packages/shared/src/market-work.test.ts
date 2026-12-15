@@ -220,6 +220,7 @@ describe('작업 이력 classification (#145, ADR-0164; 145-12, 145-13)', () => 
         'market_cancel_retract',
         'market_link',
         'market_unlink',
+        'market_recommendation_change',
         // #82 (ADR-0184): 관련 소식의 등록·수정·삭제, beside 관련 시장.
         'market_news_create',
         'market_news_update',
@@ -462,6 +463,7 @@ describe('작업 이력 reason basis (145-16)', () => {
     for (const type of [
       'market_link',
       'market_unlink',
+      'market_recommendation_change',
       // #82 (82-6, ADR-0184): one admin, no reason — the actor and the time only.
       'market_news_create',
       'market_news_update',

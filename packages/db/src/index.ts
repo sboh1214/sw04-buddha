@@ -472,3 +472,4 @@ export {
   recordSeriesPlanInputs,
   saveSeriesIdeas,
 } from './series-plan-input.js';
+export { activeMarketRecommendationSql } from './market-recommendations.js';
