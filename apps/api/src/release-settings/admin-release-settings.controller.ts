@@ -121,7 +121,7 @@ export class AdminReleaseSettingsController {
   @ApiOperation({
     operationId: 'adminChangeReleaseSetting',
     summary:
-      "Change a release setting's status and value with a reason: applied at once when the item's approval rule lets one admin (a reduction or stop, an observation value, closing order intake), otherwise recorded as a request another admin approves; `undecided` takes no value, the others require one that fits the item, and a change to the current status and value is refused",
+      "Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused.",
   })
   @ApiData(releaseSettingChangeResultSchema)
   // NOT_FOUND: no registered item has this key. VALIDATION_ERROR: also a value that breaks the

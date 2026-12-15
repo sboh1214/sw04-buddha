@@ -144,7 +144,8 @@ export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 /**
  * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
  * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1) — and
- * 봇 운영 (3), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411, #424).
+ * 봇 운영 (3), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411, #424),
+ * and Claude generation (4, #432, ADR-0237).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
   'economic',
@@ -152,6 +153,7 @@ export const RELEASE_SETTING_APPROVAL_GROUPS = [
   'retention',
   'order_intake',
   'bot_operation',
+  'claude',
 ] as const;
 export type ReleaseSettingApprovalGroup = (typeof RELEASE_SETTING_APPROVAL_GROUPS)[number];
 
@@ -160,8 +162,9 @@ export const RELEASE_SETTING_STAGE_SLOTS = ['reduceAtBp', 'haltAtBp', 'reduceRat
 export type ReleaseSettingStageSlot = (typeof RELEASE_SETTING_STAGE_SLOTS)[number];
 
 /**
- * An item's approval rule (#331, ADR-0175; owner answers 331-1…331-7). Every item's change to
- * 승인됨 is two admins' (ADR-0171 133-23, 331-6), and a status-only change away from it is one's.
+ * An item's approval rule (#331, ADR-0175; owner answers 331-1…331-7). In the Claude group
+ * one admin with a reason makes every change, even to 승인됨 (#432, ADR-0237). For every other
+ * group, 승인됨 takes two admins (ADR-0171 133-23, 331-6), and a status-only change away takes one.
  * Otherwise:
  * - `observation`: one admin (ADR-0171 결정 6);
  * - `bot_operation`: one admin with the reason every change carries — entering, changing and
@@ -178,6 +181,7 @@ export type ReleaseSettingStageSlot = (typeof RELEASE_SETTING_STAGE_SLOTS)[numbe
  *   takes the direction.
  */
 export type ReleaseSettingApprovalRule =
+  | { readonly group: 'claude' }
   | { readonly group: 'observation' }
   | { readonly group: 'order_intake' }
   | { readonly group: 'bot_operation'; readonly reduce: 'lower' | 'higher' | null }
@@ -200,6 +204,7 @@ export const releaseSettingApprovalRuleSchema = z
     z.object({ group: z.literal('observation') }).strict(),
     z.object({ group: z.literal('order_intake') }).strict(),
     z.object({ group: z.literal('bot_operation'), reduce: directedRuleFields.reduce }).strict(),
+    z.object({ group: z.literal('claude') }).strict(),
     z.object({ group: z.literal('economic'), ...directedRuleFields }).strict(),
     z.object({ group: z.literal('retention'), ...directedRuleFields }).strict(),
   ])
@@ -214,7 +219,8 @@ export const releaseSettingChangePathSchema = z
 
 /**
  * Why a change takes its path (`classifyReleaseSettingChange`), and the path each one means:
- * - `approved_target` (two): the change ends at 승인됨 (133-23, 331-6);
+ * - `claude` (one): every Claude change, even to 승인됨 (#432, ADR-0237);
+ * - `approved_target` (two): any other group's change ends at 승인됨 (133-23, 331-6);
  * - `status_only` (one): the value stays and the status leaves 승인됨, or moves between 설계 제안 and
  *   시험값 (331-5; I-c);
  * - `observation` (one): an observation value (ADR-0171 결정 6);
@@ -233,6 +239,7 @@ export const RELEASE_SETTING_CHANGE_BASES = [
   'status_only',
   'observation',
   'bot_operation',
+  'claude',
   'intake_open',
   'intake_close',
   'undecided_stop',
@@ -259,6 +266,7 @@ export const RELEASE_SETTING_BASIS_PATH: Readonly<
   status_only: 'one_admin',
   observation: 'one_admin',
   bot_operation: 'one_admin',
+  claude: 'one_admin',
   intake_open: 'two_admin',
   intake_close: 'one_admin',
   undecided_stop: 'one_admin',
@@ -844,6 +852,48 @@ export const PRICE_ALERT_SETTINGS = {
   intervalHours: PRICE_ALERT_INTERVAL_SETTING,
 } as const;
 
+// #432 (ADR-0237): a USD cap in whole cents. At most 10^11 cents (safe as a JS integer),
+// or 10^18 nanodollars (fits PostgreSQL bigint). The upper bound is a storage limit only.
+const claudeUsdSchema = z.number().min(0.01).max(1_000_000_000).multipleOf(0.01);
+const CLAUDE_REQUIREMENTS =
+  '실제 호출은 API 키가 있고 Claude 설정 네 가지가 모두 승인됨이며 생성 켜기가 true일 때만 한다.';
+
+/** Claude generation (#432). The model choice affects only the 15-minute classification. */
+export const CLAUDE_GENERATION_SETTINGS = {
+  enabled: defineReleaseSetting({
+    key: 'claude.enabled',
+    label: 'Claude 생성 켜기',
+    unit: null,
+    description: `true로 켜고 false로 끈다(#432). ${CLAUDE_REQUIREMENTS}`,
+    schema: z.boolean(),
+    approval: { group: 'claude' },
+  }),
+  model: defineReleaseSetting({
+    key: 'claude.model',
+    label: 'Claude 이슈 분류 모델',
+    unit: null,
+    description: `15분마다 이슈를 분류할 때 claude-haiku-5-5 또는 claude-opus-5-5를 쓴다. 초안 작성·자동 검증·주간 편성은 항상 claude-opus-5-5로 한다(#432). ${CLAUDE_REQUIREMENTS}`,
+    schema: z.enum(['claude-haiku-5-5', 'claude-opus-5-5']),
+    approval: { group: 'claude' },
+  }),
+  dailyUsd: defineReleaseSetting({
+    key: 'claude.daily_usd',
+    label: 'Claude 하루 비용 상한',
+    unit: 'USD',
+    description: `하루 동안 Claude 호출에 쓸 수 있는 금액이다. 미국 달러로 소수점 아래 두 자리까지 입력한다(#432). ${CLAUDE_REQUIREMENTS}`,
+    schema: claudeUsdSchema,
+    approval: { group: 'claude' },
+  }),
+  monthlyUsd: defineReleaseSetting({
+    key: 'claude.monthly_usd',
+    label: 'Claude 월 비용 상한',
+    unit: 'USD',
+    description: `한 달 동안 Claude 호출에 쓸 수 있는 금액이다. 미국 달러로 소수점 아래 두 자리까지 입력한다(#432). ${CLAUDE_REQUIREMENTS}`,
+    schema: claudeUsdSchema,
+    approval: { group: 'claude' },
+  }),
+} as const;
+
 /**
  * A retention period (#184, retention.ts): whole days, 1 to RETENTION_PERIOD_MAX_DAYS. Days, the
  * unit every count of this project's periods uses (a day is 24 hours of the database clock), so
@@ -1070,6 +1120,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   BOT_ORDER_TTL_SECONDS_SETTING,
   ...Object.values(TRADING_ANOMALY_SETTINGS),
   ...Object.values(PRICE_ALERT_SETTINGS),
+  ...Object.values(CLAUDE_GENERATION_SETTINGS),
   CONSENT_RECORDS_RETENTION_SETTING,
   PHONE_VERIFICATION_RECORDS_RETENTION_SETTING,
   DELETED_POSTS_RETENTION_SETTING,

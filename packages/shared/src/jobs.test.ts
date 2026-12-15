@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   JOB_NAMES,
   QUEUE_NAMES,
+  claudeGenerationJobDataSchema,
   marketCloseJobId,
   marketFinalizeJobId,
   marketJobDataSchema,
@@ -24,8 +25,10 @@ describe('jobs (PLAN 9)', () => {
       'media',
       'community',
       'retention',
+      'generation',
     ]);
     expect(Object.values(JOB_NAMES)).toEqual([
+      'claude.generate',
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',
@@ -42,6 +45,27 @@ describe('jobs (PLAN 9)', () => {
       'community.records_purge',
       'retention.purge',
     ]);
+  });
+
+  it('restricts generation payloads to a run UUID, kind and trigger', () => {
+    for (const kind of ['classification', 'draft', 'validation', 'weekly']) {
+      for (const trigger of ['scheduled', 'manual']) {
+        const input = { runId: marketId, kind, trigger };
+        expect(claudeGenerationJobDataSchema.parse(input)).toEqual(input);
+      }
+    }
+    const valid = { runId: marketId, kind: 'draft', trigger: 'manual' };
+    for (const extra of [
+      { runId: 'invalid' },
+      { kind: 'other' },
+      { trigger: 'other' },
+      { trigger: undefined },
+      { prompt: 'untrusted' },
+      { userId: marketId },
+      { apiKey: 'untrusted' },
+    ]) {
+      expect(claudeGenerationJobDataSchema.safeParse({ ...valid, ...extra }).success).toBe(false);
+    }
   });
 
   it('accepts a job payload with or without a market id, and canonicalises the id', () => {

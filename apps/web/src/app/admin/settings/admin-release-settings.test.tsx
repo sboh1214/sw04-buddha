@@ -106,11 +106,12 @@ const draw = (
   ]);
 
 describe('출시 설정 screen, 묶음별 승인 (#331, ADR-0175)', () => {
-  it('says each item’s rule, that 승인됨 is two admins’, and which item has a waiting request', () => {
+  it('shows the Claude exception, the other approval rules and each waiting request', () => {
     const html = draw(
       [
         shipped('grant.start_coin', { pendingRequest: request }),
         shipped('market_maker.concentration_top_n'),
+        shipped('claude.monthly_usd'),
       ],
       [request],
       'admin-b',
@@ -124,6 +125,9 @@ describe('출시 설정 screen, 묶음별 승인 (#331, ADR-0175)', () => {
     const topN = byTestId(html, 'release-setting-market_maker.concentration_top_n');
     expect(topN?.text).toContain(copy.adminReleaseSettingRuleObservation);
     expect(topN?.text).not.toContain(copy.adminReleaseSettingPendingBadge);
+    expect(byTestId(html, 'release-setting-claude.monthly_usd')?.text).toContain(
+      copy.adminReleaseSettingRuleClaude,
+    );
   });
 
   it('offers another admin the approval and 반려, and its requester the retraction', () => {

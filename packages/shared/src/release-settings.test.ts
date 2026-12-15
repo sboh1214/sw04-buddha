@@ -8,6 +8,7 @@ import {
 } from './market-judgement.js';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  CLAUDE_GENERATION_SETTINGS,
   DISPUTE_WINDOW_SETTING,
   EXPIRED_SESSIONS_RETENTION_SETTING,
   JSONB_LONE_SURROGATE_MESSAGE,
@@ -170,6 +171,10 @@ describe('release settings registry', () => {
       // trading-anomaly ones and before the retention periods; registered with no value (146-13).
       'price_alert.threshold_pp',
       'price_alert.interval_hours',
+      'claude.enabled',
+      'claude.model',
+      'claude.daily_usd',
+      'claude.monthly_usd',
       'retention.consent_records',
       'retention.phone_verification_records',
       'retention.deleted_posts',
@@ -210,6 +215,48 @@ describe('release settings registry', () => {
       PRICE_ALERT_THRESHOLD_SETTING,
       PRICE_ALERT_INTERVAL_SETTING,
     ]);
+  });
+
+  it('registers Claude generation without a switch, model or spending defaults (#432)', () => {
+    for (const definition of Object.values(CLAUDE_GENERATION_SETTINGS)) {
+      expect(RELEASE_SETTINGS.get(definition.key)).toBe(definition);
+      expect(
+        readReleaseSetting<ReleaseSettingValue>(RELEASE_SETTINGS, definition, undefined),
+      ).toEqual({
+        key: definition.key,
+        status: 'undecided',
+        value: null,
+      });
+      expect(definition.approval).toEqual({ group: 'claude' });
+    }
+    const { enabled, model } = CLAUDE_GENERATION_SETTINGS;
+    for (const value of [true, false]) expect(enabled.schema.parse(value)).toBe(value);
+    for (const value of ['true', 0, 1]) expect(enabled.schema.safeParse(value).success).toBe(false);
+    for (const value of ['claude-haiku-5-5', 'claude-opus-5-5']) {
+      expect(model.schema.parse(value)).toBe(value);
+    }
+    expect(model.schema.safeParse('claude-sonnet-5-5').success).toBe(false);
+  });
+
+  it('accepts positive whole cents in USD for both Claude budgets (#432)', () => {
+    const { dailyUsd, monthlyUsd } = CLAUDE_GENERATION_SETTINGS;
+    for (const definition of [dailyUsd, monthlyUsd]) {
+      expect(releaseSettingValueJsonSchema(definition)).toMatchObject({
+        type: 'number',
+        minimum: 0.01,
+        maximum: 1_000_000_000,
+        multipleOf: 0.01,
+      });
+      for (const value of [0.01, 0.29, 1.15, 12, 999_999_999.99, 1_000_000_000]) {
+        expect(definition.schema.parse(value)).toBe(value);
+        const cents = Math.round(value * 100);
+        expect(Number.isSafeInteger(cents)).toBe(true);
+        expect(cents / 100).toBe(value);
+      }
+      for (const value of ['1', true, 0, -1, 0.001, 1.001, 1_000_000_000.01, Infinity, NaN]) {
+        expect(definition.schema.safeParse(value).success).toBe(false);
+      }
+    }
   });
 
   it('takes whole seconds for bot order expiry with no implicit ten-second default (#424)', () => {
@@ -753,6 +800,11 @@ describe('release settings registry', () => {
       'market_maker.default_supply_decrease_cap',
       // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
       'realtime.bot_order_ttl_seconds',
+      // #432: missing generation controls disable only Claude, never market maker quotes.
+      'claude.enabled',
+      'claude.model',
+      'claude.daily_usd',
+      'claude.monthly_usd',
     ];
     expect(
       [...RELEASE_SETTINGS.keys()].filter((key) => !REGISTERED_BEFORE_M15_RULES.includes(key)),
@@ -760,6 +812,7 @@ describe('release settings registry', () => {
     expect([
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
       BOT_ORDER_TTL_SECONDS_SETTING.key,
+      ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
     ]).toEqual(M15_KEEPS_TODAY);
     // Of the keys before it, the market maker ones other than the three keep today's behaviour
     // too: the six liquidity suggestions fill only an empty form (#72) and the concentration is

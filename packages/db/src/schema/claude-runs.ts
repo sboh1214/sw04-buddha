@@ -1,0 +1,85 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
+import { timestampTz } from './columns.js';
+
+// #432, ADR-0237. A run id survives queue retries. Its one reservation is committed BEFORE the
+// network request. When usage is unknown the reservation still counts, even across a restart.
+// USD in 10^-7 units keeps the cheapest Haiku token exact, including a single input token.
+export const claudeRuns = pgTable(
+  'claude_runs',
+  {
+    id: uuid().primaryKey(),
+    kind: varchar({
+      length: 24,
+      enum: ['classification', 'draft', 'validation', 'weekly'],
+    }).notNull(),
+    trigger: varchar({ length: 16, enum: ['manual', 'scheduled'] }).notNull(),
+    model: varchar({ length: 48, enum: ['claude-haiku-5-5', 'claude-opus-5-5'] }),
+    promptVersion: varchar({ length: 64 }).notNull(),
+    fake: boolean().notNull(),
+    status: varchar({
+      length: 24,
+      enum: [
+        'disabled',
+        'no_categories',
+        'invalid_input',
+        'budget_blocked',
+        'running',
+        'succeeded',
+        'invalid_response',
+        'provider_error',
+      ],
+    }).notNull(),
+    reservedUsdE7: bigint({ mode: 'bigint' }).notNull(),
+    costUsdE7: bigint({ mode: 'bigint' }),
+    inputTokens: integer(),
+    outputTokens: integer(),
+    // Only a validated structured result. Never store the outbound message or raw response.
+    result: jsonb().$type<{ categoryIds: number[] }>(),
+    startedAt: timestampTz().notNull(),
+    finishedAt: timestampTz(),
+  },
+  (t) => [
+    index('claude_runs_spend_idx')
+      .on(t.fake, t.startedAt)
+      .where(sql`${t.reservedUsdE7} > 0`),
+    check(
+      'claude_runs_task_check',
+      sql`${t.kind} IN ('classification', 'draft', 'validation', 'weekly')
+      AND ${t.trigger} IN ('manual', 'scheduled') AND length(${t.promptVersion}) > 0
+      AND (${t.model} IS NULL OR ${t.model} = 'claude-opus-5-5'
+        OR (${t.kind} = 'classification' AND ${t.model} = 'claude-haiku-5-5'))`,
+    ),
+    check(
+      'claude_runs_state_check',
+      sql`(${t.status} = 'running') = (${t.finishedAt} IS NULL)
+      AND CASE WHEN ${t.status} IN ('disabled', 'no_categories', 'invalid_input', 'budget_blocked')
+        THEN ${t.reservedUsdE7} = 0 AND ${t.costUsdE7} IS NOT DISTINCT FROM 0::bigint
+        ELSE ${t.model} IS NOT NULL AND ${t.reservedUsdE7} > 0 AND (
+          (${t.status} IN ('running', 'provider_error') AND ${t.costUsdE7} IS NULL) OR
+          (${t.status} IN ('succeeded', 'invalid_response') AND ${t.costUsdE7} IS NOT NULL
+            AND ${t.costUsdE7} BETWEEN 0 AND ${t.reservedUsdE7}))
+      END`,
+    ),
+    check(
+      'claude_runs_usage_check',
+      sql`(${t.status} IN ('succeeded', 'invalid_response')) = (${t.inputTokens} IS NOT NULL)
+      AND (${t.inputTokens} IS NULL) = (${t.outputTokens} IS NULL)
+      AND (${t.inputTokens} IS NULL OR (${t.inputTokens} >= 0 AND ${t.outputTokens} >= 0))
+      AND (${t.status} = 'succeeded') = (${t.result} IS NOT NULL)
+      AND (${t.result} IS NULL OR (jsonb_typeof(${t.result}) = 'object'
+        AND ${t.result} ? 'categoryIds' AND jsonb_typeof(${t.result}->'categoryIds') = 'array'
+        AND ${t.result} - 'categoryIds' = '{}'::jsonb))`,
+    ),
+  ],
+);

@@ -2735,7 +2735,7 @@ export type paths = {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a release setting's status and value with a reason: applied at once when the item's approval rule lets one admin (a reduction or stop, an observation value, closing order intake), otherwise recorded as a request another admin approves; `undecided` takes no value, the others require one that fits the item, and a change to the current status and value is refused */
+        /** Change a release setting's status and value with a reason. One admin applies every Claude change immediately, including approval. For all other groups, changes ending at approved require another admin. The item's rule determines other changes, such as one admin editing a bot operation value or closing order intake. Undecided takes no value and all other statuses require a valid value. Unchanged settings are refused. */
         patch: operations["adminChangeReleaseSetting"];
         trace?: never;
     };
@@ -9659,6 +9659,9 @@ export type components = {
             reduce: "lower" | "higher" | null;
         } | {
             /** @enum {string} */
+            group: "claude";
+        } | {
+            /** @enum {string} */
             group: "economic";
             /** @enum {string|null} */
             reduce: "lower" | "higher" | null;
@@ -9695,7 +9698,7 @@ export type components = {
             requestedBy: components["schemas"]["ReleaseSettingActor"] | null;
         };
         /** @enum {string} */
-        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
+        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "claude" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
         ReleaseSettingChangeBody: {
             expectedAccountId: string;
             reason: string;

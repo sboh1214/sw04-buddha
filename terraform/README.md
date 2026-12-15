@@ -243,7 +243,9 @@ pino JSON 한 줄이 요청 한 건이다(ADR-0035). 로그는 json-file 드라�
 
 ### 시크릿 교체
 
-시크릿은 `ssm.tf`의 `random_password` 다섯이다. 하나를 새로 뽑으면 SSM 파라미터가 갱신되고, **다음 배포**가 `.env`를 다시 렌더해 컨테이너를 새 값으로 재생성한다.
+**Claude 생성 키(#432).** `terraform.tfvars`의 민감 변수 `anthropic_api_key`에 키를 넣거나 교체하면 `terraform apply`가 SSM의 `/tf-buddha/env`를 갱신한다. 다음 배포에서 호스트의 `.env`를 통해 worker 컨테이너만 `ANTHROPIC_API_KEY`를 받는다. 비워 두면 실제 호출은 꺼진다. 가짜 응답을 쓰는 `CLAUDE_FAKE_RESPONSES`는 개발·테스트 전용이며 운영 배포에 넣지 않는다.
+
+**자동 생성 시크릿.** `ssm.tf`의 `random_password` 다섯 중 하나를 새로 뽑으면 SSM 파라미터가 갱신되고, **다음 배포**가 `.env`를 다시 렌더해 컨테이너를 새 값으로 재생성한다.
 
 ```bash
 terraform apply -replace=random_password.better_auth_secret

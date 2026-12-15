@@ -1,8 +1,14 @@
-import { JOB_NAMES as SHARED_JOB_NAMES, QUEUE_NAMES as SHARED_QUEUE_NAMES } from '@buddha/shared';
-import { describe, expect, it } from 'vitest';
+import {
+  JOB_NAMES as SHARED_JOB_NAMES,
+  QUEUE_NAMES as SHARED_QUEUE_NAMES,
+  type ClaudeGenerationJobData,
+} from '@buddha/shared';
+import { type Queue } from 'bullmq';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BULLMQ_REDIS_OPTIONS,
   DEFAULT_JOB_OPTIONS,
+  enqueueClaudeGeneration,
   JOB_NAMES,
   JOB_SCHEDULES,
   QUEUE_JOBS,
@@ -10,7 +16,7 @@ import {
 } from './queues.js';
 
 describe('queues', () => {
-  it('declares the queues from PLAN 9, the start grant’s wallet queue (#70), the media queue (#46), the community queue (#187) and the retention queue (#184)', () => {
+  it('declares all worker queues, including a separate generation queue (#432)', () => {
     expect(QUEUE_NAMES).toEqual([
       'markets',
       'maker',
@@ -20,6 +26,7 @@ describe('queues', () => {
       'media',
       'community',
       'retention',
+      'generation',
     ]);
   });
 
@@ -41,6 +48,7 @@ describe('queues', () => {
       JOB_NAMES.marketFinalize,
     ]);
     expect(QUEUE_JOBS.audit).toEqual([JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit]);
+    expect(QUEUE_JOBS.generation).toEqual([JOB_NAMES.claudeGenerate]);
     const assigned = Object.values(QUEUE_JOBS).flat();
     expect([...assigned].sort()).toEqual([...Object.values(JOB_NAMES)].sort());
     expect(new Set(assigned).size).toBe(assigned.length);
@@ -62,9 +70,48 @@ describe('queues', () => {
     expect(BULLMQ_REDIS_OPTIONS.retryStrategy(20)).toBe(20_000);
   });
 
-  it('retries 3 times with exponential backoff', () => {
+  it('uses 3 attempts with exponential backoff by default', () => {
     expect(DEFAULT_JOB_OPTIONS.attempts).toBe(3);
     expect(DEFAULT_JOB_OPTIONS.backoff).toEqual({ type: 'exponential', delay: 1_000 });
+  });
+
+  it('uses the same BullMQ id for one generation run with a single attempt and no schedule', async () => {
+    const add = vi.fn<Queue<ClaudeGenerationJobData>['add']>().mockResolvedValue({} as never);
+    const queue = { name: 'generation', add };
+    const runId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+    const data = { runId, kind: 'weekly', trigger: 'scheduled' } as const;
+    await enqueueClaudeGeneration(queue, data);
+    await enqueueClaudeGeneration(queue, { ...data, runId: runId.toUpperCase() });
+    expect(add).toHaveBeenCalledWith('claude.generate', data, {
+      jobId: `claude.generate.${runId}`,
+      attempts: 1,
+    });
+    expect(add.mock.calls[1]![2]).toEqual(add.mock.calls[0]![2]);
+    expect(JOB_SCHEDULES.map((schedule) => schedule.queue)).not.toContain('generation');
+  });
+
+  it('refuses misrouted or extra generation data and bounds registration failures', async () => {
+    const add = vi.fn<Queue<ClaudeGenerationJobData>['add']>();
+    const queue = { name: 'generation', add };
+    const runId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+    const data = { runId, kind: 'draft', trigger: 'manual' } as const;
+    const extra = { ...data, prompt: 'private' };
+    await expect(enqueueClaudeGeneration({ name: 'maker', add }, data)).rejects.toThrow(
+      'Invalid generation queue',
+    );
+    await expect(enqueueClaudeGeneration(queue, extra)).rejects.toThrow(
+      /^Invalid claude\.generate payload$/,
+    );
+    expect(add).not.toHaveBeenCalled();
+    add
+      .mockRejectedValueOnce(new Error('private'))
+      .mockReturnValueOnce(new Promise(() => undefined));
+    await expect(enqueueClaudeGeneration(queue, data)).rejects.toThrow(
+      /^Could not enqueue claude\.generate$/,
+    );
+    await expect(enqueueClaudeGeneration(queue, data, 10)).rejects.toThrow(
+      /^Could not enqueue claude\.generate$/,
+    );
   });
 
   it('schedules the daily audit, the per-minute scans and payment, the hourly clean-ups and the daily retention purge', () => {

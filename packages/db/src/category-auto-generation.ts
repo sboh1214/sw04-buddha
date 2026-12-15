@@ -26,7 +26,7 @@ type Reader = Pick<Db, 'select'>;
  * takes it out without touching its flag. Sports (`isSportsCategory`: the slug `sports` or under
  * it, M15-D1) is never one, whatever its flag says.
  *
- * No generator calls this yet: there is none before #432 (P39). The admin screens of 허용 출처 and
+ * The Claude worker (#432) projects only the id and public slug. The screens of 허용 출처 and
  * 관심 키워드 do (#434, ADR-0233 — `readCollectionCategories` in collection-targets.ts), for each
  * row's 수집 상태, and so do the collection readers `readCollectionSources` and
  * `readCollectionKeywords`, which nothing calls yet either. The generator and its server check

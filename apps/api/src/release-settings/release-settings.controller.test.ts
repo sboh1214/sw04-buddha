@@ -11,6 +11,7 @@ import { schema } from '@buddha/db';
 import { completeOnboarding, createMarket } from '@buddha/db/test';
 import {
   BOT_ORDER_TTL_SECONDS_SETTING,
+  CLAUDE_GENERATION_SETTINGS,
   CONSENT_RECORDS_RETENTION_SETTING,
   DISPUTE_WINDOW_SETTING,
   JSONB_LONE_SURROGATE_MESSAGE,
@@ -766,10 +767,14 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       ...Object.values(TRADING_ANOMALY_SETTINGS).map(({ key }) => key),
       PRICE_ALERT_SETTINGS.thresholdPp.key,
       PRICE_ALERT_SETTINGS.intervalHours.key,
+      'claude.enabled',
+      'claude.model',
+      'claude.daily_usd',
+      'claude.monthly_usd',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price-alert settings (#146), two supply caps (#411), bot order TTL (#424).
-    expect(RELEASE_SETTINGS.size).toBe(42);
+    // 37 at launch + two price alerts, two supply caps, bot order TTL and four Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(46);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -1040,6 +1045,36 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         unit,
         description: definition.description,
         valueSchema: expect.objectContaining({ type: 'integer', minimum: 1, maximum }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      })),
+      ...(
+        [
+          [CLAUDE_GENERATION_SETTINGS.enabled, { type: 'boolean' }],
+          [
+            CLAUDE_GENERATION_SETTINGS.model,
+            {
+              type: 'string',
+              enum: ['claude-haiku-5-5', 'claude-opus-5-5'],
+            },
+          ],
+          [
+            CLAUDE_GENERATION_SETTINGS.dailyUsd,
+            { type: 'number', minimum: 0.01, multipleOf: 0.01 },
+          ],
+          [
+            CLAUDE_GENERATION_SETTINGS.monthlyUsd,
+            { type: 'number', minimum: 0.01, multipleOf: 0.01 },
+          ],
+        ] as const
+      ).map(([definition, valueSchema]) => ({
+        key: definition.key,
+        label: definition.label,
+        unit: definition.unit,
+        description: definition.description,
+        valueSchema: expect.objectContaining(valueSchema) as unknown,
         status: 'undecided',
         value: null,
         updatedAt: null,

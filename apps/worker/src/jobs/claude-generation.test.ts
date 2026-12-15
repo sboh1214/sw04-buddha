@@ -1,0 +1,335 @@
+import { randomUUID } from 'node:crypto';
+import { schema } from '@buddha/db';
+import {
+  connectTestDb,
+  createCategory,
+  createUser,
+  hasTestDb,
+  setReleaseSetting,
+  type TestDb,
+} from '@buddha/db/test';
+import { CLAUDE_GENERATION_SETTINGS as keys, type ClaudeGenerationJobData } from '@buddha/shared';
+import { MemoryObjectStorage } from '@buddha/storage';
+import { Queue, QueueEvents } from 'bullmq';
+import { eq } from 'drizzle-orm';
+import { Redis } from 'ioredis';
+import { pino } from 'pino';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as provider from './claude-provider.js';
+import { claudeCostUsdE7, claudePeriods, runClaudeGeneration } from './claude-generation.js';
+import { createProcessor } from './index.js';
+import { createWorker, enqueueClaudeGeneration } from '../queues.js';
+
+const haiku = 'claude-haiku-5-5';
+const opus = 'claude-opus-5-5';
+const job = (
+  kind: ClaudeGenerationJobData['kind'] = 'classification',
+): ClaudeGenerationJobData => ({ runId: randomUUID(), kind, trigger: 'scheduled' });
+const fake = { fake: true };
+
+it('prices both sides of a long Haiku call at its own tier and keeps one input token exact', () => {
+  expect(claudeCostUsdE7(haiku, 1, 0)).toBe(1n);
+  expect(claudeCostUsdE7(haiku, 100_000, 2)).toBe(100_010n);
+  expect(claudeCostUsdE7(haiku, 100_001, 2)).toBe(500_055n);
+  expect(claudeCostUsdE7(opus, 100_001, 2)).toBe(4_000_440n);
+});
+
+it('resets each cap at KST midnight, including leap day and the year boundary', () => {
+  expect(claudePeriods(new Date('2028-02-28T15:00:00Z'))).toMatchObject({
+    day: '2028-02-29',
+    month: '2028-02',
+    endMonth: new Date('2028-02-29T15:00:00Z'),
+  });
+  const december = claudePeriods(new Date('2026-12-31T14:59:59.999Z'));
+  const january = claudePeriods(new Date('2026-12-31T15:00:00Z'));
+  expect(january.day).toBe('2027-01-01');
+  expect(december.endDay).toEqual(january.startDay);
+  expect(december.endMonth).toEqual(january.startMonth);
+});
+
+describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', () => {
+  let t: TestDb;
+  let adminId: string;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network disabled')));
+    await t.reset();
+    adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const set = (
+    key: string,
+    value: number | string | boolean,
+    status: 'approved' | 'test' = 'approved',
+  ) => setReleaseSetting(t.db, { adminId, key, value, status });
+  async function configure(daily = 10, monthly = 100) {
+    await set(keys.enabled.key, true);
+    await set(keys.model.key, haiku);
+    await set(keys.dailyUsd.key, daily);
+    await set(keys.monthlyUsd.key, monthly);
+  }
+  const eligible = () =>
+    createCategory(t.db, {
+      slug: 'science',
+      autoGenerationAllowed: true,
+      scopeDescription: 'Not in outbound fields',
+    });
+  const run = async (id: string) =>
+    (await t.db.select().from(schema.claudeRuns).where(eq(schema.claudeRuns.id, id)))[0]!;
+  const alerts = () => t.db.select().from(schema.adminAlerts);
+
+  it('records a disabled run for missing credentials or an undecided or unapproved control without a call', async () => {
+    const call = vi.spyOn(provider, 'callClaude');
+    await eligible();
+    await set(keys.enabled.key, true);
+    await set(keys.model.key, haiku);
+    await set(keys.monthlyUsd.key, 10);
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('disabled');
+    await set(keys.dailyUsd.key, 2, 'test');
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('disabled');
+    await set(keys.dailyUsd.key, 2);
+    const input = job();
+    expect((await runClaudeGeneration(t.db, input, { fake: false, apiKey: '  ' })).status).toBe(
+      'disabled',
+    );
+    expect(await run(input.runId)).toMatchObject({
+      status: 'disabled',
+      reservedUsdE7: 0n,
+      costUsdE7: 0n,
+      model: haiku,
+    });
+    await set(keys.enabled.key, false);
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('disabled');
+    expect(call).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('sends only allowed public category IDs and slugs, then stores a typed result and one receipt', async () => {
+    const call = vi.spyOn(provider, 'callClaude');
+    await configure();
+    await createCategory(t.db, { slug: 'hidden', autoGenerationAllowed: false });
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('no_categories');
+    const category = await eligible();
+    const input = job();
+    const result = await runClaudeGeneration(t.db, input, fake);
+    expect(result).toEqual({ runId: input.runId, status: 'succeeded' });
+    expect(await runClaudeGeneration(t.db, input, fake)).toEqual(result);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls[0]![0]).toStrictEqual({
+      kind: 'classification',
+      model: haiku,
+      categories: [{ id: category.id, slug: 'science' }],
+    });
+    expect(await run(input.runId)).toMatchObject({
+      trigger: 'scheduled',
+      kind: 'classification',
+      model: haiku,
+      promptVersion: provider.CLAUDE_PROMPT_VERSION,
+      fake: true,
+      status: 'succeeded',
+      inputTokens: 200,
+      outputTokens: 20,
+      costUsdE7: 300n,
+      result: { categoryIds: [category.id] },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(
+      t.db
+        .update(schema.claudeRuns)
+        .set({ costUsdE7: 0n })
+        .where(eq(schema.claudeRuns.id, input.runId)),
+    ).rejects.toThrow();
+    await expect(t.db.delete(schema.claudeRuns)).rejects.toThrow();
+  });
+
+  it.each(['draft', 'weekly', 'validation'] as const)(
+    'always uses Opus for %s and charges malformed answers without storing them',
+    async (kind) => {
+      await configure();
+      await eligible();
+      vi.spyOn(provider, 'callClaude').mockResolvedValue({
+        status: 'invalid_response',
+        inputTokens: 200,
+        outputTokens: 20,
+      });
+      const input = job(kind);
+      expect((await runClaudeGeneration(t.db, input, fake)).status).toBe('invalid_response');
+      expect(await run(input.runId)).toMatchObject({
+        model: opus,
+        costUsdE7: 12_000n,
+        result: null,
+      });
+    },
+  );
+
+  it.each([
+    [0.5, 10, 'daily'],
+    [10, 0.5, 'monthly'],
+  ] as const)(
+    'refuses a call exceeding %s per day or %s per month and deduplicates the %s alert',
+    async (daily, monthly, period) => {
+      await configure(daily, monthly);
+      await eligible();
+      const call = vi.spyOn(provider, 'callClaude');
+      for (let i = 0; i < 2; i++) {
+        expect(
+          (await runClaudeGeneration(t.db, job(), { fake: false, apiKey: 'test-only' })).status,
+        ).toBe('budget_blocked');
+      }
+      expect(call).not.toHaveBeenCalled();
+      expect(await alerts()).toMatchObject([
+        { type: 'claude_budget_limit', params: { period, reason: 'insufficient_headroom' } },
+      ]);
+      expect(await t.db.select().from(schema.adminAlertDeliveries)).toMatchObject([
+        { recipientId: adminId, status: 'pending' },
+      ]);
+    },
+  );
+
+  it.skipIf(!process.env.TEST_REDIS_URL)(
+    'delivers a fake run on the generation queue and leaves no response in Redis',
+    async () => {
+      await configure();
+      await eligible();
+      const input = job();
+      const connection = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: null });
+      const prefix = 'test-claude-' + randomUUID();
+      const queue = new Queue<ClaudeGenerationJobData>('generation', { connection, prefix });
+      const events = new QueueEvents('generation', { connection, prefix });
+      const processor = createProcessor({
+        db: t.db,
+        auditDb: t.db,
+        generation: fake,
+        logger: pino({ level: 'silent' }),
+        storage: new MemoryObjectStorage(),
+        publish: async () => {},
+        enqueueMarketMaker: async () => {},
+        enqueueMarketMakerRecall: async () => {},
+        enqueueFinalize: async () => {},
+      });
+      const worker = createWorker('generation', processor, connection, { prefix });
+      let running: Promise<void> | undefined;
+      try {
+        await Promise.all([events.waitUntilReady(), worker.waitUntilReady()]);
+        await enqueueClaudeGeneration(queue, input);
+        const queued = await queue.getJob('claude.generate.' + input.runId);
+        expect(queued?.data).toEqual(input);
+        expect(worker.isRunning()).toBe(false);
+        expect(await queued!.getState()).toBe('waiting');
+        running = worker.run();
+        expect(await queued!.waitUntilFinished(events, 5000)).toEqual({
+          runId: input.runId,
+          status: 'succeeded',
+        });
+        expect(await run(input.runId)).toMatchObject({ fake: true, costUsdE7: 300n });
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        await worker.close();
+        await running;
+        await events.close();
+        await queue.obliterate({ force: true });
+        await queue.close();
+        await connection.quit();
+      }
+    },
+  );
+
+  it('alerts immediately when confirmed usage reaches both limits and refuses the next call', async () => {
+    await configure(0.51, 0.51);
+    await eligible();
+    // 0.00744 already spent leaves exactly 0.50256 for the next reservation.
+    const now = new Date();
+    await t.db.insert(schema.claudeRuns).values({
+      id: randomUUID(),
+      kind: 'classification',
+      trigger: 'manual',
+      model: haiku,
+      promptVersion: provider.CLAUDE_PROMPT_VERSION,
+      fake: true,
+      status: 'invalid_response',
+      reservedUsdE7: 5_025_600n,
+      costUsdE7: 74_400n,
+      inputTokens: 74_400,
+      outputTokens: 0,
+      startedAt: now,
+      finishedAt: now,
+    });
+    const call = vi.spyOn(provider, 'callClaude').mockResolvedValue({
+      status: 'invalid_response',
+      inputTokens: 1_000_000,
+      outputTokens: 1024,
+    });
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('invalid_response');
+    const rows = await alerts();
+    expect(rows.map((row) => row.params.period).sort()).toEqual(['daily', 'monthly']);
+    expect(rows.every((row) => row.params.reason === 'reached')).toBe(true);
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(await alerts()).toHaveLength(2);
+  });
+
+  it('uses the current limit when settling across an increase and a second reservation', async () => {
+    await configure(0.51, 100);
+    await eligible();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<provider.ClaudeReply>();
+    const call = vi
+      .spyOn(provider, 'callClaude')
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      })
+      .mockResolvedValue({ status: 'provider_error' });
+    const work = runClaudeGeneration(t.db, job(), fake);
+    await started.promise;
+    try {
+      await set(keys.dailyUsd.key, 10);
+      expect((await runClaudeGeneration(t.db, job('draft'), fake)).status).toBe('provider_error');
+    } finally {
+      pending.resolve({ status: 'invalid_response', inputTokens: 100, outputTokens: 10 });
+    }
+    expect((await work).status).toBe('invalid_response');
+    expect(await alerts()).toHaveLength(0);
+    await set(keys.dailyUsd.key, 4);
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
+    expect(await alerts()).toMatchObject([
+      { params: { period: 'daily', limitUsd: 4, reason: 'reached' } },
+    ]);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts a concurrent reservation, suppresses duplicate deliveries and keeps unknown usage charged', async () => {
+    await configure(0.51, 10);
+    await eligible();
+    const first = job();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<provider.ClaudeReply>();
+    const call = vi.spyOn(provider, 'callClaude').mockImplementation(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const work = runClaudeGeneration(t.db, first, fake);
+    await started.promise;
+    try {
+      expect((await run(first.runId)).status).toBe('running');
+      expect((await runClaudeGeneration(t.db, first, fake)).status).toBe('running');
+      expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
+    } finally {
+      pending.resolve({ status: 'provider_error' });
+    }
+    expect((await work).status).toBe('provider_error');
+    expect(await run(first.runId)).toMatchObject({ costUsdE7: null, reservedUsdE7: 5_025_600n });
+    expect((await runClaudeGeneration(t.db, job(), fake)).status).toBe('budget_blocked');
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(await alerts()).toHaveLength(1);
+    expect(await t.db.select().from(schema.adminAlertDeliveries)).toHaveLength(0);
+  });
+});

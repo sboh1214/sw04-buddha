@@ -3099,10 +3099,10 @@ export const copy = {
   // 바꾼 값의 적용 시점은 오너 결정(2026-10-13): 바꾼 뒤 시작하는 일에만.
   adminReleaseSettings: '출시 설정',
   adminReleaseSettingsIntro:
-    '시뮬레이션이나 운영 승인으로 정하는 값입니다. 관측 값과 봇 운영 값은 관리자 한 명이 사유를 적어 바꿀 수 있습니다. 승인됨으로 바꾸려면 다른 관리자의 승인이 필요합니다. 각 항목에서 변경 승인 규칙을 확인하세요. 변경 기록에는 사유·작업자·시각·전후 값과 승인 인원이 남습니다. 새 값은 변경 뒤 시작하는 일에만 적용됩니다.',
-  // 모든 항목 공통(ADR-0171 133-23, 331-6): 범례 아래 한 줄.
+    '시뮬레이션이나 운영 승인으로 정하는 값입니다. 각 항목에서 변경 승인 규칙을 확인하세요. 변경 기록에는 사유·작업자·시각·전후 값과 승인 인원이 남습니다. 새 값은 변경 뒤 시작하는 일에만 적용됩니다.',
+  // Claude changes are the sole exception to the common approval rule (#432, ADR-0237).
   adminReleaseSettingsApprovedRule:
-    '어느 항목이든 승인됨으로 바꾸는 것은 다른 관리자의 승인이 필요하고, 관리자 한 명의 변경은 승인됨일 수 없습니다.',
+    'Claude 설정은 관리자 한 명이 사유를 적어 승인할 수 있습니다. 나머지 항목을 승인됨으로 바꾸려면 다른 관리자의 승인이 필요합니다.',
   adminReleaseSettingUndecidedHint: '값이 아직 정해지지 않았습니다.',
   adminReleaseSettingProposalHint: '기획의 설계 제안 값입니다. 승인된 값이 아닙니다.',
   adminReleaseSettingTestHint:
@@ -3145,6 +3145,8 @@ export const copy = {
   // #411, #424 (M15-Q7): 봇 운영 — 승인됨으로 바꾸는 것 말고는 관리자 한 명이 사유와 함께.
   adminReleaseSettingRuleBotOperation:
     '봇 운영 · 관리자 한 명이 사유를 적어 값을 넣거나 바꾸거나 미정으로 돌릴 수 있습니다. 승인됨으로 바꾸려면 다른 관리자의 승인이 필요합니다.',
+  adminReleaseSettingRuleClaude:
+    'Claude 생성 · 관리자 한 명이 사유를 적어 값을 바로 승인하거나 바꾸거나 미정으로 돌릴 수 있습니다.',
   adminReleaseSettingRuleIntake:
     '주문 접수 · 닫기(거짓·미정)는 관리자 한 명이 바로, 열기(참)는 승인.',
   adminReleaseSettingRuleRetention:
@@ -3174,6 +3176,7 @@ export const copy = {
   adminReleaseSettingBasisStatusOnly: '값은 그대로, 상태만 승인됨이 아닌 쪽으로',
   adminReleaseSettingBasisObservation: '관측 값',
   adminReleaseSettingBasisBotOperation: '봇 운영 값',
+  adminReleaseSettingBasisClaude: 'Claude 생성 설정',
   adminReleaseSettingBasisIntakeOpen: '주문 접수 열기',
   adminReleaseSettingBasisIntakeClose: '주문 접수 닫기',
   adminReleaseSettingBasisUndecidedStop: '미정으로 돌려 멈추기',

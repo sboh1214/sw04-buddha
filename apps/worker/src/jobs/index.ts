@@ -1,6 +1,11 @@
 import { type Db } from '@buddha/db';
 import { type ObjectStorage } from '@buddha/storage';
-import { marketJobDataSchema, marketMakerJobDataSchema, type MarketJobData } from '@buddha/shared';
+import {
+  claudeGenerationJobDataSchema,
+  marketJobDataSchema,
+  marketMakerJobDataSchema,
+  type MarketJobData,
+} from '@buddha/shared';
 import { UnrecoverableError, type Job, type Processor } from 'bullmq';
 import { type Logger } from 'pino';
 import * as z from 'zod';
@@ -22,6 +27,7 @@ import {
   type ReconciliationBatch,
 } from './reconciliation.js';
 import { purgeCommunityRecords } from './community-records-purge.js';
+import { runClaudeGeneration } from './claude-generation.js';
 import { closeDueMarkets, closeMarket } from './market-close.js';
 import { finalizeDueMarkets, finalizeMarket } from './market-finalize.js';
 import { openDueMarkets, openMarket } from './market-open.js';
@@ -34,6 +40,7 @@ import { payPendingStartGrants } from './start-grant-pay.js';
 
 export interface JobContext {
   db: Db;
+  generation?: Parameters<typeof runClaudeGeneration>[2];
   /** Same database, longer statement timeout (LEDGER_AUDIT_QUERY_TIMEOUT_MS): the audit only. */
   auditDb: Db;
   /** Realtime events after a market job commits (realtime.ts); best effort, never throws. */
@@ -358,12 +365,31 @@ function reportScan(
   return result;
 }
 
-export function createProcessor(context: JobContext): Processor {
+export function createProcessor({ generation, ...context }: JobContext): Processor {
   const committedContext = {
     ...context,
     publish: withMarketMakerRecall(context.publish, context.enqueueMarketMakerRecall),
   };
   return async (job) => {
+    // Keep the credential out of all other handlers, and reject misrouted jobs before dispatch.
+    if (job.queueName === 'generation' || job.name === JOB_NAMES.claudeGenerate) {
+      if (job.queueName !== 'generation' || job.name !== JOB_NAMES.claudeGenerate) {
+        throw new UnrecoverableError('Invalid generation queue or job');
+      }
+      const parsed = claudeGenerationJobDataSchema.safeParse(job.data);
+      if (!parsed.success) throw new UnrecoverableError('Invalid claude.generate payload');
+      try {
+        const { runId, status } = await runClaudeGeneration(
+          context.db,
+          parsed.data,
+          generation ?? { fake: false },
+        );
+        return { runId, status };
+      } catch {
+        // BullMQ persists the failure and main logs it. Drop upstream error text and causes.
+        throw new UnrecoverableError('Claude generation failed');
+      }
+    }
     const handler = HANDLERS[job.name];
     if (!handler) {
       throw new UnrecoverableError(

@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from './env.js';
+import { CLAUDE_TIMEOUT_MS } from './jobs/claude-provider.js';
 
 const required = {
   REDIS_URL: 'redis://localhost:6379',
@@ -7,6 +9,18 @@ const required = {
 };
 
 describe('parseEnv', () => {
+  it('keeps keys out of shared env files and allows a paid call to settle during deploy', () => {
+    const read = (path: string) =>
+      readFileSync(new URL('../../../' + path, import.meta.url), 'utf8');
+    expect(read('.env.example')).not.toMatch(/^\s*ANTHROPIC_API_KEY=/m);
+    const compose = read('deploy/compose.yaml');
+    const worker = compose.split('\n  worker:')[1]!.split('\n  migrate:')[0]!;
+    expect(worker).toContain('ANTHROPIC_API_KEY:');
+    expect(compose.replace(worker, '')).not.toContain('ANTHROPIC_API_KEY');
+    const seconds = Number(worker.match(/stop_grace_period: (\d+)s/)?.[1]);
+    expect(seconds * 1000).toBeGreaterThan(CLAUDE_TIMEOUT_MS + 15_000);
+  });
+
   it('accepts the documented .env.example values', () => {
     expect(parseEnv({ ...required, NODE_ENV: 'test' })).toMatchObject({
       NODE_ENV: 'test',
@@ -16,6 +30,31 @@ describe('parseEnv', () => {
 
   it('defaults NODE_ENV to development', () => {
     expect(parseEnv(required).NODE_ENV).toBe('development');
+  });
+
+  it('boots without an Anthropic key and never enables fake generation by default', () => {
+    for (const key of [undefined, '', '   ']) {
+      const env = parseEnv({ ...required, NODE_ENV: 'production', ANTHROPIC_API_KEY: key });
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(env.CLAUDE_FAKE_RESPONSES).toBe(false);
+    }
+    expect(parseEnv({ ...required, ANTHROPIC_API_KEY: '  fixture  ' }).ANTHROPIC_API_KEY).toBe(
+      'fixture',
+    );
+  });
+
+  it('accepts fake responses only in development and test', () => {
+    for (const NODE_ENV of ['development', 'test']) {
+      const env = parseEnv({ ...required, NODE_ENV, CLAUDE_FAKE_RESPONSES: 'true' });
+      expect(env.CLAUDE_FAKE_RESPONSES).toBe(true);
+    }
+    const prod = { ...required, NODE_ENV: 'production', ANTHROPIC_API_KEY: 'private-fixture' };
+    expect(parseEnv({ ...prod, CLAUDE_FAKE_RESPONSES: 'false' }).CLAUDE_FAKE_RESPONSES).toBe(false);
+    for (const value of ['true', '1', 'invalid']) {
+      const parse = () => parseEnv({ ...prod, CLAUDE_FAKE_RESPONSES: value });
+      expect(parse).toThrow(/CLAUDE_FAKE_RESPONSES/);
+      expect(parse).not.toThrow(/private-fixture/);
+    }
   });
 
   it('rejects a non-redis URL and names the offending key', () => {

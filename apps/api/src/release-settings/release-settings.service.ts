@@ -457,17 +457,20 @@ export class ReleaseSettingsService {
           });
         }
         const { key: changedKey, before, after, reason, path, basis, approval } = payload.data;
+        const definition = this.registry.get(changedKey);
         return {
           id: row.id,
           key: changedKey,
-          label: this.registry.get(changedKey)?.label ?? null,
+          label: definition?.label ?? null,
           before: stateOf(before),
           after: stateOf(after),
           reason,
           actor: { id: row.adminId, nickname: row.nickname },
           createdAt: row.createdAt.toISOString(),
           path: path ?? null,
-          basis: basis ?? null,
+          basis:
+            basis ??
+            (path === 'one_admin' && definition?.approval.group === 'claude' ? 'claude' : null),
           requestedBy: approval
             ? { id: approval.requestedBy, nickname: row.requesterNickname }
             : null,
@@ -626,6 +629,9 @@ export class ReleaseSettingsService {
       // refuses, at commit, a record whose reason the body schema would not take.
       ...extra,
     };
+    // ADR-0237: pre-#432 readers reject unknown bases for the entire history page. For
+    // these one-admin keys, listChanges can recover the basis from the registry and path.
+    if (payload.basis === 'claude' && payload.path === 'one_admin') delete payload.basis;
     await tx.insert(schema.adminActions).values({
       adminId: actorId,
       type: 'release_setting_change',

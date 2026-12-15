@@ -458,6 +458,8 @@ describe('releaseSettingApprovalSummary (#331)', () => {
     expect(summary('market.dispute_window')).toBe(copy.adminReleaseSettingRuleDisputeWindow);
     expect(summary('market.lead_close_gap')).toBe(copy.adminReleaseSettingRuleNoDirection);
     expect(summary('market_maker.halt_at_bp')).toBe(copy.adminReleaseSettingRuleStage);
+    for (const key of ['claude.enabled', 'claude.model', 'claude.daily_usd', 'claude.monthly_usd'])
+      expect(summary(key)).toBe(copy.adminReleaseSettingRuleClaude);
     // 봇 운영 (#411, #424, M15-Q7): one admin with a reason, either way.
     for (const key of [
       'market_maker.default_supply_increase_cap',
@@ -474,6 +476,25 @@ describe('releaseSettingApprovalSummary (#331)', () => {
 });
 
 describe('releaseSettingChangePreview (#331)', () => {
+  it('previews approval, increases and clearing of a Claude limit as one admin (#432)', () => {
+    const cap = shipped('claude.daily_usd', {
+      status: 'approved',
+      value: 1,
+      valueSchema: { type: 'number', multipleOf: 0.01 },
+    });
+    for (const draft of [
+      { status: 'approved', value: '1.25' },
+      { status: 'undecided', value: '' },
+    ] as const) {
+      expect(releaseSettingChangePreview(draft, cap, [cap])).toMatchObject({
+        path: 'one_admin',
+        basis: 'claude',
+        approvedHint: false,
+        blocked: false,
+      });
+    }
+  });
+
   it('previews one admin for a lowering and two for a raise, nothing while unreadable or unchanged', () => {
     const start = shipped('grant.start_coin', { status: 'test', value: 1000 });
     const one = releaseSettingChangePreview({ status: 'test', value: '900' }, start, [start]);

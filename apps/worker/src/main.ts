@@ -6,6 +6,7 @@ import { Redis } from 'ioredis';
 import { waitForDb } from './db-ready.js';
 import { getEnv } from './env.js';
 import { startHealthServer, type HealthServer } from './health.js';
+import { CLAUDE_TIMEOUT_MS } from './jobs/claude-provider.js';
 import { createProcessor } from './jobs/index.js';
 import { LEDGER_AUDIT_QUERY_TIMEOUT_MS } from './jobs/ledger-audit.js';
 import { logger } from './logger.js';
@@ -32,7 +33,8 @@ import {
 import { createCheckTickChecks } from './tick/checks.js';
 import { createLeaseRedis, createRedisLeaderLease } from './tick/leader-lease.js';
 
-const SHUTDOWN_TIMEOUT_MS = 10_000;
+// Drain one in-flight generation call and allow time to settle its usage before exit.
+const SHUTDOWN_TIMEOUT_MS = CLAUDE_TIMEOUT_MS + 15_000;
 
 function describeRedis(url: string): { host: string; db: string } {
   const parsed = new URL(url);
@@ -121,6 +123,7 @@ async function main(): Promise<void> {
   const processor = createProcessor({
     db,
     auditDb,
+    generation: { apiKey: env.ANTHROPIC_API_KEY, fake: env.CLAUDE_FAKE_RESPONSES },
     publish,
     // #152: a confirmation's `market.finalize`, on the queue the workers below consume.
     enqueueFinalize: createEnqueueFinalize(queueByName.markets, logger),
@@ -198,7 +201,7 @@ async function main(): Promise<void> {
   // precisely so a poller sees 503 rather than a refused connection. The Redis half already
   // parks the same way.
   //
-  // This gates the PROBE, not the queue: the Workers above are already consuming, and a scan
+  // Except for generation, this gates the probe only: workers are already consuming, and a scan
   // that runs while we wait fails and is retried exactly as before (A-M5-15). `db` only, not
   // `auditDb` — same DATABASE_URL, so probing it would prove the same server twice while
   // holding the audit pool's single slot. It is a fact about BOOT: a Postgres that dies later
@@ -218,7 +221,7 @@ async function main(): Promise<void> {
   // After the database answered: a tick before it would only log a failed read.
   checkTick.start();
 
-  installShutdownHandlers({
+  const shutdown = installShutdownHandlers({
     health,
     redis,
     publishRedis,
@@ -230,12 +233,19 @@ async function main(): Promise<void> {
     tickDb,
     tickRedis,
   });
+  // A boot failure or a SIGTERM during boot must never interrupt a billable request.
+  const generation = workers.find((worker) => worker.name === 'generation')!;
+  void generation.run().catch(async (err: unknown) => {
+    logger.fatal({ err }, 'generation worker stopped');
+    process.exitCode = 1;
+    await shutdown('generation');
+  });
 }
 
-function installShutdownHandlers(handles: Handles): void {
+function installShutdownHandlers(handles: Handles) {
   let shuttingDown = false;
 
-  const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
+  const shutdown = async (signal: NodeJS.Signals | 'generation'): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'shutting down');
@@ -299,6 +309,7 @@ function installShutdownHandlers(handles: Handles): void {
 
   process.once('SIGINT', () => void shutdown('SIGINT'));
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
+  return shutdown;
 }
 
 process.on('unhandledRejection', (reason) => {

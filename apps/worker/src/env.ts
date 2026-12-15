@@ -26,6 +26,12 @@ export const envSchema = z
     WORKER_HEALTH_PORT: z.coerce.number().int().min(0).max(65535).default(4100),
     /** Bind address of the health server; 'localhost' keeps it off the network by default. */
     WORKER_HOST: z.string().min(1).default('localhost'),
+    ANTHROPIC_API_KEY: z
+      .string()
+      .trim()
+      .optional()
+      .transform((key) => key || undefined),
+    CLAUDE_FAKE_RESPONSES: z.stringbool().default(false),
     /**
      * The media store (#46, ADR-0073), the same keys as apps/api: the worker removes the uploads no
      * post took (`media.orphan_cleanup`), row and object, from the store the API wrote them to (a
@@ -34,6 +40,13 @@ export const envSchema = z
     ...mediaStorageEnvShape,
   })
   .superRefine((env, ctx) => {
+    if (env.NODE_ENV === 'production' && env.CLAUDE_FAKE_RESPONSES) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CLAUDE_FAKE_RESPONSES'],
+        message: 'Fake responses are only allowed in development or test',
+      });
+    }
     for (const issue of mediaStorageEnvIssues(env)) {
       ctx.addIssue({ code: 'custom', path: [issue.path], message: issue.message });
     }
