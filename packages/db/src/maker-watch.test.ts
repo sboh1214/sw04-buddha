@@ -720,16 +720,16 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
     expect(await readSettlementWatch(t.db, marketId)).toEqual([]);
   });
 
-  it('retains a paid VOID claim through a partial settlement and accepts the opposite claim on retry', async () => {
-    const { id: marketId, ruleVersion } = await createMarket(t.db, {
-      status: 'settling',
-      resolvedResult: 'VOID',
-      judgementVersion: null,
-    });
+  async function partialVoidSettlement() {
+    const { id: marketId, ruleVersion } = await createMarket(t.db);
     const a = await person(),
       b = await person();
     await mintTestPairs(t.db, { marketId, yesHolderId: a, noHolderId: b, qty: 2 });
     await mintTestPairs(t.db, { marketId, yesHolderId: b, noHolderId: a, qty: 1 });
+    await t.db
+      .update(markets)
+      .set({ status: 'settling', resolvedResult: 'VOID', judgementVersion: null })
+      .where(eq(markets.id, marketId));
     // Simulate the first preserved claim of a recovery. The remaining
     // collateral must be 200 Coin, even though the original principal is 300.
     const bind = (outcome: 'YES' | 'NO', earlyFlush = false) =>
@@ -777,6 +777,53 @@ describe.skipIf(!hasTestDb())('maker watch deployment boundary (#423, 0124)', ()
           .where(claim);
       });
     await bind('YES');
+    return { marketId, a, b, bind };
+  }
+
+  it('keeps a paid holder’s retired remainder from hiding another holder’s missing claim', async () => {
+    const { marketId, a, b } = await partialVoidSettlement();
+    // A's permanent YES claim for two contracts already represents this row.
+    // A's separate NO and B's outstanding YES must both still count.
+    await t.db
+      .update(positions)
+      .set({ qty: 1 })
+      .where(
+        and(
+          eq(positions.marketId, marketId),
+          eq(positions.userId, a),
+          eq(positions.outcome, 'YES'),
+        ),
+      );
+    await applyBaseline();
+    expect(await t.db.select().from(makerWatchBaseline)).toMatchObject([
+      { marketId, code: 'retired_position', detail: a + ':YES', delta: '1' },
+    ]);
+    expect(await readSettlementWatch(t.db, marketId)).toEqual([]);
+    const legacy = await reconcile(marketId);
+    expect(legacy.result.findings).toContainEqual({
+      code: 'retired_position',
+      detail: a + ':YES',
+      expected: '0',
+      actual: '1',
+    });
+    expect(await watchAlerts()).toEqual([]);
+
+    await t.asOwner("DELETE FROM positions WHERE market_id=$1 AND user_id=$2 AND outcome='YES'", [
+      marketId,
+      b,
+    ]);
+    expect(await readSettlementWatch(t.db, marketId)).toEqual([
+      { code: 'pair_collateral', detail: 'settlement:remaining', expected: '100', actual: '200' },
+      { code: 'pair_ledger', detail: 'settlement:principal', expected: '200', actual: '300' },
+      { code: 'pair_supply', detail: 'settlement:supply', expected: '2', actual: '3' },
+    ]);
+    await reconcile(marketId);
+    await reconcile(marketId);
+    expect(await watchAlerts()).toMatchObject([{ params: { marketId, cause: 'asset_mismatch' } }]);
+  });
+
+  it('retains a paid VOID claim through a partial settlement and accepts the opposite claim on retry', async () => {
+    const { marketId, bind } = await partialVoidSettlement();
     // A flush between credit and binding must fail atomically, leaving
     // no permanent evidence against the legitimate retry below.
     await expect(bind('NO', true)).rejects.toMatchObject({

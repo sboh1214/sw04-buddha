@@ -307,11 +307,15 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
     LEFT JOIN balances b ON b.account_id=a.id
     WHERE m.id=mid AND m.status IN ('settling','settled')
   ), records AS (
-    SELECT outcome,qty,payout_coin,ledger_entry_id FROM position_settlements WHERE market_id=mid
+    SELECT user_id,outcome,qty,payout_coin,ledger_entry_id FROM position_settlements WHERE market_id=mid
   ), holdings AS (
-    -- Correctly retired positions have zero quantity. As before settlement,
-    -- count even a malformed residual so status alone cannot create a new gap.
-    SELECT outcome,qty,NULL::bigint AS payout_coin FROM positions WHERE market_id=mid
+    -- An unbound residual remains a claim across the change to SETTLING.
+    -- Once bound, only its permanent record represents that holder's claim.
+    -- A nonzero retired position still has its own retired_position finding.
+    SELECT p.outcome,p.qty,NULL::bigint AS payout_coin FROM positions p
+    WHERE p.market_id=mid AND NOT EXISTS (
+      SELECT 1 FROM records r WHERE r.user_id=p.user_id AND r.outcome=p.outcome
+    )
     UNION ALL SELECT outcome,qty,payout_coin FROM records
   ), claims AS (
     SELECT coalesce(sum(qty) FILTER(WHERE outcome='YES'),0)::numeric AS yes_qty,
