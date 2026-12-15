@@ -67,6 +67,18 @@ describe('marketNotificationInputs (pure, #54)', () => {
     [{ kind: 'closed', early: true }, 'closed', 'market_closed', { early: true }],
     [{ kind: 'cancelled' }, 'cancelled', 'market_cancelled', {}],
     [
+      { kind: 'paused', reason: 'ledger_failure', tradeCheck: true },
+      'paused',
+      'market_paused',
+      { reason: 'ledger_failure', tradeCheck: true },
+    ],
+    [
+      { kind: 'resumed', reason: 'ledger_failure', tradeCheck: true },
+      'open',
+      'market_resumed',
+      { reason: 'ledger_failure', tradeCheck: true },
+    ],
+    [
       { kind: 'paused', reason: 'early_result' },
       'paused',
       'market_paused',
@@ -624,7 +636,6 @@ const RECONCILIATION_CALLERS: Record<string, 'owner' | 'never_pauses' | 'core'> 
   'packages/db/src/reconciliation-recovery.ts': 'never_pauses',
   // #426 rolls back the change and its entire audit on any pause.
   'packages/db/src/market-maker-control.ts': 'never_pauses',
-  'packages/db/src/market-maker-timing.ts': 'never_pauses',
   'apps/api/src/markets/market-pause.service.ts': 'never_pauses',
   // Its account run hands a market account's run — `systemPause` included — to the owner.
   'packages/db/src/reconciliation-audit.ts': 'core',

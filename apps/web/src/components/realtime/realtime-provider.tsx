@@ -1025,7 +1025,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         if (parsed.data.snapshot) {
           cardBooks.cancel(parsed.data.marketId);
           applyBookSnapshot(queryClient, parsed.data);
-          applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS);
+          applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS, cardBooks.onOverlap());
         } else {
           refreshBook(parsed.data.marketId);
         }

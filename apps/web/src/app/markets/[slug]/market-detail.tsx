@@ -791,7 +791,11 @@ export function StatusNotice({
             data-testid="market-detail-pause-rows"
           >
             <RuleRow label={copy.judgingPauseReason} testId="market-detail-pause-reason">
-              {latest?.note ?? pause.note ?? PAUSE_REASON_LABEL[pause.reason]}
+              {latest?.note ??
+                pause.note ??
+                (pause.reason === 'ledger_failure' && pause.tradeCheck
+                  ? copy.pauseReasonTradeCheck
+                  : PAUSE_REASON_LABEL[pause.reason])}
             </RuleRow>
             {latest && (
               <PauseNoticeTimes
