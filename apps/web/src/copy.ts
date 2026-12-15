@@ -3252,7 +3252,8 @@ export const copy = {
   adminIssueCollectionFailed: '기사를 수집하지 못했습니다. 링크나 출처를 확인해 주세요.',
   adminIssueCollectionPartial: '일부 기사만 수집했습니다. 수집한 기사의 결과를 확인해 주세요.',
   adminIssuePartlyFinished: '일부 완료',
-  adminIssueArchivePending: '보관한 기사입니다. 운영 시간에 출처에서 본문을 다시 확인한 뒤 분류합니다.',
+  adminIssueArchivePending:
+    '보관한 기사입니다. 운영 시간에 출처에서 본문을 다시 확인한 뒤 분류합니다.',
   adminIssueUnavailable: '수집 또는 초안 생성에 필요한 설정을 확인해 주세요.',
   adminIssueDraftFailed: '초안 생성에 실패했습니다.',
   adminIssueBudgetBlocked: '사용 한도에 도달했습니다.',
