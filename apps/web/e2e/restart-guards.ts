@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
@@ -45,11 +46,60 @@ function guardStores() {
 // Probe ownership again just before every start. Never adopt an already running
 // service and never look up (or signal) a process by port.
 export async function requireFreePort(url: URL) {
-  await new Promise<void>((resolve, reject) => {
-    const probe = createServer();
-    probe.once('error', () => reject(new Error('Restart E2E requires unused service ports')));
-    probe.listen(Number(url.port), url.hostname, () => probe.close(() => resolve()));
-  });
+  // Fastify tolerates a failed secondary bind and the browser can prefer the
+  // other address. A successful probe of the first DNS result is insufficient.
+  const resolved = new Set(
+    (await lookup(url.hostname, { all: true })).map(({ address }) => address),
+  );
+  const addresses = url.hostname === 'localhost' ? ['127.0.0.1', '::1'] : ['127.0.0.1'];
+  if (!resolved.size || [...resolved].some((address) => !addresses.includes(address)))
+    throw new Error('Restart E2E requires loopback addresses');
+  for (const host of addresses) {
+    await new Promise<void>((resolve, reject) => {
+      const probe = createServer((socket) => socket.destroy());
+      probe.once('error', (error: NodeJS.ErrnoException) => {
+        // Allow a single-stack host only when DNS also omits that family.
+        if (
+          !resolved.has(host) &&
+          (error.code === 'EAFNOSUPPORT' || error.code === 'EADDRNOTAVAIL')
+        )
+          return resolve();
+        reject(new Error('Restart E2E requires unused service ports'));
+      });
+      probe.listen(Number(url.port), host, () => probe.close(() => resolve()));
+    });
+  }
+}
+
+export interface Stack {
+  stopApiAndWorker: () => Promise<void>;
+  startApi: () => Promise<void>;
+  startWorker: () => Promise<void>;
+  ensureApiForCleanup: () => Promise<void>;
+}
+
+// A test timeout can overlap a port probe, shutdown or readiness check.
+// Wait through the entire operation, including disposal of a failed launch.
+// Preserve the original failure for the caller and let cleanup retry safely.
+export function restartLifecycle(actions: Stack): Stack {
+  let pending = Promise.resolve();
+  let cleaning = false;
+  const enqueue = (action: () => Promise<void>) => {
+    const running = pending.then(action);
+    pending = running.catch(() => undefined);
+    return running;
+  };
+  const duringTest = (action: () => Promise<void>) => () =>
+    cleaning ? Promise.reject(new Error('Restart E2E cleanup already started')) : enqueue(action);
+  return {
+    stopApiAndWorker: duringTest(actions.stopApiAndWorker),
+    startApi: duringTest(actions.startApi),
+    startWorker: duringTest(actions.startWorker),
+    ensureApiForCleanup() {
+      cleaning = true;
+      return enqueue(actions.ensureApiForCleanup);
+    },
+  };
 }
 
 export async function restartOrigins(config: FullConfig) {
