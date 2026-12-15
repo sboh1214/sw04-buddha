@@ -9928,6 +9928,7 @@ export type components = {
             yesPriceCoin: number;
         };
         MyMarketDispute: {
+            accountId: string;
             dispute: components["schemas"]["MyDispute"] | null;
             eligibility: components["schemas"]["DisputeEligibility"];
             judgementVersion: number | null;
