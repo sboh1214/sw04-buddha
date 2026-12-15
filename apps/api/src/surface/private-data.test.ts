@@ -1223,6 +1223,7 @@ const OWNER_CASES: Readonly<Record<string, OwnerCase>> = {
     query: { cursor: (fixture) => fixture.cursors.disputes, limit: LIMIT },
     status: 200,
     own: [
+      'user id',
       'dispute id',
       'dispute reason',
       'dispute link',
@@ -4010,6 +4011,13 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
     );
     expect(await disputes()).toEqual(aDisputes);
     expect(await holdCount()).toBe(1);
+    // After a tab switches accounts a restarted page read can carry A's
+    // cursor with B's cookie. Even an empty response must identify B.
+    const switched = await call(routeOf('GET /me/disputes'), {
+      query: { cursor: f.cursors.disputes, limit: LIMIT() },
+      cookie: f.b.cookie,
+    });
+    expect(switched.json()).toEqual({ data: [], meta: { accountId: f.b.id, nextCursor: null } });
     const standing = routeOf('GET /me/disputes/markets/:marketId');
     const standingOf = async (cookie: string) =>
       (await call(standing, { params: { marketId: f.disputedMarket.id }, cookie })).json<{

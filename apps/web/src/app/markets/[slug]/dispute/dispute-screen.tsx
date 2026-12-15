@@ -217,24 +217,7 @@ function DisputeStanding({ market, open }: { market: Market; open: boolean }) {
   if (me.isPending) {
     return <Skeleton height="40" borderRadius="card" data-testid="dispute-standing-pending" />;
   }
-  if (!me.isLoggedIn) {
-    return (
-      <EmptyState
-        message={copy.errUnauthenticated}
-        action={
-          <Button asChild size="sm" variant="outline">
-            <NextLink
-              href={disputeLoginPath(market.slug) as Route}
-              data-testid="dispute-login-link"
-            >
-              {copy.login}
-            </NextLink>
-          </Button>
-        }
-        data-testid="dispute-signed-out"
-      />
-    );
-  }
+  if (!me.isLoggedIn) return <DisputeSessionState slug={market.slug} />;
   if (me.data !== undefined) {
     return (
       <DisputeBody
@@ -248,6 +231,38 @@ function DisputeStanding({ market, open }: { market: Market; open: boolean }) {
     );
   }
   return <DisputeProfileFailure marketId={market.id} />;
+}
+
+function DisputeSessionState({ slug }: { slug: string }) {
+  const { error, refetch } = useSession();
+  // A failed first lookup and an expired session can both have null data.
+  // Better Auth clears the session on a 401, but a network error proves nothing.
+  if (error && error.status !== 401) {
+    return (
+      <EmptyState
+        message={copy.errProfileLoad}
+        action={
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            {copy.retry}
+          </Button>
+        }
+        data-testid="dispute-session-failed"
+      />
+    );
+  }
+  return (
+    <EmptyState
+      message={copy.errUnauthenticated}
+      action={
+        <Button asChild size="sm" variant="outline">
+          <NextLink href={disputeLoginPath(slug) as Route} data-testid="dispute-login-link">
+            {copy.login}
+          </NextLink>
+        </Button>
+      }
+      data-testid="dispute-signed-out"
+    />
+  );
 }
 
 function DisputeProfileFailure({ marketId }: { marketId: string }) {

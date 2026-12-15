@@ -72,11 +72,16 @@ const provisional: Market = {
 };
 
 const ACCOUNT = { id: 'b7c9a1d2-6f34-4e58-9b0a-2d1e5f8c7a46' } as Me;
-const session = { id: ACCOUNT.id as string | null, pending: false };
+const session = {
+  id: ACCOUNT.id as string | null,
+  pending: false,
+  error: null as { status?: number } | Error | null,
+};
 vi.mock('@/lib/use-session', () => ({
   useSession: () => ({
     data: session.id ? { user: { id: session.id } } : null,
     isPending: session.pending,
+    error: session.error,
   }),
 }));
 
@@ -340,6 +345,33 @@ describe('DisputeScreen', () => {
     expect(byTestId(moved, 'dispute-closed')).toBeUndefined();
   });
 
+  it.each([new Error('offline'), { status: 503 }])(
+    'offers a session retry instead of login when the lookup fails with %s',
+    (error) => {
+      try {
+        session.id = null;
+        session.error = error;
+        const initial = renderWithQueries(<DisputeScreen marketId={MARKET_ID} />, [
+          [marketKey(MARKET_ID), provisional],
+        ]);
+        const cached = drawn(provisional, {
+          eligibility: 'duplicate',
+          judgementVersion: 1,
+          dispute: own,
+        });
+        for (const html of [initial, cached]) {
+          expect(byTestId(html, 'dispute-session-failed')?.text).toContain(copy.retry);
+          expect(byTestId(html, 'dispute-login-link')).toBeUndefined();
+          expect(byTestId(html, 'dispute-form')).toBeUndefined();
+          expect(html).not.toContain(own.reason);
+        }
+      } finally {
+        session.id = ACCOUNT.id;
+        session.error = null;
+      }
+    },
+  );
+
   it('links back through login after the session expires and the guard clears the profile', () => {
     const screen = () =>
       renderWithQueries(<DisputeScreen marketId={MARKET_ID} />, [
@@ -348,12 +380,16 @@ describe('DisputeScreen', () => {
     try {
       session.id = null;
       session.pending = true;
+      session.error = { status: 503 };
       const pending = screen();
+      expect(byTestId(pending, 'dispute-session-failed')).toBeUndefined();
       expect(byTestId(pending, 'dispute-standing-pending')).toBeDefined();
       expect(byTestId(pending, 'dispute-login-link')).toBeUndefined();
 
       session.pending = false;
+      session.error = { status: 401 };
       const expired = screen();
+      expect(byTestId(expired, 'dispute-session-failed')).toBeUndefined();
       expect(byTestId(expired, 'dispute-login-link')?.attributes.href).toBe(
         `/login?next=${encodeURIComponent('/markets/first-snow/dispute')}`,
       );
@@ -362,6 +398,7 @@ describe('DisputeScreen', () => {
     } finally {
       session.id = ACCOUNT.id;
       session.pending = false;
+      session.error = null;
     }
   });
 
