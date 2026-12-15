@@ -231,7 +231,7 @@ describe('the pause body', () => {
   const body = {
     reason: 'ledger_failure',
     note: ' 원장 대사가 맞지 않는다. ',
-    publicNoteConfirmed: true,
+    publicNoticeConfirmed: true,
     nextNoticeAt: at,
     expectedAccountId: account,
   };
@@ -240,7 +240,7 @@ describe('the pause body', () => {
     expect(pauseMarketBodySchema.parse(body)).toEqual({
       reason: 'ledger_failure',
       note: '원장 대사가 맞지 않는다.',
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
       nextNoticeAt: at,
       expectedAccountId: account,
     });
@@ -254,7 +254,7 @@ describe('the pause body', () => {
     ).toEqual({
       reason: 'early_result',
       note: '원장 대사가 맞지 않는다.',
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
       nextNoticeAt: at,
       resultPublishedAt: at,
       expectedAccountId: account,
@@ -277,7 +277,7 @@ describe('the pause body', () => {
     for (const invalid of [
       { expectedRevision: -1 },
       { expectedRevision: 0.5 },
-      { publicNoteConfirmed: false },
+      { publicNoticeConfirmed: false },
       { note: '  ' },
       { expectedAccountId: undefined },
       { pauseId: 'invalid' },
@@ -287,9 +287,9 @@ describe('the pause body', () => {
   });
 
   it('requires a literal public-note acknowledgement from new clients', () => {
-    for (const publicNoteConfirmed of [undefined, null, false, 'true', 1]) {
-      expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoteConfirmed }))).toEqual([
-        'publicNoteConfirmed',
+    for (const publicNoticeConfirmed of [undefined, null, false, 'true', 1]) {
+      expect(paths(pauseMarketBodySchema.safeParse({ ...body, publicNoticeConfirmed }))).toEqual([
+        'publicNoticeConfirmed',
       ]);
     }
   });

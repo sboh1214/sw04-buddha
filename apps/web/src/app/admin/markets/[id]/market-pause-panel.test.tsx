@@ -1,7 +1,11 @@
+import { QueryObserver } from '@tanstack/react-query';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
+import { adminMarketKey } from '@/hooks/use-admin-markets';
+import { ME_QUERY_KEY } from '@/hooks/use-me';
 import {
+  ApiError,
   type AdminMarket,
   type AdminMarketPause,
   type MarketPauseDecisionPending,
@@ -9,9 +13,15 @@ import {
   type MarketSupplementLogEntry,
 } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
+import { getQueryClient } from '@/lib/query-client';
 import { PAUSE_REASON_HINT } from '@/lib/market-pause';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { PauseDecisionFields, PauseFields } from './market-pause-dialogs';
+import {
+  PauseDecisionFields,
+  PauseFields,
+  applyPausePublication,
+  pausePublicationRefusal,
+} from './market-pause-dialogs';
 import { MarketPausePanel, PausePanelBody } from './market-pause-panel';
 
 const PAUSER = { id: 'pauser', nickname: '멈춘이' };
@@ -208,6 +218,116 @@ const isOff = (html: string, testId: string) => {
   expect(element, testId).toBeDefined();
   return Object.hasOwn(element?.attributes ?? {}, 'disabled');
 };
+
+describe('publication from a cached market detail', () => {
+  const key = adminMarketKey(paused.id);
+  const published = (revision: number): AdminMarket => ({
+    ...paused,
+    statusEventId: '9',
+    pause: {
+      ...paused.pause,
+      history: [
+        {
+          ...lasting,
+          notices: [
+            {
+              revision,
+              note: `안내 ${revision}`,
+              confirmedAt: '2026-11-06T03:00:00.000Z',
+              nextNoticeAt: '2026-11-07T03:00:00.000Z',
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  it.each([
+    { source: 'operator', read: ME_QUERY_KEY, status: 401, message: copy.errUnauthenticated },
+    { source: 'market', read: key, status: 403, message: copy.adminOnly },
+  ])(
+    'blocks publication after a failed $source read until that read succeeds',
+    async ({ read, status, message }) => {
+      const client = getQueryClient();
+      try {
+        client.setQueryData(ME_QUERY_KEY, { id: THIRD });
+        client.setQueryData(key, paused);
+        const data = client.getQueryData(read);
+        const failed = (error: Error) =>
+          client.fetchQuery({
+            queryKey: read,
+            queryFn: () => Promise.reject(error),
+            retry: false,
+            staleTime: 0,
+          });
+        expect(pausePublicationRefusal(client, paused.id)).toBeNull();
+        await expect(failed(new ApiError(status, undefined))).rejects.toMatchObject({ status });
+        expect(client.getQueryData(read)).toBe(data);
+        expect(pausePublicationRefusal(client, paused.id)).toBe(message);
+        await expect(failed(new Error('offline'))).rejects.toThrow('offline');
+        client.setQueryData(read, data);
+        expect(pausePublicationRefusal(client, paused.id)).toBe(message);
+        await client.fetchQuery({
+          queryKey: read,
+          queryFn: () => Promise.resolve(data),
+          staleTime: 0,
+        });
+        expect(pausePublicationRefusal(client, paused.id)).toBeNull();
+      } finally {
+        client.clear();
+      }
+    },
+  );
+
+  const notice = published(2);
+  const pendingAfter = { ...notice, pause: { ...notice.pause, pending } };
+  const laterNotice = published(3);
+  const resumed = { ...open, statusEventId: '10' };
+  it.each([
+    {
+      change: 'unrelated trade count',
+      held: { ...open, tradeCount: 2 },
+      response: published(1),
+      expected: published(1),
+    },
+    {
+      change: 'unrelated decision',
+      held: { ...waiting, statusEventId: '9' },
+      response: notice,
+      expected: notice,
+    },
+    { change: 'previous notice', held: published(1), response: notice, expected: notice },
+    {
+      change: 'same notice with newer decision',
+      held: pendingAfter,
+      response: notice,
+      expected: pendingAfter,
+    },
+    { change: 'newer notice', held: laterNotice, response: notice, expected: laterNotice },
+    { change: 'resumption', held: resumed, response: notice, expected: resumed },
+  ])(
+    'keeps the latest published state after a concurrent $change and failed refetch',
+    async ({ held, response, expected }) => {
+      const client = getQueryClient();
+      client.setQueryData(key, held);
+      const observer = new QueryObserver(client, {
+        queryKey: key,
+        queryFn: () => Promise.reject(new Error('offline')),
+        retry: false,
+        refetchOnMount: false,
+      });
+      const stop = observer.subscribe(() => undefined);
+      try {
+        await applyPausePublication(client, response);
+        expect(observer.getCurrentResult().isRefetchError).toBe(true);
+        expect(client.getQueryData(key)).toEqual(expected);
+      } finally {
+        stop();
+        client.clear();
+      }
+    },
+  );
+});
 
 /**
  * 거래 일시 중단 as drawn (#114, ADR-0102; ADR-0093 decision 1 #173 items 1–4, the owner's answers
@@ -579,7 +699,7 @@ describe('PauseFields', () => {
         note=""
         onNote={() => {}}
         noteError={null}
-        publicNoteConfirmed={false}
+        publicNoticeConfirmed={false}
         onPublicNoteConfirmed={() => {}}
         publicNoteError={null}
         nextNoticeLocal=""

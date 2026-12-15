@@ -822,9 +822,9 @@ describe('pauseFailure', () => {
       field: 'note',
       message: copy.errMarketPauseNote,
     });
-    expect(pauseFailure(refused('publicNoteConfirmed', 'Invalid input'), 'pause')).toEqual({
+    expect(pauseFailure(refused('publicNoticeConfirmed', 'Invalid input'), 'pause')).toEqual({
       kind: 'field',
-      field: 'publicNoteConfirmed',
+      field: 'publicNoticeConfirmed',
       message: copy.errMarketPausePublicNoteConfirm,
     });
     for (const [message, said] of [

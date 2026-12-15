@@ -183,7 +183,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     pauseId,
     expectedRevision,
     note: '안내를 다시 확인했습니다.',
-    publicNoteConfirmed: true,
+    publicNoticeConfirmed: true,
     nextNoticeAt: iso(Date.now() + HOUR_MS),
   });
   const append = (id: string, body: Record<string, unknown>, who = asker) =>
@@ -191,7 +191,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
   /** 거래 일시 중단: a basis change and the note unless the payload says otherwise. */
   const pause = (id: string, who: TestUser = asker, payload: Record<string, unknown> = {}) =>
     post(`${marketUrl(id)}/pause`, who, {
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
       nextNoticeAt: iso(Date.now() + HOUR_MS),
       reason: 'basis_change',
       note: NOTE,
@@ -385,12 +385,12 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       actions: await pauseActionsFor(market.id),
     };
     await listening(market.id, async (received) => {
-      for (const publicNoteConfirmed of [undefined, false, 'true']) {
-        const res = await pause(market.id, asker, { publicNoteConfirmed });
+      for (const publicNoticeConfirmed of [undefined, false, 'true']) {
+        const res = await pause(market.id, asker, { publicNoticeConfirmed });
         expect(res.statusCode, res.body).toBe(400);
         expect(errorOf(res)).toMatchObject({
           code: 'VALIDATION_ERROR',
-          details: [{ path: ['publicNoteConfirmed'] }],
+          details: [{ path: ['publicNoticeConfirmed'] }],
         });
       }
       expect({
@@ -771,8 +771,8 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       expect((await append(market.id, body, member)).statusCode).toBe(403);
       expect((await append(NO_REQUEST, body)).statusCode).toBe(404);
       for (const [key, value] of [
-        ['publicNoteConfirmed', false],
-        ['publicNoteConfirmed', 'true'],
+        ['publicNoticeConfirmed', false],
+        ['publicNoticeConfirmed', 'true'],
         ['note', '  '],
         ['expectedRevision', -1],
         ['expectedRevision', undefined],
@@ -799,6 +799,26 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
     } finally {
       sent.mockRestore();
     }
+  });
+
+  it('rejects an update that expired while the publishing admin profile was locked', async () => {
+    const { market, pause: current } = await paused();
+    const holder = await t.db.$client.connect();
+    let queued: Promise<Res> | undefined;
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT user_id FROM profiles WHERE user_id=$1 FOR UPDATE', [third.id]);
+      const nextNoticeAt = iso(Date.now() + 1500);
+      queued = append(market.id, { ...noticeBody(current.id), nextNoticeAt }, third);
+      await waitForLockWaiter(holder, 'notice waiting on the profile lock');
+      await holder.query('SELECT pg_sleep_until($1::timestamptz)', [nextNoticeAt]);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    expectRefused(await queued, 'nextNoticeAt', 'not after now');
+    expect(await t.db.select().from(schema.marketPauseNotices)).toEqual([]);
+    expect(await pauseActionsFor(market.id)).toEqual([]);
   });
 
   it('checks the role again when access is revoked while waiting for the market lock', async () => {
@@ -1978,7 +1998,7 @@ describe.skipIf(!hasTestInfra)('admin market pauses (integration)', () => {
       });
     for (const res of [
       await unnamed(`${marketUrl(market.id)}/pause`, {
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
         nextNoticeAt: iso(Date.now() + HOUR_MS),
         reason: 'basis_change',
         note: NOTE,

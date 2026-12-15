@@ -1576,7 +1576,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoteConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request */
+        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoticeConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request */
         post: operations["adminPauseMarket"];
         delete?: never;
         options?: never;
@@ -8056,7 +8056,7 @@ export type components = {
             /** Format: uuid */
             pauseId: string;
             /** @enum {boolean} */
-            publicNoteConfirmed: true;
+            publicNoticeConfirmed: true;
         };
         ApplyMarketMakerSettingsBody: {
             baseControlGeneration: string;
@@ -10144,7 +10144,7 @@ export type components = {
             nextNoticeAt: string;
             note: string;
             /** @enum {boolean} */
-            publicNoteConfirmed: true;
+            publicNoticeConfirmed: true;
             reason: components["schemas"]["MarketPauseReason"];
             /** Format: date-time */
             resultPublishedAt?: string | null;

@@ -343,7 +343,7 @@ test.describe('탭의 계정이 바뀌는 틈의 관리자 쓰기 (ADR-0092)', (
             reason: 'ledger_failure',
             note,
             resultPublishedAt: null,
-            publicNoteConfirmed: true,
+            publicNoticeConfirmed: true,
             nextNoticeAt,
             expectedAccountId: a.id,
           },

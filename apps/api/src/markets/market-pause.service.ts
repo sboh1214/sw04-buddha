@@ -55,7 +55,6 @@ import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { MarketAdminService, decisionInstant, snapshot } from './market-admin.service.js';
-import { assertMarketConflictAdmin } from './market-conflicts.js';
 import { fieldError, lockedMarketRow, type Tx } from './market-item-rules.js';
 import { lockMarket } from './market-lock.js';
 import {
@@ -111,17 +110,34 @@ function refused<P extends RefusalPath>(path: P, refusal: keyof Refusals[P]): Ap
   return fieldError(path, REFUSAL_MESSAGES[path][refusal], detail);
 }
 
-/** Both write routes require publicNoteConfirmed=true. Never copy an older pause's note. */
+/** Match the trigger's profile lock before taking the confirmation timestamp. */
+async function lockNoticeAdmin(tx: Tx, adminId: string) {
+  await lockAdminRoles(tx, 'shared');
+  const { profiles } = schema;
+  const [admin] = await tx
+    .select({ id: profiles.userId })
+    .from(profiles)
+    .where(and(eq(profiles.userId, adminId), eq(profiles.role, 'admin'), isNull(profiles.closedAt)))
+    .for('share');
+  if (!admin) throw new AppError('FORBIDDEN', { message: 'Admin only' });
+}
+
+function noticeTime(value: string, now: Date) {
+  const next = new Date(value);
+  if (next.getTime() <= now.getTime()) throw refused('nextNoticeAt', 'notAfterNow');
+  return next;
+}
+
+/** Both write routes require publicNoticeConfirmed=true. Never copy an older pause's note. */
 async function recordNotice(
   tx: Tx,
   adminId: string,
   pauseId: string,
   revision: number,
-  body: Pick<AppendPauseNoticeBody, 'note' | 'publicNoteConfirmed' | 'nextNoticeAt'>,
+  body: Pick<AppendPauseNoticeBody, 'note' | 'publicNoticeConfirmed' | 'nextNoticeAt'>,
   confirmedAt: Date,
 ) {
-  const nextNoticeAt = new Date(body.nextNoticeAt);
-  if (nextNoticeAt.getTime() <= confirmedAt.getTime()) throw refused('nextNoticeAt', 'notAfterNow');
+  const nextNoticeAt = noticeTime(body.nextNoticeAt, confirmedAt);
   const notice = { pauseId, revision, note: body.note };
   await tx
     .insert(schema.marketPauseNotices)
@@ -257,13 +273,14 @@ export class MarketPauseService {
     const { market, book, notified } = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      await assertMarketConflictAdmin(tx, adminId);
+      await lockNoticeAdmin(tx, adminId);
       // Its resting orders and their owners' Coin accounts, before the clock (#178): the pause
       // cancels them at its instant (but for `ledger_failure`, whose orders wait for the recovery).
       const orders = await lockMarketOrders(tx, id);
       // After the market lock (clock.ts): the pause sorts after whatever committed on the market
       // while this transaction queued — the worker's close among them.
       const now = await clockTimestamp(tx);
+      noticeTime(body.nextNoticeAt, now);
       const result = await pauseMarket(tx, {
         market: current,
         orders,
@@ -273,7 +290,7 @@ export class MarketPauseService {
         note: body.note,
         // The route requires an explicit publication confirmation, including from old clients.
         // Record server-owned provenance, never a client-supplied event payload.
-        notePublic: body.publicNoteConfirmed,
+        notePublic: body.publicNoticeConfirmed,
         resultPublishedAt: body.resultPublishedAt == null ? null : new Date(body.resultPublishedAt),
       });
       if (!result.paused) throw PAUSE_SKIPS[result.reason]();
@@ -350,10 +367,21 @@ export class MarketPauseService {
     const market = await this.db.transaction(async (tx) => {
       await lockMarket(tx, id);
       const current = await lockedMarketRow(tx, id);
-      await assertMarketConflictAdmin(tx, adminId);
+      await lockNoticeAdmin(tx, adminId);
       if (current.status !== 'paused') throw refused('status', 'notPaused');
-      const pause = await lastingPause(tx, current);
-      if (pause.id !== body.pauseId.toLowerCase()) throw refused('pause', 'stale');
+      const { marketPauses } = schema;
+      const [pause] = await tx
+        .select({ id: marketPauses.id })
+        .from(marketPauses)
+        .where(
+          and(
+            eq(marketPauses.marketId, current.id),
+            eq(marketPauses.id, body.pauseId),
+            isNull(marketPauses.endedAt),
+          ),
+        )
+        .for('update');
+      if (!pause) throw refused('pause', 'stale');
       const notices = schema.marketPauseNotices;
       const [latest] = await tx
         .select({ revision: notices.revision })

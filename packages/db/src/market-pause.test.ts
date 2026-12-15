@@ -104,9 +104,10 @@ describe.skipIf(!hasTestDb())('market pauses (#114, docker test profile)', () =>
         confirmedAt,
         nextNoticeAt,
       };
-      const refused = (message: string) => (error: unknown) =>
-        ((error as Error).cause ?? (error as Error)) instanceof Error &&
-        (((error as Error).cause ?? error) as Error).message.includes(message);
+      const refused = (message: string) => (error: unknown) => {
+        const reason = error instanceof Error ? (error.cause ?? error) : error;
+        return reason instanceof Error && reason.message.includes(message);
+      };
       const member = (await createUser(t.db)).user.id;
       await expect(
         t.db.insert(marketPauseNotices).values({ ...notice, adminId: member }),

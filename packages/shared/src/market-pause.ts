@@ -223,7 +223,7 @@ export const pauseMarketBodySchema = z
     reason: marketPauseReasonSchema,
     note: approvalReasonSchema,
     /** A new public note needs an explicit acknowledgement; old clients fail before writes. */
-    publicNoteConfirmed: z.literal(true),
+    publicNoticeConfirmed: z.literal(true),
     nextNoticeAt: storableInstantSchema,
     resultPublishedAt: storableInstantSchema.nullish(),
     expectedAccountId: expectedAccountIdSchema,
@@ -252,7 +252,7 @@ export const appendPauseNoticeBodySchema = z
     pauseId: z.uuid(),
     expectedRevision: z.int32().nonnegative(),
     note: approvalReasonSchema,
-    publicNoteConfirmed: z.literal(true),
+    publicNoticeConfirmed: z.literal(true),
     nextNoticeAt: storableInstantSchema,
     expectedAccountId: expectedAccountIdSchema,
   })

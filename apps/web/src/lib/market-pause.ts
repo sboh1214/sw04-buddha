@@ -517,7 +517,7 @@ export type PauseWrite = 'pause' | 'notice' | 'request' | 'decision';
 export type PauseField =
   | 'pauseReason'
   | 'note'
-  | 'publicNoteConfirmed'
+  | 'publicNoticeConfirmed'
   | 'resultPublishedAt'
   | 'nextNoticeAt'
   | 'path'
@@ -613,8 +613,8 @@ export function pauseFailure(error: unknown, write: PauseWrite): PauseFailure {
         : field('reason', copy.errMarketReviewReason);
     case 'note':
       return field('note', copy.errMarketPauseNote);
-    case 'publicNoteConfirmed':
-      return field('publicNoteConfirmed', copy.errMarketPausePublicNoteConfirm);
+    case 'publicNoticeConfirmed':
+      return field('publicNoticeConfirmed', copy.errMarketPausePublicNoteConfirm);
     case 'nextNoticeAt':
       return field(
         'nextNoticeAt',
