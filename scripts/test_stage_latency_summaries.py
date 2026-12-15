@@ -162,6 +162,27 @@ class Stage(unittest.TestCase):
                          [f"{n:040x}" for n in range(19, 9, -1)])
         self.assertEqual(len(self.requests), 1 + 20 + 11)
 
+    def test_slow_listings_leave_time_for_the_newest_downloads(self):
+        for n in range(2, 8):
+            self.add(n)
+        self.runs.reverse()
+        elapsed = 0
+        fixture = self.gh
+
+        def slow_request(args, **options):
+            nonlocal elapsed
+            response = fixture(args, **options)
+            elapsed += min(4.5, options["timeout"])
+            if options["timeout"] < 4.5:
+                raise subprocess.TimeoutExpired("fixture", options["timeout"])
+            return response
+
+        with patch("time.monotonic", side_effect=lambda: elapsed), \
+                patch.object(self, "gh", side_effect=slow_request):
+            result = self.stage()
+        self.assertEqual([row["commit"] for row in result], [f"{n:040x}" for n in (7, 6)])
+        self.assertEqual(elapsed, 30)
+
     def test_unavailable_and_timeout_are_empty_without_diagnostics(self):
         with patch.object(self, "gh", side_effect=subprocess.TimeoutExpired("fixture", 5)):
             self.assertEqual(self.stage(), [])
