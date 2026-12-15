@@ -22,6 +22,7 @@ import { placeOrder } from './orders.js';
 import {
   adminActions,
   approvalRequests,
+  fills,
   marketMakerControls,
   marketMakerLossWindows as lossWindows,
   marketMakerProtectionEvents as events,
@@ -39,6 +40,7 @@ import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
   checkOrderInvariants,
   createFillRecord,
+  createOrder,
   openOrderIntake,
   passMarketClose,
   placeTestOrder,
@@ -451,6 +453,7 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
       t.db.update(windows).set(values).where(eq(windows.trialId, trialId));
     for (const values of [
       { firstOrderId: randomUUID() },
+      { observedThroughFillId: null },
       { windowSeconds: 61, deadline: new Date(row.deadline.getTime() + 1000) },
       { minQty: 1 },
       { biasBp: 10000 },
@@ -538,6 +541,140 @@ describe.skipIf(!hasTestDb())('trial observation and expansion integrity (#421)'
       cause: { code: '23514', message: 'trial fill requires an updated observation' },
     });
     expect(await observation()).toEqual(before);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  // A direct writer controls both the order of its INSERTs and the numeric
+  // fill ids. Give one incoming YES order two separate bot NO matches.
+  async function splitIntake(tx: Tx) {
+    const db = tx as unknown as TestDb['db'];
+    const no = { marketId, userId: bot, outcome: 'NO' as const };
+    const resting = [await createOrder(db, no), await createOrder(db, no)];
+    const incoming = await createOrder(db, {
+      marketId,
+      userId: member,
+      qty: 2,
+      filledQty: 2,
+      status: 'filled',
+    });
+    return resting.map(({ id }): typeof fills.$inferInsert => ({
+      marketId,
+      kind: 'pair_mint',
+      outcome: 'YES',
+      side: 'buy',
+      qty: 1,
+      priceCoin: 50,
+      yesPriceCoin: 50,
+      amountCoin: 50n,
+      incomingOwnerId: member,
+      restingOwnerId: bot,
+      incomingAccountType: 'member',
+      restingAccountType: 'market_maker',
+      incomingOrderId: incoming.id,
+      restingOrderId: id,
+      createdAt: incoming.createdAt,
+    }));
+  }
+
+  it('cannot pass on the first match of an intake and omit its unbalancing remainder', async () => {
+    await fill('YES');
+    const before = await observation();
+    await expect(
+      t.db.transaction(async (tx) => {
+        const [first, second] = await splitIntake(tx);
+        await tx.insert(fills).values(first!);
+        const [pass] = await tx
+          .update(windows)
+          .set({
+            totalQty: 2n,
+            netQty: 0n,
+            passedAt: first!.createdAt,
+          })
+          .where(eq(windows.trialId, trialId))
+          .returning();
+        expect(pass?.passedAt).toBeInstanceOf(Date);
+        await tx.insert(fills).values(second!);
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        throw simulated;
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23514', message: 'trial intake already observed' } });
+    expect(await observation()).toEqual(before);
+  });
+
+  it('covers a full multi-match intake with one exact observation and a guarded cursor', async () => {
+    await fill('YES');
+    await expect(
+      t.db.transaction(async (tx) => {
+        const batch = await splitIntake(tx);
+        const made = await tx.insert(fills).values(batch).returning();
+        const [recorded] = await tx
+          .update(windows)
+          .set({
+            totalQty: 3n,
+            netQty: -1n,
+          })
+          .where(eq(windows.trialId, trialId))
+          .returning();
+        expect(recorded?.observedThroughFillId).toBe(BigInt(made[1]!.id));
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        throw simulated;
+      }),
+    ).rejects.toBe(simulated);
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
+  });
+
+  it('rejects an unused maker fill id behind the observation cursor after an unchanged rewrite', async () => {
+    const gap = await t.db.execute<{ id: number }>(
+      sql`SELECT nextval(pg_get_serial_sequence('fills','id'))::int id`,
+    );
+    const id = gap.rows[0]!.id;
+    await fill('YES');
+    const before = await observation();
+    expect(before.observedThroughFillId).toBeGreaterThan(BigInt(id));
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.update(windows).set({ totalQty: 1n }).where(eq(windows.trialId, trialId));
+        const [first] = await splitIntake(tx);
+        await tx.insert(fills).values({ ...first!, id });
+        await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+        throw simulated;
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', message: 'trial maker fill ids must increase' },
+    });
+    expect(await observation()).toEqual(before);
+  });
+
+  it.each(['before', 'after'])(
+    'rejects a fill timestamp %s the window for an in-window intake',
+    async (when) => {
+      await fill('YES');
+      const before = await observation();
+      await expect(
+        t.db.transaction(async (tx) => {
+          const [first] = await splitIntake(tx);
+          const createdAt =
+            when === 'before' ? new Date(before.startedAt.getTime() - 1) : before.deadline;
+          await tx.insert(fills).values({ ...first!, createdAt });
+          await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+          throw simulated;
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '23514', message: 'trial fill must use the incoming order timestamp' },
+      });
+      expect(await observation()).toEqual(before);
+    },
+  );
+
+  it('accepts two subsequent partial matches of the same resting first quote', async () => {
+    const bid = { marketId, limitPriceCoin: 50 };
+    const quote = await placeTestOrder(t.db, { ...bid, ownerId: bot, outcome: 'YES', qty: 2 });
+    if (quote.kind !== 'placed') throw new Error('missing quote');
+    for (const qty of [1n, 2n]) {
+      const match = await placeTestOrder(t.db, { ...bid, ownerId: member, outcome: 'NO', qty: 1 });
+      expect(match).toMatchObject({ fills: [{ restingOrderId: quote.order.id, qty: 1 }] });
+      expect(await observation()).toMatchObject({ totalQty: qty, netQty: qty, passedAt: null });
+    }
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
