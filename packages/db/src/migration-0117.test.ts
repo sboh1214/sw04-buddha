@@ -48,6 +48,9 @@ describe.skipIf(!hasTestDb())('0117 market maker protection (#417)', () => {
       JOIN market_liquidity_versions v ON v.market_id=m.id ORDER BY m.id, v.version`;
     await t.asOwner('BEGIN');
     try {
+      // 0120 references the protection history. Recreate the earlier schema
+      // inside this rollback-only migration test without dropping other objects.
+      await t.asOwner('DROP TABLE market_maker_trial_observations');
       await t.asOwner('DROP TABLE market_maker_protection_events');
       await t.asOwner('DROP FUNCTION market_maker_protection_events_guard()');
       const before = (await t.asOwner(snapshot)).rows;
