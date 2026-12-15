@@ -1,99 +1,64 @@
 'use client';
 
-import { Alert, Box, Button, HStack, SegmentGroup, Skeleton, Stack, Text } from '@chakra-ui/react';
+import {
+  Alert,
+  Box,
+  Button,
+  HStack,
+  SegmentGroup,
+  Skeleton,
+  Stack,
+  Text,
+  VisuallyHidden,
+} from '@chakra-ui/react';
 import { type MarketStatus, isPreCloseMarketStatus } from '@buddha/shared';
-import { useId, useRef, useState } from 'react';
-import { useFormatDateTime } from '@/components/time-zone/time-zone-provider';
+import { type PointerEvent, useId, useMemo, useRef, useState } from 'react';
+import { useDisplayTimeZone } from '@/components/time-zone/time-zone-provider';
 import { ChartDataTable, LineChart } from '@/components/ui/line-chart';
 import { copy } from '@/copy';
 import { useMarketTicks } from '@/hooks/use-markets';
 import {
   type ChartLayout,
-  type ChartPoint,
+  type ChartSide,
   type ChartSummaryLabels,
   axisLabels,
-  chartGeometry,
   chartLayout,
   chartSummary,
   formatChartPct,
-  nearestIndex,
+  pointerIndex,
   readoutIndex,
   readoutMove,
   sampleForTable,
 } from '@/lib/chart';
-import { DEFAULT_TICK_RANGE, TICK_RANGES, type TickRange, isClosedWindow } from '@/lib/ticks';
+import { formatChartTime } from '@/lib/datetime';
+import { formatContracts } from '@/lib/market-admin';
+import { TICK_RANGES, type TickRange, initialTickRange, isClosedWindow } from '@/lib/ticks';
 
 /**
  * The four words the accessible summary joins its readings with (lib/chart.ts keeps `copy` out).
  * The last is '현재' while trading goes on and '마지막' after it (ADR-0139).
  */
-function summaryLabels(status: MarketStatus): ChartSummaryLabels {
+function summaryLabels(status: MarketStatus, catchingUp: boolean): ChartSummaryLabels {
   return {
     start: copy.chartSummaryStart,
     high: copy.chartSummaryHigh,
     low: copy.chartSummaryLow,
-    current: isPreCloseMarketStatus(status) ? copy.chartSummaryCurrent : copy.chartSummaryLast,
+    current:
+      isPreCloseMarketStatus(status) && !catchingUp
+        ? copy.chartSummaryCurrent
+        : copy.chartSummaryLast,
   };
 }
 
-/** No series yet: nothing recorded, nothing drawn. */
-const EMPTY_LAYOUT: ChartLayout = { points: [], lastFill: null, geometry: chartGeometry([]) };
-
-/**
- * 시장가격 추이 (PLAN 11.4 ProbabilityChart): the price series, a 1일/1주/전체 toggle, and a
- * readout the pointer and the keyboard both drive.
- *
- * Everything that decides a shape is imported. `lib/chart.ts` owns the geometry and the
- * screen-reader sample, `lib/ticks.ts` owns what a range asks the API for, and
- * `components/ui/line-chart.tsx` owns the one `<svg>`. What is left here is the render ladder,
- * the range state and the hover index — and the rule that no clock is read while rendering.
- *
- * The line is the recorded points — the fills, sampled on the server's grid — up to the last
- * fill, which gets a dot; from there a faint dotted hold runs to the window's end (ADR-0135 C3,
- * ADR-0139). That end is `series.to`, the instant the SERVER closed the window on its own
- * `clock_timestamp()` — the end of trading, once trading has ended — never a `Date.now()`, which
- * would move between the server's render and the browser's first one, so the two would emit
- * different `d` strings and React would throw away exactly the first paint AC 2 measures.
- *
- * The interaction layer is HTML around the svg, never inside it: the box is stretched by
- * `preserveAspectRatio="none"`, so an SVG dot would come out an ellipse. `role="application"`
- * is deliberately NOT used on the wrapper — it would suppress a screen reader's browse mode for
- * the whole subtree, which costs more than the arrow keys buy. `role="img"` with a name, a
- * described-by table and a focusable wrapper is the pattern that keeps both.
- */
-
-/** More rows than this in the accessibility tree is worse for a screen reader than a sample. */
-const TABLE_ROWS = 12;
-
-/**
- * The strip at the box's right edge the y-axis values sit in, which the plot stops short of.
- * A value ('100%' at `xs`, with its `px="1"`) is under 40px wide, so 48px leaves the last fill's
- * 8px dot — centred on the plot's edge when the fill is seconds old — clear of it. Without the
- * strip the values, positioned and opaque (`bg="bg"`), painted over the dot and hid the dotted
- * hold under them exactly where an open market's 1일 window puts both: at the right edge, at
- * the level of the middle value, which IS the price when the window holds one.
- */
-const AXIS_GUTTER = '12';
-
-/**
- * The read point, plus WHICH input put it there. Only the keyboard's moves are announced: a
- * polite live region queues its changes instead of coalescing them, and `onPointerMove` writes a
- * new index for roughly every pixel the pointer crosses (a 1D range on a busy market carries
- * enough points to fill the ~295px plot a 375px viewport draws, one per pixel), so a single sweep
- * of the pointer buys a screen reader half a minute of timestamps it has long left behind. The
- * arrow keys move once per press, which is the rate an announcement is for.
- */
-interface Readout {
-  index: number;
-  /** True when the last move came from `onKeyDown`; drives `aria-live` on the readout. */
-  spoken: boolean;
-}
-
-/** The toggle's options. `SegmentGroup.Items` renders the hidden radio inputs the roles need. */
 const RANGE_ITEMS: { value: TickRange; label: string }[] = [
+  { value: '1H', label: copy.chartRangeHour },
   { value: '1D', label: copy.chartRangeDay },
   { value: '1W', label: copy.chartRangeWeek },
   { value: 'all', label: copy.chartRangeAll },
+];
+const SIDE_ITEMS: { value: ChartSide; label: string }[] = [
+  { value: 'YES', label: copy.yes },
+  { value: 'NO', label: copy.no },
 ];
 
 export interface ProbabilityChartProps {
@@ -109,17 +74,8 @@ export interface ProbabilityChartProps {
    * the first fill — when the series is empty too and there is no level to hold.
    */
   currentBp: number | null;
-  /**
-   * The trade count of the SAME row `currentBp` was read from — the two must come from one
-   * read, or the chart could draw one trade's price under another's claim.
-   *
-   * It is what decides whether that price may overrule the series' own right edge: the row is
-   * kept newest by `joinMarket`, the answer carries its own count, and a series can be a trade
-   * behind for reasons no refetch closes — a range still on its first fetch when the tick
-   * arrived, for one.
-   */
+  /** This price, count and instant must come from the same market snapshot. */
   currentTradeCount: number;
-  /** The same row's `lastFillAt`: where the last fill's dot goes (`lastFill`, chart.ts). */
   lastFillAt: string | null;
   /** The same row's status: whether the summary ends on '현재' or '마지막'. */
   status: MarketStatus;
@@ -138,54 +94,51 @@ export function ProbabilityChart({
   currentTradeCount,
   lastFillAt,
   status,
-  defaultRange = DEFAULT_TICK_RANGE,
+  defaultRange,
   'data-testid': testId = 'probability-chart',
 }: ProbabilityChartProps) {
-  const [range, setRange] = useState<TickRange>(defaultRange);
-  const [hovered, setHovered] = useState<Readout | null>(null);
-  const series = useMarketTicks(marketId, range);
-  const tableId = useId();
-  const readoutId = useId();
-  // The plot's own box, read in the pointer handler only: the hover fraction is of the plot, not
-  // of the box that also holds the axis values' strip.
-  const plotRef = useRef<HTMLDivElement>(null);
-  // The readout is an absolute time, so it reads in the member's zone (ADR-0063).
-  const formatDateTime = useFormatDateTime();
-
+  const [range, setRange] = useState<TickRange>(defaultRange ?? initialTickRange(status));
+  const [side, setSide] = useState<ChartSide>('YES');
+  const series = useMarketTicks(marketId, range, currentTradeCount);
   const held = series.data;
-  // The recorded points, the last fill and the three lines — one layout from the series and ONE
-  // read of the row (`currentBp`, `lastFillAt`, `currentTradeCount`), so the dot can never put
-  // one fill's price at another's instant.
-  const layout =
-    held === undefined
-      ? EMPTY_LAYOUT
-      : chartLayout(
-          held,
-          { bp: currentBp, lastFillAt, tradeCount: currentTradeCount },
-          isClosedWindow(held),
-        );
-  const { points, geometry } = layout;
-  const summary = chartSummary(points, summaryLabels(status));
-  // Resolved against the series ON SCREEN NOW, never the one the index was taken from: the
-  // window rolls, so the same range answers fewer points as old changes slide off the left edge
-  // and a parked readout would otherwise point past the end (`readoutIndex`).
-  const index = readoutIndex(hovered?.index ?? null, points.length);
-  const point: ChartPoint | undefined = index < 0 ? undefined : points[index];
-  const marker = index < 0 ? undefined : geometry.at[index];
-
+  const layout = useMemo(
+    () =>
+      held &&
+      chartLayout(
+        held,
+        { bp: currentBp, lastFillAt, tradeCount: currentTradeCount },
+        isClosedWindow(held),
+        side,
+      ),
+    [held, currentBp, lastFillAt, currentTradeCount, side],
+  );
+  // A snapshot ahead of /ticks cannot tell us the missing fill's size.
+  const hasTrades = currentTradeCount > 0 || (held?.tradeCount ?? 0) > 0 || !!layout?.points.length;
+  const draw = layout && (layout.points.length > 0 || !!layout.geometry.dotted);
   return (
     <Stack gap="2" data-testid={testId}>
-      <HStack justify="flex-end">
+      <HStack wrap="wrap" gap="2" justify="space-between">
+        {hasTrades && (
+          <SegmentGroup.Root
+            size="sm"
+            value={side}
+            onValueChange={({ value }) => {
+              if (value === 'YES' || value === 'NO') setSide(value);
+            }}
+            aria-label={copy.chartSideLabel}
+            data-testid="chart-side"
+          >
+            <SegmentGroup.Indicator />
+            <SegmentGroup.Items items={SIDE_ITEMS} />
+          </SegmentGroup.Root>
+        )}
         <SegmentGroup.Root
           size="sm"
+          ms="auto"
           value={range}
-          onValueChange={(details) => {
-            const next = TICK_RANGES.find((candidate) => candidate === details.value);
-            if (next === undefined) return;
-            // The index means nothing in the next range's series; clearing it here rather than
-            // in an effect keeps this component free of state that reacts to its own state.
-            setHovered(null);
-            setRange(next);
+          onValueChange={({ value }) => {
+            const next = TICK_RANGES.find((candidate) => candidate === value);
+            if (next) setRange(next);
           }}
           aria-label={copy.chartRangeLabel}
           data-testid="chart-range"
@@ -194,7 +147,11 @@ export function ProbabilityChart({
           <SegmentGroup.Items items={RANGE_ITEMS} />
         </SegmentGroup.Root>
       </HStack>
-
+      {hasTrades && side === 'NO' && (
+        <Text color="fg.muted" fontSize="sm" data-testid="chart-no-complement">
+          {copy.chartNoComplement}
+        </Text>
+      )}
       {series.isPending ? (
         // A SIBLING skeleton, never a wrapper: `Skeleton`'s `loading` variant defaults to true,
         // so `<Skeleton>` around the chart would hide it for good.
@@ -224,167 +181,29 @@ export function ProbabilityChart({
             </Alert.Root>
           )}
 
-          {/* Only fills are drawn (N02 §5): no open-time setting is plotted, so a market with
-              no fill has no line at all. */}
-          {points.length === 0 ? (
-            <Text color="fg.muted" data-testid="probability-chart-empty">
-              {copy.noFills}
-            </Text>
+          {draw ? (
+            <ExecutionPlot
+              key={`${marketId}:${range}`}
+              layout={layout}
+              label={label}
+              status={status}
+              side={side}
+            />
           ) : (
-            <Box
-              position="relative"
-              h={{ base: '32', md: '56' }}
-              colorPalette="brand"
-              // `fg` is the token whose contract is "legible ON the page" (measured against `bg`
-              // in every design and mode, theme/design-checks.ts), which is what a stroke that is
-              // also drawn as the marker dot needs. `solid` is tuned against the label that sits
-              // on IT instead, so it tracks a different background (ADR-0217).
-              color="colorPalette.fg"
-              tabIndex={0}
-              aria-describedby={readoutId}
-              _focusVisible={{
-                outline: '2px solid',
-                outlineColor: 'colorPalette.focusRing',
-                outlineOffset: '2px',
-              }}
-              onPointerMove={(event) => {
-                // Measured once per event, never during a render: a layout read in the render
-                // path is what makes a chart re-render itself into a loop. The plot's box, not
-                // the wrapper's: a pointer over the axis strip is past the end and clamps there.
-                const rect = (plotRef.current ?? event.currentTarget).getBoundingClientRect();
-                if (rect.width === 0) return;
-                setHovered({
-                  index: nearestIndex(
-                    points,
-                    (event.clientX - rect.left) / rect.width,
-                    geometry.domain,
-                  ),
-                  spoken: false,
-                });
-              }}
-              onPointerLeave={() => {
-                setHovered(null);
-              }}
-              onPointerCancel={() => {
-                setHovered(null);
-              }}
-              onKeyDown={(event) => {
-                // No arithmetic here on purpose: `readoutMove` owns every decision, so the lib
-                // test binds what the keyboard actually does. It clamps a held index to the
-                // CURRENT series before stepping it — without that, ArrowLeft walked a stale
-                // number down one press at a time after the window rolled.
-                const move = readoutMove(event.key, hovered?.index ?? null, points.length);
-                // A key this chart does not handle, or no series to read: leave it to the page,
-                // which is what keeps the arrows scrolling when there is nothing to move
-                // through, and what stops `hovered` latching at -1 for the rest of the mount.
-                if (move.kind === 'ignore') return;
-                event.preventDefault();
-                setHovered(move.kind === 'clear' ? null : { index: move.index, spoken: true });
-              }}
-            >
-              {/* Gridlines and their values. The y window floats (`CHART_MIN_SPAN_BP`), so an
-                  unlabelled axis would be a lie — these labels are the condition on which the
-                  auto-scale is honest. Hidden from the accessibility tree because the same
-                  numbers are read from the table below, in order and with their instants. */}
-              <Box position="absolute" inset="0" pointerEvents="none" aria-hidden="true">
-                {axisLabels(geometry.domain).map((row) => (
-                  <Box
-                    key={`${String(row.bp)}:${String(row.y)}`}
-                    position="absolute"
-                    left="0"
-                    right="0"
-                    top={`${String(row.y * 100)}%`}
-                    borderTopWidth="1px"
-                    borderColor="border"
-                  >
-                    <Text
-                      as="span"
-                      position="absolute"
-                      right="0"
-                      transform="translateY(-50%)"
-                      px="1"
-                      bg="bg"
-                      fontSize="xs"
-                      color="fg.muted"
-                      data-testid="probability-chart-axis-label"
-                    >
-                      {formatChartPct(row.bp)}
-                    </Text>
-                  </Box>
-                ))}
-              </Box>
-
-              {/* The plot: the line, the last fill's dot and the hover marker, in one box that
-                  ends where the axis strip starts (`AXIS_GUTTER`), so no value covers them. */}
-              <Box
-                ref={plotRef}
-                position="absolute"
-                top="0"
-                bottom="0"
-                left="0"
-                right={AXIS_GUTTER}
-                data-testid="probability-chart-plot"
-              >
-                <LineChart
-                  geometry={geometry}
-                  // The summary comes first so a screen reader hears the shape of the series
-                  // ('시작 61%, 최고 66%, 최저 60%, 현재 63%') before it reaches the sampled table.
-                  label={`${copy.chartLabel} · ${label} · ${summary}`}
-                  describedBy={tableId}
-                  area
-                  data-testid="probability-chart-svg"
-                  lineTestId="probability-chart-line"
-                  dottedTestId="probability-chart-dotted"
-                />
-
-                {/* The last fill (ADR-0135 C3): HTML, as the hover dot is — inside the
-                    stretched box a circle would be an ellipse. None when the fill is older than
-                    the window. */}
-                {geometry.dot === null ? null : (
-                  <Box
-                    position="absolute"
-                    left={`${String(geometry.dot.x * 100)}%`}
-                    top={`${String(geometry.dot.y * 100)}%`}
-                    w="2"
-                    h="2"
-                    borderRadius="full"
-                    bg="colorPalette.fg"
-                    transform="translate(-50%, -50%)"
-                    pointerEvents="none"
-                    aria-hidden="true"
-                    data-testid="probability-chart-dot"
-                  />
-                )}
-
-                {marker === undefined ? null : (
-                  <Box
-                    position="absolute"
-                    left={`${String(marker.x * 100)}%`}
-                    top="0"
-                    bottom="0"
-                    borderLeftWidth="1px"
-                    borderColor="colorPalette.fg"
-                    opacity="0.4"
-                    pointerEvents="none"
-                    aria-hidden="true"
-                  >
-                    <Box
-                      position="absolute"
-                      top={`${String(marker.y * 100)}%`}
-                      w="2.5"
-                      h="2.5"
-                      borderRadius="full"
-                      bg="colorPalette.fg"
-                      transform="translate(-50%, -50%)"
-                    />
-                  </Box>
-                )}
-              </Box>
-            </Box>
+            <>
+              {!hasTrades && (
+                <Text color="fg.muted" data-testid="probability-chart-empty">
+                  {copy.noFills}
+                </Text>
+              )}
+              <Text data-testid="chart-readout" />
+            </>
           )}
-
-          {/* A caption, not a blocking alert: the series IS the newest part of the history, and
-              `/ticks` truncates to the newest rows of the range with no way to ask for more. */}
+          {hasTrades && (!draw || layout.catchingUp) && (
+            <Text role="status" color="fg.muted" fontSize="sm">
+              {copy.chartCatchingUp}
+            </Text>
+          )}
           {held?.truncated === true && (
             <Text fontSize="xs" color="fg.muted">
               {copy.chartTruncated}
@@ -392,41 +211,253 @@ export function ProbabilityChart({
           )}
         </Stack>
       )}
-
-      <Text
-        id={readoutId}
-        data-testid="chart-readout"
-        // The chart's `aria-describedby` target, and — for the keyboard alone — its live region.
-        // The pointer rewrites this text about once per pixel of travel and a polite region
-        // queues every change it sees, so the announcement is gated on the input that wrote it:
-        // an explicit `aria-live` rather than `role="status"`, because an author's `off` outranks
-        // a role's implicit `polite` while the role itself cannot be silenced. `aria-atomic`
-        // restores what `role="status"` implied, so one move reads as one sentence. The single
-        // update that can still slip out is the first pointer move after a keypress, which
-        // changes the text and the attribute in the same commit.
-        aria-live={hovered?.spoken === true ? 'polite' : 'off'}
-        aria-atomic="true"
-        // Reserved so the layout does not jump the first time the pointer enters the chart.
-        minH="5"
-        fontSize="sm"
-        color="fg.muted"
-      >
-        {point === undefined
-          ? ''
-          : `${formatDateTime(isoAt(point.t))} · ${formatChartPct(point.bp)}`}
-      </Text>
-
-      <ChartDataTable id={tableId} rows={sampleForTable(points, TABLE_ROWS)} />
     </Stack>
   );
 }
 
-/**
- * The plotted instant back as an ISO string for the formatter. `toISOString` throws outside the
- * ±8.64e15 ms Date range and a throw in render blanks the screen, so an impossible instant
- * answers `''` — which `formatInTimeZone` already renders as an empty cell.
- */
-function isoAt(t: number): string {
-  const at = new Date(t);
-  return Number.isNaN(at.getTime()) ? '' : at.toISOString();
+interface Readout {
+  fillId: string;
+  index: number;
+  spoken: boolean;
+}
+
+interface ExecutionPlotProps {
+  layout: ChartLayout;
+  label: string;
+  status: MarketStatus;
+  side: ChartSide;
+}
+
+/** The plot spans the chart except the 48px reserved for the right axis. The
+ * tooltip, crosshair and last fill dot are HTML positioned in that same box. */
+function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
+  const { points, geometry, lastFill } = layout;
+  const interactive = points.length > 0;
+  const [held, setHeld] = useState<Readout | null>(null);
+  const tableId = useId();
+  const readoutId = useId();
+  const hintId = useId();
+  const zone = useDisplayTimeZone();
+  const plotRef = useRef<HTMLDivElement>(null);
+  const summary =
+    chartSummary(points, summaryLabels(status, layout.catchingUp)) ||
+    (lastFill ? `${copy.chartSummaryLast} ${formatChartPct(lastFill.bp)}` : '');
+  // A live update can move the selected fill. Preserve its identity if it is
+  // still here, otherwise clamp the selection to the new window.
+  const found = held ? points.findIndex((p) => p.fillId === held.fillId) : -1;
+  const index = found >= 0 ? found : readoutIndex(held?.index ?? null, points.length);
+  const point = points[index];
+  const marker = geometry.at[index];
+  const select = (next: number, spoken: boolean) => {
+    const fill = points[next];
+    if (fill && (fill.fillId !== held?.fillId || spoken !== held?.spoken)) {
+      setHeld({ fillId: fill.fillId, index: next, spoken });
+    }
+  };
+  const pointAt = (event: PointerEvent<HTMLDivElement>) => {
+    if (!interactive) return;
+    const rect = plotRef.current?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return;
+    select(
+      pointerIndex(
+        geometry.at,
+        (event.clientX - rect.left) / rect.width,
+        (event.clientY - rect.top) / rect.height,
+        rect.width,
+      ),
+      false,
+    );
+  };
+  const markerLeft = `${String((marker?.x ?? 0) * 100)}%`;
+  return (
+    <Stack
+      gap="2"
+      onPointerLeave={(event) => {
+        // Keep a mouse reading while travelling to the adjacent controls.
+        if (event.pointerType === 'mouse' && !held?.spoken) setHeld(null);
+      }}
+    >
+      <Box
+        position="relative"
+        h={{ base: '40', md: '56' }}
+        colorPalette="brand"
+        color="colorPalette.fg"
+        role={interactive ? 'group' : undefined}
+        tabIndex={interactive ? 0 : undefined}
+        aria-label={interactive ? `${side} ${copy.chartLabel}` : undefined}
+        aria-describedby={interactive ? `${hintId} ${readoutId}` : undefined}
+        _focusVisible={{
+          outline: '2px solid',
+          outlineColor: 'colorPalette.focusRing',
+          outlineOffset: '2px',
+        }}
+        touchAction="pan-y pinch-zoom"
+        onPointerDown={pointAt}
+        onPointerMove={pointAt}
+        onPointerCancel={() => setHeld(null)}
+        onKeyDown={(event) => {
+          const move = readoutMove(event.key, index, points.length);
+          if (move.kind === 'ignore') return;
+          event.preventDefault();
+          if (move.kind === 'clear') setHeld(null);
+          else select(move.index, true);
+        }}
+      >
+        {/* Label the floating y-axis. The table gives each fill's exact reading. */}
+        <Box position="absolute" inset="0" pointerEvents="none" aria-hidden="true">
+          {axisLabels(geometry.domain).map((row) => (
+            <Box
+              key={`${String(row.bp)}:${String(row.y)}`}
+              position="absolute"
+              left="0"
+              right="0"
+              top={`${String(row.y * 100)}%`}
+              borderTopWidth="1px"
+              borderColor="border"
+            >
+              <Text
+                as="span"
+                position="absolute"
+                right="0"
+                transform="translateY(-50%)"
+                px="1"
+                bg="bg"
+                fontSize="xs"
+                color="fg.muted"
+                data-testid="probability-chart-axis-label"
+              >
+                {formatChartPct(row.bp)}
+              </Text>
+            </Box>
+          ))}
+        </Box>
+
+        {/* Keep the rightmost dot clear of the axis labels. */}
+        <Box
+          ref={plotRef}
+          position="absolute"
+          top="0"
+          bottom="0"
+          left="0"
+          right="12"
+          data-testid="probability-chart-plot"
+        >
+          <LineChart
+            geometry={geometry}
+            // The summary comes first so a screen reader hears the shape of the series
+            // ('시작 61%, 최고 66%, 최저 60%, 현재 63%') before it reaches the sampled table.
+            label={`${copy.chartLabel} · ${label} · ${side} · ${summary}`}
+            describedBy={interactive ? tableId : undefined}
+            area
+            data-testid="probability-chart-svg"
+            lineTestId="probability-chart-line"
+            dottedTestId="probability-chart-dotted"
+            shadeTestId="probability-chart-shade"
+          />
+
+          {/* Keep the dot round outside the stretched SVG. */}
+          {geometry.dot === null ? null : (
+            <Box
+              position="absolute"
+              left={`${String(geometry.dot.x * 100)}%`}
+              top={`${String(geometry.dot.y * 100)}%`}
+              w="2"
+              h="2"
+              borderRadius="full"
+              bg="colorPalette.fg"
+              transform="translate(-50%, -50%)"
+              pointerEvents="none"
+              aria-hidden="true"
+              data-testid="probability-chart-dot"
+            />
+          )}
+
+          {marker === undefined ? null : (
+            <Box
+              position="absolute"
+              left={markerLeft}
+              top="0"
+              bottom="0"
+              borderLeftWidth="1px"
+              borderColor="colorPalette.fg"
+              borderStyle="dashed"
+              pointerEvents="none"
+              aria-hidden="true"
+            >
+              <Box
+                position="absolute"
+                top={`${String(marker.y * 100)}%`}
+                w="2.5"
+                h="2.5"
+                borderRadius="full"
+                bg="colorPalette.fg"
+                transform="translate(-50%, -50%)"
+              />
+            </Box>
+          )}
+
+          <Text
+            id={readoutId}
+            role="tooltip"
+            data-testid="chart-readout"
+            aria-live={held?.spoken ? 'polite' : 'off'}
+            aria-atomic="true"
+            position="absolute"
+            left={markerLeft}
+            transform={`translateX(-${markerLeft})`}
+            top={marker && marker.y > 0.5 ? '0' : undefined}
+            bottom={marker && marker.y <= 0.5 ? '0' : undefined}
+            w="max-content"
+            maxW="100%"
+            overflowWrap="anywhere"
+            pointerEvents="none"
+            bg="bg"
+            color="fg"
+            fontSize="xs"
+            fontVariantNumeric="tabular-nums"
+            borderWidth={point ? '1px' : '0'}
+            borderRadius="md"
+            px={point ? '2' : '0'}
+            py={point ? '1' : '0'}
+            shadow={point ? 'sm' : undefined}
+          >
+            {point
+              ? `${formatChartTime(point.t, zone)} · ${copy.fillQty} ${formatContracts(point.quantity)} · ${formatChartPct(point.bp)}`
+              : ''}
+          </Text>
+        </Box>
+      </Box>
+      {geometry.shade && lastFill && (
+        <Text fontSize="sm" color="fg.muted" textAlign="end" data-testid="chart-no-hold-label">
+          {`${formatChartTime(lastFill.t, zone, 'minute')} ${copy.chartAfter}`}
+        </Text>
+      )}
+      {points.length > 1 && (
+        <HStack justify="space-between">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={index === 0}
+            onClick={() => select(index < 0 ? points.length - 2 : index - 1, true)}
+          >
+            {copy.chartPrevious}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={index === points.length - 1}
+            onClick={() => select(index < 0 ? points.length - 1 : index + 1, true)}
+          >
+            {copy.chartNext}
+          </Button>
+        </HStack>
+      )}
+      {interactive && (
+        <>
+          <VisuallyHidden id={hintId}>{copy.chartReadHint}</VisuallyHidden>
+          <ChartDataTable id={tableId} rows={sampleForTable(points, 12)} side={side} zone={zone} />
+        </>
+      )}
+    </Stack>
+  );
 }

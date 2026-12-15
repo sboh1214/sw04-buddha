@@ -1,8 +1,8 @@
 import { BP_MAX } from '@buddha/shared';
 
 /**
- * SVG geometry for the probability chart (PLAN 11.4). Presentation only: prices arrive as the
- * stored ticks' `pYesBp` (0..10000) and are never recomputed here (PLAN 11.5).
+ * SVG geometry for the probability chart (PLAN 11.4). Presentation only: the market stores YES prices.
+ * The optional NO view complements the same fills and always keeps their times and quantities.
  *
  * Everything is laid out in a fixed 1000x300 user-space box that the browser stretches
  * (`preserveAspectRatio="none"` + `vector-effect="non-scaling-stroke"`), so nothing measures
@@ -33,20 +33,24 @@ export const CHART_MIN_SPAN_BP = 1000;
 /** Fraction of the box height kept clear above and below the curve, so the stroke never clips. */
 export const CHART_PAD = 0.06;
 
-/**
- * The two fields geometry needs from a price tick, structurally: both the generated client's
- * `PriceTick` and the shared schema's satisfy it, and neither has to be imported here — the
- * idiom of `isClosingSoon(market, now)` in market-admin.ts.
- */
+export type ChartSide = 'YES' | 'NO';
+
+/** One actual execution. The id stays a decimal string, including above Number.MAX_SAFE_INTEGER. */
 export interface ChartTick {
   readonly ts: string;
   readonly pYesBp: number;
+  readonly fillId: string;
+  readonly quantity: number;
 }
 
-/** One plotted sample: an epoch-millisecond instant and a probability in basis points. */
 export interface ChartPoint {
   readonly t: number;
   readonly bp: number;
+}
+
+export interface ChartFill extends ChartPoint {
+  readonly fillId: string;
+  readonly quantity: number;
 }
 
 /** The window the axes describe. `hi - lo >= CHART_MIN_SPAN_BP` always. */
@@ -76,6 +80,8 @@ export interface ChartGeometry {
    * `''` when nothing is left of the window after it.
    */
   readonly dotted: string;
+  /** Horizontal extent of the same quiet tail as the dashes, in SVG coordinates. */
+  readonly shade: { readonly x: number; readonly width: number } | null;
   /** `solid` closed to the baseline, for the flat fill; `''` when `solid` is. */
   readonly area: string;
   /** The last fill's position, or null when it is outside the window (or there is none). */
@@ -95,6 +101,10 @@ export interface ChartGeometryOptions {
   readonly domain?: ChartDomain;
   /** The last fill's instant, which may precede the window; the last point's when absent. */
   readonly lastFillT?: number;
+  /** A price already in effect before this window, used only when there are no points. */
+  readonly prior?: ChartPoint;
+  /** The market is ahead of the series. Do not claim the missing trades never happened. */
+  readonly catchingUp?: boolean;
   /** The window's end, where the dotted hold stops; `domain.t1` when absent. */
   readonly end?: number;
 }
@@ -146,126 +156,101 @@ function clamp01(value: number): number {
   return value > 1 ? 1 : value;
 }
 
-/**
- * The wire rows as plottable points. A row whose `ts` this runtime cannot parse, or whose
- * probability is not finite, is dropped rather than carried into the path as a `NaN`.
- * `Date.parse` of an ISO-8601 instant does not depend on the machine's zone, so this is
- * deterministic on both sides of the render.
- */
-export function toChartPoints(ticks: readonly ChartTick[]): ChartPoint[] {
-  const points: ChartPoint[] = [];
-  for (const tick of ticks) {
-    const t = Date.parse(tick.ts);
-    if (!Number.isFinite(t) || !Number.isFinite(tick.pYesBp)) continue;
-    points.push({ t, bp: tick.pYesBp });
-  }
-  return points;
+function displayedPrice(bp: number, side: ChartSide): number {
+  return side === 'NO' ? BP_MAX - bp : bp;
 }
 
-/**
- * The series fields the chart reads, structurally (the cached `PriceSeries`): its window, the
- * trade count it was read at, and its points — a point the socket drew carries its trade count.
- */
+/** Only executions are readings. In particular, never reuse another fill's size, or a
+ * grid boundary from an older response, to complete an incomplete row. */
+export function toChartPoints(ticks: readonly ChartTick[], side: ChartSide = 'YES'): ChartFill[] {
+  const points: ChartFill[] = [];
+  const seen = new Set<string>();
+  for (const { ts, pYesBp, fillId, quantity } of ticks) {
+    const t = Date.parse(ts);
+    if (
+      !Number.isFinite(t) ||
+      !Number.isFinite(pYesBp) ||
+      pYesBp < 0 ||
+      pYesBp > BP_MAX ||
+      !Number.isSafeInteger(quantity) ||
+      quantity <= 0 ||
+      typeof fillId !== 'string' ||
+      !/^[1-9]\d*$/.test(fillId) ||
+      seen.has(fillId)
+    )
+      continue;
+    seen.add(fillId);
+    points.push({ t, bp: displayedPrice(pYesBp, side), fillId, quantity });
+  }
+  // A multi-fill order can execute at one instant. Keep every distinct fill in
+  // execution order, even when timestamp and price are both the same.
+  return points.sort(
+    (a, b) =>
+      a.t - b.t ||
+      a.fillId.length - b.fillId.length ||
+      (a.fillId < b.fillId ? -1 : a.fillId > b.fillId ? 1 : 0),
+  );
+}
+
 export interface ChartSeries {
   readonly from: string;
   readonly to: string;
   readonly tradeCount: number;
-  readonly points: readonly (ChartTick & { readonly tradeCount?: number })[];
+  readonly points: readonly ChartTick[];
 }
 
-/** The market row's last fill, read ONCE beside its trade count (`ProbabilityChart`). */
 export interface ChartRow {
-  /** `lastPrice` in basis points, or null before the first fill. */
   readonly bp: number | null;
   readonly lastFillAt: string | null;
   readonly tradeCount: number;
 }
 
-/**
- * The last fill as the chart places it (#64, ADR-0139): the row's `(lastFillAt, lastPrice)`
- * when the row knows every trade the series does — `joinMarket` keeps it newest, and the series
- * answer pins its own steps on grid boundaries, not on the fill's instant — and otherwise the
- * series' last point the socket drew (a tick that reached the series before the row's first
- * answer), or its last point at all. Null when there is no fill. An equal count is the same
- * fills: the route reads the counter and the points in one snapshot (`listTicks`).
- *
- * On a closed window (`closed`, `isClosedWindow`) a row fill past `to` is ignored: no fill can
- * join a window that trading has left. It replaces `rowSupersedesSeries`/`withLiveEdge`.
- */
-export function lastFill(series: ChartSeries, row: ChartRow, closed: boolean): ChartPoint | null {
-  const toMs = Date.parse(series.to);
-  const rowT = row.lastFillAt === null ? Number.NaN : Date.parse(row.lastFillAt);
-  const rowUsable =
-    row.bp !== null && Number.isFinite(row.bp) && Number.isFinite(rowT) && !(closed && rowT > toMs);
-  // A count that is not an integer (an older API's series) cannot order the two; the row wins.
-  const rowCurrent =
-    !(Number.isInteger(row.tradeCount) && Number.isInteger(series.tradeCount)) ||
-    row.tradeCount >= series.tradeCount;
-  if (rowCurrent && rowUsable && row.bp !== null) return { t: rowT, bp: row.bp };
-  // The socket's last point, else the last point at all.
-  let live: ChartPoint | undefined;
-  let any: ChartPoint | undefined;
-  for (const tick of series.points) {
-    const [point] = toChartPoints([tick]);
-    if (point === undefined || (closed && point.t > toMs)) continue;
-    any = point;
-    if (tick.tradeCount !== undefined) live = point;
-  }
-  return live ?? any ?? null;
-}
-
-/**
- * The points the chart RECORDS — what its readout, its table and its summary read (ADR-0139):
- * the series' points before the last fill, then the last fill. The answer's grid places a step
- * on the next boundary (up to one stride late) and on its own window end (`rn = cnt`), so every
- * point at or after the last fill is dropped, as `pushPoint` trims. A last fill older than the
- * window's start leaves the value in force there, at `fromMs`, and nothing else. The dotted end
- * of the line is no point: nothing was recorded there.
- */
-export function recordedPoints(
-  points: readonly ChartPoint[],
-  fill: ChartPoint | null,
-  fromMs: number,
-): ChartPoint[] {
-  if (fill === null) return [];
-  if (fill.t < fromMs) return [{ t: fromMs, bp: fill.bp }];
-  return [...points.filter((point) => point.t < fill.t), fill];
-}
-
-/** What `ProbabilityChart` draws: the recorded points, the last fill and the geometry. */
 export interface ChartLayout {
-  readonly points: readonly ChartPoint[];
+  readonly points: readonly ChartFill[];
   readonly lastFill: ChartPoint | null;
+  readonly catchingUp: boolean;
   readonly geometry: ChartGeometry;
 }
 
-/**
- * One series and one row as the chart lays them out (#64, ADR-0139). The x axis is the window,
- * `[from, end]`: before the first fill it is empty (ADR-0135 결정 1의 6). `end` is the series'
- * `to` on a closed window — the end of trading, and nothing after it is drawn — and on an open
- * one the latest of `to`, the socket's last point and the last fill, so a live trade never
- * lands past the right edge. Both instants are the server's: no clock is read here.
- */
-export function chartLayout(series: ChartSeries, row: ChartRow, closed: boolean): ChartLayout {
-  const toMs = Date.parse(series.to);
-  const all = toChartPoints(series.points);
-  const kept = closed ? all.filter((point) => !(point.t > toMs)) : all;
-  const fill = lastFill(series, row, closed);
-  const fromMs = Date.parse(series.from);
-  const points = recordedPoints(kept, fill, fromMs);
-  let end = toMs;
-  if (!closed) {
-    for (const t of [kept.at(-1)?.t, fill?.t]) {
-      if (t !== undefined && !(t <= end)) end = t;
-    }
-  }
+/** Server time is the only clock. The market snapshot can tell us where the last
+ * trade occurred and what it cost. It cannot supply a missing execution's quantity.
+ * An earlier fill can therefore support a full-window hold but never a new point
+ * at the left edge. When the row leads, keep real points and wait for /ticks. */
+export function chartLayout(
+  series: ChartSeries,
+  row: ChartRow,
+  closed: boolean,
+  side: ChartSide = 'YES',
+): ChartLayout {
+  const from = Date.parse(series.from);
+  const to = Date.parse(series.to);
+  const all = toChartPoints(series.points, side).filter((p) => !closed || p.t <= to);
+  const points = Number.isFinite(from) ? all.filter((p) => p.t >= from) : all;
+  const latest = all.at(-1);
+  const rowT = Date.parse(row.lastFillAt ?? '');
+  const rowFill =
+    row.bp !== null &&
+    Number.isFinite(row.bp) &&
+    Number.isFinite(rowT) &&
+    row.tradeCount > 0 &&
+    (!closed || rowT <= to)
+      ? { t: rowT, bp: displayedPrice(row.bp, side) }
+      : null;
+  const rowLeads =
+    rowFill &&
+    (row.tradeCount > series.tradeCount ||
+      (row.tradeCount === series.tradeCount && (!latest || rowT > latest.t)));
+  const lastFill = rowLeads ? rowFill : (latest ?? null);
+  const catchingUp = !!(rowLeads && rowFill.t >= from);
+  const end = closed ? to : Math.max(to, lastFill?.t ?? to, latest?.t ?? to);
   const window =
-    Number.isFinite(fromMs) && Number.isFinite(end) && fromMs <= end
-      ? { t0: fromMs, t1: end }
+    Number.isFinite(from) && Number.isFinite(end) && from <= end
+      ? { t0: from, t1: end }
       : undefined;
-  const domain = chartDomain(points, window);
-  const geometry = chartGeometry(points, { domain, lastFillT: fill?.t, end: domain.t1 });
-  return { points, lastFill: fill, geometry };
+  const prior = lastFill && lastFill.t < from && !points.length ? lastFill : undefined;
+  const domain = chartDomain(prior ? [prior] : points, window);
+  const geometry = chartGeometry(points, { domain, prior, catchingUp });
+  return { points, lastFill, catchingUp, geometry };
 }
 
 /**
@@ -313,9 +298,8 @@ export function chartDomain(
 }
 
 /**
- * x is time-scaled, never index-scaled: `listTicks` anchors its downsample stride at the newest
- * row (A-M3-25), so the points it returns are not evenly spaced in time and index spacing would
- * misrepresent the history for free. A window with no span (a series' own span of one fill, or
+ * Use the execution instant, even when consecutive fills are far apart or coincide.
+ * A window with no span (a series' own span of one fill, or
  * a burst of fills inside one millisecond) puts every x at 0 rather than at NaN.
  */
 function xFraction(t: number, domain: ChartDomain): number {
@@ -348,59 +332,36 @@ export function chartGeometry(
   }));
   const first = at[0];
   const last = at.at(-1);
-  const lastPoint = points.at(-1);
+  const lastPoint = points.at(-1) ?? options.prior;
   // Empty `d` strings rather than a lone moveto, which some renderers still paint as a dot.
-  if (first === undefined || last === undefined || lastPoint === undefined) {
-    return { solid: '', dotted: '', area: '', dot: null, at, domain };
+  if (lastPoint === undefined) {
+    return { solid: '', dotted: '', area: '', dot: null, shade: null, at, domain };
   }
   const { w, h } = CHART_VIEWBOX;
   let solid = '';
-  if (at.length > 1) {
+  if (first && at.length > 1) {
     solid = `M${coord(first.x * w)},${coord(first.y * h)}`;
     for (const cell of at.slice(1)) {
       solid += ` H${coord(cell.x * w)} V${coord(cell.y * h)}`;
     }
   }
   // The outline closed down to the baseline and back, so the fill is one path with no seam.
-  const area = solid === '' ? '' : `${solid} V${String(h)} H${coord(first.x * w)} Z`;
+  const area = !first || solid === '' ? '' : `${solid} V${String(h)} H${coord(first.x * w)} Z`;
   const lastFillT = options.lastFillT ?? lastPoint.t;
   const end = options.end ?? domain.t1;
   // Decided on the unrounded fractions, so a fill seconds before the window's end still has its
   // hold — a path too short to see — and written rounded, as every other coordinate.
   const holdFrom = xFraction(Math.max(lastFillT, domain.t0), domain);
   const holdTo = xFraction(end, domain);
-  const holdX = (fraction: number): string => coord(round(fraction, FRACTION_DP) * w);
-  const dotted =
-    holdTo > holdFrom ? `M${holdX(holdFrom)},${coord(last.y * h)} H${holdX(holdTo)}` : '';
-  const inWindow = lastFillT >= domain.t0 && lastFillT <= domain.t1;
-  const dot = inWindow ? { x: round(xFraction(lastFillT, domain), FRACTION_DP), y: last.y } : null;
-  return { solid, dotted, area, dot, at, domain };
-}
-
-/**
- * Index of the point nearest `xFraction` (0..1) — what a pointer position or an arrow key
- * resolves to. Binary search over the instants, which the API returns ascending; `-1` when
- * there is nothing to point at. A tie goes to the earlier point, so crossing a gap left and
- * right lands on the same pair of points either way.
- */
-export function nearestIndex(
-  points: readonly ChartPoint[],
-  xFraction: number,
-  domain: ChartDomain = chartDomain(points),
-): number {
-  if (points.length === 0) return -1;
-  const target = domain.t0 + clamp01(xFraction) * (domain.t1 - domain.t0);
-  // Every index below is in range; the fallback only satisfies noUncheckedIndexedAccess.
-  const timeAt = (index: number): number => points[index]?.t ?? domain.t1;
-  let low = 0;
-  let high = points.length - 1;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (timeAt(mid) < target) low = mid + 1;
-    else high = mid;
-  }
-  if (low === 0) return 0;
-  return target - timeAt(low - 1) <= timeAt(low) - target ? low - 1 : low;
+  const startX = round(round(holdFrom, FRACTION_DP) * w, PATH_DP);
+  const endX = round(round(holdTo, FRACTION_DP) * w, PATH_DP);
+  const quiet = !options.catchingUp && holdTo > holdFrom;
+  const y = last?.y ?? round(yFraction(lastPoint.bp, domain), FRACTION_DP);
+  const dotted = quiet ? `M${String(startX)},${coord(y * h)} H${String(endX)}` : '';
+  const shade = quiet ? { x: startX, width: round(endX - startX, PATH_DP) } : null;
+  const dot =
+    !options.catchingUp && last && lastFillT >= domain.t0 && lastFillT <= domain.t1 ? last : null;
+  return { solid, dotted, area, dot, shade, at, domain };
 }
 
 /**
@@ -462,24 +423,46 @@ export function chartSummary(points: readonly ChartPoint[], labels: ChartSummary
   ].join(', ');
 }
 
-/**
- * At most `max` evenly spaced rows for the VisuallyHidden table, always including the first and
- * the last. 500 rows in the accessibility tree is worse for a screen reader than a summary plus
- * a sample; the ends are kept because they are the two readings the summary names.
- */
-export function sampleForTable(points: readonly ChartPoint[], max: number): ChartPoint[] {
+/** A compact chronological table, preserving the first, last, highest and lowest
+ * executions whenever four rows fit. Space the remaining samples over the series. */
+export function sampleForTable<T extends ChartPoint>(points: readonly T[], max: number): T[] {
   if (max <= 0) return [];
   if (points.length <= max) return [...points];
-  const last = points[points.length - 1];
-  // One row cannot hold both ends; the newest reading is the one worth keeping.
-  if (max === 1) return last === undefined ? [] : [last];
-  const step = (points.length - 1) / (max - 1);
-  const rows: ChartPoint[] = [];
-  for (let i = 0; i < max; i++) {
-    const point = points[Math.round(i * step)];
-    if (point !== undefined) rows.push(point);
+  if (max === 1) return points.slice(-1);
+  const indexes = new Set([0, points.length - 1]);
+  if (max >= 4) {
+    const extent = chartExtent(points)!;
+    indexes.add(points.findIndex((p) => p.bp === extent.min));
+    indexes.add(points.findIndex((p) => p.bp === extent.max));
   }
-  return rows;
+  const step = (points.length - 1) / (max - 1);
+  for (let i = 1; i < max && indexes.size < max; i++) indexes.add(Math.round(i * step));
+  return points.filter((_, index) => indexes.has(index));
+}
+
+/** Intersecting fills are common on a narrow screen. Use vertical distance to
+ * distinguish prices in the same horizontal pixel. The keyboard still visits
+ * every single fill, even at exactly the same price and time. */
+export function pointerIndex(
+  at: readonly ChartFraction[],
+  x: number,
+  y: number,
+  width: number,
+): number {
+  const position = clamp01(x);
+  let nearest = -1;
+  let distance = Infinity;
+  let vertical = Infinity;
+  for (const [index, point] of at.entries()) {
+    const dx = Math.round(Math.abs(point.x - position) * width);
+    const dy = Math.abs(point.y - y);
+    if (dx < distance || (dx === distance && dy < vertical)) {
+      nearest = index;
+      distance = dx;
+      vertical = dy;
+    }
+  }
+  return nearest;
 }
 
 /** What a keypress does to the readout: move it, clear it, or leave the key to the page. */
@@ -491,8 +474,7 @@ export type ReadoutMove = { kind: 'move'; index: number } | { kind: 'clear' } | 
  *
  * THE HAZARD: a hover index points into an array the chart does not own. `['ticks', id, range]`
  * is a ROLLING window — `ticksQueryFor` sends a duration and the server closes it on its own
- * clock — and the sampler keeps only the boundaries whose value CHANGED plus the window's ends,
- * so the SAME range answers FEWER points as old changes slide off the left edge. A focus refetch
+ * clock — so the SAME range answers FEWER points as old fills slide off the left edge. A focus refetch
  * past the 30s staleTime, a reconnect resnapshot or a `market:status` restart lands it. The
  * keyboard ENTERS at the last index, so a single dropped boundary is enough to put a parked
  * readout past the end, and both the reading and the crosshair vanish with nothing said.

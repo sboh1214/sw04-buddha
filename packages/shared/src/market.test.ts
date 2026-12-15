@@ -253,11 +253,18 @@ describe('read DTOs', () => {
     expect(orderSchema.parse(order)).toEqual(order);
     expect(fillSchema.parse(fill)).toEqual(fill);
     expect(positionSchema.parse(position)).toEqual(position);
-    expect(priceTickSchema.parse({ ts: at, pYesBp: 5250, trigger: 'trade' })).toEqual({
+    const tick = {
+      fillId: '9007199254740993',
+      quantity: 7,
       ts: at,
       pYesBp: 5250,
       trigger: 'trade',
-    });
+    };
+    expect(priceTickSchema.parse(tick)).toEqual(tick);
+    for (const fillId of [undefined, 42, '01', '0', '-1', '1.5'])
+      expect(priceTickSchema.safeParse({ ...tick, fillId }).success).toBe(false);
+    for (const quantity of [undefined, '1', 0, -1, 1.5])
+      expect(priceTickSchema.safeParse({ ...tick, quantity }).success).toBe(false);
     expect(marketEventSchema.parse(event)).toEqual(event);
   });
 
@@ -851,7 +858,7 @@ describe('read DTOs', () => {
   });
 
   it('describe a price series by the stride and the window the server served', () => {
-    const point = { ts: at, pYesBp: 5250, trigger: 'trade' };
+    const point = { fillId: '7', quantity: 3, ts: at, pYesBp: 5250, trigger: 'trade' };
     const series = {
       resolution: '1h',
       bucketSeconds: 3_600,

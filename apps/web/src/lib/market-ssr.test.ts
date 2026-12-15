@@ -82,15 +82,15 @@ const market: Market = {
 
 const series: PriceSeries = {
   resolution: '1m',
-  bucketSeconds: 300,
+  bucketSeconds: 900,
   from: '2026-09-06T00:00:00.000Z',
   to: '2026-09-07T00:00:00.000Z',
   truncated: false,
   tradeCount: 41,
   asOf: '2026-09-07T00:00:00.000Z',
   points: [
-    { ts: '2026-09-06T00:00:00.000Z', pYesBp: 5000, trigger: 'trade' },
-    { ts: '2026-09-06T12:00:00.000Z', pYesBp: 6300, trigger: 'trade' },
+    { fillId: '1', quantity: 2, ts: '2026-09-06T00:00:00.000Z', pYesBp: 5000, trigger: 'trade' },
+    { fillId: '41', quantity: 1, ts: '2026-09-06T12:00:00.000Z', pYesBp: 6300, trigger: 'trade' },
   ],
 };
 

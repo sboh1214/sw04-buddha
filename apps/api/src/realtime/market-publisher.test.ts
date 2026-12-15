@@ -162,6 +162,8 @@ describe.skipIf(!hasTestInfra)('MarketPublisher (integration)', () => {
     await publisher.publishMarket(MARKET_ID, {
       type: 'market:tick',
       marketId: MARKET_ID,
+      fillId: '7',
+      quantity: 100,
       lastPrice: 52,
       volumeCoin: '5125',
       tradeCount: 1,
@@ -319,6 +321,8 @@ describe.skipIf(!hasTestInfra)('MarketPublisher (integration)', () => {
         publisher.publishMarket(MARKET_ID, {
           type: 'market:tick',
           marketId: MARKET_ID,
+          fillId: '7',
+          quantity: 100,
           lastPrice: 52,
           volumeCoin: '5125',
           tradeCount: 1,
@@ -365,6 +369,8 @@ describe.skipIf(!hasTestInfra)('MarketPublisher (integration)', () => {
         publisher.publishMarket(MARKET_ID, {
           type: 'market:tick',
           marketId: MARKET_ID,
+          fillId: '7',
+          quantity: 100,
           lastPrice: 52,
           volumeCoin: '5125',
           tradeCount: 1,

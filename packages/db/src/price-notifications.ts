@@ -150,7 +150,7 @@ export interface PriceAlertMove {
   /** The intake's fill instant: every fill's, and the alert's 발생 시각. */
   readonly at: Date;
   /** The last fill's id: the event key (`fill:<id>`), one alert per member and fill (53-4). */
-  readonly lastFillId: number;
+  readonly lastFillId: number | string;
 }
 
 /**
@@ -189,7 +189,7 @@ export interface PriceAlertIntake {
   /** `markets.last_price` read after `lockMarket`, before this intake's fills; null before any. */
   readonly priceBefore: number | null;
   /** The intake's last fill by (`created_at`, `id`) (`lastFillOf`): its id and instant. */
-  readonly lastFill: { readonly id: number; readonly createdAt: Date };
+  readonly lastFill: { readonly id: number; readonly idText?: string; readonly createdAt: Date };
   /** The last fill's YES value: the price after the intake (`recordFillStats`' `lastPrice`). */
   readonly lastPrice: number;
   /** The incoming order's owner when a person (146-7); null for the bot, which excludes nobody. */
@@ -237,6 +237,11 @@ export async function priceAlertInputs(
   return priceMovedNotificationInputs(
     audience,
     { slug: intake.slug, title: intake.title },
-    { lastPrice: intake.lastPrice, change, at, lastFillId: intake.lastFill.id },
+    {
+      lastPrice: intake.lastPrice,
+      change,
+      at,
+      lastFillId: intake.lastFill.idText ?? intake.lastFill.id,
+    },
   );
 }

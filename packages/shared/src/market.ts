@@ -12,6 +12,7 @@ import { recentPeriodSchema } from './api/period.js';
 import { coinAmountSchema, serializeCoinAmount } from './api/coin-amount.js';
 import { uuidParamSchema } from './api/path-param.js';
 import { uuidSchema } from './api/uuid.js';
+import { serialIdSchema } from './api/serial-id.js';
 import {
   BP_MAX,
   INT4_MAX,
@@ -681,6 +682,8 @@ export type Fill = z.infer<typeof fillSchema>;
 /** What a public fill is made of: a `fills` row (@buddha/db `FillRow`) satisfies it. */
 export interface PublicFillFacts {
   readonly id: number | bigint | string;
+  /** Exact bigserial projected beside the legacy number by the order intake. */
+  readonly idText?: string;
   readonly outcome: Outcome;
   readonly priceCoin: number;
   readonly yesPriceCoin: number;
@@ -696,7 +699,7 @@ export interface PublicFillFacts {
  */
 export function publicFill(fill: PublicFillFacts): Fill {
   return {
-    id: String(fill.id),
+    id: fill.idText ?? String(fill.id),
     outcome: fill.outcome,
     priceCoin: fill.priceCoin,
     yesPriceCoin: fill.yesPriceCoin,
@@ -915,17 +918,12 @@ export function sellableContractOf(figures: SellableFigures): SellableContract {
 }
 
 // ---- ticks --------------------------------------------------------------------------
-/**
- * One point of a price series. At `resolution=raw` it is a fill (#121, ADR-0116: the price history
- * is the `fills` rows): its YES value in basis points (`yes_price_coin × 100`, lossless) at its
- * server time, `trigger` always `'trade'` — the open's setting and a judgement are no point
- * (ADR-0107 결정 1 #177 11항). At a bucketed resolution it is a SAMPLE: `ts` is a boundary on the
- * absolute grid and `pYesBp`/`trigger` come from the last fill at or before it — the price in
- * force then, exact because the series is a step function (the price holds between fills).
- * Render it with a step curve, never straight interpolation.
- */
+/** An actual fill at every resolution (#451). Multiple fills can share a server millisecond. */
 export const priceTickSchema = z
   .object({
+    fillId: serialIdSchema,
+    /** Contracts in this fill only, including when it is a bucket extremum. */
+    quantity: z.number().int().positive(),
     ts: z.iso.datetime(),
     pYesBp: bpSchema,
     trigger: priceTickTriggerSchema,
@@ -937,11 +935,11 @@ export const TICK_RESOLUTIONS = ['raw', '1m', '1h'] as const;
 export type TickResolution = (typeof TICK_RESOLUTIONS)[number];
 export const tickResolutionSchema = z.enum(TICK_RESOLUTIONS);
 
-/** Ten years, the widest window `tickBucketSeconds` has a stride for. */
+/** Relative ranges are limited to ten years. */
 export const TICKS_WINDOW_SECONDS_MAX = 315_360_000;
 
 /**
- * `GET /markets/:id/ticks` (no `.meta`: query DTO). `resolution` selects the sampled grid.
+ * `GET /markets/:id/ticks` (no `.meta`: query DTO). `resolution` selects the minimum bucket width.
  *
  * `windowSeconds` is how a RELATIVE range is asked for — "the last day" — and it exists because
  * `from` cannot express one honestly. A client computing `from` from its own clock is naming an
@@ -976,7 +974,7 @@ export type TicksQuery = z.infer<typeof ticksQuerySchema>;
 /**
  * `GET /markets/:id/ticks` (PLAN 7.1, M4). An object, not a bare array, so the series says
  * what the server actually served: the stride it picked (`bucketSeconds` — a requested
- * resolution is coarsened rather than striped, so points are evenly spaced), the window it
+ * resolution can widen to preserve the extrema within the point limit), the window it
  * covered (`from`/`to`, filled in by the server when a bound is omitted) and whether older
  * points inside that window were left out (`truncated`, Q-M3-8 (1)).
  *
@@ -1033,7 +1031,7 @@ export const priceSeriesSchema = z
      */
     tradeCount: z.number().int().min(0),
     /**
-     * Ascending by `ts`; at most TICKS_MAX_POINTS (documented as maxItems only — nothing
+     * Ascending by `ts`, then numeric `fillId`; at most TICKS_MAX_POINTS (documented as maxItems only — nothing
      * validates a response at runtime; ApiData is an OpenAPI decorator).
      */
     points: z.array(priceTickSchema).max(TICKS_MAX_POINTS),

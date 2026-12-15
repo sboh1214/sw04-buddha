@@ -1,13 +1,15 @@
 import {
   type MarketStatus,
   type MarketTickEvent,
+  type MarketTradeEvent,
   TICKS_MAX_POINTS,
   type TickResolution,
   isPreCloseMarketStatus,
   supersedes,
 } from '@buddha/shared';
 import { type PriceSeries, type PriceTick, api, unwrap } from './api';
-import { ticksKey } from './market-keys';
+import type { QueryClient } from '@tanstack/react-query';
+import { TICKS_KEY, ticksKey } from './market-keys';
 
 /**
  * The probability chart's range toggle, in one place (PLAN 11.4-11.5): what a range asks
@@ -15,12 +17,11 @@ import { ticksKey } from './market-keys';
  * in the cache. The socket already carries the new value, so PLAN 11.5 forbids refetching the
  * series for it — `appendTickToSeries` is what makes that possible.
  *
- * Everything except `ticksQueryOptions`' `queryFn` is pure and takes `nowMs` as a parameter,
- * following `isClosingSoon(market, now)` in market-admin.ts: a clock read during render is a
- * value the server and its hydration disagree about.
+ * The merge functions never read the browser clock. The server timestamps
+ * each fill, chooses the window and supplies the snapshot watermark.
  */
 
-export const TICK_RANGES = ['1D', '1W', 'all'] as const;
+export const TICK_RANGES = ['1H', '1D', '1W', 'all'] as const;
 export type TickRange = (typeof TICK_RANGES)[number];
 
 /** The range a chart opens on when its caller names none (`useMarketTicks`' default). */
@@ -38,7 +39,7 @@ export function initialTickRange(status: MarketStatus): TickRange {
 
 /**
  * How often the detail re-reads an open market's row (ADR-0139): `lastPrice24hAgo`, the 24시간
- * badge's baseline, moves with time and no event carries it. Five minutes, the 1일 grid's stride.
+ * badge's baseline, moves with time and no event carries it. Five minutes.
  */
 export const LIVE_REFRESH_MS = 5 * 60_000;
 
@@ -54,6 +55,7 @@ export function isClosedWindow(series: Pick<PriceSeries, 'to'> & { asOf?: string
 
 /** Window a range covers. `all` has none — it sends no `from` and the server fills in `openAt`. */
 const RANGE_MS: Record<Exclude<TickRange, 'all'>, number> = {
+  '1H': 60 * 60 * 1000,
   '1D': 24 * 60 * 60 * 1000,
   '1W': 7 * 24 * 60 * 60 * 1000,
 };
@@ -61,9 +63,10 @@ const RANGE_MS: Record<Exclude<TickRange, 'all'>, number> = {
 /**
  * The resolution a range asks for. It is a floor, not a promise: the server coarsens it to a
  * grid that fits the window (`tickBucketSeconds`) and reports what it actually served as
- * `bucketSeconds`, so a `1m` request over a day comes back on a 5-minute grid.
+ * `bucketSeconds`.
  */
 const RANGE_RESOLUTION: Record<TickRange, TickResolution> = {
+  '1H': '1m',
   '1D': '1m',
   '1W': '1h',
   all: '1h',
@@ -103,38 +106,25 @@ export function ticksQueryFor(range: TickRange): TicksQuery {
   return windowSeconds === undefined ? { resolution } : { windowSeconds, resolution };
 }
 
-/**
- * What the CACHE holds under `['ticks', id, range]`: a server answer, plus the points this
- * tab's own socket drew onto it. The tag is the only difference — a point the socket appended
- * names the trade it came from, and a server point never does, because the wire `PriceTick`
- * carries no counter (its points are fills since #121, ADR-0116) and the DTO is not widened
- * for one.
- *
- * The tag answers what a window cannot: could this answer have held this point? `PriceSeries`'
- * own `tradeCount` asks the same question about the right edge, and both are compared with
- * `supersedes` — the ordering `joinMarket` already gives the market row.
- */
+type FillEvent = MarketTickEvent | MarketTradeEvent;
+
+// A tick announces the intake's cumulative fill count. Each market:trade
+// describes one fill, including earlier fills of that same intake. It has
+// no counter. Keep the server's own edge distinct from the last live tick.
 export interface CachedTick extends PriceTick {
   tradeCount?: number;
+  fromTrade?: true;
 }
 
 export interface CachedSeries extends Omit<PriceSeries, 'points'> {
   points: CachedTick[];
+  snapshot?: { tradeCount: number; lastFillId: string | null };
+  needsBoundaryRead?: true;
+  // Public fill IDs received since the REST watermark, before sampling.
+  received?: string[];
+  latestTickId?: string;
 }
 
-/**
- * The series behind ProbabilityChart. Exported apart from the hook because the decision is
- * what matters and a component cannot be executed in this app's test runner — the rule
- * `adminMarketQueryOptions` (use-admin-markets.ts) states.
- *
- * `from` is computed INSIDE `queryFn`, never in the key: a `Date.now()`-derived string in the
- * key changes it on every render, so every render misses the cache and the query refetches
- * forever. The key is the range token; the window that token means is re-derived per fetch,
- * which is also what keeps a plain refetch live.
- *
- * `marketId` must be the market's canonical uuid — this route is guarded by `uuidParamSchema`
- * and answers 400 for a slug, so a slug-routed page passes the resolved `market.id` (A-M3-29).
- */
 export function ticksQueryOptions(marketId: string, range: TickRange) {
   return {
     queryKey: ticksKey(marketId, range),
@@ -147,215 +137,251 @@ export function ticksQueryOptions(marketId: string, range: TickRange) {
   };
 }
 
-/**
- * Merges a `market:tick` into the right edge of a held series, or returns **undefined meaning
- * "do not write"**: `setQueryData` returns early on an undefined updater result, so a late or
- * duplicate event costs no cache write and does not restart `staleTime`.
- *
- * Ordering is by `tradeCount`, the same key `applyTick` gives the market row. It cannot be by
- * `ts`: the server pins a point at its own window END (`rn = cnt`, market.service.ts) and that
- * instant is LATER than the `executedAt` this event carries, so a `ts` test refuses exactly
- * the tick an answer could not see — the series kept the answer's synthetic right edge and the
- * trade never reached the chart at all, with no cache write to show for it. A duplicate or a
- * late event still costs nothing, `supersedes` being strict.
- *
- * A held series with no counter is one an API older than that field answered; it falls back to
- * the `ts` rule, because `supersedes` takes anything over an absent key and would admit every
- * event. An unparseable `ts` is dropped explicitly, where `!(a > b)` used to drop it by
- * accident.
- *
- * An EMPTY cache is a deliberate discard, not "nothing to merge into". The event really is
- * offered — `setQueriesData` matches on the key alone, so it reaches a range that exists and is
- * still on its first fetch (the first press of 1주 or 전체; only 1D is seeded) — and it is
- * refused because this event cannot BUILD a series: it carries no window, resolution or stride,
- * and inventing one would flip a pending query to `success` over its own skeleton and outlive a
- * fetch that then failed. What covers the gap instead is the chart reading the row it is a
- * trade behind (`lastFill`, chart.ts), and the NEXT event, which supersedes the answer's own
- * `tradeCount` and appends normally.
- *
- * An event in the last point's bucket REPLACES that point rather than appending, so a busy
- * market does not grow a spike of sub-stride points the next refetch would erase.
- * `bucketSeconds === 0` (raw) makes that test false for every event, so raw always appends.
- * The replacement carries the event's own instant, so the right edge is the live truth rather
- * than a grid boundary — a consumer must not assume every point sits on the absolute grid
- * (the same caveat the server's own left edge already carries).
- *
- * `from` and `truncated` are left alone even when the head is trimmed: they describe the
- * window the SERVER answered, and the next fetch re-derives both. `to` moves forward only.
- */
+// A missed socket message can leave the detail row ahead of the chart. Wait
+// for normal event delivery before reconciling. Quiet windows advance on the
+// server's clock, and closed windows no longer need background reads.
+export function tickRefreshInterval(
+  series: CachedSeries | undefined,
+  range: TickRange,
+  currentTradeCount?: number,
+): number | false {
+  if (!series) return false;
+  // A transaction begun before close can commit after an initial
+  // post-close read. A higher committed counter still warrants recovery.
+  if (currentTradeCount !== undefined && currentTradeCount > series.tradeCount) return 3_000;
+  if (isClosedWindow(series)) return false;
+  if (series.needsBoundaryRead) return 3_000;
+  if (
+    series.snapshot &&
+    ((series.received?.length ?? 0) !== series.tradeCount - series.snapshot.tradeCount ||
+      // A newer trade without its summary cannot stand in for a missing
+      // execution at or before the most recently announced count.
+      series.received?.some((id) => supersedes(id, series.latestTickId)))
+  )
+    return 3_000;
+  return range === '1H' ? 60_000 : LIVE_REFRESH_MS;
+}
+
+function compareFills(a: CachedTick, b: CachedTick) {
+  const time = Date.parse(a.ts) - Date.parse(b.ts);
+  if (time || a.fillId === b.fillId) return time;
+  return supersedes(a.fillId, b.fillId) ? 1 : -1;
+}
+
+// UTC buckets match date_bin in the API. Strict inequalities select the
+// earliest extremum on a tie. A fill can occupy several roles, but appears
+// only once, with its own time and quantity.
+function sample(points: CachedTick[], strideMs: number) {
+  if (!strideMs) return points;
+  const sampled: CachedTick[] = [];
+  for (let start = 0; start < points.length;) {
+    const bucket = Math.floor(Date.parse(points[start]!.ts) / strideMs);
+    let low = start;
+    let high = start;
+    let end = start + 1;
+    while (end < points.length && Math.floor(Date.parse(points[end]!.ts) / strideMs) === bucket) {
+      if (points[end]!.pYesBp < points[low]!.pYesBp) low = end;
+      if (points[end]!.pYesBp > points[high]!.pYesBp) high = end;
+      end++;
+    }
+    for (let i = start; i < end; i++) {
+      if (i === start || i === low || i === high || i === end - 1) sampled.push(points[i]!);
+    }
+    start = end;
+  }
+  return sampled;
+}
+
+function serverEdge(series: CachedSeries) {
+  return (
+    series.snapshot ?? {
+      tradeCount: series.tradeCount,
+      lastFillId: series.points.at(-1)?.fillId ?? null,
+    }
+  );
+}
+
+function mergeFills(
+  series: CachedSeries,
+  additions: CachedTick[],
+  tradeCount: number,
+  from: string,
+  to: string,
+): CachedSeries {
+  const byId = new Map(series.points.map((point) => [point.fillId, point]));
+  for (const point of additions) byId.set(point.fillId, point);
+  const cutoff = Date.parse(from);
+  // Removing an extremum from part of a sampled bucket would invent a
+  // new opening price or low. Retain that bucket until REST can resample
+  // its exact left edge from the original fills. Whole buckets can slide.
+  const stride = series.bucketSeconds * 1_000;
+  const boundary = stride ? Math.floor(cutoff / stride) * stride : cutoff;
+  const partial =
+    boundary < cutoff &&
+    series.points.some((p) => Date.parse(p.ts) >= boundary && Date.parse(p.ts) < cutoff) &&
+    series.points.some((p) => Date.parse(p.ts) >= cutoff && Date.parse(p.ts) < boundary + stride);
+  const start = partial ? Math.max(Date.parse(series.from), boundary) : cutoff;
+  const sorted = [...byId.values()].filter((p) => Date.parse(p.ts) >= start).sort(compareFills);
+  let bucketSeconds = series.bucketSeconds;
+  let points = sample(sorted, bucketSeconds * 1_000);
+  // A long-lived 'all' chart can outgrow its original resolution. Merge
+  // adjacent buckets on the same UTC grid so the oldest fill stays visible.
+  while (bucketSeconds > 0 && points.length > TICKS_MAX_POINTS) {
+    bucketSeconds *= 2;
+    points = sample(points, bucketSeconds * 1_000);
+  }
+  return {
+    ...series,
+    snapshot: serverEdge(series),
+    ...(partial ? { needsBoundaryRead: true as const } : {}),
+    from: partial ? new Date(start).toISOString() : from,
+    to,
+    tradeCount,
+    bucketSeconds,
+    truncated: series.truncated || points.length > TICKS_MAX_POINTS,
+    points: points.length > TICKS_MAX_POINTS ? points.slice(-TICKS_MAX_POINTS) : points,
+  };
+}
+
+/** Undefined means no cache write, including for duplicate trade/tick echoes. */
 export function appendTickToSeries(
   held: CachedSeries | undefined,
-  event: MarketTickEvent,
+  event: FillEvent,
+  range: TickRange = 'all',
 ): CachedSeries | undefined {
-  if (held === undefined) return undefined;
-  // No fill price, nothing to draw: the chart records fills only (N02 §5).
-  if (event.lastPrice === null) return undefined;
-
-  const eventMs = Date.parse(event.ts);
-  if (!Number.isFinite(eventMs)) return undefined;
-  const last = held.points.at(-1);
-  // An empty series (a market whose first trade is this event) takes it: nothing is newer.
-  const lastMs = last === undefined ? Number.NEGATIVE_INFINITY : Date.parse(last.ts);
-  const ordered =
-    typeof held.tradeCount === 'number'
-      ? supersedes(event.tradeCount, held.tradeCount)
-      : eventMs > lastMs;
-  if (!ordered) return undefined;
-
-  // The event carries no `trigger`, and nothing draws one — the chart is a single step line.
-  // Only an order intake that filled publishes a tick (#121, ADR-0116), and every server point
-  // is a fill labelled 'trade', so the live point carries what the next fetch returns. The
-  // fill's price is a whole percent and the series is in basis points, hence the ×100.
-  const point: CachedTick = {
-    ts: event.ts,
-    pYesBp: event.lastPrice * 100,
-    trigger: 'trade',
-    tradeCount: event.tradeCount,
-  };
-  return pushPoint(held, point, eventMs);
-}
-
-/**
- * One point onto the right edge of a series, replacing the last when the two share a bucket.
- * Factored out because the socket and `joinSeries` both put a live point onto a series and the
- * bucket rule must not be stated twice; the caller has already established that `point` is the
- * newer of the two BY COUNTER, and the trim below is what that means for an array ordered by
- * `ts`.
- *
- * The trim comes first. Every held point at or after `point`'s instant was sampled from a
- * snapshot that could not see the trade `point` names — the boundary the server pins at its own
- * window end above all — so each carries the PRE-trade price forward across that trade's own
- * moment. Dropping them is what lets a point be pushed at all when it sits BEHIND that
- * boundary, and it keeps the ascending order `chartGeometry` assumes. In the ordinary case, a
- * live tick newer than everything held, nothing matches and the whole series is kept.
- *
- * Bucket membership is read off the SAME absolute grid the server bins on (`date_bin(stride,
- * …, '1970-01-01 00:00:00+00')` in market.service.ts), never as the gap `pointMs - lastMs`:
- * neither instant a gap would measure from is a boundary — the server closes its answer at
- * `to`, which is its own clock, and a point this function has already replaced carries the
- * event's instant — so a gap test slides its origin forward with every tick and keeps
- * replacing, and a market trading more often than one bucket would never gain a point again.
- * `bucketMs > 0` keeps raw appending (and never divides by zero); an empty series has
- * `lastMs === -Infinity`, whose floor equals no real bucket, so its first point appends.
- */
-function pushPoint(held: CachedSeries, point: CachedTick, pointMs: number): CachedSeries {
-  const kept: CachedTick[] = [];
-  for (const candidate of held.points) {
-    if (!(Date.parse(candidate.ts) < pointMs)) break;
-    kept.push(candidate);
+  if (!held || isClosedWindow(held)) return undefined;
+  const at = Date.parse(event.ts);
+  if (!Number.isFinite(at) || at < Date.parse(held.from)) return undefined;
+  const { fillId, ts } = event;
+  const quantity = event.type === 'market:tick' ? event.quantity : event.qty;
+  const price = event.type === 'market:tick' ? event.lastPrice : event.yesPriceCoin;
+  if (
+    price == null ||
+    !/^[1-9]\d*$/.test(fillId) ||
+    !Number.isSafeInteger(quantity) ||
+    quantity <= 0
+  )
+    return undefined;
+  const edge = serverEdge(held);
+  if (event.type === 'market:tick') {
+    if (typeof held.tradeCount === 'number') {
+      if (!supersedes(event.tradeCount, held.tradeCount)) return undefined;
+    } else if (at <= Date.parse(held.to)) return undefined;
+  } else {
+    // Comparing against the LIVE last fill would discard every other fill
+    // in an intake when the summary arrives first.
+    if (
+      !supersedes(fillId, edge.lastFillId) ||
+      held.received?.includes(fillId) ||
+      held.points.some((p) => p.fillId === fillId)
+    )
+      return undefined;
   }
-  const previous = kept.at(-1);
-  const lastMs = previous === undefined ? Number.NEGATIVE_INFINITY : Date.parse(previous.ts);
-  const bucketMs = held.bucketSeconds * 1000;
-  const sameBucket =
-    bucketMs > 0 && Math.floor(pointMs / bucketMs) === Math.floor(lastMs / bucketMs);
-  const points = sameBucket ? [...kept.slice(0, -1), point] : [...kept, point];
-
-  return {
-    ...held,
-    points: points.length > TICKS_MAX_POINTS ? points.slice(-TICKS_MAX_POINTS) : points,
-    to: pointMs > Date.parse(held.to) ? point.ts : held.to,
-    // The newest trade this series' RIGHT EDGE reflects — the meaning `joinMarket` gives the
-    // same field on the market row, and what the next event is admitted against.
-    tradeCount:
-      point.tradeCount !== undefined && supersedes(point.tradeCount, held.tradeCount)
-        ? point.tradeCount
-        : held.tradeCount,
+  const point: CachedTick = {
+    ts,
+    fillId,
+    quantity,
+    pYesBp: price * 100,
+    trigger: 'trade',
+    ...(event.type === 'market:tick' ? { tradeCount: event.tradeCount } : { fromTrade: true }),
   };
+  const to = at > Date.parse(held.to) ? ts : held.to;
+  const cutoff = range === 'all' ? -Infinity : Date.parse(to) - RANGE_MS[range];
+  const from = cutoff > Date.parse(held.from) ? new Date(cutoff).toISOString() : held.from;
+  const next = mergeFills(held, [point], point.tradeCount ?? held.tradeCount, from, to);
+  // Remember even an interior execution which does not alter the plot.
+  // A summary and its trade share one identity. Bound the live tail and
+  // let the next active reconciliation checkpoint very busy markets.
+  const received = new Set(held.received);
+  received.add(fillId);
+  next.received = [...received].slice(-TICKS_MAX_POINTS);
+  if (event.type === 'market:tick') next.latestTickId = fillId;
+  return next;
 }
 
+export { appendTickToSeries as appendTick };
+
 /**
- * The series join — `joinMarket`'s counterpart for `['ticks', id, range]`, registered as that
- * key's `structuralSharing` in query-client.ts.
- *
- * Without it the `ts` order held only between EVENTS. `appendTickToSeries` refuses a tick that
- * is not newer than the right edge, but an HTTP answer went into the cache raw, so a refetch
- * that left before a trade — the invalidation a `market:status` fires, a `resnapshot`, a
- * window-focus refetch past the 30s staleTime — landed after the socket had already drawn that
- * trade and pulled the chart's right edge back to the old probability. The header could not
- * follow it there: `['market', id]` has `joinMarket` and keeps the new one, so the two readings
- * of the same trade sat on screen disagreeing until the next tick or fetch.
- *
- * The WINDOW is the incoming answer's, always: `from`, `resolution`, `bucketSeconds` and
- * `truncated` describe what the server chose. Which held points SURVIVE is two tests OR-ed, and
- * it has to be both — neither subsumes the other:
- *
- *  - past `incoming.to`: the answer's WINDOW does not reach the point. (Reading this cutoff off
- *    the last incoming POINT instead would resurrect a whole stale series whenever the server
- *    answered an empty window.)
- *  - newer than `incoming.tradeCount`: the answer's SNAPSHOT does not reach the trade the point
- *    names. `to` cannot decide this. A tick's `ts` is fixed before its row commits, so an
- *    answer can close its window PAST that instant and still omit the tick, and this loop then
- *    dropped the socket's point as already covered — while the header, which has `joinMarket`,
- *    kept it. That is the very divergence this function exists to remove, re-entered through
- *    its own cutoff.
- *
- * The route reads the counter and the points in one snapshot (ADR-0139). A trade whose
- * `executedAt` lands after the route's clock read is outside the window: the first test keeps
- * it. A trade stamped before `to` but committed after the snapshot is in neither the counter
- * nor the points: only the second test keeps that one.
- *
- * Each survivor goes back through `pushPoint`, so a live point sharing the last bucket replaces
- * rather than doubles it, and `TICKS_MAX_POINTS` still bounds the result. Idempotent (a second
- * join against the same answer keeps the same tail) and a no-op in the ordinary case, where the
- * answer already contains the tick and nothing is newer than its `to`.
- *
- * A CLOSED answer (`isClosedWindow`, ADR-0139) is taken whole: trading had ended before it was
- * read, so it holds every fill its window will ever have, and neither test applies — a held
- * point past its `to` and a later `to` would be the open window a `market:status` just closed.
+ * React Query calls this for local writes and HTTP responses alike. A local
+ * write has already merged its fills. A server read supersedes only the
+ * trades its snapshot could see, even if its clock is ahead of their times.
  */
 export function joinSeries(held: CachedSeries | undefined, incoming: CachedSeries): CachedSeries {
-  if (held === undefined || isClosedWindow(incoming)) return incoming;
-  const cutoffMs = Date.parse(incoming.to);
-  const fromMs = Date.parse(incoming.from);
-  let next = incoming;
-  let carried = false;
-  for (const point of held.points) {
-    const pointMs = Date.parse(point.ts);
-    // Explicit, where the old `!(a > b)` dropped a NaN by accident: with two tests OR-ed, an
-    // unparseable `ts` could otherwise reach the cache through the counter half.
-    if (!Number.isFinite(pointMs)) continue;
-    if (pointMs > cutoffMs) {
-      const last = next.points.at(-1);
-      const lastMs = last === undefined ? Number.NEGATIVE_INFINITY : Date.parse(last.ts);
-      // Past the window and not past what is already pushed is a duplicate.
-      if (!(pointMs > lastMs)) continue;
-      next = pushPoint(next, point, pointMs);
-      carried = true;
-      continue;
-    }
-    // Inside the window, so the answer's snapshot decides — and it can only be asked about a
-    // point the socket tagged. `pointMs >= fromMs` is what stops a range that has slid forward
-    // from dragging yesterday's live edge back into today's window.
-    const unseen =
-      point.tradeCount !== undefined &&
-      supersedes(point.tradeCount, incoming.tradeCount) &&
-      pointMs >= fromMs;
-    if (!unseen) continue;
-    next = pushPoint(next, point, pointMs);
-    carried = true;
-  }
-  // The counter describes the RIGHT EDGE, so it follows whichever side still owns it: `held`
-  // when one of its points survived above, the answer otherwise. Conditioning on `carried` is
-  // the whole point — taking `held.tradeCount` unconditionally, as a mirror of the `to` rule
-  // below, would let the counter claim a trade whose point was just dropped, and every later
-  // event for that trade would then be refused as a duplicate. That is this same bug, one
-  // layer in.
-  if (carried && supersedes(held.tradeCount, next.tradeCount)) {
-    next = { ...next, tradeCount: held.tradeCount };
-  }
-  // `to` takes the LATER of the two, which the loop above cannot always reach: two refetches
-  // in flight can land newest-first, and then the older answer names an earlier right edge
-  // than one this cache already held with no point past it to carry the difference. Letting it
-  // through would move `to` backwards, which `appendTickToSeries` forbids for its own writes —
-  // and `to` is where the chart's dotted hold after the last fill ends (`chartLayout`).
-  return Date.parse(held.to) > Date.parse(next.to) ? { ...next, to: held.to } : next;
+  if (!held || incoming.snapshot || isClosedWindow(incoming)) return incoming;
+  const edge = serverEdge(held);
+  if (isClosedWindow(held) || edge.tradeCount > incoming.tradeCount) return held;
+  const cutoff = Date.parse(incoming.to);
+  const from = Date.parse(held.from) > Date.parse(incoming.from) ? held.from : incoming.from;
+  const lastId = incoming.points.at(-1)?.fillId;
+  const keep = held.points.filter((point) => {
+    const at = Date.parse(point.ts);
+    if (!Number.isFinite(at) || at < Date.parse(from)) return false;
+    if (at > cutoff) return true;
+    if (point.tradeCount !== undefined) return point.tradeCount > incoming.tradeCount;
+    return point.fromTrade && supersedes(point.fillId, lastId);
+  });
+  const to = Date.parse(held.to) > cutoff ? held.to : incoming.to;
+  if (!keep.length && from === incoming.from)
+    return to === incoming.to ? incoming : { ...incoming, to };
+  // A later trade can evict the last summary's interior point before its
+  // own tick arrives. Keep the known count while the live edge survives.
+  const count = keep.length ? Math.max(incoming.tradeCount, held.tradeCount) : incoming.tradeCount;
+  const merged = mergeFills(incoming, keep, count, from, to);
+  // An empty rolling window has no last ID to filter against. Only
+  // executions still inside the joined window can then count as live.
+  merged.received =
+    lastId && held.received
+      ? held.received.filter((id) => supersedes(id, lastId))
+      : keep.map((p) => p.fillId);
+  if (held.latestTickId && held.tradeCount > incoming.tradeCount)
+    merged.latestTickId = held.latestTickId;
+  return held.needsBoundaryRead && cutoff < Date.parse(held.to)
+    ? { ...merged, needsBoundaryRead: true }
+    : merged;
 }
 
-/**
- * The shorter name the hooks may import; both resolve to the one implementation above. The
- * declared name is the long one because `applyTick` in market-live.ts patches a market ROW
- * from the same event, and two functions called `app…Tick` on one screen are one
- * autocomplete away from each other.
- */
-export { appendTickToSeries as appendTick };
+// On a range's first read there is no window to patch. Buffer only until
+// that exact fetch succeeds, without manufacturing a series or restarting
+// a slow fetch on every fill. A cancelled/failed read publishes nothing.
+const pending = new WeakMap<Promise<unknown>, FillEvent[]>();
+export function applyLiveFill(client: QueryClient, event: FillEvent) {
+  for (const query of client
+    .getQueryCache()
+    .findAll({ queryKey: [...TICKS_KEY, event.marketId] })) {
+    const key = query.queryKey;
+    const range = key[2] as TickRange;
+    // A reconnect marks off-screen ranges stale. A live write would clear
+    // that marker before the next mount could fetch the missing history.
+    if (query.state.isInvalidated && !query.isActive()) continue;
+    const apply = (events: FillEvent[]) => {
+      client.setQueryData<CachedSeries>(key, (held) => {
+        let next = held;
+        for (const fill of events) next = appendTickToSeries(next, fill, range) ?? next;
+        return next === held ? undefined : next;
+      });
+    };
+    if (query.state.data !== undefined) {
+      apply([event]);
+      continue;
+    }
+    const promise = query.promise;
+    if (!promise || query.state.fetchStatus !== 'fetching') continue;
+    const buffered = pending.get(promise);
+    if (buffered) {
+      if (buffered.length <= TICKS_MAX_POINTS) buffered.push(event);
+      continue;
+    }
+    const events = [event];
+    pending.set(promise, events);
+    void promise.then(
+      () => {
+        pending.delete(promise);
+        if (client.getQueryCache().get(query.queryHash) !== query) return;
+        if (events.length > TICKS_MAX_POINTS) {
+          void client.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false });
+        } else apply(events);
+      },
+      () => pending.delete(promise),
+    );
+  }
+}

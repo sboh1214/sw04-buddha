@@ -1142,6 +1142,8 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     expect(marketTickEventSchema.parse(first[0])).toEqual({
       type: 'market:tick',
       marketId: market.id,
+      fillId: trade.fillId,
+      quantity: trade.qty,
       lastPrice: 60,
       volumeCoin: '60',
       tradeCount: 1,
@@ -1173,6 +1175,8 @@ describe.skipIf(!hasTestInfra)('orders (integration)', () => {
     expect([t1?.yesPriceCoin, t2?.yesPriceCoin]).toEqual([55, 60]);
     expect(BigInt(t1!.fillId)).toBeLessThan(BigInt(t2!.fillId));
     expect(two[0]).toMatchObject({
+      fillId: t2!.fillId,
+      quantity: t2!.qty,
       lastPrice: 60,
       volumeCoin: '175',
       tradeCount: 3,

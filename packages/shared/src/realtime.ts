@@ -6,6 +6,7 @@ import {
 import * as z from 'zod';
 import { coinAmountSchema, serializeCoinAmount } from './api/coin-amount.js';
 import { uuidSchema } from './api/uuid.js';
+import { serialIdSchema } from './api/serial-id.js';
 import { PRICE_MAX, PRICE_MIN } from './constants.js';
 import {
   MARKET_STATUSES,
@@ -73,8 +74,6 @@ export const REALTIME_EVENT_TYPES = [
 export type RealtimeEventType = (typeof REALTIME_EVENT_TYPES)[number];
 
 const tsSchema = z.iso.datetime();
-/** A bigserial as a decimal string (ledger entries, fills): the ordering key of an event. */
-const serialIdSchema = z.string().regex(/^[1-9]\d*$/, 'must be a positive integer string');
 
 /**
  * Whether `incoming` is newer than `current` by ordering key — the rule a client applies
@@ -151,6 +150,9 @@ export const marketTickEventSchema = z
      */
     traderCount: z.number().int().min(0),
     statsRevision: statsRevisionSchema,
+    /** The last individual fill of this intake. Earlier ones each have a market:trade. */
+    fillId: serialIdSchema,
+    quantity: z.number().int().positive(),
     /** The last fill's server time: `MarketSummary.lastFillAt`, the 시장가격's 갱신시각. */
     ts: tsSchema,
   })
@@ -179,10 +181,12 @@ export const marketTradeEventSchema = z
 export type MarketTradeEvent = z.infer<typeof marketTradeEventSchema>;
 
 /**
- * The market's statistics after an intake that filled, as @buddha/db `recordFillStats` returns
- * them from the `markets` row: what a `market:tick` carries.
+ * `recordFillStats` returns the market statistics and the last fill's ID and quantity
+ * together for the intake's `market:tick`.
  */
 export interface MarketFillStats {
+  readonly fillId: string;
+  readonly quantity: number;
   readonly lastPrice: number;
   readonly lastFillAt: Date;
   readonly volumeCoin: bigint;
@@ -196,6 +200,8 @@ export function marketTickEvent(marketId: string, stats: MarketFillStats): Marke
   return {
     type: 'market:tick',
     marketId,
+    fillId: stats.fillId,
+    quantity: stats.quantity,
     lastPrice: stats.lastPrice,
     volumeCoin: serializeCoinAmount(stats.volumeCoin),
     tradeCount: stats.tradeCount,

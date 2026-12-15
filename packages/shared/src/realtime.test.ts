@@ -37,6 +37,8 @@ const ts = '2026-09-05T00:00:00.000Z';
 const tick = {
   type: 'market:tick',
   marketId,
+  fillId: '7',
+  quantity: 10,
   lastPrice: 52,
   volumeCoin: '520',
   tradeCount: 1,
@@ -125,6 +127,13 @@ describe('realtime events (PLAN 8)', () => {
 
   it('bounds the numeric fields', () => {
     expect(realtimeEventSchema.safeParse({ ...tick, lastPrice: 0 }).success).toBe(false);
+    for (const invalid of [
+      { fillId: undefined },
+      { fillId: '0' },
+      { quantity: undefined },
+      { quantity: 0 },
+    ])
+      expect(marketTickEventSchema.safeParse({ ...tick, ...invalid }).success).toBe(false);
     // A market with no fill has no price (N02 §5); the field is still required, and the AMM
     // probability it once carried is stripped (#125).
     expect(realtimeEventSchema.parse({ ...tick, lastPrice: null }).type).toBe('market:tick');
@@ -223,6 +232,8 @@ describe('ordering keys', () => {
     const stats = {
       lastPrice: 52,
       lastFillAt: new Date(ts),
+      fillId: '7',
+      quantity: 10,
       volumeCoin: 520n,
       tradeCount: 1,
       traderCount: 1,

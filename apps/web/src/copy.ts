@@ -4441,7 +4441,15 @@ export const copy = {
 
   // 시장가격 추이 차트. 값의 이름은 '확률'이 아니라 시장가격이다(N02 §5). 표기 단위 %는 #60.
   chartLabel: '시장가격 추이',
+  chartSideLabel: '시장가격 기준',
+  chartNoComplement: '100 − YES 보완값',
+  chartAfter: '이후 체결 없음',
+  chartCatchingUp: '최근 체결을 차트에 반영하고 있습니다.',
+  chartReadHint: '차트를 누르거나 좌우 방향키로 체결 내역을 확인하세요.',
+  chartPrevious: '이전 체결',
+  chartNext: '다음 체결',
   chartRangeLabel: '기간 선택',
+  chartRangeHour: '1시간',
   chartRangeDay: '1일',
   chartRangeWeek: '1주',
   chartRangeAll: '전체',

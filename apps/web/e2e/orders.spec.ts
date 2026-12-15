@@ -12,7 +12,7 @@ import type {
   PriceSeries,
   Sellable,
 } from '@buddha/shared';
-import { MINUS_SIGN, formatCoin, parseCoinAmount, tickBucketSeconds } from '@buddha/shared';
+import { MINUS_SIGN, formatCoin, parseCoinAmount } from '@buddha/shared';
 import { copy } from '../src/copy';
 import { formatKst } from '../src/lib/datetime';
 import { expectNoExcludedText } from './acceptance';
@@ -2150,7 +2150,7 @@ test.describe('시장 통계 (#121)', () => {
       });
       // The chart reads the fills as they are: one point, the fill's YES value at its time.
       expect((await readRawTicks()).points).toEqual([
-        { ts: first.createdAt, pYesBp: 6000, trigger: 'trade' },
+        { ts: first.createdAt, pYesBp: 6000, trigger: 'trade', fillId: first.id, quantity: 1 },
       ]);
 
       // --- B buys again: another trade and its volume, but B is no new participant.
@@ -2256,9 +2256,7 @@ test.describe('시장 통계 (#121)', () => {
 
       // --- The detail (#64, ADR-0139): the same price and fill time in its header, one line
       // in Korean time, and on its 1일 chart the last fill's dot with the dotted hold after it.
-      // The solid line needs a recorded step before that fill: the 1일 grid (5 minutes) puts the
-      // earlier fills' price on its next boundary, so there is one only when a boundary falls
-      // between the first fill and the last.
+      // First and last fills survive even when they share a time bucket (#451).
       await page.goto(`/markets/${market.slug}`);
       const reading = page.getByTestId('market-probability');
       await expect(
@@ -2269,14 +2267,10 @@ test.describe('시장 통계 (#121)', () => {
       await expect(reading.getByTestId('market-detail-last-fill')).toHaveText(
         `${copy.marketLastFillAt} ${formatKst(after.lastFillAt ?? '')}`,
       );
-      // The grid the server picks for 1일's `1m` request over a day (ticksQueryFor('1D')).
-      const stepMs = tickBucketSeconds('1m', 86_400_000) * 1_000;
-      const stepped =
-        Math.ceil(Date.parse(first.createdAt) / stepMs) * stepMs < Date.parse(last.createdAt);
       const chart = page.getByTestId('probability-chart');
       await expect(chart.getByTestId('probability-chart-dot')).toHaveCount(1);
       await expect(chart.getByTestId('probability-chart-dotted')).toHaveCount(1);
-      await expect(chart.getByTestId('probability-chart-line')).toHaveCount(stepped ? 1 : 0);
+      await expect(chart.getByTestId('probability-chart-line')).toHaveCount(1);
       // While trading goes on the summary ends on '현재' (ADR-0139).
       await expect(chart.getByTestId('probability-chart-svg')).toHaveAttribute(
         'aria-label',

@@ -1,12 +1,14 @@
 import {
   RECOMMENDED_VOLUME_HOURS,
   isPreCloseMarketStatus,
+  supersedes,
   type MarketFillStats,
 } from '@buddha/shared';
 import { and, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
 import { isFillExcludedSql } from './fill-classification-read.js';
 import { isHumanAccountTypeSql } from './account-types.js';
 import type { Db } from './client.js';
+import type { FillRow } from './orders.js';
 import { fills, marketPauses, markets } from './schema/index.js';
 
 /*
@@ -26,8 +28,6 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** Anything that reads: a transaction handle or the pooled `Db`. */
 type Reader = Db | Tx;
-
-type FillRow = typeof fills.$inferSelect;
 
 /** The statistics columns: this module owns both fill increments and approved participant recounts. */
 export type MarketStatsColumn =
@@ -82,7 +82,7 @@ export async function newHumanParticipants(
  * 시장가격 after the intake (`recordFillStats`' `last_price`, the badge's `lastPrice`). An intake's
  * fills share one instant, so it is the last in walk order. RangeError on an empty list.
  */
-export function lastFillOf<Fill extends Pick<FillRow, 'id' | 'createdAt'>>(
+export function lastFillOf<Fill extends Pick<FillRow, 'id' | 'idText' | 'createdAt'>>(
   fills: readonly Fill[],
 ): Fill {
   if (fills.length === 0) throw new RangeError('an intake with no fill has no last fill');
@@ -90,7 +90,12 @@ export function lastFillOf<Fill extends Pick<FillRow, 'id' | 'createdAt'>>(
   for (const fill of fills) {
     const at = fill.createdAt.getTime();
     const lastAt = last.createdAt.getTime();
-    if (at > lastAt || (at === lastAt && fill.id > last.id)) last = fill;
+    if (
+      at > lastAt ||
+      (at === lastAt && supersedes(fill.idText ?? fill.id, last.idText ?? last.id))
+    ) {
+      last = fill;
+    }
   }
   return last;
 }
@@ -159,6 +164,8 @@ export async function recordFillStats(
     });
   if (row === undefined) throw new RangeError(`market ${marketId} does not exist`);
   return {
+    fillId: last.idText ?? String(last.id),
+    quantity: last.qty,
     lastPrice: row.lastPrice!,
     lastFillAt: row.lastFillAt!,
     volumeCoin: row.volumeCoin,

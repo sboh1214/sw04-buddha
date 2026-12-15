@@ -74,10 +74,12 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
  * node-postgres session installs its own timestamp parsers, so a raw `db.execute` never hands
  * back a Date (the same reason `clockTimestamp` reads the clock as millis, clock.ts).
  */
-interface SampledRow {
+type SampledRow = {
+  fillId: string;
+  quantity: number;
   tsMs: string;
   pYesBp: number;
-}
+};
 
 /**
  * Every point of the price history is a fill (#121, ADR-0116: the history is the `fills` rows,
@@ -536,7 +538,15 @@ export class MarketService {
   async listFills(marketId: string): Promise<Fill[]> {
     await this.requirePublic(marketId);
     const rows = await this.db
-      .select()
+      .select({
+        id: sql<string>`${schema.fills.id}::text`,
+        outcome: schema.fills.outcome,
+        priceCoin: schema.fills.priceCoin,
+        yesPriceCoin: schema.fills.yesPriceCoin,
+        qty: schema.fills.qty,
+        amountCoin: schema.fills.amountCoin,
+        createdAt: schema.fills.createdAt,
+      })
       .from(schema.fills)
       .where(eq(schema.fills.marketId, marketId))
       .orderBy(desc(schema.fills.createdAt), desc(schema.fills.id))
@@ -551,21 +561,13 @@ export class MarketService {
    * read off `fills_market_id_created_at_id_idx` — the key shape `price_ticks` had (0010), which
    * nothing reads or writes any more.
    *
-   * `raw` is the fills of the range, downsampled by the newest-anchored stride
-   * (A-M3-25) over the newest TICKS_SCAN_MAX rows (A-M3-20); it now reports `truncated`,
-   * which a client previously could not tell (Q-M3-8 (1)).
+   * `raw` preserves the endpoints and extrema among the newest TICKS_SCAN_MAX
+   * rows (A-M3-20) and fills out the sample by the newest-anchored stride (A-M3-25).
+   * `truncated` reports whether older fills in the range fell beyond that limit.
    *
-   * `1m`/`1h` are a sampled grid instead: for each of at most TICKS_MAX_POINTS boundaries the
-   * query reads the last fill at or before it (one index descent each), so the cost is bounded
-   * by the ANSWER, not by the market's fill count, and the row cap does not apply. That also
-   * settles the two things bucketing usually needs extra machinery for: a bucket with no trade
-   * repeats the value in force (dropped again below as a duplicate), and the boundary at
-   * `from` looks back past `from`, so the chart's left edge is filled whenever a fill precedes
-   * it (before the market's first fill there is no point — the open writes none, ADR-0116).
-   *
-   * The stride is coarsened until the window fits (`tickBucketSeconds`) rather than striped,
-   * so points stay evenly spaced; `bucketSeconds` reports what was served. A bucketed answer
-   * is never `truncated`: its grid spans the whole window it echoes (ADR-0029).
+   * `1m`/`1h` keep first, minimum, maximum and last actual fills from each UTC
+   * bucket. The stride widens so all four can fit, even with partial buckets
+   * at both ends. Empty buckets contribute nothing (#451).
    */
   async listTicks(marketId: string, query: TicksQuery): Promise<PriceSeries> {
     // One read-only REPEATABLE READ snapshot (#64 review, ADR-0139 결정 2-6): `tradeCount` and
@@ -588,10 +590,7 @@ export class MarketService {
     // the two bounds when both are given, so a defaulted one can still invert the window — a
     // `to` older than the market's opening (a client paging backwards through history), or a
     // `from` from a clock running fast against an omitted `to`. Restoring the invariant by
-    // moving `to` UP instead would answer a window NEWER than the one asked for: the grid
-    // would pin a boundary at the opening and serve a point after the caller's `to`, while
-    // `raw` — which filters on the untouched `query.to` — answered nothing for the same
-    // request. Clamping down keeps both resolutions describing the same window.
+    // moving `to` up instead could serve a fill after the requested cutoff.
     //
     // An omitted `to` is `now` while trading goes on and the instant it ended after (#64,
     // ADR-0139; ADR-0135 C4): `close_at`, or an early close's `ended_at` — so `windowSeconds`
@@ -610,18 +609,8 @@ export class MarketService {
         ? new Date(to.getTime() - query.windowSeconds * 1_000)
         : (market.openAt ?? market.createdAt);
     const from = new Date(Math.min(requestedFrom.getTime(), to.getTime()));
-    // The window the CALLER named is a FILTER; a defaulted one is only a description. Those are
-    // different jobs and the raw path has to be handed the first, not left to re-derive it: it
-    // filtered on `query.from` alone, so a RELATIVE window — which names its start just as
-    // definitely, only by duration — bounded nothing. `?windowSeconds=3600` echoed one hour and
-    // served the newest TICKS_SCAN_MAX ticks of the market's whole history, points hours older
-    // than the `from` beside them. Reachable on the DEFAULT resolution: `resolution` defaults to
-    // `raw` (market.ts), which is the one value `tickBucketSeconds` answers 0 for.
-    //
-    // `market.openAt` deliberately stays OUT of the filter. No point can predate a market's
-    // opening — points are fills, and a market not yet open takes no orders — so flooring
-    // there would only make the answer depend on a bound it cannot need, and the suite pins that
-    // reading outright ("`from` older than the bound is a filter, not a floor").
+    // Both paths filter explicit and relative starts. Raw preserves the
+    // historical behavior with no lower bound when neither is supplied.
     const filterFrom =
       query.from !== undefined
         ? new Date(query.from)
@@ -641,38 +630,20 @@ export class MarketService {
         now,
       );
     }
-    // Even the coarsest stride cannot cover a window this wide (about ten years). Trim the old
-    // end rather than overrun the documented cap; the narrowed `from` in the response is what
-    // says so. `truncated` stays false and keeps the raw path's verified meaning — "points
-    // older than the served ones exist INSIDE the served window but were left out" — which no
-    // bucketed answer can hit: the boundary at `start` looks back past `start`, so the oldest
-    // point returned is the window's own left edge, or the first boundary after the first fill
-    // when the window opens before it — nothing inside the window is dropped either way. Reporting
-    // the trim here instead would assert dropped history without ever probing for it.
-    const maxSpanMs = bucketSeconds * 1_000 * (TICKS_MAX_POINTS - 2);
-    const start = new Date(Math.max(from.getTime(), to.getTime() - maxSpanMs));
     return {
       resolution: query.resolution,
       bucketSeconds,
-      from: start.toISOString(),
+      from: from.toISOString(),
       to: to.toISOString(),
       truncated: false,
-      // From `requirePublicAt` above — the same statement that produced the LIVE `to`, and the
-      // same snapshot as the sampling below (`listTicks`' transaction): the counter neither
-      // lags nor leads the points (packages/shared market.ts says why both directions fail).
-      // When the CALLER pinned `to`, this is still the counter at answer time — the schema says
-      // so, and says why the row cannot answer otherwise.
       tradeCount: market.tradeCount,
       asOf: now.toISOString(),
-      points: await this.sampleTicks(tx, marketId, start, to, bucketSeconds),
+      // An explicit future start with an omitted end collapses the echoed
+      // range to now but must still exclude every fill before that start.
+      points: await this.sampleTicks(tx, marketId, filterFrom ?? from, to, bucketSeconds),
     };
   }
 
-  /**
-   * The probability in force at every boundary of the absolute `bucketSeconds` grid over
-   * [from, to]. Exact, not an approximation: the series is a step function (the price holds
-   * between fills), so the last fill at or before a boundary IS the value there.
-   */
   private async sampleTicks(
     tx: Tx,
     marketId: string,
@@ -680,71 +651,40 @@ export class MarketService {
     to: Date,
     bucketSeconds: TickBucketSeconds,
   ): Promise<PriceTick[]> {
-    // The stride is a BOUND PARAMETER, not interpolated SQL: make_interval takes seconds, so
-    // no interval text ever reaches the parser and no whitelist table is needed.
-    const stride = sql`make_interval(secs => ${bucketSeconds}::double precision)`;
-    const start = sql`${from.toISOString()}::timestamptz`;
-    const end = sql`${to.toISOString()}::timestamptz`;
-    // Every clause is load-bearing:
-    // - `union`, not `union all`: a `from`/`to` that already sits on the grid collapses into
-    //   the generated boundary, so the count stays <= TICKS_MAX_POINTS and `lag` has a total
-    //   order.
-    // - the origin is spelled with its offset: a bare `timestamptz '1970-01-01'` is read in
-    //   the session TimeZone GUC, which createDb never sets, and the grid would then shift for
-    //   every stride the server's offset does not divide.
-    // - `date_bin(stride, from, epoch) + stride` is the first grid point strictly after
-    //   `from` in both the on-grid and the mid-bucket case, so the explicit `from` boundary is
-    //   never shadowed and every returned `ts` lies inside [from, to].
-    // - `cross join lateral`, not `left join`: boundaries before the market's first fill
-    //   produce no row and vanish, so a market with no fill answers with no points at all.
-    // - `order by f.created_at desc, f.id desc limit 1` is the exact prefix of
-    //   fills_market_id_created_at_id_idx, i.e. one backward index descent per boundary.
-    // - `previous_bp is distinct from p_yes_bp or rn = cnt` keeps the first row (`lag` is
-    //   NULL, hence distinct), every change and the last row: lossless for a step curve, and
-    //   a flat 24 h window costs two points instead of 288.
-    // `db.execute` hands back the driver result, read as `clockTimestamp` reads it (clock.ts) —
-    // and the boundary comes back as epoch millis for the same reason it does there: drizzle's
-    // node-postgres session replaces the driver's timestamptz parser, so a raw `execute` yields
-    // the wire string rather than a Date and `new Date(<pg text>)` would be at the mercy of the
-    // host's non-ISO date parsing.
-    const result: unknown = await tx.execute(sql`
-      with boundaries as (
-        select ${start} as b
-        union
-        select g from generate_series(
-          date_bin(${stride}, ${start}, timestamptz '1970-01-01 00:00:00+00') + ${stride},
-          ${end},
-          ${stride}
-        ) as g
-        union
-        select ${end}
-      ),
-      sampled as (
-        select boundaries.b as ts, fill.p_yes_bp
-        from boundaries
-        cross join lateral (
-          select f.yes_price_coin * 100 as p_yes_bp
-          from fills f
-          where f.market_id = ${marketId}::uuid and f.created_at <= boundaries.b
-          order by f.created_at desc, f.id desc
-          limit 1
-        ) as fill
-      ),
-      shaped as (
-        select ts, p_yes_bp,
-               lag(p_yes_bp) over (order by ts) as previous_bp,
-               row_number() over (order by ts) as rn,
-               count(*) over () as cnt
-        from sampled
+    // Read all in-range fills once; applying the raw scan cap would lose older
+    // extremes. PostgreSQL compares arrays lexicographically. Each bucket needs
+    // just four fixed-size aggregate states, independent of its fill count.
+    // Ties on price choose the earliest (millisecond, numeric id) in both
+    // directions. The ID lookup restores quantity from the very same fill.
+    const result = await tx.execute<SampledRow>(sql`
+      with history as (
+        select id, yes_price_coin,
+               (extract(epoch from created_at) * 1000)::bigint as ms,
+               date_bin(make_interval(secs => ${bucketSeconds}::double precision),
+                        created_at, timestamptz '1970-01-01 00:00:00+00') as bucket
+        from fills
+        where market_id = ${marketId}::uuid
+          and created_at >= ${from.toISOString()}::timestamptz
+          and created_at <= ${to.toISOString()}::timestamptz
+      ), picked as (
+        select distinct unnest(array[
+          (min(array[ms, id]))[2],
+          (min(array[yes_price_coin, ms, id]))[3],
+          (min(array[-yes_price_coin, ms, id]))[3],
+          (max(array[ms, id]))[2]
+        ]) as id
+        from history
+        group by bucket
       )
-      select (extract(epoch FROM ts) * 1000)::bigint::text as "tsMs",
-             p_yes_bp as "pYesBp"
-      from shaped
-      where previous_bp is distinct from p_yes_bp or rn = cnt
-      order by ts
+      select f.id::text as "fillId", f.qty as quantity,
+             (extract(epoch from f.created_at) * 1000)::bigint::text as "tsMs",
+             f.yes_price_coin * 100 as "pYesBp"
+      from picked join fills f on f.id = picked.id
+      order by f.created_at, f.id
     `);
-    const rows = (result as { rows?: SampledRow[] }).rows ?? [];
-    return rows.map((row) => ({
+    return result.rows.map((row) => ({
+      fillId: row.fillId,
+      quantity: row.quantity,
       ts: new Date(Number(row.tsMs)).toISOString(),
       pYesBp: row.pYesBp,
       trigger: FILL_TRIGGER,
@@ -752,21 +692,12 @@ export class MarketService {
   }
 
   /**
-   * `resolution=raw`: the fills of the range, downsampled IN SQL to at most
-   * TICKS_MAX_POINTS rows (PLAN 7.1). The window ranks the fills by (created_at, id), and the
-   * outer query keeps a grid anchored at the NEWEST fill — it and every
-   * `ceil(count / TICKS_MAX_POINTS)`-th row walking back from it, at most
-   * TICKS_MAX_POINTS - 1 of them — plus the oldest row, ascending.
-   *
-   * Anchoring the grid at the newest end is what makes the cap exact. Anchored at the oldest
-   * row instead, the grid holds up to TICKS_MAX_POINTS rows and the newest fill — the live
-   * right edge of a chart, which the route promises to keep — falls off the stride, so the
-   * answer carried one row too many for 190 of the possible counts (from 1,000 points up).
-   * The unevenly spaced gap is now the first one, at the left edge, where nothing is live.
-   * Node never holds the full series (a busy market has a point per fill), and neither does
-   * the window: only the newest TICKS_SCAN_MAX fills of the range are ranked — a backward
-   * index scan with a LIMIT on (market_id, created_at, id), so an anonymous request costs the
-   * same on a market with a million fills as on one with ten thousand.
+   * `resolution=raw`: apply the window functions to the newest TICKS_SCAN_MAX
+   * fills of the range, via a bounded backward scan on (market_id, created_at, id).
+   * Keep every fill up to TICKS_MAX_POINTS. Beyond it, pin the first, low, high
+   * and last of the scanned fills (#451) and take the remaining points from
+   * the regular grid walking back from the newest fill. If the pins are off
+   * that grid, the oldest unpinned samples give way to keep the cap exact.
    *
    * The WHERE floors on the window the CALLER named — `filterFrom`, which is `query.from` or the
    * instant `windowSeconds` counts back from — and never on a defaulted one, so a defaulted
@@ -786,7 +717,12 @@ export class MarketService {
   ): Promise<PriceSeries> {
     const { fills } = schema;
     const recent = tx
-      .select({ id: fills.id, ts: fills.createdAt, pYesBp: fillYesBp.as('p_yes_bp') })
+      .select({
+        id: fills.id,
+        quantity: fills.qty,
+        ts: fills.createdAt,
+        pYesBp: fillYesBp.as('p_yes_bp'),
+      })
       .from(fills)
       .where(
         and(
@@ -795,39 +731,55 @@ export class MarketService {
           // The window's own end, not `query.to`. `listTicks` closes the window on the database
           // clock when the caller sends no `to`; filtering on the REQUEST let a trade answer
           // with `ts` past the `to` this response echoes, and past the `tradeCount` read with
-          // it. The bucketed path never had the gap: its grid is built from the same `to`.
+          // it. The bucketed path filters on the same `to`.
           lte(fills.createdAt, to),
         ),
       )
       .orderBy(desc(fills.createdAt), desc(fills.id))
       .limit(TICKS_SCAN_MAX)
       .as('recent');
+    // Use the same price tie-break as the time buckets, without sorting
+    // this range twice more by price. The window ends at the raw scan cap.
+    const ms = sql`(extract(epoch from ${recent.ts}) * 1000)::bigint`;
     const ranked = tx
       .select({
         id: recent.id,
+        quantity: recent.quantity,
         ts: recent.ts,
         pYesBp: recent.pYesBp,
         rn: sql<number>`row_number() over (order by ${recent.ts}, ${recent.id})`.as('rn'),
         cnt: sql<number>`count(*) over ()`.as('cnt'),
+        lowId: sql`(min(array[${recent.pYesBp}, ${ms}, ${recent.id}]) over ())[3]`.as('low_id'),
+        highId: sql`(min(array[-${recent.pYesBp}, ${ms}, ${recent.id}]) over ())[3]`.as('high_id'),
       })
       .from(recent)
       .as('ranked');
     // `cnt` is cast, not the literal: a `${n}.0` would reach Postgres as `$1.0`.
     const stride = sql`greatest(1, ceil(${ranked.cnt}::numeric / ${TICKS_MAX_POINTS}))::bigint`;
-    const rows = await tx
-      .select({ id: ranked.id, ts: ranked.ts, pYesBp: ranked.pYesBp, cnt: ranked.cnt })
+    const pinned = sql`(${ranked.rn} in (1, ${ranked.cnt}) or ${ranked.id} in (${ranked.lowId}, ${ranked.highId}))`;
+    const picked = tx
+      .select({
+        id: ranked.id,
+        quantity: ranked.quantity,
+        ts: ranked.ts,
+        pYesBp: ranked.pYesBp,
+        cnt: ranked.cnt,
+      })
       .from(ranked)
-      .where(
-        or(
-          // The oldest row, and the grid running back from the newest: offset 0 (the newest
-          // fill itself) up to (TICKS_MAX_POINTS - 2) strides, so at most TICKS_MAX_POINTS - 1
-          // rows, and the oldest adds at most one more.
-          eq(ranked.rn, 1),
-          sql`(${ranked.cnt} - ${ranked.rn}) % ${stride} = 0
-              and ${ranked.cnt} - ${ranked.rn} <= ${stride} * ${TICKS_MAX_POINTS - 2}`,
-        ),
-      )
-      .orderBy(asc(ranked.ts), asc(ranked.id));
+      .where(sql`${pinned} or (${ranked.cnt} - ${ranked.rn}) % ${stride} = 0`)
+      .orderBy(desc(pinned), desc(ranked.rn))
+      .limit(TICKS_MAX_POINTS)
+      .as('picked');
+    const rows = await tx
+      .select({
+        fillId: sql<string>`${picked.id}::text`,
+        quantity: picked.quantity,
+        ts: picked.ts,
+        pYesBp: picked.pYesBp,
+        cnt: picked.cnt,
+      })
+      .from(picked)
+      .orderBy(asc(picked.ts), asc(picked.id));
     const first = rows[0];
     // `cnt >= TICKS_SCAN_MAX` is the cheap pre-filter, not the answer: exactly at the cap the
     // range may hold nothing older. Confirm with one index descent, and only then — the extra
@@ -835,7 +787,7 @@ export class MarketService {
     const truncated =
       first !== undefined &&
       Number(first.cnt) >= TICKS_SCAN_MAX &&
-      (await this.hasOlderFill(tx, marketId, first.ts, first.id, filterFrom));
+      (await this.hasOlderFill(tx, marketId, first.ts, first.fillId, filterFrom));
     return {
       resolution,
       bucketSeconds: 0,
@@ -846,6 +798,8 @@ export class MarketService {
       tradeCount,
       asOf: asOf.toISOString(),
       points: rows.map((row) => ({
+        fillId: row.fillId,
+        quantity: row.quantity,
         ts: row.ts.toISOString(),
         pYesBp: row.pYesBp,
         trigger: FILL_TRIGGER,
@@ -863,7 +817,7 @@ export class MarketService {
     tx: Tx,
     marketId: string,
     ts: Date,
-    id: number,
+    id: string,
     filterFrom: Date | undefined,
   ): Promise<boolean> {
     const { fills } = schema;

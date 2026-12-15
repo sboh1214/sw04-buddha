@@ -96,9 +96,10 @@ export function formatKst(iso: string): string {
   return joinParts(kstDateTime.formatToParts(parsed));
 }
 
-/** A zone's two formatters: the time itself, and its UTC offset for the marker. */
+/** Absolute time, chart time and the UTC offset for the marker. */
 interface ZoneFormats {
   dateTime: Intl.DateTimeFormat;
+  chart: Intl.DateTimeFormat;
   offset: Intl.DateTimeFormat;
   /** Seoul under any spelling this engine resolves to it: no marker (ADR-0061 #60-8). */
   seoul: boolean;
@@ -119,6 +120,16 @@ function formatsFor(timeZone: string): ZoneFormats | null {
     const dateTime = new Intl.DateTimeFormat('ko-KR', { ...DATE_TIME_STYLE, timeZone });
     formats = {
       dateTime,
+      chart: new Intl.DateTimeFormat('ko-KR', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hourCycle: 'h23',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
       // `dateStyle`/`timeStyle` cannot be combined with `timeZoneName`, so the offset has a
       // formatter of its own and only its `timeZoneName` part is read.
       offset: new Intl.DateTimeFormat('ko-KR', { timeZone, timeZoneName: 'shortOffset' }),
@@ -166,6 +177,29 @@ export function formatInTimeZone(iso: string, timeZone: string): string {
   const text = joinParts(formats.dateTime.formatToParts(parsed));
   const marker = zoneMarker(formats, parsed);
   return marker === '' ? text : `${text} (${marker})`;
+}
+
+/** Chart fills in one minute can be distinct. Keep the execution time down to
+ * milliseconds in readouts and the table. The quiet interval uses HH:MM. */
+export function formatChartTime(
+  t: number,
+  timeZone: string,
+  detail: 'minute' | 'fill' = 'fill',
+): string {
+  const at = new Date(t);
+  const formats = formatsFor(timeZone) ?? formatsFor(SEOUL_TIME_ZONE);
+  if (!formats || Number.isNaN(at.getTime())) return '';
+  const parts = formats.chart.formatToParts(at);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  const day = `${part('year')}.${part('month')}.${part('day')}`;
+  const marker = zoneMarker(formats, at);
+  const zone = marker === '' ? '' : ` (${marker})`;
+  const hm = `${part('hour')}:${part('minute')}`;
+  if (detail === 'minute') return `${day}${zone} ${hm}`;
+  const ms = at.getUTCMilliseconds();
+  const fraction = ms === 0 ? '' : `.${String(ms).padStart(3, '0')}`;
+  return `${day} ${hm}:${part('second')}${fraction}${zone}`;
 }
 
 const SECOND_MS = 1000;

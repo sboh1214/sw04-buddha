@@ -4443,6 +4443,8 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
         payload: {
           type: 'market:tick',
           marketId: booked.id,
+          fillId: expect.any(String) as string,
+          quantity: 1,
           lastPrice: 41,
           volumeCoin: '59',
           tradeCount: 1,

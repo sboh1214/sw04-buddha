@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+  TICKS_MAX_POINTS,
   type MarketTickEvent,
+  type MarketTradeEvent,
   type UserBalanceEvent,
   type UserPositionEvent,
 } from '@buddha/shared';
@@ -25,7 +27,7 @@ import {
   marketsKey,
   ticksKey,
 } from './market-keys';
-import { DEFAULT_TICK_RANGE, appendTick, isClosedWindow } from './ticks';
+import { DEFAULT_TICK_RANGE, appendTick, applyLiveFill, isClosedWindow } from './ticks';
 import {
   type MarketPages,
   applyBalanceEvent,
@@ -134,9 +136,25 @@ const tick = (patch: Partial<MarketTickEvent> = {}): MarketTickEvent => ({
   tradeCount: 11,
   traderCount: 5,
   statsRevision: String(patch.tradeCount ?? 11),
+  fillId: String(patch.tradeCount ?? 11),
+  quantity: 5,
   ts: '2026-09-07T00:00:00.000Z',
   ...patch,
 });
+
+function trade(fillId: string, price: number, qty: number): MarketTradeEvent {
+  return {
+    type: 'market:trade',
+    marketId: ID,
+    fillId,
+    ts: tick().ts,
+    outcome: 'NO',
+    qty,
+    yesPriceCoin: price,
+    priceCoin: 100 - price,
+    amountCoin: String(qty * (100 - price)),
+  };
+}
 
 const balance: UserBalanceEvent = {
   type: 'user:balance',
@@ -189,7 +207,9 @@ const seriesBeforeTrade: PriceSeries = {
   tradeCount: 10,
   // Read where its window ends: open, so live points join it (`isClosedWindow`).
   asOf: '2026-09-06T23:00:00.000Z',
-  points: [{ ts: '2026-09-06T23:00:00.000Z', pYesBp: 5000, trigger: 'trade' }],
+  points: [
+    { ts: '2026-09-06T23:00:00.000Z', pYesBp: 5000, trigger: 'trade', fillId: '10', quantity: 2 },
+  ],
 };
 
 /** The row as a snapshot taken before the trade carries it. */
@@ -641,8 +661,7 @@ describe('the tick series cache', () => {
       ...seriesBeforeTrade,
       to: '2026-09-06T23:00:00.004Z',
       asOf: '2026-09-06T23:00:00.004Z',
-      // Its own boundary, pinned at `to` and carrying the PRE-trade price.
-      points: [{ ts: '2026-09-06T23:00:00.004Z', pYesBp: 5000, trigger: 'trade' }],
+      // Its last actual execution shares the next trade's millisecond.
     };
     let answer: PriceSeries = seriesBeforeTrade;
     const observer = new QueryObserver<PriceSeries>(queryClient, {
@@ -663,16 +682,15 @@ describe('the tick series cache', () => {
 
       const drawn = observer.getCurrentResult().data;
       expect(drawn?.points.at(-1)?.pYesBp).toBe(6300);
-      // …and the stale boundary is gone rather than merely outvoted, so nothing draws the old
-      // price after the trade's own instant.
-      expect(drawn?.points.map((point) => point.pYesBp)).not.toContain(5000);
+      expect(drawn?.points.map((point) => point.fillId)).toEqual(['10', '11']);
+      expect(drawn?.points.map((point) => point.quantity)).toEqual([2, 5]);
     } finally {
       unsubscribe();
       queryClient.clear();
     }
   });
 
-  it('keeps the header and the chart on one trade when the range was on its FIRST fetch', async () => {
+  it('shows a leading market row without making a fill from the row alone', async () => {
     // Only 1D is seeded, so the first press of 1주 or 전체 mints a key the cache has never
     // held. A tick arriving then IS offered — `setQueriesData` matches on the key alone — and
     // is refused, because the event carries no window and cannot build a series. The pre-trade
@@ -695,13 +713,11 @@ describe('the tick series cache', () => {
       await first;
 
       const held = queryClient.getQueryData<PriceSeries>(key);
-      // The residual this fix does NOT close: the series really is a trade behind.
+      // The row can be newer than a snapshot even without an event for the chart.
       expect(held?.tradeCount).toBe(10);
       expect(held?.points.at(-1)?.pYesBp).toBe(5000);
 
-      // What the chart draws is not. The row is a trade ahead, so its last fill is the chart's
-      // last point and dot, at the fill's own instant (`lastFill`, ADR-0139) — past the window,
-      // which the open series stretches to meet it.
+      // Only an actual fill with a quantity can become a chart point.
       const row = queryClient.getQueryData<Market>(marketKey(ID));
       const fillAt = '2026-09-07T00:00:00.000Z';
       const layout = chartLayout(
@@ -710,15 +726,140 @@ describe('the tick series cache', () => {
         isClosedWindow(held!),
       );
       expect(layout.lastFill).toEqual({ t: Date.parse(fillAt), bp: 6300 });
-      expect(layout.points.at(-1)).toEqual({ t: Date.parse(fillAt), bp: 6300 });
-      expect(layout.geometry.dot).not.toBeNull();
+      expect(layout.catchingUp).toBe(true);
+      expect(layout.points).toEqual([
+        { t: Date.parse(seriesBeforeTrade.to), bp: 5000, fillId: '10', quantity: 2 },
+      ]);
+      expect(layout.geometry.dot).toBeNull();
+      expect(layout.geometry.dotted).toBe('');
       expect(row).toBeUndefined();
 
       // And the next event still appends normally, so the series heals on its own.
       queryClient.setQueryData<PriceSeries>(key, (h) =>
         appendTick(h, tick({ tradeCount: 12, lastPrice: 64, ts: '2026-09-07T00:00:00.000Z' })),
       );
-      expect(queryClient.getQueryData<PriceSeries>(key)?.points.at(-1)?.pYesBp).toBe(6400);
+      expect(queryClient.getQueryData<PriceSeries>(key)?.points.at(-1)).toMatchObject({
+        fillId: '12',
+        pYesBp: 6400,
+        quantity: 5,
+      });
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  it('replays one burst over the first snapshot without a second GET, a synthetic point or duplicates', async () => {
+    const queryClient = getQueryClient();
+    const key = ticksKey(ID, '1H');
+    const queryFn = vi.fn(() => Promise.resolve(seriesBeforeTrade));
+    const observer = new QueryObserver<PriceSeries>(queryClient, {
+      queryKey: key,
+      queryFn,
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      const first = observer.refetch();
+      const event = tick({ tradeCount: 14, lastPrice: 60 });
+      for (const fill of [
+        event,
+        trade('12', 85, 2),
+        trade('11', 40, 1),
+        trade('13', 25, 3),
+        trade('14', 60, 5),
+      ])
+        applyLiveFill(queryClient, fill);
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+      await first;
+      const data = queryClient.getQueryData<PriceSeries>(key)!;
+      expect(data.tradeCount).toBe(14);
+      expect(data.points.map((p) => [p.fillId, p.quantity, p.pYesBp])).toEqual([
+        ['10', 2, 5000],
+        ['11', 1, 4000],
+        ['12', 2, 8500],
+        ['13', 3, 2500],
+        ['14', 5, 6000],
+      ]);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      const prior = queryClient.getQueryState(key)?.dataUpdateCount;
+      applyLiveFill(queryClient, event);
+      applyLiveFill(queryClient, trade('14', 60, 5));
+      expect(queryClient.getQueryState(key)?.dataUpdateCount).toBe(prior);
+      expect(queryClient.getQueryData(ticksKey(ID, '1W'))).toBeUndefined();
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  it('coalesces a first-read buffer overflow into one catch-up snapshot', async () => {
+    const queryClient = getQueryClient();
+    const key = ticksKey(ID, '1H');
+    const count = 10 + TICKS_MAX_POINTS + 3;
+    const after: PriceSeries = {
+      ...seriesBeforeTrade,
+      to: tick().ts,
+      asOf: tick().ts,
+      tradeCount: count,
+      points: [
+        ...seriesBeforeTrade.points,
+        { fillId: String(count), ts: tick().ts, quantity: 5, pYesBp: 6300, trigger: 'trade' },
+      ],
+    };
+    const queryFn = vi.fn().mockResolvedValueOnce(seriesBeforeTrade).mockResolvedValue(after);
+    const observer = new QueryObserver<PriceSeries>(queryClient, {
+      queryKey: key,
+      queryFn,
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      const first = observer.refetch();
+      for (let n = 11; n <= count; n++) applyLiveFill(queryClient, tick({ tradeCount: n }));
+      await first;
+      await vi.waitFor(() =>
+        expect(queryClient.getQueryData<PriceSeries>(key)?.tradeCount).toBe(count),
+      );
+      expect(queryFn).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  it('keeps an inactive range stale after reconnect even when the next intake arrives', async () => {
+    const queryClient = getQueryClient();
+    const key = ticksKey(ID, '1W');
+    try {
+      queryClient.setQueryData(key, seriesBeforeTrade);
+      await queryClient.invalidateQueries({ queryKey: key });
+      applyLiveFill(queryClient, tick());
+      applyLiveFill(queryClient, trade('11', 63, 5));
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryData(key)).toEqual(seriesBeforeTrade);
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it('does not mint data or bypass retry policy on a failed first read', async () => {
+    const queryClient = getQueryClient();
+    const key = ticksKey(ID, '1H');
+    const queryFn = vi.fn(() => Promise.reject(new Error('temporarily unavailable')));
+    const observer = new QueryObserver<PriceSeries>(queryClient, {
+      queryKey: key,
+      queryFn,
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      const first = observer.refetch();
+      applyLiveFill(queryClient, tick());
+      await first;
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryState(key)?.status).toBe('error');
     } finally {
       unsubscribe();
       queryClient.clear();
@@ -726,9 +867,7 @@ describe('the tick series cache', () => {
   });
 
   it('takes that trade in the other arrival order, where it used to be refused outright', () => {
-    // Answer first, event second. The old `ts` rule compared the event against the answer's
-    // pinned boundary — which sits AFTER it — so `appendTick` answered undefined and there was
-    // no cache write at all to correct later.
+    // A fetch can end after the fill's timestamp but before its transaction commits.
     const queryClient = getQueryClient();
     const key = ticksKey(ID, DEFAULT_TICK_RANGE);
     try {
@@ -736,7 +875,6 @@ describe('the tick series cache', () => {
         ...seriesBeforeTrade,
         to: '2026-09-06T23:00:00.004Z',
         asOf: '2026-09-06T23:00:00.004Z',
-        points: [{ ts: '2026-09-06T23:00:00.004Z', pYesBp: 5000, trigger: 'trade' }],
       });
 
       queryClient.setQueryData<PriceSeries>(key, (held) =>
