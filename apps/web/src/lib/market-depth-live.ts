@@ -37,6 +37,8 @@ interface BookState {
   live?: boolean;
   publishing?: OrderBook;
   closingAt?: string;
+  beforeClose?: Promise<unknown> | undefined;
+  correction?: { serverAt: number; observedAt: number };
   waitingForOpen?: boolean;
 }
 const books = new WeakMap<object, BookState>();
@@ -55,7 +57,17 @@ function findBook(client: QueryClient, marketId: string) {
 
 export function noteBookClose(client: QueryClient, marketId: string, closeAt: string) {
   const query = findBook(client, marketId);
-  if (query) stateFor(query).closingAt = closeAt;
+  if (!query) return;
+  const state = stateFor(query);
+  state.closingAt = closeAt;
+  // A GET already in flight cannot tell us the local timer fired early.
+  state.beforeClose = query.state.fetchStatus === 'idle' ? undefined : query.promise;
+}
+
+/** The corrected clock stays fixed across subsequent socket deliveries. */
+export function bookClockCorrection(client: QueryClient, marketId: string) {
+  const query = findBook(client, marketId);
+  return query && books.get(query)?.correction;
 }
 
 // A GET in flight when the conflict occurred cannot settle it. Keep one
@@ -112,6 +124,10 @@ export function observeBooks(client: QueryClient) {
   client.getQueryCache().subscribe((event) => {
     if (event.type !== 'updated') return;
     const { query, action } = event;
+    if (action.type === 'fetch') {
+      const missed = missedBooks.get(query);
+      if (missed) missed.refreshing = !query.state.fetchMeta?.fetchMore;
+    }
     const [root, id] = query.queryKey as readonly unknown[];
     if (root === MARKET_BOOK_KEY[0] && action.type === 'fetch' && typeof id === 'string') {
       stateFor(query).reading = {
@@ -130,6 +146,7 @@ export function observeBooks(client: QueryClient) {
     if (!state.waitingForOpen && !state.closingAt) return;
     state.waitingForOpen = false;
     delete state.closingAt;
+    delete state.beforeClose;
     if (depth.isActive()) reconcile(client, depth);
     else depth.invalidate();
   });
@@ -214,6 +231,23 @@ export function joinBook(
       return held;
   }
   state.live = live;
+  if (
+    reading &&
+    query.promise !== state.beforeClose &&
+    market?.status === 'open' &&
+    state.closingAt === market.closeAt &&
+    incoming.marketRejectReason === null &&
+    incoming.asOf &&
+    Date.parse(incoming.asOf) < Date.parse(market.closeAt)
+  ) {
+    // A fresh REST read after the local close shows the database still accepts orders.
+    // Rearm from its clock. A socket delivery alone cannot establish this ordering.
+    delete state.closingAt;
+    delete state.beforeClose;
+    state.correction = { serverAt: Date.parse(incoming.asOf), observedAt: performance.now() };
+    if (state.waitingForOpen) reconcile(client, query);
+    state.waitingForOpen = false;
+  }
   if (market && incoming.marketRejectReason === 'closed') {
     // The old deadline's closing GET can land even after the extension's
     // market row. Do not pin that answer to the newly approved deadline.
@@ -328,6 +362,11 @@ function writeCardBook(
       if (batch.size > REALTIME_ROOMS_MAX) batch.delete(batch.keys().next().value!);
       if (pending) continue;
       pendingCardBooks.set(read, batch);
+      // Pagination carries these pages through from before the fetch. An
+      // absent pair on a retained page is not a new refusal by the server.
+      const retained = query.state.fetchMeta?.fetchMore
+        ? new Set((query.state.data as MarketPages | undefined)?.pageParams)
+        : undefined;
       void read.then(
         () => {
           pendingCardBooks.delete(read);
@@ -337,8 +376,8 @@ function writeCardBook(
             return;
           // A page that withholds trading (e.g. a ledger hold) takes priority
           // over a concurrent snapshot with no comparable read watermark.
-          const next = applyToPages(query.state.data as MarketPages | undefined, (row) =>
-            row.bestAsks ? patchCard(row, batch.get(row.id)) : undefined,
+          const next = applyToPages(query.state.data as MarketPages | undefined, (row, param) =>
+            row.bestAsks || retained?.has(param) ? patchCard(row, batch.get(row.id)) : undefined,
           );
           if (next) query.setState({ data: next });
         },
@@ -350,12 +389,58 @@ function writeCardBook(
 
 // A tick writes fresh numbers and clears Query's invalidation bit, but is
 // not a server read of the book. Remember missed signals until a page read.
-const missedBooks = new WeakSet<object>();
+const missedBooks = new WeakMap<object, { refreshing: boolean }>();
+function missCardBook(query: Query) {
+  missedBooks.set(query, { refreshing: false });
+  query.invalidate();
+}
+/** No book event is delivered while the final subscriber is away.
+ * Remember only lists that held an affected open card, never MY holdings. */
+export function noteCardRoomGap(
+  client: QueryClient,
+  roots: readonly QueryKey[],
+  marketIds: readonly string[],
+) {
+  if (!marketIds.length) return;
+  const gone = new Set(marketIds);
+  for (const queryKey of roots) {
+    for (const query of client.getQueryCache().findAll({ queryKey })) {
+      if (holdingMarketIdsOf(query.queryKey).length) continue;
+      const pages = query.state.data as MarketPages | undefined;
+      if (
+        pages?.pages.some((page) =>
+          page.items.some((row) => row.status === 'open' && gone.has(row.id)),
+        )
+      )
+        missCardBook(query);
+    }
+  }
+}
 export function cardRefetchOnMount(query: object) {
   return missedBooks.has(query) ? ('always' as const) : true;
 }
-export function noteCardPageRead(query: object) {
-  missedBooks.delete(query);
+export function noteCardPageRead(client: QueryClient, query: Query<unknown, unknown>) {
+  const missed = missedBooks.get(query);
+  if (!missed) return;
+  if (missed.refreshing) {
+    missedBooks.delete(query);
+    return;
+  }
+  // A remount can join the older request before it finishes. Catch up
+  // once after it lands. Never issue a private request for a departed tab.
+  queueMicrotask(() => {
+    if (
+      missedBooks.get(query) === missed &&
+      !missed.refreshing &&
+      query.isActive() &&
+      client.getQueryCache().get(query.queryHash) === query &&
+      query.state.fetchStatus === 'idle'
+    )
+      void client.refetchQueries(
+        { queryKey: query.queryKey, exact: true, type: 'active' },
+        { cancelRefetch: false },
+      );
+  });
 }
 
 /** Opening, resuming and extending the deadline all publish status=open.
@@ -436,8 +521,7 @@ export function cardBookRecovery(client: QueryClient, roots: readonly QueryKey[]
             if (!pending.has(row.id) && !openStatuses.has(row.id)) continue;
             if (active) wanted.add(row.id);
             else {
-              missedBooks.add(query);
-              query.invalidate();
+              missCardBook(query);
             }
           }
         }

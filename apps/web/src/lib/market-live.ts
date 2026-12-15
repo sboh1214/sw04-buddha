@@ -65,6 +65,7 @@ import {
  */
 export interface LiveMarket {
   id: string;
+  closeAt?: MarketSummary['closeAt'];
   /** Card asks apply only to the open status in which the book was read. */
   bestAsks?: MarketSummary['bestAsks'];
   /** A recommendation ends permanently on a pause. Newness follows the first actual open. */
@@ -493,14 +494,14 @@ export function applyStatus<T extends LiveMarket>(
  */
 export function applyToPages(
   held: MarketPages | undefined,
-  patch: (row: MarketSummary) => MarketSummary | undefined,
+  patch: (row: MarketSummary, pageParam: string | undefined) => MarketSummary | undefined,
 ): MarketPages | undefined {
   if (held === undefined) return undefined;
   let moved = false;
-  const pages = held.pages.map((page) => {
+  const pages = held.pages.map((page, index) => {
     let pageMoved = false;
     const items = page.items.map((row) => {
-      const next = patch(row);
+      const next = patch(row, held.pageParams[index]);
       if (next === undefined) return row;
       pageMoved = true;
       return next;

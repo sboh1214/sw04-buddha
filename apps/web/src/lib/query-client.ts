@@ -115,7 +115,7 @@ function makeQueryClient() {
     queryCache: new QueryCache({
       onSuccess: (_, query) => {
         readRefusals.delete(query);
-        noteCardPageRead(query);
+        noteCardPageRead(client, query);
       },
       onError: (error, query) => {
         if (

@@ -1,6 +1,8 @@
+import { QueryClient, QueryObserver, dehydrate, hydrate } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { type OrderBook } from './api';
 import {
+  cardMarketPending,
   cardOrderEntry,
   cardOrderHref,
   parseCardOrderIntent,
@@ -86,6 +88,7 @@ describe('card intent consumption (#453)', () => {
     blocked: false,
     closed: false,
     untouched: true,
+    marketPending: false,
     bookPending: false,
     freshBook,
   };
@@ -113,6 +116,61 @@ describe('card intent consumption (#453)', () => {
         freshBook: { ...freshBook, marketRejectReason: 'paused' },
       }),
     ).toBe('drop');
+  });
+
+  it.each(['scheduled', 'paused'] as const)(
+    'waits through the deferred hydration of a cached %s row',
+    (status) => {
+      const key = ['market', ready.marketId];
+      const server = new QueryClient();
+      const browser = new QueryClient();
+      browser.setQueryData(key, { status }, { updatedAt: 10 });
+      server.setQueryData(key, { status: 'open' }, { updatedAt: 20 });
+      const seededAt = server.getQueryState(key)!.dataUpdatedAt;
+      const observer = new QueryObserver<{ status: typeof status | 'open' }>(browser, {
+        queryKey: key,
+        enabled: false,
+      });
+      const unsubscribe = observer.subscribe(() => {});
+      const read = (bookPending: boolean) => {
+        const detail = observer.getCurrentResult();
+        return cardOrderEntry(intent, {
+          ...ready,
+          status: detail.data?.status,
+          bookPending,
+          marketPending: cardMarketPending(detail, seededAt),
+        });
+      };
+      try {
+        expect(read(true)).toBe('wait');
+        // The book can also win the race with HydrationBoundary's effect.
+        expect(read(false)).toBe('wait');
+        hydrate(browser, dehydrate(server));
+        expect(read(true)).toBe('wait');
+        expect(read(false)).toEqual(intent);
+      } finally {
+        unsubscribe();
+        browser.clear();
+        server.clear();
+      }
+    },
+  );
+
+  it('waits for both reads before trusting a non-open status and still respects later edits', () => {
+    const previous = { ...ready, status: 'paused' as const };
+    expect(cardOrderEntry(intent, { ...previous, bookPending: true })).toBe('wait');
+    expect(cardOrderEntry(intent, { ...previous, marketPending: true })).toBe('wait');
+    expect(cardOrderEntry(intent, { ...previous, marketPending: true, untouched: false })).toBe(
+      'drop',
+    );
+    expect(cardOrderEntry(intent, previous)).toBe('drop');
+    expect(cardOrderEntry(intent, { ...ready, marketPending: true })).toBe('wait');
+    const fresh = { dataUpdatedAt: 20, isFetchedAfterMount: true };
+    for (const fetchStatus of ['fetching', 'paused'] as const) {
+      expect(cardMarketPending({ ...fresh, fetchStatus }, 20)).toBe(true);
+    }
+    // A live read is enough even when the browser clock trails the server's.
+    expect(cardMarketPending({ ...fresh, fetchStatus: 'idle' }, 30)).toBe(false);
   });
 
   it('uses only an explicitly indicated current ask, including for a visitor', () => {

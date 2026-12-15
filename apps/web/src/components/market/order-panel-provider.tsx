@@ -242,12 +242,14 @@ function focusColumnLimit() {
 export function OrderPanelProvider({
   marketId,
   market,
+  marketPending,
   now,
   viewer,
   children,
 }: {
   marketId: string;
   market: Market | undefined;
+  marketPending: boolean;
   now?: number;
   viewer: PersonalAreaView;
   children: ReactNode;
@@ -861,7 +863,8 @@ export function OrderPanelProvider({
       blocked: account !== null,
       closed: inputClosed !== null,
       untouched: state.step.name === 'editing' && state.input === expectedInput,
-      bookPending: bookQuery.isFetching,
+      marketPending,
+      bookPending: bookQuery.fetchStatus !== 'idle',
       freshBook:
         bookQuery.isSuccess && bookQuery.isFetchedAfterMount && !bookQuery.isStale
           ? book
@@ -890,6 +893,7 @@ export function OrderPanelProvider({
     currentAddress,
     marketId,
     market?.status,
+    marketPending,
     viewer,
     accountKnown,
     accountFailed,
@@ -899,7 +903,7 @@ export function OrderPanelProvider({
     state.step.name,
     mdUp,
     book,
-    bookQuery.isFetching,
+    bookQuery.fetchStatus,
     bookQuery.isSuccess,
     bookQuery.isFetchedAfterMount,
     bookQuery.isStale,
