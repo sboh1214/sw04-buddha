@@ -2051,6 +2051,7 @@ export const copy = {
   // 마감을 당겨야 하는 경우는 실질 기준 변경이다(오너 답 Q2).
   pauseReasonEarlyResult: '사건 선공개(조기 결과)',
   pauseReasonLedgerFailure: '담보·원장 장애',
+  pauseReasonTradeCheck: '거래 기록 확인',
   pauseReasonBasisChange: '실질 기준 변경',
   // 사건 선공개로 멈춘 시장은 재개하지 않고 조기 마감만 한다(오너 답 2026-12-12 '코드에서 막기', ADR-0223).
   pauseReasonEarlyResultHint:
@@ -6860,6 +6861,7 @@ export const copy = {
   reconciliationFindingCollateral: '계약 수량과 담보',
   reconciliationFindingUnexpectedSettlement: '정산 전의 지급 기록',
   reconciliationFindingPairLedger: '계약 발행·소각과 담보 원장',
+  reconciliationFindingUnmatchedPayout: '정산 기록과 연결되지 않은 지급',
   reconciliationPostCloseFill: '거래 마감 후 체결',
   reconciliationDuplicatePayout: '중복 지급',
   reconciliationDuplicateStrategy: '마켓메이커 전략 중복 실행',

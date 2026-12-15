@@ -340,8 +340,8 @@ describe('a notification’s words and its link', () => {
     expect(NOTIFICATION_RENDERERS.orders_cancelled.copy).toHaveLength(4);
     expect(NOTIFICATION_RENDERERS.orders_expired.copy).toHaveLength(2);
     expect(NOTIFICATION_RENDERERS.market_closed.copy).toHaveLength(2);
-    expect(NOTIFICATION_RENDERERS.market_paused.copy).toHaveLength(4);
-    expect(NOTIFICATION_RENDERERS.market_resumed.copy).toHaveLength(4);
+    expect(NOTIFICATION_RENDERERS.market_paused.copy).toHaveLength(5);
+    expect(NOTIFICATION_RENDERERS.market_resumed.copy).toHaveLength(5);
     expect(NOTIFICATION_RENDERERS.market_cancelled.copy).toHaveLength(1);
     expect(NOTIFICATION_RENDERERS.market_rules_supplemented.copy).toHaveLength(2);
     expect(NOTIFICATION_RENDERERS.market_judgement_delayed.copy).toHaveLength(2);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { RECONCILIATION_AUTO_PAUSE_SETTING } from '@buddha/shared';
+import { RECONCILIATION_AUTO_PAUSE_SETTING, RECONCILIATION_WATCH_PAUSE_NOTE } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { adminAlertRecipientIds } from './admin-alerts.js';
@@ -9,7 +9,13 @@ import {
   runMarketReconciliation,
   selectDueMarketReconciliationIds,
 } from './reconciliation-audit.js';
-import { adminAlertDeliveries, adminAlerts, markets, orders } from './schema/index.js';
+import {
+  adminAlertDeliveries,
+  adminAlerts,
+  marketPauses,
+  markets,
+  orders,
+} from './schema/index.js';
 import {
   createFill,
   createMarket,
@@ -140,6 +146,26 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
       }
     },
   );
+
+  it('reports the number since the previous audit once and explains a watch-only pause', async () => {
+    const m = await market();
+    await late(m);
+    await audit(m.id);
+    await setting(true);
+    await late(m);
+    await late(m);
+    const run = await audit(m.id);
+    expect(run.result.findings).toEqual([{ code: 'post_close_fill', expected: '0', actual: '2' }]);
+    expect(run.systemPause?.tradeCheck).toBe(true);
+    expect(
+      (await alerts()).filter((a) => a.params.resultId === String(run.result.id)),
+    ).toHaveLength(1);
+    const [pause] = await t.db.select().from(marketPauses).where(eq(marketPauses.marketId, m.id));
+    expect(pause).toMatchObject({
+      reason: 'ledger_failure',
+      note: RECONCILIATION_WATCH_PAUSE_NOTE,
+    });
+  });
 
   it('rolls back alerts with the pause, then holds only the affected market and its bot', async () => {
     const m = await market();
@@ -364,6 +390,34 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
       }),
     ).rejects.toThrow('rollback mutation');
     expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+  });
+
+  it('does not mark a market dirty on a skipped position insert', async () => {
+    const { id } = await createMarket(t.db);
+    await createPosition(t.db, { marketId: id, userId: await person(), outcome: 'YES', qty: 0 });
+    await audit(id);
+    await t.db.execute(sql`INSERT INTO positions SELECT * FROM positions
+      WHERE market_id=${id} ON CONFLICT DO NOTHING`);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+  });
+
+  it('refuses a cross-market move before the foreign key can wait for the audit', async () => {
+    const a = await createMarket(t.db);
+    const b = await createMarket(t.db);
+    await createPosition(t.db, { marketId: a.id, userId: await person(), outcome: 'YES', qty: 0 });
+    await t.db.transaction(async (tx) => {
+      await lockMarket(tx, a.id);
+      await lockMarket(tx, b.id);
+      await tx.execute(sql`SELECT id FROM markets WHERE id IN (${a.id},${b.id}) FOR UPDATE`);
+      await expect(
+        t.db.transaction(async (other) => {
+          await other.execute(sql`SET LOCAL lock_timeout='300ms'`);
+          await other.execute(sql`UPDATE positions SET market_id=${b.id} WHERE market_id=${a.id}`);
+        }),
+      ).rejects.toMatchObject({
+        cause: { code: '55P03', message: 'market busy during position change' },
+      });
+    });
   });
 
   it('retains the last watch when an older release writes an intervening audit', async () => {

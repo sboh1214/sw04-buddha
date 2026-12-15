@@ -80,9 +80,9 @@ export type MarketNotice =
   /** 시장 취소 (52-5): no fill a person's account is on, or a SCHEDULED market's cancel. */
   | { kind: 'cancelled' }
   /** 전체 거래 일시 중단 (52-9): an admin's or the reconciliation's (54-5), with its reason. */
-  | { kind: 'paused'; reason: MarketPauseReason }
+  | { kind: 'paused'; reason: MarketPauseReason; tradeCheck?: true }
   /** 거래 재개 (52-9, 54-2): with the ended pause's reason. */
-  | { kind: 'resumed'; reason: MarketPauseReason }
+  | { kind: 'resumed'; reason: MarketPauseReason; tradeCheck?: true }
   /** 중요한 규칙 보충 (52-10): the version it made and its public reason. */
   | { kind: 'rules_supplemented'; ruleVersion: number; reason: string };
 
@@ -120,11 +120,19 @@ function noticeOf(
       return { type: MARKET_CANCELLED_NOTIFICATION.type, params };
     }
     case 'paused': {
-      const params: MarketPausedParams = { marketTitle, reason: notice.reason };
+      const params: MarketPausedParams = {
+        marketTitle,
+        reason: notice.reason,
+        ...(notice.tradeCheck ? { tradeCheck: true } : {}),
+      };
       return { type: MARKET_PAUSED_NOTIFICATION.type, params };
     }
     case 'resumed': {
-      const params: MarketResumedParams = { marketTitle, reason: notice.reason };
+      const params: MarketResumedParams = {
+        marketTitle,
+        reason: notice.reason,
+        ...(notice.tradeCheck ? { tradeCheck: true } : {}),
+      };
       return { type: MARKET_RESUMED_NOTIFICATION.type, params };
     }
     case 'rules_supplemented': {
@@ -213,6 +221,7 @@ export async function deliverReconciliationNotices(
           {
             kind: 'paused',
             reason: 'ledger_failure',
+            ...(systemPause.tradeCheck ? { tradeCheck: true as const } : {}),
             eventKey: marketEventKey(systemPause.eventId),
             occurredAt: systemPause.at,
           },

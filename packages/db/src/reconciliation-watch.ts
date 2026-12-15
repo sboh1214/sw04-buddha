@@ -17,6 +17,11 @@ const causes = {
 } as const;
 type Cause = (typeof causes)[keyof typeof causes] | 'asset_mismatch';
 
+// An append-only evidence marker is "largest record id:total count".
+// Sequence gaps and out-of-order commits do not affect the count.
+const incidentCount = (marker: string | null | undefined) =>
+  marker == null ? 0n : BigInt(marker.slice(marker.lastIndexOf(':') + 1));
+
 export async function readAutoPausePolicy(tx: Tx) {
   return (
     (await getReleaseSetting(tx, RELEASE_SETTINGS, RECONCILIATION_AUTO_PAUSE_SETTING)).value ===
@@ -56,9 +61,8 @@ export async function marketWatch(
   const extra: ReconciliationFinding[] = [];
   const freshAssets = active.filter((f) => !known.has(watchSignature(f)));
   if (freshAssets.length) fresh.push('asset_mismatch');
-  // A credit can exactly offset a legacy collateral surplus. In that case
-  // the unmatched transfer is the only failure, even with balanced totals.
-  if (earlyPayout && existing.length === 0)
+  // The credit's identity is independent of any aggregate collateral gap.
+  if (earlyPayout)
     extra.push(
       ...freshAssets.filter(
         (f) => f.code === 'pair_ledger' && f.detail?.startsWith('settlement:payout:'),
@@ -69,7 +73,11 @@ export async function marketWatch(
     if (evidence === null || evidence === prior?.[key]) continue;
     const code = causes[key];
     fresh.push(code);
-    extra.push({ code, expected: '0', actual: '1' });
+    extra.push({
+      code,
+      expected: '0',
+      actual: String(incidentCount(evidence) - incidentCount(prior?.[key])),
+    });
   }
   return {
     watch,

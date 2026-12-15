@@ -1,3 +1,31 @@
+-- Acquire the live-table locks together, before the first ALTER. Old
+-- reconciliation and order paths can visit orders and pauses in either
+-- order. A failed attempt releases its entire set before retrying.
+DO $$
+BEGIN
+  FOR attempt IN 1..100 LOOP
+    BEGIN
+      LOCK TABLE orders, market_pauses IN ACCESS EXCLUSIVE MODE NOWAIT;
+      -- A market row locker may read pauses after locking the row. Exclude
+      -- it before the baseline's FK checks can wait on that same row.
+      LOCK TABLE markets IN EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE positions, fills, ledger_entries, position_settlements
+        IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt=100 THEN RAISE; END IF;
+    END;
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+END;
+$$;
+--> statement-breakpoint
+ALTER TABLE market_pauses DROP CONSTRAINT market_pauses_system_actor_check;
+--> statement-breakpoint
+ALTER TABLE market_pauses ADD CONSTRAINT market_pauses_system_actor_check CHECK (
+  paused_by IS NOT NULL OR (reason='ledger_failure' AND note IN ('담보·원장 대사에서 불일치가 확인되어 거래를 일시 중단했습니다.', '거래 기록에 확인이 필요한 사항이 있어 거래를 일시 중단했습니다.'))
+);
+--> statement-breakpoint
 CREATE TABLE "maker_watch_baseline" (
 	"market_id" uuid NOT NULL,
 	"code" text NOT NULL,
@@ -52,15 +80,23 @@ BEGIN
     IF NOT pg_try_advisory_xact_lock(hashtext(mid::text)) THEN
       RAISE EXCEPTION 'market busy during position change' USING ERRCODE='lock_not_available';
     END IF;
-    INSERT INTO maker_watch_position_revisions AS r(market_id,revision) VALUES(mid,1)
-      ON CONFLICT (market_id) DO UPDATE SET revision=r.revision+1;
+    IF TG_WHEN='AFTER' THEN
+      INSERT INTO maker_watch_position_revisions AS r(market_id,revision) VALUES(mid,1)
+        ON CONFLICT (market_id) DO UPDATE SET revision=r.revision+1;
+    END IF;
   END LOOP;
-  RETURN NULL;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
 END;
 $$;
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION maker_watch_position_change() FROM PUBLIC, buddha_app;
 --> statement-breakpoint
+-- Run before row-level FK checks can wait for a market held by the audit.
+CREATE TRIGGER maker_watch_position_lock BEFORE INSERT OR UPDATE OR DELETE ON positions
+  FOR EACH ROW EXECUTE FUNCTION maker_watch_position_change();
+--> statement-breakpoint
+-- ON CONFLICT DO NOTHING locks the market but has no AFTER row.
 CREATE TRIGGER maker_watch_positions AFTER INSERT OR UPDATE OR DELETE ON positions
   FOR EACH ROW EXECUTE FUNCTION maker_watch_position_change();
 --> statement-breakpoint
@@ -273,7 +309,9 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
   ), records AS (
     SELECT outcome,qty,payout_coin,ledger_entry_id FROM position_settlements WHERE market_id=mid
   ), holdings AS (
-    SELECT outcome,qty,NULL::bigint AS payout_coin FROM positions WHERE market_id=mid AND NOT settled
+    -- Correctly retired positions have zero quantity. As before settlement,
+    -- count even a malformed residual so status alone cannot create a new gap.
+    SELECT outcome,qty,NULL::bigint AS payout_coin FROM positions WHERE market_id=mid
     UNION ALL SELECT outcome,qty,payout_coin FROM records
   ), claims AS (
     SELECT coalesce(sum(qty) FILTER(WHERE outcome='YES'),0)::numeric AS yes_qty,

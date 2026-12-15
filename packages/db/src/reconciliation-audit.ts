@@ -5,6 +5,7 @@ import {
   LEDGER_MINT_TYPES,
   MARKET_SCAN_BATCH_MAX,
   RECONCILIATION_SYSTEM_PAUSE_NOTE,
+  RECONCILIATION_WATCH_PAUSE_NOTE,
   type MarketStatusEvent,
   type ReconciliationFinding,
   type ReconciliationSource,
@@ -62,6 +63,7 @@ export interface ReconciliationRun {
 
 /** `ReconciliationRun.systemPause`: what the notices of an automatic pause need (#54 B′). */
 export interface ReconciliationSystemPause {
+  tradeCheck?: true;
   marketId: string;
   slug: string;
   title: string;
@@ -583,6 +585,7 @@ export async function runMarketReconciliation(
   const earlyPayout =
     market.status !== 'settling' && market.status !== 'settled' && check!.stats.payout;
   const observation = await marketWatch(tx, marketId, at, audit.findings, autoPause, earlyPayout);
+  const watchOnly = audit.findings.length === 0 && observation.blocking.length > 0;
   audit.findings.push(...observation.blocking);
   audit.facts.watch = observation.watch;
   const result = await saveResult(tx, audit);
@@ -620,7 +623,7 @@ export async function runMarketReconciliation(
       id: pauseId,
       marketId,
       reason: 'ledger_failure',
-      note: RECONCILIATION_SYSTEM_PAUSE_NOTE,
+      note: watchOnly ? RECONCILIATION_WATCH_PAUSE_NOTE : RECONCILIATION_SYSTEM_PAUSE_NOTE,
       pausedAt: at,
       pausedBy: null,
       pauseEventId: eventId,
@@ -643,7 +646,14 @@ export async function runMarketReconciliation(
       ts: at.toISOString(),
     };
     // #54 B′: what the owner's notices name; no audience read or input here (54-5).
-    systemPause = { marketId, slug: market.slug, title: market.title, eventId, at };
+    systemPause = {
+      marketId,
+      slug: market.slug,
+      title: market.title,
+      eventId,
+      at,
+      ...(watchOnly ? { tradeCheck: true } : {}),
+    };
   }
   await observation.notify(result.id, systemPause !== null);
   return { result, hold: hold ?? null, statusEvent, systemPause };
