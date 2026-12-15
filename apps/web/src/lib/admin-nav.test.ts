@@ -41,6 +41,7 @@ const menuLinks = (nav: readonly AdminNavArea[] = ADMIN_NAV) => nav.flatMap(link
  * (ADR-0083 7-12), and so on. Such a screen is in its parent's area.
  */
 const REACHED_FROM: Readonly<Record<string, string>> = {
+  '/admin/design/gallery': '/admin/design',
   '/admin/fills/[id]': '/admin/fill-classifications',
   '/admin/issues/[id]': '/admin/issues',
   '/admin/markets/[id]': '/admin/markets',

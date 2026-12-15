@@ -1,6 +1,7 @@
 'use client';
 
 import { Badge, Button, HStack, Heading, RadioGroup, Stack, Text } from '@chakra-ui/react';
+import NextLink from 'next/link';
 import { useDesignPreview } from '@/components/ui/design-preview';
 import { copy } from '@/copy';
 import { useMe } from '@/hooks/use-me';
@@ -25,6 +26,11 @@ export function AdminDesign() {
       <Text fontSize="sm" color="fg.muted">
         {copy.adminDesignIntro}
       </Text>
+      <Button asChild variant="outline" alignSelf="start">
+        <NextLink href="/admin/design/gallery" prefetch={false} data-testid="design-gallery-link">
+          {copy.designGallery}
+        </NextLink>
+      </Button>
       <RadioGroup.Root
         value={preview ?? DEFAULT_DESIGN}
         disabled={me === undefined}

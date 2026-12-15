@@ -709,10 +709,29 @@ export const copy = {
   designDolmaeng: '돌맹',
   designDolmaengHint: '디자인 예시의 돌맹입니다.',
   designDefaultBadge: '기본',
+  designSampleCategory: '사회·교육',
+  designSampleTitle: '7월 1일 한빛시에 비가 올까요?',
+  designSampleLongTitle:
+    '2027년 7월 1일 한빛시 중앙 관측소에서 측정한 하루 누적 강수량은 1mm 이상일까요?',
+  designSampleCondition: '7월 1일 한빛시 중앙 관측소의 하루 강수량이 1mm 이상이면 YES입니다.',
+  designSampleSource: '한빛시 일별 기상 관측표',
+  designSampleBeforeOrder: '주문 직전 YES 매도호가',
+  designSampleKeypad: '숫자 키보드 예시',
+  designSampleBackspace: '⌫',
   // 미리보기 중인 관리자에게 디자인 미리보기 화면 밖에서도 보이는 작은 표시. {design}은 위의 디자인 이름.
   designPreviewing: '디자인 미리보기: {design}',
   designPreviewChange: '바꾸기',
   designPreviewOff: '기본 디자인으로',
+  designGallery: '디자인 비교 갤러리',
+  designGalleryIntro:
+    '같은 예시를 세 디자인으로 비교합니다. 예시에서는 주문을 넣을 수 없습니다. 모드를 바꾸면 내 화면의 라이트·다크 설정도 바뀝니다.',
+  designGalleryScroll: '좁은 화면에서는 각 줄을 옆으로 밀어 비교하세요.',
+  designGalleryStandard: '일반 시장',
+  designGalleryLong: '긴 제목',
+  designGalleryEmpty: '호가 없음',
+  designGalleryPartial: '일부 체결',
+  designGalleryLate: '판정 지연',
+  designGalleryKeyboard: '모바일 키보드',
 
   // --- admin: markets (M3, PLAN 12) ---
   adminMarkets: '시장',
