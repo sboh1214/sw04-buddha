@@ -111,15 +111,17 @@ describe('the member’s 판정 이의 reads', () => {
     expect(myMarketDisputeQueryOptions(MARKET, 'user-1', null).enabled).toBe(false);
     expect(myMarketDisputeQueryOptions(MARKET, undefined, session).enabled).toBe(false);
     expect(myMarketDisputeQueryOptions(MARKET, 'user-2', session).enabled).toBe(false);
-    const list = myDisputesInfiniteQueryOptions('user-1', { user: {} });
+    const list = myDisputesInfiniteQueryOptions('user-1', session);
     expect(list.queryKey).toEqual(['disputes', 'mine', 'user-1']);
+    expect(list.enabled).toBe(true);
+    expect(myDisputesInfiniteQueryOptions('user-2', session).enabled).toBe(false);
     expect(myDisputesInfiniteQueryOptions('user-1', undefined).enabled).toBe(false);
-    expect(myDisputesInfiniteQueryOptions(undefined, { user: {} }).enabled).toBe(false);
+    expect(myDisputesInfiniteQueryOptions(undefined, session).enabled).toBe(false);
     expect(list.getNextPageParam({ items: [], nextCursor: 'c2' })).toBe('c2');
     expect(list.getNextPageParam({ items: [], nextCursor: null })).toBeUndefined();
 
     const get = vi.spyOn(api, 'GET').mockResolvedValue({
-      data: { data: [], meta: { nextCursor: null } },
+      data: { data: [], meta: { nextCursor: null, accountId: 'user-1' } },
       response: new Response(null, { status: 200 }),
     } as never);
     try {
@@ -136,6 +138,31 @@ describe('the member’s 판정 이의 reads', () => {
       get.mockRestore();
     }
   });
+
+  it.each([undefined, 'user-2'])(
+    'never caches private dispute pages from an unverified cookie owner (%s)',
+    async (accountId) => {
+      const client = getQueryClient();
+      const options = myDisputesInfiniteQueryOptions('user-1', session);
+      const get = vi.spyOn(api, 'GET').mockResolvedValue({
+        data: { data: [dispute()], meta: { nextCursor: 'someone-elses-cursor', accountId } },
+        response: new Response(null, { status: 200 }),
+      } as never);
+      try {
+        await expect(client.fetchInfiniteQuery({ ...options, retry: false })).rejects.toMatchObject(
+          {
+            status: 403,
+          },
+        );
+        expect(client.getQueryData(LIST)).toBeUndefined();
+        expect(readRefusal(client, LIST)).toBeDefined();
+        await expect(options.queryFn({ pageParam: 'c2' })).rejects.toMatchObject({ status: 403 });
+      } finally {
+        get.mockRestore();
+        client.clear();
+      }
+    },
+  );
 
   it.each([401, 403, 'mismatch'] as const)(
     're-reads both identities on manual retry after %s, then verifies a fresh standing',
