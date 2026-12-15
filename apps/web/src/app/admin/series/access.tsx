@@ -55,22 +55,24 @@ type Read = readonly [
 // promise can resolve before React receives the new query props.
 export function useSeriesDenial(account: string, queries: Read[]) {
   const client = useQueryClient();
-  const refused = queries
-    .map(([key, query]) => {
-      const message =
-        calendarAccessError(query.error) ?? calendarAccessError(readRefusal(client, key));
-      return message ? { message, loading: query.isFetching } : null;
-    })
-    .find(Boolean);
-  const message = refused?.message;
+  const reads = queries.map(([key, query]) => ({
+    current: calendarAccessError(query.error),
+    remembered: calendarAccessError(readRefusal(client, key)),
+    query,
+  }));
+  const refused = reads.find((read) => read.current) ?? reads.find((read) => read.remembered);
+  const message = refused?.current ?? refused?.remembered;
+  const needsOnboarding =
+    message === copy.errPostOnboarding ||
+    reads.some((read) => read.current === copy.errPostOnboarding);
   useEffect(() => {
-    if (message === copy.errPostOnboarding && account) void refreshOwnMe(client, account);
-  }, [message, account, client]);
+    if (needsOnboarding && account) void refreshOwnMe(client, account);
+  }, [needsOnboarding, account, client]);
   if (!message) return null;
   const retry = () => {
     for (const [, query] of queries) void query.refetch();
   };
-  return <SeriesAlert message={message} retry={retry} loading={refused?.loading} />;
+  return <SeriesAlert message={message} retry={retry} loading={refused?.query.isFetching} />;
 }
 
 export function SeriesRefreshWarning({ retry }: { retry: () => void }) {

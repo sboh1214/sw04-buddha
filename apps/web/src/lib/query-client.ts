@@ -265,7 +265,12 @@ function makeQueryClient() {
   // them where it changed, in every post's pages held (`putOwnFace`).
   const meHash = hashKey(ME_KEY);
   client.getQueryCache().subscribe((event) => {
-    if (event.type !== 'updated' || event.query.queryHash !== meHash) return;
+    if (event.type !== 'updated') return;
+    // SessionCacheGuard resets queries in place. The old operator's refusal
+    // must go with the old rows, even when the next read fails offline.
+    if (event.action.type === 'setState' && event.action.state === event.query.resetState)
+      readRefusals.delete(event.query);
+    if (event.query.queryHash !== meHash) return;
     if (event.action.type !== 'success' && event.action.type !== 'setState') return;
     for (const query of client.getQueryCache().findAll({ queryKey: COMMENT_PAGES_KEY })) {
       void putOwnFace(client, query);

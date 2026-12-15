@@ -431,6 +431,70 @@ describe('series reads and revisions', () => {
     },
   );
 
+  it('forgets a shared theme refusal on session reset even when the next operator is offline', async () => {
+    const client = getQueryClient();
+    const fail = (error: Error) =>
+      client.fetchQuery({
+        queryKey: ADMIN_THEMES_KEY,
+        queryFn: () => Promise.reject(error),
+        retry: false,
+      });
+    try {
+      client.setQueryData(['me'], account);
+      await expect(fail(new ApiError(403, undefined))).rejects.toMatchObject({ status: 403 });
+      await client.resetQueries();
+      const other = { ...account, id: 'other' };
+      client.setQueryData(['me'], other);
+      client.setQueryData(seriesListKey(other.id), { series: [series] });
+      client.setQueryData(ADMIN_SOURCES_KEY, [source]);
+      client.setQueryData(CATEGORIES_QUERY_KEY, [category]);
+      await expect(fail(new Error('offline'))).rejects.toThrow('offline');
+      client.setDefaultOptions({ queries: { retryOnMount: false } });
+      const html = renderWithQueries(
+        <QueryClientProvider client={client}>
+          <AdminSeries />
+        </QueryClientProvider>,
+      );
+      expect(html).not.toContain(copy.adminOnly);
+      expect(html).toContain(series.name);
+      expect(html).toContain(copy.retry);
+      expect(byTestId(html, 'series-themeId')?.attributes).toHaveProperty('disabled');
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('shows a current onboarding requirement before a remembered series refusal', async () => {
+    const client = getQueryClient();
+    const fail = (queryKey: readonly string[], error: Error) =>
+      client.fetchQuery({
+        queryKey,
+        queryFn: () => Promise.reject(error),
+        retry: false,
+        staleTime: 0,
+      });
+    try {
+      client.setQueryData(['me'], account);
+      client.setQueryData(key, detail);
+      client.setQueryData(ADMIN_CALENDAR_KEY, [event]);
+      client.setQueryData(ADMIN_SOURCES_KEY, [source]);
+      await expect(fail(key, new ApiError(403, undefined))).rejects.toMatchObject({ status: 403 });
+      await expect(fail(key, new Error('offline'))).rejects.toThrow('offline');
+      const onboarding = new ApiError(409, { code: 'ONBOARDING_REQUIRED', message: 'onboard' });
+      await expect(fail(ADMIN_CALENDAR_KEY, onboarding)).rejects.toBe(onboarding);
+      const html = renderWithQueries(
+        <QueryClientProvider client={client}>
+          <AdminSeriesDetail id={series.id} />
+        </QueryClientProvider>,
+      );
+      expect(html).toContain(copy.errPostOnboarding);
+      expect(html).not.toContain(copy.adminOnly);
+      expect(html).not.toContain(series.name);
+    } finally {
+      client.clear();
+    }
+  });
+
   it('disables the actual theme picker on the first read and offers a retry after failure', () => {
     for (const failed of [false, true]) {
       const html = renderWithQueries(
