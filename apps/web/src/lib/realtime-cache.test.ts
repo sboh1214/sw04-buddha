@@ -10,6 +10,7 @@ import {
 } from '@buddha/shared';
 import { InfiniteQueryObserver, QueryObserver, hydrate } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
+import { createAccountHandshake } from '@/components/realtime/account-handshake';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
 import { positionsKey } from '@/hooks/use-portfolio';
 import { balanceHistoryRound } from '@/hooks/use-wallet';
@@ -50,6 +51,7 @@ import {
   positionReopensMarket,
   sameChunk,
 } from './market-live';
+import { MY_MARKET_DISPUTE_KEY, myMarketDisputeKey } from './disputes';
 import { chartLayout } from './chart';
 import { cardLabels } from './market-card';
 import { applyCardBookSnapshot, cardBookRecovery, noteCardRoomGap } from './market-depth-live';
@@ -1763,13 +1765,13 @@ describe('the realtime provider’s resnapshot debt (ADR-0142 결정 2-21)', () 
       expect(user.indexOf(guard)).toBeGreaterThan(0);
       expect(user.indexOf(guard)).toBeLessThan(user.indexOf('.safeParse(raw)'));
     }
-    for (const [kind, firstPrivateCall] of [
-      ['book', 'bookRestartsOwnOrders('],
-      ['status', 'refreshMyMarketDisputeOnStatus('],
+    for (const [kind, check, firstPrivateCall] of [
+      ['book', 'isVerified', 'bookRestartsOwnOrders('],
+      ['status', 'acceptEvent', 'refreshMyMarketDisputeOnStatus('],
     ] as const) {
       const start = effect.indexOf(`'market:${kind}': (raw: unknown) => {`);
       const signal = effect.slice(start, effect.indexOf('\n      },', start));
-      const gate = signal.indexOf('if (!handshake?.isVerified()) return;');
+      const gate = signal.indexOf(`if (!handshake?.${check}()) return;`);
       expect(start).toBeGreaterThan(0);
       expect(signal.indexOf('refreshBook(')).toBeGreaterThan(0);
       expect(gate).toBeGreaterThan(signal.indexOf('refreshBook('));
@@ -1779,6 +1781,45 @@ describe('the realtime provider’s resnapshot debt (ADR-0142 결정 2-21)', () 
       /mismatch\(retry\) \{[^}]*cancelPrivateRounds\(\);[^}]*refreshSession\(\);/,
     );
     expect(socketHandler('disconnect')).toContain('cancelPrivateRounds();');
+  });
+
+  it('recovers a missed dispute decision only on a verified account, even at the same judgement version', async () => {
+    const roots = source.slice(source.indexOf('const PRIVATE_SNAPSHOT_KEYS = ['));
+    expect(roots.slice(0, roots.indexOf('] as const;'))).toContain('MY_MARKET_DISPUTE_KEY,');
+    const client = getQueryClient();
+    const key = myMarketDisputeKey(ID, TEST_ACCOUNT);
+    const pending = { judgementVersion: 1, dispute: { status: 'pending', retractable: true } };
+    const dismissed = { judgementVersion: 1, dispute: { status: 'dismissed', retractable: false } };
+    const read = vi.fn(() => Promise.resolve(dismissed));
+    client.setQueryData(key, pending);
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      staleTime: Infinity,
+      queryFn: read,
+    });
+    const stop = observer.subscribe(() => undefined);
+    const socket = { connected: true, id: 'one', disconnect: vi.fn(), connect: vi.fn() };
+    const handshake = createAccountHandshake(socket, TEST_ACCOUNT, vi.fn(), {
+      recover: () => void restartQueries(client, MY_MARKET_DISPUTE_KEY),
+      mismatch: vi.fn(),
+    });
+    try {
+      handshake.onReply({ socketId: 'one', matched: false });
+      expect(handshake.acceptEvent()).toBe(false); // market:status while anonymous
+      handshake.reset();
+      socket.id = 'two';
+      handshake.requestRecovery();
+      handshake.onReply({ socketId: 'one', matched: true });
+      expect(read).not.toHaveBeenCalled();
+      expect(observer.getCurrentResult().data).toEqual(pending);
+      handshake.onReply({ socketId: 'two', matched: true });
+      await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(dismissed));
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      handshake.reset();
+      stop();
+      client.clear();
+    }
   });
 
   it('owes it at a rebuilt socket’s start only after the tab connected once, and clears it with the socket', () => {

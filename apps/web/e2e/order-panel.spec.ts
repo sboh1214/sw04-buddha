@@ -181,6 +181,30 @@ test.describe('주문 패널 (#66)', () => {
     await expect(actions.getByTestId('order-disconnected')).toBeInViewport({ ratio: 0.95 });
     await expect(actions.getByTestId('order-last-update')).toBeInViewport({ ratio: 0.95 });
     await expect(submit).toBeInViewport({ ratio: 0.95 });
+    const portrait = page.viewportSize();
+    if (portrait && portrait.width < 768) {
+      await page.setViewportSize({ width: 667, height: 375 });
+      await expect(actions).toHaveCSS('position', 'static');
+      // A sticky warning can cover a row while it still intersects the scrollport.
+      // Check what would actually receive a tap at the centre of each scrolled row.
+      for (const name of ['limit', 'pay-full', 'payout-note']) {
+        const row = review.getByTestId(`order-review-${name}`);
+        await row.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await expectNotCollapsed(row, name);
+        const exposed = await row.evaluate((node) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        });
+        expect(exposed, name).toBe(true);
+      }
+      await expectNotCollapsed(actions.getByTestId('order-disconnected'), '연결 상태');
+      await submit.scrollIntoViewIfNeeded();
+      await expect(submit).toBeInViewport({ ratio: 0.95 });
+      await expect(submit).toBeDisabled();
+      await page.setViewportSize(portrait);
+      await expect(actions).toHaveCSS('position', 'sticky');
+      expect(sent.keys).toEqual([]);
+    }
     await review.getByTestId('order-review-edit').click();
     await fillOrder(panel, { kind: 'gtc', qty: 3, limit: 24 });
     await expect((await openReview(panel)).getByTestId('order-submit')).toBeDisabled();

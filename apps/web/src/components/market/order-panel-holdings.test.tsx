@@ -1,4 +1,6 @@
+import { ChakraProvider } from '@chakra-ui/react';
 import { QueryObserver } from '@tanstack/react-query';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ConnectionRetryContext } from '@/components/realtime/connection';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
@@ -13,6 +15,8 @@ import {
   orderTermsOf,
 } from '@/lib/order-panel';
 import { byId, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
+import { system } from '@/theme/system';
+import { OrderConfirm } from './order-confirm';
 import { OrderPanel } from './order-panel';
 import type { OrderPanelContextValue } from './order-panel-provider';
 
@@ -255,6 +259,22 @@ describe('order panel holdings (#463)', () => {
         disabled: '',
       });
       expect(byTestId(html, 'order-connection-retry')!.attributes.type).toBe('button');
+      // Keep the full warning and retry in normal flow on short screens. Read the
+      // styles from the same confirmation before renderWithQueries strips them.
+      const full = renderToStaticMarkup(
+        <ChakraProvider value={system}>
+          <ConnectionRetryContext value={manual}>
+            <OrderConfirm place={place} closedId="closed" accountLineId="account" />
+          </ConnectionRetryContext>
+        </ChakraProvider>,
+      );
+      const selector = `.${bar.attributes.class ?? ''}{`;
+      const [short, tall] = full
+        .slice(full.indexOf(selector), full.indexOf('</style>', full.indexOf(selector)))
+        .split('@media (min-height: 40rem)');
+      expect(short).toContain('position:static;');
+      expect(tall).toContain(selector);
+      expect(tall).toContain('position:sticky;');
       expect(manual).not.toHaveBeenCalled();
       expect(byTestId(draw(offline, place), 'order-connection-retry')).toBeUndefined();
       expect(
