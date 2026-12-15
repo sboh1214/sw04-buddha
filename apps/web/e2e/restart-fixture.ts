@@ -7,7 +7,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import globalSetup from './global-setup';
 import { test as base } from './helpers';
-import { requireFreePort, restartOrigins, webDir } from './restart-guards';
+import {
+  requireFreePort,
+  restartLifecycle,
+  restartOrigins,
+  type Stack,
+  webDir,
+} from './restart-guards';
 import { restartTtl } from './restart-ttl';
 
 const run = promisify(execFile);
@@ -162,13 +168,6 @@ function launch(
   };
 }
 
-interface Stack {
-  stopApiAndWorker(): Promise<void>;
-  startApi(): Promise<void>;
-  startWorker(): Promise<void>;
-  ensureApiForCleanup(): Promise<void>;
-}
-
 export const test = base.extend<{ activateTtl: () => Promise<void> }, { stack: Stack }>({
   // Fixture teardown has its own time budget, even when the test timed out
   // before the PATCH or approval returned. Keep both admin contexts alive.
@@ -228,25 +227,29 @@ export const test = base.extend<{ activateTtl: () => Promise<void> }, { stack: S
           });
         }
         await globalSetup(info.config);
-        await provide({
-          async stopApiAndWorker() {
-            // Abrupt transport loss, not a Socket.IO server-initiated disconnect.
-            await Promise.all([owned.get('api')!.stop(true), owned.get('worker')!.stop()]);
-            owned.delete('api');
-            owned.delete('worker');
-          },
-          startApi: () => start('api'),
-          startWorker: () => start('worker'),
-          async ensureApiForCleanup() {
-            if (!owned.get('web')?.alive()) throw new Error('Restart E2E no longer owns web');
-            if (!owned.get('api')?.alive()) {
+        await provide(
+          restartLifecycle({
+            async stopApiAndWorker() {
+              // Abrupt transport loss, not a Socket.IO server-initiated disconnect.
+              await Promise.all([owned.get('api')!.stop(true), owned.get('worker')!.stop()]);
               owned.delete('api');
-              await start('api', 15_000);
-            }
-            if (!owned.get('web')?.alive() || !owned.get('api')?.alive())
-              throw new Error('Restart E2E cannot verify cleanup ownership');
-          },
-        });
+              owned.delete('worker');
+            },
+            // Leave enough of the teardown budget for a failed restart, its
+            // disposal, a fresh API launch and the version-checked TTL restore.
+            startApi: () => start('api', 20_000),
+            startWorker: () => start('worker', 20_000),
+            async ensureApiForCleanup() {
+              if (!owned.get('web')?.alive()) throw new Error('Restart E2E no longer owns web');
+              if (!owned.get('api')?.alive()) {
+                owned.delete('api');
+                await start('api', 15_000);
+              }
+              if (!owned.get('web')?.alive() || !owned.get('api')?.alive())
+                throw new Error('Restart E2E cannot verify cleanup ownership');
+            },
+          }),
+        );
       } finally {
         closing = true;
         await Promise.all([...owned.values()].map((child) => child.stop()));
