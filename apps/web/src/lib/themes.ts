@@ -1,5 +1,6 @@
 import {
   THEME_RESULT_STATUSES,
+  isPublicMarketStatus,
   koreanDateAt,
   type MarketStatus,
   type ThemePeriod,
@@ -10,27 +11,13 @@ import { copy } from '@/copy';
 import type { Theme, ThemeResult, ThemeSummary } from './api';
 import { MARKET_RESULT_LABEL } from './market-admin';
 import { type HomeFilters, MARKETS_KEY } from './market-keys';
-import type { MarketPage } from './market-live';
+import type { MarketPage, TrailingGate } from './market-live';
 import { restartQueries } from './query-client';
 
 /**
- * 테마 (#81, ADR-0088), the public half: query keys, the requests the server pages and the client
- * hooks share, the SSR seeding, and the labels. A module with no `'use client'` directive, for the
- * reason lib/market-keys.ts gives: the server pages seed the cache under these keys, and a server
- * component cannot call anything a client module exports.
- *
- * Owner decisions (ADR-0069 decision 4, the #81 rows): the screen name is '테마', with no notice of
- * what it does not have (the service guide's, #136); visitors come in from the public list, the
- * market detail's links, the explore home and the address alone, signed out too; the period sorts a
- * theme as 예정·진행 중·종료; a draft market is on no public page (nor, since #174, one in review);
- * the results list is the markets whose result is confirmed — 결과 확정·지급 중·지급 완료 — with
- * their result (YES·NO·무효), never a provisional one, and nobody's performance (ADR-0093
- * decision 3, the #174 row). And of 2026-10-19
- * (ADR-0088): the period is Korean dates shown as '10월 20일 ~ 11월 3일'; a notice is plain text
- * whose web addresses are links, marked 수정됨 once edited; the address is the slug. And of the
- * second round the same day: the home's row is the ongoing themes, else the upcoming ones, with
- * 모든 테마 whenever a theme is public; a period not wholly in this year carries its year; a
- * market detail's theme links carry the status; the introduction's addresses are links too.
+ * Shared public theme keys, SSR seeding and labels. The home uses the admin's recommended order
+ * (#445, M15-D3), independent of the dates ordering /themes. Theme details and membership links
+ * retain the published status and existing slug addresses (ADR-0088, ADR-0230).
  */
 
 // ---- keys ------------------------------------------------------------------------------------
@@ -43,12 +30,16 @@ import { restartQueries } from './query-client';
 export const THEMES_KEY = ['themes'] as const;
 /** The public list (`/themes`): every published theme, 진행 중 → 예정 → 종료 (the API's order). */
 export const THEME_LIST_KEY = [...THEMES_KEY, 'list'] as const;
-/** The explore home's row: the first few published themes, one page, never an infinite list. */
+/** The explore home's chips: one public list in the admin's order. */
 export const HOME_THEMES_KEY = [...THEMES_KEY, 'home'] as const;
 export const THEME_DETAIL_KEY = [...THEMES_KEY, 'detail'] as const;
 export const THEME_RESULTS_KEY = [...THEMES_KEY, 'results'] as const;
 /** The themes one market is in, for its detail's links. */
 export const MARKET_THEMES_KEY = [...THEMES_KEY, 'market'] as const;
+
+// An admin can replace a member without changing the count or the representative.
+// Replay loaded pages periodically even when the cheaper 30-second reads agree.
+export const THEME_RECONCILE_MS = 2 * 60_000;
 
 /**
  * A theme's page (`GET /themes/:idOrSlug`), on its lower-cased uuid like every market key
@@ -70,6 +61,23 @@ export const marketThemesKey = (marketId: string) =>
 export const THEME_MARKETS_KEY = [...MARKETS_KEY, 'theme'] as const;
 export const themeMarketsKey = (themeId: string) =>
   [...THEME_MARKETS_KEY, themeId.toLowerCase()] as const;
+
+// A public market sent back to draft disappears from its theme. The
+// event cannot tell us the new count or whether that was the last card.
+export function refreshThemeCountsOnStatus(
+  queryClient: QueryClient,
+  status: MarketStatus,
+  gate: TrailingGate,
+) {
+  if (isPublicMarketStatus(status) && status !== 'scheduled' && status !== 'open') return;
+  // A bulk withdrawal or reapproval emits one event for each market.
+  // Share one trailing read across the batch, including newly public rows.
+  gate.arm(() => {
+    void restartQueries(queryClient, THEME_DETAIL_KEY);
+    void restartQueries(queryClient, THEME_MARKETS_KEY);
+    void restartQueries(queryClient, HOME_THEMES_KEY);
+  });
+}
 
 /**
  * What a market's `market:status` event (realtime-provider.tsx) does to the theme pages' results
@@ -96,49 +104,10 @@ export function refreshThemeResultsOnStatus(
 /**
  * One page of a theme list, a theme's markets or its results as the API takes it: the cursor only
  * when there is one (the schema refuses a blank one) — one spelling for the server's read and the
- * browser's, as `relatedMarketsQuery` is 관련 시장's.
+ * browser's.
  */
 export function themePageQuery(cursor?: string): { cursor?: string } {
   return cursor === undefined ? {} : { cursor };
-}
-
-/**
- * How many themes the home's row shows at most: two rows of three at the content width. The rest
- * are on the list page, which 모든 테마 opens. Chosen by this PR and kept by the owner (2026-10-19,
- * second round, ADR-0088).
- */
-export const HOME_THEMES_LIMIT = 6;
-
-/**
- * The home's one request: the first `HOME_THEMES_LIMIT` published themes in the list's order —
- * the ongoing ones first, the soonest to end first, then the upcoming ones, the soonest to start
- * first, then the ended ones (`THEME_LIST_STATUS_ORDER`). One page says all the row needs
- * (`homeThemesRow`): which status leads, its first themes, and whether any theme is public.
- */
-export function homeThemesQuery(): { limit: number } {
-  return { limit: HOME_THEMES_LIMIT };
-}
-
-/** What the home's theme row draws: the leading status's themes, or none but the 모든 테마 link. */
-export interface HomeThemesRow {
-  /** `ongoing` or `upcoming` over their cards; `null` when every public theme has ended. */
-  status: Exclude<ThemeStatus, 'ended'> | null;
-  themes: ThemeSummary[];
-}
-
-/**
- * The home's theme row out of its one page (owner decision 2026-10-19, second round, ADR-0088):
- * the ongoing themes; when none is ongoing, the upcoming ones; when neither, no card — and 모든
- * 테마 whenever any theme is public, so the list page is always a click away. `null`, no row at
- * all, only when no theme is public. The page is in the list's order, so its first theme's status
- * is the one that leads, and the cards are that status's alone: an upcoming theme never fills a
- * row of ongoing ones.
- */
-export function homeThemesRow(page: readonly ThemeSummary[]): HomeThemesRow | null {
-  const lead = page[0]?.status;
-  if (lead === undefined) return null;
-  if (lead === 'ended') return { status: null, themes: [] };
-  return { status: lead, themes: page.filter((theme) => theme.status === lead) };
 }
 
 /**
@@ -301,8 +270,7 @@ function dateParts(date: string): { year: number; month: number; day: number } {
  * against their read (app/page.tsx). Null for a theme with no period (#409).
  */
 export function formatThemePeriod(period: ThemePeriod, now: number): string | null {
-  // A theme with no period (#409, ADR-0230) has no line to write: null, and the caller leaves
-  // its period out — no new words on a member screen until the topic display (#445).
+  // A theme with no period (#409, ADR-0230) shows only its status.
   if (period.startDate === null || period.endDate === null) return null;
   const thisYear = Number(koreanDateAt(now).slice(0, 4));
   const start = dateParts(period.startDate);

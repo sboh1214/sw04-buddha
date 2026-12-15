@@ -31,6 +31,7 @@ const READ_AT = Date.parse('2026-11-30T03:00:00.000Z');
 
 /** An OPEN market closing after `READ_AT`. */
 const open: AdminMarket = {
+  representativeTheme: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
   slug: 'first-snow',
   title: '첫눈이 올까?',

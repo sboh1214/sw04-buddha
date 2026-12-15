@@ -27,6 +27,7 @@ import {
 } from '@/lib/api';
 import { type MarketFormField, adminMarketPollInterval, marketIdParam } from '@/lib/market-admin';
 import {
+  ADMIN_MARKET_KEY,
   CATEGORIES_QUERY_KEY,
   MARKET_FILLS_KEY,
   MARKET_RELATED_KEY,
@@ -34,7 +35,12 @@ import {
 } from '@/lib/market-keys';
 import { marketNewsKey } from '@/lib/market-news';
 import { relatedSearchQuery } from '@/lib/related-markets';
-import { THEME_MARKETS_KEY, THEME_RESULTS_KEY } from '@/lib/themes';
+import {
+  HOME_THEMES_KEY,
+  THEME_DETAIL_KEY,
+  THEME_MARKETS_KEY,
+  THEME_RESULTS_KEY,
+} from '@/lib/themes';
 import { ADMIN_FEATURED_THEMES_KEY, ADMIN_THEME_MARKETS_KEY } from './use-admin-themes';
 import { ADMIN_RECONCILIATION_KEY } from './use-reconciliation';
 import { adminMarketMakerKey } from './use-admin-market-maker';
@@ -48,7 +54,7 @@ import { treasuryBalanceKey } from './use-treasury';
  * filter, so one invalidation of `ADMIN_MARKETS_KEY` refreshes every filtered page.
  */
 export const ADMIN_MARKETS_KEY = ['admin', 'markets'] as const;
-export const ADMIN_MARKET_KEY = ['admin', 'market'] as const;
+export { ADMIN_MARKET_KEY };
 
 export const adminMarketKey = (id: string) => [...ADMIN_MARKET_KEY, id] as const;
 
@@ -652,7 +658,7 @@ export function useMarketFills(id: string, enabled: boolean) {
  * changed. Those lists are not mounted during the admin write and no socket room repairs them, so
  * the whole family is marked, as `applyRelatedMarkets` does for a link (Codex review on #214).
  *
- * 테마 (#81, ADR-0088) holds markets the same way: a theme's cards (`['markets', 'theme', id]`)
+ * 주제 (#81, ADR-0088) holds markets the same way: a theme's cards (`['markets', 'theme', id]`)
  * and its results (`['themes', 'results', id]`) show a market's title and status — which decide
  * whether it is a result at all — and the admin's theme market lists badge each market's status.
  * Which themes hold this market is the server's to say, so every one of those lists is marked.
@@ -690,6 +696,9 @@ export function invalidateMarket(queryClient: QueryClient, id: string) {
       predicate: (query) => query.queryHash !== ownLinks,
     }),
     queryClient.invalidateQueries({ queryKey: MARKET_RELATED_KEY }),
+    // Public market counts determine the home recommendations and appear on each theme (#445).
+    queryClient.invalidateQueries({ queryKey: HOME_THEMES_KEY }),
+    queryClient.invalidateQueries({ queryKey: THEME_DETAIL_KEY }),
     queryClient.invalidateQueries({ queryKey: THEME_MARKETS_KEY }),
     queryClient.invalidateQueries({ queryKey: THEME_RESULTS_KEY }),
     queryClient.invalidateQueries({ queryKey: ADMIN_THEME_MARKETS_KEY }),

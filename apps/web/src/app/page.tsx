@@ -78,10 +78,8 @@ export const metadata: Metadata = { title: `${copy.homeTitle} | ${copy.appName}`
  * (`prefetchScheduledMarkets`, with no retry — an optional section), so its cards are in the HTML
  * too, and its order is 마감 임박 whatever the open list's is.
  *
- * The theme row (#81, ADR-0069 decision 4, '탐색 홈 노출'; ADR-0088) heads the main column on 전체
- * (`showsHomeThemes`): the ongoing themes, else the upcoming ones, with 모든 테마 whenever a theme
- * is public (`homeThemesRow`). Read here beside the list, once (`retry: false`, lib/themes.ts),
- * public and so in every visitor's HTML.
+ * On 전체 only, read the recommended themes once beside the list for the home chips (#445).
+ * The unfiltered /themes list stays a click away even when there are no chips.
  */
 export default async function HomePage({
   searchParams,
@@ -146,8 +144,8 @@ export default async function HomePage({
         {/* Sidebar beside the main column, both from the top. The sidebar renders nothing when
             no category is selected and hides itself below md, so the main column takes the
             whole width in both cases; `minW="0"` is what lets the grid inside it shrink below
-            its content instead of pushing the column out of the container. The h2 the nav's h1
-            is followed by is `MarketFilters`' headline. */}
+            its content instead of pushing the column out of the container. The recommended themes and the market list
+            each have their own heading when both are shown. */}
         <Flex align="flex-start" gap="6">
           <SubcategorySidebar filters={filters} categories={categories} />
           <Stack flex="1" minW="0" gap="4">

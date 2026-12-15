@@ -15,8 +15,15 @@ import {
   createFill,
   createMarket,
   createMarketLink,
+  createTheme,
+  createThemeMarket,
 } from '@buddha/db/test';
-import { type AdminRelatedMarket, type MarketSummary, relatedMarketPair } from '@buddha/shared';
+import {
+  type AdminRelatedMarket,
+  type MarketSummary,
+  marketSuggestionsSchema,
+  relatedMarketPair,
+} from '@buddha/shared';
 import { randomUUID } from 'node:crypto';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,6 +100,23 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     expect(res.statusCode).toBe(200);
     return res.json<ListPage>().data.map((row) => row.id);
   }
+  async function suggestions(id: string, cookie?: string) {
+    const res = await get(`/api/v1/markets/${id}/suggestions`, cookie);
+    expect(res.statusCode, res.body).toBe(200);
+    const body = data<unknown>(res);
+    const parsed = marketSuggestionsSchema.parse(body);
+    expect(body).toStrictEqual(parsed);
+    return parsed.items;
+  }
+  const theme = (published = true) =>
+    createTheme(t.db, { createdBy: admin.id, publishedAt: published ? new Date() : null });
+  const put = (themeId: string, marketId: string, representative = false) =>
+    createThemeMarket(t.db, {
+      marketId,
+      themeId,
+      createdBy: admin.id,
+      ...(representative ? { representativeBy: admin.id } : {}),
+    });
   /** The admin's list's ids. */
   async function adminLinks(id: string): Promise<string[]> {
     const res = await get(`/api/v1/admin/markets/${id}/related`, admin.cookie);
@@ -435,10 +459,117 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
       const res = await get(`/api/v1/markets/${id}/related`);
       expect(res.statusCode).toBe(404);
       expect(errorOf(res).code).toBe('NOT_FOUND');
+      expect((await get(`/api/v1/markets/${id}/suggestions`)).statusCode).toBe(404);
     }
+    expect((await get('/api/v1/markets/not-a-uuid/suggestions')).statusCode).toBe(400);
     expect((await get('/api/v1/markets/not-a-uuid/related')).statusCode).toBe(400);
     // The slug is the detail's address, not this route's.
     expect((await get(`/api/v1/markets/${open.slug}/related`)).statusCode).toBe(400);
+  });
+
+  it('exposes only the public representative on cards and details, counting private links when resolving it', async () => {
+    const primary = await theme();
+    const other = await theme();
+    const privateTheme = await theme(false);
+    const hub = await market();
+    const sole = await market();
+    const ambiguous = await market();
+    const hidden = await market();
+    const secondary = await market();
+    const unassigned = await market();
+    const manual = await market();
+    await put(primary.id, hub.id, true);
+    await put(other.id, hub.id);
+    await put(primary.id, sole.id);
+    await put(primary.id, ambiguous.id);
+    await put(privateTheme.id, ambiguous.id);
+    await put(primary.id, hidden.id);
+    await put(privateTheme.id, hidden.id, true);
+    await put(primary.id, secondary.id);
+    await put(other.id, secondary.id, true);
+    const ref = { id: primary.id, slug: primary.slug, name: primary.name };
+    const ids = [hub, sole, ambiguous, hidden, secondary, unassigned].map((m) => m.id);
+    const res = await get('/api/v1/markets?' + ids.map((id) => 'ids=' + id).join('&'));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.body).not.toContain(privateTheme.id);
+    expect(res.body).not.toContain(privateTheme.slug);
+    expect(res.body).not.toContain(privateTheme.name);
+    const cards = data<MarketSummary[]>(res);
+    expect(cards.map((card) => card.representativeTheme)).toEqual([
+      ref,
+      ref,
+      null,
+      null,
+      { id: other.id, slug: other.slug, name: other.name },
+      null,
+    ]);
+    for (const card of cards) {
+      const detail = await get('/api/v1/markets/' + card.id);
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(data<MarketSummary>(detail).representativeTheme).toEqual(card.representativeTheme);
+      expect(detail.body).not.toContain(privateTheme.id);
+    }
+    for (const row of [hub, ambiguous, hidden, unassigned]) {
+      await createMarketLink(t.db, {
+        marketId: row.id,
+        relatedMarketId: manual.id,
+        createdBy: admin.id,
+      });
+    }
+    // No topping up from manual links. The other direction also finds the
+    // explicit representative of a market with more than one membership.
+    expect(await suggestions(hub.id)).toMatchObject([{ id: sole.id, representativeTheme: ref }]);
+    expect(await suggestions(sole.id, member.cookie)).toMatchObject([
+      { id: hub.id, representativeTheme: ref },
+    ]);
+    expect(await shown(hub.id)).toEqual([manual.id]);
+    for (const row of [ambiguous, hidden, unassigned]) {
+      expect(await suggestions(row.id)).toMatchObject([{ id: manual.id }]);
+    }
+    await t.db
+      .update(schema.themes)
+      .set({ publishedAt: null })
+      .where(eq(schema.themes.id, primary.id));
+    expect(await suggestions(hub.id)).toMatchObject([{ id: manual.id }]);
+    expect(await suggestions(sole.id)).toEqual([]);
+  });
+
+  it('suggests at most three eligible peers, open first and then in recommended order', async () => {
+    const hub = await market();
+    const primary = await theme();
+    await put(primary.id, hub.id);
+    const manual = await market();
+    await createMarketLink(t.db, {
+      marketId: hub.id,
+      relatedMarketId: manual.id,
+      createdBy: admin.id,
+    });
+    for (const peer of [
+      await market({ status: 'draft' }),
+      await market({ status: 'review' }),
+      await market({ status: 'cancelled' }),
+      await market({ status: 'provisional', resolvedResult: 'VOID' }),
+    ]) {
+      await put(primary.id, peer.id);
+    }
+    expect(await suggestions(hub.id)).toEqual([]);
+    const now = (await clockTimestamp(t.db)).getTime();
+    const earlier = await market({ openAt: new Date(now - 2 * HOUR_MS) });
+    const later = await market({ openAt: new Date(now - HOUR_MS) });
+    const busy = await market({ status: 'closed' });
+    const paused = await market({ status: 'paused' });
+    await createFill(t.db, {
+      marketId: busy.id,
+      amountCoin: 900n,
+      createdAt: new Date(now - HOUR_MS),
+    });
+    for (const peer of [earlier, paused, busy, later]) await put(primary.id, peer.id);
+    expect((await suggestions(hub.id)).map((row) => row.id)).toEqual([
+      later.id,
+      earlier.id,
+      busy.id,
+    ]);
+    expect(await shown(hub.id)).toEqual([manual.id]);
   });
 
   it('orders by 추천 — 24-hour volume, then the latest opening — and pages with no cap', async () => {
@@ -461,6 +592,13 @@ describe.skipIf(!hasTestInfra)('related markets (integration)', () => {
     }
     const expected = [busy.id, ended.id, later.id, earlier.id, old.id];
     expect(await shown(hub.id)).toEqual(expected);
+    // No public representative. Keep all manual links in the legacy
+    // route, while the detail gives three trading markets priority.
+    expect((await suggestions(hub.id)).map((row) => row.id)).toEqual([
+      busy.id,
+      later.id,
+      earlier.id,
+    ]);
     // The same order the home and the search use (`marketOrder`), page by page on its cursor.
     expect(await walk(`/api/v1/markets/${hub.id}/related?limit=2`)).toEqual(expected);
     const search = (await get('/api/v1/markets?status=all&sort=recommended')).json<ListPage>();

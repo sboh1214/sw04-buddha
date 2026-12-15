@@ -19,12 +19,12 @@ import {
 } from './helpers';
 
 /**
- * 테마 (#81, ADR-0088; owner decisions in ADR-0069 decision 4, the #81 rows, and of 2026-10-19,
+ * 주제 (#81, ADR-0088; owner decisions in ADR-0069 decision 4, the #81 rows, and of 2026-10-19,
  * two rounds): an admin makes a theme at an address of their choosing — a date outside 2000 to
  * 2100 is refused on the form — puts a draft in it, which does not make it publishable, then two
  * open markets — a theme is published only with a market in it that is not a draft — writes a
- * notice and publishes it; a signed-out visitor then finds it on the list page (`/themes`), on the
- * explore home's 진행 중인 테마 and on the detail of a market in it, the link saying the theme's
+ * notice and publishes it; a signed-out visitor then finds it on the list page (`/themes`)
+ * and on the detail of a market in it, the link saying the theme's
  * status — each in the server's HTML too — and opens its page at the slug, 시장 탐색 lit: the
  * period in Korean dates and its status, the introduction and the notice with their addresses
  * linked, and the two open markets as the home's cards (the draft has none). One market is judged
@@ -120,8 +120,8 @@ async function pageStatus(request: APIRequestContext, path: string): Promise<num
 
 const themeCard = (page: Page, id: string) => page.getByTestId(`theme-card-${id}`);
 
-test.describe('테마', () => {
-  test('관리자가 시장 둘로 테마를 만들어 공개하면 목록·홈·시장 상세에서 보이고, 비공개로 돌리면 사라진다', async ({
+test.describe('주제', () => {
+  test('관리자가 시장 둘로 주제를 만들어 공개하면 목록·시장 상세에서 보이고, 비공개로 돌리면 사라진다', async ({
     admin,
     browser,
     page,
@@ -135,10 +135,9 @@ test.describe('테마', () => {
     // second round).
     const draft = await createDraftMarket(admin, { group });
     const slug = `e2e-theme-${group}`;
-    const name = `E2E 테마 ${group}`;
+    const name = `E2E 주제 ${group}`;
     const renamed = `${name} 고침`;
-    // On since yesterday and ending today (KST), both days in the period: 진행 중, and the ongoing
-    // theme that ends soonest, so the home's few cards hold it whatever else is on.
+    // On since yesterday and ending today (KST), both days in the period: 진행 중.
     const period = { startDate: koreanDate(-1), endDate: koreanDate(0) };
     const noticeUrl = `https://example.com/e2e/${group}`;
     const introUrl = `https://example.com/e2e/intro-${group}`;
@@ -150,7 +149,7 @@ test.describe('테마', () => {
       const adminPage = await adminContext.newPage();
       await signIn(adminPage, adminAccount.email, adminAccount.password);
 
-      // --- 테마 만들기, from the menu: the address, the name, the introduction and the dates.
+      // --- 주제 만들기, from the menu: the address, the name, the introduction and the dates.
       await adminPage.goto('/admin/markets');
       await adminPage
         .getByTestId('admin-nav')
@@ -289,6 +288,11 @@ test.describe('테마', () => {
       await expect(page.getByTestId('theme-name')).toHaveText(name);
       await expect(page.getByTestId('theme-status')).toHaveText(copy.themeStatusOngoing);
       await expect(page.getByTestId('theme-period')).toHaveText(writtenPeriod(period));
+      // Only the two public markets count. The draft is also linked.
+      await expect(page.getByTestId('theme-market-count')).toHaveText('관련 시장 2개');
+      await expect(page.getByTestId('theme-independent-markets')).toHaveText(
+        copy.themeIndependentMarkets,
+      );
       await expectExploreLit(page);
       const intro = page.getByTestId('theme-intro');
       await expect(intro).toContainText(`첫 줄 ${group}`);
@@ -317,6 +321,7 @@ test.describe('테마', () => {
       await expect(page.getByTestId('theme-results-empty')).toHaveText(copy.themeResultsEmpty);
       const pageHtml = await (await request.get(`/themes/${slug}`)).text();
       expect(pageHtml).toContain(name);
+      expect(pageHtml).toContain(copy.themeIndependentMarkets);
       expect(pageHtml).toContain(`data-testid="market-card-${a.id}"`);
 
       // --- b is judged YES while the visitor is on the page — one admin registers the judgement
@@ -340,18 +345,19 @@ test.describe('테마', () => {
         `data-testid="theme-result-${b.id}"`,
       );
 
-      // --- the explore home's 진행 중인 테마, on 전체, and not under a category. (When none is
-      // ongoing the row is the upcoming ones under 예정된 테마, and with neither no card but 모든
-      // 테마 — `homeThemesRow`'s unit tests and the row's render test, app/home-themes.test.tsx:
-      // the e2e database's other themes are not this spec's to choose.)
+      // --- Publishing alone leaves this theme off the recommended row (#445). The all link
+      // stays on 전체 even when no theme is featured. topics.spec.ts drives the featured order.
       await page.goto('/');
       const home = page.getByTestId('home-themes');
-      await expect(home.getByRole('heading', { level: 2 })).toHaveText(copy.homeThemesOngoing);
+      await expect(home.getByTestId(`home-theme-chip-${themeId}`)).toHaveCount(0);
+      const all = home.getByTestId('home-themes-all');
+      await expect(all).toHaveText('모든 주제');
+      await expect(all).toHaveAttribute('href', '/themes');
+      await all.click();
+      await expect(
+        page.getByRole('heading', { name: '주제', level: 2, exact: true }),
+      ).toBeVisible();
       await expect(themeCard(page, themeId)).toBeVisible();
-      await expect(home.getByTestId('home-themes-all')).toHaveAttribute('href', '/themes');
-      // The server reads the home's themes into its HTML, so the check after the unpublish below
-      // that they are gone from it means something.
-      expect(await (await request.get('/')).text()).toContain(name);
       await page.goto(`/?category=${a.categorySlug}`);
       await expect(page.getByTestId('markets-grid')).toBeVisible();
       await expect(page.getByTestId('home-themes')).toHaveCount(0);
@@ -429,6 +435,7 @@ test.describe('테마', () => {
       await page.goto(`/themes/${slug}`);
       await expect(grid.getByTestId(`market-card-${a.id}`)).toBeVisible();
       await expect(grid.getByTestId(`market-card-${b.id}`)).toHaveCount(0);
+      await expect(page.getByTestId('theme-market-count')).toHaveText('관련 시장 1개');
       await expect(page.getByTestId(`theme-result-${b.id}`)).toHaveCount(0);
       await expect(page.getByTestId('theme-results-empty')).toHaveText(copy.themeResultsEmpty);
 
@@ -460,7 +467,7 @@ test.describe('테마', () => {
     await expect(page.getByTestId('market-themes')).toHaveCount(0);
   });
 
-  test('잠정 결과인 시장은 테마의 결과 목록에 없다가, 이의 기한이 지나 워커가 결과를 확정하면 리프레시 없이 YES와 시장 링크로 나타난다', async ({
+  test('잠정 결과인 시장은 주제의 결과 목록에 없다가, 이의 기한이 지나 워커가 결과를 확정하면 리프레시 없이 YES와 시장 링크로 나타난다', async ({
     admin,
     page,
     request,
@@ -477,7 +484,7 @@ test.describe('테마', () => {
     const created = await admin.post(ADMIN_THEMES, {
       data: {
         slug,
-        name: `E2E 테마 결과 ${group}`,
+        name: `E2E 주제 결과 ${group}`,
         intro: `결과 확정 ${group}`,
         startDate: koreanDate(0),
         endDate: koreanDate(7),
@@ -532,7 +539,7 @@ test.describe('테마', () => {
     }
   });
 
-  test('관리자 테마 목록의 더 보기가 실패하면 읽은 테마는 남고 그 버튼 위에 오류를 보인다', async ({
+  test('관리자 주제 목록의 더 보기가 실패하면 읽은 주제는 남고 그 버튼 위에 오류를 보인다', async ({
     admin,
     page,
   }) => {
@@ -541,7 +548,7 @@ test.describe('테마', () => {
     const created = await admin.post(ADMIN_THEMES, {
       data: {
         slug: `e2e-theme-more-${tag}`,
-        name: `E2E 테마 더 보기 ${tag}`,
+        name: `E2E 주제 더 보기 ${tag}`,
         intro: `더 보기 ${tag}`,
         startDate: koreanDate(1),
         endDate: koreanDate(2),

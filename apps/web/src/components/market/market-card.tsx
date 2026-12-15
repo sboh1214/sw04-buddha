@@ -33,6 +33,7 @@ import {
 import { marketStatusLabel } from '@/lib/market-status';
 import { CategoryIcon } from './category-icon';
 import { CountdownBadge } from './countdown-badge';
+import { RepresentativeTheme } from './representative-theme';
 
 /**
  * One market in the home grid (PLAN 11.4 MarketCard, PLAN 11.1's Polymarket note), drawn as
@@ -72,8 +73,8 @@ import { CountdownBadge } from './countdown-badge';
  * `LinkBox`/`LinkOverlay` rather than an anchor wrapped round the card: the accessible name of
  * the link is then the question alone, while the whole card stays clickable. An anchor around
  * everything would announce the category, the price, the countdown and the 참여자 as one name.
- * The tile also holds one link of its own INSIDE the box — the category header goes to that
- * leaf's list — and it works because Chakra's `LinkBox` raises every nested `a[href]` that is
+ * The category and representative theme links work independently of the question because
+ * Chakra's `LinkBox` raises every nested `a[href]` that is
  * not the overlay to `position: relative; z-index: 1`, above the overlay's `::before` that covers
  * the card. The readings are NOT links: they used to open the detail's trade panel on their
  * outcome (`?outcome=`), and with no panel to open (#125) such a link would be a third tab stop to
@@ -116,6 +117,7 @@ import { CountdownBadge } from './countdown-badge';
  */
 const SHELL = {
   position: 'relative',
+  minW: '0',
   display: 'flex',
   flexDirection: 'column',
   borderRadius: 'card',
@@ -302,24 +304,37 @@ export function MarketCard({
     >
       <Stack gap="2">
         <HStack justify="space-between" gap="2">
-          {interactive ? (
-            // `prefetch={false}`: `/` is force-dynamic, and a prefetch there renders a whole
-            // filtered list for a link that may never be clicked (market-filters.tsx). A
-            // UrlObject rather than a template literal so `href` takes it without a `Route`
-            // cast and Next encodes the slug.
-            <HStack asChild gap="3" minW="0" _hover={{ opacity: 0.75 }} transition="opacity 0.15s">
-              <NextLink
-                href={{ pathname: '/', query: { category: market.category.slug } }}
-                prefetch={false}
+          <HStack gap="2" minW="0">
+            {interactive ? (
+              // `prefetch={false}`: `/` is force-dynamic, and a prefetch there renders a whole
+              // filtered list for a link that may never be clicked (market-filters.tsx). A
+              // UrlObject rather than a template literal so `href` takes it without a `Route`
+              // cast and Next encodes the slug.
+              <HStack
+                asChild
+                gap="3"
+                minW="0"
+                _hover={{ opacity: 0.75 }}
+                transition="opacity 0.15s"
               >
+                <NextLink
+                  href={{ pathname: '/', query: { category: market.category.slug } }}
+                  prefetch={false}
+                >
+                  {categoryHeader}
+                </NextLink>
+              </HStack>
+            ) : (
+              <HStack gap="3" minW="0">
                 {categoryHeader}
-              </NextLink>
-            </HStack>
-          ) : (
-            <HStack gap="3" minW="0">
-              {categoryHeader}
-            </HStack>
-          )}
+              </HStack>
+            )}
+            <RepresentativeTheme
+              theme={market.representativeTheme}
+              card
+              interactive={interactive}
+            />
+          </HStack>
           {/* An open market's state is the countdown below; anything else is worth naming. */}
           {market.status !== 'open' && (
             <Badge

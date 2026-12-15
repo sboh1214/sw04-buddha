@@ -30,6 +30,7 @@ import {
   marketListQuerySchema,
   marketSchema,
   marketSlugSchema,
+  marketSuggestionsSchema,
   marketSummarySchema,
   myFillSchema,
   myFillsQuerySchema,
@@ -56,6 +57,7 @@ const issuePaths = (result: { error?: { issues: { path: PropertyKey[] }[] } }) =
 
 // ---- read models ---------------------------------------------------------------------
 const summary = {
+  representativeTheme: null,
   id: marketId,
   slug: 'kospi-3000-2026',
   title: '2026년 안에 코스피 3000?',
@@ -197,6 +199,25 @@ const position = {
 };
 
 describe('read DTOs', () => {
+  it('includes only the public theme destination on summaries and detail (#445)', () => {
+    const theme = { id: marketId, name: '한국 증시', slug: 'korean-stocks' };
+    const representativeTheme = { ...theme, featuredPosition: 4, publishedAt: at };
+    expect(
+      marketSummarySchema.parse({ ...summary, representativeTheme }).representativeTheme,
+    ).toEqual(theme);
+    expect(marketSchema.parse({ ...market, representativeTheme }).representativeTheme).toEqual(
+      theme,
+    );
+    expect(marketSummarySchema.parse(summary).representativeTheme).toBeNull();
+  });
+
+  it('limits the detail suggestions to three markets, including an empty section (#445)', () => {
+    const items = [summary, summary, summary];
+    expect(marketSuggestionsSchema.parse({ items: [] })).toEqual({ items: [] });
+    expect(marketSuggestionsSchema.parse({ items })).toEqual({ items });
+    expect(marketSuggestionsSchema.safeParse({ items: [...items, summary] }).success).toBe(false);
+  });
+
   it('parse the shapes the API maps rows into', () => {
     expect(
       categorySchema.parse({

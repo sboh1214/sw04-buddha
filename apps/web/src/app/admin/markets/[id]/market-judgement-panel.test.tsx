@@ -54,6 +54,7 @@ const RULES: MarketRuleContent = {
  * screen may show (#152 AC 8).
  */
 const closed: AdminMarket = {
+  representativeTheme: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
   slug: 'first-snow',
   ...RULES,

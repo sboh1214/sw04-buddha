@@ -60,7 +60,6 @@ import {
   mySettlementsKey,
   publicListQuery,
   relatedMarketsKey,
-  relatedMarketsQuery,
   scheduledListFilters,
   scheduledListQuery,
   scheduledMarketsKey,
@@ -279,7 +278,7 @@ describe('the search screen’s key and query (#15, ADR-0066)', () => {
   });
 });
 
-describe('the related markets’ key and query (#65, ADR-0068)', () => {
+describe('the suggestions key (#445)', () => {
   it('keys a detail’s related markets on the canonical uuid, under the home list’s root', () => {
     expect(relatedMarketsKey(ID.toUpperCase())).toEqual(['markets', 'related', ID]);
     // Under ['markets'], so the card join, the socket's card writes and a reconnect's re-read
@@ -294,13 +293,6 @@ describe('the related markets’ key and query (#65, ADR-0068)', () => {
     );
     // Public (ADR-0061 decision 1, item 18): the detail dehydrates it.
     expect(isPrivateQueryKey(relatedMarketsKey(ID))).toBe(false);
-  });
-
-  it('sends a cursor only when there is one, and no order: 추천 is the owner’s (item 19)', () => {
-    expect(relatedMarketsQuery()).toEqual({});
-    expect(relatedMarketsQuery('1788408306789_0_null_abc')).toEqual({
-      cursor: '1788408306789_0_null_abc',
-    });
   });
 });
 

@@ -34,6 +34,7 @@ import { MarketPriceAlert } from '@/components/market/price-alert-switch';
 import { ProbabilityChart } from '@/components/market/probability-chart';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { RecentFills } from '@/components/market/recent-fills';
+import { RepresentativeTheme } from '@/components/market/representative-theme';
 import { SignInPrompt } from '@/components/market/sign-in-prompt';
 import { WatchButton } from '@/components/market/watch-button';
 import { MyMarketTrades } from '@/components/orders/my-market-trades';
@@ -105,7 +106,7 @@ import { MarketTags } from './market-tags';
  * category, status, countdown, 관심 등록, YES·NO, 거래량 and 참여자, and at its end the links out:
  * the tags (#17) and the themes (#81) — then 배경, 규칙 (the rule items of #23, the VOID payout
  * and 마감), 공개 판정 기록, the chart, 호가창 with 최근 체결 and 내 거래, 내 포지션 and 내 대기 주문,
- * 토론 (#47, ADR-0075), and then 관련 시장 (#65, ADR-0068) — and 관련 소식 (#82, ADR-0184) where
+ * 토론 (#47, ADR-0075), and optional 관련 시장 (#445) — and 관련 소식 (#82, ADR-0184) where
  * its one line in `DETAIL_SLOTS` puts it (the owner's place from screen mocks). The order at each
  * width is `lib/market-detail.ts`'s — the sections are rendered by iterating `DETAIL_SLOTS`, where
  * 배경, 규칙 and 공개 판정 기록 have one copy for each width's place, so the DOM holds what each
@@ -183,8 +184,7 @@ export interface MarketDetailProps {
   background: Record<DetailWidth, ReactNode>;
   rules: Record<DetailWidth, ReactNode>;
   /**
-   * 관련 시장 (#65), rendered by the server component with the first page it read and placed here
-   * as the last section, like the three above: the cards are public and in every visitor's HTML.
+   * Public suggestions (#445) are rendered in the initial HTML when present.
    * One node, not one per width: both widths draw it last (`DETAIL_SLOTS`), and it holds a query
    * and its cards' socket rooms, so it is mounted once.
    */
@@ -361,8 +361,7 @@ export function MarketDetail({
     // publish time first. Public: the page read the list on the server (market-news.tsx). One slot
     // at both widths — it holds a query — whose place is `DETAIL_SLOTS`' one line (I-14).
     news: <MarketNews marketId={marketId} />,
-    // 관련 시장 (#65, ADR-0068), after 토론: the last of N02 §4's list, at both widths. Public, so
-    // the page renders it with the first page it read (related-markets.tsx).
+    // Public suggestions come last at both widths, when the server has any (#445).
     related,
   };
   // The sections each width draws in its own place, one copy per width. Only 공개 판정 기록 is
@@ -528,7 +527,7 @@ function OrderColumnBody() {
 }
 
 /**
- * 요약's first row — 카테고리 · 상태 · 마감 카운트다운 · 관심 등록 — over the question.
+ * 요약's first row — 카테고리 · 대표 주제 · 상태 · 마감 카운트다운 · 관심 등록 — over the question.
  *
  * The status badge is rendered for every status, including 거래 중, because it is the one
  * reading that says what the server currently thinks this market is — and it is what a
@@ -583,6 +582,7 @@ function MarketHeaderRow({
             <Tag.Label>{trail}</Tag.Label>
           </NextLink>
         </Tag.Root>
+        <RepresentativeTheme theme={market.representativeTheme} />
         <Badge
           colorPalette={MARKET_STATUS_PALETTE[market.status]}
           variant="subtle"

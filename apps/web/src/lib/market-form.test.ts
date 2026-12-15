@@ -1004,6 +1004,7 @@ const categories: Category[] = [
 ];
 
 const market: AdminMarket = {
+  representativeTheme: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',

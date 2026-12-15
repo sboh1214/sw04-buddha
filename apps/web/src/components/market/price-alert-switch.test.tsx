@@ -22,6 +22,7 @@ const never = () => new Promise<never>(() => undefined);
 
 /** A MY row of an open market far from its close, the switch as given. */
 const row = (priceAlert: boolean, fields: Partial<WatchlistItem> = {}): WatchlistItem => ({
+  representativeTheme: null,
   id: MARKET_ID,
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',

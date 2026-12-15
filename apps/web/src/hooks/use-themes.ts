@@ -1,14 +1,21 @@
 'use client';
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { type Theme, type ThemeSummary, api, unwrap } from '@/lib/api';
-import { type MarketPage } from '@/lib/market-live';
+import { type MarketPage, type MarketPages } from '@/lib/market-live';
+import { scheduleActiveRefresh } from '@/lib/query-client';
 import {
   HOME_THEMES_KEY,
   THEME_LIST_KEY,
+  THEME_RECONCILE_MS,
   type ThemeListPage,
   type ThemeResultPage,
-  homeThemesQuery,
   marketThemesKey,
   themeKey,
   themeMarketsKey,
@@ -17,7 +24,7 @@ import {
 } from '@/lib/themes';
 
 /**
- * 테마 (#81, ADR-0088) in public: the list, the explore home's theme row, a theme's page, its
+ * 주제 (#81, ADR-0088) in public: the list, the explore home's theme row, a theme's page, its
  * markets and its results, and the themes a market is in. Every key, request shape and SSR seed is
  * lib/themes.ts's — a module the server pages can call — and the query-option factories are
  * exported apart from the hooks so the unit tests reach them without React (use-markets.ts gives
@@ -46,22 +53,24 @@ export function useThemeList() {
   return useInfiniteQuery(themeListInfiniteQueryOptions());
 }
 
-/**
- * The explore home's theme row (ADR-0069 decision 4, '탐색 홈 노출'): the first few published
- * themes in the list's order, which `homeThemesRow` reads as the ongoing ones, else the upcoming
- * ones, else none but 모든 테마 (owner decision 2026-10-19, second round). One page: the row is a
- * few links and 모든 테마 leads on.
- */
+/** Recommended themes in the admin's order (#445), independent of /themes pagination. */
 export function homeThemesQueryOptions() {
   return {
     queryKey: HOME_THEMES_KEY,
-    queryFn: async (): Promise<ThemeSummary[]> =>
-      unwrap(await api.GET('/api/v1/themes', { params: { query: homeThemesQuery() } })).data,
+    queryFn: async () => unwrap(await api.GET('/api/v1/featured-themes')).data,
   };
 }
 
 export function useHomeThemes() {
+  const client = useQueryClient();
+  useEffect(() => scheduleHomeThemesRefresh(client), [client]);
   return useQuery(homeThemesQueryOptions());
+}
+
+export function scheduleHomeThemesRefresh(client: QueryClient) {
+  return scheduleActiveRefresh(client, async (read) => {
+    await read(HOME_THEMES_KEY);
+  });
 }
 
 /**
@@ -79,8 +88,58 @@ export function themeQueryOptions(themeId: string) {
 }
 
 export function useTheme(themeId: string) {
+  const client = useQueryClient();
+  useEffect(() => scheduleThemeRefresh(client, themeId), [client, themeId]);
   return useQuery(themeQueryOptions(themeId));
 }
+
+// Reapproval after leaving a room and membership edits elsewhere send no event here.
+// Reconcile both lists on detail changes and periodically for equal-count replacements.
+// Each may have many pages, so a slow or failed one must not force a replay of the other.
+export function scheduleThemeRefresh(client: QueryClient, themeId: string) {
+  const key = themeKey(themeId);
+  const gridKey = themeMarketsKey(themeId);
+  const detail = () => client.getQueryData<Theme>(key);
+  const lists = [gridKey, themeResultsKey(themeId)].map((queryKey) => ({
+    queryKey,
+    pending: false,
+    synced: detail(),
+    due: Date.now() + THEME_RECONCILE_MS,
+  }));
+  return scheduleActiveRefresh(client, async (read) => {
+    if (!(await read(key))) return;
+    const current = detail();
+    if (!current) return;
+    const pages = client.getQueryData<MarketPages>(gridKey)?.pages;
+    const loaded = pages?.reduce((sum, page) => sum + page.items.length, 0) ?? 0;
+    const total = current.publicMarketCount;
+    const mismatch =
+      !pages || (pages.at(-1)?.nextCursor != null ? loaded >= total : loaded !== total);
+    // Replaying a long list can span several detail checks. Leave its own
+    // revision pending and let the other reads continue independently.
+    for (const list of lists) {
+      const { queryKey } = list;
+      const changed = list.synced !== current || (queryKey === gridKey && mismatch);
+      if (list.pending || (!changed && Date.now() < list.due)) continue;
+      list.synced = undefined;
+      if (client.getQueryState(queryKey)?.fetchStatus !== 'idle') continue;
+      list.pending = true;
+      void read(queryKey)
+        .then((ok) => {
+          // Pagination can resolve a cancelled replay with only the next page.
+          if (!ok || client.getQueryState(queryKey)?.fetchMeta?.fetchMore) return;
+          list.synced = current;
+          list.due = Date.now() + THEME_RECONCILE_MS;
+        })
+        .finally(() => {
+          list.pending = false;
+        });
+    }
+  });
+}
+
+// A superseded replay must stop requesting its remaining pages.
+type ThemePageRequest = { pageParam: string | undefined; signal?: AbortSignal };
 
 /**
  * A theme's markets (`GET /themes/:id/markets`) as the home's cards, 20 a page — under the public
@@ -91,10 +150,11 @@ export function themeMarketsInfiniteQueryOptions(themeId: string) {
   const id = themeId.toLowerCase();
   return {
     queryKey: themeMarketsKey(id),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<MarketPage> => {
+    queryFn: async ({ pageParam, signal }: ThemePageRequest): Promise<MarketPage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/themes/{id}/markets', {
           params: { path: { id }, query: themePageQuery(pageParam) },
+          signal,
         }),
       );
       return { items: data, nextCursor: meta.nextCursor };
@@ -113,10 +173,11 @@ export function themeResultsInfiniteQueryOptions(themeId: string) {
   const id = themeId.toLowerCase();
   return {
     queryKey: themeResultsKey(id),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<ThemeResultPage> => {
+    queryFn: async ({ pageParam, signal }: ThemePageRequest): Promise<ThemeResultPage> => {
       const { data, meta } = unwrap(
         await api.GET('/api/v1/themes/{id}/results', {
           params: { path: { id }, query: themePageQuery(pageParam) },
+          signal,
         }),
       );
       return { items: data, nextCursor: meta.nextCursor };

@@ -66,8 +66,7 @@ export class ThemesService {
    * `GET /themes`: the published themes, or those of one status, in the public order (owner
    * decision 2026-10-19): 진행 중 by the soonest end, 예정 by the soonest start, 종료 by the latest
    * end, keyset-paged on `(rank, key, id)` with the first page's Korean date pinned in the cursor
-   * (`themeListPage`). The explore home reads the first few of every status and keeps the
-   * leading status's (ADR-0088).
+   * (`themeListPage`). The home page reads the featured order separately (#445).
    */
   async list(query: ThemeListQuery): Promise<Page<ThemeSummary>> {
     const { themes } = schema;
@@ -103,8 +102,7 @@ export class ThemesService {
    * admin set (`themes.featured_position`, 1 first), each as a list row — the themes of that
    * order that are published and hold a public market (the publish's own rule, read at every
    * answer since a published theme may lose its markets; ADR-0230 I-5). Unpaginated: the admin
-   * names the whole order in one write (`FEATURED_THEMES_MAX`). Nothing on a member screen reads
-   * it yet: the home's 추천 주제 are #445's.
+   * names the whole order in one write (`FEATURED_THEMES_MAX`).
    */
   async listFeatured(): Promise<ThemeSummary[]> {
     const { themes, themeMarkets, markets } = schema;
@@ -135,28 +133,42 @@ export class ThemesService {
    * reaches it too, as a market's does. Hidden notices are left out; an unpublished or unknown
    * theme is NOT_FOUND.
    */
-  async get(idOrSlug: string): Promise<Theme> {
+  get(idOrSlug: string): Promise<Theme> {
     const parsedId = uuidParamSchema.safeParse(idOrSlug);
     const { themes, themeNotices } = schema;
-    const { theme, now } = await this.requirePublished(
-      parsedId.success ? eq(themes.id, parsedId.data) : eq(themes.slug, idOrSlug.normalize('NFC')),
+    // An unpublish between reads must not reveal the private theme's
+    // subsequent notices or changes to its membership count.
+    return this.db.transaction(
+      async (tx) => {
+        const { theme, now } = await this.requirePublished(
+          parsedId.success
+            ? eq(themes.id, parsedId.data)
+            : eq(themes.slug, idOrSlug.normalize('NFC')),
+          tx,
+        );
+        const notices = await tx
+          .select()
+          .from(themeNotices)
+          .where(and(eq(themeNotices.themeId, theme.id), isNull(themeNotices.hiddenAt)))
+          .orderBy(desc(themeNotices.createdAt), desc(themeNotices.id));
+        return {
+          ...toThemeSummary(theme, now),
+          publicMarketCount: await tx.$count(
+            schema.markets,
+            and(inTheme(tx, theme.id), isPublicMarket()),
+          ),
+          intro: theme.intro,
+          notices: notices.map((notice) => ({
+            id: notice.id,
+            title: notice.title,
+            body: notice.body,
+            createdAt: notice.createdAt.toISOString(),
+            editedAt: notice.editedAt?.toISOString() ?? null,
+          })),
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
-    const notices = await this.db
-      .select()
-      .from(themeNotices)
-      .where(and(eq(themeNotices.themeId, theme.id), isNull(themeNotices.hiddenAt)))
-      .orderBy(desc(themeNotices.createdAt), desc(themeNotices.id));
-    return {
-      ...toThemeSummary(theme, now),
-      intro: theme.intro,
-      notices: notices.map((notice) => ({
-        id: notice.id,
-        title: notice.title,
-        body: notice.body,
-        createdAt: notice.createdAt.toISOString(),
-        editedAt: notice.editedAt?.toISOString() ?? null,
-      })),
-    };
   }
 
   /**
@@ -296,10 +308,13 @@ export class ThemesService {
    * The published theme `where` names and the database clock, or NOT_FOUND — for an unknown theme
    * and an unpublished one alike, so a public reader cannot tell a theme being prepared from none.
    */
-  private async requirePublished(where: SQL): Promise<{ theme: ThemeRow; now: Date }> {
+  private async requirePublished(
+    where: SQL,
+    db: Pick<Db, 'select' | 'execute'> = this.db,
+  ): Promise<{ theme: ThemeRow; now: Date }> {
     const { themes } = schema;
-    const now = await clockTimestamp(this.db);
-    const [theme] = await this.db
+    const now = await clockTimestamp(db);
+    const [theme] = await db
       .select()
       .from(themes)
       .where(and(where, isNotNull(themes.publishedAt)))
@@ -310,7 +325,7 @@ export class ThemesService {
 }
 
 /** The markets in one theme, as a predicate on `markets.id` (the primary key's leading column). */
-function inTheme(db: Db, themeId: string) {
+function inTheme(db: Pick<Db, 'select'>, themeId: string) {
   const { markets, themeMarkets } = schema;
   return inArray(
     markets.id,

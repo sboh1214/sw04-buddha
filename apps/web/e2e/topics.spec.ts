@@ -15,14 +15,13 @@ import {
  * 주제 (#409, ADR-0230; owner decision M15-D3): the 테마 screens widened, under their old addresses.
  * An admin opens 주제 from the menu and makes 'AI' with no period — a start alone is refused on the
  * form, asking for the end — and its detail says 기간 없음; in public it is 진행 중 with no period
- * line, at its slug (AC1, and no new words on a member screen). A market in that theme and a dated
+ * line, at its slug (AC1). A market in that theme and a dated
  * one shows 주제 2개에 들어 있음 with no representative; 이 주제를 대표로 sets this theme, and both
  * themes' rows then name it with the admin and the time it was set (AC2 — the record itself, with
  * the theme before and after, is the API's integration tests'). On the list, 추천에 넣기 puts each
  * theme last in the recommended order and 위로 moves one up; the public read
  * (`GET /featured-themes`) answers our two in that order, and after 추천에서 빼기 without the one
- * taken out (AC3). The member screens' own specs (themes.spec.ts, home.spec.ts) run unchanged
- * beside this one (AC4).
+ * taken out (AC3). The visitor sees the same order on the home page (#445).
  *
  * The recommended order is one for the whole service, and the e2e database is shared by both
  * viewports' runs: the checks read our two themes out of the order and leave whatever else is in
@@ -177,6 +176,10 @@ test.describe('주제', () => {
       await expect(page.getByTestId('theme-name')).toHaveText(name);
       await expect(page.getByTestId('theme-status')).toHaveText(copy.themeStatusOngoing);
       await expect(page.getByTestId('theme-period')).toHaveCount(0);
+      await expect(page.getByTestId('theme-market-count')).toHaveText('관련 시장 1개');
+      await expect(page.getByTestId('theme-independent-markets')).toHaveText(
+        copy.themeIndependentMarkets,
+      );
 
       // --- 대표 주제: the market is in two themes, none set; this theme is set (AC2).
       await adminPage.reload();
@@ -213,6 +216,7 @@ test.describe('주제', () => {
       // --- 추천 주제 순서: the dated theme in, then AI, then AI one place up (AC3).
       await adminPage.goto('/admin/themes');
       const card = adminPage.getByTestId('admin-featured-themes');
+      await expect(card).toContainText(copy.adminThemeFeaturedHint);
       for (const id of [dated.id, aiId]) {
         await letToastsGo(adminPage);
         await adminPage.getByTestId(`admin-theme-feature-${id}`).click();
@@ -239,11 +243,30 @@ test.describe('주제', () => {
       await expect.poll(order).toEqual([aiId, dated.id]);
       expect(await featuredAmong(request, ours)).toEqual([aiId, dated.id]);
 
+      // The home shows both chips in this order even though /themes puts the undated one last.
+      const homeHtml = await (await request.get('/')).text();
+      const chipId = (id: string) => `home-theme-chip-${id}`;
+      const aiChipAt = homeHtml.indexOf(`data-testid="${chipId(aiId)}"`);
+      expect(aiChipAt).toBeGreaterThan(-1);
+      expect(homeHtml.indexOf(`data-testid="${chipId(dated.id)}"`)).toBeGreaterThan(aiChipAt);
+      await page.goto('/');
+      const home = page.getByTestId('home-themes');
+      await expect(home.getByRole('heading', { level: 2 })).toHaveText(copy.homeThemesFeatured);
+      const chip = home.getByTestId(chipId(aiId));
+      await expect(chip).toHaveText(name);
+      await expect(chip).toHaveAttribute('href', `/themes/${slug}`);
+      await chip.click();
+      await expect(page).toHaveURL(new RegExp(`/themes/${slug}$`));
+      await expect(page.getByTestId('theme-name')).toHaveText(name);
+
       // --- 추천에서 빼기: the public read leaves it out.
       await letToastsGo(adminPage);
       await card.getByTestId(`admin-featured-theme-remove-${aiId}`).click();
       await expect(card.getByTestId(`admin-featured-theme-${aiId}`)).toHaveCount(0);
       expect(await featuredAmong(request, ours)).toEqual([dated.id]);
+      await page.goto('/');
+      await expect(home.getByTestId(chipId(dated.id))).toBeVisible();
+      await expect(chip).toHaveCount(0);
       await expect(adminPage.getByTestId(`admin-theme-feature-${aiId}`)).toBeVisible();
     } finally {
       await adminContext.close();

@@ -90,9 +90,8 @@ export type SharedSection =
  *   name and publish time in the reader's zone, under the one fixed line 82-8 gives, or a notice
  *   that there are none. Public (ADR-0061 decision 1, item 18), so it is in the server's HTML.
  *   Never on the chart (82-4).
- * - `related`: 관련 시장 (#65, ADR-0068), the last of N02 §4's list at both widths — the markets an
- *   admin linked to this one, as the home's cards in 추천 order, or a notice that there are none
- *   (ADR-0061 decision 1, item 19). Public (item 18), so it is in the server's HTML.
+ * - `related`: up to three public suggestions, open markets first (ADR-0215 D4). The server
+ *   renders the section last at both widths and omits it for an empty result.
  */
 export type DetailSection = SharedSection | CopiedSection;
 

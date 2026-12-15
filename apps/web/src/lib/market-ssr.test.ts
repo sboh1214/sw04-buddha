@@ -23,6 +23,7 @@ import { getQueryClient } from './query-client';
 const MARKET_ID = '1f2e3d4c-0000-4000-8000-000000000000';
 
 const market: Market = {
+  representativeTheme: null,
   id: MARKET_ID,
   slug: 'first-snow',
   title: 'first snow',
@@ -159,23 +160,22 @@ describe('seedMarketDetail', () => {
   });
 });
 
-describe('prefetchRelatedMarkets (#65, ADR-0068)', () => {
+describe('prefetchRelatedMarkets (#445)', () => {
   const relatedCard = { ...market, id: '2a3b4c5d-0000-4000-8000-000000000000', slug: 'other' };
 
-  it('dehydrates the first page under the key the section reads, asked with no cursor', async () => {
-    // The app's own server client (`isServer` is true here), with the defaults the page gets.
+  it('dehydrates the suggestions as a single page under the key the section reads', async () => {
     const queryClient = getQueryClient();
-    const asked: (string | undefined)[] = [];
-    await prefetchRelatedMarkets(queryClient, MARKET_ID.toUpperCase(), (id, cursor) => {
-      asked.push(id, cursor);
-      return Promise.resolve<MarketPage>({ items: [relatedCard], nextCursor: 'cursor-0' });
+    const asked: string[] = [];
+    await prefetchRelatedMarkets(queryClient, MARKET_ID.toUpperCase(), (id) => {
+      asked.push(id);
+      return Promise.resolve<MarketPage>({ items: [relatedCard], nextCursor: null });
     });
 
-    expect(asked).toEqual([MARKET_ID.toUpperCase(), undefined]);
+    expect(asked).toEqual([MARKET_ID.toUpperCase()]);
     const [query] = dehydratePublic(queryClient).queries;
     expect(query?.queryKey).toEqual(relatedMarketsKey(MARKET_ID));
     expect(query?.state.data).toEqual({
-      pages: [{ items: [relatedCard], nextCursor: 'cursor-0' }],
+      pages: [{ items: [relatedCard], nextCursor: null }],
       pageParams: [undefined],
     });
   });

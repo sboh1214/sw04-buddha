@@ -93,7 +93,12 @@ import {
 } from '@/lib/notifications';
 import { restartQueries, setResnapshotOwed } from '@/lib/query-client';
 import { handleMarketStats } from '@/lib/market-stats-event';
-import { refreshThemeResultsOnStatus } from '@/lib/themes';
+import {
+  HOME_THEMES_KEY,
+  THEME_DETAIL_KEY,
+  refreshThemeCountsOnStatus,
+  refreshThemeResultsOnStatus,
+} from '@/lib/themes';
 import { refreshRelatedMarketsOnStatus } from '@/lib/related-markets';
 import { type CachedSeries, appendTick } from '@/lib/ticks';
 
@@ -193,6 +198,8 @@ const SETTLEMENT_RESTART_MS = 50;
 const SNAPSHOT_KEYS = [
   MARKET_KEY,
   MARKETS_KEY,
+  THEME_DETAIL_KEY,
+  HOME_THEMES_KEY,
   TICKS_KEY,
   MARKET_FILLS_KEY,
   MARKET_BOOK_KEY,
@@ -461,6 +468,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     // The account's 정산 기록 on a settling `user:position`: one restart per payout, per
     // connection like the windows above (`TrailingGate`, #34, ADR-0145 결정 3-10).
     const settlementRestart = new TrailingGate(SETTLEMENT_RESTART_MS);
+    const themeRefresh = new TrailingGate(MARKET_RESTART_MS);
+    const suggestionRefresh = new TrailingGate(MARKET_RESTART_MS);
 
     /**
      * PLAN 8's "클라이언트 재연결 시 스냅샷 재요청", once per gap rather than once per event.
@@ -991,9 +1000,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // again (`refetchType` 'active'), so it costs a request where a theme page is open and
         // nowhere else.
         void refreshThemeResultsOnStatus(queryClient, event.status);
-        // And the details' 관련 시장 lists on 지급 완료 (#144, ADR-0165 T12): a confirmed 판정 오류 사건
-        // republishes the settled status unchanged, and a corrected 무효 leaves or joins them.
-        void refreshRelatedMarketsOnStatus(queryClient, event.status);
+        refreshThemeCountsOnStatus(queryClient, event.status, themeRefresh);
+        // Suggestions rank open markets first and omit cancelled or void results.
+        // A status change can bring a different card into the first three (#445).
+        suggestionRefresh.arm(() => {
+          void refreshRelatedMarketsOnStatus(queryClient);
+        });
         // The first kind once more: the member's own 판정 이의 on this market (#175, ADR-0104) — a
         // 기각 or 수용 republishes this event unchanged, and no event carries the decision or its
         // reason. Only an open submission screen asks again (`refreshMyMarketDisputeOnStatus`).
@@ -1229,6 +1241,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       sellablePending = null;
       sellableRotation.clear();
       settlementRestart.cancel();
+      themeRefresh.cancel();
+      suggestionRefresh.cancel();
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [identity, queryClient]);

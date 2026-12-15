@@ -1,18 +1,14 @@
 import { hashKey } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
-import type { ThemeSummary } from './api';
 import { MARKETS_KEY, dehydratePublic, isPrivateQueryKey, relatedMarketsKey } from './market-keys';
 import { getQueryClient } from './query-client';
 import {
   HOME_THEMES_KEY,
-  HOME_THEMES_LIMIT,
   THEMES_KEY,
   THEME_LIST_KEY,
   THEME_STATUS_LABEL,
   formatThemePeriod,
-  homeThemesQuery,
-  homeThemesRow,
   linkedTextParts,
   marketThemesKey,
   prefetchHomeThemes,
@@ -70,45 +66,11 @@ describe('theme requests', () => {
     expect(themePageQuery('c')).toEqual({ cursor: 'c' });
   });
 
-  it('asks the home for the first few published themes, of every status', () => {
-    expect(homeThemesQuery()).toEqual({ limit: HOME_THEMES_LIMIT });
-    expect(HOME_THEMES_LIMIT).toBe(6);
-  });
-
   it('shows the home row on 전체 only: not under a category, not in the 관심 시장 view', () => {
     expect(showsHomeThemes({ sort: 'recommended' })).toBe(true);
     expect(showsHomeThemes({ sort: 'newest' })).toBe(true);
     expect(showsHomeThemes({ sort: 'recommended', category: 'economy' })).toBe(false);
     expect(showsHomeThemes({ watchlist: true, sort: 'watched' })).toBe(false);
-  });
-});
-
-describe('homeThemesRow (owner decision 2026-10-19, second round)', () => {
-  const theme = (id: string, status: ThemeSummary['status']): ThemeSummary => ({
-    id,
-    slug: `theme-${id}`,
-    name: `테마 ${id}`,
-    startDate: '2026-10-20',
-    endDate: '2026-11-03',
-    status,
-  });
-
-  it('shows the ongoing themes, and no upcoming one beside them', () => {
-    const page = [theme('a', 'ongoing'), theme('b', 'ongoing'), theme('c', 'upcoming')];
-    expect(homeThemesRow(page)).toEqual({ status: 'ongoing', themes: page.slice(0, 2) });
-  });
-
-  it('shows the upcoming themes when none is ongoing, and no ended one beside them', () => {
-    const page = [theme('a', 'upcoming'), theme('b', 'ended')];
-    expect(homeThemesRow(page)).toEqual({ status: 'upcoming', themes: page.slice(0, 1) });
-  });
-
-  it('keeps the row, with no card, while every public theme has ended — 모든 테마 stays', () => {
-    expect(homeThemesRow([theme('a', 'ended')])).toEqual({ status: null, themes: [] });
-  });
-
-  it('has no row at all only when no theme is public', () => {
-    expect(homeThemesRow([])).toBeNull();
   });
 });
 

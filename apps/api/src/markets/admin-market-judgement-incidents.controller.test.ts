@@ -733,9 +733,17 @@ describe.skipIf(!hasTestInfra)('admin market judgement incidents (integration)',
     const related = async () => {
       const res = await get(`/api/v1/markets/${base.id}/related?limit=50`);
       expect(res.statusCode, res.body).toBe(200);
-      return data<MarketSummary[]>(res)
+      const ids = data<MarketSummary[]>(res)
         .map((row) => row.id)
         .sort();
+      const suggestions = await get(`/api/v1/markets/${base.id}/suggestions`);
+      expect(suggestions.statusCode, suggestions.body).toBe(200);
+      expect(
+        data<{ items: MarketSummary[] }>(suggestions)
+          .items.map((row) => row.id)
+          .sort(),
+      ).toEqual(ids);
+      return ids;
     };
     const results = async () => {
       const res = await get(`/api/v1/themes/${theme.id}/results?limit=50`);

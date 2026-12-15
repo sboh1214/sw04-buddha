@@ -26,6 +26,7 @@ const THIRD = 'third';
 const SUBMITTED_AT = '2026-11-01T01:00:00.000Z';
 
 const base: AdminMarket = {
+  representativeTheme: null,
   id: ID,
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',

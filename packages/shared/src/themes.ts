@@ -230,6 +230,8 @@ export type ThemeNotice = z.infer<typeof themeNoticeSchema>;
 export const themeSchema = z
   .object({
     ...themeSummaryFields,
+    /** All public members, including later pages. Draft and review markets stay private. */
+    publicMarketCount: z.number().int().min(0),
     intro: z.string(),
     notices: z.array(themeNoticeSchema),
   })

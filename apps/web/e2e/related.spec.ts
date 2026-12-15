@@ -8,6 +8,7 @@ import {
   expect,
   expectYellowWarning,
   freshTag,
+  pauseMarket,
   REALTIME_BUDGET_MS,
   signIn,
   subscribed,
@@ -15,22 +16,9 @@ import {
 } from './helpers';
 
 /**
- * 관련 시장 (#65, ADR-0068; owner decisions in ADR-0061 decision 1, items 18·19, and decision 3,
- * the #65 rows, and ADR-0068's of 2026-10-17): an admin links two markets on the admin detail, and
- * each market's detail then shows the other as the home's card, in the 관련 시장 section after 토론 — its
- * heading over the home's grid, with no card around it — two-way, public, in the server's HTML.
- * The admin's list names who linked each market by nickname. Unlinking takes both away again, and
- * the section stays with its empty notice. The cards are live like the home's: a status change of
- * a related market reaches the detail that lists it without a reload.
- *
- * Which statuses are shown (never a cancelled market or one whose result is 무효, never a draft
- * or one in review — ADR-0093 decision 3, the #174 row) and the 추천 order are the API's
- * integration tests' (related-markets.controller.test.ts): no spec here sets up a cancelled market
- * (cancel.spec.ts and pause.spec.ts drive the paths to CANCELLED, #20), a 무효 judgement (#152) is
- * never approved here — a confirmed 무효 stays 지급 중 until #126 pays it (ADR-0103), on an e2e
- * database kept between runs — and the order needs fills on the markets it ranks, which no spec
- * here makes (orders.spec.ts trades on its own markets, #119; `closeMarket` trades the helper
- * members' one pair, but only on the market it closes, #20).
+ * Representative themes take precedence in the public suggestions section (#445).
+ * The operator's two-way links stay available for markets without a representative.
+ * The API tests cover exclusions and ranking tie-breakers.
  */
 
 const related = (page: Page) => page.getByTestId('market-related');
@@ -62,7 +50,97 @@ async function expectBelow(page: Page, upper: string, lower: string): Promise<vo
 }
 
 test.describe('관련 시장', () => {
-  test('관리자가 두 시장을 연결하면 서로의 상세에 카드로 보이고, 해제하면 빈 안내만 남는다', async ({
+  test('공개 대표 주제로 이동하고, 자기 자신을 뺀 세 시장 중 거래가 멈춘 자리를 거래 중인 시장이 채운다', async ({
+    admin,
+    page,
+    request,
+  }) => {
+    const hub = await createOpenMarket(admin);
+    const peers = [];
+    for (let i = 0; i < 4; i++) peers.push(await createOpenMarket(admin));
+    await linkThroughApi(admin, hub.id, peers[0]!.id);
+    const expectedAccountId = await accountIdOf(admin);
+    const slug = `e2e-suggestions-${freshTag()}`;
+    const name = `대표주제${'긴이름'.repeat(12)}`;
+    const created = await admin.post('/api/v1/admin/themes', {
+      data: { expectedAccountId, slug, name, intro: '거래 중인 시장을 먼저 표시합니다.' },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const theme = ((await created.json()) as { data: { id: string } }).data;
+    const path = `/api/v1/admin/themes/${theme.id}`;
+    const add = async (marketId: string) => {
+      const res = await admin.post(`${path}/markets`, { data: { marketId, expectedAccountId } });
+      expect(res.ok(), await res.text()).toBe(true);
+    };
+    const detail = `/markets/${hub.slug}`;
+    try {
+      await add(hub.id);
+      const published = await admin.post(`${path}/publish`, { data: { expectedAccountId } });
+      expect(published.ok(), await published.text()).toBe(true);
+      // The stored operator link never fills a public representative with no peers.
+      const alone = await (await request.get(detail)).text();
+      expect(alone).toContain('data-testid="market-detail-representative-theme"');
+      expect(alone).not.toContain('data-testid="market-related"');
+      for (const peer of peers) await add(peer.id);
+
+      const html = await (await request.get(detail)).text();
+      const ids = [...html.matchAll(/data-testid="market-card-([0-9a-f-]{36})"/g)].map(
+        (match) => match[1]!,
+      );
+      expect(ids).toHaveLength(3);
+      expect(new Set(ids).size).toBe(3);
+      expect(ids).not.toContain(hub.id);
+      expect(html).toContain(`data-testid="market-theme-${theme.id}"`);
+      expect(html.indexOf('data-testid="market-detail-category"')).toBeLessThan(
+        html.indexOf('data-testid="market-detail-representative-theme"'),
+      );
+      const joined = subscribed(page, ids[0]!);
+      await page.goto(detail);
+      await joined;
+      const label = `${copy.marketRepresentativeTheme} ${name}`;
+      const headerLink = page.getByTestId('market-detail-representative-theme');
+      await expect(headerLink).toHaveAccessibleName(label);
+      await expect(headerLink).toHaveAttribute('href', `/themes/${slug}`);
+      await expect(page.getByTestId('market-detail-category')).toHaveAttribute(
+        'href',
+        /\?category=/,
+      );
+      await expect(page.getByTestId(`market-theme-${theme.id}`)).toHaveAttribute(
+        'href',
+        `/themes/${slug}`,
+      );
+      await expect(related(page).getByRole('article')).toHaveCount(3);
+      await expect(related(page).getByTestId('markets-more')).toHaveCount(0);
+      await expect(card(page, hub.id)).toHaveCount(0);
+      await expectBelow(page, 'market-news', 'market-related');
+      if (await page.getByTestId('order-entry-bar').isVisible()) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await expectBelow(page, 'market-related', 'order-entry-bar');
+      }
+      const width = await page.evaluate(() => ({
+        client: document.documentElement.clientWidth,
+        scroll: document.documentElement.scrollWidth,
+      }));
+      expect(width.scroll).toBeLessThanOrEqual(width.client);
+
+      const replacement = peers.find(({ id }) => !ids.includes(id))!;
+      await pauseMarket(admin, ids[0]!);
+      await expect(card(page, replacement.id)).toBeVisible();
+      await expect(card(page, ids[0]!)).toHaveCount(0);
+      await expect(related(page).getByRole('article')).toHaveCount(3);
+      const tile = card(page, replacement.id);
+      await expect(tile.getByRole('link', { name: replacement.title })).toHaveAttribute(
+        'href',
+        `/markets/${replacement.slug}`,
+      );
+      await tile.getByRole('link', { name: label }).click();
+      await expect(page).toHaveURL(`/themes/${slug}`);
+    } finally {
+      await admin.post(`${path}/unpublish`, { data: { expectedAccountId } });
+    }
+  });
+
+  test('주제가 없는 두 시장을 연결하면 서로의 상세에 카드로 보이고 해제하면 영역이 사라진다', async ({
     admin,
     browser,
     page,
@@ -74,25 +152,11 @@ test.describe('관련 시장', () => {
     const b = await createOpenMarket(admin, { group });
     const adminNickname = await nicknameOf(admin);
 
-    // --- before: the section is there, last, with its notice (ADR-0061 decision 1, item 19),
-    // in the server's HTML too — it is public (item 18).
     const before = await (await request.get(`/markets/${a.slug}`)).text();
-    expect(before).toContain('data-testid="market-related"');
-    expect(before).toMatch(new RegExp(`<h2[^>]*>${copy.marketRelated}</h2>`));
-    expect(before).toContain(copy.marketRelatedEmpty);
+    expect(before).not.toContain('data-testid="market-related"');
+    expect(before).not.toContain(copy.marketRelatedEmpty);
     await page.goto(`/markets/${a.slug}`);
-    await expect(related(page).getByRole('heading', { level: 2 })).toHaveText(copy.marketRelated);
-    await expect(related(page).getByTestId('markets-empty')).toHaveText(copy.marketRelatedEmpty);
-    await expectBelow(page, 'market-discussion', 'market-related');
-    // No card around the section (owner decision 2026-10-17): the heading and the grid stand on
-    // the page, where the sections that hold no cards of their own are cards with a border — 호가창
-    // is one, and so is 관련 소식 (#82, ADR-0184), right above it at its default place P2 (checked
-    // below; ADR-0184 결정 7 lists this check among those a P1 or P3 move changes). 토론 holds the
-    // post cards and has no card around it either since #47 (ADR-0075).
-    await expect(related(page)).toHaveCSS('border-top-width', '0px');
-    await expect(page.getByTestId('market-order-book')).not.toHaveCSS('border-top-width', '0px');
-    await expect(page.getByTestId('market-discussion')).toHaveCSS('border-top-width', '0px');
-    await expectBelow(page, 'market-news', 'market-related');
+    await expect(related(page)).toHaveCount(0);
 
     // --- the admin links B from A's admin detail, found by title.
     const adminContext = await browser.newContext();
@@ -123,10 +187,17 @@ test.describe('관련 시장', () => {
       // --- A's detail lists B, and B's lists A: two-way. In the HTML every visitor gets.
       const linkedHtml = await (await request.get(`/markets/${a.slug}`)).text();
       expect(linkedHtml).toContain(`data-testid="market-card-${b.id}"`);
+      expect(linkedHtml).toMatch(new RegExp(`<h2[^>]*>${copy.marketRelated}</h2>`));
       expect(linkedHtml).toContain(b.title);
       expect(linkedHtml).not.toContain(copy.marketRelatedEmpty);
       await page.goto(`/markets/${a.slug}`);
       await expect(card(page, b.id)).toBeVisible();
+      await expect(related(page).getByRole('heading', { level: 2 })).toHaveText(copy.marketRelated);
+      await expectBelow(page, 'market-discussion', 'market-related');
+      await expectBelow(page, 'market-news', 'market-related');
+      await expect(related(page)).toHaveCSS('border-top-width', '0px');
+      await expect(page.getByTestId('market-order-book')).not.toHaveCSS('border-top-width', '0px');
+      await expect(page.getByTestId('market-discussion')).toHaveCSS('border-top-width', '0px');
       await expect(card(page, b.id).getByRole('link', { name: b.title })).toHaveAttribute(
         'href',
         `/markets/${b.slug}`,
@@ -152,11 +223,10 @@ test.describe('관련 시장', () => {
       await adminContext.close();
     }
 
-    // Both details are back to the notice; the section stays.
+    // The last suggestion and its section disappear together on both details.
     for (const slug of [a.slug, b.slug]) {
       await page.goto(`/markets/${slug}`);
-      await expect(related(page).getByTestId('markets-empty')).toHaveText(copy.marketRelatedEmpty);
-      await expect(related(page).getByRole('article')).toHaveCount(0);
+      await expect(related(page)).toHaveCount(0);
     }
   });
 

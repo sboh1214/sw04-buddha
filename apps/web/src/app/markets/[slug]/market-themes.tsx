@@ -9,7 +9,7 @@ import { THEME_LINK_SEPARATOR, THEME_STATUS_LABEL, themeLinkLabel, themePath } f
 
 /**
  * The themes this market is in (ADR-0069 decision 4, '시장 상세의 소속 묶음 링크'): one line at the
- * end of 요약, '테마' and a tag per published theme that opens its page, in the public list's order
+ * end of 요약, '주제' and a tag per published theme that opens its page, in the public list's order
  * (진행 중 → 예정 → 종료). Each tag says the theme's status after its name, `노벨상 주간 · 진행 중`,
  * and an ended theme is linked too (owner decision 2026-10-19, second round: `themeLinkLabel`).
  * The place is this PR's (ADR-0088): the market's own facts stay where ADR-0067 put them, and the
@@ -25,12 +25,12 @@ export function MarketThemes({ marketId }: { marketId: string }) {
   const rows = themes.data ?? [];
   if (rows.length === 0) return null;
   return (
-    <HStack gap="2" flexWrap="wrap" data-testid="market-themes">
+    <HStack gap="2" minW="0" flexWrap="wrap" data-testid="market-themes">
       <Text fontSize="sm" color="fg.muted">
         {copy.marketThemes}
       </Text>
       {rows.map((theme) => (
-        <Tag.Root key={theme.id} size="md" variant="outline" asChild>
+        <Tag.Root key={theme.id} size="md" variant="outline" minW="0" maxW="100%" asChild>
           {/* The name may be cut to one line (a tag's label is); the status never is, so it is a
               run of its own beside it, in the label's text style — the md tag sets its size on the
               label alone, and the run would otherwise inherit the page's 16px beside a 12px name.
@@ -40,7 +40,9 @@ export function MarketThemes({ marketId }: { marketId: string }) {
             aria-label={themeLinkLabel(theme)}
             data-testid={`market-theme-${theme.id}`}
           >
-            <Tag.Label data-testid={`market-theme-name-${theme.id}`}>{theme.name}</Tag.Label>
+            <Tag.Label minW="0" truncate data-testid={`market-theme-name-${theme.id}`}>
+              {theme.name}
+            </Tag.Label>
             <Text
               as="span"
               textStyle="xs"
