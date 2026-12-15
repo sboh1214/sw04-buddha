@@ -156,6 +156,10 @@ describe.skipIf(!hasTestDb())('source incident scan (#450)', () => {
     expect(await scan()).toBe(1);
     await failures(sourceId, 26);
     expect(await scan()).toBe(0);
+    // A skipped request or missing key cannot prove that a failing feed recovered.
+    await run(sourceId, 25, 'disabled');
+    await failures(sourceId, 24, 23, 22);
+    expect(await scan()).toBe(0);
     await run(sourceId, 20, 'succeeded', await item(sourceId, 'new'));
     expect(await scan()).toBe(0);
     await failures(sourceId, 15, 10, 5);
@@ -163,6 +167,36 @@ describe.skipIf(!hasTestDb())('source incident scan (#450)', () => {
     const entries = await alerts();
     expect(entries.map((a) => a.params)).toEqual(Array(2).fill({ sourceId, reason: 'failures' }));
     expect(new Set(entries.map((a) => a.eventKey)).size).toBe(2);
+  });
+
+  it('never rearms the same three failures when a preceding success commits late', async () => {
+    const sourceId = await source('late-before-failures', { updatedAt: ago(55) });
+    await createUser(t.db, { role: 'admin' });
+    await t.db.transaction(async (tx) => {
+      await tx.insert(collectionRuns).values({
+        sourceId,
+        origin: 'source',
+        status: 'succeeded',
+        itemCount: 0,
+        createdAt: ago(45),
+      });
+      await failures(sourceId, 42, 39, 36);
+      expect(await scan()).toBe(1);
+    });
+    const [first] = await alerts();
+    expect(first?.params).toEqual({ sourceId, reason: 'failures' });
+    expect(await scan()).toBe(0);
+    await failures(sourceId, 33, 30, 27);
+    expect(await scan()).toBe(0);
+    expect(await alerts()).toEqual([first]);
+    expect(await t.db.select().from(adminAlertDeliveries)).toHaveLength(1);
+
+    // Only a break after the reported failures starts another incident.
+    await run(sourceId, 24, 'succeeded');
+    await failures(sourceId, 21, 18, 15);
+    expect((await Promise.all([scan(), scan()])).sort()).toEqual([0, 1]);
+    expect(await alerts()).toHaveLength(2);
+    expect(await t.db.select().from(adminAlertDeliveries)).toHaveLength(2);
   });
 
   it('keeps a failure incident open across the stale deadline and unchanged successful replays', async () => {

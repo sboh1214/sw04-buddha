@@ -8,6 +8,7 @@ import {
 } from '@buddha/shared';
 import type { Route } from 'next';
 import { copy } from '@/copy';
+import { issueDetailPath } from './admin-issues';
 import { adminMarketPath } from './admin-operations';
 import { type AdminAlert, type AdminAlertDelivery } from './api';
 import { marketReviewScreenPath } from './market-review';
@@ -87,6 +88,7 @@ export function operationsAlert({
     case 'generation_failed':
     case 'generation_refused': {
       const task = generationTask(params.kind);
+      const issueId = params.kind === 'draft' && uuidSchema.safeParse(params.issueId).data;
       if (task)
         lines.push(
           params.urgent === true ? `${copy.adminAlertsUrgent} · ${task.label}` : task.label,
@@ -103,7 +105,9 @@ export function operationsAlert({
             ? copy.adminAlertsGenerationFailed
             : copy.adminAlertsGenerationRefused,
         lines,
-        link: task?.link ?? null,
+        link: issueId
+          ? { href: issueDetailPath(issueId), label: copy.adminNavIssues }
+          : (task?.link ?? null),
       };
     }
     case 'claude_budget_limit': {

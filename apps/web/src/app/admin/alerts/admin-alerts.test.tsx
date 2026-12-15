@@ -113,6 +113,7 @@ describe('operations alerts (#450)', () => {
       title: byTestId(html, 'admin-alert-type')?.text,
       details: byTestId(html, 'admin-alert-params')?.text,
       href: byTestId(html, 'admin-alert-operation-link')?.attributes.href,
+      drafts: byTestId(html, 'admin-alert-drafts-link')?.attributes.href,
     };
   }
 
@@ -132,6 +133,15 @@ describe('operations alerts (#450)', () => {
     expect(refused.title).toBe('Claude 응답 거절');
     expect(refused.details).toBe(task);
     expect(refused.href).toBe(href);
+  });
+
+  it('links a draft alert to the exact issue only for a valid issue ID', () => {
+    const issueId = '2b46aa85-aead-4ed3-84c1-757350d25e6d';
+    for (const type of ['generation_failed', 'generation_refused'] as const) {
+      expect(inbox(type, { kind: 'draft', issueId }).href).toBe('/admin/issues/' + issueId);
+      expect(inbox(type, { kind: 'draft', issueId: '../other' }).href).toBe('/admin/issues');
+      expect(inbox(type, { kind: 'classification', issueId }).href).toBe('/admin/issues');
+    }
   });
 
   it('does not infer refusal from a malformed provider response or accept raw errors', () => {
@@ -264,6 +274,7 @@ describe('operations alerts (#450)', () => {
       expect(digest.details).toContain('미검토 초안 0건');
       expect(digest.details).toContain('검수 대기 1,234건');
       expect(digest.href).toBe('/admin/markets/reviews');
+      expect(digest.drafts).toBe('/admin/markets?status=draft');
       expect(
         inbox('operations_digest', {
           slot: 'private-note',
