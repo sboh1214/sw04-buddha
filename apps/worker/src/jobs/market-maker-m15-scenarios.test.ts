@@ -12,6 +12,7 @@ import {
   marketMakerTrialCandidates,
   readAdminTreasurySnapshot,
   readMarketMakerMetrics,
+  readMarketMakerMetricsOverview,
   readMarketMakerRiskSnapshot,
   readMarketMakerRuntime,
   requestMarketMakerRefresh,
@@ -24,8 +25,10 @@ import {
   cancelTestOrder,
   checkMarketStats,
   checkOrderInvariants,
+  closeMarketEarly,
   connectTestDb,
   createOpenedMarket,
+  createProvisionalMarket,
   createScheduledMarket,
   createUser,
   fundTestTreasury,
@@ -33,6 +36,7 @@ import {
   ledgerSupply,
   openOrderIntake,
   placeTestOrder,
+  resolveMarketNow,
   setReleaseSetting,
   tradeOnce,
   type TestDb,
@@ -45,6 +49,8 @@ import type { EnqueueMarketMaker } from '../market-maker-jobs.js';
 import type { Publish } from '../realtime.js';
 import { createCheckTick } from '../tick/check-tick.js';
 import { createCheckTickChecks } from '../tick/checks.js';
+import { finalizeMarket } from './market-finalize.js';
+import { recallMarketMaker } from './market-maker-recall.js';
 import { refreshMarketMaker } from './market-maker.js';
 
 const settings = {
@@ -72,7 +78,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
     await t?.close();
   });
 
-  async function scenario(count: 1 | 3) {
+  async function scenario(count: 1 | 3, { reservation = 30_000, budget = 30_000 } = {}) {
     await t.reset();
     const { db } = t;
     const adminId = (await createUser(db, { role: 'admin' })).user.id;
@@ -89,8 +95,8 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       use_planned_risk: true,
       max_funded_markets: count,
       max_allocated_coin: 120_000,
-      max_reserved_loss_coin: 30_000,
-      loss_budget_coin: 30_000,
+      max_reserved_loss_coin: reservation,
+      loss_budget_coin: budget,
       protection_window_seconds: 60,
       protection_min_qty: 30,
       protection_bias_bp: 8000,
@@ -129,6 +135,26 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       return state;
     };
     const bot = (await snapshot(ids[0]!)).ownerId;
+    // A settled and recalled market no longer occupies an allocation or a
+    // reservation. Its realized loss still counts against the cumulative budget.
+    const recalled = new Set<string>();
+    let realized = 0n;
+    async function settleYesLoss(marketId: string, loss: bigint) {
+      await closeMarketEarly(db, marketId, { humanFill: false, pause: { reason: 'early_result' } });
+      await createProvisionalMarket(db, { marketId, result: 'NO', disputeWindowMinutes: 1 });
+      await resolveMarketNow(db, marketId);
+      expect(await finalizeMarket(db, marketId, publish, logger)).toMatchObject({
+        outcome: 'settled',
+      });
+      expect(await recallMarketMaker(db, marketId, logger)).toMatchObject({
+        outcome: 'recalled',
+        amountCoin: String(settings.budgetCoin - loss),
+      });
+      recalled.add(marketId);
+      realized += loss;
+      await checkpoint();
+    }
+
     // Sample at committed order/worker boundaries. Held loss is the worst
     // outcome of current inventory, reserved loss additionally covers live
     // orders. Sum across markets before taking the peak, never sum the peaks.
@@ -136,6 +162,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       let reserved = 0n,
         held = 0n;
       for (const id of ids) {
+        if (recalled.has(id)) continue;
         const { book, liveOrders } = await snapshot(id);
         const risk = botRisk(book, liveOrders, limits, CONTRACT_TERMS);
         expect(risk.reservedWorstLoss).toBeLessThanOrEqual(settings.maxLossCoin);
@@ -150,11 +177,42 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
           expect(side.decreasing).toBeLessThanOrEqual(100);
         }
       }
-      expect(reserved).toBeLessThanOrEqual(30_000n);
+      const active = ids.length - recalled.size;
+      const spent = reserved + realized;
+      expect(reserved).toBeLessThanOrEqual(BigInt(reservation));
+      expect(spent).toBeLessThanOrEqual(BigInt(budget));
+      const overview = await db.transaction((tx) => readMarketMakerMetricsOverview(tx), {
+        isolationLevel: 'repeatable read',
+        accessMode: 'read only',
+      });
+      // The overview's historic subtotal retains the recalled market. The
+      // four admission counters are distinct and use different scopes.
+      expect(overview).toMatchObject({
+        complete: true,
+        totals: { worstLossCoin: String(held + realized), reservedWorstLossCoin: String(spent) },
+        limits: {
+          fundedMarkets: { used: String(active), cap: String(count), complete: true },
+          allocatedCoin: {
+            used: String(BigInt(active) * settings.budgetCoin),
+            cap: '120000',
+            complete: true,
+          },
+          reservedLossCoin: { used: String(reserved), cap: String(reservation), complete: true },
+          lossBudgetCoin: {
+            used: String(spent),
+            cap: String(budget),
+            complete: true,
+            realizedCoin: String(realized),
+            reservedCoin: String(reserved),
+            stopped: spent === BigInt(budget),
+          },
+        },
+      });
       if (reserved > observed.maxReserved) observed.maxReserved = reserved;
       if (held > observed.maxHeld) observed.maxHeld = held;
       expect(await checkOrderInvariants(db)).toEqual([]);
       expect(await ledgerSupply(db)).toEqual(supply);
+      return { reserved, realized };
     }
     async function refresh(id: string) {
       await db.transaction((tx) => requestMarketMakerRefresh(tx, id));
@@ -193,7 +251,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
         limitPriceCoin: price,
       });
       if (quote.kind !== 'placed') throw new Error(quote.kind);
-      expect(quote.order.status).toBe('open');
+      expect(quote.order).toMatchObject({ status: 'open', qty, filledQty: 0 });
       await checkpoint();
       return quote.order.id;
     }
@@ -209,7 +267,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       expect(await readAdminTreasurySnapshot(db)).toMatchObject({
         status: 'ready',
         issuedCoin: String(issued),
-        availableCoin: '10000',
+        availableCoin: String(10_000n + BigInt(recalled.size) * settings.budgetCoin - realized),
       });
       for (const id of ids) {
         const audit = await db.transaction((tx) =>
@@ -240,6 +298,7 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       bot,
       ids,
       refresh,
+      settleYesLoss,
       take,
       bid,
       checkpoint,
@@ -250,6 +309,41 @@ describe.skipIf(!hasTestDb())('M15 protection and funding boundaries (#430)', ()
       enqueue,
     };
   }
+
+  // Lower each ceiling in isolation so 11 contracts are locally safe, but
+  // would put the three markets 50 Coin over that one global limit.
+  it.each(['reservation', 'budget'] as const)(
+    'rejects a third quote over a binding %s ceiling and accepts the exact remainder',
+    async (ceiling) => {
+      const s = await scenario(3, { [ceiling]: 2500 });
+      const [first, second, third] = s.ids as [string, string, string];
+      await s.bid(first, 'YES', 20, 50);
+      await s.bid(second, 'YES', 20, 50);
+      if (ceiling === 'budget') {
+        await s.take(first, 'NO', 20);
+        await s.settleYesLoss(first, 1000n);
+      }
+      expect(
+        await placeTestOrder(s.db, {
+          marketId: third,
+          ownerId: s.bot,
+          outcome: 'YES',
+          qty: 11,
+          limitPriceCoin: 50,
+        }),
+      ).toEqual({ kind: 'bot_risk_rejected', reason: 'loss_limit' });
+      expect((await s.snapshot(third)).liveOrders).toEqual([]);
+      await s.checkpoint();
+      await s.bid(third, 'YES', 10, 50);
+      expect(await s.checkpoint()).toEqual(
+        ceiling === 'budget'
+          ? { reserved: 1500n, realized: 1000n }
+          : { reserved: 2500n, realized: 0n },
+      );
+      await s.finish();
+    },
+    30_000,
+  );
 
   it('one funded market enters protection at exactly 30 maker contracts and 80% bias', async () => {
     const s = await scenario(1);

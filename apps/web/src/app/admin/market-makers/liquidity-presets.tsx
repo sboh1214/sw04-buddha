@@ -48,6 +48,11 @@ function VersionFacts({ preset, preview = false }: { preset: LiquidityPreset; pr
         {CAP_FIELDS.decreaseQty} {settings.supplyCaps?.decreaseQty ?? copy.liquidityPresetUnset} ·{' '}
         {CAP_FIELDS.trialCap} {trialCapText(settings.trialCap)}
       </Text>
+      {!preset.standard && preset.createdBy && (
+        <Text>
+          {copy.adminReleaseSettingChangeActor} · {preset.createdBy}
+        </Text>
+      )}
       <Text whiteSpace="pre-wrap">
         {copy.liquidityPresetReason} · {preset.reason}
       </Text>
@@ -218,6 +223,7 @@ export function LiquidityPresets() {
   // Preserve the mounted editor while transport recovers. A refusal,
   // like a change of operator, permanently discards this request.
   if (denied && request) hold(null);
+  if (list.accountDenied) return <Text role="alert">{copy.adminOnly}</Text>;
   const standard = heads.find((row) => row.standard);
   return (
     <Card.Root id="liquidity-presets" data-testid="liquidity-presets">

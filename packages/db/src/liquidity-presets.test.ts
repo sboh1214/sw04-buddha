@@ -211,6 +211,68 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
     },
   );
 
+  it('rejects a malformed pre-upgrade default before materializing a standard', async () => {
+    // Simulate a pre-0125 value in a rolled-back owner transaction. A JSON
+    // string must not become an operational cap just because it can be cast.
+    await t.asOwner('BEGIN');
+    try {
+      await t.asOwner('ALTER TABLE release_settings DISABLE TRIGGER liquidity_standard_before');
+      await t.asOwner('ALTER TABLE release_settings DISABLE TRIGGER liquidity_standard_after');
+      await t.asOwner(
+        `INSERT INTO release_settings(key,status,value,updated_by,updated_at)
+        VALUES('market_maker.default_trial_cap','test',to_jsonb('5'::text),$1,clock_timestamp())`,
+        [adminId],
+      );
+      await expect(t.asOwner('SELECT sync_liquidity_standard()')).rejects.toMatchObject({
+        code: '23514',
+        message: 'invalid liquidity default: market_maker.default_trial_cap',
+      });
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await t.db.select().from(liquidityPresetVersions)).toEqual([]);
+  });
+
+  it('validates all nine original JSON values, even when the other supply cap is undecided', async () => {
+    for (const [key, value] of [
+      ['budget_coin', 10000],
+      ['budget_coin', '010'],
+      ['max_loss_coin', 5000],
+      ['max_loss_coin', '1000000000000001'],
+      ['b', '50.25'],
+      ['b', 0],
+      ['b', 1e-310],
+      ['b', 1e307],
+      ['levels', '3'],
+      ['levels', 9007199254740992],
+      ['quantity', '3'],
+      ['quantity', 1.25],
+      ['safety_ticks', '0'],
+      ['safety_ticks', -1],
+      ['supply_increase_cap', '20'],
+      ['supply_increase_cap', 0],
+      ['supply_decrease_cap', 1000001],
+      ['supply_decrease_cap', true],
+      ['trial_cap', '5'],
+      ['trial_cap', 5.1],
+    ] as const) {
+      await expect(decide(key, value), key + ' ' + String(value)).rejects.toMatchObject({
+        cause: { code: '23514', message: 'invalid liquidity default: market_maker.default_' + key },
+      });
+    }
+    expect(await t.db.select().from(liquidityPresetVersions)).toEqual([]);
+    await decide('budget_coin', '1000000000000000');
+    await decide('levels', Number.MAX_SAFE_INTEGER);
+    await decide('quantity', 1000000);
+    await decide('safety_ticks', 0);
+    expect((await listLiquidityPresets(t.db))[0]!.settings).toMatchObject({
+      budgetCoin: '1000000000000000',
+      levels: Number.MAX_SAFE_INTEGER,
+      quantity: 1000000,
+      safetyTicks: 0,
+    });
+  });
+
   it('captures all defaults, serializes different concurrent keys, and ignores unset terms when comparing', async () => {
     await Promise.all([decide('budget_coin', '10000'), decide('max_loss_coin', '5000')]);
     await decide('b', 50.25);
@@ -381,33 +443,85 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
     expect(await t.db.select().from(marketLiquidityVersions)).toEqual([]);
   });
 
+  const legacy = (
+    n: number,
+    patch: Partial<
+      Pick<
+        typeof marketLiquidityVersions.$inferInsert,
+        'm15Rules' | 'supplyIncreaseCap' | 'supplyDecreaseCap' | 'trialCap'
+      >
+    > = {},
+  ) =>
+    t.db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(marketLiquidityVersions)
+        .values({
+          marketId,
+          version: n,
+          ...core,
+          b: 60 + n,
+          m15Rules: true,
+          ...patch,
+          createdBy: adminId,
+          createdAt: new Date(),
+          reason,
+        })
+        .returning();
+      await tx
+        .update(markets)
+        .set({
+          currentLiquidityVersion: n,
+          contentVersion: sql`${markets.contentVersion}+1`,
+        })
+        .where(eq(markets.id, marketId));
+      return row;
+    });
+
+  it('copies current standard caps into legacy marked inserts and rejects partial or conflicting input', async () => {
+    await decide('trial_cap', 5);
+    await decide('supply_increase_cap', 20);
+    expect(await legacy(1)).toMatchObject({
+      presetId: standard,
+      presetVersion: 2,
+      trialCap: 5,
+      supplyIncreaseCap: null,
+      supplyDecreaseCap: null,
+    });
+    await decide('supply_decrease_cap', 100);
+    const rejected = {
+      cause: { code: '23514', message: 'marked versions copy the selected preset caps' },
+    };
+    await expect(legacy(2, { trialCap: 5 })).rejects.toMatchObject(rejected);
+    await expect(
+      legacy(2, { trialCap: 6, supplyIncreaseCap: 20, supplyDecreaseCap: 100 }),
+    ).rejects.toMatchObject(rejected);
+    expect(await legacy(2)).toMatchObject({
+      presetId: standard,
+      presetVersion: 3,
+      trialCap: 5,
+      supplyIncreaseCap: 20,
+      supplyDecreaseCap: 100,
+    });
+    await decide('trial_cap', null);
+    expect(await legacy(3)).toMatchObject({
+      presetId: standard,
+      presetVersion: 4,
+      trialCap: null,
+      supplyIncreaseCap: 20,
+      supplyDecreaseCap: 100,
+    });
+    expect(await legacy(4, { m15Rules: false })).toMatchObject({
+      presetId: standard,
+      presetVersion: 4,
+      trialCap: null,
+      supplyIncreaseCap: null,
+      supplyDecreaseCap: null,
+    });
+  });
+
   it('inherits custom pins and caps from legacy draft inserts but never silently upgrades them', async () => {
     const { id, version } = await create();
     await save(null, { id, version });
-    const legacy = (n: number) =>
-      t.db.transaction(async (tx) => {
-        const [row] = await tx
-          .insert(marketLiquidityVersions)
-          .values({
-            marketId,
-            version: n,
-            ...core,
-            b: 60 + n,
-            m15Rules: true,
-            createdBy: adminId,
-            createdAt: new Date(),
-            reason,
-          })
-          .returning();
-        await tx
-          .update(markets)
-          .set({
-            currentLiquidityVersion: n,
-            contentVersion: sql`${markets.contentVersion}+1`,
-          })
-          .where(eq(markets.id, marketId));
-        return row;
-      });
     expect(await legacy(2)).toMatchObject({
       presetId: id,
       presetVersion: version,

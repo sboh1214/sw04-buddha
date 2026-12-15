@@ -86,7 +86,12 @@ export const makerMetricsRow: AdminMarketMakerMetricsListItem = {
   openedVersion: 1,
   risk: makerMetrics.risk,
   botOrders: { count: '3', remainingQty: '23' },
-  runtime: { desiredEnabled: true, state: 'error', reason: 'private SQL trace' },
+  runtime: {
+    controlGeneration: '1',
+    desiredEnabled: true,
+    state: 'error',
+    reason: 'private SQL trace',
+  },
 };
 export const makerOverview: AdminMarketMakerMetricsOverview = {
   asOf: makerMetrics.asOf,

@@ -3,10 +3,17 @@
 import { Button, Field, Link, NativeSelect, Stack, Text } from '@chakra-ui/react';
 import type { LiquidityPreset, LiquidityPresetPin, MarketLiquiditySettings } from '@buddha/shared';
 import NextLink from 'next/link';
+import type { Dispatch, SetStateAction } from 'react';
 import { copy } from '@/copy';
 import type { usePresetSelection } from '@/hooks/use-liquidity-presets';
 import { presetDifferences } from '@/lib/liquidity-presets';
-import { LIQUIDITY_LABEL, supplyCapsText, trialCapText } from '@/lib/market-liquidity';
+import {
+  type LiquidityInitialForm,
+  liquidityInitialForm,
+  LIQUIDITY_LABEL,
+  supplyCapsText,
+  trialCapText,
+} from '@/lib/market-liquidity';
 
 export function presetLabel({ name, version }: Pick<LiquidityPreset, 'name' | 'version'>) {
   return `${name} · ${copy.marketLiquidityVersion} ${version}`;
@@ -38,6 +45,61 @@ export function PresetRecord({
             </Text>
           )}
         </>
+      )}
+    </Stack>
+  );
+}
+
+/** A failed status read must be recoverable even after choosing another
+ * preset or losing a pinned revision. Changing the pin manually keeps edits
+ * but never carries labels or values over from an unread standard. */
+export function PresetDefaultsRecovery({
+  defaults,
+  selection,
+  hasForm,
+  setForm,
+  disabled,
+}: {
+  defaults: { isError: boolean; isFetching: boolean; refetch: () => Promise<unknown> };
+  selection: ReturnType<typeof usePresetSelection>;
+  hasForm: boolean;
+  setForm: Dispatch<SetStateAction<LiquidityInitialForm | null>>;
+  disabled: boolean;
+}) {
+  const standard = selection.choices.find((row) => row.standard);
+  return (
+    <Stack gap="2" data-testid="market-liquidity-defaults-loading">
+      <Text role={defaults.isError ? 'alert' : undefined}>
+        {defaults.isError
+          ? copy.marketLiquidityDefaultsFailed
+          : copy.marketLiquidityDefaultsLoading}
+      </Text>
+      {defaults.isError && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled || defaults.isFetching}
+          data-testid="market-liquidity-defaults-retry"
+          onClick={() => void defaults.refetch()}
+        >
+          {copy.retry}
+        </Button>
+      )}
+      {(!hasForm || (standard && !selection.selected?.standard)) && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled}
+          data-testid="market-liquidity-defaults-manual"
+          onClick={() => {
+            if (standard) selection.pick(standard);
+            setForm((old) =>
+              old ? { text: old.text, sources: {} } : liquidityInitialForm(null, []),
+            );
+          }}
+        >
+          {hasForm ? copy.liquidityPresetKeepValues : copy.marketLiquidityDefaultsManual}
+        </Button>
       )}
     </Stack>
   );
@@ -146,6 +208,19 @@ export function PresetSelector({
             </Text>
           )}
         </>
+      )}
+      {choices.length > 0 && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          alignSelf="start"
+          disabled={disabled || refreshing}
+          data-testid={`${testId}-refresh`}
+          onClick={() => void retry()}
+        >
+          {copy.liquidityPresetRefresh}
+        </Button>
       )}
       <Link asChild alignSelf="start">
         <NextLink

@@ -32,7 +32,10 @@ export const NO_OPEN_READINESS: AdminMarketOpenReadiness = {
 
 /** A market and its 담당 관리자 as the screen shows it (`readAssignedAdmin`). */
 export interface OpenReadinessEntry {
-  row: MarketRow;
+  row: Pick<
+    MarketRow,
+    'id' | 'status' | 'scheduledOpenAt' | 'closeAt' | 'statusEventId' | 'currentLiquidityVersion'
+  >;
   assignedAdmin: AdminMarketAssignedAdmin | null;
 }
 
@@ -47,7 +50,7 @@ export interface OpenReadinessEntry {
  */
 export async function readOpenReadiness(
   executor: Executor,
-  row: MarketRow,
+  row: OpenReadinessEntry['row'],
   assignedAdmin: AdminMarketAssignedAdmin | null,
   now: Date,
 ): Promise<AdminMarketOpenReadiness> {
