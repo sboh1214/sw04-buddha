@@ -1329,12 +1329,14 @@ export class MarketAdminService {
     if (Object.keys(patch).length === 0) return;
     const edited = await this.updateIn(tx, adminId, id, { ...patch, reason });
     if (edited.versioned) {
+      // Series writes never probe. Even unchanged URLs need verification on this version.
       const market = await this.toAdminMarket(
         tx,
         edited.row,
         edited.tags,
         edited.sources,
         edited.at,
+        new Map(),
       );
       await recordDraftRun(tx, adminId, market, edited.at);
     }
