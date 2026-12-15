@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { RECONCILIATION_AUTO_PAUSE_SETTING } from '@buddha/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { adminAlertRecipientIds } from './admin-alerts.js';
 import { findLedgerAccount, recordLedgerEntry } from './ledger.js';
@@ -13,13 +13,14 @@ import { adminAlertDeliveries, adminAlerts, markets, orders } from './schema/ind
 import {
   createFill,
   createMarket,
+  createMarketMakerAccount,
   createOpenedMarket,
   createUser,
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { damageActualCoinForTest, mintTestPairs } from './test/ledger.js';
-import { openOrderIntake, placeTestOrder } from './test/orders.js';
+import { createOrder, openOrderIntake, placeTestOrder } from './test/orders.js';
 import { lockMarket } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (#423)', () => {
@@ -169,6 +170,81 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     }
   });
 
+  it('finds a maker order on a market without any funds account or ledger event', async () => {
+    const { id } = await createMarket(t.db);
+    await audit(id);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+    await createOrder(t.db, { marketId: id, userId: await createMarketMakerAccount(t.db) });
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([id]);
+    expect((await audit(id)).result.findings).toMatchObject([
+      { code: 'market_maker_account_missing' },
+    ]);
+    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
+  it('selects a deleted unlocked position even when no surviving row has changed', async () => {
+    const { id } = await createMarket(t.db);
+    await mintTestPairs(t.db, {
+      marketId: id,
+      yesHolderId: await person(),
+      noHolderId: await person(),
+      qty: 3,
+    });
+    expect((await audit(id)).result.passed).toBe(true);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([]);
+    await t.asOwner("DELETE FROM positions WHERE market_id=$1 AND outcome='YES'", [id]);
+    expect(await selectDueMarketReconciliationIds(t.db)).toEqual([id]);
+    expect((await audit(id)).result.passed).toBe(false);
+    expect(await alerts()).toMatchObject([{ params: { cause: 'asset_mismatch' } }]);
+  });
+
+  it('retains the last watch when an older release writes an intervening audit', async () => {
+    const m = await market();
+    await late(m);
+    const run = await audit(m.id);
+    expect(run.result.passed).toBe(true);
+    await t.db.execute(sql`INSERT INTO reconciliation_results
+      (scope,target_key,market_id,source,passed,checked_at,ledger_cursor,findings,facts)
+      SELECT scope,target_key,market_id,source,passed,clock_timestamp(),ledger_cursor,findings,facts-'watch'
+      FROM reconciliation_results WHERE id=${run.result.id}`);
+    await setting(true);
+    expect((await audit(m.id)).result.passed).toBe(true);
+    expect(await alerts()).toHaveLength(1);
+    expect(await deliveries()).toEqual([]);
+    await late(m);
+    expect((await audit(m.id)).systemPause).not.toBeNull();
+  });
+
+  it('never re-alerts a remaining gap after a partial repair but catches a recurrence', async () => {
+    const m = await market();
+    const maker = (await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: m.id }))!;
+    await mintTestPairs(t.db, {
+      marketId: m.id,
+      yesHolderId: await person(),
+      noHolderId: await person(),
+      qty: 2,
+    });
+    const collateral = (await findLedgerAccount(t.db, {
+      kind: 'market_collateral',
+      marketId: m.id,
+    }))!;
+    await damageActualCoinForTest(maker.id, -1n);
+    await damageActualCoinForTest(collateral.id, -2n);
+    try {
+      await audit(m.id);
+      expect(await alerts()).toHaveLength(1);
+      await damageActualCoinForTest(maker.id, 1n);
+      await audit(m.id);
+      expect(await alerts()).toHaveLength(1);
+      await damageActualCoinForTest(maker.id, -1n);
+      await audit(m.id);
+      expect(await alerts()).toHaveLength(2);
+    } finally {
+      await damageActualCoinForTest(maker.id, 1n);
+      await damageActualCoinForTest(collateral.id, 2n);
+    }
+  });
+
   it('selects an unbacked maker bid even with no ledger, balance or strategy event', async () => {
     const m = await market();
     const funds = await findLedgerAccount(t.db, { kind: 'market_maker_funds', marketId: m.id });
@@ -261,10 +337,7 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     });
     expect(run.hold).not.toBeNull();
     expect(run.systemPause).toBeNull();
-    expect(await alerts()).toContainEqual(
-      expect.objectContaining({
-        params: expect.objectContaining({ cause: 'duplicate_payout', automaticPause: false }),
-      }),
-    );
+    const duplicate = (await alerts()).find((row) => row.params.cause === 'duplicate_payout');
+    expect(duplicate?.params).toMatchObject({ cause: 'duplicate_payout', automaticPause: false });
   });
 });

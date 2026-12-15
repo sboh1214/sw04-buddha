@@ -10889,7 +10889,7 @@ export type components = {
             requestedBy: components["schemas"]["ReleaseSettingActor"] | null;
         };
         /** @enum {string} */
-        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "claude" | "intake_open" | "intake_close" | "auto_pause_enable" | "auto_pause_disable" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
+        ReleaseSettingChangeBasis: "approved_target" | "status_only" | "observation" | "bot_operation" | "claude" | "intake_open" | "intake_close" | "undecided_stop" | "undecided_loosens" | "undecided_blocks" | "enter_value" | "enter_tightens" | "stage_stop" | "stage_resume" | "reduce" | "increase" | "no_direction";
         ReleaseSettingChangeBody: {
             expectedAccountId: string;
             reason: string;

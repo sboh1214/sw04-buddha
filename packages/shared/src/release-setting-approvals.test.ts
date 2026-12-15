@@ -249,7 +249,6 @@ describe('the approval rule of every shipped item (#331, ADR-0175)', () => {
       'bot_operation',
       'claude',
       'intake_close',
-      'auto_pause_enable',
       'undecided_stop',
       'enter_tightens',
       'stage_stop',
@@ -325,15 +324,15 @@ describe('classifyReleaseSettingChange, item by item (331-1…331-6)', () => {
     }
     if (approval.group === 'reconciliation') {
       // #423. A first false value and a reset from false both need a second admin.
-      for (const result of [fromUndecided, lower])
-        expect(result).toEqual({ path: 'one_admin', basis: 'auto_pause_enable' });
-      for (const result of [
-        toUndecided,
-        raise,
-        classify(definition, undefined, state('test', false)),
-        classify(definition, state('approved', false), UNDECIDED),
-      ])
-        expect(result).toEqual({ path: 'two_admin', basis: 'auto_pause_disable' });
+      expect(fromUndecided).toEqual({ path: 'one_admin', basis: 'enter_tightens' });
+      expect(lower).toEqual({ path: 'one_admin', basis: 'reduce' });
+      expect(raise).toEqual({ path: 'two_admin', basis: 'increase' });
+      expect(classify(definition, undefined, state('test', false))).toEqual({
+        path: 'two_admin',
+        basis: 'enter_value',
+      });
+      for (const result of [toUndecided, classify(definition, state('approved', false), UNDECIDED)])
+        expect(result).toEqual({ path: 'two_admin', basis: 'undecided_loosens' });
       expect(classify(definition, state('approved', false), state('proposal', false))).toEqual({
         path: 'one_admin',
         basis: 'status_only',

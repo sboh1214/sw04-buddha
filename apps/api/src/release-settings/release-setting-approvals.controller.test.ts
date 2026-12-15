@@ -176,7 +176,7 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
     expect((await patch(key, { status: 'test', value: true })).statusCode).toBe(400);
     expect((await patch(key, { ...off, value: 'false' })).statusCode).toBe(400);
     const first = await request(key, off);
-    expect(first.basis).toBe('auto_pause_disable');
+    expect(first.basis).toBe('enter_value');
     expect((await decide(first.id, 'approve', a)).statusCode).toBe(409);
     expect(await rowOf(key)).toBeUndefined();
     expect((await decide(first.id, 'approve', b)).statusCode).toBe(200);
@@ -191,18 +191,18 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
     expect((await actions('release_setting_change')).at(-1)?.payload).toMatchObject({
       key,
       path: 'one_admin',
-      basis: 'auto_pause_enable',
+      basis: 'reduce',
       reason: on.reason,
     });
     const approved = await request(key, { ...on, status: 'approved' });
     expect(approved.basis).toBe('approved_target');
     expect((await decide(approved.id, 'approve', b)).statusCode).toBe(200);
     const disabled = await request(key, off);
-    expect(disabled.basis).toBe('auto_pause_disable');
+    expect(disabled.basis).toBe('increase');
     expect(await itemOf(key)).toMatchObject({ status: 'approved', value: true });
     expect((await decide(disabled.id, 'approve', b)).statusCode).toBe(200);
     const reset = await request(key, { status: 'undecided', reason: '미정으로 복귀' });
-    expect(reset.basis).toBe('auto_pause_disable');
+    expect(reset.basis).toBe('undecided_loosens');
     expect(await itemOf(key)).toMatchObject({ status: 'test', value: false });
     expect((await decide(reset.id, 'approve', b)).statusCode).toBe(200);
     expect(await rowOf(key)).toMatchObject({ status: 'undecided', value: null, updatedBy: b.id });

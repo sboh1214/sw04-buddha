@@ -90,11 +90,12 @@ export function classifyReleaseSettingChange(
   if (rule.group === 'observation') return classified('observation');
   if (rule.group === 'bot_operation') return classified('bot_operation');
   if (rule.group === 'reconciliation') {
-    return classified(
-      after.status !== 'undecided' && after.value === true
-        ? 'auto_pause_enable'
-        : 'auto_pause_disable',
-    );
+    // Use the existing risk-direction bases. These values are durable:
+    // the preceding release must still parse history and pending requests.
+    if (after.status === 'undecided') return classified('undecided_loosens');
+    if (from.status === 'undecided')
+      return classified(after.value === true ? 'enter_tightens' : 'enter_value');
+    return classified(after.value === true ? 'reduce' : 'increase');
   }
   if (rule.group === 'order_intake') {
     return classified(

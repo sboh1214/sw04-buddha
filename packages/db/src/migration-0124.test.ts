@@ -108,7 +108,7 @@ describe.skipIf(!hasTestDb())('0124 existing demo markets (#423)', () => {
         DROP TRIGGER maker_watch_strategy ON orders;
         DROP FUNCTION maker_watch_strategy();
         DROP TRIGGER orders_stamp_maker_strategy ON orders;
-        DROP FUNCTION maker_watch_fill(), maker_watch_payout(), orders_stamp_maker_strategy();
+        DROP FUNCTION maker_watch_fill(), maker_watch_payout(), orders_stamp_maker_strategy(), maker_watch_settlement(uuid);
         DROP TABLE maker_watch_evidence, maker_watch_baseline;
         DROP INDEX ledger_entries_market_payout_idx;
         ALTER TABLE orders DROP COLUMN maker_strategy`);

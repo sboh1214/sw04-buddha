@@ -129,25 +129,25 @@ CREATE TRIGGER maker_watch_fill AFTER INSERT ON fills
 -- A market has one settlement per holder and outcome. Its recipient's
 -- ledger chain serializes payouts. 0064 binds a valid positive claim to
 -- precisely market:judgement:owner:outcome. VOID legitimately credits the
--- same account twice if both claims exist, even for equal amounts. Inspect
--- the exact keys because position_settlements follows the ledger write.
+-- same account twice if both claims exist, even for equal amounts. Wait
+-- for both immutable records: a canonical key alone proves no entitlement.
 CREATE FUNCTION maker_watch_payout() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
-DECLARE
-  is_void boolean;
-  prefix text;
 BEGIN
-  SELECT m.resolved_result='VOID',
-    m.id::text||':'||coalesce(m.judgement_version::text,'legacy')||':'||a.owner_id||':'
-    INTO is_void,prefix FROM markets m JOIN ledger_accounts a ON a.id=NEW.to_account_id
-    WHERE m.id=NEW.market_id;
   IF EXISTS (SELECT 1 FROM ledger_entries e
     WHERE e.type='SETTLEMENT_PAYOUT' AND e.market_id=NEW.market_id
       AND e.to_account_id=NEW.to_account_id AND e.id<>NEW.id
-      AND (is_void AND (
-        (e.idempotency_key=prefix||'YES' AND NEW.idempotency_key=prefix||'NO')
-        OR (e.idempotency_key=prefix||'NO' AND NEW.idempotency_key=prefix||'YES')
-      )) IS NOT TRUE) THEN
+      -- Attribute one incident to each extra credit, even when two
+      -- unbound credits arrive in the same transaction.
+      AND (e.id<NEW.id OR NOT market_maker_control_current_write(e.xmin))
+      AND NOT EXISTS (
+        SELECT 1 FROM position_settlements a
+        JOIN position_settlements b ON b.market_id=a.market_id AND b.user_id=a.user_id
+          AND b.outcome<>a.outcome AND b.judgement_version IS NOT DISTINCT FROM a.judgement_version
+        WHERE a.market_id=NEW.market_id AND a.ledger_entry_id=e.id AND b.ledger_entry_id=NEW.id
+          AND a.result='VOID' AND b.result='VOID'
+          AND a.qty::bigint*50=e.amount_coin AND b.qty::bigint*50=NEW.amount_coin
+      )) THEN
     INSERT INTO maker_watch_evidence(market_id,kind,record_id)
       VALUES (NEW.market_id,'duplicatePayout',NEW.id);
   END IF;
@@ -157,8 +157,70 @@ $$;
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION maker_watch_payout() FROM PUBLIC, buddha_app;
 --> statement-breakpoint
-CREATE TRIGGER maker_watch_payout AFTER INSERT ON ledger_entries
+CREATE CONSTRAINT TRIGGER maker_watch_payout AFTER INSERT ON ledger_entries DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW WHEN (NEW.type='SETTLEMENT_PAYOUT') EXECUTE FUNCTION maker_watch_payout();
+--> statement-breakpoint
+-- Use the same equations for the initial baseline and a failed #126
+-- audit. Retired claims are preserved in position_settlements. Only
+-- outstanding contracts need collateral after a partial settlement.
+-- A judgement error on its own is not evidence of missing assets.
+CREATE FUNCTION maker_watch_settlement(mid uuid)
+RETURNS TABLE(code text,detail text,expected numeric,actual numeric)
+LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
+  WITH market AS (
+    SELECT m.status,CASE WHEN m.judgement_version IS NULL OR j.result=m.resolved_result
+        THEN m.resolved_result END AS result,
+      a.id AS collateral,b.available_coin,b.locked_coin
+    FROM markets m
+    LEFT JOIN market_judgements j ON j.market_id=m.id AND j.version=m.judgement_version
+    LEFT JOIN ledger_accounts a ON a.market_id=m.id AND a.kind='market_collateral'
+    LEFT JOIN balances b ON b.account_id=a.id
+    WHERE m.id=mid AND m.status IN ('settling','settled')
+  ), records AS (
+    SELECT outcome,qty,payout_coin,ledger_entry_id FROM position_settlements WHERE market_id=mid
+  ), holdings AS (
+    SELECT outcome,qty,NULL::bigint AS payout_coin FROM positions WHERE market_id=mid AND NOT settled
+    UNION ALL SELECT outcome,qty,payout_coin FROM records
+  ), claims AS (
+    SELECT coalesce(sum(qty) FILTER(WHERE outcome='YES'),0)::numeric AS yes_qty,
+      coalesce(sum(qty) FILTER(WHERE outcome='NO'),0)::numeric AS no_qty,
+      coalesce(sum(payout_coin),0) AS paid,
+      coalesce(sum(qty::numeric * CASE WHEN m.result='VOID' THEN 50
+        WHEN outcome::text=m.result::text THEN 100 ELSE 0 END)
+        FILTER (WHERE payout_coin IS NULL),0) AS owed
+    FROM market m CROSS JOIN holdings
+  ), transfers AS (
+    SELECT id,type,amount_coin FROM ledger_entries
+    WHERE market_id=mid AND type IN ('PAIR_MINT_COLLATERAL','PAIR_BURN_RETURN','SETTLEMENT_PAYOUT')
+  ), capital AS (
+    SELECT coalesce(sum(CASE WHEN type='PAIR_MINT_COLLATERAL' THEN amount_coin
+      WHEN type='PAIR_BURN_RETURN' THEN -amount_coin END),0) AS principal FROM transfers
+  ), checks AS (
+    SELECT v.* FROM market m CROSS JOIN claims c CROSS JOIN capital k
+    CROSS JOIN LATERAL (VALUES
+      ('pair_supply','settlement:supply',c.yes_qty,c.no_qty),
+      ('pair_ledger','settlement:principal',100*c.yes_qty,k.principal),
+      ('pair_ledger','settlement:claims',k.principal,
+        CASE WHEN m.result IS NOT NULL THEN c.owed+c.paid END),
+      ('pair_collateral','settlement:remaining',
+        CASE WHEN m.result IS NOT NULL THEN c.owed ELSE k.principal-c.paid END,
+        coalesce(m.available_coin,0)::numeric+coalesce(m.locked_coin,0)),
+      ('pair_collateral','settlement:ledger',
+        CASE WHEN m.result IS NOT NULL THEN c.owed ELSE k.principal-c.paid END,
+        ledger_account_last_after(m.collateral))
+    ) v(code,detail,expected,actual)
+    UNION ALL
+    -- Every positive settlement is bound to one immutable payout by
+    -- 0064. Keep each unmatched credit distinct, even for a repeated sum.
+    SELECT 'pair_ledger','settlement:payout:'||coalesce(e.id,r.ledger_entry_id)::text,
+      coalesce(r.payout_coin,0),coalesce(e.amount_coin,0)
+    FROM (SELECT id,amount_coin FROM transfers WHERE type='SETTLEMENT_PAYOUT') e
+    FULL JOIN (SELECT ledger_entry_id,payout_coin FROM records WHERE payout_coin>0) r
+      ON r.ledger_entry_id=e.id
+    WHERE EXISTS (SELECT 1 FROM market)
+  )
+  SELECT c.* FROM checks c WHERE c.expected<>c.actual
+$$;
 --> statement-breakpoint
 -- One consistent source snapshot for #423 only. Existing #93 observations
 -- and holds are untouched. Save the signed variance of each failed check
@@ -245,6 +307,10 @@ WITH live AS (
   UNION ALL
   SELECT l.market_id,'settled_live_orders','',count(*)::text
     FROM live l JOIN markets m ON m.id=l.market_id WHERE m.status='settled' GROUP BY l.market_id
+  UNION ALL
+  SELECT m.id,s.code,s.detail,(s.actual-s.expected)::text
+    FROM markets m CROSS JOIN LATERAL maker_watch_settlement(m.id) s
+    WHERE m.status IN ('settling','settled')
 )
 INSERT INTO maker_watch_baseline (market_id,code,detail,delta,last_result_id)
   SELECT x.market_id,x.code,x.detail,x.delta,
