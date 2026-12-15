@@ -6606,6 +6606,7 @@ export type components = {
         };
         AdminMarketMaker: {
             config: components["schemas"]["MarketLiquidityVersion"] | null;
+            controlWindowOpen?: boolean;
             lastOpenAttempt: {
                 availableCoin: components["schemas"]["CoinAmount"] | null;
                 /** Format: date-time */
@@ -6845,6 +6846,7 @@ export type components = {
                 remainingQty: string;
             };
             configVersion: number | null;
+            controlWindowOpen?: boolean;
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;

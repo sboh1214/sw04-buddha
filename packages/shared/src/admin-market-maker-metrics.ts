@@ -102,6 +102,8 @@ export type AdminMarketMakerMetrics = z.infer<typeof adminMarketMakerMetricsSche
 export const adminMarketMakerMetricsListItemSchema = adminMarketMakerMetricsSchema
   .omit({ depth: true, concentration: true, period: true })
   .extend({
+    /** DB time is before close, with the market open or paused. */
+    controlWindowOpen: z.boolean().optional(),
     /** Each live maker order counted once, even if it also quotes the opposite contract. */
     botOrders: z.object({ count, remainingQty: count }),
     runtime: z

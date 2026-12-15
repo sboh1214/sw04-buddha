@@ -31,6 +31,7 @@ const stageReady = (row: Row) => row.risk.kind === 'ready' && row.risk.stageStat
 export function consoleActions(row: Row): { action: Action; eligible: boolean }[] {
   const { status, runtime, operation } = row;
   if (
+    row.controlWindowOpen !== true ||
     !runtime?.controlGeneration ||
     row.configVersion === null ||
     (status !== 'open' && status !== 'paused') ||
@@ -123,6 +124,8 @@ export function consoleSnapshot(
   if (
     !current ||
     !maker?.config ||
+    row.controlWindowOpen !== true ||
+    maker.controlWindowOpen !== true ||
     !maker.runtime ||
     current.marketId !== row.marketId ||
     maker.marketId !== row.marketId ||
@@ -178,6 +181,17 @@ export function consoleDialogState(
   return { snapshot, base: checked ? (base ?? snapshot) : undefined };
 }
 
+// A failed background attempt retains both cached data and isSuccess while
+// the retryer is running. Keep the reason, but require another good read.
+export function consoleDetailState(query: {
+  isFetchedAfterMount: boolean;
+  isError: boolean;
+  failureCount: number;
+}) {
+  const failed = query.isError || query.failureCount > 0;
+  return { failed, ready: query.isFetchedAfterMount && !failed };
+}
+
 export function ConsoleActionDialog({
   target,
   current,
@@ -194,8 +208,7 @@ export function ConsoleActionDialog({
   refresh: () => void;
 }) {
   const { row, action } = target;
-  const failed = query.isError;
-  const ready = query.isFetchedAfterMount && !failed;
+  const { failed, ready } = consoleDetailState(query);
   const [held, setHeld] = useState<AdminMarketMaker>();
   const { snapshot, base } = consoleDialogState(
     target,
