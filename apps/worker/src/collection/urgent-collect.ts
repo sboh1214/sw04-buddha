@@ -35,7 +35,9 @@ type Result = {
   issueIds: string[];
   deferredItemId?: string;
   reason: UrgentIssueReason | null;
-  reasons?: Map<string, UrgentIssueReason>;
+  // An explicit null means the item was processed successfully even if
+  // another publisher failed. A missing entry uses the batch fallback.
+  reasons?: Map<string, UrgentIssueReason | null>;
 };
 
 const empty = (reason: UrgentIssueReason): Result => ({ issueIds: [], reason });
@@ -242,7 +244,15 @@ async function fromFeeds(
   }
   if (!kept.length && canonical) {
     const [itemId] = localOnly;
-    return itemId ? localLink(db, itemId, active) : null;
+    if (itemId) return localLink(db, itemId, active);
+    // A failed check says nothing about absence. A manual fetch would
+    // permanently claim the canonical URL ahead of the recovering feed.
+    if (!failed) return null;
+    const [archived] = await db
+      .select({ id: items.id })
+      .from(items)
+      .where(eq(items.canonicalUrl, canonical));
+    return archived ? localLink(db, archived.id, active) : empty('collection_failed');
   }
   if (!kept.length && !localOnly.size) {
     return empty(failed ? 'collection_failed' : fetched ? 'no_match' : 'unavailable');
@@ -251,7 +261,7 @@ async function fromFeeds(
   const enabled = approvals.size > 0 && (await draftsEnabled(db, options));
   const drafts = draftingPool(db, enabled, active, 0, kept.length);
   const ids = new Set<string>();
-  const reasons = new Map<string, UrgentIssueReason>();
+  const reasons = new Map<string, UrgentIssueReason | null>();
   const pending = new Map<string, number>();
   function assign(id: string, index: number, failure?: UrgentIssueReason) {
     const { input } = kept[index]!;
@@ -306,8 +316,12 @@ async function fromFeeds(
     if (!ids.size) return empty('collection_failed');
     return { issueIds: [...ids], reason: 'collection_failed', reasons };
   }
-  if (!ids.size) return empty('unavailable');
-  return { issueIds: [...ids], reason: null, reasons };
+  if (!ids.size) return empty(failed ? 'collection_failed' : 'unavailable');
+  // An exact link completes the request regardless of other feeds on the
+  // same domain. A keyword search remains incomplete across publishers.
+  const partial = failed && !canonical;
+  if (partial) for (const id of ids) if (!reasons.has(id)) reasons.set(id, null);
+  return { issueIds: [...ids], reason: partial ? 'collection_failed' : null, reasons };
 }
 
 /** Nothing typed by an admin becomes a feed parameter or model input. */
