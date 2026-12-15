@@ -1,4 +1,6 @@
 import { schema, type Db } from '@buddha/db';
+import { seriesPlanText } from '@buddha/shared';
+import { fieldError } from '../markets/market-item-rules.js';
 import type {
   DecideSeriesPlanInputBody,
   SeriesPlanInput,
@@ -140,6 +142,13 @@ export async function decideSeriesPlanInput(
     approvalId = grant.id;
     await tx.update(approvals).set({ revokedAt: now }).where(eq(approvals.id, grant.id));
   } else {
+    if (!seriesPlanText.safeParse(source.title).success) {
+      throw fieldError(
+        'title',
+        'Ineligible planning input',
+        'Check for contacts, links, credentials or sports',
+      );
+    }
     // Save the locked values from the database. Calendar notes and theme descriptions stay local.
     const [created] = await tx
       .insert(approvals)

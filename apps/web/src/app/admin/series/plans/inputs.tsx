@@ -10,7 +10,7 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react';
-import type { SeriesPlanInput } from '@buddha/shared';
+import { seriesPlanText, type SeriesPlanInput } from '@buddha/shared';
 import { useState } from 'react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { copy } from '@/copy';
@@ -31,6 +31,9 @@ function InputText({ input }: { input: SeriesPlanInput }) {
       <Text whiteSpace="pre-wrap" fontWeight="semibold">
         {input.title}
       </Text>
+      <Text fontSize="xs" color="fg.muted">
+        {input.targetId}
+      </Text>
       {input.kind === 'event' && <Text fontSize="sm">{period(input)}</Text>}
     </Stack>
   );
@@ -49,11 +52,13 @@ function Decision({
   const [checked, setChecked] = useState(false);
   const revoke = input.approvalId !== null;
   const label = revoke ? planText.revoke : planText.approve;
-  const ready = !busy && (revoke || checked);
+  const eligible = revoke || seriesPlanText.safeParse(input.title).success;
+  const ready = !busy && eligible && (revoke || checked);
   const close = () => setOpen(false);
   return (
     <Stack gap="2" alignSelf="stretch">
       <InputText input={input} />
+      {!eligible && <Text fontSize="sm">{planText.ineligible}</Text>}
       <HStack flexWrap="wrap">
         <Badge colorPalette={revoke ? 'green' : 'gray'}>
           {revoke ? planText.approved : planText.unapproved}
@@ -62,7 +67,7 @@ function Decision({
           type="button"
           size="xs"
           variant="outline"
-          disabled={busy}
+          disabled={busy || !eligible}
           data-testid={`plan-${revoke ? 'revoke' : 'approve'}-${input.kind}`}
           onClick={() => {
             write.reset();
@@ -141,7 +146,7 @@ export function InputPicker({
             {options.map((input) => (
               <option key={input.targetId} value={input.targetId}>
                 {input.approvalId ? planText.approved : planText.unapproved} · {input.title}{' '}
-                {period(input)}
+                {period(input)} · {input.targetId}
               </option>
             ))}
           </NativeSelect.Field>

@@ -10979,7 +10979,7 @@ export type components = {
             /** Format: date-time */
             scheduledAt: string | null;
             /** @enum {string} */
-            status: "queued" | "disabled" | "no_categories" | "invalid_input" | "budget_blocked" | "running" | "succeeded" | "invalid_response" | "provider_error";
+            status: "queued" | "disabled" | "no_categories" | "invalid_input" | "budget_blocked" | "running" | "unavailable" | "succeeded" | "invalid_response" | "provider_error";
             /** Format: uuid */
             themeApprovalId: string | null;
             /** Format: uuid */
