@@ -23,6 +23,8 @@ export const marketMakerTrialObservations = pgTable(
     passedAt: timestampTz(),
     totalQty: bigint({ mode: 'bigint' }).notNull(),
     netQty: bigint({ mode: 'bigint' }).notNull(),
+    /** Derived by the exact observation aggregate. Null until its first maker fill. */
+    observedThroughFillId: bigint({ mode: 'bigint' }),
     expansionActionId: uuid().references(() => adminActions.id, { onDelete: 'restrict' }),
     expansionGeneration: bigint({ mode: 'bigint' }),
     expansionControlGeneration: bigint({ mode: 'bigint' }),

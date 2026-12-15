@@ -221,9 +221,28 @@ export async function runMarketMakerCycle(
   if (batchDueAt !== undefined && runtime.normalDueAt?.getTime() !== batchDueAt)
     return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
   const waiting = await waitingMakerBatchRun(tx, runtime);
-  // A retried transaction that rolled back still needs its bounded attempts.
-  if (waiting !== retryRunId && runtime.state !== 'error')
-    return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
+  // An error is retryable by the same waiting delivery only. An older
+  // retry's final attempt must never exhaust a newer generation's budget.
+  if (waiting !== retryRunId) {
+    const [sameAttempt] =
+      retryRunId && runtime.state === 'error' && runtime.lastAttemptAt
+        ? await tx
+            .select({ id: marketMakerRuns.id })
+            .from(marketMakerRuns)
+            .where(
+              and(
+                eq(marketMakerRuns.marketId, marketId),
+                eq(marketMakerRuns.generation, runtime.generation),
+                eq(marketMakerRuns.controlGeneration, runtime.controlGeneration),
+                eq(marketMakerRuns.finishedAt, runtime.lastAttemptAt),
+                eq(marketMakerRuns.outcome, 'error'),
+                sql`${marketMakerRuns.detail}->>'retryRunId' = ${retryRunId}`,
+              ),
+            )
+            .limit(1)
+        : [];
+    if (!sameAttempt) return { outcome: 'skipped', marketId, reason: 'batch_superseded' };
+  }
   const context = {
     marketId,
     generation: runtime.generation,

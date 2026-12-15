@@ -20468,6 +20468,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "observed_through_fill_id": {
+          "name": "observed_through_fill_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expansion_action_id": {
           "name": "expansion_action_id",
           "type": "uuid",

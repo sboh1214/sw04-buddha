@@ -126,6 +126,7 @@ export const MARKET_WORK_EXCLUDED_ACTIONS: Readonly<
   market_maker_control_approve: 'bot control: the market maker screen alone (145-5)',
   market_maker_trial_expand: 'trial expansion: the market maker screen alone (#421)',
   market_maker_stop_all: 'all-market emergency stop: market maker screen (#422)',
+  liquidity_preset_change: 'custom preset history, independent of any market (#427)',
   market_maker_trial_approve: 'trial supply: the market maker screen alone (#420)',
   market_maker_control_reject: 'bot control: the market maker screen alone (145-5)',
   market_maker_control_retract: 'bot control: the market maker screen alone (145-5)',

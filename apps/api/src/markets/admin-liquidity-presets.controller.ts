@@ -58,7 +58,7 @@ export class AdminLiquidityPresetsController {
   ): Promise<LiquidityPreset> {
     const { expectedAccountId, ...change } = body;
     assertExpectedAccount(admin.id, expectedAccountId);
-    // Each immutable revision is its own audit, including actor, reason and database time.
+    // The revision insert appends its matching admin_actions entry in this transaction (0125).
     return this.db
       .transaction((tx) => changeLiquidityPreset(tx, admin.id, change))
       .catch(presetRefusal);

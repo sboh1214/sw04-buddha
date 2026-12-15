@@ -17,6 +17,13 @@ const causes = {
 } as const;
 type Cause = (typeof causes)[keyof typeof causes] | 'asset_mismatch';
 
+export async function readAutoPausePolicy(tx: Tx) {
+  return (
+    (await getReleaseSetting(tx, RELEASE_SETTINGS, RECONCILIATION_AUTO_PAUSE_SETTING)).value ===
+    true
+  );
+}
+
 /** #423. Called under the same market and asset locks as the audit.
  * The watch supplements the established ledger checks, which always block.
  * Persist observations even while disabled. Enabling cannot replay a
@@ -26,18 +33,23 @@ export async function marketWatch(
   marketId: string,
   at: Date,
   existing: readonly ReconciliationFinding[],
+  enabled: boolean,
 ) {
   const current = await readMakerWatch(tx, marketId, at);
   const prior = await readPriorMakerWatch(tx, marketId);
   const settlement = existing.some((f) => f.code === 'settlement_books')
     ? await readSettlementWatch(tx, marketId)
     : [];
-  const { active, baseline } = await watchAssets(tx, marketId, [...existing, ...settlement], prior);
+  const { active, baseline, known } = await watchAssets(
+    tx,
+    marketId,
+    [...existing, ...settlement],
+    prior,
+  );
   const assets = [...new Set(active.map(watchSignature))].sort();
   const watch = { ...current, assets, baseline };
   const fresh: Cause[] = [];
   const extra: ReconciliationFinding[] = [];
-  const known = new Set(prior?.assets);
   if (assets.some((key) => !known.has(key))) fresh.push('asset_mismatch');
   for (const key of Object.keys(causes) as (keyof typeof causes)[]) {
     const evidence = current[key];
@@ -46,10 +58,6 @@ export async function marketWatch(
     fresh.push(code);
     extra.push({ code, expected: '0', actual: '1' });
   }
-  const enabled =
-    fresh.length > 0 &&
-    (await getReleaseSetting(tx, RELEASE_SETTINGS, RECONCILIATION_AUTO_PAUSE_SETTING)).value ===
-      true;
   return {
     watch,
     blocking: enabled ? extra : [],
