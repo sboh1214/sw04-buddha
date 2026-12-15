@@ -14,6 +14,6 @@ import { RealtimeLatencyService } from './realtime-latency.service.js';
   // Register the stateless public reader directly. TradesModule already imports this module.
   imports: [RedisModule, AuthInstanceModule, DbModule],
   providers: [MarketPublisher, MarketGateway, OrderBookService, RealtimeLatencyService],
-  exports: [MarketPublisher],
+  exports: [MarketPublisher, RealtimeLatencyService],
 })
 export class RealtimeModule {}

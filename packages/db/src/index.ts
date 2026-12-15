@@ -499,3 +499,4 @@ export {
 export { activeMarketRecommendationSql } from './market-recommendations.js';
 export * from './beta-activity.js';
 export * from './beta-risk-daily.js';
+export * from './beta-quality.js';

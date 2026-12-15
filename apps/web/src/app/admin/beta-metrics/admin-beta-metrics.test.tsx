@@ -36,6 +36,33 @@ const data: AdminBetaMetrics = {
     collateralMismatches: '0',
     settlementMismatches: '2',
   },
+  quality: {
+    generation: {
+      attempts: '10',
+      succeeded: '7',
+      duplicates: '2',
+      editedDrafts: '3',
+      edits: '5',
+      changedItems: '11',
+    },
+    timedQuotes: '6',
+    expiredWithoutRenewal: '2',
+    botQuotes: '8',
+    protectionEntries: '5',
+    trialApprovals: '3',
+    expandedTrials: '1',
+  },
+  latency: {
+    trade: { count: 100, p95Ms: 8, maxMs: 60 },
+    cancel: { count: 36, p95Ms: 14, maxMs: 73 },
+    screen: {
+      commit: '1234567890abcdef1234567890abcdef12345678',
+      createdAt: '2026-12-16T15:05:00.000Z',
+      passed: true,
+      mobile: { count: 20, p95Ms: 123, maxMs: 234 },
+      desktop: { count: 20, p95Ms: 98, maxMs: 201 },
+    },
+  },
   risk: {
     maxHeldLossCoin: '0',
     maxReservedLossCoin: '9007199254740993',
@@ -199,5 +226,93 @@ describe('베타 운영 지표 (#466)', () => {
       expect(byTestId(html, 'beta-bot-fill')).toBeUndefined();
       expect(byTestId(html, 'beta-risk-reserved')).toBeUndefined();
     }
+  });
+});
+
+describe('generation, bot quality and latency (#467)', () => {
+  it('shows the original denominators and the scope of administrator edits', () => {
+    const html = view();
+    const metric = (id: string) => byTestId(html, `beta-${id}`)?.text;
+    expect(metric('generation-success')).toContain('70.0%7건 / 10건');
+    expect(metric('generation-duplicates')).toContain('20.0%2건 / 10건');
+    expect(metric('generation-edits')).toContain('초안 3건 수정');
+    expect(metric('generation-edits')).toContain('내용 수정 5회 · 변경 항목 누적 11개');
+    expect(metric('generation-edits')).toContain('첫 승인 전');
+    expect(metric('bot-expiry')).toContain('25.0%2건 / 8건');
+    expect(metric('bot-expiry')).toContain('만료 시각이 있는 호가 6건');
+    expect(metric('bot-protection')).toContain('5건');
+    expect(metric('bot-resume')).toContain('33.3%1건 / 3건');
+  });
+
+  it('keeps server and both synthetic p95s distinct and identifies the published release test', () => {
+    const html = view();
+    for (const [kind, summary] of [
+      ['trade', 'p95 8ms표본 100건 · 최대 60ms'],
+      ['cancel', 'p95 14ms표본 36건 · 최대 73ms'],
+      ['mobile', 'p95 123ms표본 20건 · 최대 234ms'],
+      ['desktop', 'p95 98ms표본 20건 · 최대 201ms'],
+    ] as const)
+      expect(byTestId(html, `beta-latency-${kind}`)?.text).toContain(summary);
+    const screen = byTestId(html, 'beta-latency-screen')!.text;
+    expect(screen).toContain('합성 시험');
+    expect(screen).toContain('회원 브라우저에서는 수집하지 않습니다.');
+    expect(screen).toContain('2026-12-17 00:05 (한국 시간) · 커밋 1234567');
+    expect(screen).not.toContain(data.latency.screen!.commit);
+    expect(byTestId(html, 'beta-screen-result')?.text).toBe('시험 통과');
+  });
+
+  it('keeps a failed screen report and the available desktop figures without filling gaps', () => {
+    const html = renderWithQueries(
+      <BetaReport
+        data={{
+          ...data,
+          latency: {
+            ...data.latency,
+            trade: null,
+            screen: { ...data.latency.screen!, passed: false, mobile: null },
+          },
+        }}
+      />,
+    );
+    expect(byTestId(html, 'beta-screen-result')?.text).toBe('시험 실패');
+    expect(byTestId(html, 'beta-latency-mobile')?.text).toContain('표본이 누락');
+    expect(byTestId(html, 'beta-latency-mobile')?.text).not.toContain('p95');
+    expect(byTestId(html, 'beta-latency-desktop')?.text).toContain('p95 98ms');
+    expect(byTestId(html, 'beta-latency-trade')?.text).toContain('데이터 없음');
+    expect(byTestId(html, 'beta-latency-cancel')?.text).toContain('p95 14ms');
+  });
+
+  it('distinguishes a disabled provider or missing CI run from a zero denominator', () => {
+    const html = renderWithQueries(
+      <BetaReport
+        data={{
+          ...data,
+          quality: {
+            generation: null,
+            timedQuotes: '0',
+            expiredWithoutRenewal: '0',
+            botQuotes: '0',
+            trialApprovals: '0',
+            expandedTrials: '0',
+            protectionEntries: '0',
+          },
+          latency: { trade: null, cancel: null, screen: null },
+        }}
+      />,
+    );
+    expect(byTestId(html, 'beta-generation')?.text).toContain('데이터 없음');
+    expect(byTestId(html, 'beta-generation-success')).toBeUndefined();
+    expect(byTestId(html, 'beta-bot-expiry')?.text).toContain('대상 없음');
+    expect(byTestId(html, 'beta-bot-resume')?.text).toContain('대상 없음');
+    expect(byTestId(html, 'beta-latency-screen')?.text).toContain('데이터 없음');
+    expect(byTestId(html, 'beta-screen-result')).toBeUndefined();
+  });
+
+  it('keeps the #466 aggregate report when an older server omits quality and latency', () => {
+    const { quality: _quality, latency: _latency, ...original } = data;
+    const html = view((client) => client.setQueryData(options.queryKey, { data: original }));
+    expect(byTestId(html, 'beta-bot-fill')?.text).toContain('66.7%');
+    expect(byTestId(html, 'beta-generation')).toBeUndefined();
+    expect(byTestId(html, 'beta-latency-screen')).toBeUndefined();
   });
 });

@@ -117,6 +117,17 @@ test.describe('관측 지표 (#96)', () => {
     await page.goto('/admin/observation-metrics');
     await page.getByTestId('observation-to-beta').click();
     await expect(page.getByTestId('beta-bot-fill')).toBeVisible();
+    await expect(page.getByTestId('beta-generation')).toContainText('데이터 없음');
+    for (const field of [
+      'bot-expiry',
+      'bot-protection',
+      'bot-resume',
+      'latency-cancel',
+      'latency-screen',
+      'latency-trade',
+    ]) {
+      await expect(page.getByTestId('beta-' + field)).toBeVisible();
+    }
     await page.getByTestId('beta-date').fill('2024-03-03');
     await page.getByTestId('beta-apply').click();
     const range = page.getByTestId('beta-range');

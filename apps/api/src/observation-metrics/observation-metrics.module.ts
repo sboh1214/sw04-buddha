@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { DbModule } from '../infra/db/db.module.js';
 import { RedisModule } from '../infra/redis/redis.module.js';
+import { RealtimeModule } from '../realtime/realtime.module.js';
 import { AdminObservationMetricsController } from './admin-observation-metrics.controller.js';
 import { ObservationMetricsService } from './observation-metrics.service.js';
 
@@ -12,7 +13,7 @@ import { ObservationMetricsService } from './observation-metrics.service.js';
  * and OnboardedGuard, which are instantiated in the module that declares the controller.
  */
 @Module({
-  imports: [DbModule, RedisModule, AuthModule],
+  imports: [DbModule, RedisModule, AuthModule, RealtimeModule],
   controllers: [AdminObservationMetricsController],
   providers: [ObservationMetricsService],
 })

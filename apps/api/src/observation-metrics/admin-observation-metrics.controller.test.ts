@@ -270,6 +270,18 @@ describe.skipIf(!hasTestInfra)('관측 지표 (integration)', () => {
     expect(today.period).toBe('day');
     expect(today.date).toBe(kstDateOf(new Date(today.asOf)));
     expect(today.to).toBe(today.asOf);
+    expect(today.quality).toMatchObject({
+      generation: null,
+      protectionEntries: '0',
+      expiredWithoutRenewal: '0',
+    });
+    // The current hour may already contain API activity. A closed historical
+    // period outside the retention window must not inherit those values.
+    expect((await read('?date=2024-02-29')).latency).toEqual({
+      trade: null,
+      cancel: null,
+      screen: null,
+    });
     expect(await read('?date=2024-03-03&period=week')).toMatchObject({
       period: 'week',
       date: '2024-03-03',

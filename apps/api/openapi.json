@@ -36646,6 +36646,233 @@
                           ],
                           "additionalProperties": false
                         },
+                        "quality": {
+                          "type": "object",
+                          "properties": {
+                            "generation": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "attempts": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9]\\d*)$"
+                                },
+                                "succeeded": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9]\\d*)$"
+                                },
+                                "duplicates": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9]\\d*)$"
+                                },
+                                "editedDrafts": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9]\\d*)$"
+                                },
+                                "edits": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9]\\d*)$"
+                                },
+                                "changedItems": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9]\\d*)$"
+                                }
+                              },
+                              "required": [
+                                "attempts",
+                                "succeeded",
+                                "duplicates",
+                                "editedDrafts",
+                                "edits",
+                                "changedItems"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "timedQuotes": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "expiredWithoutRenewal": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "botQuotes": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "protectionEntries": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "trialApprovals": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            },
+                            "expandedTrials": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9]\\d*)$"
+                            }
+                          },
+                          "required": [
+                            "generation",
+                            "timedQuotes",
+                            "expiredWithoutRenewal",
+                            "botQuotes",
+                            "protectionEntries",
+                            "trialApprovals",
+                            "expandedTrials"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "latency": {
+                          "type": "object",
+                          "properties": {
+                            "trade": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "count": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991
+                                },
+                                "p95Ms": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "maxMs": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "count",
+                                "p95Ms",
+                                "maxMs"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "cancel": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "count": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991
+                                },
+                                "p95Ms": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "maxMs": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "count",
+                                "p95Ms",
+                                "maxMs"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "screen": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "commit": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{40}$"
+                                },
+                                "createdAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                "passed": {
+                                  "type": "boolean"
+                                },
+                                "mobile": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "count": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "exclusiveMinimum": true,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "p95Ms": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "maxMs": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "count",
+                                    "p95Ms",
+                                    "maxMs"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "desktop": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "count": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "exclusiveMinimum": true,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "p95Ms": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "maxMs": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "count",
+                                    "p95Ms",
+                                    "maxMs"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "commit",
+                                "createdAt",
+                                "passed",
+                                "mobile",
+                                "desktop"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "trade",
+                            "cancel",
+                            "screen"
+                          ],
+                          "additionalProperties": false
+                        },
                         "risk": {
                           "type": "object",
                           "properties": {
@@ -36684,6 +36911,8 @@
                         "to",
                         "asOf",
                         "activity",
+                        "quality",
+                        "latency",
                         "risk"
                       ],
                       "additionalProperties": false

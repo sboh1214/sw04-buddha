@@ -99,6 +99,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      # The staging step reads aggregate CI reports before assuming the deployment role (#467).
+      actions: read
       # OIDC token for configure-aws-credentials. The IAM role's trust policy (terraform/github-oidc.tf)
       # pins the token subject to the repository's IMMUTABLE form
       #   repo:sboh1214@30364442/sw04-buddha@1354856480:ref:refs/heads/main
@@ -133,6 +135,23 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "tag=$tag build=$build"
+
+      # Before assuming any AWS role. Never execute or extract CI files.
+      # A missing or failed measurement does not block a release (ADR-0256).
+      - name: Stage synthetic screen summaries from main
+        if: steps.tag.outputs.build == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          target=apps/api/src/observation-metrics/screen-reports.json
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          python3 scripts/stage-latency-summaries.py > "$tmp"
+          python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin),list)' < "$tmp"
+          cp "$tmp" "$target"
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6

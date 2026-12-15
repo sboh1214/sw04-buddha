@@ -7001,6 +7001,47 @@ export const copy = {
   adminBetaReview: '확인 필요',
   adminBetaCount: '{n}건',
 
+  // #467: 실제 운영 지표와 시험 환경의 화면 반영 지연을 구분한다.
+  adminBetaUnavailable: '데이터 없음',
+  adminBetaGeneration: '초안 생성과 수정',
+  adminBetaSuccess: '초안 생성 성공률',
+  adminBetaSuccessHint: '초안을 만든 횟수 / 생성 시도 횟수',
+  adminBetaDuplicates: '초안 중복률',
+  adminBetaDuplicatesHint: '중복이 감지된 시도 / 생성 시도 횟수',
+  adminBetaEdits: '관리자 수정량',
+  adminBetaEditedDrafts: '초안 {n}건 수정',
+  adminBetaEditedItems: '내용 수정 {edits}회 · 변경 항목 누적 {items}개',
+  adminBetaEditsHint:
+    '기간 중 생성한 초안에서 첫 승인 전 내용 변경만 셉니다. 유동성 설정과 집계 기간 이후 수정은 제외합니다.',
+  adminBetaBotQuality: '봇 호가 갱신과 재개',
+  adminBetaExpiry: '오래된 호가 비율',
+  adminBetaExpiryHint: '갱신 없이 만료된 호가 / 게시한 봇 호가 전체',
+  adminBetaTimed: '전체 중 만료 시각이 있는 호가 {n}건',
+  adminBetaProtection: '봇 보호 진입',
+  adminBetaResume: '봇 재개 성공률',
+  adminBetaResumeHint: '관측을 통과해 정상 확대한 건수 / 승인한 시험 공급 건수',
+  adminBetaBotWindow: '기간 중 게시한 호가와 승인한 시험 공급의 결과를 집계 시점까지 반영합니다.',
+  adminBetaServer: '서버 처리 지연',
+  adminBetaServerHint:
+    '표본의 95% 이상이 p95로 표시한 시간 안에 처리됐습니다. 14일 보관 기간을 벗어나거나 표본을 확인할 수 없으면 데이터 없음으로 표시합니다.',
+  adminBetaTrade: '체결 전송 지연',
+  adminBetaTradeHint: '체결 확정 신호 발행부터 구독자에게 전송할 때까지',
+  adminBetaCancel: '주문 취소 지연',
+  adminBetaCancelHint: '본인의 취소 요청 처리 시작부터 실제 취소를 저장할 때까지',
+  adminBetaP95: 'p95 {ms}ms',
+  adminBetaSampled: '표본 {count}건 · 최대 {ms}ms',
+  adminBetaSynthetic: '체결 후 화면 반영 지연 · 합성 시험',
+  adminBetaSyntheticHint:
+    '시험 환경에서 배포용 빌드로 측정한 결과입니다. 회원 브라우저에서는 수집하지 않습니다.',
+  adminBetaSyntheticCriteria:
+    '기간 중 마지막으로 공개한 시험입니다. 화면별로 체결 확정부터 표시까지 20건을 측정합니다. 호가 시험까지 모두 표본 누락 없이 p95가 1초 이하여야 통과합니다.',
+  adminBetaSyntheticRun: '{at} (한국 시간) · 커밋 {commit}',
+  adminBetaSyntheticPassed: '시험 통과',
+  adminBetaSyntheticFailed: '시험 실패',
+  adminBetaMobile: '모바일',
+  adminBetaDesktop: '데스크톱',
+  adminBetaIncomplete: '표본이 누락됐거나 측정에 실패했습니다.',
+
   // --- admin: 관측 지표 (#96, ADR-0169; 오너 답 ADR-0167 95-1~95-12·96-1~96-6, 96-7~96-9) ---
   // 관측 지표(#96, ADR-0169): 관리자 메뉴의 맨 끝(기타 관리의 끝, 96-7 — ADR-0216). 첫 체결 전환·정산 후 재참여(코호트, 7×24시간)·유효
   // 토론·신고 처리 시간(발생 주)을 최근 한국 시간 주 12개마다 서비스 전체 값으로 보인다(95-5·95-6·95-7). 볼 때마다 원자료에서 다시 센다(95-8).

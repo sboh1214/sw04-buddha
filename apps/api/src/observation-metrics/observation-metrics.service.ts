@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { readBetaActivity, readBetaRisk, readObservationMetrics, type Db } from '@buddha/db';
+import {
+  readBetaActivity,
+  readBetaRisk,
+  readBetaQuality,
+  readObservationMetrics,
+  type Db,
+} from '@buddha/db';
 import {
   type AdminObservationMetrics,
   type AdminBetaMetrics,
@@ -12,6 +18,8 @@ import {
 import { clockTimestamp } from '../infra/db/clock.js';
 import { fieldError } from '../markets/market-item-rules.js';
 import { DB } from '../infra/db/db.provider.js';
+import { RealtimeLatencyService } from '../realtime/realtime-latency.service.js';
+import { latestScreenSummary } from './screen-summary.js';
 
 /**
  * 관측 지표 (#96, ADR-0169): the four weekly metrics — 첫 체결 전환, 정산 후 재참여, 유효 토론 and 신고
@@ -23,36 +31,52 @@ import { DB } from '../infra/db/db.provider.js';
  */
 @Injectable()
 export class ObservationMetricsService {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly latency: RealtimeLatencyService,
+  ) {}
 
   beta(query: AdminBetaMetricsQuery): Promise<AdminBetaMetrics> {
-    return this.db.transaction(
-      async (tx) => {
-        const now = await clockTimestamp(tx);
-        const today = kstDateOf(now);
-        const { date = today, period = 'day' } = query;
-        if (date > today) throw fieldError('date', 'Choose today or an earlier date', 'future');
-        const anchor = kstStartOfDate(date);
-        const from = period === 'week' ? kstWeekStartOf(anchor) : anchor;
-        const startDay = kstDateOf(from);
-        const endDay = kstDatePlusDays(startDay, period === 'week' ? 7 : 1);
-        const to = new Date(Math.min(now.getTime(), kstStartOfDate(endDay).getTime()));
-        return {
-          period,
-          date,
-          from: from.toISOString(),
-          to: to.toISOString(),
-          asOf: now.toISOString(),
-          activity: await readBetaActivity(tx, from, to),
-          risk: await readBetaRisk(
-            tx,
-            startDay,
-            kstDatePlusDays(kstDateOf(new Date(to.getTime() - 1)), 1),
-          ),
-        };
-      },
-      { isolationLevel: 'repeatable read', accessMode: 'read only' },
-    );
+    // Start the bounded Redis read against the same window, but don't hold
+    // an idle database transaction while waiting for the histogram.
+    return this.db
+      .transaction(
+        async (tx) => {
+          const now = await clockTimestamp(tx);
+          const today = kstDateOf(now);
+          const { date = today, period = 'day' } = query;
+          if (date > today) throw fieldError('date', 'Choose today or an earlier date', 'future');
+          const anchor = kstStartOfDate(date);
+          const from = period === 'week' ? kstWeekStartOf(anchor) : anchor;
+          const startDay = kstDateOf(from);
+          const endDay = kstDatePlusDays(startDay, period === 'week' ? 7 : 1);
+          const to = new Date(Math.min(now.getTime(), kstStartOfDate(endDay).getTime()));
+          const timings = this.latency
+            .period(from, to)
+            .catch(() => ({ trade: null, cancel: null }));
+          return {
+            timings,
+            screen: latestScreenSummary(from, to),
+            quality: await readBetaQuality(tx, from, to),
+            period,
+            date,
+            from: from.toISOString(),
+            to: to.toISOString(),
+            asOf: now.toISOString(),
+            activity: await readBetaActivity(tx, from, to),
+            risk: await readBetaRisk(
+              tx,
+              startDay,
+              kstDatePlusDays(kstDateOf(new Date(to.getTime() - 1)), 1),
+            ),
+          };
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      )
+      .then(async ({ timings, screen, ...report }) => ({
+        ...report,
+        latency: { ...(await timings), screen },
+      }));
   }
 
   read(): Promise<AdminObservationMetrics> {

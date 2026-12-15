@@ -25923,8 +25923,52 @@ export interface operations {
                             date: string & (string);
                             /** Format: date-time */
                             from: string;
+                            latency: {
+                                cancel: {
+                                    count: number;
+                                    maxMs: number;
+                                    p95Ms: number;
+                                } | null;
+                                screen: {
+                                    commit: string;
+                                    /** Format: date-time */
+                                    createdAt: string;
+                                    desktop: {
+                                        count: number;
+                                        maxMs: number;
+                                        p95Ms: number;
+                                    } | null;
+                                    mobile: {
+                                        count: number;
+                                        maxMs: number;
+                                        p95Ms: number;
+                                    } | null;
+                                    passed: boolean;
+                                } | null;
+                                trade: {
+                                    count: number;
+                                    maxMs: number;
+                                    p95Ms: number;
+                                } | null;
+                            };
                             /** @enum {string} */
                             period: "day" | "week";
+                            quality: {
+                                botQuotes: string;
+                                expandedTrials: string;
+                                expiredWithoutRenewal: string;
+                                generation: {
+                                    attempts: string;
+                                    changedItems: string;
+                                    duplicates: string;
+                                    editedDrafts: string;
+                                    edits: string;
+                                    succeeded: string;
+                                } | null;
+                                protectionEntries: string;
+                                timedQuotes: string;
+                                trialApprovals: string;
+                            };
                             risk: {
                                 maxHeldLossCoin: string | null;
                                 maxReservedLossCoin: string | null;
