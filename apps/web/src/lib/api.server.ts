@@ -3,6 +3,7 @@ import { cache } from 'react';
 import {
   type Category,
   type ChargePackage,
+  type HomeMarkets,
   type Market,
   type MarketNewsItem,
   type MarketSummary,
@@ -20,6 +21,7 @@ import {
   type MarketFilters,
   type MarketSearch,
   type ScheduledListFilters,
+  homeMarketsQuery,
   publicListQuery,
   scheduledListQuery,
   searchListQuery,
@@ -132,6 +134,13 @@ export async function fetchMarketsPageServer(
     await serverApi.GET('/api/v1/markets', { params: { query: publicListQuery(filters, cursor) } }),
   );
   return { items: data, nextCursor: meta.nextCursor };
+}
+
+/** The public home's optional sections (#456). The main grid has its own cursor. */
+export async function fetchHomeMarketsServer(filters: MarketFilters): Promise<HomeMarkets> {
+  return unwrap(
+    await serverApi.GET('/api/v1/home-markets', { params: { query: homeMarketsQuery(filters) } }),
+  ).data;
 }
 
 /**

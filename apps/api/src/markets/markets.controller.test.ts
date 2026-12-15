@@ -40,6 +40,7 @@ import {
   type OrderBook,
   PUBLIC_MARKET_STATUSES,
   RULE_ITEMS,
+  homeMarketsSchema,
   marketSummarySchema,
   type PriceSeries,
   floorToMinute,
@@ -245,6 +246,159 @@ describe.skipIf(!hasTestInfra)('markets public reads (integration)', () => {
       .where(eq(schema.marketRecommendations.marketId, a.id));
     await t.db.update(schema.markets).set({ status: 'open' }).where(eq(schema.markets.id, a.id));
     expect((await featured()).map((item) => item.id)).toEqual([b.id]);
+  });
+
+  describe('home market sections (#456)', () => {
+    const home = async (slug?: string) => {
+      const res = await get('/api/v1/home-markets' + (slug ? '?category=' + slug : ''));
+      expect(res.statusCode).toBe(200);
+      const response = res.json<{ data: unknown }>();
+      const data = homeMarketsSchema.parse(response.data);
+      expect(response).toEqual({ data });
+      return data;
+    };
+    const place = (row: Awaited<ReturnType<typeof market>>, slot: number | null, now: number) => ({
+      marketId: row.id,
+      statusEventId: row.statusEventId,
+      createdBy: creatorId,
+      slot,
+      startsAt: new Date(now - HOUR_MS),
+      expiresAt: new Date(now + HOUR_MS),
+    });
+    const ids = (items: MarketSummary[]) => items.map((row) => row.id);
+
+    it('combines six live markets even with past-deadline OPEN and non-trading rows', async () => {
+      const now = (await clockTimestamp(t.db)).getTime();
+      const closeAt = new Date(now + HOUR_MS);
+      const lead = await market({ closeAt });
+      await t.db.insert(schema.marketRecommendations).values(place(lead, 1, now));
+      const others = [];
+      for (let i = 0; i < 5; i += 1) others.push((await market({ closeAt })).id);
+      await market({ closeAt: new Date(now) });
+      for (const status of ['draft', 'review', 'paused', 'closed', 'scheduled'] as const)
+        await market({ status, closeAt });
+      const empty = { featured: [], closing: [], settled: [] };
+      expect(await home()).toEqual(empty);
+      const other = await createCategory(t.db, { slug: 'weather', nameKo: 'Weather' });
+      await market({ categoryId: other.id, closeAt: new Date(now + DAY_MS + HOUR_MS) });
+      const sections = await home();
+      expect(ids(sections.featured)).toEqual([lead.id]);
+      expect(ids(sections.closing)).toEqual(others.sort());
+      expect(await home('economy')).toEqual(empty);
+      expect(await home('unknown')).toEqual(empty);
+      expect((await get('/api/v1/home-markets?category=')).statusCode).toBe(400);
+    });
+
+    it('orders live slots, keeps closing cards disjoint, and shares parent and leaf filters', async () => {
+      await openOrderIntake(t.db, { adminId: creatorId });
+      const now = (await clockTimestamp(t.db)).getTime();
+      const leaf = await createCategory(t.db, {
+        slug: 'stocks',
+        nameKo: 'Stocks',
+        parentId: category.id,
+      });
+      const near = [];
+      for (let i = 1; i <= 9; i += 1)
+        near.push(await market({ categoryId: leaf.id, closeAt: new Date(now + i * HOUR_MS) }));
+      await t.db
+        .insert(schema.marketRecommendations)
+        .values([
+          place(near[0]!, 3, now),
+          { ...place(near[1]!, 2, now), expiresAt: new Date(now) },
+          place(near[2]!, 1, now),
+          place(near[3]!, null, now),
+        ]);
+      const ownerId = (await createUser(t.db, { balanceCoin: 1000n })).user.id;
+      const resting = await placeTestOrder(t.db, {
+        ownerId,
+        marketId: near[0]!.id,
+        outcome: 'NO',
+        side: 'buy',
+        limitPriceCoin: 37,
+        qty: 2,
+      });
+      expect(resting.kind).toBe('placed');
+      const sections = await home();
+      const live = near.map((row) => row.id);
+      expect(ids(sections.featured)).toEqual([live[2], live[0]]);
+      expect(sections.featured[1]?.bestAsks).toEqual({ yes: 63, no: null });
+      const leads = await get('/api/v1/featured-markets');
+      expect(leads.json()).toEqual({ data: { items: sections.featured } });
+      expect(ids(sections.closing)).toEqual([live[1], ...live.slice(3, 8)]);
+      expect(sections.closing[0]).not.toHaveProperty('operatorRecommendation');
+      expect(sections.closing[1]?.operatorRecommendation?.slot).toBeNull();
+      for (const slug of ['economy', 'stocks']) {
+        const scoped = await home(slug);
+        expect(scoped.featured).toEqual([]);
+        expect(ids(scoped.closing)).toEqual(live.slice(0, 6));
+        expect(scoped.closing[0]).toEqual(sections.featured[1]);
+      }
+    });
+
+    it('keeps the four latest actual settlements from the last week even with no tradable markets', async () => {
+      const now = (await clockTimestamp(t.db)).getTime();
+      const leaf = await createCategory(t.db, {
+        slug: 'stocks',
+        nameKo: 'Stocks',
+        parentId: category.id,
+      });
+      const settled = (hours: number | null, categoryId = leaf.id) =>
+        market({
+          categoryId,
+          status: 'settled',
+          resolvedResult: 'YES',
+          closeAt: new Date(now - 10 * DAY_MS),
+          settledAt: hours === null ? null : new Date(now - hours * HOUR_MS),
+        });
+      await settled(null);
+      await settled(-1);
+      await settled(169);
+      await market({ status: 'resolved', resolvedResult: 'YES', settledAt: new Date(now) });
+      const recent = await settled(167);
+      const other = await createCategory(t.db, { slug: 'weather', nameKo: 'Weather' });
+      const latest = await settled(1, other.id);
+      expect(ids((await home()).settled)).toEqual([latest.id, recent.id]);
+      const tied = [(await settled(4)).id, (await settled(4)).id].sort().reverse();
+      const third = await settled(5);
+      const sections = await home();
+      expect(ids(sections.settled)).toEqual([latest.id, ...tied, third.id]);
+      for (const item of sections.settled) expect(item).not.toHaveProperty('bestAsks');
+      for (const slug of ['economy', 'stocks'])
+        expect(ids((await home(slug)).settled)).toEqual([...tied, third.id, recent.id]);
+    });
+
+    it('filters before every keyset and restarts pages on foreign filters and sorts', async () => {
+      const now = (await clockTimestamp(t.db)).getTime();
+      const live = [];
+      for (let i = 1; i <= 3; i += 1)
+        live.push(
+          (await market({ title: 'Market ' + i, closeAt: new Date(now + i * HOUR_MS) })).id,
+        );
+      const expired = await market({ title: 'Market past', closeAt: new Date(now) });
+      const first = async (url: string, cursor: string) => {
+        const res = await get(url + '&cursor=' + encodeURIComponent(cursor));
+        expect(res.statusCode).toBe(200);
+        return res.json<ListPage>().data[0]?.id;
+      };
+      let previousCursor: string | undefined;
+      for (const sort of MARKET_SORTS) {
+        const url = '/api/v1/markets?limit=1&sort=' + sort;
+        const scoped = url + '&tradableOnly=1';
+        const page = await walkPages(scoped);
+        const usual = await walkPages(url);
+        expect(usual.ids).toContain(expired.id);
+        expect([...page.ids].sort()).toEqual([...live].sort());
+        const cursor = page.cursors[0]!;
+        expect(await first(url, cursor)).toBe(usual.ids[0]);
+        expect(await first(scoped, usual.cursors[0]!)).toBe(page.ids[0]);
+        expect(await first(scoped + '&q=Market', cursor)).toBe(page.ids[0]);
+        expect(await first(scoped + '&category=economy', cursor)).toBe(page.ids[0]);
+        if (previousCursor) expect(await first(scoped, previousCursor)).toBe(page.ids[0]);
+        previousCursor = cursor;
+      }
+      for (const invalid of ['0', '1&status=all', '1&ids=' + expired.id])
+        expect((await get('/api/v1/markets?tradableOnly=' + invalid)).statusCode).toBe(400);
+    });
   });
 
   it('lists only executable ask prices on open cards, independent of the last trade (#453)', async () => {

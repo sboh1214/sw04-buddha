@@ -33,6 +33,8 @@ type Reader = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 export async function readPublicBestAsks(
   reader: Reader,
   marketIds: readonly string[],
+  /** A caller combining home sections has already sampled the DB clock in its snapshot. */
+  asOf?: Date,
 ): Promise<Map<string, BestAsks>> {
   const result = new Map<string, BestAsks>();
   if (marketIds.length === 0) return result;
@@ -53,7 +55,9 @@ export async function readPublicBestAsks(
       closeAt: markets.closeAt,
       widthTicks: markets.priceProtectionTicks,
       ledgerHeld: ledgerHeldMarketSql(markets.id),
-      ms: sql<string>`(select (extract(epoch from clock_timestamp()) * 1000)::bigint::text)`,
+      ms: asOf
+        ? sql<string>`${asOf.getTime()}::text`
+        : sql<string>`(select (extract(epoch from clock_timestamp()) * 1000)::bigint::text)`,
       order,
       humanYes: human.yes,
       humanNo: human.no,

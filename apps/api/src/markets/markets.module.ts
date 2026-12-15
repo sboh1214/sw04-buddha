@@ -57,6 +57,7 @@ import { MarketService } from './market.service.js';
 import {
   CategoriesController,
   FeaturedMarketsController,
+  HomeMarketsController,
   MarketsController,
 } from './markets.controller.js';
 import { RelatedMarketsService } from './related-markets.service.js';
@@ -111,6 +112,7 @@ import { SeedOpeningService } from './seed-opening.service.js';
   controllers: [
     MarketsController,
     FeaturedMarketsController,
+    HomeMarketsController,
     CategoriesController,
     AdminMarketsController,
     AdminMarketConflictsController,

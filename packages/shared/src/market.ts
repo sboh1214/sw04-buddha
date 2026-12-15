@@ -271,6 +271,19 @@ export const featuredMarketsSchema = z
   .meta({ id: 'FeaturedMarkets' });
 export type FeaturedMarkets = z.infer<typeof featuredMarketsSchema>;
 
+/** Home sections beside the paged list (#456, M15-D28). */
+export const HOME_COMBINED_MARKET_LIMIT = 6;
+export const HOME_CLOSING_LIMIT = 6;
+export const HOME_SETTLED_LIMIT = 4;
+export const homeMarketsSchema = z
+  .object({
+    featured: featuredMarketsSchema.shape.items,
+    closing: z.array(marketSummarySchema).max(HOME_CLOSING_LIMIT),
+    settled: z.array(marketSummarySchema).max(HOME_SETTLED_LIMIT),
+  })
+  .meta({ id: 'HomeMarkets' });
+export type HomeMarkets = z.infer<typeof homeMarketsSchema>;
+
 /** One detail section. The operator's paged market links remain available separately. */
 export const MARKET_SUGGESTIONS_LIMIT = 3;
 export const marketSuggestionsSchema = z
@@ -436,6 +449,9 @@ export const marketCategoryFilterSchema = z
   .max(50)
   .describe('A category slug on either level; a top-level slug lists every sub-category under it');
 
+export const homeMarketsQuerySchema = z.object({ category: marketCategoryFilterSchema.optional() });
+export type HomeMarketsQuery = z.infer<typeof homeMarketsQuerySchema>;
+
 /**
  * A search term (ADR-0061 decision 1, item 14; ADR-0066): trimmed, 1..MARKET_SEARCH_TERM_MAX
  * characters. A market's title holding it (case-insensitive, `%`·`_`·`\` literal) is a match, and
@@ -478,6 +494,8 @@ export const marketListQuerySchema = cursorQuerySchema
     /** A category slug on either level: a top-level slug lists every sub-category under it. */
     category: marketCategoryFilterSchema.optional(),
     status: marketListStatusSchema.default('open'),
+    /** Exclude OPEN rows already past close_at before paginating the home list. */
+    tradableOnly: z.literal('1').optional(),
     sort: marketSortSchema.default(DEFAULT_MARKET_SORT),
     /**
      * The search screen's (ADR-0066): a title holding it, case-insensitive, or a tag of exactly
@@ -495,6 +513,11 @@ export const marketListQuerySchema = cursorQuerySchema
       query.ids === undefined ||
       (query.category === undefined && query.q === undefined && query.cursor === undefined),
     { message: 'ids takes no category, q or cursor', path: ['ids'] },
+  )
+  .refine(
+    (query) =>
+      query.tradableOnly === undefined || (query.status === 'open' && query.ids === undefined),
+    { message: 'tradableOnly requires open status and no ids', path: ['tradableOnly'] },
   );
 export type MarketListQuery = z.infer<typeof marketListQuerySchema>;
 

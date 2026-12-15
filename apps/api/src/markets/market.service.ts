@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   DAY_AGO,
   activeMarketRecommendationSql,
+  clockTimestamp,
   isPublicMarketStatusSql,
   marketPriceAt,
   marketTradingEndedAt,
@@ -14,6 +15,9 @@ import {
 import {
   ALL_MARKET_STATUSES,
   FILLS_RECENT_LIMIT,
+  HOME_COMBINED_MARKET_LIMIT,
+  HOME_CLOSING_LIMIT,
+  HOME_SETTLED_LIMIT,
   TICKS_MAX_POINTS,
   TICKS_SCAN_MAX,
   isDisputeOpen,
@@ -28,6 +32,8 @@ import {
   type Category,
   type FeaturedMarkets,
   type Fill,
+  type HomeMarkets,
+  type HomeMarketsQuery,
   type JudgementDelayRecord,
   type Market,
   type MarketJudgingRecord,
@@ -51,11 +57,13 @@ import {
   eq,
   exists,
   getTableColumns,
+  gt,
   gte,
   ilike,
   inArray,
   isNotNull,
   lte,
+  notInArray,
   or,
   sql,
   type SQL,
@@ -194,7 +202,7 @@ export function toMarketSummary(
 }
 
 /** Only the active label and its public slot. Never project staff or assignment ids. */
-async function cardRecommendations(reader: Db | Tx, ids: string[]) {
+async function cardRecommendations(reader: Db | Tx, ids: string[], at?: Date) {
   if (!ids.length) return [];
   const { markets, marketRecommendations: r } = schema;
   return reader
@@ -206,7 +214,7 @@ async function cardRecommendations(reader: Db | Tx, ids: string[]) {
     })
     .from(r)
     .innerJoin(markets, eq(markets.id, r.marketId))
-    .where(and(inArray(r.marketId, ids), activeMarketRecommendationSql()));
+    .where(and(inArray(r.marketId, ids), activeMarketRecommendationSql(at)));
 }
 
 /** Batched reads for retained public cards. Admin summaries and full details
@@ -214,11 +222,12 @@ async function cardRecommendations(reader: Db | Tx, ids: string[]) {
 export async function withCardAsks<T extends MarketSummary>(
   reader: Db | Tx,
   items: T[],
+  at?: Date,
 ): Promise<T[]> {
   const open = items.filter((item) => item.status === 'open').map((item) => item.id);
   const [prices, placements] = await Promise.all([
-    readPublicBestAsks(reader, open),
-    cardRecommendations(reader, open),
+    readPublicBestAsks(reader, open, at),
+    cardRecommendations(reader, open, at),
   ]);
   const byMarket = new Map(placements.map((row) => [row.marketId, row]));
   return items.map((item) => {
@@ -388,7 +397,7 @@ export function matchesSearch(db: Db, q: string): SQL | undefined {
  * (ADR-0064): the 관심 시장 toggle of the home (#63) combines with a category, and the two lists
  * must agree on what a category holds.
  */
-export function inCategory(db: Db, slug: string) {
+export function inCategory(db: Db | Tx, slug: string) {
   const { markets, categories } = schema;
   const named = db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug));
   return inArray(
@@ -437,9 +446,13 @@ export class MarketService {
       query.cursor,
       query.status,
       this.rankingCursors.codec,
+      query.tradableOnly
+        ? JSON.stringify(['tradable', query.category ?? null, query.q ?? null])
+        : undefined,
     );
     const filters = [
       query.status === ALL_MARKET_STATUSES ? isPublicMarket() : eq(markets.status, query.status),
+      query.tradableOnly ? gt(markets.closeAt, sql`statement_timestamp()`) : undefined,
       query.category ? inCategory(this.db, query.category) : undefined,
       query.q ? matchesSearch(this.db, query.q) : undefined,
     ];
@@ -494,16 +507,20 @@ export class MarketService {
   }
 
   /** Select assignments and their public contents in the same statement. */
-  async featured(): Promise<FeaturedMarkets> {
+  private featuredRows(reader: Db | Tx, at?: Date) {
     const { markets, categories, marketRecommendations: r } = schema;
-    const rows = await this.db
+    return reader
       .select({ ...marketWithCategory, slot: r.slot, expiresAt: r.expiresAt })
       .from(r)
       .innerJoin(markets, eq(markets.id, r.marketId))
       .innerJoin(categories, eq(categories.id, markets.categoryId))
-      .where(and(isNotNull(r.slot), activeMarketRecommendationSql()))
+      .where(and(isNotNull(r.slot), activeMarketRecommendationSql(at)))
       .orderBy(asc(r.slot))
       .limit(3);
+  }
+
+  async featured(): Promise<FeaturedMarkets> {
+    const rows = await this.featuredRows(this.db);
     const nowMs = Date.now();
     const prices = await readPublicBestAsks(
       this.db,
@@ -516,6 +533,75 @@ export class MarketService {
         bestAsks: prices.get(market.id),
       })),
     };
+  }
+
+  /**
+   * GET /home-markets (#456). A single read-only snapshot and database
+   * instant govern the threshold, slot expiry, both windows and all asks.
+   * The caller still pages the main list separately with tradableOnly=1.
+   */
+  home(query: HomeMarketsQuery): Promise<HomeMarkets> {
+    return this.db.transaction(
+      async (tx) => {
+        const { markets, categories } = schema;
+        const now = await clockTimestamp(tx);
+        const day = 24 * 60 * 60 * 1000;
+        const category = query.category ? inCategory(tx, query.category) : undefined;
+        const tradable = and(category, eq(markets.status, 'open'), gt(markets.closeAt, now));
+        // We only need to know if a seventh market exists in this scope.
+        const [extra] = await tx
+          .select({ id: markets.id })
+          .from(markets)
+          .where(tradable)
+          .offset(HOME_COMBINED_MARKET_LIMIT)
+          .limit(1);
+
+        const featured = extra && !query.category ? await this.featuredRows(tx, now) : [];
+        const cards = () =>
+          tx
+            .select(marketWithCategory)
+            .from(markets)
+            .innerJoin(categories, eq(categories.id, markets.categoryId));
+        const closing = extra
+          ? await cards()
+              .where(
+                and(
+                  tradable,
+                  lte(markets.closeAt, new Date(now.getTime() + day)),
+                  featured.length
+                    ? notInArray(
+                        markets.id,
+                        featured.map((row) => row.market.id),
+                      )
+                    : undefined,
+                ),
+              )
+              .orderBy(asc(markets.closeAt), asc(markets.id))
+              .limit(HOME_CLOSING_LIMIT)
+          : [];
+        const settled = await cards()
+          .where(
+            and(
+              category,
+              eq(markets.status, 'settled'),
+              gte(markets.settledAt, new Date(now.getTime() - 7 * day)),
+              lte(markets.settledAt, now),
+            ),
+          )
+          .orderBy(desc(markets.settledAt), desc(markets.id))
+          .limit(HOME_SETTLED_LIMIT);
+
+        const summary = (row: { market: CardMarket; category: CategoryRef }) =>
+          toMarketSummary(row.market, row.category, now.getTime());
+        const live = await withCardAsks(tx, [...featured, ...closing].map(summary), now);
+        return {
+          featured: live.slice(0, featured.length),
+          closing: live.slice(featured.length),
+          settled: settled.map(summary),
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   /**

@@ -165,6 +165,10 @@ export const PUBLIC_ROUTES: Readonly<Record<string, RegisteredRoute>> = {
     reason:
       '공개 테마 목록과 탐색 홈의 진행 중 테마(#81, ADR-0069 결정 4, 비로그인도 본다): 공개한 테마의 주소·이름·진행 기간·예정/진행 중/종료만. 만든·공개한 운영자와 시각은 싣지 않는다',
   },
+  'GET /home-markets': {
+    reason:
+      '홈 시장 영역(#456, M15-D28). 전체의 주요 이슈, 해당 범위의 마감 임박과 최근 정산을 공개 카드로만 담는다. 개인화와 관리자 정보는 없다.',
+  },
   'GET /featured-markets': {
     reason:
       '주요 이슈(#455, ADR-0260)는 거래 중인 운영 추천의 자리 순으로 공개 카드 최대 세 개를 보여 준다. 편성 관리자와 기록 식별자는 제외한다.',

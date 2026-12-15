@@ -8,6 +8,8 @@ import {
   categorySchema,
   cursorQuerySchema,
   featuredMarketsSchema,
+  homeMarketsQuerySchema,
+  homeMarketsSchema,
   fillSchema,
   marketListQuerySchema,
   marketNewsItemSchema,
@@ -20,6 +22,8 @@ import {
   type Category,
   type CursorQuery,
   type FeaturedMarkets,
+  type HomeMarkets,
+  type HomeMarketsQuery,
   type Fill,
   type Market,
   type MarketListQuery,
@@ -89,7 +93,8 @@ export class MarketsController {
       'close first). With ids (repeated, 1 to 50 uuids), those markets instead: every public ' +
       'status, in the order named, a repeated id once, one page with no cursor; a draft, ' +
       'in-review or unknown id is left out, never NOT_FOUND. status, sort and limit do not ' +
-      'apply to ids; category, q and cursor beside it are a VALIDATION_ERROR',
+      'apply to ids; category, q and cursor beside it are a VALIDATION_ERROR. ' +
+      'tradableOnly=1 requires open status and no ids. It excludes markets at or past close.',
   })
   @ApiPageOf(marketSummarySchema)
   @ApiErrors('VALIDATION_ERROR')
@@ -236,6 +241,28 @@ export class CategoriesController {
   @ApiData(categorySchema.array())
   listCategories(): Promise<Category[]> {
     return this.markets.listCategories();
+  }
+}
+
+@ApiTags('markets')
+@Controller('home-markets')
+export class HomeMarketsController {
+  constructor(private readonly markets: MarketService) {}
+
+  @Get()
+  @ApiOperation({
+    operationId: 'listHomeMarkets',
+    summary:
+      'Public home sections in one snapshot. Up to three featured markets (all categories only), ' +
+      'six others closing within 24 hours, and four settled within seven days. ' +
+      'At most six tradable markets in scope leaves featured and closing empty.',
+  })
+  @ApiData(homeMarketsSchema)
+  @ApiErrors('VALIDATION_ERROR')
+  listHomeMarkets(
+    @Query({ schema: homeMarketsQuerySchema }) query: HomeMarketsQuery,
+  ): Promise<HomeMarkets> {
+    return this.markets.home(query);
   }
 }
 

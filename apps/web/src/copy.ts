@@ -3880,11 +3880,8 @@ export const copy = {
   marketCategories: '카테고리',
   marketSubcategories: '세부 분류',
   marketSort: '정렬',
-  // 정렬 (ADR-0061 결정 1의 9~11): 규칙으로 센 추천(최근 24시간 거래량 → 신규)이 처음이고, 거래량 순은
-  // #132(비정상 체결 제외) 뒤에 돌아온다. 관심 시장을 켰을 때만 최근 관심 등록 순을 고를 수 있고
-  // 켜면 그것이 처음이다(결정 3의 #63). 홈에는 상태 필터가 없고 거래 중 시장만 보인다(결정 1의 13). 그
-  // 아래의 개장 예정 영역(ADR-0210)은 이 정렬과 상관없이 마감 임박 순이다.
-  sortRecommended: '추천',
+  // The existing recommended order keeps its key and calculation (#456).
+  sortRecommended: '24시간 거래량',
   sortVolume: '거래량 순',
   sortNewest: '신규',
   sortClosing: '마감 임박',
@@ -3896,10 +3893,12 @@ export const copy = {
   searchPlaceholder: '시장을 찾아보세요',
   searchSubmit: '검색',
   marketsEmpty: '아직 열린 시장이 없습니다.',
-  // 개장 예정 (ADR-0210, 오너 답 D-1 2026-12-05: ADR-0061 결정 1의 13과 ADR-0065를 고침): 관심 시장을 켜지
-  // 않은 홈의 전체·카테고리 화면은 거래 중 목록 아래에 같은 카테고리의 개장 예정 시장을 마감 임박 순으로
-  // 따로 보인다. 위 목록의 정렬은 따르지 않는다. 하나도 없으면 이 영역을 그리지 않고, 거래 중 시장이 없으면
-  // 위의 marketsEmpty를 그대로 두고 그 아래에 보인다(그 문장은 거래 중 목록에 대해 여전히 맞다).
+  // 홈 영역 순서와 범위는 M15-D28을 따른다 (#456).
+  homeFeaturedTitle: '주요 이슈',
+  homeFeaturedHint: '운영자 편성',
+  homeTradableTitle: '거래 가능한 시장',
+  homeClosingTitle: '마감 임박',
+  homeSettledTitle: '최근 정산',
   homeScheduledTitle: '개장 예정',
   homeScheduledHint: '아직 거래가 시작되지 않은 시장입니다. 마감이 가까운 순서로 보입니다.',
   // 시장 검색 (#15, ADR-0066): 홈과 다른 결과 화면(ADR-0061 결정 1의 14). 처음에는 공개된 모든 상태를

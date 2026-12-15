@@ -381,7 +381,8 @@ test.describe('시장 상세', () => {
       // so the budget is spent by the first assertion and the others are already satisfied. (The
       // pause before it sent 거래 일시 중단 first; the approval's `closed` is the newer and wins.)
       await expect(statusB).toHaveText(copy.marketStatusClosed, { timeout: REALTIME_BUDGET_MS });
-      await expect(cardB).toContainText(copy.marketStatusClosed, { timeout: REALTIME_BUDGET_MS });
+      // The public home now contains only tradable markets (#456).
+      await expect(cardB).toHaveCount(0, { timeout: REALTIME_BUDGET_MS });
       await expect(cardC).toContainText(copy.marketStatusClosed, { timeout: REALTIME_BUDGET_MS });
 
       // A market that is not open has no order area at all: the status notice says what it is.

@@ -1,19 +1,54 @@
 import { marketListQuerySchema, marketSortSchema, watchlistSortSchema } from '@buddha/shared';
 import { type QueryClient } from '@tanstack/react-query';
-import { type Market, type PriceSeries } from './api';
+import { type HomeMarkets, type Market, type PriceSeries } from './api';
 import {
   DEFAULT_MARKET_FILTERS,
   DEFAULT_WATCHLIST_VIEW_SORT,
   type HomeFilters,
+  type MarketFilters,
   type ScheduledListFilters,
   WATCHLIST_VIEW_PARAM_VALUE,
+  homeMarketsKey,
   marketKey,
   relatedMarketsKey,
   scheduledMarketsKey,
   ticksKey,
 } from './market-keys';
-import { type MarketPage } from './market-live';
+import { type MarketPage, type MarketPages } from './market-live';
 import { type TickRange, initialTickRange } from './ticks';
+
+// One fixed page per section, including empty ones, for the shared card
+// reducers, reconnect, status ordering and overlapping book snapshots.
+const sections = ['featured', 'closing', 'settled'] as const;
+export function homeMarketPages(data: HomeMarkets): MarketPages {
+  return {
+    pages: sections.map((section) => ({ items: data[section], nextCursor: null })),
+    pageParams: [...sections],
+  };
+}
+
+export function homeMarketSections({ pages }: MarketPages): HomeMarkets {
+  const [featured, closing, settled] = pages;
+  return {
+    featured: featured?.items ?? [],
+    closing: closing?.items ?? [],
+    settled: settled?.items ?? [],
+  };
+}
+
+/** Like scheduled markets, these sections are optional and never requested for MY's list. */
+export function prefetchHomeMarkets(
+  client: QueryClient,
+  filters: HomeFilters,
+  read: (filters: MarketFilters) => Promise<HomeMarkets>,
+): Promise<void> {
+  if (filters.watchlist) return Promise.resolve();
+  return client.prefetchQuery({
+    queryKey: homeMarketsKey(filters),
+    queryFn: async () => homeMarketPages(await read(filters)),
+    retry: false,
+  });
+}
 
 /**
  * The seeding and normalising half of the SSR path, kept out of the pages so it can be tested:

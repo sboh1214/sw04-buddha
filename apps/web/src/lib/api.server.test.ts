@@ -1,6 +1,7 @@
 import { MARKET_LIST_STATUSES, MARKET_SORTS } from '@buddha/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type {
+  fetchHomeMarketsServer as FetchHomeMarkets,
   fetchHomeThemesServer as FetchHomeThemes,
   fetchMarketSearchPageServer as FetchMarketSearchPage,
   fetchMarketsPageServer as FetchMarketsPage,
@@ -42,7 +43,12 @@ const fakeFetch = vi.fn((input: Request) => {
       }),
     );
   }
-  const data = new URL(input.url).pathname.endsWith('/suggestions') ? { items: [] } : [];
+  const path = new URL(input.url).pathname;
+  const data = path.endsWith('/suggestions')
+    ? { items: [] }
+    : path.endsWith('/home-markets')
+      ? { featured: [], closing: [], settled: [] }
+      : [];
   return Promise.resolve(
     new Response(JSON.stringify({ data, meta: { nextCursor: null } }), {
       status: 200,
@@ -53,6 +59,7 @@ const fakeFetch = vi.fn((input: Request) => {
 
 // A type-only import above (erased): the module itself is imported after the stub, below.
 let fetchHomeThemesServer: typeof FetchHomeThemes;
+let fetchHomeMarketsServer: typeof FetchHomeMarkets;
 let fetchMarketsPageServer: typeof FetchMarketsPage;
 let fetchMarketSearchPageServer: typeof FetchMarketSearchPage;
 let fetchRelatedMarketsPageServer: typeof FetchRelatedMarketsPage;
@@ -67,6 +74,7 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', fakeFetch);
   ({
     fetchHomeThemesServer,
+    fetchHomeMarketsServer,
     fetchMarketsPageServer,
     fetchMarketSearchPageServer,
     fetchRelatedMarketsPageServer,
@@ -102,10 +110,29 @@ describe('fetchMarketsPageServer', () => {
     );
     expect(requests.map(queryOf)).toEqual(
       MARKET_SORTS.flatMap((sort) => [
-        { status: 'open', sort },
-        { status: 'open', sort, category: 'economy', cursor: 'cursor-1' },
+        { status: 'open', tradableOnly: '1', sort },
+        { status: 'open', tradableOnly: '1', sort, category: 'economy', cursor: 'cursor-1' },
       ]),
     );
+  });
+});
+
+describe('fetchHomeMarketsServer (#456)', () => {
+  it('reads all three public sections together, using only the optional category', async () => {
+    requests.length = 0;
+    await expect(fetchHomeMarketsServer({ sort: 'closing' })).resolves.toEqual({
+      featured: [],
+      closing: [],
+      settled: [],
+    });
+    await fetchHomeMarketsServer({ sort: 'volume', category: 'economy' });
+    expect(requests.map((url) => url.pathname)).toEqual([
+      '/api/v1/home-markets',
+      '/api/v1/home-markets',
+    ]);
+    expect(requests.map(queryOf)).toEqual([{}, { category: 'economy' }]);
+    for (const [request] of fakeFetch.mock.calls.slice(-2))
+      expect(request.headers.has('cookie')).toBe(false);
   });
 });
 

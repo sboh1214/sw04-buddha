@@ -35,6 +35,7 @@ import {
 } from '@/lib/market-keys';
 import { marketNewsKey } from '@/lib/market-news';
 import { readOnFirstMount } from '@/lib/market-depth-live';
+import { refreshHomeMarkets } from '@/lib/home-markets';
 import { relatedSearchQuery } from '@/lib/related-markets';
 import {
   HOME_THEMES_KEY,
@@ -699,6 +700,7 @@ export function invalidateMarket(queryClient: QueryClient, id: string) {
       predicate: (query) => query.queryHash !== ownLinks,
     }),
     queryClient.invalidateQueries({ queryKey: MARKET_RELATED_KEY }),
+    refreshHomeMarkets(queryClient),
     // Public market counts determine the home recommendations and appear on each theme (#445).
     queryClient.invalidateQueries({ queryKey: HOME_THEMES_KEY }),
     queryClient.invalidateQueries({ queryKey: THEME_DETAIL_KEY }),

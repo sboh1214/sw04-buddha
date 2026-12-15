@@ -16,6 +16,8 @@ import {
   type MarketFilters,
   type MarketSearch,
   type ScheduledListFilters,
+  homeMarketsKey,
+  homeMarketsQuery,
   holdingMarketsKey,
   marketBookKey,
   marketFillsKey,
@@ -36,8 +38,9 @@ import {
   holdingChunkStaleTime,
   noteHoldingRead,
 } from '@/lib/market-live';
+import { homeMarketPages, homeMarketSections } from '@/lib/market-ssr';
 import { scheduleActiveRefresh } from '@/lib/query-client';
-import { deliveredFills, readOnFirstMount } from '@/lib/market-depth-live';
+import { cardRefetchOnMount, deliveredFills, readOnFirstMount } from '@/lib/market-depth-live';
 import { THEME_RECONCILE_MS, marketThemesKey } from '@/lib/themes';
 import {
   type CachedSeries,
@@ -103,6 +106,61 @@ export function marketsInfiniteQueryOptions(filters: MarketFilters) {
 /** The home list. Rows are `MarketSummary`, which is everything a card draws. */
 export function useMarkets(filters: MarketFilters) {
   return useInfiniteQuery(marketsInfiniteQueryOptions(filters));
+}
+
+/** A category change must never keep another category's featured cards. */
+export function homeMarketsQueryOptions(filters: MarketFilters) {
+  return {
+    queryKey: homeMarketsKey(filters),
+    // Hydration carries one successful read. After later writes, a socket
+    // update for a card shared with another grid may have cleared the
+    // inactive section's invalidation without refreshing its membership.
+    refetchOnMount: (query: { state: { dataUpdateCount: number }; getObserversCount(): number }) =>
+      query.state.dataUpdateCount > 1 ? readOnFirstMount(query) : cardRefetchOnMount(query),
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
+      homeMarketPages(
+        unwrap(
+          await api.GET('/api/v1/home-markets', {
+            params: { query: homeMarketsQuery(filters) },
+            signal,
+          }),
+        ).data,
+      ),
+  };
+}
+
+// Eligibility changes with time and with markets outside this tab's rooms.
+// A fixed visible cadence cannot be postponed by a run of price updates.
+export function scheduleHomeMarketsRefresh(client: QueryClient, filters: MarketFilters) {
+  const key = homeMarketsKey(filters);
+  const grid = marketsKey(filters);
+  const featured = () => {
+    const data = client.getQueryData<MarketPages>(key);
+    return data ? homeMarketSections(data).featured : [];
+  };
+  let gridOwed = false;
+  return scheduleActiveRefresh(client, async (read) => {
+    const prior = featured();
+    if (!(await read(key))) return;
+    // A vacated slot can expose a card hidden as a duplicate. Its old
+    // recommendation may still stand (a small list), or be withdrawn.
+    // Only then refresh the active grid. Keep its cursor chain off the timer.
+    const current = featured();
+    if (prior.some((row) => !current.some((lead) => lead.id === row.id))) gridOwed = true;
+    if (!gridOwed) return;
+    if (client.getQueryState(grid)?.fetchStatus === 'fetching') await read(grid);
+    gridOwed = !(await read(grid));
+  });
+}
+
+export function useHomeMarkets(filters: MarketFilters) {
+  const client = useQueryClient();
+  const query = useQuery(homeMarketsQueryOptions(filters));
+  const { category, sort } = filters;
+  useEffect(() => scheduleHomeMarketsRefresh(client, { category, sort }), [client, category, sort]);
+  // Keep structuralSharing on MarketPages. A select would run the page
+  // join on the projected HomeMarkets shape too.
+  return { ...query, data: query.data && homeMarketSections(query.data) };
 }
 
 /**

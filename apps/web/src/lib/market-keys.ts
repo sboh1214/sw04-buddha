@@ -233,6 +233,7 @@ export const DEFAULT_MARKET_FILTERS: MarketFilters = { sort: 'recommended' };
 /** The query of one public list page, as `GET /markets` takes it (`publicListQuery`). */
 export interface PublicListQuery {
   status: typeof HOME_MARKET_STATUS;
+  tradableOnly: '1';
   sort: MarketSort;
   category?: string;
   cursor?: string;
@@ -250,11 +251,22 @@ export interface PublicListQuery {
 export function publicListQuery(filters: MarketFilters, cursor?: string): PublicListQuery {
   return {
     status: HOME_MARKET_STATUS,
+    // The close worker can trail the actual deadline (#456).
+    tradableOnly: '1',
     sort: filters.sort,
     ...(filters.category === undefined ? {} : { category: filters.category }),
     ...(cursor === undefined ? {} : { cursor }),
   };
 }
+
+/** One compact home read shared across sort orders. Keep its card pages
+ * under the same realtime root as the main grid. */
+export const HOME_MARKETS_KEY = [...MARKETS_KEY, 'home'] as const;
+export function homeMarketsQuery({ category }: Partial<MarketFilters>) {
+  return category === undefined ? {} : { category };
+}
+export const homeMarketsKey = (filters: Partial<MarketFilters>) =>
+  [...HOME_MARKETS_KEY, homeMarketsQuery(filters)] as const;
 
 /**
  * 개장 예정 on the home (ADR-0210, owner answer D-1 of 2026-12-05, amending ADR-0061 decision 1
@@ -285,7 +297,7 @@ export interface ScheduledListFilters {
 
 /** The section's filters for the open list's (`MarketFilters`): its category only. */
 export function scheduledListFilters(filters: MarketFilters): ScheduledListFilters {
-  return filters.category === undefined ? {} : { category: filters.category };
+  return homeMarketsQuery(filters);
 }
 
 export const scheduledMarketsKey = (filters: ScheduledListFilters) =>
