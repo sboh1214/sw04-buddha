@@ -5,6 +5,7 @@ import {
   REALTIME_NAMESPACE,
   REALTIME_SUBSCRIBE_MAX,
   RESYNC_EVENT,
+  ACCOUNT_MATCH_EVENT,
   type RealtimeEventType,
   type SubscribeBody,
   errorEnvelopeSchema,
@@ -28,6 +29,7 @@ import {
 } from 'react';
 import { type Socket, io } from 'socket.io-client';
 import { type SessionIdentity } from '@/components/auth/session-cache-guard';
+import { createAccountHandshake } from './account-handshake';
 import { ConnectionContext, type LiveConnection } from './connection';
 import { refreshMyMarketDisputeOnStatus } from '@/hooks/use-disputes';
 import { ME_QUERY_KEY, storeBalanceEvent } from '@/hooks/use-me';
@@ -369,7 +371,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
    */
   const [identity, setIdentity] = useState<SessionIdentity | undefined>(undefined);
   const [connection, setConnection] = useState<LiveConnection | null>(null);
-  if (answered !== undefined && answered !== identity) setIdentity(answered);
+  if (answered !== undefined && answered !== identity) {
+    setIdentity(answered);
+    setConnection(null);
+  }
   // Built during render because a descendant's join effect runs BEFORE this component's effect
   // (effects fire child-first), so the registry has to exist by then. Never read here.
   const registry = useRef<RoomRegistry>(
@@ -400,6 +405,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     if (bootstrapped.current) setResnapshotOwed(queryClient, snapshotKeys);
     const socket = io(`${API_URL}${REALTIME_NAMESPACE}`, {
       withCredentials: true,
+      auth: identity === null ? {} : { expectedAccountId: identity },
       // websocket first, polling only as the fallback: the upgrade dance costs a round trip
       // this app never needs, while polling still works behind a proxy that refuses upgrades.
       transports: ['websocket', 'polling'],
@@ -701,9 +707,14 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    // A failed session lookup can still admit an anonymous connection for
+    // public data. Wait for confirmation of this handshake before selling or buying.
+    const handshake =
+      identity === null ? null : createAccountHandshake(socket, identity, setConnection);
+    if (handshake) socket.on(ACCOUNT_MATCH_EVENT, handshake.onReply);
     socket.on('connect', () => {
       rooms.resubscribe();
-      setConnection({ identity, isConnected: () => socket.connected });
+      if (identity === null) setConnection({ identity, isConnected: () => socket.connected });
       if (bootstrapped.current) resnapshot();
       // The keys were just re-read: `online` reads them again from here on (ADR-0142 결정 2-21).
       // After `resnapshot()`, never before it: an `online` landing in between would read twice.
@@ -738,6 +749,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
      * own `disconnect()`, which runs after `removeAllListeners()`.
      */
     socket.on('disconnect', () => {
+      handshake?.reset();
       setConnection(null);
       if (bootstrapped.current && socket.active) setResnapshotOwed(queryClient, snapshotKeys);
     });
@@ -1175,6 +1187,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
 
     return () => {
+      handshake?.reset();
       rooms.detach(socket);
       socket.removeAllListeners();
       socket.disconnect();

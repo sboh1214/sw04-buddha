@@ -44,6 +44,23 @@ describe('order confirmation (#463)', () => {
     expect(html).toContain(copy.orderReviewAverage);
   });
 
+  it('warns on a budget purchase stopped by the book, but not one with only spare Coin', () => {
+    const budget = { qty: undefined, budgetCoin: '100' };
+    const estimate = { remainingQty: null, maxSpendCoin: '100', unspentCoin: '40' };
+    const limited = review(budget, estimate);
+    expect(byTestId(limited, 'order-review-partial')?.text).toContain('매도호가가 부족해 1계약만');
+    expect(byTestId(limited, 'order-review-partial')?.text).toContain('미체결분은 바로 취소');
+    expect(byTestId(limited, 'order-review-unspent')?.text).toContain('40 Coin');
+    const spent = review(budget, {
+      ...estimate,
+      status: 'filled',
+      stop: 'budget_spent',
+      cancelReason: null,
+    });
+    expect(byTestId(spent, 'order-review-partial')).toBeUndefined();
+    expect(byTestId(spent, 'order-review-unspent')?.text).toContain('40 Coin');
+  });
+
   it.each(['ioc', 'gtc'] as const)(
     'leads a %s sell with the proceeds of only the currently executable contracts',
     (timeInForce) => {
@@ -81,6 +98,21 @@ describe('order confirmation (#463)', () => {
     );
     expect(byTestId(partial, 'order-review-partial')?.text).toContain(
       '남은 1계약은 한도가격에 대기',
+    );
+    expect(byTestId(partial, 'order-review-partial')?.text).toContain(
+      copy.orderReviewSelfTradeRisk,
+    );
+    const crossed = review(limit, {
+      filledQty: 2,
+      filledAmountCoin: '120',
+      remainingQty: 0,
+      cancelReason: null,
+      stop: 'filled',
+      status: 'filled',
+    });
+    expect(byTestId(crossed, 'order-review-partial')).toBeUndefined();
+    expect(byTestId(crossed, 'order-review-immediate-notice')?.text).toContain(
+      copy.orderReviewSelfTradeRisk,
     );
     expect(byTestId(partial, 'order-review-pay-full')?.text).toContain('122 Coin');
     expect(byTestId(partial, 'order-review-net')?.text).toContain('78 Coin');

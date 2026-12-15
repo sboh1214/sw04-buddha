@@ -1752,6 +1752,7 @@ test.describe('공개 호가와 견적 (#179)', () => {
         await b.get(`/api/v1/me/markets/${market.id}/sellable`),
       );
       expect(bSellable).toEqual({
+        accountId: (await meOf(b)).id,
         marketId: market.id,
         contracts: [
           {

@@ -71,9 +71,10 @@ async function ordersOn(page: Page, marketId: string): Promise<Order[]> {
  * once (its polling fallback then meets the context's offline). `joins` counts the frames that ask
  * for `marketId`'s room — one per (re)connect (`subscribed`'s predicate). Set before `goto`.
  */
-async function cuttableRealtime(page: Page, marketId: string) {
+async function cuttableRealtime(page: Page, marketId: string, holdHandshake = false) {
   let up = true;
   let joins = 0;
+  const held: (() => void)[] = [];
   const open: { client: WebSocketRoute; server: WebSocketRoute }[] = [];
   await page.routeWebSocket(
     (url) => url.searchParams.has('EIO'),
@@ -89,7 +90,8 @@ async function cuttableRealtime(page: Page, marketId: string) {
         server.send(message);
       });
       server.onMessage((message) => {
-        client.send(message);
+        if (holdHandshake) held.push(() => client.send(message));
+        else client.send(message);
       });
       open.push({ client, server });
     },
@@ -105,6 +107,8 @@ async function cuttableRealtime(page: Page, marketId: string) {
     },
     restore(): void {
       up = true;
+      holdHandshake = false;
+      for (const deliver of held.splice(0)) deliver();
     },
   };
 }
@@ -141,20 +145,21 @@ test.describe('주문 패널 (#66)', () => {
         limitPriceCoin: 12,
       })
     ).order;
-    const realtime = await cuttableRealtime(page, market.id);
-    // Keep ordinary HTTP available, including prices, order reads and cancels.
-    // Disable the polling transport as well as the WebSocket handshake.
+    // Hold the initial server handshake until the member opens the review.
+    // Only the realtime transport is affected, never prices or cancels.
+    const realtime = await cuttableRealtime(page, market.id, true);
     await page.route(
       (url) => url.searchParams.has('EIO') && url.searchParams.get('transport') === 'polling',
       (route) => route.abort(),
     );
-    await realtime.cut();
     const sent = watchOrders(page, market.id);
     await page.goto(`/markets/${market.slug}`);
     const panel = await openPanel(page, 'YES');
     const warning = panel.getByTestId('order-disconnected');
     await expect(warning).toBeVisible();
-    await expect(panel.getByTestId('order-last-update')).toHaveText(/호가 마지막 갱신.*\d\d:\d\d/);
+    await expect(panel.getByTestId('order-last-update')).toHaveText(
+      /호가 마지막 갱신.*\d{1,2}:\d\d/,
+    );
     await fillOrder(panel, { kind: 'gtc', qty: 2, limit: 23 });
     const review = await openReview(panel);
     const submit = review.getByTestId('order-submit');
@@ -244,7 +249,7 @@ test.describe('주문 패널 (#66)', () => {
         copy.orderReviewProtectionBuy.replace('{price}', `${buyLimit.toFixed(2)} Coin`),
       );
       await expect(review.getByTestId('order-review-partial')).toContainText(
-        '요청한 2계약 중 지금은 1계약만 체결될 수 있습니다. 남은 1계약은 바로 취소됩니다.',
+        '요청한 2계약 중 지금은 1계약만 체결될 수 있습니다. 예상대로 체결되면 남은 1계약은 바로 취소됩니다.',
       );
       await expect(review.getByTestId('order-review-avg')).toContainText('60.00 Coin');
       await expect(review.getByTestId('order-review-pay')).toContainText('60 Coin');
@@ -563,7 +568,7 @@ test.describe('주문 패널 (#66)', () => {
       await expect(review.getByTestId('order-review-immediate')).toContainText('1계약');
       await expect(review.getByTestId('order-review-resting')).toContainText('1계약');
       await expect(review.getByTestId('order-review-partial')).toContainText(
-        '남은 1계약은 한도가격에 대기합니다.',
+        `남은 1계약은 한도가격에 대기할 수 있습니다. ${copy.orderReviewSelfTradeRisk}`,
       );
       await expect(review.getByTestId('order-review-protection')).toHaveText(
         copy.orderReviewLimitBuy.replace('{price}', '62.00 Coin'),

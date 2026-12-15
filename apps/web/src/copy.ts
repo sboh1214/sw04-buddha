@@ -4406,7 +4406,7 @@ export const copy = {
   // 견적과 확인 화면의 행(N02 §6, N01 §8, ADR-0135 D5·D6).
   orderFilled: '예상 체결량',
   orderImmediate: '지금 체결 예상',
-  orderResting: '대기',
+  orderResting: '대기 예상',
   orderAvgPrice: '평균가',
   orderPay: '예상 지불',
   orderReceive: '예상 수령',
@@ -4433,7 +4433,7 @@ export const copy = {
   orderNone: '—',
   orderQuoteNotice: '현재 호가 기준 예상입니다.',
   // 확인 화면의 금액 줄 이름은 그대로 두고 계산 기준을 덧붙인다(#463, M15-D16).
-  orderReviewAverage: '예상 평균가는 지금 체결될 수량을 기준으로 합니다.',
+  orderReviewAverage: '예상 평균가는 현재 호가에서 바로 체결 가능한 수량을 기준으로 합니다.',
   orderReviewProtectionBuy: '가격 보호 한도인 {price}보다 비싸게 사지 않습니다.',
   orderReviewProtectionSell: '가격 보호 한도인 {price}보다 싸게 팔지 않습니다.',
   orderReviewLimitBuy: '한도가격인 {price}보다 비싸게 사지 않습니다.',
@@ -4444,10 +4444,16 @@ export const copy = {
     '정답 시 총지급액은 전량 체결 기준입니다. 여기서 전량 체결 시 예상 지불액을 빼면 예상 순이익입니다.',
   orderReviewPartial:
     '부분 체결 예상입니다. 요청한 {requested} 중 지금은 {filled}만 체결될 수 있습니다.',
-  orderReviewRest: '남은 {remaining}은 한도가격에 대기합니다.',
-  orderReviewCancel: '남은 {remaining}은 바로 취소됩니다.',
+  orderReviewBudgetShort:
+    '부분 체결 예상입니다. 현재 매도호가가 부족해 {filled}만 체결될 수 있습니다. 미체결분은 바로 취소됩니다.',
+  orderReviewBudgetLimit:
+    '부분 체결 예상입니다. 가격 보호 한도 안에서는 {filled}만 체결될 수 있습니다. 미체결분은 바로 취소됩니다.',
+  orderReviewRest: '남은 {remaining}은 한도가격에 대기할 수 있습니다.',
+  orderReviewCancel: '예상대로 체결되면 남은 {remaining}은 바로 취소됩니다.',
+  orderReviewSelfTradeRisk:
+    '내 대기 주문과 먼저 만나면 이번 주문이 거절됩니다. 일부 체결 후에 만나면 남은 수량이 취소됩니다.',
   orderReviewSelfTrade: '자기 체결을 막기 위해 남은 {remaining}은 취소됩니다.',
-  orderReviewWaiting: '지금 체결될 수량이 없어 전량이 한도가격에 대기합니다.',
+  orderReviewWaiting: '현재 호가 기준으로는 전량이 한도가격에 대기할 것으로 예상됩니다.',
   orderReviewCancelSelfTrade: '자기 체결 방지로 남은 수량 취소',
   // 첫 주문 안내(#59, ADR-0154): 주문 확인 화면에서 그 계정의 첫 주문이 접수될 때까지(거절로 끝난 주문은
   // 세지 않는다) 펼쳐 보이고, 그 뒤에는 '첫 주문 안내 다시 보기'로 연다(오너 답 2026-11-21 #59-1·2). 고른
@@ -4486,8 +4492,8 @@ export const copy = {
   orderQuoteLoading: '견적을 계산하는 중',
   orderQuoteFailed: '견적을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.',
   // D8: 지정가가 반대 호가를 넘어 일부가 바로 체결될 때. 가운데에 'N계약'이 들어간다.
-  orderImmediateNoticeHead: '한도가격이 반대 호가를 넘어',
-  orderImmediateNoticeTail: '이 바로 체결됩니다.',
+  orderImmediateNoticeHead: '현재 호가와 한도가격을 기준으로',
+  orderImmediateNoticeTail: '이 바로 체결될 수 있습니다.',
   // D7: 확인 화면에 머무는 동안 호가가 바뀌면 숫자는 그대로 두고 알린다. 제출은 막지 않는다.
   orderBookChanged: '호가가 바뀌었습니다.',
   orderRequote: '다시 견적',
@@ -4528,7 +4534,10 @@ export const copy = {
   orderReviewTitle: '주문 확인',
   orderEdit: '수정',
   orderSubmit: '주문 제출',
-  orderDisconnected: '실시간 연결이 없어 주문 제출을 잠시 멈췄습니다. 연결되면 직접 제출해 주세요.',
+  orderDisconnected:
+    '실시간 연결이 없어 주문 제출을 잠시 멈췄습니다. 연결이 돌아와도 자동으로 제출되지 않습니다.',
+  orderPendingDisconnected:
+    '실시간 연결이 끊겼습니다. 보낸 주문은 자동으로 다시 제출되지 않습니다.',
   orderLastBookUpdate: '호가 마지막 갱신',
   orderNoBookUpdate: '아직 갱신된 호가가 없습니다.',
   orderSubmitting: '접수 중',

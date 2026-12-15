@@ -279,7 +279,11 @@ describe('the reads behind a row’s figures (M2, R3)', () => {
   /** The market's sellable answered with YES at `qty`. */
   const read = (qty: number, over: Partial<SellableRead> = {}): SellableRead => ({
     ...settled,
-    data: { marketId: MARKET, contracts: [contract({ qty, unlockedQty: qty })] },
+    data: {
+      accountId: 'viewer',
+      marketId: MARKET,
+      contracts: [contract({ qty, unlockedQty: qty })],
+    },
     isError: false,
     ...over,
   });
@@ -331,7 +335,7 @@ describe('the reads behind a row’s figures (M2, R3)', () => {
     expect(reading(read(3, { data: undefined, isError: true }), settled, [])).toEqual({
       state: 'failed',
     });
-    const noYes = read(3, { data: { marketId: MARKET, contracts: [] } });
+    const noYes = read(3, { data: { accountId: 'viewer', marketId: MARKET, contracts: [] } });
     expect(reading(noYes, settled, [])).toEqual({ state: 'failed' });
   });
 

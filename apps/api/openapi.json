@@ -57520,6 +57520,11 @@
       "Sellable": {
         "type": "object",
         "properties": {
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
           "marketId": {
             "type": "string",
             "format": "uuid",
@@ -57535,6 +57540,7 @@
           }
         },
         "required": [
+          "accountId",
           "marketId",
           "contracts"
         ],

@@ -11385,6 +11385,7 @@ export type components = {
         /** @enum {string} */
         SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | "eligible";
         Sellable: {
+            accountId: string;
             contracts: components["schemas"]["SellableContract"][];
             /** Format: uuid */
             marketId: string;
