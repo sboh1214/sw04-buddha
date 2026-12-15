@@ -46388,6 +46388,10 @@
             "nullable": true,
             "type": "object",
             "properties": {
+              "controlGeneration": {
+                "type": "string",
+                "pattern": "^(0|[1-9]\\d*)$"
+              },
               "desiredEnabled": {
                 "type": "boolean"
               },
@@ -46406,6 +46410,7 @@
               }
             },
             "required": [
+              "controlGeneration",
               "desiredEnabled",
               "state",
               "reason"

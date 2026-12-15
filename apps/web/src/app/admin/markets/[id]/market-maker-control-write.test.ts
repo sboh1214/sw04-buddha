@@ -49,7 +49,10 @@ const fresh: MarketMakerControlWrite = {
 const balanceKey = adminMarketMakerKey(marketMaker.marketId);
 const requestKey = controlDetailKey('admin-a', marketMaker.marketId, makerControlRequest.id);
 
-function setup(action?: 'stop' | 'resume' | 'settings') {
+function setup(
+  action?: 'stop' | 'resume' | 'settings' | 'trial' | 'expand',
+  onDenied?: () => void,
+) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const by = 'admin-a';
   client.setQueryData(['me'], { id: by });
@@ -83,6 +86,7 @@ function setup(action?: 'stop' | 'resume' | 'settings') {
       setRefusal,
       action ? marketMaker.marketId : undefined,
       action,
+      onDenied,
     ),
   );
   const switchTo = (operator: string | undefined) => {
@@ -134,6 +138,45 @@ function expectNoForeignEffects(
 }
 
 describe('market-maker control mutation completion belongs to its submitting operator', () => {
+  it.each([
+    ['stop', 403],
+    ['resume', 401],
+    ['trial', 403],
+    ['expand', 401],
+  ] as const)(
+    'immediately discards a console %s on a refused write even before any GET',
+    async (action, status) => {
+      const deny = vi.fn();
+      const h = setup(action, deny);
+      try {
+        const { settled } = await h.start();
+        const refusal = new ApiError(status, {
+          code: status === 403 ? 'FORBIDDEN' : 'UNAUTHENTICATED',
+          message: 'access denied',
+        });
+        h.fail(refusal);
+        expect(await settled).toBe(refusal);
+        expect(deny).toHaveBeenCalledOnce();
+        expect(h.setRefusal).not.toHaveBeenCalled();
+        expect(h.invalidate).not.toHaveBeenCalled();
+      } finally {
+        h.client.clear();
+      }
+    },
+  );
+  it('never denies a different console operator on a late forbidden action', async () => {
+    const deny = vi.fn();
+    const h = setup('stop', deny);
+    try {
+      const { settled } = await h.start();
+      h.switchTo('admin-b');
+      h.fail(new ApiError(403, { code: 'FORBIDDEN', message: 'access denied' }));
+      await settled;
+      expect(deny).not.toHaveBeenCalled();
+    } finally {
+      h.client.clear();
+    }
+  });
   it.each(['stop', 'resume', 'settings'] as const)(
     'does not queue an offline %s for reconnect (#422, #426)',
     async (action) => {

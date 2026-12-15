@@ -6920,6 +6920,7 @@ export type components = {
                 reason: string;
             };
             runtime: {
+                controlGeneration: string;
                 desiredEnabled: boolean;
                 reason: string | null;
                 /** @enum {string} */

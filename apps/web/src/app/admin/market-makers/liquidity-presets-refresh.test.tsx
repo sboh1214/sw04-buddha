@@ -72,18 +72,19 @@ vi.mock('../markets/[id]/market-review-dialogs', async (importOriginal) => ({
   ),
 }));
 
-function draw(error: Error) {
+function draw(error: Error | null, source: 'list' | 'account' | 'role' = 'list') {
   drop.mockClear();
   return renderWithQueries(
     <LiquidityPresets />,
     [
-      [['me'], { id: 'alice' }],
+      [['me'], { id: 'alice', profile: { role: source === 'role' ? 'user' : 'admin' } }],
       [key, [{ ...base, id: 'standard', standard: true, name: '표준' }, base]],
     ],
     (client) => {
+      if (!error) return;
       client
         .getQueryCache()
-        .find({ queryKey: key, exact: true })!
+        .find({ queryKey: source === 'account' ? ['me'] : key, exact: true })!
         .setState({ status: 'error', error, fetchStatus: 'idle' });
     },
   );
@@ -98,6 +99,22 @@ describe('open preset revision on a list refresh error', () => {
     expect(byTestId(html, 'warning')?.text).toBe(copy.liquidityPresetFailed);
     expect(byTestId(html, 'liquidity-preset-dialog-retry')?.text).toBe(copy.retry);
     expect(drop).not.toHaveBeenCalled();
+  });
+  it('drops the mounted editor and cached list on a same-account role revocation', () => {
+    const html = draw(null, 'role');
+    expect(html).toContain(copy.adminOnly);
+    expect(byTestId(html, 'editor')).toBeUndefined();
+    expect(html).not.toContain(base.reason);
+    expect(drop).toHaveBeenCalledOnce();
+  });
+  it('gates successful preset data on access to the account itself', () => {
+    const html = draw(
+      new ApiError(401, { code: 'UNAUTHENTICATED', message: 'expired' }),
+      'account',
+    );
+    expect(html).not.toContain(base.reason);
+    expect(byTestId(html, 'editor')).toBeUndefined();
+    expect(drop).toHaveBeenCalledOnce();
   });
   it.each([401, 403])('drops the request and all private values on HTTP %s', (status) => {
     const html = draw(

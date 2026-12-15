@@ -1762,6 +1762,7 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       );
       const defs = Object.fromEntries(rows.map((row) => [row.indexname, row.indexdef]));
       expect(Object.keys(defs)).toEqual([
+        'admin_actions_liquidity_preset_version_idx', // #427: one audit per custom revision
         'admin_actions_loss_budget_change_idx', // #415: at most one budget change per instant
         'admin_actions_market_target_idx',
         'admin_actions_pkey',
@@ -1772,6 +1773,8 @@ describe.skipIf(!hasTestDb())('schema (integration, docker test profile)', () =>
       expect(defs['admin_actions_market_target_idx']).toContain(
         "(target_id, created_at) WHERE ((target_type)::text = 'market'::text)",
       );
+      expect(defs['admin_actions_liquidity_preset_version_idx']).toContain('CREATE UNIQUE INDEX');
+      expect(defs['admin_actions_liquidity_preset_version_idx']).toContain('liquidity_preset_change');
 
       // Records of many targets and types, so the planner has a choice to make.
       const { user: admin } = await createUser(t.db, { role: 'admin' });

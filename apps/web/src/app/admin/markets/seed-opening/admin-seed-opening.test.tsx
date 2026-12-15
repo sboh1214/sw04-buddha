@@ -196,7 +196,9 @@ const drawn = (
   renderWithQueries(
     <AdminSeedOpening categoryId={undefined} />,
     [
-      ...(operator === null ? [] : [[ME_QUERY_KEY, { id: operator } as Me] as const]),
+      ...(operator === null
+        ? []
+        : [[ME_QUERY_KEY, { id: operator, profile: { role: 'admin' } } as Me] as const]),
       ...(data === null ? [] : [[seedOpeningSummaryKey(undefined), data] as const]),
       [seedOpeningCandidatesKey('close_soon', undefined), [soon]],
       [seedOpeningReviewsKey(BATCH), reviews],
@@ -401,9 +403,21 @@ describe('AdminSeedOpening', () => {
       prepare: failedRefresh(['admin', 'release-settings', 'list']),
     });
     expect(html).toContain(copy.marketLiquidityDefaultsFailed);
+    expect(byTestId(html, 'market-liquidity-defaults-retry')?.text).toBe(copy.retry);
+    expect(byTestId(html, 'seed-opening-preset-refresh')?.text).toBe(copy.liquidityPresetRefresh);
     expect(html).toContain(copy.marketLiquidityDefaultsManual);
     expect(byTestId(html, 'market-liquidity-input-budgetCoin')?.attributes.value).toBe('');
     expect(isOff(html, 'seed-opening-prepare-submit')).toBe(true);
+  });
+
+  it('discards preparation on a same-account role change with a successful preset read', () => {
+    const html = drawn(OTHER.id, summary(), undefined, {
+      prepare: (client) =>
+        client.setQueryData(ME_QUERY_KEY, { id: OTHER.id, profile: { role: 'user' } }),
+    });
+    expect(html).toContain(copy.adminOnly);
+    expect(byTestId(html, 'seed-opening-preset')).toBeUndefined();
+    expect(byTestId(html, 'market-liquidity-input-budgetCoin')).toBeUndefined();
   });
 
   it('discards preparation on a denied list refresh under the same account', () => {
