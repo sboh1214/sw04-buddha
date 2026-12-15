@@ -79,7 +79,7 @@ function shardOf(argv: readonly string[]): string | undefined {
  * `json` keeps the run's results (#189, ADR-0178): one file per configuration and shard,
  * `e2e-results/<config>[-shard-<i>-of-<n>].json` under apps/web (gitignored). It sits outside
  * playwright-report/ and test-results/, which every run empties, so the shards of a local run
- * (`--shard=1/3` … `3/3`) keep a file each, and a later run of the same configuration and shard
+ * (`--shard=1/7` … `7/7`) keep a file each, and a later run of the same configuration and shard
  * replaces its file the way the HTML report is replaced. CI uploads it after every job, passing
  * ones included, and `scripts/e2e-summary.mjs` reads it. With an output file the reporter writes
  * nothing to stdout, so the console stays what the other reporters print (with none of them
@@ -102,7 +102,7 @@ export function e2eReporters(
 export default defineConfig({
   testDir: './e2e',
   // These scenarios must run separately on fresh DB/Redis profiles; see e2e/README.md. This is
-  // partitioning, not a skip or optional coverage: both dedicated configs are required as well.
+  // partitioning. The restart profile also selects its own .e2e.ts file outside the default pattern.
   grepInvert: /@market-maker-quotes|@isolated-treasury/,
   // Once per invocation, after `webServer` answers and before any test (e2e/global-setup.ts): while
   // each is 미정, gives the release setting `market.dispute_window` 1분, so a judgement can be
