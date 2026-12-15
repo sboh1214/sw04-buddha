@@ -820,6 +820,29 @@ describe('live card asks (#453)', () => {
     }
   });
 
+  it('retains watchlist asks when leaving the page automatically aborts a refresh', async () => {
+    const client = getQueryClient();
+    const pages = pagesOf([latest]);
+    client.setQueryData(watch, pages);
+    const pending = Promise.withResolvers<MarketPages>();
+    const observer = new QueryObserver(client, {
+      queryKey: watch,
+      queryFn: ({ signal }) => {
+        signal.addEventListener('abort', () => pending.reject(signal.reason));
+        return pending.promise;
+      },
+    });
+    const stop = observer.subscribe(() => undefined);
+    const read = observer.refetch();
+    applyCardBookSnapshot(client, quotes(null, 43), roots);
+    stop();
+    await read;
+    expect(client.getQueryData(watch)).toEqual(
+      pagesOf([{ ...latest, bestAsks: { yes: null, no: 43 } }]),
+    );
+    client.clear();
+  });
+
   it.each([false, true])(
     'keeps newer asks across a delayed list response without losing its page shape (seeded=%s)',
     async (seeded) => {
