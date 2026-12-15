@@ -54,7 +54,9 @@ export function MyDisputes() {
         </Text>
         {/* Keyed by MY's account (`DisputesBody`); the list waits for it, and a failed `GET /me`
             says so with 다시 시도 rather than a skeleton that never ends. */}
-        {accountId === undefined ? (
+        {disputes.refused ? (
+          <LoadFailed message={copy.errProfileLoad} onRetry={() => void disputes.retry()} />
+        ) : accountId === undefined ? (
           <ProfileUnavailable height="24" />
         ) : (
           <DisputesBody key={accountId} disputes={disputes} accountId={accountId} />

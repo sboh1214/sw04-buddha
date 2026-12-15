@@ -42,8 +42,20 @@ import { useSession } from '@/lib/use-session';
  * the node runner (use-disputes.test.ts), as use-proposals.ts does.
  */
 
-/** Just enough of better-auth's session to say whether anybody is signed in (use-portfolio.ts). */
-type SessionLike = { user: unknown } | null;
+type SessionLike = { user: { id: string } } | null;
+
+// An authenticated socket and the cookie actually used by a GET can have
+// different owners after a switch in another tab. Check before caching.
+function verifyDisputeOwner(expected: string | undefined, actual: string | undefined) {
+  if (!expected || !actual)
+    throw new ApiError(403, { code: 'FORBIDDEN', message: 'Unverified dispute' });
+  if (actual !== expected)
+    throw new ApiError(403, {
+      code: 'FORBIDDEN',
+      message: 'Account changed',
+      details: [{ path: ['expectedAccountId'], message: 'Account changed' }],
+    });
+}
 
 /**
  * `GET /me/disputes/markets/:marketId`: whether the account may dispute the market's current
@@ -54,7 +66,7 @@ type SessionLike = { user: unknown } | null;
 export function myMarketDisputeQueryOptions(
   marketId: string,
   accountId: string | undefined,
-  session?: { user: { id: string } } | null,
+  session?: SessionLike,
 ) {
   return {
     queryKey: myMarketDisputeKey(marketId, accountId),
@@ -64,16 +76,7 @@ export function myMarketDisputeQueryOptions(
           params: { path: { marketId } },
         }),
       );
-      // A verified socket may still belong to the previous HTTP cookie owner.
-      // Even on recovery, verify this response before TanStack stores it.
-      if (!accountId || !data.accountId)
-        throw new ApiError(403, { code: 'FORBIDDEN', message: 'Unverified dispute' });
-      if (data.accountId !== accountId)
-        throw new ApiError(403, {
-          code: 'FORBIDDEN',
-          message: 'Account changed',
-          details: [{ path: ['expectedAccountId'], message: 'Account changed' }],
-        });
+      verifyDisputeOwner(accountId, data.accountId);
       return data;
     },
     enabled: accountId !== undefined && session?.user.id === accountId,
@@ -109,35 +112,50 @@ export async function retryDisputeIdentity(
   ]);
 }
 
-/** The submission screen's standing for `accountId`. `isPending` covers the session lookup too. */
-export function useMyMarketDispute(marketId: string, accountId: string | undefined) {
+function useDisputeIdentity(accountId: string | undefined) {
   const client = useQueryClient();
   const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
-  const mismatch = session && accountId && session.user.id !== accountId;
-  const identityBlocked = Boolean(
+  const mismatch = !!session && !!accountId && session.user.id !== accountId;
+  const blocked = Boolean(
     mismatch ||
     isAccessRefusal(client.getQueryState(ME_QUERY_KEY)?.error) ||
     readRefusal(client, ME_QUERY_KEY),
   );
-  const options = myMarketDisputeQueryOptions(
-    marketId,
-    accountId,
-    sessionPending || identityBlocked ? null : session,
-  );
-  const query = useQuery(options);
-  useEffect(() => {
-    if (identityBlocked) void resetBlockedDisputeStanding(client, marketId);
-  }, [client, marketId, identityBlocked]);
-  const refresh = mismatch ? accountId : isForAnotherAccount(query.error) ? query.error : null;
+  return { client, session, sessionPending, refetchSession, mismatch, blocked };
+}
+
+// A persistent mismatch must not trigger a new session lookup on every render.
+function useDisputeSessionRefresh(
+  mismatchedAccount: string | undefined,
+  error: unknown,
+  refetchSession: () => Promise<void>,
+) {
+  const refresh = mismatchedAccount ?? (isForAnotherAccount(error) ? error : null);
   const lastRefresh = useRef<unknown>(null);
   useEffect(() => {
     if (refresh && refresh !== lastRefresh.current) void refetchSession();
     lastRefresh.current = refresh;
   }, [refresh, refetchSession]);
+}
+
+/** The submission screen's standing for `accountId`. `isPending` covers the session lookup too. */
+export function useMyMarketDispute(marketId: string, accountId: string | undefined) {
+  const { client, session, sessionPending, refetchSession, mismatch, blocked } =
+    useDisputeIdentity(accountId);
+  const options = myMarketDisputeQueryOptions(
+    marketId,
+    accountId,
+    sessionPending || blocked ? null : session,
+  );
+  const query = useQuery(options);
+  useEffect(() => {
+    if (blocked) void resetBlockedDisputeStanding(client, marketId);
+  }, [client, marketId, blocked]);
+  useDisputeSessionRefresh(mismatch ? accountId : undefined, query.error, refetchSession);
   // A failed refetch keeps old data, even after an access refusal. A later
   // transport error or local mutation must not restore that private standing.
   const refused = Boolean(
-    identityBlocked ||
+    blocked ||
     isAccessRefusal(query.error) ||
     readRefusal(client, options.queryKey) ||
     (query.data && query.data.accountId !== accountId),
@@ -147,7 +165,7 @@ export function useMyMarketDispute(marketId: string, accountId: string | undefin
     data: options.enabled && !refused ? query.data : undefined,
     refused,
     retry: () =>
-      identityBlocked ? retryDisputeIdentity(client, marketId, refetchSession) : query.refetch(),
+      blocked ? retryDisputeIdentity(client, marketId, refetchSession) : query.refetch(),
     isPending: sessionPending || (session != null && !refused && query.isPending),
     isLoggedIn: session != null,
   };
@@ -175,11 +193,12 @@ export function myDisputesInfiniteQueryOptions(
           params: { query: pageParam === undefined ? {} : { cursor: pageParam } },
         }),
       );
+      verifyDisputeOwner(accountId, meta?.accountId);
       return { items: data, nextCursor: meta.nextCursor };
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: DisputePage) => last.nextCursor ?? undefined,
-    enabled: session != null && accountId !== undefined,
+    enabled: accountId !== undefined && session?.user.id === accountId,
   };
 }
 
@@ -188,11 +207,40 @@ export function myDisputesInfiniteQueryOptions(
  * does — and the account's: the list waits for `GET /me`.
  */
 export function useMyDisputes(accountId: string | undefined) {
-  const { data: session, isPending: sessionPending } = useSession();
-  const query = useInfiniteQuery(myDisputesInfiniteQueryOptions(accountId, session));
+  const { client, session, sessionPending, refetchSession, mismatch, blocked } =
+    useDisputeIdentity(accountId);
+  const options = myDisputesInfiniteQueryOptions(
+    accountId,
+    sessionPending || blocked ? null : session,
+  );
+  const query = useInfiniteQuery(options);
+  // Close any detail/retraction dialog too. Even a later transport error
+  // must not bring the old pages back after access has been refused.
+  const refused = Boolean(
+    blocked || isAccessRefusal(query.error) || readRefusal(client, options.queryKey),
+  );
+  useDisputeSessionRefresh(mismatch ? accountId : undefined, query.error, refetchSession);
+  useEffect(() => {
+    if (blocked && accountId)
+      void client.resetQueries({
+        queryKey: myDisputesKey(accountId),
+        exact: true,
+        type: 'inactive',
+      });
+  }, [blocked, accountId, client]);
   return {
     ...query,
-    isPending: sessionPending || (session != null && query.isPending),
+    data: options.enabled && !refused ? query.data : undefined,
+    refused,
+    retry: async () => {
+      await Promise.allSettled([
+        refetchSession(),
+        client.refetchQueries({ queryKey: ME_QUERY_KEY, exact: true, type: 'active' }),
+      ]);
+      if (!blocked)
+        await client.refetchQueries({ queryKey: options.queryKey, exact: true, type: 'active' });
+    },
+    isPending: sessionPending || (session != null && !refused && query.isPending),
     isLoggedIn: session != null,
   };
 }
