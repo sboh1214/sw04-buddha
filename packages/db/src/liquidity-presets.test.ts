@@ -411,6 +411,9 @@ describe.skipIf(!hasTestDb())('versioned market liquidity presets (#427)', () =>
       '가\ufeff나',
       '표준\u{e0100}',
       '기본\u2800',
+      '기본  A',
+      '기본\u00a0A',
+      '기본\u3000A',
     ]) {
       await expect(create(name)).rejects.toMatchObject({ code: 'invalid' });
       await expect(insert(name)).rejects.toMatchObject({ cause: { code: '23514' } });

@@ -8,7 +8,7 @@ import { LoginForm } from './login-form';
 
 export const metadata: Metadata = { title: `${copy.loginTitle} | ${copy.appName}` };
 
-/** Server component: already logged in -> straight to `next` (or home). */
+/** Server component: preserve explicit destinations, including an explicit visit to home. */
 export default async function LoginPage({
   searchParams,
 }: {
@@ -16,7 +16,7 @@ export default async function LoginPage({
   searchParams: Promise<{ next?: string | string[]; error?: string | string[] }>;
 }) {
   const { next, error } = await searchParams;
-  const nextPath = safeNextPath(next);
+  const nextPath = next === undefined ? '/login/complete' : safeNextPath(next);
   if (await getServerSession()) redirect(nextPath as Route);
   return (
     <AuthCard title={copy.loginTitle} subtitle={copy.loginSubtitle}>

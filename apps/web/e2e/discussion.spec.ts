@@ -220,6 +220,12 @@ test.describe('시장 상세 · 토론', () => {
       .click();
     await expect(page).toHaveURL(`/community/posts/${ids[0] ?? ''}`);
     await expect(page.getByTestId('post-title')).toHaveText(titles[0] ?? '');
+    // Restore the long discussion where the reader left it, not at its tab.
+    await page.goBack();
+    await expect(page).toHaveURL(`/markets/${market.slug}#discussion`);
+    await expectDetailTab(page, 'discussion');
+    await expect(section(page).getByTestId(`post-card-${ids[0] ?? ''}`)).toBeInViewport();
+    await expect(page.getByTestId('market-detail-tab-discussion')).not.toBeFocused();
   });
 
   test('마감된 시장에서도 토론의 글을 읽고 글쓰기가 있으며, 카드에는 시장 줄도 상태도 없다 @ac189-7', async ({

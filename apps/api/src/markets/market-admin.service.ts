@@ -226,6 +226,7 @@ import {
   ruleItemsOf,
   timesOf,
   toMarket,
+  usesCurrentDisputeWindow,
   toMarketSummary,
   type MarketRow,
 } from './market.service.js';
@@ -3460,6 +3461,9 @@ export class MarketAdminService {
     // The public detail's baseline, read the same way (#121): the panel shows what visitors see.
     const lastPrice24hAgo = await marketPriceAt(executor, row.id, DAY_AGO);
     const assignedAdmin = await readAssignedAdmin(executor, row);
+    const currentWindow = await this.disputeWindowSetting(executor);
+    // readMarketJudgement selects only the version named by row.judgementVersion as current.
+    const judgement = await readMarketJudgement(executor, row, currentWindow === null);
     return {
       ...toMarket(
         { ...row, representativeTheme: category.representativeTheme, series: category.series },
@@ -3493,11 +3497,10 @@ export class MarketAdminService {
       supplement: await readMarketSupplement(executor, row.id, ruleVersions),
       pause: await readMarketPause(executor, row.id, pauseNotices),
       cancel: await readMarketCancel(executor, row.id),
-      judgement: await readMarketJudgement(
-        executor,
-        row,
-        (await this.disputeWindowSetting(executor)) === null,
-      ),
+      judgement,
+      disputeWindowMinutes: usesCurrentDisputeWindow(row)
+        ? currentWindow
+        : (judgement.current?.disputeWindowMinutes ?? null),
       disputes: await readAdminMarketDisputes(executor, row),
       judgementDelays: toAdminJudgementDelays(judgementDelays, row),
       // #144 (ADR-0165): the 판정 오류 사건, in the same snapshot as the judging record above.

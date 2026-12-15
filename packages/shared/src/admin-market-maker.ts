@@ -81,6 +81,8 @@ export type AdminMarketMakerOperation = z.infer<typeof adminMarketMakerOperation
 export const adminMarketMakerSchema = z
   .object({
     marketId: z.uuid(),
+    /** DB time is before close, with the market open or paused. */
+    controlWindowOpen: z.boolean().optional(),
     operation: adminMarketMakerOperationSchema.optional(),
     operationAsOf: z.iso.datetime().optional(),
     config: marketLiquidityVersionSchema.nullable(),

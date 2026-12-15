@@ -1,5 +1,10 @@
 import type { AdminDailyOperations } from '@buddha/shared';
-import { MutationObserver, QueryObserver, onlineManager } from '@tanstack/react-query';
+import {
+  InfiniteQueryObserver,
+  MutationObserver,
+  QueryObserver,
+  onlineManager,
+} from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, isForAnotherAccount } from '@/lib/api';
 import { getQueryClient } from '@/lib/query-client';
@@ -9,6 +14,11 @@ import {
   dailyOperationsOptions,
   observedDay,
 } from './use-admin-daily-operations';
+import {
+  ADMIN_OPERATIONS_FAILURES_KEY,
+  adminOperationsFailuresQueryOptions,
+  adminOperationsClosingKey,
+} from './use-admin-operations';
 import { ME_QUERY_KEY } from './use-me';
 
 const actor = { id: 'admin-a', profile: { role: 'admin' } };
@@ -59,11 +69,74 @@ describe('today’s shared operations check', () => {
     expect(options.queryKey).not.toEqual(dailyOperationsKey('admin-b'));
     expect(options).not.toHaveProperty('refetchInterval');
     const { signal } = new AbortController();
-    const snapshot = await options.queryFn({ signal });
+    const snapshot = await options.queryFn({ signal, client: getQueryClient() });
     expect(get).toHaveBeenCalledWith('/api/v1/admin/operations/today', { signal });
     expect(snapshot.clock.serverAt).toBe(Date.parse(today.asOf));
     expect(snapshot.midnight).toBe(tomorrow.asOf);
   });
+
+  it('refreshes the mounted failures list only on a changed retry count, preserving the other queues', async () => {
+    const { client } = setup();
+    const cached = { pages: [{ items: [], nextCursor: null }], pageParams: [undefined] };
+    const closing = adminOperationsClosingKey('24h');
+    client.setQueryData(closing, cached);
+    client.setQueryData(ADMIN_OPERATIONS_FAILURES_KEY, cached);
+    client.setQueryData(key, observedDay({ ...today, settlementRetries: 0 }, performance.now()));
+    const response = (data: unknown) =>
+      ({ data: { data, meta: { nextCursor: null } }, response: new Response() }) as never;
+    const get = vi
+      .spyOn(api, 'GET')
+      .mockResolvedValueOnce(response(today))
+      .mockResolvedValueOnce(response([{ id: 'retry' }]))
+      .mockResolvedValueOnce(response(today))
+      .mockResolvedValueOnce(response({ ...today, settlementRetries: 0 }));
+    const queue = new InfiniteQueryObserver(client, adminOperationsFailuresQueryOptions());
+    const stop = queue.subscribe(() => undefined);
+    try {
+      const options = dailyOperationsOptions(actor.id);
+      await client.fetchQuery(options);
+      await vi.waitFor(() =>
+        expect(queue.getCurrentResult().data?.pages[0]?.items).toEqual([{ id: 'retry' }]),
+      );
+      expect(get).toHaveBeenNthCalledWith(2, '/api/v1/admin/operations/failures', {
+        params: { query: {} },
+      });
+      await client.fetchQuery(options);
+      expect(get).toHaveBeenCalledTimes(3);
+      stop();
+      await client.fetchQuery(options);
+      expect(get).toHaveBeenCalledTimes(4);
+      expect(client.getQueryState(ADMIN_OPERATIONS_FAILURES_KEY)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(closing)?.isInvalidated).toBe(false);
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
+
+  it.each([
+    [null, true],
+    ['more', false],
+  ] as const)(
+    'on remount compares the cached queue only when complete (cursor %s)',
+    async (cursor, stale) => {
+      const client = getQueryClient();
+      client.setQueryData(ADMIN_OPERATIONS_FAILURES_KEY, {
+        pages: [{ items: [], nextCursor: cursor }],
+        pageParams: [undefined],
+      });
+      const get = vi
+        .spyOn(api, 'GET')
+        .mockResolvedValue({ data: { data: today }, response: new Response() } as never);
+      try {
+        await client.fetchQuery(dailyOperationsOptions(actor.id));
+        expect(client.getQueryState(ADMIN_OPERATIONS_FAILURES_KEY)?.isInvalidated).toBe(stale);
+        expect(get).toHaveBeenCalledTimes(1);
+      } finally {
+        client.clear();
+      }
+    },
+  );
 
   it('uses the first completer from the API, keeps unrelated counts and asks only this account’s card again', async () => {
     const { client, write } = setup();

@@ -21,6 +21,7 @@ import { recallMarketMakerFunds } from './market-maker-recall.js';
 import { marketMakerLossAssessment, otherReservedLoss } from './market-maker-reservation-total.js';
 import * as liquidity from './market-liquidity.js';
 import {
+  marketMakerControlWindowOpen,
   readMarketMakerMetrics,
   readMarketMakerMetricsOverview,
   readMarketMakerMetricsPage,
@@ -69,6 +70,16 @@ const SETTINGS = {
   safetyTicks: 1,
 };
 const READ_ONLY = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+
+it('closes the control window exactly at the database deadline for open and paused bots', () => {
+  const closeAt = new Date('2026-12-16T01:00:00Z');
+  const before = new Date(closeAt.getTime() - 1);
+  for (const status of ['open', 'paused'] as const) {
+    expect(marketMakerControlWindowOpen({ status, closeAt }, before)).toBe(true);
+    expect(marketMakerControlWindowOpen({ status, closeAt }, closeAt)).toBe(false);
+  }
+  expect(marketMakerControlWindowOpen({ status: 'closed', closeAt }, before)).toBe(false);
+});
 
 describe.skipIf(!hasTestDb())('current market maker metrics (#182)', () => {
   let t: TestDb;

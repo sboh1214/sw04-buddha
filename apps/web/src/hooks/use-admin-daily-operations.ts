@@ -8,6 +8,7 @@ import {
   kstStartOfDate,
 } from '@buddha/shared';
 import {
+  type InfiniteData,
   type QueryClient,
   onlineManager,
   useMutation,
@@ -15,8 +16,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { api, type Me, unwrap } from '@/lib/api';
-import { isAccessRefusal, readRefusal } from '@/lib/query-client';
-import { ADMIN_OPERATIONS_KEY } from './use-admin-operations';
+import { isAccessRefusal, readRefusal, restartQueries } from '@/lib/query-client';
+import {
+  ADMIN_OPERATIONS_FAILURES_KEY,
+  ADMIN_OPERATIONS_KEY,
+  type AdminFailuresPage,
+} from './use-admin-operations';
 import { useInstantReached } from './use-instant-reached';
 import { ME_QUERY_KEY, refreshOwnMe } from './use-me';
 import { useSessionChanged } from './use-session-changed';
@@ -34,11 +39,26 @@ export function observedDay(data: AdminDailyOperations, observedAt: number) {
 }
 type DailyRead = ReturnType<typeof observedDay>;
 
+// The daily card has gcTime 0. On returning to it, a complete failures
+// list can still supply the previous count. Never compare a partial page.
+function cachedRetryCount(client: QueryClient) {
+  const list = client.getQueryData<InfiniteData<AdminFailuresPage>>(ADMIN_OPERATIONS_FAILURES_KEY);
+  if (list?.pages.at(-1)?.nextCursor !== null) return undefined;
+  return list.pages.reduce((n, page) => n + page.items.filter((row) => row.retryable).length, 0);
+}
+
 export function dailyOperationsOptions(account: string) {
+  const queryKey = dailyOperationsKey(account);
   return {
-    queryKey: dailyOperationsKey(account),
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    queryKey,
+    queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
       const { data } = unwrap(await api.GET(path, { signal }));
+      // The failures list can already be open under this card. Replace an
+      // older in-flight page on count changes, or mark a cached list stale.
+      const previous =
+        client.getQueryData<DailyRead>(queryKey)?.settlementRetries ?? cachedRetryCount(client);
+      if (!signal.aborted && previous !== undefined && previous !== data.settlementRetries)
+        void restartQueries(client, ADMIN_OPERATIONS_FAILURES_KEY);
       return observedDay(data, performance.now());
     },
     // No timer for the existing queues. Re-read this card on focus and

@@ -833,13 +833,13 @@ export async function signUp(
 }
 
 /**
- * Signs an existing account in through the login form; lands on `/` with no `next`. The account
+ * Signs an existing account in through the login form; requests `/` as the destination. The account
  * must have finished its onboarding — every `signUp` account has, and the seed admins do in the
  * `admin` and `secondAdmin` fixtures — or the onboarding gate (#58) sends it to /onboarding
  * instead.
  */
 export async function signIn(page: Page, email: string, password: string): Promise<void> {
-  await page.goto('/login');
+  await page.goto('/login?next=%2F');
   await page.getByLabel(copy.email).fill(email);
   await page.getByLabel(copy.password, { exact: true }).fill(password);
   await page.getByRole('button', { name: copy.loginWithEmail }).click();
@@ -1986,7 +1986,7 @@ export async function sendPause(
       reason,
       note,
       resultPublishedAt: published,
-      publicNoteConfirmed: true,
+      publicNoticeConfirmed: true,
       nextNoticeAt: new Date(Date.now() + 60 * MINUTE_MS).toISOString(),
       expectedAccountId: await accountIdOf(context),
     },

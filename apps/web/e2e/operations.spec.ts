@@ -383,8 +383,11 @@ test.describe('운영 대기열 (#145)', () => {
     admin,
     page,
   }) => {
-    await signIn(page, adminAccount.email, adminAccount.password);
-    await page.goto('/admin/operations');
+    await page.goto('/login');
+    await page.getByLabel(copy.email).fill(adminAccount.email);
+    await page.getByLabel(copy.password, { exact: true }).fill(adminAccount.password);
+    await page.getByRole('button', { name: copy.loginWithEmail }).click();
+    await expect(page).toHaveURL('/admin/operations');
     const summary = page.getByTestId('admin-daily');
     const urgent = summary.getByTestId('admin-daily-urgentStops');
     await expect(urgent).toBeVisible();

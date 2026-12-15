@@ -124,9 +124,11 @@ export const copy = {
   makerControlsEffectResume:
     '자동 게시를 다시 요청합니다. 실제 게시 여부와 실패 관측은 실행 상태에서 확인하세요.',
   makerControlsEffectSettings:
-    '이 시장의 봇 미체결 주문을 취소하고 자금과 계약 보유량을 대사한 뒤 새 설정을 적용합니다. 대사에 실패하면 주문과 설정은 그대로입니다.',
+    '이 시장의 봇 미체결 주문을 모두 취소하고 자금과 계약 보유량을 대사한 뒤 새 설정을 적용합니다. 기존 주문은 대기 순서를 잃고 봇이 다시 게시할 때까지 호가가 비어 있을 수 있습니다. 대사에 실패하면 주문과 설정은 그대로입니다.',
   makerControlsEffectIncrease:
-    '다른 관리자가 승인하면 봇 미체결 주문을 취소하고 대사를 거쳐 입력한 Coin을 금고에서 시장 봇 자금으로 옮깁니다. 금고가 부족하면 요청은 대기합니다.',
+    '다른 관리자가 승인하면 이 시장의 봇 미체결 주문을 모두 취소하고 대사를 거쳐 입력한 Coin을 금고에서 시장 봇 자금으로 옮깁니다. 기존 주문은 대기 순서를 잃고 봇이 다시 게시할 때까지 호가가 비어 있을 수 있습니다. 금고가 부족하면 요청은 대기합니다.',
+  makerControlsUnsupported:
+    '이 버전에서는 이 설정 변경 요청을 승인할 수 없습니다. 요청자는 철회할 수 있고 다른 관리자는 반려할 수 있습니다.',
   makerControlsMaxLoss: '최대 손실 한도 L (Coin)',
   makerControlsLevels: '호가 단계 수',
   makerControlsQuantity: '기본 물량 (계약)',
@@ -1002,7 +1004,7 @@ export const copy = {
   adminIntakeConfirm: '주문 접수를 닫습니다',
   adminIntakeTarget:
     '주문 접수 값을 거짓(false)으로 변경합니다. 다시 열려면 출시 설정에서 다른 관리자의 승인을 받아야 합니다.',
-  adminIntakeClosed: '주문 접수가 이미 닫혀 있습니다.',
+  adminIntakeClosed: '확인한 시점에는 주문 접수가 닫혀 있었습니다.',
   adminIntakeFailed: '주문 접수 설정을 확인하지 못했습니다.',
   adminIntakeSaved: '전체 주문 접수를 닫았습니다.',
   adminBotStopEffect:
@@ -1253,6 +1255,9 @@ export const copy = {
   liquidityPresetSame: '현재 버전과 값이 같습니다.',
   liquidityPresetName: '프리셋 이름',
   liquidityPresetNameHint: '표준과 이미 사용한 이름을 제외하고 64자 이내로 입력하세요.',
+  liquidityPresetNameFormat:
+    '이름에는 보이지 않는 문자를 사용할 수 없습니다. 단어 사이는 일반 공백 한 칸만 사용하세요.',
+  liquidityPresetNameDuplicate: '이미 사용한 이름입니다. 다른 이름을 입력하세요.',
   liquidityPresetCapsHint:
     '상한은 M15 운영 규칙을 선택한 시장에만 적용됩니다. 위험 증가와 감소는 모두 입력하거나 둘 다 비워 두세요. 시험 공급 상한은 따로 정할 수 있습니다.',
   liquidityPresetCapsError:
@@ -2167,6 +2172,7 @@ export const copy = {
   // 마감을 당겨야 하는 경우는 실질 기준 변경이다(오너 답 Q2).
   pauseReasonEarlyResult: '사건 선공개(조기 결과)',
   pauseReasonLedgerFailure: '담보·원장 장애',
+  pauseReasonTradeCheck: '거래 기록 확인',
   pauseReasonBasisChange: '실질 기준 변경',
   // 사건 선공개로 멈춘 시장은 재개하지 않고 조기 마감만 한다(오너 답 2026-12-12 '코드에서 막기', ADR-0223).
   pauseReasonEarlyResultHint:
@@ -2902,9 +2908,9 @@ export const copy = {
   marketPayoutPerContract: '결과별 1계약 지급액',
   marketPayoutVoid: '무효(VOID)',
   marketPayoutVoidExample:
-    '예를 들어 YES 1계약을 {{price}}에 샀다면 무효일 때 {{amount}}을 받아 {{loss}}의 손실이 생깁니다.',
+    '예를 들어 YES 1계약을 {price}에 샀다면 무효일 때 {amount}을 받아 {loss}의 손실이 생깁니다.',
   marketPayoutExampleTitle: '내 보유량 기준 지급 예시',
-  marketPayoutIf: '{{result}}면 {{amount}}',
+  marketPayoutIf: '{result}면 {amount}',
   marketPayoutLogin:
     '로그인하면 이 시장에서 보유한 계약 수에 따라 결과별 지급 예시를 볼 수 있습니다.',
   marketPayoutEmpty:
@@ -3789,7 +3795,7 @@ export const copy = {
   adminReleaseSettingRequestDecisionReason: '결정 사유',
   adminReleaseSettingRequestOwn: '내가 올린 요청입니다. 다른 관리자가 결정합니다.',
   adminReleaseSettingRequestStale:
-    '지금 값(위험 단계면 다른 단계의 값)이 요청 때와 달라 승인할 수 없습니다 — 반려하거나 요청자가 철회하세요.',
+    '현재 설정이나 서비스 버전에서는 이 요청을 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
   adminReleaseSettingApprove: '승인',
   adminReleaseSettingReject: '반려',
   adminReleaseSettingRetract: '철회',
@@ -3819,7 +3825,7 @@ export const copy = {
   errReleaseSettingEditStale:
     '편집 중에 설정이 바뀌었습니다. 최신 상태와 값을 확인하고 다시 변경해 주세요.',
   errReleaseSettingStale:
-    '요청 뒤 항목의 값(위험 단계면 다른 단계의 값)이 바뀌어 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
+    '현재 설정이나 서비스 버전에서는 이 요청을 승인할 수 없습니다. 반려하거나 요청자가 철회해 주세요.',
   errReleaseSettingRequesterIneligible:
     '요청한 관리자가 더는 관리자가 아니어서 승인할 수 없습니다. 반려해 주세요.',
   errMakerTimingUnavailable:
@@ -4411,7 +4417,7 @@ export const copy = {
   // 견적과 확인 화면의 행(N02 §6, N01 §8, ADR-0135 D5·D6).
   orderFilled: '예상 체결량',
   orderImmediate: '지금 체결 예상',
-  orderResting: '대기',
+  orderResting: '대기 예상',
   orderAvgPrice: '평균가',
   orderPay: '예상 지불',
   orderReceive: '예상 수령',
@@ -4438,7 +4444,7 @@ export const copy = {
   orderNone: '—',
   orderQuoteNotice: '현재 호가 기준 예상입니다.',
   // 확인 화면의 금액 줄 이름은 그대로 두고 계산 기준을 덧붙인다(#463, M15-D16).
-  orderReviewAverage: '예상 평균가는 지금 체결될 수량을 기준으로 합니다.',
+  orderReviewAverage: '예상 평균가는 현재 호가에서 바로 체결 가능한 수량을 기준으로 합니다.',
   orderReviewProtectionBuy: '가격 보호 한도인 {price}보다 비싸게 사지 않습니다.',
   orderReviewProtectionSell: '가격 보호 한도인 {price}보다 싸게 팔지 않습니다.',
   orderReviewLimitBuy: '한도가격인 {price}보다 비싸게 사지 않습니다.',
@@ -4449,10 +4455,16 @@ export const copy = {
     '정답 시 총지급액은 전량 체결 기준입니다. 여기서 전량 체결 시 예상 지불액을 빼면 예상 순이익입니다.',
   orderReviewPartial:
     '부분 체결 예상입니다. 요청한 {requested} 중 지금은 {filled}만 체결될 수 있습니다.',
-  orderReviewRest: '남은 {remaining}은 한도가격에 대기합니다.',
-  orderReviewCancel: '남은 {remaining}은 바로 취소됩니다.',
+  orderReviewBudgetShort:
+    '부분 체결 예상입니다. 현재 매도호가가 부족해 {filled}만 체결될 수 있습니다. 미체결분은 바로 취소됩니다.',
+  orderReviewBudgetLimit:
+    '부분 체결 예상입니다. 가격 보호 한도 안에서는 {filled}만 체결될 수 있습니다. 미체결분은 바로 취소됩니다.',
+  orderReviewRest: '남은 {remaining}은 한도가격에 대기할 수 있습니다.',
+  orderReviewCancel: '예상대로 체결되면 남은 {remaining}은 바로 취소됩니다.',
+  orderReviewSelfTradeRisk:
+    '내 대기 주문과 먼저 만나면 이번 주문이 거절됩니다. 일부 체결 후에 만나면 남은 수량이 취소됩니다.',
   orderReviewSelfTrade: '자기 체결을 막기 위해 남은 {remaining}은 취소됩니다.',
-  orderReviewWaiting: '지금 체결될 수량이 없어 전량이 한도가격에 대기합니다.',
+  orderReviewWaiting: '현재 호가 기준으로는 전량이 한도가격에 대기할 것으로 예상됩니다.',
   orderReviewCancelSelfTrade: '자기 체결 방지로 남은 수량 취소',
   // 첫 주문 안내(#59, ADR-0154): 주문 확인 화면에서 그 계정의 첫 주문이 접수될 때까지(거절로 끝난 주문은
   // 세지 않는다) 펼쳐 보이고, 그 뒤에는 '첫 주문 안내 다시 보기'로 연다(오너 답 2026-11-21 #59-1·2). 고른
@@ -4491,8 +4503,8 @@ export const copy = {
   orderQuoteLoading: '견적을 계산하는 중',
   orderQuoteFailed: '견적을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.',
   // D8: 지정가가 반대 호가를 넘어 일부가 바로 체결될 때. 가운데에 'N계약'이 들어간다.
-  orderImmediateNoticeHead: '한도가격이 반대 호가를 넘어',
-  orderImmediateNoticeTail: '이 바로 체결됩니다.',
+  orderImmediateNoticeHead: '현재 호가와 한도가격을 기준으로',
+  orderImmediateNoticeTail: '이 바로 체결될 수 있습니다.',
   // D7: 확인 화면에 머무는 동안 호가가 바뀌면 숫자는 그대로 두고 알린다. 제출은 막지 않는다.
   orderBookChanged: '호가가 바뀌었습니다.',
   orderRequote: '다시 견적',
@@ -4533,7 +4545,10 @@ export const copy = {
   orderReviewTitle: '주문 확인',
   orderEdit: '수정',
   orderSubmit: '주문 제출',
-  orderDisconnected: '실시간 연결이 없어 주문 제출을 잠시 멈췄습니다. 연결되면 직접 제출해 주세요.',
+  orderDisconnected:
+    '실시간 연결이 없어 주문 제출을 잠시 멈췄습니다. 연결이 돌아와도 자동으로 제출되지 않습니다.',
+  orderPendingDisconnected:
+    '실시간 연결이 끊겼습니다. 보낸 주문은 자동으로 다시 제출되지 않습니다.',
   orderLastBookUpdate: '호가 마지막 갱신',
   orderNoBookUpdate: '아직 갱신된 호가가 없습니다.',
   orderSubmitting: '접수 중',
@@ -7139,6 +7154,7 @@ export const copy = {
   reconciliationFindingCollateral: '계약 수량과 담보',
   reconciliationFindingUnexpectedSettlement: '정산 전의 지급 기록',
   reconciliationFindingPairLedger: '계약 발행·소각과 담보 원장',
+  reconciliationFindingUnmatchedPayout: '정산 기록과 연결되지 않은 지급',
   reconciliationPostCloseFill: '거래 마감 후 체결',
   reconciliationDuplicatePayout: '중복 지급',
   reconciliationDuplicateStrategy: '마켓메이커 전략 중복 실행',

@@ -19,7 +19,7 @@ import {
 } from './market-depth-live';
 import { marketBookKey, marketFillsKey, marketKey } from './market-keys';
 import { bookRereadAt } from './order-book-view';
-import { getQueryClient, restartQueries } from './query-client';
+import { getQueryClient, recoverInitialBooks, restartQueries } from './query-client';
 
 const id = 'a1e1c0de-0000-4000-8000-000000000001';
 const other = 'a1e1c0de-0000-4000-8000-000000000002';
@@ -99,6 +99,52 @@ describe('live public books and fills (#431)', () => {
       true,
     );
     expect(marketTradeEventSchema.parse({ ...trade(9), orderId: 'private' })).toEqual(trade(9));
+  });
+
+  it.each([true, false])(
+    'only repairs active depth after a delayed first connect (retry or slow handshake: %s)',
+    async (delayed) => {
+      const next = pending<OrderBook>();
+      const queryFn = vi.fn().mockReturnValue(next.promise);
+      const now = Date.now();
+      client.setQueryData(bookKey, windowBook(1, 1, 2), { updatedAt: now });
+      const inactive = marketBookKey(other);
+      client.setQueryData(inactive, book(2));
+      const detail = vi.fn();
+      client.setQueryData(marketKey(id), { id, status: 'open' });
+      const depth = new QueryObserver(client, { queryKey: bookKey, queryFn });
+      cleanups.push(depth.subscribe(() => undefined));
+      const market = new QueryObserver(client, { queryKey: marketKey(id), queryFn: detail });
+      cleanups.push(market.subscribe(() => undefined));
+
+      // A normal first handshake makes no extra request.
+      await recoverInitialBooks(client, false, now - 1);
+      expect(queryFn).not.toHaveBeenCalled();
+      const read = recoverInitialBooks(client, delayed, delayed ? now - 1 : now);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      expect(depth.getCurrentResult().fetchStatus).toBe('fetching');
+      expect(client.getQueryState(bookKey)?.isInvalidated).toBe(false);
+      next.resolve(windowBook(4, 3, 4));
+      await read;
+      expect(depth.getCurrentResult().data).toEqual(windowBook(4, 3, 4));
+      expect(detail).not.toHaveBeenCalled();
+      expect(client.getQueryState(inactive)?.isInvalidated).toBe(false);
+    },
+  );
+
+  it('replaces a first read started during a failed handshake, even without prior depth', async () => {
+    const first = pending<OrderBook>();
+    const queryFn = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(windowBook(7, 3, 4));
+    const depth = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(depth.subscribe(() => undefined));
+    await recoverInitialBooks(client, true, Date.now() - 3000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    first.resolve(windowBook(1, 1, 2));
+    await first.promise;
+    expect(depth.getCurrentResult().data).toEqual(windowBook(7, 3, 4));
   });
 
   it('joins first and reconnect reads by snapshot time, independently of delivery or trigger time', async () => {

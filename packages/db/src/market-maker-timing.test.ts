@@ -125,9 +125,9 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     expect(audits.every((row) => row.checkedAt <= setting!.updatedAt)).toBe(true);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
-  it('uses one cancellation batch and the same SQL count for 12 or 120 quotes', async () => {
-    // Keep the set of markets (and thus the required individual audits)
-    // constant. Count application round trips through COMMIT on the real pool.
+  it('keeps the same round trips for 1 or 12 markets and 1, 12 or 120 quotes', async () => {
+    const ids: string[] = [];
+    // Count through COMMIT on the real pool, including per-market evidence.
     const measure = async (seconds: number) => {
       const queries: string[] = [];
       const db = drizzle({
@@ -137,19 +137,22 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
         logger: { logQuery: (sql) => queries.push(sql) },
       });
       const updates = await change(ttl.key, seconds, false, db);
-      expect(updates).toHaveLength(12);
+      expect(updates).toHaveLength(ids.length);
       expect(updates.every((row) => row.bookChanged)).toBe(true);
       expect(queries.filter((q) => /^update "orders" /i.test(q))).toHaveLength(1);
       return queries.length;
     };
-    const ids: string[] = [];
-    for (let i = 0; i < 12; i++) ids.push(await open());
+    ids.push(await open());
     const ownerId = (await marketMakerAccountId(t.db))!;
+    await placeTestOrder(t.db, { ownerId, marketId: ids[0]!, limitPriceCoin: 1 });
+    const single = await measure(120);
+    for (let i = 1; i < 12; i++) ids.push(await open());
     for (const marketId of ids)
       expect(await placeTestOrder(t.db, { ownerId, marketId, limitPriceCoin: 1 })).toMatchObject({
         order: { status: 'open' },
       });
     const small = await measure(300);
+    expect(small).toBe(single);
     for (const marketId of ids) {
       await cycle(marketId);
       expect(await readLiveBook(t.db, marketId)).toHaveLength(10);
@@ -157,8 +160,11 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     const many = await measure(60);
     expect(many).toBe(small);
     expect(await t.db.select().from(orders).where(eq(orders.status, 'cancelled'))).toHaveLength(
-      132,
+      133,
     );
+    const audits = await t.db.select().from(reconciliationResults);
+    expect(audits).toHaveLength(25);
+    expect(audits.every((audit) => audit.passed && audit.facts.liveMakerOrders === '0')).toBe(true);
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   }, 60000);
 
@@ -240,11 +246,11 @@ describe.skipIf(!hasTestDb())('market maker timing changes (#426)', () => {
     const before = await snapshot();
     const unbacked = (db: TestDb['db']) =>
       createPosition(db, { marketId, userId, outcome: 'YES', qty: 1 });
-    const reconcile = reconciliation.runMarketReconciliation;
+    const reconcile = reconciliation.reconcileTradingBatch;
     const fault = vi
-      .spyOn(reconciliation, 'runMarketReconciliation')
+      .spyOn(reconciliation, 'reconcileTradingBatch')
       .mockImplementationOnce(async (tx, id, input) => {
-        expect(await readLiveBook(tx, id)).toEqual([]);
+        expect(await readLiveBook(tx, id[0]!)).toEqual([]);
         await unbacked(tx as unknown as TestDb['db']);
         return reconcile(tx, id, input);
       });

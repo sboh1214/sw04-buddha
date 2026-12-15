@@ -757,6 +757,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
     const before = await ledgerState();
     const own = await sellableOf(market.id, b);
     expect(own).toEqual({
+      accountId: b.id,
       marketId: market.id,
       contracts: [
         {
@@ -785,6 +786,7 @@ describe.skipIf(!hasTestInfra)('the public book and quotes (integration)', () =>
     expect(await ledgerState()).toEqual(before);
     // Another member reads their own — none — in the same shape, never B's.
     expect(await sellableOf(market.id, c)).toEqual({
+      accountId: c.id,
       marketId: market.id,
       contracts: ['YES', 'NO'].map((outcome) => ({
         outcome,

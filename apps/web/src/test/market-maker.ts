@@ -2,6 +2,7 @@ import type { AdminMarketMaker } from '@/lib/api';
 
 /** Explicit test readings; no production value is chosen by this fixture. */
 export const marketMaker: AdminMarketMaker = {
+  controlWindowOpen: true,
   marketId: '00000000-0000-4000-8000-000000000001',
   config: {
     marketId: '00000000-0000-4000-8000-000000000001',

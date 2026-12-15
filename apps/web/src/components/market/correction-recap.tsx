@@ -1,6 +1,7 @@
 'use client';
 
 import { Button, HStack, Link as ChakraLink, Stack, Text } from '@chakra-ui/react';
+import NextLink from 'next/link';
 import { copy } from '@/copy';
 import { useLedger } from '@/hooks/use-wallet';
 import { type PublicMarketJudgementCorrection } from '@/lib/api';
@@ -10,7 +11,7 @@ import {
   recapCompensationText,
   recapCorrectedResultText,
 } from '@/lib/judgement-correction';
-import { JUDGING_RECORD_ANCHOR } from '@/lib/market-detail';
+import { judgingRecordFragment } from '@/lib/market-detail';
 
 /**
  * The recap's 판정 정정 (#144 part 2, ADR-0166; owner answers 144-11, 144-19): under a paid-out
@@ -87,14 +88,14 @@ export function CorrectionRecapView({
         )}
       </HStack>
       <ChakraLink
-        href={`#${JUDGING_RECORD_ANCHOR}`}
+        asChild
         fontSize="sm"
         colorPalette="brand"
         color="colorPalette.fg"
         alignSelf="flex-start"
         data-testid="market-settled-judging"
       >
-        {copy.recapJudgingRecord}
+        <NextLink {...judgingRecordFragment}>{copy.recapJudgingRecord}</NextLink>
       </ChakraLink>
     </Stack>
   );

@@ -5,7 +5,7 @@ import {
   kstStartOfDate,
   openHoldOf,
 } from '@buddha/shared';
-import { and, eq, inArray, lte, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { readOperationsCounts } from './admin-alerts.js';
 import type { Db } from './client.js';
 import { payoutDelayedSql } from './ledger-held-markets.js';
@@ -24,7 +24,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 // Same hold as the openings list, without loading assigned admins, warnings
 // or profiles. A due market is not necessarily held during its first five minutes.
 async function countOpeningHolds(tx: Tx, at: Date) {
-  const due = await tx
+  const scheduled = await tx
     .select({
       id: markets.id,
       scheduledOpenAt: markets.scheduledOpenAt,
@@ -34,23 +34,27 @@ async function countOpeningHolds(tx: Tx, at: Date) {
     })
     .from(markets)
     .leftJoin(marketEvents, eq(marketEvents.id, markets.statusEventId))
-    .where(and(eq(markets.status, 'scheduled'), lte(markets.scheduledOpenAt, at)));
-  const ids = due.map((row) => row.id);
+    .where(eq(markets.status, 'scheduled'));
+  const ids = scheduled.map((row) => row.id);
   const holds = await readKnownResultHolds(tx, ids);
   const attempts = await readMarketMakerOpenAttempts(tx, ids);
-  return due.filter((row) =>
-    openHoldOf(
-      {
-        status: 'scheduled',
-        scheduledOpenAt: row.scheduledOpenAt,
-        closeAt: row.closeAt,
-        statusEventAt: row.statusEventAt,
-        liquidityConfigured: row.version !== null,
-        knownResultHoldActive: holds.has(row.id),
-        attempt: attempts.get(row.id) ?? null,
-      },
-      at,
-    ),
+  // The openings list also flags active known-result holds before the
+  // planned opening time. Ordinary attempts still follow the grace period.
+  return scheduled.filter(
+    (row) =>
+      holds.has(row.id) ||
+      openHoldOf(
+        {
+          status: 'scheduled',
+          scheduledOpenAt: row.scheduledOpenAt,
+          closeAt: row.closeAt,
+          statusEventAt: row.statusEventAt,
+          liquidityConfigured: row.version !== null,
+          knownResultHoldActive: holds.has(row.id),
+          attempt: attempts.get(row.id) ?? null,
+        },
+        at,
+      ),
   ).length;
 }
 

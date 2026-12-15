@@ -1579,7 +1579,7 @@ export type paths = {
         };
         get?: never;
         put?: never;
-        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoteConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request */
+        /** Pause an open market’s trading (거래 일시 중단) by one admin, at once: one of the three reasons, a public note with explicit publicNoticeConfirmed=true, a future nextNoticeAt and, for an early result, when the result was published — not after the pause. The close still comes on schedule; resuming or closing early is another admin’s approval of a next-path request */
         post: operations["adminPauseMarket"];
         delete?: never;
         options?: never;
@@ -6463,6 +6463,7 @@ export type components = {
             disputeOpen: boolean;
             disputes: components["schemas"]["AdminMarketDisputes"];
             disputeUnderReview: boolean;
+            disputeWindowMinutes?: number | null;
             /** Format: date-time */
             eventDeadline: string | null;
             events: components["schemas"]["MarketEvent"][];
@@ -6707,6 +6708,7 @@ export type components = {
         };
         AdminMarketMaker: {
             config: components["schemas"]["MarketLiquidityVersion"] | null;
+            controlWindowOpen?: boolean;
             lastOpenAttempt: {
                 availableCoin: components["schemas"]["CoinAmount"] | null;
                 /** Format: date-time */
@@ -6946,6 +6948,7 @@ export type components = {
                 remainingQty: string;
             };
             configVersion: number | null;
+            controlWindowOpen?: boolean;
             /** Format: uuid */
             marketId: string;
             openedVersion: number | null;
@@ -8123,7 +8126,7 @@ export type components = {
             /** Format: uuid */
             pauseId: string;
             /** @enum {boolean} */
-            publicNoteConfirmed: true;
+            publicNoticeConfirmed: true;
         };
         ApplyMarketMakerSettingsBody: {
             baseControlGeneration: string;
@@ -10211,7 +10214,7 @@ export type components = {
             nextNoticeAt: string;
             note: string;
             /** @enum {boolean} */
-            publicNoteConfirmed: true;
+            publicNoticeConfirmed: true;
             reason: components["schemas"]["MarketPauseReason"];
             /** Format: date-time */
             resultPublishedAt?: string | null;
@@ -10645,6 +10648,8 @@ export type components = {
             /** Format: date-time */
             resultPublishedAt: string | null;
             reviewResult: components["schemas"]["MarketPauseReviewResult"] | null;
+            /** @enum {boolean} */
+            tradeCheck?: true;
         };
         PublicProfile: {
             bio: string | null;
@@ -11452,6 +11457,7 @@ export type components = {
         /** @enum {string} */
         SeedOpeningState: "touched" | "no_approver" | "close_soon" | "open_items_missing" | "known_result" | "validation_warnings" | "eligible";
         Sellable: {
+            accountId: string;
             contracts: components["schemas"]["SellableContract"][];
             /** Format: uuid */
             marketId: string;

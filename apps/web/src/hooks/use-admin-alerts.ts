@@ -22,6 +22,8 @@ interface AdminAlertPage {
 export function adminAlertsOptions(filter?: AdminAlertsFilter) {
   return infiniteQueryOptions({
     queryKey: filter ? [...ADMIN_ALERTS_KEY, filter.group, filter.day] : ADMIN_ALERTS_KEY,
+    // A freshly read daily count can change inside the inbox's normal cache window.
+    ...(filter && { refetchOnMount: 'always' as const }),
     queryFn: async ({
       pageParam,
       signal,

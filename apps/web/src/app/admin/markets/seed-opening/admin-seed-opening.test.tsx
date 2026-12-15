@@ -1,13 +1,15 @@
+import { readFileSync } from 'node:fs';
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
   type LiquidityPreset,
   ORDER_ACCEPTING_SETTING,
   START_COIN_SETTING,
 } from '@buddha/shared';
-import { type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { QueryClient, QueryObserver, type QueryKey } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import {
+  invalidateAfterSeedOpening,
   seedOpeningCandidatesKey,
   seedOpeningReviewsKey,
   seedOpeningSummaryKey,
@@ -418,6 +420,30 @@ describe('AdminSeedOpening', () => {
     expect(html).toContain(copy.adminOnly);
     expect(byTestId(html, 'seed-opening-preset')).toBeUndefined();
     expect(byTestId(html, 'market-liquidity-input-budgetCoin')).toBeUndefined();
+  });
+
+  it('refreshes the active preset once through the common admin invalidation, even for stale rows', async () => {
+    const client = new QueryClient();
+    const key = liquidityPresetsKey(OTHER.id);
+    const read = vi.fn(() => Promise.resolve([standard]));
+    client.setQueryData(key, [standard]);
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      staleTime: Infinity,
+      queryFn: read,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      expect(read).not.toHaveBeenCalled();
+      await invalidateAfterSeedOpening(client);
+      expect(read).toHaveBeenCalledOnce();
+      const prepare = readFileSync(new URL('./seed-opening-prepare.tsx', import.meta.url), 'utf8');
+      expect(prepare.match(/invalidateAfterSeedOpening\(queryClient\)/g)).toHaveLength(1);
+      expect(prepare).not.toContain('liquidityPresetsKey');
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
   });
 
   it('discards preparation on a denied list refresh under the same account', () => {

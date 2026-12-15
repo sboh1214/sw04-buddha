@@ -2,6 +2,7 @@ import { type AdminMarketOpenings, ORDER_ACCEPTING_SETTING, openHoldOf } from '@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
+import { ADMIN_LIST_KEY } from '@/hooks/use-admin-accounts';
 import { ADMIN_MARKETS_KEY } from '@/hooks/use-admin-markets';
 import { ADMIN_RELEASE_SETTINGS_KEY } from '@/hooks/use-admin-release-settings';
 import { useOperatorId } from '@/hooks/use-operator';
@@ -14,7 +15,7 @@ import {
   toReleaseSettingChangeBody,
 } from '@/lib/release-settings';
 import { byTagName, byTestId, renderWithQueries } from '@/test/render';
-import { AdminMarkets } from './admin-markets';
+import { AdminMarkets, marketAccessRefusalKey } from './admin-markets';
 import { checkIntake, MarketEmergency } from './market-emergency';
 import {
   MarketOpenings,
@@ -24,6 +25,15 @@ import {
 } from './market-openings';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+
+const session = vi.hoisted(() => ({ signedIn: true }));
+vi.mock('@/lib/use-session', () => ({
+  useSession: () => ({
+    data: session.signedIn ? { user: { id: operator } } : null,
+    isPending: false,
+    refetch: vi.fn(),
+  }),
+}));
 
 const operator = 'admin-a';
 const now = '2026-12-12T00:05:00.000Z';
@@ -212,13 +222,47 @@ describe('market emergency controls (#429)', () => {
     expect(html).not.toContain('release-setting-submit');
     expect(html).not.toContain('maker-stop-all-dialog-confirm');
   });
+  it('shows a retry after the initial profile read fails, and a login link after sign-out', () => {
+    const loading = renderWithQueries(<AdminMarkets />);
+    expect(loading).not.toContain(copy.errProfileLoad);
+    expect(loading).not.toContain(copy.errUnauthenticated);
+    const failed = renderWithQueries(<AdminMarkets />, [], (client) => {
+      // The observer mounts after retries have finished.
+      client.setQueryDefaults(['me'], { retryOnMount: false });
+      client
+        .getQueryCache()
+        .build(client, { queryKey: ['me'] })
+        .setState({
+          status: 'error',
+          error: new ApiError(500, { code: 'INTERNAL', message: 'unavailable' }),
+        });
+    });
+    expect(failed).toContain(copy.errProfileLoad);
+    expect(byTagName(failed, 'button').map((b) => b.text)).toContain(copy.retry);
+    expect(failed).not.toContain('admin-market-emergency');
+    session.signedIn = false;
+    try {
+      const signedOut = renderWithQueries(<AdminMarkets />, seed([row]));
+      expect(signedOut).toContain(copy.errUnauthenticated);
+      expect(signedOut).not.toContain(copy.errProfileLoad);
+      expect(byTagName(signedOut, 'a')[0]?.text).toBe(copy.login);
+      expect(signedOut).not.toContain(row.title);
+    } finally {
+      session.signedIn = true;
+    }
+  });
   it('unmounts both emergency actions and the private schedule if the same account loses access', () => {
+    const previous = renderWithQueries(<AdminMarkets />, [
+      ...seed([row]),
+      [marketAccessRefusalKey('other'), true],
+    ]);
+    expect(previous).toContain('admin-market-openings');
     const revoked = renderWithQueries(<AdminMarkets />, [
       ...seed([row]),
       [['me'], { id: operator, profile: { role: 'user' } }],
     ]);
     const refused = (key: readonly unknown[]) =>
-      renderWithQueries(<AdminMarkets />, seed([row]), (client) => {
+      renderWithQueries(<AdminMarkets />, [...seed([row]), [ADMIN_LIST_KEY, []]], (client) => {
         client
           .getQueryCache()
           .find({ queryKey: key })!
@@ -227,7 +271,16 @@ describe('market emergency controls (#429)', () => {
             error: new ApiError(403, { code: 'FORBIDDEN', message: 'denied' }),
           });
       });
-    for (const html of [revoked, refused(['me']), refused(marketOpeningsKey(operator))]) {
+    for (const html of [
+      revoked,
+      renderWithQueries(<AdminMarkets />, [
+        ...seed([row]),
+        [marketAccessRefusalKey(operator), true],
+      ]),
+      refused(['me']),
+      refused(marketOpeningsKey(operator)),
+      refused(ADMIN_LIST_KEY),
+    ]) {
       expect(html).toContain(copy.adminOnly);
       expect(html).not.toContain('admin-market-intake-close');
       expect(html).not.toContain('maker-stop-all-open');

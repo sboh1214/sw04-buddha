@@ -1,3 +1,4 @@
+import { type OrderOwner, orderQuoteOf, quoteOrder } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
 import { copy } from '@/copy';
 import { type Order, type OrderQuote, type PlaceOrderBody } from './api';
@@ -201,7 +202,7 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
     // The payment is the part that fills now, and says so (결정 2-23).
     expect(labelOf(rows, 'pay')).toBe(copy.orderPayImmediate);
     expect(immediateFillNotice(frozen)).toBe(
-      `${copy.orderImmediateNoticeHead} 1계약${copy.orderImmediateNoticeTail}`,
+      `${copy.orderImmediateNoticeHead} 1계약${copy.orderImmediateNoticeTail} ${copy.orderReviewSelfTradeRisk}`,
     );
   });
 
@@ -292,6 +293,85 @@ describe('confirmRows: every row of 확인 (ADR-0140 결정 2-8)', () => {
     expect(partialFillNotice(waiting)).toBeNull();
     expect(confirmNotes(waiting)).toEqual([copy.orderQuoteNotice]);
   });
+
+  it.each([2, 3])(
+    'warns on an anonymous GTC quote crossing the buyer’s own order (qty %i)',
+    (qty) => {
+      const me = { id: 'me', human: true };
+      const book = [{ id: 'seller', human: true }, me].map((owner, i) => ({
+        id: String(i + 1),
+        owner,
+        outcome: 'YES' as const,
+        side: 'sell' as const,
+        priceCoin: 60,
+        remainingQty: 1,
+        arrival: i + 1,
+      }));
+      const order = {
+        outcome: 'YES',
+        side: 'buy',
+        timeInForce: 'gtc',
+        limitPriceCoin: 62,
+        qty,
+      } as const;
+      const read = (owner: OrderOwner | null) => {
+        const answer = quoteOrder(
+          book,
+          {
+            now: new Date('2026-11-01'),
+            closeAt: new Date('2026-11-02'),
+            status: 'open',
+            widthTicks: 2,
+          },
+          { ...order, budgetCoin: null },
+          owner,
+        );
+        if (answer.kind !== 'quoted') throw new Error('Expected an open market');
+        return orderQuoteOf(answer.figures);
+      };
+      const publicQuote = read(null);
+      expect(publicQuote).toMatchObject({
+        filledQty: 2,
+        cancelReason: null,
+        remainingQty: qty - 2,
+      });
+      expect(read(me)).toMatchObject({
+        filledQty: 1,
+        cancelReason: 'self_trade',
+        remainingQty: qty - 1,
+      });
+      const frozen = { terms: order, quote: publicQuote };
+      const line = qty === 3 ? partialFillNotice(frozen) : immediateFillNotice(frozen);
+      expect(line).toContain('체결될 수 있습니다.');
+      expect(line).toContain('내 대기 주문과 먼저 만나면 이번 주문이 거절');
+      expect(line).toContain('일부 체결 후에 만나면 남은 수량이 취소');
+      expect(line).not.toContain('대기합니다.');
+    },
+  );
+
+  it.each(['price_limit', 'no_quote'] as const)(
+    'flags only a positive budget fill cancelled at %s',
+    (stop) => {
+      const budget = terms({ qty: undefined, budgetCoin: '500' });
+      const short = quote({
+        remainingQty: null,
+        unspentCoin: '374',
+        maxSpendCoin: '500',
+        status: 'cancelled',
+        cancelReason: 'ioc_remainder',
+        stop,
+      });
+      const notice = partialFillNotice({ terms: budget, quote: short });
+      expect(notice).toContain('부분 체결');
+      expect(notice).toContain('2계약만 체결될 수 있습니다.');
+      expect(notice).toContain(stop === 'price_limit' ? '가격 보호 한도' : '매도호가가 부족');
+      expect(notice).not.toContain('요청한');
+      expect(partialFillNotice({ terms: budget, quote: { ...short, filledQty: 0 } })).toBeNull();
+      expect(
+        partialFillNotice({ terms: budget, quote: { ...short, cancelReason: null } }),
+      ).toBeNull();
+    },
+  );
 
   it('does not say the cancelled remainder of a self-trade rests on the book', () => {
     const stopped = {

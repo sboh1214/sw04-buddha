@@ -992,7 +992,11 @@ export type SellableContract = z.infer<typeof sellableContractSchema>;
  * nothing is held, so every caller's answer has one shape. The screen is #67's.
  */
 export const sellableSchema = z
-  .object({ marketId: z.uuid(), contracts: z.array(sellableContractSchema).length(2) })
+  .object({
+    accountId: expectedAccountIdSchema,
+    marketId: z.uuid(),
+    contracts: z.array(sellableContractSchema).length(2),
+  })
   .meta({ id: 'Sellable' });
 export type Sellable = z.infer<typeof sellableSchema>;
 
@@ -1169,7 +1173,6 @@ export type AdminSettlementStep = z.infer<typeof adminSettlementStepSchema>;
 
 /** Detail for `/admin/markets/:id`: the public shape plus author, exposure and settlement. */
 export const adminMarketSchema = marketSchema
-  .omit({ disputeWindowMinutes: true })
   .extend({
     liquidity: adminMarketLiquiditySchema,
     /**
