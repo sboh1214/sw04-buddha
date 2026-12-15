@@ -278,6 +278,11 @@ test('API와 워커 재시작 후 주문·자산을 복구하고 만료된 봇 �
   await expectMember(page, before);
   expect(await memberState(member, id)).toEqual(before);
 
+  // The API must have filtered the expired levels without closing them.
+  // Only the worker should change their status in the next step.
+  const apiOnly = await botSnapshot(id);
+  expect(apiOnly.rows).toEqual(elapsed.rows);
+  expect(apiOnly.overlap).toBe(false);
   await stack.startWorker();
   await expect.poll(async () => (await book()).contracts, { timeout: 60_000 }).toEqual(quoted);
   await expect(botBid).toBeVisible();
