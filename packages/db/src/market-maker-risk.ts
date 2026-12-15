@@ -71,6 +71,16 @@ export async function readMarketMakerRiskSnapshot(
   marketId: string,
   liveBook?: readonly BookOrder[],
 ): Promise<MarketMakerRiskSnapshot> {
+  return (await readMarketMakerRiskWithConfig(reader, marketId, liveBook)).snapshot;
+}
+
+/** Metrics also need this exact version's marker and quote policy, even
+ * when the asset snapshot is incomplete. Keep them out of the public book. */
+export async function readMarketMakerRiskWithConfig(
+  reader: Reader,
+  marketId: string,
+  liveBook?: readonly BookOrder[],
+) {
   const config = await readMarketMakerConfig(reader, marketId);
   const [latest] = runsM15Rules(config)
     ? await reader
@@ -83,7 +93,7 @@ export async function readMarketMakerRiskSnapshot(
   const ownerId = await marketMakerAccountId(reader);
   const funds = await findLedgerAccount(reader, { kind: 'market_maker_funds', marketId });
   const book = liveBook ?? (await readLiveBook(reader, marketId));
-  return marketMakerRiskOf({
+  const snapshot = await marketMakerRiskOf({
     marketId,
     config,
     ...(config && latest?.state === 'protected'
@@ -101,6 +111,7 @@ export async function readMarketMakerRiskSnapshot(
       (await reader.select().from(balances).where(eq(balances.accountId, id)))[0],
     capital: async () => (await makerCapital(reader, [marketId]))[0],
   });
+  return { config, snapshot };
 }
 
 type Holding = Pick<typeof positions.$inferSelect, 'settled' | 'outcome' | 'lockedQty' | 'qty'>;

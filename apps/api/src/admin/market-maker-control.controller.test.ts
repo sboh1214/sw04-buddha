@@ -124,6 +124,7 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
     expect(stopped.statusCode, stopped.body).toBe(200);
     const manual = { state: 'manual_stop', trialRequired: false, fault: null };
     expect(data(stopped).marketMaker.operation).toEqual(manual);
+    expect(data(stopped).marketMaker.operationAsOf).toEqual(expect.any(String));
     const read = async (url: string) => {
       const response = await t.app.inject({
         method: 'GET',

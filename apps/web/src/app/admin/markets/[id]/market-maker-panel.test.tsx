@@ -197,6 +197,7 @@ describe('private market maker execution observations', () => {
     ['close_passed', copy.marketMakerClosePassed],
     ['paused', copy.marketMakerPaused],
     ['stopped', copy.marketMakerExecutionStopped],
+    ['operator_stopped', copy.marketMakerExecutionStopped],
     ['retry_exhausted', copy.marketMakerRetryExhausted],
     ['execution_failed', copy.marketMakerError],
     ['risk_settings_missing', copy.marketMakerRiskSettingsMissing],

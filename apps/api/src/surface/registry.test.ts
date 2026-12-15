@@ -817,7 +817,9 @@ describe('the public API document (static)', () => {
           const normalized = name.replaceAll(/[-_{}]/g, '').toLowerCase();
           return (
             normalized.includes('marketmaker') ||
-            ['operation', 'trialrequired', 'fault', 'decreaseonly'].includes(normalized)
+            ['operation', 'operationasof', 'trialrequired', 'fault', 'decreaseonly'].includes(
+              normalized,
+            )
           );
         });
         const privateValues = enumValues(operation).filter((value) => modes.has(value));

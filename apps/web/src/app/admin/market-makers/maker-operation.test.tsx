@@ -75,6 +75,43 @@ describe('admin-only bot operation (#418)', () => {
     },
   );
 
+  it.each([
+    ['ready', 'no_quotes', copy.marketMakerRecentSuccess, copy.marketMakerNoQuotes],
+    [
+      'waiting',
+      'reservation_unavailable',
+      copy.marketMakerWaiting,
+      copy.marketMakerReservationUnavailable,
+    ],
+  ] as const)(
+    'keeps the %s result and %s reason beside protection on list and detail',
+    (state, reason, result, description) => {
+      const operation = { state: 'protected', trialRequired: true, fault: null } as const;
+      const runtime = { ...ready, state, reason };
+      for (const panel of [
+        <MarketMakerFacts key="detail" data={{ ...maker, operation, runtime }} />,
+        <MakerMetricsRow key="list" data={{ ...makerMetricsRow, operation, runtime }} />,
+      ]) {
+        const html = renderWithQueries(panel);
+        expect(byTestId(html, 'market-maker-state')?.text).toBe(copy.marketMakerProtected);
+        expect(byTestId(html, 'market-maker-run')?.text).toBe(result);
+        expect(byTestId(html, 'market-maker-run-reason')?.text).toBe(description);
+        expect(html).not.toContain(copy.marketMakerReady);
+      }
+    },
+  );
+
+  it('keeps a failed execution without repeating the same fault reason', () => {
+    const runtime = { ...ready, state: 'stopped' as const, reason: 'retry_exhausted' };
+    const html = renderWithQueries(
+      <MarketMakerFacts data={{ ...maker, runtime, operation: retry }} />,
+    );
+    expect(byTestId(html, 'market-maker-run')?.text).toBe(copy.marketMakerStopped);
+    expect(byTestId(html, 'market-maker-fault')?.text).toBe(copy.marketMakerFaultRetry);
+    expect(byTestId(html, 'market-maker-run-reason')).toBeUndefined();
+    expect(html).not.toContain(copy.marketMakerRetryExhausted);
+  });
+
   it.each([false, true])(
     'keeps past success separate from current blockers and trialRequired=%s',
     (trialRequired) => {
@@ -131,24 +168,131 @@ describe('admin-only bot operation (#418)', () => {
     },
   );
 
-  it('does not let a failed execution refresh conceal a new fault in metrics', () => {
-    const key = adminMarketMakerKey(maker.marketId);
-    const html = renderWithQueries(
-      <MarketMakerPanel marketId={maker.marketId} />,
-      [
-        [['me'], { id: 'admin-a' }],
-        [makerMetricsKey('admin-a', maker.marketId), { ...makerMetrics, operation: retry }],
-        [key, { ...maker, operation: { state: 'protected', fault: null, trialRequired: true } }],
-      ],
-      (client) =>
-        client
-          .getQueryCache()
-          .find({ queryKey: key })!
-          .setState({ status: 'error', error: new Error('503') }),
+  it.each([
+    [20, 10, false, false, copy.marketMakerManualStop],
+    [10, 20, false, false, copy.marketMakerFault],
+    [10, 20, true, false, copy.marketMakerFault],
+    [20, 10, false, true, copy.marketMakerManualStop],
+    [20, 10, true, true, copy.marketMakerManualStop],
+    [10, 20, true, true, copy.marketMakerFault],
+    [10, 10, true, false, copy.marketMakerFault],
+    [10, 10, true, true, copy.marketMakerManualStop],
+  ] as const)(
+    'keeps the latest operation after control write at %i and metrics at %i (failed=%s/%s)',
+    (writeAt, metricsAt, executionFailed, metricsFailed, label) => {
+      const id = maker.marketId;
+      const key = adminMarketMakerKey(id);
+      const metrics = makerMetricsKey('admin-a', id);
+      const stopped = {
+        ...maker,
+        operation: { state: 'manual_stop', fault: null, trialRequired: false },
+        runtime: { ...ready, state: 'stopped', reason: 'operator_stopped', desiredEnabled: false },
+      };
+      const html = renderWithQueries(
+        <MarketMakerPanel marketId={id} />,
+        [[['me'], { id: 'admin-a' }]],
+        (client) => {
+          client.setQueryData(
+            metrics,
+            { ...makerMetrics, operation: retry },
+            { updatedAt: metricsAt },
+          );
+          client.setQueryData(key, stopped, { updatedAt: writeAt });
+          for (const [queryKey, failed] of [
+            [key, executionFailed],
+            [metrics, metricsFailed],
+          ] as const) {
+            if (failed)
+              client
+                .getQueryCache()
+                .find({ queryKey })!
+                .setState({ status: 'error', error: new Error('503') });
+          }
+        },
+      );
+      expect(html.match(/data-testid="market-maker-state"/g)).toHaveLength(1);
+      expect(byTestId(html, 'market-maker-state')?.text).toBe(label);
+      expect(byTestId(html, 'market-maker-run')?.text).toBe(copy.marketMakerStopped);
+      expect(byTestId(html, 'market-maker-run-reason')?.text).toBe(
+        copy.marketMakerExecutionStopped,
+      );
+      expect(Boolean(byTestId(html, 'market-maker-trial-required'))).toBe(
+        label === copy.marketMakerFault,
+      );
+      expect(
+        byTestId(html, 'market-maker-panel')?.text.includes(copy.adminMarketRefreshFailed),
+      ).toBe(executionFailed);
+      expect(
+        byTestId(html, 'market-maker-metrics-panel')?.text.includes(copy.adminMarketRefreshFailed),
+      ).toBe(metricsFailed);
+    },
+  );
+
+  it.each([
+    [10, 11, 2, 1, copy.marketMakerFault],
+    [11, 10, 1, 2, copy.marketMakerManualStop],
+    [10, 10, 1, 2, copy.marketMakerFault],
+    [10, 10, 2, 1, copy.marketMakerManualStop],
+  ] as const)(
+    'compares execution and metrics server times (%i and %i) before delivery order (%i and %i)',
+    (executionAt, metricsAt, executionReceived, metricsReceived, label) => {
+      const id = maker.marketId;
+      const html = renderWithQueries(
+        <MarketMakerPanel marketId={id} />,
+        [[['me'], { id: 'admin-a' }]],
+        (client) => {
+          client.setQueryData(
+            adminMarketMakerKey(id),
+            {
+              ...maker,
+              operation: { state: 'manual_stop', trialRequired: false, fault: null },
+              operationAsOf: new Date(executionAt).toISOString(),
+            },
+            { updatedAt: executionReceived },
+          );
+          client.setQueryData(
+            makerMetricsKey('admin-a', id),
+            {
+              ...makerMetrics,
+              operation: retry,
+              asOf: new Date(metricsAt).toISOString(),
+            },
+            { updatedAt: metricsReceived },
+          );
+        },
+      );
+      expect(byTestId(html, 'market-maker-state')?.text).toBe(label);
+      expect(Boolean(byTestId(html, 'market-maker-trial-required'))).toBe(
+        label === copy.marketMakerFault,
+      );
+    },
+  );
+
+  it('distinguishes a newer ordinary observation from a missing operation', () => {
+    const id = maker.marketId;
+    const observed = (operation?: Operation) =>
+      renderWithQueries(
+        <MarketMakerPanel marketId={id} />,
+        [[['me'], { id: 'admin-a' }]],
+        (client) => {
+          client.setQueryData(
+            adminMarketMakerKey(id),
+            { ...maker, operation: retry },
+            { updatedAt: 1 },
+          );
+          client.setQueryData(
+            makerMetricsKey('admin-a', id),
+            { ...makerMetrics, operation },
+            { updatedAt: 2 },
+          );
+        },
+      );
+    expect(byTestId(observed(), 'market-maker-state')?.text).toBe(copy.marketMakerFault);
+    const recovered = observed({ state: null, fault: null, trialRequired: true });
+    expect(byTestId(recovered, 'market-maker-state')).toBeUndefined();
+    expect(byTestId(recovered, 'market-maker-trial-required')?.text).toBe(
+      copy.marketMakerTrialRequired,
     );
-    expect(html).toContain(copy.adminMarketRefreshFailed);
-    expect(byTestId(html, 'market-maker-state')?.text).toBe(copy.marketMakerFault);
-    expect(html.match(/data-testid="market-maker-state"/g)).toHaveLength(1);
   });
 
   it('keeps operation fields, components and labels away from member screens', () => {

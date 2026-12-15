@@ -54,6 +54,7 @@ export const adminMarketMakerSchema = z
   .object({
     marketId: z.uuid(),
     operation: adminMarketMakerOperationSchema.optional(),
+    operationAsOf: z.iso.datetime().optional(),
     config: marketLiquidityVersionSchema.nullable(),
     openedVersion: z.number().int().positive().nullable(),
     runtime: z

@@ -218,6 +218,29 @@ describe('committed maker control cache', () => {
       })?.runtime?.controlGeneration,
     ).toBe('3');
   });
+  it('keeps a later ledger fault across a delayed control response for the same runtime', async () => {
+    const client = new QueryClient();
+    const stopped: AdminMarketMaker = {
+      ...fresh.marketMaker,
+      operation: { state: 'manual_stop', fault: null, trialRequired: false },
+      operationAsOf: '2026-11-11T00:01:00.010Z',
+    };
+    const held: AdminMarketMaker = {
+      ...stopped,
+      operation: { state: 'fault', fault: 'ledger_hold', trialRequired: true },
+      operationAsOf: '2026-11-11T00:01:00.011Z',
+    };
+    try {
+      client.setQueryData(['me'], { id: 'admin-b' });
+      const key = adminMarketMakerKey(marketMaker.marketId);
+      client.setQueryData(key, held);
+      await applyControlWrite(client, 'admin-b', { ...fresh, marketMaker: stopped });
+      expect(client.getQueryData(key)).toEqual(held);
+      expect(currentMaker(stopped, held)).toBe(held);
+    } finally {
+      client.clear();
+    }
+  });
   it('checks the operator again after asynchronous query cancellation', async () => {
     const client = new QueryClient();
     try {

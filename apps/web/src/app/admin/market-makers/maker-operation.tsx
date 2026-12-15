@@ -58,17 +58,24 @@ export function MakerOperation({
           {faults[fault]}
         </Text>
       )}
-      {state === null && runtime && (
-        <>
+      {runtime && (
+        <Stack gap="1" data-testid="market-maker-execution">
+          <Text fontSize="sm" fontWeight="medium">
+            {copy.marketMakerRunHistory}
+          </Text>
           <Text fontSize="sm" data-testid="market-maker-run">
             {runtime.state === 'ready'
               ? copy.marketMakerRecentSuccess
               : MARKET_MAKER_STATE_LABEL[runtime.state]}
           </Text>
           {runtime.reason && runtime.reason !== fault && (
-            <Text fontSize="sm">{marketMakerReason(runtime.reason)}</Text>
+            <Text fontSize="sm" data-testid="market-maker-run-reason">
+              {runtime.reason === 'retry_exhausted'
+                ? copy.marketMakerFaultRetry
+                : marketMakerReason(runtime.reason)}
+            </Text>
           )}
-        </>
+        </Stack>
       )}
     </Stack>
   );

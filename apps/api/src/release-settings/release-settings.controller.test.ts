@@ -7,12 +7,13 @@
  * included), the refusal of a change to the current state, the undecided filter, the admin-only
  * surface and that a change and its record commit together. Skips when TEST_* are unset.
  */
-import { runMarketMakerCycle, schema } from '@buddha/db';
+import { findLedgerAccount, runMarketMakerCycle, schema } from '@buddha/db';
 import {
   completeOnboarding,
   createMarket,
   createMarketPause,
   createOpenedMarket,
+  damageActualCoinForTest,
   openOrderIntake,
 } from '@buddha/db/test';
 import {
@@ -880,6 +881,77 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
           before: { status: 'test', value: 960 },
           after: { status: 'test', value: 30_001 },
         },
+      });
+    });
+
+    it('rolls back a direct increase or approval when another market cannot be valued, then allows the same request after repair', async () => {
+      await reserve();
+      const { market } = await createOpenedMarket(t.db, { m15Rules: false });
+      const funds = await findLedgerAccount(t.db, {
+        kind: 'market_maker_funds',
+        marketId: market.id,
+      });
+      await change(960, '기존 시장의 예약 위험과 같은 예산');
+      const read = async () => ({
+        setting: await t.db
+          .select()
+          .from(schema.releaseSettings)
+          .where(eq(schema.releaseSettings.key, key)),
+        audit: await t.db
+          .select()
+          .from(schema.adminActions)
+          .where(eq(schema.adminActions.targetId, key))
+          .orderBy(schema.adminActions.id),
+        requests: await t.db
+          .select()
+          .from(schema.approvalRequests)
+          .where(eq(schema.approvalRequests.targetId, key)),
+        events: await events(),
+        alerts: await t.db
+          .select()
+          .from(schema.adminAlerts)
+          .where(eq(schema.adminAlerts.type, 'market_maker_loss_budget')),
+      });
+      const before = await read();
+      expect(before.events).toMatchObject([
+        { stopped: true, budgetCoin: 960n, reservedCoin: 960n },
+      ]);
+      const increase = { value: 961, reason: '중단 사유 검토 후 증액' };
+      const unavailable = {
+        error: {
+          code: 'RELEASE_SETTING_NOT_ALLOWED',
+          details: { reason: 'loss_budget_unavailable' },
+        },
+      };
+      // The second market would contribute zero on intact books. Its inconsistent
+      // balance must not allow a release based on the first market's known risk.
+      await damageActualCoinForTest(funds!.id, 1n);
+      let requestId: string;
+      try {
+        const direct = await patchShipped(key, { ...increase, status: 'test' });
+        expect(direct.statusCode, direct.body).toBe(409);
+        expect(direct.json()).toMatchObject(unavailable);
+        expect(await read()).toEqual(before);
+
+        const requested = await patchShipped(key, { ...increase, status: 'approved' });
+        expect(requested.statusCode, requested.body).toBe(200);
+        requestId = requested.json<{ data: ReleaseSettingChangeResult }>().data.request!.id;
+        const pending = await read();
+        expect(pending.requests).toMatchObject([{ id: requestId, status: 'pending' }]);
+        const refused = await approveShipped(requestId);
+        expect(refused.statusCode, refused.body).toBe(409);
+        expect(refused.json()).toMatchObject(unavailable);
+        expect(await read()).toEqual(pending);
+      } finally {
+        await damageActualCoinForTest(funds!.id, -1n);
+      }
+      const retried = await approveShipped(requestId);
+      expect(retried.statusCode, retried.body).toBe(200);
+      const { release, action } = await resumeRecord();
+      expect(release).toMatchObject({ budgetCoin: 961n, reservedCoin: 960n });
+      expect(action).toMatchObject({
+        adminId: approver.id,
+        payload: { approval: { id: requestId } },
       });
     });
 
