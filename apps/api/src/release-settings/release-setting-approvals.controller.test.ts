@@ -153,6 +153,54 @@ describe.skipIf(!hasTestInfra)('release setting change approvals (integration)',
       .where(type === undefined ? undefined : eq(schema.adminActions.type, type))
       .orderBy(asc(schema.adminActions.createdAt), asc(schema.adminActions.id));
   }
+  it('reads and checks future intake revisions on rollback before this version writes them (#429)', async () => {
+    const close = () =>
+      setReleaseSetting(t.db, { adminId: c.id, key: ACCEPTING, status: 'test', value: false });
+    await close();
+    const before = await itemOf(ACCEPTING);
+    const reason = '주문 접수 재개';
+    const [pending] = await t.db
+      .insert(schema.approvalRequests)
+      .values({
+        kind: RELEASE_SETTING_CHANGE_APPROVAL_KIND,
+        targetType: 'release_setting',
+        targetId: ACCEPTING,
+        payload: {
+          key: ACCEPTING,
+          before: { status: 'test', value: false },
+          after: { status: 'approved', value: true },
+          basis: 'approved_target',
+          expectedUpdatedAt: before.updatedAt,
+          reason,
+        },
+        requestedBy: a.id,
+        requestReason: reason,
+        requestedAt: new Date(),
+      })
+      .returning();
+    expect((await itemOf(ACCEPTING)).pendingRequest).toMatchObject({
+      id: pending!.id,
+      stale: false,
+    });
+    await setReleaseSetting(t.db, {
+      adminId: c.id,
+      key: ACCEPTING,
+      status: 'undecided',
+      value: null,
+    });
+    await close();
+    expect((await itemOf(ACCEPTING)).pendingRequest).toMatchObject({
+      id: pending!.id,
+      stale: true,
+    });
+    expectNotAllowed(
+      await decide(pending!.id, 'approve', b),
+      'RELEASE_SETTING_NOT_ALLOWED',
+      'stale',
+    );
+    expect((await decide(pending!.id, 'retract', a)).statusCode).toBe(200);
+  });
+
   async function requestRows() {
     return t.db
       .select()
