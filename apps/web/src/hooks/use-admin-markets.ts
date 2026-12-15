@@ -27,6 +27,7 @@ import {
 } from '@/lib/api';
 import { type MarketFormField, adminMarketPollInterval, marketIdParam } from '@/lib/market-admin';
 import {
+  ADMIN_MARKET_KEY,
   CATEGORIES_QUERY_KEY,
   MARKET_FILLS_KEY,
   MARKET_RELATED_KEY,
@@ -53,7 +54,7 @@ import { treasuryBalanceKey } from './use-treasury';
  * filter, so one invalidation of `ADMIN_MARKETS_KEY` refreshes every filtered page.
  */
 export const ADMIN_MARKETS_KEY = ['admin', 'markets'] as const;
-export const ADMIN_MARKET_KEY = ['admin', 'market'] as const;
+export { ADMIN_MARKET_KEY };
 
 export const adminMarketKey = (id: string) => [...ADMIN_MARKET_KEY, id] as const;
 

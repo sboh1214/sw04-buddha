@@ -117,6 +117,7 @@ import { RepresentativeTheme } from './representative-theme';
  */
 const SHELL = {
   position: 'relative',
+  minW: '0',
   display: 'flex',
   flexDirection: 'column',
   borderRadius: 'card',

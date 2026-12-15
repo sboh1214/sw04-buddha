@@ -1,5 +1,6 @@
 import {
   THEME_RESULT_STATUSES,
+  isPublicMarketStatus,
   koreanDateAt,
   type MarketStatus,
   type ThemePeriod,
@@ -10,7 +11,7 @@ import { copy } from '@/copy';
 import type { Theme, ThemeResult, ThemeSummary } from './api';
 import { MARKET_RESULT_LABEL } from './market-admin';
 import { type HomeFilters, MARKETS_KEY } from './market-keys';
-import type { MarketPage } from './market-live';
+import type { MarketPage, TrailingGate } from './market-live';
 import { restartQueries } from './query-client';
 
 /**
@@ -56,6 +57,23 @@ export const marketThemesKey = (marketId: string) =>
 export const THEME_MARKETS_KEY = [...MARKETS_KEY, 'theme'] as const;
 export const themeMarketsKey = (themeId: string) =>
   [...THEME_MARKETS_KEY, themeId.toLowerCase()] as const;
+
+// A public market sent back to draft disappears from its theme. The
+// event cannot tell us the new count or whether that was the last card.
+export function refreshThemeCountsOnStatus(
+  queryClient: QueryClient,
+  status: MarketStatus,
+  gate: TrailingGate,
+) {
+  if (isPublicMarketStatus(status) && status !== 'scheduled' && status !== 'open') return;
+  // A bulk withdrawal or reapproval emits one event for each market.
+  // Share one trailing read across the batch, including newly public rows.
+  gate.arm(() => {
+    void restartQueries(queryClient, THEME_DETAIL_KEY);
+    void restartQueries(queryClient, THEME_MARKETS_KEY);
+    void restartQueries(queryClient, HOME_THEMES_KEY);
+  });
+}
 
 /**
  * What a market's `market:status` event (realtime-provider.tsx) does to the theme pages' results

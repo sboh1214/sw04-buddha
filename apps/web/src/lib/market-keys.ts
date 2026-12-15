@@ -30,6 +30,7 @@ import type { TickRange } from './ticks';
  */
 export const MARKETS_KEY = ['markets'] as const;
 export const MARKET_KEY = ['market'] as const;
+export const ADMIN_MARKET_KEY = ['admin', 'market'] as const;
 export const TICKS_KEY = ['ticks'] as const;
 export const MARKET_FILLS_KEY = ['market-fills'] as const;
 /**
