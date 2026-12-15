@@ -84,6 +84,8 @@ const M15_KEY_VALUES: readonly KeyValue[] = [
   // #413: either marker pays from the same budget. This trace funds exactly one market.
   { key: 'market_maker.max_funded_markets', value: 1, status: 'test' },
   { key: 'market_maker.max_allocated_coin', value: 120_000, status: 'test' },
+  // #414: even 1 Coin must leave these unmarked quotes unchanged.
+  { key: 'market_maker.max_reserved_loss_coin', value: 1, status: 'test' },
   // #424 (ADR-0215 I-6): an unmarked market ignores even an approved order lifetime.
   BOT_TTL,
 ];

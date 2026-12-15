@@ -107,9 +107,10 @@ const SUPPLY_CAP_ITEMS = [
   ['market_maker.default_supply_decrease_cap', '위험 감소 공급 상한 표준값'],
 ] as const;
 const PLANNED_RISK_KEY = 'market_maker.use_planned_risk';
-const GLOBAL_BUDGET_ITEMS = [
+const GLOBAL_LIMIT_ITEMS = [
   ['market_maker.max_funded_markets', '동시 봇 지원 시장 수 한도', '개', 3],
   ['market_maker.max_allocated_coin', '동시 시장 배정 총액 한도', 'Coin', 120_000],
+  ['market_maker.max_reserved_loss_coin', '전체 예약 위험 한도', 'Coin', 30_000],
 ] as const;
 const CONCENTRATION_ITEM = [
   'market_maker.concentration_top_n',
@@ -174,7 +175,7 @@ const SHIPPED_KEYS = [
   ...LIQUIDITY_ITEMS.map(([key]) => key),
   ...SUPPLY_CAP_ITEMS.map(([key]) => key),
   PLANNED_RISK_KEY,
-  ...GLOBAL_BUDGET_ITEMS.map(([key]) => key),
+  ...GLOBAL_LIMIT_ITEMS.map(([key]) => key),
   ...MARKET_MAKER_ITEMS.map(([key]) => key),
   CONCENTRATION_ITEM[0],
   BOT_ORDER_TTL_KEY,
@@ -211,14 +212,14 @@ async function expectForbidden(response: APIResponse): Promise<void> {
 }
 
 test.describe('출시 설정 (#170)', () => {
-  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·공급 상한 표준값 둘·전역 배정 한도 둘·집중도 인원·봇 주문 유효기간·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
+  test('관리자 메뉴에서 열면 시작 지급액·재지급 여섯 항목·선행 마감 최소 간격·이의 기간, 주문·MM 각 세 항목·유동성 표준값 여섯·공급 상한 표준값 둘·전역 배정 한도 둘·전체 예약 위험 한도·집중도 인원·봇 주문 유효기간·거래 패턴 여섯 항목·가격 변동 알림 두 항목·아홉 보존기간이 보이고, 미정만 보기는 그 상태대로 거른다', async ({
     page,
     admin,
   }) => {
     // The API: every registered item, including liquidity defaults and basis-point risk stages.
     const items = await dataOf<ReleaseSetting[]>(await admin.get(LIST));
     expect(items.map((item) => item.key)).toEqual(SHIPPED_KEYS);
-    expect(SHIPPED_KEYS).toHaveLength(50);
+    expect(SHIPPED_KEYS).toHaveLength(51);
     const plannedRisk = items.find((item) => item.key === PLANNED_RISK_KEY);
     expect(plannedRisk).toMatchObject({
       label: '예약 위험 단계의 기준',
@@ -226,7 +227,7 @@ test.describe('출시 설정 (#170)', () => {
       valueSchema: { type: 'boolean' },
       approval: { group: 'bot_operation', reduce: 'higher' },
     });
-    for (const [key, label, unit, maximum] of GLOBAL_BUDGET_ITEMS) {
+    for (const [key, label, unit, maximum] of GLOBAL_LIMIT_ITEMS) {
       expect(
         items.find((item) => item.key === key),
         key,

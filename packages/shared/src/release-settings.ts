@@ -144,7 +144,7 @@ export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 /**
  * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
  * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1) — and
- * 봇 운영 (6), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411–#413, #424),
+ * 봇 운영 (7), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411–#414, #424),
  * and Claude generation (5, #432 and #441, ADR-0237).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
@@ -706,6 +706,17 @@ export const MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING = defineReleaseSetting({
   approval: { group: 'bot_operation', reduce: 'lower' },
 });
 
+/** #414, ADR-0215 I-13. Count every funded market, but gate only marked quotes. */
+export const MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING = defineReleaseSetting({
+  key: 'market_maker.max_reserved_loss_coin',
+  label: '전체 예약 위험 한도',
+  unit: 'Coin',
+  description:
+    '1부터 30,000까지 정수로 입력한다. 모든 봇 지원 시장의 예약 위험을 합산한다. M15 운영 규칙 표시가 있는 시장에서만 한도를 넘도록 위험을 늘리는 봇 호가를 제한한다. 설계 제안·시험값도 적용하며 미정이면 전체 예약 위험을 검사하지 않는다.',
+  schema: z.number().int().min(1).max(30_000),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+
 /** Global risk stages (#129). No initial value or economic default is inferred. */
 export const MARKET_MAKER_REDUCE_AT_BP_SETTING = defineReleaseSetting({
   key: 'market_maker.reduce_at_bp',
@@ -1163,6 +1174,7 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
   MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
+  MARKET_MAKER_MAX_RESERVED_LOSS_COIN_SETTING,
   MARKET_MAKER_REDUCE_AT_BP_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,

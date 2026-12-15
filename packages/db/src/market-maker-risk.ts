@@ -1,5 +1,5 @@
 import type { BookOrder, BotBook, LiveBotOrder } from '@buddha/shared';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { marketMakerAccountId } from './account-types.js';
@@ -94,21 +94,40 @@ export async function marketMakerRiskOf(input: {
   balance: (fundsId: number) => Loaded<Balance | undefined>;
   capital: () => Loaded<Capital | undefined>;
 }): Promise<MarketMakerRiskSnapshot> {
-  const { marketId, config, ownerId, funds, book } = input;
+  const assets = await marketMakerAssetsOf(input);
+  // Missing legacy configuration must not mask damaged Coin or locks.
+  if (assets.kind === 'inconsistent') return assets;
+  if (input.config === null)
+    return { kind: 'unavailable', marketId: input.marketId, reason: 'missing_config' };
+  if (assets.kind === 'unavailable') return assets;
+  return {
+    ...assets,
+    configVersion: input.config.version,
+    limits: { maxLoss: input.config.maxLossCoin },
+    book: assets.book(await input.capital()),
+  };
+}
+
+/** #414 also values legacy funds without a configuration. Check the very same
+ * concrete assets, deferring capital until the caller needs a valuation. */
+export async function marketMakerAssetsOf(
+  input: Omit<Parameters<typeof marketMakerRiskOf>[0], 'config' | 'capital'>,
+) {
+  const { marketId, ownerId, funds, book } = input;
   const botOrders = book.filter((order) => !order.owner.human);
-  const unavailable = (reason: MarketMakerRiskUnavailable): MarketMakerRiskSnapshot => ({
-    kind: 'unavailable',
+  const unavailable = (reason: MarketMakerRiskUnavailable) => ({
+    kind: 'unavailable' as const,
     marketId,
     reason,
   });
-  const inconsistent = (reason: MarketMakerRiskInconsistency): MarketMakerRiskSnapshot => ({
-    kind: 'inconsistent',
+  const inconsistent = (reason: MarketMakerRiskInconsistency) => ({
+    kind: 'inconsistent' as const,
     marketId,
     reason,
   });
   if (ownerId === null) {
     if (funds !== null || botOrders.length > 0) return inconsistent('missing_market_maker');
-    return unavailable(config === null ? 'missing_config' : 'missing_market_maker');
+    return unavailable('missing_market_maker');
   }
   if (
     botOrders.some((order) => order.owner.id !== ownerId) ||
@@ -122,7 +141,7 @@ export async function marketMakerRiskOf(input: {
   const holdings = rows.filter((row) => !row.settled);
   if (funds === null) {
     if (botOrders.length > 0 || holdings.length > 0) return inconsistent('missing_funds');
-    return unavailable(config === null ? 'missing_config' : 'missing_funds');
+    return unavailable('missing_funds');
   }
   const balance = await input.balance(funds.id);
   if (balance === undefined) return inconsistent('missing_balance');
@@ -139,22 +158,19 @@ export async function marketMakerRiskOf(input: {
   const no = holdings.find((row) => row.outcome === 'NO');
   if (BigInt(yes?.lockedQty ?? 0) !== sellLocks.YES || BigInt(no?.lockedQty ?? 0) !== sellLocks.NO)
     return inconsistent('contract_lock');
-  // Check the concrete assets first: an absent old config must not mask damaged Coin or locks.
-  if (config === null) return unavailable('missing_config');
-
-  const capital = await input.capital();
-  // SUM(bigint) is numeric in PostgreSQL. Gross flows can exceed the
-  // safe integer range even when all current buckets are small.
-  const invested = BigInt(capital?.invested ?? '0');
-  const recovered = BigInt(capital?.recovered ?? '0');
   return {
-    kind: 'ready',
+    kind: 'ready' as const,
     marketId,
     ownerId,
     fundsAccountId: funds.id,
-    configVersion: config.version,
-    book: { coin, yesQty: yes?.qty ?? 0, noQty: no?.qty ?? 0, invested, recovered },
-    limits: { maxLoss: config.maxLossCoin },
+    // SUM(bigint) is numeric. Gross flows can exceed the safe integer range.
+    book: (capital: Capital | undefined): BotBook => ({
+      coin,
+      yesQty: yes?.qty ?? 0,
+      noQty: no?.qty ?? 0,
+      invested: BigInt(capital?.invested ?? '0'),
+      recovered: BigInt(capital?.recovered ?? '0'),
+    }),
     liveOrders: botOrders.map((order) => ({
       id: order.id,
       outcome: order.outcome,
@@ -168,6 +184,11 @@ export async function marketMakerRiskOf(input: {
 /** Lifetime treasury flows. Keep the literal partial-index predicate even
  * in a generic prepared plan so trades never enlarge this capital scan. */
 export function makerCapital(reader: Reader, marketIds: readonly string[]) {
+  return makerCapitalWhere(reader, inArray(ledgerEntries.marketId, marketIds));
+}
+
+/** Accept a correlated predicate for a single-statement batch of cache misses. */
+export function makerCapitalWhere(reader: Reader, markets: SQL) {
   const vault = alias(ledgerAccounts, 'maker_treasury');
   const funds = ledgerAccounts.id;
   const treasury = vault.id;
@@ -200,7 +221,7 @@ export function makerCapital(reader: Reader, marketIds: readonly string[]) {
     .innerJoin(vault, eq(vault.kind, 'treasury'))
     .where(
       and(
-        inArray(ledgerEntries.marketId, marketIds),
+        markets,
         sql`${ledgerEntries.type} IN ('BOT_ALLOCATION', 'BOT_RECALL', 'RECONCILIATION_CORRECTION')`,
         or(allocation, recall),
       ),

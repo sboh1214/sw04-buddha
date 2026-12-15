@@ -55,6 +55,7 @@ import { readMarketMakerConfig } from './market-liquidity.js';
 import { readBotOrderTtlSeconds } from './market-maker-settings.js';
 import { readMarketMakerRuntime, requestMarketMakerRefresh } from './market-maker-runtime.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
+import { admitsBotOrder, type CycleReservation } from './market-maker-reservation.js';
 import { cancelOrder } from './order-cancel.js';
 import { lastFillOf, newHumanParticipants, recordFillStats } from './market-stats.js';
 import { priceAlertInputs } from './price-notifications.js';
@@ -125,6 +126,8 @@ export interface PlaceOrderOptions {
    * or null when inactive. A standalone bot placement reads it here. Never a request term.
    */
   botOrderTtlSeconds?: number | null;
+  /** Internal only (#414), bound to this transaction and market. */
+  reservation?: CycleReservation;
 }
 
 /**
@@ -658,6 +661,11 @@ export async function placeOrder(
   // quantity, tighten protection or stop the match. Prelock that prefix and the single bot, not
   // every trader inside the submitted limit. Untimed books keep their exact lock set below.
   const incomingOwner = { id: owner.id, human: owner.human };
+  // Take the growth lock only after holder locks, before the final clock
+  // read. A timed book may lose orders while a standalone placement waits.
+  const admitsReservation = () =>
+    snapshot?.kind !== 'ready' ||
+    admitsBotOrder(tx, snapshot, input, options.reservation, options.registry);
   let lockedAt: Date | undefined;
   if (participants.some((order) => order.expiresAt !== undefined)) {
     const humanPlan = planIntakeMatch(
@@ -671,6 +679,8 @@ export async function placeOrder(
       ...humanPlan.result.counterpartyOwnerIds,
       ...(snapshot?.kind === 'ready' ? [snapshot.ownerId] : []),
     ]);
+    if (!owner.human && !(await admitsReservation()))
+      return { kind: 'bot_risk_rejected', reason: 'loss_limit' };
     lockedAt = await clockTimestamp(tx);
   }
   const book = lockedAt === undefined ? participants : executableBookAt(participants, lockedAt);
@@ -700,6 +710,8 @@ export async function placeOrder(
       ...(plan?.result.counterpartyOwnerIds ?? []),
       ...botCancellations.map((order) => order.ownerId),
     ]);
+    if (!owner.human && !(await admitsReservation()))
+      return { kind: 'bot_risk_rejected', reason: 'loss_limit' };
   }
   const at = lockedAt ?? (await clockTimestamp(tx));
   if (owner.human && (await reconciliationUserHeld(tx, ownerId)))
