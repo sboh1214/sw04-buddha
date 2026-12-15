@@ -268,7 +268,6 @@ async function observe(
 type Policy = Awaited<ReturnType<typeof policyOf>>;
 type Observation = {
   marketId: string;
-  incomingOrderId?: string;
   discard?: ReadonlySet<string>;
   trialExpired?: boolean;
   biasedAtEntry?: boolean;
@@ -299,7 +298,6 @@ async function evaluate(tx: Tx, input: Observation, { loss, flow }: Policy) {
         controlGeneration,
         liquidityVersion,
         reason: sustained ? 'cumulative_risk' : biased ? 'directional_flow' : 'trial_timeout',
-        ...(input.incomingOrderId ? { incomingOrderId: input.incomingOrderId } : {}),
       },
       input.discard,
     ),

@@ -6981,7 +6981,8 @@ export const copy = {
   adminBetaMemberSell: '회원 중도 매도 체결률',
   adminBetaMemberSellHint: '체결된 수량 / 마감 전 회원 매도 주문 수량',
   adminBetaTwoSided: '양방향 매도 호가 시간 비율',
-  adminBetaTwoSidedHint: 'YES와 NO를 모두 살 수 있던 시간 / 관측한 거래 시간',
+  adminBetaTwoSidedHint:
+    'YES와 NO 매도 호가가 모두 남아 있던 시간 / 관측한 거래 시간. 만료 후 정리 전인 호가도 포함해 실제로 매수할 수 있던 시간과 다를 수 있습니다.',
   adminBetaBotTwoSided: '봇 양방향 매수 호가 시간 비율',
   adminBetaBotTwoSidedHint: '봇의 YES·NO 매수 호가가 모두 있던 시간 / 관측한 거래 시간',
   adminBetaContracts: '{n}계약',

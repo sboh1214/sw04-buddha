@@ -26,7 +26,7 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type MarketMakerProtectionInput = Pick<
   typeof events.$inferInsert,
   'marketId' | 'reason' | 'liquidityVersion' | 'controlGeneration'
-> & { incomingOrderId?: string };
+>;
 export type MarketMakerProtectionResult =
   | {
       outcome: 'entered';
@@ -157,13 +157,6 @@ export async function enterMarketMakerProtection(
       liquidityVersion: config.version,
       controlGeneration: runtime.controlGeneration,
       state: 'protected',
-      // Older quotes withdrawn alongside this intake were already posted.
-      unpostedOrderId:
-        input.incomingOrderId &&
-        (cancelledOrderIds.includes(input.incomingOrderId) ||
-          expiredOrderIds.includes(input.incomingOrderId))
-          ? input.incomingOrderId
-          : null,
       createdAt: at,
     })
     .returning({ id: events.id });

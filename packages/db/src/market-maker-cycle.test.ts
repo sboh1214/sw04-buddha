@@ -1,12 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BOT_ORDER_TTL_SECONDS_SETTING, ORDER_ACCEPTING_SETTING } from '@buddha/shared';
-import { and, eq } from 'drizzle-orm';
+import {
+  BOT_ORDER_TTL_SECONDS_SETTING,
+  MARKET_MAKER_PROTECTION_SETTINGS as flow,
+  ORDER_ACCEPTING_SETTING,
+} from '@buddha/shared';
+import { and, eq, sql } from 'drizzle-orm';
 import { marketMakerAccountId } from './account-types.js';
+import { readBetaActivity } from './beta-activity.js';
 import { runMarketMakerCycle } from './market-maker-cycle.js';
 import { burnAvailableMarketMakerPairs } from './market-maker-burn.js';
 import * as runtime from './market-maker-runtime.js';
 import * as orderIntake from './orders.js';
-import { expireBotOrders } from './order-cancel.js';
+import { expireBotOrders, expireDueBotOrders } from './order-cancel.js';
 import { lockForOrder } from './contracts.js';
 import {
   balances,
@@ -269,6 +274,100 @@ describe.skipIf(!hasTestDb())('operating market maker cycle (#129)', () => {
     });
     expect(await live(market.id)).toEqual(first);
     expect(await run(market.id)).toMatchObject({ outcome: 'skipped', reason: 'already_completed' });
+  });
+
+  it('excludes every new level withdrawn before a cycle commits, including an earlier unfilled bid', async () => {
+    await approveTtl(60);
+    await setting(flow.windowSeconds.key, 60);
+    await setting(flow.minQty.key, 3);
+    await setting(flow.biasBp.key, 8_000);
+    const marketId = await marked();
+    const [member] = await people();
+    // The maker places YES 10, then buys NO 3. The oversized YES level and
+    // the NO remainder both disappear in the protection savepoint.
+    expect(
+      await placeTestOrder(t.db, { marketId, ownerId: member, limitPriceCoin: 52, qty: 3 }),
+    ).toMatchObject({ kind: 'placed', order: { status: 'open', makerQuoteInsertTxid: null } });
+    const result = await run(marketId);
+    if (result.outcome !== 'ready') throw new Error(result.outcome);
+    expect(result.cancelledOrderIds).toHaveLength(2);
+    const maker = (await marketMakerAccountId(t.db))!;
+    const quotes = await t.db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.marketId, marketId), eq(orders.userId, maker)))
+      .orderBy(orders.arrivalSeq);
+    const withdrawn = {
+      qty: 10,
+      status: 'cancelled',
+      makerQuoteUnposted: true,
+    };
+    expect(quotes).toMatchObject([
+      { ...withdrawn, outcome: 'YES', filledQty: 0 },
+      { ...withdrawn, outcome: 'NO', filledQty: 3 },
+    ]);
+    expect(quotes[0]!.makerQuoteInsertTxid).toMatch(/^\d+$/);
+    expect(quotes[1]!.makerQuoteInsertTxid).toBe(quotes[0]!.makerQuoteInsertTxid);
+    for (const row of quotes) expect(row.expiresAt).toBeInstanceOf(Date);
+    expect(await live(marketId)).toEqual([]);
+    const to = new Date(result.finishedAt.getTime() + 1);
+    expect(
+      await t.db.transaction((tx) => readBetaActivity(tx, result.startedAt, to)),
+    ).toMatchObject({ botPostedQty: '0', botFilledQty: '0' });
+  });
+
+  it('excludes timed quotes expiring before the cycle commits', async () => {
+    await approveTtl(1);
+    const marketId = await marked();
+    await t.db.transaction(async (tx) => {
+      await runMarketMakerCycle(tx, { marketId });
+      await tx.execute(sql`SELECT pg_sleep_until(max(expires_at)) FROM orders`);
+      expect(await expireDueBotOrders(tx, marketId)).not.toBeNull();
+    });
+    const rows = await t.db.select().from(orders).where(eq(orders.marketId, marketId));
+    expect(rows).toHaveLength(2);
+    for (const row of rows)
+      expect(row).toMatchObject({ status: 'expired', makerQuoteUnposted: true });
+  });
+
+  it('an app writer cannot forge evidence or relabel a committed quote while cancelling it', async () => {
+    const marketId = await marked();
+    await run(marketId);
+    const [quote] = await live(marketId);
+    const userId = (await marketMakerAccountId(t.db))!;
+    const invalid = { cause: { code: '23514' } };
+    for (const evidence of [
+      { makerQuoteInsertTxid: sql`pg_current_xact_id()::text` },
+      { makerQuoteUnposted: true },
+    ]) {
+      await expect(
+        t.db.insert(orders).values({
+          ...evidence,
+          marketId,
+          userId,
+          side: 'buy',
+          outcome: 'YES',
+          timeInForce: 'gtc',
+          limitPrice: 40,
+          protectedLimitPrice: 40,
+          qty: 1,
+          status: 'open',
+          idempotencyKey: 'forged-evidence',
+        }),
+      ).rejects.toMatchObject(invalid);
+      await expect(
+        t.db
+          .update(orders)
+          .set({
+            ...evidence,
+            status: 'cancelled',
+            cancelReason: 'by_owner',
+            endedAt: sql`clock_timestamp()`,
+          })
+          .where(eq(orders.id, quote!.id)),
+      ).rejects.toMatchObject(invalid);
+    }
+    expect(await live(marketId)).toHaveLength(2);
   });
 
   it('whole-cancels a 10-contract order and reposts exactly 5 when the stage halves the target', async () => {
