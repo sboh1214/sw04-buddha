@@ -1369,7 +1369,12 @@ const QUOTE_KEYS = [
 
 /** `GET /markets/:id/book` as `context` (a visitor's, or a member's: the same answer). */
 async function readBook(context: APIRequestContext, marketId: string): Promise<OrderBook> {
-  return dataOf<OrderBook>(await context.get(`/api/v1/markets/${marketId}/book`));
+  const { readStartedAt, asOf, ...levels } = await dataOf<OrderBook>(
+    await context.get(`/api/v1/markets/${marketId}/book`),
+  );
+  // Only the window varies between readers. Preserve exact comparisons for all public data.
+  expect(Date.parse(readStartedAt!)).toBeLessThanOrEqual(Date.parse(asOf!));
+  return levels;
 }
 
 /** One side of one contract in the detail's 호가창 (#122, ADR-0138), as its test ids name it. */
