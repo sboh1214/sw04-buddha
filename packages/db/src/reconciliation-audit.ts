@@ -640,8 +640,8 @@ export async function selectDueMarketReconciliationIds(
             SELECT coalesce(sum(o.protected_limit_price::bigint*(o.qty-o.filled_qty)),0)
             FROM orders o WHERE o.market_id=m.id AND o.user_id=a.owner_id AND o.side='buy'
               AND o.status IN ('open','partially_filled')))))
-      OR EXISTS(SELECT 1 FROM orders o JOIN "user" u ON u.id=o.user_id
-        WHERE o.market_id=m.id AND o.status IN ('open','partially_filled') AND u.account_type='market_maker'
+      OR EXISTS(SELECT 1 FROM orders o
+        WHERE o.market_id=m.id AND o.status IN ('open','partially_filled') AND NOT ${isHumanAccountSql(sql`o.user_id`)}
           AND NOT EXISTS(SELECT 1 FROM ledger_accounts a WHERE a.market_id=m.id AND a.kind='market_maker_funds'))
       OR EXISTS(SELECT 1 FROM positions p WHERE p.market_id=m.id AND p.updated_at>r.checked_at)
       -- A deletion leaves no row to timestamp. Compare both sides against
