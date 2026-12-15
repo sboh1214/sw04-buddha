@@ -1352,6 +1352,7 @@ describe('the realtime provider’s re-reads for the 호가창 (#122)', () => {
     expect(book).toContain('applyBookSnapshot(queryClient, parsed.data);');
     expect(book).toContain('applyCardBookSnapshot(queryClient, parsed.data, CARD_PAGES_KEYS);');
     expect(book).toContain('cardBooks.cancel(parsed.data.marketId);');
+    expect(book).not.toContain('bookPending.delete(');
     expect(book).toContain('refreshBook(parsed.data.marketId);');
     expect(book).toContain('bookRestartsOwnOrders(queryClient, parsed.data.marketId');
     expect(book).toContain('bookRestartsSellable(queryClient, parsed.data.marketId');

@@ -4,10 +4,24 @@ import {
   REALTIME_ROOMS_MAX,
   type MarketBookEvent,
   type MarketTradeEvent,
+  isPreCloseMarketStatus,
 } from '@buddha/shared';
-import { type QueryClient, type QueryKey } from '@tanstack/react-query';
-import { api, unwrap, type Fill, type MarketSummary, type OrderBook } from './api';
-import { holdingMarketIdsOf, marketBookKey, marketFillsKey } from './market-keys';
+import {
+  type QueryClient,
+  type Query,
+  type QueryKey,
+  hashKey,
+  replaceEqualDeep,
+} from '@tanstack/react-query';
+import { api, unwrap, type Fill, type Market, type MarketSummary, type OrderBook } from './api';
+import {
+  MARKET_BOOK_KEY,
+  MARKET_KEY,
+  holdingMarketIdsOf,
+  marketBookKey,
+  marketFillsKey,
+  marketKey,
+} from './market-keys';
 import { applyToPages, type MarketPages } from './market-live';
 
 /** Rejoining a room can miss changes, even inside staleTime. A second panel watching
@@ -16,19 +30,190 @@ export function readOnFirstMount(query: { getObserversCount(): number }) {
   return query.getObserversCount() <= 1 ? ('always' as const) : false;
 }
 
-/** The gateway serializes complete books by market. The trigger and post-commit
- * timestamps don't order those reads. Cancel synchronously before writing so an
- * older GET, including the first one, cannot land on top of a later snapshot. */
+// Per query, so a remount, another panel and a retry share the same
+// ordering decisions. Eviction also forgets every outstanding obligation.
+interface BookState {
+  reading?: { version: number; closeAt: string | undefined };
+  live?: boolean;
+  publishing?: OrderBook;
+  closingAt?: string;
+  waitingForOpen?: boolean;
+  queued?: boolean;
+}
+const books = new WeakMap<object, BookState>();
+function stateFor(query: object) {
+  let state = books.get(query);
+  if (!state) {
+    state = {};
+    books.set(query, state);
+  }
+  return state;
+}
+
+function findBook(client: QueryClient, marketId: string) {
+  return client.getQueryCache().get<OrderBook>(hashKey(marketBookKey(marketId)));
+}
+
+export function noteBookClose(client: QueryClient, marketId: string, closeAt: string) {
+  const query = findBook(client, marketId);
+  if (query) stateFor(query).closingAt = closeAt;
+}
+
+// A GET started before the conflict cannot settle it. Let it finish and
+// queue at most one replacement. An intervening resync already does this.
+function reconcile(client: QueryClient, query: Query<OrderBook>) {
+  const state = stateFor(query);
+  if (state.queued) return;
+  state.queued = true;
+  const read = () => {
+    state.queued = false;
+    if (
+      client.getQueryCache().get(query.queryHash) === query &&
+      query.isActive() &&
+      query.state.fetchStatus === 'idle'
+    )
+      void client.refetchQueries(
+        { queryKey: query.queryKey, exact: true },
+        { cancelRefetch: false },
+      );
+  };
+  const prior = query.state.fetchStatus === 'fetching' && query.promise;
+  if (prior) void prior.then(read, read);
+  else queueMicrotask(read);
+}
+
+export function observeBooks(client: QueryClient) {
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated') return;
+    const { query, action } = event;
+    const [root, id] = query.queryKey as readonly unknown[];
+    if (root === MARKET_BOOK_KEY[0] && action.type === 'fetch' && typeof id === 'string') {
+      stateFor(query).reading = {
+        version: query.state.dataUpdateCount,
+        closeAt: client.getQueryData<Market>(marketKey(id))?.closeAt,
+      };
+    }
+    if (root !== MARKET_KEY[0] || action.type !== 'success') return;
+    const market = query.state.data as Market;
+    if (!market.id || market.status !== 'open') return;
+    const depth = findBook(client, market.id);
+    const state = depth && books.get(depth);
+    if (!depth || !state || (state.closingAt && state.closingAt === market.closeAt)) return;
+    // The market and book reconnect independently. A delayed open or an
+    // approved extension can make a previously blocked snapshot usable.
+    if (!state.waitingForOpen && !state.closingAt) return;
+    state.waitingForOpen = false;
+    delete state.closingAt;
+    if (depth.isActive()) reconcile(client, depth);
+    else depth.invalidate();
+  });
+}
+
+/** The snapshot is taken somewhere inside [readStartedAt, asOf]. Clock
+ * samples at the end of two overlapping reads do not tell which saw the
+ * commit. Serial gateway deliveries need no extra GET, nor do serial REST
+ * reads. A GET begun after the held socket update is also authoritative,
+ * even on millisecond ties and from a server without either clock. */
+export function joinBook(
+  held: OrderBook | undefined,
+  incoming: OrderBook,
+  client: QueryClient,
+  live = false,
+): OrderBook {
+  const query = findBook(client, incoming.marketId);
+  if (!query) return incoming;
+  const state = stateFor(query);
+  if (state.publishing === incoming) return incoming;
+
+  if (
+    held &&
+    incoming.asOf &&
+    held.readStartedAt &&
+    Date.parse(incoming.asOf) < Date.parse(held.readStartedAt)
+  )
+    return held;
+  const market = client.getQueryData<Market>(marketKey(incoming.marketId));
+  const reading = !live && query.state.fetchStatus === 'fetching' ? state.reading : undefined;
+  if (held) {
+    const freshRead = reading?.version === query.state.dataUpdateCount;
+    const newer =
+      held.asOf &&
+      incoming.readStartedAt &&
+      Date.parse(incoming.readStartedAt) > Date.parse(held.asOf);
+    if (!freshRead && !newer) {
+      if (incoming.readStartedAt && held.readStartedAt) {
+        if (
+          Boolean(state.live) !== live &&
+          (held.marketRejectReason !== incoming.marketRejectReason ||
+            replaceEqualDeep(held.contracts, incoming.contracts) !== held.contracts)
+        ) {
+          reconcile(client, query);
+          if (incoming.marketRejectReason !== 'closed') return held;
+        }
+      } else {
+        // Mixed deployments may return an undated REST book. A read
+        // overtaken by a delivery cannot undo it even with a later asOf.
+        if (reading && state.live) return held;
+        if (held.asOf && (!incoming.asOf || Date.parse(incoming.asOf) < Date.parse(held.asOf)))
+          return held;
+      }
+    }
+    if (
+      held.marketRejectReason === 'closed' &&
+      incoming.marketRejectReason !== 'closed' &&
+      (market
+        ? !isPreCloseMarketStatus(market.status) ||
+          (state.closingAt && state.closingAt === market.closeAt)
+        : !freshRead && !newer)
+    )
+      return held;
+  }
+  state.live = live;
+  if (market && incoming.marketRejectReason === 'closed') {
+    // The old deadline's closing GET can land even after the extension's
+    // market row. Do not pin that answer to the newly approved deadline.
+    if (market.status === 'open' && reading?.closeAt && reading.closeAt !== market.closeAt)
+      reconcile(client, query);
+    else if (!incoming.asOf || Date.parse(incoming.asOf) >= Date.parse(market.closeAt))
+      state.closingAt = market.closeAt;
+  }
+  return incoming;
+}
+
 export function applyBookSnapshot(client: QueryClient, event: MarketBookEvent) {
   if (!event.snapshot || event.snapshot.marketId !== event.marketId) return;
   const queryKey = marketBookKey(event.marketId);
-  const query = client.getQueryCache().find({ queryKey, exact: true });
+  const query = findBook(client, event.marketId);
   if (!query?.isActive()) {
     query?.invalidate();
     return;
   }
-  if (query.state.fetchStatus !== 'idle') void client.cancelQueries({ queryKey, exact: true });
-  client.setQueryData<OrderBook>(queryKey, event.snapshot);
+  const state = stateFor(query);
+  const market = client.getQueryData<Market>(marketKey(event.marketId));
+  if (
+    event.snapshot.marketRejectReason === null &&
+    ((market && market.status !== 'open') ||
+      (state.closingAt && (!market || state.closingAt === market.closeAt)))
+  ) {
+    if (!state.waitingForOpen && market && isPreCloseMarketStatus(market.status)) {
+      state.waitingForOpen = true;
+      void client.refetchQueries(
+        { queryKey: marketKey(event.marketId), exact: true, type: 'active' },
+        { cancelRefetch: false },
+      );
+    }
+    return;
+  }
+
+  const next = joinBook(query.state.data, event.snapshot, client, true);
+  if (next === query.state.data) return;
+  // This synchronous write passes through structuralSharing too.
+  state.publishing = next;
+  try {
+    client.setQueryData(queryKey, next);
+  } finally {
+    delete state.publishing;
+  }
 }
 
 type CardBook = Pick<MarketSummary, 'bestAsks'> & {

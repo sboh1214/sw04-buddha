@@ -4432,6 +4432,8 @@ describe.skipIf(!hasTestInfra)('private data in public and owner-only answers (#
           ts: expect.any(String) as string,
           confirmedAt: expect.any(String) as string,
           snapshot: {
+            readStartedAt: expect.any(String) as string,
+            asOf: expect.any(String) as string,
             marketId: booked.id,
             marketRejectReason: null,
             contracts: [

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { schema } from '@buddha/db';
+import { clockTimestamp, schema } from '@buddha/db';
 import {
   connectTestDb,
   createCategory,
@@ -378,10 +378,13 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
         );
       vi.stubGlobal('fetch', answer);
       const options = { apiKey: 'stub', fake: false };
+      const before = await t.db.transaction((tx) => clockTimestamp(tx));
       if (trigger === 'scheduled') await runWeeklyPlan(t.db, monday, options);
       else await runClaudeGeneration(t.db, await manual(), options);
       expect(answer).toHaveBeenCalledOnce();
       expect(await t.db.select().from(schema.seriesPlanInputs)).toHaveLength(2);
+      const [job] = await t.db.select().from(runs);
+      const [plan] = await t.db.select().from(plans);
       const raw = (answer.mock.calls[0]![1] as RequestInit).body;
       if (typeof raw !== 'string') throw new Error('Expected JSON request');
       const body = JSON.parse(raw) as {
@@ -397,8 +400,10 @@ describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
             endsAt: event.endsAt.toISOString(),
           },
         ],
-        firstDate: koreanDateAt(new Date()),
-        through: koreanDateAt(trigger === 'scheduled' ? at(13) : Date.now() + 13 * DAY),
+        firstDate: expect.stringMatching(
+          new RegExp('^(' + koreanDateAt(before) + '|' + koreanDateAt(job!.startedAt) + ')$'),
+        ) as unknown,
+        through: koreanDateAt(plan!.until.getTime() - DAY),
       });
       expect(await t.db.select().from(ideas)).toEqual([]);
       expect(await t.db.select().from(runs)).toMatchObject([

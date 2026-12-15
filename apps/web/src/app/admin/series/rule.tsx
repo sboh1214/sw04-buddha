@@ -57,6 +57,8 @@ type Options =
         suggestion: SeriesIdea;
         themeId: string | null;
         themeName: string | null;
+        unavailable: boolean;
+        categoryName: string;
         cancel: () => void;
       };
     }
@@ -130,6 +132,7 @@ export function RuleForm({
     (source) => !source.category || source.category.id === categoryId,
   );
   const submit = handleSubmit((values) => {
+    if (idea?.unavailable) return;
     const source = available.find((source) => source.id === Number(values.sourceId));
     const parsed = seriesRuleBody(account, values, idea);
     if (!parsed.success || !source) {
@@ -184,30 +187,36 @@ export function RuleForm({
               </Field.Root>
               <Field.Root required invalid={!!errors.categoryId} disabled={!!idea}>
                 <Field.Label>{copy.adminCollectionCategory}</Field.Label>
-                <NativeSelect.Root>
-                  <NativeSelect.Field
-                    data-testid="series-categoryId"
-                    {...register('categoryId', { onChange: () => setValue('sourceId', '') })}
-                  >
-                    <option value="">{labels.select}</option>
-                    {groupCategories(options.categories).map(({ category, children }) =>
-                      children.length ? (
-                        <optgroup key={category.id} label={category.nameKo}>
-                          {children.map((child) => (
-                            <option key={child.id} value={child.id}>
-                              {child.nameKo}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ) : (
-                        <option key={category.id} value={category.id}>
-                          {category.nameKo}
-                        </option>
-                      ),
-                    )}
-                  </NativeSelect.Field>
-                  <NativeSelect.Indicator />
-                </NativeSelect.Root>
+                {idea ? (
+                  <Text data-testid="series-categoryId" overflowWrap="anywhere">
+                    {idea.categoryName}
+                  </Text>
+                ) : (
+                  <NativeSelect.Root>
+                    <NativeSelect.Field
+                      data-testid="series-categoryId"
+                      {...register('categoryId', { onChange: () => setValue('sourceId', '') })}
+                    >
+                      <option value="">{labels.select}</option>
+                      {groupCategories(options.categories).map(({ category, children }) =>
+                        children.length ? (
+                          <optgroup key={category.id} label={category.nameKo}>
+                            {children.map((child) => (
+                              <option key={child.id} value={child.id}>
+                                {child.nameKo}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : (
+                          <option key={category.id} value={category.id}>
+                            {category.nameKo}
+                          </option>
+                        ),
+                      )}
+                    </NativeSelect.Field>
+                    <NativeSelect.Indicator />
+                  </NativeSelect.Root>
+                )}
               </Field.Root>
               {idea?.themeId ? (
                 <Field.Root>
@@ -311,7 +320,7 @@ export function RuleForm({
               size="sm"
               type="submit"
               loading={save.isPending}
-              disabled={themes !== null && !idea?.themeId && !themes.data}
+              disabled={idea?.unavailable || (themes !== null && !idea?.themeId && !themes.data)}
               data-testid={options.kind === 'create' ? 'series-create' : 'series-save-rule'}
             >
               {options.kind === 'create' ? labels.create : labels.saveRule}

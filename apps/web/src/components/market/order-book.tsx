@@ -12,8 +12,9 @@ import {
   Table,
   Text,
 } from '@chakra-ui/react';
+import { isPreCloseMarketStatus } from '@buddha/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { copy } from '@/copy';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { useOrderBook } from '@/hooks/use-markets';
@@ -25,6 +26,7 @@ import {
 } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 import { marketBookKey } from '@/lib/market-keys';
+import { noteBookClose } from '@/lib/market-depth-live';
 import {
   BOOK_SIDES,
   type BookOutcome,
@@ -64,12 +66,14 @@ export function bookPanelControls(
     | 'inputClosed'
     | 'viewer'
     | 'accountKnown'
+    | 'accountFailed'
     | 'mdUp'
     | 'opening'
     | 'account'
     | 'edit'
     | 'pickBookPrice'
   >,
+  inspection?: { outcome: BookOutcome; onSelect: (next: BookOutcome) => void },
 ): Pick<OrderBookViewProps, 'outcome' | 'onSelect' | 'onPrice'> {
   const { outcome } = panel.state.input;
   // Visitors can edit and preview a quote. Never edit during confirmation,
@@ -82,6 +86,9 @@ export function bookPanelControls(
     panel.mdUp !== null &&
     !panel.opening &&
     (panel.state.step.name === 'editing' || panel.state.step.name === 'signIn');
+  // A failed private read cannot prevent inspecting either public contract.
+  // The local selection is discarded when panel controls return.
+  if (panel.accountFailed && inspection) return inspection;
   if (!editing) return { outcome };
   return {
     outcome,
@@ -96,38 +103,36 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
   const queryClient = useQueryClient();
   const query = useOrderBook(marketId);
   const panel = useOrderPanel();
+  const [inspected, inspect] = useState<BookOutcome>(panel.state.input.outcome);
   // One state per side, each its own: opening YES 매수호가 opens nothing else, and its 접기 folds
   // it back to five. A re-read keeps them; a reload starts folded (ADR-0138).
-  const [yesAsks, setYesAsks] = useState(false);
-  const [yesBids, setYesBids] = useState(false);
-  const [noAsks, setNoAsks] = useState(false);
-  const [noBids, setNoBids] = useState(false);
+  const [expanded, setExpanded] = useState<Record<BookSideKey, boolean>>({
+    'yes-asks': false,
+    'yes-bids': false,
+    'no-asks': false,
+    'no-bids': false,
+  });
+  const toggleSide = useCallback((key: BookSideKey) => {
+    setExpanded((previous) => ({ ...previous, [key]: !previous[key] }));
+  }, []);
   // Nothing is published at the close itself, so an open market's book is read once more a
   // second past it (`bookRereadAt`); the worker's `market:status` follows when it closes.
-  useInstantReached(bookRereadAt(market), now, () => {
+  const closing = useInstantReached(bookRereadAt(market), now, () => {
+    if (market) noteBookClose(queryClient, marketId, market.closeAt);
     void restartQueries(queryClient, marketBookKey(marketId));
   });
-  const expanded: Record<BookSideKey, boolean> = {
-    'yes-asks': yesAsks,
-    'yes-bids': yesBids,
-    'no-asks': noAsks,
-    'no-bids': noBids,
-  };
-  const setters: Record<BookSideKey, (open: boolean) => void> = {
-    'yes-asks': setYesAsks,
-    'yes-bids': setYesBids,
-    'no-asks': setNoAsks,
-    'no-bids': setNoBids,
-  };
+  // An old executable book is no longer usable after the close, including
+  // while the final read is pending or if that read needs a retry.
+  const staleDepth =
+    query.data?.marketRejectReason === null &&
+    (closing || (market && !isPreCloseMarketStatus(market.status)));
   return (
     <OrderBookView
-      view={listView(query)}
+      view={staleDepth ? (query.isFetching ? 'pending' : 'failed') : listView(query)}
       book={query.data}
-      {...bookPanelControls(panel)}
+      {...bookPanelControls(panel, { outcome: inspected, onSelect: inspect })}
       expanded={expanded}
-      onToggle={(key) => {
-        setters[key](!expanded[key]);
-      }}
+      onToggle={toggleSide}
       onRetry={() => {
         void query.refetch();
       }}
@@ -187,8 +192,10 @@ export function OrderBookView({
                     colorPalette={key}
                     variant={choice === outcome ? 'solid' : 'outline'}
                     aria-pressed={choice === outcome}
-                    disabled={!onSelect}
-                    onClick={() => onSelect?.(choice)}
+                    disabled={view !== 'ready' || !onSelect}
+                    onClick={() => {
+                      if (view === 'ready') onSelect?.(choice);
+                    }}
                     data-testid={`market-order-book-select-${key}`}
                   >
                     {choice === 'YES' ? copy.yes : copy.no}
@@ -252,7 +259,7 @@ export function OrderBookView({
 }
 
 /** One contract: its name as an `h3`, then 매도호가 over 매수호가. */
-function BookContract({
+const BookContract = memo(function BookContract({
   contract,
   expanded,
   onToggle,
@@ -290,7 +297,7 @@ function BookContract({
       ))}
     </Stack>
   );
-}
+});
 
 /**
  * One side: its name and best price on one line — '매도호가 · 최우선 60.00 Coin', or '매도호가 · 호가

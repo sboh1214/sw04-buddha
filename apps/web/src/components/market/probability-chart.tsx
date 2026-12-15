@@ -270,7 +270,13 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
   };
   const markerLeft = `${String((marker?.x ?? 0) * 100)}%`;
   return (
-    <>
+    <Stack
+      gap="2"
+      onPointerLeave={(event) => {
+        // Keep a mouse reading while travelling to the adjacent controls.
+        if (event.pointerType === 'mouse' && !held?.spoken) setHeld(null);
+      }}
+    >
       <Box
         position="relative"
         h={{ base: '40', md: '56' }}
@@ -288,10 +294,6 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
         touchAction="pan-y pinch-zoom"
         onPointerDown={pointAt}
         onPointerMove={pointAt}
-        onPointerLeave={(event) => {
-          // A touch releases the pointer immediately. Leave the reading on screen.
-          if (event.pointerType === 'mouse' && !held?.spoken) setHeld(null);
-        }}
         onPointerCancel={() => setHeld(null)}
         onKeyDown={(event) => {
           const move = readoutMove(event.key, index, points.length);
@@ -456,6 +458,6 @@ function ExecutionPlot({ layout, label, status, side }: ExecutionPlotProps) {
           <ChartDataTable id={tableId} rows={sampleForTable(points, 12)} side={side} zone={zone} />
         </>
       )}
-    </>
+    </Stack>
   );
 }
