@@ -1,6 +1,7 @@
 'use client';
 
 import { type QueryClient, useQuery } from '@tanstack/react-query';
+import { ADMIN_CALENDAR_KEY } from '@/hooks/use-admin-calendar';
 import { type AdminAllowedSource, type AdminInterestKeyword, api, unwrap } from '@/lib/api';
 
 /**
@@ -44,7 +45,11 @@ export function withRow<T extends { id: number }>(rows: readonly T[] | undefined
 /** A source write's answer: its row replaced, then the list marked to be read again. */
 export async function applyAdminSource(queryClient: QueryClient, row: AdminAllowedSource) {
   queryClient.setQueryData<AdminAllowedSource[]>(ADMIN_SOURCES_KEY, (rows) => withRow(rows, row));
-  await queryClient.invalidateQueries({ queryKey: ADMIN_SOURCES_KEY });
+  // The calendar shows the linked source's current name and switch (#435).
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ADMIN_SOURCES_KEY }),
+    queryClient.invalidateQueries({ queryKey: ADMIN_CALENDAR_KEY }),
+  ]);
 }
 
 export function refreshAdminSources(queryClient: QueryClient) {

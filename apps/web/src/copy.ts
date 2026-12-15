@@ -597,9 +597,7 @@ export const copy = {
   adminOnly: '관리자만 접근할 수 있습니다.',
 
   // --- admin: menu (#395, ADR-0216, M15-D32) ---
-  // N07 §9의 다섯 영역(이름은 기획안 표의 '메뉴' 칸 그대로)과 그 아래 보조 묶음 '기타 관리'. 주제·시리즈의
-  // 새 기능 넷은 화면이 생길 때까지 링크 없는 '준비 중' 자리다 — 이름은 기획안 표의 낱말('시리즈 활성화'는
-  // '시리즈'). 자리를 채우는 이슈가 링크로 바꾼다.
+  // N07 §9의 다섯 영역과 그 아래 보조 묶음 '기타 관리'. 주제·시리즈에는 시리즈만 '준비 중'으로 남아 있다.
   adminNav: '관리자 메뉴',
   adminNavTopics: '주제·시리즈',
   adminNavReview: '질문 검토',
@@ -609,7 +607,7 @@ export const copy = {
   adminNavOther: '기타 관리',
   adminNavKeywords: '관심 키워드',
   adminNavSources: '출처',
-  adminNavSchedules: '반복 일정',
+  adminNavSchedules: '운영 캘린더',
   adminNavSeries: '시리즈',
   adminNavPending: '준비 중',
 
@@ -3014,6 +3012,51 @@ export const copy = {
   adminCollectionCategoryUnused: '자동 생성에 쓰지 않는 카테고리',
   adminCollectionChanged: '마지막 변경',
   adminCollectionNotFound: '항목이나 카테고리를 찾을 수 없습니다. 목록을 다시 읽었습니다.',
+
+  // --- admin: 운영 캘린더 (#435, M15-D7) ---
+  adminCalendarHint:
+    '한국 시간(KST) 기준으로 시작 시각부터 종료 시각 직전까지가 일정에 해당합니다.',
+  adminCalendarDutyHint:
+    '담당 관리자를 한 명 이상 선택해 주세요. 선택한 관리자가 이 일정의 야간 당직을 맡습니다.',
+  adminCalendarCreate: '일정 등록',
+  adminCalendarList: '등록한 일정',
+  adminCalendarEmpty: '등록한 일정이 없습니다.',
+  adminCalendarTitle: '일정 제목',
+  adminCalendarCategory: '카테고리 선택',
+  adminCalendarStart: '시작 시각 (KST, 포함)',
+  adminCalendarEnd: '종료 시각 (KST, 제외)',
+  adminCalendarMemo: '메모',
+  adminCalendarKeywordsHint: '한 줄에 하나씩, 각 40자까지 최대 30개를 입력할 수 있습니다.',
+  adminCalendarSources: '관련 출처',
+  adminCalendarEnabled: '켜짐',
+  adminCalendarSourcesHint:
+    '꺼진 출처도 연결할 수 있습니다. 일정에 연결해도 수집 설정은 바뀌지 않습니다.',
+  adminCalendarNoSources: '등록한 출처가 없습니다.',
+  adminCalendarDuty: '담당 관리자 · 야간 당직',
+  adminCalendarUnavailable: '당직 불가',
+  adminCalendarUnlisted: '관리자 목록에 없는 계정',
+  adminCalendarReplace:
+    '관리자 권한이 없는 계정은 저장할 때 담당에서 빠집니다. 당직을 맡을 관리자를 확인해 주세요.',
+  adminCalendarNoDuty:
+    '당직을 맡을 수 있는 관리자가 없습니다. 일정을 수정해 담당 관리자를 다시 지정해 주세요.',
+  adminCalendarEdit: '일정 수정',
+  adminCalendarCancel: '일정 취소',
+  adminCalendarConfirm: '이 일정을 취소할까요?',
+  adminCalendarCancelHint: '취소하면 일정 목록에서 사라집니다. 이 작업은 되돌릴 수 없습니다.',
+  adminCalendarCreated: '일정을 등록했습니다.',
+  adminCalendarSaved: '일정을 수정했습니다.',
+  adminCalendarCancelled: '일정을 취소했습니다.',
+  adminCalendarErrTitle: '일정 제목은 1~120자로 입력해 주세요.',
+  adminCalendarErrCategory: '카테고리를 선택해 주세요.',
+  adminCalendarErrStart: '시작 날짜와 시각을 입력해 주세요.',
+  adminCalendarErrEnd: '종료 날짜와 시각을 시작 시각보다 늦게 입력해 주세요.',
+  adminCalendarErrMemo: '메모는 1,000자 이하로 입력해 주세요.',
+  adminCalendarErrKeywords:
+    '서로 다른 키워드를 한 줄에 하나씩, 각 40자 이내로 최대 30개까지 입력해 주세요.',
+  adminCalendarErrSources: '목록에서 관련 출처를 최대 100개까지 선택해 주세요.',
+  adminCalendarErrAdmins: '현재 관리자 중 1~100명을 선택해 주세요.',
+  adminCalendarMissing: '일정이나 선택한 항목을 찾을 수 없습니다. 목록을 다시 확인해 주세요.',
+  adminCalendarConflict: '일정이 변경되었습니다. 최신 내용을 확인한 뒤 다시 시도해 주세요.',
   adminMarketFills: '최근 체결',
   adminNoFills: '아직 체결이 없습니다.',
   buy: '매수',

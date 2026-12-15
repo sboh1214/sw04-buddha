@@ -1,5 +1,6 @@
 import { InfiniteQueryObserver, QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ADMIN_CALENDAR_KEY } from '@/hooks/use-admin-calendar';
 import { ADMIN_INTEREST_KEYWORDS_KEY, ADMIN_SOURCES_KEY } from '@/hooks/use-admin-collection';
 import { ADMIN_MARKETS_KEY, adminMarketKey } from '@/hooks/use-admin-markets';
 import { type AdminCategory, api } from '@/lib/api';
@@ -51,6 +52,7 @@ function heldClient(held: AdminCategory[] | undefined) {
   queryClient.setQueryData(CATEGORIES_QUERY_KEY, [{ held: true }]);
   queryClient.setQueryData(ADMIN_MARKETS_LIST, { held: true });
   queryClient.setQueryData(ADMIN_MARKET_DETAIL, { held: true });
+  queryClient.setQueryData(ADMIN_CALENDAR_KEY, [{ held: true }]);
   queryClient.setQueryData(ADMIN_SOURCES_KEY, [{ held: true }]);
   queryClient.setQueryData(ADMIN_INTEREST_KEYWORDS_KEY, [{ held: true }]);
   queryClient.setQueryData(['markets', 'list'], { held: true });
@@ -128,7 +130,7 @@ describe('the category records', () => {
 });
 
 describe('what a category write marks', () => {
-  it('puts the answer in the admin list and marks it, the public list, the admin markets and the collection lists, no more', async () => {
+  it('puts the answer in the admin list and marks it, the public list, the admin markets, collection lists and calendar, no more', async () => {
     const { queryClient, invalidated } = heldClient([row(1, null, 10), row(2, null, 20)]);
     await applyAdminCategories(queryClient, [{ ...row(2, null, 20), nameKo: '새 이름' }]);
     expect(
@@ -142,6 +144,7 @@ describe('what a category write marks', () => {
     expect(invalidated(ADMIN_MARKETS_LIST)).toBe(true);
     expect(invalidated(ADMIN_MARKET_DETAIL)).toBe(true);
     // A source's or keyword's category name and 수집 상태 follow the category (#434, ADR-0233).
+    expect(invalidated(ADMIN_CALENDAR_KEY)).toBe(true);
     expect(invalidated(ADMIN_SOURCES_KEY)).toBe(true);
     expect(invalidated(ADMIN_INTEREST_KEYWORDS_KEY)).toBe(true);
     expect(invalidated(['markets', 'list'])).toBe(false);
@@ -173,6 +176,7 @@ describe('what a category write marks', () => {
     expect(invalidated(CATEGORIES_QUERY_KEY)).toBe(true);
     expect(invalidated(ADMIN_MARKETS_LIST)).toBe(true);
     expect(invalidated(ADMIN_MARKET_DETAIL)).toBe(true);
+    expect(invalidated(ADMIN_CALENDAR_KEY)).toBe(true);
     expect(invalidated(ADMIN_SOURCES_KEY)).toBe(true);
     expect(invalidated(ADMIN_INTEREST_KEYWORDS_KEY)).toBe(true);
     expect(queryClient.getQueryData<AdminCategory[]>(ADMIN_CATEGORIES_KEY)).toHaveLength(1);

@@ -255,6 +255,9 @@ export type AdminAllowedSource = components['schemas']['AdminAllowedSource'];
 export type CreateAllowedSourceBody = components['schemas']['CreateAllowedSourceBody'];
 export type UpdateAllowedSourceBody = components['schemas']['UpdateAllowedSourceBody'];
 export type AdminInterestKeyword = components['schemas']['AdminInterestKeyword'];
+// 운영 캘린더 (#435).
+export type AdminCalendarEvent = components['schemas']['AdminCalendarEvent'];
+export type SaveCalendarEventBody = components['schemas']['SaveCalendarEventBody'];
 export type RenameCategoryBody = components['schemas']['RenameCategoryBody'];
 export type SetCategoryScopeDescriptionBody =
   components['schemas']['SetCategoryScopeDescriptionBody'];

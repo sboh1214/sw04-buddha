@@ -41,14 +41,10 @@ describe('AdminNav', () => {
         area.items.flatMap((item) => (item.kind === 'link' ? [[item.href, item.label]] : [])),
       ),
     );
-    for (const key of ['schedules', 'series']) {
-      const place = byTestId(html, `admin-nav-pending-${key}`);
-      expect(place?.text.endsWith(copy.adminNavPending), key).toBe(true);
-      const name = place?.text.slice(0, -copy.adminNavPending.length) ?? '';
-      expect(
-        links.some(([, text]) => text === name),
-        key,
-      ).toBe(false);
-    }
+    expect(byTestId(html, 'admin-nav-pending-schedules')).toBeUndefined();
+    expect(links).toContainEqual(['/admin/calendar', copy.adminNavSchedules]);
+    const place = byTestId(html, 'admin-nav-pending-series');
+    expect(place?.text).toBe(copy.adminNavSeries + copy.adminNavPending);
+    expect(links.some(([, text]) => text === copy.adminNavSeries)).toBe(false);
   });
 });

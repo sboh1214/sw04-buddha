@@ -138,6 +138,8 @@ export const ERROR_CODES = [
    * version of the notice now, noticeEditConflictDetailsSchema.
    */
   'NOTICE_EDIT_CONFLICT',
+  /** A newer edit replaced the calendar event an operator intended to edit or cancel. */
+  'CALENDAR_EDIT_CONFLICT',
   /**
    * Nothing was reported: the reporter wrote the target or owns the profile, the same person has
    * a report on it that is still waiting, or the target shows only its placeholder, deleted or

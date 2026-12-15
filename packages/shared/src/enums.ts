@@ -951,6 +951,10 @@ export const ADMIN_ACTION_TYPES = [
   'interest_keyword_enable',
   /** It was turned off: the same payload. */
   'interest_keyword_disable',
+  /** Operations calendar (#435, ADR-0239), target calendar_event / event UUID. */
+  'calendar_event_create',
+  'calendar_event_update',
+  'calendar_event_cancel',
   'payment_refund',
   /**
    * A release setting's status and value changed (#170): target `release_setting` / its key,

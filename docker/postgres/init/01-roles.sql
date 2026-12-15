@@ -41,12 +41,14 @@
 --                   allowed_sources, interest_keywords: no DELETE, no UPDATE but of the
 --                   columns an edit or a switch writes;
 --                   claude_runs: no DELETE, no UPDATE but of its completion columns;
---                   collected_items, collection_runs, collection_observations: no UPDATE or DELETE)
+--                   collected_items, collection_runs, collection_observations: no UPDATE or DELETE;
+--                   calendar_events: no DELETE, UPDATE of editable fields only;
+--                   calendar_event_sources and calendar_event_admins: no UPDATE)
 --                   are applied later by migrations with REVOKE
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -177,4 +179,6 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- finished_at). Only a running call may finish, once (ADR-0237).
 -- 0102 (#436: collected_items, collection_runs, collection_observations: UPDATE, DELETE). First observations
 -- and collection attempts are append-only (ADR-0238).
+-- 0103 (#435: calendar_events: DELETE, UPDATE but of editable fields; calendar_event_admins
+-- and calendar_event_sources: UPDATE). Membership is replaced as a set (ADR-0239).
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

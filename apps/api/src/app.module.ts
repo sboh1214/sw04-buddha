@@ -7,6 +7,7 @@ import { AdminModule } from './admin/admin.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { AuthoredModule } from './authored/authored.module.js';
+import { CalendarModule } from './calendar/calendar.module.js';
 import { CategoriesModule } from './categories/categories.module.js';
 import { CommentsModule } from './comments/comments.module.js';
 import { CommonModule } from './common/common.module.js';
@@ -151,6 +152,8 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     // /admin/interest-keywords. After the modules above, so the document keeps their routes where
     // they were.
     SourcesModule,
+    // 운영 캘린더 (#435), with links to the sources and admins already in the system.
+    CalendarModule,
   ],
   controllers: [HealthController],
 })
