@@ -65,7 +65,6 @@ import {
  */
 export interface LiveMarket {
   id: string;
-  closeAt?: MarketSummary['closeAt'];
   /** Card asks apply only to the open status in which the book was read. */
   bestAsks?: MarketSummary['bestAsks'];
   /** A recommendation ends permanently on a pause. Newness follows the first actual open. */
