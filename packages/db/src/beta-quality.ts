@@ -28,8 +28,9 @@ async function generation(tx: Tx, from: Date, to: Date) {
 
   // A completed draft attempt owns one receipt, however many markets it
   // matched. A subsequent rejection or replacement never erases a creation.
-  // Count versioned content edits through first approval, excluding setup
-  // of liquidity. The approved version orders edits in the same millisecond.
+  // Completion dates the attempt. Generation dates the draft independently:
+  // the two clock reads can straddle midnight. Category and ordered tags
+  // are required draft fields, but correcting either creates no version.
   const items = CONTENT_VERSION_ITEMS.filter((item) => item !== 'liquidity');
   const {
     rows: [result],
@@ -42,7 +43,7 @@ async function generation(tx: Tx, from: Date, to: Date) {
     changedItems: string;
   }>(sql`
     WITH attempts AS (
-      SELECT d.run_id,d.market_id,d.generated_at,
+      SELECT d.run_id,
         r.status='succeeded' AND d.market_id IS NOT NULL AS succeeded
       FROM issue_draft_runs d JOIN claude_runs r ON r.id=d.run_id
       WHERE r.kind='draft' AND NOT r.fake AND r.finished_at>=${from} AND r.finished_at<${to}
@@ -52,22 +53,37 @@ async function generation(tx: Tx, from: Date, to: Date) {
         count(*) FILTER(WHERE EXISTS(SELECT 1 FROM issue_draft_match_blocks b
           WHERE b.run_id=d.run_id))::text AS duplicates
       FROM attempts d
+    ), generated AS (
+      SELECT d.market_id,d.generated_at
+      FROM issue_draft_runs d JOIN claude_runs r ON r.id=d.run_id
+      WHERE r.kind='draft' AND NOT r.fake AND r.status='succeeded'
+        AND d.generated_at>=${from} AND d.generated_at<${to}
     ), changes AS (
       SELECT count(DISTINCT d.market_id)::text AS "editedDrafts", count(DISTINCT a.id)::text AS edits,
         count(*)::text AS "changedItems"
-      FROM attempts d JOIN admin_actions a ON a.target_type='market' AND a.target_id=d.market_id::text
+      FROM generated d JOIN admin_actions a ON a.target_type='market' AND a.target_id=d.market_id::text
         AND a.type='market_update' AND a.created_at>=d.generated_at AND a.created_at<${to}
       LEFT JOIN LATERAL (
         SELECT e.created_at,e.payload->'version' AS version FROM market_events e
         WHERE e.market_id=d.market_id AND e.type='approved' AND e.created_at<${to}
         ORDER BY e.created_at,e.id LIMIT 1
       ) approved ON true
-      CROSS JOIN LATERAL jsonb_array_elements_text(CASE
-        WHEN jsonb_typeof(a.payload#>'{newContentVersion,changedItems}')='array'
-        THEN a.payload#>'{newContentVersion,changedItems}' ELSE '[]'::jsonb END) changed(item)
-      WHERE d.succeeded AND changed.item=ANY(${sql.param(items)}::text[])
-        AND (approved.created_at IS NULL OR a.created_at<approved.created_at OR
-          (a.created_at=approved.created_at AND a.payload#>'{newContentVersion,version}'<=approved.version))
+      CROSS JOIN LATERAL (
+        SELECT item FROM jsonb_array_elements_text(CASE
+          WHEN jsonb_typeof(a.payload#>'{newContentVersion,changedItems}')='array'
+          THEN a.payload#>'{newContentVersion,changedItems}' ELSE '[]'::jsonb END) changed(item)
+        WHERE item=ANY(${sql.param(items)}::text[])
+        UNION ALL SELECT 'tags' WHERE a.payload#>'{before,tags}'<>a.payload#>'{after,tags}'
+        UNION ALL SELECT 'categoryId' WHERE a.payload#>'{before,categoryId}'<>a.payload#>'{after,categoryId}'
+      ) corrections
+      -- At the approval instant a version orders content changes. For an
+      -- unversioned edit also require the market to have been pre-approval.
+      WHERE approved.created_at IS NULL OR a.created_at<approved.created_at OR
+        (a.created_at=approved.created_at AND coalesce(
+          a.payload#>'{newContentVersion,version}',
+          CASE WHEN a.payload#>>'{before,status}' IN ('draft','review')
+            THEN a.payload#>'{after,contentVersion}' END
+        )<=approved.version)
     )
     SELECT * FROM outcomes CROSS JOIN changes
   `);

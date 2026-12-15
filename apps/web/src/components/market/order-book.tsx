@@ -170,6 +170,7 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
 }
 
 export interface OrderBookViewProps {
+  headingAs?: 'h2' | 'h6';
   view: ListView;
   /** The last answer; drawn while `ready` and, under a notice, while `stale`. */
   book: OrderBook | undefined;
@@ -192,6 +193,7 @@ export interface OrderBookViewProps {
  * reason, not the market's status, decides it (ADR-0135 B3), which is why this takes no status.
  */
 export function OrderBookView({
+  headingAs = 'h2',
   view,
   book,
   outcome,
@@ -213,7 +215,7 @@ export function OrderBookView({
     <Card.Root data-testid="market-order-book">
       <Card.Header>
         <HStack justify="space-between" flexWrap="wrap">
-          <Heading as="h2" size="md">
+          <Heading as={headingAs} size="md">
             {copy.marketOrderBook}
           </Heading>
           {book?.marketRejectReason === null && (
@@ -288,6 +290,7 @@ export function OrderBookView({
             )}
             <BookContract
               key={contract.outcome}
+              headingAs={headingAs === 'h2' ? 'h3' : 'span'}
               contract={contract}
               expanded={expanded}
               onToggle={onToggle}
@@ -302,11 +305,13 @@ export function OrderBookView({
 
 /** One contract: its name as an `h3`, then 매도호가 over 매수호가. */
 const BookContract = memo(function BookContract({
+  headingAs,
   contract,
   expanded,
   onToggle,
   onPrice,
 }: {
+  headingAs: 'h3' | 'span';
   contract: OrderBookContract;
   onPrice?: OrderBookViewProps['onPrice'];
   expanded: Readonly<Record<BookSideKey, boolean>>;
@@ -316,7 +321,7 @@ const BookContract = memo(function BookContract({
   const testId = `market-order-book-${yes ? 'yes' : 'no'}`;
   return (
     <Stack gap="4" minW="0" data-testid={testId}>
-      <Heading as="h3" srOnly>
+      <Heading as={headingAs} srOnly>
         {yes ? copy.yes : copy.no}
       </Heading>
       {BOOK_SIDES.map((side) => (

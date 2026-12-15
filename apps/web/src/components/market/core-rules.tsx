@@ -110,7 +110,7 @@ export function CoreRules({
     'yesCondition' | 'closeAt' | 'judgementTimeZone' | 'primarySource'
   >;
   testId?: string;
-  headingAs?: 'h2' | 'h4';
+  headingAs?: 'h2' | 'h4' | 'h6';
 }) {
   return (
     <Card.Root data-testid={testId} size="sm" overflowWrap="anywhere">
@@ -135,14 +135,17 @@ export function CoreRules({
             <RuleSourceLink source={market.primarySource} />
           </RuleRow>
         </DataList.Root>
-        <PayoutCriteria testId={`${testId}-payout`} headingAs={headingAs === 'h2' ? 'h3' : 'h5'} />
+        <PayoutCriteria
+          testId={`${testId}-payout`}
+          headingAs={headingAs === 'h2' ? 'h3' : headingAs === 'h4' ? 'h5' : 'p'}
+        />
       </Card.Body>
     </Card.Root>
   );
 }
 
 /** The compact rates shown above the chart. The payout tab includes the full table. */
-function PayoutCriteria({ testId, headingAs }: { testId: string; headingAs: 'h3' | 'h5' }) {
+function PayoutCriteria({ testId, headingAs }: { testId: string; headingAs: 'h3' | 'h5' | 'p' }) {
   return (
     <Stack gap="1.5" bg="bg.subtle" borderRadius="md" p="3" fontSize="sm" data-testid={testId}>
       <Heading as={headingAs} size="sm">

@@ -84,7 +84,7 @@ function PartialOrder() {
     <Card.Root size="sm" data-testid="design-example-order">
       <Card.Body gap="4">
         <Stack gap="1">
-          <Heading as="h4" size="sm">
+          <Heading as="h6" size="sm">
             {copy.designSampleBeforeOrder}
           </Heading>
           <Table.Root size="sm" tableLayout="fixed" aria-label={copy.designSampleBeforeOrder}>
@@ -111,7 +111,7 @@ function PartialOrder() {
           </Table.Root>
         </Stack>
         <HStack justify="space-between" wrap="wrap">
-          <Heading as="h4" size="sm">
+          <Heading as="h6" size="sm">
             {contractSideLabel('YES', 'buy')} · {copy.orderKindGtc}
           </Heading>
           <Badge colorPalette="orange">{copy.orderStatusPartiallyFilled}</Badge>
@@ -143,7 +143,7 @@ function OrderKeyboard() {
   return (
     <Card.Root size="sm" data-testid="design-example-keypad">
       <Card.Body gap="3">
-        <Heading as="h4" size="sm">
+        <Heading as="h6" size="sm">
           {contractSideLabel('YES', 'buy')} · {copy.orderKindGtc}
         </Heading>
         <OrderNumberField field="limit" value={String(YES_ASK)} />
@@ -186,7 +186,7 @@ function Detail({ sample, market }: { sample: Sample; market: MarketSummary }) {
     case 'standard':
       return (
         <Stack gap="4" px="1" py="2">
-          <Heading as="h4" size="sm">
+          <Heading as="h6" size="sm">
             {copy.chartLabel} · {copy.chartRangeHour}
           </Heading>
           <ExecutionPlot layout={plot} status="open" side="YES" label={market.title} />
@@ -202,7 +202,7 @@ function Detail({ sample, market }: { sample: Sample; market: MarketSummary }) {
           css={{ '& dl > div': { flexDirection: 'column', gap: '1' }, '& dt': { minWidth: '0' } }}
         >
           <CoreRules
-            headingAs="h4"
+            headingAs="h6"
             market={{
               yesCondition: copy.designSampleCondition,
               closeAt: market.closeAt,
@@ -216,6 +216,7 @@ function Detail({ sample, market }: { sample: Sample; market: MarketSummary }) {
       const empty = { asks: [], bids: [], bestAskCoin: null, bestBidCoin: null };
       return (
         <OrderBookView
+          headingAs="h6"
           view="ready"
           outcome="YES"
           book={{
@@ -246,6 +247,7 @@ function Detail({ sample, market }: { sample: Sample; market: MarketSummary }) {
           }}
         >
           <MarketTimelineCard
+            headingAs="h6"
             statusLabel={marketStatusLabel(market)}
             judgementTimeZone={SEOUL_TIME_ZONE}
             rows={[
@@ -271,7 +273,7 @@ export function GalleryExample({ sample }: { sample: Sample }) {
           market={market}
           clock={clock}
           iconSlug={market.category.slug}
-          titleAs="h4"
+          titleAs="h6"
           formatDateTime={formatKst}
           countdown={
             <Text as="span" textStyle="bodyXs" color="fg.muted">
