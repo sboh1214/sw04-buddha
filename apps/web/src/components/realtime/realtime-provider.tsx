@@ -105,6 +105,7 @@ import {
   applyCardBookSnapshot,
   applyRecentFill,
   cardBookRecovery,
+  noteCardRoomGap,
 } from '@/lib/market-depth-live';
 
 /**
@@ -266,6 +267,8 @@ class RoomRegistry implements Realtime {
   private readonly rooms = new Map<string, number>();
   private socket: Socket | null = null;
 
+  constructor(private readonly onGap: (ids: readonly string[]) => void) {}
+
   attach(socket: Socket): void {
     this.socket = socket;
   }
@@ -309,6 +312,9 @@ class RoomRegistry implements Realtime {
       gone.push(marketId);
     }
     this.emit('unsubscribe', gone);
+    // A change of pages or a Strict Mode effect replay can immediately
+    // rejoin the same rooms. Only record markets actually left behind.
+    if (gone.length) queueMicrotask(() => this.onGap(gone.filter((id) => !this.rooms.has(id))));
   }
 
   /**
@@ -363,7 +369,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   if (answered !== undefined && answered !== identity) setIdentity(answered);
   // Built during render because a descendant's join effect runs BEFORE this component's effect
   // (effects fire child-first), so the registry has to exist by then. Never read here.
-  const registry = useRef<RoomRegistry>(new RoomRegistry());
+  const registry = useRef<RoomRegistry>(
+    new RoomRegistry((ids) => noteCardRoomGap(queryClient, CARD_PAGES_KEYS, ids)),
+  );
   /**
    * Whether this TAB has ever been connected — deliberately not "this socket", which is what a
    * `let` inside the effect measured. A socket is rebuilt whenever the account changes, and
@@ -926,6 +934,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         // #179, ADR-0114) or fills it back, and a `market:status` is published without a
         // `market:book` when no order was cancelled — so a status also means "read the book".
         refreshBook(event.marketId);
+        // An approved supplement can extend the close without advancing
+        // the status revision. Book snapshots do not carry that timestamp.
+        if (event.status === 'open') cardBooks.opened(event.marketId);
         // The first kind of the RULE again: a theme page's results list (#81, ADR-0088) cannot
         // build the row of a market whose result has just been confirmed — the event carries no
         // title, slug or decided time — while its card beside it already says so. Restarted only

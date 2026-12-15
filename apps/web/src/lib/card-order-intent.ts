@@ -52,6 +52,22 @@ export function withoutCardOrderIntent(pathname: string, search: string, hash: s
   return `${pathname}${rest ? `?${rest}` : ''}${hash}`;
 }
 
+/** HydrationBoundary updates an existing entry in an effect. Wait for this page's
+ * newer seed or for a detail read since mount, even if the book answered first. */
+export function cardMarketPending(
+  market: {
+    fetchStatus: 'idle' | 'fetching' | 'paused';
+    dataUpdatedAt: number;
+    isFetchedAfterMount: boolean;
+  },
+  seedUpdatedAt: number,
+): boolean {
+  return (
+    market.fetchStatus !== 'idle' ||
+    (!market.isFetchedAfterMount && market.dataUpdatedAt < seedUpdatedAt)
+  );
+}
+
 /** An expired or moved ask cannot supply a limit, and a no-ask link stays
  * blank even if liquidity has arrived since the card was shown. */
 export function cardOrderEntry(
@@ -65,19 +81,15 @@ export function cardOrderEntry(
     blocked: boolean;
     closed: boolean;
     untouched: boolean;
+    marketPending: boolean;
     bookPending: boolean;
     freshBook: OrderBook | undefined;
   },
 ): CardOrderIntent | 'wait' | 'drop' {
-  if (
-    !facts.untouched ||
-    facts.accountFailed ||
-    facts.blocked ||
-    (facts.status !== undefined && facts.status !== 'open')
-  )
-    return 'drop';
-  if (facts.viewer === 'unknown' || !facts.accountKnown || !facts.status || facts.bookPending)
-    return 'wait';
+  if (!facts.untouched || facts.accountFailed || facts.blocked) return 'drop';
+  if (facts.marketPending || facts.bookPending || !facts.status) return 'wait';
+  if (facts.status !== 'open') return 'drop';
+  if (facts.viewer === 'unknown' || !facts.accountKnown) return 'wait';
   if (facts.closed) return 'drop';
   const { freshBook } = facts;
   if (freshBook && (freshBook.marketId !== facts.marketId || freshBook.marketRejectReason !== null))

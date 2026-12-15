@@ -9,13 +9,16 @@ import { QueryObserver, focusManager } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { orderBookQueryOptions, scheduleRecentFillsCheck } from '@/hooks/use-markets';
 import { ApiError, type Fill, type OrderBook } from './api';
+import { instantWait, tickingNow } from './datetime';
 import {
   applyBookSnapshot,
   applyRecentFill,
+  bookClockCorrection,
   joinRecentFills,
   noteBookClose,
 } from './market-depth-live';
 import { marketBookKey, marketFillsKey, marketKey } from './market-keys';
+import { bookRereadAt } from './order-book-view';
 import { getQueryClient, restartQueries } from './query-client';
 
 const id = 'a1e1c0de-0000-4000-8000-000000000001';
@@ -154,6 +157,67 @@ describe('live public books and fills (#431)', () => {
     applyBookSnapshot(client, snapshot(8, later, ts));
     expect(observer.getCurrentResult().data).toEqual(book(0, later));
     expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('rearms a premature close from a fresh REST clock and accepts subsequent socket updates', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at(60_000));
+    const market = { id, status: 'open', closeAt: at(10_000) } as const;
+    const deadline = bookRereadAt(market)!;
+    expect(instantWait(deadline, Date.now())).toBeNull();
+    client.setQueryData(marketKey(id), market);
+    client.setQueryData(bookKey, windowBook(5, 0, 1));
+    const queryFn = vi
+      .fn()
+      .mockResolvedValueOnce(windowBook(4, 10, 20))
+      .mockResolvedValueOnce(windowBook(0, 11_000, 11_001));
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn });
+    cleanups.push(observer.subscribe(() => undefined));
+    noteBookClose(client, id, market.closeAt);
+    await restartQueries(client, bookKey);
+    const correction = bookClockCorrection(client, id)!;
+    expect(correction.serverAt).toBe(Date.parse(at(20)));
+    const now = () =>
+      tickingNow(correction.serverAt, performance.now() - correction.observedAt, Date.now());
+    expect(instantWait(deadline, now())).toBe(10_980);
+    await vi.advanceTimersByTimeAsync(5_000);
+    applyBookSnapshot(client, timed(6, 5000, 5001));
+    expect(observer.getCurrentResult().data).toEqual(windowBook(6, 5000, 5001));
+    expect(bookClockCorrection(client, id)).toBe(correction);
+    expect(instantWait(deadline, now())).toBe(5_980);
+    await vi.advanceTimersByTimeAsync(5_980);
+    expect(instantWait(deadline, now())).toBeNull();
+    noteBookClose(client, id, market.closeAt);
+    await restartQueries(client, bookKey);
+    applyBookSnapshot(client, timed(7, 11_002, 11_003));
+    expect(observer.getCurrentResult().data).toEqual(windowBook(0, 11_000, 11_001));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a pre-timer read as clock evidence and lets a retry clear a premature close', async () => {
+    const market = { id, status: 'open', closeAt: at(90) };
+    client.setQueryData(marketKey(id), market);
+    client.setQueryData(bookKey, windowBook(5, 0, 1));
+    const old = pending<OrderBook>();
+    const queryFn = vi
+      .fn()
+      .mockReturnValueOnce(old.promise)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(windowBook(8, 30, 40));
+    const observer = new QueryObserver(client, { queryKey: bookKey, queryFn, retry: false });
+    cleanups.push(observer.subscribe(() => undefined));
+    const inFlight = observer.refetch();
+    noteBookClose(client, id, market.closeAt);
+    old.resolve(windowBook(3, 5, 7));
+    await inFlight;
+    expect(bookClockCorrection(client, id)).toBeUndefined();
+    await restartQueries(client, bookKey);
+    expect(observer.getCurrentResult().isError).toBe(true);
+    expect(bookClockCorrection(client, id)).toBeUndefined();
+    await observer.refetch();
+    expect(bookClockCorrection(client, id)?.serverAt).toBe(Date.parse(at(40)));
+    applyBookSnapshot(client, timed(7, 50, 60));
+    expect(observer.getCurrentResult().data).toEqual(windowBook(7, 50, 60));
   });
 
   it('accepts a fresh legacy resync but rejects a legacy response overtaken by a socket', async () => {
