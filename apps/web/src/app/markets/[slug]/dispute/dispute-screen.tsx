@@ -27,6 +27,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { toaster } from '@/components/ui/toaster';
 import { copy } from '@/copy';
 import {
+  retryDisputeIdentity,
   useDisputeOpen,
   useMyMarketDispute,
   useRetractDispute,
@@ -42,6 +43,7 @@ import {
   EMPTY_DISPUTE_FORM,
   MY_DISPUTES_PATH,
   disputeDraft,
+  disputeLoginPath,
   disputeRetractFailureMessage,
   disputeScreenView,
   disputeSubmitFailure,
@@ -51,6 +53,7 @@ import { MARKET_RESULT_LABEL, MARKET_STATUS_PALETTE } from '@/lib/market-admin';
 import { judgingRecordPath } from '@/lib/market-detail';
 import { marketKey } from '@/lib/market-keys';
 import { marketStatusLabel } from '@/lib/market-status';
+import { useSession } from '@/lib/use-session';
 
 /**
  * 판정 이의 제출 (#175, ADR-0104; ADR-0093 decision 1 #173 items 5·6·7·13): the market it is about —
@@ -209,6 +212,29 @@ function DisputeMarketCard({ market }: { market: Market }) {
 function DisputeStanding({ market, open }: { market: Market; open: boolean }) {
   const me = useMe();
   const [accountChanged, setAccountChanged] = useState<string | null>(null);
+  // An in-place sign-out never passes through the page's server redirect.
+  // Check the session even before the cache guard has removed the old profile.
+  if (me.isPending) {
+    return <Skeleton height="40" borderRadius="card" data-testid="dispute-standing-pending" />;
+  }
+  if (!me.isLoggedIn) {
+    return (
+      <EmptyState
+        message={copy.errUnauthenticated}
+        action={
+          <Button asChild size="sm" variant="outline">
+            <NextLink
+              href={disputeLoginPath(market.slug) as Route}
+              data-testid="dispute-login-link"
+            >
+              {copy.login}
+            </NextLink>
+          </Button>
+        }
+        data-testid="dispute-signed-out"
+      />
+    );
+  }
   if (me.data !== undefined) {
     return (
       <DisputeBody
@@ -221,10 +247,27 @@ function DisputeStanding({ market, open }: { market: Market; open: boolean }) {
       />
     );
   }
-  if (me.isLoggedIn && me.isError) {
-    return <EmptyState message={copy.errProfileLoad} data-testid="dispute-profile-failed" />;
-  }
-  return <Skeleton height="40" borderRadius="card" data-testid="dispute-standing-pending" />;
+  return <DisputeProfileFailure marketId={market.id} />;
+}
+
+function DisputeProfileFailure({ marketId }: { marketId: string }) {
+  const client = useQueryClient();
+  const { refetch } = useSession();
+  return (
+    <EmptyState
+      message={copy.errProfileLoad}
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void retryDisputeIdentity(client, marketId, refetch)}
+        >
+          {copy.retry}
+        </Button>
+      }
+      data-testid="dispute-profile-failed"
+    />
+  );
 }
 
 function DisputeBody({

@@ -270,6 +270,66 @@ describe('the member’s 판정 이의 reads', () => {
   });
 });
 
+describe('dispute mutations during identity recovery', () => {
+  it.each(['submit', 'retract'] as const)(
+    'restarts the first standing read when a %s commits after it started',
+    async (operation) => {
+      const client = getQueryClient();
+      const held = dispute();
+      const pending = { ...eligible, eligibility: 'duplicate', dispute: held };
+      const before = operation === 'submit' ? eligible : pending;
+      const after =
+        operation === 'submit'
+          ? pending
+          : {
+              ...pending,
+              dispute: dispute({ status: 'retracted', retractable: false }),
+            };
+      client.setQueryData(MINE, before);
+      const active = myMarketDisputeQueryOptions(MARKET, 'user-1', session);
+      const observer = new QueryObserver(client, active);
+      const stop = observer.subscribe(() => undefined);
+      const late = Promise.withResolvers<never>();
+      const get = vi
+        .spyOn(api, 'GET')
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce(answer(after));
+      const write = Promise.withResolvers<MyDispute>();
+      const post = vi.fn(() => write.promise);
+      try {
+        const saved =
+          operation === 'submit'
+            ? new MutationObserver(client, submitDisputeOptions(client, vi.fn(), post)).mutate(
+                variables(),
+              )
+            : new MutationObserver(client, retractDisputeOptions(client, vi.fn(), post)).mutate({
+                id: held.id,
+                marketId: MARKET,
+                expectedAccountId: 'user-1',
+              });
+        await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+        observer.setOptions(myMarketDisputeQueryOptions(MARKET, 'user-1', null));
+        await resetBlockedDisputeStanding(client, MARKET);
+        observer.setOptions(active);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(client.getQueryData(MINE)).toBeUndefined();
+
+        write.resolve(after.dispute);
+        await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+        late.resolve(answer(before));
+        await saved;
+        expect(observer.getCurrentResult().data).toEqual(after);
+        expect(post).toHaveBeenCalledTimes(1);
+      } finally {
+        late.resolve(answer(before));
+        stop();
+        get.mockRestore();
+        client.clear();
+      }
+    },
+  );
+});
+
 describe('submitDisputeOptions', () => {
   it('puts the dispute in the standing, then reads the disputes and the market again', async () => {
     const queryClient = getQueryClient();
@@ -326,6 +386,42 @@ describe('submitDisputeOptions', () => {
 });
 
 describe('retractDisputeOptions', () => {
+  it('does not let an unmounted screen’s old refetch undo a successful retraction', async () => {
+    const client = getQueryClient();
+    const held = dispute();
+    const before = { ...eligible, eligibility: 'duplicate', dispute: held };
+    const retracted = dispute({ status: 'retracted', retractable: false });
+    client.setQueryData(MINE, before);
+    const observer = new QueryObserver(
+      client,
+      myMarketDisputeQueryOptions(MARKET, 'user-1', session),
+    );
+    const stop = observer.subscribe(() => undefined);
+    const late = Promise.withResolvers<never>();
+    const get = vi.spyOn(api, 'GET').mockReturnValueOnce(late.promise);
+    try {
+      const reading = observer.refetch();
+      stop();
+      await new MutationObserver(
+        client,
+        retractDisputeOptions(client, vi.fn(), () => Promise.resolve(retracted)),
+      ).mutate({
+        id: held.id,
+        marketId: MARKET,
+        expectedAccountId: 'user-1',
+      });
+      late.resolve(answer(before));
+      await reading;
+      expect(client.getQueryData<MyMarketDispute>(MINE)?.dispute).toEqual(retracted);
+      expect(invalidated(client, MINE)).toBe(true);
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+      get.mockRestore();
+      client.clear();
+    }
+  });
+
   it('shows 철회 at once in MY and the standing, then reads both again — on a refusal too', async () => {
     const queryClient = getQueryClient();
     const held = dispute();
