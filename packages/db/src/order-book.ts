@@ -47,9 +47,10 @@ export async function readMarketTradingFacts(
     .select({
       // Lower bound for the snapshot instant. Use the same DB clock as the
       // upper bound below, and never use this earlier time for trading rules.
-      readStartedAt: sql<string>`floor(extract(epoch FROM transaction_timestamp()) * 1000)::bigint::text`.mapWith(
-        (ms: string) => new Date(Number(ms)),
-      ),
+      readStartedAt:
+        sql<string>`floor(extract(epoch FROM transaction_timestamp()) * 1000)::bigint::text`.mapWith(
+          (ms: string) => new Date(Number(ms)),
+        ),
       status: markets.status,
       widthTicks: markets.priceProtectionTicks,
       closeAt: markets.closeAt,
