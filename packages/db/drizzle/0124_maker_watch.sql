@@ -267,6 +267,13 @@ WITH live AS (
       ('coin_lock',locked-expected)
     ) v(code,delta) WHERE v.delta<>0
   UNION ALL
+  -- After a completed recall the required funds balance is zero, even
+  -- if a later credit also updated the ledger. Ignore administrative
+  -- diagnostics such as a missing or inconsistent completion record.
+  SELECT b.market_id,'market_maker_recall','recall:remaining',(b.available+b.locked)::text
+    FROM books b JOIN market_maker_recalls r ON r.market_id=b.market_id
+    WHERE b.kind='market_maker_funds' AND b.available+b.locked<>0
+  UNION ALL
   SELECT market_id,'negative_coin',id::text||':'||v.field,v.amount::text FROM books
     CROSS JOIN LATERAL (VALUES ('available',available),('locked',locked),('ledger',carried)) v(field,amount)
     WHERE v.amount<0
