@@ -129,3 +129,5 @@ export * from './fill-classification.js';
 export * from './market-stats.js';
 export * from './issue-draft-candidate.js';
 export * from './draft-generation.js';
+export * from './series-plans.js';
+export * from './generation-text.js';

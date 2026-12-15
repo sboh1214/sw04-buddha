@@ -3,6 +3,9 @@ import {
   enqueueAdminAlert,
   getReleaseSettings,
   loadSemanticInput,
+  loadSeriesPlanInput,
+  recordSeriesPlanInputs,
+  saveSeriesIdeas,
   lockArticleApprovals,
   lockSemanticSettlement,
   planIssueDraft,
@@ -35,6 +38,8 @@ import {
   prepareSemanticValidation,
   prepareIssueDraft,
   SEMANTIC_PROMPT_VERSION,
+  WEEKLY_PROMPT_VERSION,
+  prepareWeeklyPlan,
   type ClassificationInput,
   type ClassificationResult,
   type ClaudeModel,
@@ -189,6 +194,8 @@ async function admit(
     if (typeof result === 'string') return { ...deferred, scope: result };
     plan = result;
   }
+  const weekly =
+    input.kind === 'weekly' ? await loadSeriesPlanInput(tx, input.runId, input.trigger) : null;
   // A draft's source, category and issue waits are over, and its five
   // settings are pinned. Decide authorization only now, before reserving.
   const at = await clockTimestamp(tx);
@@ -207,13 +214,16 @@ async function admit(
     trigger: input.trigger,
     model: chosen,
     fake: options.fake,
-    promptVersion: drafting
-      ? DRAFT_PROMPT_VERSION
-      : semantic
-        ? SEMANTIC_PROMPT_VERSION
-        : task === undefined
-          ? CLAUDE_PROMPT_VERSION
-          : ARTICLE_PROMPT_VERSION,
+    promptVersion:
+      input.kind === 'weekly'
+        ? WEEKLY_PROMPT_VERSION
+        : drafting
+          ? DRAFT_PROMPT_VERSION
+          : semantic
+            ? SEMANTIC_PROMPT_VERSION
+            : task === undefined
+              ? CLAUDE_PROMPT_VERSION
+              : ARTICLE_PROMPT_VERSION,
     startedAt: at,
   };
   async function skip(
@@ -228,6 +238,8 @@ async function admit(
   // A generic queue message has neither a fresh body nor a grant. It
   // cannot spend money on a category-only call disguised as a draft.
   if (input.kind === 'draft' && !drafting) return skip('invalid_input');
+  if (input.kind === 'weekly' && !weekly) return skip('invalid_input');
+  if (weekly && !weekly.settingsComplete) return skip('disabled');
   if (
     !(options.fake || options.apiKey?.trim()) ||
     on?.status !== 'approved' ||
@@ -250,7 +262,11 @@ async function admit(
   if (inactive()) return deferred;
 
   let send: ((options: Options) => Promise<ClaudeReply>) | null;
-  if (plan) {
+  if (weekly) {
+    const { categories, firstDate, through, themes, events } = weekly;
+    if (!categories.length) return skip('no_categories');
+    send = prepareWeeklyPlan({ categories, firstDate, through, themes, events });
+  } else if (plan) {
     send = prepareIssueDraft(plan.categories, plan.evidence);
   } else if (semantic) {
     // A manual validation is never a category job. Recheck consent and the
@@ -292,6 +308,7 @@ async function admit(
     reservedUsdE7,
   });
   if (plan) await reserveIssueDraft(tx, input.runId, plan);
+  if (weekly) await recordSeriesPlanInputs(tx, input.runId, weekly.approvalIds);
   return { model: chosen, semantic, send, budget };
 }
 
@@ -398,6 +415,10 @@ async function run(
   await db.transaction(async (tx) => {
     await lockBudget(tx);
     if (semantic) await lockSemanticSettlement(tx, runId);
+    if (kind === 'weekly' && reply.status === 'succeeded') {
+      if (reply.ideas?.length) await saveSeriesIdeas(tx, runId, reply.ideas);
+      else status = 'invalid_response';
+    }
     if (drafting) {
       const [current] = await tx
         .select({ status: runs.status })

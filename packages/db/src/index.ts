@@ -461,3 +461,8 @@ export * from './category-selectability.js';
 export * from './market-candidates.js';
 export * from './draft-settlement.js';
 export { readSeriesCalendar, runSeriesSchedule } from './series-schedule.js';
+export {
+  loadSeriesPlanInput,
+  recordSeriesPlanInputs,
+  saveSeriesIdeas,
+} from './series-plan-input.js';

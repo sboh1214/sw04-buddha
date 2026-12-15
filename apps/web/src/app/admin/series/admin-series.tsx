@@ -11,6 +11,7 @@ import { calendarAccessError } from '@/lib/admin-calendar';
 import { formatKst } from '@/lib/datetime';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
 import { SeriesAccess, SeriesAlert, SeriesReads, writeError } from './access';
+import { planText } from './plans/plan-copy';
 import { RuleForm } from './rule';
 import { labels } from './series-copy';
 
@@ -41,6 +42,11 @@ function List({ account }: { account: string }) {
           <Heading size="lg" as="h3">
             {copy.adminNavSeries}
           </Heading>
+          <Link asChild colorPalette="brand" alignSelf="flex-start">
+            <NextLink data-testid="series-plans" href="/admin/series/plans">
+              {planText.title} · {planText.request}
+            </NextLink>
+          </Link>
           <Text color="fg.muted" fontSize="sm">
             {labels.hint}
           </Text>

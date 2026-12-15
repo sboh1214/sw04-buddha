@@ -36,6 +36,7 @@ describe('jobs (PLAN 9)', () => {
       'collection.scan',
       'issue.urgent',
       'series.scan',
+      'series.weekly',
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',
@@ -73,7 +74,16 @@ describe('jobs (PLAN 9)', () => {
     for (const kind of ['classification', 'draft', 'validation', 'weekly']) {
       for (const trigger of ['scheduled', 'manual']) {
         const input = { runId: marketId, kind, trigger };
-        expect(claudeGenerationJobDataSchema.parse(input)).toEqual(input);
+        if (kind === 'weekly') {
+          expect(claudeGenerationJobDataSchema.safeParse(input).success).toBe(false);
+          const plan = { ...input, planVersion: 1 };
+          expect(claudeGenerationJobDataSchema.parse(plan)).toEqual(plan);
+        } else {
+          expect(claudeGenerationJobDataSchema.parse(input)).toEqual(input);
+          expect(
+            claudeGenerationJobDataSchema.safeParse({ ...input, planVersion: 1 }).success,
+          ).toBe(false);
+        }
       }
     }
     const valid = { runId: marketId, kind: 'draft', trigger: 'manual' };

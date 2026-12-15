@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import {
   JOB_NAMES,
+  claudeGenerationJobDataSchema,
   type ClaudeGenerationJobData,
   marketCloseJobId,
   marketMakerJobId,
@@ -241,15 +242,34 @@ export class MarketJobs implements OnApplicationShutdown {
 
   // No automatic scan or retries. Report enqueue failures so the admin can explicitly
   // requeue the same run before admission. Only the worker reads the saved text.
-  async enqueueSemanticReview(runId: string): Promise<void> {
-    const jobId = `${JOB_NAMES.claudeGenerate}.${runId}`;
+  enqueueSemanticReview(runId: string): Promise<void> {
+    return this.enqueueManualGeneration(runId, 'validation');
+  }
+
+  enqueueSeriesPlan(runId: string): Promise<void> {
+    return this.enqueueManualGeneration(runId, 'weekly');
+  }
+
+  private async enqueueManualGeneration(
+    runId: string,
+    kind: 'validation' | 'weekly',
+  ): Promise<void> {
+    const parsed = claudeGenerationJobDataSchema.safeParse({
+      runId,
+      kind,
+      trigger: 'manual',
+      ...(kind === 'weekly' ? { planVersion: 1 } : {}),
+    });
+    if (!parsed.success) throw new Error('Invalid manual generation run ID');
+    const jobId = `${JOB_NAMES.claudeGenerate}.${parsed.data.runId}`;
     await bounded(
-      this.generationQueue.add(
-        JOB_NAMES.claudeGenerate,
-        { runId, kind: 'validation', trigger: 'manual' },
-        { jobId, attempts: 1, removeOnComplete: true, removeOnFail: true },
-      ),
-      'queue semantic review',
+      this.generationQueue.add(JOB_NAMES.claudeGenerate, parsed.data, {
+        jobId,
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+      }),
+      'queue manual generation',
     );
   }
 

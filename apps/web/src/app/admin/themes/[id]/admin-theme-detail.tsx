@@ -78,6 +78,7 @@ import { listSection } from '@/lib/query-client';
 import { relatedSearchSection, relatedSearchSubmit } from '@/lib/related-markets';
 import { themePath } from '@/lib/themes';
 import { RefreshFailedNotice, RelatedMarketLine } from '../../markets/[id]/admin-market-detail';
+import { planText } from '../../series/plans/plan-copy';
 import { ThemeFormFields } from '../theme-form-fields';
 
 /**
@@ -152,6 +153,11 @@ export function AdminThemeDetail({ id }: { id: string }) {
       </Stack>
 
       <PublishButtons theme={data} />
+      <ChakraLink asChild colorPalette="brand" alignSelf="flex-start">
+        <NextLink data-testid="theme-request-series" href={`/admin/series/plans?theme=${data.id}`}>
+          {planText.request}
+        </NextLink>
+      </ChakraLink>
 
       <Card.Root>
         <Card.Body>

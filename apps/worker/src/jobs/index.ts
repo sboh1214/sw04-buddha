@@ -46,6 +46,7 @@ import { purgeExpiredRecords } from './retention-purge.js';
 import { messageOf, type ScanFailure } from './scan.js';
 import { withdrawLapsedSeedScheduledMarkets } from './seed-scheduled.js';
 import { payPendingStartGrants } from './start-grant-pay.js';
+import { runWeeklyPlan } from './weekly-plan.js';
 
 export interface JobContext {
   db: Db;
@@ -400,20 +401,22 @@ export function createProcessor({ generation, ...context }: JobContext): Process
         throw new UnrecoverableError('Claude generation failed');
       }
     }
-    if (job.queueName === 'stats' || job.name === JOB_NAMES.seriesScan) {
-      if (job.queueName !== 'stats' || job.name !== JOB_NAMES.seriesScan) {
+    const weekly = job.name === JOB_NAMES.weeklyPlan;
+    if (job.queueName === 'stats' || job.name === JOB_NAMES.seriesScan || weekly) {
+      if (job.queueName !== 'stats' || (job.name !== JOB_NAMES.seriesScan && !weekly)) {
         throw new UnrecoverableError('Invalid series queue or job');
       }
       const scheduledAt = seriesScheduledAt(job);
       if (!scheduledAt || !z.strictObject({}).safeParse(job.data).success) {
-        throw new UnrecoverableError('Invalid series.scan schedule or payload');
+        throw new UnrecoverableError(`Invalid ${job.name} schedule or payload`);
       }
       try {
-        await runSeriesSchedule(context.db, scheduledAt);
+        if (weekly) await runWeeklyPlan(context.db, scheduledAt, generation ?? { fake: false });
+        else await runSeriesSchedule(context.db, scheduledAt);
         return {};
       } catch {
-        // This local transaction can retry the same slot. Keep SQL and draft data out of Redis.
-        throw new Error('Series scan failed');
+        // Keep SQL, provider errors and draft data out of Redis.
+        throw new Error(weekly ? 'Weekly plan failed' : 'Series scan failed');
       }
     }
     if (job.queueName === 'collection' || job.name === JOB_NAMES.collectionScan) {

@@ -587,7 +587,7 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     expect(call).not.toHaveBeenCalled();
   });
 
-  it.each(['weekly', 'validation'] as const)(
+  it.each(['validation'] as const)(
     'always uses Opus for %s and charges malformed answers without storing them',
     async (kind) => {
       await configure();
@@ -745,7 +745,9 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
     await started.promise;
     try {
       await set(keys.dailyUsd.key, 10);
-      expect((await runClaudeGeneration(t.db, job('weekly'), fake)).status).toBe('provider_error');
+      expect((await runClaudeGeneration(t.db, job('validation'), fake)).status).toBe(
+        'provider_error',
+      );
     } finally {
       pending.resolve({ status: 'invalid_response', inputTokens: 100, outputTokens: 10 });
     }

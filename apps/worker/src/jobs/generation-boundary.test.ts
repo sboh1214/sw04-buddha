@@ -15,6 +15,9 @@ const allowedImports = new Map([
       'enqueueAdminAlert',
       'getReleaseSettings',
       'loadSemanticInput',
+      'loadSeriesPlanInput',
+      'recordSeriesPlanInputs',
+      'saveSeriesIdeas',
       'lockArticleApprovals',
       'lockSemanticSettlement',
       'planIssueDraft',
@@ -32,9 +35,13 @@ const allowedImports = new Map([
       'CATEGORY_SLUG_PATTERN',
       'CLAUDE_GENERATION_SETTINGS',
       'INT4_MAX',
-      'isFeedCredentialParam',
+      'reviewedGenerationText',
+      'hasGenerationPhone',
+      'hasGenerationCredential',
+      'seriesPlanText',
       'isSportsText',
       'issueDraftCandidateSchema',
+      'seriesIdeaSchema',
       'normalizeIssueDraftText',
       'issueDraftOutputSchema',
       'RELEASE_SETTINGS',
@@ -214,11 +221,17 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== (load ? 'admit' : 'run')
       );
     }
+    case 'loadSeriesPlanInput':
+    case 'recordSeriesPlanInputs':
+    case 'saveSeriesIdeas':
     case 'planIssueDraft':
     case 'reserveIssueDraft':
     case 'draftSlotAvailable':
     case 'finishIssueDraft': {
       const allowed = {
+        loadSeriesPlanInput: ['tx', 'input.runId', 'input.trigger'],
+        recordSeriesPlanInputs: ['tx', 'input.runId', 'weekly.approvalIds'],
+        saveSeriesIdeas: ['tx', 'runId', 'reply.ideas'],
         planIssueDraft: ['tx', 'drafting.observation', 'options.fake'],
         reserveIssueDraft: ['tx', 'input.runId', 'plan'],
         draftSlotAvailable: ['tx', 'budget.at', 'options.fake'],
@@ -232,7 +245,7 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
         !call.arguments.every((arg, i) => arg.getText() === allowed[i]) ||
         !ts.isAwaitExpression(call.parent) ||
         ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !==
-          (node.text === 'finishIssueDraft' ? 'run' : 'admit')
+          (node.text === 'finishIssueDraft' || node.text === 'saveSeriesIdeas' ? 'run' : 'admit')
       );
     }
     case 'lockArticleApprovals':
@@ -482,6 +495,8 @@ describe('generation authority (#433)', () => {
     'async function run() { await finishIssueDraft(tx, runId, input) }',
     'async function admit() { await reserveIssueDraft(tx, input.runId, input) }',
     'async function admit() { await planIssueDraft(tx, input.observation, options.fake) }',
+    'async function admit() { await loadSeriesPlanInput(tx, input.runId, "scheduled") }',
+    'async function run() { await saveSeriesIdeas(tx, runId, input.ideas) }',
     'const read = loadSemanticInput',
     'const settle = lockSemanticSettlement',
     'async function admit() { await loadSemanticInput(tx, input.marketId) }',

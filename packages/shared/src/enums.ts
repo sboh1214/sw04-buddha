@@ -966,6 +966,9 @@ export const ADMIN_ACTION_TYPES = [
   'draft_reviewer_change',
   /** #446. Series work is separate from the review of each individual market. */
   'series_create',
+  'series_plan_request',
+  'series_input_decide',
+  'series_idea_dismiss',
   'series_state',
   'series_rule',
   'series_occurrence',

@@ -79,27 +79,46 @@ describe.skipIf(!hasTestInfra)('MarketJobs (integration)', () => {
     );
   });
 
-  it('queues only a manual validation run ID and deduplicates explicit requeues', async () => {
-    const generation = new Queue('generation', { connection: inspector });
-    const runId = randomUUID();
-    const jobId = `${JOB_NAMES.claudeGenerate}.${runId}`;
-    try {
-      await jobs.enqueueSemanticReview(runId);
-      await jobs.enqueueSemanticReview(runId);
-      const job = await generation.getJob(jobId);
-      expect(job?.name).toBe(JOB_NAMES.claudeGenerate);
-      expect(job?.data).toEqual({ runId, kind: 'validation', trigger: 'manual' });
-      expect(job?.opts).toMatchObject({
-        jobId,
-        attempts: 1,
-        removeOnComplete: true,
-        removeOnFail: true,
-      });
-      expect((await generation.getWaiting()).filter((item) => item.id === jobId)).toHaveLength(1);
-    } finally {
-      await generation.remove(jobId);
-      await generation.close();
-    }
+  it.each([
+    ['validation', 'enqueueSemanticReview'],
+    ['weekly', 'enqueueSeriesPlan'],
+  ] as const)(
+    'queues only a manual %s run ID and deduplicates explicit requeues',
+    async (kind, method) => {
+      const generation = new Queue('generation', { connection: inspector });
+      const runId = randomUUID();
+      const jobId = `${JOB_NAMES.claudeGenerate}.${runId}`;
+      try {
+        await jobs[method](runId.toUpperCase());
+        await jobs[method](runId);
+        const job = await generation.getJob(jobId);
+        expect(job?.name).toBe(JOB_NAMES.claudeGenerate);
+        expect(job?.data).toEqual({
+          runId,
+          kind,
+          trigger: 'manual',
+          ...(kind === 'weekly' ? { planVersion: 1 } : {}),
+        });
+        expect(job?.opts).toMatchObject({
+          jobId,
+          attempts: 1,
+          removeOnComplete: true,
+          removeOnFail: true,
+        });
+        expect((await generation.getWaiting()).filter((item) => item.id === jobId)).toHaveLength(1);
+      } finally {
+        await generation.remove(jobId);
+        await generation.close();
+      }
+    },
+  );
+
+  it('keeps invalid manual run IDs out of the generation queue', async () => {
+    const add = vi.spyOn(Queue.prototype, 'add');
+    await expect(jobs.enqueueSeriesPlan('private text')).rejects.toThrow(
+      /^Invalid manual generation run ID$/,
+    );
+    expect(add).not.toHaveBeenCalled();
   });
 
   it('registers a separate immediate recall and deduplicates pending terminal triggers', async () => {

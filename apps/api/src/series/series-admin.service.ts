@@ -34,12 +34,14 @@ import { DB } from '../infra/db/db.provider.js';
 import { requireAdmin } from '../issues/issue-triage.service.js';
 import { MarketAdminService } from '../markets/market-admin.service.js';
 import { fieldError } from '../markets/market-item-rules.js';
+import { lockSeriesIdea } from './series-plans.service.js';
 
 const {
   adminActions,
   allowedSources,
   markets,
   series,
+  seriesIdeas,
   seriesOccurrences: occurrences,
   seriesRuleVersions: versions,
   seriesScheduleResults,
@@ -295,7 +297,17 @@ export class SeriesAdminService {
   create(adminId: string, body: WithoutExpectedAccount<CreateSeriesBody>): Promise<SeriesDetail> {
     return this.db.transaction(async (tx) => {
       await requireAdmin(tx, adminId);
-      const { rule, ...fields } = body;
+      const { rule, ideaId, ...fields } = body;
+      const fromIdea = ideaId ? await lockSeriesIdea(tx, ideaId) : null;
+      if (fromIdea) {
+        if (
+          fromIdea.idea.suggestion.categoryId !== fields.categoryId ||
+          (fromIdea.categoryId !== null && fromIdea.categoryId !== fields.categoryId)
+        )
+          throw fieldError('categoryId', 'Use the suggested category', 'category mismatch');
+        if (fromIdea.themeId !== null && fromIdea.themeId !== fields.themeId)
+          throw fieldError('themeId', 'Use the requested theme', 'theme mismatch');
+      }
       await checkReferences(tx, fields, rule);
       const [theme] = await tx
         .select({ id: themes.id })
@@ -321,7 +333,16 @@ export class SeriesAdminService {
         createdBy: adminId,
         createdAt: now,
       });
-      await audit(tx, row, 'series_create', { after: summary(row) });
+      if (fromIdea) {
+        await tx
+          .update(seriesIdeas)
+          .set({ seriesId: row.id, decidedBy: adminId })
+          .where(eq(seriesIdeas.id, fromIdea.idea.id));
+      }
+      await audit(tx, row, 'series_create', {
+        after: summary(row),
+        ...(fromIdea ? { ideaId: fromIdea.idea.id, planId: fromIdea.idea.planId } : {}),
+      });
       return detail(tx, row);
     });
   }

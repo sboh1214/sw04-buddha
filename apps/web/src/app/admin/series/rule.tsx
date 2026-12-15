@@ -15,6 +15,7 @@ import {
 import {
   createSeriesBodySchema,
   feedUrlOnDomain,
+  type SeriesIdea,
   type SeriesRule,
   type SeriesSummary,
   THEME_NAME_MAX,
@@ -51,24 +52,56 @@ type Options =
       kind: 'create';
       themes: ReturnType<typeof useAdminThemes>;
       categories: Category[];
+      idea?: {
+        id: string;
+        suggestion: SeriesIdea;
+        themeId: string | null;
+        themeName: string | null;
+        unavailable: boolean;
+        categoryName: string;
+        cancel: () => void;
+      };
     }
   | { kind: 'edit'; series: SeriesSummary; rule: SeriesRule; cancel: () => void };
 
 function defaults(options: Options): Fields {
   const series = options.kind === 'edit' ? options.series : null;
+  const idea = options.kind === 'create' ? options.idea : undefined;
   const rule = options.kind === 'edit' ? options.rule : null;
   return {
-    name: series?.name ?? '',
-    categoryId: series ? String(series.categoryId) : '',
+    name: series?.name ?? idea?.suggestion.name ?? '',
+    categoryId: String(series?.categoryId ?? idea?.suggestion.categoryId ?? ''),
     sourceId: series ? String(series.sourceId) : '',
-    themeId: series?.themeId ?? '',
-    title: rule?.title ?? '',
+    themeId: series?.themeId ?? idea?.themeId ?? '',
+    title: rule?.title ?? idea?.suggestion.question ?? '',
     yesCondition: rule?.yesCondition ?? '',
     noCondition: rule?.noCondition ?? '',
     sourceName: rule?.primarySource.name ?? '',
     sourceUrl: rule?.primarySource.url ?? '',
     tags: rule?.tags.join(', ') ?? '',
   };
+}
+
+export function seriesRuleBody(
+  account: string,
+  values: Fields,
+  idea?: { id: string; suggestion: SeriesIdea; themeId: string | null },
+) {
+  return createSeriesBodySchema.safeParse({
+    expectedAccountId: account,
+    ...(idea && { ideaId: idea.id }),
+    categoryId: idea?.suggestion.categoryId ?? Number(values.categoryId),
+    themeId: idea?.themeId ?? values.themeId,
+    sourceId: Number(values.sourceId),
+    name: values.name,
+    rule: {
+      title: values.title,
+      yesCondition: values.yesCondition,
+      noCondition: values.noCondition,
+      primarySource: { name: values.sourceName, url: values.sourceUrl },
+      tags: values.tags.split(',').filter((tag) => tag.trim()),
+    },
+  });
 }
 
 export function RuleForm({
@@ -91,27 +124,17 @@ export function RuleForm({
     setError,
     formState: { errors },
   } = useForm<Fields>({ defaultValues: defaults(options) });
+  const idea = options.kind === 'create' ? options.idea : undefined;
   const themes = options.kind === 'create' ? options.themes : null;
   const category = useWatch({ control, name: 'categoryId' });
+  const categoryId = idea?.suggestion.categoryId ?? Number(category);
   const available = sources.filter(
-    (source) => !source.category || source.category.id === Number(category),
+    (source) => !source.category || source.category.id === categoryId,
   );
   const submit = handleSubmit((values) => {
+    if (idea?.unavailable) return;
     const source = available.find((source) => source.id === Number(values.sourceId));
-    const parsed = createSeriesBodySchema.safeParse({
-      expectedAccountId: account,
-      categoryId: Number(values.categoryId),
-      themeId: values.themeId,
-      sourceId: Number(values.sourceId),
-      name: values.name,
-      rule: {
-        title: values.title,
-        yesCondition: values.yesCondition,
-        noCondition: values.noCondition,
-        primarySource: { name: values.sourceName, url: values.sourceUrl },
-        tags: values.tags.split(',').filter((tag) => tag.trim()),
-      },
-    });
+    const parsed = seriesRuleBody(account, values, idea);
     if (!parsed.success || !source) {
       for (const { path } of parsed.error?.issues ?? []) {
         const key = path[0] === 'rule' ? path[1] : path[0];
@@ -133,7 +156,8 @@ export function RuleForm({
         { kind: 'create', body: parsed.data },
         {
           onSuccess: () => {
-            reset(defaults(options));
+            if (idea) idea.cancel();
+            else reset(defaults(options));
             toaster.create({ type: 'success', title: labels.created });
           },
         },
@@ -161,85 +185,98 @@ export function RuleForm({
                 <Field.Label>{labels.name}</Field.Label>
                 <Input {...register('name')} data-testid="series-name" maxLength={THEME_NAME_MAX} />
               </Field.Root>
-              <Field.Root required invalid={!!errors.categoryId}>
+              <Field.Root required invalid={!!errors.categoryId} disabled={!!idea}>
                 <Field.Label>{copy.adminCollectionCategory}</Field.Label>
-                <NativeSelect.Root>
-                  <NativeSelect.Field
-                    data-testid="series-categoryId"
-                    {...register('categoryId', { onChange: () => setValue('sourceId', '') })}
-                  >
-                    <option value="">{labels.select}</option>
-                    {groupCategories(options.categories).map(({ category, children }) =>
-                      children.length ? (
-                        <optgroup key={category.id} label={category.nameKo}>
-                          {children.map((child) => (
-                            <option key={child.id} value={child.id}>
-                              {child.nameKo}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ) : (
-                        <option key={category.id} value={category.id}>
-                          {category.nameKo}
-                        </option>
-                      ),
-                    )}
-                  </NativeSelect.Field>
-                  <NativeSelect.Indicator />
-                </NativeSelect.Root>
-              </Field.Root>
-              <Field.Root required invalid={!!errors.themeId} disabled={!themes.data}>
-                <Field.Label>{labels.theme}</Field.Label>
-                {themes.isLoadingError && (
-                  <Alert.Root status="error" role="alert">
-                    <Alert.Indicator />
-                    <Alert.Description>{copy.errUnknown}</Alert.Description>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void themes.refetch()}
+                {idea ? (
+                  <Text data-testid="series-categoryId" overflowWrap="anywhere">
+                    {idea.categoryName}
+                  </Text>
+                ) : (
+                  <NativeSelect.Root>
+                    <NativeSelect.Field
+                      data-testid="series-categoryId"
+                      {...register('categoryId', { onChange: () => setValue('sourceId', '') })}
                     >
-                      {copy.retry}
-                    </Button>
-                  </Alert.Root>
-                )}
-                {refreshFailed(themes) && (
-                  <SeriesRefreshWarning retry={() => void themes.refetch()} />
-                )}
-                <NativeSelect.Root>
-                  <NativeSelect.Field {...register('themeId')} data-testid="series-themeId">
-                    <option value="">{labels.select}</option>
-                    {themes.data?.pages
-                      .flatMap((page) => page.items)
-                      .map((theme) => (
-                        <option key={theme.id} value={theme.id}>
-                          {theme.name} · {theme.slug}
-                        </option>
-                      ))}
-                  </NativeSelect.Field>
-                  <NativeSelect.Indicator />
-                </NativeSelect.Root>
-                {themes.hasNextPage && (
-                  <>
-                    <LoadMoreFailed
-                      list={themes}
-                      message={copy.errUnknown}
-                      data-testid="series-themes-more-failed"
-                    />
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      data-testid="series-themes-more"
-                      onClick={() => void themes.fetchNextPage()}
-                      loading={themes.isFetchingNextPage}
-                    >
-                      {copy.loadMore}
-                    </Button>
-                  </>
+                      <option value="">{labels.select}</option>
+                      {groupCategories(options.categories).map(({ category, children }) =>
+                        children.length ? (
+                          <optgroup key={category.id} label={category.nameKo}>
+                            {children.map((child) => (
+                              <option key={child.id} value={child.id}>
+                                {child.nameKo}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : (
+                          <option key={category.id} value={category.id}>
+                            {category.nameKo}
+                          </option>
+                        ),
+                      )}
+                    </NativeSelect.Field>
+                    <NativeSelect.Indicator />
+                  </NativeSelect.Root>
                 )}
               </Field.Root>
+              {idea?.themeId ? (
+                <Field.Root>
+                  <Field.Label>{labels.theme}</Field.Label>
+                  <Text overflowWrap="anywhere">{idea.themeName}</Text>
+                </Field.Root>
+              ) : (
+                <Field.Root required invalid={!!errors.themeId} disabled={!themes.data}>
+                  <Field.Label>{labels.theme}</Field.Label>
+                  {themes.isLoadingError && (
+                    <Alert.Root status="error" role="alert">
+                      <Alert.Indicator />
+                      <Alert.Description>{copy.errUnknown}</Alert.Description>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void themes.refetch()}
+                      >
+                        {copy.retry}
+                      </Button>
+                    </Alert.Root>
+                  )}
+                  {refreshFailed(themes) && (
+                    <SeriesRefreshWarning retry={() => void themes.refetch()} />
+                  )}
+                  <NativeSelect.Root>
+                    <NativeSelect.Field {...register('themeId')} data-testid="series-themeId">
+                      <option value="">{labels.select}</option>
+                      {themes.data?.pages
+                        .flatMap((page) => page.items)
+                        .map((theme) => (
+                          <option key={theme.id} value={theme.id}>
+                            {theme.name} · {theme.slug}
+                          </option>
+                        ))}
+                    </NativeSelect.Field>
+                    <NativeSelect.Indicator />
+                  </NativeSelect.Root>
+                  {themes.hasNextPage && (
+                    <>
+                      <LoadMoreFailed
+                        list={themes}
+                        message={copy.errUnknown}
+                        data-testid="series-themes-more-failed"
+                      />
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        data-testid="series-themes-more"
+                        onClick={() => void themes.fetchNextPage()}
+                        loading={themes.isFetchingNextPage}
+                      >
+                        {copy.loadMore}
+                      </Button>
+                    </>
+                  )}
+                </Field.Root>
+              )}
               <Field.Root required invalid={!!errors.sourceId}>
                 <Field.Label>{labels.source}</Field.Label>
                 <NativeSelect.Root>
@@ -283,13 +320,18 @@ export function RuleForm({
               size="sm"
               type="submit"
               loading={save.isPending}
-              disabled={themes !== null && !themes.data}
+              disabled={idea?.unavailable || (themes !== null && !idea?.themeId && !themes.data)}
               data-testid={options.kind === 'create' ? 'series-create' : 'series-save-rule'}
             >
               {options.kind === 'create' ? labels.create : labels.saveRule}
             </Button>
-            {options.kind === 'edit' && (
-              <Button type="button" size="sm" variant="ghost" onClick={options.cancel}>
+            {(options.kind === 'edit' || idea) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={options.kind === 'edit' ? options.cancel : idea?.cancel}
+              >
                 {copy.cancel}
               </Button>
             )}

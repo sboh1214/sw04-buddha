@@ -3203,6 +3203,58 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/series-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the latest weekly plan, recent requests and outstanding suggestions */
+        get: operations["adminListSeriesPlans"];
+        put?: never;
+        /** Request suggestions for a theme and category or retry the same request */
+        post: operations["adminRequestSeriesPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/series-plans/ideas/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss an undecided series suggestion */
+        post: operations["adminDismissSeriesIdea"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/series-plans/inputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve an exact theme name or calendar event for planning, or revoke approval */
+        post: operations["adminDecideSeriesPlanInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/series/{id}": {
         parameters: {
             query?: never;
@@ -8006,6 +8058,8 @@ export type components = {
         CreateSeriesBody: {
             categoryId: number;
             expectedAccountId: string;
+            /** Format: uuid */
+            ideaId?: string;
             name: string;
             rule: components["schemas"]["SeriesRule"];
             sourceId: number;
@@ -8060,6 +8114,26 @@ export type components = {
             expectedAccountId: string;
             reason: string;
         };
+        DecideSeriesPlanInputBody: {
+            /** Format: uuid */
+            approvalId: string | null;
+            /** @enum {string} */
+            decision: "approve_public_facts" | "revoke";
+            /** Format: date-time */
+            endsAt: string | null;
+            expectedAccountId: string;
+            /** @enum {string} */
+            kind: "theme" | "event";
+            /** Format: uuid */
+            lastRevokedId: string | null;
+            /** Format: date-time */
+            startsAt: string | null;
+            /** Format: uuid */
+            targetId: string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         DecideTreasuryIssueBody: {
             expectedAccountId: string;
             reason: string;
@@ -8111,6 +8185,9 @@ export type components = {
             expectedAccountId: string;
             reason: string;
             reportIds: string[];
+        };
+        DismissSeriesIdeaBody: {
+            expectedAccountId: string;
         };
         /** @enum {string} */
         DisputeEligibility: "eligible" | "not_provisional" | "deadline_passed" | "admin" | "no_fill" | "duplicate";
@@ -10608,6 +10685,16 @@ export type components = {
             /** @enum {boolean} */
             vetted: true;
         };
+        RequestSeriesPlanBody: {
+            categoryId: number;
+            expectedAccountId: string;
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            themeApprovalId: string;
+            /** Format: uuid */
+            themeId: string;
+        };
         RequestTreasuryIssueBody: {
             amountCoin: components["schemas"]["CoinAmount"];
             expectedAccountId: string;
@@ -10838,6 +10925,92 @@ export type components = {
             targetStart: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        SeriesPlan: {
+            categoryId: number | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            ideas: {
+                dismissed: boolean;
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                seriesId: string | null;
+                suggestion: {
+                    cadence: string;
+                    categoryId: number;
+                    name: string;
+                    question: string;
+                    /** Format: date */
+                    targetEnd: string;
+                    /** Format: date */
+                    targetStart: string;
+                };
+            }[];
+            /** Format: uuid */
+            requestId: string | null;
+            schedule: {
+                calendar: {
+                    categoryId: number;
+                    /** Format: date-time */
+                    end: string;
+                    /** Format: uuid */
+                    id: string;
+                    /** Format: date-time */
+                    start: string;
+                    title: string;
+                }[];
+                occurrences: {
+                    /** Format: date */
+                    end: string;
+                    /** Format: uuid */
+                    id: string;
+                    name: string;
+                    /** Format: date-time */
+                    open: string;
+                    /** Format: uuid */
+                    seriesId: string;
+                    /** Format: date */
+                    start: string;
+                }[];
+            } | null;
+            /** Format: date-time */
+            scheduledAt: string | null;
+            /** @enum {string} */
+            status: "queued" | "disabled" | "no_categories" | "invalid_input" | "budget_blocked" | "running" | "unavailable" | "succeeded" | "invalid_response" | "provider_error";
+            /** Format: uuid */
+            themeApprovalId: string | null;
+            /** Format: uuid */
+            themeId: string | null;
+            themeName: string | null;
+            /** Format: date-time */
+            until: string;
+        };
+        SeriesPlanInput: {
+            /** Format: uuid */
+            approvalId: string | null;
+            /** Format: date-time */
+            endsAt: string | null;
+            /** @enum {string} */
+            kind: "theme" | "event";
+            /** Format: uuid */
+            lastRevokedId: string | null;
+            /** Format: date-time */
+            startsAt: string | null;
+            /** Format: uuid */
+            targetId: string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SeriesPlans: {
+            accountId: string;
+            inputs: components["schemas"]["SeriesPlanInput"][];
+            manual: components["schemas"]["SeriesPlan"][];
+            previous: components["schemas"]["SeriesPlan"][];
+            weekly: components["schemas"]["SeriesPlan"] | null;
         };
         SeriesRule: {
             noCondition: string;
@@ -27585,7 +27758,312 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description ONBOARDING_REQUIRED | SERIES_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListSeriesPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeriesPlans"];
+                    };
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description ONBOARDING_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminRequestSeriesPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestSeriesPlanBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeriesPlan"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | SERIES_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description INTERNAL */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminDismissSeriesIdea: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissSeriesIdeaBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeriesPlan"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | SERIES_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description RATE_LIMITED */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminDecideSeriesPlanInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideSeriesPlanInputBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SeriesPlanInput"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description FORBIDDEN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description ONBOARDING_REQUIRED | SERIES_CONFLICT */
             409: {
                 headers: {
                     [name: string]: unknown;
