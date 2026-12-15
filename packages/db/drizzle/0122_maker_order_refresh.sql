@@ -1,6 +1,7 @@
 CREATE TABLE "market_maker_renewal_checks" (
 	"market_id" uuid PRIMARY KEY NOT NULL,
 	"applied_txid" text NOT NULL,
+	"first_arrival_seq" bigint NOT NULL,
 	"deadline" timestamp (3) with time zone NOT NULL,
 	"pending" integer NOT NULL,
 	CONSTRAINT "market_maker_renewal_checks_pending_check" CHECK ("market_maker_renewal_checks"."pending" >= 0)
@@ -124,10 +125,12 @@ $$;
 CREATE FUNCTION orders_collect_renewal() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 BEGIN
-  INSERT INTO market_maker_renewal_checks AS c (market_id,applied_txid,deadline,pending)
-    VALUES (OLD.market_id,pg_current_xact_id()::text,OLD.expires_at,1)
+  INSERT INTO market_maker_renewal_checks AS c (market_id,applied_txid,first_arrival_seq,deadline,pending)
+    VALUES (OLD.market_id,pg_current_xact_id()::text,OLD.arrival_seq,OLD.expires_at,1)
     ON CONFLICT (market_id) DO UPDATE SET
       applied_txid=excluded.applied_txid,
+      first_arrival_seq=CASE WHEN c.applied_txid=excluded.applied_txid
+        THEN least(c.first_arrival_seq,excluded.first_arrival_seq) ELSE excluded.first_arrival_seq END,
       deadline=CASE WHEN c.applied_txid=excluded.applied_txid THEN least(c.deadline,excluded.deadline)
                     ELSE excluded.deadline END,
       pending=CASE WHEN c.applied_txid=excluded.applied_txid THEN c.pending+1 ELSE 1 END;
@@ -149,6 +152,14 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $
 DECLARE
   closes timestamptz;
   trial_deadline timestamptz;
+  first_renewed bigint;
+  first_observed bigint;
+  trial_keys text[]:=ARRAY['market_maker.trial_bias_bp','market_maker.trial_min_qty',
+    'market_maker.trial_window_seconds'];
+  k text;
+  sampled_at timestamptz(3);
+  flow_span interval;
+  flow_deadline timestamptz;
   loss_deadline timestamptz;
   earliest timestamptz;
   remaining integer;
@@ -157,7 +168,7 @@ BEGIN
     WHERE c.market_id=NEW.market_id AND c.applied_txid=pg_current_xact_id()::text
       AND c.pending>0 AND EXISTS (SELECT 1 FROM ledger_accounts f WHERE f.market_id=NEW.market_id
                                 AND f.kind='market_maker_funds' AND f.owner_id=NEW.user_id)
-    RETURNING c.pending INTO remaining;
+    RETURNING c.pending,c.first_arrival_seq INTO remaining,first_renewed;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'missing renewal check or mismatched maker'
       USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
@@ -179,34 +190,78 @@ BEGIN
     RAISE EXCEPTION 'renewal requires a healthy current maker on a trading M15 market'
       USING ERRCODE='integrity_constraint_violation', CONSTRAINT=TG_NAME;
   END IF;
-  SELECT w.deadline INTO trial_deadline FROM
-    (SELECT id FROM market_maker_protection_events WHERE market_id=NEW.market_id ORDER BY id DESC LIMIT 1) e
-    JOIN market_maker_trial_observations w ON w.trial_id=e.id WHERE w.passed_at IS NULL;
-  -- Include every market renewed in this transaction.
-  UPDATE market_maker_renewal_checks SET deadline=least(closes,trial_deadline)
-    WHERE market_id=NEW.market_id AND deadline>least(closes,trial_deadline);
-  SELECT min(deadline) INTO earliest FROM market_maker_renewal_checks
-    WHERE applied_txid=pg_current_xact_id()::text;
-  -- The signal function also acquires these locks. Take them before
-  -- sampling its argument, so a timer maturing during a wait is visible.
+  -- The first eligible arrival is fixed through a passed but unexpanded
+  -- trial too. Compare the whole batch by sequence, even on same-ms orders.
+  SELECT CASE WHEN w.passed_at IS NULL THEN w.deadline END,o.arrival_seq
+    INTO trial_deadline,first_observed FROM
+    (SELECT id,state FROM market_maker_protection_events WHERE market_id=NEW.market_id ORDER BY id DESC LIMIT 1) e
+    LEFT JOIN market_maker_trial_observations w ON w.trial_id=e.id
+    LEFT JOIN orders o ON o.id=w.first_order_id
+    WHERE e.state='trial' AND w.expansion_action_id IS NULL;
+  IF FOUND THEN
+    IF first_observed IS NULL THEN
+      -- Match pinTrialCriteria before protection locks. Newly configured
+      -- observation needs a fresh intake, never renewal of an old order.
+      FOREACH k IN ARRAY trial_keys LOOP
+        PERFORM pg_advisory_xact_lock_shared(hashtext('release_setting:'||k));
+      END LOOP;
+      PERFORM key FROM release_settings WHERE key=ANY(trial_keys) ORDER BY key FOR SHARE;
+      IF (SELECT count(*) FROM release_settings WHERE status<>'undecided' AND key=ANY(trial_keys))=3 THEN
+        RAISE EXCEPTION 'renewal requires a first observed quote'
+          USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_unobserved';
+      END IF;
+    ELSIF first_renewed<first_observed THEN
+      RAISE EXCEPTION 'renewal predates the first observed quote'
+        USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_unobserved';
+    END IF;
+  END IF;
+  -- Pin these inputs before sampling. All clocks below use this same
+  -- instant so boundary crossings during either aggregation are caught.
   PERFORM market_maker_trial_lock_protection();
-  IF market_maker_trial_signal_pending(NEW.market_id,clock_timestamp()::timestamptz(3)) THEN
+  sampled_at:=clock_timestamp();
+  IF market_maker_trial_signal_pending(NEW.market_id,sampled_at) THEN
     RAISE EXCEPTION 'renewal blocked by pending protection'
       USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_signal_pending';
+  END IF;
+  -- The maker flow over (sampled_at - window, sampled_at] can change
+  -- when the oldest fill leaves or a future-dated fill enters. Two index
+  -- probes suffice, without computing directional totals a second time.
+  SELECT max(value::numeric) FILTER (WHERE key='market_maker.protection_window_seconds') * interval '1 second'
+    INTO flow_span FROM release_settings
+    WHERE key IN ('market_maker.protection_window_seconds','market_maker.protection_min_qty','market_maker.protection_bias_bp')
+      AND status<>'undecided' AND jsonb_typeof(value)='number'
+    HAVING count(*)=3;
+  IF flow_span IS NOT NULL THEN
+    SELECT least(
+      (SELECT f.created_at+flow_span FROM fills f
+        WHERE f.market_id=NEW.market_id AND f.created_at>sampled_at-flow_span AND f.created_at<=sampled_at
+          AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker')
+        ORDER BY f.created_at LIMIT 1),
+      (SELECT f.created_at FROM fills f
+        WHERE f.market_id=NEW.market_id AND f.created_at>sampled_at
+          AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker')
+        ORDER BY f.created_at LIMIT 1))
+      INTO flow_deadline;
   END IF;
   -- The aggregation above can itself cross a loss deadline. With the
   -- policy pinned, preserve_timer checks the same live window and actual
   -- holdings without first requiring the timer to have matured.
   IF EXISTS (SELECT 1 FROM market_maker_loss_windows WHERE market_id=NEW.market_id)
-     AND market_maker_trial_signal_pending(NEW.market_id,clock_timestamp(),true) THEN
+     AND market_maker_trial_signal_pending(NEW.market_id,sampled_at,true) THEN
     SELECT w.above_since + s.value::numeric * interval '1 second'
       INTO STRICT loss_deadline FROM market_maker_loss_windows w
       JOIN release_settings s ON s.key='market_maker.protection_hold_seconds'
         AND s.updated_at=w.hold_setting_at
       WHERE w.market_id=NEW.market_id;
   END IF;
+  -- Later markets in the same transaction must still meet every earlier
+  -- market's limits, including protection deadlines.
+  UPDATE market_maker_renewal_checks SET deadline=least(closes,trial_deadline,flow_deadline,loss_deadline)
+    WHERE market_id=NEW.market_id AND deadline>least(closes,trial_deadline,flow_deadline,loss_deadline);
+  SELECT min(deadline) INTO earliest FROM market_maker_renewal_checks
+    WHERE applied_txid=pg_current_xact_id()::text;
   -- Read the clock after all checks, including any waits in the signal check.
-  IF earliest IS NULL OR clock_timestamp()::timestamptz(3)>=least(earliest,loss_deadline) THEN
+  IF earliest IS NULL OR clock_timestamp()::timestamptz(3)>=earliest THEN
     RAISE EXCEPTION 'renewal missed its deadline' USING ERRCODE='check_violation', CONSTRAINT='orders_renewal_elapsed';
   END IF;
   -- The supported writer uses a separate, bare COMMIT command (Drizzle

@@ -39,10 +39,12 @@ import {
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import {
+  cancelTestOrder,
   checkOrderInvariants,
   openOrderIntake,
   passMarketClose,
   placeTestOrder,
+  tradeOnce,
   type PlaceTestOrderInput,
 } from './test/orders.js';
 import { waitForLockWaiter } from './test/wait.js';
@@ -217,6 +219,97 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
       await t.asOwner('ROLLBACK');
     }
     expect(await row(bot.id)).toEqual(before);
+  });
+
+  it('keeps the first market’s loss deadline while checking a second market at commit', async () => {
+    const otherId = await open();
+    await run(otherId);
+    const other = (await rows(otherId))[0]!;
+    const { bot, before } = await runningLossTimer();
+    await t.asOwner('BEGIN');
+    try {
+      // Give A a live timer. The second market's signal check must see
+      // that deadline, even though B has no loss window of its own.
+      await t.asOwner(
+        'ALTER FUNCTION market_maker_trial_signal_pending(uuid,timestamptz,boolean) RENAME TO test_signal',
+      );
+      await t.asOwner(`CREATE FUNCTION market_maker_trial_signal_pending(uuid,timestamptz,boolean DEFAULT false) RETURNS boolean
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NOT $3 THEN
+            IF EXISTS(SELECT 1 FROM market_maker_loss_windows WHERE market_id=$1) THEN
+              UPDATE market_maker_loss_windows SET above_since=clock_timestamp()-interval '59.750 seconds'
+                WHERE market_id=$1;
+            ELSE
+              PERFORM pg_sleep_until(above_since+interval '60 seconds') FROM market_maker_loss_windows;
+            END IF;
+          END IF;
+          RETURN test_signal($1,$2,$3);
+        END $$`);
+      for (const order of [bot, other]) {
+        await t.asOwner(
+          `UPDATE orders SET renewed_at=created_at+interval '1 second',
+          expires_at=expires_at+interval '1 second' WHERE id=$1`,
+          [order.id],
+        );
+      }
+      // Keep the wrapper transaction-local even if the regression returns.
+      await t.asOwner(
+        'CREATE TEMP TABLE rollback_guard (id int PRIMARY KEY, ref int REFERENCES rollback_guard DEFERRABLE INITIALLY DEFERRED)',
+      );
+      await t.asOwner('INSERT INTO rollback_guard VALUES (1,2)');
+      await expect(t.asOwner('COMMIT')).rejects.toMatchObject({
+        constraint: 'orders_renewal_elapsed',
+      });
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await row(bot.id)).toEqual(before);
+    expect(await row(other.id)).toEqual(other);
+  });
+
+  it('refuses an extension as opposing fills leave the flow window during validation', async () => {
+    const marketId = await open();
+    const ownerId = (await marketMakerAccountId(t.db))!;
+    const human = (await createUser(t.db, { balanceCoin: 10_000n })).user.id;
+    await tradeOnce(t.db, marketId, { yesOwner: human, noOwner: ownerId, qty: 4 });
+    // Stagger the fills. At first, (30-4)/34 < 80%. Once the four
+    // contracts leave, the remaining 30 contracts all lean one way.
+    await t.db.execute(sql`SELECT pg_sleep(0.25)`);
+    await tradeOnce(t.db, marketId, { yesOwner: ownerId, noOwner: human, qty: 30 });
+    const bot = await placed({ marketId, ownerId, outcome: 'NO', qty: 1, limitPriceCoin: 30 });
+    await record(marketId, 'ready');
+    await setting(flow.windowSeconds, 3);
+    await setting(flow.minQty, 30);
+    await setting(flow.biasBp, 8000);
+    await waitUntil(bot.createdAt.getTime() + 1000);
+    await t.asOwner('BEGIN');
+    try {
+      await t.asOwner(
+        'ALTER FUNCTION market_maker_trial_signal_pending(uuid,timestamptz,boolean) RENAME TO test_signal',
+      );
+      await t.asOwner(`CREATE FUNCTION market_maker_trial_signal_pending(uuid,timestamptz,boolean DEFAULT false) RETURNS boolean
+        LANGUAGE plpgsql AS $$
+        DECLARE pending boolean;
+        BEGIN
+          pending:=test_signal($1,$2,$3);
+          IF NOT $3 AND NOT pending THEN
+            PERFORM pg_sleep_until(min(created_at)+interval '3 seconds') FROM fills WHERE market_id=$1;
+          END IF;
+          RETURN pending;
+        END $$`);
+      await t.asOwner(
+        `UPDATE orders SET renewed_at=created_at+interval '1 second',
+        expires_at=expires_at+interval '1 second' WHERE id=$1`,
+        [bot.id],
+      );
+      await expect(
+        t.asOwner('SET CONSTRAINTS orders_confirm_renewal IMMEDIATE'),
+      ).rejects.toMatchObject({ constraint: 'orders_renewal_elapsed' });
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await row(bot.id)).toEqual(bot);
   });
 
   it('rejects a direct renewal if a loss timer matures while waiting for the policy lock', async () => {
@@ -582,7 +675,46 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     const { marketId, initial } = await approvedTrial(false);
     await setting(observation.minQty, 1);
     expect(await renew(marketId)).toBe(0);
+
+    await expect(
+      t.db.transaction((tx) =>
+        tx.execute(sql`UPDATE orders
+        SET renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
+        WHERE market_id=${marketId}`),
+      ),
+    ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_unobserved' } });
     expect(await rows(marketId)).toEqual(initial);
+  });
+
+  it('renews only observed arrivals when a replacement starts the trial window', async () => {
+    const { marketId, initial } = await approvedTrial(false);
+    expect(initial).toHaveLength(2);
+    const [old, replaced] = [initial[0]!, initial[1]!];
+    await setting(observation.minQty, 1);
+    const ownerId = old.userId;
+    await cancelTestOrder(t.db, { ownerId, orderId: replaced.id });
+    const observed = await placed({
+      marketId,
+      ownerId,
+      outcome: replaced.outcome,
+      qty: replaced.qty!,
+      limitPriceCoin: replaced.limitPrice,
+    });
+    await waitUntil(observed.createdAt.getTime() + 1000);
+    // A direct writer cannot mix an older arrival into a fresh batch.
+    await expect(
+      t.db.transaction(async (tx) => {
+        for (const order of [old, observed]) {
+          await tx.execute(sql`UPDATE orders
+          SET renewed_at=created_at+interval '1 second',expires_at=expires_at+interval '1 second'
+          WHERE id=${order.id}`);
+        }
+      }),
+    ).rejects.toMatchObject({ cause: { constraint: 'orders_renewal_unobserved' } });
+    expect(await renew(marketId)).toBe(1);
+    expect(await row(old.id)).toEqual(old);
+    expect((await row(observed.id)).renewedAt).not.toBeNull();
+    expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
   it('extends an approved active trial only before the fixed observation deadline', async () => {
     const { marketId, initial, start } = await approvedTrial(true);
