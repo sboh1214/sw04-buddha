@@ -35,6 +35,7 @@ const allowedImports = new Map([
       'isFeedCredentialParam',
       'isSportsText',
       'issueDraftCandidateSchema',
+      'normalizeIssueDraftText',
       'issueDraftOutputSchema',
       'RELEASE_SETTINGS',
       'SEMANTIC_WARNINGS',

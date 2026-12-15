@@ -584,6 +584,13 @@ describe('in-memory issue draft (#441)', () => {
       { description: evidence.url },
       { title: evidence.title + '?' },
       { description: evidence.body.replaceAll(' ', '') },
+      { description: encodeURIComponent(evidence.body) },
+      { description: encodeURIComponent(encodeURIComponent(evidence.body)) },
+      { title: encodeURIComponent(evidence.title) },
+      {
+        description: encodeURIComponent(evidence.body.slice(0, 24)),
+        yesExplanation: evidence.body.slice(24),
+      },
       { description: evidence.body.slice(0, 24), yesExplanation: evidence.body.slice(24) },
       { description: '다른 문장. ' + evidence.body.split('.')[0] + '. 일부 복사.' },
     ]) {

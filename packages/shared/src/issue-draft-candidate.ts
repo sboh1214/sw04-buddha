@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { isFeedCredentialParam } from './allowed-sources.js';
 import { INT4_MAX, MARKET_TEXT_MAX, MARKET_TITLE_MAX } from './constants.js';
 import { marketLongDelayDaysSchema, storableInstantSchema } from './market-rules.js';
 import { timeRuleViolations } from './market-times.js';
@@ -40,23 +41,33 @@ export function isSportsText(text: string): boolean {
 // pasted addresses and secrets instead of rewriting any part of the question.
 const link =
   /(?:https?|ftp|javascript|mailto|tel|data)\s*:|\/\/|www[.。]|@|[\p{L}\d-]\.(?:[a-z]{2,63}|한국)(?![a-z\d-])|(?:\d{1,3}\.){3}\d{1,3}|\[[a-f\d:]*::[a-f\d:]*\]|(?:href|src)\s*=|\]\s*\(/iu;
-const credential =
-  /(?:key|token|secret|password|passwd|pwd|authorization|비밀번호|인증키)\s*[:=]|bearer\s+\S|sk-(?:ant|proj)-/iu;
-const phone = /(?:^|\D)(?:0|\+82 ?(?:0 ?)?)(?:1[016789]|2|[3-6]\d|70) ?\d{3,4} ?\d{4}(?!\d)/u;
-const lotAddress =
-  /[가-힣]{1,15}(?:구|군|시)\s+[가-힣\d]{1,15}(?:동|리)\s+\d{1,5}(?:-\d+)?(?=$|[\s,)]|번지)/u;
-const roadAddress = /[가-힣\d]{1,30}(?:로|길)\s+\d{1,5}(?:-\d+)?(?=$|[\s,)]|번지)/gu;
+const credential = /(?:pwd|authorization|비밀번호|인증키)\s*[:=]|bearer\s+\S|sk-(?:ant|proj)-/iu;
+function hasCredential(text: string): boolean {
+  if (credential.test(text)) return true;
+  // Pasted query and JSON fragments use the same keys as feed URLs.
+  for (const [, name] of text.matchAll(/(?<![a-z\d_-])([a-z\d_-]+)\s*[:=]/giu)) {
+    if (name && isFeedCredentialParam(name)) return true;
+  }
+  return false;
+}
 
-// 로 is also a particle, as in 종가 기준으로 1,400원. A thousands separator
-// or a comparison after the number can disambiguate it. Keep comma-separated
+const phone = /(?:^|\D)(?:0|\+82 ?(?:0 ?)?)(?:1[016789]|2|[3-6]\d|70) ?\d{3,4} ?\d{4}(?!\d)/u;
+const addressNumber =
+  /(?:[가-힣]{1,15}(?:구|군|시)\s+[가-힣\d]{1,15}(?:동|리)|[가-힣\d]{1,30}(?:로|길))\s+\d{1,5}(?:-\d+)?(?!\d)/gu;
+// Korean particles, building details and punctuation can touch the number.
+const addressEnd =
+  /^(?:$|[\s\p{P}]|[은는이가을를의와과에도로]|으로|부터|까지|번지|번길|동|호|층|앞|근처|부근|일대|건물|빌딩|입니다)/u;
+
+// Both 종가 기준으로 and 공시 기준금리 can look like address prefixes.
+// Check the context after the number in both cases. Keep comma-separated
 // building and apartment numbers (테헤란로 123,101호) protected.
 function hasAddress(text: string): boolean {
-  if (lotAddress.test(text)) return true;
-  for (const match of text.matchAll(roadAddress)) {
+  for (const match of text.matchAll(addressNumber)) {
     const tail = text.slice(match.index + match[0].length);
+    if (!addressEnd.test(tail) || /^\.\d/u.test(tail)) continue;
     if (/^(?:,\d{3})+(?!\d|\s*(?:동|층|호|번지))/u.test(tail)) continue;
     if (
-      /^\s+(?:이상|이하|초과|미만|%|(?:원|달러|엔|유로|위안|점|명|건|개|배|포인트)(?=\s|$))/u.test(
+      /^\s*(?:이상|이하|초과|미만|%|(?:을|를)\s*(?:넘|초과|돌파|밑돌|웃돌|하회|상회)|(?:원|달러|엔|유로|위안|점|명|건|개|배|포인트)(?=\s|$))/u.test(
         tail,
       )
     )
@@ -66,22 +77,36 @@ function hasAddress(text: string): boolean {
   return false;
 }
 
-function suitable(value: string) {
-  if (!value.isWellFormed() || value.includes('\0') || /\p{Cf}/u.test(value)) return false;
-  let text = value.normalize('NFKC');
-  // Inspect URL-encoded fragments too. No unbounded nested decoding.
-  for (let depth = 0; /%[\da-f]{2}/iu.test(text); depth++) {
-    if (depth === 3) return false;
+/** Inspection copy for the field checks and the worker's article-copy check. */
+export function normalizeIssueDraftText(value: string): string | null {
+  if (!value.isWellFormed()) return null;
+  let text = value;
+  for (let depth = 0; ; depth++) {
+    if (text.includes('\0')) return null;
+    text = text
+      .normalize('NFKC')
+      // U+FEFF is both a format character and JS whitespace. Never let
+      // decoding turn an invisible separator inside a credential into a space.
+      .replaceAll(/\p{Cf}/gu, '')
+      .replaceAll(/\s+/gu, ' ')
+      .replaceAll(/[\p{Cc}\p{Quotation_Mark}\\]/gu, '');
+    if (!/%[\da-f]{2}/iu.test(text)) return text;
+    if (depth === 3) return null;
     try {
-      text = text.replaceAll(/(?:%[\da-f]{2})+/giu, (s) => decodeURIComponent(s)).normalize('NFKC');
+      text = text.replaceAll(/(?:%[\da-f]{2})+/giu, (s) => decodeURIComponent(s));
     } catch {
-      return false;
+      return null;
     }
   }
-  text = text.replaceAll(/[\p{Cf}\p{Quotation_Mark}\\]/gu, '');
+}
+
+function suitable(value: string) {
+  if (/\p{Cf}/u.test(value)) return false;
+  const text = normalizeIssueDraftText(value);
   return (
+    text !== null &&
     !link.test(text) &&
-    !credential.test(text) &&
+    !hasCredential(text) &&
     !hasAddress(text) &&
     !phone.test(text.replaceAll(/[()]/gu, '').replaceAll(/[.\s\p{Pd}−]+/gu, ' ')) &&
     !isSportsText(text)

@@ -849,7 +849,7 @@ function EditMarketForm({ market, categories }: { market: AdminMarket; categorie
 
   const submit = handleSubmit(async (values) => {
     if (!editable) return;
-    const body = toUpdateMarketBody(values, original);
+    const body = toUpdateMarketBody(values, original, market.generatedDraft?.proposedTags);
     if (Object.keys(body).length === 0) {
       toaster.create({ type: 'info', title: copy.adminMarketNoChanges });
       return;

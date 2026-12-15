@@ -16,7 +16,7 @@ import type { Db } from './client.js';
 import { draftSlotAvailable, lockDraftSource, readDraftCategories } from './draft-admission.js';
 import { clockTimestamp } from './tx-helpers.js';
 import { currentIssueDraft } from './issue-drafts.js';
-import { lockIssue } from './issue-queue.js';
+import { issueEligibleForDraft, lockIssue } from './issue-queue.js';
 import { similarMarketIds } from './market-candidates.js';
 import { getReleaseSetting } from './release-settings.js';
 import { marketCreationTimestamp } from './role-boundary.js';
@@ -105,7 +105,8 @@ export async function finishIssueDraft(
   if (
     Date.parse(closeAt) <= now.getTime() ||
     timeRuleViolations(times, leadCloseGapMinutes ?? 0).length ||
-    !(await draftSlotAvailable(tx, now, fake, runId))
+    !(await draftSlotAvailable(tx, now, fake, runId)) ||
+    !(await issueEligibleForDraft(tx, attempt.issueId))
   )
     return fail();
   const { item, actor } = source;

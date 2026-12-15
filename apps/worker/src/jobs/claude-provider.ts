@@ -5,6 +5,7 @@ import {
   isFeedCredentialParam,
   isSportsText,
   issueDraftCandidateSchema,
+  normalizeIssueDraftText,
   issueDraftOutputSchema,
   SEMANTIC_WARNINGS,
   semanticWarningSchema,
@@ -312,23 +313,38 @@ function copiesEvidence(
     draft.noCondition,
     draft.judgementAsOf,
     draft.delayHandling,
-  ].map(compact);
-  const fields = [...prose, compact(draft.themeSuggestion ?? ''), ...draft.tags.map(compact)];
-  const text = fields.join('');
-  if (
-    fields.includes(article) ||
-    prose.includes(headline) ||
-    (article.length >= 4 && text.includes(article)) ||
-    (headline.length >= 12 && text.includes(headline))
-  )
-    return true;
-  const passages = new Set<string>();
-  for (let i = 0; i + 24 <= article.length; i += 8) passages.add(article.slice(i, i + 24));
-  if (passages.size === 0) return false;
-  for (let i = 0; i + 24 <= text.length; i++) {
-    if (passages.has(text.slice(i, i + 24))) return true;
+  ];
+  const fields = [...prose, draft.themeSuggestion ?? '', ...draft.tags];
+  const overlaps = (values: string[]) => {
+    const parts = values.map(compact);
+    const text = parts.join('');
+    if (
+      parts.includes(article) ||
+      parts.slice(0, prose.length).includes(headline) ||
+      (article.length >= 4 && text.includes(article)) ||
+      (headline.length >= 12 && text.includes(headline))
+    )
+      return true;
+    const passages = new Set<string>();
+    for (let i = 0; i + 24 <= article.length; i += 8) passages.add(article.slice(i, i + 24));
+    if (passages.size === 0) return false;
+    for (let i = 0; i + 24 <= text.length; i++) {
+      if (passages.has(text.slice(i, i + 24))) return true;
+    }
+    return false;
+  };
+  if (overlaps(fields)) return true;
+  // An encoded copy is still recoverable from an immutable creation event.
+  // Use the response schema's bounded decoding, including across fields.
+  const normalized: string[] = [];
+  let changed = false;
+  for (const field of fields) {
+    const text = normalizeIssueDraftText(field);
+    if (text === null) return true;
+    if (text !== field) changed = true;
+    normalized.push(text);
   }
-  return false;
+  return changed && overlaps(normalized);
 }
 
 function fakeDraft(categoryId: number, collectedAt: string): IssueDraftCandidate {

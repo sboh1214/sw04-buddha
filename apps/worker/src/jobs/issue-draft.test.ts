@@ -14,6 +14,7 @@ import {
 import {
   connectTestDb,
   createCategory,
+  createMarket,
   createUser,
   hasTestDb,
   setReleaseSetting,
@@ -431,6 +432,58 @@ describe.skipIf(!hasTestDb())('issue draft admission and settlement (#441)', () 
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await markets()).toHaveLength(2);
   });
+
+  it('does not pay again for the same failed body at a second canonical URL', async () => {
+    const { observation } = await observe();
+    const { observation: reprint } = await observe(observation.title, false);
+    expect(reprint.itemId).not.toBe(observation.itemId);
+    expect(reprint.issueId).toBe(observation.issueId);
+    expect((await run(observation)).status).toBe('provider_error');
+    expect(await run(reprint)).toMatchObject({ status: 'deferred', scope: 'observation' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await attempts()).toHaveLength(1);
+  });
+
+  it.each(['admission', 'settlement'] as const)(
+    'rechecks a linked market that closes during %s',
+    async (phase) => {
+      const now = Date.now();
+      const title = '중앙은행 기준금리 결정 발표';
+      const linked = await createMarket(t.db, {
+        title: title + ' 예정',
+        openAt: new Date(now - 3_600_000),
+        scheduledOpenAt: new Date(now - 3_600_000),
+        closeAt: new Date(now + 3_600_000),
+      });
+      const { observation } = await observe(title, false);
+      vi.mocked(fetch).mockResolvedValueOnce(reply(candidate(categoryId)));
+      let pending!: ReturnType<typeof run>;
+      await t.db.transaction(async (tx) => {
+        if (phase === 'admission') {
+          await tx
+            .select({ key: schema.releaseSettings.key })
+            .from(schema.releaseSettings)
+            .where(eq(schema.releaseSettings.key, keys.enabled.key))
+            .for('update');
+        } else {
+          await tx
+            .select({ id: schema.categories.id })
+            .from(schema.categories)
+            .where(eq(schema.categories.id, categoryId))
+            .for('update');
+        }
+        pending = run(observation);
+        await waitForLockWaiter(t.db.$client, 'draft waits for ' + phase);
+        await tx
+          .update(schema.markets)
+          .set({ closeAt: new Date(now - 60_000) })
+          .where(eq(schema.markets.id, linked.id));
+      });
+      expect((await pending).status).toBe(phase === 'admission' ? 'deferred' : 'invalid_response');
+      expect(fetch).toHaveBeenCalledTimes(phase === 'admission' ? 0 : 1);
+      expect(await markets()).toHaveLength(1);
+    },
+  );
 
   it('serializes concurrent observations and requires an explicit single-use request after discard', async () => {
     const { observation } = await observe();

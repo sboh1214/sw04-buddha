@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FEED_URL_CREDENTIAL_PARAMS } from './allowed-sources.js';
 import {
   INT4_MAX,
   MARKET_LONG_DELAY_DAYS_MAX,
@@ -9,6 +10,7 @@ import {
   isSportsText,
   issueDraftCandidateSchema,
   issueDraftOutputSchema,
+  normalizeIssueDraftText,
   type IssueDraftCandidate,
 } from './issue-draft-candidate.js';
 import { THEME_NAME_MAX } from './themes.js';
@@ -168,6 +170,15 @@ describe('issue draft response contract (#441)', () => {
     '코스피가 종가로 3,000.50 이상일까?',
     '최종 지수는 발표 수치 기준으로 100 미만이면 NO.',
     '마감가 기준으로 1200 원 이상이면 YES.',
+    '기준금리가 종가 기준으로 3.5% 이상일까?',
+    '최종 수치가 전년 대비 기준으로 10%를 넘을까?',
+    '코스피가 종가로 3000을 넘을까?',
+    '코스피가 종가로 3000을 밑돌까?',
+    '코스피가 종가로 3000을 웃돌까?',
+    '한국은행 공시 기준금리 3.5% 이상일까?',
+    '한국은행 공시 기준금리 3 이상일까?',
+    '환율이 종가로 1400원 이상일까?',
+    '발표 지수가 마감가 기준으로 100이상이면 YES.',
   ])('distinguishes Korean numerical thresholds from road addresses (%s)', (title) => {
     expect(valid({ title, yesCondition: title })).toBe(true);
   });
@@ -185,12 +196,24 @@ describe('issue draft response contract (#441)', () => {
     '[자료](/another)',
     '{"password":"example"}',
     'apiKey=abc',
+    'to%EF%BB%BFken=example',
+    'to%25EF%25BB%25BFken=example',
+    'N%EF%BB%BFBA',
     'Bearer test',
     '개인 name@example.org',
     'name%40example.org',
     '(010) 1234-5678',
     '＋８２（０）１０ １２３４ ５６７８',
     '서울시 중구 세종대로 110',
+    '행사 장소는 서울시 중구 세종대로 110.',
+    '서울시 강남구 테헤란로 123에서 열린다.',
+    '강남구 테헤란로 123은 행사장이다.',
+    '서울시 중구 세종대로 110으로 이동한다.',
+    '주소는 세종대로 110입니다.',
+    '세종대로 110: 행사장',
+    '주소는 세종대로 110。',
+    '행사는 서울시 강남구 테헤란로 123-4에서 열립니다.',
+    encodeURIComponent('행사장은 서울시 강남구 테헤란로 123이다.'),
     '주소는 서울시 중구 세종대로 110, 4층',
     '경기도 성남시 분당구 판교역로 166',
     '서울시 강남구 테헤란로 123,101호',
@@ -198,9 +221,42 @@ describe('issue draft response contract (#441)', () => {
     '역삼로7길 12-3번지',
     '서울시 중구 세종대로%20110',
     '서울 강남구 역삼동 123-4',
+    '서울 강남구 역삼동 123-4에 있다.',
+    '주소는 서울 강남구 역삼동 123-4.',
   ])('rejects pasted links, private details and credentials (%s)', (description) => {
     expect(valid({ description })).toBe(false);
   });
+
+  it.each([...FEED_URL_CREDENTIAL_PARAMS, 'OC', 'appId', 'app-id', 'auth_token', 'sitePassw0rd'])(
+    'rejects the feed credential %s in plain text and encoded JSON',
+    (key) => {
+      expect(valid({ description: key + '=example' })).toBe(false);
+      const json = JSON.stringify({ [key]: 'example' });
+      expect(valid({ yesCondition: encodeURIComponent(encodeURIComponent(json)) })).toBe(false);
+    },
+  );
+
+  it('inspects each output field and keeps unrelated parameters', () => {
+    expect(valid({ title: '서비스 ‘ＯＣ’＝example' })).toBe(false);
+    expect(valid({ themeSuggestion: 'app%49d%3Dexample' })).toBe(false);
+    expect(valid({ tags: ['service=example'] })).toBe(false);
+    expect(valid({ description: 'keyword=금리, page=1, type=공고' })).toBe(true);
+  });
+
+  it('shares bounded decoding with the provider without rewriting the stored text', () => {
+    const body = '“반기 \u200b수치”는 ３.５％다.';
+    const encoded = encodeURIComponent(encodeURIComponent(encodeURIComponent(body)));
+    expect(normalizeIssueDraftText(encoded)).toBe('반기 수치는 3.5%다.');
+    expect(normalizeIssueDraftText('app%22%49d%3Dexample')).toBe('appId=example');
+    expect(issueDraftCandidateSchema.parse({ ...draft, description: encoded }).description).toBe(
+      encoded,
+    );
+    for (const bad of [encodeURIComponent(encoded), '%ff', '%00', '\ud800']) {
+      expect(normalizeIssueDraftText(bad)).toBeNull();
+      expect(valid({ description: bad })).toBe(false);
+    }
+  });
+
   it('checks normalized tag text for links and sports, too', () => {
     expect(valid({ tags: ['테크', 'example.org'] })).toBe(false);
     expect(valid({ tags: ['KBO'] })).toBe(false);

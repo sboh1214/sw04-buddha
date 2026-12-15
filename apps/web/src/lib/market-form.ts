@@ -251,11 +251,20 @@ export function addTags(tags: readonly string[], input: string): TagAddition {
 }
 
 /**
- * Whether two lists are the same tags in the same order — what the API compares too (#17): a name
- * that differs only in case or spacing is the same tag, and the API keeps its first spelling.
+ * The catalogue keeps each tag's first spelling (#17). Even in a pending list, only
+ * proposed names can still establish that spelling on approval (#441).
  */
-export function sameTags(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((name, index) => tagKey(name) === tagKey(b[index] ?? ''));
+export function sameTags(
+  a: readonly string[],
+  b: readonly string[],
+  proposedTags: readonly string[] = [],
+): boolean {
+  if (a.length !== b.length) return false;
+  const proposed = new Set(proposedTags.map(tagKey));
+  return a.every((name, index) => {
+    const key = proposed.has(tagKey(name)) ? normalizeTagName : tagKey;
+    return key(name) === key(b[index] ?? '');
+  });
 }
 
 /** A trimmed text, or null for a blank one. */
@@ -836,8 +845,8 @@ const TIME_INPUTS = [
  * The PATCH body: only the fields that differ from the prefilled `original`, so an unchanged
  * close time in the past is never sent and the API's per-status refusals (design 3.4) are
  * only met by a field the admin actually touched. The slug is not editable here. The tags go as
- * the whole ordered set when it differs (`sameTags`) — the API replaces the set (#17); a name
- * only re-cased is no change there either. A rule item goes when its value changed as the API
+ * the whole ordered set when it differs (`sameTags`), including case-only changes to pending
+ * suggestions. A rule item goes when its value changed as the API
  * compares it (`changedRuleItems`, #23): a text by its trimmed value, the event deadline by its
  * instant, a source by name and address. The fallbacks go as the whole ordered list (the API
  * replaces the set), and always with the switch condition, so a list emptied goes with the
@@ -852,6 +861,7 @@ const TIME_INPUTS = [
 export function toUpdateMarketBody(
   values: MarketFormValues,
   original: MarketFormValues,
+  proposedTags?: readonly string[],
 ): UpdateMarketFields {
   const next = toCreateMarketBody(values);
   const before = toCreateMarketBody(original);
@@ -864,7 +874,9 @@ export function toUpdateMarketBody(
   if (values.categoryId !== original.categoryId && values.categoryId !== '') {
     body.categoryId = next.categoryId;
   }
-  if (!sameTags(values.tags, original.tags)) body.tags = [...values.tags];
+  if (!sameTags(values.tags, original.tags, proposedTags)) {
+    body.tags = proposedTags ? values.tags.map(normalizeTagName) : [...values.tags];
+  }
   if (next.imageUrl !== before.imageUrl) body.imageUrl = next.imageUrl;
   for (const field of TIME_INPUTS) {
     if (values[field] !== original[field]) Object.assign(body, { [field]: next[field] });

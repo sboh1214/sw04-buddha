@@ -111,8 +111,8 @@ export async function lockDraftSource(tx: Tx, source: DraftSource) {
 }
 
 // An approved retry replaces one explicit, immutable predecessor. Failed
-// automatic attempts do not spend money again on every scan of the same item.
-export async function draftOpportunity(tx: Tx, source: DraftObservation) {
+// automatic attempts cover every reprint of the same body in this issue.
+async function draftOpportunity(tx: Tx, source: DraftObservation, fingerprint: string) {
   const current = await currentIssueDraft(tx, source.issueId);
   if (current && current.lifecycle !== 'requested') return 'issue' as const;
   if (current && (!current.requestedAt || source.observedAt <= current.requestedAt))
@@ -121,12 +121,13 @@ export async function draftOpportunity(tx: Tx, source: DraftObservation) {
     .select({ status: runs.status })
     .from(attempts)
     .innerJoin(runs, eq(runs.id, attempts.runId))
+    .innerJoin(collectedItems, eq(collectedItems.id, attempts.itemId))
     .where(
       and(
         eq(attempts.issueId, source.issueId),
         current
           ? eq(runs.status, 'running')
-          : sql`(${runs.status}='running' OR ${attempts.itemId}=${source.itemId}::uuid)`,
+          : sql`(${runs.status}='running' OR ${collectedItems.fingerprint}=${fingerprint})`,
       ),
     )
     .orderBy(sql`(${runs.status} = 'running') DESC`)
@@ -165,7 +166,7 @@ export async function planIssueDraft(tx: Tx, observation: DraftObservation, fake
     isSportsText(title)
   )
     return 'observation' as const;
-  const opportunity = await draftOpportunity(tx, observation);
+  const opportunity = await draftOpportunity(tx, observation, item.fingerprint);
   if (typeof opportunity === 'string') return opportunity;
   const categories = await readDraftCategories(tx);
   if (!categories.length) return 'scan' as const;
@@ -181,6 +182,8 @@ export async function planIssueDraft(tx: Tx, observation: DraftObservation, fake
     .orderBy(releaseSettings.key)
     .for('share');
   if (locked.length !== keys.length) return 'scan' as const;
+  // A market or calendar link can expire even while we own the issue lock.
+  if (!(await issueEligibleForDraft(tx, issueId))) return 'issue' as const;
   return {
     reservation: { itemId, issueId, approvalId, observedAt, retryOf: opportunity.retryOf },
     categories,
