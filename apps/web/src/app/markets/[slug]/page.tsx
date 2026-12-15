@@ -17,7 +17,7 @@ import { dehydratePublic, relatedMarketsKey } from '@/lib/market-keys';
 import { detailWindowEnd, prefetchRelatedMarkets, seedMarketDetail } from '@/lib/market-ssr';
 import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
-import { prefetchMarketThemes } from '@/lib/themes';
+import { prefetchMarketThemes, routeSlugParam } from '@/lib/themes';
 import { initialTickRange } from '@/lib/ticks';
 import { MarketDetail } from './market-detail';
 import { MarketThemes } from './market-themes';
@@ -73,7 +73,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   // The same React-cached call the body makes, so metadata costs no second round trip.
-  const market = await fetchMarketServer(slug);
+  const market = await fetchMarketServer(routeSlugParam(slug));
   if (market === null) return { title: `${copy.marketNotFound} | ${copy.appName}` };
   // The 배경 the detail draws (null and blank are none, as `backgroundText`), else the YES 조건.
   // Not `backgroundText` itself: lib/market-detail loads the Chakra system, which a server
@@ -94,7 +94,7 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
   // schema refuses, and a draft or a market in review — which the API answers as NOT_FOUND
   // because it is invisible outside the admin (ADR-0093 decision 1, item 12). All are one 404 to
   // a visitor.
-  const market = await fetchMarketServer(slug);
+  const market = await fetchMarketServer(routeSlugParam(slug));
   if (market === null) notFound();
 
   // Every sub-resource of the detail is a uuid-only route, so everything below the row speaks

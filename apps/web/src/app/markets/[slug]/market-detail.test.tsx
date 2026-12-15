@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { HydrationBoundary, QueryClient } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ProbabilityDisplay } from '@/components/market/probability-display';
 import { copy } from '@/copy';
 import { ApiError, type Market, type MarketJudgementDelay, type MarketNewsItem } from '@/lib/api';
@@ -11,11 +11,16 @@ import { prefetchMarketNews } from '@/lib/market-news';
 import { getQueryClient } from '@/lib/query-client';
 import { serviceGuideHref } from '@/lib/service-guide';
 import { byTagName, byTestId, renderWithQueries } from '@/test/render';
-import { MarketRefreshAlert, StatusNotice } from './market-detail';
+import { MarketHeaderRow, MarketRefreshAlert, StatusNotice } from './market-detail';
 import { MarketNews } from './market-news';
 import { RelatedMarkets } from './related-markets';
 
 const SCHEDULED_JUDGEMENT_AT = '2026-12-01T01:00:00.000Z';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => '/markets/first-snow',
+}));
 
 /** A CLOSED market past its scheduled judgement: it reads 판정 지연 (#173 item 11, #22). */
 const delayed: Market = {
@@ -24,6 +29,7 @@ const delayed: Market = {
   title: '첫눈이 올까?',
   category: { slug: 'weather', nameKo: '날씨' },
   representativeTheme: null,
+  series: null,
   imageUrl: null,
   status: 'closed',
   judgementDelayed: true,
@@ -72,6 +78,39 @@ const delayed: Market = {
   },
   ruleVersions: [],
 };
+
+describe('market header links (#447)', () => {
+  const representativeTheme = { id: delayed.id, name: '날씨 전망', slug: 'weather' };
+  const series = {
+    id: 'fd7a0d90-c367-4739-937c-2d39322ed765',
+    name: '첫눈 관측',
+    themeSlug: 'winter',
+  };
+  const draw = (market: Market) =>
+    renderWithQueries(<MarketHeaderRow market={market} shareable={false} />);
+
+  it('links to the series in its own theme after the category and before the status', () => {
+    const html = draw({ ...delayed, representativeTheme, series });
+    expect(byTagName(html, 'a').map(({ attributes }) => attributes.href)).toEqual([
+      '/?category=weather',
+      `/themes/winter#series-${series.id}`,
+    ]);
+    expect(byTestId(html, 'market-detail-series')).toMatchObject({
+      text: series.name,
+      attributes: { 'aria-label': '시리즈 첫눈 관측' },
+    });
+    expect(byTestId(html, 'market-detail-representative-theme')).toBeUndefined();
+    expect(html.indexOf('market-detail-series')).toBeLessThan(html.indexOf('market-status-badge'));
+  });
+
+  it('falls back to the representative theme and leaves a category alone when neither is public', () => {
+    const themed = draw({ ...delayed, representativeTheme });
+    expect(byTestId(themed, 'market-detail-representative-theme')?.attributes.href).toBe(
+      '/themes/weather',
+    );
+    expect(byTagName(draw(delayed), 'a').map(({ text }) => text)).toEqual(['날씨']);
+  });
+});
 
 describe('RelatedMarkets (#445)', () => {
   const queryKey = relatedMarketsKey(delayed.id);

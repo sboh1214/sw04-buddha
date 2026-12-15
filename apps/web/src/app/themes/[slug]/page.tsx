@@ -16,7 +16,7 @@ import {
   seedTheme,
   themeKey,
   themeMarketsKey,
-  themeSlugParam,
+  routeSlugParam,
 } from '@/lib/themes';
 import { ThemePage } from './theme-page';
 
@@ -33,7 +33,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   // The same React-cached call the body makes.
-  const theme = await fetchThemeServer(themeSlugParam(slug));
+  const theme = await fetchThemeServer(routeSlugParam(slug));
   if (theme === null) return { title: `${copy.themeNotFound} | ${copy.appName}` };
   return {
     title: `${theme.name} | ${copy.appName}`,
@@ -43,7 +43,7 @@ export async function generateMetadata({
 
 /**
  * 테마 소개 페이지 (#81, N05 §7), at the slug the operator chose (owner decision 2026-10-19), signed
- * out too: the name, the period and its status, the introduction, the theme's notices, its
+ * out too: the name, the period and its status, the introduction, notices, public series, its
  * markets as the home's cards — the participation links: a card opens the market, where trading
  * is that market's own (N05 §7) — and the results list. No sign-up, no ranking, no reward, and no
  * notice that says so (ADR-0069 decision 4, '이름').
@@ -56,8 +56,8 @@ export async function generateMetadata({
  */
 export default async function ThemeRoute({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  // The slug itself, however the segment arrived (`themeSlugParam`).
-  const theme = await fetchThemeServer(themeSlugParam(slug));
+  // The slug itself, however the segment arrived (`routeSlugParam`).
+  const theme = await fetchThemeServer(routeSlugParam(slug));
   if (theme === null) notFound();
 
   const queryClient = getQueryClient();

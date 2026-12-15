@@ -368,6 +368,15 @@ describe('the answers', () => {
     expect(themeResultSchema.safeParse(withoutMark).success).toBe(false);
   });
 
+  it('lists only public series fields and requires a public occurrence (#447)', () => {
+    const id = 'a1b2c3d4-0000-4000-8000-00000000000a';
+    const item = { id, name: '주간 금리', publicMarketCount: 1 };
+    const list = themeSchema.shape.series;
+    expect(list.parse([{ ...item, revision: 2, rule: {}, createdBy: id }])).toEqual([item]);
+    expect(list.safeParse([{ ...item, publicMarketCount: 0 }]).success).toBe(false);
+    expect(list.parse([])).toEqual([]);
+  });
+
   it('carry nothing private and name no excluded feature in public (#113)', () => {
     const publicKeys = [
       ...Object.keys(themeSummarySchema.shape),

@@ -13,12 +13,25 @@ import {
   type ThemeResultStatus,
   type ThemeSummary,
 } from '@buddha/shared';
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { tupleKeysetPredicate } from '../common/keyset.js';
 import { AppError } from '../common/errors/app-error.js';
 import { clockTimestamp } from '../infra/db/clock.js';
 import { DB } from '../infra/db/db.provider.js';
 import { marketOrder } from '../markets/market-order.js';
+import { publishedSeriesMemberships } from '../markets/market-theme.js';
 import {
   MarketService,
   isPublicMarket,
@@ -151,8 +164,17 @@ export class ThemesService {
           .from(themeNotices)
           .where(and(eq(themeNotices.themeId, theme.id), isNull(themeNotices.hiddenAt)))
           .orderBy(desc(themeNotices.createdAt), desc(themeNotices.id));
+        const membership = publishedSeriesMemberships;
+        const series = await tx
+          .select({ id: membership.id, name: membership.name, publicMarketCount: count() })
+          .from(membership)
+          .innerJoin(schema.markets, eq(schema.markets.id, membership.marketId))
+          .where(and(eq(membership.themeId, theme.id), isPublicMarket()))
+          .groupBy(membership.id, membership.name)
+          .orderBy(asc(membership.name), asc(membership.id));
         return {
           ...toThemeSummary(theme, now),
+          series,
           publicMarketCount: await tx.$count(
             schema.markets,
             and(inTheme(tx, theme.id), isPublicMarket()),

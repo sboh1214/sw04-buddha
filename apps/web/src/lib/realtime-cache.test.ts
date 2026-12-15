@@ -60,6 +60,7 @@ const THIRD_ID = 'b7c9a1d2-6f34-4e58-9b0a-2d1e5f8c7a46';
 
 const summary: MarketSummary = {
   representativeTheme: null,
+  series: null,
   id: ID,
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',

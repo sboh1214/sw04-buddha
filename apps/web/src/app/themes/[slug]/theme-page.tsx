@@ -25,6 +25,7 @@ import { listSection } from '@/lib/query-client';
 import {
   formatThemePeriod,
   linkedTextParts,
+  seriesAnchor,
   themeResultLabel,
   themeResultMark,
 } from '@/lib/themes';
@@ -32,7 +33,7 @@ import { MarketGrid } from '../../market-list';
 
 /**
  * The live half of a theme's page (#81, N05 §7): what the server seeded, kept current by the
- * cache. In N05 §7's order — 진행 기간, 공지, 연결 시장 (the participation links: each card opens
+ * cache. In N05 §7's order, with series added in #447 — 진행 기간, 공지, 시리즈, 연결 시장 (each card opens
  * its market), 결과 목록 — after the name and the introduction. Headings: the name is the page's
  * `h2` under the nav's `h1`, each section an `h3`, and a market card or a notice title an `h4`
  * (one convention for the outline, A-M4-31).
@@ -71,6 +72,9 @@ export function ThemePage({
           <Text fontWeight="medium" data-testid="theme-market-count">
             {copy.themeMarketCount.replace('{n}', String(theme.publicMarketCount))}
           </Text>
+          <Text fontWeight="medium" data-testid="theme-series-count">
+            {copy.themeSeriesCount.replace('{n}', String(theme.series.length))}
+          </Text>
           {period !== null && (
             <Text color="fg.muted" data-testid="theme-period">
               {period}
@@ -92,6 +96,8 @@ export function ThemePage({
 
       <ThemeNotices notices={theme.notices} />
 
+      <ThemeSeries series={theme.series} />
+
       <Stack as="section" gap="4" minW="0" data-testid="theme-markets">
         <Heading as="h3" size="lg">
           {copy.themeMarkets}
@@ -100,6 +106,44 @@ export function ThemePage({
       </Stack>
 
       <ThemeResults themeId={themeId} />
+    </Stack>
+  );
+}
+
+/** The public series come from the theme, including markets beyond the first card page. */
+function ThemeSeries({ series }: { series: Theme['series'] }) {
+  if (series.length === 0) return null;
+  return (
+    <Stack as="section" gap="4" minW="0" data-testid="theme-series">
+      <Heading as="h3" size="lg">
+        {copy.marketSeries}
+      </Heading>
+      <Stack as="ul" gap="2" listStyleType="none">
+        {series.map(({ id, name, publicMarketCount }) => (
+          <HStack
+            as="li"
+            key={id}
+            id={seriesAnchor(id)}
+            tabIndex={-1}
+            scrollMarginTop="20"
+            borderWidth="1px"
+            borderRadius="l2"
+            p="3"
+            gap="3"
+            justify="space-between"
+            colorPalette="brand"
+            css={{ '&:target': { borderColor: 'colorPalette.solid', bg: 'colorPalette.subtle' } }}
+            data-testid={`theme-series-${id}`}
+          >
+            <Text fontWeight="semibold" minW="0" overflowWrap="anywhere">
+              {name}
+            </Text>
+            <Text fontSize="sm" color="fg.muted" flexShrink="0">
+              {copy.themeSeriesMarketCount.replace('{n}', String(publicMarketCount))}
+            </Text>
+          </HStack>
+        ))}
+      </Stack>
     </Stack>
   );
 }

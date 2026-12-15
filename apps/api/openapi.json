@@ -45690,6 +45690,14 @@
       "MarketSummary": {
         "type": "object",
         "properties": {
+          "series": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicSeries"
+              }
+            ]
+          },
           "representativeTheme": {
             "nullable": true,
             "allOf": [
@@ -45831,6 +45839,7 @@
           }
         },
         "required": [
+          "series",
           "representativeTheme",
           "id",
           "slug",
@@ -45855,6 +45864,28 @@
           "disputeOpen",
           "statusEventId",
           "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "PublicSeries": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "themeSlug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "themeSlug"
         ],
         "additionalProperties": false
       },
@@ -45883,6 +45914,14 @@
       "Market": {
         "type": "object",
         "properties": {
+          "series": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicSeries"
+              }
+            ]
+          },
           "representativeTheme": {
             "nullable": true,
             "allOf": [
@@ -46146,6 +46185,7 @@
           }
         },
         "required": [
+          "series",
           "representativeTheme",
           "id",
           "slug",
@@ -47182,6 +47222,14 @@
       "AdminMarket": {
         "type": "object",
         "properties": {
+          "series": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicSeries"
+              }
+            ]
+          },
           "representativeTheme": {
             "nullable": true,
             "allOf": [
@@ -47551,6 +47599,7 @@
           }
         },
         "required": [
+          "series",
           "representativeTheme",
           "id",
           "slug",
@@ -50385,6 +50434,14 @@
       "AdminMarketSummary": {
         "type": "object",
         "properties": {
+          "series": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicSeries"
+              }
+            ]
+          },
           "representativeTheme": {
             "nullable": true,
             "allOf": [
@@ -50529,6 +50586,7 @@
           }
         },
         "required": [
+          "series",
           "representativeTheme",
           "id",
           "slug",
@@ -50560,6 +50618,14 @@
       "AdminRelatedMarket": {
         "type": "object",
         "properties": {
+          "series": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicSeries"
+              }
+            ]
+          },
           "representativeTheme": {
             "nullable": true,
             "allOf": [
@@ -50709,6 +50775,7 @@
           }
         },
         "required": [
+          "series",
           "representativeTheme",
           "id",
           "slug",
@@ -54658,6 +54725,14 @@
       "WatchlistItem": {
         "type": "object",
         "properties": {
+          "series": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicSeries"
+              }
+            ]
+          },
           "representativeTheme": {
             "nullable": true,
             "allOf": [
@@ -54802,6 +54877,7 @@
           }
         },
         "required": [
+          "series",
           "representativeTheme",
           "id",
           "slug",
@@ -55091,6 +55167,34 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "publicMarketCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "exclusiveMinimum": true,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "publicMarketCount"
+              ],
+              "additionalProperties": false
+            }
+          },
           "intro": {
             "type": "string"
           },
@@ -55109,6 +55213,7 @@
           "endDate",
           "status",
           "publicMarketCount",
+          "series",
           "intro",
           "notices"
         ],
@@ -55612,6 +55717,14 @@
       "AdminThemeMarket": {
         "type": "object",
         "properties": {
+          "series": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicSeries"
+              }
+            ]
+          },
           "representativeTheme": {
             "nullable": true,
             "allOf": [
@@ -55795,6 +55908,7 @@
           }
         },
         "required": [
+          "series",
           "representativeTheme",
           "id",
           "slug",

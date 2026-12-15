@@ -213,7 +213,7 @@ import { readMarketCancel } from './market-cancel.js';
 import { readMarketJudgement } from './market-judgement.js';
 import { readAdminMarketJudgementIncident } from './market-judgement-incident.js';
 import { readMarketPause } from './market-pause.js';
-import { publicRepresentativeTheme } from './market-theme.js';
+import { publicMarketSeries, publicRepresentativeTheme } from './market-theme.js';
 import { readAdminRuleVersions, readMarketSupplement } from './market-supplement.js';
 import {
   likePattern,
@@ -3320,6 +3320,7 @@ export class MarketAdminService {
         parentActive: parent.isActive,
         activeChildCount: sql<number>`(${activeChildren})`.mapWith(Number),
         representativeTheme: publicRepresentativeTheme(sql`${row.id}::uuid`),
+        series: publicMarketSeries(sql`${row.id}::uuid`, sql`${row.status}::text`),
       })
       .from(schema.categories)
       .leftJoin(parent, eq(parent.id, schema.categories.parentId))
@@ -3384,7 +3385,7 @@ export class MarketAdminService {
     const assignedAdmin = await readAssignedAdmin(executor, row);
     return {
       ...toMarket(
-        { ...row, representativeTheme: category.representativeTheme },
+        { ...row, representativeTheme: category.representativeTheme, series: category.series },
         { slug: category.slug, nameKo: category.nameKo },
         tags,
         sources,

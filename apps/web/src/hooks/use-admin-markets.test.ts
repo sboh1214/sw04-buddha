@@ -62,6 +62,7 @@ const ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 
 const draft: AdminMarket = {
   representativeTheme: null,
+  series: null,
   id: ID,
   slug: 'rate-cut-2026',
   title: '기준금리 인하?',
@@ -337,6 +338,7 @@ const OTHER_ID = '9c858901-8a57-4791-81fe-4c455b099bc9';
 /** B as A's admin list holds it once linked: the list row plus who linked it and when. */
 const linkedOther: AdminRelatedMarket = {
   representativeTheme: null,
+  series: null,
   id: OTHER_ID,
   slug: 'other',
   title: '다른 시장',
@@ -629,6 +631,7 @@ type SearchPage = { items: MarketSummary[]; nextCursor: string | null };
 
 const found = (id: string, title: string): MarketSummary => ({
   representativeTheme: null,
+  series: null,
   id,
   slug: id,
   title,

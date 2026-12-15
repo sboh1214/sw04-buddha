@@ -596,7 +596,7 @@ export const copy = {
   adminOnly: '관리자만 접근할 수 있습니다.',
 
   // --- admin: menu (#395, ADR-0216, M15-D32) ---
-  // N07 §9의 다섯 영역과 그 아래 보조 묶음 '기타 관리'. 주제·시리즈에는 시리즈만 '준비 중'으로 남아 있다.
+  // N07 §9의 다섯 영역과 그 아래 보조 묶음 '기타 관리'.
   adminNav: '관리자 메뉴',
   adminNavTopics: '주제·시리즈',
   adminNavReview: '질문 검토',
@@ -609,7 +609,6 @@ export const copy = {
   adminNavSchedules: '운영 캘린더',
   adminNavIssues: '이슈 검토',
   adminNavSeries: '시리즈',
-  adminNavPending: '준비 중',
 
   // --- admin: 디자인 미리보기 (#396, ADR-0217; M15-Q10·M15-D35) ---
   // 회원 화면의 기본 디자인은 클린(M15-Q10)이다. 후보는 관리자의 이 탭에서만 바뀐다 — 고른 디자인은 이 탭의
@@ -4019,6 +4018,8 @@ export const copy = {
   themeNotFound: '주제를 찾을 수 없습니다.',
   themeBackToList: '주제 목록',
   themeMarketCount: '관련 시장 {n}개',
+  themeSeriesCount: '시리즈 {n}개',
+  themeSeriesMarketCount: '공개 시장 {n}개',
   themeIndependentMarkets:
     '각 시장은 독립적인 YES/NO 질문입니다. 시장별 YES 가격의 합이 100일 필요는 없습니다.',
   themeNotices: '공지',
@@ -4032,7 +4033,8 @@ export const copy = {
   // 탐색 홈의 추천 주제 칩은 관리자가 정한 순서다. 추천이 없어도 목록으로 갈 수 있다.
   homeThemesFeatured: '추천 주제',
   homeThemesAll: '모든 주제',
-  // 시장 상세는 경로에 대표 주제, 요약 끝에 공개된 모든 소속 주제를 상태와 함께 보인다.
+  // 시장 카드와 경로에는 시리즈를 우선 표시하고, 요약 끝에는 공개된 모든 소속 주제를 보인다.
+  marketSeries: '시리즈',
   marketRepresentativeTheme: '대표 주제',
   marketThemes: '주제',
   // 시장 상세의 태그 (#17): 소속 주제 링크 앞에 넣은 순서대로 '#이름' 칩을 보인다.

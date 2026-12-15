@@ -232,6 +232,10 @@ export const themeSchema = z
     ...themeSummaryFields,
     /** All public members, including later pages. Draft and review markets stay private. */
     publicMarketCount: z.number().int().min(0),
+    /** Only series with at least one public occurrence still linked to this theme. */
+    series: z.array(
+      z.object({ id: z.uuid(), name: z.string(), publicMarketCount: z.int().positive() }),
+    ),
     intro: z.string(),
     notices: z.array(themeNoticeSchema),
   })

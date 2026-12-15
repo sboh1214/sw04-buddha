@@ -18,6 +18,7 @@ const body: CreateMarketFields = {
 /** An OPEN market that has traded. */
 const traded: MarketSummary = {
   representativeTheme: null,
+  series: null,
   id: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
   slug: 'first-snow',
   title: '첫눈이 올까?',
@@ -44,6 +45,13 @@ const traded: MarketSummary = {
 };
 
 describe('toPreviewMarket', () => {
+  it('preserves public series in edit and review previews only when present (#447)', () => {
+    const series = { id: traded.id, name: '평년 기온', themeSlug: 'weather' };
+    expect(toPreviewMarket(body, categories, { ...traded, series }).series).toEqual(series);
+    expect(toReviewPreviewMarket({ ...traded, series }).series).toEqual(series);
+    expect(toPreviewMarket(body, categories).series).toBeNull();
+  });
+
   it('keeps a public theme on edits and starts a new market without one (#445)', () => {
     const representativeTheme = { id: traded.id, slug: 'weather', name: '날씨' };
     expect(

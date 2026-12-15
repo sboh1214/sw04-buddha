@@ -6,8 +6,7 @@ import { AdminNav } from './admin-nav';
 
 /**
  * 관리자 메뉴 as drawn (#395, ADR-0216, M15-D32): a `nav` named 관리자 메뉴, one group per area named
- * by its label, the areas' links in order, and a place for a screen not built yet drawn as its name
- * and '준비 중' with no link. lib/admin-nav.test.ts holds what goes where; this, what the menu makes
+ * by its label, the areas' links in order. lib/admin-nav.test.ts holds what goes where; this, what the menu makes
  * of it.
  */
 describe('AdminNav', () => {
@@ -27,24 +26,17 @@ describe('AdminNav', () => {
       expect(group?.attributes.role).toBe('group');
       const labelId = group?.attributes['aria-labelledby'] ?? '';
       expect(byId(html, labelId)?.text).toBe(area.label);
-      const entries = area.items.map((item) =>
-        item.kind === 'link' ? item.label : `${item.label}${copy.adminNavPending}`,
-      );
+      const entries = area.items.map((item) => item.label);
       expect(group?.text).toBe(`${area.label}${entries.join('')}`);
     }
   });
 
-  it('links every screen in the menu’s order, and nothing for a place not built yet', () => {
+  it('links every screen in the menu’s order', () => {
     const links = byTagName(html, 'a').map((anchor) => [anchor.attributes.href, anchor.text]);
     expect(links).toEqual(
-      ADMIN_NAV.flatMap((area) =>
-        area.items.flatMap((item) => (item.kind === 'link' ? [[item.href, item.label]] : [])),
-      ),
+      ADMIN_NAV.flatMap((area) => area.items.map((item) => [item.href, item.label])),
     );
-    expect(byTestId(html, 'admin-nav-pending-schedules')).toBeUndefined();
     expect(links).toContainEqual(['/admin/calendar', copy.adminNavSchedules]);
-    const place = byTestId(html, 'admin-nav-pending-series');
-    expect(place?.text).toBe(copy.adminNavSeries + copy.adminNavPending);
-    expect(links.some(([, text]) => text === copy.adminNavSeries)).toBe(false);
+    expect(links).toContainEqual(['/admin/series', copy.adminNavSeries]);
   });
 });

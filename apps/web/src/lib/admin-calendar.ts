@@ -115,7 +115,7 @@ export const CALENDAR_ERRORS = {
 
 // A datetime-local control can shorten .100 to .1. Check the date and minute on the way
 // back to reject calendar overflow (e.g. February 30 rolls over into March).
-function calendarUtc(local: string) {
+export function calendarUtc(local: string) {
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?$/.test(local)) return null;
   const iso = kstLocalToIso(local);
   return iso && isoToKstLocal(iso) === local.slice(0, 16) ? iso : null;

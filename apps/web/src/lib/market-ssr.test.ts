@@ -24,6 +24,7 @@ const MARKET_ID = '1f2e3d4c-0000-4000-8000-000000000000';
 
 const market: Market = {
   representativeTheme: null,
+  series: null,
   id: MARKET_ID,
   slug: 'first-snow',
   title: 'first snow',
