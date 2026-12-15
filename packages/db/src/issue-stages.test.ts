@@ -14,7 +14,14 @@ describe('same-question YES and deadline fallback (#442)', () => {
     expect(identifiesOutcome(title, condition)).toBe(false);
   });
 
+  it('does not identify an outcome by a shared relative period', () => {
+    expect(identifiesOutcome('이번 주 삼성전자가 10% 오를까?', '이번 주 10% 오르면 YES.')).toBe(
+      false,
+    );
+  });
+
   it.each([
+    ['12월 국제유가가 80달러를 넘을까?', '12월 국제유가 80달러 초과 시 YES.'],
     [title, '공식 발표된 수능 일자가 변경되면 YES.'],
     [title, '12월 20일까지 교육부에서 수능 연기를 공식 발표하면 YES.'],
     ['다음 회의에서 기준금리가 3% 이상일까?', '기준금리를 3% 이상으로 결정하면 YES.'],

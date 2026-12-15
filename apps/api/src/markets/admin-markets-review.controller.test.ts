@@ -1077,6 +1077,39 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     },
   );
 
+  it('holds a manual opening when a generated question won the opening lock first (#442)', async () => {
+    const { id, pendingTags } = await generatedDraftFixture(t.db, creator.id, category.id, week());
+    await configureLiquidity(id);
+    expect((await patch(marketUrl(id), creator, { assignedAdminId: creator.id })).statusCode).toBe(
+      200,
+    );
+    expect((await submit(id)).statusCode).toBe(200);
+    expect((await approve(id, third, { generatedTags: pendingTags })).statusCode).toBe(200);
+    await prepareMarketMakerOpening(t.db, id);
+    const opened = await reschedule(id, second, {
+      scheduledOpenAt: iso(floorToMinute(Date.now()) - HOUR_MS),
+    });
+    expect(detail(opened).status).toBe('open');
+    const { market } = await createScheduledMarket(t.db, { title: (await marketRow(id)).title });
+    await prepareMarketMakerOpening(t.db, market.id);
+    const attempt = await t.db.transaction(async (tx) => {
+      await lockMarket(tx, market.id);
+      const [row] = await tx
+        .select()
+        .from(schema.markets)
+        .where(eq(schema.markets.id, market.id))
+        .for('update');
+      return openScheduledMarket(tx, {
+        market: row!,
+        now: market.scheduledOpenAt!,
+        source: 'job',
+        actorId: null,
+      });
+    });
+    expect(attempt).toMatchObject({ opened: false, reason: 'issue_review_required' });
+    expect((await marketRow(market.id)).status).toBe('scheduled');
+  });
+
   it('requires the current outcome review at both submission and approval of a generated market (#442)', async () => {
     const { id, issueId, pendingTags } = await generatedDraftFixture(
       t.db,

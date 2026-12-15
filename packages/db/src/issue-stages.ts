@@ -6,6 +6,7 @@ import { CLOSABLE_STATUSES } from './market-close.js';
 import {
   adminActions,
   collectedItems,
+  issueDraftRuns,
   issueEvidence,
   markets,
   issueQuestionCandidates as candidates,
@@ -45,7 +46,22 @@ export async function stageReviews(db: Reader, ids: string[]) {
     .innerJoin(markets, eq(candidates.marketId, markets.id))
     .where(and(inArray(candidates.issueId, ids), trading))
     .orderBy(candidates.issueId, markets.id);
-  const linked = Map.groupBy(links, (row) => row.issueId);
+  // Reads include issues from before 0108 and newly opened exact matches,
+  // even if a known result prevents an admission attempt. Do not mutate on GET.
+  const live = await db
+    .select({ issueId: issueEvidence.issueId, id: markets.id })
+    .from(issueEvidence)
+    .innerJoin(collectedItems, eq(collectedItems.id, issueEvidence.itemId))
+    .innerJoin(
+      markets,
+      and(
+        trading,
+        sql`${compactMarketTitle(markets.title)} =
+      nullif(${compactMarketTitle(collectedItems.title)}, '')`,
+      ),
+    )
+    .where(inArray(issueEvidence.issueId, ids));
+  const linked = Map.groupBy([...links, ...live], (row) => row.issueId);
 
   return (issueId: string, reports: Proposal[]): IssueStageReview => {
     const last = prior.get(issueId);
@@ -66,7 +82,7 @@ export async function stageReviews(db: Reader, ids: string[]) {
         current?.resultKnown ?? (!!last?.resultKnown || reports.some((r) => r.resultKnown)),
       confirmed: !!current,
       decisionId: last?.id ?? null,
-      sameQuestionMarketIds: linked.get(issueId)?.map((row) => row.id) ?? [],
+      sameQuestionMarketIds: [...new Set(linked.get(issueId)?.map((row) => row.id))].sort(),
     };
   };
 }
@@ -109,15 +125,15 @@ type Question = { title: string; yesCondition?: string; eventDeadline?: Date | n
 // a subject word from the question in the YES rule (수능, 기준금리, ...).
 // Keep word boundaries so a particle left over from a date cannot qualify.
 const timingWord =
-  /^(?:한국$|기준$|한국시간|한국표준시|kst|utc|gmt|오전|오후|시간|시각|기한|마감|기간|일자|날짜|까지)/u;
+  /^(?:한국$|기준$|한국시간|한국표준시|kst|utc|gmt|오전|오후|시간|시각|기한|마감|기간|일자|날짜|까지|이번|지난|다음|올해|내년|금년|오늘|내일|금주|주간|연말|월말|분기|상반기|하반기|현재)/u;
 const templateWord =
-  /^(?:yes|해당|예정|공식|발표|공지|공표|연기|취소|사임|사퇴|조건|충족|사건|발생|결과|확정|경우)/u;
+  /^(?:yes|해당|예정|공식|발표|공지|공표|연기|취소|사임|사퇴|조건|충족|사건|발생|결과|확정|경우|종가|시가|이상|이하|초과|미만|넘으면|오르면|하락|상승|집계|보도자료)/u;
 
 function subjectWords(value: string) {
   const folded = value.normalize('NFKC').toLowerCase();
   const words = folded.match(/[\p{L}\p{N}]+/gu) ?? [];
   return words
-    .map((word) => word.replace(/(?:에서|으로|[이가은는을를의에])$/u, ''))
+    .flatMap((word) => [word, word.replace(/(?:에서|으로|[이가은는을를의에])$/u, '')])
     .filter(
       (word) => /^\p{L}{2}/u.test(word) && !timingWord.test(word) && !templateWord.test(word),
     );
@@ -131,7 +147,13 @@ export function identifiesOutcome(title: string, condition: string) {
 // Never infer a duplicate merely from a shared topic, market impact or a
 // trigram score. A narrow deterministic match covers newly opened markets
 // that were absent from the model's shortlist at classification time.
-function questionMatches(tx: Tx, question: Question, suggested?: string | null, issueId?: string) {
+function questionMatches(
+  tx: Tx,
+  question: Question,
+  suggested?: string | null,
+  issueId?: string,
+  generatedOnly = false,
+) {
   const { title, eventDeadline, yesCondition } = question;
   const key = compactMarketTitle(sql`${title}::text`);
   const marketKey = compactMarketTitle(markets.title);
@@ -152,6 +174,9 @@ function questionMatches(tx: Tx, question: Question, suggested?: string | null, 
     .where(
       and(
         trading,
+        generatedOnly
+          ? inArray(markets.id, tx.select({ id: issueDraftRuns.marketId }).from(issueDraftRuns))
+          : undefined,
         or(
           suggested ? eq(markets.id, suggested) : undefined,
           sameTitle,
@@ -164,6 +189,10 @@ function questionMatches(tx: Tx, question: Question, suggested?: string | null, 
         ),
       ),
     );
+}
+
+export async function duplicatesOpenDraft(tx: Tx, question: Question) {
+  return (await questionMatches(tx, question, null, undefined, true).limit(1)).length > 0;
 }
 
 export async function matchingQuestions(tx: Tx, question: Question, suggested?: string | null) {

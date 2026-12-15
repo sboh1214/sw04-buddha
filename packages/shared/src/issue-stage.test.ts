@@ -19,6 +19,17 @@ describe('official announcement wording for issues under consideration (#442)', 
     ).toBe(true);
   });
 
+  it('permits the announcing authority to publish its decision by press release', () => {
+    const text = '11월 11일까지 교육부가 보도자료로 수능 연기를 공식 발표';
+    expect(
+      isOfficialAnnouncementQuestion({
+        ...draft,
+        title: text + '할까?',
+        yesCondition: text + '하면 YES.',
+      }),
+    ).toBe(true);
+  });
+
   it('uses the Korean calendar day even across a year boundary', () => {
     expect(
       isOfficialAnnouncementQuestion({

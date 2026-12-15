@@ -415,6 +415,10 @@ describe.skipIf(!hasTestDb())('issue intake and current draft eligibility (#439)
     const issueId = await attachIssue(t.db, item, skipped);
     expect(await t.db.select().from(issueQuestionCandidates)).toEqual([]);
     const late = await createMarket(t.db, { title: item.title });
+    expect(await readIssueQueue(t.db, issueId)).toMatchObject([
+      { eligible: false, stageReview: { sameQuestionMarketIds: [late.id] } },
+    ]);
+    expect(await t.db.select().from(issueQuestionCandidates)).toEqual([]);
     expect(
       await t.db.transaction((tx) =>
         reviewGeneratedQuestion(tx, issueId, {

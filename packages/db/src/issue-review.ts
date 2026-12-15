@@ -2,7 +2,11 @@ import { isOfficialAnnouncementQuestion } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockIssue, readIssueQueue } from './issue-queue.js';
-import { rememberMatchingQuestions, stageAllowsDraft } from './issue-stages.js';
+import {
+  duplicatesOpenDraft,
+  rememberMatchingQuestions,
+  stageAllowsDraft,
+} from './issue-stages.js';
 import { issueDraftRuns, markets } from './schema/index.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -21,21 +25,30 @@ export async function reviewGeneratedQuestion(tx: Tx, issueId: string, question:
 }
 
 export async function issueBlocksOpening(tx: Tx, marketId: string) {
-  const [draft] = await tx
+  const [question] = await tx
     .select({
       issueId: issueDraftRuns.issueId,
       title: markets.title,
       yesCondition: markets.yesCondition,
       eventDeadline: markets.eventDeadline,
+      visibility: markets.visibility,
+      groupId: markets.groupId,
     })
-    .from(issueDraftRuns)
-    .innerJoin(markets, eq(markets.id, issueDraftRuns.marketId))
-    .where(eq(issueDraftRuns.marketId, marketId));
+    .from(markets)
+    .leftJoin(issueDraftRuns, eq(markets.id, issueDraftRuns.marketId))
+    .where(eq(markets.id, marketId));
+  if (!question) return false;
   // A manual opening can also change the answer to the duplicate check.
   // Take the issue lock first (also held by an immediate approval), then
   // serialize every opening before reading the trading set in a fresh statement.
-  if (draft) await lockIssue(tx, draft.issueId);
+  if (question.issueId) await lockIssue(tx, question.issueId);
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:generated-market-open'),0)`);
-  if (!draft) return false;
-  return (await reviewGeneratedQuestion(tx, draft.issueId, draft)) !== null;
+  if (!question.issueId) {
+    // Only the reverse case (live generated question, manual opening)
+    // belongs here. Leave comparisons between manual questions to review.
+    return (
+      question.visibility === 'public' && !question.groupId && duplicatesOpenDraft(tx, question)
+    );
+  }
+  return (await reviewGeneratedQuestion(tx, question.issueId, question)) !== null;
 }
