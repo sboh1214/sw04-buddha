@@ -1,5 +1,5 @@
-import { MARKET_MAKER_STAGE_SETTINGS, runsM15Rules } from '@buddha/shared';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { runsM15Rules } from '@buddha/shared';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { lockOrderHolders } from './contracts.js';
 import { ledgerHeldMarketIds } from './ledger-held-markets.js';
@@ -12,7 +12,7 @@ import {
 import { latestTrial } from './market-maker-trial-observation.js';
 import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
-import { readMarketMakerStageSettings } from './market-maker-settings.js';
+import { lockMarketMakerStageSettings } from './market-maker-settings.js';
 import { cancelOrder } from './order-cancel.js';
 import {
   adminActions,
@@ -22,24 +22,10 @@ import {
   marketMakerRuntime,
   marketMakerTrialObservations,
   markets,
-  releaseSettings,
 } from './schema/index.js';
 import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
-
-/** Keep all three required settings stable through commit. Missing rows cannot
- * authorize a trial even if a concurrent first decision inserts them later. */
-async function trialStageReady(tx: Tx) {
-  const keys = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => key);
-  const locked = await tx
-    .select({ key: releaseSettings.key })
-    .from(releaseSettings)
-    .where(inArray(releaseSettings.key, keys))
-    .orderBy(releaseSettings.key)
-    .for('share');
-  return locked.length === keys.length && (await readMarketMakerStageSettings(tx)).kind === 'ready';
-}
 
 /** #420. One current administrator approves one incident. No control
  * request is manufactured and no treasury or inventory value is reset. */
@@ -71,7 +57,11 @@ async function verifyTrialDecision(tx: Tx, input: Decision) {
     throw new MarketMakerControlError('stale');
   // A failure before retry exhaustion hides the incident key but does not advance its generation.
   if (runtime.state === 'error') throw new MarketMakerControlError('state');
-  if (!runsM15Rules(config) || config.trialCap === null || !(await trialStageReady(tx)))
+  if (
+    !runsM15Rules(config) ||
+    config.trialCap === null ||
+    (await lockMarketMakerStageSettings(tx)).kind !== 'ready'
+  )
     throw new MarketMakerControlError('settings');
   const risk = await readMarketMakerRiskSnapshot(tx, marketId);
   if (risk.kind !== 'ready') throw new MarketMakerControlError('assets');

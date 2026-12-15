@@ -5,6 +5,9 @@ import {
 } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { waitForLockWaiter } from './test/wait.js';
+import { prepareMarketMakerOpening } from './test/ledger.js';
+import { openScheduledMarket } from './market-open.js';
 import { sqlStateOf } from './error-message.js';
 import {
   applyMarketMakerControl,
@@ -19,12 +22,13 @@ import { adminActions, approvalRequests, marketMakerControls } from './schema/in
 import {
   createApprovalRequest,
   createOpenedMarket,
+  createScheduledMarket,
   createUser,
   setReleaseSetting,
 } from './test/factories.js';
 import { connectTestDb, hasTestDb, type TestDb } from './test/harness.js';
 import { checkOrderInvariants, openOrderIntake, placeTestOrder, tradeOnce } from './test/orders.js';
-import { clockTimestamp } from './tx-helpers.js';
+import { clockTimestamp, lockMarket } from './tx-helpers.js';
 
 describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
   let t: TestDb;
@@ -79,6 +83,34 @@ describe.skipIf(!hasTestDb())('one-admin maker operations (#422)', () => {
         }),
       ),
     );
+  it('serializes a scheduled opening with the stop even before the first order', async () => {
+    const { market } = await createScheduledMarket(t.db);
+    await prepareMarketMakerOpening(t.db, market.id);
+    let stop: ReturnType<typeof stopAll> | undefined;
+    await t.db.transaction(async (tx) => {
+      await lockMarket(tx, market.id);
+      expect(
+        await openScheduledMarket(tx, {
+          market,
+          now: await clockTimestamp(tx),
+          source: 'job',
+          actorId: null,
+        }),
+      ).toMatchObject({ opened: true });
+      stop = stopAll();
+      await Promise.race([
+        waitForLockWaiter(t.db.$client, 'global stop waits for opening'),
+        stop.then(() => {
+          throw new Error('stop committed before opening');
+        }),
+      ]);
+    });
+    await stop;
+    expect(await cycle(market.id)).toMatchObject({
+      outcome: 'waiting',
+      reason: 'risk_settings_missing',
+    });
+  });
   it('fences a standalone maker order during a global stop and afterwards on an empty market', async () => {
     const marketId = await opened();
     const risk = await readMarketMakerRiskSnapshot(t.db, marketId);

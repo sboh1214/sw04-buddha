@@ -442,7 +442,7 @@ function canSwitch(
   maker: AdminMarketMaker | undefined,
   action: SwitchAction,
   status: AdminMarket['status'],
-  operation: AdminMarketMaker['operation'],
+  operation: ObservedMakerOperation | undefined,
 ) {
   if (!maker?.config || !maker.runtime || maker.readiness.blockers.includes('ledger_hold'))
     return false;
@@ -451,6 +451,9 @@ function canSwitch(
   return (
     status === 'open' &&
     !maker.runtime.desiredEnabled &&
+    !maker.readiness.blockers.includes('market_not_open') &&
+    (!operation?.controlGeneration ||
+      operation.controlGeneration === maker.runtime.controlGeneration) &&
     maker.stageSettings.status === 'ready' &&
     !operation?.trialRequired &&
     !maker.operation?.trialRequired
@@ -475,7 +478,7 @@ function RequestDialog({
   const draft = controlDraft(base, action, form, operator);
   const changed =
     !current.data ||
-    (immediate && !canSwitch(current.data, action, status, operation)) ||
+    (immediate && (current.isError || !canSwitch(current.data, action, status, operation))) ||
     controlBaseChanged(current.data, {
       baseVersion: base.config!.version,
       baseControlGeneration: base.runtime!.controlGeneration,

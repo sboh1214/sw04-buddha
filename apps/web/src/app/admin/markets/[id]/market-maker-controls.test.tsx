@@ -83,6 +83,12 @@ describe('control dialog read and stale boundaries', () => {
     expect(switches(marketMaker, 'paused')).toEqual({ stop: true, resume: false });
     expect(switches(stopped, 'open')).toEqual({ stop: false, resume: true });
     expect(switches(stopped, 'paused')).toEqual(neither);
+    expect(switches({ ...stopped, readiness: { blockers: ['market_not_open'] } }, 'open')).toEqual(
+      neither,
+    );
+    expect(
+      switches({ ...marketMaker, readiness: { blockers: ['market_not_open'] } }, 'paused'),
+    ).toEqual({ stop: true, resume: false });
     expect(
       switches(
         { ...stopped, stageSettings: { ...stopped.stageSettings, status: 'undecided' } },
