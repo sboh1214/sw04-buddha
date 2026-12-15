@@ -1,5 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readCollectionSources, schema, type CollectionSource, type Db } from '@buddha/db';
+import {
+  readCollectionSources,
+  schema,
+  wireOrigin,
+  type CollectionSource,
+  type Db,
+} from '@buddha/db';
 import { normaliseLink } from '@buddha/shared';
 import {
   assertPublicAddress,
@@ -22,7 +28,11 @@ type Outcome = Pick<Run, 'id' | 'status' | 'failure' | 'createdAt'> & { itemIds:
 
 // A later classifier may consume the body in memory. Never return it to a job or put it in a
 // log. An old URL that now has different contents must not acquire a mismatched evidence body.
-export type UseEvidence = (item: Readonly<Item>, body: string) => Promise<void>;
+export type UseEvidence = (
+  item: Readonly<Item>,
+  body: string,
+  redirected: boolean,
+) => Promise<void>;
 
 const clean = (s: string) => s.normalize('NFC').replaceAll(/\s+/gu, ' ').trim();
 
@@ -60,7 +70,7 @@ function evidence(article: Article, source?: CollectionSource) {
     fingerprint: createHash('sha256').update(body).digest('hex'),
     publishedAt: article.publishedAt,
   } satisfies typeof collectedItems.$inferInsert;
-  return { row, title, body, location };
+  return { row: { ...row, wire: wireOrigin({ ...row, title }, body) }, title, body, location };
 }
 
 type Evidence = ReturnType<typeof evidence>;
@@ -112,7 +122,7 @@ async function read(input: SourceRequest | { link: string }) {
   if (hosts.size > 8) throw new CollectionError('too_large');
   const signal = AbortSignal.timeout(5_000);
   await Promise.all([...hosts.values()].map((url) => assertPublicAddress(url, signal)));
-  return unique;
+  return { batch: unique, redirected: document.redirectedFrom.length > 0 };
 }
 
 async function record(
@@ -166,8 +176,9 @@ async function collect(
       ? { id: randomUUID(), origin: 'source', sourceId: input.source.id }
       : { id: randomUUID(), origin: 'admin', sourceId: null };
   let batch: Map<string, Evidence>;
+  let redirected: boolean;
   try {
-    batch = await read(input);
+    ({ batch, redirected } = await read(input));
   } catch (error) {
     const reason = error instanceof CollectionError ? error.code : 'invalid_content';
     return record(db, target, 'failed', reason);
@@ -245,6 +256,7 @@ async function collect(
         await use(
           { ...found.row, title: found.title, id: item.id, collectedAt: saved.result.createdAt },
           found.body,
+          redirected,
         );
       } catch {
         // Collection already committed. The downstream consumer may quote the entire body.

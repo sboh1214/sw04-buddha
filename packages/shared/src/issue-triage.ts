@@ -1,0 +1,124 @@
+import * as z from 'zod';
+import { uuidSchema } from './api/uuid.js';
+import { approvalReasonSchema } from './approvals.js';
+import { INT4_MAX } from './constants.js';
+import { expectedAccountIdSchema } from './expected-account.js';
+import { storableInstantSchema } from './market-rules.js';
+import { jsonbTextProblem } from './release-settings.js';
+
+// The review queue shows the source evidence without the article body or model input.
+export const issueSummarySchema = z
+  .object({
+    id: z.uuid(),
+    title: z.string(),
+    grade: z.literal([1, 2, 3, 4]),
+    independent: z.int().nonnegative(),
+    reports: z.int().nonnegative(),
+    eligible: z.boolean(),
+    promoted: z.boolean(),
+    urgent: z.boolean(),
+    marketId: z.uuid().nullable(),
+    calendarEventId: z.uuid().nullable(),
+    latestAt: z.iso.datetime(),
+    evidence: z.array(
+      z.object({
+        id: z.uuid(),
+        title: z.string(),
+        url: z.string(),
+        sourceName: z.string(),
+        publishedAt: z.iso.datetime(),
+        collectedAt: z.iso.datetime(),
+        classification: z.string(),
+      }),
+    ),
+  })
+  .meta({ id: 'IssueSummary' });
+export type IssueSummary = z.infer<typeof issueSummarySchema>;
+
+export const ISSUE_PAGE_SIZE = 30;
+export const ISSUE_EVIDENCE_LIMIT = 20;
+
+/** Newest reports first. Keep the original article on screen and in promotion audits. */
+export function issuePageEvidence<T extends { id: string }>(
+  evidence: readonly T[],
+  leadItemId: string,
+): T[] {
+  const page = evidence.slice(0, ISSUE_EVIDENCE_LIMIT);
+  if (!page.some((item) => item.id === leadItemId)) {
+    const lead = evidence.find((item) => item.id === leadItemId);
+    if (lead) page.push(lead);
+  }
+  return page;
+}
+
+export const feedReviewSchema = z
+  .object({
+    id: z.int().positive(),
+    name: z.string(),
+    feedUrl: z.string(),
+    updatedAt: z.iso.datetime(),
+    approvalId: z.uuid().nullable(),
+  })
+  .meta({ id: 'FeedReview' });
+export type FeedReview = z.infer<typeof feedReviewSchema>;
+
+export const adminIssueQueueQuerySchema = z.object({
+  offset: z.coerce.number().int().min(0).max(INT4_MAX).default(0),
+});
+export type AdminIssueQueueQuery = z.infer<typeof adminIssueQueueQuerySchema>;
+
+export const adminIssueQueueSchema = z
+  .object({
+    issues: z.array(issueSummarySchema),
+    feeds: z.array(feedReviewSchema),
+    hasMore: z.boolean(),
+  })
+  .meta({ id: 'AdminIssueQueue' });
+export type AdminIssueQueue = z.infer<typeof adminIssueQueueSchema>;
+
+// Reasons enter both a decision row and the audit trail. Reject pasted URLs,
+// credentials and common contact details before either is stored.
+const reason = approvalReasonSchema
+  .refine((value) => jsonbTextProblem(value) === null)
+  .refine(
+    (value) =>
+      !/https?:\/\/|@|(?:key|token|secret|password)\s*[:=]|bearer\s+\S|01[016789][ -]?\d{3,4}[ -]?\d{4}/iu.test(
+        value,
+      ),
+    'omit links, credentials and contact details',
+  );
+
+export const promoteIssueBodySchema = z
+  .strictObject({
+    expectedAccountId: expectedAccountIdSchema,
+    expectedReports: z
+      .int()
+      .positive()
+      .describe('Total reports reviewed, including articles beyond the displayed evidence'),
+    reason,
+  })
+  .meta({ id: 'PromoteIssueBody' });
+export type PromoteIssueBody = z.infer<typeof promoteIssueBodySchema>;
+
+export const setFeedApprovalBodySchema = z
+  .strictObject({
+    expectedAccountId: expectedAccountIdSchema,
+    expectedUpdatedAt: storableInstantSchema.refine(
+      (value) => !/\.\d{4,}Z$/.test(value) && Number.isFinite(Date.parse(value)),
+      'use a UTC instant with at most millisecond precision',
+    ),
+    expectedApprovalId: uuidSchema.nullable(),
+    approved: z.boolean(),
+    vetted: z
+      .boolean()
+      .describe(
+        'Explicit privacy review confirmation. Required true for approval and false for revocation.',
+      ),
+    reason,
+  })
+  .refine(({ approved, vetted }) => vetted === approved, {
+    path: ['vetted'],
+    message: 'confirm the privacy review only when granting approval',
+  })
+  .meta({ id: 'SetFeedApprovalBody' });
+export type SetFeedApprovalBody = z.infer<typeof setFeedApprovalBodySchema>;

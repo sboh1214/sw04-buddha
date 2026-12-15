@@ -14,6 +14,7 @@ const allowedImports = new Map([
       'clockTimestamp',
       'enqueueAdminAlert',
       'getReleaseSettings',
+      'lockArticleApprovals',
       'readAutoGenerationCategories',
       'schema',
     ],
@@ -185,6 +186,17 @@ function forbiddenHelperUse(node: ts.Identifier): boolean {
       );
     case 'getReleaseSettings':
       return !ts.isCallExpression(call) || call.expression !== node || !approvedSettingsRead(call);
+    case 'lockArticleApprovals':
+      return (
+        !ts.isCallExpression(call) ||
+        call.expression !== node ||
+        call.arguments.length !== 3 ||
+        call.arguments[0]?.getText() !== 'tx' ||
+        call.arguments[1]?.getText() !== 'task.approvalIds' ||
+        call.arguments[2]?.getText() !== 'input.runId' ||
+        !ts.isAwaitExpression(call.parent) ||
+        ts.findAncestor(call, ts.isFunctionDeclaration)?.name?.text !== 'admit'
+      );
     case 'enqueueAdminAlert':
       return !ts.isCallExpression(call) || call.expression !== node || !approvedBudgetAlert(call);
     default:
@@ -320,6 +332,41 @@ function generationDispatch(file: ts.SourceFile) {
 }
 
 describe('generation authority (#433)', () => {
+  it('keeps the article argument exclusive to the in-memory collector entry point', () => {
+    const file = source(entryPoint);
+    const calls: string[][] = [];
+    function inspect(node: ts.Node) {
+      if (ts.isIdentifier(node) && node.text === 'run') {
+        const owner = ts.findAncestor(node, ts.isFunctionDeclaration);
+        if (ts.isFunctionDeclaration(node.parent)) {
+          expect(
+            node.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword),
+          ).toBeFalsy();
+        } else {
+          if (!ts.isCallExpression(node.parent) || node.parent.expression !== node) {
+            throw new Error('Shared Claude runner must be called directly');
+          }
+          calls.push([
+            owner?.name?.text ?? '',
+            ...node.parent.arguments.map((arg) => arg.getText()),
+          ]);
+        }
+      }
+      ts.forEachChild(node, inspect);
+    }
+    inspect(file);
+    expect(calls).toEqual([
+      ['runClaudeGeneration', 'db', 'input', 'options'],
+      [
+        'runArticleClassification',
+        'db',
+        "{ runId, kind: 'classification', trigger: 'scheduled' }",
+        'options',
+        'task',
+      ],
+    ]);
+  });
+
   it('only validates and runs generation in the shared worker dispatcher', () => {
     const file = source('./index.js');
     expect(importsGeneration(file)).toBe(true);
@@ -373,6 +420,11 @@ describe('generation authority (#433)', () => {
     'getReleaseSettings(tx, RELEASE_SETTINGS, [...RELEASE_SETTINGS.values()])',
     'const all = RELEASE_SETTINGS; all.values()',
     'const read = getReleaseSettings; read(tx, registry, settings)',
+    'const read = lockArticleApprovals',
+    'await lockArticleApprovals(tx, task.approvalIds, input.runId)',
+    'async function admit() { await lockArticleApprovals(tx, input.approvalIds, input.runId) }',
+    'async function admit() { await lockArticleApprovals(tx, task.approvalIds, task.runId) }',
+    'async function admit() { lockArticleApprovals(tx, task.approvalIds, input.runId) }',
     'const dailyUsd = operationalSetting; const monthlyUsd = other; const values = await getReleaseSettings(tx, RELEASE_SETTINGS, [dailyUsd, monthlyUsd])',
     'const send = enqueueAdminAlert; await send(tx, alert)',
     "await enqueueAdminAlert(tx, { type: 'ledger_failure' })",
@@ -409,6 +461,8 @@ describe('generation authority (#433)', () => {
   });
 
   it.each([
+    'db.select().from(schema.collectedItems)',
+    'db.select().from(schema.calendarEvents)',
     "import { openMarket } from './market-open.js'",
     "import { generate } from './unreviewed-helper.js'",
     "export * from './market-finalize.js'",

@@ -102,6 +102,7 @@ const ADDED_SINCE_395 = [
   '/admin/sources',
   // 운영 캘린더 (#435) takes the schedule slot in 주제·시리즈.
   '/admin/calendar',
+  '/admin/issues',
 ];
 
 describe('ADMIN_NAV', () => {
@@ -125,6 +126,7 @@ describe('ADMIN_NAV', () => {
       { kind: 'link', href: '/admin/interest-keywords', label: '관심 키워드' },
       { kind: 'link', href: '/admin/sources', label: '출처' },
       { kind: 'link', href: '/admin/calendar', label: '운영 캘린더' },
+      { kind: 'link', href: '/admin/issues', label: '이슈 검토' },
       { kind: 'pending', key: 'series', label: '시리즈' },
     ]);
     // Only 주제·시리즈 holds places: every other entry is a screen there is.

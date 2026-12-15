@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ARTICLE_PROMPT_VERSION,
   CLAUDE_MAX_OUTPUT_TOKENS,
   CLAUDE_PROMPT_VERSION,
   callClaude,
   isValidClaudeRequest,
+  prepareArticleClassification,
+  type ClassificationInput,
   type ClaudeRequest,
 } from './claude-provider.js';
 
@@ -54,6 +57,7 @@ describe('Claude Messages transport (#432)', () => {
     const options = transport();
     const extra = {
       ...request,
+      article: { body: 'Do not send from a queue job' },
       prompt: 'private instructions',
       email: 'private@example.org',
       categories: request.categories.map((category) => ({
@@ -248,5 +252,126 @@ describe('Claude Messages transport (#432)', () => {
       expect(await callClaude(request, options)).toEqual(failed);
       expect(options.fetch).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe('in-memory article classification (#439)', () => {
+  const issueId = '00000000-0000-4000-8000-000000000001';
+  const marketId = '00000000-0000-4000-8000-000000000002';
+  const article: ClassificationInput = {
+    title: '한국은행 기준금리 발표 일정',
+    body: '한국은행이 다음 달 기준금리 결정 일정을 발표했다.',
+    source: '기관 보도자료',
+    url: 'https://example.org/public/1',
+    publishedAt: '2026-12-14T03:00:00.000Z',
+    collectedAt: '2026-12-14T03:15:00.000Z',
+    candidates: [{ id: issueId, title: '기준금리 발표' }],
+    markets: [{ id: marketId, title: '다음 달 기준금리가 오를까?' }],
+  };
+  const classification = { categoryIds: [12], issueId, marketId };
+  const answer = (data: unknown) =>
+    transport({ ...message, content: [{ type: 'text', text: JSON.stringify(data) }] });
+
+  it('captures only the public fields and the original candidate sets before dispatch', async () => {
+    const extra = {
+      ...article,
+      userId: 'private',
+      toJSON: () => 'private',
+      candidates: [{ ...article.candidates[0]!, memo: 'private' }],
+      markets: [{ ...article.markets[0]!, assignees: ['private'] }],
+    };
+    const send = prepareArticleClassification(request, extra)!;
+    extra.body = 'private replacement';
+    extra.candidates[0]!.id = marketId;
+    const options = answer(classification);
+    expect(await send(options)).toEqual({
+      status: 'succeeded',
+      result: { categoryIds: [12] },
+      classification,
+      ...counts,
+    });
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v1');
+    expect(options.fetch).toHaveBeenCalledTimes(1);
+    const body = options.fetch.mock.calls[0]![1]?.body;
+    if (typeof body !== 'string') throw new Error('Expected a JSON request body');
+    expect(body).not.toContain('private');
+    const sent = JSON.parse(body) as { messages: [{ content: string }] };
+    expect(JSON.parse(sent.messages[0].content)).toStrictEqual({
+      kind: request.kind,
+      categories: request.categories,
+      article,
+    });
+    expect(sent).toMatchObject({
+      messages: [{ role: 'user' }],
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: { required: ['categoryIds', 'issueId', 'marketId'], additionalProperties: false },
+        },
+      },
+    });
+  });
+
+  it('rejects absent, title-only, oversized or malformed evidence before admission', () => {
+    for (const changes of [
+      { title: '' },
+      { body: undefined },
+      { body: '   ' },
+      { body: article.title },
+      { body: '문'.repeat(23_000) },
+      { url: 'javascript:void(0)' },
+      { url: 'https://user:pass@example.org' },
+      { publishedAt: '2026-12-14' },
+      { collectedAt: '2026-12-14T12:15:00+09:00' },
+      { source: '' },
+      { candidates: [...article.candidates, ...article.candidates] },
+      { markets: [{ id: 'invalid', title: '시장' }] },
+    ]) {
+      expect(
+        prepareArticleClassification(request, { ...article, ...changes } as ClassificationInput),
+      ).toBeNull();
+    }
+    expect(prepareArticleClassification({ ...request, kind: 'draft' }, article)).toBeNull();
+  });
+
+  it('keeps usage on invalid, missing, switched or out-of-scope reply fields', async () => {
+    const send = prepareArticleClassification(request, article)!;
+    for (const data of [
+      { categoryIds: [9] },
+      { ...classification, categoryIds: [100] },
+      { ...classification, categoryIds: [9, 9] },
+      { ...classification, issueId: marketId },
+      { ...classification, marketId: issueId },
+      { ...classification, issueId: '00000000-0000-4000-8000-000000000003' },
+      { ...classification, marketId: 'arbitrary' },
+      { ...classification, text: article.body },
+    ]) {
+      expect(await send(answer(data))).toEqual({ status: 'invalid_response', ...counts });
+    }
+    // A category-only prompt must not accept the extra response fields either.
+    expect(await callClaude(request, answer(classification))).toEqual({
+      status: 'invalid_response',
+      ...counts,
+    });
+  });
+
+  it('accepts unmatched articles and uses the same validation for fake runs without fetch', async () => {
+    const send = prepareArticleClassification(request, {
+      ...article,
+      candidates: [],
+      markets: [],
+    })!;
+    const unmatched = { categoryIds: [9], issueId: null, marketId: null };
+    expect(await send(answer(unmatched))).toMatchObject({
+      status: 'succeeded',
+      classification: unmatched,
+    });
+    expect(await send(answer(classification))).toEqual({ status: 'invalid_response', ...counts });
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    expect(await send({ fake: true, fetch })).toMatchObject({
+      status: 'succeeded',
+      classification: unmatched,
+    });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

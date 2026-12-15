@@ -6,17 +6,24 @@ import {
   createUser,
   hasTestDb,
   setReleaseSetting,
+  waitForLockWaiter,
   type TestDb,
 } from '@buddha/db/test';
 import { CLAUDE_GENERATION_SETTINGS as keys, type ClaudeGenerationJobData } from '@buddha/shared';
 import { MemoryObjectStorage } from '@buddha/storage';
 import { Queue, QueueEvents } from 'bullmq';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as provider from './claude-provider.js';
-import { claudeCostUsdE7, claudePeriods, runClaudeGeneration } from './claude-generation.js';
+import {
+  claudeCostUsdE7,
+  claudePeriods,
+  runArticleClassification,
+  runClaudeGeneration,
+  type ClassificationInput,
+} from './claude-generation.js';
 import { createProcessor } from './index.js';
 import { createWorker, enqueueClaudeGeneration } from '../queues.js';
 
@@ -26,6 +33,16 @@ const job = (
   kind: ClaudeGenerationJobData['kind'] = 'classification',
 ): ClaudeGenerationJobData => ({ runId: randomUUID(), kind, trigger: 'scheduled' });
 const fake = { fake: true };
+const article: ClassificationInput = {
+  title: '공개 일정',
+  url: 'https://example.org/article',
+  body: '공개 발표 일정을 다음 달로 조정했습니다.',
+  publishedAt: '2026-12-14T03:00:00.000Z',
+  collectedAt: '2026-12-14T03:15:00.000Z',
+  source: '공식 기관',
+  candidates: [{ id: randomUUID(), title: '같은 일정' }],
+  markets: [{ id: randomUUID(), title: '발표가 연기될까?' }],
+};
 
 it('prices both sides of a long Haiku call at its own tier and keeps one input token exact', () => {
   expect(claudeCostUsdE7(haiku, 1, 0)).toBe(1n);
@@ -85,6 +102,33 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
   const run = async (id: string) =>
     (await t.db.select().from(schema.claudeRuns).where(eq(schema.claudeRuns.id, id)))[0]!;
   const alerts = () => t.db.select().from(schema.adminAlerts);
+  async function approveSource() {
+    const feedUrl = 'https://example.org/' + randomUUID();
+    const [source] = await t.db
+      .insert(schema.allowedSources)
+      .values({
+        domain: 'example.org',
+        feedUrl,
+        enabled: true,
+        kind: 'official',
+        name: article.source,
+        method: 'api',
+        expectedIntervalMinutes: 60,
+        updatedAt: new Date(),
+      })
+      .returning();
+    const [approval] = await t.db
+      .insert(schema.sourceArticleApprovals)
+      .values({
+        sourceId: source!.id,
+        feedUrl,
+        sourceUpdatedAt: source!.updatedAt,
+        approvedBy: adminId,
+        reason: '공개 일정 전용',
+      })
+      .returning();
+    return approval!;
+  }
 
   it('records a disabled run for missing credentials or an undecided or unapproved control without a call', async () => {
     const call = vi.spyOn(provider, 'callClaude');
@@ -148,6 +192,161 @@ describe.skipIf(!hasTestDb())('Claude run admission, audit and spend (#432)', ()
         .where(eq(schema.claudeRuns.id, input.runId)),
     ).rejects.toThrow();
     await expect(t.db.delete(schema.claudeRuns)).rejects.toThrow();
+  });
+
+  it('returns article matches once and retains the validated IDs for recovery', async () => {
+    await configure();
+    const category = await eligible();
+    const ids = [(await approveSource()).id, (await approveSource()).id];
+    const runId = randomUUID();
+    const classification = {
+      categoryIds: [category.id],
+      issueId: article.candidates[0]!.id,
+      marketId: article.markets[0]!.id,
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        type: 'message',
+        role: 'assistant',
+        model: haiku,
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 200, output_tokens: 20 },
+        content: [{ type: 'text', text: JSON.stringify(classification) }],
+      }),
+    );
+    const options = { fake: false, apiKey: 'test-only' };
+    const input = structuredClone(article);
+    const pending = runArticleClassification(t.db, runId, options, input, ids);
+    input.body = 'later replacement';
+    input.candidates[0]!.id = randomUUID();
+    input.markets[0]!.title = 'later replacement';
+    expect(await pending).toEqual({
+      runId,
+      status: 'succeeded',
+      classification,
+    });
+    const message = vi.mocked(fetch).mock.calls[0]![1]?.body;
+    expect(message).toContain(article.body);
+    expect(message).not.toContain('later replacement');
+    for (const id of ids) expect(message).not.toContain(id);
+    const receipt = await run(runId);
+    expect(receipt).toMatchObject({
+      kind: 'classification',
+      trigger: 'scheduled',
+      promptVersion: 'article-v1',
+      articleApprovalId: ids[0],
+      matchedIssueId: classification.issueId,
+      matchedMarketId: classification.marketId,
+      model: haiku,
+      reservedUsdE7: 5_025_600n,
+      costUsdE7: 300n,
+    });
+    expect(receipt.result).toStrictEqual({ categoryIds: [category.id] });
+    expect(await runArticleClassification(t.db, runId, options, article, ids)).toEqual({
+      runId,
+      status: 'succeeded',
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips an absent body without cost and applies the existing cap before classification', async () => {
+    await configure(0.5);
+    await eligible();
+    const { id } = await approveSource();
+    const ids = [id, id];
+    const empty = randomUUID();
+    const blocked = randomUUID();
+    expect(
+      await runArticleClassification(t.db, empty, fake, { ...article, body: '' }, ids),
+    ).toEqual({
+      runId: empty,
+      status: 'invalid_input',
+    });
+    expect(await runArticleClassification(t.db, blocked, fake, article, ids)).toEqual({
+      runId: blocked,
+      status: 'budget_blocked',
+    });
+    for (const id of [empty, blocked]) {
+      expect(await run(id)).toMatchObject({
+        kind: 'classification',
+        promptVersion: 'article-v1',
+        result: null,
+        reservedUsdE7: 0n,
+        costUsdE7: 0n,
+      });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('requires current approval IDs for the article and every candidate before spending', async () => {
+    await configure();
+    await eligible();
+    const { id } = await approveSource();
+    const options = { fake: false, apiKey: 'test-only' };
+    for (const ids of [
+      [],
+      [id],
+      [id, id, id],
+      ['invalid', id],
+      [randomUUID(), id],
+      [id, randomUUID()],
+    ]) {
+      const runId = randomUUID();
+      expect(await runArticleClassification(t.db, runId, options, article, ids)).toEqual({
+        runId,
+        status: 'invalid_input',
+      });
+      expect(await run(runId)).toMatchObject({
+        promptVersion: 'article-v1',
+        costUsdE7: 0n,
+        reservedUsdE7: 0n,
+        result: null,
+      });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the original candidate approval after a revocation during the budget wait', async () => {
+    await configure();
+    await eligible();
+    const primary = await approveSource();
+    const candidate = await approveSource();
+    const ids = [primary.id, candidate.id];
+    const runId = randomUUID();
+    let pending!: ReturnType<typeof runArticleClassification>;
+    await t.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:claude-spend'), 0)`);
+      pending = runArticleClassification(
+        t.db,
+        runId,
+        { fake: false, apiKey: 'test-only' },
+        article,
+        ids,
+      );
+      ids[1] = primary.id;
+      await waitForLockWaiter(t.db.$client, 'article classification waits on the budget');
+      await tx
+        .update(schema.allowedSources)
+        .set({ enabled: false })
+        .where(eq(schema.allowedSources.id, candidate.sourceId));
+    });
+    expect(await pending).toEqual({ runId, status: 'invalid_input' });
+    expect(await run(runId)).toMatchObject({ reservedUsdE7: 0n, costUsdE7: 0n, result: null });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('cannot opt a category run into the article contract through extra job properties', async () => {
+    await configure();
+    await eligible();
+    const classify = vi.spyOn(provider, 'prepareArticleClassification');
+    const { id } = await approveSource();
+    const input = { ...job(), article, approvalIds: [id, id], promptVersion: 'article-v1' };
+    expect(await runClaudeGeneration(t.db, input, fake)).toEqual({
+      runId: input.runId,
+      status: 'succeeded',
+    });
+    expect((await run(input.runId)).promptVersion).toBe('category-v1');
+    expect(classify).not.toHaveBeenCalled();
   });
 
   it.each(['draft', 'weekly', 'validation'] as const)(

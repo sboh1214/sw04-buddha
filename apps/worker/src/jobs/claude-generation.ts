@@ -2,6 +2,7 @@ import {
   clockTimestamp,
   enqueueAdminAlert,
   getReleaseSettings,
+  lockArticleApprovals,
   readAutoGenerationCategories,
   schema,
   type Db,
@@ -12,20 +13,35 @@ import {
   type ClaudeGenerationJobData,
 } from '@buddha/shared';
 import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import * as z from 'zod';
 import {
+  ARTICLE_PROMPT_VERSION,
   callClaude,
+  classificationSchema,
   CLAUDE_MAX_OUTPUT_TOKENS,
   CLAUDE_PROMPT_VERSION,
   isValidClaudeRequest,
+  prepareArticleClassification,
+  type ClassificationInput,
+  type ClassificationResult,
   type ClaudeModel,
   type ClaudeReply,
   type ClaudeRequest,
 } from './claude-provider.js';
 
+export type { ClassificationInput } from './claude-provider.js';
+
 const runs = schema.claudeRuns;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Status = typeof runs.$inferSelect.status;
 type Options = { apiKey?: string | undefined; fake: boolean };
+// One approval for the article and one per candidate, even when a feed occurs twice.
+const articleTaskSchema = z
+  .object({ article: classificationSchema, approvalIds: z.array(z.uuid()) })
+  .refine(({ article, approvalIds }) => approvalIds.length === article.candidates.length + 1);
+// An invalid article task (null) must never fall back to a category-only job (undefined).
+type ArticleTask = z.infer<typeof articleTaskSchema> | null;
+type RunResult = { runId: string; status: Status; classification?: ClassificationResult };
 const USD_E7 = 10_000_000n;
 const centsToUnits = (usd: number) => BigInt(Math.round(usd * 100)) * (USD_E7 / 100n);
 
@@ -122,7 +138,15 @@ async function admit(
   tx: Tx,
   input: ClaudeGenerationJobData,
   options: Options,
-): Promise<{ status: Status } | { request: ClaudeRequest; budget: Budget }> {
+  task?: ArticleTask,
+): Promise<
+  | { status: Status }
+  | {
+      model: ClaudeModel;
+      send: (options: Options) => Promise<ClaudeReply>;
+      budget: Budget;
+    }
+> {
   await lockBudget(tx);
   const [previous] = await tx
     .select({ status: runs.status })
@@ -144,7 +168,7 @@ async function admit(
     trigger: input.trigger,
     model: chosen,
     fake: options.fake,
-    promptVersion: CLAUDE_PROMPT_VERSION,
+    promptVersion: task === undefined ? CLAUDE_PROMPT_VERSION : ARTICLE_PROMPT_VERSION,
     startedAt: at,
   };
   async function skip(
@@ -167,11 +191,21 @@ async function admit(
   )
     return skip('disabled');
 
+  // Revocation while waiting on the spend lock must stop dispatch. Hold the sources
+  // through reservation, never across the provider call.
+  if (task === null || (task && !(await lockArticleApprovals(tx, task.approvalIds, input.runId))))
+    return skip('invalid_input');
+
   // No article body, free text, member or operator attributes enter a job or a run record.
   const categories = (await readAutoGenerationCategories(tx)).map(({ id, slug }) => ({ id, slug }));
   if (!categories.length) return skip('no_categories');
   const request: ClaudeRequest = { kind: input.kind, model: chosen, categories };
-  if (!isValidClaudeRequest(request)) return skip('invalid_input');
+  const send = task
+    ? prepareArticleClassification(request, task.article)
+    : isValidClaudeRequest(request)
+      ? (options: Options) => callClaude(request, options)
+      : null;
+  if (!send) return skip('invalid_input');
 
   const budget: Budget = {
     at,
@@ -183,7 +217,7 @@ async function admit(
   const reservedUsdE7 = claudeCostUsdE7(chosen, 1_000_000, CLAUDE_MAX_OUTPUT_TOKENS);
   if (await checkBudget(tx, budget, reservedUsdE7)) return skip('budget_blocked');
   await tx.insert(runs).values({ ...base, status: 'running', reservedUsdE7 });
-  return { request, budget };
+  return { model: chosen, send, budget };
 }
 
 /** One logical run per UUID, across all worker replicas. Redis sees only an id and a status. */
@@ -192,14 +226,38 @@ export async function runClaudeGeneration(
   input: ClaudeGenerationJobData,
   options: Options,
 ): Promise<{ runId: string; status: Status }> {
+  const { runId, status } = await run(db, input, options);
+  return { runId, status };
+}
+
+/** Only the collector supplies this separately approved, in-memory task. Replayed run IDs
+ * return their prior status without reconstructing any suggestions from persisted data. */
+export function runArticleClassification(
+  db: Db,
+  runId: string,
+  options: Options,
+  article: ClassificationInput,
+  approvalIds: readonly string[],
+): Promise<RunResult> {
+  // Project and copy the complete approved input before the first asynchronous wait.
+  const task = articleTaskSchema.safeParse({ article, approvalIds }).data ?? null;
+  return run(db, { runId, kind: 'classification', trigger: 'scheduled' }, options, task);
+}
+
+async function run(
+  db: Db,
+  input: ClaudeGenerationJobData,
+  options: Options,
+  task?: ArticleTask,
+): Promise<RunResult> {
   const { runId } = input;
-  const decision = await db.transaction((tx) => admit(tx, input, options));
+  const decision = await db.transaction((tx) => admit(tx, input, options, task));
   if ('status' in decision) return { runId, status: decision.status };
-  const { request, budget } = decision;
+  const { model, send, budget } = decision;
   // No transaction, lock or DB connection is held across a network call.
   let reply: ClaudeReply;
   try {
-    reply = await callClaude(request, options);
+    reply = await send(options);
   } catch {
     reply = { status: 'provider_error' };
   }
@@ -209,15 +267,23 @@ export async function runClaudeGeneration(
       : {
           inputTokens: reply.inputTokens,
           outputTokens: reply.outputTokens,
-          costUsdE7: claudeCostUsdE7(request.model, reply.inputTokens, reply.outputTokens),
-          result: reply.status === 'succeeded' ? reply.result : null,
+          costUsdE7: claudeCostUsdE7(model, reply.inputTokens, reply.outputTokens),
+          result: reply.status === 'succeeded' ? { categoryIds: reply.result.categoryIds } : null,
         };
   const status = reply.status;
+  const matches =
+    task && reply.status === 'succeeded' && reply.classification
+      ? {
+          articleApprovalId: task.approvalIds[0]!,
+          matchedIssueId: reply.classification.issueId,
+          matchedMarketId: reply.classification.marketId,
+        }
+      : {};
   await db.transaction(async (tx) => {
     await lockBudget(tx);
     await tx
       .update(runs)
-      .set({ ...usage, status, finishedAt: await clockTimestamp(tx) })
+      .set({ ...usage, ...matches, status, finishedAt: await clockTimestamp(tx) })
       .where(eq(runs.id, runId));
     // The charge belongs to the original period. Other work may have been admitted under a
     // new cap while the provider was answering, so alert against the current approved caps.
@@ -234,5 +300,8 @@ export async function runClaudeGeneration(
       0n,
     );
   });
+  if (task && reply.status === 'succeeded' && reply.classification) {
+    return { runId, status, classification: reply.classification };
+  }
   return { runId, status };
 }

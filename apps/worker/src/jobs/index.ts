@@ -402,7 +402,12 @@ export function createProcessor({ generation, ...context }: JobContext): Process
       }
       try {
         const { status, mode, succeeded, failed, disabled, matchedItems } =
-          await runScheduledCollection(context.db, scheduledAt, context.collectionDrain);
+          await runScheduledCollection(
+            context.db,
+            scheduledAt,
+            context.collectionDrain,
+            generation,
+          );
         return { status, mode, succeeded, failed, disabled, matchedItems };
       } catch {
         // Never let a request URL or source data reach Redis or the failed-job logger.

@@ -5,6 +5,7 @@ import {
   integer,
   pgTable,
   primaryKey,
+  text,
   unique,
   uuid,
   varchar,
@@ -69,6 +70,8 @@ export const collectedItems = pgTable(
     title: varchar({ length: 300 }).notNull(),
     excerpt: varchar({ length: 160 }).notNull(),
     fingerprint: varchar({ length: 64 }).notNull(),
+    // A credit after the excerpt still identifies a reprint the next morning.
+    wire: text(),
     publishedAt: timestampTz().notNull(),
     collectedAt: timestampTz().notNull().defaultNow(),
   },
@@ -76,6 +79,7 @@ export const collectedItems = pgTable(
     unique('collected_items_canonical_url_key').on(t.canonicalUrl),
     index('collected_items_source_idx').on(t.sourceId, desc(t.collectedAt)),
     index('collected_items_fingerprint_idx').on(t.fingerprint),
+    index('collected_items_published_idx').on(t.publishedAt),
     check(
       'collected_items_source_check',
       sql`(${t.sourceKind} = 'admin' AND ${t.sourceId} IS NULL AND ${t.sourceName} = '관리자 입력')
