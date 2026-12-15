@@ -499,6 +499,7 @@ describe.skipIf(!hasTestInfra)('/api/v1 writing restriction (integration)', () =
         );
       expect(urls).toEqual(
         expect.arrayContaining([
+          `/markets/${market.id}/book`,
           `/posts/${post.id}`,
           `/comments/${comment.id}/replies`,
           `/notices/${notice.id}`,
@@ -510,7 +511,21 @@ describe.skipIf(!hasTestInfra)('/api/v1 writing restriction (integration)', () =
       // What moves with the clock alone: the health's uptime and probes, a price series' window
       // and its server instant (`asOf`, #64).
       const VOLATILE = new Set(['uptimeSeconds', 'checks', 'from', 'to', 'points', 'asOf']);
-      const stable = (body: string): string => {
+      const stable = (url: string, res: Res): string => {
+        // #431: validate the book's DB read window, then compare every other field verbatim.
+        if (url === `/markets/${market.id}/book`) {
+          expect(res.statusCode).toBe(200);
+          const answer = res.json<{ data: { readStartedAt: string; asOf: string } }>();
+          const { readStartedAt, asOf } = answer.data;
+          expect(new Date(readStartedAt).toISOString()).toBe(readStartedAt);
+          expect(new Date(asOf).toISOString()).toBe(asOf);
+          expect(Date.parse(readStartedAt)).toBeLessThanOrEqual(Date.parse(asOf));
+          return JSON.stringify({
+            ...answer,
+            data: { ...answer.data, readStartedAt: '<start>', asOf: '<end>' },
+          });
+        }
+        const { body } = res;
         try {
           return JSON.stringify(JSON.parse(body), (key, value: unknown) =>
             VOLATILE.has(key) ? undefined : value,
@@ -529,7 +544,7 @@ describe.skipIf(!hasTestInfra)('/api/v1 writing restriction (integration)', () =
         for (const url of urls) {
           for (const [label, who] of readers) {
             const res = await read(url, who);
-            out.push(`${label} ${url} ${String(res.statusCode)} ${stable(res.body)}`);
+            out.push(`${label} ${url} ${String(res.statusCode)} ${stable(url, res)}`);
           }
         }
         return out;
