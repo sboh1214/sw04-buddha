@@ -85,6 +85,10 @@ export const reconciliationHolds = pgTable(
     uniqueIndex('reconciliation_holds_target_active_uidx')
       .on(t.targetKey)
       .where(sql`${t.recoveredAt} IS NULL`),
+    // A resolved hold remains part of a maker trial's incident history.
+    index('reconciliation_holds_market_id_idx')
+      .on(t.marketId)
+      .where(sql`${t.marketId} IS NOT NULL`),
     check(
       'reconciliation_holds_target_check',
       sql`(${t.scope} = 'market' AND ${t.marketId} IS NOT NULL AND ${t.userId} IS NULL) OR (${t.scope} = 'account' AND ${t.marketId} IS NULL AND ${t.userId} IS NOT NULL)`,
