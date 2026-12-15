@@ -47,6 +47,7 @@ import {
 } from '@/lib/order-reasons';
 import { OrderSheetLiquidityHint } from './order-book';
 import { OrderConfirm } from './order-confirm';
+import { OrderConnectionWarning } from './order-connection-warning';
 import { useOrderPanel } from './order-panel-provider';
 import { OrderOutcome } from './order-result';
 
@@ -132,25 +133,8 @@ export function OrderPanel({ place }: { place: 'column' | 'sheet' }) {
         </Alert.Root>
       )}
       <AccountLine id={accountLineId(place)} />
-      {!panel.connected && step.name !== 'result' && step.name !== 'failed' && (
-        <Alert.Root
-          status="warning"
-          role="status"
-          id={`order-disconnected-${place}`}
-          data-testid="order-disconnected"
-        >
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>
-              {step.name === 'submitting' || step.name === 'recovering'
-                ? copy.orderPendingDisconnected
-                : copy.orderDisconnected}
-            </Alert.Description>
-            <Text fontSize="sm" data-testid="order-last-update">
-              {copy.orderLastBookUpdate} {panel.lastBookUpdate ?? copy.orderNoBookUpdate}
-            </Text>
-          </Alert.Content>
-        </Alert.Root>
+      {step.name !== 'confirm' && step.name !== 'result' && step.name !== 'failed' && (
+        <OrderConnectionWarning place={place} />
       )}
       {restoredShown && (
         <Alert.Root
