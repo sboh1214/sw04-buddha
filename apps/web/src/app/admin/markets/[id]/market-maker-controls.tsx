@@ -22,7 +22,9 @@ import { useHeldForOperator, useOperatorId } from '@/hooks/use-operator';
 import { useSessionChanged } from '@/hooks/use-session-changed';
 import {
   CONTROL_KEY,
+  MakerControlOffline,
   applyControlWrite,
+  immediateMakerWrite,
   useMarketMakerControl,
   useMarketMakerControlHistory,
   useMarketMakerControlRequests,
@@ -175,8 +177,9 @@ export function controlWriteOptions<T extends ControlResult>(
   directAction?: TrialAction | SwitchAction,
 ): MutationOptions<T, unknown, string> {
   return {
-    mutationFn: send,
-    retry: false,
+    ...(directAction === 'stop' || directAction === 'resume'
+      ? immediateMakerWrite(send)
+      : { mutationFn: send, retry: false }),
     onMutate: () => setRefusal(null),
     onSuccess: async (fresh, by) => {
       // A late response belonging to the old screen never enters the next operator's cache.
@@ -198,6 +201,7 @@ export function controlWriteOptions<T extends ControlResult>(
     },
     onError: (error, by) => {
       if (client.getQueryData<{ id: string }>(ME_QUERY_KEY)?.id !== by) return;
+      if (error instanceof MakerControlOffline) return setRefusal(copy.makerControlOffline);
       sessionChanged(error);
       const failure = controlFailure(error);
       if (failure.close) {

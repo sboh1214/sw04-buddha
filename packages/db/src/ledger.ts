@@ -536,3 +536,28 @@ async function moveBetweenBuckets(
   if (!row) throw new Error(`ledger account ${accountId} has no balance row`);
   return row;
 }
+
+/** #422. Release the complete bid books of one maker. The caller has locked
+ * these accounts in order. This moves only the computed lock, never total Coin. */
+export async function releaseMakerBidLocks(
+  tx: Tx,
+  ownerId: string,
+  amounts: ReadonlyMap<string, bigint>,
+  at: Date,
+): Promise<void> {
+  if (!amounts.size) return;
+  const releases = Array.from(amounts, ([id, amount]) => {
+    assertLockAmount('A release', amount);
+    return { id, amount: amount.toString() };
+  });
+  const result = await tx.execute(sql`
+    UPDATE balances b
+    SET locked_coin = b.locked_coin - x.amount,
+        available_coin = b.available_coin + x.amount,
+        updated_at = ${at.toISOString()}::timestamptz
+    FROM jsonb_to_recordset(${JSON.stringify(releases)}::jsonb) x(id uuid, amount bigint)
+    JOIN ledger_accounts a ON a.market_id=x.id AND a.kind='market_maker_funds'
+    WHERE b.account_id=a.id AND a.owner_id=${ownerId} AND b.locked_coin=x.amount`);
+  if (result.rowCount !== amounts.size)
+    throw new LedgerEntryError('refused', 'Maker Coin locks disagree with the live bids');
+}

@@ -1,6 +1,7 @@
 import {
   MARKET_MAKER_CONTROL_KIND,
   MARKET_MAKER_OPERATION_KIND,
+  MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   approvalReasonSchema,
   MAX_COIN_AMOUNT,
@@ -21,13 +22,7 @@ import { readMarketMakerRiskSnapshot } from './market-maker-risk.js';
 import { readMarketMakerRuntime } from './market-maker-runtime.js';
 import { readMarketMakerStageSettings } from './market-maker-settings.js';
 import { readAdminTreasurySnapshot } from './treasury-snapshot.js';
-import { marketMakerAccountId } from './account-types.js';
-import {
-  cancelledMarketIds,
-  cancelLockedOrders,
-  lockAccountOrders,
-  cancelOrder,
-} from './order-cancel.js';
+import { cancelOrder, prepareMakerOrderStop } from './order-cancel.js';
 import { checkMarketMakerBudget } from './market-maker-budget.js';
 import {
   adminActions,
@@ -168,6 +163,20 @@ export async function lockMarketMakerControl(
   payload: MarketMakerControlPayload,
 ) {
   const current = await context(tx, marketId, payload);
+  if (payload.change.action === 'resume') {
+    // A stopped bot can have no orders for the global stop to lock. Hold the
+    // three stage rows in key order through execution, as trial approval does.
+    // A missing row cannot become a valid unlocked input during the read.
+    const keys = MARKET_MAKER_STAGE_SETTINGS.map(({ key }) => key);
+    const locked = await tx
+      .select({ key: releaseSettings.key })
+      .from(releaseSettings)
+      .where(inArray(releaseSettings.key, keys))
+      .orderBy(releaseSettings.key)
+      .for('share');
+    if (locked.length !== keys.length || (await readMarketMakerStageSettings(tx)).kind !== 'ready')
+      refuse('settings');
+  }
   const collateral = await findLedgerAccount(tx, { kind: 'market_collateral', marketId });
   const refs = [
     { kind: 'market_maker_funds' as const, marketId },
@@ -191,11 +200,6 @@ export async function lockMarketMakerControl(
     sql`SELECT market_maker_control_assets_valid(${marketId}::uuid) AS valid`,
   );
   if (!rows[0]?.valid) refuse('assets');
-  if (
-    payload.change.action === 'resume' &&
-    (await readMarketMakerStageSettings(tx)).kind !== 'ready'
-  )
-    refuse('settings');
   if (payload.change.action === 'increase') {
     const treasury = await readAdminTreasurySnapshot(tx);
     if (treasury.status !== 'ready' || treasury.availableCoin === null) return refuse('treasury');
@@ -382,8 +386,7 @@ export async function stopAllMarketMakerOrders(
 ) {
   const checked = approvalReasonSchema.parse(reason);
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('buddha:bot_supply'), 1)`);
-  const owner = await marketMakerAccountId(tx);
-  const locked = owner ? await lockAccountOrders(tx, owner) : null;
+  const endOrders = await prepareMakerOrderStop(tx);
   await assertMarketMakerControlAdmin(tx, adminId);
   await stop();
   const [stage] = await tx
@@ -393,11 +396,7 @@ export async function stopAllMarketMakerOrders(
     .for('share');
   if (stage && stage.status !== 'undecided') return refuse('settings');
   const performedAt = await clockTimestamp(tx);
-  const batch = locked
-    ? await cancelLockedOrders(tx, locked, { at: performedAt, reason: 'by_owner' })
-    : null;
-  const changedMarketIds = batch ? cancelledMarketIds(batch) : [];
-  const heldMarkets = new Set(batch?.held.map(({ marketId }) => marketId)).size;
+  const { changedMarketIds, heldMarkets, cancelledOrders } = await endOrders(performedAt);
   const refreshes: { marketId: string; generation: bigint }[] = [];
   if (changedMarketIds.length) {
     refreshes.push(
@@ -416,18 +415,16 @@ export async function stopAllMarketMakerOrders(
   }
   const counts = {
     stoppedMarkets: changedMarketIds.length,
-    cancelledOrders: batch?.cancelled.length ?? 0,
+    cancelledOrders,
     heldMarkets,
   };
-  await tx
-    .insert(adminActions)
-    .values({
-      adminId,
-      type: 'market_maker_stop_all',
-      targetType: 'release_setting',
-      targetId: MARKET_MAKER_HALT_AT_BP_SETTING.key,
-      payload: { reason: checked, ...counts },
-      createdAt: performedAt,
-    });
+  await tx.insert(adminActions).values({
+    adminId,
+    type: 'market_maker_stop_all',
+    targetType: 'release_setting',
+    targetId: MARKET_MAKER_HALT_AT_BP_SETTING.key,
+    payload: { reason: checked, ...counts },
+    createdAt: performedAt,
+  });
   return { ...counts, changedMarketIds, performedAt, refreshes };
 }

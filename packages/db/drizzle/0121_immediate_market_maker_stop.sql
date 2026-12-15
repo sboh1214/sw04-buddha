@@ -128,3 +128,9 @@ $$;
 CREATE CONSTRAINT TRIGGER approval_market_maker_operation_link AFTER UPDATE ON approval_requests
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN(NEW.kind='market_maker_operation' AND NEW.status='approved')
   EXECUTE FUNCTION approval_market_maker_control_link();
+--> statement-breakpoint
+-- The decision UPDATE has its own xmin. Also require execution in the
+-- original INSERT transaction so an immediate switch can never wait pending.
+CREATE CONSTRAINT TRIGGER approval_market_maker_operation_insert_link AFTER INSERT ON approval_requests
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN(NEW.kind='market_maker_operation')
+  EXECUTE FUNCTION approval_market_maker_control_link();

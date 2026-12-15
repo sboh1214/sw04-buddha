@@ -5,6 +5,7 @@ import {
   runMarketMakerCycle,
   recordMarketMakerRun,
   requestMarketMakerRefresh,
+  sqlStateOf,
 } from '@buddha/db';
 import {
   completeOnboarding,
@@ -24,6 +25,7 @@ import {
 import {
   adminMarketMakerSchema,
   MARKET_MAKER_OPERATION_KIND,
+  MARKET_MAKER_STAGE_SETTINGS,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS,
   marketMakerControlWriteSchema,
   type MarketMakerControlChange,
@@ -42,6 +44,8 @@ import {
 import { AdminGuard } from '../auth/admin.guard.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
 import { hasTestInfra } from '../test/setup-env.js';
+import { waitForLockWaiter } from '../test/wait.js';
+import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 import { MarketJobs } from '../jobs/market-jobs.service.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { AdminMarketMakerService } from './market-maker.service.js';
@@ -172,6 +176,69 @@ describe.skipIf(!hasTestInfra)('market maker controls (integration)', () => {
         .from(schema.orders)
         .where(eq(schema.orders.marketId, marketId))
         .orderBy(schema.orders.id);
+
+    it('waits for a concurrent global halt on an empty book and refuses resume without a partial approval', async () => {
+      const stopped = await switchMaker(stop);
+      expect(stopped.statusCode, stopped.body).toBe(200);
+      expect(await orders()).toEqual([]);
+      const inspector = await t.db.$client.connect();
+      try {
+        // With no quotes this market has no lock in the global cancellation pass.
+        const { pending } = await t.db.transaction(async (tx) => {
+          await t.app
+            .get(ReleaseSettingsService)
+            .stopMarketMakerSupply(tx, decider.id, 'GLOBAL_HALT');
+          const pending = switchMaker({
+            ...stop,
+            baseControlGeneration: '2',
+            change: { action: 'resume' },
+          }).then((result) => result);
+          await waitForLockWaiter(inspector, 'resume behind the global halt setting');
+          return { pending };
+        });
+        const result = await pending;
+        expect(result.statusCode, result.body).toBe(409);
+        expect(result.json()).toMatchObject({
+          error: { code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED', details: { reason: 'settings' } },
+        });
+      } finally {
+        inspector.release();
+      }
+      expect(await switches()).toHaveLength(1);
+      expect(await audits()).toHaveLength(2);
+      expect(await t.db.select().from(schema.marketMakerControls)).toMatchObject([
+        { action: 'stop' },
+      ]);
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(bookSpy).not.toHaveBeenCalled();
+    });
+
+    it('holds each stage row through the final response read when resume wins', async () => {
+      const stopped = await switchMaker(stop);
+      expect(stopped.statusCode, stopped.body).toBe(200);
+      const service = t.app.get(AdminMarketMakerService);
+      const read = service.readIn.bind(service);
+      const snapshot = vi.spyOn(service, 'readIn').mockImplementationOnce(async (...args) => {
+        const value = await read(...args);
+        for (const { key } of MARKET_MAKER_STAGE_SETTINGS) {
+          await expect(
+            t.db
+              .select({ key: schema.releaseSettings.key })
+              .from(schema.releaseSettings)
+              .where(eq(schema.releaseSettings.key, key))
+              .for('update', { noWait: true }),
+          ).rejects.toSatisfy((error: unknown) => sqlStateOf(error) === '55P03');
+        }
+        return value;
+      });
+      const result = await switchMaker({
+        ...stop,
+        baseControlGeneration: '2',
+        change: { action: 'resume' },
+      });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(snapshot).toHaveBeenCalledOnce();
+    });
 
     it('lets the only admin stop and resume once, retaining human orders and publishing only committed changes', async () => {
       await t.db

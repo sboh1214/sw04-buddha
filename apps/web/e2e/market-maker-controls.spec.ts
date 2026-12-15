@@ -367,6 +367,10 @@ test('전체 봇 끄기는 사유와 확인이 필요하며 원장 보류로 남
   await open.click();
   await expect(dialog).toContainText(copy.makerStopAllEffect);
   await expect(dialog).toContainText(copy.makerStopAllPolicy);
+  await expect(dialog).toContainText('이미 개장한 시장의 거래와 회원 주문은 그대로 유지됩니다');
+  await expect(dialog).toContainText(
+    '다른 관리자의 승인을 받을 때까지 예정된 시장은 개장할 수 없고',
+  );
   await expect(confirm).toBeDisabled();
   await reason.fill('임시 사유');
   await dialog.getByTestId('maker-stop-all-dialog-cancel').click();
