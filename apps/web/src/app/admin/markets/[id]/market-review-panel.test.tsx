@@ -714,28 +714,38 @@ describe('공개 보류와 결과 선공개 의심 보류 (#406, ADR-0228)', () 
     }
   });
 
-  it('shows the issue review required by the v2 check on both admin screens (#442)', () => {
-    const held = withReadiness(scheduled, {
-      hold: {
-        reasons: ['issue_review_required'],
-        checkedAt: '2026-11-15T00:00:00.000Z',
-        recheckVersion: 2,
-        requiredCoin: null,
-        availableCoin: null,
-      },
-    });
-    for (const html of [
-      draw(held, THIRD, NOW),
-      renderWithQueries(<MarketReviewScreenCard market={held} readAt={NOW} />),
-    ]) {
-      expect(byTestId(html, 'market-open-hold-text')?.text).toContain(
-        copy.openHoldIssueReviewRequired,
-      );
-      expect(byTestId(html, 'market-open-hold-note')?.text).toBe(copy.adminOpenHoldIssueReviewNote);
-      expect(byTestId(html, 'market-open-hold-rows')?.text).toContain('v2');
-      expect(byTestId(html, 'market-known-result-hold')).toBeUndefined();
-    }
-  });
+  it.each([
+    [
+      'issue_review_required',
+      2,
+      copy.openHoldIssueReviewRequired,
+      copy.adminOpenHoldIssueReviewNote,
+    ],
+    ['market_count_limit', 3, '시장 수 한도', copy.adminOpenHoldNote],
+    ['allocation_limit', 3, '배정 총액 한도', copy.adminOpenHoldNote],
+  ] as const)(
+    'shows %s and its recorded check version on both admin screens (#442, #413)',
+    (reason, version, label, note) => {
+      const held = withReadiness(scheduled, {
+        hold: {
+          reasons: [reason],
+          checkedAt: '2026-11-15T00:00:00.000Z',
+          recheckVersion: version,
+          requiredCoin: null,
+          availableCoin: null,
+        },
+      });
+      for (const html of [
+        draw(held, THIRD, NOW),
+        renderWithQueries(<MarketReviewScreenCard market={held} readAt={NOW} />),
+      ]) {
+        expect(byTestId(html, 'market-open-hold-text')?.text).toContain(label);
+        expect(byTestId(html, 'market-open-hold-note')?.text).toBe(note);
+        expect(byTestId(html, 'market-open-hold-rows')?.text).toContain('v' + String(version));
+        expect(byTestId(html, 'market-known-result-hold')).toBeUndefined();
+      }
+    },
+  );
 
   it('sends a market no scan opens back to a draft, whatever else holds it (#406 review)', () => {
     for (const reasons of [

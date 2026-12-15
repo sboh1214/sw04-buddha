@@ -241,6 +241,14 @@ describe('the per-market refusal', () => {
     expect(seedOpeningApproveResultSchema.parse(result)).toEqual(result);
   });
 
+  it.each(['market_count_limit', 'allocation_limit'])(
+    'keeps %s as a wait after successful seed approval (#413)',
+    (waitReason) => {
+      const result = { marketId: uuid(1), outcome: 'scheduled', waitReason, error: null };
+      expect(seedOpeningApproveResultSchema.parse(result)).toEqual(result);
+    },
+  );
+
   it('carries every missing open item of an OPEN_ITEMS_MISSING, and none for another code', () => {
     const missing = {
       code: 'OPEN_ITEMS_MISSING',

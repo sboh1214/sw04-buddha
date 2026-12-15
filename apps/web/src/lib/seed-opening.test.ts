@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import {
   MARKET_LIQUIDITY_DEFAULT_SETTINGS,
+  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
+  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   SEED_OPENING_NOT_IN_BATCH,
@@ -25,7 +27,7 @@ import {
   SEED_OPENING_READINESS_KEYS,
   SEED_OPENING_SHOWN_STATES,
   SEED_OPENING_STATE_LABEL,
-  SEED_OPENING_TREASURY_RESERVE_COIN,
+  seedOpeningReserve,
   approveEndToast,
   approveResultsLeft,
   chunk,
@@ -114,9 +116,21 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
   });
 
   it('sums the treasury the approval needs: the budgets and the 예비분 after them', () => {
-    expect(SEED_OPENING_TREASURY_RESERVE_COIN).toBe(4_000n);
-    expect(requiredTreasury(472, 10_000n)).toBe(4_724_000n);
-    expect(requiredTreasury(0, 10_000n)).toBe(0n);
+    const demo = seedOpeningReserve(false, []);
+    expect(demo).toBe(4_000n);
+    expect(requiredTreasury(472, 10_000n, demo)).toBe(4_724_000n);
+    expect(requiredTreasury(0, 10_000n, demo)).toBe(0n);
+    expect(seedOpeningReserve(false, undefined)).toBe(10_000n);
+    expect(requiredTreasury(1, 40_000n, seedOpeningReserve(true, []))).toBe(50_000n);
+    for (const { key } of [
+      MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
+      MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
+    ]) {
+      expect(seedOpeningReserve(false, [{ key, status: 'undecided' }])).toBe(demo);
+      for (const status of ['test', 'proposal', 'approved'] as const) {
+        expect(seedOpeningReserve(false, [{ key, status }])).toBe(10_000n);
+      }
+    }
   });
 
   describe('the prepare form', () => {
@@ -712,6 +726,8 @@ describe('시드 시장 일괄 개장 (ADR-0213)', () => {
     it('says why an approved market waits: before its open, its job not run, or the last attempt', () => {
       expect(seedOpeningWaitText('not_due')).toBe(copy.adminSeedOpeningWaitNotDue);
       expect(seedOpeningWaitText('pending')).toBe(copy.adminSeedOpeningWaitPending);
+      expect(seedOpeningWaitText('market_count_limit')).toBe('시장 수 한도');
+      expect(seedOpeningWaitText('allocation_limit')).toBe('배정 총액 한도');
       expect(seedOpeningWaitText('treasury_insufficient')).toBe(
         copy.marketMakerTreasuryInsufficient,
       );

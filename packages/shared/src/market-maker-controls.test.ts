@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { requestMarketMakerControlBodySchema } from './market-maker-controls.js';
+import {
+  MARKET_MAKER_CONTROL_REFUSALS,
+  requestMarketMakerControlBodySchema,
+} from './market-maker-controls.js';
 const body = {
   expectedAccountId: 'admin',
   baseVersion: 1,
@@ -8,6 +11,10 @@ const body = {
   change: { action: 'stop' },
 };
 describe('private fixed maker controls wire', () => {
+  it('an increase can hit the allocation limit but cannot add a market (#413)', () => {
+    expect(MARKET_MAKER_CONTROL_REFUSALS).toContain('allocation_limit');
+    expect(MARKET_MAKER_CONTROL_REFUSALS).not.toContain('market_count_limit');
+  });
   it('requires explicit account, nonempty bounded reason and a fixed operation generation', () => {
     expect(requestMarketMakerControlBodySchema.safeParse(body).success).toBe(true);
     for (const patch of [

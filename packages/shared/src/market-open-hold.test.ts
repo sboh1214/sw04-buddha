@@ -96,8 +96,13 @@ describe('openHoldOf (#406, ADR-0228)', () => {
   });
 
   it('keeps a generated issue review separate from a releasable result hold in v2 (#442)', () => {
-    expect(OPEN_RECHECK_VERSION).toBe(2);
-    const recorded = attempt(['liquidity_missing', 'issue_review_required', 'known_result_hold']);
+    const recorded = attempt(
+      ['liquidity_missing', 'issue_review_required', 'known_result_hold'],
+      0,
+      {
+        recheckVersion: 2,
+      },
+    );
     const due = { ...DUE, liquidityConfigured: false, attempt: recorded };
     const hold = openHoldOf({ ...due, knownResultHoldActive: true }, NOW);
     expect(adminMarketOpenHoldSchema.parse(hold)).toMatchObject({
@@ -109,6 +114,21 @@ describe('openHoldOf (#406, ADR-0228)', () => {
       openHoldOf({ ...DUE, attempt: attempt(['ledger_hold'], 0, { recheckVersion: 1 }) }, NOW),
     ).toMatchObject({ reasons: ['ledger_hold'], recheckVersion: 1 });
   });
+
+  it.each(['market_count_limit', 'allocation_limit'])(
+    'reports the v3 %s hold separately from a treasury shortfall (#413)',
+    (reason) => {
+      expect(OPEN_RECHECK_VERSION).toBe(3);
+      const hold = openHoldOf({ ...DUE, attempt: attempt([reason]) }, NOW);
+      expect(adminMarketOpenHoldSchema.parse(hold)).toEqual({
+        reasons: [reason],
+        checkedAt: NOW.toISOString(),
+        recheckVersion: 3,
+        requiredCoin: null,
+        availableCoin: null,
+      });
+    },
+  );
 
   it('names the Coin of a treasury reason (담보·예산 부족) and no other', () => {
     expect(openHoldOf({ ...DUE, attempt: attempt(['treasury_insufficient']) }, NOW)).toMatchObject({

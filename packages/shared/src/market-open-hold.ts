@@ -32,9 +32,10 @@ import { expectedAccountIdSchema } from './expected-account.js';
  * the 승인 버전, the dates, the lead close, the '결과 선공개 의심' hold, then the checks the open
  * made before #406 (ledger hold, liquidity, the risk stages, the treasury and the market maker's
  * approval). Version 2 also checks the issue behind a generated question (#442).
+ * Version 3 checks the market maker's market count and total allocation limits (#413).
  * A change of those rules is the next version.
  */
-export const OPEN_RECHECK_VERSION = 2;
+export const OPEN_RECHECK_VERSION = 3;
 
 /**
  * Why a due SCHEDULED market is not open, in the order the screens list them:
@@ -60,6 +61,8 @@ export const OPEN_RECHECK_VERSION = 2;
  *   - `market_maker_approval_missing`, `missing_market_maker`, `market_maker_funds_inconsistent`:
  *     the market maker's allocation found no approval binding, no maker account or inconsistent
  *     funds;
+ *   - `market_count_limit`, `allocation_limit`: opening would exceed the market maker's
+ *     market count or total allocation limit (#413);
  *   - `treasury_missing`, `treasury_insufficient`, `treasury_inconsistent`: the treasury holds
  *     too little for the budget, or is not there or inconsistent (M15-D9 '담보·예산 부족');
  *   - `execution_failed`: the open's transaction failed and rolled back (the worker's record).
@@ -79,6 +82,8 @@ export const OPEN_HOLD_REASONS = [
   'market_maker_approval_missing',
   'missing_market_maker',
   'market_maker_funds_inconsistent',
+  'market_count_limit',
+  'allocation_limit',
   'treasury_missing',
   'treasury_insufficient',
   'treasury_inconsistent',

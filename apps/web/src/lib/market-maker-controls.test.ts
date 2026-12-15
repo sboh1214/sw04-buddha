@@ -1,13 +1,29 @@
 import { describe, expect, it } from 'vitest';
+import { copy } from '@/copy';
 import { marketMaker } from '@/test/market-maker';
 import { makerControlRequest } from '@/test/market-maker-control';
+import { ApiError } from './api';
 import {
   controlBaseChanged,
   controlDraft,
+  controlFailure,
   controlForm,
   controlStanding,
 } from './market-maker-controls';
 describe('fixed maker control drafts', () => {
+  it.each([
+    ['allocation_limit', copy.makerControlsAllocationLimit],
+    ['insufficient_treasury', copy.makerControlsTreasuryWait],
+    ['market_count_limit', copy.makerControlsInvalid],
+    ['constructor', copy.makerControlsInvalid],
+  ])('distinguishes the increase refusal %s without closing the dialog', (reason, message) => {
+    const error = new ApiError(409, {
+      code: 'MARKET_MAKER_CONTROL_NOT_ALLOWED',
+      message: 'refused',
+      details: { reason },
+    });
+    expect(controlFailure(error)).toEqual({ close: false, message });
+  });
   it('uses current settings and control generation, preserving the original account', () => {
     const form = { ...controlForm(marketMaker), reason: ' 근거 ' };
     expect(controlDraft(marketMaker, 'stop', form, 'admin-a')).toMatchObject({

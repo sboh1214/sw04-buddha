@@ -45,6 +45,8 @@ type Executor = Parameters<Parameters<Db['transaction']>[0]>[0];
  *   markets no longer permit opening (#442).
  * - `liquidity_missing`: a legacy scheduled market has no explicit settings; return it to draft,
  *   configure it and review it again. No budget is inferred and nothing is backfilled.
+ * - `market_count_limit`, `allocation_limit`: the initial allocation would exceed the market
+ *   maker's market count or total allocation limit (#413).
  */
 export type OpenSkipReason =
   | 'not_scheduled'
@@ -59,6 +61,8 @@ export type OpenSkipReason =
   | 'liquidity_missing'
   | 'risk_settings_missing'
   | 'risk_settings_invalid'
+  | 'market_count_limit'
+  | 'allocation_limit'
   | 'treasury_missing'
   | 'treasury_insufficient'
   | 'treasury_inconsistent'
@@ -144,9 +148,9 @@ export type OpenScheduledMarketResult =
  * (`hold_reasons`, the first also as `reason`) with the rules' version (OPEN_RECHECK_VERSION):
  * the '공개 보류' the admin screens show. Only when all pass is the treasury asked: the existing
  * approved review authorizes one allocation of A from treasury, atomically with OPEN, the runtime
- * row and the pinned configuration, and a shortfall or an inconsistency is the attempt's one
- * reason. The allocation reads the clock again after its treasury lock — the open's instant —
- * and checks the close and the dates (`known_result_by_date`) again at it, since the wait may
+ * row and the pinned configuration. A limit (#413), a shortfall or an inconsistency is then the
+ * attempt's one reason. The allocation reads the clock again after its treasury lock — the
+ * open's instant — and checks the close and the dates (`known_result_by_date`) again, since the wait may
  * cross them. A market held stays SCHEDULED; no reason an admin gives releases a check (M15-D9 '담보·
  * 예산 부족은 … 공개 보류'), and the next attempt — the scan's, each minute — opens it once all
  * pass. No implicit mint or old-OPEN backfill is allowed. Other opening content is not checked
@@ -215,6 +219,7 @@ export async function openScheduledMarket(
   const allocation = await allocateMarketMakerInitial(tx, {
     marketId: market.id,
     liquidityVersion: liquidity.version,
+    registry,
   });
   if (allocation.outcome === 'unavailable') {
     const reason: OpenSkipReason =

@@ -25,6 +25,8 @@ import {
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
+  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   TRADING_ANOMALY_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -762,6 +764,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS).map(({ key }) => key),
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map(({ key }) => key),
       MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
+      MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
+      MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
       MARKET_MAKER_REDUCE_AT_BP_SETTING.key,
       MARKET_MAKER_HALT_AT_BP_SETTING.key,
       MARKET_MAKER_REDUCE_RATIO_BP_SETTING.key,
@@ -777,8 +781,8 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
       'claude.daily_draft_limit',
       ...retention.map((definition) => definition.key),
     ]);
-    // 37 at launch + two price alerts, two supply caps, stage basis, TTL and five Claude settings.
-    expect(RELEASE_SETTINGS.size).toBe(48);
+    // 37 at launch + two price alerts, two supply caps, stage basis, two global limits, TTL and five Claude settings.
+    expect(RELEASE_SETTINGS.size).toBe(50);
     const res = await t.app.inject({
       method: 'GET',
       url: BASE,
@@ -975,6 +979,22 @@ describe.skipIf(!hasTestInfra)('the shipped registry (integration)', () => {
         updatedAt: null,
         updatedBy: null,
       },
+      ...(
+        [
+          [MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING, 3],
+          [MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING, 120_000],
+        ] as const
+      ).map(([definition, maximum]) => ({
+        key: definition.key,
+        label: definition.label,
+        unit: definition.unit,
+        description: definition.description,
+        valueSchema: expect.objectContaining({ type: 'integer', minimum: 1, maximum }) as unknown,
+        status: 'undecided',
+        value: null,
+        updatedAt: null,
+        updatedBy: null,
+      })),
       ...[
         MARKET_MAKER_REDUCE_AT_BP_SETTING,
         MARKET_MAKER_HALT_AT_BP_SETTING,

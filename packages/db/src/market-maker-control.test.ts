@@ -370,6 +370,61 @@ describe.skipIf(!hasTestDb())('approval-bound maker controls (#130)', () => {
     expect(await state(market.id)).toEqual(snapshot);
   });
 
+  it('charges only the additional Coin against the global cap at approval, with no new slot (#413)', async () => {
+    const market = await opened();
+    await fundTestTreasury(t.db, 5000n);
+    const limit = (value: number) =>
+      setReleaseSetting(t.db, {
+        key: 'market_maker.max_allocated_coin',
+        status: 'test',
+        value,
+        adminId: asker,
+      });
+    await setReleaseSetting(t.db, {
+      key: 'market_maker.max_funded_markets',
+      status: 'test',
+      value: 1,
+      adminId: asker,
+    });
+    const r = await request(market.id, increase());
+    await limit(10_999);
+    const before = await state(market.id);
+    await expect(approve(r.id)).rejects.toMatchObject({ code: 'allocation_limit' });
+    expect(await state(market.id)).toEqual(before);
+    expect(
+      (await t.db.select().from(approvalRequests).where(eq(approvalRequests.id, r.id)))[0]?.status,
+    ).toBe('pending');
+    await limit(11_000);
+    expect((await approve(r.id)).execution).toMatchObject({
+      action: 'increase',
+      additionalCoin: 1000n,
+    });
+    await limit(1);
+    expect(
+      await t.db.transaction((tx) => applyMarketMakerControl(tx, { approvalId: r.id })),
+    ).toMatchObject({ outcome: 'duplicate' });
+  });
+
+  it('serializes two markets increasing against the last available capital (#413)', async () => {
+    const a = await opened();
+    const b = await opened();
+    await fundTestTreasury(t.db, 5000n);
+    await setReleaseSetting(t.db, {
+      key: 'market_maker.max_allocated_coin',
+      status: 'proposal',
+      value: 21_000,
+      adminId: asker,
+    });
+    const first = await request(a.id, increase());
+    const second = await request(b.id, increase());
+    const results = await Promise.allSettled([approve(first.id), approve(second.id)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+      reason: { code: 'allocation_limit' },
+    });
+    expect(await t.db.select().from(marketMakerControls)).toHaveLength(1);
+  });
+
   it('retains a treasury-insufficient request pending and can approve the same fixed amount after actual issuance', async () => {
     const market = await opened();
     const r = await request(market.id, increase());

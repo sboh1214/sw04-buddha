@@ -72,6 +72,7 @@ export const copy = {
   makerControlsCompleted: '실행 완료',
   makerControlsTreasuryWait:
     '금고 잔액이 부족합니다. 요청은 대기하며 실제 금고 충당 뒤 같은 요청을 승인할 수 있습니다.',
+  makerControlsAllocationLimit: '배정 총액 한도를 초과해 예산을 늘릴 수 없습니다.',
   makerControlsHeld: '원장이 보류 중입니다. 대사·복구를 마친 뒤 다시 진행해 주세요.',
   makerControlsInvalid:
     '요청 상태나 자산·설정이 현재 실행 조건에 맞지 않습니다. 최신 내용을 확인해 주세요.',
@@ -1308,6 +1309,8 @@ export const copy = {
   openHoldMarketMakerApprovalMissing: '봇 배정 승인 확인 안 됨',
   openHoldMissingMarketMaker: '운영 마켓메이커 계정 없음',
   openHoldMarketMakerFundsInconsistent: '봇 자금 불일치',
+  openHoldMarketCountLimit: '시장 수 한도',
+  openHoldAllocationLimit: '배정 총액 한도',
   openHoldTreasuryMissing: '금고 준비 안 됨',
   openHoldTreasuryInsufficient: '담보·예산 부족',
   openHoldTreasuryInconsistent: '금고 불일치',
@@ -7104,7 +7107,7 @@ export const copy = {
     '열 수 있는 시장 모두에 같은 예정 개장 시각과 유동성 설정을 넣어 검수 제출합니다. 개장 예정 시장은 먼저 초안으로 되돌립니다. 시장마다 따로 처리해, 중간에 실패한 시장은 처음 그대로 남습니다.',
   adminSeedOpeningOpenAt: '예정 개장 시각 (KST)',
   adminSeedOpeningOpenAtHint:
-    '지난 시각이면 승인하는 즉시 열립니다. 거래 마감이 이 시각(지난 시각이면 지금)보다 48시간 넘게 남은 시장만 준비합니다.',
+    '지난 시각이면 승인할 때 개장 조건을 다시 확인합니다. 거래 마감이 이 시각(지난 시각이면 지금)보다 48시간 넘게 남은 시장만 준비합니다.',
   adminSeedOpeningLiquidity: '유동성 설정',
   adminSeedOpeningLiquidityHint:
     '모든 시장에 같은 값이 설정 버전 1로 들어갑니다. 출시 설정에 표준값이 있으면 미리 채워집니다.',
@@ -7114,9 +7117,12 @@ export const copy = {
     '고르면 묶음의 모든 시장의 설정 버전 1에 기록되어 그 시장의 봇과 실시간 처리에 M15 운영 규칙을 적용합니다. 규칙 값이 정해지지 않은 동안에는 지금과 똑같이 움직입니다. 준비한 시장은 검수 중에 새 유동성 설정을 받지 않으므로, 준비한 뒤 표시를 고치려면 승인 전에 시장마다 반려하거나 되돌려 하나씩 다시 검수해야 합니다. 연 시장은 고칠 수 없습니다. 재초기화 전에는 고르지 않고, 재초기화 뒤에는 고릅니다.',
   adminSeedOpeningReasonHint:
     '시장마다 유동성 설정의 사유로(개장 예정 시장은 되돌리기의 사유로도) 관리자·시각과 함께 남습니다. 500자까지 쓸 수 있습니다.',
-  adminSeedOpeningTreasuryNeed: '필요한 금고 {need} (시장 {n}개 × 배정 예산 + 예비분 {reserve})',
+  adminSeedOpeningTreasuryNeed:
+    '이 묶음에 필요한 금고 {need} (시장 {n}개 × 배정 예산 + 예비분 {reserve})',
+  adminSeedOpeningOtherBudgets:
+    '이미 승인한 다른 시장에 아직 배정하지 않은 예산도 더해 확인해 주세요. 재초기화 뒤 예비분은 10,000 Coin입니다.',
   adminSeedOpeningTreasuryShort:
-    '금고가 모자랍니다. 모자라면 승인한 시장이 개장 예정으로 기다리다가 금고를 채운 뒤 1분 안에 열립니다. 승인 전에 금고 발행을 요청해 주세요.',
+    '금고가 모자랍니다. 승인 전에 부족분을 확인하고 발행을 요청해 주세요. 금고를 채워도 시장 수나 배정 총액 한도에 걸리면 개장 예정으로 남습니다.',
   adminSeedOpeningPrepare: '{n}개 일괄 준비',
   adminSeedOpeningPrepareConfirmTitle: '시드 시장을 일괄 준비합니다',
   adminSeedOpeningPrepareConfirmBody:
@@ -7173,7 +7179,7 @@ export const copy = {
   // 담당 관리자가 없는 시장(시드 시장)은 승인한 관리자가 담당 관리자가 된다(M15-D40, ADR-0222).
   adminSeedOpeningApproveTitle: '2단계 일괄 승인',
   adminSeedOpeningApproveIntro:
-    '한 묶음의 검수를 한 번에 승인합니다. 확인한 체크리스트와 사유는 이 묶음의 모든 시장의 검수 기록에 남고, 승인 기록도 시장마다 따로 남습니다. 예정 개장 시각이 지난 시장은 승인하는 즉시 열립니다.',
+    '한 묶음의 검수를 한 번에 승인합니다. 확인한 체크리스트와 사유는 이 묶음의 모든 시장의 검수 기록에 남고, 승인 기록도 시장마다 따로 남습니다. 예정 개장 시각이 지났어도 개장 조건과 시장 수·배정 총액 한도를 통과해야 열립니다.',
   adminSeedOpeningBatch: '묶음',
   adminSeedOpeningBatchNone: '준비한 묶음이 없습니다.',
   adminSeedOpeningBatchOption: '{at} · {by} · 검수 대기 {pending}개',
@@ -7205,7 +7211,7 @@ export const copy = {
   adminSeedOpeningApprove: '{n}개 일괄 승인',
   adminSeedOpeningApproveConfirmTitle: '묶음을 일괄 승인합니다',
   adminSeedOpeningApproveConfirmBody:
-    '확인한 체크리스트와 사유가 이 묶음의 모든 시장의 검수 기록에 남습니다. 예정 개장 시각이 지난 시장은 승인하는 즉시 열리고, 금고가 모자라면 개장 예정으로 기다리다가 금고를 채운 뒤 1분 안에 열립니다.',
+    '확인한 체크리스트와 사유가 이 묶음의 모든 시장의 검수 기록에 남습니다. 이미 승인한 시장의 미배정 예산과 이번 묶음의 예산, 예비분을 함께 확인해 주세요. 예정 시각이 지나도 개장 조건을 충족해야 열립니다. 금고가 충분해도 시장 수나 배정 총액 한도를 넘으면 개장 예정으로 남습니다.',
   adminSeedOpeningApproveRun: '승인하기',
   adminSeedOpeningOpened: '{n}개가 열렸습니다.',
   adminSeedOpeningApprovedCount: '{n}개를 승인했습니다.',

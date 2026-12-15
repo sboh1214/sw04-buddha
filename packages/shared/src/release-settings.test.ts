@@ -23,6 +23,8 @@ import {
   MARKET_MAKER_CONCENTRATION_TOP_N_SETTING,
   MARKET_MAKER_SUPPLY_CAP_SETTINGS,
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
+  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   ORDER_ACCEPTING_SETTING,
   ORDER_RATE_LIMIT_SETTING,
@@ -160,6 +162,8 @@ describe('release settings registry', () => {
       'market_maker.default_supply_increase_cap',
       'market_maker.default_supply_decrease_cap',
       'market_maker.use_planned_risk',
+      'market_maker.max_funded_markets',
+      'market_maker.max_allocated_coin',
       'market_maker.reduce_at_bp',
       'market_maker.halt_at_bp',
       'market_maker.reduce_ratio_bp',
@@ -307,6 +311,37 @@ describe('release settings registry', () => {
       expect(definition.schema.safeParse(value).success).toBe(false);
     }
   });
+
+  it.each([
+    ['market_maker.max_funded_markets', MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING, 3],
+    ['market_maker.max_allocated_coin', MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING, 120_000],
+  ] as const)(
+    'registers %s as an independent, initially undecided global limit (#413)',
+    (key, definition, maximum) => {
+      expect(RELEASE_SETTINGS.get(key)).toBe(definition);
+      expect(releaseSettingValueJsonSchema(definition)).toMatchObject({
+        type: 'integer',
+        minimum: 1,
+        maximum,
+      });
+      expect(readReleaseSetting(RELEASE_SETTINGS, definition, undefined)).toEqual({
+        key,
+        status: 'undecided',
+        value: null,
+      });
+      for (const status of ['proposal', 'test', 'approved'] as const) {
+        for (const value of [1, maximum]) {
+          expect(readReleaseSetting(RELEASE_SETTINGS, definition, { status, value })).toEqual({
+            key,
+            status,
+            value,
+          });
+        }
+      }
+      for (const value of [-1, 0, 1.5, '1', true, null, maximum + 1, Infinity, NaN])
+        expect(definition.schema.safeParse(value).success).toBe(false);
+    },
+  );
 
   it('takes whole seconds for bot order expiry with no implicit ten-second default (#424)', () => {
     const definition = BOT_ORDER_TTL_SECONDS_SETTING;
@@ -849,6 +884,8 @@ describe('release settings registry', () => {
       'market_maker.default_supply_decrease_cap',
       // #412: missing or disabled keeps the holdings-based stage.
       'market_maker.use_planned_risk',
+      'market_maker.max_funded_markets',
+      'market_maker.max_allocated_coin',
       // #424: a bot order has no expiry unless approved and its market marked (ADR-0215 I-6).
       'realtime.bot_order_ttl_seconds',
       // #432: missing generation controls disable only Claude, never market maker quotes.
@@ -864,6 +901,8 @@ describe('release settings registry', () => {
     expect([
       ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS).map((d) => d.key),
       MARKET_MAKER_USE_PLANNED_RISK_SETTING.key,
+      MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key,
+      MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key,
       BOT_ORDER_TTL_SECONDS_SETTING.key,
       ...Object.values(CLAUDE_GENERATION_SETTINGS).map((d) => d.key),
       CLAUDE_DAILY_DRAFT_LIMIT.key,

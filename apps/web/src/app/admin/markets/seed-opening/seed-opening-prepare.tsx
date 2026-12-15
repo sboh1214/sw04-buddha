@@ -24,7 +24,7 @@ import {
 } from '@/lib/market-liquidity';
 import {
   SEED_OPENING_PREPARE_CONFIRMATION,
-  SEED_OPENING_TREASURY_RESERVE_COIN,
+  seedOpeningReserve,
   defaultOpenAtLocal,
   fillText,
   prepareEndToast,
@@ -153,7 +153,8 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
     /^\d+$/.test(budgetText) && draft.liquidity.errors.budgetCoin === undefined
       ? BigInt(budgetText)
       : null;
-  const need = budget === null ? null : requiredTreasury(eligible, budget);
+  const reserve = seedOpeningReserve(m15Rules, defaults.isError ? undefined : defaults.data);
+  const need = budget === null ? null : requiredTreasury(eligible, budget, reserve);
   const available = seedOpeningTreasuryAvailable(treasury.data);
 
   const send = async (from: PrepareRun) => {
@@ -344,11 +345,12 @@ function PrepareCard({ categoryId, eligible, settled, onActiveChange }: PrepareP
                   {fillText(copy.adminSeedOpeningTreasuryNeed, {
                     need: formatCoin(need),
                     n: eligible,
-                    reserve: formatCoin(SEED_OPENING_TREASURY_RESERVE_COIN),
+                    reserve: formatCoin(reserve),
                   })}
                 </Text>
               )}
               <SeedOpeningTreasuryAvailable treasury={treasury} />
+              <Text>{copy.adminSeedOpeningOtherBudgets}</Text>
             </Stack>
             {need !== null && available !== null && available < need && (
               <Alert.Root status="warning" role="status" data-testid="seed-opening-treasury-short">

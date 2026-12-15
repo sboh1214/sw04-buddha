@@ -1,6 +1,8 @@
 import {
   DISPUTE_WINDOW_SETTING,
   LEAD_CLOSE_GAP_SETTING,
+  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
+  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
   MARKET_MAKER_STAGE_SETTINGS,
   OPEN_ITEMS,
   ORDER_ACCEPTING_SETTING,
@@ -96,20 +98,29 @@ export const SEED_OPENING_READINESS_KEYS: readonly string[] = [
   DISPUTE_WINDOW_SETTING.key,
 ];
 
-/**
- * The treasury's 예비분 (4,000 Coin, ADR-0180 133-39 and docs/SETTINGS.md '금고와 시장 수'): what stays
- * unallocated after the markets' budgets. An operating target the screen adds to its sum, not a
- * rule the server checks.
- */
-export const SEED_OPENING_TREASURY_RESERVE_COIN = 4_000n;
+/** ADR-0263. The pre-reset demo uses unmarked versions with both global
+ * limits off. The launch checklist requires both limits after reset, even
+ * on unmarked markets. Don't understate the target if the read failed. */
+export function seedOpeningReserve(
+  m15Rules: boolean,
+  settings: readonly Pick<ReleaseSetting, 'key' | 'status'>[] | undefined,
+): bigint {
+  const global = settings?.some(
+    ({ key, status }) =>
+      (key === MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING.key ||
+        key === MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING.key) &&
+      status !== 'undecided',
+  );
+  return m15Rules || global !== false ? 10_000n : 4_000n;
+}
 
 /**
  * The treasury the approval of `markets` markets at `budgetCoin` each needs: their budgets and the
  * 예비분 after them, or nothing for none.
  */
-export function requiredTreasury(markets: number, budgetCoin: bigint): bigint {
+export function requiredTreasury(markets: number, budgetCoin: bigint, reserve: bigint): bigint {
   if (markets <= 0) return 0n;
-  return BigInt(markets) * budgetCoin + SEED_OPENING_TREASURY_RESERVE_COIN;
+  return BigInt(markets) * budgetCoin + reserve;
 }
 
 /**

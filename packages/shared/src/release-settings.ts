@@ -144,8 +144,8 @@ export type ReleaseSettingValue = Exclude<ReleaseSettingJson, null>;
 /**
  * The approval groups of ADR-0171 결정 10의 1 (#331, ADR-0175; 339-2, ADR-0181; #146's two in the
  * economic group, 146-14, ADR-0183): 경제 값 (22), 관측 값 (7), 보존기간 (9) and 주문 접수 (1) — and
- * 봇 운영 (3), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411, #424),
- * and Claude generation (4, #432, ADR-0237).
+ * 봇 운영 (6), the market maker keys M15 adds (M15-Q7, ADR-0215 결정 7·I-4·I-6; #411–#413, #424),
+ * and Claude generation (5, #432 and #441, ADR-0237).
  */
 export const RELEASE_SETTING_APPROVAL_GROUPS = [
   'economic',
@@ -685,6 +685,27 @@ export const MARKET_MAKER_USE_PLANNED_RISK_SETTING = defineReleaseSetting({
   approval: { group: 'bot_operation', reduce: 'higher' },
 });
 
+/** Global limits (#413, ADR-0215 M15-D22, I-13). Each missing value skips only its check. */
+export const MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING = defineReleaseSetting({
+  key: 'market_maker.max_funded_markets',
+  label: '동시 봇 지원 시장 수 한도',
+  unit: '개',
+  description:
+    '1부터 3까지 정수로 입력한다. 개장부터 봇 자금 회수가 끝날 때까지 M15 운영 규칙 표시와 관계없이 모든 봇 지원 시장을 센다. 정산 뒤에도 회수 전이면 포함한다. 설계 제안·시험값도 적용하며 새 배정으로 한도를 넘으면 개장을 보류한다. 미정이면 시장 수를 검사하지 않는다. 1개로 시작해 첫 시장의 정산·회수와 검증을 마친 뒤 두 관리자의 판단으로 3개로 늘린다.',
+  schema: z.number().int().min(1).max(3),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+
+export const MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING = defineReleaseSetting({
+  key: 'market_maker.max_allocated_coin',
+  label: '동시 시장 배정 총액 한도',
+  unit: 'Coin',
+  description:
+    '1부터 120,000까지 정수로 입력한다. M15 운영 규칙 표시와 관계없이 봇 자금 회수가 끝나지 않은 모든 시장의 첫 배정액과 증액을 합산한다. 설계 제안·시험값도 적용하며 한도를 넘는 새 배정과 증액을 막는다. 미정이면 배정 총액을 검사하지 않는다. 이미 배정한 자금은 그대로 둔다.',
+  schema: z.number().int().min(1).max(120_000),
+  approval: { group: 'bot_operation', reduce: 'lower' },
+});
+
 /** Global risk stages (#129). No initial value or economic default is inferred. */
 export const MARKET_MAKER_REDUCE_AT_BP_SETTING = defineReleaseSetting({
   key: 'market_maker.reduce_at_bp',
@@ -1140,6 +1161,8 @@ export const RELEASE_SETTINGS: ReleaseSettingsRegistry = defineReleaseSettings([
   ...Object.values(MARKET_LIQUIDITY_DEFAULT_SETTINGS),
   ...Object.values(MARKET_MAKER_SUPPLY_CAP_SETTINGS),
   MARKET_MAKER_USE_PLANNED_RISK_SETTING,
+  MARKET_MAKER_MAX_FUNDED_MARKETS_SETTING,
+  MARKET_MAKER_MAX_ALLOCATED_COIN_SETTING,
   MARKET_MAKER_REDUCE_AT_BP_SETTING,
   MARKET_MAKER_HALT_AT_BP_SETTING,
   MARKET_MAKER_REDUCE_RATIO_BP_SETTING,

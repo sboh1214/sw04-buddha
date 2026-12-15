@@ -9677,7 +9677,7 @@ export type components = {
         /** @enum {string} */
         OnboardingStep: "consent" | "verification" | "nickname";
         /** @enum {string} */
-        OpenHoldReason: "close_passed" | "not_checked" | "ledger_hold" | "approved_version_mismatch" | "known_result_by_date" | "lead_close_short" | "known_result_hold" | "issue_review_required" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "market_maker_approval_missing" | "missing_market_maker" | "market_maker_funds_inconsistent" | "treasury_missing" | "treasury_insufficient" | "treasury_inconsistent" | "execution_failed";
+        OpenHoldReason: "close_passed" | "not_checked" | "ledger_hold" | "approved_version_mismatch" | "known_result_by_date" | "lead_close_short" | "known_result_hold" | "issue_review_required" | "liquidity_missing" | "risk_settings_missing" | "risk_settings_invalid" | "market_maker_approval_missing" | "missing_market_maker" | "market_maker_funds_inconsistent" | "market_count_limit" | "allocation_limit" | "treasury_missing" | "treasury_insufficient" | "treasury_inconsistent" | "execution_failed";
         /** @enum {string} */
         OpenItem: "title" | "description" | "backgroundLinks" | "yesExplanation" | "noExplanation" | "yesCondition" | "noCondition" | "eventDeadline" | "primarySource" | "fallbackSources" | "fallbackCondition" | "judgementAsOf" | "longDelayDays" | "delayHandling" | "scheduledOpenAt" | "closeAt" | "scheduledJudgementAt" | "judgementTimeZone" | "timeOrder" | "leadClose" | "category" | "tags" | "priceProtection" | "liquidity" | "assignedAdmin";
         /** @enum {string} */
