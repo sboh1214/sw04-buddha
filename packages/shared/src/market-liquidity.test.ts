@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import * as z from 'zod';
 import { MAX_COIN_AMOUNT, ORDER_QTY_MAX } from './constants.js';
 import {
   changeLiquidityPresetBodySchema,
   liquidityPresetChangedGroup,
+  liquidityPresetNameSchema,
   marketLiquiditySettingsInputSchema,
   setMarketLiquidityBodySchema,
 } from './market-liquidity.js';
@@ -168,6 +170,27 @@ describe('immutable liquidity presets (#427)', () => {
       expect(liquidityPresetChangedGroup(values, { ...values, ...update, b: 10 })).toBe('mixed');
     }
   });
+  it('normalizes names before checking the reserved name and keeps OpenAPI string input', () => {
+    expect(liquidityPresetNameSchema.parse('기본'.normalize('NFD'))).toBe('기본');
+    expect(z.toJSONSchema(liquidityPresetNameSchema, { io: 'input' })).toMatchObject({
+      type: 'string',
+      minLength: 1,
+      maxLength: 64,
+    });
+    for (const name of [
+      '표준'.normalize('NFD'),
+      '표준\u200b',
+      '표\u200d준',
+      '표준\ufe0f',
+      '표준\u{e0100}',
+      '표준\u3164',
+      '표준\u2800',
+      '표준\u00ad',
+      '가\ufeff나',
+    ])
+      expect(changeLiquidityPresetBodySchema.safeParse({ ...create, name }).success).toBe(false);
+  });
+
   it('keeps price, M15 activation, ambiguous names and incomplete custom values out of the contract', () => {
     for (const name of ['표준', '   ', '테스트\n다음', '가'.repeat(65), '가\u202e나'])
       expect(changeLiquidityPresetBodySchema.safeParse({ ...create, name }).success).toBe(false);

@@ -379,14 +379,19 @@ describe.skipIf(!hasTestDb())('market maker settings database guards (#426)', ()
       write(id, settings, { quantity: 6, presetVersion: before.presetVersion! + 1 }),
       /original preset/,
     );
-    await refused(
-      write(id, settings, { quantity: 6, presetId: null, presetVersion: null }),
-      /original preset/,
-    );
-    await apply(id, settings);
+    // A legacy writer omits both references. The live version inherits the
+    // opening pin even though the standard has since advanced.
+    await write(id, settings, { quantity: 6, presetId: null, presetVersion: null });
     expect(await readMarketMakerConfig(t.db, id)).toMatchObject({
       version: 2,
       quantity: 6,
+      presetId: before.presetId,
+      presetVersion: before.presetVersion,
+    });
+    await apply(id, { ...settings, quantity: 7 }, 2, '2');
+    expect(await readMarketMakerConfig(t.db, id)).toMatchObject({
+      version: 3,
+      quantity: 7,
       presetId: before.presetId,
       presetVersion: before.presetVersion,
     });

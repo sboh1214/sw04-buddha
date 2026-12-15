@@ -154,7 +154,7 @@ const SCREENS: Readonly<Record<string, readonly string[]>> = {
   // 시드 시장 일괄 개장 (ADR-0213), new since and written the same way: 일괄 준비 and 일괄 승인, each
   // chunk of a run naming the admin on screen when it was confirmed
   '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
-    "await api.POST('/api/v1/admin/seed-opening/prepare', {\n            body: {\n              batchId,\n              marketIds,\n              scheduledOpenAt,\n              settings,\n              m15Rules,\n              reason,\n              expectedAccountId: by,\n            },",
+    "await api.POST('/api/v1/admin/seed-opening/prepare', {\n            body: {\n              batchId,\n              marketIds,\n              preset: from.input.preset,\n              scheduledOpenAt,\n              settings,\n              m15Rules,\n              reason,\n              expectedAccountId: by,\n            },",
   ],
   '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
     "await api.POST('/api/v1/admin/seed-opening/batches/{batchId}/approve', {\n            params: { path: { batchId: sent } },\n            body: { items, checklist, reason, expectedAccountId: by },",
@@ -297,7 +297,7 @@ describe('the admin the admin writes name (ADR-0092)', () => {
       '../app/admin/treasury/treasury-dialogs.tsx': 2,
       '../app/admin/treasury/admin-treasury.tsx': 1,
       // 저장, the button opening the dialog, the fields and the 'M15 운영 규칙' checkbox (#410)
-      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 4,
+      '../app/admin/markets/[id]/market-liquidity-panel.tsx': 5,
       '../app/admin/audit-failures/reconciliation-correction-dialogs.tsx': 3,
       // 확인함, and the button that opens its dialog
       '../app/admin/moderation/link-flags/admin-link-flags.tsx': 2,
@@ -806,7 +806,7 @@ describe('what an admin screen opened or typed is the admin on screen’s (owner
       // 시드 시장 일괄 개장 (ADR-0213): 일괄 준비, and 일괄 승인 — on for the batch's preparer too,
       // one admin preparing and approving (ADR-0227)
       '../app/admin/markets/seed-opening/seed-opening-prepare.tsx': [
-        "disabled={\n                operatorId === undefined || !draft.ready || !settled || eligible === 0 || running\n              }\n              onClick={() => {\n                setConfirmation('');\n                setConfirming(true);",
+        "disabled={\n                operatorId === undefined ||\n                !selected ||\n                !draft.ready ||\n                !settled ||\n                eligible === 0 ||\n                running\n              }\n              onClick={() => {\n                setConfirmation('');\n                setConfirming(true);",
       ],
       '../app/admin/markets/seed-opening/seed-opening-approve.tsx': [
         'disabled={\n                    operatorId === undefined || !draft.ready || rows.length === 0 || running\n                  }\n                  onClick={() => {\n                    if (batchId === null) return;\n                    setPicked(batchId);\n                    setConfirming(batchId);',

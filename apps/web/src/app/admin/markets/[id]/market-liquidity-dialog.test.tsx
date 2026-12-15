@@ -198,6 +198,24 @@ describe('first liquidity form suggestions', () => {
       client.clear();
     }
   });
+  it('drops the editor when a refetch revokes access for the current account', () => {
+    const client = clientFor();
+    try {
+      client
+        .getQueryCache()
+        .find({ queryKey: liquidityPresetsKey('admin-a'), exact: true })
+        ?.setState({
+          status: 'error',
+          error: new ApiError(403, { code: 'FORBIDDEN', message: 'no longer an admin' }),
+        });
+      const html = draw(client);
+      expect(byTestId(html, 'market-liquidity-preset')).toBeUndefined();
+      expect(byTestId(html, 'market-liquidity-input-budgetCoin')).toBeUndefined();
+    } finally {
+      client.clear();
+    }
+  });
+
   it('does not copy another operator’s query and offers direct input while a read is pending', () => {
     const client = clientFor('admin-b');
     try {

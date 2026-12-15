@@ -149,12 +149,16 @@ export const liquidityPresetListSchema = z
 const presetWrite = { reason: approvalReasonSchema, expectedAccountId: expectedAccountIdSchema };
 export const liquidityPresetNameSchema = z
   .string()
+  .normalize('NFC')
   .trim()
   .min(1)
   .max(64)
   .refine(
-    (name) => name !== '표준' && !/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name),
-    'must be a single line and not the reserved standard name',
+    // Migration 0125 rejects the same control, format, separator and invisible characters.
+    (name) =>
+      name !== '표준' &&
+      !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u.test(name),
+    'must be a single line without invisible characters or the reserved standard name',
   );
 export const changeLiquidityPresetBodySchema = z
   .discriminatedUnion('action', [

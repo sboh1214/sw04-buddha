@@ -46,15 +46,17 @@ export function useLiquidityPresets() {
 /** Keep the exact version the operator saw. No automatic switch if a newer
  * release, revision or archive arrives while the form is open. */
 export function usePresetSelection(current?: LiquidityPresetRef) {
-  const { heads, pending, retry, refreshing } = useLiquidityPresets();
+  const { heads, pending, retry, refreshing, denied } = useLiquidityPresets();
   const choices = heads.filter((row) => !row.archived);
   const [pin, setPin] = useState<LiquidityPresetRef | undefined>(
     () => current && presetRef(current),
   );
   const standard = choices.find((row) => row.standard);
+  if (denied && pin) setPin(undefined);
   if (!pin && standard) setPin(presetRef(standard));
   const selected = choices.find((row) => row.id === pin?.id && row.version === pin.version);
   return {
+    denied,
     choices,
     selected,
     pending,

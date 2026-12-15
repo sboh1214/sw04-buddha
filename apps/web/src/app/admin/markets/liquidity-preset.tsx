@@ -48,6 +48,7 @@ export function PresetSelector({
   settings,
   m15Rules,
   disabled,
+  standardDisabled = false,
   testId,
   apply,
 }: {
@@ -55,6 +56,7 @@ export function PresetSelector({
   settings: MarketLiquiditySettings | null;
   m15Rules: boolean;
   disabled: boolean;
+  standardDisabled?: boolean;
   testId: string;
   apply: (row: LiquidityPreset) => void;
 }) {
@@ -62,15 +64,15 @@ export function PresetSelector({
   const differences = presetDifferences(selected, settings);
   return (
     <Stack gap="2" fontSize="sm">
-      <Field.Root required>
+      <Field.Root required disabled={disabled || !choices.length}>
         <Field.Label>{copy.liquidityPreset}</Field.Label>
-        <NativeSelect.Root disabled={disabled || !choices.length}>
+        <NativeSelect.Root>
           <NativeSelect.Field
             data-testid={testId}
             value={selected?.id ?? ''}
             onChange={(event) => {
               const row = choices.find((item) => item.id === event.target.value);
-              if (row) {
+              if (!disabled && row && !(row.standard && standardDisabled)) {
                 pick(row);
                 apply(row);
               }
@@ -82,7 +84,7 @@ export function PresetSelector({
               </option>
             )}
             {choices.map((row) => (
-              <option key={row.id} value={row.id}>
+              <option key={row.id} value={row.id} disabled={row.standard && standardDisabled}>
                 {presetLabel(row)}
               </option>
             ))}
@@ -115,7 +117,7 @@ export function PresetSelector({
             variant="outline"
             size="sm"
             alignSelf="start"
-            disabled={disabled}
+            disabled={disabled || (selected.standard && standardDisabled)}
             onClick={() => apply(selected)}
           >
             {copy.liquidityPresetApply}
