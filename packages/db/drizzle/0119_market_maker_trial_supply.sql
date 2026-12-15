@@ -164,7 +164,8 @@ BEGIN
      OR NEW.trial_start_imbalance IS DISTINCT FROM started
      OR NEW.trial_fault_count IS DISTINCT FROM market_maker_trial_fault_count(NEW.market_id)
      OR NEW.trial_after_fill_id IS DISTINCT FROM
-       (SELECT coalesce(max(id),0) FROM fills WHERE market_id=NEW.market_id)
+       (SELECT coalesce(max(id),0) FROM fills WHERE market_id=NEW.market_id
+        AND (incoming_account_type='market_maker' OR resting_account_type='market_maker'))
      OR NOT market_maker_control_assets_valid(NEW.market_id)
      OR EXISTS (SELECT 1 FROM orders o JOIN ledger_accounts f ON f.market_id=o.market_id AND f.owner_id=o.user_id
          WHERE o.market_id=NEW.market_id AND f.kind='market_maker_funds' AND o.status IN ('open','partially_filled'))

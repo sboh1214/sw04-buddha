@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   MARKET_MAKER_CONTROL_KIND,
   type MarketMakerControlChange,
@@ -5,7 +6,7 @@ import {
   MARKET_MAKER_PROTECTION_SETTINGS as signal,
   MARKET_MAKER_TRIAL_OBSERVATION_SETTINGS as observation,
 } from '@buddha/shared';
-import { sql } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyMarketMakerControl,
@@ -22,7 +23,11 @@ import {
 } from './market-maker-trial-observation.js';
 import { readPublicBookSnapshot } from './order-book.js';
 import { readPublicBestAsks } from './public-best-asks.js';
-import { marketMakerTrialObservations as windows } from './schema/index.js';
+import { placeOrder } from './orders.js';
+import {
+  marketMakerProtectionEvents as events,
+  marketMakerTrialObservations as windows,
+} from './schema/index.js';
 import {
   createApprovalRequest,
   createOpenedMarket,
@@ -277,6 +282,78 @@ describe.skipIf(!hasTestDb())(
         }
       });
     });
+    it('does not lock observation settings for a passed but capped trial', async () => {
+      await set(observation.minQty.key, 2);
+      await approve();
+      await trade('YES', 1);
+      await trade('NO', 1);
+      const frozen = (await trial())?.observation;
+      expect(frozen?.status).toBe('passed');
+      await t.db.transaction(async (tx) => {
+        expect(
+          await placeOrder(tx, {
+            marketId,
+            ownerId: bot,
+            requestId: randomUUID(),
+            outcome: 'YES',
+            side: 'buy',
+            timeInForce: 'gtc',
+            limitPriceCoin: 40,
+            qty: 2,
+            budgetCoin: null,
+          }),
+        ).toMatchObject({ kind: 'placed', order: { status: 'open' } });
+        for (const { key } of Object.values(observation)) {
+          const result = await t.db.execute(
+            sql`SELECT pg_try_advisory_xact_lock(hashtext(${`release_setting:${key}`}::text)) AS free`,
+          );
+          expect(result.rows[0]).toEqual({ free: true });
+        }
+      });
+      expect((await trial())?.observation).toEqual(frozen);
+      expect(await readMarketMakerRiskSnapshot(t.db, marketId)).toMatchObject({
+        trialRemainingQty: 4,
+        trialPassed: true,
+      });
+    });
+
+    it.each([
+      { when: 'already biased on entry', minimum: 2, bias: 10000 },
+      { when: 'biased only after the reducing fill', minimum: 3, bias: 3000 },
+    ])('prioritizes directional flow over expiry when $when', async ({ minimum, bias }) => {
+      await trade('YES', 2);
+      await set(observation.windowSeconds.key, 1);
+      await approve();
+      const bid = await placeTestOrder(t.db, {
+        marketId,
+        ownerId: bot,
+        outcome: 'NO',
+        limitPriceCoin: 40,
+        qty: 1,
+      });
+      if (bid.kind !== 'placed') throw new Error('missing trial order');
+      await set(signal.windowSeconds.key, 60);
+      await set(signal.minQty.key, minimum);
+      await set(signal.biasBp.key, bias);
+      await t.db.execute(
+        sql`SELECT pg_sleep_until(${new Date(bid.order.createdAt.getTime() + 1000).toISOString()}::timestamptz)`,
+      );
+      expect(
+        await placeTestOrder(t.db, {
+          marketId,
+          ownerId: member,
+          outcome: 'YES',
+          qty: 1,
+          limitPriceCoin: 60,
+        }),
+      ).toMatchObject({ kind: 'placed', fills: [{ qty: 1 }] });
+      expect(await t.db.select().from(events).orderBy(desc(events.id)).limit(1)).toMatchObject([
+        { state: 'protected', reason: 'directional_flow' },
+      ]);
+      expect(await t.db.select().from(windows)).toMatchObject([{ totalQty: 0n, passedAt: null }]);
+      expect(await checkOrderInvariants(t.db)).toEqual([]);
+    });
+
     it('does not credit fills while one criterion is undecided', async () => {
       await set(observation.biasBp.key, null);
       await approve();

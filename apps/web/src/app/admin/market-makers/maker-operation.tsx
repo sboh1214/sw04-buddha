@@ -51,9 +51,12 @@ export function TrialObservation({ reading }: { reading: Observation }) {
   );
 }
 
-/** A newer control may keep the same incident key. Carry the selected
- * observation's generation so a dialog can reject a stale control snapshot. */
-export type ObservedMakerOperation = Operation & { controlGeneration?: string };
+/** A newer control can keep the incident key. A withdrawn risk setting can
+ * also leave the generation unchanged. Keep both checks with the observation. */
+export type ObservedMakerOperation = Operation & {
+  controlGeneration?: string;
+  stageReady?: boolean;
+};
 export const CurrentMakerOperation = createContext<ObservedMakerOperation | undefined>(undefined);
 const states = {
   protected: { label: copy.marketMakerProtected, color: 'orange' },

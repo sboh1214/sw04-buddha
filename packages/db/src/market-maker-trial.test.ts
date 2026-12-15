@@ -113,6 +113,8 @@ describe.skipIf(!hasTestDb())('trial approval and incident fencing (#420)', () =
     );
   it('applies one concurrent approval, rolls back invalid or stale requests and keeps immutable evidence', async () => {
     const marketId = await open();
+    // The trial cursor follows maker fills only. Member trades do not consume its index.
+    await tradeOnce(t.db, marketId);
     await expect(approve(await input(marketId))).rejects.toMatchObject({ code: 'stale' });
     await enter(marketId);
     const request = await input(marketId);
