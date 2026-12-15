@@ -2,11 +2,11 @@
 
 import {
   Alert,
-  Badge,
   Button,
   Card,
+  chakra,
   Heading,
-  SimpleGrid,
+  HStack,
   Skeleton,
   Stack,
   Table,
@@ -34,32 +34,18 @@ import {
   bookReasonMessage,
   bookRereadAt,
   bookSideKey,
+  depthLevels,
   hiddenLevelCount,
-  shownLevels,
 } from '@/lib/order-book-view';
 import { type ListView, listView, restartQueries } from '@/lib/query-client';
+import { type OrderPanelContextValue, useOrderPanel } from './order-panel-provider';
 
 /**
- * 호가창 (#122, ADR-0138; ADR-0135 B1·B2·B3, decision 4's #122 rows): the public book of one
- * market, YES and NO together, each with its 매도호가 over its 매수호가 and the best price first.
- *
- * Two parts, because this app's tests render without effects or clicks (`renderToStaticMarkup`):
- * `OrderBookSection` holds the wiring — the query, the four sides' 더 보기·접기 state and the
- * read at the close — and `OrderBookView` draws from props alone, so every state is testable as
- * HTML.
- *
- * Every number is the book's own: a level's price and summed quantity, and each side's best price
- * as the API answered it. Nothing is computed from another value — no ask made from a bid, no
- * level borrowed from the other contract, no two contracts added, no running total, depth bar or
- * spread (N02 §5, ADR-0135 decision 1 item 17, B6). A level carries no account, direction or
- * source, and nothing here marks a reader's own order or the operator's (B4, ADR-0114).
- *
- * This is part of #122, not all of it: while an open market's book has a reason — 마감 between its
- * close and the worker's, 일시 중단 under a ledger hold — the order entry is still drawn, and
- * turning that entry off is the order panel's (#66, ADR-0135 result 4). The PR is 'Part of #122'
- * for that reason, and #122 closes when #66 merges (owner, ADR-0138).
+ * Show the order panel's selected contract (#452). Each returned price level
+ * already includes any converted supply. Only cumulative quantities are local.
+ * Visibility, the close timer and each side's expansion stay independent of
+ * the panel's order submission flow.
  */
-
 export interface OrderBookSectionProps {
   /** The row's canonical lower-cased uuid — the key `market:book` restarts. */
   marketId: string;
@@ -69,9 +55,47 @@ export interface OrderBookSectionProps {
   now?: number;
 }
 
+/** Only expose input actions. A book row has no route to confirmation or submission. */
+export function bookPanelControls(
+  panel: Pick<
+    OrderPanelContextValue,
+    | 'state'
+    | 'orderArea'
+    | 'inputClosed'
+    | 'viewer'
+    | 'accountKnown'
+    | 'mdUp'
+    | 'opening'
+    | 'account'
+    | 'edit'
+    | 'pickBookPrice'
+  >,
+): Pick<OrderBookViewProps, 'outcome' | 'onSelect' | 'onPrice'> {
+  const { outcome } = panel.state.input;
+  // Visitors can edit and preview a quote. Never edit during confirmation,
+  // recovery or while account checks hide the inputs.
+  const editing =
+    panel.orderArea &&
+    panel.inputClosed === null &&
+    panel.viewer !== 'unknown' &&
+    panel.accountKnown &&
+    panel.mdUp !== null &&
+    !panel.opening &&
+    (panel.state.step.name === 'editing' || panel.state.step.name === 'signIn');
+  if (!editing) return { outcome };
+  return {
+    outcome,
+    onSelect: (next) => {
+      if (next !== outcome) panel.edit({ outcome: next });
+    },
+    onPrice: panel.account === null ? panel.pickBookPrice : undefined,
+  };
+}
+
 export function OrderBookSection({ marketId, market, now }: OrderBookSectionProps) {
   const queryClient = useQueryClient();
   const query = useOrderBook(marketId);
+  const panel = useOrderPanel();
   // One state per side, each its own: opening YES 매수호가 opens nothing else, and its 접기 folds
   // it back to five. A re-read keeps them; a reload starts folded (ADR-0138).
   const [yesAsks, setYesAsks] = useState(false);
@@ -99,6 +123,7 @@ export function OrderBookSection({ marketId, market, now }: OrderBookSectionProp
     <OrderBookView
       view={listView(query)}
       book={query.data}
+      {...bookPanelControls(panel)}
       expanded={expanded}
       onToggle={(key) => {
         setters[key](!expanded[key]);
@@ -114,6 +139,9 @@ export interface OrderBookViewProps {
   view: ListView;
   /** The last answer; drawn while `ready` and, under a notice, while `stale`. */
   book: OrderBook | undefined;
+  outcome: BookOutcome;
+  onSelect?: (outcome: BookOutcome) => void;
+  onPrice?: OrderPanelContextValue['pickBookPrice'];
   expanded: Readonly<Record<BookSideKey, boolean>>;
   /** Opens a folded side or folds an open one: its 더 보기 and 접기 are one button. */
   onToggle: (key: BookSideKey) => void;
@@ -127,13 +155,49 @@ export interface OrderBookViewProps {
  * A book with a reason (`marketRejectReason`) draws one line in place of the contracts; the
  * reason, not the market's status, decides it (ADR-0135 B3), which is why this takes no status.
  */
-export function OrderBookView({ view, book, expanded, onToggle, onRetry }: OrderBookViewProps) {
+export function OrderBookView({
+  view,
+  book,
+  outcome,
+  onSelect,
+  onPrice,
+  expanded,
+  onToggle,
+  onRetry,
+}: OrderBookViewProps) {
+  const contract = book?.contracts.find((entry) => entry.outcome === outcome);
+  const pick = view === 'ready' ? onPrice : undefined;
   return (
     <Card.Root data-testid="market-order-book">
       <Card.Header>
-        <Heading as="h2" size="md">
-          {copy.marketOrderBook}
-        </Heading>
+        <HStack justify="space-between" flexWrap="wrap">
+          <Heading as="h2" size="md">
+            {copy.marketOrderBook}
+          </Heading>
+          {book?.marketRejectReason === null && (
+            <HStack role="group" aria-label={copy.marketBookContract} gap="1">
+              {(['YES', 'NO'] as const).map((choice) => {
+                const key = choice === 'YES' ? 'yes' : 'no';
+                return (
+                  <Button
+                    key={choice}
+                    type="button"
+                    size="sm"
+                    minW="14"
+                    colorPalette={key}
+                    variant={choice === outcome ? 'solid' : 'outline'}
+                    aria-pressed={choice === outcome}
+                    disabled={!onSelect}
+                    onClick={() => onSelect?.(choice)}
+                    data-testid={`market-order-book-select-${key}`}
+                  >
+                    {choice === 'YES' ? copy.yes : copy.no}
+                  </Button>
+                );
+              })}
+            </HStack>
+          )}
+        </HStack>
       </Card.Header>
       <Card.Body>
         {/* A failed re-read keeps the last book on screen and says so, as 최근 체결 does. */}
@@ -166,20 +230,22 @@ export function OrderBookView({ view, book, expanded, onToggle, onRetry }: Order
           <Text color="fg.muted" data-testid="market-order-book-reason">
             {bookReasonMessage(book.marketRejectReason)}
           </Text>
-        ) : (
-          // Together, in the book's order (YES then NO): one over the other until there is room
-          // for two readable columns (lg, ADR-0138), side by side from there (B1).
-          <SimpleGrid columns={{ base: 1, lg: 2 }} gap={{ base: '6', lg: '8' }}>
-            {book.contracts.map((contract) => (
-              <BookContract
-                key={contract.outcome}
-                contract={contract}
-                expanded={expanded}
-                onToggle={onToggle}
-              />
-            ))}
-          </SimpleGrid>
-        )}
+        ) : contract ? (
+          <Stack gap="3">
+            {pick && (contract.asks.length > 0 || contract.bids.length > 0) && (
+              <Text fontSize="sm" color="fg.muted">
+                {copy.marketBookLimitHint}
+              </Text>
+            )}
+            <BookContract
+              key={contract.outcome}
+              contract={contract}
+              expanded={expanded}
+              onToggle={onToggle}
+              onPrice={pick}
+            />
+          </Stack>
+        ) : null}
       </Card.Body>
     </Card.Root>
   );
@@ -190,8 +256,10 @@ function BookContract({
   contract,
   expanded,
   onToggle,
+  onPrice,
 }: {
   contract: OrderBookContract;
+  onPrice?: OrderBookViewProps['onPrice'];
   expanded: Readonly<Record<BookSideKey, boolean>>;
   onToggle: (key: BookSideKey) => void;
 }) {
@@ -199,11 +267,8 @@ function BookContract({
   const testId = `market-order-book-${yes ? 'yes' : 'no'}`;
   return (
     <Stack gap="4" minW="0" data-testid={testId}>
-      <Heading as="h3" size="sm">
-        {/* The contract's colour here only; the rows are neutral. */}
-        <Badge colorPalette={yes ? 'yes' : 'no'} variant="subtle">
-          {yes ? copy.yes : copy.no}
-        </Badge>
+      <Heading as="h3" srOnly>
+        {yes ? copy.yes : copy.no}
       </Heading>
       {BOOK_SIDES.map((side) => (
         <BookSideLevels
@@ -211,6 +276,7 @@ function BookContract({
           outcome={contract.outcome}
           side={side}
           levels={contract[side]}
+          onPrice={onPrice}
           best={side === 'asks' ? contract.bestAskCoin : contract.bestBidCoin}
           // One visible header row per contract, over its first table: 매도호가's, or 매수호가's when
           // there is no ask. The other keeps its header for screen readers (`scope="col"`).
@@ -237,6 +303,7 @@ function BookSideLevels({
   side,
   levels,
   best,
+  onPrice,
   showsHead,
   expanded,
   onToggle,
@@ -246,6 +313,7 @@ function BookSideLevels({
   side: BookSide;
   levels: readonly OrderBookLevel[];
   best: number | null;
+  onPrice?: OrderBookViewProps['onPrice'];
   showsHead: boolean;
   expanded: boolean;
   onToggle: () => void;
@@ -270,24 +338,65 @@ function BookSideLevels({
         )}
       </Text>
       {levels.length > 0 && (
-        <Table.Root size="sm" aria-label={`${outcome === 'YES' ? copy.yes : copy.no} ${name}`}>
+        <Table.Root
+          size="sm"
+          tableLayout="fixed"
+          aria-label={`${outcome === 'YES' ? copy.yes : copy.no} ${name}`}
+        >
           <Table.Header {...(showsHead ? {} : { srOnly: true })}>
             <Table.Row>
-              <Table.ColumnHeader scope="col">{copy.marketBookPrice}</Table.ColumnHeader>
-              <Table.ColumnHeader scope="col" textAlign="end">
+              <Table.ColumnHeader scope="col" px="1">
+                {copy.marketBookPrice}
+              </Table.ColumnHeader>
+              <Table.ColumnHeader scope="col" px="1" textAlign="end">
                 {copy.marketBookQty}
+              </Table.ColumnHeader>
+              <Table.ColumnHeader scope="col" px="1" textAlign="end">
+                {copy.marketBookCumulative}
               </Table.ColumnHeader>
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {shownLevels(levels, expanded).map((level) => (
-              <Table.Row
-                key={level.priceCoin}
-                data-testid={`${testId}-level-${String(level.priceCoin)}`}
-              >
-                <BookLevelCells level={level} />
-              </Table.Row>
-            ))}
+            {depthLevels(levels, expanded).map(({ priceCoin, qty, cumulativeQty }) => {
+              const price = formatPricePerContract(priceCoin * 100);
+              return (
+                <Table.Row
+                  key={priceCoin}
+                  position="relative"
+                  fontVariantNumeric="tabular-nums"
+                  overflowWrap="anywhere"
+                  _hover={onPrice ? { bg: 'bg.subtle' } : undefined}
+                  _focusWithin={{ bg: 'bg.subtle' }}
+                  data-testid={`${testId}-level-${String(priceCoin)}`}
+                >
+                  <Table.Cell px="1" py="0" h="11">
+                    {/* One native button per row. Its hit area spans all three
+                        cells without replacing the table's row/column semantics. */}
+                    <chakra.button
+                      type="button"
+                      disabled={!onPrice}
+                      cursor={onPrice ? 'pointer' : 'default'}
+                      _focusVisible={{
+                        outline: '2px solid',
+                        outlineColor: 'brand.focusRing',
+                        outlineOffset: '2px',
+                      }}
+                      _after={{ content: '""', position: 'absolute', inset: '0' }}
+                      aria-label={`${outcome} ${name} ${price} ${copy.marketBookLimitAction}`}
+                      onClick={(event) => onPrice?.(outcome, priceCoin, event.currentTarget)}
+                    >
+                      {price}
+                    </chakra.button>
+                  </Table.Cell>
+                  <Table.Cell px="1" textAlign="end">
+                    {formatContracts(qty)}
+                  </Table.Cell>
+                  <Table.Cell px="1" textAlign="end">
+                    {formatContracts(cumulativeQty)}
+                  </Table.Cell>
+                </Table.Row>
+              );
+            })}
           </Table.Body>
         </Table.Root>
       )}
@@ -300,24 +409,6 @@ function BookSideLevels({
         testId={`${testId}-more`}
       />
     </Stack>
-  );
-}
-
-/**
- * A level's two cells, from the level alone: its price per contract and its summed quantity
- * (ADR-0135 result 4). Its props are the public `OrderBookLevel` and nothing else, so no account,
- * direction or source can reach a row.
- */
-function BookLevelCells({ level }: { level: OrderBookLevel }) {
-  return (
-    <>
-      <Table.Cell fontVariantNumeric="tabular-nums">
-        {formatPricePerContract(level.priceCoin * 100)}
-      </Table.Cell>
-      <Table.Cell textAlign="end" fontVariantNumeric="tabular-nums">
-        {formatContracts(level.qty)}
-      </Table.Cell>
-    </>
   );
 }
 
@@ -348,6 +439,7 @@ function BookMoreButton({
     <Button
       size="sm"
       variant="outline"
+      type="button"
       alignSelf="flex-start"
       aria-label={bookMoreLabel(outcome, side, expanded)}
       aria-expanded={expanded}

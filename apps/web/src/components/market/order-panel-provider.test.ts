@@ -247,6 +247,18 @@ describe('OrderPanelProvider', () => {
     );
   });
 
+  it('routes book prices to the limit field or mobile sheet with no submission path (#452)', () => {
+    const pick = source.slice(
+      source.indexOf('const pickBookPrice = useCallback('),
+      source.indexOf('// ---- 매도 진입 from MY'),
+    );
+    expect(pick).toContain("dispatch({ type: 'bookPrice', outcome, priceCoin, sheet: !wide });");
+    expect(pick).toContain('sheetOrigin.current = wide ? null : origin;');
+    expect(pick).toContain('[data-testid="order-limit"]');
+    expect(pick).toContain('limit?.focus(');
+    expect(pick).not.toMatch(/openConfirm|submit|placeOrder/);
+  });
+
   it('spaces book-driven quote reads from their start and keeps a held-back move (결정 2-13)', () => {
     // The gap counts from the last read STARTED, never from the last answer (`dataUpdatedAt`).
     // (`noteQuoteStart`, run on every read's start: the next test pins it.)

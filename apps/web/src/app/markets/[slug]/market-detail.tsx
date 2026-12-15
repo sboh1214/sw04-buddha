@@ -128,8 +128,8 @@ import { MarketTags } from './market-tags';
  * only one of them at a time. The provider wraps the whole detail whatever the status, so an order
  * whose answer was lost is read back even after a `market:status` took the area away.
  * - 내 거래 and 내 대기 주문 are the account's own fills and live orders here (#123, ADR-0141:
- *   `MyMarketTrades`, `MarketMyOpenOrders`). 호가창 is the public book, YES and NO
- *   together, read in the browser (`OrderBookSection`, #122, ADR-0138). The personal areas —
+ *   `MyMarketTrades`, `MarketMyOpenOrders`). 호가창 shows the panel's chosen contract
+ *   in the public book (`OrderBookSection`, #452). The personal areas —
  *   내 포지션, 내 거래 and 내 대기 주문 — are drawn for a signed-in reader only; a signed-out visitor
  *   gets one sign-in prompt where 내 포지션 · 내 대기 주문 stand, and neither is ever in the server's
  *   HTML (`personalAreaView`).

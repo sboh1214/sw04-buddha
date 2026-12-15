@@ -3960,13 +3960,17 @@ export const copy = {
   marketOrderBook: '호가창',
   // 호가창 (#122, ADR-0138; ADR-0135 B1·B2·B3). YES·NO는 copy.yes·copy.no다. 쪽 이름은 호가의
   // 쪽이지 계정의 방향이 아니다. 빈 쪽은 '호가 없음'(N02 §5)이고 거절 사유 '호가 부족'과 다르다.
-  // 칸은 '가격'·'수량' 둘이다('잔량'은 쓰지 않는다). 낱말은 시안에서 승인받았다(2026-11-16).
+  // 누적 수량은 선택한 계약의 각 쪽에서 최우선 가격부터 더한다(#452).
   marketBookAsks: '매도호가',
   marketBookBids: '매수호가',
   marketBookBest: '최우선',
   marketBookEmpty: '호가 없음',
   marketBookPrice: '가격',
   marketBookQty: '수량',
+  marketBookCumulative: '누적 수량',
+  marketBookContract: '호가창 계약 선택',
+  marketBookLimitAction: '지정가로 입력',
+  marketBookLimitHint: '호가를 누르면 지정가만 입력됩니다. 주문은 제출되지 않습니다.',
   // 글자는 목록의 '더 보기'와 같지만 다시 읽지 않는다: 이미 받은 그 쪽의 가격대를 펼칠 뿐이라
   // (B2) 알릴 실패가 없고, 쪽 단위 목록을 훑는 load-more-failed.test.ts(`copy.loadMore`) 밖이다.
   marketBookShowAll: '더 보기',

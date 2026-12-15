@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { type OrderBook, type OrderBookContract, type OrderBookLevel } from '@/lib/api';
 import { formatContracts, formatPricePerContract } from '@/lib/market-admin';
 import { type BookSideKey } from '@/lib/order-book-view';
+import { INITIAL_ORDER_PANEL } from '@/lib/order-panel';
 import { type ListView } from '@/lib/query-client';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
-import { OrderBookView } from './order-book';
+import { OrderBookView, bookPanelControls } from './order-book';
 
 /**
  * 호가창 (#122, ADR-0138) as drawn: `OrderBookView` from props alone, rendered to HTML (no effects
@@ -57,12 +58,25 @@ const FOLDED: Record<BookSideKey, boolean> = {
 
 const draw = (
   book: OrderBook | undefined,
-  { view = 'ready', expanded = FOLDED }: { view?: ListView; expanded?: typeof FOLDED } = {},
+  {
+    view = 'ready',
+    expanded = FOLDED,
+    outcome = 'YES',
+    enabled = true,
+  }: {
+    view?: ListView;
+    expanded?: typeof FOLDED;
+    outcome?: OrderBookContract['outcome'];
+    enabled?: boolean;
+  } = {},
 ) =>
   renderWithQueries(
     <OrderBookView
       view={view}
       book={book}
+      outcome={outcome}
+      onSelect={enabled ? () => undefined : undefined}
+      onPrice={enabled ? () => undefined : undefined}
       expanded={expanded}
       onToggle={() => undefined}
       onRetry={() => undefined}
@@ -70,59 +84,74 @@ const draw = (
   );
 
 const price = (priceCoin: number) => formatPricePerContract(priceCoin * 100);
-const rowText = (level: OrderBookLevel) => `${price(level.priceCoin)}${formatContracts(level.qty)}`;
+const rowText = (level: OrderBookLevel, cumulativeQty = level.qty) =>
+  `${price(level.priceCoin)}${formatContracts(level.qty)}${formatContracts(cumulativeQty)}`;
 
 describe('호가창 (#122)', () => {
-  it('draws each contract’s levels as the book answered them, price and quantity only', () => {
-    const html = draw(BOOK);
-    for (const [testId, level] of [
-      ['yes-asks', { priceCoin: 60, qty: 2 }],
-      ['yes-bids', { priceCoin: 30, qty: 3 }],
-      ['no-asks', { priceCoin: 70, qty: 3 }],
-      ['no-bids', { priceCoin: 40, qty: 1 }],
-    ] as const) {
-      const prefix = `${BOOK_ID}-${testId}-level-`;
-      expect(testIdsStartingWith(html, prefix), testId).toEqual([
-        `${prefix}${String(level.priceCoin)}`,
-      ]);
-      // The row says the price per contract and the summed quantity, and nothing else: no
-      // account, no direction, no source, no running total.
-      expect(byTestId(html, `${prefix}${String(level.priceCoin)}`)?.text, testId).toBe(
-        rowText(level),
+  it.each(['YES', 'NO'] as const)(
+    'draws only %s without double counting the converted supply (#452)',
+    (outcome) => {
+      const html = draw(BOOK, { outcome });
+      const contract = outcome === 'YES' ? YES : NO;
+      const selected = outcome === 'YES' ? 'yes' : 'no';
+      const hidden = outcome === 'YES' ? 'no' : 'yes';
+      expect(byTagName(html, 'h2').map((h) => h.text)).toEqual([copy.marketOrderBook]);
+      expect(byTagName(html, 'h3').map((h) => h.text)).toEqual([outcome]);
+      expect(byTestId(html, `${BOOK_ID}-select-${selected}`)?.attributes['aria-pressed']).toBe(
+        'true',
       );
-    }
-    // Each side's best price, as the answer gave it, on the side's title line.
-    for (const [side, best] of [
-      ['yes-asks', 60],
-      ['yes-bids', 30],
-      ['no-asks', 70],
-      ['no-bids', 40],
-    ] as const) {
-      expect(byTestId(html, `${BOOK_ID}-${side}-best`)?.text, side).toBe(
-        `${copy.marketBookBest} ${price(best)}`,
+      expect(byTestId(html, `${BOOK_ID}-select-${hidden}`)?.attributes['aria-pressed']).toBe(
+        'false',
       );
-      expect(byTestId(html, `${BOOK_ID}-${side}-empty`), side).toBeUndefined();
-    }
-    // YES 60 and NO 70 stand as they are: no sum of the two contracts is drawn anywhere.
-    expect(html).not.toContain(price(100));
-    expect(html).not.toContain(price(130));
-    expect(byTestId(html, `${BOOK_ID}-reason`)).toBeUndefined();
-  });
+      expect(byTestId(html, `${BOOK_ID}-${hidden}`)).toBeUndefined();
+      expect(
+        testIdsStartingWith(html, `${BOOK_ID}-${selected}-`).filter((id) =>
+          /-(asks|bids)$/.test(id),
+        ),
+      ).toEqual([`${BOOK_ID}-${selected}-asks`, `${BOOK_ID}-${selected}-bids`]);
+      for (const side of ['asks', 'bids'] as const) {
+        const prefix = `${BOOK_ID}-${selected}-${side}`;
+        const level = contract[side][0]!;
+        expect(testIdsStartingWith(html, `${prefix}-level-`)).toEqual([
+          `${prefix}-level-${String(level.priceCoin)}`,
+        ]);
+        expect(byTestId(html, `${prefix}-level-${String(level.priceCoin)}`)?.text).toBe(
+          rowText(level),
+        );
+        expect(byTestId(html, `${prefix}-best`)?.text).toBe(
+          `${copy.marketBookBest} ${price(level.priceCoin)}`,
+        );
+      }
+      expect(byTagName(html, 'td')).toHaveLength(6);
+      expect(byTagName(html, 'th').map((h) => h.text)).toEqual(
+        Array(2).fill([copy.marketBookPrice, copy.marketBookQty, copy.marketBookCumulative]).flat(),
+      );
+      expect(html.match(/scope="col"/g)).toHaveLength(6);
+      expect(html).not.toContain('스프레드');
+      expect(byTagName(html, 'meter')).toHaveLength(0);
+      expect(byTagName(html, 'progress')).toHaveLength(0);
+    },
+  );
 
-  it('keeps the section’s one h2 and gives each contract an h3, YES then NO', () => {
+  it('shows one native, non-submitting button per level and disables stale or blocked picks', () => {
+    const picks = (html: string) =>
+      byTagName(html, 'button').filter((button) =>
+        button.attributes['aria-label']?.endsWith(copy.marketBookLimitAction),
+      );
     const html = draw(BOOK);
-    expect(byTagName(html, 'h2').map((h) => h.text)).toEqual([copy.marketOrderBook]);
-    expect(byTagName(html, 'h3').map((h) => h.text)).toEqual([copy.yes, copy.no]);
-    const contracts = testIdsStartingWith(html, BOOK_ID).filter(
-      (id) => id.endsWith('-yes') || id.endsWith('-no'),
-    );
-    expect(contracts).toEqual([`${BOOK_ID}-yes`, `${BOOK_ID}-no`]);
-    // 매도호가 over 매수호가 in each contract.
-    expect(
-      testIdsStartingWith(html, `${BOOK_ID}-yes-`).filter((id) => /-(asks|bids)$/.test(id)),
-    ).toEqual([`${BOOK_ID}-yes-asks`, `${BOOK_ID}-yes-bids`]);
-    // Every column header is a column's, visible or not (`scope="col"`): two tables of two.
-    expect(html.match(/scope="col"/g)).toHaveLength(8);
+    const buttons = picks(html);
+    expect(buttons.map((button) => button.text)).toEqual([price(60), price(30)]);
+    expect(buttons.map((button) => button.attributes.type)).toEqual(['button', 'button']);
+    expect(buttons[0]?.attributes['aria-label']).toBe(`YES 매도호가 ${price(60)} 지정가로 입력`);
+    expect(buttons[0]?.attributes.disabled).toBeUndefined();
+    expect(html).toContain(copy.marketBookLimitHint);
+    for (const disabled of [draw(BOOK, { view: 'stale' }), draw(BOOK, { enabled: false })]) {
+      expect(picks(disabled)).toHaveLength(2);
+      expect(picks(disabled).every((button) => button.attributes.disabled !== undefined)).toBe(
+        true,
+      );
+      expect(disabled).not.toContain(copy.marketBookLimitHint);
+    }
   });
 
   it('says 호가 없음 on an empty side and borrows nothing from the other side or contract', () => {
@@ -137,19 +166,16 @@ describe('호가창 (#122)', () => {
     expect(yesAsks?.text).not.toContain(price(60));
   });
 
-  it('says 호가 없음 on all four sides of an open market nobody quotes, with no reason line', () => {
-    // A market whose bot alone stopped: open, so not drawn as 마감 or 일시 중단.
-    const html = draw(EMPTY);
+  it.each(['YES', 'NO'] as const)('shows only the selected %s empty sides', (outcome) => {
+    const html = draw(EMPTY, { outcome });
+    const key = outcome.toLowerCase();
     expect(testIdsStartingWith(html, BOOK_ID).filter((id) => id.endsWith('-empty'))).toEqual([
-      `${BOOK_ID}-yes-asks-empty`,
-      `${BOOK_ID}-yes-bids-empty`,
-      `${BOOK_ID}-no-asks-empty`,
-      `${BOOK_ID}-no-bids-empty`,
+      `${BOOK_ID}-${key}-asks-empty`,
+      `${BOOK_ID}-${key}-bids-empty`,
     ]);
     expect(byTestId(html, `${BOOK_ID}-reason`)).toBeUndefined();
     expect(byTagName(html, 'table')).toEqual([]);
-    expect(html).not.toContain(copy.marketBookReasonClosed);
-    expect(html).not.toContain(copy.marketBookReasonPaused);
+    expect(html).not.toContain(copy.marketBookLimitHint);
   });
 
   it('draws one reason line in place of the contracts when the book has a reason', () => {
@@ -177,8 +203,9 @@ describe('호가창 (#122)', () => {
     };
     const folded = draw(deep);
     for (const side of ['yes-bids', 'no-asks'] as const) {
-      expect(testIdsStartingWith(folded, `${BOOK_ID}-${side}-level-`), side).toHaveLength(5);
-      const more = byTestId(folded, `${BOOK_ID}-${side}-more`);
+      const selected = side === 'yes-bids' ? folded : draw(deep, { outcome: 'NO' });
+      expect(testIdsStartingWith(selected, `${BOOK_ID}-${side}-level-`), side).toHaveLength(5);
+      const more = byTestId(selected, `${BOOK_ID}-${side}-more`);
       expect(more?.text, side).toBe(copy.marketBookShowAll);
       expect(more?.attributes['aria-expanded'], side).toBe('false');
     }
@@ -200,9 +227,13 @@ describe('호가창 (#122)', () => {
     expect(collapse?.text).toBe(copy.marketBookCollapse);
     expect(collapse?.attributes['aria-expanded']).toBe('true');
     expect(collapse?.attributes['aria-label']).toBe('YES 매수호가 접기');
-    // The other side is as it was.
-    expect(testIdsStartingWith(opened, `${BOOK_ID}-no-asks-level-`)).toHaveLength(5);
-    const otherMore = byTestId(opened, `${BOOK_ID}-no-asks-more`);
+    expect(byTestId(opened, `${BOOK_ID}-yes-bids-level-24`)?.text).toBe(
+      rowText({ priceCoin: 24, qty: 1 }, 7),
+    );
+    // Switching contracts preserves the other side's folded state and resets the running sum.
+    const other = draw(deep, { outcome: 'NO', expanded: { ...FOLDED, 'yes-bids': true } });
+    expect(testIdsStartingWith(other, `${BOOK_ID}-no-asks-level-`)).toHaveLength(5);
+    const otherMore = byTestId(other, `${BOOK_ID}-no-asks-more`);
     expect(otherMore?.text).toBe(copy.marketBookShowAll);
     expect(otherMore?.attributes['aria-expanded']).toBe('false');
     // A side of five levels or fewer has no button, open or not.
@@ -235,6 +266,62 @@ describe('호가창 (#122)', () => {
   });
 });
 
+describe('book and panel controls (#452)', () => {
+  const visitor = {
+    state: INITIAL_ORDER_PANEL,
+    viewer: 'visitor',
+    accountKnown: true,
+    account: null,
+    orderArea: true,
+    inputClosed: null,
+    opening: false,
+    mdUp: true,
+    edit: vi.fn(),
+    pickBookPrice: vi.fn(),
+  } satisfies Parameters<typeof bookPanelControls>[0];
+
+  it('lets a visitor pick a limit and updates only the panel outcome on a contract change', () => {
+    const controls = bookPanelControls(visitor);
+    expect(controls.outcome).toBe('YES');
+    expect(controls.onPrice).toBe(visitor.pickBookPrice);
+    controls.onSelect?.('YES');
+    controls.onSelect?.('NO');
+    expect(visitor.edit.mock.calls).toEqual([[{ outcome: 'NO' }]]);
+    expect(visitor.pickBookPrice).not.toHaveBeenCalled();
+    const input = { ...visitor.state.input, outcome: 'NO' as const };
+    const member = bookPanelControls({
+      ...visitor,
+      viewer: 'member',
+      mdUp: false,
+      state: { ...visitor.state, input },
+    });
+    expect(member.outcome).toBe('NO');
+    expect(member.onPrice).toBe(visitor.pickBookPrice);
+  });
+
+  it('keeps the public contract choice available to an account blocked from order entry', () => {
+    for (const account of ['restricted', 'admin'] as const) {
+      const controls = bookPanelControls({ ...visitor, viewer: 'member', account });
+      expect(controls.onSelect).toBeDefined();
+      expect(controls.onPrice).toBeUndefined();
+    }
+  });
+
+  it('withholds edits while the panel is unavailable or a confirmation is opening', () => {
+    for (const unavailable of [
+      { viewer: 'unknown' },
+      { viewer: 'member', accountKnown: false },
+      { opening: true },
+      { orderArea: false },
+      { mdUp: null },
+      { inputClosed: 'paused' },
+      { inputClosed: 'closed' },
+    ] as const) {
+      expect(bookPanelControls({ ...visitor, ...unavailable })).toEqual({ outcome: 'YES' });
+    }
+  });
+});
+
 describe('OrderBookSection', () => {
   const source = readFileSync(new URL('./order-book.tsx', import.meta.url), 'utf8');
   const section = source.slice(
@@ -263,9 +350,6 @@ describe('OrderBookSection', () => {
   // above holds every header, shown or not).
   it('shows one header row per contract, over its first table', () => {
     expect(source).toContain("showsHead={side === 'asks' || contract.asks.length === 0}");
-    // YES and NO side by side from lg only (ADR-0138 2-2): below it, md included, one above the
-    // other. Pinned so a change of the width is a decision, not a slip.
-    expect(source).toContain('columns={{ base: 1, lg: 2 }}');
     expect(source).toContain('<Table.Header {...(showsHead ? {} : { srOnly: true })}>');
   });
 
@@ -278,7 +362,9 @@ describe('OrderBookSection', () => {
     expect(source).not.toContain('tabIndex');
   });
 
-  it('draws a level from the public level alone', () => {
-    expect(source).toContain('function BookLevelCells({ level }: { level: OrderBookLevel })');
+  it('shares the order panel selection and only fills an editable limit', () => {
+    expect(section).toContain('const panel = useOrderPanel();');
+    expect(section).toContain('{...bookPanelControls(panel)}');
+    expect(source).not.toMatch(/\.submit\(|\.openConfirm\(/);
   });
 });

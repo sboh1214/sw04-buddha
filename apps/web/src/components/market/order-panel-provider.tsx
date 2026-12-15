@@ -108,7 +108,7 @@ import { dismissAccountToasts } from './order-toasts';
  * 주문 패널의 상태 (#66, ADR-0140 결정 2): one panel for the detail, whichever place draws it — the
  * column from md up, the bottom sheet below — so a width that crosses md keeps what was typed. It
  * wraps the detail's body (`children`), which it never re-renders: an edit here changes this
- * context's consumers only, not the chart, the book or the discussion.
+ * context's consumers only, including the book's contract selection (#452).
  *
  * It holds the input and the steps (`orderPanelReducer`), the sheet, the quote and the book it
  * reads once for both places, the member's `me`, restriction and 매도 가능액, and every request:
@@ -131,13 +131,15 @@ export interface OrderPanelContextValue {
   mdUp: boolean | null;
   sheet: OrderSheetState;
   openSheet: (contract: Outcome) => void;
+  /** A public level fills the chosen contract's limit field only (#452). */
+  pickBookPrice: (contract: Outcome, priceCoin: number, origin: HTMLButtonElement) => void;
   /**
    * A holding's '매도' (#67, ADR-0142; ADR-0135 F6): the contract and 매도 chosen — below md in
    * the sheet, which gives the focus back to `origin` when it closes; from md up in the column,
    * which is scrolled to and whose 매도 takes the focus.
    */
   openSell: (contract: Outcome, origin?: HTMLElement) => void;
-  /** Where the sheet gives the focus back on close: a holding's '매도' that opened it, or none. */
+  /** Returns focus to the holding's 매도 or the book price that opened the sheet. */
   sheetFinalFocus: () => HTMLElement | null;
   closeSheet: () => void;
   me: Me | undefined;
@@ -765,7 +767,12 @@ export function OrderPanelProvider({
   // The element the sheet gives the focus back to on close: a holding's '매도' that opened it
   // (`openSell`), or none — the entry bar's own triggers are the dialog's (`triggerValue`).
   const sheetOrigin = useRef<HTMLElement | null>(null);
-  const sheetFinalFocus = useCallback(() => sheetOrigin.current, []);
+  // A live update can remove the pressed price while the sheet is open.
+  // In that case let the drawer restore focus to its own contract trigger.
+  const sheetFinalFocus = useCallback(
+    () => (sheetOrigin.current?.isConnected ? sheetOrigin.current : null),
+    [],
+  );
   const openSheet = useCallback((contract: Outcome) => {
     sheetOrigin.current = null;
     dispatch({ type: 'openSheet', outcome: contract });
@@ -776,6 +783,24 @@ export function OrderPanelProvider({
     dispatch({ type: 'openSell', outcome: contract, sheet: !wide });
     if (wide) focusColumnSell(contract);
   }, []);
+
+  const pickBookPrice = useCallback(
+    (outcome: Outcome, priceCoin: number, origin: HTMLButtonElement) => {
+      const wide = mdUpNow();
+      sheetOrigin.current = wide ? null : origin;
+      dispatch({ type: 'bookPrice', outcome, priceCoin, sheet: !wide });
+      if (wide) {
+        requestAnimationFrame(() => {
+          const limit = document.querySelector<HTMLInputElement>(
+            '[data-testid="order-panel"][data-place="column"] [data-testid="order-limit"]',
+          );
+          limit?.scrollIntoView({ block: 'center' });
+          limit?.focus({ preventScroll: true });
+        });
+      }
+    },
+    [],
+  );
 
   // ---- 매도 진입 from MY's address (#67, ADR-0142) ----
   // Once, past the gates the sign-in restore waits on (a member, the account known, the width
@@ -932,6 +957,7 @@ export function OrderPanelProvider({
     mdUp,
     sheet,
     openSheet,
+    pickBookPrice,
     openSell,
     sheetFinalFocus,
     closeSheet,

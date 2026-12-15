@@ -12,6 +12,7 @@ import {
   bookReasonMessage,
   bookRereadAt,
   bookSideKey,
+  depthLevels,
   hiddenLevelCount,
   shownLevels,
 } from './order-book-view';
@@ -39,6 +40,24 @@ describe('the levels a side shows', () => {
     expect(shownLevels(levels(7), false).map((level) => level.priceCoin)).toEqual([
       60, 59, 58, 57, 56,
     ]);
+  });
+
+  it('sums only the selected side from its best quote, including the expanded rows (#452)', () => {
+    const bids = levels(7);
+    const asks = [
+      { priceCoin: 61, qty: 6 },
+      { priceCoin: 73, qty: 2 },
+    ];
+    expect(depthLevels(bids, false).map((row) => row.cumulativeQty)).toEqual([1, 3, 6, 10, 15]);
+    expect(depthLevels(bids, true).map((row) => row.cumulativeQty)).toEqual([
+      1, 3, 6, 10, 15, 21, 28,
+    ]);
+    expect(depthLevels(asks, true)).toEqual([
+      { priceCoin: 61, qty: 6, cumulativeQty: 6 },
+      { priceCoin: 73, qty: 2, cumulativeQty: 8 },
+    ]);
+    expect(depthLevels([], true)).toEqual([]);
+    expect(bids).toEqual(levels(7));
   });
 
   it('leaves an empty side empty, whatever the other side holds', () => {
@@ -100,7 +119,7 @@ describe('the read at the close', () => {
 });
 
 describe('the book section makes no price', () => {
-  it('has no arithmetic on a price beyond the unit (no 100 − bid, no sum of levels)', () => {
+  it('keeps price arithmetic separate from cumulative quantities (#452)', () => {
     // The code, not its comments, which name the rules they keep.
     const code = (file: string) =>
       readFileSync(path.join(SRC, file), 'utf8')
@@ -111,9 +130,9 @@ describe('the book section makes no price', () => {
       expect(source, file).not.toMatch(/\b100\s*[-−]/);
       // `best` too: the side's best price reaches its rows under that name. An operator stands
       // between spaces (prettier), which a testid's '-best' does not.
-      expect(source, file).not.toMatch(/\s[+-]\s+\(?\s*[\w.]*(priceCoin|qty|best\w*)\b/);
-      expect(source, file).not.toMatch(/\b(priceCoin|qty|best\w*)\s*\)?\s+[+-]\s/);
-      expect(source, file).not.toMatch(/\.reduce\(|\+=|payoutCoin|CONTRACT_TERMS/);
+      expect(source, file).not.toMatch(/\s[+-]\s+\(?\s*[\w.]*(priceCoin|best\w*)\b/);
+      expect(source, file).not.toMatch(/\b(priceCoin|best\w*)\s*\)?\s+[+-]\s/);
+      expect(source, file).not.toMatch(/\.reduce\(|payoutCoin|CONTRACT_TERMS/);
     }
   });
 });
