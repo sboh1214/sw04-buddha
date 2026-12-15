@@ -10,6 +10,7 @@ import {
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { collectEmergencyLink, collectSource, type UseEvidence } from './collect.js';
+import { scanSourceAlerts } from './source-alerts.js';
 
 // Run the actual parsers, normalisation, source selection and persistence without network I/O.
 vi.mock(import('@buddha/shared/public-http'), async (importOriginal) => ({
@@ -325,6 +326,54 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
       } finally {
         spy.mockRestore();
       }
+    },
+  );
+
+  it.each(['old URL failure', 'late timeout', 'late success'] as const)(
+    'isolates the new feed revision’s three failures from a superseded request (%s)',
+    async (mode) => {
+      const id = await source({ updatedAt: new Date(Date.now() - 60_000) });
+      const fail = async () => {
+        expect((await collectSource(t.db, id)).failure).toBe('timeout');
+      };
+      fetch.mockRejectedValue(new CollectionError('timeout'));
+      fetch.mockImplementationOnce(async () => {
+        // Same address after an edit also starts a new monitoring period.
+        await t.db
+          .update(allowedSources)
+          .set({
+            updatedAt: sql`clock_timestamp()`,
+            feedUrl: mode === 'old URL failure' ? feed + '-next' : feed,
+          })
+          .where(eq(allowedSources.id, id));
+        if (mode !== 'old URL failure') {
+          await fail();
+          await fail();
+        }
+        if (mode === 'late success') return document();
+        throw new CollectionError('timeout');
+      });
+      const old = await collectSource(t.db, id);
+      expect(old).toMatchObject({
+        status: 'disabled',
+        failure: null,
+        itemIds: [],
+        superseded: true,
+      });
+      expect(
+        await t.db.select().from(collectionRuns).where(eq(collectionRuns.id, old.id)),
+      ).toMatchObject([{ sourceId: null }]);
+      expect(await t.db.select().from(collectedItems)).toEqual([]);
+      if (mode === 'old URL failure') {
+        await fail();
+        await fail();
+      }
+      expect(await scanSourceAlerts(t.db)).toBe(0);
+      await fail();
+      expect(await scanSourceAlerts(t.db)).toBe(1);
+      expect(await t.db.select().from(schema.adminAlerts)).toMatchObject([
+        { type: 'collection_stale', params: { sourceId: id, reason: 'failures' } },
+      ]);
     },
   );
 

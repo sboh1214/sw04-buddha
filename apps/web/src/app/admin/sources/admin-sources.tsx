@@ -303,11 +303,14 @@ function SourceSummary({ source }: { source: AdminAllowedSource }) {
       <Text fontSize="sm" wordBreak="break-all" data-testid={id('method')}>
         {SOURCE_METHOD_LABEL[source.method]} · {source.feedUrl ?? copy.adminSourceNoFeedUrl}
       </Text>
-      {source.feedUrl?.includes(FEED_URL_KEY_SLOT) && (
-        <Text fontSize="xs" color="fg.muted" data-testid={id('key')}>
-          {copy.adminSourceId} {source.id} · {copy.adminSourceKeyBinding}
-        </Text>
-      )}
+      <Text
+        fontSize="xs"
+        color="fg.muted"
+        data-testid={id(source.feedUrl?.includes(FEED_URL_KEY_SLOT) ? 'key' : 'id')}
+      >
+        {copy.adminSourceId} {source.id}
+        {source.feedUrl?.includes(FEED_URL_KEY_SLOT) && ' · ' + copy.adminSourceKeyBinding}
+      </Text>
       <Text fontSize="sm" data-testid={id('category')}>
         {copy.adminCollectionCategory}: {source.category?.nameKo ?? copy.adminCollectionNoCategory}
       </Text>

@@ -3949,6 +3949,7 @@ export const copy = {
   adminAlertsDigest: '운영 요약',
   adminAlertsDigestSlot: '정기 요약 시각',
   adminAlertsDrafts: '미검토 초안 {count}건',
+  adminAlertsSeriesDrafts: '시리즈 초안이 포함된 시장 목록',
   adminAlertsPendingReviews: '검수 대기 {count}건',
   adminAlertsReconciliation: '시장 대사 이상 감지',
   adminAlertsAssetMismatch: '자산·담보 불일치',

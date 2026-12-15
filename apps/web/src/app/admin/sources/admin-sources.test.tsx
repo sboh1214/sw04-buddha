@@ -72,6 +72,7 @@ describe('scheduled collection guidance (#438)', () => {
     expect(form).toContain('{key}');
     expect(form).toContain(copy.adminSourceKeyBinding);
     expect(byTestId(html, 'admin-source-key-1')).toBeUndefined();
+    expect(byTestId(html, 'admin-source-id-1')?.text).toBe('출처 ID 1');
     const key = byTestId(html, 'admin-source-key-7')?.text;
     expect(key).toContain('출처 ID 7');
     expect(key).toContain('수집 주소 전체');
