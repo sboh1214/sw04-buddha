@@ -317,8 +317,8 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '관측 발표가 늦어지거나 미뤄지면 발표를 기다려 판정하며, 관측 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 사건 기한 안에 관측된 첫눈은 발표가 기한 뒤에 나와도 인정합니다. 예정 판정 시각부터 장기 지연 기한이 지나도 기상청의 관측 자료가 공개되지 않아 첫눈 관측 기록을 확인할 수 없거나, 관측이 중단되거나 자료 공개가 취소되어 사건 기한까지의 첫눈 여부를 정할 수 없으면 무효(VOID)로 판정합니다.',
     tags: ['날씨', '첫눈', '서울', '기상청'],
-    // 2026-11-20 00:00 KST: the rule's own cutoff.
-    closeAt: '2026-11-19T15:00:00Z',
+    // 2026-11-19 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-11-19T14:59:59Z',
     // 없음: a first snow is an observation KMA reports when it happens, on no calendar.
     scheduledAnnouncementAt: null,
     // 2026-11-20 10:00 KST (Fri): the first weekday 10:00 after the 11-19 deadline.
@@ -1347,9 +1347,8 @@ export const SEED_MARKETS: readonly SeedMarket[] = [
     delayHandling:
       '실적 발표가 늦어지거나 발표일이 연기되면 발표를 기다려 판정하며, 발표가 늦어진 것만으로 NO로 판정하지 않습니다. 4분기 실적은 그 분기의 영업으로 정해지며 발표는 사건 기한 뒤에 나옵니다. 예정 판정 시각부터 장기 지연 기한이 지나도 1차 출처와 대체 출처 어디에도 4분기 실적이 발표되지 않아 확인할 수 없거나, 실적 발표가 취소되거나 K-IFRS 기준 4분기 매출액과 영업이익이 나오지 않으면 무효(VOID)로 판정합니다.',
     tags: ['SK하이닉스', '반도체', '실적', 'HBM'],
-    // 2027-01-19 23:59:59 KST (Tue): ahead of the earliest recent Q4 release (2025-01-23). SK hynix
-    // posts a conference-call notice about a week ahead, which does not reveal the result.
-    closeAt: '2027-01-19T14:59:59Z',
+    // 2026-12-31 23:59:59 KST, at the event deadline (ADR-0242).
+    closeAt: '2026-12-31T14:59:59Z',
     // 없음: SK hynix has no published results calendar. Q4 results came with the full year on
     // 2025-01-23 (Q4 2024) and 2026-01-28 (Q4 2025).
     scheduledAnnouncementAt: null,

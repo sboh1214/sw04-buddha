@@ -322,6 +322,16 @@ export const approveMarketReviewBodySchema = z
      * is none. No reason passes an error: the approval is refused (MARKET_VALIDATION_FAILED).
      */
     warningReason: approvalReasonSchema.optional(),
+    /** Only findings that can change without a new content version (#437). */
+    acknowledgedFindings: z
+      .array(
+        z.strictObject({
+          check: z.enum(['sourceUnreachable', 'similarMarkets', 'evidenceTimeMissing']),
+          details: z.array(z.string().min(1).max(64)).min(1).max(9),
+        }),
+      )
+      .max(3)
+      .optional(),
     /**
      * 공개 방식 (#404, ADR-0226; M15-D11): `immediate` 즉시 or `scheduled` 예약, the latter with its
      * `scheduledOpenAt` — ahead of the decision instant (SCHEDULED_OPEN_NOT_AHEAD), before the

@@ -2,12 +2,14 @@ import {
   APPROVAL_REASON_MAX_LENGTH,
   APPROVAL_REFUSALS,
   type ApprovalRefusal,
+  type ApproveMarketReviewBody,
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
   type MarketRejectReason,
   type MarketReviewChecklistItem,
   type MarketStatus,
   MARKET_VALIDATION_CHECKS,
+  type MarketValidationCheck,
   type MarketValidationCheckCode,
   type MarketValidationRun,
   type MarketValidationSeverity,
@@ -22,6 +24,7 @@ import {
   SCHEDULED_OPEN_NOT_AHEAD,
   SEED_OPENING_BATCH_REVIEW,
   TIME_RULE_MESSAGES,
+  WARNING_REASON_REQUIRED,
   type TimeRuleInput,
   isCompleteReviewChecklist,
   knownResultDates,
@@ -47,6 +50,7 @@ import {
   VALIDATION_CHECK_LABEL,
   approvalReleasedRows,
   contentVersionItemList,
+  marketIdParam,
   openItemsRefused,
   reviewDetailRows,
   validationDetailsText,
@@ -185,31 +189,106 @@ export interface ValidationCheckRow {
   passed: boolean;
   /** What it names when it failed (`validationDetailsText`), '' when it passed. */
   details: string;
+  /** Only a failed similarMarkets check carries links to other admin details. */
+  candidateIds: string[];
 }
 
 /**
  * The 질문 검토 화면's 자동 검증 card (#403, ADR-0225; N07 §9 '검증 오류'): every check of `run` in
- * MARKET_VALIDATION_CHECKS order — the five errors, then the three warnings (M15-D9) — each with
+ * MARKET_VALIDATION_CHECKS order — the errors, then the warnings (M15-D9) — each with
  * its severity and what it found; a check the run does not hold is left out. `gapMinutes` is the
  * 선행 마감 gap the check used (`AdminMarket.leadCloseGapMinutes`).
  */
 export function validationCheckRows(
-  run: MarketValidationRun,
+  run: Pick<MarketValidationRun, 'checks'>,
   gapMinutes: number | null,
 ): ValidationCheckRow[] {
   return MARKET_VALIDATION_CHECKS.flatMap((code) => {
     const check = run.checks.find((each) => each.check === code);
     if (check === undefined) return [];
-    return [
-      {
-        check: code,
-        label: VALIDATION_CHECK_LABEL[code],
-        severity: check.severity,
-        passed: check.passed,
-        details: validationDetailsText(check, gapMinutes),
-      },
-    ];
+    return [validationRow(check, gapMinutes)];
   });
+}
+
+function validationRow(check: MarketValidationCheck, gap: number | null): ValidationCheckRow {
+  return {
+    check: check.check,
+    label: VALIDATION_CHECK_LABEL[check.check],
+    severity: check.severity,
+    passed: check.passed,
+    details: validationDetailsText(check, gap),
+    candidateIds:
+      check.check === 'similarMarkets' && !check.passed
+        ? [...new Set(check.details.map(marketIdParam).filter((id) => id !== undefined))]
+        : [],
+  };
+}
+
+type AcknowledgedFindings = NonNullable<ApproveMarketReviewBody['acknowledgedFindings']>;
+export interface ApprovalWarnings {
+  line: string;
+  rows: ValidationCheckRow[];
+  acknowledgedFindings: AcknowledgedFindings;
+}
+
+/** Only the findings a reviewer can identify on screen can be acknowledged (#437). */
+function approvalFindings(
+  line: string,
+  failures: { check: string; details: string[] }[],
+): ApprovalWarnings {
+  const rows: ValidationCheckRow[] = [];
+  const acknowledgedFindings: AcknowledgedFindings = [];
+  for (const check of [
+    'sourceUnreachable',
+    'evidenceTimeMissing',
+    'similarMarkets',
+    'scheduleConflict',
+  ] as const) {
+    const matches = failures.filter((item) => item.check === check);
+    if (matches.length === 0) continue;
+    const details = [...new Set(matches.flatMap((item) => item.details))];
+    const item = {
+      check,
+      severity: 'warning',
+      passed: false,
+      details,
+    } satisfies MarketValidationCheck;
+    const row = validationRow(item, null);
+    rows.push(row);
+    // Schedule conflicts belong to the reviewed version. Only the other three can change.
+    if (check === 'scheduleConflict') continue;
+    const visible =
+      check === 'similarMarkets'
+        ? row.candidateIds
+        : details.filter(
+            (path) => validationDetailsText({ ...item, details: [path] }, null) !== '',
+          );
+    if (visible.length) acknowledgedFindings.push({ check, details: visible });
+  }
+  return { line, rows, acknowledgedFindings };
+}
+
+/** The warning set the original approval dialog shows, before a server refusal. */
+export function approvalWarnings(
+  run: MarketValidationRun | null,
+  market: KnownResultMarket,
+): ApprovalWarnings | null {
+  if (!run || !validationWarns(run)) return null;
+  return approvalFindings(
+    validationLine(run, validationOpenClearable(run, market))!,
+    run.checks.filter((check) => check.severity === 'warning' && !check.passed),
+  );
+}
+
+export function approvalOverride(
+  reason: string | undefined,
+  warnings: ApprovalWarnings | null,
+): Pick<ApproveMarketReviewBody, 'warningReason' | 'acknowledgedFindings'> {
+  if (reason === undefined || !warnings) return {};
+  const { acknowledgedFindings } = warnings;
+  return acknowledgedFindings.length
+    ? { warningReason: reason, acknowledgedFindings }
+    : { warningReason: reason };
 }
 
 /**
@@ -826,10 +905,46 @@ export function reviewFailure(error: unknown): ReviewFailure {
   return alert(isApiUnreachable(error) ? copy.errNetwork : copy.errUnknown);
 }
 
-/**
- * The checks a MARKET_VALIDATION_FAILED names (#402: one detail per failed error check, its path
- * the check), by their names in MARKET_VALIDATION_CHECKS order, joined by ' · '; '' for none known.
- */
+/** The refusal has all current variable findings, even if the next GET reuses a passing run. */
+export function approvalWarningRefusal(
+  error: unknown,
+  run?: MarketValidationRun | null,
+): ApprovalWarnings | null {
+  if (
+    !isApiError(error, 'VALIDATION_ERROR') ||
+    validationField(error) !== 'warningReason' ||
+    validationMessage(error) !== WARNING_REASON_REQUIRED ||
+    !Array.isArray(error.details)
+  )
+    return null;
+  const failures = (error.details as unknown[]).flatMap((issue) => {
+    if (typeof issue !== 'object' || issue === null || !('path' in issue) || !('message' in issue))
+      return [];
+    const { path, message } = issue;
+    if (
+      !Array.isArray(path) ||
+      path[0] !== 'validation' ||
+      typeof path[1] !== 'string' ||
+      typeof message !== 'string'
+    )
+      return [];
+    return [{ check: path[1], details: message.split(',').map((part) => part.trim()) }];
+  });
+  const fresh = approvalFindings(copy.adminMarketReviewApprovalWarnings, failures);
+  // The refusal only refreshes #437. Earlier content checks still apply to the same version.
+  const fixed = (run?.checks ?? [])
+    .filter(
+      ({ check, passed }) =>
+        !passed &&
+        (check === 'titleComparison' ||
+          check === 'exceptionCases' ||
+          check === 'backgroundSentences'),
+    )
+    .map((item) => validationRow(item, null));
+  return { ...fresh, rows: [...fixed, ...fresh.rows] };
+}
+
+/** The checks a MARKET_VALIDATION_FAILED names, in MARKET_VALIDATION_CHECKS order. */
 function validationChecksRefused(error: ApiError): string {
   const named = Array.isArray(error.details)
     ? (error.details as unknown[]).map((issue) => {

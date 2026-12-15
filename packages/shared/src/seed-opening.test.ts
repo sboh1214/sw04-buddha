@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MARKET_REVIEW_CHECKLIST, REVIEW_CHECKLIST_INCOMPLETE } from './market-review.js';
+import { WARNING_REASON_REQUIRED } from './market-validation.js';
 import {
+  adminSeedOpeningCandidateSchema,
   adminSeedOpeningReviewSchema,
   approveSeedOpeningBodySchema,
   prepareSeedOpeningBodySchema,
   SEED_OPENING_CHUNK_MAX,
   SEED_OPENING_MIN_CLOSE_LEAD_MS,
+  seedOpeningApproveResultSchema,
   seedOpeningCandidatesQuerySchema,
   seedOpeningCloseLeadOk,
   seedOpeningErrorSchema,
@@ -201,6 +204,43 @@ describe('a batch’s review as the approving admin reads it', () => {
 });
 
 describe('the per-market refusal', () => {
+  it('keeps failed checks on preview exclusions and approval refusals', () => {
+    const warnings = [
+      {
+        check: 'sourceUnreachable',
+        severity: 'warning',
+        passed: false,
+        details: ['primarySource', 'fallbackSources.0'],
+      },
+    ];
+    const candidate = {
+      id: uuid(1),
+      slug: 'seed-1',
+      title: '시드 1',
+      categoryName: '경제',
+      closeAt: '2027-01-31T00:00:00.000Z',
+      scheduledAnnouncementAt: null,
+      createdBy: { id: 'admin-1', nickname: null },
+      state: 'validation_warnings',
+      missingItems: [],
+      warnings,
+    };
+    const result = {
+      marketId: candidate.id,
+      outcome: 'refused',
+      waitReason: null,
+      error: {
+        code: 'VALIDATION_ERROR',
+        field: 'warningReason',
+        reason: WARNING_REASON_REQUIRED,
+        missingItems: [],
+      },
+      warnings,
+    };
+    expect(adminSeedOpeningCandidateSchema.parse(candidate)).toEqual(candidate);
+    expect(seedOpeningApproveResultSchema.parse(result)).toEqual(result);
+  });
+
   it('carries every missing open item of an OPEN_ITEMS_MISSING, and none for another code', () => {
     const missing = {
       code: 'OPEN_ITEMS_MISSING',

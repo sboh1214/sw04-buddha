@@ -1295,6 +1295,74 @@ test.describe('개설 검수', () => {
     expect((await adminMarketOf(admin, market.id)).missingOpenItems).toEqual([]);
   });
 
+  test('검토 화면에 접근 실패와 자료 시각 누락, 같은 질문의 초안 링크가 보인다', async ({
+    admin,
+    page,
+  }) => {
+    const existing = await createDraftMarket(admin);
+    const market = await createDraftMarket(admin, {
+      ruleItems: {
+        primarySource: { name: '기관 발표', url: 'https://unavailable.invalid/releases' },
+        backgroundLinks: ['https://example.com/undated'],
+      },
+      times: { scheduledOpenAt: minuteIso(Date.now() + HOUR_MS) },
+    });
+    const edited = await admin.patch(`/api/v1/admin/markets/${market.id}`, {
+      data: { title: existing.title, expectedAccountId: (await meOf(admin)).id },
+    });
+    expect(edited.status(), await edited.text()).toBe(200);
+    try {
+      const response = await reviewWrite(admin, market.id, 'submit');
+      expect(response.status(), await response.text()).toBe(200);
+      await signIn(page, adminAccount.email, adminAccount.password);
+      await page.goto(reviewScreen(market.id));
+      await expect(page.getByTestId('market-review-validation')).toHaveAttribute(
+        'data-result',
+        'warnings',
+      );
+      for (const code of ['sourceUnreachable', 'evidenceTimeMissing', 'similarMarkets']) {
+        await expect(page.getByTestId(`market-review-validation-check-${code}`)).toHaveAttribute(
+          'data-passed',
+          'false',
+        );
+      }
+      const link = page.getByTestId(`market-review-similar-${existing.id}`);
+      await expect(link).toHaveAttribute('href', `/admin/markets/${existing.id}`);
+      await page.getByTestId('market-review-approve').click();
+      const dialog = page.getByTestId('market-review-approve-dialog');
+      const warning = dialog.getByTestId('market-review-warning-reason');
+      const confirm = dialog.getByTestId('market-review-approve-dialog-confirm');
+      for (const item of REVIEW_CHECKLIST) {
+        await dialog.getByTestId(`market-review-check-${item}`).click();
+      }
+      await dialog.getByTestId('market-review-approve-reason').fill('조건을 확인했습니다.');
+      await warning.fill('직접 확인한 자료이며 후보와 관측 기간이 다릅니다.');
+      await expect(confirm).toBeEnabled();
+
+      // An extra candidate appeared after the dialog opened, without any content edit.
+      const later = await createDraftMarket(admin);
+      const changed = await admin.patch(`/api/v1/admin/markets/${later.id}`, {
+        data: { title: existing.title, expectedAccountId: (await meOf(admin)).id },
+      });
+      expect(changed.status(), await changed.text()).toBe(200);
+      await confirm.click();
+      await expect(dialog.getByTestId(`market-review-approve-similar-${later.id}`)).toHaveAttribute(
+        'href',
+        `/admin/markets/${later.id}`,
+      );
+      await expect(warning).toHaveValue('');
+      await expect(confirm).toBeDisabled();
+      expect((await adminMarketOf(admin, market.id)).status).toBe('review');
+      await warning.fill('원문과 두 후보의 관측 기간을 모두 확인했습니다.');
+      await confirm.click();
+      await expect(page.getByTestId('market-review-screen-status')).toHaveText(
+        copy.marketStatusScheduled,
+      );
+    } finally {
+      await leaveNoReview(admin, market.id);
+    }
+  });
+
   test('자동 검증이 경고를 찾은 버전은 경고 무시 사유를 적어야 승인되고 검수 기록에 넘긴 경고와 사유가 남으며, 날짜로 결과가 확인되는 오류가 있는 버전은 승인 버튼이 꺼지고 API도 사유가 있어도 거절한다', async ({
     admin,
     secondAdmin,
@@ -1336,7 +1404,8 @@ test.describe('개설 검수', () => {
       await expect(line).toHaveAttribute('data-result', 'errors');
       await expect(line).toHaveText(
         `${copy.adminMarketValidation}: ${copy.adminMarketValidationErrors} — ` +
-          copy.validationCheckKnownResultByDate,
+          copy.validationCheckKnownResultByDate +
+          ` / ${copy.adminMarketValidationAlsoWarnings} — ${copy.validationCheckScheduleConflict}`,
       );
       const knownRow = secondPage.getByTestId('market-review-validation-check-knownResultByDate');
       await expect(knownRow).toHaveAttribute('data-passed', 'false');

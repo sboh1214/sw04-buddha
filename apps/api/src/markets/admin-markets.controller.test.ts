@@ -11,6 +11,7 @@
  * (`timesFor`). The review and the open it leads to (#78, #21) are
  * admin-markets-review.controller.test.ts's. Skips when TEST_* are unset.
  */
+import { datedArticle } from '../test/evidence.js';
 import { schema } from '@buddha/db';
 import {
   completeOnboarding,
@@ -83,6 +84,7 @@ describe.skipIf(!hasTestInfra)('admin markets (integration)', () => {
   });
   beforeEach(async () => {
     await t.reset();
+    await datedArticle(t.db);
     admin = await signUpTestUser(t);
     member = await signUpTestUser(t);
     await t.db

@@ -43,6 +43,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AdminGuard } from '../auth/admin.guard.js';
 import { MarketPublisher } from '../realtime/market-publisher.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { datedArticle } from '../test/evidence.js';
 import { hasTestInfra } from '../test/setup-env.js';
 
 const ORIGIN = 'http://localhost:3000';
@@ -184,6 +185,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
    * opens it at once — the factory's scheduled open has passed.
    */
   const publish = async (marketId: string) => {
+    await datedArticle(t.db);
     const marketPost = (action: string, who: TestUser, payload: object = {}) =>
       t.app.inject({
         method: 'POST',
@@ -731,6 +733,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       categoryId: category.id,
       status: 'draft',
       // What the submission asks of a draft (#17's open-items check), so `publish` below opens it.
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       tags: ['금리'],
     });
     const linked = await proposal({ status: 'reviewing' });
@@ -783,6 +786,7 @@ describe.skipIf(!hasTestInfra)('/api/v1/admin/proposals (integration)', () => {
       categoryId: category.id,
       status: 'draft',
       // What the submission asks of a draft (#17's open-items check), so `publish` below opens it.
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       tags: ['금리'],
     });
     // An unknown market is NOT_FOUND naming the field, and nothing is linked.

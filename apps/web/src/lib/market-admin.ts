@@ -14,7 +14,9 @@ import {
   type KnownResultDate,
   LEAD_CLOSE_GAP_UNDECIDED,
   LEAD_CLOSE_GAP_UNDECIDED_MESSAGE,
+  MARKET_BACKGROUND_LINKS_MAX,
   MARKET_CANCEL_SOURCES,
+  MARKET_FALLBACK_SOURCES_MAX,
   MARKET_REVIEW_RECORDED_CHECKLIST,
   MARKET_SUPPLEMENT_STATUSES,
   MARKET_VALIDATION_WARNING_CHECKS,
@@ -1148,6 +1150,10 @@ export const VALIDATION_CHECK_LABEL: Record<MarketValidationCheckCode, string> =
   titleComparison: copy.validationCheckTitleComparison,
   exceptionCases: copy.validationCheckExceptionCases,
   backgroundSentences: copy.validationCheckBackgroundSentences,
+  sourceUnreachable: copy.validationCheckSourceUnreachable,
+  evidenceTimeMissing: copy.validationCheckEvidenceTimeMissing,
+  similarMarkets: copy.validationCheckSimilarMarkets,
+  scheduleConflict: copy.validationCheckScheduleConflict,
 };
 
 /** 반려 사유 (#172 item 4): the checklist item the market fails, or 기타 (MARKET_REJECT_REASONS). */
@@ -1654,6 +1660,35 @@ const SOURCE_URL_LABEL: Readonly<Record<'primarySource' | 'fallbackSources', str
   fallbackSources: copy.openItemFallbackSources,
 };
 
+// Validation reports zero-based paths. Show the corresponding one-based link numbers.
+function indexedLinkLabels(prefix: string, label: string, count: number): Record<string, string> {
+  return Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [`${prefix}${index}`, `${label} ${index + 1}`]),
+  );
+}
+const UNREACHABLE_SOURCE_LABEL = {
+  primarySource: copy.openItemPrimarySource,
+  ...indexedLinkLabels(
+    'fallbackSources.',
+    copy.openItemFallbackSources,
+    MARKET_FALLBACK_SOURCES_MAX,
+  ),
+  ...indexedLinkLabels(
+    'backgroundLinks.',
+    copy.openItemBackgroundLinks,
+    MARKET_BACKGROUND_LINKS_MAX,
+  ),
+};
+const EVIDENCE_LINK_LABEL = indexedLinkLabels(
+  '',
+  copy.openItemBackgroundLinks,
+  MARKET_BACKGROUND_LINKS_MAX,
+);
+const SCHEDULE_CONFLICT_LABEL = {
+  closeAfterDeadline: copy.validationCloseAfterDeadline,
+  judgementBeforeAnnouncement: copy.validationJudgementBeforeAnnouncement,
+};
+
 /** `details`' entries `labels` names, in their order; any other is left out. */
 function labelled(details: readonly string[], labels: Readonly<Record<string, string>>): string[] {
   return details.flatMap((detail) => {
@@ -1704,6 +1739,15 @@ export function validationDetailsText(
         .join(' / ');
     case 'exceptionCases':
       return labelled(details, EXCEPTION_CASE_LABEL).join(' · ');
+    case 'sourceUnreachable':
+      return labelled(details, UNREACHABLE_SOURCE_LABEL).join(' · ');
+    case 'evidenceTimeMissing':
+      return labelled(details, EVIDENCE_LINK_LABEL).join(' · ');
+    case 'similarMarkets':
+      // The review card renders these as links to the admin details.
+      return '';
+    case 'scheduleConflict':
+      return labelled(details, SCHEDULE_CONFLICT_LABEL).join(' ');
     case 'backgroundSentences':
       return (
         details.flatMap((count) =>

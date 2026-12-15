@@ -13,6 +13,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./public-http": {
+      "types": "./dist/public-http.d.ts",
+      "node": "./dist/public-http.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -24,6 +28,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "ipaddr.js": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

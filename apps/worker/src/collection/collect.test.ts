@@ -1,18 +1,18 @@
 import { createHash } from 'node:crypto';
 import { schema } from '@buddha/db';
 import { connectTestDb, createCategory, hasTestDb, type TestDb } from '@buddha/db/test';
-import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { collectEmergencyLink, collectSource, type UseEvidence } from './collect.js';
 import {
   assertPublicAddress,
   CollectionError,
   fetchPublicDocument,
   publicUrl,
-} from './transport.js';
+} from '@buddha/shared/public-http';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collectEmergencyLink, collectSource, type UseEvidence } from './collect.js';
 
 // Run the actual parsers, normalisation, source selection and persistence without network I/O.
-vi.mock(import('./transport.js'), async (importOriginal) => ({
+vi.mock(import('@buddha/shared/public-http'), async (importOriginal) => ({
   ...(await importOriginal()),
   fetchPublicDocument: vi.fn(),
   assertPublicAddress: vi.fn(),

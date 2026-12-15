@@ -2,16 +2,17 @@ import {
   MARKET_REJECT_REASONS,
   MARKET_REVIEW_CHECKLIST,
   MARKET_VALIDATION_CHECKS,
+  WARNING_REASON_REQUIRED,
   type MarketValidationRun,
   validationSeverity,
 } from '@buddha/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
-import { type AdminMarket, type Me } from '@/lib/api';
+import { type AdminMarket, ApiError, type Me } from '@/lib/api';
 import { formatKst } from '@/lib/datetime';
 import { MARKET_EVENT_LABEL, REJECT_REASON_LABEL, REVIEW_CHECK_LABEL } from '@/lib/market-admin';
-import { REVIEW_CHECK_HINT } from '@/lib/market-review';
+import { approvalWarningRefusal, REVIEW_CHECK_HINT } from '@/lib/market-review';
 import { byTagName, byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { ApproveFields, RejectFields, RescheduleFields } from './market-review-dialogs';
 import { MarketReviewScreenCard, ReviewPanelBody, SubmitReviewButton } from './market-review-panel';
@@ -925,6 +926,54 @@ describe('the review dialogs’ fields', () => {
     expect(byTestId(html, 'market-review-warning-reason-error')?.text).toBe(
       copy.errMarketReviewWarningReason,
     );
+  });
+
+  it('shows approval-time source names, link numbers, the schedule conflict and only valid admin links (#437)', () => {
+    const warning = approvalWarningRefusal(
+      new ApiError(400, {
+        code: 'VALIDATION_ERROR',
+        message: 'rating',
+        details: [
+          { path: ['warningReason'], message: WARNING_REASON_REQUIRED },
+          {
+            path: ['validation', 'sourceUnreachable'],
+            message: 'primarySource, fallbackSources.1, backgroundLinks.3',
+          },
+          { path: ['validation', 'evidenceTimeMissing'], message: '0' },
+          { path: ['validation', 'scheduleConflict'], message: 'judgementBeforeAnnouncement' },
+          { path: ['validation', 'similarMarkets'], message: `${OTHER}, ../private` },
+        ],
+      }),
+    );
+    const html = renderWithQueries(
+      <ApproveFields
+        checked={[]}
+        onToggle={() => {}}
+        reason=""
+        onReason={() => {}}
+        reasonError={null}
+        checklistError={null}
+        disabled={false}
+        warning={{ ...warning!, value: '', onChange: () => {}, error: null }}
+      />,
+    );
+    const notice = byTestId(html, 'market-review-approve-warnings')?.text;
+    for (const text of [
+      copy.openItemPrimarySource,
+      `${copy.openItemFallbackSources} 2`,
+      `${copy.openItemBackgroundLinks} 4`,
+      `${copy.openItemBackgroundLinks} 1`,
+      copy.validationJudgementBeforeAnnouncement,
+      `${copy.validationSimilarCandidate} 1`,
+    ])
+      expect(notice).toContain(text);
+    expect(byTestId(html, `market-review-approve-similar-${OTHER}`)?.attributes).toMatchObject({
+      href: `/admin/markets/${OTHER}`,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    });
+    expect(html).not.toContain('../private');
+    expect(html).not.toContain('fallbackSources.1');
   });
 
   it('says a refusal of the checklist and of the reason where they are', () => {

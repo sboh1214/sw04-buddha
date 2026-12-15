@@ -69,6 +69,10 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
       'titleComparison',
       'exceptionCases',
       'backgroundSentences',
+      'sourceUnreachable',
+      'evidenceTimeMissing',
+      'similarMarkets',
+      'scheduleConflict',
     ]);
     expect(MARKET_VALIDATION_CHECKS).toEqual([
       ...MARKET_VALIDATION_ERROR_CHECKS,
@@ -111,7 +115,10 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
 
   it('refuses a close after the scheduled judgement as a time-order error (AC 1)', () => {
     const late = { ...ready, closeAt: '2026-12-31T02:00:00.000Z' };
-    expect(failed(late)).toEqual({ timeOrder: ['closeByJudgement'] });
+    expect(failed(late)).toEqual({
+      timeOrder: ['closeByJudgement'],
+      scheduleConflict: ['closeAfterDeadline'],
+    });
     expect(validationResult(validateMarket(late, NOW))).toBe('errors');
     // An event deadline after the close is no error (owner answer A1, ADR-0098).
     expect(failed({ ...ready, eventDeadline: '2026-12-30T23:00:00.000Z' })).toEqual({});
@@ -166,18 +173,21 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
   it('refuses a date that comes at or before the scheduled open, though not yet passed', () => {
     // Approved before its 사건 기한 but opening after it: the open would hold it as
     // `known_result_by_date` (#406, ADR-0228), so it is an error at the check, the earlier gate.
-    // No order holds the deadline to the close (owner answer A1): it may come before the open.
+    // The late close without an announcement is a separate warning even when the open is valid.
     const early = { ...ready, eventDeadline: '2026-11-20T00:00:30.000Z' };
     expect(failed({ ...early, scheduledOpenAt: '2026-11-25T00:00:00.000Z' })).toEqual({
       knownResultByDate: ['eventDeadline'],
+      scheduleConflict: ['closeAfterDeadline'],
     });
     // The same minute as the open counts (minutes, as every order between market times).
     expect(failed({ ...early, scheduledOpenAt: '2026-11-20T00:00:00.000Z' })).toEqual({
       knownResultByDate: ['eventDeadline'],
+      scheduleConflict: ['closeAfterDeadline'],
     });
-    expect(failed({ ...early, scheduledOpenAt: '2026-11-19T23:59:00.000Z' })).toEqual({});
+    const warning = { scheduleConflict: ['closeAfterDeadline'] };
+    expect(failed({ ...early, scheduledOpenAt: '2026-11-19T23:59:00.000Z' })).toEqual(warning);
     // An open already passed opens at once: the check's instant is the later one.
-    expect(failed(early)).toEqual({});
+    expect(failed(early)).toEqual(warning);
     // An announcement at or before the open breaks the time order first, and is named here too.
     expect(
       knownResultDates(
@@ -238,6 +248,53 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
     expect(failed({ ...ready, description: '' })).toEqual({ requiredItems: ['description'] });
   });
 
+  it('adds server findings as warnings in check order and snapshots their details (#437)', () => {
+    const extra = {
+      similarMarkets: ['c7d05ffe-68d8-407a-a70a-09501cec3056'],
+      evidenceTimeMissing: ['0', '2'],
+      sourceUnreachable: ['primarySource', 'fallbackSources.0'],
+    } as const;
+    const checks = validateMarket(ready, NOW, extra);
+    expect(validationResult(checks)).toBe('warnings');
+    expect(failedChecks(checks, 'error')).toEqual([]);
+    const warnings = failedChecks(checks, 'warning');
+    expect(warnings.map(({ check, details }) => [check, details])).toEqual([
+      ['sourceUnreachable', extra.sourceUnreachable],
+      ['evidenceTimeMissing', extra.evidenceTimeMissing],
+      ['similarMarkets', extra.similarMarkets],
+    ]);
+    expect(warnings[0]?.details).not.toBe(extra.sourceUnreachable);
+    const partial = validateMarket({ ...ready, legacyOpenItems: true }, NOW, {
+      evidenceTimeMissing: ['0'],
+      similarMarkets: [],
+    });
+    expect(failedChecks(partial, 'warning').map(({ check }) => check)).toEqual([
+      'evidenceTimeMissing',
+    ]);
+    expect(validationResult(validateMarket({ ...ready, primarySource: null }, NOW, extra))).toBe(
+      'errors',
+    );
+  });
+
+  it('warns for a later close only with no announcement and a known deadline (#437)', () => {
+    const later = { ...ready, eventDeadline: '2026-12-29T14:58:59.999Z' };
+    expect(failed(later)).toEqual({ scheduleConflict: ['closeAfterDeadline'] });
+    expect(validationResult(validateMarket(later, NOW))).toBe('warnings');
+    expect(failed({ ...later, scheduledAnnouncementAt: '2026-12-29T15:59:00Z' })).toEqual({});
+    expect(failed({ ...later, eventDeadline: '2026-12-29T14:59:00Z' })).toEqual({});
+    expect(failed({ ...later, eventDeadline: null })).toEqual({ requiredItems: ['eventDeadline'] });
+  });
+
+  it('warns when the judgement minute precedes the announcement minute (#437)', () => {
+    const before = { ...ready, scheduledAnnouncementAt: '2026-12-31T01:01:00Z' };
+    expect(failed(before)).toEqual({ scheduleConflict: ['judgementBeforeAnnouncement'] });
+    expect(validationResult(validateMarket(before, NOW))).toBe('warnings');
+    expect(failed({ ...before, scheduledAnnouncementAt: '2026-12-31T01:00:59.999Z' })).toEqual({});
+    expect(failed({ ...before, scheduledJudgementAt: null })).toEqual({
+      requiredItems: ['scheduledJudgementAt'],
+    });
+  });
+
   it('reads the result: errors over warnings over passed', () => {
     const both = { ...ready, title: '코스피가 3000을 넘을까?', scheduledAnnouncementAt: null };
     const checks = validateMarket({ ...both, eventDeadline: '2026-11-01T00:00:00.000Z' }, NOW);
@@ -247,6 +304,7 @@ describe('자동 검증 checks (#402, ADR-0224, M15-D9)', () => {
     ]);
     expect(failedChecks(checks, 'warning').map((check) => check.check)).toEqual([
       'titleComparison',
+      'scheduleConflict',
     ]);
   });
 });

@@ -22,13 +22,16 @@ import {
   type Category,
   type Me,
   type ReleaseSetting,
+  type SeedOpeningApproveResult,
+  type SeedOpeningPrepareResult,
 } from '@/lib/api';
 import { CATEGORIES_QUERY_KEY } from '@/lib/market-keys';
 import { LIQUIDITY_LABEL } from '@/lib/market-liquidity';
 import { fillText } from '@/lib/seed-opening';
 import { byTestId, renderWithQueries, testIdsStartingWith } from '@/test/render';
 import { AdminSeedOpening, CategoryFilter } from './admin-seed-opening';
-import { BatchSelect } from './seed-opening-approve';
+import { BatchSelect, SeedOpeningApproveReason } from './seed-opening-approve';
+import { SeedOpeningPrepareReason } from './seed-opening-prepare';
 import { SeedOpeningRunProgress, type SeedOpeningRunView } from './seed-opening-run';
 
 // The category select moves the address (`router.replace`); no app router is mounted under node.
@@ -232,6 +235,48 @@ describe('AdminSeedOpening', () => {
     expect(byTestId(html, `seed-opening-excluded-close_soon-${SOON}`)).toBeDefined();
     expect(byTestId(html, 'seed-opening-excluded-touched')).toBeUndefined();
     expect(byTestId(html, 'seed-opening-creators')?.text).toContain(`${OTHER.nickname} 3`);
+  });
+
+  it('shows the failed checks under the excluded market even before preparation', () => {
+    const excluded: AdminSeedOpeningCandidate = {
+      ...soon,
+      id: MARKET_A,
+      title: '확인이 필요한 시드',
+      state: 'validation_warnings',
+      warnings: [
+        {
+          check: 'sourceUnreachable',
+          severity: 'warning',
+          passed: false,
+          details: ['primarySource', 'fallbackSources.0'],
+        },
+        { check: 'evidenceTimeMissing', severity: 'warning', passed: false, details: ['1'] },
+        { check: 'similarMarkets', severity: 'warning', passed: false, details: [MARKET_B] },
+      ],
+    };
+    const data = summary();
+    data.counts.validationWarnings = 1;
+    const html = drawn(OTHER.id, data, [], {
+      prepare: (client) =>
+        client.setQueryData(seedOpeningCandidatesKey('validation_warnings', undefined), [excluded]),
+    });
+    const text = byTestId(html, `seed-opening-excluded-validation_warnings-${MARKET_A}`)?.text;
+    expect(text).toContain(excluded.title);
+    expect(text).toContain(copy.validationCheckSourceUnreachable);
+    expect(text).toContain(copy.openItemPrimarySource);
+    expect(text).toContain(`${copy.openItemFallbackSources} 1`);
+    expect(text).toContain(`${copy.openItemBackgroundLinks} 2`);
+    expect(text).not.toContain(copy.validationSourcePreviouslyChecked);
+    expect(
+      byTestId(html, `seed-opening-preview-${MARKET_A}-similar-${MARKET_B}`)?.attributes,
+    ).toMatchObject({
+      href: `/admin/markets/${MARKET_B}`,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    });
+    expect(byTestId(html, `seed-opening-excluded-close_soon-${SOON}`)?.text).not.toContain(
+      copy.validationCheckSourceUnreachable,
+    );
   });
 
   it('shows the release settings the open reads and the treasury, as they stand', () => {
@@ -487,6 +532,136 @@ describe('the selects while a step runs', () => {
       );
     expect(isOff(drawnSelect(true), 'seed-opening-batch')).toBe(true);
     expect(isOff(drawnSelect(false), 'seed-opening-batch')).toBe(false);
+  });
+});
+
+describe('SeedOpeningPrepareReason', () => {
+  const result: SeedOpeningPrepareResult = {
+    marketId: '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
+    outcome: 'skipped',
+    requestId: null,
+    reason: 'validation_warnings',
+    missingItems: [],
+    error: null,
+  };
+  it('shows the live warning details and preserves the results when inspecting another market', () => {
+    const candidate = 'a1b2c3d4-0000-4000-8000-000000000001';
+    const html = renderWithQueries(
+      <SeedOpeningPrepareReason
+        result={{
+          ...result,
+          warnings: [
+            {
+              check: 'sourceUnreachable',
+              severity: 'warning',
+              passed: false,
+              details: [
+                'primarySource',
+                'fallbackSources.1',
+                'backgroundLinks.0',
+                'https://hidden.invalid',
+              ],
+            },
+            { check: 'similarMarkets', severity: 'warning', passed: false, details: [candidate] },
+            { check: 'evidenceTimeMissing', severity: 'warning', passed: false, details: ['1'] },
+            {
+              check: 'scheduleConflict',
+              severity: 'warning',
+              passed: false,
+              details: ['closeAfterDeadline'],
+            },
+            { check: 'titleComparison', severity: 'warning', passed: true, details: [] },
+          ],
+        }}
+      />,
+    );
+    for (const text of [
+      copy.adminSeedOpeningSkipValidationWarnings,
+      copy.validationCheckSourceUnreachable,
+      copy.openItemPrimarySource,
+      `${copy.openItemFallbackSources} 2`,
+      `${copy.openItemBackgroundLinks} 1`,
+      `${copy.openItemBackgroundLinks} 2`,
+      copy.validationCloseAfterDeadline,
+    ])
+      expect(html).toContain(text);
+    expect(html).not.toContain(copy.validationSourcePreviouslyChecked);
+    expect(html).not.toContain(copy.validationCheckTitleComparison);
+    expect(html).not.toContain('hidden.invalid');
+    expect(
+      byTestId(html, `seed-opening-prepare-${result.marketId}-similar-${candidate}`)?.attributes,
+    ).toMatchObject({
+      href: `/admin/markets/${candidate}`,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    });
+  });
+
+  it('retains the explanation for older answers with no warning details', () => {
+    expect(renderWithQueries(<SeedOpeningPrepareReason result={result} />)).toContain(
+      copy.adminSeedOpeningSkipValidationWarnings,
+    );
+  });
+});
+
+describe('SeedOpeningApproveReason', () => {
+  const result: SeedOpeningApproveResult = {
+    marketId: MARKET_A,
+    outcome: 'refused',
+    waitReason: null,
+    error: {
+      code: 'VALIDATION_ERROR',
+      field: 'warningReason',
+      reason: 'required while the version has warnings',
+      missingItems: [],
+    },
+  };
+
+  it('names the findings that blocked approval even when submission passed', () => {
+    const html = renderWithQueries(
+      <SeedOpeningApproveReason
+        result={{
+          ...result,
+          warnings: [
+            {
+              check: 'sourceUnreachable',
+              severity: 'warning',
+              passed: false,
+              details: ['fallbackSources.1', 'backgroundLinks.0', 'https://hidden.invalid'],
+            },
+            { check: 'similarMarkets', severity: 'warning', passed: false, details: [MARKET_B] },
+            { check: 'titleComparison', severity: 'warning', passed: true, details: [] },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain(copy.adminSeedOpeningValidationWarnings);
+    const prefix = `seed-opening-approve-${MARKET_A}`;
+    const source = byTestId(html, `${prefix}-check-sourceUnreachable`)?.text;
+    expect(source).toContain(copy.validationCheckSourceUnreachable);
+    expect(source).toContain(`${copy.openItemFallbackSources} 2`);
+    expect(source).toContain(`${copy.openItemBackgroundLinks} 1`);
+    expect(html).not.toContain('hidden.invalid');
+    expect(html).not.toContain(copy.validationSourcePreviouslyChecked);
+    expect(html).not.toContain(copy.validationCheckTitleComparison);
+    expect(byTestId(html, `${prefix}-similar-${MARKET_B}`)?.attributes).toMatchObject({
+      href: `/admin/markets/${MARKET_B}`,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    });
+  });
+
+  it('keeps the original refusal or waiting text without live warnings', () => {
+    expect(renderWithQueries(<SeedOpeningApproveReason result={result} />)).toContain(
+      copy.adminSeedOpeningValidationWarnings,
+    );
+    expect(
+      renderWithQueries(
+        <SeedOpeningApproveReason
+          result={{ ...result, outcome: 'scheduled', waitReason: 'not_due', error: null }}
+        />,
+      ),
+    ).toContain(copy.adminSeedOpeningWaitNotDue);
   });
 });
 

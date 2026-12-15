@@ -45982,7 +45982,11 @@
           "knownResultByDate",
           "titleComparison",
           "exceptionCases",
-          "backgroundSentences"
+          "backgroundSentences",
+          "sourceUnreachable",
+          "evidenceTimeMissing",
+          "similarMarkets",
+          "scheduleConflict"
         ]
       },
       "OpenTiming": {
@@ -48392,6 +48396,38 @@
             "minLength": 1,
             "maxLength": 500
           },
+          "acknowledgedFindings": {
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "enum": [
+                    "sourceUnreachable",
+                    "similarMarkets",
+                    "evidenceTimeMissing"
+                  ]
+                },
+                "details": {
+                  "minItems": 1,
+                  "maxItems": 9,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              },
+              "required": [
+                "check",
+                "details"
+              ],
+              "additionalProperties": false
+            }
+          },
           "openTiming": {
             "allOf": [
               {
@@ -50485,6 +50521,12 @@
             "items": {
               "$ref": "#/components/schemas/OpenItem"
             }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketValidationCheck"
+            }
           }
         },
         "required": [
@@ -50659,6 +50701,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OpenItem"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketValidationCheck"
             }
           },
           "error": {
@@ -50934,6 +50982,12 @@
           "waitReason": {
             "nullable": true,
             "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketValidationCheck"
+            }
           },
           "error": {
             "nullable": true,

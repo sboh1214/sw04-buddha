@@ -10,6 +10,7 @@
  * as before. The worker's open is run as its job runs it (`openScheduledMarket`, source `job`).
  * Skips when TEST_* are unset.
  */
+import { datedArticle } from '../test/evidence.js';
 import {
   clockTimestamp,
   lockMarket,
@@ -115,6 +116,7 @@ describe.skipIf(!hasTestInfra)(
 
     beforeEach(async () => {
       await t.reset();
+      await datedArticle(t.db);
       await jobQueue.obliterate({ force: true });
       creator = await makeAdmin();
       second = await makeAdmin();
@@ -808,6 +810,7 @@ describe.skipIf(!hasTestInfra)(
     it('approves a request from before #404 as before, with or without an open timing', async () => {
       // The factory's request names its title alone, as one submitted before #399 and #404.
       const { market: old } = await createMarketInReview(t.db, {
+        backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
         createdBy: creator.id,
         categoryId: category.id,
         scheduledOpenAt: new Date(week() - 2 * DAY_MS),
@@ -820,6 +823,7 @@ describe.skipIf(!hasTestInfra)(
         scheduledOpenAt: iso(week() - 2 * DAY_MS),
       });
       const { market: chosen } = await createMarketInReview(t.db, {
+        backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
         createdBy: creator.id,
         categoryId: category.id,
         assignedAdminId: creator.id,

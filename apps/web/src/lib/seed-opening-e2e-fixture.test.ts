@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { normaliseLink } from '@buddha/shared';
 import { describe, expect, it } from 'vitest';
+import { datedMarketEvidence, E2E_BACKGROUND_URL } from '../../e2e/market-evidence.mjs';
 
 /**
  * The seed-opening e2e fixture's boundary (ADR-0213; e2e/seed-opening-fixture-worker.mjs): the
@@ -37,6 +39,26 @@ describe('seed-opening E2E fixture database boundary', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('refuses a development, remote, or mismatched owner database');
     expect(result.stderr).not.toContain('postgres://');
+  });
+
+  it('refuses an owner URL in the application slot before opening the fixture', () => {
+    const result = run({ ...env(), DATABASE_URL: env().DATABASE_MIGRATE_URL });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('requires the application role');
+    expect(result.stderr).not.toContain('postgres://');
+  });
+
+  it('dates only the shared example and retains the first observation across runs (#437)', () => {
+    const row = datedMarketEvidence();
+    expect(row.canonicalUrl).toBe(normaliseLink(E2E_BACKGROUND_URL));
+    expect(row.canonicalUrl).not.toBe(normaliseLink(E2E_BACKGROUND_URL + '/undated'));
+    expect(row.publishedAt.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+    expect(row.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    const source = readFileSync(WORKER, 'utf8');
+    expect(source).toContain("rows[0]?.app_role !== 'buddha_app'");
+    expect(source).toContain(
+      '.onConflictDoNothing({ target: schema.collectedItems.canonicalUrl })',
+    );
   });
 
   it('refuses to run without its parent, still before importing the database', () => {

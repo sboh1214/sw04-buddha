@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readCollectionSources, schema, type CollectionSource, type Db } from '@buddha/db';
 import { normaliseLink } from '@buddha/shared';
-import { eq, inArray } from 'drizzle-orm';
-import { parseEmergency, parseFeed, type Article } from './parse.js';
 import {
   assertPublicAddress,
   CollectionError,
   fetchPublicDocument,
   publicUrl,
-} from './transport.js';
+} from '@buddha/shared/public-http';
+import { eq, inArray } from 'drizzle-orm';
+import { parseEmergency, parseFeed, type Article } from './parse.js';
 
 const { allowedSources, categories, collectedItems, collectionRuns, collectionObservations } =
   schema;

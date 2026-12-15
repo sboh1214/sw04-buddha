@@ -1421,6 +1421,14 @@ export const copy = {
   validationCheckTitleComparison: '제목의 비교어와 YES 조건 불일치',
   validationCheckExceptionCases: '예외 칸의 취소·연기·자료 미발표 누락',
   validationCheckBackgroundSentences: '배경 작성 기준(2~4문장)',
+  validationCheckSourceUnreachable: '출처 링크에 연결할 수 없음',
+  validationSourcePreviouslyChecked: '마지막 검사 기록입니다. 승인할 때 다시 확인합니다.',
+  validationCheckEvidenceTimeMissing: '근거 자료의 발행 시각 누락',
+  validationCheckSimilarMarkets: '유사한 시장이 있음',
+  validationCheckScheduleConflict: '시장 일정 충돌',
+  validationSimilarCandidate: '유사 시장 후보',
+  validationCloseAfterDeadline: '발표 예정 시각이 없고 거래 마감이 사건 기한보다 늦습니다.',
+  validationJudgementBeforeAnnouncement: '예정 판정 시각이 발표 예정 시각보다 이릅니다.',
   // 자동 검증 카드의 검사 한 줄(#403): 통과(adminMarketValidationPassed), 또는 검사의 구분 — M15-D9의
   // 오류·경고 — 과 찾은 것. 찾은 것은 개설 항목·시각 규칙의 이름을 쓰고, 아래는 그 밖의 것의 이름이다.
   validationSeverityError: '오류',
@@ -1442,6 +1450,8 @@ export const copy = {
   // 개장 예정부터는 검사하지 않는다(ADR-0224: 읽을 때의 검사는 초안과 검수 중인 시장만).
   adminMarketValidationNone: '자동 검증은 초안과 검수 중인 시장만 합니다.',
   // 승인 창의 경고 무시 사유: 경고가 있는 버전만 묻고, 경고와 함께 검수 기록에 남는다.
+  adminMarketReviewApprovalWarnings:
+    '승인 직전 검사에서 경고가 발견됐습니다. 경고를 확인하고 승인하는 사유를 적어 주세요.',
   adminMarketReviewWarningReason: '경고 무시 사유',
   adminMarketReviewWarningReasonHint:
     '자동 검증의 경고를 확인하고 승인하는 까닭을 적습니다. 경고와 함께 검수 기록에 남습니다.',

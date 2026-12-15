@@ -10,6 +10,7 @@ import {
   signInSecondSeedAdmin,
 } from './helpers';
 import { marketMakerE2eProfile, prepareMarketMakerTestProfile } from './market-maker-setup';
+import { seedOpeningFixture } from './seed-opening-fixture';
 
 /**
  * The suite's global setup (playwright.config.ts `globalSetup`): runs once per invocation — per
@@ -87,6 +88,13 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     await awaitOwnStartGrant(context);
     await awaitOwnStartGrant(approver);
     await prepareMarketMakerTestProfile(context, approver, profile);
+    // One dated source for ruleItemsFor's default link, without a network collection (#437).
+    const fixture = await seedOpeningFixture();
+    try {
+      await fixture.seedEvidence();
+    } finally {
+      await fixture.close();
+    }
   } finally {
     await approver.dispose();
     await context.dispose();

@@ -62,6 +62,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { MARKETS_QUEUE } from '../jobs/market-jobs.service.js';
 import { createTestApp, signUpTestUser, type TestApp, type TestUser } from '../test/app.js';
+import { datedArticle } from '../test/evidence.js';
 import { discoverRoutes } from '../test/routes.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { sleep, waitForLockWaiter, waitForMessages } from '../test/wait.js';
@@ -126,6 +127,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
 
   beforeEach(async () => {
     await t.reset();
+    await datedArticle(t.db);
     // Jobs are keyed by market and instant, so nothing of an earlier test can collide; the queue
     // is still emptied so what a test finds there is what it registered.
     await jobQueue.obliterate({ force: true });
@@ -800,6 +802,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     const closeMs = week();
     const draft = await createAdminDraftMarket(t.db, {
       createdBy: id,
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       categoryId: category.id,
       tags: ['검수'],
       assignedAdminId: creator.id,
@@ -1154,6 +1157,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
 
   it('reads a market approved before #399 as an approval of version 1, and the next approval counts from it (#399 인수 4)', async () => {
     const { market } = await createScheduledMarket(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       approvedBy: third.id,
@@ -1216,6 +1220,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     // Never approved, edited by another admin before #399: its version approved, its changes
     // unrecorded (the factory's liquidity made version 2 and wrote no record of it).
     const { market: draft } = await createMarketInReview(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
     });
@@ -1240,6 +1245,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
 
     // Approved before #399, then sent back and edited before #399 too: the same, from version 1.
     const { market: approved } = await createScheduledMarket(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       approvedBy: third.id,
@@ -1259,6 +1265,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     });
     // An edit from before the previous approval is that approval's, not this one's: recorded.
     const earlier = await createScheduledMarket(t.db, {
+      backgroundLinks: ['https://www.bok.or.kr/portal/main/main.do'],
       createdBy: creator.id,
       categoryId: category.id,
       approvedBy: third.id,
@@ -2504,6 +2511,7 @@ describe.skipIf(!hasTestInfra)('admin market review (integration)', () => {
     expect(await t.db.select().from(schema.markets)).toHaveLength(0);
     // Five, trimmed, in order; shown under 배경 on the public detail once public (AC 4).
     const five = six.slice(0, 5);
+    for (const link of five) await datedArticle(t.db, link);
     const market = await scheduled({ backgroundLinks: five.map((link) => ` ${link} `) });
     expect(market.backgroundLinks).toEqual(five);
     expect(data<Market>(await publicDetail(market.id)).backgroundLinks).toEqual(five);
