@@ -106,7 +106,11 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
     actor = await signUpTestUser(t);
     await grant(actor);
     await completeOnboarding(t.db, { userId: actor.id });
-    const category = await createCategory(t.db, { slug: 'economy', autoGenerationAllowed: true });
+    const category = await createCategory(t.db, {
+      slug: 'economy',
+      nameKo: '경제',
+      autoGenerationAllowed: true,
+    });
     const theme = await createTheme(t.db, { createdBy: actor.id, startDate: null, endDate: null });
     const [source] = await t.db
       .insert(allowedSources)
@@ -514,6 +518,23 @@ describe.skipIf(!hasTestInfra)('admin series and confirmed occurrences (#446)', 
       payload: {
         reviewedChange: { eventUpdatedAt: event.updatedAt.toISOString() },
         flaggedAtRevision,
+      },
+    });
+  });
+
+  it('keeps the flagged event separate when a replacement is selected', async () => {
+    const active = await activate();
+    await reviseCalendar();
+    await runSeriesSchedule(t.db, slot);
+    const original = event;
+    event = await calendar();
+    await detail(confirm(await read(active)), 200);
+    expect((await logs()).at(-1)).toMatchObject({
+      type: 'series_occurrence',
+      payload: {
+        reviewedChange: { eventId: original.id, eventUpdatedAt: original.updatedAt.toISOString() },
+        flaggedAtRevision: original.updatedAt.toISOString(),
+        after: { calendarEventId: event.id },
       },
     });
   });

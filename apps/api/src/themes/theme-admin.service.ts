@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { lockMarket, schema, type Db } from '@buddha/db';
+import { schema, type Db } from '@buddha/db';
 import {
   THEME_REFUSALS,
   decodeKeyset,
@@ -264,11 +264,8 @@ export class ThemeAdminService {
    */
   async link(adminId: string, themeId: string, marketId: string): Promise<AdminThemeMarket[]> {
     return this.db.transaction(async (tx) => {
-      // Share the first submission's lock before inserting a membership.
-      // Waiting on the market FK after claiming the unique key can deadlock.
-      await lockMarket(tx, marketId);
       await this.requireTheme(tx, themeId);
-      await this.requireMarket(tx, marketId);
+      await this.requireMarket(tx, marketId, true);
       // The market's links first (#409): an unlink of this one in flight holds its row, so the
       // link waits for it, then reads the clock (clock.ts) and goes strictly after that unlink's
       // record — the link and unlink records of a market and theme in time order are the changes
@@ -720,11 +717,19 @@ export class ThemeAdminService {
   }
 
   /** Any market, in any status; NOT_FOUND naming `marketId`, the field that carried it. */
-  private async requireMarket(executor: Executor, marketId: string): Promise<void> {
-    const [row] = await executor
+  private async requireMarket(
+    executor: Executor,
+    marketId: string,
+    linking = false,
+  ): Promise<void> {
+    const query = executor
       .select({ id: schema.markets.id })
       .from(schema.markets)
       .where(eq(schema.markets.id, marketId));
+    // Take the insert's FK lock before claiming the unique membership key.
+    // This orders links against submission's FOR UPDATE without taking the
+    // advisory lock used by the order book.
+    const [row] = await (linking ? query.for('key share') : query);
     if (!row) {
       throw new AppError('NOT_FOUND', {
         message: 'Market not found',
