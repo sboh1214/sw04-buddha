@@ -36,6 +36,7 @@ describe('jobs (PLAN 9)', () => {
       'collection.scan',
       'issue.urgent',
       'series.scan',
+      'series.weekly',
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',

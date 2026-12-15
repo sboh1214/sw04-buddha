@@ -59,6 +59,7 @@ const REACHED_FROM: Readonly<Record<string, string>> = {
   '/admin/notices/new': '/admin/notices',
   '/admin/proposals/[id]': '/admin/proposals',
   '/admin/series/[id]': '/admin/series',
+  '/admin/series/plans': '/admin/series',
   '/admin/themes/[id]': '/admin/themes',
 };
 

@@ -30,6 +30,8 @@ export const JOB_NAMES = {
   urgentIssue: 'issue.urgent',
   /** #448: the local daily scan of confirmed series occurrences. */
   seriesScan: 'series.scan',
+  /** #449: Monday's calendar-based plan. No manual input in the scheduled job. */
+  weeklyPlan: 'series.weekly',
   marketMakerRecall: 'market_maker.recall',
   marketMakerRefresh: 'market_maker.refresh',
   marketMakerScan: 'market_maker.scan',

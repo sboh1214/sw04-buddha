@@ -48,6 +48,8 @@
 --                   source_article_approvals: no UPDATE;
 --                   market_semantic_reviews: no UPDATE or DELETE;
 --                   issue_draft_runs: no DELETE, UPDATE limited to settlement, tags and lifecycle;
+--                   series_schedule_runs: completion only; immutable series_schedule_results;
+--                   series_plan_approvals: revocation only; immutable series_plans, series_plan_inputs; series_ideas: decision only;
 --                   series, series_occurrences: no DELETE and limited UPDATE; immutable series_rule_versions;
 --                   series_schedule_runs: completion only; immutable series_schedule_results;
 --                   draft_reviews: no DELETE, UPDATE limited to urgency, reviewer and alerts;
@@ -58,7 +60,7 @@
 --                   (0001, 0015, 0020, 0021, 0023, 0026, 0030, 0031, 0032, 0033, 0034, 0035,
 --                   0036, 0039, 0040, 0041, 0044, 0045, 0049, 0053, 0054, 0055, 0056, 0058,
 --                   0060, 0062, 0064, 0065, 0066, 0067, 0069, 0070, 0072, 0073, 0075, 0076, 0077,
---                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108, 0109, 0110, 0111, 0112),
+--                   0078, 0079, 0080, 0081, 0082, 0083, 0085, 0087, 0092, 0098, 0101, 0102, 0103, 0105, 0106, 0107, 0108, 0109, 0110, 0111, 0112, 0113),
 --                   see bottom.
 
 CREATE ROLE buddha_migrate LOGIN PASSWORD 'buddha';
@@ -202,4 +204,5 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO buddha_app;
 -- 0111 (#446: series, series_rule_versions, series_occurrences: DELETE, UPDATE except lifecycle,
 -- schedule and occurrence change review). ADR-0251.
 -- 0112 (#448: series_schedule_runs, series_schedule_results: DELETE, UPDATE except completion).
+-- 0113 (#449: series_plans, series_ideas, series_plan_inputs, series_plan_approvals: DELETE, UPDATE except decisions or revocation). ADR-0254.
 -- Default privileges are applied at CREATE time, so a REVOKE afterwards sticks.

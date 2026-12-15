@@ -62,9 +62,9 @@ export const QUEUE_JOBS: Record<QueueName, readonly JobName[]> = {
   ],
   maker: [JOB_NAMES.marketMakerRefresh, JOB_NAMES.marketMakerScan],
   audit: [JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit],
-  // The daily local scan runs separately from market transitions and feed collection.
+  // Series jobs run separately from market transitions and feed collection.
   // market.trader_count stays reserved (#121, ADR-0116).
-  stats: [JOB_NAMES.marketTraderCount, JOB_NAMES.seriesScan],
+  stats: [JOB_NAMES.marketTraderCount, JOB_NAMES.seriesScan, JOB_NAMES.weeklyPlan],
   wallet: [JOB_NAMES.startGrantPay],
   media: [JOB_NAMES.mediaOrphanCleanup],
   community: [JOB_NAMES.communityRecordsPurge],
@@ -79,6 +79,7 @@ export const OUTBOUND_QUEUES = [
   'generation',
   'collection',
   'urgent',
+  'stats',
 ] as const satisfies readonly QueueName[];
 
 function outbound(name: QueueName) {
@@ -245,6 +246,12 @@ export const JOB_SCHEDULES = [
     name: JOB_NAMES.seriesScan,
     repeat: { pattern: '0 8 * * *', tz: 'Asia/Seoul' },
   },
+  {
+    id: 'series-weekly-plan',
+    queue: 'stats',
+    name: JOB_NAMES.weeklyPlan,
+    repeat: { pattern: '0 9 * * 1', tz: 'Asia/Seoul' },
+  },
 ] as const satisfies readonly {
   id: string;
   queue: QueueName;
@@ -257,7 +264,7 @@ export async function installJobSchedule(
   schedule: (typeof JOB_SCHEDULES)[number],
 ): Promise<void> {
   const { id, name, repeat } = schedule;
-  if (schedule.queue === 'collection' || name === JOB_NAMES.seriesScan) {
+  if (schedule.queue === 'collection' || schedule.queue === 'stats') {
     // Upserting a cron scheduler replaces even a due, undelivered iteration.
     // Preserve the original slot across restarts for time-sensitive scans.
     const saved = await queue.getJobScheduler(id);
@@ -275,7 +282,7 @@ export async function installJobSchedule(
  * is its creation time and a worker may start it later than the original slot. */
 function scheduledAt(
   job: Pick<Job, 'repeatJobKey' | 'opts'>,
-  name: typeof JOB_NAMES.collectionScan | typeof JOB_NAMES.seriesScan,
+  name: typeof JOB_NAMES.collectionScan | typeof JOB_NAMES.seriesScan | typeof JOB_NAMES.weeklyPlan,
 ): Date | null {
   const schedule = JOB_SCHEDULES.find((s) => s.name === name && s.id === job.repeatJobKey);
   const opts: JobSchedulerJobOptions = job.opts;
@@ -300,8 +307,11 @@ export function collectionScheduledAt(job: Pick<Job, 'repeatJobKey' | 'opts'>): 
   return scheduledAt(job, JOB_NAMES.collectionScan);
 }
 
-export function seriesScheduledAt(job: Pick<Job, 'id' | 'repeatJobKey' | 'opts'>): Date | null {
-  const at = scheduledAt(job, JOB_NAMES.seriesScan);
+export function seriesScheduledAt(
+  job: Pick<Job, 'name' | 'id' | 'repeatJobKey' | 'opts'>,
+): Date | null {
+  if (job.name !== JOB_NAMES.seriesScan && job.name !== JOB_NAMES.weeklyPlan) return null;
+  const at = scheduledAt(job, job.name);
   if (
     !at ||
     !job.repeatJobKey ||
@@ -317,7 +327,9 @@ export function createQueue(
   connection: ConnectionOptions,
   opts: Pick<QueueOptions, 'prefix'> = {},
 ): Queue {
-  const defaultJobOptions = outbound(name) ? SINGLE_ATTEMPT_OPTIONS : DEFAULT_JOB_OPTIONS;
+  // The weekly plan can use generation. Gate stats startup, but retain local slot retries.
+  const defaultJobOptions =
+    outbound(name) && name !== 'stats' ? SINGLE_ATTEMPT_OPTIONS : DEFAULT_JOB_OPTIONS;
   return new Queue(name, { ...opts, connection, defaultJobOptions });
 }
 

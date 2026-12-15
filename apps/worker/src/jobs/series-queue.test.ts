@@ -7,99 +7,129 @@ import { Redis } from 'ioredis';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueue, createWorker, installJobSchedule, JOB_SCHEDULES } from '../queues.js';
 import { createProcessor, type JobContext } from './index.js';
+import { runWeeklyPlan } from './weekly-plan.js';
 
 vi.mock('@buddha/db', async (original) => ({
   ...(await original<typeof Database>()),
   runSeriesSchedule: vi.fn(),
 }));
 
-const schedule = JOB_SCHEDULES.find((s) => s.id === 'series-scan-daily')!;
+vi.mock('./weekly-plan.js', () => ({ runWeeklyPlan: vi.fn() }));
+
+const daily = JOB_SCHEDULES.find((s) => s.id === 'series-scan-daily')!;
+const weekly = JOB_SCHEDULES.find((s) => s.id === 'series-weekly-plan')!;
 const db = {} as JobContext['db'];
-const processJob = createProcessor({ db, generation: { fake: true } } as JobContext);
-const eight = Date.parse('2025-01-06T08:00:00+09:00');
+const generation = { fake: true };
+const processJob = createProcessor({ db, generation } as JobContext);
+const DAY = 86_400_000;
 
-function scan(
-  prevMillis = eight,
-  options: JobSchedulerJobOptions = {},
-  data: unknown = {},
-  queueName: string = schedule.queue,
-  name: string = schedule.name,
-  id = `repeat:${schedule.id}:${String(prevMillis)}`,
-) {
-  const queue = { name: queueName, toKey: (key: string) => key } as Queue;
-  const opts: JobSchedulerJobOptions = {
-    jobId: id,
-    repeatJobKey: schedule.id,
-    prevMillis,
-    repeat: { ...schedule.repeat, count: 1 },
-    timestamp: prevMillis - 60_000,
-    ...options,
-  };
-  return Job.fromJSON(queue, new Job(queue, name, data, opts, id).asJSON());
-}
+describe.each([
+  {
+    schedule: daily,
+    slot: Date.parse('2025-01-06T08:00:00+09:00'),
+    interval: DAY,
+    run: runSeriesSchedule,
+    other: weekly,
+    failure: 'Series scan failed',
+  },
+  {
+    schedule: weekly,
+    slot: Date.parse('2025-01-06T09:00:00+09:00'),
+    interval: 7 * DAY,
+    run: runWeeklyPlan,
+    other: daily,
+    failure: 'Weekly plan failed',
+  },
+])('$schedule.name dispatch', ({ schedule, slot, interval, run, other, failure }) => {
+  const isWeekly = schedule.id === weekly.id;
+  const args = isWeekly ? [db, new Date(slot), generation] : [db, new Date(slot)];
 
-describe('daily series scan (#448)', () => {
+  function scan(
+    prevMillis = slot,
+    options: JobSchedulerJobOptions = {},
+    data: unknown = {},
+    queueName: string = schedule.queue,
+    name: string = schedule.name,
+    id = `repeat:${schedule.id}:${String(prevMillis)}`,
+  ) {
+    const queue = { name: queueName, toKey: (key: string) => key } as Queue;
+    const opts: JobSchedulerJobOptions = {
+      jobId: id,
+      repeatJobKey: schedule.id,
+      prevMillis,
+      repeat: { ...schedule.repeat, count: 1 },
+      timestamp: prevMillis - 60_000,
+      ...options,
+    };
+    return Job.fromJSON(queue, new Job(queue, name, data, opts, id).asJSON());
+  }
+
   beforeEach(() => {
     vi.mocked(runSeriesSchedule).mockReset();
+    vi.mocked(runWeeklyPlan).mockReset();
   });
 
-  it('passes only the database and scheduled instant to the local draft scan', async () => {
+  it('passes the scheduled instant to its own handler and generation settings only to weekly', async () => {
     await expect(processJob(scan())).resolves.toEqual({});
-    expect(runSeriesSchedule).toHaveBeenCalledExactlyOnceWith(db, new Date(eight));
+    expect(run).toHaveBeenCalledExactlyOnceWith(...args);
+    expect(isWeekly ? runSeriesSchedule : runWeeklyPlan).not.toHaveBeenCalled();
   });
 
   it('rejects misrouting, direct calls, forged iteration ids and caller data', async () => {
     for (const job of [
-      scan(eight, {}, {}, 'collection'),
-      scan(eight, {}, {}, 'markets'),
-      scan(eight, {}, {}, 'generation'),
-      scan(eight, {}, {}, 'stats', JOB_NAMES.marketOpen),
-      scan(eight, {}, {}, 'stats', JOB_NAMES.claudeGenerate),
-      scan(eight, {}, {}, 'stats', schedule.name, 'forged'),
-      scan(eight, { jobId: 'forged' }),
-      scan(eight, { repeatJobKey: 'collection-scan-day' }),
-      scan(eight, { repeatJobKey: undefined, repeat: undefined }),
-      scan(eight, {}, { scheduledAt: eight }),
-      scan(eight, {}, { seriesId: randomUUID() }),
-      scan(eight, {}, null),
+      scan(slot, {}, {}, 'collection'),
+      scan(slot, {}, {}, 'markets'),
+      scan(slot, {}, {}, 'generation'),
+      scan(slot, {}, {}, 'stats', other.name),
+      scan(slot, {}, {}, 'stats', JOB_NAMES.marketOpen),
+      scan(slot, {}, {}, 'stats', JOB_NAMES.claudeGenerate),
+      scan(slot, {}, {}, 'stats', schedule.name, 'forged'),
+      scan(slot, { jobId: 'forged' }),
+      scan(slot, { repeatJobKey: 'collection-scan-day' }),
+      scan(slot, { repeatJobKey: other.id }),
+      scan(slot, { repeatJobKey: undefined, repeat: undefined }),
+      scan(slot, {}, { scheduledAt: slot }),
+      scan(slot, {}, { runId: randomUUID(), trigger: 'manual', kind: 'weekly' }),
+      scan(slot, {}, { seriesId: randomUUID() }),
+      scan(slot, {}, null),
     ]) {
       await expect(processJob(job)).rejects.toBeInstanceOf(UnrecoverableError);
     }
     expect(runSeriesSchedule).not.toHaveBeenCalled();
+    expect(runWeeklyPlan).not.toHaveBeenCalled();
   });
 
-  it('requires a real elapsed 08:00 Seoul slot with the registered cron metadata', async () => {
+  it('requires a real elapsed Seoul slot with the registered cron metadata', async () => {
     for (const job of [
-      scan(eight, { repeat: { ...schedule.repeat, tz: 'UTC' } }),
-      scan(eight, { repeat: { ...schedule.repeat, pattern: '0 9 * * 1' } }),
-      scan(eight, { repeat: { ...schedule.repeat, every: 60_000 } }),
-      scan(eight, { prevMillis: undefined }),
+      scan(slot, { repeat: { ...schedule.repeat, tz: 'UTC' } }),
+      scan(slot, { repeat: other.repeat }),
+      scan(slot, { repeat: { ...schedule.repeat, every: 60_000 } }),
+      scan(slot, { prevMillis: undefined }),
       scan(NaN),
-      scan(eight - 1),
-      scan(eight + 1),
-      scan(eight + 3_600_000),
-      scan(Date.parse('2099-01-01T08:00:00+09:00')),
+      scan(slot - 1),
+      scan(slot + 1),
+      scan(slot + 3_600_000),
+      ...(isWeekly ? [scan(slot + DAY), scan(slot - DAY)] : []),
+      scan(slot + 5_200 * 7 * DAY),
     ]) {
-      await expect(processJob(job)).rejects.toThrow(/^Invalid series.scan schedule or payload$/);
+      await expect(processJob(job)).rejects.toThrow(`Invalid ${schedule.name} schedule or payload`);
     }
     expect(runSeriesSchedule).not.toHaveBeenCalled();
+    expect(runWeeklyPlan).not.toHaveBeenCalled();
   });
 
   it('can retry the same local slot without recording private database errors in Redis', async () => {
-    vi.mocked(runSeriesSchedule).mockRejectedValueOnce(new Error('private draft details'));
+    vi.mocked(run).mockRejectedValueOnce(new Error('private draft details'));
     await expect(processJob(scan())).rejects.toMatchObject({
       name: 'Error',
-      message: 'Series scan failed',
+      message: failure,
     });
     await expect(processJob(scan())).resolves.toEqual({});
-    expect(vi.mocked(runSeriesSchedule).mock.calls).toEqual([
-      [db, new Date(eight)],
-      [db, new Date(eight)],
-    ]);
+    expect(vi.mocked(run).mock.calls).toEqual([args, args]);
   });
 
   it.skipIf(!process.env.TEST_REDIS_URL).each(['waiting', 'delayed'] as const)(
-    'keeps a due %s iteration through restart and schedules tomorrow at 08:00',
+    'keeps a due %s iteration through restart and schedules the next slot',
     async (state) => {
       const connection = new Redis(process.env.TEST_REDIS_URL!, { maxRetriesPerRequest: null });
       const prefix = 'test-series-' + randomUUID();
@@ -110,28 +140,37 @@ describe('daily series scan (#448)', () => {
       });
       try {
         await worker.waitUntilReady();
-        const now = vi.spyOn(Date, 'now').mockReturnValue(eight - 60_000);
+        const now = vi.spyOn(Date, 'now').mockReturnValue(slot - 60_000);
+        await installJobSchedule(queue, other);
         await installJobSchedule(queue, schedule);
-        const [pending] = await queue.getDelayed();
-        expect(pending?.opts.prevMillis).toBe(eight);
-        now.mockReturnValue(eight + 60_000);
+        const pending = (await queue.getDelayed()).find((job) => job.repeatJobKey === schedule.id);
+        expect(pending?.opts.prevMillis).toBe(slot);
+        now.mockReturnValue(slot + 60_000);
         if (state === 'waiting') await pending!.promote();
         await installJobSchedule(queue, schedule);
-        expect((await queue.getJobs([state])).map((job) => job.id)).toEqual([pending!.id]);
+        await installJobSchedule(queue, other);
+        expect(await queue.getJobSchedulers()).toHaveLength(2);
+        const due = (await queue.getJobs([state])).filter(
+          (job) => job.repeatJobKey === schedule.id,
+        );
+        expect(due.map((job) => job.id)).toEqual([pending!.id]);
         const token = randomUUID();
         const job = await worker.getNextJob(token, { block: false });
         expect(job).toMatchObject({
           id: pending!.id,
-          name: JOB_NAMES.seriesScan,
+          name: schedule.name,
           data: {},
-          opts: { attempts: 3, prevMillis: eight, repeat: schedule.repeat },
+          opts: { attempts: 3, prevMillis: slot, repeat: schedule.repeat },
         });
         await expect(processJob(job)).resolves.toEqual({});
         await job.moveToCompleted({}, token, false);
-        expect(runSeriesSchedule).toHaveBeenCalledExactlyOnceWith(db, new Date(eight));
-        expect((await queue.getDelayed()).map((next) => next.opts.prevMillis)).toEqual([
-          eight + 86_400_000,
-        ]);
+        expect(run).toHaveBeenCalledExactlyOnceWith(...args);
+        expect(isWeekly ? runSeriesSchedule : runWeeklyPlan).not.toHaveBeenCalled();
+        const delayed = await queue.getDelayed();
+        expect(delayed).toHaveLength(2);
+        expect(delayed.find((next) => next.repeatJobKey === schedule.id)?.opts.prevMillis).toBe(
+          slot + interval,
+        );
       } finally {
         vi.restoreAllMocks();
         await worker.close();

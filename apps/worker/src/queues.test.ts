@@ -60,11 +60,15 @@ describe('queues', () => {
       JOB_NAMES.marketFinalize,
     ]);
     expect(QUEUE_JOBS.audit).toEqual([JOB_NAMES.ledgerAudit, JOB_NAMES.marketAudit]);
-    expect(QUEUE_JOBS.stats).toEqual([JOB_NAMES.marketTraderCount, JOB_NAMES.seriesScan]);
+    expect(QUEUE_JOBS.stats).toEqual([
+      JOB_NAMES.marketTraderCount,
+      JOB_NAMES.seriesScan,
+      JOB_NAMES.weeklyPlan,
+    ]);
     expect(QUEUE_JOBS.generation).toEqual([JOB_NAMES.claudeGenerate]);
     expect(QUEUE_JOBS.collection).toEqual([JOB_NAMES.collectionScan]);
     expect(QUEUE_JOBS.urgent).toEqual([JOB_NAMES.urgentIssue]);
-    expect(OUTBOUND_QUEUES).toEqual(['generation', 'collection', 'urgent']);
+    expect(OUTBOUND_QUEUES).toEqual(['generation', 'collection', 'urgent', 'stats']);
     const assigned = Object.values(QUEUE_JOBS).flat();
     expect([...assigned].sort()).toEqual([...Object.values(JOB_NAMES)].sort());
     expect(new Set(assigned).size).toBe(assigned.length);
@@ -95,7 +99,7 @@ describe('queues', () => {
     const add = vi.fn<Queue<ClaudeGenerationJobData>['add']>().mockResolvedValue({} as never);
     const queue = { name: 'generation', add };
     const runId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
-    const data = { runId, kind: 'weekly', trigger: 'scheduled' } as const;
+    const data = { runId, kind: 'classification', trigger: 'scheduled' } as const;
     await enqueueClaudeGeneration(queue, data);
     await enqueueClaudeGeneration(queue, { ...data, runId: runId.toUpperCase() });
     expect(add).toHaveBeenCalledWith('claude.generate', data, {
@@ -153,6 +157,21 @@ describe('queues', () => {
     },
   );
 
+  it('waits for shutdown handlers before weekly planning and retains retries for local scans', () => {
+    const processor = vi.fn();
+    createQueue('stats', {});
+    createWorker('stats', processor, {});
+    expect(Queue).toHaveBeenCalledWith('stats', {
+      connection: {},
+      defaultJobOptions: DEFAULT_JOB_OPTIONS,
+    });
+    expect(Worker).toHaveBeenCalledWith(
+      'stats',
+      processor,
+      expect.objectContaining({ concurrency: 1, autorun: false }),
+    );
+  });
+
   it('keeps scheduler ids stable and assigns only jobs registered on that queue', () => {
     expect(JOB_SCHEDULES.map((schedule) => schedule.id)).toEqual([
       'market-maker-recall-scan',
@@ -170,12 +189,18 @@ describe('queues', () => {
       'collection-scan-day',
       'collection-scan-night',
       'series-scan-daily',
+      'series-weekly-plan',
     ]);
     const byId = Object.fromEntries(JOB_SCHEDULES.map((schedule) => [schedule.id, schedule]));
     expect(byId['series-scan-daily']).toMatchObject({
       queue: 'stats',
       name: JOB_NAMES.seriesScan,
       repeat: { pattern: '0 8 * * *', tz: 'Asia/Seoul' },
+    });
+    expect(byId['series-weekly-plan']).toMatchObject({
+      queue: 'stats',
+      name: JOB_NAMES.weeklyPlan,
+      repeat: { pattern: '0 9 * * 1', tz: 'Asia/Seoul' },
     });
     expect(byId['market-maker-scan']).toEqual({
       id: 'market-maker-scan',

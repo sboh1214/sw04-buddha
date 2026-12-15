@@ -121,6 +121,10 @@ describe.skipIf(!hasTestDb())('migration 0098 (integration)', () => {
     await createCategory(t.db, { nameKo: '정치' });
     await migrate.query('BEGIN');
     try {
+      await migrate.query('DROP FUNCTION revoke_series_plan_input() CASCADE'); // 0113
+      await migrate.query(
+        'DROP TABLE series_plan_inputs, series_ideas, series_plans, series_plan_approvals',
+      );
       await migrate.query('DROP TABLE series_schedule_results, series_schedule_runs'); // 0112
       await migrate.query('DROP TABLE series_occurrences, series_rule_versions, series'); // 0111
       await migrate.query('DROP TABLE draft_reviews'); // 0110

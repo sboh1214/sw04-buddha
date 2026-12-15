@@ -173,6 +173,7 @@ const seriesFields = {
 export const createSeriesBodySchema = z
   .strictObject({
     ...seriesFields,
+    ideaId: uuidSchema.optional(),
     rule: seriesRuleSchema,
     expectedAccountId: expectedAccountIdSchema,
   })

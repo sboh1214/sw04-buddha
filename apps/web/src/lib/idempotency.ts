@@ -36,9 +36,10 @@ const PREFIX = 'buddha:';
  * Which flow a key belongs to. `charge-key` files a package purchase under the package id
  * (PLAN 5.4); `regrant-key` the wallet's 재지급 신청 (#74, ADR-0155) under its one intent
  * (`REGRANT_INTENT`, lib/regrant.ts) — the request id `POST /me/regrant` grants at most once
- * (N01 §9), kept until the server answers as a charge's is.
+ * (N01 §9), kept until the server answers as a charge's is. A series suggestion request
+ * (#449) uses one UUID per theme and category for recovery after an enqueue failure.
  */
-export type KeyNamespace = 'charge-key' | 'regrant-key';
+export type KeyNamespace = 'charge-key' | 'regrant-key' | 'series-plan-key';
 
 /**
  * Client side of PLAN 5.4: one `Idempotency-Key` per intent, kept until the server has decided.
@@ -99,8 +100,14 @@ export class IdempotencyKeys {
     return key;
   }
 
-  settle(intent: string, status: number): void {
-    if (status < 500) this.guard(() => this.storage.removeItem(this.prefix + intent));
+  settle(intent: string, status: number, expected?: string): void {
+    // A manual retry of an older queued plan must not spend a newer unanswered intent.
+    if (status < 500)
+      this.guard(() => {
+        const name = this.prefix + intent;
+        if (expected === undefined || this.storage.getItem(name) === expected)
+          this.storage.removeItem(name);
+      });
   }
 
   /**

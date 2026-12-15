@@ -70,7 +70,7 @@ export class AdminSeriesController {
     summary: 'Create a draft series with its initial rule',
   })
   @ApiData(seriesDetailSchema, 201)
-  @ApiErrors(...DETAIL_ERRORS)
+  @ApiErrors(...WRITE_ERRORS)
   adminCreateSeries(
     @CurrentUser() admin: SessionUser,
     @Body({ schema: createSeriesBodySchema }) body: CreateSeriesBody,

@@ -290,6 +290,7 @@ describe.skipIf(!hasTestDb())('the time passing creates nothing (#142, integrati
       'collection.scan', // #438, #441: collect sources and prepare drafts. No judgement.
       'issue.urgent', // #443: urgent input can also prepare a draft. No judgement.
       'series.scan', // #448: creates drafts of confirmed occurrences. No judgement.
+      'series.weekly', // #449: suggests a weekly plan. No judgement.
       'market_maker.recall',
       'market_maker.refresh',
       'market_maker.scan',

@@ -1,0 +1,374 @@
+import { randomUUID } from 'node:crypto';
+import { schema } from '@buddha/db';
+import {
+  connectTestDb,
+  createCategory,
+  createTheme,
+  createUser,
+  hasTestDb,
+  setReleaseSetting,
+  type TestDb,
+} from '@buddha/db/test';
+import { CLAUDE_GENERATION_SETTINGS as keys, koreanDateAt, type SeriesRule } from '@buddha/shared';
+import { eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runWeeklyPlan } from './weekly-plan.js';
+import { runClaudeGeneration } from './claude-generation.js';
+import { prepareWeeklyPlan } from './claude-provider.js';
+
+const {
+  seriesPlans: plans,
+  seriesIdeas: ideas,
+  calendarEvents: events,
+  claudeRuns: runs,
+  series,
+  seriesOccurrences: rounds,
+} = schema;
+const DAY = 86_400_000;
+const monday = new Date();
+monday.setUTCHours(0, 0, 0, 0);
+monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+const at = (days: number) => new Date(monday.getTime() + days * DAY);
+const fake = { fake: true };
+const idea = {
+  categoryId: 7,
+  name: '공식 통계',
+  question: '지수가 오를까?',
+  cadence: '매월',
+  targetStart: '2030-01-01',
+  targetEnd: '2030-01-09',
+};
+const response = (payload: unknown) =>
+  Response.json({
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-opus-5-5',
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 200, output_tokens: 20 },
+    content: [{ type: 'text', text: JSON.stringify(payload) }],
+  });
+const prepare = () =>
+  prepareWeeklyPlan({
+    themes: [],
+    events: [],
+    categories: [{ id: 7, slug: 'economy' }],
+    firstDate: '2030-01-01',
+    through: '2030-01-14',
+  })!;
+
+it.each(
+  [
+    [],
+    [idea, idea],
+    [idea, idea, idea, idea],
+    [{ ...idea, categoryId: 9 }],
+    [{ ...idea, question: '야구 결승전' }],
+    [{ ...idea, cadence: 'https://example.org' }],
+    [{ ...idea, name: '<img>' }],
+    [{ ...idea, targetStart: '2030-01-10' }],
+    [{ ...idea, targetStart: '2029-12-31' }],
+    [{ ...idea, targetEnd: '2030-01-15' }],
+    [{ ...idea, activate: true }],
+  ].map((rows) => [rows] as const),
+)('refuses invalid suggestion set %# while retaining usage', async (rows) => {
+  const send = prepare();
+  const result = await send({
+    fake: false,
+    apiKey: 'stub',
+    fetch: async () => response({ ideas: rows }),
+  });
+  expect(result).toEqual({ status: 'invalid_response', inputTokens: 200, outputTokens: 20 });
+});
+
+describe.skipIf(!hasTestDb())('weekly plan (#449)', () => {
+  let t: TestDb;
+  let admin: string;
+  let categoryId: number;
+  let themeId: string;
+  let grant: string;
+  beforeAll(async () => {
+    t = await connectTestDb();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('no network')));
+    await t.reset();
+    admin = (await createUser(t.db, { role: 'admin' })).user.id;
+    categoryId = (
+      await createCategory(t.db, {
+        slug: 'economy',
+        nameKo: '경제',
+        autoGenerationAllowed: true,
+        scopeDescription: '분류 메모',
+      })
+    ).id;
+    themeId = (
+      await createTheme(t.db, { createdBy: admin, name: '공개 전 주제', intro: '내부 소개' })
+    ).id;
+    const [theme] = await t.db.select().from(schema.themes).where(eq(schema.themes.id, themeId));
+    const [consent] = await t.db
+      .insert(schema.seriesPlanApprovals)
+      .values({
+        kind: 'theme',
+        targetId: themeId,
+        title: theme!.name,
+        updatedAt: theme!.updatedAt,
+        approvedBy: admin,
+      })
+      .returning();
+    grant = consent!.id;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  async function configure(daily = 10) {
+    for (const [key, value] of [
+      [keys.enabled.key, true],
+      [keys.model.key, 'claude-haiku-5-5'],
+      [keys.dailyUsd.key, daily],
+      [keys.monthlyUsd.key, 100],
+    ] as const) {
+      await setReleaseSetting(t.db, { adminId: admin, key, value, status: 'approved' });
+    }
+  }
+  async function manual() {
+    const [plan] = await t.db
+      .insert(plans)
+      .values({
+        themeId,
+        themeApprovalId: grant,
+        themeName: '공개 전 주제',
+        categoryId,
+        requestId: randomUUID(),
+        requestedBy: admin,
+        until: new Date(Date.now() + 14 * DAY),
+      })
+      .returning();
+    return { runId: plan!.id, kind: 'weekly', trigger: 'manual' } as const;
+  }
+  async function calendar() {
+    return t.db.transaction(async (tx) => {
+      const rows = await tx
+        .insert(events)
+        .values(
+          [
+            { title: '내부 일정', start: -1, end: 1 },
+            { title: '만료', start: -1, end: 0 },
+            { title: '경계', start: 14, end: 15 },
+            { title: '취소', start: 1, end: 2 },
+            { title: '마지막 날', start: 13, end: 15 },
+          ].map(({ title, start, end }) => ({
+            title,
+            startsAt: at(start),
+            endsAt: at(end),
+            updatedBy: admin,
+            categoryId,
+            memo: '담당자 메모',
+            cancelledAt: title === '취소' ? new Date() : null,
+          })),
+        )
+        .returning();
+      await tx
+        .insert(schema.calendarEventAdmins)
+        .values(rows.map((row) => ({ eventId: row.id, adminId: admin })));
+      return rows;
+    });
+  }
+
+  it('keeps the 14 day local schedule when generation is disabled and ignores cancelled or inactive rows', async () => {
+    const [event] = await calendar();
+    const rule: SeriesRule = {
+      title: '통계 발표',
+      yesCondition: '증가',
+      noCondition: '유지',
+      primarySource: { name: '통계', url: 'https://example.org/rate' },
+      tags: ['통계'],
+    };
+    const [source] = await t.db
+      .insert(schema.allowedSources)
+      .values({
+        name: '통계',
+        domain: 'example.org',
+        categoryId,
+        kind: 'official',
+        method: 'rss',
+        expectedIntervalMinutes: 60,
+        enabled: false,
+      })
+      .returning();
+    for (const state of ['active', 'draft', 'paused', 'ended'] as const) {
+      const [row] = await t.db
+        .insert(series)
+        .values({
+          name: state,
+          categoryId,
+          themeId,
+          sourceId: source!.id,
+          state,
+          createdBy: admin,
+          updatedBy: admin,
+        })
+        .returning();
+      await t.db
+        .insert(schema.seriesRuleVersions)
+        .values({ seriesId: row!.id, version: 1, rule, createdBy: admin });
+      await t.db.insert(rounds).values(
+        [-1, 0, 13, 14].map((offset) => ({
+          seriesId: row!.id,
+          ruleVersion: 1,
+          calendarEventId: event!.id,
+          calendarUpdatedAt: event!.updatedAt,
+          targetStart: koreanDateAt(at(offset)),
+          targetEnd: koreanDateAt(at(offset)),
+          scheduledOpenAt: at(offset),
+          closeAt: at(20),
+          eventDeadline: at(21),
+          scheduledJudgementAt: at(22),
+          createdBy: admin,
+        })),
+      );
+    }
+    await runWeeklyPlan(t.db, monday, fake);
+    await t.db.update(events).set({ title: '바뀜' }).where(eq(events.id, event!.id));
+    await runWeeklyPlan(t.db, monday, fake);
+    const rows = await t.db.select().from(plans);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      scheduledAt: monday,
+      until: at(14),
+      schedule: {
+        calendar: [{ title: '내부 일정' }, { title: '마지막 날' }],
+        occurrences: [
+          { name: 'active', open: at(0).toISOString() },
+          { name: 'active', open: at(13).toISOString() },
+        ],
+      },
+    });
+    expect(JSON.stringify(rows)).not.toContain('담당자 메모');
+    expect(await t.db.select().from(runs)).toMatchObject([{ status: 'disabled' }]);
+    expect(await t.db.select().from(ideas)).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('replays a concurrent slot once without creating or activating any series', async () => {
+    await configure();
+    await calendar();
+    await Promise.all([runWeeklyPlan(t.db, monday, fake), runWeeklyPlan(t.db, monday, fake)]);
+    await runWeeklyPlan(t.db, monday, fake);
+    expect(await t.db.select().from(plans)).toHaveLength(1);
+    expect(await t.db.select().from(runs)).toMatchObject([
+      {
+        kind: 'weekly',
+        trigger: 'scheduled',
+        status: 'succeeded',
+        model: 'claude-opus-5-5',
+        promptVersion: 'weekly-v1',
+      },
+    ]);
+    expect(await t.db.select().from(ideas)).toMatchObject([
+      { suggestion: { categoryId }, seriesId: null, decidedBy: null },
+    ]);
+    expect(await t.db.select().from(series)).toEqual([]);
+    expect(await t.db.select().from(rounds)).toEqual([]);
+    expect(await t.db.select().from(schema.markets)).toEqual([]);
+  });
+  it('rejects a forged run, mismatched trigger, expired slot and a non-Monday timer', async () => {
+    await configure();
+    const input = await manual();
+    for (const data of [
+      { ...input, runId: randomUUID() },
+      { ...input, trigger: 'scheduled' },
+    ] as const) {
+      expect((await runClaudeGeneration(t.db, data, fake)).status).toBe('invalid_input');
+    }
+    await runWeeklyPlan(t.db, at(-14), fake);
+    await runWeeklyPlan(t.db, at(7), fake);
+    await expect(runWeeklyPlan(t.db, at(1), fake)).rejects.toThrow();
+    expect(await t.db.select().from(plans)).toHaveLength(1);
+    expect(await t.db.select().from(ideas)).toEqual([]);
+  });
+  it('holds manual suggestions to the selected eligible category and daily budget', async () => {
+    await configure(1);
+    const input = await manual();
+    expect((await runClaudeGeneration(t.db, input, fake)).status).toBe('budget_blocked');
+    await t.db
+      .update(schema.categories)
+      .set({ nameKo: '프로야구' })
+      .where(eq(schema.categories.id, categoryId));
+    expect((await runClaudeGeneration(t.db, await manual(), fake)).status).toBe('no_categories');
+    expect(await t.db.select().from(ideas)).toEqual([]);
+  });
+  it.each(['revoke', 'restore'] as const)(
+    'refuses stale manual consent after %s, even on replay',
+    async (mode) => {
+      await configure();
+      const input = await manual();
+      if (mode === 'revoke')
+        await t.db
+          .update(schema.seriesPlanApprovals)
+          .set({ revokedAt: new Date() })
+          .where(eq(schema.seriesPlanApprovals.id, grant));
+      else {
+        await t.db.update(schema.themes).set({ name: '편집' }).where(eq(schema.themes.id, themeId));
+        await t.db
+          .update(schema.themes)
+          .set({ name: '공개 전 주제' })
+          .where(eq(schema.themes.id, themeId));
+      }
+      for (let n = 0; n < 2; n++)
+        expect(
+          (await runClaudeGeneration(t.db, input, { apiKey: 'stub', fake: false })).status,
+        ).toBe('invalid_input');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await t.db.select().from(runs)).toMatchObject([{ reservedUsdE7: 0n }]);
+    },
+  );
+  it.each(['scheduled', 'manual'] as const)(
+    'projects only exact approved inputs for %s and records invalid billed output',
+    async (trigger) => {
+      await configure();
+      await createTheme(t.db, { createdBy: admin, name: '미승인 이름' });
+      const rows = await calendar();
+      const event = rows.at(-1)!;
+      await t.db.insert(schema.seriesPlanApprovals).values({
+        kind: 'event',
+        targetId: event.id,
+        title: event.title,
+        updatedAt: event.updatedAt,
+        approvedBy: admin,
+        startsAt: event.startsAt,
+        endsAt: event.endsAt,
+      });
+      const answer = vi
+        .fn()
+        .mockResolvedValue(
+          response({ ideas: [{ ...idea, categoryId, name: '계정@example.com' }] }),
+        );
+      vi.stubGlobal('fetch', answer);
+      const options = { apiKey: 'stub', fake: false };
+      if (trigger === 'scheduled') await runWeeklyPlan(t.db, monday, options);
+      else await runClaudeGeneration(t.db, await manual(), options);
+      expect(answer).toHaveBeenCalledOnce();
+      expect(await t.db.select().from(schema.seriesPlanInputs)).toHaveLength(2);
+      const body = JSON.parse(String((answer.mock.calls[0]![1] as RequestInit).body)) as {
+        messages: { content: string }[];
+      };
+      expect(JSON.parse(body.messages[0]!.content)).toEqual({
+        categories: [{ id: categoryId, slug: 'economy' }],
+        themes: ['공개 전 주제'],
+        events: [
+          {
+            title: event.title,
+            startsAt: event.startsAt.toISOString(),
+            endsAt: event.endsAt.toISOString(),
+          },
+        ],
+        firstDate: expect.any(String),
+        through: expect.any(String),
+      });
+      expect(await t.db.select().from(ideas)).toEqual([]);
+      expect(await t.db.select().from(runs)).toMatchObject([
+        { status: 'invalid_response', costUsdE7: 12000n, result: null },
+      ]);
+    },
+  );
+});
