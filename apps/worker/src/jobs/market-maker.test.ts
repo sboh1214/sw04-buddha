@@ -142,6 +142,75 @@ describe.skipIf(!hasTestDb())('maker worker transactions and delivery (#129)', (
     expect(await t.db.select().from(schema.marketMakerRuns)).toHaveLength(1);
   });
 
+  it('does not start a second delay after a late commit acknowledgement (#425)', async () => {
+    const {
+      market: { id },
+    } = await createOpenedMarket(t.db, { liquiditySettings: settings, m15Rules: true });
+    await setReleaseSetting(t.db, {
+      adminId,
+      key: RECALC_BATCH_MS_SETTING.key,
+      status: 'approved',
+      value: 1000,
+    });
+    const dirty = await t.db.transaction((tx) =>
+      requestMarketMakerRefresh(tx, id, { normal: true }),
+    );
+    const dueAt = dirty!.normalDueAt!;
+    const delayed = new Proxy(t.db, {
+      get(target, prop, receiver) {
+        if (prop !== 'transaction') return Reflect.get(target, prop, receiver) as unknown;
+        return async (callback: Parameters<Db['transaction']>[0]) => {
+          const result = await target.transaction(callback);
+          await target.execute(sql`SELECT pg_sleep_until(${dueAt.toISOString()}::timestamptz)`);
+          return result;
+        };
+      },
+    });
+    const enqueue = vi.fn<EnqueueMarketMaker>().mockResolvedValue(undefined);
+    await refreshMarketMaker(delayed, id, vi.fn(), enqueue, logger);
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(id, dirty!.generation, { dueAt, delayMs: 0 });
+  });
+
+  it('an old waiting retry cannot exhaust another generation after its first failure (#425)', async () => {
+    const { id } = await opened();
+    const runtime = (await readMarketMakerRuntime(t.db, id))!;
+    const run = await t.db.transaction((tx) =>
+      recordMarketMakerRun(tx, {
+        marketId: id,
+        generation: runtime.generation,
+        controlGeneration: runtime.controlGeneration,
+        startedAt: runtime.createdAt,
+        outcome: 'waiting',
+        reason: 'ledger_hold',
+        detail: { normalBatch: true },
+      }),
+    );
+    const retryRunId = run!.run.id;
+    for (const attempt of [1, 2]) {
+      await expect(
+        refreshMarketMaker(failOneTransaction(), id, vi.fn(), vi.fn(), logger, {
+          attempt,
+          maxAttempts: 3,
+          retryRunId,
+        }),
+      ).rejects.toThrow('rolled-back fixture failure');
+    }
+    await t.db.transaction((tx) => requestMarketMakerRefresh(tx, id));
+    await expect(
+      refreshMarketMaker(failOneTransaction(), id, vi.fn(), vi.fn(), logger),
+    ).rejects.toThrow('rolled-back fixture failure');
+    const before = await readMarketMakerRuntime(t.db, id);
+    expect(before).toMatchObject({ desiredEnabled: true, state: 'error' });
+    expect(
+      await refreshMarketMaker(t.db, id, vi.fn(), vi.fn(), logger, {
+        attempt: 3,
+        maxAttempts: 3,
+        retryRunId,
+      }),
+    ).toMatchObject({ reason: 'batch_superseded' });
+    expect(await readMarketMakerRuntime(t.db, id)).toEqual(before);
+  });
+
   it('wakes an outstanding batch if a risk change committed after the plan lost its API refresh (#425)', async () => {
     const {
       market: { id },

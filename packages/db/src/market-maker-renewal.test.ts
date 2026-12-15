@@ -157,7 +157,7 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(await checkOrderInvariants(t.db)).toEqual([]);
   });
 
-  it('rejects a direct renewal if a loss timer matures while waiting for the policy lock', async () => {
+  async function runningLossTimer() {
     const marketId = await open();
     await setting(flow.lossCoin, 50);
     await setting(flow.holdSeconds, 60);
@@ -181,6 +181,46 @@ describe.skipIf(!hasTestDb())('in-place maker renewal (#425)', () => {
     expect(before.status).toBe('partially_filled');
     expect(await t.db.select().from(lossWindows)).toHaveLength(1);
     await waitUntil(bot.createdAt.getTime() + 1000);
+    return { bot, before };
+  }
+
+  it('includes loss maturity during signal aggregation in the final deadline check', async () => {
+    const { bot, before } = await runningLossTimer();
+    await t.asOwner('BEGIN');
+    try {
+      // Move a live timer across maturity after the real check samples
+      // its timestamp. Restore the validator and all writes on rollback.
+      await t.asOwner(
+        'ALTER FUNCTION market_maker_trial_signal_pending(uuid,timestamptz,boolean) RENAME TO test_signal',
+      );
+      await t.asOwner(`CREATE FUNCTION market_maker_trial_signal_pending(uuid,timestamptz,boolean DEFAULT false) RETURNS boolean
+        LANGUAGE plpgsql AS $$
+        DECLARE pending boolean;
+        BEGIN
+          pending:=test_signal($1,$2,$3);
+          IF NOT $3 AND NOT pending THEN
+            UPDATE market_maker_loss_windows SET above_since=clock_timestamp()-interval '59.99 seconds'
+              WHERE market_id=$1;
+            PERFORM pg_sleep(0.02);
+          END IF;
+          RETURN pending;
+        END $$`);
+      await t.asOwner(
+        `UPDATE orders SET renewed_at=created_at+interval '1 second',
+        expires_at=expires_at+interval '1 second' WHERE id=$1`,
+        [bot.id],
+      );
+      await expect(
+        t.asOwner('SET CONSTRAINTS orders_confirm_renewal IMMEDIATE'),
+      ).rejects.toMatchObject({ constraint: 'orders_renewal_elapsed' });
+    } finally {
+      await t.asOwner('ROLLBACK');
+    }
+    expect(await row(bot.id)).toEqual(before);
+  });
+
+  it('rejects a direct renewal if a loss timer matures while waiting for the policy lock', async () => {
+    const { bot, before } = await runningLossTimer();
     await t.asOwner('BEGIN');
     let pending!: Promise<unknown>;
     try {
