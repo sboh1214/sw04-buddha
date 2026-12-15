@@ -9,6 +9,7 @@ CREATE TABLE "market_maker_trial_observations" (
 	"passed_at" timestamp (3) with time zone,
 	"total_qty" bigint NOT NULL,
 	"net_qty" bigint NOT NULL,
+	"observed_through_fill_id" bigint,
 	"expansion_action_id" uuid,
 	"expansion_generation" bigint,
 	"expansion_control_generation" bigint,
@@ -148,6 +149,11 @@ BEGIN
     IF NEW.trial_insert_txid IS DISTINCT FROM OLD.trial_insert_txid THEN
       RAISE EXCEPTION 'trial insertion evidence is immutable' USING ERRCODE='check_violation';
     END IF;
+  -- An identity override must not put a first quote or a later intake
+  -- ahead of the sequence that ordinary order placement will use.
+  ELSIF NEW.arrival_seq<1 OR NEW.arrival_seq>coalesce(pg_sequence_last_value(
+    'public.orders_arrival_seq_seq'::regclass),0) THEN
+    RAISE EXCEPTION 'order arrival must use an issued sequence value' USING ERRCODE='check_violation';
   ELSIF NEW.trial_insert_txid IS NOT NULL THEN
     RAISE EXCEPTION 'trial insertion evidence is assigned at intake' USING ERRCODE='check_violation';
   ELSIF (NEW.status IN ('open','partially_filled') OR NEW.filled_qty>0) AND EXISTS(
@@ -347,6 +353,10 @@ BEGIN
      OR market_maker_trial_incident(t.market_id) IS NOT NULL THEN
     RAISE EXCEPTION 'observation requires an active trial' USING ERRCODE='check_violation';
   END IF;
+  IF (TG_OP='INSERT' AND NEW.observed_through_fill_id IS NOT NULL)
+    OR (TG_OP='UPDATE' AND NEW.observed_through_fill_id IS DISTINCT FROM OLD.observed_through_fill_id) THEN
+    RAISE EXCEPTION 'trial fill coverage is assigned by the observation guard' USING ERRCODE='check_violation';
+  END IF;
   IF TG_OP='INSERT' THEN
     IF NEW.expansion_action_id IS NOT NULL OR NOT EXISTS (
       SELECT 1 FROM orders o JOIN ledger_accounts a ON a.market_id=o.market_id AND a.owner_id=o.user_id
@@ -400,8 +410,8 @@ BEGIN
   SELECT arrival_seq INTO STRICT first_seq FROM orders WHERE id=NEW.first_order_id;
   SELECT coalesce(sum(f.qty),0),coalesce(sum(CASE WHEN
       ((f.outcome='YES')=(f.side='buy'))=(f.incoming_account_type='market_maker')
-       THEN f.qty ELSE -f.qty END),0),max(f.created_at)
-    INTO total,net,latest FROM fills f JOIN orders o ON o.id=f.incoming_order_id
+       THEN f.qty ELSE -f.qty END),0),max(f.created_at),max(f.id)
+    INTO total,net,latest,NEW.observed_through_fill_id FROM fills f JOIN orders o ON o.id=f.incoming_order_id
     WHERE f.market_id=t.market_id AND f.id>t.trial_after_fill_id AND o.arrival_seq>=first_seq
       AND f.created_at>=NEW.started_at AND f.created_at<NEW.deadline
       AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker');
@@ -419,53 +429,73 @@ CREATE TRIGGER market_maker_trial_observation_guard BEFORE INSERT OR UPDATE ON m
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION market_maker_trial_observation_guard() FROM PUBLIC,buddha_app;
 --> statement-breakpoint
--- A constraint trigger's WHEN runs at INSERT, before an intake updates
--- the observation or a fresh protection signal supersedes this trial.
--- The first order's own fills precede its observation INSERT and are
--- covered by orders_confirm_trial_observation and the exact guard above.
+-- The WHEN condition runs as each new fill is inserted, before an intake
+-- records its observation or changes protection. Check evidence *before*
+-- time filtering. Only incoming orders advance the intake cursor: a new
+-- order may still take a partial fill of an old resting order.
 CREATE FUNCTION market_maker_trial_fill_eligible(mid uuid, fid bigint, incoming uuid, filled_at timestamptz)
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE t market_maker_protection_events; w market_maker_trial_observations;
+        intake orders; prior bigint; prior_seq bigint; first_seq bigint;
 BEGIN
-  -- Intake already owns this lock. A direct writer with a fill row
-  -- cannot wait behind a different transaction holding the market.
+  -- The next trial also inherits the maximum maker fill id from fills
+  -- outside any observation window. Check before testing trial state.
+  IF fid<1 OR fid>coalesce(pg_sequence_last_value('public.fills_id_seq'::regclass),0) THEN
+    RAISE EXCEPTION 'maker fill must use an issued sequence value' USING ERRCODE='check_violation';
+  END IF;
   IF NOT pg_try_advisory_xact_lock(hashtext(mid::text)) THEN
     RAISE EXCEPTION 'market busy during trial fill' USING ERRCODE='lock_not_available';
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM (SELECT id,state,trial_after_fill_id FROM market_maker_protection_events
-      WHERE market_id=mid ORDER BY id DESC LIMIT 1) t
-    JOIN market_maker_trial_observations w ON w.trial_id=t.id
-    JOIN orders first_quote ON first_quote.id=w.first_order_id
-    JOIN orders intake ON intake.id=incoming
-    WHERE t.state='trial' AND w.passed_at IS NULL AND fid>t.trial_after_fill_id
-      AND intake.arrival_seq>=first_quote.arrival_seq
-      AND filled_at>=w.started_at AND filled_at<w.deadline
-  ) THEN RETURN false; END IF;
+  SELECT * INTO t FROM market_maker_protection_events WHERE market_id=mid ORDER BY id DESC LIMIT 1;
+  IF NOT FOUND OR t.state<>'trial' THEN RETURN false; END IF;
+  SELECT * INTO w FROM market_maker_trial_observations WHERE trial_id=t.id;
+  IF w.expansion_action_id IS NOT NULL THEN RETURN false; END IF;
+
+  SELECT * INTO STRICT intake FROM orders WHERE id=incoming;
+  IF filled_at IS DISTINCT FROM intake.created_at THEN
+    RAISE EXCEPTION 'trial fill must use the incoming order timestamp' USING ERRCODE='check_violation';
+  END IF;
+  -- Indexed tail lookup, excluding this row. A caller-supplied id may
+  -- never insert a fill behind the trial cursor or the last intake. Same
+  -- intake fills are legal only until its complete batch is observed.
+  SELECT f.id,o.arrival_seq INTO prior,prior_seq FROM fills f JOIN orders o ON o.id=f.incoming_order_id
+    WHERE f.market_id=mid AND f.id>t.trial_after_fill_id AND f.id<>fid
+      AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker')
+    ORDER BY f.id DESC LIMIT 1;
+  IF fid<=t.trial_after_fill_id OR fid<=prior THEN
+    RAISE EXCEPTION 'trial maker fill ids must increase' USING ERRCODE='check_violation';
+  END IF;
+  IF intake.arrival_seq<prior_seq THEN
+    RAISE EXCEPTION 'trial maker fills must follow intake order' USING ERRCODE='check_violation';
+  END IF;
+  -- The first quote can match multiple orders before the observation
+  -- INSERT. Its deferred order check and the observation guard cover them.
+  IF w.trial_id IS NULL THEN RETURN false; END IF;
+  SELECT arrival_seq INTO STRICT first_seq FROM orders WHERE id=w.first_order_id;
+  IF intake.arrival_seq<=first_seq
+     OR (intake.arrival_seq=prior_seq AND prior=w.observed_through_fill_id) THEN
+    RAISE EXCEPTION 'trial intake already observed' USING ERRCODE='check_violation';
+  END IF;
+  IF w.passed_at IS NOT NULL OR filled_at<w.started_at OR filled_at>=w.deadline THEN
+    RETURN false;
+  END IF;
   RETURN market_maker_trial_incident(mid) IS NULL;
 END;
 $$;
 --> statement-breakpoint
--- The observation guard enforces exact signed totals on every write.
--- Each new fill must be covered by that write. Compare the positive
--- quantity through this fill rather than the eventual transaction total:
--- later intakes can already be trading under a latched pass or protection,
--- even in the same millisecond. A later trial's cursor excludes this fill.
+-- One exact aggregate in the observation guard supplies the coverage
+-- watermark for the whole intake. Later intakes in the same transaction
+-- may already be trading under a latched pass or renewed protection.
+-- Do not scan the fill history again for each deferred event.
 CREATE FUNCTION fills_confirm_trial_observation() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM (SELECT id,trial_after_fill_id FROM market_maker_protection_events
+    SELECT 1 FROM (SELECT id FROM market_maker_protection_events
       WHERE market_id=NEW.market_id AND state='trial' AND trial_after_fill_id<NEW.id
       ORDER BY id DESC LIMIT 1) t
     JOIN market_maker_trial_observations w ON w.trial_id=t.id
-    JOIN orders first_quote ON first_quote.id=w.first_order_id
-    WHERE market_maker_control_current_write(w.xmin)
-      AND w.total_qty >= (SELECT sum(f.qty) FROM fills f
-        JOIN orders o ON o.id=f.incoming_order_id
-        WHERE f.market_id=NEW.market_id AND f.id>t.trial_after_fill_id AND f.id<=NEW.id
-          AND o.arrival_seq>=first_quote.arrival_seq
-          AND f.created_at>=w.started_at AND f.created_at<w.deadline
-          AND (f.incoming_account_type='market_maker' OR f.resting_account_type='market_maker'))
+    WHERE market_maker_control_current_write(w.xmin) AND w.observed_through_fill_id>=NEW.id
   ) THEN
     RAISE EXCEPTION 'trial fill requires an updated observation' USING ERRCODE='check_violation';
   END IF;
