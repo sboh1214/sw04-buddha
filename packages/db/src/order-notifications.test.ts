@@ -88,6 +88,8 @@ const ended = (change: Partial<OrderRow> = {}): OrderRow => ({
   expiresAt: null,
   trialInsertTxid: null,
   makerStrategy: null,
+  makerQuoteInsertTxid: null,
+  makerQuoteUnposted: false,
   renewedAt: null,
   endedAt: AT,
   ...change,

@@ -34,7 +34,9 @@ import {
 import {
   createMarket,
   createMarketMakerAccount,
+  createMarketPause,
   createOpenedMarket,
+  resumeMarket,
   createUser,
   setReleaseSetting,
 } from './test/factories.js';
@@ -252,7 +254,7 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
     });
   });
 
-  it('tracks posted maker quotes and deadlines, excluding early exits and close-only expiry', async () => {
+  async function timedQuoteFixture() {
     const { market } = await createOpenedMarket(t.db, { m15Rules: true });
     const marketId = market.id;
     const userId = await createMarketMakerAccount(t.db);
@@ -281,6 +283,11 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
           .set({ status: 'expired', endedAt: instant(end) })
           .where(eq(orders.id, row!.id));
     };
+    return { marketId, userId, instant, quote };
+  }
+
+  it('tracks posted maker quotes and deadlines, excluding early exits and close-only expiry', async () => {
+    const { marketId, userId, instant, quote } = await timedQuoteFixture();
     await quote(1000, 1001);
     await quote(1200, null);
     await quote(5000, 3000);
@@ -310,6 +317,36 @@ describe.skipIf(!hasTestDb())('beta quality (#467)', () => {
       expiredWithoutRenewal: '2',
     });
     expect(await read(instant(1), instant(6000))).toMatchObject({ botQuotes: '0' });
+  });
+
+  it('keeps held quotes in the denominator when a deadline passes during a ledger pause', async () => {
+    const { marketId, instant, quote } = await timedQuoteFixture();
+    const { pause } = await createMarketPause(t.db, { marketId, reason: 'ledger_failure' });
+    const start = pause.pausedAt.getTime() - instant(0).getTime();
+    await quote(start, null);
+    await quote(start + 1, null);
+    expect(await read(instant(0), instant(start + 2))).toMatchObject({
+      botQuotes: '2',
+      timedQuotes: '2',
+      expiredWithoutRenewal: '0',
+    });
+  });
+
+  it('excludes deadlines from the start of a past ledger pause up to but not including resume', async () => {
+    const { marketId, instant, quote } = await timedQuoteFixture();
+    const { pause } = await resumeMarket(t.db, marketId, { pause: { reason: 'ledger_failure' } });
+    const start = pause.pausedAt.getTime() - instant(0).getTime();
+    const end = pause.endedAt!.getTime() - instant(0).getTime();
+    // Reconstruct quotes posted at open and released at the recovery instant.
+    await quote(start, end);
+    await quote(end - 1, end);
+    await quote(end, end);
+    expect(await read(instant(0), instant(end))).toMatchObject({ expiredWithoutRenewal: '0' });
+    expect(await read(instant(0), instant(end + 1))).toMatchObject({
+      botQuotes: '3',
+      timedQuotes: '3',
+      expiredWithoutRenewal: '1',
+    });
   });
 
   it('only counts the timed remainder that rested before protection withdrew both orders', async () => {
