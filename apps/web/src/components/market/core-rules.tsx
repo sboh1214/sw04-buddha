@@ -135,39 +135,45 @@ export function CoreRules({
             <RuleSourceLink source={market.primarySource} />
           </RuleRow>
         </DataList.Root>
-        <Stack
-          gap="1.5"
-          bg="bg.subtle"
-          borderRadius="md"
-          p="3"
-          fontSize="sm"
-          data-testid={`${testId}-payout`}
-        >
-          <Heading as={headingAs === 'h2' ? 'h3' : 'h5'} size="sm">
-            {copy.marketPayoutCriteria}
-          </Heading>
-          {(
-            [
-              ['correct', copy.marketCorrectContract, CONTRACT_TERMS.payoutCoin],
-              ['incorrect', copy.marketIncorrectContract, 0],
-              ['void', copy.marketVoidContract, CONTRACT_TERMS.voidPayoutYesCoin],
-            ] as const
-          ).map(([outcome, label, amount]) => (
-            <HStack
-              key={outcome}
-              data-testid={`${testId}-payout-${outcome}`}
-              justify="space-between"
-              align="baseline"
-              flexWrap="wrap"
-            >
-              <Text>{label}</Text>
-              <Text fontWeight="semibold" whiteSpace="nowrap" fontVariantNumeric="tabular-nums">
-                {formatCoin(amount)}
-              </Text>
-            </HStack>
-          ))}
-        </Stack>
+        <PayoutCriteria testId={`${testId}-payout`} headingAs={headingAs === 'h2' ? 'h3' : 'h5'} />
       </Card.Body>
     </Card.Root>
+  );
+}
+
+/** The visible core card and the payout tab share the same terms and wording. */
+export function PayoutCriteria({
+  testId,
+  headingAs,
+}: {
+  testId: string;
+  headingAs: 'h2' | 'h3' | 'h5';
+}) {
+  return (
+    <Stack gap="1.5" bg="bg.subtle" borderRadius="md" p="3" fontSize="sm" data-testid={testId}>
+      <Heading as={headingAs} size="sm">
+        {copy.marketPayoutCriteria}
+      </Heading>
+      {(
+        [
+          ['correct', copy.marketCorrectContract, CONTRACT_TERMS.payoutCoin],
+          ['incorrect', copy.marketIncorrectContract, 0],
+          ['void', copy.marketVoidContract, CONTRACT_TERMS.voidPayoutYesCoin],
+        ] as const
+      ).map(([outcome, label, amount]) => (
+        <HStack
+          key={outcome}
+          data-testid={`${testId}-${outcome}`}
+          justify="space-between"
+          align="baseline"
+          flexWrap="wrap"
+        >
+          <Text>{label}</Text>
+          <Text fontWeight="semibold" whiteSpace="nowrap" fontVariantNumeric="tabular-nums">
+            {formatCoin(amount)}
+          </Text>
+        </HStack>
+      ))}
+    </Stack>
   );
 }

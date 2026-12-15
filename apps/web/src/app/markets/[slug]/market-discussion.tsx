@@ -11,6 +11,7 @@ import { LoadMoreFailed } from '@/components/ui/load-more-failed';
 import { copy } from '@/copy';
 import { useMarketPosts } from '@/hooks/use-posts';
 import { discussionCountText, discussionView } from '@/lib/discussion';
+import { detailTabPath } from '@/lib/market-detail';
 import { postReadErrorMessage, writePath } from '@/lib/posts';
 
 /**
@@ -68,7 +69,7 @@ export function MarketDiscussion({ marketId, now }: { marketId: string; now?: nu
   const list = useMarketPosts(marketId);
   const view = discussionView(list);
   // The market's detail, where a visitor's 신고 comes back to after the login it sends them to.
-  const pathname = usePathname();
+  const backPath = detailTabPath(usePathname(), 'discussion');
   return (
     <Stack gap="4" minW="0" data-testid="market-discussion">
       <HStack justify="space-between" gap="3" flexWrap="wrap">
@@ -146,7 +147,7 @@ export function MarketDiscussion({ marketId, now }: { marketId: string; now?: nu
               post={post}
               titleAs="h3"
               showMarket={false}
-              report={{ backPath: pathname }}
+              report={{ backPath }}
             />
           ))}
         </Stack>

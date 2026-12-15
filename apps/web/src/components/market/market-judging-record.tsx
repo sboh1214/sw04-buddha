@@ -75,12 +75,8 @@ export function earlyResultReportText(): string {
 }
 
 /**
- * Public allowlisted facts only. Both responsive copies read the same live market snapshot.
- *
- * Each copy carries `data-anchor` (`JUDGING_RECORD_ANCHOR`): the place `…#judging-record` opens,
- * which 거래·정산 이력's 정산 줄 links to (#124, ADR-0143). The detail scrolls to the copy its
- * width draws; the margin (the order column's own top) keeps the heading clear of the sticky
- * header.
+ * One public record at both widths. The timeline tab opens before fragment navigation
+ * focuses this card. Keep its heading clear of the sticky header.
  */
 export function MarketJudgingRecord({
   market,
@@ -94,7 +90,8 @@ export function MarketJudgingRecord({
   return (
     <Card.Root
       data-testid={testId}
-      data-anchor={JUDGING_RECORD_ANCHOR}
+      id={JUDGING_RECORD_ANCHOR}
+      tabIndex={-1}
       scrollMarginTop={ORDER_COLUMN_TOP}
     >
       <Card.Header>

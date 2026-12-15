@@ -370,8 +370,9 @@ describe('the 토론 cards (#47, owner decision 2026-10-20 6)', () => {
       'utf8',
     );
     expect(section).toMatch(
-      /<PostCard\s+key=\{post\.id\}\s+post=\{post\}\s+titleAs="h3"\s+showMarket=\{false\}\s+report=\{\{ backPath: pathname \}\}\s+\/>/,
+      /<PostCard\s+key=\{post\.id\}\s+post=\{post\}\s+titleAs="h3"\s+showMarket=\{false\}\s+report=\{\{ backPath \}\}\s+\/>/,
     );
+    expect(section).toContain("const backPath = detailTabPath(usePathname(), 'discussion');");
     expect(section).not.toContain('useMarket(');
     const community = readFileSync(path.join(SRC, 'app/community/community-screen.tsx'), 'utf8');
     expect(community).toContain(

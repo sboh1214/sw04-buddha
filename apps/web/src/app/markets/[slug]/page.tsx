@@ -76,8 +76,7 @@ export async function generateMetadata({
   const market = await fetchMarketServer(routeSlugParam(slug));
   if (market === null) return { title: `${copy.marketNotFound} | ${copy.appName}` };
   // The 배경 the detail draws (null and blank are none, as `backgroundText`), else the YES 조건.
-  // Not `backgroundText` itself: lib/market-detail loads the Chakra system, which a server
-  // component cannot (its `perWidth` note).
+  // lib/market-detail uses the browser's Chakra system, unavailable in this server component.
   const background = market.description?.trim() ?? '';
   return {
     title: `${market.title} | ${copy.appName}`,
@@ -145,12 +144,8 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
       <HydrationBoundary state={dehydratePublic(queryClient)}>
         {/* `now` is the server's own read instant, never a clock read in this render body — see
             `detailWindowEnd`. It is absent when the series is. The nodes are rendered HERE and
-            only placed by `MarketDetail`, outside every branch it takes. 배경 and 규칙 are
-            rendered once for each width: md and up draws them before the chart, below md after
-            the 호가·거래 내역 switch, and each width reads its own copy where it is drawn
-            (lib/market-detail.ts `DETAIL_SLOTS`). Both copies are in the HTML. Written out
-            rather than built with `perWidth`: lib/market-detail.ts loads the app's Chakra system,
-            which fails to load in a server component. */}
+            only placed by `MarketDetail`, outside every branch it takes. Both widths share the same
+            complete rules in the initially selected tab. */}
         <MarketDetail
           marketId={market.id}
           marketSeedUpdatedAt={queryClient.getQueryState(marketKey(market.id))?.dataUpdatedAt ?? 0}
@@ -163,21 +158,8 @@ export default async function MarketPage({ params }: { params: Promise<{ slug: s
           // the chart's label already follows the live row.
           question={<LiveQuestionHeading fallback={market} />}
           coreRules={<LiveCoreRules fallback={market} />}
-          // 배경 (N02 §4), the market's description, when it has one.
-          background={{
-            md: <LiveBackgroundSection fallback={market} width="md" />,
-            base: <LiveBackgroundSection fallback={market} width="base" />,
-          }}
-          // PLAN 11.1's Kalshi principle: 규칙 is never collapsed on the detail — every rule item
-          // (#23), the VOID payout and the market's times with its 판정 기준 시간대 (#22, ADR-0098:
-          // the times are rules, #172 item 7, so they are rows here rather than an '일정' panel).
-          // The row fetched here is the FALLBACK, not the source: the section follows the live
-          // cache so a supplement's new rule version (#80) cannot leave this panel describing a
-          // market the countdown above has already moved past.
-          rules={{
-            md: <LiveRulesSection fallback={market} width="md" />,
-            base: <LiveRulesSection fallback={market} width="base" />,
-          }}
+          background={<LiveBackgroundSection fallback={market} />}
+          rules={<LiveRulesSection fallback={market} />}
           // The themes this market is in (#81, ADR-0088): links at the end of 요약, public.
           themes={<MarketThemes marketId={market.id} />}
           related={

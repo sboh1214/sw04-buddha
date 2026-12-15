@@ -15,239 +15,31 @@ import { MARKET_RESULT_LABEL, formatNoPrice, formatPricePerContract } from './ma
 import { readsDisputeUnderReview, readsJudgementDelayed } from './market-status';
 import { BOTTOM_TABS_HEIGHT_PX, HEADER_HEIGHT_PX, ORDER_ENTRY_BAR_HEIGHT_PX } from './nav';
 
-/**
- * 시장 상세의 배치 틀 (#122, ADR-0067): which section goes where at each width, what the mobile
- * 호가·거래 내역 switch shows, who sees the personal areas or the one sign-in prompt in their place,
- * and what the mobile order sheet holds. Pure functions, kept out of
- * `app/markets/[slug]/market-detail.tsx` so the node test runner can reach them (vitest runs with
- * no DOM here); the component only lays them out.
- *
- * The order is the owner's (ADR-0061 decision 1, item 16): N02 §4's list — 질문·배경·규칙·출처·마감,
- * 가격 차트, YES/NO 호가, 최근 체결, 주문 패널, 내 포지션·대기 주문, 토론, 관련 시장 — and below md
- * N02 §4's own exception for the first screen: 요약 and the chart, then 호가·거래 내역 to switch
- * between. Where the list leaves a gap (the public judging record, 내 거래) the owner placed it from
- * this PR's screenshots (owner decisions 2026-10-17, ADR-0067 decision 2). 관련 소식 (#82, ADR-0184)
- * is placed the same way: by the owner from screen mocks (ADR-0061 decision 1, item 16). Its place
- * is the `news` line of `DETAIL_SLOTS` below, which says what it is until that approval.
- */
-
-/**
- * The two widths the detail is laid out for, by Chakra's breakpoint names — the keys of a
- * responsive prop: `base` below md, `md` from md up.
- */
-export type DetailWidth = 'base' | 'md';
-
-/**
- * The sections the two widths draw in different places — 배경, 규칙 and 공개 판정 기록: from md up
- * they come before the chart (N02 §4's list), below md after the 호가·거래 내역 switch (N02 §4's
- * first screen). Each is in the DOM twice, once in each place (`DETAIL_SLOTS`). They are the ones
- * that can be: they start no request of their own (배경 and 규칙 read the cached `['market', id]`
- * row) and hold no state that matters, so a second copy costs a few nodes and its content can never
- * disagree with the first. The one state either holds is the 규칙 copy's 규칙 버전 card (#80): each
- * earlier version's 전문 is a native disclosure, open or shut per copy — harmless, since only one
- * copy is shown at a width and both read the same row.
- */
-export type CopiedSection = 'background' | 'rules' | 'judging';
-
-/**
- * The sections both widths draw from one element in one DOM place. The ones that hold state or
- * fetch are here — the chart and its range, the switch and 최근 체결 (`activity`), 요약 with 관심
- * 등록, 내 포지션, 토론 with its query, 관련 시장 with its query and its cards' socket rooms — and are
- * mounted once: the two orders differ only in where the three copied sections stand around them.
- * 관련 소식 (#82) holds a query too, so it is one of them.
- */
-export type SharedSection =
-  'summary' | 'chart' | 'activity' | 'position' | 'discussion' | 'news' | 'related';
-
-/**
- * The detail's sections. The order panel is not one of them — it is the right column from md up
- * and a sheet below it.
- *
- * - `summary`: the header — category trail, status, countdown, 관심 등록, the question, YES·NO,
- *   거래량, 참여자 and the status notice. It is the mobile first screen's '요약' as well.
- * - `background`: 배경 (`Market.description`), only when the market has one.
- * - `rules`: 규칙 — every rule item but 배경 and the YES·NO 쉬운 설명 (#23: YES·NO 조건, 사건 기한,
- *   1차·대체 출처 and 전환 조건, 장기 지연 기한, 취소·연기·자료 미발표 처리; #400: 판정 기준 시점 when
- *   there is one), the fixed 조기 결과 공개 and VOID payout lines, then the market's times
- *   (#22: 예정 개장 시각 before the open, 거래 마감·발표 예정·예정 판정 시각) and its 판정 기준 시간대.
- *   The times are rules too (ADR-0093 decision 2 #172 item 7), so they need no slot of their own.
- *   Under them, once the market has opened, the 규칙 버전 card (#80, ADR-0101): the current version
- *   and every earlier one, its reason, its changes and its 전문.
- * - `judging`: 공개 판정 기록 (#24), right after the rules it applies, on every public status
- *   (owner decision 2026-10-17).
- * - `chart`: 가격 차트.
- * - `activity`: 호가창 (#179), then 최근 체결 and 내 거래 — the mobile switch's two views.
- * - `position`: 내 포지션, and 내 대기 주문 (#123) under it, for a signed-in reader — or, for a
- *   signed-out visitor, the one sign-in prompt that stands for all the personal areas
- *   (`personalAreaView`).
- * - `discussion`: 토론 (#47, ADR-0075) — this market's posts as the community list's cards without
- *   their market line, newest first, every one of them in the detail a 더 보기 at a time, the count
- *   beside the heading and 글쓰기 always there (ADR-0069 decision 4 #47). Public, yet its posts are
- *   read in the browser only: the server's HTML holds its heading, 글쓰기 and its loading state,
- *   never a post (owner decision 2026-10-20).
- * - `news`: 관련 소식 (#82, ADR-0184; owner answers 82-4·82-8) — the news items an operator entered
- *   for this market, newest publish time first, each its title (linked to the original), source
- *   name and publish time in the reader's zone, under the one fixed line 82-8 gives, or a notice
- *   that there are none. Public (ADR-0061 decision 1, item 18), so it is in the server's HTML.
- *   Never on the chart (82-4).
- * - `related`: up to three public suggestions, open markets first (ADR-0215 D4). The server
- *   renders the section last at both widths and omits it for an empty result.
- */
-export type DetailSection = SharedSection | CopiedSection;
-
-/**
- * A place in the detail's column: a shared section, drawn at every width, or one width's copy of a
- * copied section, drawn at that width only (`copyDisplay`).
- */
-export type DetailSlot =
-  { section: SharedSection; width: 'all' } | { section: CopiedSection; width: DetailWidth };
-
-/**
- * The detail's column in DOM order. `MarketDetail` renders its sections by iterating this list
- * (a node for every shared section and one per width for every copied one, both records it has
- * to fill), so this is the order on the page and not a description of it — moving a slot here
- * moves the section.
- *
- * Each width draws its own slots and the shared ones; the other width's copies are
- * `display: none` there, which takes them out of the accessibility tree as well as the layout. So
- * the order a width draws (`drawnOrder`) is the order its DOM holds what it draws: the order a
- * screen reader reads and the keyboard walks is the order on the screen at both widths
- * (WCAG 1.3.2). From md up that is N02 §4's list (ADR-0061 decision 1, item 16); below md it is
- * N02 §4's first screen — 요약 and the chart, then the 호가·거래 내역 switch — and then the rest
- * in the list's order.
- */
-export const DETAIL_SLOTS: readonly DetailSlot[] = [
-  { section: 'summary', width: 'all' },
-  { section: 'background', width: 'md' },
-  { section: 'rules', width: 'md' },
-  { section: 'judging', width: 'md' },
-  { section: 'chart', width: 'all' },
-  { section: 'activity', width: 'all' },
-  { section: 'background', width: 'base' },
-  { section: 'rules', width: 'base' },
-  { section: 'judging', width: 'base' },
-  { section: 'position', width: 'all' },
-  { section: 'discussion', width: 'all' },
-  // 관련 소식 (#82, ADR-0184 I-14): one shared slot, so its rendered place is this one line. P2 —
-  // after 토론, before 관련 시장 — the place the owner approved from the screen mocks (82-11,
-  // ADR-0061 decision 1, item 16). Moving it is this line plus the order pins, e2e checks and prose
-  // listed in ADR-0184 결정 7.
-  { section: 'news', width: 'all' },
-  // 관련 시장 (#65, ADR-0068): N02 §4's last, after 토론 at both widths, so one shared slot.
-  { section: 'related', width: 'all' },
-];
-
-/**
- * The sections a width draws, in the order it draws them — which is their DOM order, since a
- * width draws nothing out of it (see `DETAIL_SLOTS`).
- */
-export function drawnOrder(width: DetailWidth): DetailSection[] {
-  return DETAIL_SLOTS.filter((slot) => slot.width === 'all' || slot.width === width).map(
-    (slot) => slot.section,
-  );
-}
-
-/**
- * A copy's CSS `display` per breakpoint. At its own width `contents`: the wrapper draws no box, so
- * the section inside is the column's flex item exactly as a shared section is, and a 배경 that is
- * not there leaves no empty item — and no extra gap — behind. At the other width `none`, which
- * takes the copy out of the layout and of what a screen reader reads.
- */
-export function copyDisplay(width: DetailWidth): Record<DetailWidth, 'contents' | 'none'> {
-  return {
-    base: width === 'base' ? 'contents' : 'none',
-    md: width === 'md' ? 'contents' : 'none',
-  };
-}
-
-/**
- * One value for each width, as a record: how `MarketDetail` builds 공개 판정 기록's two copies.
- * page.tsx writes 배경's and 규칙's out instead — this module loads the app's Chakra system
- * (`MD_UP_MEDIA_QUERY`), which fails to load in a server component.
- */
-export function perWidth<T>(make: (width: DetailWidth) => T): Record<DetailWidth, T> {
-  return { md: make('md'), base: make('base') };
-}
-
-/**
- * A copy's test id: the section's id with the width after it, `market-rules-md` and
- * `market-rules-base`, and the ids inside it built on that (`market-rules-base-close-at`). Both
- * copies are in the HTML, so a shared id would match twice and a test could read the copy that is
- * not drawn; this way each id names one copy, and a spec picks the one its width draws on purpose
- * (e2e helpers.ts `detailCopyTestId`, which writes the same scheme).
- */
-export function copyTestId(testId: string, width: DetailWidth): string {
-  return `${testId}-${width}`;
-}
-
-/**
- * 공개 판정 기록's place in the detail's address (#124, ADR-0143 결정 11-8): `#judging-record`, which
- * 거래·정산 이력's 정산 줄 opens (`judgingRecordPath`). Both copies of the record carry it as
- * `data-anchor`, never as an `id` — the detail holds one copy per width (`DETAIL_SLOTS`), and an
- * id twice in a document names the first, which may be the one not drawn.
- */
+/** Common fragment links used by history, the result notice and the holder's correction recap. */
 export const JUDGING_RECORD_ANCHOR = 'judging-record';
 
-/** A market's detail, opened at its 공개 판정 기록. */
 export function judgingRecordPath(slug: string): string {
   return `/markets/${slug}#${JUDGING_RECORD_ANCHOR}`;
 }
 
-/**
- * Which element a hash scroll goes to: the first of the anchor's copies that is drawn. A copy
- * inside the other width's `display: none` wrapper has no box (`drawn` false), and scrolling to it
- * would move nothing. `undefined` when none is drawn yet.
- */
-export function drawnAnchor<T extends { drawn: boolean }>(copies: readonly T[]): T | undefined {
-  return copies.find((item) => item.drawn);
+/** N07 §8.6. The public HTML always starts on rules. Only these links select another tab. */
+export const MARKET_DETAIL_TABS = [
+  { value: 'rules', label: copy.marketDetailRules },
+  { value: 'payout', label: copy.marketDetailPayout },
+  { value: 'timeline', label: copy.marketDetailTimeline },
+  { value: 'discussion', label: copy.marketDiscussion },
+] as const;
+export type MarketDetailTab = (typeof MARKET_DETAIL_TABS)[number]['value'];
+
+export function detailTabForHash(hash: string): MarketDetailTab {
+  if (hash === `#${JUDGING_RECORD_ANCHOR}`) return 'timeline';
+  if (hash === '#market-discussion') return 'discussion';
+  return MARKET_DETAIL_TABS.find(({ value }) => hash === `#${value}`)?.value ?? 'rules';
 }
 
-/**
- * Scrolls to the copy of 공개 판정 기록 this width draws (`drawnAnchor`); nothing when none is. The
- * 결과 줄's '판정 정정' mark and the recap's '판정 기록 보기' (#144) call it: the record has no id.
- */
-export function scrollToJudgingRecord(): void {
-  const copies = [
-    ...document.querySelectorAll<HTMLElement>(`[data-anchor="${JUDGING_RECORD_ANCHOR}"]`),
-  ].map((element) => ({ element, drawn: element.getClientRects().length > 0 }));
-  drawnAnchor(copies)?.element.scrollIntoView({ block: 'start' });
-}
-
-/** The two views of the mobile switch (N02 §4 '호가·거래 내역을 전환'). */
-export const DETAIL_VIEWS = ['book', 'history'] as const;
-export type DetailView = (typeof DETAIL_VIEWS)[number];
-
-/** The view the switch opens on: 호가, the first of the two N02 §4 names. */
-export const DEFAULT_DETAIL_VIEW: DetailView = 'book';
-
-/**
- * The switch's options, in N02 §4's order. `SegmentGroup.Items` renders them as radios. Their
- * labels are N02 §4's own words for the two views, '호가' and '거래 내역' — not the section titles
- * under them: the 호가 panel's slot is titled '호가창' (owner decision 2026-10-17), and the switch
- * keeps the short name.
- */
-export const DETAIL_VIEW_ITEMS: { value: DetailView; label: string }[] = [
-  { value: 'book', label: copy.marketDetailViewBook },
-  { value: 'history', label: copy.marketTradeHistory },
-];
-
-/** The switch's answer as a view, or `undefined` for a value it does not have. */
-export function detailViewOf(value: string | null): DetailView | undefined {
-  return DETAIL_VIEWS.find((view) => view === value);
-}
-
-/**
- * Whether a view's panel is drawn, per breakpoint: below md only the chosen one, from md up both
- * (the switch is not drawn there, and 호가 and 최근 체결 stand one under the other). The value is a
- * CSS `display`, so both panels are always in the DOM — and in the server's HTML — and switching
- * neither mounts nor fetches anything.
- */
-export function viewDisplay(
-  chosen: DetailView,
-  panel: DetailView,
-  shown: 'block' | 'flex' = 'block',
-): { base: 'none' | 'block' | 'flex'; md: 'block' | 'flex' } {
-  return { base: chosen === panel ? shown : 'none', md: shown };
+/** A local replacement keeps the market's query and the reader's back-stack entry. */
+export function detailTabPath(path: string, tab: MarketDetailTab): string {
+  return tab === 'rules' ? path : `${path}#${tab}`;
 }
 
 /**

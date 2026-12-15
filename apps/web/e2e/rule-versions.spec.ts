@@ -723,7 +723,8 @@ test.describe('규칙 버전 · 375px', () => {
     await page.goto(`/markets/${market.slug}`);
     await expect(page.getByTestId('watch-button')).toBeVisible();
     const card = detailCopyTestId(page, 'market-rule-versions');
-    expect(card).toBe('market-rule-versions-base');
+    expect(card).toBe('market-rule-versions');
+    await expect(page.getByTestId(card)).toHaveCount(1);
     await expect(page.getByTestId(`${card}-version-2-change-description-after`)).toHaveText(
       rewritten,
     );

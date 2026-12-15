@@ -20,6 +20,7 @@ import {
   signUp,
   test,
 } from './helpers';
+import { expectDetailTab, selectDetailTab } from './detail-tabs';
 
 /**
  * 토론 (#47, ADR-0075; owner decisions in ADR-0069 decision 4 #47, decision 2 #45-6, of 2026-10-18,
@@ -86,6 +87,10 @@ async function postThroughApi(
 async function openDetail(page: Page, slug: string): Promise<void> {
   await page.goto(`/markets/${slug}`);
   await expect(page.getByTestId('watch-button')).toBeVisible();
+  await expectDetailTab(page, 'rules');
+  await expect(section(page)).toBeHidden();
+  await selectDetailTab(page, 'discussion');
+  await expect(section(page)).toBeVisible();
 }
 
 /** The write screen of `marketId`, where the section's 글쓰기 goes for every reader. */
@@ -159,7 +164,8 @@ test.describe('시장 상세 · 토론', () => {
     expect(html).not.toContain(tag);
     expect(html).not.toContain((await meOf(admin)).profile.nickname);
 
-    await openDetail(page, market.slug);
+    await page.reload();
+    await expectDetailTab(page, 'discussion');
     const list = section(page).getByTestId('market-discussion-list');
     // The community list's cards, titles one level under the section's heading.
     await expect(list.getByRole('heading', { level: 3 })).toHaveText(newestFirst.slice(0, 20));
@@ -299,6 +305,7 @@ test.describe('시장 상세 · 토론', () => {
     await expect(page).toHaveURL(/\/community\/posts\/[0-9a-f-]{36}$/);
     await page.getByTestId('post-market-link').click();
     await expect(page).toHaveURL(`/markets/${market.slug}`);
+    await selectDetailTab(page, 'discussion');
     await expect(
       section(page).getByTestId('market-discussion-list').getByRole('heading', { level: 3 }),
     ).toHaveText([`토론에서 쓴 글 ${tag}`]);
