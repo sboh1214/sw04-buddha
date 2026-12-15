@@ -14,6 +14,7 @@ import {
 } from '@buddha/db';
 import {
   ALL_MARKET_STATUSES,
+  DISPUTE_WINDOW_SETTING,
   FILLS_RECENT_LIMIT,
   HOME_COMBINED_MARKET_LIMIT,
   HOME_CLOSING_LIMIT,
@@ -70,6 +71,7 @@ import {
 } from 'drizzle-orm';
 import { AppError } from '../common/errors/app-error.js';
 import { DB } from '../infra/db/db.provider.js';
+import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 import { type Page } from '../wallet/wallet.service.js';
 import { marketOrder } from './market-order.js';
 import { publicMarketSeries, publicRepresentativeTheme } from './market-theme.js';
@@ -420,6 +422,7 @@ export class MarketService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly rankingCursors: MarketRankingCursors,
+    private readonly settings: ReleaseSettingsService,
   ) {}
 
   /**
@@ -612,7 +615,7 @@ export class MarketService {
    * 기록 (#142) and the 시장가격 a day ago (#121): the detail alone carries them.
    */
   async getPublic(idOrSlug: string): Promise<Market> {
-    const { markets, categories } = schema;
+    const { markets, categories, marketJudgements } = schema;
     // The id branch goes through the schema's value, not just its verdict: lower-cased like
     // every request-supplied uuid (api/uuid.ts), so the row is read by its canonical id. The
     // slug arrives NFC from the route schema already and is normalised again below, so the
@@ -629,9 +632,19 @@ export class MarketService {
     return this.db.transaction(
       async (tx) => {
         const [row] = await tx
-          .select(marketWithCategory)
+          .select({
+            ...marketWithCategory,
+            publishedWindow: marketJudgements.disputeWindowMinutes,
+          })
           .from(markets)
           .innerJoin(categories, eq(categories.id, markets.categoryId))
+          .leftJoin(
+            marketJudgements,
+            and(
+              eq(marketJudgements.marketId, markets.id),
+              eq(marketJudgements.version, markets.judgementVersion),
+            ),
+          )
           .where(
             and(
               parsedId.success
@@ -642,12 +655,23 @@ export class MarketService {
           )
           .limit(1);
         if (!row) throw new AppError('NOT_FOUND', { message: 'Market not found' });
+        // #460: use the same transaction as the public check. Never reconstruct a missing
+        // historical window (including pre-#152 results) from today's release setting.
+        let disputeWindowMinutes = row.publishedWindow;
+        if (
+          row.market.judgementVersion === null &&
+          row.market.resolvedResult === null &&
+          ['scheduled', 'open', 'paused', 'closed'].includes(row.market.status)
+        ) {
+          const reading = await this.settings.get(DISPUTE_WINDOW_SETTING, tx);
+          disputeWindowMinutes = reading.status === 'undecided' ? null : reading.value;
+        }
         const tags = await marketTagNames(tx, row.market.id);
         const sources = await readMarketSources(tx, row.market.id);
         const ruleVersions = await readPublicRuleVersions(tx, row.market.id);
         const delay = await readPublicJudgementDelay(tx, row.market);
         const lastPrice24hAgo = await marketPriceAt(tx, row.market.id, DAY_AGO);
-        return toMarket(
+        const detail = toMarket(
           row.market,
           row.category,
           tags,
@@ -657,6 +681,7 @@ export class MarketService {
           lastPrice24hAgo,
           await readMarketJudgingRecord(tx, row.market),
         );
+        return { ...detail, disputeWindowMinutes };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );

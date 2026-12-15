@@ -1,6 +1,7 @@
 import type { APIRequestContext, APIResponse, Locator, Page } from '@playwright/test';
 import type { AdminMarket, Market, MyDispute } from '@buddha/shared';
 import { copy } from '../src/copy';
+import { formatKst } from '../src/lib/datetime';
 import {
   NO_FILL_CANCEL_REASON,
   approveAsReviewer,
@@ -396,6 +397,16 @@ test.describe('공개 판정 기록 (#24)', () => {
         }),
       );
       await expect(record).toContainText(copy.judgingEarlyClosedAt);
+      const actualClose = (await publicMarket(request, market.id)).judgingRecord.pauses.find(
+        (pause) => pause.endKind === 'early_closed',
+      )?.endedAt;
+      if (!actualClose) throw new Error('missing public early close');
+      await expect(page.getByTestId('market-timeline-close')).toContainText(
+        copy.judgingEarlyClosedAt,
+      );
+      await expect(page.getByTestId('market-timeline-close-viewer-zone')).toHaveText(
+        formatKst(actualClose),
+      );
       await expect
         .poll(async () => (await publicMarket(request, market.id)).judgementDelayed, {
           timeout: 120_000,

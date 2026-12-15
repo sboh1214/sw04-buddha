@@ -115,6 +115,8 @@ export interface LiveMarket {
    * (`applyStatus`) and moves with the status group (`joinMarket`).
    */
   judgementDelay?: MarketJudgementDelay | null;
+  /** Detail only. The published version fixes this period (#460). */
+  disputeWindowMinutes?: number | null;
   /** Public history and completion instants are read with the same status snapshot (#24). */
   judgingRecord?: Market['judgingRecord'];
   /** Client-only: the held history predates a status event and must not read as current. */
@@ -584,6 +586,9 @@ export function joinMarket<T extends LiveMarket>(held: T | undefined, incoming: 
       disputeOpen: held.disputeOpen,
       judgementVersion: held.judgementVersion,
       disputeDeadline: held.disputeDeadline,
+      ...('disputeWindowMinutes' in held || 'disputeWindowMinutes' in incoming
+        ? { disputeWindowMinutes: held.disputeWindowMinutes }
+        : {}),
       ...(held.judgementDelay === undefined ? {} : { judgementDelay: held.judgementDelay }),
       ...(held.judgingRecord === undefined
         ? {}

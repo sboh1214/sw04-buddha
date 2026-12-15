@@ -98,6 +98,8 @@ const RULE_ROWS = [
   copy.rulesDelayHandling,
   copy.rulesEarlyResult,
   copy.rulesVoidPayout,
+  copy.rulesDisputeWindow,
+  copy.rulesDisputeProcedure,
   copy.rulesCloseAt,
   copy.rulesAnnouncementAt,
   copy.rulesJudgementAt,
@@ -565,6 +567,10 @@ test.describe('규칙 항목', () => {
     await expect(page.getByTestId(`${id}-delay-handling`)).toHaveText(delayHandling);
     // One fixed sentence on every market (M15-D13, ADR-0102), never a per-market input.
     await expect(page.getByTestId(`${id}-early-result`)).toHaveText(copy.rulesEarlyResultText);
+    await expect(page.getByTestId(`${id}-dispute-procedure`)).toHaveText(
+      copy.rulesDisputeProcedureText,
+    );
+    await expect(page.getByTestId(`${id}-dispute-window`)).toContainText('1분');
     const voidPayout = page.getByTestId(`${id}-void-payout`);
     await expect(voidPayout).toHaveText(VOID_PAYOUT);
     await expect(voidPayout).not.toContainText(/환불|원금/);

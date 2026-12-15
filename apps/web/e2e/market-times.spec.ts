@@ -441,6 +441,8 @@ test.describe('시장 시간', () => {
       copy.rulesDelayHandling,
       copy.rulesEarlyResult,
       copy.rulesVoidPayout,
+      copy.rulesDisputeWindow,
+      copy.rulesDisputeProcedure,
       copy.rulesCloseAt,
       copy.rulesAnnouncementAt,
       copy.rulesJudgementAt,

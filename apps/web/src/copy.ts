@@ -4332,6 +4332,18 @@ export const copy = {
   marketDetailRules: '규칙·근거',
   marketDetailPayout: '지급·정산',
   marketDetailTimeline: '진행 일정',
+  marketTimelineOpen: '공개',
+  marketTimelineScheduledOpen: '공개 예정',
+  marketTimelineScheduledClose: '거래 마감 예정',
+  marketTimelineProvisional: '잠정 결과 공개',
+  marketTimelineDisputeDue: '이의 종료 예정',
+  marketTimelineDisputeEnded: '이의 종료',
+  marketTimelineAfterPublication: '잠정 결과 공개 시 결정',
+  marketTimelineAwaitingPublication: '공개 전',
+  marketTimelineAwaitingResolution: '확정 전',
+  marketTimelineSettlement: '정산 상태',
+  marketTimelineBeforePayment: '지급 전',
+  marketTimelinePaymentPending: '지급 대기',
   // 주문 패널(#66, ADR-0140). 모바일 진입점 'YES 매수'·'NO 매수'는 copy.yes·copy.no와 copy.buy를
   // 잇고 그 옆에 최우선 매도호가를 붙인다(ADR-0135 D2). 패널은 데스크톱 열과 모바일 시트가 같다.
   orderPanelTitle: '주문',
@@ -4666,6 +4678,13 @@ export const copy = {
   rulesFallbackCondition: '대체 출처로 넘어가는 조건',
   rulesJudgementAsOf: '판정 기준 시점',
   rulesLongDelay: '장기 지연 기한',
+  rulesDisputeWindow: '이의 기간',
+  rulesDisputeWindowCurrent: '현재 설정은 {duration}이며, 잠정 결과를 공개할 때 확정합니다.',
+  rulesDisputeWindowFixed: '잠정 결과 공개 시점부터 {duration}',
+  rulesDisputeWindowUnknown: '이의 기간을 확인할 수 없습니다.',
+  rulesDisputeProcedure: '이의 절차',
+  rulesDisputeProcedureText:
+    '이 시장에서 주문이 체결된 회원(관리자 제외)은 이의 기한 전에 ‘판정 이의 제출’에서 근거 링크와 사유를 적어 현재 판정에 한 번 이의를 낼 수 있습니다. 잠정 결과가 정정되면 이의 기간이 새로 시작되며, 새 판정에 다시 한 번 낼 수 있습니다.',
   // '예정 판정 시각에서 14일 뒤': 앞과 뒤 사이에 longDelayDays(정수)가 들어간다. 예정 판정 시각이 있으면
   // 그 뒤에 ' · '와 기한의 시각(예정 판정 시각 + 날수×24시간, #22)이 붙는다. '{{…}}' 자리표시는 사업자
   // 정보의 것이라(legal/template.ts) 쓰지 않는다.

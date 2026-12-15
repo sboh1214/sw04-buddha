@@ -29,7 +29,11 @@ import { approvalReasonSchema } from './approvals.js';
 import { expectedAccountIdSchema, namesAFieldBesideAccount } from './expected-account.js';
 import { marketTitleSchema, ruleItemFields, timeItemFields } from './market-fields.js';
 import { adminMarketDisputesSchema } from './market-dispute.js';
-import { adminMarketJudgementStateSchema, judgementVersionSchema } from './market-judgement.js';
+import {
+  adminMarketJudgementStateSchema,
+  disputeWindowMinutesSchema,
+  judgementVersionSchema,
+} from './market-judgement.js';
 import { adminMarketJudgementIncidentSchema } from './market-judgement-incident.js';
 import { adminJudgementDelaySchema, marketJudgementDelaySchema } from './market-judgement-delay.js';
 import { openItemSchema } from './market-open-items.js';
@@ -390,6 +394,11 @@ export const marketSchema = z
      * Cards carry neither field.
      */
     judgementDelay: marketJudgementDelaySchema.nullable(),
+    /**
+     * Before publication, the currently configured dispute window. Once published, the
+     * current judgement's fixed window. Null when unavailable, absent on older servers (#460).
+     */
+    disputeWindowMinutes: disputeWindowMinutesSchema.nullable().optional(),
     /** Public judgement, pause, delay and dispute history, read in the detail snapshot (#24). */
     judgingRecord: marketJudgingRecordSchema,
     /**
@@ -1160,6 +1169,7 @@ export type AdminSettlementStep = z.infer<typeof adminSettlementStepSchema>;
 
 /** Detail for `/admin/markets/:id`: the public shape plus author, exposure and settlement. */
 export const adminMarketSchema = marketSchema
+  .omit({ disputeWindowMinutes: true })
   .extend({
     liquidity: adminMarketLiquiditySchema,
     /**

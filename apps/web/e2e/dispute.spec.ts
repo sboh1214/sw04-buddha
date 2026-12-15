@@ -320,6 +320,13 @@ test.describe('판정 이의', () => {
       );
       await expect(page.getByTestId('market-probability-delta')).toHaveCount(0);
       await expect(notice.getByTestId('market-detail-result')).toHaveText(copy.yes);
+      await selectDetailTab(page, 'timeline');
+      await expect(page.getByTestId('market-timeline-dispute')).toContainText('이의 종료 예정');
+      await expect(page.getByTestId('market-timeline-dispute-viewer-zone')).toHaveText(
+        formatKst(deadline),
+      );
+      await expect(page.getByTestId('market-judging-record')).toBeVisible();
+      await selectDetailTab(page, 'discussion');
       expect(await documentSurvived(page)).toBe(true);
 
       // Public data (#173 item 6): the deadline the approval fixed, the version a submission

@@ -8959,6 +8959,7 @@ export type components = {
             disputeDeadline: string | null;
             disputeOpen: boolean;
             disputeUnderReview: boolean;
+            disputeWindowMinutes?: number | null;
             /** Format: date-time */
             eventDeadline: string | null;
             fallbackCondition: string;

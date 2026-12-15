@@ -13,11 +13,18 @@ import {
   createSettlementStep,
   createUser,
   resumeMarket,
+  setReleaseSetting,
 } from '@buddha/db/test';
-import { marketSchema, PUBLIC_MARKET_STATUSES, type Market } from '@buddha/shared';
+import {
+  DISPUTE_WINDOW_SETTING,
+  marketSchema,
+  PUBLIC_MARKET_STATUSES,
+  type Market,
+} from '@buddha/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '../test/app.js';
+import { ReleaseSettingsService } from '../release-settings/release-settings.service.js';
 import { hasTestInfra } from '../test/setup-env.js';
 import { MarketAdminService } from './market-admin.service.js';
 import * as recordReader from './market-judging-record.js';
@@ -55,6 +62,66 @@ describe.skipIf(!hasTestInfra)('public judging record (integration)', () => {
     expect(res.statusCode, res.body).toBe(200);
     return marketSchema.parse(res.json<{ data: Market }>().data);
   }
+
+  it('reads the undecided or configured window in the public market snapshot by id and slug (#460)', async () => {
+    const open = await createMarket(t.db);
+    const set = (value: number | null, status: 'proposal' | 'test' | 'approved' = 'test') =>
+      setReleaseSetting(t.db, {
+        key: DISPUTE_WINDOW_SETTING.key,
+        adminId: open.createdBy,
+        status: value === null ? 'undecided' : status,
+        value,
+        reason: '비공개 이의 기간 근거',
+      });
+    expect((await detail(open.id)).disputeWindowMinutes).toBeNull();
+    await set(73, 'proposal');
+    // Commit a change after the public row was read, before reading the setting.
+    const settings = t.app.get(ReleaseSettingsService);
+    const read = settings.get.bind(settings);
+    vi.spyOn(settings, 'get').mockImplementationOnce(async (definition, tx) => {
+      await set(91);
+      return read(definition, tx);
+    });
+    expect((await detail(open.slug)).disputeWindowMinutes).toBe(73);
+    expect((await detail(open.id)).disputeWindowMinutes).toBe(91);
+    await set(113, 'approved');
+    for (const status of ['scheduled', 'paused', 'closed'] as const) {
+      const market = await createMarket(t.db, { status });
+      const res = await response(market.id);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ data: { disputeWindowMinutes: 113 } });
+      for (const privateValue of [
+        open.createdBy,
+        DISPUTE_WINDOW_SETTING.key,
+        '비공개 이의 기간 근거',
+      ])
+        expect(res.body).not.toContain(privateValue);
+    }
+    await set(null);
+    expect((await detail(open.slug)).disputeWindowMinutes).toBeNull();
+  });
+
+  it('preserves the published window through correction without a fallback for missing judgements (#460)', async () => {
+    const { market } = await createProvisionalMarket(t.db, { disputeWindowMinutes: 107 });
+    expect((await detail(market.id)).disputeWindowMinutes).toBe(107);
+    await setReleaseSetting(t.db, {
+      key: DISPUTE_WINDOW_SETTING.key,
+      adminId: market.createdBy,
+      status: 'test',
+      value: 58,
+    });
+    await createCorrectedMarket(t.db, { marketId: market.id });
+    const setting = vi.spyOn(t.app.get(ReleaseSettingsService), 'get');
+    expect(await detail(market.slug)).toMatchObject({
+      judgementVersion: 2,
+      disputeWindowMinutes: 107,
+    });
+    for (const status of ['provisional', 'resolved', 'settling', 'settled', 'cancelled'] as const) {
+      const legacy = await createMarket(t.db, { status });
+      expect((await detail(legacy.id)).disputeWindowMinutes).toBeNull();
+    }
+    expect(setting).not.toHaveBeenCalledWith(DISPUTE_WINDOW_SETTING, expect.anything());
+  });
 
   it('includes an empty record for every public status without inventing a legacy judgement', async () => {
     for (const status of PUBLIC_MARKET_STATUSES) {
