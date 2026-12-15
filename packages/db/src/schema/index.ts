@@ -86,3 +86,4 @@ export * from './allowed-sources.js';
 export * from './claude-runs.js';
 export * from './collected-items.js';
 export * from './calendar-events.js';
+export * from './issue-groups.js';

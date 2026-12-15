@@ -63,7 +63,12 @@ describe('collection queue dispatch (#438)', () => {
       vi.mocked(runScheduledCollection).mockResolvedValue(outcome);
       const time = at(clock);
       await expect(processJob(scan(schedule, time))).resolves.toEqual(summary);
-      expect(runScheduledCollection).toHaveBeenCalledExactlyOnceWith(db, new Date(time), undefined);
+      expect(runScheduledCollection).toHaveBeenCalledExactlyOnceWith(
+        db,
+        new Date(time),
+        undefined,
+        undefined,
+      );
     },
   );
 

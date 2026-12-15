@@ -440,3 +440,6 @@ export * from './market-news.js';
 export * from './market-visits.js';
 export * from './public-market.js';
 export * from './admin-alerts.js';
+export * from './issue-matching.js';
+export * from './issue-queue.js';
+export * from './issue-intake.js';

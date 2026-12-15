@@ -436,6 +436,8 @@ const ERROR_NOTES = {
     '이미 공지 3개가 고정되어 있어 더 고정할 수 없다(#138). `details.limit` 이 동시에 고정할 수 있는 수다. 자동으로 풀리는 공지는 없으니 하나를 풀고(`POST /api/v1/admin/notices/{noticeId}/unpin`) 다시 고정한다.',
   NOTICE_EDIT_CONFLICT:
     '공지 수정 화면을 연 뒤 그 공지가 먼저 고쳐졌다 — 누가 고쳤든(다른 운영자든 같은 운영자의 다른 탭이든) 같다(#138, 오너 결정 2026-10-21). 아무것도 바꾸지 않았다. 요청의 `expectedEditedAt` 이 공지의 지금 `editedAt` 과 다르다 — `details.editedAt` 이 지금의 판이다(한 번도 고치지 않았으면 null). 최신 공지를 다시 읽고(`GET /api/v1/admin/notices/{noticeId}`) 그 `editedAt` 으로 다시 보낸다.',
+  ISSUE_TRIAGE_CONFLICT:
+    '검토 중 이슈의 승격 조건이나 수집 출처·전송 승인 상태가 바뀌어 저장하지 않았다(#439). 목록을 다시 읽고 근거와 출처의 현재 수집 주소, 전송 허용 여부를 확인한다.',
   CALENDAR_EDIT_CONFLICT:
     '운영 캘린더에서 수정이나 취소를 시작한 뒤 그 일정이 바뀌었다(#435). 요청의 `expectedUpdatedAt`과 현재 `updatedAt`이 달라 저장하지 않았다. 목록을 다시 읽고 바뀐 일정과 담당자를 확인한 뒤 수정하거나 취소한다.',
   REPORT_NOT_ALLOWED:

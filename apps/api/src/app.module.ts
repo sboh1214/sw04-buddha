@@ -15,6 +15,7 @@ import { envFilePaths, envSchema } from './config/env.js';
 import { HealthController } from './health/health.controller.js';
 import { DbModule } from './infra/db/db.module.js';
 import { RedisModule } from './infra/redis/redis.module.js';
+import { IssuesModule } from './issues/issues.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
 import { LikesModule } from './likes/likes.module.js';
 import { MarketVisitsModule } from './market-visits/market-visits.module.js';
@@ -154,6 +155,7 @@ import { WatchlistModule } from './watchlist/watchlist.module.js';
     SourcesModule,
     // 운영 캘린더 (#435), with links to the sources and admins already in the system.
     CalendarModule,
+    IssuesModule,
   ],
   controllers: [HealthController],
 })

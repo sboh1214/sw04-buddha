@@ -1,5 +1,13 @@
 import { schema } from '@buddha/db';
-import { connectTestDb, createCategory, hasTestDb, type TestDb } from '@buddha/db/test';
+import {
+  connectTestDb,
+  createCategory,
+  createUser,
+  hasTestDb,
+  setReleaseSetting,
+  type TestDb,
+} from '@buddha/db/test';
+import { CLAUDE_GENERATION_SETTINGS as keys } from '@buddha/shared';
 import {
   CollectionError,
   fetchKeyedDocument,
@@ -9,6 +17,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { collectionKeyReader } from './credentials.js';
 import { runScheduledCollection } from './scheduled.js';
+import * as triage from './triage.js';
 
 vi.mock(import('@buddha/shared/public-http'), async (original) => ({
   ...(await original()),
@@ -43,6 +52,29 @@ const response = (url: string, title = '공식 발표') => ({
     ],
   }),
 });
+const batch = (url: string, count: number) => ({
+  ...response(url),
+  text: JSON.stringify({
+    items: Array.from({ length: count }, (_, i) => ({
+      url: url + '/article/' + String(i),
+      title: '공식 발표 ' + String(i),
+      body: 'HBM public release for ' + url + ' item ' + String(i),
+      publishedAt: '2026-12-15T02:00:00Z',
+    })),
+  }),
+});
+const options = { fake: false, apiKey: 'test-only' };
+const classified = () =>
+  Response.json({
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-haiku-5-5',
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 210, output_tokens: 40 },
+    content: [
+      { type: 'text', text: JSON.stringify({ categoryIds: [], issueId: null, marketId: null }) },
+    ],
+  });
 
 describe('key bindings (#438)', () => {
   it('requires an exact source and address, including path, subdomain and query', () => {
@@ -82,11 +114,13 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
   });
   beforeEach(async () => {
     await t.reset();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network disabled')));
     vi.stubEnv('COLLECTION_KEYS_BASE64', '');
     plain.mockReset().mockImplementation((url) => Promise.resolve(response(url)));
     secret.mockReset().mockImplementation((url) => Promise.resolve(response(url)));
   });
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
@@ -112,6 +146,144 @@ describe.skipIf(!hasTestDb())('scheduled evidence collection (#438)', () => {
     vi.spyOn(Date, 'now').mockReturnValue(at(now).getTime());
     return runScheduledCollection(t.db, at(time));
   }
+
+  async function approvedFeeds(count: number) {
+    const adminId = (await createUser(t.db, { role: 'admin' })).user.id;
+    await createCategory(t.db, { slug: 'science', autoGenerationAllowed: true });
+    const set = (key: string, value: string | number | boolean) =>
+      setReleaseSetting(t.db, { adminId, key, value, status: 'approved' });
+    await set(keys.enabled.key, true);
+    await set(keys.model.key, 'claude-haiku-5-5');
+    await set(keys.dailyUsd.key, 10);
+    await set(keys.monthlyUsd.key, 100);
+    for (let i = 0; i < count; i++) {
+      const feedUrl = feed + '/' + String(i);
+      const updatedAt = new Date();
+      const sourceId = await add({ feedUrl, updatedAt });
+      await t.db.insert(schema.sourceArticleApprovals).values({
+        sourceId,
+        feedUrl,
+        sourceUpdatedAt: updatedAt,
+        approvedBy: adminId,
+        reason: 'Public releases only',
+      });
+    }
+  }
+
+  it('continues fetching later feeds with both classifier workers held and drains before returning', async () => {
+    await approvedFeeds(6);
+    await t.db.insert(interestKeywords).values({ enabled: true, keyword: 'HBM' });
+    const slot = at('12:00');
+    vi.spyOn(Date, 'now').mockReturnValue(slot.getTime());
+    const release = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    let active = 0;
+    let peak = 0;
+    let fetched = 0;
+    function check() {
+      if (fetched === 6 && active === 2) started.resolve();
+    }
+    plain.mockImplementation((url) => {
+      fetched++;
+      check();
+      return Promise.resolve(batch(url, 2));
+    });
+    vi.mocked(fetch).mockImplementation(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      check();
+      await release.promise;
+      active--;
+      return classified();
+    });
+    const scan = runScheduledCollection(t.db, slot, undefined, options);
+    const timeout = setTimeout(() => started.resolve(), 5000);
+    await started.promise;
+    clearTimeout(timeout);
+    const held = { fetched, active };
+    release.resolve();
+    expect(await scan).toMatchObject({ succeeded: 6, matchedItems: 12 });
+    expect(held).toEqual({ fetched: 6, active: 2 });
+    expect(peak).toBe(2);
+    expect(active).toBe(0);
+    expect(fetch).toHaveBeenCalledTimes(12);
+    expect(await t.db.select().from(schema.issueEvidence)).toHaveLength(12);
+  });
+
+  it('shares a bounded backlog across feeds and skips attached articles before the next handoff', async () => {
+    for (let i = 0; i < 8; i++) await add({ feedUrl: feed + '/' + String(i) });
+    const release = Promise.withResolvers<void>();
+    const feeds = new Set<string>();
+    const firstRound = new Set<number>();
+    let fetched = 0;
+    // The second wave of four fetches starts only after all four initial
+    // responses have handed their batches to the pool. Keep it full until then.
+    plain.mockImplementation(async (url) => {
+      if (++fetched <= 4) feeds.add(url);
+      else {
+        if (fetched === 8) release.resolve();
+        await release.promise;
+      }
+      return batch(url, feeds.has(url) ? 34 : 0);
+    });
+    const original = triage.triageItem;
+    const calls = vi.spyOn(triage, 'triageItem').mockImplementation(async (db, id, input) => {
+      if (calls.mock.calls.length <= 4) firstRound.add(input!.source.id);
+      await release.promise;
+      return original(db, id, input);
+    });
+    const now = vi.spyOn(Date, 'now');
+    const initial = new Date('2090-01-02T08:00:00+09:00');
+    now.mockReturnValue(initial.getTime());
+    const timeout = setTimeout(() => release.resolve(), 5000);
+    try {
+      await runScheduledCollection(t.db, initial);
+    } finally {
+      clearTimeout(timeout);
+      release.resolve();
+    }
+    expect(firstRound.size).toBe(4);
+    // Two workers plus 128 waiting. The six deferred bodies must not be
+    // consumed as missing even when their database time predates this slot.
+    expect(calls).toHaveBeenCalledTimes(130);
+    expect(await t.db.select().from(schema.issueEvidence)).toHaveLength(130);
+    const later = new Date(initial.getTime() + 15 * 60_000);
+    now.mockReturnValue(later.getTime());
+    await runScheduledCollection(t.db, later);
+    expect(calls).toHaveBeenCalledTimes(136);
+    const evidence = await t.db.select().from(schema.issueEvidence);
+    expect(evidence).toHaveLength(136);
+    expect(evidence.every((row) => row.classification === 'skipped_unapproved')).toBe(true);
+  });
+
+  it.each(['drain', 'slot'])(
+    'stops queued classifications at %s and retries with fresh bodies',
+    async (stop) => {
+      await approvedFeeds(1);
+      const drain = new AbortController();
+      const slot = at('12:00');
+      const now = vi.spyOn(Date, 'now').mockReturnValue(slot.getTime());
+      plain.mockImplementation((url) => Promise.resolve(batch(url, 4)));
+      vi.mocked(fetch)
+        .mockImplementationOnce(() => {
+          if (stop === 'drain') drain.abort();
+          else now.mockReturnValue(at('12:15').getTime());
+          return Promise.resolve(classified());
+        })
+        .mockImplementation(() => Promise.resolve(classified()));
+      await runScheduledCollection(t.db, slot, drain.signal, options);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(await t.db.select().from(schema.issueEvidence)).toMatchObject([
+        { classification: 'classified' },
+      ]);
+      now.mockReturnValue(at('12:15').getTime());
+      await runScheduledCollection(t.db, at('12:15'), undefined, options);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      const evidence = await t.db.select().from(schema.issueEvidence);
+      expect(evidence).toHaveLength(4);
+      expect(evidence.every((row) => row.classification === 'classified')).toBe(true);
+    },
+  );
 
   it('records all 61 general scans, including 23:00 but never 23:15, even with no feeds', async () => {
     await add({ enabled: false });

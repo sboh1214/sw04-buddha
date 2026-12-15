@@ -81,15 +81,18 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
         sourceName: '기관',
         sourceKind: 'official',
         title: article.title,
+        titleFingerprint: createHash('sha256').update(article.title).digest('hex'),
+        sourceCategoryId: null,
         url: 'https://body.go.kr/release/1/?id=55',
         canonicalUrl: 'https://body.go.kr/release/1?id=55',
         excerpt: content.slice(0, 160),
         fingerprint: createHash('sha256').update(content).digest('hex'),
+        wire: null,
         publishedAt: new Date('2026-12-01T01:00:00Z'),
         collectedAt: rows[0]!.collectedAt,
       },
     ]);
-    expect(use).toHaveBeenCalledExactlyOnceWith(rows[0], content);
+    expect(use).toHaveBeenCalledExactlyOnceWith(rows[0], content, false);
     const runs = await t.db.select().from(collectionRuns);
     expect(runs).toMatchObject([{ origin: 'source', sourceId, itemCount: 1, failure: null }]);
     expect(JSON.stringify([result, rows, runs])).not.toContain('끝까지 저장하지 않습니다');

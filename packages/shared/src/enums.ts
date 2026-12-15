@@ -955,6 +955,10 @@ export const ADMIN_ACTION_TYPES = [
   'calendar_event_create',
   'calendar_event_update',
   'calendar_event_cancel',
+  /** Issue review and separate clearance to send articles from this feed to Claude (#439). */
+  'issue_promote',
+  'source_article_approve',
+  'source_article_revoke',
   'payment_refund',
   /**
    * A release setting's status and value changed (#170): target `release_setting` / its key,

@@ -6,6 +6,7 @@ export * from './admin-alerts.js';
 export * from './admin-operations.js';
 export * from './allowed-sources.js';
 export * from './calendar-events.js';
+export * from './issue-triage.js';
 export * from './api/envelope.js';
 export * from './api/pagination.js';
 export * from './api/period.js';

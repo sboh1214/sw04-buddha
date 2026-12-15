@@ -46,10 +46,21 @@ export const claudeRuns = pgTable(
     outputTokens: integer(),
     // Only a validated structured result. Never store the outbound message or raw response.
     result: jsonb().$type<{ categoryIds: number[] }>(),
+    // Replay an interrupted article attachment without storing the message.
+    // The original approval can be revoked, so its historical ID has no FK.
+    articleApprovalId: uuid(),
+    matchedIssueId: uuid(),
+    matchedMarketId: uuid(),
     startedAt: timestampTz().notNull(),
     finishedAt: timestampTz(),
   },
   (t) => [
+    check(
+      'claude_runs_article_receipt_check',
+      sql`CASE WHEN ${t.promptVersion} = 'article-v1' AND ${t.status} = 'succeeded'
+        THEN ${t.kind} = 'classification' AND ${t.articleApprovalId} IS NOT NULL
+        ELSE ${t.articleApprovalId} IS NULL AND ${t.matchedIssueId} IS NULL AND ${t.matchedMarketId} IS NULL END`,
+    ),
     index('claude_runs_spend_idx')
       .on(t.fake, t.startedAt)
       .where(sql`${t.reservedUsdE7} > 0`),

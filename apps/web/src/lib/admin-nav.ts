@@ -70,6 +70,7 @@ export const ADMIN_NAV: readonly AdminNavArea[] = [
       link('/admin/interest-keywords', copy.adminNavKeywords),
       link('/admin/sources', copy.adminNavSources),
       link('/admin/calendar', copy.adminNavSchedules),
+      link('/admin/issues', copy.adminNavIssues),
       pending('series', copy.adminNavSeries),
     ],
   },
