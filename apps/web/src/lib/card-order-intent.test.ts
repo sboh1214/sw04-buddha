@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver, dehydrate, hydrate } from '@tanstack/react-
 import { describe, expect, it } from 'vitest';
 import { type OrderBook } from './api';
 import {
-  cardMarketPending,
+  marketReadiness,
   cardOrderEntry,
   cardOrderHref,
   parseCardOrderIntent,
@@ -138,7 +138,7 @@ describe('card intent consumption (#453)', () => {
           ...ready,
           status: detail.data?.status,
           bookPending,
-          marketPending: cardMarketPending(detail, seededAt),
+          marketPending: marketReadiness(detail, ready.marketId, seededAt).pending,
         });
       };
       try {
@@ -156,6 +156,44 @@ describe('card intent consumption (#453)', () => {
     },
   );
 
+  it('keeps an accepted judgement seed fresh after hydration resets a high update count and a slower browser clock writes the next GET', async () => {
+    const key = ['market', ready.marketId];
+    const browser = new QueryClient();
+    const server = new QueryClient();
+    const seededAt = Date.now() + 60_000;
+    for (let version = 1; version <= 4; version++) browser.setQueryData(key, { version });
+    server.setQueryData(key, { version: 5 }, { updatedAt: seededAt });
+    const observer = new QueryObserver(browser, {
+      queryKey: key,
+      enabled: false,
+      queryFn: () => Promise.resolve({ version: 6 }),
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    const read = (accepted?: string) =>
+      marketReadiness(observer.getCurrentResult(), ready.marketId, seededAt, accepted);
+    try {
+      expect(read().pending).toBe(true);
+      hydrate(browser, dehydrate(server));
+      const seed = read();
+      expect(seed.pending).toBe(false);
+      const refresh = observer.refetch();
+      expect(read(seed.acceptedSeed).pending).toBe(true);
+      const latest = await refresh;
+      expect(latest.data).toEqual({ version: 6 });
+      expect(latest.isFetchedAfterMount).toBe(false);
+      expect(latest.dataUpdatedAt).toBeLessThan(seededAt);
+      expect(read(seed.acceptedSeed).pending).toBe(false);
+      expect(marketReadiness(latest, ready.marketId, seededAt + 1, seed.acceptedSeed).pending).toBe(
+        true,
+      );
+      expect(marketReadiness(latest, 'another', seededAt, seed.acceptedSeed).pending).toBe(true);
+    } finally {
+      unsubscribe();
+      browser.clear();
+      server.clear();
+    }
+  });
+
   it('waits for both reads before trusting a non-open status and still respects later edits', () => {
     const previous = { ...ready, status: 'paused' as const };
     expect(cardOrderEntry(intent, { ...previous, bookPending: true })).toBe('wait');
@@ -167,10 +205,12 @@ describe('card intent consumption (#453)', () => {
     expect(cardOrderEntry(intent, { ...ready, marketPending: true })).toBe('wait');
     const fresh = { dataUpdatedAt: 20, isFetchedAfterMount: true };
     for (const fetchStatus of ['fetching', 'paused'] as const) {
-      expect(cardMarketPending({ ...fresh, fetchStatus }, 20)).toBe(true);
+      expect(marketReadiness({ ...fresh, fetchStatus }, ready.marketId, 20).pending).toBe(true);
     }
     // A live read is enough even when the browser clock trails the server's.
-    expect(cardMarketPending({ ...fresh, fetchStatus: 'idle' }, 30)).toBe(false);
+    expect(marketReadiness({ ...fresh, fetchStatus: 'idle' }, ready.marketId, 30).pending).toBe(
+      false,
+    );
   });
 
   it('uses only an explicitly indicated current ask, including for a visitor', () => {

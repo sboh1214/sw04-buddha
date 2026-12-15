@@ -57,9 +57,10 @@ BEGIN
      AND a.admin_id=NEW.admin_id AND a.created_at=NEW.confirmed_at
      AND a.payload->>'pauseId'=p.id::text AND a.payload->>'note'=NEW.note
      AND (a.payload->>'nextNoticeAt')::timestamptz=NEW.next_notice_at
-    WHERE p.id=NEW.pause_id AND (
+    WHERE p.id=NEW.pause_id AND market_maker_control_current_write(a.xmin) AND (
       (a.type='market_pause' AND NEW.revision=1 AND p.paused_by=NEW.admin_id
-       AND p.paused_at=NEW.confirmed_at AND p.note=NEW.note)
+       AND p.paused_at=NEW.confirmed_at AND p.note=NEW.note
+       AND market_maker_control_current_write(p.xmin))
       OR (a.type='market_pause_notice' AND a.payload->>'revision'=NEW.revision::text)
     )
   ) THEN

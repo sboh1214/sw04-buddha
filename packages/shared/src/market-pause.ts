@@ -7,6 +7,7 @@ import {
   expectedAccountBodySchema,
   expectedAccountIdSchema,
 } from './expected-account.js';
+import { hasVisibleText } from './market-news.js';
 import { storableInstantSchema } from './market-rules.js';
 
 /**
@@ -211,6 +212,11 @@ export function pauseDecisionRefusal(
 }
 
 // ---- bodies ---------------------------------------------------------------------------
+const publicPauseNoteSchema = approvalReasonSchema.refine(
+  (note) => note === '' || hasVisibleText(note),
+  { error: 'required' },
+);
+
 /**
  * `POST /admin/markets/:id/pause` (one admin, OPEN → PAUSED): the reason, the note saying what
  * happened (required and trimmed, approvals.ts; public in #24), the result's publication instant —
@@ -221,9 +227,9 @@ export function pauseDecisionRefusal(
 export const pauseMarketBodySchema = z
   .object({
     reason: marketPauseReasonSchema,
-    note: approvalReasonSchema,
+    note: publicPauseNoteSchema,
     /** A new public note needs an explicit acknowledgement; old clients fail before writes. */
-    publicNoteConfirmed: z.literal(true),
+    publicNoticeConfirmed: z.literal(true),
     nextNoticeAt: storableInstantSchema,
     resultPublishedAt: storableInstantSchema.nullish(),
     expectedAccountId: expectedAccountIdSchema,
@@ -251,8 +257,8 @@ export const appendPauseNoticeBodySchema = z
   .object({
     pauseId: z.uuid(),
     expectedRevision: z.int32().nonnegative(),
-    note: approvalReasonSchema,
-    publicNoteConfirmed: z.literal(true),
+    note: publicPauseNoteSchema,
+    publicNoticeConfirmed: z.literal(true),
     nextNoticeAt: storableInstantSchema,
     expectedAccountId: expectedAccountIdSchema,
   })

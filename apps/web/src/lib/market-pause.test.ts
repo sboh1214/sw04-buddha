@@ -484,6 +484,13 @@ describe('the initial announcement and later updates (#462)', () => {
     expect(pauseNoticeDraft(announcement.note, true, next, now + 60_000).publication).toBeNull();
     expect(pauseNoticeDraft(announcement.note, false, next, now).publication).toBeNull();
     expect(pauseNoticeDraft(' ', true, next, now).publication).toBeNull();
+    for (const blank of ['\u3164', ' \u200b\u2800 ', '\u{1d159}']) {
+      expect(pauseNoticeDraft(blank, true, next, now)).toMatchObject({
+        publication: null,
+        noteError: copy.errMarketPauseNote,
+      });
+      expect(pauseDraft('basis_change', blank, '', now).ready).toBe(false);
+    }
     expect(pauseNoticeDraft('x'.repeat(501), true, next, now).publication).toBeNull();
     expect(pauseNoticeDraft('  첫 공지 ', true, next, now).publication?.note).toBe('첫 공지');
   });
@@ -822,9 +829,9 @@ describe('pauseFailure', () => {
       field: 'note',
       message: copy.errMarketPauseNote,
     });
-    expect(pauseFailure(refused('publicNoteConfirmed', 'Invalid input'), 'pause')).toEqual({
+    expect(pauseFailure(refused('publicNoticeConfirmed', 'Invalid input'), 'pause')).toEqual({
       kind: 'field',
-      field: 'publicNoteConfirmed',
+      field: 'publicNoticeConfirmed',
       message: copy.errMarketPausePublicNoteConfirm,
     });
     for (const [message, said] of [

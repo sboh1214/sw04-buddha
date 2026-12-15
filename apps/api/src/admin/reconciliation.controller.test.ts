@@ -821,7 +821,7 @@ describe.skipIf(!hasTestInfra)('admin reconciliation (integration)', () => {
         pauseId: initial.history[0]!.id,
         expectedRevision: 0,
         note,
-        publicNoteConfirmed: true,
+        publicNoticeConfirmed: true,
         nextNoticeAt: new Date(Date.now() + 3_600_000).toISOString(),
       },
     });

@@ -45,6 +45,7 @@ import {
   insufficientContractsLine,
   sellableLine,
 } from '@/lib/order-reasons';
+import { OrderSheetLiquidityHint } from './order-book';
 import { OrderConfirm } from './order-confirm';
 import { useOrderPanel } from './order-panel-provider';
 import { OrderOutcome } from './order-result';
@@ -549,6 +550,7 @@ function OrderForm({
           testId="order-limit"
         />
       )}
+      {place === 'sheet' && !off && <OrderSheetLiquidityHint />}
       {!off && <QuoteBox failedId={quoteFailedId} />}
       {!off && block !== null && !accountBlock && (
         <Stack

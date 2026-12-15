@@ -110,6 +110,7 @@ import {
 import { restartQueries } from '@/lib/query-client';
 import { restrictionsShown } from '@/lib/restriction';
 import { useSession } from '@/lib/use-session';
+import { useBookHintReady } from './book-hint';
 import { failureToast, orderToast, useOrderRecovery } from './order-recovery';
 import { dismissAccountToasts } from './order-toasts';
 
@@ -136,6 +137,7 @@ export interface OrderPanelContextValue {
   orderArea: boolean;
   state: OrderPanelState;
   book: OrderBook | undefined;
+  bookHintReady: boolean;
   /** Whether the viewport is md and up; null before the first commit (SSR, hydration). */
   mdUp: boolean | null;
   sheet: OrderSheetState;
@@ -311,6 +313,7 @@ export function OrderPanelProvider({
   // sheet starts no `/book` read of its own (`refetchOnMount: 'always'`, ADR-0138).
   const bookQuery = useOrderBook(marketId);
   const book = bookQuery.data;
+  const bookHintReady = useBookHintReady(queryClient, marketId, market, bookQuery, marketPending);
   const meQuery = useMe();
   const me = member ? meQuery.data : undefined;
   // D13 (결정 2-11·2-26): the restriction of the account on screen, under its id, and its end on
@@ -1088,6 +1091,7 @@ export function OrderPanelProvider({
     orderArea,
     state,
     book,
+    bookHintReady,
     mdUp,
     sheet,
     openSheet,

@@ -160,6 +160,13 @@ function AlertRow({ alert }: { alert: AdminAlert }) {
           </NextLink>
         </Link>
       )}
+      {alert.type === 'operations_digest' && (
+        <Link asChild alignSelf="start" wordBreak="break-all" fontSize="sm">
+          <NextLink href="/admin/markets?status=draft" data-testid="admin-alert-drafts-link">
+            {copy.adminAlertsSeriesDrafts}
+          </NextLink>
+        </Link>
+      )}
       {alert.deliveries.length === 0 ? (
         <Text fontSize="sm" color="fg.muted" data-testid="admin-alert-no-deliveries">
           {copy.adminAlertsNoDeliveries}

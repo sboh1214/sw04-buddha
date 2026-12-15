@@ -1173,7 +1173,6 @@ export type AdminSettlementStep = z.infer<typeof adminSettlementStepSchema>;
 
 /** Detail for `/admin/markets/:id`: the public shape plus author, exposure and settlement. */
 export const adminMarketSchema = marketSchema
-  .omit({ disputeWindowMinutes: true })
   .extend({
     liquidity: adminMarketLiquiditySchema,
     /**

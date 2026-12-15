@@ -6,7 +6,7 @@ import { copy } from '@/copy';
 import { useInstantReached } from '@/hooks/use-instant-reached';
 import { nextReviewWaitAt, shownJudgementDelay } from '@/lib/market-detail';
 import { marketStatusLabel } from '@/lib/market-status';
-import { marketTimeline, type TimelineMarket } from '@/lib/market-timeline';
+import { closesOnSchedule, marketTimeline, type TimelineMarket } from '@/lib/market-timeline';
 import { MarketJudgingRecord } from './market-judging-record';
 
 export function MarketTimeline({
@@ -16,15 +16,17 @@ export function MarketTimeline({
   market: TimelineMarket | undefined;
   now?: number;
 }) {
-  // StatusNotice already refreshes the detail at these boundaries. Use the
-  // same server anchor for the labels without scheduling any extra reads.
+  // The close worker may trail closeAt. Advance the label on the same server
+  // clock as the countdown without changing the status or fetching again.
   const snapshot = market?.publicReadRejected ? { ...market, judgingRecordStale: true } : market;
   const at =
     !market || snapshot?.judgingRecordStale
       ? null
-      : market.status === 'provisional' && market.disputeOpen
-        ? market.disputeDeadline
-        : nextReviewWaitAt(shownJudgementDelay(market));
+      : closesOnSchedule(market.status)
+        ? market.closeAt
+        : market.status === 'provisional' && market.disputeOpen
+          ? market.disputeDeadline
+          : nextReviewWaitAt(shownJudgementDelay(market));
   const reached = useInstantReached(at, now);
   const rows = market ? marketTimeline(market, reached && at ? Date.parse(at) : now) : [];
   return (
