@@ -354,6 +354,7 @@ test.describe('승인 해제와 공개 방식 (#404)', () => {
 /** Only this scenario needs the third role. Hold the shared role lock through teardown. */
 const threeAdmins = roleTest.extend<{ thirdAdmin: Page }>({
   thirdAdmin: async ({ admin, secondAdmin, browser, baseURL }, provide) => {
+    test.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
     const admins = '/api/v1/admin/admins';
     const expectedAccountId = await accountIdOf(admin);
     const seeds = [expectedAccountId, await accountIdOf(secondAdmin)].sort();
@@ -417,7 +418,6 @@ async function openedOnce(page: Page, admin: APIRequestContext, id: string, yesC
 threeAdmins(
   '관리자 세 명 중 두 명이 동시에 승인해도 한 명의 승인만 기록되고 한 번만 개장한다 @acM15-2',
   async ({ admin, page, thirdAdmin }) => {
-    threeAdmins.skip(workerProbeDisabled(), 'WORKER_HEALTH_PORT=0: no worker probe to wait on');
     threeAdmins.slow();
     await signIn(page, secondAdminAccount.email, secondAdminAccount.password);
     const market = await createDraftMarket(admin, { times: { scheduledOpenAt: null } });

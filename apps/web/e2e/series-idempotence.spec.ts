@@ -10,7 +10,6 @@ import {
   adminAccount,
   dataOf,
   expect,
-  freshTag,
   kstLocalOf,
   marketCategoryOf,
   signIn,
@@ -59,7 +58,8 @@ test('시리즈의 같은 회차를 동시에 두 번 실행해도 승인 전 �
   expect(new URL(correctionFixtureUrls().appUrl).username).toBe('buddha_app');
   const expectedAccountId = await accountIdOf(admin);
   const { leaf } = await marketCategoryOf(admin);
-  const tag = freshTag();
+  // A random base-36 suffix can contain a blocked sports code such as F1.
+  const tag = String(Date.now());
   const slug = 'series-retry-' + tag;
   const domain = slug + '.invalid';
   // Use a genuine 08:00 KST slot two weeks ahead. The live timer only sees seven
