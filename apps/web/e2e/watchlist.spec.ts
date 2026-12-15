@@ -103,6 +103,9 @@ test.describe('관심 시장', () => {
     await expect(page).toHaveURL(path);
     await expect(star).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByTestId('nav-notifications')).toHaveCount(0);
+    await page.getByRole('button', { name: copy.login, exact: true }).click();
+    await page.waitForURL(/\/login\?/);
+    expect(new URL(page.url()).searchParams.get('next')).toBe(path);
     expect(writes).toEqual([]);
   });
 
@@ -113,6 +116,14 @@ test.describe('관심 시장', () => {
     const market = await createOpenMarket(admin);
     await signUp(page, freshEmail());
     const path = `/search?q=${market.tag}`;
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === '/api/v1/me/watchlist/states',
+      async (route) => {
+        await release.promise;
+        await route.continue();
+      },
+    );
     const states = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
@@ -121,9 +132,16 @@ test.describe('관심 시장', () => {
         response.ok()
       );
     });
-    await page.goto(path);
-    const star = page.getByTestId(`market-card-${market.id}`).getByTestId('market-card-watch');
+    const card = page.getByTestId(`market-card-${market.id}`);
+    try {
+      await page.goto(path);
+      await card.getByTestId('market-card-watch-pending').click();
+    } finally {
+      release.resolve();
+    }
+    const star = card.getByTestId('market-card-watch');
     await expect(star).toHaveAttribute('aria-pressed', 'false');
+    await expect(page).toHaveURL(path);
     expect((await states).headers()['cache-control']).toContain('no-store');
     await star.press('Space');
     await expect(star).toHaveAttribute('aria-pressed', 'true');

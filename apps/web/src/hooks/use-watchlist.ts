@@ -12,6 +12,7 @@ import {
   type QueryState,
 } from '@tanstack/react-query';
 import {
+  type Me,
   type PriceAlertRule,
   type UpdatePriceAlertBody,
   type UpdateWatchBody,
@@ -32,6 +33,7 @@ import {
 } from '@/lib/market-keys';
 import { restartQueries } from '@/lib/query-client';
 import { useSession } from '@/lib/use-session';
+import { ME_QUERY_KEY } from './use-me';
 
 /**
  * 관심 시장 (#89, ADR-0064): MY's list, the home's 관심 시장 view (#63, ADR-0065) and the detail's
@@ -190,6 +192,31 @@ function restoreRead(
   });
 }
 
+/** A confirmed unwatch deletes the row and its price alert. A failed
+ * refresh must leave neither on the MY tab, preview or filtered home.
+ * Pages are shared across accounts, so check their owner again after
+ * cancelling any pre-write reads that could restore the deleted row. */
+async function removeWatchlistRow(
+  client: QueryClient,
+  { marketId, expectedAccountId }: WatchVariables,
+) {
+  const current = () => client.getQueryData<Me>(ME_QUERY_KEY)?.id === expectedAccountId;
+  if (!current()) return;
+  await client.cancelQueries({ queryKey: WATCHLIST_PAGES_KEY });
+  if (!current()) return;
+  const id = marketId.toLowerCase();
+  client.setQueriesData<InfiniteData<WatchlistPage>>({ queryKey: WATCHLIST_PAGES_KEY }, (held) => {
+    if (!held) return;
+    let changed = false;
+    const pages = held.pages.map((page) => {
+      if (!page.items.some((row) => row.id === id)) return page;
+      changed = true;
+      return { ...page, items: page.items.filter((row) => row.id !== id) };
+    });
+    return changed ? { ...held, pages } : undefined;
+  });
+}
+
 /**
  * `PUT /me/watchlist/:marketId` as mutation options, optimistic:
  *
@@ -201,15 +228,15 @@ function restoreRead(
  *   entry is not left showing a write that did not happen and the toggle keeps its focus while
  *   the state is read again. A refusal as another account also asks for the session again
  *   (`onSessionChanged`), as the verification and time-zone writes do.
- * - either way the list and this market's state are invalidated: the list's membership changed
+ * - unless the account changed, the list and this market's state are invalidated: the list's membership changed
  *   (it is usually not mounted here, so that only marks it stale for MY), and the state is read
  *   again so the screen ends on the server's word, whatever the answer was.
  *
  * Every write is into the state of the account the press was sent for — the `expectedAccountId`
  * the server compared with the cookie, and the account of the entry the toggle drew
  * (`watchStateKey`): a press whose answer lands after the tab switched accounts writes nothing
- * into the state another account's screen draws. The list's invalidation still runs, and it asks
- * with the cookie.
+ * into the state another account's screen draws. A mismatch leaves unscoped reads to
+ * SessionCacheGuard after it has switched accounts.
  */
 export function updateWatchOptions(
   queryClient: QueryClient,
@@ -225,8 +252,12 @@ export function updateWatchOptions(
   const setStar = (variables: WatchVariables, data: CardWatch) =>
     queryClient.setQueriesData<CardWatch>({ queryKey: cardKey(variables), exact: true }, data);
   const settle = async (variables: WatchVariables) => {
+    const owner = queryClient.getQueryData<Me>(ME_QUERY_KEY)?.id;
+    if (owner !== undefined && owner !== variables.expectedAccountId) return;
     await Promise.all([
-      restartQueries(queryClient, WATCHLIST_PAGES_KEY),
+      owner === undefined
+        ? queryClient.invalidateQueries({ queryKey: WATCHLIST_PAGES_KEY, refetchType: 'none' })
+        : restartQueries(queryClient, WATCHLIST_PAGES_KEY),
       queryClient.invalidateQueries({ queryKey: keyOf(variables), exact: true }),
     ]);
   };
@@ -255,6 +286,7 @@ export function updateWatchOptions(
       await queryClient.cancelQueries({ queryKey: cardKey(variables), exact: true });
       setStar(variables, { watched: state.watched });
       queryClient.setQueryData<WatchState>(keyOf(variables), state);
+      if (!state.watched) await removeWatchlistRow(queryClient, variables);
       await settle(variables);
     },
     onError: async (
@@ -262,7 +294,6 @@ export function updateWatchOptions(
       variables: WatchVariables,
       snapshot: WatchSnapshot | undefined,
     ) => {
-      if (isForAnotherAccount(error)) onSessionChanged();
       // No snapshot: `onMutate` did not finish, so no optimistic state was written.
       if (snapshot !== undefined) {
         if (snapshot.card) setStar(variables, snapshot.card);
@@ -272,6 +303,10 @@ export function updateWatchOptions(
         } else {
           queryClient.setQueryData<WatchState>(keyOf(variables), previous);
         }
+      }
+      if (isForAnotherAccount(error)) {
+        onSessionChanged();
+        return;
       }
       await Promise.all([settle(variables), restartQueries(queryClient, cardKey(variables))]);
     },

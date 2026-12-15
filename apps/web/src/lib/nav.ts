@@ -2,11 +2,12 @@ import { marketListQuerySchema } from '@buddha/shared';
 import type { Route } from 'next';
 import { copy } from '@/copy';
 import { type CategoryNode, locateCategory } from './category-tree';
-import { filterQuery, isWatchlistView } from './home-view';
+import { filterQuery, homePath, isWatchlistView } from './home-view';
 import { DEFAULT_MARKET_FILTERS, type HomeFilters, WATCHLIST_VIEW_PARAM } from './market-keys';
-import { SEARCH_PATH, searchFiltersFromSearchParams } from './market-search';
+import { SEARCH_PATH, searchFiltersFromSearchParams, searchPath } from './market-search';
 import { filtersFromSearchParams } from './market-ssr';
 import { MY_PATH } from './my';
+import { loginPathBackTo, loginPathBackToPage } from './next-path';
 
 /**
  * Which top-level area and which header item is the page being shown. Pure functions of the URL,
@@ -217,6 +218,20 @@ function homeFiltersOf(searchParams: UrlSearchParams): HomeFilters {
     category: value('category'),
     [WATCHLIST_VIEW_PARAM]: value(WATCHLIST_VIEW_PARAM),
   });
+}
+
+/** A visitor's star press returns to the same list after login. Only the
+ * filters the list displays travel with it. Watching takes another press. */
+export function cardWatchLoginPath(pathname: string, params: UrlSearchParams): string {
+  if (pathname === '/') return loginPathBackToPage(homePath(homeFiltersOf(params)));
+  if (pathname !== SEARCH_PATH) return loginPathBackTo(pathname);
+  const filters = searchFiltersFromSearchParams({
+    q: params.get('q') ?? undefined,
+    category: params.get('category') ?? undefined,
+    status: params.get('status') ?? undefined,
+    sort: params.get('sort') ?? undefined,
+  });
+  return loginPathBackToPage(searchPath(filters));
 }
 
 /**

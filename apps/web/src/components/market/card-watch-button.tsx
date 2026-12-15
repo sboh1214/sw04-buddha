@@ -7,7 +7,7 @@ import { copy } from '@/copy';
 import { fetchMe, ME_QUERY_KEY } from '@/hooks/use-me';
 import { updateWatchOptions, useWatchPressPending } from '@/hooks/use-watchlist';
 import { cardWatchQueryOptions } from '@/lib/card-watch';
-import { loginPathBackTo } from '@/lib/next-path';
+import { cardWatchLoginPath } from '@/lib/nav';
 import { readRefusal } from '@/lib/query-client';
 import { useSession } from '@/lib/use-session';
 import { watchButtonView, watchFailureMessage, watchPressAction } from '@/lib/watchlist';
@@ -52,6 +52,7 @@ export function CardWatchButton({ marketId, title }: { marketId: string; title: 
         rounded="full"
         position="relative"
         zIndex="1"
+        pointerEvents="auto"
         data-testid="market-card-watch-pending"
       />
     );
@@ -61,12 +62,16 @@ export function CardWatchButton({ marketId, title }: { marketId: string; title: 
     const action = watchPressAction(view.press);
     if (!action) return;
     if (action.kind === 'login') {
+      const login = cardWatchLoginPath(
+        window.location.pathname,
+        new URLSearchParams(window.location.search),
+      );
       toaster.create({
         type: 'info',
         title: copy.cardWatchLogin,
         action: {
           label: copy.login,
-          onClick: () => window.location.assign(loginPathBackTo(window.location.pathname)),
+          onClick: () => window.location.assign(login),
         },
       });
       return;

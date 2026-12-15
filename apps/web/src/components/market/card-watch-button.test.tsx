@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { copy } from '@/copy';
 import { ME_QUERY_KEY } from '@/hooks/use-me';
@@ -48,5 +49,21 @@ describe('card watch control (#454)', () => {
     expect(byTestId(draw('b', true), 'market-card-watch')).toBeUndefined();
     expect(byTestId(draw('b', true), 'market-card-watch-pending')).toBeDefined();
     expect(byTestId(draw('a', null), 'market-card-watch')).toBeUndefined();
+  });
+
+  it('blocks the stretched card link at the pending star while the batch is still out', () => {
+    session.id = 'a';
+    const html = renderWithQueries(<CardWatchButton marketId={market} title={title} />, [
+      [ME_QUERY_KEY, { id: 'a' }],
+    ]);
+    expect(byTestId(html, 'market-card-watch-pending')).toBeDefined();
+    expect(byTagName(html, 'button')).toHaveLength(0);
+    const source = readFileSync(new URL('./card-watch-button.tsx', import.meta.url), 'utf8');
+    const skeleton = source.slice(
+      source.indexOf('<Skeleton'),
+      source.indexOf('data-testid="market-card-watch-pending"'),
+    );
+    expect(skeleton).toContain('pointerEvents="auto"');
+    expect(skeleton).toContain('zIndex="1"');
   });
 });
