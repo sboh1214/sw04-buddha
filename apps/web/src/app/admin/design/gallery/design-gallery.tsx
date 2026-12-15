@@ -7,6 +7,7 @@ import { copy } from '@/copy';
 import { useMe } from '@/hooks/use-me';
 import { designName } from '@/lib/design-preview';
 import { DEFAULT_DESIGN, DESIGNS } from '@/theme/designs';
+import { useSession } from '@/lib/use-session';
 import { GALLERY_SAMPLES, GalleryExample } from '../gallery-examples';
 
 const headings = {
@@ -19,8 +20,9 @@ const headings = {
 } satisfies Record<(typeof GALLERY_SAMPLES)[number], string>;
 
 export function DesignGallery() {
+  const { data: session, isPending } = useSession();
   const me = useMe();
-  if (me.isPending) return <Skeleton height="24" />;
+  if (isPending || me.isPending) return <Skeleton height="24" />;
   if (me.isError) {
     return (
       <Stack align="start">
@@ -31,7 +33,7 @@ export function DesignGallery() {
       </Stack>
     );
   }
-  if (!me.isLoggedIn || me.data?.profile.role !== 'admin')
+  if (!session || session.user.id !== me.data?.id || me.data.profile.role !== 'admin')
     return <Text role="alert">{copy.adminOnly}</Text>;
   return <GalleryContents />;
 }
@@ -75,6 +77,8 @@ export function GalleryContents() {
             {DESIGNS.map((design) => (
               <Stack
                 key={design}
+                role="group"
+                aria-labelledby={`gallery-${sample} gallery-label-${sample}-${design}`}
                 data-design={design}
                 data-testid={`gallery-${sample}-${design}`}
                 minW="0"
@@ -86,7 +90,7 @@ export function GalleryContents() {
                 gap="3"
               >
                 <HStack minH="7" flexWrap="wrap">
-                  <Heading as="h5" size="sm">
+                  <Heading as="h5" size="sm" id={`gallery-label-${sample}-${design}`}>
                     {designName(design)}
                   </Heading>
                   {design === DEFAULT_DESIGN && <Badge size="sm">{copy.designDefaultBadge}</Badge>}

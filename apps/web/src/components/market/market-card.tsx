@@ -221,7 +221,7 @@ export interface MarketCardProps {
    * would rank each card above its own section and file every later section under the last card
    * for anyone moving by headings (the page outline is one convention, A-M4-31).
    */
-  titleAs?: 'h2' | 'h3' | 'h4';
+  titleAs?: 'h2' | 'h3' | 'h4' | 'h6';
   'data-testid'?: string;
 }
 
@@ -529,7 +529,9 @@ export function MarketCardView({
                     {label}
                   </NextLink>
                 ) : (
-                  <span>{label}</span>
+                  <Box as="span" cursor="default">
+                    {label}
+                  </Box>
                 )}
               </Button>
             );
