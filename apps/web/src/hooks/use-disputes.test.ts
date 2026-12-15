@@ -25,6 +25,7 @@ import {
   myDisputesInfiniteQueryOptions,
   myMarketDisputeQueryOptions,
   refreshMyMarketDisputeOnStatus,
+  refreshDisputeAccount,
   resetBlockedDisputeLists,
   resetBlockedDisputeStanding,
   retractDisputeOptions,
@@ -175,14 +176,14 @@ describe('the member’s 판정 이의 reads', () => {
     const active = myDisputesInfiniteQueryOptions('user-1', session);
     const pending = dispute();
     const dismissed = dispute({ status: 'dismissed', retractable: false });
-    const page = (item: MyDispute) =>
+    const page = (item: MyDispute, nextCursor: string | null = null) =>
       ({
-        data: { data: [item], meta: { nextCursor: null, accountId: 'user-1' } },
+        data: { data: [item], meta: { nextCursor, accountId: 'user-1' } },
         response: new Response(null, { status: 200 }),
       }) as never;
     client.setQueryData(LIST, {
-      pages: [{ items: [pending], nextCursor: null }],
-      pageParams: [undefined],
+      pages: ['c2', 'c3', null].map((nextCursor) => ({ items: [pending], nextCursor })),
+      pageParams: [undefined, 'c2', 'c3'],
     });
     const list = new InfiniteQueryObserver(client, active);
     const stop = list.subscribe(() => undefined);
@@ -193,10 +194,15 @@ describe('the member’s 판정 이의 reads', () => {
       .mockResolvedValueOnce(page(dismissed));
     try {
       const started = list.refetch();
+      const expectCancellation = (aborted: boolean) =>
+        expect(get.mock.calls).toMatchObject([['/api/v1/me/disputes', { signal: { aborted } }]]);
+      expectCancellation(false);
       list.setOptions(myDisputesInfiniteQueryOptions('user-2', session));
       await resetBlockedDisputeLists(client);
-      late.resolve(page(pending));
+      expectCancellation(true);
+      late.resolve(page(pending, 'c2'));
       await started;
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(client.getQueryData(LIST)).toBeUndefined();
       expect(get).toHaveBeenCalledTimes(1);
       list.setOptions(active);
@@ -207,6 +213,44 @@ describe('the member’s 판정 이의 reads', () => {
     } finally {
       late.resolve(page(pending));
       stop();
+      get.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('checks the session and profile on a standing 401 even when both still name the same account', async () => {
+    const client = getQueryClient();
+    seed(client, dispute());
+    const profile = new QueryObserver(client, { queryKey: ME_QUERY_KEY, queryFn: fetchMe });
+    const standing = new QueryObserver(
+      client,
+      myMarketDisputeQueryOptions(MARKET, 'user-1', session),
+    );
+    const stopProfile = profile.subscribe(() => undefined);
+    const stopStanding = standing.subscribe(() => undefined);
+    const refresh = vi.fn(async () => {});
+    const get = vi
+      .spyOn(api, 'GET')
+      .mockRejectedValueOnce(refused(401, 'UNAUTHENTICATED'))
+      .mockResolvedValueOnce(answer(me('user-1')))
+      .mockResolvedValueOnce(answer(eligible));
+    try {
+      await standing.refetch();
+      expect(readRefusal(client, MINE)?.status).toBe(401);
+      await refreshDisputeAccount(client, refresh, MINE);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledTimes(3);
+      expect(get).toHaveBeenNthCalledWith(2, '/api/v1/me');
+      expect(get).toHaveBeenNthCalledWith(
+        3,
+        '/api/v1/me/disputes/markets/{marketId}',
+        expect.anything(),
+      );
+      expect(readRefusal(client, MINE)).toBeUndefined();
+      expect(standing.getCurrentResult().data).toEqual(eligible);
+    } finally {
+      stopProfile();
+      stopStanding();
       get.mockRestore();
       client.clear();
     }
