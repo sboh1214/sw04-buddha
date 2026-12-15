@@ -5,7 +5,13 @@ import {
 } from '@buddha/shared';
 import { enqueueAdminAlert } from './admin-alerts.js';
 import type { Db } from './client.js';
-import { watchAssets, watchSignature, readPriorMakerWatch, readMakerWatch } from './maker-watch.js';
+import {
+  watchAssets,
+  watchSignature,
+  readPriorMakerWatch,
+  readMakerWatch,
+  isSettlementWatchFinding,
+} from './maker-watch.js';
 import { readSettlementWatch } from './settlement-watch.js';
 import { getReleaseSetting } from './release-settings.js';
 
@@ -29,6 +35,16 @@ export async function readAutoPausePolicy(tx: Tx) {
   );
 }
 
+// Other details can start with a text holder ID, even one matching
+// the collateral account's numeric ID.
+const accountFindings = new Set<ReconciliationFinding['code']>([
+  'balance_missing',
+  'account_balance',
+  'account_ledger_copy',
+  'coin_lock',
+  'negative_coin',
+]);
+
 // Classify only the differences that actually triggered this audit's
 // alert. A previous watch alone cannot reveal an intervening repair by an
 // older worker. Keep category names, not holder IDs or balances, here.
@@ -39,7 +55,7 @@ export function freshAssetCategories(
   const names = new Set<'asset' | 'settlement' | 'collateral'>();
   for (const f of findings) {
     if (
-      f.detail?.startsWith('settlement:') ||
+      isSettlementWatchFinding(f) ||
       [
         'settlement_books',
         'unexpected_settlement_records',
@@ -50,7 +66,9 @@ export function freshAssetCategories(
       names.add('settlement');
     } else if (
       f.code.startsWith('pair_') ||
-      (collateralId !== undefined && f.detail?.split(':')[0] === String(collateralId))
+      (collateralId !== undefined &&
+        accountFindings.has(f.code) &&
+        f.detail?.split(':')[0] === String(collateralId))
     ) {
       names.add('collateral');
     } else names.add('asset');

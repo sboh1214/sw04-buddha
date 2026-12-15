@@ -22,7 +22,7 @@ import { useOrderPanel } from './order-panel-provider';
  * `CONTRACT_TERMS` alone (`confirmRows`). The quote does not move under it: a book that moves is
  * said once with 다시 견적 beside it (D7), and never blocks 주문 제출.
  *
- * The buttons stay at the bottom of the column or the sheet while the rows scroll, and D7's line
+ * On taller screens the buttons stay at the bottom while the rows scroll, and D7's line
  * and 다시 견적 ride with them, above the buttons, so the line and its button's focus are never
  * under the bar (WCAG 2.4.11). In the sheet the bar carries the body's bottom padding (the
  * safe area included), so nothing scrolls by below it.
@@ -101,10 +101,11 @@ export function OrderConfirm({
           {insufficientCoinLine(shortfall.availableCoin, shortfall.needCoin)}
         </Text>
       )}
-      {/* The bar: D7's line and 다시 견적 above the buttons, in view at the bottom of the column or
-          the sheet, on the panel's own surface (`bg.panel`, the card's and the sheet's). */}
+      {/* A short sheet loses 7rem to the toast area plus its header. Let the whole bar scroll
+          with the rows there so even the disconnected warning, retry and 다시 견적 together
+          cannot cover the quote. Keeping the controls together also keeps their focus visible. */}
       <Box
-        position="sticky"
+        css={{ position: 'static', '@media (min-height: 40rem)': { position: 'sticky' } }}
         bottom="0"
         bg="bg.panel"
         pt="2"
