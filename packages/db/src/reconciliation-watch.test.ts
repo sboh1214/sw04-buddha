@@ -1,3 +1,4 @@
+import { freshAssetCategories } from './reconciliation-watch.js';
 import { randomUUID } from 'node:crypto';
 import { RECONCILIATION_AUTO_PAUSE_SETTING, RECONCILIATION_WATCH_PAUSE_NOTE } from '@buddha/shared';
 import { eq, sql } from 'drizzle-orm';
@@ -601,4 +602,21 @@ describe.skipIf(!hasTestDb())('reconciliation incident routing and containment (
     const duplicate = (await alerts()).find((row) => row.params.cause === 'duplicate_payout');
     expect(duplicate?.params).toMatchObject({ cause: 'duplicate_payout', automaticPause: false });
   });
+});
+
+it('groups just the triggering discrepancies once, even for a synthetic recall signature', () => {
+  const delta = { expected: '0', actual: '1' };
+  const recall = { ...delta, code: 'market_maker_recall', detail: 'recall:remaining' } as const;
+  expect(freshAssetCategories([recall])).toEqual(['asset']);
+  expect(
+    freshAssetCategories(
+      [
+        recall,
+        { ...delta, code: 'pair_collateral' },
+        { ...delta, code: 'account_balance', detail: '17' },
+        { ...delta, code: 'pair_ledger', detail: 'settlement:payout:3' },
+      ],
+      17,
+    ),
+  ).toEqual(['asset', 'collateral', 'settlement']);
 });
