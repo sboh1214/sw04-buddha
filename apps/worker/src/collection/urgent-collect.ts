@@ -235,7 +235,7 @@ async function fromFeeds(
           if (match) localOnly.add(match.id);
         }
         if (active()) await add(source, batch);
-      } else if (outcome.status === 'failed') failed = true;
+      } else if (outcome.status === 'failed' || outcome.superseded) failed = true;
     } catch {
       failed = true;
     }
@@ -256,7 +256,7 @@ async function fromFeeds(
   if (!kept.length && canonical) {
     const [itemId] = localOnly;
     if (itemId) return localLink(db, itemId, active);
-    // A failed check says nothing about absence. A manual fetch would
+    // A failed or superseded check says nothing about absence. A manual fetch would
     // permanently claim the canonical URL ahead of the recovering feed.
     if (!failed) return null;
     const [archived] = await db

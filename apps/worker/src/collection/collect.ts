@@ -24,7 +24,11 @@ type Item = typeof collectedItems.$inferSelect;
 type Run = typeof collectionRuns.$inferSelect;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Source = Pick<Run, 'origin' | 'sourceId' | 'id'>;
-type Outcome = Pick<Run, 'id' | 'status' | 'failure' | 'createdAt'> & { itemIds: string[] };
+type Outcome = Pick<Run, 'id' | 'status' | 'failure' | 'createdAt'> & {
+  itemIds: string[];
+  // A discarded response is inconclusive even though monitoring ignores it.
+  superseded?: true;
+};
 
 // A later classifier may consume the body in memory. Never return it to a job or put it in a
 // log. An old URL that now has different contents must not acquire a mismatched evidence body.
@@ -198,7 +202,10 @@ async function collect(
     'source' in input
       ? { id: randomUUID(), origin: 'source', sourceId: input.source.id }
       : { id: randomUUID(), origin: 'admin', sourceId: null };
-  const superseded = (tx: Tx) => record(tx, { ...target, sourceId: null }, 'disabled');
+  const superseded = async (tx: Tx): Promise<Outcome> => ({
+    ...(await record(tx, { ...target, sourceId: null }, 'disabled')),
+    superseded: true,
+  });
   async function failed(reason: Run['failure']) {
     if (!('source' in input)) return record(db, target, 'failed', reason);
     try {

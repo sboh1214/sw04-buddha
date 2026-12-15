@@ -354,7 +354,12 @@ describe.skipIf(!hasTestDb())('evidence collection (#436, ADR-0238)', () => {
         throw new CollectionError('timeout');
       });
       const old = await collectSource(t.db, id);
-      expect(old).toMatchObject({ status: 'disabled', failure: null, itemIds: [] });
+      expect(old).toMatchObject({
+        status: 'disabled',
+        failure: null,
+        itemIds: [],
+        superseded: true,
+      });
       expect(
         await t.db.select().from(collectionRuns).where(eq(collectionRuns.id, old.id)),
       ).toMatchObject([{ sourceId: null }]);

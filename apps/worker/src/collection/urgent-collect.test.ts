@@ -718,6 +718,50 @@ describe.skipIf(!hasTestDb())('urgent evidence collection (#443)', () => {
     expect(await t.db.select().from(schema.claudeRuns)).toHaveLength(1);
   });
 
+  it.each(['timeout', 'success'])(
+    'does not claim a link when the feed interval changes before a late %s',
+    async (outcome) => {
+      const adminId = await enable();
+      const source = await add('first.go.kr', adminId);
+      const link = 'https://first.go.kr/release/0';
+      plain.mockImplementationOnce(async (address) => {
+        await t.db
+          .update(schema.allowedSources)
+          .set({ expectedIntervalMinutes: 120, updatedAt: sql`clock_timestamp()` })
+          .where(eq(schema.allowedSources.id, source.id));
+        if (outcome === 'timeout') throw new CollectionError('timeout');
+        return feed(address);
+      });
+      expect(await collect('link', link)).toEqual({ issueIds: [], reason: 'collection_failed' });
+      expect(plain).toHaveBeenCalledExactlyOnceWith(source.feedUrl, source.domain);
+      expect(await t.db.select().from(schema.collectionRuns)).toMatchObject([
+        { origin: 'source', status: 'disabled', sourceId: null, failure: null },
+      ]);
+      expect(await t.db.select().from(schema.collectedItems)).toEqual([]);
+      expect(await t.db.select().from(schema.claudeRuns)).toEqual([]);
+
+      // The edit revokes approval. A fresh review lets the feed own and classify this URL.
+      const [current] = await t.db.select().from(schema.allowedSources);
+      await t.db.insert(schema.sourceArticleApprovals).values({
+        approvedBy: adminId,
+        sourceId: source.id,
+        sourceUpdatedAt: current!.updatedAt,
+        feedUrl: source.feedUrl!,
+        reason: 'Public releases only',
+      });
+      expect((await collect('link', link)).issueIds).toHaveLength(1);
+      expect(
+        await t.db
+          .select()
+          .from(schema.collectedItems)
+          .where(eq(schema.collectedItems.canonicalUrl, link)),
+      ).toMatchObject([{ sourceId: source.id, sourceKind: 'official' }]);
+      expect(await t.db.select().from(schema.claudeRuns)).toMatchObject([
+        { kind: 'classification', fake: true },
+      ]);
+    },
+  );
+
   it('retains the matched issue and its reason when a different publisher times out', async () => {
     await add('first.go.kr');
     await add('second.go.kr');
