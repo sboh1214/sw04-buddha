@@ -82,6 +82,18 @@ export function myMarketDisputeQueryOptions(
 }
 
 /**
+ * Disabling a standing does not cancel a refetch over cached data. Its late answer
+ * could clear a market:status invalidation while the observer is disabled, leaving
+ * an old decision fresh when the profile recovers. Cancel it and drop the old data.
+ */
+export function resetBlockedDisputeStanding(client: QueryClient, marketId: string) {
+  return client.resetQueries({
+    queryKey: myMarketDisputesKey(marketId),
+    predicate: (query) => !query.isActive(),
+  });
+}
+
+/**
  * The session can confirm the same user while the cached profile is wrong or refused.
  * Drop only this market's disabled standings before retrying both identity reads.
  * Once they agree the enabled observer will ask for a new, owner-checked standing.
@@ -91,7 +103,7 @@ export async function retryDisputeIdentity(
   marketId: string,
   refetchSession: () => Promise<void>,
 ) {
-  await client.resetQueries({ queryKey: myMarketDisputesKey(marketId) });
+  await resetBlockedDisputeStanding(client, marketId);
   await Promise.allSettled([
     refetchSession(),
     client.refetchQueries({ queryKey: ME_QUERY_KEY, exact: true, type: 'active' }),
@@ -114,6 +126,9 @@ export function useMyMarketDispute(marketId: string, accountId: string | undefin
     sessionPending || identityBlocked ? null : session,
   );
   const query = useQuery(options);
+  useEffect(() => {
+    if (identityBlocked) void resetBlockedDisputeStanding(client, marketId);
+  }, [client, marketId, identityBlocked]);
   const refresh = mismatch ? accountId : isForAnotherAccount(query.error) ? query.error : null;
   const lastRefresh = useRef<unknown>(null);
   useEffect(() => {

@@ -20,6 +20,7 @@ import {
   myDisputesInfiniteQueryOptions,
   myMarketDisputeQueryOptions,
   refreshMyMarketDisputeOnStatus,
+  resetBlockedDisputeStanding,
   retractDisputeOptions,
   retryDisputeIdentity,
   storeDispute,
@@ -409,6 +410,51 @@ describe('the deadline’s timer (useDisputeOpen)', () => {
 });
 
 describe('the standing after a market:status (refreshMyMarketDisputeOnStatus)', () => {
+  it('discards a pre-decision refetch even if the profile recovers without a manual retry', async () => {
+    const client = getQueryClient();
+    const pending = { ...eligible, eligibility: 'duplicate', dispute: dispute() };
+    const dismissed = { ...pending, dispute: dispute({ status: 'dismissed', retractable: false }) };
+    client.setQueryData(ME_QUERY_KEY, me('user-1'));
+    client.setQueryData(MINE, pending);
+    const profile = new QueryObserver(client, { queryKey: ME_QUERY_KEY, queryFn: fetchMe });
+    const active = myMarketDisputeQueryOptions(MARKET, 'user-1', session);
+    const standing = new QueryObserver(client, active);
+    const stopProfile = profile.subscribe(() => undefined);
+    const stopStanding = standing.subscribe(() => undefined);
+    const late = Promise.withResolvers<never>();
+    const get = vi
+      .spyOn(api, 'GET')
+      .mockReturnValueOnce(late.promise)
+      .mockRejectedValueOnce(refused(403, 'FORBIDDEN'))
+      .mockResolvedValueOnce(answer(me('user-1')))
+      .mockResolvedValueOnce(answer(dismissed));
+    try {
+      const started = standing.refetch();
+      await profile.refetch();
+      expect(readRefusal(client, ME_QUERY_KEY)?.status).toBe(403);
+      standing.setOptions(myMarketDisputeQueryOptions(MARKET, 'user-1', null));
+      await resetBlockedDisputeStanding(client, MARKET);
+
+      await refreshMyMarketDisputeOnStatus(client, MARKET);
+      late.resolve(answer(pending));
+      await started;
+      expect(invalidated(client, MINE)).toBe(true);
+      expect(client.getQueryData(MINE)).toBeUndefined();
+      expect(get).toHaveBeenCalledTimes(2);
+
+      await profile.refetch();
+      expect(readRefusal(client, ME_QUERY_KEY)).toBeUndefined();
+      standing.setOptions(active);
+      await vi.waitFor(() => expect(standing.getCurrentResult().data).toEqual(dismissed));
+      expect(get).toHaveBeenCalledTimes(4);
+    } finally {
+      stopStanding();
+      stopProfile();
+      get.mockRestore();
+      client.clear();
+    }
+  });
+
   it('asks again for the member’s standing on that market only — a decision is in no event', async () => {
     const queryClient = getQueryClient();
     const here = 'A1E1C0DE-0000-4000-8000-0000000000AA';
